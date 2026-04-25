@@ -2893,8 +2893,7 @@ def _prewarm_ohlcv_cache_for_batch(
     }
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser()
+def _add_training_schedule_core_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument(
         "--trader-types",
         type=str,
@@ -2914,6 +2913,9 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     ap.add_argument("--seed", type=int, default=42, help="训练/评估随机种子（默认 42；用于可复现回归验收）")
+
+
+def _add_training_schedule_regression_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--reuse-selection-from-run-id", type=str, default="", help="复用旧 run 的 selection_symbols.json 做固定输入对照；支持单 run_id（仅单 trader）或 stable=run1,trend=run2 形式")
     ap.add_argument(
         "--compare-baseline-run-id",
@@ -2935,6 +2937,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "若旧 baseline.json 与本次 trader_types 一致则优先复用旧文件）"
         ),
     )
+
+
+def _add_training_schedule_smoke_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument(
         "--smoke-eval-episodes",
         type=int,
@@ -2963,6 +2968,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "建议 0.003~0.01，小步试验，过大可能导致 HOLD 塌缩"
         ),
     )
+
+
+def _add_training_schedule_contract_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument(
         "--force-disable-fundamental",
         action="store_true",
@@ -2986,6 +2994,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "人话：以后优先用版本号表达“模型到底看哪套输入”，不再主要靠 profile 名字记忆。"
         ),
     )
+
+
+def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument(
         "--schedule-path",
         type=str,
@@ -3019,6 +3030,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--inner-child-run", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--dry-run", action="store_true", help="only print planned meta, do not run")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser()
+    _add_training_schedule_core_args(ap)
+    _add_training_schedule_regression_args(ap)
+    _add_training_schedule_smoke_args(ap)
+    _add_training_schedule_contract_args(ap)
+    _add_training_schedule_runtime_args(ap)
     return ap
 
 

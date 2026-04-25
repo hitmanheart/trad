@@ -268,6 +268,69 @@ def _selector_record_matches_current_production(
     return False
 
 
+def _selector_pair_review_materiality_thresholds() -> dict[str, float]:
+    return {
+        "weighted_top10_avg_return": SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
+        "weighted_total_score": SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
+    }
+
+
+def _build_selector_pair_not_run_review(trader_type: str) -> dict[str, Any]:
+    return {
+        "trader_type": trader_type,
+        "review_status": "not_run",
+        "adoption_recommendation": "run_paired_selector_repair_before_adopt",
+        "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
+        "top10_delta_materiality": "missing",
+        "total_score_delta_materiality": "missing",
+        "materiality_thresholds": _selector_pair_review_materiality_thresholds(),
+        "paired_control_run_id": "",
+        "candidate_run_id": "",
+        "baseline_run_id": "",
+    }
+
+
+def _build_selector_pair_adopted_review(
+    *,
+    trader_type: str,
+    candidate: dict[str, Any],
+    candidate_score: dict[str, Any],
+    pair_id: str,
+) -> dict[str, Any]:
+    return {
+        "trader_type": trader_type,
+        "review_status": "adopted_in_current_production",
+        "adoption_recommendation": "already_adopted_in_current_production",
+        "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
+        "top10_delta_materiality": "already_adopted",
+        "total_score_delta_materiality": "already_adopted",
+        "materiality_thresholds": _selector_pair_review_materiality_thresholds(),
+        "experiment_domain": str(candidate.get("experiment_domain") or ""),
+        "label_domain_experiment": str(candidate.get("label_domain_experiment") or ""),
+        "trader_label_domain_experiment": str(candidate.get("trader_label_domain_experiment") or ""),
+        "feature_scope_experiment": str(candidate.get("feature_scope_experiment") or ""),
+        "paired_control_run_id": pair_id,
+        "candidate_role": str(candidate.get("paired_control_role") or ""),
+        "candidate_run_id": str(candidate.get("run_id") or ""),
+        "baseline_run_id": "",
+        "candidate_record_status": str(candidate.get("record_status") or ""),
+        "baseline_record_status": "",
+        "candidate_reference_kind": str(candidate.get("reference_kind") or ""),
+        "candidate_can_support_formal_adopt": bool(candidate.get("can_support_formal_adopt")),
+        "candidate_research_only_label_domain_experiment": str(
+            candidate.get("research_only_label_domain_experiment") or ""
+        ),
+        "candidate_weighted_top10_avg_return": candidate_score.get("weighted_top10_avg_return"),
+        "baseline_weighted_top10_avg_return": None,
+        "delta_weighted_top10_avg_return": None,
+        "candidate_weighted_total_score": candidate_score.get("weighted_total_score"),
+        "baseline_weighted_total_score": None,
+        "delta_weighted_total_score": None,
+        "candidate_quality_history_path": str(candidate.get("stock_selection_quality_history_path") or ""),
+        "baseline_quality_history_path": "",
+    }
+
+
 def _build_selector_repair_pair_reviews(
     *,
     stock_selector_factor_matrix: dict[str, Any] | None,
@@ -325,23 +388,7 @@ def _build_selector_repair_pair_reviews(
             continue
         candidate = latest_by_trader.get(trader_type)
         if not isinstance(candidate, dict):
-            reviews.append(
-                {
-                    "trader_type": trader_type,
-                    "review_status": "not_run",
-                    "adoption_recommendation": "run_paired_selector_repair_before_adopt",
-                    "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
-                    "top10_delta_materiality": "missing",
-                    "total_score_delta_materiality": "missing",
-                    "materiality_thresholds": {
-                        "weighted_top10_avg_return": SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
-                        "weighted_total_score": SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
-                    },
-                    "paired_control_run_id": "",
-                    "candidate_run_id": "",
-                    "baseline_run_id": "",
-                }
-            )
+            reviews.append(_build_selector_pair_not_run_review(trader_type))
             continue
         pair_id = str(candidate.get("paired_control_run_id") or "")
         candidate_score = _extract_trader_final_score(candidate, trader_type)
@@ -350,41 +397,12 @@ def _build_selector_repair_pair_reviews(
             current_production=current_production,
         ):
             reviews.append(
-                {
-                    "trader_type": trader_type,
-                    "review_status": "adopted_in_current_production",
-                    "adoption_recommendation": "already_adopted_in_current_production",
-                    "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
-                    "top10_delta_materiality": "already_adopted",
-                    "total_score_delta_materiality": "already_adopted",
-                    "materiality_thresholds": {
-                        "weighted_top10_avg_return": SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
-                        "weighted_total_score": SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
-                    },
-                    "experiment_domain": str(candidate.get("experiment_domain") or ""),
-                    "label_domain_experiment": str(candidate.get("label_domain_experiment") or ""),
-                    "trader_label_domain_experiment": str(candidate.get("trader_label_domain_experiment") or ""),
-                    "feature_scope_experiment": str(candidate.get("feature_scope_experiment") or ""),
-                    "paired_control_run_id": pair_id,
-                    "candidate_role": str(candidate.get("paired_control_role") or ""),
-                    "candidate_run_id": str(candidate.get("run_id") or ""),
-                    "baseline_run_id": "",
-                    "candidate_record_status": str(candidate.get("record_status") or ""),
-                    "baseline_record_status": "",
-                    "candidate_reference_kind": str(candidate.get("reference_kind") or ""),
-                    "candidate_can_support_formal_adopt": bool(candidate.get("can_support_formal_adopt")),
-                    "candidate_research_only_label_domain_experiment": str(
-                        candidate.get("research_only_label_domain_experiment") or ""
-                    ),
-                    "candidate_weighted_top10_avg_return": candidate_score.get("weighted_top10_avg_return"),
-                    "baseline_weighted_top10_avg_return": None,
-                    "delta_weighted_top10_avg_return": None,
-                    "candidate_weighted_total_score": candidate_score.get("weighted_total_score"),
-                    "baseline_weighted_total_score": None,
-                    "delta_weighted_total_score": None,
-                    "candidate_quality_history_path": str(candidate.get("stock_selection_quality_history_path") or ""),
-                    "baseline_quality_history_path": "",
-                }
+                _build_selector_pair_adopted_review(
+                    trader_type=trader_type,
+                    candidate=candidate,
+                    candidate_score=candidate_score,
+                    pair_id=pair_id,
+                )
             )
             continue
         baseline = records_by_pair_role.get((pair_id, "baseline_shared"), {})
@@ -440,10 +458,7 @@ def _build_selector_repair_pair_reviews(
                 "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
                 "top10_delta_materiality": top10_materiality,
                 "total_score_delta_materiality": total_materiality,
-                "materiality_thresholds": {
-                    "weighted_top10_avg_return": SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
-                    "weighted_total_score": SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
-                },
+                "materiality_thresholds": _selector_pair_review_materiality_thresholds(),
                 "experiment_domain": str(candidate.get("experiment_domain") or ""),
                 "label_domain_experiment": str(candidate.get("label_domain_experiment") or ""),
                 "trader_label_domain_experiment": str(candidate.get("trader_label_domain_experiment") or ""),

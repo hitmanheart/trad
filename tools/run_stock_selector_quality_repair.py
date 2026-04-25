@@ -115,6 +115,72 @@ def _split_csv(text: str, *, default: tuple[str, ...] = DEFAULT_TRADERS) -> list
     return items or list(default)
 
 
+def _build_experiment_accounting_domain_note(
+    *,
+    has_label_domain_delta: bool,
+    has_factor_domain_delta: bool,
+    label_experiment_kind: str,
+) -> tuple[str, str]:
+    if has_label_domain_delta and has_factor_domain_delta:
+        return "mixed_domain", "本轮同时改了老师信号与因子输入，结论只能看方向，不应用来单点归因。"
+    if has_label_domain_delta:
+        if label_experiment_kind == "research_only_trader_label_domain":
+            return "label_domain", "本轮主要在改研究态老师信号定义，只能回答下一标签假设是否值得继续，不得直接当正式 adopt 依据。"
+        return "label_domain", "本轮主要在改老师信号定义，适合回答标签是否把真钱收益教偏。"
+    if has_factor_domain_delta:
+        return "factor_domain", "本轮主要在改因子输入，适合回答哪些因子在拖后腿或帮助赚钱。"
+    return "baseline_or_replay", "本轮没有显式改老师或因子，更多是基线重放或证据刷新。"
+
+
+def _build_feature_scope_hypothesis_by_trader(
+    *,
+    raw_by_trader: dict[str, Any],
+    effective_by_trader: dict[str, Any],
+    effective_scope_delta_traders: list[str],
+) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for trader_type in effective_scope_delta_traders:
+        raw_node = dict(raw_by_trader.get(str(trader_type)) or {})
+        effective_node = dict(effective_by_trader.get(str(trader_type)) or {})
+        out[str(trader_type)] = {
+            "scope_id": str(effective_node.get("scope_id") or raw_node.get("scope_id") or "").strip(),
+            "fit_reason": str(raw_node.get("fit_reason") or "").strip(),
+            "expected_money_improvement": str(raw_node.get("expected_money_improvement") or "").strip(),
+            "risk_guardrail": str(raw_node.get("risk_guardrail") or "").strip(),
+        }
+    return out
+
+
+def _build_experiment_accounting_change_items(
+    *,
+    label_experiment_code: str,
+    label_experiment_kind: str,
+    label_note: str,
+    label_overrides: dict[str, Any],
+    sample_half_life: Any,
+    feature_groups: list[str],
+    feature_names: list[str],
+    effective_by_trader: dict[str, Any],
+    effective_scope_delta_traders: list[str],
+    feature_scope_experiment_code: str,
+    feature_scope_experiment_note: str,
+) -> list[dict[str, Any]]:
+    change_items = _build_experiment_accounting_change_items(
+        label_experiment_code=label_experiment_code,
+        label_experiment_kind=label_experiment_kind,
+        label_note=label_note,
+        label_overrides=label_overrides,
+        sample_half_life=sample_half_life,
+        feature_groups=feature_groups,
+        feature_names=feature_names,
+        effective_by_trader=dict(effective_by_trader),
+        effective_scope_delta_traders=list(effective_scope_delta_traders),
+        feature_scope_experiment_code=feature_scope_experiment_code,
+        feature_scope_experiment_note=feature_scope_experiment_note,
+    )
+    return change_items
+
+
 def _build_experiment_accounting(
     *,
     resolved_label_domain: dict[str, Any],
@@ -152,16 +218,11 @@ def _build_experiment_accounting(
         for trader_type, node in dict(effective_by_trader).items()
         if isinstance(node, dict) and _scope_node_has_delta(node)
     )
-    feature_scope_hypothesis_by_trader: dict[str, dict[str, Any]] = {}
-    for trader_type in effective_scope_delta_traders:
-        raw_node = dict(raw_by_trader.get(str(trader_type)) or {})
-        effective_node = dict(effective_by_trader.get(str(trader_type)) or {})
-        feature_scope_hypothesis_by_trader[str(trader_type)] = {
-            "scope_id": str(effective_node.get("scope_id") or raw_node.get("scope_id") or "").strip(),
-            "fit_reason": str(raw_node.get("fit_reason") or "").strip(),
-            "expected_money_improvement": str(raw_node.get("expected_money_improvement") or "").strip(),
-            "risk_guardrail": str(raw_node.get("risk_guardrail") or "").strip(),
-        }
+    feature_scope_hypothesis_by_trader = _build_feature_scope_hypothesis_by_trader(
+        raw_by_trader=dict(raw_by_trader),
+        effective_by_trader=dict(effective_by_trader),
+        effective_scope_delta_traders=list(effective_scope_delta_traders),
+    )
 
     change_items: list[dict[str, Any]] = []
     if label_experiment_code:
@@ -216,22 +277,11 @@ def _build_experiment_accounting(
 
     has_label_domain_delta = bool(label_experiment_code or label_overrides or sample_half_life is not None)
     has_factor_domain_delta = bool(feature_groups or feature_names or effective_scope_delta_traders)
-    if has_label_domain_delta and has_factor_domain_delta:
-        experiment_domain = "mixed_domain"
-        accounting_note = "本轮同时改了老师信号与因子输入，结论只能看方向，不应用来单点归因。"
-    elif has_label_domain_delta:
-        experiment_domain = "label_domain"
-        accounting_note = (
-            "本轮主要在改老师信号定义，适合回答标签是否把真钱收益教偏。"
-            if label_experiment_kind != "research_only_trader_label_domain"
-            else "本轮主要在改研究态老师信号定义，只能回答下一标签假设是否值得继续，不得直接当正式 adopt 依据。"
-        )
-    elif has_factor_domain_delta:
-        experiment_domain = "factor_domain"
-        accounting_note = "本轮主要在改因子输入，适合回答哪些因子在拖后腿或帮助赚钱。"
-    else:
-        experiment_domain = "baseline_or_replay"
-        accounting_note = "本轮没有显式改老师或因子，更多是基线重放或证据刷新。"
+    experiment_domain, accounting_note = _build_experiment_accounting_domain_note(
+        has_label_domain_delta=has_label_domain_delta,
+        has_factor_domain_delta=has_factor_domain_delta,
+        label_experiment_kind=label_experiment_kind,
+    )
 
     return {
         "experiment_domain": experiment_domain,

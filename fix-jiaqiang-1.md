@@ -3445,6 +3445,19 @@
   - 人话：
     - 现在不是“赶紧去砍 RL 输入”，而是“先确认外面的接手模块真的站稳了，再决定 RL 还能少管哪些事”。
 
+- 五层矩阵完成度收口表（2026-04-25，北京时间）
+  - 我们想做什么（目标）：把当前主线从继续发明 stable selector 标签题，拉回 RL 职责五层迁移到底完成到哪。
+  - 为什么要做（贴近炒股赚钱）：selector 只是第 1 层；如果第 2-5 层边界不收口，就算选股继续小修，也可能在持仓、仓位、团队调权或 RL serving 里被错误放大、误删或回灌，反而伤真钱链。
+  - 做完如何判断有没有用（验收）：后续新窗口只看本表，就能判断该推进、等待还是停止；若要改变正式订单、仓位、Team Gate 权重或 held 主裁决，必须另走 `capital_behavior_change`。
+
+| 层级 | 当前接手模块 / 职责 | 当前完成度 | 下一步最小动作 | 禁止越界 |
+|---|---|---|---|---|
+| 第 1 层 selector 票池质量 | `stock_selector_registry__global.json`、`stock_selector_factor_matrix.json`、第 1 层 capability handoff 读板 | `部分完成 / bounded_responsibility_transfer`；生产已有 trader 个性标签与 scope，S5/S6 stable 新标签已证伪 | 暂停近似 stable 标签题，转入维护/观察；若再做 selector，必须先有非同质化新证据 | 不因 selector 负向结果否定第 2 层 held research；不静默改正式 registry |
+| 第 2 层 style_fit / held_action_score | `style_fit` 小权重正式排序；`held_action_score` H0-H2 shadow / formal_candidate / same_direction_assist | `阶段完成到 H0-H2 / H3 frozen`；`stable_exit_protection_semantics_v1` 是 `research_positive / evidence_chain_blocked_upstream / research_only` | 补厚 H2 compare 证据，继续只读/同方向辅助；不新增第二 held 主脑 | 不接管正式 held 主裁决，不进 Team Gate 正式权重，不回灌 RL label |
+| 第 3 层 posterior / 仓位可信度 | `position_sizing_posterior`、posterior 读板与 Step C 轻量复核 | `地基完成 / 正式 enforce 仍严控` | 继续区分“仓位主链严门”和“Step C 评审轻门” | 不把最终 `capital_scale_hint`、posterior enforce 结果回灌给 RL |
+| 第 4 层 Team Gate / 团队调权 | Team Gate 只读解释、市场环境权重策略、席位预算诊断 | `证据化中 / 正式权重未放行` | 先补调权复盘表，解释为什么当前不更偏向强势 trader | 不改正式 Team Gate 权重，不绕过 seat / execution gate |
+| 第 5 层 RL 保留层 | RL incumbent basket serving、trader 内局部动作、held 微调 | `正式保留层 / 未外迁`；Step C 仅有输入瘦身候选，`ready_for_formal_deletion=no` | 继续复核 `selection_scores_raw / effective_scores / ranked_symbols` 的零行为清理证据 | 未到 `ready_for_formal_deletion=yes` 前不得删正式 RL serving 输入；不得把 H3 当已放行 |
+
 - 第 1 层：上游候选池 / 角色题库
   - 当前职责：
     - 决定“哪些股票更值得进入各 trader 候选池”；
@@ -5091,8 +5104,24 @@
     - 推荐亏损尾部惩罚：`terminal_loss_penalty_weights={5d:0.10,10d:0.18,20d:0.25,60d:0.18}`，保留 S5 的少亏方向，但不让它压过收益地板；
     - 推荐 hard guard：`5d_return_floor=-0.02 / 10d_return_floor=-0.015 / 20d_return_floor=-0.005 / 60d_return_floor=-0.04`，回撤上限 `5d=0.08 / 10d=0.10 / 20d=0.14 / 60d=0.22`；
     - paired-control 验收门：`top10_positive_rate_delta` 在 `5d/10d/20d` 不得低于 `-0.01`，`60d` 不得低于 `-0.03`；`delta_weighted_top10_avg_return >= -0.005`，`delta_weighted_total_score >= -0.002`，且尾部亏损不能恶化；
-    - 当前状态：已实现为手动 paired-control preset，可训练但不在 stable 默认 priority 中，不编码 adopt、不改正式 registry；必须先确认 baseline 新缓存含 `group_symbols`，再跑 candidate 验证 `hit_reencoded`；
+    - 当前状态：已实现为手动 paired-control preset，且已完成同组 baseline/candidate 验证；不在 stable 默认 priority 中，不编码 adopt、不改正式 registry；
     - 停止条件：如果 S6 仍牺牲正收益率和平均收益来换尾部风险改善，必须判负，不得用“更安全”包装成 stable 复利增强。
+  - `selector_stable_positive_rate_return_floor_v1` paired-control 实跑结论（2026-04-25，北京时间）：
+    - baseline 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_20260425_selector_stable_s6_positive_rate_return_floor_v1 --retrain-paired-control-role baseline_shared --retrain-max-date-yyyymmdd 20260423 --paired-control-history-keep-runs 10"`；
+    - candidate 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-trader-label-domain-experiment selector_stable_positive_rate_return_floor_v1 --retrain-paired-control-run-id pair_20260425_selector_stable_s6_positive_rate_return_floor_v1 --retrain-max-date-yyyymmdd 20260423 --paired-control-history-keep-runs 10"`；
+    - baseline 产物：`runtime_data/stock_selection_lgbm_ranker/2026-04-25_lgbm_ranker_manifest__selector_quality_repair__lgbm_train_20260425_112218.json`，`runtime_data/stock_selection_quality_history/2026-04-25_stock_selection_quality__selector_quality_repair__lgbm_train_20260425_112218.json`；
+    - candidate 产物：`runtime_data/stock_selection_lgbm_ranker/2026-04-25_lgbm_ranker_manifest__selector_quality_repair__lgbm_train_20260425_121736.json`，`runtime_data/stock_selection_quality_history/2026-04-25_stock_selection_quality__selector_quality_repair__lgbm_train_20260425_121736.json`；
+    - 加速验收：baseline 首次构建约 `51` 分钟，写缓存时触发一次 `paired_control_shared_dataset_cache_enospc_recovered` 并自动清理旧 pair 后恢复；candidate 命中 `hit_reencoded`，约 `1.7` 分钟完成；`tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 输出 `dataset_stats.source=paired_control_shared_dataset_cache / requires_ssot_rebuild=false`，约 `8` 秒完成；
+    - paired-control 结论：`stable weighted_top10_avg_return=0.0716021757 -> -0.0280161024`，`delta=-0.0996182780`；`weighted_total_score=0.0113096191 -> -0.0134216315`，`delta=-0.0247312506`，两项均为材料性负向；
+    - top10 平均收益：candidate 为 `5d=-0.009657 / 10d=-0.016201 / 20d=-0.020620 / 60d=-0.042138`，baseline 明显更好；
+    - 换票诊断：前 `56` 个 val 组中平均 top10 重合仅 `0.1607/10`；candidate 新增票平均收益为 `5d=-0.009393 / 10d=-0.016080 / 20d=-0.020148 / 60d=-0.041507`，被挤出票平均收益为 `5d=0.015074 / 10d=0.032898 / 20d=0.041423 / 60d=0.128611`；
+    - 业务结论：S6 正式记为 `negative / do_not_adopt / do_not_repeat_as_default_candidate`；它再次说明“用收益地板与风险约束重写 stable 老师题”仍把好票换成弱票，不符合用户定义的高确定性小赚复利；
+    - 主线影响：第 1 层 selector 已完成本轮最值得验证的 stable 新假设证伪；后续不应继续围绕 stable 反复造近似标签题，除非先出现新的、非同质化证据；
+    - 回退方式：正式 stable 继续读 `stable_compounding_quality_floor_v1`，本轮不改 `runtime_data/stock_selector_registry__global.json`、不改正式订单、不改 Team Gate 权重、不改 held 主裁决。
+  - 五层职责迁移主线收口提醒（2026-04-25，北京时间）：
+    - 当前 selector 工作属于第 1 层票池质量清理，不是第 5 层 RL 主裁决放权；
+    - S5/S6 连续证伪后，第 1 层不应无限占用主线窗口；后续应把工作重心转回五层矩阵完成度复核，优先回答“哪一层已完成、哪一层只是影子、哪一层必须冻结”；
+    - 当前不得因为 stable 标签题负向，就否定第 2 层 `held_action_score` research 正向；两者属于不同层，不能互相替代或互相证伪。
   - 备选方案（更强但更复杂）：
     - 生成 `60` 个交易日隔离快照和计划，再跑 60 日 replay 对照，专门验证 stable / explorer 的中长窗收益与回撤；
     - 代价是长跑更久，且当前 20 日已足够支持“先修 stable selector，而不是直接改 Team Gate 权重”。

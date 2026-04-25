@@ -94,6 +94,8 @@
 | `pair_20260416_fscope_t_retry_20260416_1958` | 2026-04-16 | `FScope-T`: `trend` 排除 5 个历史高噪声旧股性因子，保留趋势骨架因子 | `trend`：综合总分 `-0.0187 -> +0.0102`，加权 top10 `-0.0540 -> +0.0429`，5d/10d/20d/60d 全部改善 | `stable / opportunistic / explorer` 分数完全不变 | 无 | `per_trader_scope`：纳入 `trend` 个性因子 | 已写入正式 selector registry，其他 trader 继续共享 scope |
 | `pair_20260423_selector_opportunistic_style_horizon_weighting_v1_research` | 2026-04-23 | `opportunistic` 多周期风格标签权重 | `opportunistic`：加权 top10 `-0.0241 -> +0.1027`，综合分 `-0.0074 -> +0.0535` | `stable / trend / explorer` 不作为本轮目标 | 无 | `per_trader_label_version`：纳入 `opportunistic` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `opportunistic`，保留其他 trader 生产模型 |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | 2026-04-23 | `stable` 多周期复利收益地板标签 | `stable`：加权 top10 `0.0405 -> 0.0545`，综合分 `0.0020 -> 0.0383`，两项都属材料性正向 | `trend / opportunistic / explorer` 保持既有生产模型与配置 | 无 | `per_trader_label_version`：纳入 `stable` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `stable`，保留其他 trader 生产模型 |
+| `pair_20260425_selector_stable_s5_high_certainty_v1` | 2026-04-25 | `stable` 高确定性交易质量标签 | 无 | 无 | `stable`：加权 top10 `0.0405 -> -0.0121`，综合分 `0.0020 -> -0.0053`，top10 正收益率在 5d/10d/20d/60d 均下降 | `rejected_do_not_adopt`：少亏但不赚钱，未做成高确定性小赚 | 不 adopt；不再作为默认下一候选；正式 stable 继续读 `stable_compounding_quality_floor_v1` |
+| `pair_20260425_selector_stable_s6_positive_rate_return_floor_v1` | 2026-04-25 | `stable` 正收益率 + 收益地板 + 风险约束标签 | 无 | 无 | `stable`：加权 top10 `0.0716 -> -0.0280`，综合分 `0.0113 -> -0.0134`；新增前排票 5d/10d/20d/60d 平均收益均为负 | `rejected_do_not_adopt`：把 baseline 赚钱票换成弱票；加速链路有效但不是 adopt 证据 | 不 adopt；不再作为默认下一候选；后续 stable 标签题进入维护/观察，除非先有非同质化新证据 |
 | `pair_20260423_selector_explorer_repair_horizon_confirmation_v1_priority_repair` | 2026-04-23 | `explorer` 多周期修复确认标签 | `explorer`：加权 top10 `-0.0650 -> +0.1129`，综合分 `-0.0163 -> +0.0520`，两项都属材料性正向 | `stable / trend / opportunistic` 保持 adopt 前生产模型与配置 | 无 | `per_trader_label_version`：纳入 `explorer` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `explorer`，保留其他 trader 生产模型 |
 | `pair_20260423_fscope_s_priority_repair` | 2026-04-23 | `FScope-S`: `stable` 排除 `crash_tail_ratio_20d` | 无 | 无 | `stable`：加权 top10 `+0.0414 -> -0.1101`，综合分 `+0.0075 -> -0.0296`，且两项都属材料性负向 | `rejected_do_not_adopt`：修复数据完整性并锁同窗口后，正式证伪 | 不 adopt；不再重复跑同 preset；下一步改做更贴合 `stable` 复利/稳回撤的标签假设 |
 
@@ -139,17 +141,24 @@
     - 为什么要做：`stable` 真正想赚的是中长稳收益；如果只是删一个 `crash_tail_ratio_20d`，很容易把该赚的稳健票也一起删掉，最后真钱前排反而更差。
     - 怎么判断有没有用：本轮已经判断“没有用”，固定看 `runtime_data/stock_selector_quality_repair_history/2026-04-23__selector_quality_repair__20260423T140759Z.json` 与 `runtime_data/tmp/stable_pair_top10_diff_sample_20260423.json`。
     - 当前状态：paired control 已完成，但 `stable weighted_top10_avg_return=-0.0259`、`weighted_total_score=+0.0094`，且最近 20 个 val 日前 10 平均只重合 `0.05/10`；candidate 新增前排股票平均 `20d=-0.0058 / 60d=+0.0505`，弱于 baseline 被挤出票的 `20d=+0.0210 / 60d=+0.0759`。人话：这条题把前排几乎整排换成了“更平但更弱”的票，只能 `do_not_adopt`，且不得重复跑同 preset。
-  - `explorer` 下一条主线假设：`selector_explorer_repair_horizon_confirmation_v1`
-    - 我们想做什么：先给 `stable` 的 `20d / 60d` 真实复利收益加“收益地板”，只有先守住中长赚钱能力，才允许再用路径平滑和较浅回撤去加分。
-    - 为什么要做：这次失败说明只强调“更稳、更平滑”会把低波动但赚钱不够的票顶到前排；`stable` 真正要的是“稳稳赚钱”，不是“看起来很稳但少赚甚至不赚”。
-    - 怎么判断有没有用：paired control 下至少同时满足 `stable weighted_top10_avg_return` 转正或明显少亏、`weighted_total_score` 不材料性变差、candidate 新增前排股票的 `20d/60d` 平均收益不低于 baseline 被挤出票、且前 10 不再出现近乎整排翻桌。
-    - 当前状态：已推进为 formal preset 设计稿，训练入口可识别、formal precheck 可直接放行；当前仍不得 adopt，不得写正式 registry，下一步必须先跑 paired control。
+  - `stable` 已证伪标签：`selector_stable_high_certainty_trade_quality_v1`
+    - 我们想做什么：原本想让 `stable` 更像“高确定性、小赚、少亏、尾部风险小”的交易风格。
+    - 为什么没通过：paired control 下 `weighted_top10_avg_return=0.0405 -> -0.0121`、`weighted_total_score=0.0020 -> -0.0053`，且 `5d/10d/20d/60d` 前排正收益率全部下降。
+    - 怎么判断有没有用：本轮已经判断“没有用”，固定看 `runtime_data/stock_selection_quality_history/2026-04-25_stock_selection_quality__selector_quality_repair__moe_train_20260425_082642.json` 与 paired-control repair history。
+    - 当前状态：`negative / do_not_adopt / do_not_repeat_as_default_candidate`；不得再作为默认下一候选。
+  - `stable` 已证伪标签：`selector_stable_positive_rate_return_floor_v1`
+    - 我们想做什么：原本想把“正收益率 / 收益地板 / 尾部风险”三者同时写进 stable 标签，避免 S5 只学会少亏。
+    - 为什么没通过：paired control 下 `weighted_top10_avg_return=0.0716 -> -0.0280`、`weighted_total_score=0.0113 -> -0.0134`；换票诊断显示 candidate 新增前排票 `5d/10d/20d/60d` 平均收益均为负，明显弱于 baseline 被挤出票。
+    - 怎么判断有没有用：本轮已经判断“没有用”，固定看 `runtime_data/stock_selection_quality_history/2026-04-25_stock_selection_quality__selector_quality_repair__lgbm_train_20260425_121736.json` 与 `temp/stable_s6_pair_top10_symbol_diff.json`。
+    - 当前状态：`negative / do_not_adopt / do_not_repeat_as_default_candidate`；加速链路有效，但只能作为后续 paired-control 基础设施，不是 S6 adopt 证据。
 
 ## 6. 不重复测试规则
 
 - `FScope-T / trend_minus_legacy_noise_keep_core_v1` 已证明对 `trend` 有益，后续不再重复问“是否只是候选”。
 - `FScope-S / stable_minus_crash_tail_v2` 已在修复完整性并锁同窗口后正式证伪；除非先改业务假设或标签语义，否则不得继续重复跑同 preset。
 - `selector_stable_compounding_consistency_v1` 已完成 paired control 且证明会把 `stable` 前排几乎整排换成更弱的票；除非先改收益地板语义或标签结构，否则不得重复跑同 preset。
+- `selector_stable_high_certainty_trade_quality_v1` 已完成 paired control 且证明会降低 stable 前排赚钱概率和平均收益；不得继续作为默认下一候选。
+- `selector_stable_positive_rate_return_floor_v1` 已完成 paired control 且证明会把 baseline 赚钱票换成弱票；不得继续作为默认下一候选。加速命中只能证明工程效率改善，不能抵消业务负向。
 - `FScope-O / FScope-E` 的“直接删 `amplitude_mean_20d`”已被 paired control 证伪，后续不再重复跑同 preset；除非先出现新的反证，否则默认转去对应 `label_domain` 实验。
 - `label_e_repair_tail_guard_008 / label_o_tail_guard_007` 已被当前 paired control 证实不能直接 adopt；除非先改假设或补更强反证，否则不得把它们继续当“下一条轻量修法”重复跑。
 - `selector_opportunistic_executable_quality_breakout_v1` 已被当前 paired control 证实不能直接 adopt；除非先补强反证，否则不得重复作为 `opportunistic` 下一假设。
