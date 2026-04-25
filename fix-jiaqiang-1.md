@@ -3484,6 +3484,8 @@
   - 下一步最小动作：优先补“adopt 后 evidence/plan freshness 闭环”的低风险方案，目标是让正式计划和 `stock_selection_history` 能明确吃到 registry current 或明确等待下一个交易日；不要把这个问题误解成必须继续重训 stable selector，也不要把赚钱 fail 当作所有职责迁移的停止票。
   - 本轮低风险闭环落地（2026-04-25，北京时间）：已扩展 `tools/diagnostics/build_evidence_chain_freshness.py` / `zservices.preflight.evidence_chain_freshness_service` 的只读输出，新增 `post_adopt_freshness`，固定展示 `plan_matches_registry_current / stock_selection_matches_registry_current / required_actions / formal_refresh_performed=false / behavior_changed=false`；本轮不刷新正式计划、不覆盖正式 latest、不改订单或仓位。
   - Docker 定向验收（2026-04-25，北京时间）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_evidence_chain_freshness_service.py tests/unit/test_build_evidence_chain_freshness_cli.py && python tools/diagnostics/build_evidence_chain_freshness.py --input-root runtime_data --output-root runtime_data/test --reports-root reports/trader_plans"` 已通过，结果 `6 passed`；当前读板明确输出 `post_adopt_freshness_status=post_adopt_refresh_required`，下一步动作为 `refresh_stock_selection_and_trading_plan`。
+  - 正式刷新入口设计落地（2026-04-25，北京时间）：`post_adopt_freshness.refresh_plan` 现固定给出三段式命令：先 `replay_weekly_stock_selection_history.py --dry-run` 做预检，再在人工确认后执行 `replay_weekly_stock_selection_history.py --overwrite` 与 `run_trader_plan_export_once.py --plan-mode force_regenerate`，最后重跑 `build_evidence_chain_freshness.py` 验收；字段固定写 `formal_refresh_requires_confirmation=true / refresh_plan.status=not_executed`，防止诊断报告静默覆盖 official plans。
+  - Docker 二次验收（2026-04-25，北京时间）：同一命令再次通过 `6 passed`，CLI 已输出 `post_adopt_preflight_command / post_adopt_formal_refresh_command_1 / post_adopt_formal_refresh_command_2 / post_adopt_validation_command`；本轮仍未执行正式刷新命令，只把安全入口写进只读报告。
 
 - 第 1 层：上游候选池 / 角色题库
   - 当前职责：
