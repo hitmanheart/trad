@@ -2754,10 +2754,13 @@ def _build_report_adopt_readiness_blocker(*, reason: str, headline: str) -> dict
     }
 
 
-def _collect_report_adopt_readiness_row_blockers(row: dict[str, Any]) -> tuple[list[str], list[str]]:
-    trader_type = str(row.get("trader_type") or "")
-    delta_top10 = _safe_float_or_none(row.get("delta_weighted_top10_avg_return"))
-    total_delta = _safe_float_or_none(row.get("delta_weighted_total_score"))
+def _build_report_adopt_readiness_money_blockers(
+    *,
+    trader_type: str,
+    delta_top10: float | None,
+    total_delta: float | None,
+    total_score_delta_materiality: str,
+) -> list[dict[str, str]]:
     blockers: list[dict[str, str]] = []
     if delta_top10 is None:
         blockers.append(
@@ -2773,13 +2776,26 @@ def _collect_report_adopt_readiness_row_blockers(row: dict[str, Any]) -> tuple[l
                 headline=f"{trader_type} 前排真钱层未改善(delta_top10={float(delta_top10):+.4f})",
             )
         )
-    if str(row.get("total_score_delta_materiality") or "") == "material_negative":
+    if total_score_delta_materiality == "material_negative":
         blockers.append(
             _build_report_adopt_readiness_blocker(
                 reason=f"{trader_type}_total_score_material_negative",
                 headline=f"{trader_type} 综合总分恶化(delta_total={float(total_delta or 0.0):+.4f})",
             )
         )
+    return blockers
+
+
+def _collect_report_adopt_readiness_row_blockers(row: dict[str, Any]) -> tuple[list[str], list[str]]:
+    trader_type = str(row.get("trader_type") or "")
+    delta_top10 = _safe_float_or_none(row.get("delta_weighted_top10_avg_return"))
+    total_delta = _safe_float_or_none(row.get("delta_weighted_total_score"))
+    blockers = _build_report_adopt_readiness_money_blockers(
+        trader_type=trader_type,
+        delta_top10=delta_top10,
+        total_delta=total_delta,
+        total_score_delta_materiality=str(row.get("total_score_delta_materiality") or ""),
+    )
     return [item["reason"] for item in blockers], [item["headline"] for item in blockers]
 
 

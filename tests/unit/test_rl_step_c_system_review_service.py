@@ -166,8 +166,14 @@ def test_generate_rl_step_c_system_review_allows_selection_scores_raw_zero_behav
         write=False,
     )
     assert effective_out["system_review_status"] == "blocked"
+    assert effective_out["apply_path_status"] == "blocked_by_contract_sequence"
+    assert effective_out["path_blockers"] == [
+        "effective_scores_requires_explicit_contract_after_selection_scores_raw"
+    ]
     assert effective_out["ready_for_formal_deletion"] is False
-    assert effective_out["blocking_reason"] == "rl_closure_readiness_not_ready"
+    assert effective_out["blocking_reason"] == "effective_scores_requires_explicit_contract_after_selection_scores_raw"
+    assert "effective_scores_is_heavier_than_selection_scores_raw" in effective_out["soft_warnings"]
+    assert "effective_scores_requires_explicit_contract_after_selection_scores_raw" in effective_out["soft_warnings"]
 
 
 def test_generate_rl_step_c_system_review_can_pass_when_all_gates_ready(tmp_path: Path) -> None:

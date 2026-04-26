@@ -377,6 +377,13 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
     blocking_reason = (formal_behavior_blockers or compare_failures or [""])[0]
     zero_behavior_cleanup_allowed = bool(zero_behavior_apply_allowed)
     zero_behavior_cleanup_blockers = list(zero_behavior_blockers)
+    contract_sequence_blockers: list[str] = []
+    if (
+        str(field) in {"effective_scores", "ranked_symbols"}
+        and zero_behavior_cleanup_allowed
+        and formal_behavior_blockers
+    ):
+        contract_sequence_blockers.append(f"{field}_requires_explicit_contract_after_selection_scores_raw")
     if zero_behavior_cleanup_allowed and formal_behavior_blockers:
         blocking_scope = "formal_behavior_only"
     elif zero_behavior_cleanup_blockers or compare_failures:
@@ -385,7 +392,11 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
         blocking_scope = "formal_behavior"
     else:
         blocking_scope = ""
-    if zero_behavior_apply_allowed:
+    if contract_sequence_blockers:
+        apply_path = "readonly_or_zero_behavior"
+        apply_path_status = "blocked_by_contract_sequence"
+        path_blockers = list(contract_sequence_blockers)
+    elif zero_behavior_apply_allowed:
         apply_path = "readonly_or_zero_behavior"
         apply_path_status = "ready_for_zero_behavior_cleanup"
         path_blockers: list[str] = []
@@ -422,7 +433,7 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
         "blocking_scope": blocking_scope,
         "hard_blockers": formal_behavior_blockers,
         "compare_failures": compare_failures,
-        "soft_warnings": soft_warnings,
+        "soft_warnings": list(dict.fromkeys(soft_warnings + contract_sequence_blockers)),
     }
 
     if formal_behavior_blockers and zero_behavior_cleanup_allowed and str(field) == "selection_scores_raw":
@@ -439,7 +450,7 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
             "system_review_status": "blocked",
             "ready_for_deletion_discussion": ready_for_deletion_discussion,
             "ready_for_formal_deletion": False,
-            "blocking_reason": blocking_reason,
+            "blocking_reason": (contract_sequence_blockers or [blocking_reason])[0],
         }
     if compare_failures:
         return {

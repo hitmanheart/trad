@@ -82,6 +82,46 @@ def test_build_rl_step_c_next_apply_candidate_summary_prefers_lightest_field_fir
     assert "rl_closure_readiness_allows_formal_mainline_change" in out["same_window_evidence_preparation"]["required_checks"]
 
 
+def test_build_rl_step_c_next_apply_candidate_summary_keeps_heavy_field_shadow_only_after_first_cleanup() -> None:
+    out = build_rl_step_c_next_apply_candidate_summary(
+        {
+            "selection_scores_raw": {
+                "field": "selection_scores_raw",
+                "apply_path": "readonly_or_zero_behavior",
+                "apply_path_status": "ready_for_zero_behavior_cleanup",
+                "system_review_status": "passed_zero_behavior",
+                "ready_for_deletion_discussion": True,
+                "ready_for_formal_deletion": True,
+            },
+            "effective_scores": {
+                "field": "effective_scores",
+                "apply_path": "readonly_or_zero_behavior",
+                "apply_path_status": "blocked_by_contract_sequence",
+                "path_blockers": ["effective_scores_requires_explicit_contract_after_selection_scores_raw"],
+                "capability_gate_status": "passed",
+                "capability_migration_ready": True,
+                "formal_behavior_gate_status": "blocked",
+                "formal_behavior_blockers": ["rl_closure_readiness_not_ready"],
+                "zero_behavior_gate_status": "passed",
+                "zero_behavior_apply_allowed": True,
+                "zero_behavior_blockers": [],
+                "system_review_status": "blocked",
+                "ready_for_deletion_discussion": True,
+                "ready_for_formal_deletion": False,
+                "blocking_reason": "effective_scores_requires_explicit_contract_after_selection_scores_raw",
+            },
+        }
+    )
+
+    assert out is not None
+    assert out["field"] == "effective_scores"
+    assert out["request_status"] == "blocked_by_contract_sequence"
+    assert out["next_action"] == "keep_heavy_field_shadow_only_until_contract_updates"
+    assert out["path_blockers"] == ["effective_scores_requires_explicit_contract_after_selection_scores_raw"]
+    assert out["ready_fields"] == ["selection_scores_raw"]
+    assert out["ready_for_formal_deletion"] is False
+
+
 def test_build_h2_apply_request_summary_auto_enables_when_gate_and_compare_pass() -> None:
     out = build_held_action_same_direction_assist_apply_request_summary(
         held_action_same_direction_assist={

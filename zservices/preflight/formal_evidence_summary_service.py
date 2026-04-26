@@ -1791,6 +1791,9 @@ def build_rl_step_c_next_apply_candidate_summary(
     elif apply_path_status == "ready_for_capital_behavior_review":
         request_status = "ready_for_manual_deletion_request"
         next_action = "manual_review_formal_deletion_candidate"
+    elif apply_path_status == "blocked_by_contract_sequence":
+        request_status = "blocked_by_contract_sequence"
+        next_action = "keep_heavy_field_shadow_only_until_contract_updates"
     elif apply_path_status.startswith("blocked"):
         request_status = "blocked"
         next_action = "fix_apply_path_blockers"

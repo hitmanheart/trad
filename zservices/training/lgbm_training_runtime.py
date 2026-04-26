@@ -316,11 +316,7 @@ def _merge_quality_snapshot_by_trader(
     training_profile_id: str,
 ) -> dict[str, Any]:
     baseline_payload = dict(baseline_quality_payload or {})
-    fresh_payload = (
-        fresh_quality_snapshot.to_dict()
-        if hasattr(fresh_quality_snapshot, "to_dict")
-        else dict(fresh_quality_snapshot or {})
-    )
+    fresh_payload = _quality_snapshot_payload_dict(fresh_quality_snapshot)
     merged_by_trader = dict((baseline_payload.get("by_trader") if isinstance(baseline_payload.get("by_trader"), dict) else {}) or {})
     merged_by_trader.update(
         dict((fresh_payload.get("by_trader") if isinstance(fresh_payload.get("by_trader"), dict) else {}) or {})
@@ -330,8 +326,10 @@ def _merge_quality_snapshot_by_trader(
         for trader_type in list(trader_types or [])
         if dict(merged_by_trader.get(str(trader_type)) or {})
     }
-    metadata = dict((baseline_payload.get("metadata") if isinstance(baseline_payload.get("metadata"), dict) else {}) or {})
-    metadata.update(dict((fresh_payload.get("metadata") if isinstance(fresh_payload.get("metadata"), dict) else {}) or {}))
+    metadata = _merge_quality_snapshot_metadata(
+        baseline_payload=baseline_payload,
+        fresh_payload=fresh_payload,
+    )
     return {
         "schema_version": str(
             fresh_payload.get("schema_version")
@@ -357,6 +355,22 @@ def _merge_quality_snapshot_by_trader(
         "by_trader": ordered_by_trader,
         "metadata": metadata,
     }
+
+
+def _quality_snapshot_payload_dict(snapshot: Any) -> dict[str, Any]:
+    if hasattr(snapshot, "to_dict"):
+        return dict(snapshot.to_dict())
+    return dict(snapshot or {})
+
+
+def _merge_quality_snapshot_metadata(
+    *,
+    baseline_payload: dict[str, Any],
+    fresh_payload: dict[str, Any],
+) -> dict[str, Any]:
+    metadata = dict((baseline_payload.get("metadata") if isinstance(baseline_payload.get("metadata"), dict) else {}) or {})
+    metadata.update(dict((fresh_payload.get("metadata") if isinstance(fresh_payload.get("metadata"), dict) else {}) or {}))
+    return metadata
 
 
 def _compact_numeric_array_for_cache(arr: np.ndarray) -> np.ndarray:

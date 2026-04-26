@@ -619,6 +619,20 @@ def _build_model_compatibility_signature(
     }
 
 
+def _build_vector_env_consistency_metadata(
+    *,
+    env_family: str,
+    action_space_family: str,
+) -> dict[str, Any]:
+    return {
+        "observation_contract_check_passed": True,
+        "action_space_contract_check_passed": True,
+        "env_family": str(_normalize_env_family_id(env_family)),
+        "action_space_family": str(action_space_family),
+        "diagnostic_notes": [],
+    }
+
+
 def _build_incumbent_registry_path(runtime_dir: Path) -> Path:
     return runtime_dir / "trader_rl_incumbent_registry.json"
 
@@ -6154,13 +6168,10 @@ def run_scheduled_trader_rl_training_job(
         fundamental_analyzer=fundamental_analyzer,
     )
     meta["vector_env"] = dict(vector_env_config)
-    meta["vector_env_consistency"] = {
-        "observation_contract_check_passed": True,
-        "action_space_contract_check_passed": True,
-        "env_family": str(_normalize_env_family_id(env_family)),
-        "action_space_family": str(action_space_family),
-        "diagnostic_notes": [],
-    }
+    meta["vector_env_consistency"] = _build_vector_env_consistency_metadata(
+        env_family=str(env_family),
+        action_space_family=str(action_space_family),
+    )
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     pid = os.getpid()

@@ -2082,6 +2082,25 @@ def _build_parallel_execution_record(*, execution: dict[str, Any], args: argpars
     }
 
 
+def _build_residual_training_execution_record(
+    *,
+    args: argparse.Namespace,
+    residuals: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "requested_max_parallel_traders": int(args.max_parallel_traders),
+        "effective_max_parallel_traders": 0,
+        "serial_fallback": False,
+        "parallelized_by_batch_runner": True,
+        "wave_count": 0,
+        "waves": [],
+        "clean_after": False,
+        "preflight_before": list(residuals),
+        "preflight_after": list(residuals),
+        "child_batches": [],
+    }
+
+
 def _build_repeat_result_entry(
     *,
     repeat_item: dict[str, Any],
@@ -4068,18 +4087,10 @@ def main() -> int:
                             status="blocked",
                             reason="residual_training_process_detected",
                         )
-                        results["execution"] = {
-                            "requested_max_parallel_traders": int(args.max_parallel_traders),
-                            "effective_max_parallel_traders": 0,
-                            "serial_fallback": False,
-                            "parallelized_by_batch_runner": True,
-                            "wave_count": 0,
-                            "waves": [],
-                            "clean_after": False,
-                            "preflight_before": list(exc.residuals),
-                            "preflight_after": list(exc.residuals),
-                            "child_batches": [],
-                        }
+                        results["execution"] = _build_residual_training_execution_record(
+                            args=args,
+                            residuals=list(exc.residuals),
+                        )
                         _write_results()
                         raise
 
