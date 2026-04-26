@@ -23,6 +23,92 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _effective_scores_bounded_transfer_review_payload() -> dict:
+    return {
+        "status": "ok",
+        "field": "effective_scores",
+        "apply_path": "bounded_responsibility_transfer",
+        "apply_path_status": "ready_for_bounded_transfer_review",
+        "system_review_status": "blocked",
+        "ready_for_deletion_discussion": True,
+        "ready_for_formal_deletion": False,
+        "formal_behavior_apply_allowed": False,
+        "blocking_reason": "formal_behavior_blocked_but_bounded_transfer_review_allowed",
+        "headline": "Step C 系统级复核：effective_scores 当前为 blocked，ready_for_deletion_discussion=yes，ready_for_formal_deletion=no",
+        "hard_blockers": ["rl_closure_readiness_not_ready"],
+        "path_blockers": [],
+        "soft_warnings": [
+            "effective_scores_replacement_source_shadow_ready",
+            "effective_scores_explicit_bounded_transfer_contract_ready",
+        ],
+        "local_shadow": {
+            "status": "ready",
+            "field_under_test": "effective_scores",
+            "traders_total": 4,
+            "traders_with_summary": 4,
+            "local_shadow_passed_count": 4,
+            "unexpected_difference_symbol_count_total": 0,
+            "summary_line": "已核对 4/4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=effective_scores",
+        },
+        "system_review_gate": {
+            "rl_closure_readiness_status": "not_ready",
+            "formal_mainline_change_allowed": False,
+            "rl_closure_reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+            "rl_feedback_policy": "readonly_shadow_only",
+            "offline_eval_status": "ready",
+            "promotion_evidence_status": "ready",
+            "profit_path_status": "ready",
+            "promotion_decision": "continue_observe",
+            "dominant_loss_layers": ["upstream_selection_loss", "team_gate_loss"],
+            "profitability_gate_reason": "candidate_beats_equal_weight",
+            "profitability_gate_core_horizons": ["20", "60"],
+            "posterior_reason": "too_few_windows_per_trader",
+            "posterior_windows_used": 4,
+            "posterior_traders_ready_count": 0,
+        },
+        "bounded_transfer_review": {
+            "owner_module": "StockSelector effective scoring + RL post-processing diagnostics",
+            "source_of_truth": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
+            "replacement_source": "effective_scores_rank_based",
+            "replacement_policy": "rank_based_effective_score_v1",
+            "behavior_delta_scope": {
+                "allowed_changes": [
+                    "confidence",
+                    "raw_strength",
+                    "effective_selection_score",
+                ],
+                "forbidden_changes": [
+                    "target_position",
+                    "action_hint",
+                    "projection",
+                    "seat_action_mode",
+                    "orders",
+                    "positions",
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "rl_training_label",
+                ],
+            },
+            "risk_bounds": [
+                "no_order_or_position_change",
+                "formal_rl_mainline_change_allowed_must_remain_false",
+                "ready_for_formal_deletion_must_remain_false",
+            ],
+            "rollback_plan": "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only",
+            "system_evidence_status": "review_ready_but_formal_behavior_blocked",
+            "manual_review_required": True,
+            "formal_deletion_allowed": False,
+            "formal_behavior_apply_allowed": False,
+            "ready_for_formal_deletion": False,
+        },
+        "artifacts": {
+            "last_path": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
+            "history_dir": "runtime_data/tmp/rl_step_c_effective_scores_system_review_history",
+        },
+    }
+
+
 def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_root(tmp_path: Path) -> None:
     input_root = tmp_path / "runtime_data"
     output_root = tmp_path / "runtime_data" / "test"
@@ -701,46 +787,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     )
     _write_json(
         input_root / "tmp" / "rl_step_c_effective_scores_system_review_last.json",
-        {
-            "status": "ok",
-            "field": "effective_scores",
-            "system_review_status": "blocked",
-            "ready_for_deletion_discussion": False,
-            "ready_for_formal_deletion": False,
-            "blocking_reason": "rl_closure_readiness_not_ready",
-            "headline": "Step C 系统级复核：effective_scores 当前为 blocked，ready_for_deletion_discussion=no，ready_for_formal_deletion=no",
-            "hard_blockers": ["rl_closure_readiness_not_ready"],
-            "soft_warnings": ["effective_scores_is_heavier_than_selection_scores_raw"],
-            "local_shadow": {
-                "status": "ready",
-                "field_under_test": "effective_scores",
-                "traders_total": 4,
-                "traders_with_summary": 4,
-                "local_shadow_passed_count": 4,
-                "unexpected_difference_symbol_count_total": 0,
-                "summary_line": "已核对 4/4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=effective_scores",
-            },
-                "system_review_gate": {
-                    "rl_closure_readiness_status": "not_ready",
-                    "formal_mainline_change_allowed": False,
-                    "rl_closure_reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
-                    "rl_feedback_policy": "readonly_shadow_only",
-                "offline_eval_status": "ready",
-                "promotion_evidence_status": "ready",
-                    "profit_path_status": "ready",
-                    "promotion_decision": "continue_observe",
-                    "dominant_loss_layers": ["upstream_selection_loss", "team_gate_loss"],
-                    "profitability_gate_reason": "candidate_beats_equal_weight",
-                    "profitability_gate_core_horizons": ["20", "60"],
-                    "posterior_reason": "too_few_windows_per_trader",
-                    "posterior_windows_used": 4,
-                    "posterior_traders_ready_count": 0,
-                },
-                "artifacts": {
-                    "last_path": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
-                    "history_dir": "runtime_data/tmp/rl_step_c_effective_scores_system_review_history",
-                },
-        },
+        _effective_scores_bounded_transfer_review_payload(),
     )
     _write_json(
         input_root / "tmp" / "rl_step_c_ranked_symbols_system_review_last.json",
@@ -873,7 +920,8 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     held_gate = payload["formal_evidence_summary"]["held_action_same_direction_assist_gate"]
     assert held_gate["formal_apply_candidate_allowed"] is False
     assert held_gate["status"] == "blocked_by_structure"
-    assert "same_direction_assist_compare_not_run" in held_gate["system_blockers"]
+    assert "same_direction_assist_compare_not_passed" in held_gate["system_blockers"]
+    assert "profit_path_has_dominant_loss_layers" in held_gate["system_blockers"]
     held_compare = payload["formal_evidence_summary"]["held_action_same_direction_assist_apply_candidate_compare"]
     assert held_compare["system_review_status"] == "pending"
     assert held_compare["blocking_reason"] == "same_direction_assist_apply_candidate_compare_not_run"
@@ -937,8 +985,22 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert "fix_jiaqiang_stage1_rootcause_last" in step_c_next["same_window_evidence_preparation"]["required_sources"]
     effective_review = payload["formal_evidence_summary"]["rl_step_c_effective_scores_system_review"]
     assert effective_review["field"] == "effective_scores"
-    assert effective_review["soft_warnings"] == ["effective_scores_is_heavier_than_selection_scores_raw"]
-    assert payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["effective_scores"]["system_review_status"] == "blocked"
+    assert effective_review["apply_path"] == "bounded_responsibility_transfer"
+    assert effective_review["apply_path_status"] == "ready_for_bounded_transfer_review"
+    assert effective_review["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
+    assert effective_review["bounded_transfer_review"]["formal_deletion_allowed"] is False
+    assert effective_review["bounded_transfer_review"]["behavior_delta_scope"]["allowed_changes"] == [
+        "confidence",
+        "raw_strength",
+        "effective_selection_score",
+    ]
+    assert "orders" in effective_review["bounded_transfer_review"]["behavior_delta_scope"]["forbidden_changes"]
+    nested_effective_review = payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["effective_scores"]
+    assert nested_effective_review["system_review_status"] == "blocked"
+    assert nested_effective_review["blocking_reason"] == "formal_behavior_blocked_but_bounded_transfer_review_allowed"
+    assert nested_effective_review["bounded_transfer_review"]["rollback_plan"] == (
+        "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only"
+    )
     ranked_review = payload["formal_evidence_summary"]["rl_step_c_ranked_symbols_system_review"]
     assert ranked_review["field"] == "ranked_symbols"
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
