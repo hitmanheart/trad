@@ -122,6 +122,77 @@ def test_build_rl_step_c_next_apply_candidate_summary_keeps_heavy_field_shadow_o
     assert out["ready_for_formal_deletion"] is False
 
 
+def test_build_rl_step_c_next_apply_candidate_summary_exposes_bounded_transfer_review() -> None:
+    out = build_rl_step_c_next_apply_candidate_summary(
+        {
+            "selection_scores_raw": {
+                "field": "selection_scores_raw",
+                "apply_path": "readonly_or_zero_behavior",
+                "apply_path_status": "ready_for_zero_behavior_cleanup",
+                "system_review_status": "passed_zero_behavior",
+                "ready_for_deletion_discussion": True,
+                "ready_for_formal_deletion": True,
+            },
+            "effective_scores": {
+                "field": "effective_scores",
+                "apply_path": "bounded_responsibility_transfer",
+                "apply_path_status": "ready_for_bounded_transfer_review",
+                "path_blockers": [],
+                "system_review_status": "blocked",
+                "ready_for_deletion_discussion": True,
+                "ready_for_formal_deletion": False,
+                "formal_behavior_apply_allowed": False,
+                "blocking_reason": "formal_behavior_blocked_but_bounded_transfer_review_allowed",
+                "bounded_transfer_review": {
+                    "owner_module": "StockSelector effective scoring + RL post-processing diagnostics",
+                    "source_of_truth": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
+                    "replacement_source": "effective_scores_rank_based",
+                    "replacement_policy": "rank_based_effective_score_v1",
+                    "behavior_delta_scope": {
+                        "allowed_changes": [
+                            "confidence",
+                            "raw_strength",
+                            "effective_selection_score",
+                        ],
+                        "forbidden_changes": [
+                            "target_position",
+                            "action_hint",
+                            "projection",
+                            "seat_action_mode",
+                            "orders",
+                            "positions",
+                            "reward",
+                            "observation",
+                            "action_space",
+                            "rl_training_label",
+                        ],
+                    },
+                    "rollback_plan": "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only",
+                    "system_evidence_status": "review_ready_but_formal_behavior_blocked",
+                    "formal_deletion_allowed": False,
+                },
+            },
+        }
+    )
+
+    assert out is not None
+    assert out["field"] == "effective_scores"
+    assert out["apply_path"] == "bounded_responsibility_transfer"
+    assert out["apply_path_status"] == "ready_for_bounded_transfer_review"
+    assert out["request_status"] == "bounded_transfer_ready_for_review"
+    assert out["next_action"] == "review_bounded_responsibility_transfer"
+    assert out["manual_decision_required"] is True
+    assert out["path_blockers"] == []
+    assert out["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
+    assert out["bounded_transfer_review"]["formal_deletion_allowed"] is False
+    assert out["bounded_transfer_review"]["behavior_delta_scope"]["allowed_changes"] == [
+        "confidence",
+        "raw_strength",
+        "effective_selection_score",
+    ]
+    assert "orders" in out["bounded_transfer_review"]["behavior_delta_scope"]["forbidden_changes"]
+
+
 def test_build_h2_apply_request_summary_auto_enables_when_gate_and_compare_pass() -> None:
     out = build_held_action_same_direction_assist_apply_request_summary(
         held_action_same_direction_assist={

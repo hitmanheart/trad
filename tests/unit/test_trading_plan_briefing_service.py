@@ -17,6 +17,63 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _effective_scores_bounded_transfer_review_payload() -> dict:
+    return {
+        "status": "ok",
+        "field": "effective_scores",
+        "apply_path": "bounded_responsibility_transfer",
+        "apply_path_status": "ready_for_bounded_transfer_review",
+        "system_review_status": "blocked",
+        "ready_for_deletion_discussion": True,
+        "ready_for_formal_deletion": False,
+        "formal_behavior_apply_allowed": False,
+        "blocking_reason": "formal_behavior_blocked_but_bounded_transfer_review_allowed",
+        "headline": "Step C 系统级复核：effective_scores 当前为 blocked，ready_for_deletion_discussion=yes，ready_for_formal_deletion=no",
+        "hard_blockers": ["rl_closure_readiness_not_ready"],
+        "path_blockers": [],
+        "soft_warnings": [
+            "effective_scores_replacement_source_shadow_ready",
+            "effective_scores_explicit_bounded_transfer_contract_ready",
+        ],
+        "bounded_transfer_review": {
+            "owner_module": "StockSelector effective scoring + RL post-processing diagnostics",
+            "source_of_truth": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
+            "replacement_source": "effective_scores_rank_based",
+            "replacement_policy": "rank_based_effective_score_v1",
+            "behavior_delta_scope": {
+                "allowed_changes": [
+                    "confidence",
+                    "raw_strength",
+                    "effective_selection_score",
+                ],
+                "forbidden_changes": [
+                    "target_position",
+                    "action_hint",
+                    "projection",
+                    "seat_action_mode",
+                    "orders",
+                    "positions",
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "rl_training_label",
+                ],
+            },
+            "risk_bounds": [
+                "no_order_or_position_change",
+                "formal_rl_mainline_change_allowed_must_remain_false",
+                "ready_for_formal_deletion_must_remain_false",
+            ],
+            "rollback_plan": "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only",
+            "system_evidence_status": "review_ready_but_formal_behavior_blocked",
+            "manual_review_required": True,
+            "formal_deletion_allowed": False,
+            "formal_behavior_apply_allowed": False,
+            "ready_for_formal_deletion": False,
+        },
+    }
+
+
 def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
@@ -417,17 +474,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     )
     _write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "rl_step_c_effective_scores_system_review_last.json",
-        {
-            "status": "ok",
-            "field": "effective_scores",
-            "system_review_status": "blocked",
-            "ready_for_deletion_discussion": False,
-            "ready_for_formal_deletion": False,
-            "blocking_reason": "rl_closure_readiness_not_ready",
-            "headline": "Step C 系统级复核：effective_scores 当前为 blocked，ready_for_deletion_discussion=no，ready_for_formal_deletion=no",
-            "hard_blockers": ["rl_closure_readiness_not_ready"],
-            "soft_warnings": ["effective_scores_is_heavier_than_selection_scores_raw"],
-        },
+        _effective_scores_bounded_transfer_review_payload(),
     )
     _write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "rl_step_c_ranked_symbols_system_review_last.json",
@@ -643,8 +690,21 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     effective_review = out["rl_step_c_effective_scores_system_review"]
     assert effective_review["field"] == "effective_scores"
     assert effective_review["system_review_status"] == "blocked"
-    assert effective_review["soft_warnings"] == ["effective_scores_is_heavier_than_selection_scores_raw"]
-    assert out["rl_step_c_system_reviews"]["effective_scores"]["blocking_reason"] == "rl_closure_readiness_not_ready"
+    assert effective_review["apply_path"] == "bounded_responsibility_transfer"
+    assert effective_review["apply_path_status"] == "ready_for_bounded_transfer_review"
+    assert effective_review["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
+    assert effective_review["bounded_transfer_review"]["formal_deletion_allowed"] is False
+    assert effective_review["bounded_transfer_review"]["behavior_delta_scope"]["allowed_changes"] == [
+        "confidence",
+        "raw_strength",
+        "effective_selection_score",
+    ]
+    assert "orders" in effective_review["bounded_transfer_review"]["behavior_delta_scope"]["forbidden_changes"]
+    nested_effective_review = out["rl_step_c_system_reviews"]["effective_scores"]
+    assert nested_effective_review["blocking_reason"] == "formal_behavior_blocked_but_bounded_transfer_review_allowed"
+    assert nested_effective_review["bounded_transfer_review"]["rollback_plan"] == (
+        "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only"
+    )
     assert str(out["input_sources"]["rl_step_c_effective_scores_system_review"]).endswith(
         "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
     )
