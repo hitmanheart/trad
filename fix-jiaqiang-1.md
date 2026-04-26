@@ -5324,6 +5324,13 @@
     - 第 4 层 Team Gate：市场环境权重策略、席位预算、风险边界已进入只读协调；正式团队权重与席位行为变化仍未放行，`team_gate_loss` 只作为后续真钱能力修复线索。
     - 第 5 层 RL 保留边界：RL 保留 `trader_intended_target_position / urgency / trader 内局部动作 / held 微调` 等局部职责；`rl_closure_readiness.status=not_ready` 时，不得改 reward、observation、action space、serving 主线，也不得删除正式 RL 输入。
     - Step C 三字段结论：`selection_scores_raw / effective_scores / ranked_symbols` 都已进入 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup`，说明可以讨论零行为输入瘦身；但三者仍是 `ready_for_formal_deletion=false`，不得从正式 serving 删除。
+    - Step C 入场顺序核对（2026-04-26，北京时间）：
+      - 我们想做什么：先按 `8.7.2` 的 A-D 顺序确认是否允许进入 Step C，而不是因为下一张卡显示 `ready_for_zero_behavior_cleanup` 就直接删 RL 输入。
+      - 为什么要做：对炒股赚钱来说，减负顺序必须是“先让非 RL 层接稳职责，再审计 RL 少看什么”；否则会变成接手模块还没站稳，就先砍掉 RL 仍需要的候选信息，造成买卖归因更乱。
+      - 当前顺序判断：Step A 边界已写清；Step B 的第 1-4 层当前阶段只读承接卡已齐备；因此可以进入 Step C 的“输入可见性审计 / 回灌边界测试 / 零行为字段瘦身评审”，但不能进入正式字段删除、reward 调整、observation 默认变更或 serving 主线变更。
+      - 当前推荐最小动作：只推进 `selection_scores_raw` 的 Step C 复核，因为它是方案指定的第一优先字段，且属于第 1 层 selector 输入可见性与第 5 层 RL serving 边界交界；`effective_scores / ranked_symbols` 继续排在后面。
+      - 备选方案评估：暂不启动完整 `8.7.1 / 8.7.2 / 8.7.3` 重审，因为当前方案顺序本身合理，且最新读板已经能支持“只读承接地基齐备但正式减负未完成”的判断；若后续发现 Step C 仍被完整 Money Gate 永久卡死，或某字段职责承接说不清，再回到备选方案讨论是否调整顺序。
+      - 停止条件：若下一步无法证明 `selection_scores_raw` 删除/替换不改变 `signals / orders / target_position / action_hint / projection / seat_action_mode`，必须停止；若需要改变真钱行为，必须升级为 `capital_behavior_change`，不能继续走 Step C 零行为路径。
     - 当前阻断解释：`rl_closure_readiness_not_ready / promotion_recommendation_blocked / profit_path_has_dominant_loss_layers` 继续阻断正式行为放权；它们不推翻五层只读边界收口价值，但也明确说明真实 RL 减负还没完成，不应继续用 S9 或 replay 反复证明第 1 层。
     - 推荐方案（最省心）：本阶段以五层当前阶段只读边界收口为阶段点，后续继续推进 Step C 单字段输入瘦身；若要继续赚钱能力增强，单独立项 `upstream_selection_loss / team_gate_loss`，不要再混成“RL 真实减负已经完成”。
     - 备选方案（更强但更复杂）：逐层准备正式放权证据，但每一层都必须单独 compare、单独验收、单独回滚；禁止一次性宣称“RL 五层已经整体正式放权”。
