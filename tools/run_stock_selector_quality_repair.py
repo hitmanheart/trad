@@ -5058,6 +5058,59 @@ def _build_selector_quality_repair_payload_result_fields(
     }
 
 
+def _build_selector_quality_repair_payload_sections(
+    *,
+    run_id: str,
+    run_retrain: bool,
+    auto_adopt: bool,
+    report_inputs: dict[str, Any],
+    decision_context: dict[str, Any],
+    adopt_section: dict[str, Any],
+    profitability_gate: dict[str, Any] | None,
+    weekly_rollup_payload: dict[str, Any] | None,
+    factor_governance_payload: dict[str, Any] | None,
+    weak_traders: list[dict[str, Any]],
+    global_group_candidates: dict[str, list[dict[str, Any]]],
+    training_group_candidates: dict[str, list[dict[str, Any]]],
+    group_candidates: dict[str, list[dict[str, Any]]],
+    refresh_result: dict[str, Any],
+    retrain_result: dict[str, Any] | None,
+    adopt_result: dict[str, Any] | None,
+) -> dict[str, dict[str, Any]]:
+    return {
+        "header": _build_selector_quality_repair_payload_header_fields(
+            run_id=run_id,
+            run_retrain=bool(run_retrain),
+            auto_adopt=bool(auto_adopt),
+            decision_context=decision_context,
+        ),
+        "decision": _build_selector_quality_repair_payload_decision_fields(
+            report_inputs=report_inputs,
+            decision_context=decision_context,
+        ),
+        "evidence": _build_selector_quality_repair_payload_evidence_fields(
+            adopt_section=adopt_section,
+        ),
+        "status": _build_selector_quality_repair_payload_status_fields(
+            profitability_gate=profitability_gate,
+            weekly_rollup_payload=weekly_rollup_payload,
+            factor_governance_payload=factor_governance_payload,
+        ),
+        "candidates": _build_selector_quality_repair_payload_candidate_fields(
+            weak_traders=weak_traders,
+            global_group_candidates=global_group_candidates,
+            training_group_candidates=training_group_candidates,
+            group_candidates=group_candidates,
+        ),
+        "results": _build_selector_quality_repair_payload_result_fields(
+            decision_context=decision_context,
+            refresh_result=refresh_result,
+            retrain_result=retrain_result,
+            adopt_result=adopt_result,
+        ),
+    }
+
+
 def _build_selector_quality_repair_report_payload(
     *,
     run_id: str,
@@ -5077,37 +5130,31 @@ def _build_selector_quality_repair_report_payload(
     retrain_result: dict[str, Any] | None,
     adopt_result: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    sections = _build_selector_quality_repair_payload_sections(
+        run_id=run_id,
+        run_retrain=bool(run_retrain),
+        auto_adopt=bool(auto_adopt),
+        report_inputs=report_inputs,
+        decision_context=decision_context,
+        adopt_section=adopt_section,
+        profitability_gate=profitability_gate,
+        weekly_rollup_payload=weekly_rollup_payload,
+        factor_governance_payload=factor_governance_payload,
+        weak_traders=weak_traders,
+        global_group_candidates=global_group_candidates,
+        training_group_candidates=training_group_candidates,
+        group_candidates=group_candidates,
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
+        adopt_result=adopt_result,
+    )
     return {
-        **_build_selector_quality_repair_payload_header_fields(
-            run_id=run_id,
-            run_retrain=bool(run_retrain),
-            auto_adopt=bool(auto_adopt),
-            decision_context=decision_context,
-        ),
-        **_build_selector_quality_repair_payload_decision_fields(
-            report_inputs=report_inputs,
-            decision_context=decision_context,
-        ),
-        **_build_selector_quality_repair_payload_evidence_fields(
-            adopt_section=adopt_section,
-        ),
-        **_build_selector_quality_repair_payload_status_fields(
-            profitability_gate=profitability_gate,
-            weekly_rollup_payload=weekly_rollup_payload,
-            factor_governance_payload=factor_governance_payload,
-        ),
-        **_build_selector_quality_repair_payload_candidate_fields(
-            weak_traders=weak_traders,
-            global_group_candidates=global_group_candidates,
-            training_group_candidates=training_group_candidates,
-            group_candidates=group_candidates,
-        ),
-        **_build_selector_quality_repair_payload_result_fields(
-            decision_context=decision_context,
-            refresh_result=refresh_result,
-            retrain_result=retrain_result,
-            adopt_result=adopt_result,
-        ),
+        **sections["header"],
+        **sections["decision"],
+        **sections["evidence"],
+        **sections["status"],
+        **sections["candidates"],
+        **sections["results"],
     }
 
 

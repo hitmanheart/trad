@@ -2026,6 +2026,35 @@ def _build_initial_batch_results(
     }
 
 
+def _initialize_training_batch_runtime(
+    *,
+    mode: str,
+    bid: str,
+    as_of_date: str,
+    args: argparse.Namespace,
+    traders: list[str],
+    training_preflight: dict[str, Any],
+) -> dict[str, Any]:
+    out_dir = Path("runtime_data/tmp/rl_training_batch")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{bid}.json"
+    results = _build_initial_batch_results(
+        mode=str(mode),
+        bid=bid,
+        as_of_date=str(as_of_date),
+        args=args,
+        traders=traders,
+        training_preflight=training_preflight,
+        out_path=out_path,
+    )
+    results["started_at_utc"] = _utc_now_iso()
+    return {
+        "out_path": out_path,
+        "results": results,
+        "should_publish_active_training_task": not bool(args.inner_child_run),
+    }
+
+
 def _build_batch_start_receipt_payload(
     *,
     bid: str,
@@ -3973,19 +4002,17 @@ def main() -> int:
                 ),
             )
 
-            out_dir = Path("runtime_data/tmp/rl_training_batch")
-            out_dir.mkdir(parents=True, exist_ok=True)
-            out_path = out_dir / f"{bid}.json"
-            results: dict[str, Any] = _build_initial_batch_results(
+            batch_runtime = _initialize_training_batch_runtime(
                 mode=str(mode),
                 bid=bid,
                 as_of_date=str(as_of_date),
                 args=args,
                 traders=traders,
                 training_preflight=training_preflight,
-                out_path=out_path,
             )
-            should_publish_active_training_task = not bool(args.inner_child_run)
+            out_path = batch_runtime["out_path"]
+            results: dict[str, Any] = batch_runtime["results"]
+            should_publish_active_training_task = bool(batch_runtime["should_publish_active_training_task"])
 
             def _publish_active_training_task(
                 *,
@@ -4020,7 +4047,6 @@ def main() -> int:
             def _write_results() -> None:
                 _write_batch_results(results=results, out_path=out_path)
 
-            results["started_at_utc"] = _utc_now_iso()
             _write_results()
             _publish_active_training_task(
                 status="running",

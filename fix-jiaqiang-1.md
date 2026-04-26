@@ -15,9 +15,9 @@
     - 减负总顺序红线：必须先证明对应职责已被非 RL 模块稳定承接，再减少 RL 输入、输出或默认职责；禁止只做“少喂字段”就宣称减负完成。人话：先有人接班，再让 RL 少干活，不能先把 RL 的材料抽走但责任还让它背。
     - 做完如何判断：`formal_evidence_summary.responsibility_layers_completion_overview.status=complete_all_five_layers_current_phase_readonly_overview` 只能代表五层当前阶段只读边界齐备；同时必须继续看到 `formal_behavior_change_allowed=false`、`rl_overall_burden_reduction_claim_allowed=false`、Step C 中 `selection_scores_raw` 仅为 `passed_zero_behavior / ready_for_formal_deletion=true / formal_behavior_apply_allowed=false`，且 adapter 传给 RL runtime 的 `selection_scores_raw` 为空，`effective_scores / ranked_symbols` 仍为 `ready_for_formal_deletion=false`，才说明“第一项零行为输入瘦身已进正式清理，但真实 RL 主线减负未完成”。
   - 当前证据链：freshness 已对齐 registry current，`offline_eval.stale_plan_inputs=false`；`profitability_gate.status=fail` 与 `promotion_recommendation_blocked` 仍只阻断正式资金行为，不推翻五层只读职责迁移完成。
-  - 当前真钱弱点：主导损耗仍是 `upstream_selection_loss + team_gate_loss`；`execution_constraint_loss=0` 本轮仅继续观察。
+  - 当前真钱弱点：主导损耗仍可只读记录为 `upstream_selection_loss + team_gate_loss`；`execution_constraint_loss=0` 本轮仅继续观察。这些不作为当前 RL 五层职责迁移收口阻塞项。
   - 当前红线：不得改正式订单、正式仓位、正式 Team Gate 权重、正式 held 主裁决、RL reward / observation / serving 输入；`stable_exit_protection_semantics_v1` 继续保持 `research_positive / evidence_chain_blocked_upstream / research_only`。
-  - 下一步建议：推荐方案（最省心）是先修正“只读完成 ≠ 真实减负完成”的文档与读板口径，再从 `selection_scores_raw` 做 Step C 零行为输入瘦身；备选方案（更强但更复杂）是逐层准备正式放权证据，但不得一次性宣称 RL 五层整体正式放权。
+  - 下一步建议：推荐方案（最省心）是继续把主线固定为“五层矩阵先收口 + Step C 红线守护”，不优先拆 `upstream_selection_loss / team_gate_loss`；备选方案（更强但更复杂）是逐层准备正式放权证据，但不得一次性宣称 RL 五层整体正式放权。
   - 历史阶段锚点（供阶段 6 文档守卫识别，不代表最新状态）：状态：🟡 活跃方案（阶段 0–5 已完成；阶段 6 文档/边界/审批卡已完成但正式行为阻断；阶段 7 门槛/契约已完成但正式收口未做）
 
 - 本轮修订结论
@@ -2584,6 +2584,12 @@
     - 若职责承接不清，亏钱时会把选股、风格适配、posterior、Team Gate、执行门禁和 RL 局部动作混成一锅，后续修错层会直接浪费训练和回放时间，也可能把本来有用的交易动作能力削掉。
   - 做完如何判断有没有用（验收）：
     - 新窗口先看本表，再看 `responsibility_layers_completion_overview`、各层 completion 卡和 `rl_step_c_next_apply_candidate`，能一眼判断“哪层已承接、哪层只是只读地基、哪项能减输入、哪项仍冻结”。
+  - 本轮门禁分级结论（2026-04-26，北京时间，已按当前推进口径固化）：
+    - 职责迁移硬门：只看本层职责是否有人接、字段/读板是否能解释、回滚是否清楚、是否会把最终裁决回灌给 RL；不得把最终组合收益、其他层损耗或完整真钱门禁当成本层只读职责迁移硬阻断。
+    - 发布行为硬门：只有会改变订单、仓位、Team Gate 权重、H2 自动接线、H3 held 主裁决、RL reward / observation / action space / serving 主线时，才必须看 `promotion_evidence / profitability_gate / profit_path_diagnostics / formal_*_allowed` 这类真钱放行证据。
+    - 独立真钱优化：`upstream_selection_loss / team_gate_loss` 是真实赚钱弱点，但属于“票池怎么更赚钱、团队融合怎么更赚钱”的后续优化，不再作为 RL 五层当前阶段职责迁移收口硬前置。
+    - 软提醒：`promotion_recommendation_blocked / profitability_gate=fail / profit_path_has_dominant_loss_layers` 对只读职责承接、research_positive 留痕、五层当前阶段收口、`selection_scores_raw` 零行为字段瘦身只作风险提示；对真钱接线和正式行为变化才是硬阻断。
+    - 人话：五层矩阵先回答“谁接班、能不能解释、会不会乱改钱”；赚钱弱点要继续修，但不能用“这次没有马上更赚钱”否定职责迁移本身。
   - 第 1 层：上游候选池 / 角色题库
     - RL 原能力：不再让 RL 独自承担“哪些票值得看、哪类 trader 适合哪些票、优先修哪条 trader 线”的上游判断。
     - 承接模块：`StockSelector / LGBMRanker / stock_selection_quality / supervised style_fit / selector repair matrix`。
@@ -2591,6 +2597,8 @@
     - 当前可减 RL：可以继续把“选股质量解释、风格错配解释、下一条修题优先级”从 RL 职责中拆出；`selection_scores_raw` 仅允许按 Step C 走零行为输入瘦身。
     - 当前不能减 RL：不能直接删除 `effective_scores / ranked_symbols`，不能把 selector pair 结论包装成 RL 主线已放权，也不能把最终组合收益作为第 1 层职责迁移硬阻断。
     - 禁止越界：不得静默改 selector registry；不得把仓位、Team Gate、执行约束或最终收益回灌成第 1 层 hard gate；不得把 `request_status=zero_behavior_ready_for_apply` 写成“RL 整体减负完成”。
+    - 验证锚点：`responsibility_layer_1_completion`、`responsibility_layer_1_capability_handoff`、`stock_selection_quality_last`、`style_fit_shadow_report_last`、`fix_jiaqiang_stage1_rootcause_last.quality_section.upstream_selection_repair_priority`。
+    - 停止条件：若要改正式 selector registry、宣称 `formal_selector_money_improvement_confirmed=true`、删除 `effective_scores / ranked_symbols` 或用 selector 结果改变订单/仓位，必须另走第 1 层正式放权证据，不能借当前只读完成卡推进。
     - 当前状态：当前阶段职责承接和 selected repair 生产采用已完成；但“第 1 层永久完成”不成立，后续仍需继续监控 selector 生产效果和 stable/opportunistic 等未被本轮 selected pair 覆盖的路线。
   - 第 2 层：`style_fit / held_action_score`
     - RL 原能力：不再让 RL 独自承担“票是否适合某个 trader 风格、持仓动作是否可解释、held 是否可同方向辅助”的解释职责。
@@ -2599,6 +2607,8 @@
     - 当前可减 RL：风格适配和 held 解释职责可从 RL 身上拆出；RL 只允许把稳定中间证据当只读上下文讨论。
     - 当前不能减 RL：不能让 `held_action_score` 独立覆盖正式 held 主裁决，不能把 held 结果作为 RL 主训练 label，不能把 held 辅助接成 Team Gate 正式权重。
     - 禁止越界：H3 independent override 继续冻结；任何 H3 申请必须另走真钱行为变化证据，不能借第 2 层当前完成卡放行。
+    - 验证锚点：`responsibility_layer_2_completion`、`style_fit_shadow_report_last`、`held_action_score_report_last`、`held_action_formal_candidate_evidence_last`、`held_action_same_direction_assist_apply_candidate_compare_last`。
+    - 停止条件：只要 `formal_apply_candidate_allowed=false`、`promotion_recommendation_blocked` 或 H3 readiness 未放行，就不得自动接线 H2、不得申请 H3 independent override、不得把 held 结果回灌 RL label 或 Team Gate 正式权重。
     - 当前状态：第 2 层当前阶段完成；下一步若推进，只能评估 H2 稳定性或 H3 readiness，不能一步跳到独立卖买主脑。
   - 第 3 层：posterior / 仓位可信度
     - RL 原能力：不再让 RL 独自承担“哪个 trader 更可信、什么 regime 下更可信、是否值得调仓”的可信度解释职责。
@@ -2607,6 +2617,8 @@
     - 当前可减 RL：可信度解释和调仓阈值解释可从 RL 身上拆出，posterior 可以作为系统解释层和未来只读中间证据来源。
     - 当前不能减 RL：不能因为只读完成就允许正式仓位放缩；`formal_position_sizing_enforce_allowed` 仍必须跟随 `position_sizing_posterior.ready_for_governed_enforce`。
     - 禁止越界：posterior 正式 enforce 只在真钱仓位变化时作为严格门槛；Step C 字段瘦身和只读职责迁移不得被这道真钱仓位严门长期卡死。
+    - 验证锚点：`responsibility_layer_3_completion`、`position_sizing_posterior_last`、`score_return_calibration_last`、`posterior_step_c_review_ready`、`ready_for_governed_enforce`。
+    - 停止条件：只要 `ready_for_governed_enforce=false` 或 `formal_position_sizing_enforce_allowed=false`，不得改变正式仓位、资金暴露或把最终 `capital_scale_hint` 回灌给 RL；只读解释承接可继续保留。
     - 当前状态：第 3 层当前阶段完成；下一步若推进，是补强 posterior enforce 证据，不是改 RL reward / observation。
   - 第 4 层：Team Gate / 团队调权
     - RL 原能力：不再让 RL 独自承担“当前市场更该信谁、团队权重如何协调、席位预算和风险边界如何影响交易”的团队级判断。
@@ -2615,6 +2627,8 @@
     - 当前可减 RL：团队协调解释、席位预算解释、风险边界解释可从 RL 职责中拆出，最终 Team Gate 结论禁止回灌 RL。
     - 当前不能减 RL：不能让 Team Gate 正式权重 apply 或 seat budget 行为变化自动生效；不能把 `market_env_bias*` 这类解释字段未审计就升为 RL 输入。
     - 禁止越界：`formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false` 必须保留；正式 apply 必须另走长窗 compare、profit_path、promotion 和底层安全门。
+    - 验证锚点：`responsibility_layer_4_completion`、`team_gate_coordination_review_ready`、`market_env_trader_weight_policy`、`team_seat_budget`、`team_gate_long_window_compare`、`tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py`。
+    - 停止条件：只要 `formal_team_weight_change_allowed=false` 或 `formal_seat_budget_behavior_change_allowed=false`，不得改变 Team Gate 正式权重或席位预算行为；`best_single_trader` 只作事后诊断参照，不能作为团队每个窗口必须打败的硬门。
     - 当前状态：第 4 层当前阶段完成；下一步若推进，是有限行为承接或正式 apply 证据，不是用真钱最终收益否定只读职责承接。
   - 第 5 层：RL 保留层 / trader 内局部动作与 held 微调
     - RL 保留能力：`trader_intended_target_position / urgency / trader_local_action_intent / held_keep / held_reduce / held_exit / held_add`。
@@ -2623,6 +2637,8 @@
     - 当前可减 RL：只能防止 RL 重新吞回 selector、style_fit、held、posterior、Team Gate、promotion、execution gate 的最终职责；不能提前削弱其局部动作骨架。
     - 当前不能减 RL：不得删除局部动作必需的 market / holding / seat state 事实；不得把最终上游候选、最终 Team Gate、最终 promotion、最终 `capital_scale_hint`、最终执行门禁喂回 RL。
     - 禁止越界：第 5 层不是扩权卡；任何 RL 主线变更必须等第 1-4 层更稳、Step C 边界清楚、系统级证据不反对。
+    - 验证锚点：`responsibility_layer_5_completion`、`rl_closure_readiness.status=not_ready`、三张 `rl_step_c_*_system_review_last`、`tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py::test_trader_rl_serving_drops_selection_scores_raw_before_runtime_but_preserves_signal_field`。
+    - 停止条件：只要 `formal_rl_mainline_change_allowed=false` 或 `rl_closure_readiness.status=not_ready`，不得改 reward、observation、action space、serving 主线或 RL 训练 label；`selection_scores_raw.ready_for_formal_deletion=true` 只允许零行为输入瘦身。
     - 当前状态：保留边界已完成；正式 RL 主线减负尚未完成，短期仍以“守边界、防回灌、逐项字段瘦身”为主。
   - 当前总判断：
     - 第 1-5 层均已完成“当前阶段只读/边界承接卡”，但这只代表职责边界和承接地基可读。
@@ -3594,7 +3610,7 @@
 | 第 1 层 selector 票池质量 | `stock_selector_registry__global.json`、`stock_selector_factor_matrix.json`、第 1 层 capability handoff 读板 | `当前阶段只读职责迁移完成 / bounded_responsibility_transfer`；生产已有 trader 个性标签与 scope，S5/S6 stable 新标签已证伪；不代表最新 selector 已改善真钱 | 暂停近似 stable 标签题，转入维护/观察；若再做 selector，必须先有非同质化新证据 | 不因 selector 负向结果否定第 2 层 held research；不静默改正式 registry |
 | 第 2 层 style_fit / held_action_score | `style_fit` 小权重正式排序；`held_action_score` H0-H2 shadow / formal_candidate / same_direction_assist | `当前阶段只读/同方向辅助完成到 H0-H2 / H3 frozen`；`stable_exit_protection_semantics_v1` 是 `research_positive / evidence_chain_blocked_upstream / research_only` | 补厚 H2 compare 证据，继续只读/同方向辅助；不新增第二 held 主脑 | 不接管正式 held 主裁决，不进 Team Gate 正式权重，不回灌 RL label |
 | 第 3 层 posterior / 仓位可信度 | `position_sizing_posterior`、posterior 读板与 Step C 轻量复核 | `当前阶段只读职责迁移完成 / 正式 enforce 仍严控` | 继续区分“仓位主链严门”和“Step C 评审轻门” | 不把最终 `capital_scale_hint`、posterior enforce 结果回灌给 RL |
-| 第 4 层 Team Gate / 团队调权 | Team Gate 只读解释、市场环境权重策略、席位预算诊断 | `当前阶段只读职责迁移完成 / 正式权重未放行` | 后续若修真钱能力，单独立项复盘 Team Gate 为什么弱于最强单 trader；不作为五层收口硬前置 | 不改正式 Team Gate 权重，不绕过 seat / execution gate |
+| 第 4 层 Team Gate / 团队调权 | Team Gate 只读解释、市场环境权重策略、席位预算诊断 | `当前阶段只读职责迁移完成 / 正式权重未放行` | 当前只维护只读协调边界；后续若修真钱能力，单独立项复盘 Team Gate 相对 baseline / equal_weight 是否长期吃利润，以及相对 best_single 的差距是否有风险补偿；不作为五层收口硬前置 | 不改正式 Team Gate 权重，不绕过 seat / execution gate，不把 best_single 设计成硬门 |
 | 第 5 层 RL 保留层 | RL incumbent basket serving、trader 内局部动作、held 微调 | `当前阶段只读边界完成 / 正式 RL 主线未放权`；Step C 中 `selection_scores_raw.ready_for_formal_deletion=yes` 仅代表零行为字段清理通过，`effective_scores / ranked_symbols` 仍为 `no` | 继续复核 `effective_scores / ranked_symbols` 的零行为清理证据，并守住 RL 主线不放权 | 不得把 `selection_scores_raw` 的零行为 yes 包装成 RL reward / observation / serving 主线放权；不得把 H3 当已放行 |
 
 - 五层下一阶段放权条件（2026-04-25，北京时间）
@@ -3616,7 +3632,7 @@
     - 必须有足够窗口、trader 可信度、regime 条件可信度和回撤/风险边界证据；
     - 必须证明不会把最终 `capital_scale_hint` 或 posterior enforce 结论回灌给 RL 训练、reward、label 或 serving。
   - 第 4 层 Team Gate 从只读解释走向正式权重放权的条件：
-    - 必须单独完成 Team Gate 长窗 compare，证明团队权重相对 baseline / best_single 不再持续吃利润；
+    - 必须单独完成 Team Gate 长窗 compare，证明团队权重相对 baseline / equal_weight 不持续吃利润；`best_single` 只作为事后诊断参照，用来解释是否错过强势 trader，不得作为每个窗口必须打败的硬门；
     - 必须同时看 `promotion_evidence / profit_path_diagnostics / market_env_trader_weight_policy / team_seat_budget`，不能只因某个 trader 短窗强就调正式权重；
     - 必须确认 seat / execution gate 不会被绕过，且 `formal_team_weight_change_allowed=true / formal_seat_budget_behavior_change_allowed=true` 才能进入正式申请；
     - 若当前仍是 `team_gate_loss` 主导损耗，只能作为真钱能力修复项目，不能当作 RL 五层迁移未完成的否决票。
@@ -3641,9 +3657,9 @@
   - 本轮结论：H2 当前不是 held 同向辅助结构本身先失败，而是被 promotion 证据链阻断；`held_action_same_direction_assist_apply_candidate_compare` 仍为 `status=ok / system_review_status=blocked / blocking_reason=promotion_recommendation_blocked / formal_apply_candidate_allowed=false`。
   - promotion 直接证据：`promotion_evidence_last.json.profitability_gate.status=fail`，原因是 `candidate_worse_than_equal_weight: horizons=[20, 60]`；最近 4 个尾部窗口 `20d` 均值为 `-0.035510`，`60d` 均值为 `-0.063318`，说明候选链相对等权基准仍在吃利润。
   - profit path 三类真钱拖累：`team_gate_loss.metric_value=-0.039153 / status=ready`，`upstream_selection_loss.metric_value=-0.012012 / status=ready / blockers=stale_plan_inputs_detected,paper_trading_feedback_insufficient_days`，`execution_constraint_loss.metric_value=49 / status=watch`。
-  - 当前优先级：第一优先先修证据链新鲜度与 promotion 阻断解释，避免拿 stale plan 或样本缺口误判 H2；第二优先复盘 Team Gate 为什么当前窗口弱于最强单 trader；第三优先再回看 upstream selection，但不要继续重复 stable S5/S6 近似标签题；execution constraint 只作观察，不直接当主损耗修。
-  - 人话：现在要先弄清“为什么真钱证据说系统整体还不如基准”，再谈让 H2 或 RL 减负往前走；不能因为 H2 读板存在，就绕过赚钱证据链直接上真钱辅助。
-  - 下一步最小动作：沿 `promotion_evidence_last.json` 的 `profitability_gate`、`profit_path_diagnostics_last.json` 的 `team_gate_loss / upstream_selection_loss`、以及 `plan_input_consistency_window_end.stale_plan_inputs=true` 做读板一致性复核；若确认为读板/新鲜度问题，优先修证据链；若确认为真实交易能力问题，再分 Team Gate 与 selector 各自处理。
+  - 当前优先级（2026-04-26 口径修订）：本节保留为 H2 阻断历史下钻记录；当前主线不再优先拆 `upstream_selection_loss / team_gate_loss`，而是先完成 RL 五层职责迁移收口与 Step C 红线守护。
+  - 人话：真钱弱点说明以后还要修票池和团队融合，但不能拿它们卡住“谁接班、谁不能越界”的五层矩阵收口。
+  - 下一步最小动作：本阶段先看五层完成卡、`responsibility_layers_completion_overview` 与 Step C 三字段红线；等 RL 职责迁移主线收口后，再回到 `promotion_evidence / profit_path_diagnostics` 分 Team Gate 与 selector 各自处理。
   - `stale_plan_inputs=true` 生成链路定位（2026-04-25，北京时间）：`trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot` 会拿计划内 `plan_metadata.stock_selection.stock_selector_version_id` 对比当前 `runtime_data/stock_selector_registry__global.json::current.version_id`；当前 2026-04-23 正式计划仍是 `selector_opportunistic_style_horizon_weighting_v1_targeted_adopt_20260423_155725`，而 registry current 已在 2026-04-24 切到 `selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`，因此 5 个计划文件都被正确标记为 stale。
   - 计划生成侧定位：`trading_plan_generation_service_generate._load_stock_selection_plan_metadata` 优先使用 stock selection snapshot 里的 `stock_selector_version_id`，同日 `runtime_data/stock_selection_history/2026-04-23_stock_selection_by_trader.json` 本身也仍是旧 selector；所以只重放 2026-04-23 旧 snapshot 计划不会自然变成新 registry 版本。
   - 调度级联定位：同一 workflow 的 stock_selection 成功后，`scheduler_core_mixin` 会把本次 `stock_selection_snapshot_paths` 传给 `TRADER_PLAN_EXPORT` 并 `force_regenerate`；但 2026-04-24 targeted adopt 改的是 registry current，当前没有看到它自动回刷 2026-04-23 已落盘 official plans，因此当前 stale 更像“post-adopt 计划/stock_selection 未级联刷新”，不是 offline_eval 误判。
@@ -4683,25 +4699,24 @@
       - `runtime_data/profit_path_diagnostics_last.json` 当前 `execution_constraint_loss.metric_value=49`；
       - 同文件显示离线评估窗口内 `冻结席位=4`、`被挤掉 ranked symbol=49`、首要约束是 `global_risk_blocked`；
       - 这会让本来有机会赚钱的票根本进不了组合。
-  - 业务判断：
+  - 业务判断（2026-04-26 口径修订）：
     - 当前 `paper_trading_feedback_insufficient_days` 更像“样本还不够”，不是第一优先编码对象；它更多需要时间继续累积。
-    - 当前最值得优先修的是 `upstream_selection_loss`，因为它已经在 `20d/60d` 明确拖真钱层，而且是 `profitability_gate_failed` 的直接来源。
-    - `team_gate_loss` 应排第二，因为即使有强 trader（当前 `opportunistic`），团队合成后仍明显吃利润。
+    - `upstream_selection_loss / team_gate_loss` 是后续真钱能力优化线索，不作为当前 RL 五层职责迁移收口的优先任务。
+    - `team_gate_loss` 不能机械解读成“团队必须超过事后最强单 trader”；只有长期弱于 baseline / equal_weight，且没有更低回撤、换手、费用或更稳收益作为补偿时，才升级为 Team Gate 修复任务。
     - `execution_constraint_loss` 要继续盯，但它更像阶段性放大器；是否优先于 Team Gate，要看后续新窗口里 `global_risk_blocked` 是否持续出现。
-  - 推荐修复顺序：
-    - 第 1 优先：继续第 1 层 selector 主线，但先从“生产后观察 / 证据刷新”切入，确认 `stable_compounding_quality_floor_v1` 与 `explorer_repair_horizon_confirmation_v1` targeted adopt 后是否真正改善正式真钱层；
-    - 第 2 优先：复核 Team Gate / 团队调权为什么没有更偏向当前强势 trader；
+  - 推荐修复顺序（后续钱效线，不是当前主线）：
+    - 第 1 优先：等 RL 五层职责迁移收口后，再从“生产后观察 / 证据刷新”切入，确认 selector targeted adopt 后是否真正改善正式真钱层；
+    - 第 2 优先：复核 Team Gate / 团队调权是否长期弱于 baseline / equal_weight，以及弱于 best_single 时是否有风险补偿；
     - 第 3 优先：跟踪执行约束是否持续把机会票挡掉，若 `global_risk_blocked` 连续出现，再单开一条执行约束根因修线。
   - 为什么这不是边缘工作：
     - `stable_exit_protection_semantics_v1` 当前不能继续往前，不是因为 held research 没信号，而是因为正式 compare 已明确把阻断上抛到 `promotion / profit_path / execution` 层；
     - 所以先拆这三层，就是在给第 2 层和后面的 RL 五层迁移清障，不是绕路。
-  - 下一步建议：
+  - 下一步建议（2026-04-26 口径修订）：
     - 推荐方案（最省心）：
-      - 先回到第 1 层 selector 主线，但当前不再优先设计新的 `stable` 假设或复核 `explorer` 旧证据；两者已于 `2026-04-24` targeted adopt 进入生产，下一步应先刷新 / 等待 post-adopt 的 `stock_selection_quality / promotion_evidence / profit_path_diagnostics` 证据；
-      - 同时抽一张 Team Gate 调权复盘表，核对为什么没有更贴近 `opportunistic` 的强窗口；
-      - 若 post-adopt 证据仍显示 `upstream_selection_loss` 未改善，再按最新弱点 trader 重新设计下一条 selector 假设，禁止重复 `fscope_s / stable_minus_crash_tail_v2 / selector_stable_compounding_consistency_v1 / selector_explorer_repair_confirmation_v1`。
+      - 当前不启动 selector / Team Gate / execution 三条真钱修复；先完成 RL 五层职责迁移收口、Step C 红线守护和文档读板一致性。
+      - 钱效修复只登记为后续工作，避免再次把真钱弱点当成五层迁移前置。
     - 备选方案（更强但更复杂）：
-      - 直接补一套 `team_gate_loss + execution_constraint_loss` 联合复盘，把 `2026-04-20` 这类 `global_risk_blocked` 全冻结窗口拆到 seat / constraint / dropped symbols 明细，再判断是否值得先修执行门。
+      - 等五层矩阵收口后，再补 `team_gate_loss + execution_constraint_loss` 联合复盘，把 `global_risk_blocked` 全冻结窗口拆到 seat / constraint / dropped symbols 明细，再判断是否值得先修执行门。
 
 - Team Gate 调权复盘与执行约束联合结论（2026-04-24，北京时间）
   - 我们想做什么（目标）：
@@ -4709,7 +4724,7 @@
   - 为什么要做（贴近赚钱）：
     - 如果只是看到 `opportunistic` 赚钱就直接提高正式权重，最直接风险是把一个短窗口强势样本当成长期规律；如果忽略执行约束，又会误以为“团队没选对人”，实际可能是“风险门和席位冻结让好票根本买不进”。
   - 做完如何判断有没有用（可执行验收）：
-    - 看 `profit_path_diagnostics_last.json` 中 `team_minus_best_single_total_return` 是否继续为负；
+    - 看 `profit_path_diagnostics_last.json` 中 `team_minus_best_single_total_return` 是否长期为负，并同时看回撤、换手、费用和执行冻结是否解释这段差距；
     - 看 `seat_capacity_pressure.team_budget_summary.frozen_seat_count / top_constraints` 是否仍显示全席位冻结；
     - 看后续 post-adopt selector 证据刷新后，`upstream_selection_loss / team_gate_loss / execution_constraint_loss` 是否同步下降。
   - 本轮检索关键词：
@@ -4735,7 +4750,7 @@
   - 架构结论：
     - 当前结构：Team Gate 已有只读调权证据、arbitration weight 快照、profit path 损耗读板和 seat capacity 压力读板；
     - 目标结构：先把 Team Gate 损耗与执行约束放在同一张复盘里判断，不新建第二套权重中心，不改正式 Team Gate 权重；
-    - 迁移动线：先刷新 post-adopt selector 证据，再复核 `2026-04-20` 是否仍是全席位 `global_risk_blocked`；若连续窗口仍显示 `team_minus_best_single<0` 且非执行冻结导致，再设计 Team Gate 调权假设。
+    - 迁移动线：本节作为后续钱效线记录；当前不抢占 RL 五层收口主线。等职责迁移收口后，再刷新 post-adopt selector 证据并复核 `global_risk_blocked`；若连续窗口相对 baseline / equal_weight 仍吃利润，且相对 best_single 的差距无回撤/换手/费用补偿，再设计 Team Gate 调权假设。
   - 军师结论：
     - 是否支持当前直接偏向 `opportunistic`：不支持；
     - 主要支持点：`opportunistic` 在当前窗口确实是最强单 trader，收益 `0.037426` 明显高于 team/default；
@@ -4771,7 +4786,7 @@
     - 但推荐方案不足以解释全部真钱损耗，因为 `execution_constraint_loss` 同时为 `49`，且全席位被 `global_risk_blocked` 冻结；
     - 因此已进入备选方案的轻量结论：下一步要联合看 `team_gate_loss + execution_constraint_loss`，而不是只调权。
   - 下一步建议：
-    - 推荐方案（最省心）：先刷新 / 等待 post-adopt selector 证据，再重刷 `profit_path_diagnostics`；如果 `global_risk_blocked` 消失但 `team_minus_best_single_total_return` 仍持续为负，再立项 Team Gate 调权假设；
+    - 推荐方案（最省心）：当前先回到 RL 五层职责迁移收口；等主线完成后，再刷新 / 等待 post-adopt selector 证据并重刷 `profit_path_diagnostics`；如果 `global_risk_blocked` 消失但团队相对 baseline / equal_weight 仍持续为负，且弱于 best_single 无风险补偿，再立项 Team Gate 调权假设；
     - 备选方案（更强但更复杂）：直接做 `2026-04-20` 的 `global_risk_blocked` 联合下钻，按 trader 拆 `dropped_ranked_symbols_sample / constraints_applied / approved_buying_power`，确认到底是风险硬门、席位账本缺口，还是主题拥挤导致机会票进不了组合。
   - 停止条件：
     - 若只有单窗口 `opportunistic` 强，但没有连续窗口证据，禁止改正式 Team Gate 权重；
@@ -5012,8 +5027,8 @@
     - 当前结构：freshness 只负责发现旧证据，offline_eval / promotion / profit_path 仍需要手动或调度分别刷新；
     - 目标结构：先保留只读 freshness，等确认 scheduler 超时根因后，再考虑“offline_eval 成功后自动补刷下游 + 最后自动复查 freshness”；
     - 迁移动线：先用 freshness 定位刷新顺序，再修主线真钱弱点；若人工刷新仍频繁，单独立项自动级联，不和 selector / Team Gate 修复混在一起。
-  - 下一步建议：
-    - 推荐方案（最省心）：回到主线真钱弱点，优先分析 `upstream_selection_loss=-0.012012`，确认 stable/explorer post-adopt 后为何仍输给 equal-weight，再决定是否需要新的 selector 假设；
+  - 下一步建议（2026-04-26 口径修订）：
+    - 推荐方案（最省心）：当前回到 RL 五层职责迁移收口，不优先分析 `upstream_selection_loss=-0.012012`；等五层矩阵与 Step C 红线收口后，再确认 stable/explorer post-adopt 后为何仍输给 equal-weight，并决定是否需要新的 selector 假设；
     - 备选方案（更强但更复杂）：并行立项调度级自动级联，但只做“offline_eval 成功后触发 promotion/profit_path/freshness”的最小闭环，先不加正式硬门禁。
   - 停止条件：
     - 不应把 freshness 做成“自动万能修复器”；它只负责发现旧证据和刷新顺序；
@@ -5362,11 +5377,11 @@
     - 总览结论：`complete_all_five_layers_current_phase_readonly_overview` 可以作为本阶段主线收口结论；这不是 `formal_behavior_change_allowed=true`，也不是 `rl_overall_burden_reduction_claim_allowed=true`；
     - 继续冻结红线：`formal_capital_action_allowed=false`、`formal_selector_registry_change_allowed=false`、`formal_team_weight_change_allowed=false`、`formal_holding_decision_override_allowed=false`、`formal_rl_mainline_change_allowed=false`；
     - 钱效现状：`profitability_gate.status=fail` 与 `promotion_recommendation_blocked` 仍说明正式资金动作不能放行；这会阻断 adopt / capital behavior change，但不推翻五层只读职责迁移完成；
-    - 主导真钱弱点：当前仍是 `upstream_selection_loss + team_gate_loss`；执行约束本轮 `execution_constraint_loss=0`，只继续观察；
+    - 主导真钱弱点：当前仍可只读记录为 `upstream_selection_loss + team_gate_loss`；执行约束本轮 `execution_constraint_loss=0`，只继续观察；这些是后续真钱能力优化线索，不作为五层矩阵当前阶段收口的阻塞项。
     - 对 stable selector 的处理：S5/S6 已证伪，后续不再把“继续造 stable 近似标签”作为主线默认下一步；若将来重启 stable，必须先有非同质化证据；
     - 对 `stable_exit_protection_semantics_v1` 的处理：继续保持 `research_positive / evidence_chain_blocked_upstream / research_only`，不得写成 `do_not_adopt`，也不得升格为第 5 层正式 held 主裁决；
-    - 推荐方案（最省心）：把本阶段标为“五层当前阶段只读边界与承接地基完成，真实 RL 减负未完成”，下一步转入 Step C 输入瘦身、红线守护和必要的真钱弱点独立立项；
-    - 备选方案（更强但更复杂）：单独开启 `upstream_selection_loss / team_gate_loss` 钱效修复项目，但它属于赚钱能力增强，不再作为本阶段 RL 五层职责迁移收口的硬前置；
+    - 推荐方案（最省心）：把本阶段标为“五层当前阶段只读边界与承接地基完成，真实 RL 减负未完成”，下一步继续收口五层矩阵、Step C 输入瘦身边界和红线守护；暂不优先拆 `upstream_selection_loss / team_gate_loss`。
+    - 备选方案（更强但更复杂）：仅登记 `upstream_selection_loss / team_gate_loss` 为后续钱效修复项目；它属于赚钱能力增强，不再作为本阶段 RL 五层职责迁移收口的硬前置，也不抢占当前主线。
     - 停止条件：若下一步要改订单、仓位、Team Gate 权重、held H3 override、RL reward / observation / serving 输入，必须另立正式行为变更任务并重新跑对应 Money Gate（真钱门禁，人话：影响资金动作前必须证明不会伤钱）。
   - 五层未来正式放权证据清单（2026-04-25，北京时间）：
     - 我们想做什么：把“当前阶段已收口”和“未来若要正式放权还差什么”拆开写清，避免后续把只读完成误解成真钱主链已经接管；
@@ -5375,10 +5390,10 @@
     - 第 1 层 selector 放权还差：需要新的 paired-control（配对对照，人话：同一批考题只改一个变量）证明目标 trader 钱效材料性正向、非目标 trader 未被带坏、`selector_money_first_v2` 通过、registry / manifest / factor matrix / history 可回滚，且 post-adopt freshness 已证明正式计划吃到同一版；
     - 第 2 层 H2 held 辅助放权还差：`held_action_same_direction_assist_apply_candidate_compare.system_review_status` 必须不再是 `blocked`，`blocking_reason` 不能再是 `promotion_recommendation_blocked`，且 `formal_apply_candidate_allowed=true` 只能申请 H2 同方向辅助；H3 independent override 仍必须另跑重大行为变更；
     - 第 3 层 posterior 仓位放权还差：若只做 Step C 评审，看 `posterior_step_c_review_ready` 即可；若要真钱仓位 enforce，必须 `position_sizing_posterior.ready_for_governed_enforce=true`，并补足窗口、trader 可信度、regime 可信度、回撤和风险边界证据；
-    - 第 4 层 Team Gate 放权还差：必须有长窗 compare 证明 Team Gate 相对 baseline / best_single 不再持续吃利润，同时 `formal_team_weight_change_allowed=true` 与 `formal_seat_budget_behavior_change_allowed=true`；当前 `team_gate_loss` 只能作为真钱能力修复线索，不是本阶段五层迁移失败票；
+    - 第 4 层 Team Gate 放权还差：必须有长窗 compare 证明 Team Gate 相对 baseline / equal_weight 至少不持续吃利润，并说明相对 `best_single` 的差距是否有更低回撤、更低换手、更稳收益等风险补偿；`best_single` 只能作为只读诊断参照，不得设计成“团队每个窗口必须超过事后最强单 trader”的硬门槛。同时 `formal_team_weight_change_allowed=true` 与 `formal_seat_budget_behavior_change_allowed=true` 仍是正式放权条件；当前 `team_gate_loss` 只能作为真钱能力修复线索，不是本阶段五层迁移失败票。
     - 第 5 层 RL 主线放权还差：必须 `rl_closure_readiness.status` 从 `not_ready` 变为允许，`formal_rl_mainline_change_allowed=true`，且 `selection_scores_raw / effective_scores / ranked_symbols` 等 Step C 字段逐项达到 `ready_for_formal_deletion=true` 后，才允许讨论删除正式 RL serving 输入；
     - 全局红线：任何会改变订单、仓位、Team Gate 权重、held 主裁决、RL reward / observation / serving 输入的动作，都必须按 `capital_behavior_change` 重新立项、重新跑正式证据链、保留回滚方案；
-    - 推荐方案（最省心）：本阶段到此收口，后续只维护红线和读板一致性；若要继续推进赚钱能力，优先把 `upstream_selection_loss / team_gate_loss` 独立为钱效修复项目；
+    - 推荐方案（最省心）：本阶段到此收口，后续只维护五层矩阵、Step C 红线和读板一致性；`upstream_selection_loss / team_gate_loss` 仅登记为后续钱效修复项目，不作为当前下一步。
     - 备选方案（更强但更复杂）：逐层启动正式放权准备，但每一层都必须单独立项、单独 compare、单独验收，不得一次性宣称 RL 五层职责迁移已整体正式放权。
   - H2 阻断解释收口（2026-04-25，北京时间）：
     - 我们想做什么：解释第 2 层 `held_action_score` 为什么已经完成 H0-H2 只读/同方向辅助读板，却仍不能进入正式 H2 自动接线或 H3 held 主裁决；
@@ -5390,21 +5405,22 @@
     - profit path 证据：`profit_path_diagnostics_last.json::window_end=2026-04-23` 当前 `upstream_selection_loss.metric_value=-0.012541 / status=ready`、`team_gate_loss.metric_value=-0.039153 / status=ready`、`execution_constraint_loss.metric_value=0 / status=watch`；主损耗仍更像票池与团队调权，不是执行约束；
     - freshness 排除项：`evidence_chain_freshness_last.json.status=ok / post_adopt_freshness.status=aligned_with_registry_current`，`trading_plan_offline_eval_last.json::stale_plan_inputs=false`；因此本轮不能再把 H2 阻断解释成旧的 selector 版本没刷新；
     - paper 样本边界：`paper_trading_feedback_last.json` 当前 `portfolio_days=4`，这会让 promotion 继续保持 `pending_review`；它是正式资金行为谨慎原因，但不是否定 H2 只读职责迁移的证据；
-    - 归因结论：H2 当前处于 `readable_and_structurally_ready_but_system_blocked`，下一步不应重写 held 主脑，也不应推进 H3；真正需要另立项的是 `upstream_selection_loss / team_gate_loss` 钱效修复，或等待 paper 样本继续累积后再重看 promotion；
+    - 归因结论：H2 当前处于 `readable_and_structurally_ready_but_system_blocked`，下一步不应重写 held 主脑，也不应推进 H3；当前主线仍先收口 RL 五层职责矩阵，`upstream_selection_loss / team_gate_loss` 只登记为后续钱效修复线，或等待 paper 样本继续累积后再重看 promotion。
     - 停止条件：只要 `promotion_recommendation_blocked` 未解除，`formal_apply_candidate_allowed=false` 未改变，就不得自动接线 H2、不得申请 H3 independent override、不得把 `stable_exit_protection_semantics_v1` 包装成第 5 层正式 held 主裁决。
-  - 真钱能力修复子项：`upstream_selection_loss / team_gate_loss`（2026-04-25，北京时间）：
-    - 我们想做什么：继续留在 `fix-jiaqiang-1` 主线内，把 `upstream_selection_loss / team_gate_loss` 标成独立真钱能力修复子项，而不是继续写成 RL 五层当前阶段未完成；
-    - 为什么要做：对炒股赚钱来说，这两个损耗是真问题，但它们解决的是“票池和团队融合怎么更赚钱”，不是“RL 五层只读职责迁移是否已经收口”；混在一起会让 RL 迁移长期被选股或 Team Gate 调参卡住；
-    - 做完如何判断：后续新窗口应先看 `profit_path_diagnostics_last.json::aggregate.upstream_selection_loss / team_gate_loss` 与 `promotion_evidence_last.json`，而不是回头重写 held 主脑、删除 RL serving 输入或改正式 Team Gate 权重；
+  - 后续真钱能力修复登记项：`upstream_selection_loss / team_gate_loss`（2026-04-25，北京时间，2026-04-26 优先级修订）：
+    - 我们想做什么：只把 `upstream_selection_loss / team_gate_loss` 登记为 RL 五层收口之后的独立真钱能力修复线；当前不优先拆解、不抢占“五层矩阵先收口”的主线。
+    - 为什么要做：对炒股赚钱来说，这两个损耗是真问题，但它们解决的是“票池和团队融合怎么更赚钱”，不是“RL 五层只读职责迁移是否已经收口”；混在一起会让 RL 迁移长期被选股或 Team Gate 调参卡住。
+    - 做完如何判断：本阶段新窗口应先看五层完成卡、`responsibility_layers_completion_overview` 和 Step C 红线；等五层职责迁移收口后，才回到 `profit_path_diagnostics_last.json::aggregate.upstream_selection_loss / team_gate_loss` 与 `promotion_evidence_last.json` 做真钱能力优化。
     - 当前证据：`profit_path_diagnostics_last.json::window_end=2026-04-23`，`upstream_selection_loss.metric_value=-0.012541 / status=ready`，`team_gate_loss.metric_value=-0.039153 / status=ready`，`execution_constraint_loss.metric_value=0 / status=watch`；
     - 当前资金门：`promotion_evidence_last.json` 仍为 `recommendation.status=pending_review / decision=propose_pause_and_investigate / reason=paper_trading_feedback_insufficient_days / formal_capital_action_allowed=false`，`profitability_gate.status=fail / reason=candidate_worse_than_equal_weight: horizons=[20, 60]`；
     - 与 RL 五层迁移的关系：RL 五层可以优先完成“当前阶段只读职责迁移 + 红线守护 + 未来放权条件”这一层级；但不能优先强行完成“正式行为放权”，因为订单、仓位、Team Gate 权重、H3 held override、RL serving 输入删除都仍需要对应层证据；
-    - 正式行为放权证据怎么补：订单/仓位类放权必须先有 `offline_eval / promotion_evidence / profit_path_diagnostics` 同窗口不反对，再由对应层的 `formal_*_allowed=true` 放行；Team Gate 权重必须补长窗 compare 证明 `team_minus_best_single_total_return` 不再持续为负；H3 held override 必须先让 H2 compare 解除 `promotion_recommendation_blocked`，再走 H3 readiness、Team Gate held shadow、隔离 compare 和人工审批；RL reward / observation / action space / serving 主线行为变更必须让 `rl_closure_readiness` 允许；但 Step C 的 `readonly_or_zero_behavior` 输入瘦身应先看职责是否已由外部模块接住、正式交易骨架是否不变、回滚是否明确，不应被完整赚钱门一票否决；
+    - 正式行为放权证据怎么补：订单/仓位类放权必须先有 `offline_eval / promotion_evidence / profit_path_diagnostics` 同窗口不反对，再由对应层的 `formal_*_allowed=true` 放行；Team Gate 权重必须补长窗 compare，优先证明相对 baseline / equal_weight 不持续吃利润，并解释相对 `best_single` 的差距是否有风险补偿，禁止把“每次超过事后最强单 trader”设计成硬门；H3 held override 必须先让 H2 compare 解除 `promotion_recommendation_blocked`，再走 H3 readiness、Team Gate held shadow、隔离 compare 和人工审批；RL reward / observation / action space / serving 主线行为变更必须让 `rl_closure_readiness` 允许；但 Step C 的 `readonly_or_zero_behavior` 输入瘦身应先看职责是否已由外部模块接住、正式交易骨架是否不变、回滚是否明确，不应被完整赚钱门一票否决。
     - 当前专项状态：`registered_not_started`；已登记为真钱能力修复子项，当前只允许只读拆解与方案设计，尚未进入 selector registry 变更、Team Gate 正式调权、订单/仓位行为变更或 H2/H3 放权；
-    - `best_single` 人话解释：`best_single_trader` 是同一个评估窗口里单个 trader 中收益表现最好的那一个，用来回答“团队融合结果有没有比最强单人更好”；当前 `2026-04-23` 窗口中 `best_single_trader.role=stable / total_return=0.038138`，而 `default/team.total_return=-0.001015`，所以 `team_minus_best_single_total_return=-0.039153`，这就是 `team_gate_loss` 的直接含义；
-    - 推荐推进顺序：先保持 RL 五层当前阶段收口结论不变，再只读拆解 `upstream_selection_loss` 是哪些 trader / horizon / 前排候选拖累，随后只读复盘 `team_gate_loss` 为什么团队组合弱于 best_single；
+    - `best_single` 人话解释：`best_single_trader` 是同一个评估窗口里单个 trader 中收益表现最好的那一个，属于事后参照，用来提醒“团队融合是否错过了某个阶段明显更强的 trader”；它不是硬门槛，不能要求团队每个窗口都超过事后冠军。当前 `2026-04-23` 窗口中 `best_single_trader.role=stable / total_return=0.038138`，而 `default/team.total_return=-0.001015`，所以 `team_minus_best_single_total_return=-0.039153`，只能说明本窗口存在 team_value_add 诊断压力。
+    - Team Gate 合理读法：优先看团队是否相对 baseline / equal_weight 长期不吃利润，再看回撤、换手、费用和收益稳定性；若收益低于 best_single 但明显降低回撤或换手，可记录为合理风险补偿，不得一票否决。
+    - 推荐推进顺序：先完成 RL 五层当前阶段收口结论；等职责迁移主线完成后，再只读拆解 `upstream_selection_loss` 是哪些 trader / horizon / 前排候选拖累，随后只读复盘 `team_gate_loss` 是否属于长期无补偿的团队融合损耗。
     - 禁止越界：本子项不授权改正式 selector registry、不授权改正式 Team Gate 权重、不授权改订单或仓位、不授权推进 H2 自动接线或 H3 independent override；
-    - 验收口径：若后续修复有效，应看到 `upstream_selection_loss` 与 `team_gate_loss` 在同窗口或后续窗口收敛，并且 `promotion_evidence` 不再继续因候选弱于等权或样本不足而阻断；否则只记录为真钱能力弱点仍待修，不回滚五层当前阶段收口结论。
+    - 验收口径：若后续修复有效，应看到 `upstream_selection_loss` 与 `team_gate_loss` 在同窗口或后续窗口收敛，且 Team Gate 不靠明显更高换手、费用或更大回撤换表面收益；否则只记录为真钱能力弱点仍待修，不回滚五层当前阶段收口结论。
   - 第 5 层 `rl_closure_readiness / Step C` 证据补齐规划（2026-04-25，北京时间）：
     - 我们想做什么：继续优先推进 RL 五层迁移的后续工作，把第 5 层从“边界已写清”推进到“知道每个正式放权缺什么证据”；当前只允许 `selection_scores_raw` 走零行为字段清理，仍不删除 `effective_scores / ranked_symbols`，也不放权 RL serving 主线；
     - 为什么要做：对炒股赚钱来说，减少 RL 输入和职责负担必须先证明不会误伤正式交易骨架；如果 `selection_scores_raw / effective_scores / ranked_symbols` 删错，RL 看到的候选信息可能变形，最终影响买什么、买多少和是否继续持有；
@@ -5466,13 +5482,13 @@
       - 第 1 层 selector 承接判断：只读承接可用但未到“完全稳定”；证据为 `responsibility_layer_1_completion.status=complete_readonly_selector_responsibility_strict_money_split`、`stock_selection_quality_trader_count=4`、`style_fit_loaded_trader_count=4`，但 `style_fit_mismatch_trader_count=1` 且 `formal_selector_money_improvement_confirmed=false`。门禁语义：这些指标不阻断第 1 层当前阶段只读承接，也不否定 S7 targeted adopt；只阻断“继续据此删除更重 RL 输入、宣称 selector 钱效稳定改善、或把第 1 层包装成正式资金放权”。
       - 第 2 层 style_fit / held_action_score 承接判断：H0-H2 结构承接可读，`promotion_recommendation_blocked` 不应阻断第 2 层当前阶段完成；证据为 `responsibility_layer_2_completion.status=complete_h0_to_h2_readonly_assist_h3_frozen`。门禁语义：`held_action_same_direction_assist_gate.status=blocked_pending_system_review / blocking_reason=promotion_recommendation_blocked` 是 H2 自动接线、H3 independent override、正式 held 主裁决的发布级阻断，不是 H0-H2 只读/结构承接的硬阻断；因此方案表述应改为“结构承接已稳，真钱自动接线未放行”，不得写成“正式 held 行为未接稳”来否定本层承接。
       - 第 2 层 H2 compare 读板噪音修正：`runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json` 已存在且为 `system_review_status=blocked / blocking_reason=promotion_recommendation_blocked`，因此总 gate 不应再把它附加写成 `same_direction_assist_compare_not_run`。当前修订为：compare 缺失才写 `same_direction_assist_compare_not_run`；compare 已存在但未通过时写 `same_direction_assist_compare_not_passed`，并保留 `promotion_recommendation_blocked / profit_path_has_dominant_loss_layers` 等真实上游原因。人话：已经跑过但系统不让上车，不能误导后续继续重复跑同一张 compare。
-      - 第 2 层 H2 阻断归因字段：`held_action_same_direction_assist_gate.blocking_attribution` 只读透出 `dominant_loss_layers` 与 `loss_layer_attribution`，当前应指向 `upstream_selection_loss` 和 `team_gate_loss`，并写明它只阻断 H2 自动接线、H3 independent override 与正式 held 主裁决，不阻断第 2 层当前阶段只读完成、research_positive 留痕或五层当前阶段总览。人话：读板要告诉人“主要亏在票池弱和团队调权弱”，但不能因为解释清楚了就自动拿真钱上车。
+      - 第 2 层 H2 阻断归因字段：`held_action_same_direction_assist_gate.blocking_attribution` 只读透出 `dominant_loss_layers` 与 `loss_layer_attribution`，当前可指向 `upstream_selection_loss` 和 `team_gate_loss`，并写明它只阻断 H2 自动接线、H3 independent override 与正式 held 主裁决，不阻断第 2 层当前阶段只读完成、research_positive 留痕或五层当前阶段总览。人话：读板要告诉人“票池和团队融合仍有赚钱压力”，但不能因为解释清楚了就自动拿真钱上车，也不能把它当成五层迁移未完成。
       - 第 3 层 posterior 承接判断：只读可信度承接稳定，真钱仓位 enforce 未放行；证据为 `posterior_step_c_review_ready=true / trader_credibility_status=ready / traders_ready_count=4 / windows_used=13`，但 `ready_for_governed_enforce=false / formal_position_sizing_enforce_allowed=false`。门禁语义：它不阻断 posterior 解释/可信度读板承接，只阻断正式仓位缩放、资金暴露变化和以 posterior 为理由继续削 RL 主线职责。
       - 第 4 层 Team Gate 承接判断：只读团队协调承接可用，风险硬线未知只作为只读软提醒；证据为 `team_gate_coordination_review_ready=true / policy_status=ok / seat_budget_status=success / formal_team_weight_change_allowed=false`，且 `risk_hard_limits_status=unknown`。门禁语义：它不阻断第 4 层只读承接完成，但会阻断真钱团队权重、席位预算行为变化和任何绕过 seat / execution gate 的正式接线。
       - 第 5 层 RL 保留边界判断：保留职责边界稳定，但 RL 主线减负未放行；证据为 `responsibility_layer_5_completion.status=complete_rl_retention_boundary_readonly`、`retained_responsibilities` 仍含 trader 内局部动作和 held 微调，且 `rl_closure_status=not_ready / formal_rl_mainline_change_allowed=false`。门禁语义：它硬阻断 reward / observation / action space / serving 主线行为变更；但不应阻断 `selection_scores_raw` 这类已证明零行为的单字段清理。
       - 阻断分级总评：第 1-5 层的“阻断原因”应按影响面分级使用，不能一律当硬门禁。`promotion_recommendation_blocked` 是赚钱健康与发布级接线的强提醒/发布阻断：对 `capital_behavior_change`、H2 自动接线、H3、正式 held 主裁决是硬阻；对只读职责承接、research_positive 留痕、五层当前阶段收口、`selection_scores_raw` 零行为字段清理不是硬阻。人话：它是在说“别自动拿真钱上车”，不是说“这层没人接班”。
       - 当前总体结论：五层“只读承接地基”可读，但只有 `selection_scores_raw` 完成零行为输入瘦身；不得继续删除 `effective_scores / ranked_symbols`，也不得减少 RL 输出职责或改 RL 主线。
-      - 下一步推荐：先补第 1 层 selector 钱效/风格承接稳定性和第 2 层 H2 promotion 阻断解释，再决定是否重开 `effective_scores`；不建议现在继续 Step C 删除。
+      - 下一步推荐：不再把第 1 层 selector 钱效改善、第 2 层 H2 promotion 阻断解除、`upstream_selection_loss / team_gate_loss` 收敛作为五层当前阶段收口前置；推荐当前只推进“五层矩阵先收口 + Step C 红线守护”，真钱能力修复仅登记为后续独立工作，不作为当前下一步。
     - Step C 入场顺序核对（2026-04-26，北京时间）：
       - 我们想做什么：先按 `8.7.2` 的 A-D 顺序确认是否允许进入 Step C，而不是因为下一张卡显示 `ready_for_zero_behavior_cleanup` 就直接删 RL 输入。
       - 为什么要做：对炒股赚钱来说，减负顺序必须是“先让非 RL 层接稳职责，再审计 RL 少看什么”；否则会变成接手模块还没站稳，就先砍掉 RL 仍需要的候选信息，造成买卖归因更乱。
@@ -5481,7 +5497,7 @@
       - 备选方案评估：暂不启动完整 `8.7.1 / 8.7.2 / 8.7.3` 重审，因为当前方案顺序本身合理，且最新读板已经能支持“只读承接地基齐备但正式减负未完成”的判断；若后续发现 Step C 仍被完整 Money Gate 永久卡死，或某字段职责承接说不清，再回到备选方案讨论是否调整顺序。
       - 停止条件：若下一步无法证明 `selection_scores_raw` 删除/替换不改变 `signals / orders / target_position / action_hint / projection / seat_action_mode`，必须停止；若需要改变真钱行为，必须升级为 `capital_behavior_change`，不能继续走 Step C 零行为路径。
     - 当前阻断解释：`rl_closure_readiness_not_ready / promotion_recommendation_blocked / profit_path_has_dominant_loss_layers` 继续阻断正式行为放权；它们不推翻五层只读边界收口价值，但也明确说明真实 RL 减负还没完成，不应继续用 S9 或 replay 反复证明第 1 层。
-    - 推荐方案（最省心）：本阶段以五层当前阶段只读边界收口为阶段点，后续先做对应职责承接稳定性评估，再决定是否继续 Step C 单字段输入瘦身；若要继续赚钱能力增强，单独立项 `upstream_selection_loss / team_gate_loss`，不要再混成“RL 真实减负已经完成”。
+    - 推荐方案（最省心）：本阶段以五层当前阶段只读边界收口为阶段点，后续先做对应职责承接稳定性评估，再决定是否继续 Step C 单字段输入瘦身；`upstream_selection_loss / team_gate_loss` 只登记为后续钱效修复，不在当前主线优先推进，也不要再混成“RL 真实减负已经完成”。
     - 备选方案（更强但更复杂）：逐层准备正式放权证据，但每一层都必须单独 compare、单独验收、单独回滚；禁止一次性宣称“RL 五层已经整体正式放权”。
     - 停止条件：只要对应字段 `ready_for_formal_deletion=false`、`formal_behavior_apply_allowed=false` 或 `formal_*_change_allowed=false` 仍存在，就不得改订单、仓位、Team Gate 权重、held 主裁决、RL reward / observation / action space / serving 主线；`selection_scores_raw.ready_for_formal_deletion=true` 只允许零行为字段清理。
     - 聚合读板收尾修复（2026-04-26，北京时间）：已补 `trading_plan_brief_last.json.rl_step_c_ranked_symbols_system_review` 与 `review_case_pack_last.json.governance_summary.rl_step_c_ranked_symbols_system_review` 顶层兼容字段；三张 Step C 卡现在同时存在于顶层字段与 `rl_step_c_system_reviews.{selection_scores_raw,effective_scores,ranked_symbols}` 嵌套字段。人话：以后不用记住只去嵌套表里找第三张卡，正式简报和复盘包都能一眼看到三张卡。

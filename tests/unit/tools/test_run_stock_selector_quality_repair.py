@@ -136,6 +136,69 @@ def _priority_repair_matrix(
     }
 
 
+def _build_priority_repair_scope_delta_plan(
+    repair_tool,
+    *,
+    runtime_dir: Path,
+    trader_type: str,
+    as_of_date: str,
+    rootcause_weighted_top10_avg_return: float,
+    rootcause_reason: str,
+    baseline_returns: dict[str, float],
+    candidate_returns: dict[str, float],
+    candidate_run_id: str,
+    baseline_run_id: str,
+    paired_control_run_id: str,
+    feature_scope_experiment: str,
+    paired_control_role: str,
+) -> dict[str, Any]:
+    rootcause_payload = _write_priority_rootcause(
+        runtime_dir,
+        trader_type=trader_type,
+        weighted_top10_avg_return=rootcause_weighted_top10_avg_return,
+        reason=rootcause_reason,
+    )
+    baseline_quality_path = _write_quality_history(
+        runtime_dir,
+        f"{baseline_run_id}.json",
+        trader_type=trader_type,
+        returns=baseline_returns,
+    )
+    candidate_quality_path = _write_quality_history(
+        runtime_dir,
+        f"{candidate_run_id}.json",
+        trader_type=trader_type,
+        returns=candidate_returns,
+    )
+    candidate_record = _paired_quality_record(
+        run_id=candidate_run_id,
+        feature_scope_experiment=feature_scope_experiment,
+        paired_control_run_id=paired_control_run_id,
+        paired_control_role=paired_control_role,
+        trader_type=trader_type,
+        quality_history_path=candidate_quality_path,
+    )
+    matrix = _priority_repair_matrix(
+        trader_type=trader_type,
+        pending=[candidate_record],
+        records=[
+            _paired_quality_record(
+                run_id=baseline_run_id,
+                paired_control_run_id=paired_control_run_id,
+                paired_control_role="baseline_shared",
+                quality_history_path=baseline_quality_path,
+            ),
+            candidate_record,
+        ],
+    )
+    return repair_tool._build_priority_repair_plan(
+        runtime_dir=runtime_dir,
+        as_of_date=as_of_date,
+        rootcause_payload=rootcause_payload,
+        factor_matrix_payload=matrix,
+    )
+
+
 def _prepare_selector_repair_runtime(
     tmp_path: Path,
     *,
@@ -516,51 +579,20 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir = tmp_path / "runtime_data"
-    rootcause_payload = _write_priority_rootcause(
-        runtime_dir,
+    plan = _build_priority_repair_scope_delta_plan(
+        repair_tool,
+        runtime_dir=runtime_dir,
         trader_type="explorer",
-        weighted_top10_avg_return=-0.06,
-        reason="explorer 拖累 tail",
-    )
-    baseline_quality_path = _write_quality_history(
-        runtime_dir,
-        "baseline.json",
-        trader_type="explorer",
-        returns={"5d": 0.01, "10d": -0.01, "20d": -0.02, "60d": -0.03},
-    )
-    candidate_quality_path = _write_quality_history(
-        runtime_dir,
-        "candidate.json",
-        trader_type="explorer",
-        returns={"5d": -0.01, "10d": -0.03, "20d": -0.04, "60d": -0.05},
-    )
-    candidate_record = _paired_quality_record(
-        run_id="candidate_run",
+        as_of_date="2026-04-21",
+        rootcause_weighted_top10_avg_return=-0.06,
+        rootcause_reason="explorer 拖累 tail",
+        baseline_returns={"5d": 0.01, "10d": -0.01, "20d": -0.02, "60d": -0.03},
+        candidate_returns={"5d": -0.01, "10d": -0.03, "20d": -0.04, "60d": -0.05},
         feature_scope_experiment="fscope_e",
         paired_control_run_id="pair_demo",
         paired_control_role="explorer_only_delta",
-        trader_type="explorer",
-        quality_history_path=candidate_quality_path,
-    )
-    matrix = _priority_repair_matrix(
-        trader_type="explorer",
-        pending=[candidate_record],
-        records=[
-            _paired_quality_record(
-                run_id="baseline_run",
-                paired_control_run_id="pair_demo",
-                paired_control_role="baseline_shared",
-                quality_history_path=baseline_quality_path,
-            ),
-            candidate_record,
-        ],
-    )
-
-    plan = repair_tool._build_priority_repair_plan(
-        runtime_dir=runtime_dir,
-        as_of_date="2026-04-21",
-        rootcause_payload=rootcause_payload,
-        factor_matrix_payload=matrix,
+        candidate_run_id="candidate_run",
+        baseline_run_id="baseline_run",
     )
 
     row = plan["recommendations"][0]
@@ -663,51 +695,20 @@ def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_s
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir = tmp_path / "runtime_data"
-    rootcause_payload = _write_priority_rootcause(
-        runtime_dir,
+    plan = _build_priority_repair_scope_delta_plan(
+        repair_tool,
+        runtime_dir=runtime_dir,
         trader_type="opportunistic",
-        weighted_top10_avg_return=-0.04,
-        reason="opportunistic 拖累真钱前排",
-    )
-    baseline_quality_path = _write_quality_history(
-        runtime_dir,
-        "baseline_o.json",
-        trader_type="opportunistic",
-        returns={"5d": 0.03, "10d": 0.01, "20d": -0.02, "60d": -0.03},
-    )
-    candidate_quality_path = _write_quality_history(
-        runtime_dir,
-        "candidate_o.json",
-        trader_type="opportunistic",
-        returns={"5d": 0.00, "10d": -0.02, "20d": -0.06, "60d": -0.08},
-    )
-    candidate_record = _paired_quality_record(
-        run_id="candidate_run_o",
+        as_of_date="2026-04-23",
+        rootcause_weighted_top10_avg_return=-0.04,
+        rootcause_reason="opportunistic 拖累真钱前排",
+        baseline_returns={"5d": 0.03, "10d": 0.01, "20d": -0.02, "60d": -0.03},
+        candidate_returns={"5d": 0.00, "10d": -0.02, "20d": -0.06, "60d": -0.08},
         feature_scope_experiment="fscope_o",
         paired_control_run_id="pair_demo_o",
         paired_control_role="opportunistic_only_delta",
-        trader_type="opportunistic",
-        quality_history_path=candidate_quality_path,
-    )
-    matrix = _priority_repair_matrix(
-        trader_type="opportunistic",
-        pending=[candidate_record],
-        records=[
-            _paired_quality_record(
-                run_id="baseline_run_o",
-                paired_control_run_id="pair_demo_o",
-                paired_control_role="baseline_shared",
-                quality_history_path=baseline_quality_path,
-            ),
-            candidate_record,
-        ],
-    )
-
-    plan = repair_tool._build_priority_repair_plan(
-        runtime_dir=runtime_dir,
-        as_of_date="2026-04-23",
-        rootcause_payload=rootcause_payload,
-        factor_matrix_payload=matrix,
+        candidate_run_id="candidate_run_o",
+        baseline_run_id="baseline_run_o",
     )
 
     row = plan["recommendations"][0]

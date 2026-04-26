@@ -1405,7 +1405,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`
       - `runtime_data/profit_path_diagnostics_scene_last/team_gate_long_window_compare.json`
     - 固定回答 5 类只读问题：
-      - `team_value_add`：`default/team` 相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异
+      - `team_value_add`：`default/team` 相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异；`best_single_trader` 只作事后诊断参照，不得作为“团队每个窗口必须超过事后最强单 trader”的硬门槛
       - `trader_style_authenticity`：4 个 trader 是否真的跑出行为差异
       - `buy_path_dilution`：`trader_intended_target_position -> final_target_position -> desired_delta_position -> scheduled_target_today`
       - `seat_capacity_pressure`：seat 是否被旧持仓与拥挤约束挤占
