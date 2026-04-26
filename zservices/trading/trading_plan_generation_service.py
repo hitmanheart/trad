@@ -59,7 +59,7 @@ class TradingPlanGenerationConfig:
     trader_rl_serving_registry_path: str = "runtime_data/trader_rl_incumbent_registry.json"
     # Phase 6 / Step C minimal shadow: keep formal RL mainline unchanged; only attach a local compare
     # summary for "remove readonly_candidate_for_rl field visibility" when explicitly enabled.
-    rl_serving_readonly_candidate_shadow_field: str = "off"  # off|selection_scores_raw|effective_scores|ranked_symbols
+    rl_serving_readonly_candidate_shadow_field: str = "off"  # off|selection_scores_raw|effective_scores|effective_scores_rank_based|ranked_symbols
     # Local-only data preflight (long-term default): prevent "short history" or missing-market-data symbols
     # from silently entering the plan generation chain.
     enable_local_market_data_preflight: bool = True
@@ -217,7 +217,7 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
                 getattr(cfg, "rl_serving_readonly_candidate_shadow_field", "off"),
             )
         rl_shadow_field = str(raw_rl_shadow_field or "").strip().lower() or "off"
-        if rl_shadow_field not in {"off", "selection_scores_raw", "effective_scores", "ranked_symbols"}:
+        if rl_shadow_field not in {"off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"}:
             rl_shadow_field = "off"
 
         overrides = {

@@ -89,6 +89,7 @@ _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS: dict[str, set[str]] = {
     },
     "ranked_symbols": set(),
 }
+_EFFECTIVE_SCORES_RANK_BASED_POLICY = "rank_based_effective_score_v1"
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -213,6 +214,24 @@ def _derive_ranked_symbols_shadow_order(
         )
     decorated.sort()
     return [str(sym) for *_prefix, sym in decorated]
+
+
+def _derive_rank_based_effective_scores(*, ranked_symbols: list[str] | None) -> dict[str, float]:
+    unique_symbols: list[str] = []
+    seen: set[str] = set()
+    for raw_symbol in list(ranked_symbols or []):
+        symbol = str(raw_symbol or "").strip()
+        if not symbol or symbol in seen:
+            continue
+        seen.add(symbol)
+        unique_symbols.append(symbol)
+    symbol_count = len(unique_symbols)
+    if symbol_count <= 0:
+        return {}
+    return {
+        symbol: float(round((symbol_count - index) / symbol_count, 6))
+        for index, symbol in enumerate(unique_symbols)
+    }
 
 
 def _diff_step_c_shadow_row_fields(
@@ -745,6 +764,7 @@ def build_readonly_candidate_shadow_summary(
     owned_symbol_positions: dict[str, dict[str, Any]] | None,
     registry_path: str | Path,
     baseline_result: dict[str, Any] | None = None,
+    effective_scores_replacement_policy: str | None = None,
 ) -> dict[str, Any]:
     field_name = str(field_under_test or "").strip().lower()
     if field_name not in _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS:
@@ -779,7 +799,13 @@ def build_readonly_candidate_shadow_summary(
     if field_name == "selection_scores_raw":
         shadow_kwargs["selection_scores_raw"] = {}
     elif field_name == "effective_scores":
-        shadow_kwargs["effective_scores"] = {}
+        replacement_policy = str(effective_scores_replacement_policy or "").strip().lower()
+        if replacement_policy == _EFFECTIVE_SCORES_RANK_BASED_POLICY:
+            shadow_kwargs["effective_scores"] = _derive_rank_based_effective_scores(
+                ranked_symbols=list(ranked_symbols or [])
+            )
+        else:
+            shadow_kwargs["effective_scores"] = {}
     elif field_name == "ranked_symbols":
         shadow_kwargs["ranked_symbols"] = _derive_ranked_symbols_shadow_order(
             effective_scores=dict(effective_scores or {}),
@@ -853,11 +879,19 @@ def build_readonly_candidate_shadow_summary(
             else "selection_scores_raw_shadow_difference_requires_rootcause"
         )
     elif field_name == "effective_scores":
-        attribution_hint = (
-            "effective_scores_affects_post_processing_only"
-            if local_shadow_passed
-            else "effective_scores_shadow_difference_requires_rootcause"
-        )
+        replacement_policy = str(effective_scores_replacement_policy or "").strip().lower()
+        if replacement_policy == _EFFECTIVE_SCORES_RANK_BASED_POLICY:
+            attribution_hint = (
+                "effective_scores_replaced_by_rank_based_effective_score_v1"
+                if local_shadow_passed
+                else "rank_based_effective_score_v1_shadow_difference_requires_rootcause"
+            )
+        else:
+            attribution_hint = (
+                "effective_scores_affects_post_processing_only"
+                if local_shadow_passed
+                else "effective_scores_shadow_difference_requires_rootcause"
+            )
     else:
         attribution_hint = (
             "ranked_symbols_replaced_by_deterministic_shadow_order"
@@ -888,6 +922,14 @@ def build_readonly_candidate_shadow_summary(
         summary["shadow_ranked_symbols_source"] = "effective_scores_then_selection_scores_raw_then_symbol"
         summary["shadow_ranked_symbol_count"] = int(len(list(shadow_kwargs.get("ranked_symbols") or [])))
         summary["shadow_ranked_symbols_sample"] = list(list(shadow_kwargs.get("ranked_symbols") or [])[:5])
+    if (
+        field_name == "effective_scores"
+        and str(effective_scores_replacement_policy or "").strip().lower() == _EFFECTIVE_SCORES_RANK_BASED_POLICY
+    ):
+        summary["effective_scores_replacement_policy"] = _EFFECTIVE_SCORES_RANK_BASED_POLICY
+        summary["shadow_effective_scores_source"] = _EFFECTIVE_SCORES_RANK_BASED_POLICY
+        summary["shadow_effective_score_count"] = int(len(dict(shadow_kwargs.get("effective_scores") or {})))
+        summary["shadow_effective_score_sample"] = dict(list(dict(shadow_kwargs.get("effective_scores") or {}).items())[:5])
     return summary
 
 
@@ -944,6 +986,35 @@ def build_effective_scores_shadow_summary(
         owned_symbol_positions=dict(owned_symbol_positions or {}),
         registry_path=registry_path,
         baseline_result=(dict(baseline_result) if isinstance(baseline_result, dict) else baseline_result),
+    )
+
+
+def build_effective_scores_rank_based_shadow_summary(
+    *,
+    trader_type: str,
+    as_of_date: str,
+    ranked_symbols: list[str],
+    effective_scores: dict[str, float],
+    selection_scores_raw: dict[str, float],
+    symbol_to_df: dict[str, pd.DataFrame],
+    portfolio_context: dict[str, Any] | None,
+    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    registry_path: str | Path,
+    baseline_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return build_readonly_candidate_shadow_summary(
+        field_under_test="effective_scores",
+        trader_type=str(trader_type),
+        as_of_date=str(as_of_date),
+        ranked_symbols=list(ranked_symbols or []),
+        effective_scores=dict(effective_scores or {}),
+        selection_scores_raw=dict(selection_scores_raw or {}),
+        symbol_to_df=dict(symbol_to_df or {}),
+        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        owned_symbol_positions=dict(owned_symbol_positions or {}),
+        registry_path=registry_path,
+        baseline_result=(dict(baseline_result) if isinstance(baseline_result, dict) else baseline_result),
+        effective_scores_replacement_policy=_EFFECTIVE_SCORES_RANK_BASED_POLICY,
     )
 
 

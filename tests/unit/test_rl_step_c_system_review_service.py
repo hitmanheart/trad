@@ -20,8 +20,23 @@ def _write_json(path: Path, payload: dict) -> None:
 
 
 def _write_step_c_smoke_plan(runtime_root: Path, field: str) -> None:
+    _write_step_c_smoke_plan_for_lane(runtime_root, field=field, smoke_lane=field)
+
+
+def _write_step_c_smoke_plan_for_lane(
+    runtime_root: Path,
+    *,
+    field: str,
+    smoke_lane: str,
+    replacement_policy: str = "",
+) -> None:
+    extra = (
+        {"effective_scores_replacement_policy": str(replacement_policy)}
+        if str(replacement_policy).strip()
+        else {}
+    )
     _write_json(
-        runtime_root / "test" / "step_c_readout_smoke" / field / "2026-04-17" / "trading_plan_default.json",
+        runtime_root / "test" / "step_c_readout_smoke" / smoke_lane / "2026-04-17" / "trading_plan_default.json",
         {
             "diagnostics": {
                 "per_trader": {
@@ -38,6 +53,7 @@ def _write_step_c_smoke_plan(runtime_root: Path, field: str) -> None:
                             "allowed_difference_symbol_count": 0,
                             "unexpected_difference_symbol_count": 0,
                             "attribution_hint": "selection_scores_raw_only_affects_diagnostics",
+                            **extra,
                         }
                     },
                     "trend": {
@@ -53,6 +69,7 @@ def _write_step_c_smoke_plan(runtime_root: Path, field: str) -> None:
                             "allowed_difference_symbol_count": 0,
                             "unexpected_difference_symbol_count": 0,
                             "attribution_hint": "selection_scores_raw_only_affects_diagnostics",
+                            **extra,
                         }
                     },
                 }
@@ -174,6 +191,57 @@ def test_generate_rl_step_c_system_review_allows_selection_scores_raw_zero_behav
     assert effective_out["blocking_reason"] == "effective_scores_requires_explicit_contract_after_selection_scores_raw"
     assert "effective_scores_is_heavier_than_selection_scores_raw" in effective_out["soft_warnings"]
     assert "effective_scores_requires_explicit_contract_after_selection_scores_raw" in effective_out["soft_warnings"]
+    assert "effective_scores_replacement_source_shadow_missing_or_not_ready" in effective_out["soft_warnings"]
+
+
+def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_source_shadow(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_step_c_smoke_plan(runtime_root, "effective_scores")
+    _write_step_c_smoke_plan_for_lane(
+        runtime_root,
+        field="effective_scores",
+        smoke_lane="effective_scores_rank_based",
+        replacement_policy="rank_based_effective_score_v1",
+    )
+    _write_json(
+        runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "rl_closure_readiness": {
+                "status": "not_ready",
+                "formal_mainline_change_allowed": False,
+                "step_c_review_ready": False,
+            }
+        },
+    )
+    _write_json(runtime_root / "trading_plan_offline_eval_last.json", {"results": {"stable__20": {"ok": True}}})
+    _write_json(
+        runtime_root / "promotion_evidence_last.json",
+        {"recommendation": {"decision": "continue_observe", "reason": "shadow_only"}},
+    )
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+    )
+
+    out = generate_rl_step_c_system_review(
+        field="effective_scores",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=False,
+    )
+
+    assert out["field"] == "effective_scores"
+    assert out["replacement_source_shadow"]["status"] == "ready"
+    assert out["replacement_source_shadow"]["field_under_test"] == "effective_scores"
+    assert out["replacement_source_shadow"]["shadow_lane"] == "effective_scores_rank_based"
+    assert out["replacement_source_shadow"]["replacement_source_ready"] is True
+    assert out["replacement_source_shadow"]["effective_scores_replacement_policy"] == "rank_based_effective_score_v1"
+    assert out["evidence_refs"]["replacement_source_shadow_plan_path"].endswith(
+        "runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/2026-04-17/trading_plan_default.json"
+    )
+    assert "effective_scores_replacement_source_shadow_ready" in out["soft_warnings"]
+    assert "effective_scores_rank_based" not in out["artifacts"]["last_path"]
+    assert out["ready_for_formal_deletion"] is False
 
 
 def test_generate_rl_step_c_system_review_can_pass_when_all_gates_ready(tmp_path: Path) -> None:

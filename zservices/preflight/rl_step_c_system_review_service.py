@@ -20,6 +20,12 @@ DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 10
 ALLOWED_FIELDS = {"selection_scores_raw", "effective_scores", "ranked_symbols"}
+_REPLACEMENT_SHADOW_LANE_BY_FIELD: dict[str, str] = {
+    "effective_scores": "effective_scores_rank_based",
+}
+_EXPECTED_REPLACEMENT_POLICY_BY_LANE: dict[str, str] = {
+    "effective_scores_rank_based": "rank_based_effective_score_v1",
+}
 
 _CAPABILITY_SCOPE_BY_FIELD: dict[str, str] = {
     "selection_scores_raw": "raw_selector_score_visibility",
@@ -99,12 +105,16 @@ def _extract_shadow_summary(row: dict[str, Any] | None, field: str) -> dict[str,
     return None
 
 
-def _build_local_shadow_summary(*, input_root: Path, field: str) -> dict[str, Any]:
-    plan_path = _resolve_smoke_plan_path(input_root=input_root, field=field)
+def _build_local_shadow_summary(*, input_root: Path, field: str, smoke_field: str | None = None) -> dict[str, Any]:
+    smoke_lane = str(smoke_field or field)
+    expected_policy = str(_EXPECTED_REPLACEMENT_POLICY_BY_LANE.get(smoke_lane, "") or "")
+    plan_path = _resolve_smoke_plan_path(input_root=input_root, field=smoke_lane)
     if plan_path is None:
         return {
             "status": "missing",
             "field_under_test": str(field),
+            "shadow_lane": smoke_lane,
+            "effective_scores_replacement_policy": expected_policy,
             "traders_total": 0,
             "traders_with_summary": 0,
             "local_shadow_passed_count": 0,
@@ -135,6 +145,15 @@ def _build_local_shadow_summary(*, input_root: Path, field: str) -> dict[str, An
     traders_total = len([key for key in per_trader.keys() if str(key or "").strip() and str(key) != "data_manager"])
     traders_with_summary = len(by_trader)
     local_shadow_passed_count = sum(1 for row in by_trader.values() if bool(row.get("local_shadow_passed")))
+    expected_policy_count = (
+        sum(
+            1
+            for row in by_trader.values()
+            if str(row.get("effective_scores_replacement_policy") or "") == expected_policy
+        )
+        if expected_policy
+        else 0
+    )
     row_contract_stable_count = sum(1 for row in by_trader.values() if bool(row.get("row_contract_stable")))
     projection_stable_count = sum(1 for row in by_trader.values() if bool(row.get("projection_stable")))
     action_counts_stable_count = sum(1 for row in by_trader.values() if bool(row.get("action_counts_stable")))
@@ -158,6 +177,9 @@ def _build_local_shadow_summary(*, input_root: Path, field: str) -> dict[str, An
     return {
         "status": status,
         "field_under_test": str(field),
+        "shadow_lane": smoke_lane,
+        "effective_scores_replacement_policy": expected_policy,
+        "effective_scores_replacement_policy_matched_count": int(expected_policy_count),
         "traders_total": int(traders_total),
         "traders_with_summary": int(traders_with_summary),
         "local_shadow_passed_count": int(local_shadow_passed_count),
@@ -172,6 +194,23 @@ def _build_local_shadow_summary(*, input_root: Path, field: str) -> dict[str, An
         "by_trader": by_trader,
         "artifacts": {"plan_path": plan_path.as_posix()},
     }
+
+
+def _build_replacement_source_shadow_summary(*, input_root: Path, field: str) -> dict[str, Any]:
+    lane = str(_REPLACEMENT_SHADOW_LANE_BY_FIELD.get(str(field), "") or "")
+    if not lane:
+        return {"status": "not_applicable", "field_under_test": str(field), "shadow_lane": ""}
+    summary = _build_local_shadow_summary(input_root=input_root, field=str(field), smoke_field=lane)
+    expected_policy = str(_EXPECTED_REPLACEMENT_POLICY_BY_LANE.get(lane, "") or "")
+    traders_with_summary = int(summary.get("traders_with_summary") or 0)
+    matched_count = int(summary.get("effective_scores_replacement_policy_matched_count") or 0)
+    policy_matched = bool(not expected_policy or (traders_with_summary > 0 and matched_count == traders_with_summary))
+    summary["status"] = "ready" if str(summary.get("status") or "") == "ready" and policy_matched else str(summary.get("status") or "")
+    summary["replacement_source_ready"] = bool(str(summary.get("status") or "") == "ready" and policy_matched)
+    summary["replacement_source_blockers"] = (
+        [] if bool(summary.get("replacement_source_ready")) else ["replacement_source_shadow_missing_or_policy_mismatch"]
+    )
+    return summary
 
 
 def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
@@ -253,7 +292,13 @@ def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
     }
 
 
-def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_gate: dict[str, Any]) -> dict[str, Any]:
+def _build_decision(
+    *,
+    field: str,
+    local_shadow: dict[str, Any],
+    system_review_gate: dict[str, Any],
+    replacement_source_shadow: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     formal_behavior_blockers: list[str] = []
     money_gate_blockers: list[str] = []
     soft_warnings: list[str] = []
@@ -353,6 +398,12 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
 
     if str(field) in {"effective_scores", "ranked_symbols"}:
         soft_warnings.append(f"{field}_is_heavier_than_selection_scores_raw")
+    if str(field) == "effective_scores":
+        replacement_shadow = replacement_source_shadow if isinstance(replacement_source_shadow, dict) else {}
+        if bool(replacement_shadow.get("replacement_source_ready")):
+            soft_warnings.append("effective_scores_replacement_source_shadow_ready")
+        else:
+            soft_warnings.append("effective_scores_replacement_source_shadow_missing_or_not_ready")
 
     capability_migration_ready = not compare_failures
     capability_gate_status = "passed" if capability_migration_ready else "failed"
@@ -483,8 +534,14 @@ def generate_rl_step_c_system_review(
 
     artifact_name = _artifact_name(field_name)
     local_shadow = _build_local_shadow_summary(input_root=input_root, field=field_name)
+    replacement_source_shadow = _build_replacement_source_shadow_summary(input_root=input_root, field=field_name)
     system_review_gate = _build_system_review_gate(input_root=input_root)
-    decision = _build_decision(field=field_name, local_shadow=local_shadow, system_review_gate=system_review_gate)
+    decision = _build_decision(
+        field=field_name,
+        local_shadow=local_shadow,
+        system_review_gate=system_review_gate,
+        replacement_source_shadow=replacement_source_shadow,
+    )
 
     headline = (
         f"Step C 系统级复核：{field_name} 当前为 {decision['system_review_status']}，"
@@ -527,11 +584,17 @@ def generate_rl_step_c_system_review(
         "compare_failures": list(decision.get("compare_failures") or []),
         "soft_warnings": list(decision.get("soft_warnings") or []),
         "local_shadow": local_shadow,
+        "replacement_source_shadow": replacement_source_shadow,
         "system_review_gate": system_review_gate,
         "evidence_refs": {
             "local_shadow_plan_path": (
                 ((local_shadow.get("artifacts") or {}).get("plan_path"))
                 if isinstance(local_shadow.get("artifacts"), dict)
+                else None
+            ),
+            "replacement_source_shadow_plan_path": (
+                ((replacement_source_shadow.get("artifacts") or {}).get("plan_path"))
+                if isinstance(replacement_source_shadow.get("artifacts"), dict)
                 else None
             ),
             "offline_eval_last": (input_root / "trading_plan_offline_eval_last.json").as_posix(),

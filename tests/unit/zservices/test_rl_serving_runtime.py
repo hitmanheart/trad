@@ -898,6 +898,171 @@ def test_effective_scores_shadow_summary_allows_only_post_processing_differences
     assert diff_example["unexpected_diff_fields"] == []
 
 
+def test_effective_scores_rank_based_shadow_summary_uses_ranked_order(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    captured: dict[str, object] = {}
+
+    def _shadow_predict(**kwargs):
+        effective_scores = dict(kwargs.get("effective_scores") or {})
+        captured["effective_scores"] = dict(effective_scores)
+        rows = []
+        for symbol in list(kwargs.get("ranked_symbols") or []):
+            rows.append(
+                {
+                    "symbol": str(symbol),
+                    "slot_index": len(rows),
+                    "target_position": 0.05,
+                    "target_position_ratio_raw": 0.5,
+                    "target_bucket_id": None,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "action_hint": "buy",
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "budget_block_reason": None,
+                    "approved_buying_power": 90000.0,
+                    "deployable_cash": 90000.0,
+                    "confidence": float(effective_scores.get(str(symbol), 0.0)),
+                    "urgency": 0.75,
+                    "urgency_source": "rl_target_gap_v1",
+                    "raw_strength": float(effective_scores.get(str(symbol), 0.0)),
+                    "effective_selection_score": float(effective_scores.get(str(symbol), 0.0)),
+                    "has_position": False,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "reasoning": "demo",
+                }
+            )
+        return {
+            "status": "ready",
+            "rows": list(rows),
+            "diagnostics": {
+                "status": "ready",
+                "projection": {
+                    "status": "ready",
+                    "held_symbol_count": 0,
+                    "projected_symbol_count": 2,
+                    "seat_symbol_count": 2,
+                    "held_symbols": [],
+                    "ranked_symbol_count": 2,
+                    "new_candidate_slots_available": 2,
+                    "selected_ranked_symbol_count": 2,
+                    "dropped_ranked_symbol_count": 0,
+                    "dropped_ranked_symbols_sample": [],
+                    "projection_loss_status": "none",
+                },
+                "action_counts": {"buy": 2},
+                "seat_action_mode_counts": {"active_buy": 2},
+            },
+        }
+
+    monkeypatch.setattr(mod, "predict_trader_rl_target_rows", _shadow_predict)
+
+    baseline = {
+        "status": "ready",
+        "rows": [
+            {
+                "symbol": "AAA.SZ",
+                "slot_index": 0,
+                "target_position": 0.05,
+                "target_position_ratio_raw": 0.5,
+                "target_bucket_id": None,
+                "current_position": 0.0,
+                "delta_target_position": 0.05,
+                "action_hint": "buy",
+                "seat_action_mode": "active_buy",
+                "seat_state_applied": True,
+                "seat_budget_ok": True,
+                "budget_block_reason": None,
+                "approved_buying_power": 90000.0,
+                "deployable_cash": 90000.0,
+                "confidence": 0.6,
+                "urgency": 0.75,
+                "urgency_source": "rl_target_gap_v1",
+                "raw_strength": 0.6,
+                "effective_selection_score": 0.6,
+                "has_position": False,
+                "sellable_shares": 0.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 0.0,
+                "reasoning": "demo",
+            },
+            {
+                "symbol": "BBB.SZ",
+                "slot_index": 1,
+                "target_position": 0.05,
+                "target_position_ratio_raw": 0.5,
+                "target_bucket_id": None,
+                "current_position": 0.0,
+                "delta_target_position": 0.05,
+                "action_hint": "buy",
+                "seat_action_mode": "active_buy",
+                "seat_state_applied": True,
+                "seat_budget_ok": True,
+                "budget_block_reason": None,
+                "approved_buying_power": 90000.0,
+                "deployable_cash": 90000.0,
+                "confidence": 0.4,
+                "urgency": 0.75,
+                "urgency_source": "rl_target_gap_v1",
+                "raw_strength": 0.4,
+                "effective_selection_score": 0.4,
+                "has_position": False,
+                "sellable_shares": 0.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 0.0,
+                "reasoning": "demo",
+            },
+        ],
+        "diagnostics": {
+            "status": "ready",
+            "projection": {
+                "status": "ready",
+                "held_symbol_count": 0,
+                "projected_symbol_count": 2,
+                "seat_symbol_count": 2,
+                "held_symbols": [],
+                "ranked_symbol_count": 2,
+                "new_candidate_slots_available": 2,
+                "selected_ranked_symbol_count": 2,
+                "dropped_ranked_symbol_count": 0,
+                "dropped_ranked_symbols_sample": [],
+                "projection_loss_status": "none",
+            },
+            "action_counts": {"buy": 2},
+            "seat_action_mode_counts": {"active_buy": 2},
+        },
+    }
+
+    summary = mod.build_effective_scores_rank_based_shadow_summary(
+        trader_type="stable",
+        as_of_date="2026-04-03",
+        ranked_symbols=["AAA.SZ", "BBB.SZ"],
+        effective_scores={"AAA.SZ": 0.6, "BBB.SZ": 0.4},
+        selection_scores_raw={"AAA.SZ": 0.3, "BBB.SZ": 0.2},
+        symbol_to_df={
+            "AAA.SZ": _build_price_df([10.0] * 80),
+            "BBB.SZ": _build_price_df([20.0] * 80),
+        },
+        portfolio_context={"seat_state_snapshot": {"seats": {"stable": {}}}},
+        owned_symbol_positions={},
+        registry_path="runtime_data/trader_rl_incumbent_registry.json",
+        baseline_result=baseline,
+    )
+
+    assert captured["effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
+    assert str(summary["field_under_test"]) == "effective_scores"
+    assert str(summary["effective_scores_replacement_policy"]) == "rank_based_effective_score_v1"
+    assert str(summary["shadow_effective_scores_source"]) == "rank_based_effective_score_v1"
+    assert summary["row_contract_stable"] is True
+    assert summary["local_shadow_passed"] is True
+    assert int(summary["unexpected_difference_symbol_count"]) == 0
+    assert str(summary["attribution_hint"]) == "effective_scores_replaced_by_rank_based_effective_score_v1"
+
+
 def test_ranked_symbols_shadow_summary_uses_deterministic_shadow_order(monkeypatch) -> None:
     from zservices.training import rl_serving_runtime as mod
 

@@ -2681,7 +2681,7 @@
     - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py` 中 `raw_strength` 会参与 `new_buys` 排序，`effective_selection_score` 会参与 `policy_entry_score`。
     - 因此，`effective_scores` 与 `selection_scores_raw` 不同；它不是纯输出留痕，不能按第一刀零行为口径直接清掉。
   - 当前可接受的替代方向（候选，不代表已放行）：
-    - 推荐候选：`rank_based_effective_score_v1`，由 `ranked_symbols` 的确定性顺序生成 0-1 单调强弱分。
+    - 推荐候选：`rank_based_effective_score_v1`，由 `ranked_symbols` 的确定性顺序生成 0-1 单调强弱分；当前已补最小只读 shadow 入口 `effective_scores_rank_based`。
     - 候选优点：保留候选相对排序，不再把完整 `effective_scores` 明细喂给 RL；可以让 `confidence / raw_strength / effective_selection_score` 继续有稳定非零来源。
     - 候选代价：会丢失原 `effective_scores` 的强弱幅度信息，可能影响 `new_buys` 排序、`policy_entry_score` 和 dropped score 解释；必须先做隔离 compare。
     - 备选候选：`selector_diagnostics_strength_summary_v1`，由 selector / diagnostics 输出更窄的分桶强弱摘要；更稳但需要补契约和测试，复杂度高于 rank-based。
@@ -2691,7 +2691,9 @@
     - 不接受把最终 `policy_entry_score / Team Gate / promotion / capital_scale_hint` 反向喂给 RL；这些属于 `forbidden_feedback_to_rl`。
   - 当前结论：
     - 支持继续做 `effective_scores` 的替代设计，不支持现在正式删除。
-    - 下一步只能先补 `rank_based_effective_score_v1` 的契约、最小实现和 shadow 对照；通过前，`effective_scores.ready_for_formal_deletion=false` 必须保留。
+    - `rank_based_effective_score_v1` 已具备最小契约、单测保护和隔离同窗口 shadow 证据；`runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/2026-04-17/trading_plan_default.json` 中 4 个 trader 均为 `local_shadow_passed=true`，且 `effective_scores_replacement_policy=rank_based_effective_score_v1`、`unexpected_difference_symbol_count=0`。
+    - 当前系统级复核适配已固定：只运行 `tools/diagnostics/build_rl_step_c_system_review.py --field effective_scores`，并把 `effective_scores_rank_based` 作为 `replacement_source_shadow` 子证据写入 `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`；不得新开 `effective_scores_rank_based` 审批字段。
+    - 当前证据只证明“强弱分的新供货方”可作为只读 shadow 被下游接住；通过同窗口 system review 前，`effective_scores.ready_for_formal_deletion=false` 必须保留。
     - 人话：`effective_scores` 这刀比 `selection_scores_raw` 重，必须先准备“强弱分的新供货方”，不能直接拔线。
 
 ### 8.7.2 RL 减负执行版分步方案（当前推荐顺序）
@@ -3215,7 +3217,7 @@
   - 第三步：只挑一小批最像最终答案的字段做可见性核查，不一次动所有输入。
   - 第四步：若测试和影子回放都稳定，再讨论哪些 `readonly_candidate_for_rl` 字段以后可以进一步缩减。
   - 当前最小实现（2026-04-19，北京时间）
-    - 当前统一入口已改成 `TradingPlanGenerationConfig.rl_serving_readonly_candidate_shadow_field`：默认 `off`，当前允许值 `off | selection_scores_raw | effective_scores | ranked_symbols`；旧的 `rl_serving_selection_scores_raw_shadow_mode` 只保留兼容回读，不再作为正式写入口。
+    - 当前统一入口已改成 `TradingPlanGenerationConfig.rl_serving_readonly_candidate_shadow_field`：默认 `off`，当前允许值 `off | selection_scores_raw | effective_scores | effective_scores_rank_based | ranked_symbols`；旧的 `rl_serving_selection_scores_raw_shadow_mode` 只保留兼容回读，不再作为正式写入口。
     - 当前新增固定护栏（2026-04-19 夜间，北京时间）：正式 RL serving 入口会先把 `portfolio_context` 收口成最小白名单再下传 runtime；当前白名单只允许 `seat_state_snapshot`，不允许 `team_gate / market_env_bias* / promotion* / capital_scale_hint / execution_gate` 这类终局或解释字段借道混入 RL。人话：以后就算外层计划输入里多带了 Team Gate 或晋级解释字段，RL 也只会看到席位状态，不会偷偷把系统终局答案一起学回去。
     - 当前新增读板（2026-04-19 夜间，北京时间）：`rl_serving_summary.portfolio_context_guard` 会固定输出这次 `portfolio_context` 原始 key、保留 key、以及被白名单挡掉的 key；固定策略名为 `seat_state_snapshot_only_v1`。人话：以后想知道 RL 入口到底有没有被偷偷塞进 Team Gate / promotion 之类字段，直接看这块就够了。
     - 当前 UI 已上浮到正式读板（2026-04-19 夜间，北京时间）：`TradingPlanPage -> 📏 仓位原因解释 -> RL 输入边界护栏` 会直接展示每个 RL trader 原始输入、保留输入、以及被挡掉的终局类字段。人话：现在不用翻原始 JSON，也能一眼看出 RL 入口是不是只看了席位快照。
@@ -3224,6 +3226,8 @@
     - 当前 UI 已上浮局部 shadow 读板（2026-04-19 夜间，北京时间）：`TradingPlanPage -> 📏 仓位原因解释 -> Step C 局部 shadow 验收` 会直接展示每个 RL trader 正在减哪项输入、局部 shadow 是否通过、骨架/投影是否稳定、以及归因提示。人话：以后继续减 `selection_scores_raw / effective_scores / ranked_symbols` 时，不用翻 JSON 也能先看“主链有没有被带坏”。
     - 当前隔离真环境读板复核（2026-04-19 夜间，北京时间）：复用 `reports/trader_plans/2026-04-17/trading_plan_default.json` 的真实 `plan_inputs`，但只写隔离目录 `runtime_data/test/step_c_readout_smoke/`，不覆盖正式计划；`off` lane 的 4 个 trader 均能读到 `portfolio_context_guard`，且统一只保留 `seat_state_snapshot`；`ranked_symbols` lane 的 4 个 trader 均能读到 `step_c_shadow_summary`，`local_shadow_passed=true`，UI 同款读板函数输出 `已核对 4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=ranked_symbols`。人话：当前代码在真实输入上能把“护栏”和“局部 shadow 验收”展示出来；但旧的正式 `reports/trader_plans/2026-04-17/*` 是补代码前生成的旧产物，缺少这些新字段本身不代表代码失败，下次正式重导后才会自然带上。
     - 当前补齐剩余两条 lane 的隔离真环境读板复核（2026-04-20 凌晨，北京时间）：继续复用同一份真实 `plan_inputs`，只写 `runtime_data/test/step_c_readout_smoke/selection_scores_raw/` 与 `runtime_data/test/step_c_readout_smoke/effective_scores/`，不覆盖正式计划。结果是：4 个 trader 在 `selection_scores_raw` lane 全部 `local_shadow_passed=true`，且 `difference_symbol_count=0`、UI 同款读板输出 `已核对 4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=selection_scores_raw`；4 个 trader 在 `effective_scores` lane 也全部 `local_shadow_passed=true`，`difference_symbol_count=8 / allowed_difference_symbol_count=8 / unexpected_difference_symbol_count=0`，UI 同款读板输出 `已核对 4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=effective_scores`。人话：现在 3 条 `readonly_candidate_for_rl` 研究 lane（`selection_scores_raw / effective_scores / ranked_symbols`）都已经在真实输入上证明“护栏存在、局部 shadow 可读、且主链没有被带坏”；其中 `effective_scores` 的差异只落在允许的强弱说明层，不是正式交易骨架被改坏。
+    - 当前补充 `effective_scores_rank_based` 替代来源隔离复核（2026-04-26，北京时间）：继续复用 `runtime_data/test/step_c_readout_smoke/off/2026-04-17/trading_plan_default.json` 的 `plan_inputs`，只写 `runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/2026-04-17/`，不覆盖正式计划或正式 latest。结果是：4 个 trader 全部 `local_shadow_passed=true`，`field_under_test=effective_scores`，`effective_scores_replacement_policy=rank_based_effective_score_v1`，`row_contract_stable / projection_stable / action_counts_stable / seat_action_mode_counts_stable` 全部为 `true`，`difference_symbol_count=7 / allowed_difference_symbol_count=7 / unexpected_difference_symbol_count=0`，`attribution_hint=effective_scores_replaced_by_rank_based_effective_score_v1`。人话：这不是正式删除 `effective_scores`，而是证明“按候选顺序生成的强弱分”能作为更窄供货方被同一条局部 shadow 机制接住。
+    - 当前系统级复核聚合适配（2026-04-26，北京时间）：`generate_rl_step_c_system_review(field="effective_scores")` 会继续读取主 lane `runtime_data/test/step_c_readout_smoke/effective_scores/`，同时把替代来源 lane `runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/` 汇入 `replacement_source_shadow`；输出仍只落 `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`。人话：以后看 `effective_scores` 能不能减负，只看同一张复核卡，不会因为多了一个供货方实验就多出第二张审批卡。
     - 当前删除候选讨论准入结论（2026-04-20，北京时间）
       - 我们想做什么（目标）
         - 把 Step C 当前到底到了哪一步写死：现在已经具备“进入删除候选讨论”的资格，但还不具备“正式删 RL 输入字段”的资格。
@@ -3437,6 +3441,8 @@
         - `ready_for_formal_deletion=no`
         - 本次只读复核结论（2026-04-20，北京时间）
           - 局部先验：通过。`runtime_data/test/step_c_readout_smoke/effective_scores/2026-04-17/trading_plan_default.json` 中 4 个 trader 都有 `field_under_test=effective_scores`、`local_shadow_passed=true`、`row_contract_stable=true`、`projection_stable=true`、`action_counts_stable=true`、`seat_action_mode_counts_stable=true`、`difference_symbol_count=8`、`allowed_difference_symbol_count=8`、`unexpected_difference_symbol_count=0`、`attribution_hint=effective_scores_affects_post_processing_only`。
+          - 替代来源补充先验：通过。`runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/2026-04-17/trading_plan_default.json` 中 4 个 trader 都有 `field_under_test=effective_scores`、`effective_scores_replacement_policy=rank_based_effective_score_v1`、`local_shadow_passed=true`、`row_contract_stable=true`、`projection_stable=true`、`action_counts_stable=true`、`seat_action_mode_counts_stable=true`、`difference_symbol_count=7`、`allowed_difference_symbol_count=7`、`unexpected_difference_symbol_count=0`、`attribution_hint=effective_scores_replaced_by_rank_based_effective_score_v1`。
+          - 系统复核聚合规则：替代来源只进入 `replacement_source_shadow`，字段仍是 `field=effective_scores`；这保护的是“一个业务字段一张审批卡”，避免未来读板同时出现两个互相打架的删除结论。
           - 当前局部差异解释：差异只允许落在 `confidence / raw_strength / effective_selection_score`，因此现结论不是“完全没变”，而是“正式交易骨架没变，变化仍停留在后处理强弱层”。
           - 当前正式证据：`runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/promotion_evidence_last.json`、`runtime_data/profit_path_diagnostics_last.json` 已在 `2026-04-20` 刷新到 `window_end=2026-04-17`，但这些 latest 仍是正式 baseline，不是 `candidate_lane` 审批专用隔离证据。
           - `promotion_evidence` 当前事实：`recommendation.decision=propose_pause_and_investigate`、`status=pending_review`、`reason=paper_trading_feedback_insufficient_days`。
@@ -3450,7 +3456,8 @@
           - 当前结论：`system_review_status=blocked`，`ready_for_formal_deletion=no`。
           - 更准确的人话：
             - `effective_scores` 现在看起来已经不是“决定 RL 骨架动作”的那层输入，更像是后处理强弱说明；
-            - 但它还比 `selection_scores_raw` 更重，因为去掉它后确实会改 `confidence / raw_strength / effective_selection_score` 这些正式输出解释字段，所以必须多走一步固定隔离回放审批，不能直接删。
+            - `rank_based_effective_score_v1` 已证明可以作为更窄替代来源接住这部分强弱说明；
+            - 但它还比 `selection_scores_raw` 更重，因为去掉它后确实会改 `confidence / raw_strength / effective_selection_score` 这些正式输出解释字段，所以必须多走一步固定隔离回放审批和系统级复核，不能直接删。
           - 下一步允许动作：
             - 保留“`effective_scores` 是第二优先删除候选”的讨论结论；
             - 先等待正式 latest 不再被 `pending_review` 和当前损耗信号阻断；

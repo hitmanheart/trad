@@ -3481,6 +3481,9 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     local_shadow = raw.get("local_shadow") if isinstance(raw.get("local_shadow"), dict) else {}
+    replacement_source_shadow = (
+        raw.get("replacement_source_shadow") if isinstance(raw.get("replacement_source_shadow"), dict) else {}
+    )
     system_review_gate = raw.get("system_review_gate") if isinstance(raw.get("system_review_gate"), dict) else {}
     evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
     artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
@@ -3554,6 +3557,7 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
         "local_shadow": {
             "status": str(local_shadow.get("status") or ""),
             "field_under_test": str(local_shadow.get("field_under_test") or ""),
+            "shadow_lane": str(local_shadow.get("shadow_lane") or ""),
             "traders_total": int(local_shadow.get("traders_total") or 0),
             "traders_with_summary": int(local_shadow.get("traders_with_summary") or 0),
             "local_shadow_passed_count": int(local_shadow.get("local_shadow_passed_count") or 0),
@@ -3561,6 +3565,21 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
                 local_shadow.get("unexpected_difference_symbol_count_total") or 0
             ),
             "summary_line": str(local_shadow.get("summary_line") or ""),
+        },
+        "replacement_source_shadow": {
+            "status": str(replacement_source_shadow.get("status") or ""),
+            "field_under_test": str(replacement_source_shadow.get("field_under_test") or ""),
+            "shadow_lane": str(replacement_source_shadow.get("shadow_lane") or ""),
+            "effective_scores_replacement_policy": str(
+                replacement_source_shadow.get("effective_scores_replacement_policy") or ""
+            ),
+            "replacement_source_ready": bool(replacement_source_shadow.get("replacement_source_ready")),
+            "traders_with_summary": int(replacement_source_shadow.get("traders_with_summary") or 0),
+            "local_shadow_passed_count": int(replacement_source_shadow.get("local_shadow_passed_count") or 0),
+            "unexpected_difference_symbol_count_total": int(
+                replacement_source_shadow.get("unexpected_difference_symbol_count_total") or 0
+            ),
+            "summary_line": str(replacement_source_shadow.get("summary_line") or ""),
         },
         "system_review_gate": {
             "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),

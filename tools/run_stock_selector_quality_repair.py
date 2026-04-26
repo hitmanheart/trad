@@ -504,6 +504,66 @@ def _collect_report_frozen_snapshot_paths(report: dict[str, Any] | None) -> list
     return out
 
 
+def _prune_unreferenced_frozen_snapshots(
+    *,
+    runtime_dir: Path,
+    pruned_snapshot_candidates: set[str],
+    referenced_snapshot_paths: set[str],
+) -> list[str]:
+    quality_history_root = runtime_dir / "stock_selection_quality_history"
+    pruned_snapshot_paths: list[str] = []
+    for raw_path in sorted(pruned_snapshot_candidates):
+        if not raw_path or raw_path in referenced_snapshot_paths:
+            continue
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            candidate = runtime_dir.parent / raw_path
+        try:
+            resolved = candidate.resolve(strict=False)
+            root = quality_history_root.resolve(strict=False)
+        except Exception:
+            continue
+        if root not in resolved.parents:
+            continue
+        if not resolved.exists():
+            continue
+        try:
+            resolved.unlink()
+            pruned_snapshot_paths.append(resolved.as_posix())
+        except OSError:
+            continue
+    return pruned_snapshot_paths
+
+
+def _prune_shared_dataset_cache_dirs_for_runs(
+    *,
+    runtime_dir: Path,
+    pruned_run_ids: list[str],
+    kept_run_id_set: set[str],
+) -> list[str]:
+    shared_dataset_cache_root = _paired_control_shared_dataset_cache_root(runtime_dir)
+    pruned_shared_dataset_cache_dirs: list[str] = []
+    for run_id in sorted({str(item).strip() for item in pruned_run_ids if str(item).strip()}):
+        if run_id in kept_run_id_set:
+            continue
+        candidate = shared_dataset_cache_root / _safe_path_segment(run_id)
+        try:
+            resolved = candidate.resolve(strict=False)
+            root = shared_dataset_cache_root.resolve(strict=False)
+        except Exception:
+            continue
+        if root != resolved and root not in resolved.parents:
+            continue
+        if not resolved.exists():
+            continue
+        try:
+            shutil.rmtree(resolved)
+            pruned_shared_dataset_cache_dirs.append(resolved.as_posix())
+        except OSError:
+            continue
+    return pruned_shared_dataset_cache_dirs
+
+
 def _prune_paired_control_history(
     *,
     runtime_dir: Path,
@@ -563,48 +623,16 @@ def _prune_paired_control_history(
         for item in _collect_report_frozen_snapshot_paths(report)
         if str(item).strip()
     }
-    quality_history_root = runtime_dir / "stock_selection_quality_history"
-    pruned_snapshot_paths: list[str] = []
-    for raw_path in sorted(pruned_snapshot_candidates):
-        if not raw_path or raw_path in referenced_snapshot_paths:
-            continue
-        candidate = Path(raw_path)
-        if not candidate.is_absolute():
-            candidate = runtime_dir.parent / raw_path
-        try:
-            resolved = candidate.resolve(strict=False)
-            root = quality_history_root.resolve(strict=False)
-        except Exception:
-            continue
-        if root not in resolved.parents:
-            continue
-        if not resolved.exists():
-            continue
-        try:
-            resolved.unlink()
-            pruned_snapshot_paths.append(resolved.as_posix())
-        except OSError:
-            continue
-    shared_dataset_cache_root = _paired_control_shared_dataset_cache_root(runtime_dir)
-    pruned_shared_dataset_cache_dirs: list[str] = []
-    for run_id in sorted({str(item).strip() for item in pruned_run_ids if str(item).strip()}):
-        if run_id in kept_run_id_set:
-            continue
-        candidate = shared_dataset_cache_root / _safe_path_segment(run_id)
-        try:
-            resolved = candidate.resolve(strict=False)
-            root = shared_dataset_cache_root.resolve(strict=False)
-        except Exception:
-            continue
-        if root != resolved and root not in resolved.parents:
-            continue
-        if not resolved.exists():
-            continue
-        try:
-            shutil.rmtree(resolved)
-            pruned_shared_dataset_cache_dirs.append(resolved.as_posix())
-        except OSError:
-            continue
+    pruned_snapshot_paths = _prune_unreferenced_frozen_snapshots(
+        runtime_dir=runtime_dir,
+        pruned_snapshot_candidates=pruned_snapshot_candidates,
+        referenced_snapshot_paths=referenced_snapshot_paths,
+    )
+    pruned_shared_dataset_cache_dirs = _prune_shared_dataset_cache_dirs_for_runs(
+        runtime_dir=runtime_dir,
+        pruned_run_ids=pruned_run_ids,
+        kept_run_id_set=kept_run_id_set,
+    )
     return {
         "enabled": True,
         "keep_run_count": int(keep_run_count),
@@ -1019,33 +1047,73 @@ def _build_priority_repair_followup_fields(
 ) -> dict[str, Any]:
     negative_scope_status = recommendation_status == "pending_review_negative_do_not_adopt"
     production_candidate_ready = recommendation_status == "positive_ready_for_production_candidate"
-    first_production_candidate = production_candidate_pending[0] if production_candidate_pending else {}
     return {
-        "fallback_label_domain_experiment": fallback_label_preset_code if negative_scope_status else "",
+        **_build_priority_repair_label_followup_fields(
+            enabled=negative_scope_status,
+            fallback_label_preset_code=fallback_label_preset_code,
+            fallback_label_preset=fallback_label_preset,
+            fallback_label_run_id=fallback_label_run_id,
+            fallback_label_command=fallback_label_command,
+            research_label_preset_code=research_label_preset_code,
+            research_label_preset=research_label_preset,
+            research_label_run_id=research_label_run_id,
+            research_label_command=research_label_command,
+        ),
+        **_build_priority_repair_production_candidate_fields(
+            production_candidate_pending=production_candidate_pending,
+            production_candidate_ready=production_candidate_ready,
+        ),
+    }
+
+
+def _build_priority_repair_label_followup_fields(
+    *,
+    enabled: bool,
+    fallback_label_preset_code: str,
+    fallback_label_preset: dict[str, Any],
+    fallback_label_run_id: str,
+    fallback_label_command: str,
+    research_label_preset_code: str,
+    research_label_preset: dict[str, Any],
+    research_label_run_id: str,
+    research_label_command: str,
+) -> dict[str, Any]:
+    return {
+        "fallback_label_domain_experiment": fallback_label_preset_code if enabled else "",
         "fallback_label_paired_control_role": (
-            str(fallback_label_preset.get("paired_control_role") or "") if negative_scope_status else ""
+            str(fallback_label_preset.get("paired_control_role") or "") if enabled else ""
         ),
         "fallback_label_experiment_note": (
-            str(fallback_label_preset.get("experiment_note") or "") if negative_scope_status else ""
+            str(fallback_label_preset.get("experiment_note") or "") if enabled else ""
         ),
         "fallback_label_suggested_paired_control_run_id": (
-            fallback_label_run_id if negative_scope_status else ""
+            fallback_label_run_id if enabled else ""
         ),
-        "fallback_label_suggested_command": fallback_label_command if negative_scope_status else "",
-        "research_label_domain_experiment": research_label_preset_code if negative_scope_status else "",
+        "fallback_label_suggested_command": fallback_label_command if enabled else "",
+        "research_label_domain_experiment": research_label_preset_code if enabled else "",
         "research_label_paired_control_role": (
-            str(research_label_preset.get("paired_control_role") or "") if negative_scope_status else ""
+            str(research_label_preset.get("paired_control_role") or "") if enabled else ""
         ),
         "research_label_evidence_strength": (
-            str(research_label_preset.get("evidence_strength") or "") if negative_scope_status else ""
+            str(research_label_preset.get("evidence_strength") or "") if enabled else ""
         ),
         "research_label_experiment_note": (
-            str(research_label_preset.get("experiment_note") or "") if negative_scope_status else ""
+            str(research_label_preset.get("experiment_note") or "") if enabled else ""
         ),
         "research_label_suggested_paired_control_run_id": (
-            research_label_run_id if negative_scope_status else ""
+            research_label_run_id if enabled else ""
         ),
-        "research_label_suggested_command": research_label_command if negative_scope_status else "",
+        "research_label_suggested_command": research_label_command if enabled else "",
+    }
+
+
+def _build_priority_repair_production_candidate_fields(
+    *,
+    production_candidate_pending: list[dict[str, Any]],
+    production_candidate_ready: bool,
+) -> dict[str, Any]:
+    first_production_candidate = production_candidate_pending[0] if production_candidate_pending else {}
+    return {
         "production_candidate_run_ids": [
             str(item.get("candidate_run_id") or "")
             for item in production_candidate_pending
@@ -1066,6 +1134,22 @@ def _build_priority_repair_followup_fields(
             else ""
         ),
     }
+
+
+def _collect_priority_repair_run_ids(records: list[dict[str, Any]]) -> list[str]:
+    return [
+        str(item.get("run_id") or "")
+        for item in records
+        if str(item.get("run_id") or "").strip()
+    ]
+
+
+def _priority_repair_old_scope_evidence_reason(old_scope_evidence_status: str) -> str:
+    return (
+        "旧 feature-scope pending 记录缺少可复核 baseline/final_score/quality delta，不能继续作为 adopt 或 rerun 决策依据"
+        if old_scope_evidence_status == "old_pending_evidence_insufficient"
+        else ""
+    )
 
 
 def _build_priority_repair_recommendation_row(
@@ -1089,21 +1173,6 @@ def _build_priority_repair_recommendation_row(
     followup_fields: dict[str, Any],
     has_fallback_label_preset: bool,
 ) -> dict[str, Any]:
-    pending_review_run_ids = [
-        str(item.get("run_id") or "")
-        for item in matching_review_records
-        if str(item.get("run_id") or "").strip()
-    ]
-    history_run_ids = [
-        str(item.get("run_id") or "")
-        for item in matching_history[:3]
-        if str(item.get("run_id") or "").strip()
-    ]
-    old_scope_evidence_reason = (
-        "旧 feature-scope pending 记录缺少可复核 baseline/final_score/quality delta，不能继续作为 adopt 或 rerun 决策依据"
-        if old_scope_evidence_status == "old_pending_evidence_insufficient"
-        else ""
-    )
     return {
         "trader_type": trader_type,
         "priority_tier": str(priority_row.get("priority_tier") or ""),
@@ -1120,10 +1189,10 @@ def _build_priority_repair_recommendation_row(
         "fit_reason": str((trader_scope_spec or {}).get("fit_reason") or ""),
         "expected_money_improvement": str((trader_scope_spec or {}).get("expected_money_improvement") or ""),
         "risk_guardrail": str((trader_scope_spec or {}).get("risk_guardrail") or ""),
-        "pending_review_run_ids": pending_review_run_ids,
+        "pending_review_run_ids": _collect_priority_repair_run_ids(matching_review_records),
         "old_scope_evidence_status": old_scope_evidence_status,
-        "old_scope_evidence_reason": old_scope_evidence_reason,
-        "history_run_ids": history_run_ids,
+        "old_scope_evidence_reason": _priority_repair_old_scope_evidence_reason(old_scope_evidence_status),
+        "history_run_ids": _collect_priority_repair_run_ids(matching_history[:3]),
         "paired_target_delta_summaries": paired_delta_summaries,
         "suggested_paired_control_run_id": suggested_run_id,
         "suggested_command": suggested_command if recommendation_status == "ready_to_run" else "",
@@ -4708,6 +4777,44 @@ def _build_selector_quality_repair_decision(
     }
 
 
+def _build_selector_quality_repair_reference_context(
+    *,
+    retrain_paired_control_run_id: str,
+    resolved_paired_control_role: str,
+    effective_feature_scope_spec: dict[str, Any],
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    resolved_label_domain: dict[str, Any],
+) -> dict[str, Any]:
+    return _build_reference_classification(
+        paired_control_run_id=str(retrain_paired_control_run_id or ""),
+        paired_control_role=str(resolved_paired_control_role or ""),
+        effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
+        retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
+        retrain_exclude_features=list(retrain_exclude_features or []),
+        label_domain_experiment_kind=str(resolved_label_domain.get("experiment_kind") or ""),
+    )
+
+
+def _build_selector_quality_repair_experiment_context(
+    *,
+    resolved_label_domain: dict[str, Any],
+    resolved_feature_scope_experiment: dict[str, Any],
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    merged_feature_scope_spec: dict[str, Any],
+    effective_feature_scope_spec: dict[str, Any],
+) -> dict[str, Any]:
+    return _build_experiment_accounting(
+        resolved_label_domain=dict(resolved_label_domain or {}),
+        resolved_feature_scope_experiment=dict(resolved_feature_scope_experiment or {}),
+        retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
+        retrain_exclude_features=list(retrain_exclude_features or []),
+        merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
+        effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
+    )
+
+
 def _build_selector_quality_repair_report_decision_context(
     *,
     runtime_dir: Path,
@@ -4747,21 +4854,21 @@ def _build_selector_quality_repair_report_decision_context(
             profitability_gate=profitability_gate,
             weak_traders=weak_traders,
         ),
-        "reference_classification": _build_reference_classification(
-            paired_control_run_id=str(retrain_paired_control_run_id or ""),
-            paired_control_role=str(resolved_paired_control_role or ""),
-            effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
-            retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
-            retrain_exclude_features=list(retrain_exclude_features or []),
-            label_domain_experiment_kind=str(resolved_label_domain.get("experiment_kind") or ""),
+        "reference_classification": _build_selector_quality_repair_reference_context(
+            retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
+            resolved_paired_control_role=resolved_paired_control_role,
+            effective_feature_scope_spec=effective_feature_scope_spec,
+            retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+            retrain_exclude_features=retrain_exclude_features,
+            resolved_label_domain=resolved_label_domain,
         ),
-        "experiment_accounting": _build_experiment_accounting(
-            resolved_label_domain=dict(resolved_label_domain or {}),
-            resolved_feature_scope_experiment=dict(resolved_feature_scope_experiment or {}),
-            retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
-            retrain_exclude_features=list(retrain_exclude_features or []),
-            merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
-            effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
+        "experiment_accounting": _build_selector_quality_repair_experiment_context(
+            resolved_label_domain=resolved_label_domain,
+            resolved_feature_scope_experiment=resolved_feature_scope_experiment,
+            retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+            retrain_exclude_features=retrain_exclude_features,
+            merged_feature_scope_spec=merged_feature_scope_spec,
+            effective_feature_scope_spec=effective_feature_scope_spec,
         ),
         "priority_repair_plan": _build_priority_repair_plan(
             runtime_dir=runtime_dir,

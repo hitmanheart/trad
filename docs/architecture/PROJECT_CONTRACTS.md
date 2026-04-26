@@ -1107,7 +1107,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
   - Step C 局部 shadow 固定入口（2026-04-19，强约束）
     - 当前正式开关只认：`TradingPlanGenerationConfig.rl_serving_readonly_candidate_shadow_field`
-    - 当前正式允许值：`off | selection_scores_raw | effective_scores | ranked_symbols`
+    - 当前正式允许值：`off | selection_scores_raw | effective_scores | effective_scores_rank_based | ranked_symbols`
     - 旧键 `rl_serving_selection_scores_raw_shadow_mode` 只允许兼容回读，不再作为正式写入口
     - 人话：以后继续做 RL 输入减负时，必须沿这一个入口往下推，不能再为每个字段临时加一套新开关。
     - 当前正式 RL serving 入口还必须先把 `portfolio_context` 收口成最小白名单，再下传 `predict_trader_rl_target_rows(...)`：
@@ -1121,6 +1121,12 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 固定回答：当前测试字段、`row_contract_stable / projection_stable / action_counts_stable / seat_action_mode_counts_stable / local_shadow_passed`、以及 `attribution_hint`
         - 当前正式 UI 读板入口：`TradingPlanPage -> 📏 仓位原因解释 -> Step C 局部 shadow 验收`
       - 人话：以后哪怕外层 `plan_inputs.default.portfolio_context` 继续长字段，RL 入口也只能吃席位状态这块最小事实，不能顺手把系统终局答案一起喂进去。
+    - `effective_scores_rank_based` 当前只允许走 `rank_based_effective_score_v1` 替代来源 shadow：
+      - 字段归属仍固定为 `field_under_test=effective_scores`，只表示把完整 `effective_scores` 明细替换成由 `ranked_symbols` 顺序生成的 0-1 单调强弱分。
+      - 验收重点固定看：`target_position / action_hint / projection / seat_action_mode` 是否稳定，且 `confidence / raw_strength / effective_selection_score` 的变化是否来自 `effective_scores_replacement_policy=rank_based_effective_score_v1`。
+      - 当前只读用途：补 `effective_scores` 的替代来源证据；不得据此直接把 `effective_scores.ready_for_formal_deletion` 改成 true，也不得跳过同窗口系统级复核。
+      - 系统级复核聚合口径固定为 `--field effective_scores`；`effective_scores_rank_based` 只能作为 `replacement_source_shadow` 子证据进入 `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`，不得新增 `rl_step_c_effective_scores_rank_based_system_review_last.json` 这类第二审批卡。
+      - 人话：这一步是在试“强弱分的新供货方”，不是正式拔掉原来的强弱分。
     - `ranked_symbols` 当前只允许走“确定性 shadow 候选顺序”验证：
       - 替代顺序固定来自 `effective_scores → selection_scores_raw → symbol`
       - 不得置空候选池，不得把有票可看的状态打成 `no_active_symbols_for_rl_serving`
@@ -1142,6 +1148,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 固定手动入口：
         - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_c_system_review.py --field selection_scores_raw"`
         - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_c_system_review.py --field effective_scores"`
+        - `effective_scores_rank_based` 的替代来源证据仍通过上一条 `--field effective_scores` 聚合，不允许作为 `--field` 独立值。
       - 固定正式读板聚合键：
         - `formal_evidence_summary.rl_step_c_system_reviews.<field>`
         - `trading_plan_brief_last.json.rl_step_c_system_reviews.<field>`

@@ -221,6 +221,9 @@ def _summarize_rl_step_c_system_review(
             "local_shadow": dict(raw.get("local_shadow") or {})
             if isinstance(raw.get("local_shadow"), dict)
             else {},
+            "replacement_source_shadow": dict(raw.get("replacement_source_shadow") or {})
+            if isinstance(raw.get("replacement_source_shadow"), dict)
+            else {},
             "system_review_gate": dict(raw.get("system_review_gate") or {})
             if isinstance(raw.get("system_review_gate"), dict)
             else {},
@@ -245,6 +248,7 @@ def _summarize_rl_step_c_system_review(
         "blocking_scope": "zero_behavior",
         "compare_failures": [],
         "local_shadow": {},
+        "replacement_source_shadow": {},
         "system_review_gate": {},
     }
 

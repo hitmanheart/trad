@@ -14,6 +14,7 @@ from typing import Any
 
 from zservices.training.rl_serving_runtime import (
     TraderRlServingRuntimeError,
+    build_effective_scores_rank_based_shadow_summary,
     build_effective_scores_shadow_summary,
     build_ranked_symbols_shadow_summary,
     build_selection_scores_raw_shadow_summary,
@@ -58,7 +59,7 @@ def _resolve_readonly_candidate_shadow_field(cfg: Any) -> str:
     if raw in {None, ""}:
         raw = getattr(cfg, "rl_serving_selection_scores_raw_shadow_mode", "off")
     text = str(raw or "").strip().lower()
-    return text if text in {"off", "selection_scores_raw", "effective_scores", "ranked_symbols"} else "off"
+    return text if text in {"off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} else "off"
 
 
 def build_trader_signals_from_rl_serving(
@@ -210,10 +211,11 @@ def build_trader_signals_from_rl_serving(
         }
     )
     shadow_summary: dict[str, Any] | None = None
-    if shadow_field in {"selection_scores_raw", "effective_scores", "ranked_symbols"} and str(result.get("status") or "") == "ready":
+    if shadow_field in {"selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} and str(result.get("status") or "") == "ready":
         shadow_builder = {
             "selection_scores_raw": build_selection_scores_raw_shadow_summary,
             "effective_scores": build_effective_scores_shadow_summary,
+            "effective_scores_rank_based": build_effective_scores_rank_based_shadow_summary,
             "ranked_symbols": build_ranked_symbols_shadow_summary,
         }[shadow_field]
         shadow_summary = shadow_builder(
