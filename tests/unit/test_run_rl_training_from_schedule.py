@@ -760,6 +760,166 @@ def test_main_parallel_parent_publishes_live_active_task_updates(monkeypatch, tm
     assert len(removes) == 1
 
 
+def test_main_parallel_child_failure_marks_batch_failed(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"stable":{"window_days":730,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500},'
+            '"trend":{"window_days":730,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500}}\n'
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 3,
+            "oldest_trade_date": "20260320",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache_hit"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "ready",
+            "requested_symbols": 240,
+            "loaded_symbols": 235,
+            "missing_symbols": 5,
+            "wall_seconds": 4.5,
+            "per_trader": {},
+        },
+    )
+
+    child_batch_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch" / "child_stable.json"
+    child_batch_path.parent.mkdir(parents=True, exist_ok=True)
+    child_batch_path.write_text(
+        json.dumps(
+            {
+                "batch_id": "child_stable",
+                "results_by_trader_type": {
+                    "stable": {
+                        "status": "done",
+                        "result": {"run_id": "rl_stable_child"},
+                    }
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def _fake_run_trader_batches(**kwargs):
+        callback = kwargs.get("progress_callback")
+        assert callback is not None
+        callback(
+            {
+                "event": "trader_completed",
+                "wave_index": 1,
+                "wave_traders": ["stable", "trend"],
+                "completed_traders": ["stable"],
+                "remaining_traders": ["trend"],
+                "trader": "stable",
+                "returncode": 0,
+                "wall_seconds": 1.0,
+                "effective_max_parallel_traders": 2,
+            }
+        )
+        return {
+            "requested_max_parallel_traders": 2,
+            "effective_max_parallel_traders": 2,
+            "serial_fallback": False,
+            "wave_count": 1,
+            "waves": [{"traders": ["stable", "trend"]}],
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "stable": {
+                    "returncode": 0,
+                    "wall_seconds": 1.0,
+                    "command": ["python"],
+                    "stdout": json.dumps(
+                        {
+                            "status": "success",
+                            "batch_id": "child_stable",
+                            "result_path": child_batch_path.as_posix(),
+                        },
+                        ensure_ascii=False,
+                    ),
+                },
+                "trend": {
+                    "returncode": 7,
+                    "wall_seconds": 2.0,
+                    "command": ["python"],
+                    "stderr": "training child failed",
+                },
+            },
+        }
+
+    monkeypatch.setattr(mod, "run_trader_batches", _fake_run_trader_batches)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable,trend",
+            "--max-parallel-traders",
+            "2",
+            "--as-of-date",
+            "2026-03-22",
+        ],
+    )
+
+    assert mod.main() == 0
+    capsys.readouterr()
+
+    batch_files = sorted((tmp_path / "runtime_data" / "tmp" / "rl_training_batch").glob("*.json"))
+    parent_batches = [
+        path for path in batch_files if json.loads(path.read_text(encoding="utf-8")).get("batch_id") != "child_stable"
+    ]
+    assert len(parent_batches) == 1
+    payload = json.loads(parent_batches[0].read_text(encoding="utf-8"))
+    assert payload["status"] == "failed"
+    assert payload["reason"] == "child_batch_failed"
+    assert "cloud_review_training_post_eval" not in payload
+    assert payload["results_by_trader_type"]["stable"]["status"] == "done"
+    assert payload["results_by_trader_type"]["trend"]["status"] == "planned"
+
+    child_batches = payload["execution"]["child_batches"]
+    assert child_batches[0]["trader"] == "stable"
+    assert child_batches[0]["child_batch_id"] == "child_stable"
+    assert child_batches[1]["trader"] == "trend"
+    assert child_batches[1]["returncode"] == 7
+    assert child_batches[1]["stderr"] == "training child failed"
+
+    last_payload = json.loads(
+        (tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json").read_text(encoding="utf-8")
+    )
+    assert last_payload["batch_id"] == payload["batch_id"]
+    assert last_payload["status"] == "failed"
+    assert last_payload["reason"] == "child_batch_failed"
+
+
 def test_main_inner_child_run_does_not_publish_active_task(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 

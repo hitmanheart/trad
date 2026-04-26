@@ -23,6 +23,7 @@ from zservices.governance.manual_review_ack_service import (
 from zservices.governance.manual_review_item_ids import (
     paper_auto_evolution_item_id,
     promotion_evidence_item_id,
+    rl_step_c_bounded_transfer_item_id,
     stock_selector_auto_promotion_item_id,
     stock_selector_quality_repair_item_id,
 )
@@ -43,6 +44,11 @@ STOCK_SELECTOR_AUTO_PROMOTION_LAST = RUNTIME_DIR / "stock_selector_auto_promotio
 
 # ---- Selector quality repair：建议人工介入修 selector（只读编排报告） ----
 STOCK_SELECTOR_QUALITY_REPAIR_LAST = RUNTIME_DIR / "stock_selector_quality_repair_last.json"
+
+# ---- RL Step C：有界职责迁移人工评审（只读，不代表正式删除） ----
+RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST = (
+    RUNTIME_DIR / "tmp" / "rl_step_c_effective_scores_system_review_last.json"
+)
 
 # ---- Paper lane: TradingPolicy 自动进化（强流程：必须人工 ack 才可 apply） ----
 PAPER_AUTO_EVOLUTION_LAST = RUNTIME_DIR / "paper_active" / "paper_auto_evolution_last.json"
@@ -335,6 +341,56 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     summary=summary,
                     detail_hint=str(STOCK_SELECTOR_QUALITY_REPAIR_LAST).replace("\\", "/"),
                     action_hint="建议：进入“ICIR 选股质量”页查看人工介入提示，按弱组 -> 重训 selector -> adopt 的顺序执行。",
+                )
+            )
+
+    # 8) RL Step C：effective_scores 有界职责迁移人工评审（只读，不等于正式删除）
+    step_c_effective_scores_review = _read_json(RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST)
+    if isinstance(step_c_effective_scores_review, dict) and step_c_effective_scores_review:
+        bounded_review = (
+            step_c_effective_scores_review.get("bounded_transfer_review")
+            if isinstance(step_c_effective_scores_review.get("bounded_transfer_review"), dict)
+            else {}
+        )
+        if (
+            str(step_c_effective_scores_review.get("field") or "").strip() == "effective_scores"
+            and str(step_c_effective_scores_review.get("apply_path") or "").strip()
+            == "bounded_responsibility_transfer"
+            and str(step_c_effective_scores_review.get("apply_path_status") or "").strip()
+            == "ready_for_bounded_transfer_review"
+            and bool(bounded_review.get("manual_review_required"))
+        ):
+            policy = str(bounded_review.get("replacement_policy") or "").strip() or "unknown"
+            source = str(bounded_review.get("replacement_source") or "").strip() or "unknown"
+            allowed = (
+                bounded_review.get("behavior_delta_scope", {}).get("allowed_changes")
+                if isinstance(bounded_review.get("behavior_delta_scope"), dict)
+                else []
+            )
+            allowed_text = " / ".join([str(item) for item in allowed if str(item).strip()])
+            if not allowed_text:
+                allowed_text = "confidence / raw_strength / effective_selection_score"
+            updated = (
+                str(step_c_effective_scores_review.get("generated_at") or "").strip()
+                or _safe_mtime_iso(RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST)
+            )
+            items.append(
+                ManualReviewItem(
+                    item_id=rl_step_c_bounded_transfer_item_id(step_c_effective_scores_review),
+                    title="RL Step C：effective_scores 有界职责迁移评审",
+                    status="pending",
+                    severity="warning",
+                    updated_at_utc=updated,
+                    page_key="trading_plan",
+                    summary=(
+                        f"effective_scores 可进入人工评审；替代来源={source}，策略={policy}；"
+                        f"允许变化仅限 {allowed_text}。"
+                    ),
+                    detail_hint=str(RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST).replace("\\", "/"),
+                    action_hint=(
+                        "建议：只审核强弱解释供货方是否可继续评审；"
+                        "不得把本项 ack 解读成删除 effective_scores、改订单/仓位或放权 RL 主线。"
+                    ),
                 )
             )
 

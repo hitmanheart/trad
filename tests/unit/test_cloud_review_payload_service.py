@@ -801,6 +801,28 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
             "headline": "Step C 系统级复核：ranked_symbols 当前为 blocked，ready_for_deletion_discussion=no，ready_for_formal_deletion=no",
             "hard_blockers": ["rl_closure_readiness_not_ready"],
             "soft_warnings": ["ranked_symbols_is_heavier_than_selection_scores_raw"],
+            "ranked_symbols_blocking_review": {
+                "status": "blocked_readonly_shadow_only",
+                "deletion_allowed": False,
+                "bounded_transfer_review_allowed": False,
+                "formal_behavior_apply_allowed": False,
+                "required_preconditions_before_next_review": [
+                    "selection_scores_raw_zero_behavior_cleanup_completed",
+                    "effective_scores_bounded_transfer_review_closed",
+                    "projection_stable_under_deterministic_shadow_order",
+                    "no_active_symbols_for_rl_serving_not_worse",
+                ],
+                "forbidden_actions": [
+                    "delete_ranked_symbols_runtime_input",
+                    "empty_candidate_pool",
+                    "change_orders",
+                    "change_positions",
+                    "change_reward",
+                    "change_observation",
+                    "change_action_space",
+                    "change_rl_training_label",
+                ],
+            },
             "local_shadow": {
                 "status": "ready",
                 "field_under_test": "ranked_symbols",
@@ -1004,7 +1026,12 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     ranked_review = payload["formal_evidence_summary"]["rl_step_c_ranked_symbols_system_review"]
     assert ranked_review["field"] == "ranked_symbols"
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
-    assert payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["ranked_symbols"]["system_review_status"] == "blocked"
+    assert ranked_review["ranked_symbols_blocking_review"]["status"] == "blocked_readonly_shadow_only"
+    assert ranked_review["ranked_symbols_blocking_review"]["deletion_allowed"] is False
+    assert "empty_candidate_pool" in ranked_review["ranked_symbols_blocking_review"]["forbidden_actions"]
+    nested_ranked_review = payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["ranked_symbols"]
+    assert nested_ranked_review["system_review_status"] == "blocked"
+    assert nested_ranked_review["ranked_symbols_blocking_review"]["bounded_transfer_review_allowed"] is False
     assert payload["formal_evidence_summary"]["profit_path"]["dominant_loss_layers"] == [
         "upstream_selection_loss",
         "team_gate_loss",

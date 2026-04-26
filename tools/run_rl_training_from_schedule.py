@@ -2183,6 +2183,43 @@ def _mark_batch_terminal(
         results["reason"] = str(reason)
 
 
+def _finalize_failed_parallel_child_batch(
+    *,
+    results: dict[str, Any],
+    write_results: Callable[[], None],
+) -> dict[str, Any]:
+    _mark_batch_terminal(results=results, status="failed", reason="child_batch_failed")
+    write_results()
+    return results
+
+
+def _finalize_successful_training_batch(
+    *,
+    results: dict[str, Any],
+    as_of_date: str,
+    inner_child_run: bool,
+    write_results: Callable[[], None],
+) -> dict[str, Any]:
+    _mark_batch_terminal(results=results, status="finished")
+    write_results()
+
+    if not bool(inner_child_run):
+        try:
+            results["cloud_review_training_post_eval"] = _trigger_training_post_eval_cloud_review_for_batch(
+                as_of_date=str(as_of_date),
+                batch_results=results,
+                trigger_source="run_rl_training_from_schedule",
+            )
+        except Exception as cloud_exc:  # pragma: no cover
+            results["cloud_review_training_post_eval"] = {
+                "generated": False,
+                "error": str(cloud_exc),
+            }
+        write_results()
+
+    return results
+
+
 def _build_active_training_profile_by_trader(
     *,
     traders: list[str],
@@ -4128,9 +4165,10 @@ def main() -> int:
                         write_results=_write_results,
                     )
                     if failed_children:
-                        _mark_batch_terminal(results=results, status="failed", reason="child_batch_failed")
-                        _write_results()
-                        return results
+                        return _finalize_failed_parallel_child_batch(
+                            results=results,
+                            write_results=_write_results,
+                        )
                 else:
                     _run_serial_trader_training_batches(
                         traders=traders,
@@ -4155,24 +4193,12 @@ def main() -> int:
                     # best-effort only; never break training batch.
                     pass
 
-                _mark_batch_terminal(results=results, status="finished")
-                _write_results()
-
-                if not bool(args.inner_child_run):
-                    try:
-                        results["cloud_review_training_post_eval"] = (
-                            _trigger_training_post_eval_cloud_review_for_batch(
-                                as_of_date=str(as_of_date),
-                                batch_results=results,
-                                trigger_source="run_rl_training_from_schedule",
-                            )
-                        )
-                    except Exception as cloud_exc:  # pragma: no cover
-                        results["cloud_review_training_post_eval"] = {
-                            "generated": False,
-                            "error": str(cloud_exc),
-                        }
-                    _write_results()
+                _finalize_successful_training_batch(
+                    results=results,
+                    as_of_date=str(as_of_date),
+                    inner_child_run=bool(args.inner_child_run),
+                    write_results=_write_results,
+                )
 
                 # Keep finish receipt payload thin but actionable for handoff (avoid "必须再去翻 batch.json 才知道 run_id" brain-split).
                 _write_finish_receipt_for_batch(

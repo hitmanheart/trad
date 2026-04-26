@@ -1127,12 +1127,15 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 当前只读用途：补 `effective_scores` 的替代来源证据；不得据此直接把 `effective_scores.ready_for_formal_deletion` 改成 true，也不得跳过同窗口系统级复核。
       - 有界职责迁移准入：当 `effective_scores` 主 lane 与 `effective_scores_rank_based` 替代来源 lane 均证明 `target_position / action_hint / projection / seat_action_mode` 稳定、`unexpected_difference_symbol_count=0`，且替代来源明确为 `rank_based_effective_score_v1` 时，系统级复核可输出 `apply_path=bounded_responsibility_transfer / apply_path_status=ready_for_bounded_transfer_review / ready_for_formal_deletion=false`。这只表示“强弱解释供货方可以进入人工评审”，不得理解为允许删除正式 RL serving 输入。
       - 评审读板必须输出 `bounded_transfer_review`：固定写清 `owner_module / source_of_truth / behavior_delta_scope / risk_bounds / rollback_plan / system_evidence_status`；其中允许变化只能落在 `confidence / raw_strength / effective_selection_score`，禁止变化必须覆盖 `target_position / action_hint / projection / seat_action_mode / orders / positions / reward / observation / action_space / rl_training_label`。
+      - 人工审核中心必须把 `effective_scores` 的 `ready_for_bounded_transfer_review` 显示为“可人工评审但不可删除 / 不可改正式行为”的 pending 项；固定读取同一张 `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`，不得新增第二审批 SSOT，也不得把人工 ack 解释成正式删除或真钱放权。
       - 系统级复核聚合口径固定为 `--field effective_scores`；`effective_scores_rank_based` 只能作为 `replacement_source_shadow` 子证据进入 `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`，不得新增 `rl_step_c_effective_scores_rank_based_system_review_last.json` 这类第二审批卡。
       - 人话：这一步是在试“强弱分的新供货方”，不是正式拔掉原来的强弱分。
     - `ranked_symbols` 当前只允许走“确定性 shadow 候选顺序”验证：
       - 替代顺序固定来自 `effective_scores → selection_scores_raw → symbol`
       - 不得置空候选池，不得把有票可看的状态打成 `no_active_symbols_for_rl_serving`
       - 验收重点固定看：`projection` 是否稳定、`no_active_symbols_for_rl_serving` 是否恶化、差异是否仍可归因
+      - 系统级复核卡必须输出 `ranked_symbols_blocking_review`：固定写清当前状态是“只读 shadow 阻断，不允许删除 / 不允许有界迁移 / 不允许改正式行为”，并列出继续推进前必须先满足 `selection_scores_raw` 零行为清理已完成、`effective_scores` 有界职责迁移评审已收口、候选投影稳定、`no_active_symbols_for_rl_serving` 未恶化。
+      - `ranked_symbols_blocking_review.forbidden_actions` 必须至少覆盖：删除 `ranked_symbols` runtime 输入、置空候选池、修改订单/仓位、修改 reward / observation / action_space / rl_training_label。
       - 人话：这一步不是直接把候选股票列表拔掉，而是先验证“换一个更窄、更稳定的替代顺序后，主链会不会被带坏”。
       - 人话：这些属于后验裁决结果，喂回 RL 很容易变成“学系统怎么判我”，而不是“学更好的交易动作”。
 

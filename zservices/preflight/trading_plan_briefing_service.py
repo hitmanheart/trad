@@ -227,6 +227,9 @@ def _summarize_rl_step_c_system_review(
             "bounded_transfer_review": dict(raw.get("bounded_transfer_review") or {})
             if isinstance(raw.get("bounded_transfer_review"), dict)
             else {},
+            "ranked_symbols_blocking_review": dict(raw.get("ranked_symbols_blocking_review") or {})
+            if isinstance(raw.get("ranked_symbols_blocking_review"), dict)
+            else {},
             "system_review_gate": dict(raw.get("system_review_gate") or {})
             if isinstance(raw.get("system_review_gate"), dict)
             else {},

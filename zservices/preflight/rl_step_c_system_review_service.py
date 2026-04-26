@@ -365,6 +365,59 @@ def _build_bounded_transfer_review(
     }
 
 
+def _build_ranked_symbols_blocking_review(
+    *,
+    field: str,
+    decision: dict[str, Any],
+    local_shadow: dict[str, Any],
+    system_review_gate: dict[str, Any],
+) -> dict[str, Any]:
+    if str(field) != "ranked_symbols":
+        return {}
+    return {
+        "status": "blocked_readonly_shadow_only",
+        "summary": (
+            "ranked_symbols 当前只允许做确定性候选顺序 shadow；"
+            "不得删除 runtime 输入、不得置空候选池、不得改正式交易行为。"
+        ),
+        "deletion_allowed": False,
+        "bounded_transfer_review_allowed": False,
+        "formal_behavior_apply_allowed": False,
+        "blocking_reason": str(decision.get("blocking_reason") or "ranked_symbols_candidate_order_projection_still_blocked"),
+        "required_preconditions_before_next_review": [
+            "selection_scores_raw_zero_behavior_cleanup_completed",
+            "effective_scores_bounded_transfer_review_closed",
+            "projection_stable_under_deterministic_shadow_order",
+            "no_active_symbols_for_rl_serving_not_worse",
+        ],
+        "forbidden_actions": [
+            "delete_ranked_symbols_runtime_input",
+            "empty_candidate_pool",
+            "change_orders",
+            "change_positions",
+            "change_reward",
+            "change_observation",
+            "change_action_space",
+            "change_rl_training_label",
+        ],
+        "shadow_contract": {
+            "replacement_order": "effective_scores_then_selection_scores_raw_then_symbol",
+            "local_shadow_status": str(local_shadow.get("status") or ""),
+            "projection_stable_count": int(local_shadow.get("projection_stable_count") or 0),
+            "traders_with_summary": int(local_shadow.get("traders_with_summary") or 0),
+            "unexpected_difference_symbol_count_total": int(
+                local_shadow.get("unexpected_difference_symbol_count_total") or 0
+            ),
+        },
+        "system_gate_snapshot": {
+            "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
+            "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
+            "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
+            "dominant_loss_layers": list(system_review_gate.get("dominant_loss_layers") or []),
+        },
+    }
+
+
 def _build_decision(
     *,
     field: str,
@@ -648,6 +701,12 @@ def generate_rl_step_c_system_review(
         replacement_source_shadow=replacement_source_shadow,
         system_review_gate=system_review_gate,
     )
+    ranked_symbols_blocking_review = _build_ranked_symbols_blocking_review(
+        field=field_name,
+        decision=decision,
+        local_shadow=local_shadow,
+        system_review_gate=system_review_gate,
+    )
 
     headline = (
         f"Step C 系统级复核：{field_name} 当前为 {decision['system_review_status']}，"
@@ -687,6 +746,7 @@ def generate_rl_step_c_system_review(
         "headline": headline,
         "rollback_plan": "keep_rl_default_inputs_and_continue_readonly_shadow",
         "bounded_transfer_review": bounded_transfer_review,
+        "ranked_symbols_blocking_review": ranked_symbols_blocking_review,
         "hard_blockers": list(decision.get("hard_blockers") or []),
         "compare_failures": list(decision.get("compare_failures") or []),
         "soft_warnings": list(decision.get("soft_warnings") or []),

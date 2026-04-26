@@ -57,10 +57,17 @@ def paper_risk_management_promotion_item_id(*, window_end: str) -> str:
     return f"paper_risk_management_promotion:{we}"
 
 
+def rl_step_c_bounded_transfer_item_id(payload: dict[str, Any]) -> str:
+    """Step C bounded responsibility transfer manual review item."""
+    field = str(payload.get("field") or "").strip() or "unknown"
+    return f"rl_step_c_bounded_transfer:{field}:{_report_id_from_payload(payload)}"
+
+
 __all__ = [
     "promotion_evidence_item_id",
     "stock_selector_auto_promotion_item_id",
     "stock_selector_quality_repair_item_id",
     "paper_auto_evolution_item_id",
     "paper_risk_management_promotion_item_id",
+    "rl_step_c_bounded_transfer_item_id",
 ]

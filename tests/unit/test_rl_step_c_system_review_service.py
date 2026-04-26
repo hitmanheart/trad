@@ -277,6 +277,69 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert next_candidate["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
 
 
+def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_shadow(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_step_c_smoke_plan(runtime_root, "ranked_symbols")
+    _write_json(
+        runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "rl_closure_readiness": {
+                "status": "not_ready",
+                "formal_mainline_change_allowed": False,
+                "step_c_review_ready": False,
+                "reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+            }
+        },
+    )
+    _write_json(runtime_root / "trading_plan_offline_eval_last.json", {"results": {"stable__20": {"ok": True}}})
+    _write_json(
+        runtime_root / "promotion_evidence_last.json",
+        {"recommendation": {"decision": "continue_observe", "reason": "shadow_only"}},
+    )
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+    )
+
+    out = generate_rl_step_c_system_review(
+        field="ranked_symbols",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=False,
+    )
+
+    assert out["field"] == "ranked_symbols"
+    assert out["system_review_status"] == "blocked"
+    assert out["apply_path"] == "readonly_or_zero_behavior"
+    assert out["apply_path_status"] == "blocked_by_contract_sequence"
+    assert out["path_blockers"] == ["ranked_symbols_requires_explicit_contract_after_selection_scores_raw"]
+    assert out["ready_for_formal_deletion"] is False
+    assert "ranked_symbols_is_heavier_than_selection_scores_raw" in out["soft_warnings"]
+    blocking_review = out["ranked_symbols_blocking_review"]
+    assert blocking_review["status"] == "blocked_readonly_shadow_only"
+    assert blocking_review["deletion_allowed"] is False
+    assert blocking_review["bounded_transfer_review_allowed"] is False
+    assert blocking_review["formal_behavior_apply_allowed"] is False
+    assert "selection_scores_raw_zero_behavior_cleanup_completed" in blocking_review[
+        "required_preconditions_before_next_review"
+    ]
+    assert "effective_scores_bounded_transfer_review_closed" in blocking_review[
+        "required_preconditions_before_next_review"
+    ]
+    assert "delete_ranked_symbols_runtime_input" in blocking_review["forbidden_actions"]
+    assert "empty_candidate_pool" in blocking_review["forbidden_actions"]
+    assert "change_reward" in blocking_review["forbidden_actions"]
+    assert blocking_review["shadow_contract"]["replacement_order"] == (
+        "effective_scores_then_selection_scores_raw_then_symbol"
+    )
+
+    next_candidate = build_rl_step_c_next_apply_candidate_summary({"ranked_symbols": out})
+    assert next_candidate["field"] == "ranked_symbols"
+    assert next_candidate["request_status"] == "blocked_by_contract_sequence"
+    assert next_candidate["next_action"] == "keep_heavy_field_shadow_only_until_contract_updates"
+    assert next_candidate["ready_for_formal_deletion"] is False
+
+
 def test_generate_rl_step_c_system_review_can_pass_when_all_gates_ready(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     _write_step_c_smoke_plan(runtime_root, "selection_scores_raw")

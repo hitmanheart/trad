@@ -3495,6 +3495,11 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
     bounded_transfer_review = (
         raw.get("bounded_transfer_review") if isinstance(raw.get("bounded_transfer_review"), dict) else {}
     )
+    ranked_symbols_blocking_review = (
+        raw.get("ranked_symbols_blocking_review")
+        if isinstance(raw.get("ranked_symbols_blocking_review"), dict)
+        else {}
+    )
     system_review_gate = raw.get("system_review_gate") if isinstance(raw.get("system_review_gate"), dict) else {}
     evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
     artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
@@ -3561,6 +3566,7 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
         "headline": str(raw.get("headline") or ""),
         "rollback_plan": str(raw.get("rollback_plan") or ""),
         "bounded_transfer_review": dict(bounded_transfer_review),
+        "ranked_symbols_blocking_review": dict(ranked_symbols_blocking_review),
         "hard_blockers": [str(item) for item in (raw.get("hard_blockers") or []) if str(item or "").strip()],
         "compare_failures": [
             str(item) for item in (raw.get("compare_failures") or []) if str(item or "").strip()
