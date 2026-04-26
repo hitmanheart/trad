@@ -2577,6 +2577,123 @@
       - 验收继续看 `row_contract_stable / projection_stable / action_counts_stable / seat_action_mode_counts_stable / local_shadow_passed`，以及 `selection_scores_raw.ready_for_formal_deletion=yes` 是否始终伴随 `formal_behavior_apply_allowed=false`。
     - 人话：这次不是再加一张表，而是把“现在走到哪、下一步只准做什么、什么时候必须停”直接写回五层矩阵。
 
+- 五层承接核对表（2026-04-26，北京时间，矩阵内收口版）
+  - 我们想做什么（目标）：
+    - 把“RL 原来背哪些能力、现在由谁接手、当前减负能减到哪里、哪些绝不能越界”集中写回本矩阵，避免后续窗口只看 Step C 字段瘦身就误判 RL 已整体减负。
+  - 为什么要做（贴近炒股赚钱）：
+    - 若职责承接不清，亏钱时会把选股、风格适配、posterior、Team Gate、执行门禁和 RL 局部动作混成一锅，后续修错层会直接浪费训练和回放时间，也可能把本来有用的交易动作能力削掉。
+  - 做完如何判断有没有用（验收）：
+    - 新窗口先看本表，再看 `responsibility_layers_completion_overview`、各层 completion 卡和 `rl_step_c_next_apply_candidate`，能一眼判断“哪层已承接、哪层只是只读地基、哪项能减输入、哪项仍冻结”。
+  - 第 1 层：上游候选池 / 角色题库
+    - RL 原能力：不再让 RL 独自承担“哪些票值得看、哪类 trader 适合哪些票、优先修哪条 trader 线”的上游判断。
+    - 承接模块：`StockSelector / LGBMRanker / stock_selection_quality / supervised style_fit / selector repair matrix`。
+    - 当前承接证据：`responsibility_layer_1_completion` 已完成当前阶段只读边界；`responsibility_layer_1_capability_handoff` 已能输出候选质量、风格分票、修题优先级；`explorer / trend` selected pair 已显示 `adopted_in_current_production`。
+    - 当前可减 RL：可以继续把“选股质量解释、风格错配解释、下一条修题优先级”从 RL 职责中拆出；`selection_scores_raw` 仅允许按 Step C 走零行为输入瘦身。
+    - 当前不能减 RL：不能直接删除 `effective_scores / ranked_symbols`，不能把 selector pair 结论包装成 RL 主线已放权，也不能把最终组合收益作为第 1 层职责迁移硬阻断。
+    - 禁止越界：不得静默改 selector registry；不得把仓位、Team Gate、执行约束或最终收益回灌成第 1 层 hard gate；不得把 `request_status=zero_behavior_ready_for_apply` 写成“RL 整体减负完成”。
+    - 当前状态：当前阶段职责承接和 selected repair 生产采用已完成；但“第 1 层永久完成”不成立，后续仍需继续监控 selector 生产效果和 stable/opportunistic 等未被本轮 selected pair 覆盖的路线。
+  - 第 2 层：`style_fit / held_action_score`
+    - RL 原能力：不再让 RL 独自承担“票是否适合某个 trader 风格、持仓动作是否可解释、held 是否可同方向辅助”的解释职责。
+    - 承接模块：监督式 `style_fit`、`held_action_score`、`held_action_formal_candidate_evidence`、H2 同方向辅助 compare。
+    - 当前承接证据：`responsibility_layer_2_completion.status=complete_h0_to_h2_readonly_assist_h3_frozen`；`style_fit` 已可作为正式辅助排序职责；`held_action_score` 已形成 H0 shadow / H1 formal_candidate / H2 same-direction assist 读板闭环。
+    - 当前可减 RL：风格适配和 held 解释职责可从 RL 身上拆出；RL 只允许把稳定中间证据当只读上下文讨论。
+    - 当前不能减 RL：不能让 `held_action_score` 独立覆盖正式 held 主裁决，不能把 held 结果作为 RL 主训练 label，不能把 held 辅助接成 Team Gate 正式权重。
+    - 禁止越界：H3 independent override 继续冻结；任何 H3 申请必须另走真钱行为变化证据，不能借第 2 层当前完成卡放行。
+    - 当前状态：第 2 层当前阶段完成；下一步若推进，只能评估 H2 稳定性或 H3 readiness，不能一步跳到独立卖买主脑。
+  - 第 3 层：posterior / 仓位可信度
+    - RL 原能力：不再让 RL 独自承担“哪个 trader 更可信、什么 regime 下更可信、是否值得调仓”的可信度解释职责。
+    - 承接模块：`score_return_calibration_service / position_sizing_posterior_service / position_sizing_mode_policy_service`。
+    - 当前承接证据：`responsibility_layer_3_completion.status=complete_readonly_posterior_confidence_strict_enforce_split`；posterior 已承担 `trader_credibility_summary / regime_conditional_credibility / rebalance_evidence_thresholds` 的只读解释。
+    - 当前可减 RL：可信度解释和调仓阈值解释可从 RL 身上拆出，posterior 可以作为系统解释层和未来只读中间证据来源。
+    - 当前不能减 RL：不能因为只读完成就允许正式仓位放缩；`formal_position_sizing_enforce_allowed` 仍必须跟随 `position_sizing_posterior.ready_for_governed_enforce`。
+    - 禁止越界：posterior 正式 enforce 只在真钱仓位变化时作为严格门槛；Step C 字段瘦身和只读职责迁移不得被这道真钱仓位严门长期卡死。
+    - 当前状态：第 3 层当前阶段完成；下一步若推进，是补强 posterior enforce 证据，不是改 RL reward / observation。
+  - 第 4 层：Team Gate / 团队调权
+    - RL 原能力：不再让 RL 独自承担“当前市场更该信谁、团队权重如何协调、席位预算和风险边界如何影响交易”的团队级判断。
+    - 承接模块：`arbitration_weights / team_seat_budget_snapshot / team_gate_long_window_compare / Team Gate`。
+    - 当前承接证据：`responsibility_layer_4_completion.status=complete_readonly_team_coordination_strict_apply_split`；Team Gate 已只读承担 `market_env_trader_weight_policy / team_seat_budget / risk_hard_limits` 的协调解释。
+    - 当前可减 RL：团队协调解释、席位预算解释、风险边界解释可从 RL 职责中拆出，最终 Team Gate 结论禁止回灌 RL。
+    - 当前不能减 RL：不能让 Team Gate 正式权重 apply 或 seat budget 行为变化自动生效；不能把 `market_env_bias*` 这类解释字段未审计就升为 RL 输入。
+    - 禁止越界：`formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false` 必须保留；正式 apply 必须另走长窗 compare、profit_path、promotion 和底层安全门。
+    - 当前状态：第 4 层当前阶段完成；下一步若推进，是有限行为承接或正式 apply 证据，不是用真钱最终收益否定只读职责承接。
+  - 第 5 层：RL 保留层 / trader 内局部动作与 held 微调
+    - RL 保留能力：`trader_intended_target_position / urgency / trader_local_action_intent / held_keep / held_reduce / held_exit / held_add`。
+    - 继续负责模块：`RL incumbent basket serving`、`trading_plan_generation_service_trader_rl_serving`、`rl_training_runtime`。
+    - 当前边界证据：`responsibility_layer_5_completion.status=complete_rl_retention_boundary_readonly`；`rl_closure_readiness.status=not_ready` 时，禁止改默认 reward、observation、serving、训练 label 或动作空间。
+    - 当前可减 RL：只能防止 RL 重新吞回 selector、style_fit、held、posterior、Team Gate、promotion、execution gate 的最终职责；不能提前削弱其局部动作骨架。
+    - 当前不能减 RL：不得删除局部动作必需的 market / holding / seat state 事实；不得把最终上游候选、最终 Team Gate、最终 promotion、最终 `capital_scale_hint`、最终执行门禁喂回 RL。
+    - 禁止越界：第 5 层不是扩权卡；任何 RL 主线变更必须等第 1-4 层更稳、Step C 边界清楚、系统级证据不反对。
+    - 当前状态：保留边界已完成；正式 RL 主线减负尚未完成，短期仍以“守边界、防回灌、逐项字段瘦身”为主。
+  - 当前总判断：
+    - 第 1-5 层均已完成“当前阶段只读/边界承接卡”，但这只代表职责边界和承接地基可读。
+    - 真正 RL 减负必须继续同时满足：非 RL 模块稳定承接职责、RL 对应输入减少、RL 对应输出或默认责任减少、回滚清楚、系统级证据不强烈反对。
+    - 当前最小已落地减负只应表述为：`selection_scores_raw` 第一刀零行为输入瘦身可推进；不得写成 RL 五层正式行为都已迁移完成。
+
+- RL 输出职责 / 默认职责收口核对表（2026-04-26，北京时间）
+  - 我们想做什么（目标）：
+    - 在五层承接表之后，继续核对 RL 输出端还能减哪些责任，避免只做输入瘦身，却继续让 RL 背“最终评分、执行标签、预算解释、团队裁决”的责任。
+  - 为什么要做（贴近炒股赚钱）：
+    - 如果 RL 既要给局部动作，又要解释最终入场分、预算阻断、团队权重和订单执行，后续亏钱时会看不清到底是模型判断错、预算卡住、还是下游执行约束造成；修错责任层会直接降低赚钱效率。
+  - 做完如何判断有没有用（验收）：
+    - 每个输出字段都能归入 `RL 保留输出`、`下游项目直用输出`、`禁止回灌 RL`、`未来可迁移候选` 四类，并能说清生产者、消费者、回滚方式和是否影响正式交易骨架。
+  - 第 1 类：RL 保留输出（当前不能减）
+    - 字段：`trader_intended_target_position / urgency / trader_local_action_intent / held_keep / held_reduce / held_exit / held_add`。
+    - 当前生产者：`RL incumbent basket serving`、`rl_serving_runtime`、`trading_plan_generation_service_trader_rl_serving`。
+    - 当前消费者：正式 `signals`、trader evidence、Team fusion 前的 per-trader 行为骨架。
+    - 业务含义：这是 RL 仍应保留的“这只票想拿到多少、今天推进多急、已持仓该加减还是退出”的局部交易意图。
+    - 当前结论：不减；只有第 1-4 层职责更稳、`rl_closure_readiness` 放行、系统级证据不反对时，才允许讨论 Step D。
+    - 人话：这是 RL 现在最该保留的本职工作，不能为了“减负”把主脑最会表达的局部动作也砍掉。
+  - 第 2 类：下游项目直用输出（RL 产出后由下游接管解释和执行）
+    - 字段：`target_position / action_hint / confidence / raw_strength / effective_selection_score`。
+    - 当前生产者：RL serving 与交易计划生成链共同形成 per-symbol signal。
+    - 当前消费者：`trading_plan_contracts`、交易计划页、offline_eval、profit_path diagnostics、后续策略与评分链。
+    - 业务含义：这些字段是正式信号骨架或强弱解释；短期必须稳定输出，但其中 `confidence / raw_strength / effective_selection_score` 更接近后处理强弱解释，不应继续扩大成 RL 新职责。
+    - 当前结论：`target_position / action_hint` 当前必须保持稳定；`confidence / raw_strength / effective_selection_score` 只允许作为未来“后处理解释职责迁移”候选，不能跳过 `effective_scores` 契约顺序直接删除。
+    - 人话：买多少、做什么动作这类骨架先别动；“强弱解释分”未来可以考虑交给 selector / diagnostics 接更多责任，但要慢一步。
+  - 第 3 类：禁止回灌 RL 的项目直用输出（已经从 RL 职责外移）
+    - 字段：`policy_entry_score / seat_action_mode / seat_budget_ok / budget_block_reason / final Team Gate decision / final capital_scale_hint / final execution gate / final promotion_evidence`。
+    - 当前生产者：交易策略、预算/席位、Team Gate、posterior、execution gate、promotion evidence 等下游正式链。
+    - 当前消费者：正式入场阈值、订单/预算解释、UI、offline_eval、profit_path diagnostics、晋级审查链。
+    - 业务含义：这些是系统已经完成后处理或最终裁决后的答案，只能给项目下游直接使用，不能再喂回 RL。
+    - 当前结论：已迁出 RL 默认职责；后续重点是守住 `forbidden_feedback_to_rl`，不是让 RL 重新学习这些最终答案。
+    - 人话：系统已经判完“能不能买、为什么没买、该不该放大仓位”，就不要再拿这些答案训练 RL，否则会变成假减负。
+  - 第 4 类：未来可迁移候选（只能逐项做，不一次动）
+    - 字段：`selection_scores_raw`、后续的 `effective_scores`、最后才是 `ranked_symbols`。
+    - 当前生产者：selector / LGBM / RL serving adapter。
+    - 当前消费者：RL runtime、diagnostics、计划读板解释链。
+    - 当前结论：`selection_scores_raw` 已可做第一刀零行为输入瘦身；`effective_scores` 与 `ranked_symbols` 仍受契约顺序保护，不能直接删。
+    - 未来动作：若要继续减输出职责，优先先明确 `confidence / raw_strength` 的稳定替代来源，再讨论 `effective_scores`；若无法说明替代来源，停止推进。
+    - 人话：下一刀不是“看见能删就删”，而是先问删掉后强弱解释谁来给、交易骨架会不会乱。
+  - 当前停止条件：
+    - 说不清某个输出字段的生产者、消费者、回滚方式时，停止推进。
+    - 会改变 `signals / orders / target_position / action_hint / projection / seat_action_mode` 的，停止按 Step C 处理，改走更严格的职责迁移或真钱行为变化路径。
+    - 发现字段已经是最终裁决结果时，直接归入 `forbidden_feedback_to_rl`，不得再申请作为 RL 只读输入。
+
+- `effective_scores` 替代来源核对结论（2026-04-26，北京时间）
+  - 我们想做什么（目标）：
+    - 在讨论删除或瘦身 `effective_scores` 前，先确认 `confidence / raw_strength / effective_selection_score` 这些强弱输出未来由谁稳定提供。
+  - 为什么要做（贴近炒股赚钱）：
+    - `effective_scores` 当前不只是解释字段，它会影响新买入候选排序、入场综合分和丢票分数解释；若替代来源没定就删，最直接风险是把本来应该排前的票挤掉，导致真钱买错顺序。
+  - 做完如何判断有没有用（验收）：
+    - 必须能在同窗口 shadow 中证明 `target_position / action_hint / projection / seat_action_mode` 不变，且 `confidence / raw_strength / effective_selection_score` 的变化来自已登记替代来源，而不是默默归零。
+  - 当前真实链路核对：
+    - `zservices/training/rl_serving_runtime.py` 中 `effective_scores` 直接生成 `effective_selection_score`，并参与 `confidence / raw_strength`。
+    - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py` 中 `raw_strength` 会参与 `new_buys` 排序，`effective_selection_score` 会参与 `policy_entry_score`。
+    - 因此，`effective_scores` 与 `selection_scores_raw` 不同；它不是纯输出留痕，不能按第一刀零行为口径直接清掉。
+  - 当前可接受的替代方向（候选，不代表已放行）：
+    - 推荐候选：`rank_based_effective_score_v1`，由 `ranked_symbols` 的确定性顺序生成 0-1 单调强弱分。
+    - 候选优点：保留候选相对排序，不再把完整 `effective_scores` 明细喂给 RL；可以让 `confidence / raw_strength / effective_selection_score` 继续有稳定非零来源。
+    - 候选代价：会丢失原 `effective_scores` 的强弱幅度信息，可能影响 `new_buys` 排序、`policy_entry_score` 和 dropped score 解释；必须先做隔离 compare。
+    - 备选候选：`selector_diagnostics_strength_summary_v1`，由 selector / diagnostics 输出更窄的分桶强弱摘要；更稳但需要补契约和测试，复杂度高于 rank-based。
+  - 当前不接受的替代：
+    - 不接受把 `effective_selection_score` 直接置 0；这会把 `policy_entry_score` 与买入强弱解释压扁。
+    - 不接受回退使用已从 RL runtime 清掉的 `selection_scores_raw`；否则会把第一刀减负绕回来。
+    - 不接受把最终 `policy_entry_score / Team Gate / promotion / capital_scale_hint` 反向喂给 RL；这些属于 `forbidden_feedback_to_rl`。
+  - 当前结论：
+    - 支持继续做 `effective_scores` 的替代设计，不支持现在正式删除。
+    - 下一步只能先补 `rank_based_effective_score_v1` 的契约、最小实现和 shadow 对照；通过前，`effective_scores.ready_for_formal_deletion=false` 必须保留。
+    - 人话：`effective_scores` 这刀比 `selection_scores_raw` 重，必须先准备“强弱分的新供货方”，不能直接拔线。
+
 ### 8.7.2 RL 减负执行版分步方案（当前推荐顺序）
 
 - 我们想做什么（目标）

@@ -151,6 +151,150 @@ def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict
     )
 
 
+def _run_training_fixture(
+    tmp_path: Path,
+    *,
+    trader_type: str = "stable",
+    symbols: list[str] | None = None,
+    candidate_symbols_by_trader: dict[str, list[str]] | None = None,
+    extra_metadata: dict | None = None,
+) -> tuple[Path, Path, list[str], dict]:
+    symbols_eff = list(symbols or ["000001.SZ", "000002.SZ"])
+    candidate_map = candidate_symbols_by_trader or {trader_type: symbols_eff}
+    data_root, runtime_dir, symbols_eff = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=symbols_eff,
+        candidate_symbols_by_trader=candidate_map,
+    )
+    metadata = {
+        "runtime_dir": str(runtime_dir),
+        "data_root": str(data_root),
+        "universe_symbols": symbols_eff,
+        "enable_sector_features": False,
+        "enable_cyq_features": False,
+        "max_broad_symbols": len(symbols_eff),
+        "max_fine_symbols": len(symbols_eff),
+        "stage1_timesteps": 24,
+        "stage2_timesteps": 12,
+        "eval_episodes": 1,
+        "window_size": 20,
+        "initial_balance": 10_000.0,
+        "seed": 123,
+    }
+    metadata.update(extra_metadata or {})
+    res = run_scheduled_trader_rl_training_job(
+        trader_type=trader_type,
+        window_days=90,
+        trigger_source="test",
+        extra_metadata=metadata,
+    )
+    assert res.get("success") is True
+    return data_root, runtime_dir, symbols_eff, res
+
+
+def _load_manifest_from_result(res: dict) -> tuple[Path, dict]:
+    manifest_path = Path(str(res.get("manifest_path")))
+    assert manifest_path.exists()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert isinstance(manifest, dict)
+    return manifest_path, manifest
+
+
+def _manifest_metadata(manifest: dict) -> dict:
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    assert isinstance(meta, dict)
+    return meta
+
+
+def _manifest_compare(manifest: dict) -> dict:
+    compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
+    assert isinstance(compare, dict)
+    return compare
+
+
+def _build_incumbent_registry_row(
+    *,
+    trader_type: str,
+    run_result: dict,
+    manifest: dict,
+    manifest_path: Path | None = None,
+    as_of_date: str = "2026-03-17",
+    promotion_decision: dict | None = None,
+) -> dict:
+    meta = _manifest_metadata(manifest)
+    compare = _manifest_compare(manifest)
+    return {
+        "artifact_id": str(run_result.get("artifact_id") or ""),
+        "trader_type": trader_type,
+        "as_of_date": str(run_result.get("as_of_date") or as_of_date),
+        "manifest_path": str((manifest_path.as_posix() if manifest_path is not None else run_result.get("manifest_path")) or ""),
+        "signature": dict((meta or {}).get("model_compatibility_signature") or {}),
+        "summary": dict((compare or {}).get("challenger_summary") or {}),
+        "compare_score": float((compare or {}).get("challenger_score") or 0.0),
+        "promotion_decision": dict(
+            promotion_decision
+            or {
+                "decision": "promote_initial_incumbent",
+                "promoted": True,
+            }
+        ),
+        "updated_at_utc": f"{as_of_date}T00:00:00Z",
+    }
+
+
+def _write_incumbent_registry(
+    runtime_dir: Path,
+    *,
+    trader_type: str,
+    run_result: dict,
+    manifest: dict,
+    manifest_path: Path | None = None,
+    as_of_date: str = "2026-03-17",
+    promotion_decision: dict | None = None,
+) -> Path:
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": f"{as_of_date}T00:00:00Z",
+                "incumbents": {
+                    trader_type: _build_incumbent_registry_row(
+                        trader_type=trader_type,
+                        run_result=run_result,
+                        manifest=manifest,
+                        manifest_path=manifest_path,
+                        as_of_date=as_of_date,
+                        promotion_decision=promotion_decision,
+                    )
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return registry_path
+
+
+def _load_incumbent_registry_row(registry_path: Path, trader_type: str) -> dict:
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    incumbents = registry.get("incumbents") if isinstance(registry, dict) else {}
+    row = incumbents.get(trader_type) if isinstance(incumbents, dict) else {}
+    assert isinstance(row, dict)
+    return row
+
+
+def _load_shadow_artifact_from_manifest(manifest: dict) -> dict:
+    meta = _manifest_metadata(manifest)
+    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
+    assert shadow_path.exists()
+    shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
+    assert isinstance(shadow, dict)
+    return shadow
+
+
 def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path,
@@ -186,7 +330,7 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert res.get("artifact_id")
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    meta = _manifest_metadata(manifest)
     metrics = manifest.get("metrics") if isinstance(manifest, dict) else {}
     quality_gate = metrics.get("quality_gate") if isinstance(metrics, dict) else {}
     eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
@@ -1277,10 +1421,7 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
     assert int((meta or {}).get("stage2_timesteps_effective") or 0) == 24
     assert str(registry_path).strip()
     assert registry_path.is_file()
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
-    incumbents = registry.get("incumbents") if isinstance(registry, dict) else {}
-    stable_row = incumbents.get("stable") if isinstance(incumbents, dict) else {}
-    assert isinstance(stable_row, dict)
+    stable_row = _load_incumbent_registry_row(registry_path, "stable")
     assert list(stable_row.keys()) == [
         "artifact_id",
         "trader_type",
@@ -1346,74 +1487,28 @@ def test_acquire_runtime_process_lock_with_retry_retries_until_available(monkeyp
 
 
 def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: Path, monkeypatch) -> None:
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
-
-    symbols = ["000001.SZ", "000002.SZ"]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
 
-    first = run_scheduled_trader_rl_training_job(
-        trader_type="stable",
-        window_days=90,
-        trigger_source="test",
+    data_root, runtime_dir, symbols, first = _run_training_fixture(
+        tmp_path,
         extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
             "stage1_timesteps": 24,
             "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
             "seed": 11,
         },
     )
-    assert first.get("success") is True
-    first_manifest_path = Path(str(first.get("manifest_path")))
-    first_manifest = json.loads(first_manifest_path.read_text(encoding="utf-8"))
-    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
-    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
-    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
-    registry_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "updated_at_utc": "2026-03-17T00:00:00Z",
-                "incumbents": {
-                    "stable": {
-                        "artifact_id": str(first.get("artifact_id") or ""),
-                        "trader_type": "stable",
-                        "as_of_date": str(first.get("as_of_date") or "2026-03-17"),
-                        "manifest_path": str(first_manifest_path.as_posix()),
-                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
-                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
-                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
-                        "promotion_decision": {
-                            "decision": "promote_initial_incumbent",
-                            "promoted": True,
-                            "reason": "test_seed_registry_bootstrap",
-                        },
-                        "updated_at_utc": "2026-03-17T00:00:00Z",
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    first_manifest_path, first_manifest = _load_manifest_from_result(first)
+    registry_path = _write_incumbent_registry(
+        runtime_dir,
+        trader_type="stable",
+        run_result=first,
+        manifest=first_manifest,
+        manifest_path=first_manifest_path,
+        promotion_decision={
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "test_seed_registry_bootstrap",
+        },
     )
 
     second = run_scheduled_trader_rl_training_job(
@@ -1441,9 +1536,9 @@ def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: P
     )
 
     assert second.get("success") is True
-    manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
+    _, manifest = _load_manifest_from_result(second)
+    meta = _manifest_metadata(manifest)
+    compare = _manifest_compare(manifest)
     decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
     assert str((meta or {}).get("training_mode") or "") == "self_bootstrap_continue"
     assert str((meta or {}).get("parent_artifact_id") or "") == str(first.get("artifact_id") or "")
@@ -1460,8 +1555,7 @@ def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: P
     assert isinstance(compare, dict)
     assert isinstance(decision, dict)
     assert str((meta or {}).get("incumbent_candidate_source") or "") == "registry"
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
-    stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
+    stable_row = _load_incumbent_registry_row(registry_path, "stable")
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 
 
@@ -1499,34 +1593,13 @@ def test_rl_training_runtime_disable_incumbent_resolution_ignores_existing_regis
         },
     )
     assert first.get("success") is True
-    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
-    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
-    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
-    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
-    registry_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "updated_at_utc": "2026-03-24T00:00:00Z",
-                "incumbents": {
-                    "opportunistic": {
-                        "artifact_id": str(first.get("artifact_id") or ""),
-                        "trader_type": "opportunistic",
-                        "as_of_date": "2026-03-24",
-                        "manifest_path": str(first.get("manifest_path") or ""),
-                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
-                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
-                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
-                        "promotion_decision": {"decision": "promote_initial_incumbent", "promoted": True},
-                        "updated_at_utc": "2026-03-24T00:00:00Z",
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _, first_manifest = _load_manifest_from_result(first)
+    registry_path = _write_incumbent_registry(
+        runtime_dir,
+        trader_type="opportunistic",
+        run_result=first,
+        manifest=first_manifest,
+        as_of_date="2026-03-24",
     )
 
     second = run_scheduled_trader_rl_training_job(
@@ -1562,8 +1635,7 @@ def test_rl_training_runtime_disable_incumbent_resolution_ignores_existing_regis
     assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == ""
     assert str((second_meta or {}).get("optimization_lane") or "") == "algo_tune"
     assert str((second_meta or {}).get("optimization_summary_line") or "").startswith("优化类型=算法调优｜")
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
-    opp_row = ((registry.get("incumbents") or {}).get("opportunistic") if isinstance(registry, dict) else None) or {}
+    opp_row = _load_incumbent_registry_row(registry_path, "opportunistic")
     assert str(opp_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 
 
@@ -1761,34 +1833,12 @@ def test_rl_training_runtime_uses_shadow_reset_candidate_without_overwriting_reg
         },
     )
     assert first.get("success") is True
-    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
-    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
-    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
-    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
-    registry_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "updated_at_utc": "2026-03-17T00:00:00Z",
-                "incumbents": {
-                    "stable": {
-                        "artifact_id": str(first.get("artifact_id") or ""),
-                        "trader_type": "stable",
-                        "as_of_date": "2026-03-17",
-                        "manifest_path": str(first.get("manifest_path") or ""),
-                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
-                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
-                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
-                        "promotion_decision": {"decision": "promote_initial_incumbent", "promoted": True},
-                        "updated_at_utc": "2026-03-17T00:00:00Z",
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _, first_manifest = _load_manifest_from_result(first)
+    registry_path = _write_incumbent_registry(
+        runtime_dir,
+        trader_type="stable",
+        run_result=first,
+        manifest=first_manifest,
     )
 
     second = run_scheduled_trader_rl_training_job(
@@ -1833,8 +1883,7 @@ def test_rl_training_runtime_uses_shadow_reset_candidate_without_overwriting_reg
     assert bool(((second_meta or {}).get("shadow_reset_policy") or {}).get("triggered")) is True
     assert bool(((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("explicit_opt_in")) is True
     assert str((second_decision or {}).get("reason") or "") == "shadow_reset_candidate_observation_only"
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
-    stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
+    stable_row = _load_incumbent_registry_row(registry_path, "stable")
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 
 
@@ -1877,34 +1926,12 @@ def test_rl_training_runtime_blocks_stable_shadow_reset_without_explicit_opt_in(
         },
     )
     assert first.get("success") is True
-    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
-    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
-    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
-    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
-    registry_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "updated_at_utc": "2026-03-17T00:00:00Z",
-                "incumbents": {
-                    "stable": {
-                        "artifact_id": str(first.get("artifact_id") or ""),
-                        "trader_type": "stable",
-                        "as_of_date": "2026-03-17",
-                        "manifest_path": str(first.get("manifest_path") or ""),
-                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
-                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
-                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
-                        "promotion_decision": {"decision": "promote_initial_incumbent", "promoted": True},
-                        "updated_at_utc": "2026-03-17T00:00:00Z",
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _, first_manifest = _load_manifest_from_result(first)
+    registry_path = _write_incumbent_registry(
+        runtime_dir,
+        trader_type="stable",
+        run_result=first,
+        manifest=first_manifest,
     )
 
     second = run_scheduled_trader_rl_training_job(
@@ -1943,8 +1970,7 @@ def test_rl_training_runtime_blocks_stable_shadow_reset_without_explicit_opt_in(
     assert str(second_manifest.get("status") or "") == "failed"
     assert bool(((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("blocked")) is True
     assert bool(((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("explicit_opt_in")) is False
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
-    stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
+    stable_row = _load_incumbent_registry_row(registry_path, "stable")
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 
 
@@ -2570,106 +2596,21 @@ def test_rl_training_runtime_manifest_records_candidate_snapshot_facts(tmp_path:
     assert (selection.get("candidate_snapshot_trader_counts") or {}).get("stable") == 2
 
 
-def test_rl_training_runtime_writes_shadow_artifact_for_opportunistic(tmp_path: Path) -> None:
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
-
-    symbols = ["000001.SZ", "000002.SZ"]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
-
-    res = run_scheduled_trader_rl_training_job(
-        trader_type="opportunistic",
-        window_days=90,
-        trigger_source="test",
+@pytest.mark.parametrize("trader_type", ["opportunistic", "explorer"])
+def test_rl_training_runtime_writes_shadow_artifact_for_trader(tmp_path: Path, trader_type: str) -> None:
+    _, _, _, res = _run_training_fixture(
+        tmp_path,
+        trader_type=trader_type,
         extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
             "stage1_timesteps": 64,
             "stage2_timesteps": 32,
             "eval_episodes": 2,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 123,
         },
     )
-
-    assert res.get("success") is True
-    manifest_path = Path(str(res.get("manifest_path")))
-    assert manifest_path.exists()
-
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
-    assert shadow_path.exists()
-
-    shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
+    _, manifest = _load_manifest_from_result(res)
+    shadow = _load_shadow_artifact_from_manifest(manifest)
     assert shadow.get("mode") == "shadow"
-    assert shadow.get("trader_type") == "opportunistic"
-    assert shadow.get("run_id") == manifest.get("run_id")
-    symbols_payload = shadow.get("symbols") if isinstance(shadow.get("symbols"), dict) else {}
-    assert isinstance(symbols_payload, dict)
-    assert symbols_payload
-
-
-def test_rl_training_runtime_writes_shadow_artifact_for_explorer(tmp_path: Path) -> None:
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
-
-    symbols = ["000001.SZ", "000002.SZ"]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"explorer":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
-
-    res = run_scheduled_trader_rl_training_job(
-        trader_type="explorer",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 64,
-            "stage2_timesteps": 32,
-            "eval_episodes": 2,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 123,
-        },
-    )
-
-    assert res.get("success") is True
-    manifest_path = Path(str(res.get("manifest_path")))
-    assert manifest_path.exists()
-
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
-    assert shadow_path.exists()
-
-    shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
-    assert shadow.get("mode") == "shadow"
-    assert shadow.get("trader_type") == "explorer"
+    assert shadow.get("trader_type") == trader_type
     assert shadow.get("run_id") == manifest.get("run_id")
     symbols_payload = shadow.get("symbols") if isinstance(shadow.get("symbols"), dict) else {}
     assert isinstance(symbols_payload, dict)
@@ -3071,34 +3012,13 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
         },
     )
     assert first.get("success") is True
-    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
-    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
-    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
-    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
-    registry_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "updated_at_utc": "2026-03-21T00:00:00Z",
-                "incumbents": {
-                    "stable": {
-                        "artifact_id": str(first.get("artifact_id") or ""),
-                        "trader_type": "stable",
-                        "as_of_date": "2026-03-21",
-                        "manifest_path": str(first.get("manifest_path") or ""),
-                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
-                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
-                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
-                        "promotion_decision": {"decision": "promote_initial_incumbent", "promoted": True},
-                        "updated_at_utc": "2026-03-21T00:00:00Z",
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _, first_manifest = _load_manifest_from_result(first)
+    registry_path = _write_incumbent_registry(
+        runtime_dir,
+        trader_type="stable",
+        run_result=first,
+        manifest=first_manifest,
+        as_of_date="2026-03-21",
     )
 
     second = run_scheduled_trader_rl_training_job(
@@ -3132,6 +3052,5 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
     assert bool((second_meta or {}).get("registry_write_skipped")) is True
     assert str((second_meta or {}).get("parent_artifact_id") or "") == ""
     assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
-    stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
+    stable_row = _load_incumbent_registry_row(registry_path, "stable")
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")

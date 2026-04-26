@@ -73,6 +73,7 @@
   - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`
   - RL `shadow reset` 显式诊断：`docs/howto/rl_self_bootstrap_shadow_reset.md`
   - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
+  - LGBM 训练路由拆分立项：`docs/architecture/LGBM_TRAINING_ROUTING_SPLIT_PLAN.md`
   - RL 正式训练主链：`tools/run_rl_training_from_schedule.py`
   - 共享层边界说明：`share/README-share-layer.md`
   - 共享契约治理口径：`docs/architecture/PROJECT_CONTRACTS.md` 中的 `0.1 share/contracts 当前正式治理口径（2026-04-10，强约束）`

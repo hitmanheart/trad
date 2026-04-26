@@ -340,3 +340,4 @@
   - 把 `LGBM` 的“前置写数据”与“后续纯训练”彻底拆开
   - 拆开后再把纯 fit 迁到 `scheduler_iofast`
   - 这样既不牺牲数据真相，也能把训练时间进一步压下来
+  - 立项方案见：`docs/architecture/LGBM_TRAINING_ROUTING_SPLIT_PLAN.md`
