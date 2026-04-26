@@ -292,6 +292,79 @@ def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
     }
 
 
+def _build_bounded_transfer_review(
+    *,
+    field: str,
+    decision: dict[str, Any],
+    replacement_source_shadow: dict[str, Any],
+    system_review_gate: dict[str, Any],
+) -> dict[str, Any]:
+    if str(decision.get("apply_path") or "") != "bounded_responsibility_transfer":
+        return {}
+    formal_behavior_blockers = [
+        str(item or "") for item in (decision.get("formal_behavior_blockers") or []) if str(item or "").strip()
+    ]
+    money_gate_blockers = [
+        str(item or "") for item in (decision.get("money_gate_blockers") or []) if str(item or "").strip()
+    ]
+    return {
+        "owner_module": str(_REPLACEMENT_OWNER_BY_FIELD.get(str(field), "")),
+        "source_of_truth": (
+            "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
+            if str(field) == "effective_scores"
+            else f"runtime_data/tmp/rl_step_c_{str(field)}_system_review_last.json"
+        ),
+        "replacement_source": str(replacement_source_shadow.get("shadow_lane") or ""),
+        "replacement_policy": str(replacement_source_shadow.get("effective_scores_replacement_policy") or ""),
+        "behavior_delta_scope": {
+            "allowed_changes": [
+                "confidence",
+                "raw_strength",
+                "effective_selection_score",
+            ]
+            if str(field) == "effective_scores"
+            else [],
+            "forbidden_changes": [
+                "target_position",
+                "action_hint",
+                "projection",
+                "seat_action_mode",
+                "orders",
+                "positions",
+                "reward",
+                "observation",
+                "action_space",
+                "rl_training_label",
+            ],
+        },
+        "risk_bounds": [
+            "no_order_or_position_change",
+            "no_seat_reentry_execution_gate_bypass",
+            "formal_rl_mainline_change_allowed_must_remain_false",
+            "ready_for_formal_deletion_must_remain_false",
+        ],
+        "rollback_plan": "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only"
+        if str(field) == "effective_scores"
+        else "keep_rl_default_inputs_and_continue_readonly_shadow",
+        "system_evidence_status": (
+            "review_ready_but_formal_behavior_blocked"
+            if formal_behavior_blockers or money_gate_blockers
+            else "review_ready_no_release_blockers"
+        ),
+        "system_evidence_blockers": list(dict.fromkeys(formal_behavior_blockers + money_gate_blockers)),
+        "manual_review_required": True,
+        "formal_deletion_allowed": False,
+        "formal_behavior_apply_allowed": bool(decision.get("formal_behavior_apply_allowed")),
+        "ready_for_formal_deletion": bool(decision.get("ready_for_formal_deletion")),
+        "system_gate_snapshot": {
+            "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
+            "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
+            "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
+            "dominant_loss_layers": list(system_review_gate.get("dominant_loss_layers") or []),
+        },
+    }
+
+
 def _build_decision(
     *,
     field: str,
@@ -402,6 +475,7 @@ def _build_decision(
         replacement_shadow = replacement_source_shadow if isinstance(replacement_source_shadow, dict) else {}
         if bool(replacement_shadow.get("replacement_source_ready")):
             soft_warnings.append("effective_scores_replacement_source_shadow_ready")
+            soft_warnings.append("effective_scores_explicit_bounded_transfer_contract_ready")
         else:
             soft_warnings.append("effective_scores_replacement_source_shadow_missing_or_not_ready")
 
@@ -430,11 +504,25 @@ def _build_decision(
     zero_behavior_cleanup_blockers = list(zero_behavior_blockers)
     contract_sequence_blockers: list[str] = []
     if (
-        str(field) in {"effective_scores", "ranked_symbols"}
+        str(field) == "ranked_symbols"
         and zero_behavior_cleanup_allowed
         and formal_behavior_blockers
     ):
         contract_sequence_blockers.append(f"{field}_requires_explicit_contract_after_selection_scores_raw")
+    effective_scores_bounded_transfer_ready = bool(
+        str(field) == "effective_scores"
+        and zero_behavior_cleanup_allowed
+        and formal_behavior_blockers
+        and isinstance(replacement_source_shadow, dict)
+        and bool(replacement_source_shadow.get("replacement_source_ready"))
+    )
+    if (
+        str(field) == "effective_scores"
+        and zero_behavior_cleanup_allowed
+        and formal_behavior_blockers
+        and not effective_scores_bounded_transfer_ready
+    ):
+        contract_sequence_blockers.append("effective_scores_requires_explicit_contract_after_selection_scores_raw")
     if zero_behavior_cleanup_allowed and formal_behavior_blockers:
         blocking_scope = "formal_behavior_only"
     elif zero_behavior_cleanup_blockers or compare_failures:
@@ -447,6 +535,10 @@ def _build_decision(
         apply_path = "readonly_or_zero_behavior"
         apply_path_status = "blocked_by_contract_sequence"
         path_blockers = list(contract_sequence_blockers)
+    elif effective_scores_bounded_transfer_ready:
+        apply_path = "bounded_responsibility_transfer"
+        apply_path_status = "ready_for_bounded_transfer_review"
+        path_blockers = []
     elif zero_behavior_apply_allowed:
         apply_path = "readonly_or_zero_behavior"
         apply_path_status = "ready_for_zero_behavior_cleanup"
@@ -495,6 +587,14 @@ def _build_decision(
             "ready_for_formal_deletion": True,
             "blocking_reason": "formal_behavior_blocked_but_zero_behavior_cleanup_allowed",
         }
+    if formal_behavior_blockers and effective_scores_bounded_transfer_ready:
+        return {
+            **base,
+            "system_review_status": "blocked",
+            "ready_for_deletion_discussion": ready_for_deletion_discussion,
+            "ready_for_formal_deletion": False,
+            "blocking_reason": "formal_behavior_blocked_but_bounded_transfer_review_allowed",
+        }
     if formal_behavior_blockers:
         return {
             **base,
@@ -542,6 +642,12 @@ def generate_rl_step_c_system_review(
         system_review_gate=system_review_gate,
         replacement_source_shadow=replacement_source_shadow,
     )
+    bounded_transfer_review = _build_bounded_transfer_review(
+        field=field_name,
+        decision=decision,
+        replacement_source_shadow=replacement_source_shadow,
+        system_review_gate=system_review_gate,
+    )
 
     headline = (
         f"Step C 系统级复核：{field_name} 当前为 {decision['system_review_status']}，"
@@ -580,6 +686,7 @@ def generate_rl_step_c_system_review(
         "blocking_scope": str(decision.get("blocking_scope") or ""),
         "headline": headline,
         "rollback_plan": "keep_rl_default_inputs_and_continue_readonly_shadow",
+        "bounded_transfer_review": bounded_transfer_review,
         "hard_blockers": list(decision.get("hard_blockers") or []),
         "compare_failures": list(decision.get("compare_failures") or []),
         "soft_warnings": list(decision.get("soft_warnings") or []),

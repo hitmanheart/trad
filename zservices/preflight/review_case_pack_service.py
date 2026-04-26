@@ -394,6 +394,9 @@ def _summarize_rl_step_c_system_review(
             "replacement_source_shadow": dict(raw.get("replacement_source_shadow") or {})
             if isinstance(raw.get("replacement_source_shadow"), dict)
             else {},
+            "bounded_transfer_review": dict(raw.get("bounded_transfer_review") or {})
+            if isinstance(raw.get("bounded_transfer_review"), dict)
+            else {},
             "system_review_gate": dict(raw.get("system_review_gate") or {})
             if isinstance(raw.get("system_review_gate"), dict)
             else {},
@@ -419,6 +422,7 @@ def _summarize_rl_step_c_system_review(
         "compare_failures": [],
         "local_shadow": {},
         "replacement_source_shadow": {},
+        "bounded_transfer_review": {},
         "system_review_gate": {},
     }
 

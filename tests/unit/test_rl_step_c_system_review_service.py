@@ -12,6 +12,9 @@ from pathlib import Path
 from zservices.preflight.rl_step_c_system_review_service import (
     generate_rl_step_c_system_review,
 )
+from zservices.preflight.formal_evidence_summary_service import (
+    build_rl_step_c_next_apply_candidate_summary,
+)
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -239,9 +242,39 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert out["evidence_refs"]["replacement_source_shadow_plan_path"].endswith(
         "runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/2026-04-17/trading_plan_default.json"
     )
+    assert out["apply_path"] == "bounded_responsibility_transfer"
+    assert out["apply_path_status"] == "ready_for_bounded_transfer_review"
+    assert out["path_blockers"] == []
+    assert out["system_review_status"] == "blocked"
+    assert out["blocking_reason"] == "formal_behavior_blocked_but_bounded_transfer_review_allowed"
+    assert out["formal_behavior_apply_allowed"] is False
+    assert out["ready_for_deletion_discussion"] is True
+    bounded_review = out["bounded_transfer_review"]
+    assert bounded_review["owner_module"] == "StockSelector effective scoring + RL post-processing diagnostics"
+    assert bounded_review["source_of_truth"] == "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
+    assert bounded_review["replacement_source"] == "effective_scores_rank_based"
+    assert bounded_review["replacement_policy"] == "rank_based_effective_score_v1"
+    assert bounded_review["behavior_delta_scope"]["allowed_changes"] == [
+        "confidence",
+        "raw_strength",
+        "effective_selection_score",
+    ]
+    assert "target_position" in bounded_review["behavior_delta_scope"]["forbidden_changes"]
+    assert "no_order_or_position_change" in bounded_review["risk_bounds"]
+    assert bounded_review["system_evidence_status"] == "review_ready_but_formal_behavior_blocked"
+    assert bounded_review["formal_deletion_allowed"] is False
     assert "effective_scores_replacement_source_shadow_ready" in out["soft_warnings"]
+    assert "effective_scores_explicit_bounded_transfer_contract_ready" in out["soft_warnings"]
     assert "effective_scores_rank_based" not in out["artifacts"]["last_path"]
     assert out["ready_for_formal_deletion"] is False
+
+    next_candidate = build_rl_step_c_next_apply_candidate_summary({"effective_scores": out})
+    assert next_candidate["field"] == "effective_scores"
+    assert next_candidate["apply_path"] == "bounded_responsibility_transfer"
+    assert next_candidate["apply_path_status"] == "ready_for_bounded_transfer_review"
+    assert next_candidate["request_status"] == "bounded_transfer_ready_for_review"
+    assert next_candidate["path_blockers"] == []
+    assert next_candidate["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
 
 
 def test_generate_rl_step_c_system_review_can_pass_when_all_gates_ready(tmp_path: Path) -> None:

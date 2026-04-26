@@ -1612,6 +1612,8 @@ def _build_rl_step_c_path_blockers(
     path_blockers = [
         str(item or "") for item in (selected_review.get("path_blockers") or []) if str(item or "").strip()
     ]
+    if str(selected_review.get("apply_path_status") or "") == "ready_for_bounded_transfer_review":
+        return path_blockers
     if path_blockers:
         return path_blockers
     if apply_path == "readonly_or_zero_behavior":
@@ -1820,6 +1822,11 @@ def build_rl_step_c_next_apply_candidate_summary(
         next_action = "inspect_step_c_system_review_first"
 
     local_shadow = selected_review.get("local_shadow") if isinstance(selected_review.get("local_shadow"), dict) else {}
+    bounded_transfer_review = (
+        selected_review.get("bounded_transfer_review")
+        if isinstance(selected_review.get("bounded_transfer_review"), dict)
+        else {}
+    )
     system_review_gate = (
         selected_review.get("system_review_gate") if isinstance(selected_review.get("system_review_gate"), dict) else {}
     )
@@ -1897,6 +1904,7 @@ def build_rl_step_c_next_apply_candidate_summary(
             _RL_STEP_C_NEXT_APPLY_REASON_BY_FIELD.get(selected_field) or "follow_contract_order"
         ),
         "next_action": next_action,
+        "bounded_transfer_review": dict(bounded_transfer_review),
         "same_window_evidence_preparation": same_window_evidence_preparation,
         "candidate_order": list(_RL_STEP_C_SYSTEM_REVIEW_FIELDS),
         "reviewed_fields": reviewed_fields,
@@ -3484,6 +3492,9 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
     replacement_source_shadow = (
         raw.get("replacement_source_shadow") if isinstance(raw.get("replacement_source_shadow"), dict) else {}
     )
+    bounded_transfer_review = (
+        raw.get("bounded_transfer_review") if isinstance(raw.get("bounded_transfer_review"), dict) else {}
+    )
     system_review_gate = raw.get("system_review_gate") if isinstance(raw.get("system_review_gate"), dict) else {}
     evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
     artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
@@ -3549,6 +3560,7 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
         "blocking_scope": str(raw.get("blocking_scope") or ""),
         "headline": str(raw.get("headline") or ""),
         "rollback_plan": str(raw.get("rollback_plan") or ""),
+        "bounded_transfer_review": dict(bounded_transfer_review),
         "hard_blockers": [str(item) for item in (raw.get("hard_blockers") or []) if str(item or "").strip()],
         "compare_failures": [
             str(item) for item in (raw.get("compare_failures") or []) if str(item or "").strip()
