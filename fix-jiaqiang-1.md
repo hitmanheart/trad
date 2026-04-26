@@ -2715,6 +2715,7 @@
     - 当前系统级复核适配已固定：只运行 `tools/diagnostics/build_rl_step_c_system_review.py --field effective_scores`，并把 `effective_scores_rank_based` 作为 `replacement_source_shadow` 子证据写入 `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`；不得新开 `effective_scores_rank_based` 审批字段。
     - 当前证据已足以把 `effective_scores` 从“缺显式契约阻断”推进到 `apply_path=bounded_responsibility_transfer / apply_path_status=ready_for_bounded_transfer_review` 的人工评审口径；但 `effective_scores.ready_for_formal_deletion=false` 必须保留，不能删除正式 RL serving 输入。
     - 当前评审读板已补 `bounded_transfer_review`：`owner_module=StockSelector effective scoring + RL post-processing diagnostics`，`source_of_truth=runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`，允许变化只限 `confidence / raw_strength / effective_selection_score`，禁止变化覆盖 `target_position / action_hint / projection / seat_action_mode / orders / positions / reward / observation / action_space / rl_training_label`，回滚为恢复 `effective_scores` 正式输入并保留 rank-based shadow 审计。
+    - 本轮收口小步：补 `manual_review_closure_contract`，把人工 ack 的含义固定为 `effective_scores_bounded_transfer_review_closed_not_deletion`。人话：ack 只表示人已看过强弱解释供货方评审，可关闭提醒；不表示删除 `effective_scores`，不表示改订单/仓位，也不表示 RL 主线放权。
     - 人话：`effective_scores` 这刀比 `selection_scores_raw` 重，必须先准备“强弱分的新供货方”，不能直接拔线。
 
 - `ranked_symbols` 当前阻断结论（2026-04-26，北京时间）
@@ -2726,6 +2727,9 @@
     - 只看 `responsibility_layers_completion_overview.step_c_field_matrix.by_field.ranked_symbols.field_status=blocked_readonly_shadow_only`，即可判断它仍只允许 shadow，不允许删除、不允许迁移、不允许改正式行为。
   - 当前结论：
     - `ranked_symbols` 继续保持阻断；系统级复核卡必须输出 `ranked_symbols_blocking_review`。
+    - 本轮只读前置复核：`ranked_symbols_blocking_review.required_preconditions_before_next_review` 必须读到 `effective_scores_bounded_transfer_review_closed_not_deletion`，并通过 `precondition_contracts.effective_scores_review_closure` 指向 `effective_scores` 的 `manual_review_closure_contract.ack_meaning`。人话：这只是确认强弱解释评审的收口语义已经能被下一层看见，不代表可以删除候选顺序字段。
+    - 本轮只读证据完整性复核：`ranked_symbols_blocking_review.readonly_evidence_completeness_review` 必须回答 `projection_stability_status / no_active_symbols_for_rl_serving_status / forbidden_actions_complete`；即使状态为 `complete_readonly_blocking_evidence`，也只代表阻断证据齐，不代表允许迁移或删除。
+    - 本轮最终安全契约：`ranked_symbols_blocking_review.final_safety_contract` 必须把禁止动作与停止条件写死；一旦候选投影不稳、`no_active_symbols_for_rl_serving` 恶化、出现意外差异、候选池为空，或有人尝试删除字段/改订单仓位/reward/observation/action space/RL training label，必须停止。
     - 禁止动作至少包括：删除 runtime 输入、置空候选池、改订单/仓位、改 reward / observation / action_space / rl_training_label。
     - 继续推进前必须先看到：`selection_scores_raw` 零行为清理已完成、`effective_scores` 有界职责迁移评审已收口、候选投影稳定、`no_active_symbols_for_rl_serving` 未恶化。
     - 人话：这一步不是“下一刀立刻删候选顺序”，而是先守住候选顺序红线，等前两项收口后再评估。

@@ -370,6 +370,15 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             allowed_text = " / ".join([str(item) for item in allowed if str(item).strip()])
             if not allowed_text:
                 allowed_text = "confidence / raw_strength / effective_selection_score"
+            closure_contract = (
+                bounded_review.get("manual_review_closure_contract")
+                if isinstance(bounded_review.get("manual_review_closure_contract"), dict)
+                else {}
+            )
+            ack_meaning = (
+                str(closure_contract.get("ack_meaning") or "").strip()
+                or "effective_scores_bounded_transfer_review_closed_not_deletion"
+            )
             updated = (
                 str(step_c_effective_scores_review.get("generated_at") or "").strip()
                 or _safe_mtime_iso(RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST)
@@ -389,6 +398,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     detail_hint=str(RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST).replace("\\", "/"),
                     action_hint=(
                         "建议：只审核强弱解释供货方是否可继续评审；"
+                        f"ack 仅表示 {ack_meaning}；"
                         "不得把本项 ack 解读成删除 effective_scores、改订单/仓位或放权 RL 主线。"
                     ),
                 )

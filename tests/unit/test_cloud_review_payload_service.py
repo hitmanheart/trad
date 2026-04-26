@@ -808,10 +808,38 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
                 "formal_behavior_apply_allowed": False,
                 "required_preconditions_before_next_review": [
                     "selection_scores_raw_zero_behavior_cleanup_completed",
-                    "effective_scores_bounded_transfer_review_closed",
+                    "effective_scores_bounded_transfer_review_closed_not_deletion",
                     "projection_stable_under_deterministic_shadow_order",
                     "no_active_symbols_for_rl_serving_not_worse",
                 ],
+                "precondition_contracts": {
+                    "effective_scores_review_closure": {
+                        "required_ack_meaning": "effective_scores_bounded_transfer_review_closed_not_deletion",
+                        "ack_state_integration_required_now": False,
+                        "deletion_allowed_after_closure": False,
+                    }
+                },
+                "readonly_evidence_completeness_review": {
+                    "status": "complete_readonly_blocking_evidence",
+                    "projection_stability_status": "passed",
+                    "no_active_symbols_for_rl_serving_status": "not_observed_worse",
+                    "forbidden_actions_complete": True,
+                    "deletion_allowed_after_evidence_complete": False,
+                    "bounded_transfer_review_allowed_after_evidence_complete": False,
+                },
+                "final_safety_contract": {
+                    "status": "closed_readonly_blocking_contract",
+                    "scope": "ranked_symbols_candidate_order_projection_only",
+                    "stop_conditions": [
+                        "projection_unstable_under_deterministic_shadow_order",
+                        "no_active_symbols_for_rl_serving_worse",
+                        "attempt_to_delete_ranked_symbols_runtime_input",
+                    ],
+                    "deletion_allowed": False,
+                    "bounded_transfer_review_allowed": False,
+                    "formal_behavior_apply_allowed": False,
+                    "evidence_complete_does_not_unlock_deletion": True,
+                },
                 "forbidden_actions": [
                     "delete_ranked_symbols_runtime_input",
                     "empty_candidate_pool",
@@ -1042,6 +1070,24 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
     assert ranked_review["ranked_symbols_blocking_review"]["status"] == "blocked_readonly_shadow_only"
     assert ranked_review["ranked_symbols_blocking_review"]["deletion_allowed"] is False
+    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in ranked_review[
+        "ranked_symbols_blocking_review"
+    ]["required_preconditions_before_next_review"]
+    assert ranked_review["ranked_symbols_blocking_review"]["precondition_contracts"][
+        "effective_scores_review_closure"
+    ]["deletion_allowed_after_closure"] is False
+    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
+        "no_active_symbols_for_rl_serving_status"
+    ] == "not_observed_worse"
+    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
+        "bounded_transfer_review_allowed_after_evidence_complete"
+    ] is False
+    assert ranked_review["ranked_symbols_blocking_review"]["final_safety_contract"][
+        "bounded_transfer_review_allowed"
+    ] is False
+    assert "projection_unstable_under_deterministic_shadow_order" in ranked_review[
+        "ranked_symbols_blocking_review"
+    ]["final_safety_contract"]["stop_conditions"]
     assert "empty_candidate_pool" in ranked_review["ranked_symbols_blocking_review"]["forbidden_actions"]
     nested_ranked_review = payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["ranked_symbols"]
     assert nested_ranked_review["system_review_status"] == "blocked"

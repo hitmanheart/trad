@@ -263,6 +263,12 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert "no_order_or_position_change" in bounded_review["risk_bounds"]
     assert bounded_review["system_evidence_status"] == "review_ready_but_formal_behavior_blocked"
     assert bounded_review["formal_deletion_allowed"] is False
+    closure_contract = bounded_review["manual_review_closure_contract"]
+    assert closure_contract["ack_meaning"] == "effective_scores_bounded_transfer_review_closed_not_deletion"
+    assert closure_contract["ack_closes_pending_item_only"] is True
+    assert "delete_effective_scores_runtime_input" in closure_contract["ack_does_not_allow"]
+    assert "change_orders_or_positions" in closure_contract["ack_does_not_allow"]
+    assert closure_contract["next_allowed_work_after_ack"] == "ranked_symbols_readonly_precondition_recheck_only"
     assert "effective_scores_replacement_source_shadow_ready" in out["soft_warnings"]
     assert "effective_scores_explicit_bounded_transfer_contract_ready" in out["soft_warnings"]
     assert "effective_scores_rank_based" not in out["artifacts"]["last_path"]
@@ -323,9 +329,27 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert "selection_scores_raw_zero_behavior_cleanup_completed" in blocking_review[
         "required_preconditions_before_next_review"
     ]
-    assert "effective_scores_bounded_transfer_review_closed" in blocking_review[
+    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in blocking_review[
         "required_preconditions_before_next_review"
     ]
+    closure_precondition = blocking_review["precondition_contracts"]["effective_scores_review_closure"]
+    assert closure_precondition["required_ack_meaning"] == (
+        "effective_scores_bounded_transfer_review_closed_not_deletion"
+    )
+    assert closure_precondition["ack_state_integration_required_now"] is False
+    assert closure_precondition["deletion_allowed_after_closure"] is False
+    completeness = blocking_review["readonly_evidence_completeness_review"]
+    assert completeness["status"] == "complete_readonly_blocking_evidence"
+    assert completeness["projection_stability_status"] == "passed"
+    assert completeness["no_active_symbols_for_rl_serving_status"] == "not_observed_worse"
+    assert completeness["forbidden_actions_complete"] is True
+    assert completeness["deletion_allowed_after_evidence_complete"] is False
+    safety = blocking_review["final_safety_contract"]
+    assert safety["status"] == "closed_readonly_blocking_contract"
+    assert safety["evidence_complete_does_not_unlock_deletion"] is True
+    assert safety["deletion_allowed"] is False
+    assert "projection_unstable_under_deterministic_shadow_order" in safety["stop_conditions"]
+    assert "attempt_to_delete_ranked_symbols_runtime_input" in safety["stop_conditions"]
     assert "delete_ranked_symbols_runtime_input" in blocking_review["forbidden_actions"]
     assert "empty_candidate_pool" in blocking_review["forbidden_actions"]
     assert "change_reward" in blocking_review["forbidden_actions"]

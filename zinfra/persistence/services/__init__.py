@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""数据下载服务模块
+"""数据下载服务模块。
 
-提供统一数据下载和数据服务接口。"""
-
-from zinfra.persistence.services.base_data_download_service import BaseDataDownloadService
+当前只保留统一数据下载服务定位入口；旧 BaseDataDownloadService 已退役。
+"""
 
 
 # 使用延迟导入避免对zservices的直接依赖
@@ -18,4 +17,4 @@ def get_unified_data_download_service():
         return None
 
 
-__all__ = ["BaseDataDownloadService", "get_unified_data_download_service"]
+__all__ = ["get_unified_data_download_service"]

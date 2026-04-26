@@ -18,7 +18,7 @@ from share.contracts.symbol_service_contracts import (
 from trad_data.stock_pool_factory import StockPoolManagerFactory
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zservices.monitoring.logging.log_config import get_logger
+from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 

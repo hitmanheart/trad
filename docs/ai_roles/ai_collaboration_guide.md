@@ -119,11 +119,11 @@
 - **代表模块**：
   - 正式 `RL` 训练主链：`zservices/training/rl_training_runtime.py`；
   - 周期性训练编排外壳：`tools/run_rl_training_from_schedule.py`；
-  - 训练与协调：`strategies/ai_traders/unified_*`、`zservices/training/training_service.py` 等；
+  - 训练与协调：正式入口以 `README.md` 与 `docs/architecture/PROJECT_CONTRACTS.md` 点名的 runtime / shadow training service 为准；
   - 回测：`backtest/engine/real_daily_backtest.py`（逐日回测，T+1 开盘成交，强防 lookahead）；
   - 评估：`zcore/evaluation/*`（RewardFactory、TraderEvaluator、ModelComparator 等）。
 - **边界提醒**：
-  - `TrainingManager / UnifiedTrainingCoordinator / role_training / TrainingOrchestrator` 已退役，不代表正式 `RL` 夜跑入口。
+  - `TrainingManager / UnifiedTrainingCoordinator / role_training / TrainingOrchestrator / TrainingService / ModelSelector` 已退役，不代表正式 `RL` 夜跑入口。
 - **主要职责**：
   - 提供统一的训练/回测/评估流水线，把不同 Trader/策略接入同一套评估框架；
   - 产生用于指标计算和自进化决策的“唯一事实源”——回测/实盘执行结果；

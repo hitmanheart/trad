@@ -97,6 +97,21 @@ def _write_effective_scores_bounded_transfer_review(runtime_dir: Path) -> Path:
                         ],
                     },
                     "manual_review_required": True,
+                    "manual_review_closure_contract": {
+                        "ack_meaning": "effective_scores_bounded_transfer_review_closed_not_deletion",
+                        "ack_scope": "human_reviewed_strength_explanation_supplier_only",
+                        "ack_closes_pending_item_only": True,
+                        "ack_does_not_allow": [
+                            "delete_effective_scores_runtime_input",
+                            "change_orders_or_positions",
+                            "change_reward",
+                            "change_observation",
+                            "change_action_space",
+                            "change_rl_training_label",
+                            "enable_formal_rl_mainline_change",
+                        ],
+                        "next_allowed_work_after_ack": "ranked_symbols_readonly_precondition_recheck_only",
+                    },
                     "formal_deletion_allowed": False,
                     "formal_behavior_apply_allowed": False,
                 },
@@ -129,6 +144,7 @@ def test_manual_review_pending_items_include_rl_step_c_effective_scores_bounded_
     assert "可进入人工评审" in item.summary
     assert "rank_based_effective_score_v1" in item.summary
     assert "confidence / raw_strength / effective_selection_score" in item.summary
+    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in str(item.action_hint)
     assert "不得把本项 ack 解读成删除 effective_scores" in str(item.action_hint)
 
 
@@ -151,5 +167,6 @@ def test_manual_review_page_renders_rl_step_c_bounded_transfer_safety_copy(
     rendered_text = "\n".join(text for _, text in streamlit_stub.messages)
     assert "RL Step C：effective_scores 有界职责迁移评审" in rendered_text
     assert "允许变化仅限 confidence / raw_strength / effective_selection_score" in rendered_text
+    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in rendered_text
     assert "不得把本项 ack 解读成删除 effective_scores" in rendered_text
     assert "改订单/仓位或放权 RL 主线" in rendered_text

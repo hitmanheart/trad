@@ -9,14 +9,11 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
 
 def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
     """执行 Trader 级 RL 训练任务。
@@ -31,7 +28,7 @@ def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool
     - trader_type: Trader 类型字符串, 如 \"StableTrader\" (必填, 无则默认 StableTrader);
     - window_days: 可选, 训练窗口天数, 若缺失则尝试从 training_schedule.json 中读取,
       再缺失时退回默认 90;
-    - 其他字段: 透传到 TrainingRequest.metadata 中, 如 workflow_id / trace_id 等。
+    - 其他字段: 透传到 RL runtime 的 extra_metadata 中, 如 workflow_id / trace_id 等。
     """
     try:
         from pathlib import Path

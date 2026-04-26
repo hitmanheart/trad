@@ -8,10 +8,9 @@
   - Python 代码正式统一入口：`zinfra/logging/log_config.py`
   - 兼容导入面：
     - `zinfra/logging/__init__.py`
-    - `zservices/monitoring/logging/log_config.py`
-    - `zservices/monitoring/logging/__init__.py`
   - 兼容层职责只允许：`re-export / alias / simple delegation`
   - 兼容层禁止：新增第二套日志规则、静默吞异常、追加第二套 handler 策略
+  - 已退役导入面（2026-04-26）：`zservices/monitoring/logging/log_config.py`、`zservices/monitoring/logging/__init__.py`
 
 - **正式目录**
   - 应用日志：`logs/app/app.log`

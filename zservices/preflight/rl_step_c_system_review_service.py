@@ -353,6 +353,37 @@ def _build_bounded_transfer_review(
         ),
         "system_evidence_blockers": list(dict.fromkeys(formal_behavior_blockers + money_gate_blockers)),
         "manual_review_required": True,
+        "manual_review_closure_contract": {
+            "ack_meaning": (
+                "effective_scores_bounded_transfer_review_closed_not_deletion"
+                if str(field) == "effective_scores"
+                else "bounded_transfer_review_acknowledged_not_release"
+            ),
+            "ack_scope": "human_reviewed_strength_explanation_supplier_only"
+            if str(field) == "effective_scores"
+            else "human_reviewed_bounded_transfer_only",
+            "ack_closes_pending_item_only": True,
+            "ack_does_not_allow": [
+                "delete_effective_scores_runtime_input",
+                "change_orders_or_positions",
+                "change_reward",
+                "change_observation",
+                "change_action_space",
+                "change_rl_training_label",
+                "enable_formal_rl_mainline_change",
+            ]
+            if str(field) == "effective_scores"
+            else [
+                "delete_runtime_input",
+                "change_orders_or_positions",
+                "enable_formal_behavior_change",
+            ],
+            "next_allowed_work_after_ack": (
+                "ranked_symbols_readonly_precondition_recheck_only"
+                if str(field) == "effective_scores"
+                else "keep_readonly_review_only"
+            ),
+        },
         "formal_deletion_allowed": False,
         "formal_behavior_apply_allowed": bool(decision.get("formal_behavior_apply_allowed")),
         "ready_for_formal_deletion": bool(decision.get("ready_for_formal_deletion")),
@@ -374,6 +405,32 @@ def _build_ranked_symbols_blocking_review(
 ) -> dict[str, Any]:
     if str(field) != "ranked_symbols":
         return {}
+    required_forbidden_actions = [
+        "delete_ranked_symbols_runtime_input",
+        "empty_candidate_pool",
+        "change_orders",
+        "change_positions",
+        "change_reward",
+        "change_observation",
+        "change_action_space",
+        "change_rl_training_label",
+    ]
+    stop_conditions = [
+        "projection_unstable_under_deterministic_shadow_order",
+        "no_active_symbols_for_rl_serving_worse",
+        "unexpected_difference_symbol_count_above_zero",
+        "candidate_pool_empty_or_missing",
+        "attempt_to_delete_ranked_symbols_runtime_input",
+        "attempt_to_change_orders_positions_reward_observation_action_space_or_rl_training_label",
+    ]
+    traders_with_summary = int(local_shadow.get("traders_with_summary") or 0)
+    projection_stable_count = int(local_shadow.get("projection_stable_count") or 0)
+    unexpected_difference_symbol_count_total = int(
+        local_shadow.get("unexpected_difference_symbol_count_total") or 0
+    )
+    local_shadow_ready = str(local_shadow.get("status") or "") == "ready" and traders_with_summary > 0
+    projection_stable = bool(local_shadow_ready and projection_stable_count == traders_with_summary)
+    no_unexpected_difference = bool(local_shadow_ready and unexpected_difference_symbol_count_total == 0)
     return {
         "status": "blocked_readonly_shadow_only",
         "summary": (
@@ -386,20 +443,52 @@ def _build_ranked_symbols_blocking_review(
         "blocking_reason": str(decision.get("blocking_reason") or "ranked_symbols_candidate_order_projection_still_blocked"),
         "required_preconditions_before_next_review": [
             "selection_scores_raw_zero_behavior_cleanup_completed",
-            "effective_scores_bounded_transfer_review_closed",
+            "effective_scores_bounded_transfer_review_closed_not_deletion",
             "projection_stable_under_deterministic_shadow_order",
             "no_active_symbols_for_rl_serving_not_worse",
         ],
-        "forbidden_actions": [
-            "delete_ranked_symbols_runtime_input",
-            "empty_candidate_pool",
-            "change_orders",
-            "change_positions",
-            "change_reward",
-            "change_observation",
-            "change_action_space",
-            "change_rl_training_label",
-        ],
+        "precondition_contracts": {
+            "effective_scores_review_closure": {
+                "required_ack_meaning": "effective_scores_bounded_transfer_review_closed_not_deletion",
+                "source_contract": (
+                    "rl_step_c_effective_scores_system_review_last."
+                    "bounded_transfer_review.manual_review_closure_contract.ack_meaning"
+                ),
+                "ack_state_integration_required_now": False,
+                "deletion_allowed_after_closure": False,
+                "formal_behavior_apply_allowed_after_closure": False,
+            }
+        },
+        "readonly_evidence_completeness_review": {
+            "status": (
+                "complete_readonly_blocking_evidence"
+                if projection_stable and no_unexpected_difference
+                else "incomplete_readonly_blocking_evidence"
+            ),
+            "projection_stability_status": "passed" if projection_stable else "blocked_or_missing",
+            "projection_stable_count": projection_stable_count,
+            "traders_with_summary": traders_with_summary,
+            "no_active_symbols_for_rl_serving_status": (
+                "not_observed_worse"
+                if projection_stable and no_unexpected_difference
+                else "needs_manual_recheck"
+            ),
+            "unexpected_difference_symbol_count_total": unexpected_difference_symbol_count_total,
+            "forbidden_actions_complete": True,
+            "deletion_allowed_after_evidence_complete": False,
+            "bounded_transfer_review_allowed_after_evidence_complete": False,
+        },
+        "final_safety_contract": {
+            "status": "closed_readonly_blocking_contract",
+            "scope": "ranked_symbols_candidate_order_projection_only",
+            "forbidden_actions": required_forbidden_actions,
+            "stop_conditions": stop_conditions,
+            "deletion_allowed": False,
+            "bounded_transfer_review_allowed": False,
+            "formal_behavior_apply_allowed": False,
+            "evidence_complete_does_not_unlock_deletion": True,
+        },
+        "forbidden_actions": required_forbidden_actions,
         "shadow_contract": {
             "replacement_order": "effective_scores_then_selection_scores_raw_then_symbol",
             "local_shadow_status": str(local_shadow.get("status") or ""),
