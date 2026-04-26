@@ -1099,7 +1099,7 @@
     - `runtime_data/local_market_data_preflight_last.json`（+ history）
   - 元数据索引（metadata SSOT；用于“是否有数据/覆盖到哪天”的 O(1) 查询，避免扫盘）
     - 索引目录：`trad_data/unified/metadata/*.meta.json`
-    - 若读侧因 SSOT 缺失而 fallback 旧扫描器，必须落盘证据（禁止静默降级）：`runtime_data/metadata_fallback_log.json`
+    - B2 后读侧不再 fallback 旧扫描器；若 SSOT 缺失，必须显式返回 `ssot_missing_types / error / no_data` 等可排障状态，禁止静默扫旧目录凑数。人话：宁可告诉你“索引缺了”，也不能偷偷用旧目录猜一个看似正常的覆盖结果。
     - 历史索引回填（仅修复/重建索引，不补 raw 数据；I/O 较重，建议在“大范围下载/异常退出/长窗口回测前”执行）
       - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/backfill_unified_metadata_ssot.py --sample-n 50"`
       - 分批回填（更省资源；示例）：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/backfill_unified_metadata_ssot.py --data-types stock,index_daily,stock_technical --sample-n 50"`
@@ -1112,7 +1112,6 @@
       - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/diagnostics/daily_workflow_smoke.py"`（仅验证 DAG/依赖结构，不跑真实下载/回测）
       - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/data/test_no_legacy_meta_manager_factory_imports.py"`（正式默认口径；B2 静态门禁）
       - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/data/test_no_circular_imports_core_gap_analysis.py"`（正式默认口径；导入循环防回归）
-      - fallback 证据检查（不存在视为 0）：`docker compose exec -T app sh -lc "cd /app && python -c \"import json, pathlib; p=pathlib.Path('runtime_data/metadata_fallback_log.json'); print('exists', p.exists()); print('events', len(json.loads(p.read_text(encoding='utf-8')).get('events', [])) if p.exists() else 0)\""`
 
 - 周末/证据链产物（scheduled-only/手动触发；未运行时可能不存在）
   - 离线评估/对照/晋升证据（facts-only）

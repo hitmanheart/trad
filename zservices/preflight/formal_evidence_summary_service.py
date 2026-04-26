@@ -3044,6 +3044,69 @@ def _build_responsibility_layer_overview_row(row: dict[str, Any]) -> dict[str, A
     }
 
 
+def _build_step_c_field_matrix_for_overview(
+    rl_step_c_system_reviews: dict[str, Any] | None,
+) -> dict[str, Any]:
+    reviews = rl_step_c_system_reviews if isinstance(rl_step_c_system_reviews, dict) else {}
+    by_field: dict[str, dict[str, Any]] = {}
+    for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
+        row = reviews.get(field) if isinstance(reviews.get(field), dict) else {}
+        apply_path_status = str(row.get("apply_path_status") or "missing")
+        if field == "ranked_symbols" and isinstance(row.get("ranked_symbols_blocking_review"), dict):
+            field_status = str(
+                (row.get("ranked_symbols_blocking_review") or {}).get("status")
+                or "blocked_readonly_shadow_only"
+            )
+            action_allowed = "readonly_shadow_only"
+        elif apply_path_status == "ready_for_bounded_transfer_review":
+            field_status = "bounded_transfer_review_ready_not_deletion"
+            action_allowed = "manual_review_only"
+        elif field == "selection_scores_raw" and apply_path_status == "ready_for_zero_behavior_cleanup":
+            field_status = "zero_behavior_cleanup_applied"
+            action_allowed = "runtime_input_removed_output_trace_preserved"
+        elif apply_path_status == "ready_for_zero_behavior_cleanup":
+            field_status = "zero_behavior_cleanup_ready"
+            action_allowed = "zero_behavior_cleanup_only"
+        elif apply_path_status == "missing":
+            field_status = "missing_system_review"
+            action_allowed = "inspect_system_review_first"
+        else:
+            field_status = "blocked_or_pending"
+            action_allowed = "keep_shadow_only"
+        by_field[field] = {
+            "field_status": field_status,
+            "action_allowed": action_allowed,
+            "apply_path": str(row.get("apply_path") or ""),
+            "apply_path_status": apply_path_status,
+            "system_review_status": str(row.get("system_review_status") or ""),
+            "ready_for_formal_deletion": bool(row.get("ready_for_formal_deletion")),
+            "formal_behavior_apply_allowed": bool(row.get("formal_behavior_apply_allowed")),
+            "blocking_reason": str(row.get("blocking_reason") or ""),
+            "path_blockers": _clean_string_list(row.get("path_blockers") or []),
+            "runtime_cleanup_contract": (
+                "trader_rl_serving_adapter_drops_runtime_selection_scores_raw_preserves_signal_selection_score_raw"
+                if field == "selection_scores_raw" and apply_path_status == "ready_for_zero_behavior_cleanup"
+                else ""
+            ),
+        }
+    return {
+        "status": "embedded_in_existing_five_layer_overview",
+        "new_readboard_added": False,
+        "new_latest_or_history_added": False,
+        "source": "rl_step_c_system_reviews",
+        "by_field": by_field,
+        "read_order_hint": [
+            "selection_scores_raw",
+            "effective_scores",
+            "ranked_symbols",
+        ],
+        "headline": (
+            "Step C 三字段状态已合并进五层职责迁移总览："
+            "selection_scores_raw 看零行为清理，effective_scores 看有界评审，ranked_symbols 保持只读阻断。"
+        ),
+    }
+
+
 def build_responsibility_layers_completion_overview(
     *,
     responsibility_layer_1_completion: dict[str, Any] | None,
@@ -3052,6 +3115,7 @@ def build_responsibility_layers_completion_overview(
     responsibility_layer_4_completion: dict[str, Any] | None,
     responsibility_layer_5_completion: dict[str, Any] | None,
     held_action_h3_stage_completion: dict[str, Any] | None,
+    rl_step_c_system_reviews: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     layer_rows = {
         "layer_1_selector_upstream_candidate_quality": (
@@ -3110,8 +3174,10 @@ def build_responsibility_layers_completion_overview(
         "formal_behavior_change_allowed": False,
         "rl_overall_burden_reduction_claim_allowed": False,
         "by_layer": by_layer,
+        "step_c_field_matrix": _build_step_c_field_matrix_for_overview(rl_step_c_system_reviews),
         "read_first_order": [
             "responsibility_layers_completion_overview",
+            "responsibility_layers_completion_overview.step_c_field_matrix",
             "responsibility_layer_1_completion",
             "responsibility_layer_2_completion",
             "held_action_h3_stage_completion",
@@ -3741,6 +3807,7 @@ def _add_responsibility_layer_formal_summary_fields(
         responsibility_layer_4_completion=summary.get("responsibility_layer_4_completion"),
         responsibility_layer_5_completion=summary.get("responsibility_layer_5_completion"),
         held_action_h3_stage_completion=summary.get("held_action_h3_stage_completion"),
+        rl_step_c_system_reviews=summary.get("rl_step_c_system_reviews"),
     )
 
 

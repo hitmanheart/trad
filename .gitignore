@@ -387,7 +387,6 @@ trad_data/unified/metadata*/
 trad_data/unified/calendar_cache/
 trad_data/backup/
 trad_data/migration_backup/
-trad_data/environment_partitions/
 
 # 特别需要包含的JSON配置文件 (白名单机制)
 !*config*.json

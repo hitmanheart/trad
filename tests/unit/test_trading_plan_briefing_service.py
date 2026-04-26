@@ -653,6 +653,14 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert overview["h3_formal_override_frozen"] is True
     assert overview["formal_behavior_change_allowed"] is False
     assert overview["rl_overall_burden_reduction_claim_allowed"] is False
+    step_c_matrix = overview["step_c_field_matrix"]
+    assert step_c_matrix["new_readboard_added"] is False
+    assert step_c_matrix["by_field"]["selection_scores_raw"]["field_status"] == "zero_behavior_cleanup_applied"
+    assert step_c_matrix["by_field"]["selection_scores_raw"]["action_allowed"] == (
+        "runtime_input_removed_output_trace_preserved"
+    )
+    assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_transfer_review_ready_not_deletion"
+    assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == "blocked_readonly_shadow_only"
     assert str(out["input_sources"]["held_action_formal_candidate_evidence"]).endswith(
         "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
     )

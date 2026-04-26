@@ -15,7 +15,6 @@ from config.data_download_config import (
     D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
     D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
 )
-from zservices.data.core.metadata_fallback_logger import record_metadata_fallback
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 from zservices.data.core.unified_storage_layout import get_file_suffix, get_raw_subdir
@@ -134,19 +133,3 @@ def test_unified_download_core_metadata_key_coercion() -> None:
         storage_mode="global_versioned",
     )
     assert k2 == "20260209"
-
-
-def test_record_metadata_fallback_writes_ssot(tmp_path: Path) -> None:
-    out = tmp_path / "fallback.json"
-    record_metadata_fallback(
-        consumer="test",
-        data_type="stock",
-        reason="fallback_to_legacy",
-        trace_id="t1",
-        details={"x": 1},
-        path=out,
-        max_events=10,
-    )
-    assert out.exists()
-    text = out.read_text(encoding="utf-8")
-    assert "fallback_to_legacy" in text

@@ -1392,6 +1392,36 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
             "team_gate_formal_weight_allowed": False,
             "rl_mainline_feedback_allowed": False,
         },
+        rl_step_c_system_reviews={
+            "selection_scores_raw": {
+                "field": "selection_scores_raw",
+                "apply_path": "readonly_or_zero_behavior",
+                "apply_path_status": "ready_for_zero_behavior_cleanup",
+                "system_review_status": "passed_zero_behavior",
+                "ready_for_formal_deletion": True,
+                "formal_behavior_apply_allowed": False,
+            },
+            "effective_scores": {
+                "field": "effective_scores",
+                "apply_path": "bounded_responsibility_transfer",
+                "apply_path_status": "ready_for_bounded_transfer_review",
+                "system_review_status": "blocked",
+                "ready_for_formal_deletion": False,
+                "formal_behavior_apply_allowed": False,
+            },
+            "ranked_symbols": {
+                "field": "ranked_symbols",
+                "apply_path": "readonly_or_zero_behavior",
+                "apply_path_status": "blocked_by_contract_sequence",
+                "system_review_status": "blocked",
+                "ready_for_formal_deletion": False,
+                "formal_behavior_apply_allowed": False,
+                "ranked_symbols_blocking_review": {
+                    "status": "blocked_readonly_shadow_only",
+                    "deletion_allowed": False,
+                },
+            },
+        },
     )
 
     assert out["status"] == "complete_all_five_layers_current_phase_readonly_overview"
@@ -1404,6 +1434,19 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert out["h3_formal_override_frozen"] is True
     assert out["formal_behavior_change_allowed"] is False
     assert out["rl_overall_burden_reduction_claim_allowed"] is False
+    step_c_matrix = out["step_c_field_matrix"]
+    assert step_c_matrix["status"] == "embedded_in_existing_five_layer_overview"
+    assert step_c_matrix["new_readboard_added"] is False
+    assert step_c_matrix["by_field"]["selection_scores_raw"]["field_status"] == "zero_behavior_cleanup_applied"
+    assert step_c_matrix["by_field"]["selection_scores_raw"]["action_allowed"] == (
+        "runtime_input_removed_output_trace_preserved"
+    )
+    assert step_c_matrix["by_field"]["selection_scores_raw"]["runtime_cleanup_contract"] == (
+        "trader_rl_serving_adapter_drops_runtime_selection_scores_raw_preserves_signal_selection_score_raw"
+    )
+    assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_transfer_review_ready_not_deletion"
+    assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == "blocked_readonly_shadow_only"
+    assert step_c_matrix["by_field"]["ranked_symbols"]["action_allowed"] == "readonly_shadow_only"
     assert "no_new_script" in out["risk_bounds"]
     assert "no_new_latest_or_history" in out["risk_bounds"]
     assert out["blockers"] == []

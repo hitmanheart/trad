@@ -6,15 +6,13 @@ Verify the contract consistency of market environment identification and data pa
 """
 
 import inspect
-from unittest.mock import Mock
 
 import pandas as pd
 import pytest
 
 from share.contracts.market_env_contracts import TraderAdaptationContract
-from share.types.market_environment_types import MarketEnvTraderStyle, MarketEnvironment
+from share.types.market_environment_types import MarketEnvironment, MarketEnvTraderStyle
 from tests.base import BaseTestCase
-from zcore.domain.environment_data_partitioner import EnvironmentDataPartitioner
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 
@@ -234,121 +232,6 @@ class TestMarketEnvJudgeContract(BaseTestCase):
                 assert 0.0 <= result.adaptation_score <= 1.0
                 assert -1.0 <= result.performance_expectation <= 1.0
                 assert 0.0 <= result.recommended_position_size <= 1.0
-
-class TestEnvironmentDataPartitionerContract(BaseTestCase):
-    """EnvironmentDataPartitioner contract tests"""
-
-    def setup_method(self, method=None) -> None:
-        """Setup before tests"""
-        super().setup_method(method)
-        # Contract tests should not depend on global DI registration.
-        self.partitioner = EnvironmentDataPartitioner(market_judge=Mock())
-
-    def test_class_exists_and_importable(self):
-        """Test class existence and importability"""
-        assert EnvironmentDataPartitioner is not None
-        assert inspect.isclass(EnvironmentDataPartitioner)
-
-    def test_initialization_contract(self):
-        """Test initialization contract"""
-        # Test default initialization
-        partitioner = EnvironmentDataPartitioner(market_judge=Mock())
-        assert partitioner is not None
-
-        # Verify required attributes
-        required_attrs = ["logger", "config"]
-        for attr in required_attrs:
-            assert hasattr(partitioner, attr), f"Missing required attribute: {attr}"
-
-    def test_partition_by_environment_signature(self):
-        """Test partition_by_environment method signature"""
-        # Check if method exists as instance method
-        assert hasattr(self.partitioner, "partition_by_environment")
-        method = self.partitioner.partition_by_environment
-        sig = inspect.signature(method)
-
-        # Verify parameters
-        params = list(sig.parameters.keys())
-        assert "data" in params
-        assert "env_labels" in params
-
-    def test_partition_by_environment_input_output_contract(self):
-        """Test partition_by_environment input/output contract"""
-        # Create test data
-        test_data = pd.DataFrame(
-            {
-                "close": [100, 101, 102, 103, 104] * 10,
-                "volume": [1000000, 1100000, 1200000, 1300000, 1400000] * 10,
-                "date": pd.date_range("2023-01-01", periods=50),
-            }
-        )
-
-        # Create environment labels
-        env_labels = [MarketEnvironment.BULL_MARKET] * 25 + [MarketEnvironment.BEAR_MARKET] * 25
-
-        result = self.partitioner.partition_by_environment(test_data, env_labels)
-
-        # Verify output type
-        assert isinstance(result, dict), (
-            f"partition_by_environment should return dict type, actual {type(result)}"
-        )
-
-        # Verify dict key types
-        for key in result.keys():
-            assert isinstance(key, MarketEnvironment), (
-                f"Partition dict keys should be MarketEnvironment type, actual {type(key)}"
-            )
-
-        # Verify dict value types
-        for value in result.values():
-            assert isinstance(value, pd.DataFrame), (
-                f"Partition dict values should be pd.DataFrame type, actual {type(value)}"
-            )
-
-    def test_validate_partition_consistency_signature(self):
-        """Test validate_partition_consistency method signature"""
-        # Check if method exists as instance method
-        assert hasattr(self.partitioner, "validate_partition_consistency")
-        method = self.partitioner.validate_partition_consistency
-        sig = inspect.signature(method)
-
-        # Verify parameters
-        params = list(sig.parameters.keys())
-        assert "partitions" in params
-
-    def test_merge_partitions_signature(self):
-        """Test merge_partitions method signature"""
-        # Check if method exists as instance method
-        assert hasattr(self.partitioner, "merge_partitions")
-        method = self.partitioner.merge_partitions
-        sig = inspect.signature(method)
-
-        # Verify parameters
-        params = list(sig.parameters.keys())
-        assert "partitions" in params
-
-    def test_merge_partitions_input_output_contract(self):
-        """Test merge_partitions input/output contract"""
-        # Create test partition data
-        partitions = {
-            MarketEnvironment.BULL_MARKET: pd.DataFrame(
-                {"close": [100, 101, 102], "volume": [1000000, 1100000, 1200000]}
-            ),
-            MarketEnvironment.BEAR_MARKET: pd.DataFrame(
-                {"close": [99, 98, 97], "volume": [1200000, 1300000, 1400000]}
-            ),
-        }
-
-        result = self.partitioner.merge_partitions(partitions)
-
-        # Verify output type
-        assert isinstance(result, pd.DataFrame), (
-            f"merge_partitions should return pd.DataFrame type, actual {type(result)}"
-        )
-
-        # Verify environment label column exists
-        assert "environment" in result.columns, "Merged data should contain environment column"
-
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

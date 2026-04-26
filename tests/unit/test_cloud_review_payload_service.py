@@ -968,6 +968,20 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "profitability_gate_core_horizons"
     ] == ["20", "60"]
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"]["posterior_reason"] == "too_few_windows_per_trader"
+    overview = payload["formal_evidence_summary"]["responsibility_layers_completion_overview"]
+    assert overview["step_c_field_matrix"]["new_readboard_added"] is False
+    assert overview["step_c_field_matrix"]["by_field"]["selection_scores_raw"]["field_status"] == (
+        "zero_behavior_cleanup_applied"
+    )
+    assert overview["step_c_field_matrix"]["by_field"]["selection_scores_raw"]["action_allowed"] == (
+        "runtime_input_removed_output_trace_preserved"
+    )
+    assert overview["step_c_field_matrix"]["by_field"]["effective_scores"]["field_status"] == (
+        "bounded_transfer_review_ready_not_deletion"
+    )
+    assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["field_status"] == (
+        "blocked_readonly_shadow_only"
+    )
     step_c_review = payload["formal_evidence_summary"]["rl_step_c_selection_scores_raw_system_review"]
     assert step_c_review["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_review["apply_path_status"] == "ready_for_zero_behavior_cleanup"

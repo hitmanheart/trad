@@ -1082,6 +1082,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 固定读板：`formal_evidence_summary.responsibility_layers_completion_overview`、`trading_plan_brief_last.json.responsibility_layers_completion_overview`、`review_case_pack_last.json.governance_summary.responsibility_layers_completion_overview`。
     - 完成状态：`status=complete_all_five_layers_current_phase_readonly_overview` 只表示第 1-5 层当前阶段边界卡齐备。
     - 固定实现原则：不得新增脚本、不得新增独立 latest/history；只允许复用第 1-5 层完成卡与 `held_action_h3_stage_completion` 汇总。
+    - Step C 三字段状态必须合并进已有总览卡的 `step_c_field_matrix`，不得新增第二张“五层矩阵读板”：
+      - `selection_scores_raw`：只表示零行为清理已应用到 RL runtime 入参，正式 signal 的 `selection_score_raw` 留痕仍保留；
+      - `effective_scores`：只表示有界职责迁移人工评审状态，不等于允许删除；
+      - `ranked_symbols`：只表示只读 shadow 阻断状态，不允许删除、不允许迁移、不允许改正式行为。
     - 完成含义：用于一眼判断五层当前阶段是否都已有边界卡、哪些只读完成、哪些真钱行为仍冻结；不得包装成“RL 已整体减负完成”或“正式交易行为已全部放行”。
     - 严格边界：总览卡不得改变订单、仓位、Team Gate 权重、RL reward、RL observation、RL serving 或训练 label。
     - 人话：这是一张目录总表，不是一把新锤子；它帮新人先看全局，不再为每个小判断新写脚本。
@@ -1187,9 +1191,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 人话：少喂一个字段是清理输入；让上游候选池、`style_fit`、`held_action_score`、posterior、Team Gate 真正接走职责，才叫减轻 RL 的工作。
       - 当前固定语义：
         - `apply_path` 是第一判断字段；旧四门公开字段已从正式摘要退役。
-        - `selection_scores_raw` 是第一条最轻删除候选；若局部 shadow 零意外差异且正式行为骨架不变，正式摘要只输出 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup`。
+        - `selection_scores_raw` 是第一条最轻删除候选；若局部 shadow 零意外差异且正式行为骨架不变，正式摘要只输出 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup`，五层总览可上翻译为 `field_status=zero_behavior_cleanup_applied / action_allowed=runtime_input_removed_output_trace_preserved`。
         - `effective_scores` 和 `ranked_symbols` 必须排在 `selection_scores_raw` 之后；即使局部能力已迁移，也不能越过对应 `apply_path` 直接删。
-        - `request_status=zero_behavior_ready_for_apply` 表示“允许做不改变正式交易结果的字段瘦身 / serving 清理”，不等于收益已改善，也不能误报为“RL 职责迁移完成”。`selection_scores_raw` 若进入 `system_review_status=passed_zero_behavior / ready_for_formal_deletion=true`，仍必须同时保留 `formal_behavior_apply_allowed=false`，只代表零行为字段清理准入。
+        - `request_status=zero_behavior_ready_for_apply` 表示“允许做不改变正式交易结果的字段瘦身 / serving 清理”，不等于收益已改善，也不能误报为“RL 职责迁移完成”。`selection_scores_raw` 若进入 `system_review_status=passed_zero_behavior / ready_for_formal_deletion=true`，仍必须同时保留 `formal_behavior_apply_allowed=false`，只代表零行为字段清理准入；当前正式实现只允许在 RL runtime 入参清空该字段，正式 signal 的 `selection_score_raw` 留痕必须保留。
         - `selection_scores_raw` 的正式零行为清理实现点固定在 `trading_plan_generation_service_trader_rl_serving.build_trader_signals_from_rl_serving(...)`：传给 `predict_trader_rl_target_rows(...)` 的 `selection_scores_raw` 必须为空；正式 signal 上的 `selection_score_raw` 可继续由上游原始分数回填，作为输出留痕，不再作为 RL runtime 输入。
       - `same_window_evidence_preparation` 固定用途：
         - 只回答“正式删除前还缺哪些同窗口系统级证据”
@@ -1231,7 +1235,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `rl_feedback_policy=readonly_shadow_only` 时，不得把阶段 7 解释成 RL 正式缩责已经完成。
     - 固定禁止：
       - 不得改默认 `reward / observation / serving`。
-      - 不得直接删除 `effective_scores / ranked_symbols`；`selection_scores_raw` 只有在 `system_review_status=passed_zero_behavior / ready_for_formal_deletion=true / formal_behavior_apply_allowed=false` 同时成立时，才允许按零行为字段清理流程推进，且不得改 reward / observation / action space / RL serving 主线行为。
+      - 不得直接删除 `effective_scores / ranked_symbols`；`selection_scores_raw` 只有在 `system_review_status=passed_zero_behavior / ready_for_formal_deletion=true / formal_behavior_apply_allowed=false` 同时成立时，才允许按零行为字段清理流程推进到 RL runtime 入参移除，且不得删除正式 signal 留痕、不得改 reward / observation / action space / RL serving 主线行为。
       - 不得新建第二套 `promotion_evidence / profit_path_diagnostics / RL 评分中心` 来绕过正式 latest。
     - 人话：
       - 阶段 7 的目标是判断“RL 主脑还能不能继续减负”，不是为了把 RL 强行削弱；只有上游选股、trader 差异、posterior / Team Gate / seat 约束和正式赚钱证据都站稳后，才允许讨论正式缩责。

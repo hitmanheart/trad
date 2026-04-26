@@ -637,6 +637,13 @@ def generate_trading_plan_briefing_report(
         )
         for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
     }
+    rl_step_c_system_reviews = {
+        field: _summarize_rl_step_c_system_review(
+            rl_step_c_system_review_raw_by_field.get(field),
+            field=field,
+        )
+        for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
+    }
     upstream_selection_repair_priority_summary = _build_upstream_selection_repair_priority_summary(rootcause_report)
     rl_closure_readiness = (
         rootcause_report.get("rl_closure_readiness")
@@ -744,6 +751,7 @@ def generate_trading_plan_briefing_report(
         responsibility_layer_4_completion=responsibility_layer_4_completion,
         responsibility_layer_5_completion=responsibility_layer_5_completion,
         held_action_h3_stage_completion=held_action_h3_stage_completion,
+        rl_step_c_system_reviews=rl_step_c_system_reviews,
     )
 
     out = {
@@ -890,21 +898,9 @@ def generate_trading_plan_briefing_report(
         "responsibility_layer_4_completion": responsibility_layer_4_completion,
         "responsibility_layer_5_completion": responsibility_layer_5_completion,
         "responsibility_layers_completion_overview": responsibility_layers_completion_overview,
-        "rl_step_c_system_reviews": {
-            field: _summarize_rl_step_c_system_review(
-                rl_step_c_system_review_raw_by_field.get(field),
-                field=field,
-            )
-            for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-        },
+        "rl_step_c_system_reviews": rl_step_c_system_reviews,
         "rl_step_c_next_apply_candidate": build_rl_step_c_next_apply_candidate_summary(
-            {
-                field: _summarize_rl_step_c_system_review(
-                    rl_step_c_system_review_raw_by_field.get(field),
-                    field=field,
-                )
-                for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-            }
+            rl_step_c_system_reviews
         )
         or {
             "apply_path": "readonly_or_zero_behavior",
