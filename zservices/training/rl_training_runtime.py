@@ -28,6 +28,7 @@ import os
 import subprocess
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from functools import partial
@@ -728,6 +729,332 @@ def _emit_registry_write_gate_audit(
         )
     except Exception:
         return
+
+
+def _publish_completed_incumbent_and_serving_snapshots(
+    *,
+    runtime_dir: Path,
+    run_dir: Path,
+    manifest: TraderRLTrainingRunManifest,
+    runtime_metadata: dict[str, Any],
+    trader_type: str,
+    as_of_date: str,
+    artifact_id: str,
+    registry_write_enabled: bool,
+    compatibility_signature: dict[str, Any],
+    challenger_compare_summary: dict[str, Any],
+    challenger_compare_score: float,
+    promotion_decision: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    registry_write_gate = _evaluate_registry_write_gate(
+        promotion_decision=dict(promotion_decision),
+        challenger_summary=dict(challenger_compare_summary),
+    )
+    manifest.metadata["registry_write_gate"] = dict(registry_write_gate)
+    runtime_metadata["registry_write_gate"] = dict(registry_write_gate)
+
+    registry_path = _build_incumbent_registry_path(runtime_dir)
+    bootstrap_registry_path = _build_bootstrap_incumbent_registry_path(runtime_dir)
+    if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
+        registry_lock = _acquire_runtime_process_lock_with_retry(
+            path=_build_incumbent_registry_lock_path(runtime_dir)
+        )
+        try:
+            registry_payload = _load_incumbent_registry(registry_path)
+            incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
+            incumbents[str(trader_type)] = _build_incumbent_registry_entry_payload(
+                artifact_id=str(artifact_id),
+                trader_type=str(trader_type),
+                as_of_date=str(as_of_date),
+                manifest_path=run_dir / "manifest.json",
+                signature=dict(compatibility_signature),
+                summary=dict(challenger_compare_summary),
+                compare_score=float(challenger_compare_score),
+                promotion_decision=dict(promotion_decision),
+                updated_at_utc=str(manifest.finished_at_utc or _utc_now_iso()),
+            )
+            registry_payload["incumbents"] = dict(incumbents)
+            registry_payload["updated_at_utc"] = str(manifest.finished_at_utc or _utc_now_iso())
+            _write_incumbent_registry(registry_path, registry_payload)
+        finally:
+            try:
+                registry_lock.release()
+            except Exception:
+                pass
+        manifest.metadata["incumbent_registry_path"] = str(registry_path.as_posix())
+        runtime_metadata["incumbent_registry_path"] = str(registry_path.as_posix())
+        bootstrap_lock = _acquire_runtime_process_lock_with_retry(
+            path=_build_bootstrap_incumbent_registry_lock_path(runtime_dir)
+        )
+        try:
+            bootstrap_payload = _load_bootstrap_incumbent_registry(bootstrap_registry_path)
+            bootstrap_incumbents = (
+                bootstrap_payload.get("incumbents") if isinstance(bootstrap_payload.get("incumbents"), dict) else {}
+            )
+            if str(trader_type) in bootstrap_incumbents:
+                bootstrap_incumbents.pop(str(trader_type), None)
+                bootstrap_payload["incumbents"] = dict(bootstrap_incumbents)
+                bootstrap_payload["updated_at_utc"] = str(manifest.finished_at_utc or _utc_now_iso())
+                _write_bootstrap_incumbent_registry(bootstrap_registry_path, bootstrap_payload)
+        finally:
+            try:
+                bootstrap_lock.release()
+            except Exception:
+                pass
+    else:
+        skip_reason = (
+            "registry_write_disabled"
+            if not bool(registry_write_enabled)
+            else str(registry_write_gate.get("reason") or "registry_write_gate_blocked")
+        )
+        manifest.metadata["registry_write_skipped"] = True
+        runtime_metadata["registry_write_skipped"] = True
+        manifest.metadata["registry_write_skip_reason"] = str(skip_reason)
+        runtime_metadata["registry_write_skip_reason"] = str(skip_reason)
+        manifest.metadata["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
+        runtime_metadata["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
+        if bool(registry_write_enabled):
+            _emit_registry_write_gate_audit(
+                trader_type=str(trader_type),
+                artifact_id=str(artifact_id),
+                promotion_decision=dict(promotion_decision),
+                challenger_summary=dict(challenger_compare_summary),
+                registry_write_gate=dict(registry_write_gate),
+            )
+
+    if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
+        try:
+            snapshot_sync_result = sync_rl_serving_model_snapshots_for_trader(
+                trader_type=str(trader_type),
+                runtime_dir=runtime_dir,
+            )
+        except Exception as exc:
+            snapshot_sync_result = _build_serving_model_snapshots_metadata(
+                status="error",
+                reason=str(exc),
+                trader_type=str(trader_type),
+            )
+    elif bool(registry_write_enabled):
+        snapshot_sync_result = _build_serving_model_snapshots_metadata(
+            status="skipped",
+            reason=str(registry_write_gate.get("reason") or "registry_write_gate_blocked"),
+            trader_type=str(trader_type),
+        )
+    else:
+        snapshot_sync_result = _build_serving_model_snapshots_metadata(
+            status="skipped",
+            reason="registry_write_disabled",
+            trader_type=str(trader_type),
+        )
+    _apply_serving_model_snapshots_metadata(
+        manifest_metadata=manifest.metadata,
+        runtime_metadata=runtime_metadata,
+        snapshot_sync_result=snapshot_sync_result,
+    )
+    return registry_write_gate, snapshot_sync_result
+
+
+def _finalize_completed_training_run(
+    *,
+    manifest: TraderRLTrainingRunManifest,
+    runtime_metadata: dict[str, Any],
+    started_at_dt: datetime,
+    started_at_utc: str,
+    run_id: str,
+    trader_type: str,
+    window_days: int,
+    as_of_date: str,
+    run_dir: Path,
+    manifest_path: Path,
+    history_path: Path,
+    artifact_id: str,
+    eval_metrics: dict[str, Any],
+    evidence_gate: dict[str, Any],
+    promotion_decision: dict[str, Any],
+    bootstrap_incumbent_decision: dict[str, Any],
+    selection_fact: dict[str, Any] | None,
+    receipt_id: str,
+    progress_path: Path | None,
+    write_progress: Callable[..., None],
+    stage1_steps: int,
+    stage2_steps: int,
+    eval_episodes: int,
+    quality_passed: bool,
+) -> dict[str, Any]:
+    manifest_path.write_text(
+        json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    hist_entry = _build_completed_training_history_entry(
+        finished_at_utc=manifest.finished_at_utc,
+        trader_type=trader_type,
+        window_days=int(window_days),
+        as_of_date=as_of_date,
+        run_id=run_id,
+        run_dir=run_dir,
+        manifest_path=manifest_path,
+        artifact_id=str(artifact_id),
+        eval_metrics=eval_metrics,
+        promotion_decision=dict(promotion_decision),
+        selection_fact=selection_fact,
+        metadata=runtime_metadata,
+    )
+    _append_history(history_path=history_path, entry=hist_entry)
+
+    finished_at_utc = manifest.finished_at_utc
+    duration_sec: int | None = None
+    try:
+        duration_sec = int(max(0.0, (datetime.utcnow() - started_at_dt).total_seconds()))
+    except Exception:
+        duration_sec = None
+
+    best_effort_write_run_receipt(
+        tool="rl_training_runtime",
+        kind="trader_rl_training",
+        stage="finish",
+        receipt_id=receipt_id,
+        payload=_build_run_receipt_finish_payload(
+            run_id=run_id,
+            trader_type=trader_type,
+            started_at_utc=started_at_utc,
+            finished_at_utc=finished_at_utc,
+            duration_sec=duration_sec,
+            manifest_path=manifest_path,
+            artifact_id=str(artifact_id),
+            quality_gate_passed=bool(quality_passed),
+            evidence_gate=dict(evidence_gate),
+            eval_metrics=dict(eval_metrics or {}),
+            promotion_decision=dict(promotion_decision),
+            bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
+            progress_path=progress_path,
+        ),
+    )
+    write_progress(
+        _build_training_progress_finish_payload(
+            started_at_utc=started_at_utc,
+            finished_at_utc=finished_at_utc,
+            duration_sec=duration_sec,
+            stage1_steps=int(stage1_steps),
+            stage2_steps=int(stage2_steps),
+            eval_episodes=int(eval_episodes),
+            artifact_id=str(artifact_id),
+            quality_gate_passed=bool(quality_passed),
+            evidence_gate=dict(evidence_gate),
+            promotion_decision=dict(promotion_decision),
+            bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
+        )
+    )
+    return _build_completed_training_result_payload(
+        run_id=run_id,
+        trader_type=trader_type,
+        artifact_id=str(artifact_id),
+        manifest_path=manifest_path,
+        history_path=history_path,
+        eval_metrics=eval_metrics,
+        evidence_gate=dict(evidence_gate),
+        promotion_decision=dict(promotion_decision),
+        bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
+    )
+
+
+def _finalize_failed_training_run(
+    *,
+    exc: Exception,
+    manifest: TraderRLTrainingRunManifest,
+    runtime_metadata: dict[str, Any],
+    runtime_timing: dict[str, Any],
+    record_timing: Callable[..., None],
+    run_total_started: float,
+    started_at_dt: datetime,
+    started_at_utc: str,
+    run_id: str,
+    trader_type: str,
+    window_days: int,
+    as_of_date: str,
+    run_dir: Path,
+    history_path: Path,
+    selection_fact: dict[str, Any] | None,
+    receipt_id: str,
+    progress_path: Path | None,
+    write_progress: Callable[..., None],
+    stage1_steps: int,
+    stage2_steps: int,
+) -> dict[str, Any]:
+    observation_runtime_consistency = runtime_metadata.setdefault(
+        "observation_runtime_consistency",
+        {"status": "pending", "failure_reason": None, "entries": []},
+    )
+    if isinstance(observation_runtime_consistency, dict):
+        observation_runtime_consistency["status"] = "failed"
+        observation_runtime_consistency["failure_reason"] = str(exc)
+    runtime_timing["failed_at_utc"] = _utc_now_iso()
+    record_timing("total_runtime", run_total_started)
+    manifest.status = "failed"
+    manifest.finished_at_utc = _utc_now_iso()
+    manifest.error = str(exc)
+    manifest.metadata = dict(runtime_metadata)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    hist_entry = _build_failed_training_history_entry(
+        finished_at_utc=manifest.finished_at_utc,
+        trader_type=trader_type,
+        window_days=int(window_days),
+        as_of_date=as_of_date,
+        run_id=run_id,
+        run_dir=run_dir,
+        manifest_path=manifest_path,
+        error=str(exc),
+        selection_fact=selection_fact,
+        metadata=runtime_metadata,
+    )
+    try:
+        _append_history(history_path=history_path, entry=hist_entry)
+    except Exception:
+        pass
+    finished_at_utc = manifest.finished_at_utc
+    duration_sec: int | None = None
+    try:
+        duration_sec = int(max(0.0, (datetime.utcnow() - started_at_dt).total_seconds()))
+    except Exception:
+        duration_sec = None
+
+    best_effort_write_run_receipt(
+        tool="rl_training_runtime",
+        kind="trader_rl_training",
+        stage="exception",
+        receipt_id=receipt_id,
+        payload=_build_run_receipt_exception_payload(
+            run_id=run_id,
+            trader_type=trader_type,
+            started_at_utc=started_at_utc,
+            finished_at_utc=finished_at_utc,
+            duration_sec=duration_sec,
+            error=str(exc),
+            manifest_path=manifest_path,
+            progress_path=progress_path,
+        ),
+    )
+    write_progress(
+        _build_training_progress_exception_payload(
+            started_at_utc=started_at_utc,
+            finished_at_utc=finished_at_utc,
+            duration_sec=duration_sec,
+            stage1_steps=int(stage1_steps),
+            stage2_steps=int(stage2_steps),
+            error=str(exc),
+        )
+    )
+    return _build_failed_training_result_payload(
+        error=str(exc),
+        run_id=run_id,
+        trader_type=trader_type,
+        manifest_path=manifest_path,
+        history_path=history_path,
+    )
 
 
 def _copy_policy_state(src_model: BaseAlgorithm, dst_model: BaseAlgorithm) -> None:
@@ -8748,7 +9075,6 @@ def run_scheduled_trader_rl_training_job(
             training_mode=str(training_mode),
             meta=meta,
         )
-        bootstrap_registry_path = _build_bootstrap_incumbent_registry_path(runtime_dir)
         promotion_decision["compare_window"] = {
             "as_of_date": str(as_of_date),
             "window_days": int(window),
@@ -8909,177 +9235,30 @@ def run_scheduled_trader_rl_training_job(
             bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
             disable_incumbent_resolution=bool(disable_incumbent_resolution),
         )
-        registry_write_gate = _evaluate_registry_write_gate(
-            promotion_decision=dict(promotion_decision),
-            challenger_summary=dict(challenger_compare_summary),
-        )
-        manifest.metadata["registry_write_gate"] = dict(registry_write_gate)
-        meta["registry_write_gate"] = dict(registry_write_gate)
-        registry_path = _build_incumbent_registry_path(runtime_dir)
-        if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
-            registry_lock = _acquire_runtime_process_lock_with_retry(
-                path=_build_incumbent_registry_lock_path(runtime_dir)
-            )
-            try:
-                registry_payload = _load_incumbent_registry(registry_path)
-                incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
-                incumbents[str(tt)] = _build_incumbent_registry_entry_payload(
-                    artifact_id=str(artifact_id),
-                    trader_type=str(tt),
-                    as_of_date=str(as_of_date),
-                    manifest_path=run_dir / "manifest.json",
-                    signature=dict(compatibility_signature),
-                    summary=dict(challenger_compare_summary),
-                    compare_score=float(challenger_compare_score),
-                    promotion_decision=dict(promotion_decision),
-                    updated_at_utc=str(manifest.finished_at_utc or _utc_now_iso()),
-                )
-                registry_payload["incumbents"] = dict(incumbents)
-                registry_payload["updated_at_utc"] = str(manifest.finished_at_utc or _utc_now_iso())
-                _write_incumbent_registry(registry_path, registry_payload)
-            finally:
-                try:
-                    registry_lock.release()
-                except Exception:
-                    pass
-            manifest.metadata["incumbent_registry_path"] = str(registry_path.as_posix())
-            meta["incumbent_registry_path"] = str(registry_path.as_posix())
-            bootstrap_lock = _acquire_runtime_process_lock_with_retry(
-                path=_build_bootstrap_incumbent_registry_lock_path(runtime_dir)
-            )
-            try:
-                bootstrap_payload = _load_bootstrap_incumbent_registry(bootstrap_registry_path)
-                bootstrap_incumbents = (
-                    bootstrap_payload.get("incumbents") if isinstance(bootstrap_payload.get("incumbents"), dict) else {}
-                )
-                if str(tt) in bootstrap_incumbents:
-                    bootstrap_incumbents.pop(str(tt), None)
-                    bootstrap_payload["incumbents"] = dict(bootstrap_incumbents)
-                    bootstrap_payload["updated_at_utc"] = str(manifest.finished_at_utc or _utc_now_iso())
-                    _write_bootstrap_incumbent_registry(bootstrap_registry_path, bootstrap_payload)
-            finally:
-                try:
-                    bootstrap_lock.release()
-                except Exception:
-                    pass
-        else:
-            skipped = True
-            skip_reason = (
-                "registry_write_disabled"
-                if not bool(registry_write_enabled)
-                else str(registry_write_gate.get("reason") or "registry_write_gate_blocked")
-            )
-            manifest.metadata["registry_write_skipped"] = bool(skipped)
-            meta["registry_write_skipped"] = bool(skipped)
-            manifest.metadata["registry_write_skip_reason"] = str(skip_reason)
-            meta["registry_write_skip_reason"] = str(skip_reason)
-            manifest.metadata["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
-            meta["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
-            if bool(registry_write_enabled):
-                _emit_registry_write_gate_audit(
-                    trader_type=str(tt),
-                    artifact_id=str(artifact_id),
-                    promotion_decision=dict(promotion_decision),
-                    challenger_summary=dict(challenger_compare_summary),
-                    registry_write_gate=dict(registry_write_gate),
-                )
-        snapshot_sync_result: dict[str, Any] | None = None
-        if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
-            try:
-                snapshot_sync_result = sync_rl_serving_model_snapshots_for_trader(
-                    trader_type=str(tt),
-                    runtime_dir=runtime_dir,
-                )
-            except Exception as exc:
-                snapshot_sync_result = _build_serving_model_snapshots_metadata(
-                    status="error",
-                    reason=str(exc),
-                    trader_type=str(tt),
-                )
-        elif bool(registry_write_enabled):
-            snapshot_sync_result = _build_serving_model_snapshots_metadata(
-                status="skipped",
-                reason=str(registry_write_gate.get("reason") or "registry_write_gate_blocked"),
-                trader_type=str(tt),
-            )
-        else:
-            snapshot_sync_result = _build_serving_model_snapshots_metadata(
-                status="skipped",
-                reason="registry_write_disabled",
-                trader_type=str(tt),
-            )
-        _apply_serving_model_snapshots_metadata(
-            manifest_metadata=manifest.metadata,
+        registry_write_gate, _snapshot_sync_result = _publish_completed_incumbent_and_serving_snapshots(
+            runtime_dir=runtime_dir,
+            run_dir=run_dir,
+            manifest=manifest,
             runtime_metadata=meta,
-            snapshot_sync_result=snapshot_sync_result,
+            trader_type=str(tt),
+            as_of_date=str(as_of_date),
+            artifact_id=str(artifact_id),
+            registry_write_enabled=bool(registry_write_enabled),
+            compatibility_signature=dict(compatibility_signature),
+            challenger_compare_summary=dict(challenger_compare_summary),
+            challenger_compare_score=float(challenger_compare_score),
+            promotion_decision=dict(promotion_decision),
         )
-        manifest_path.write_text(
-            json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-
-        hist_entry = _build_completed_training_history_entry(
-            finished_at_utc=manifest.finished_at_utc,
+        return _finalize_completed_training_run(
+            manifest=manifest,
+            runtime_metadata=meta,
+            started_at_dt=started_at_dt,
+            started_at_utc=started_at,
+            run_id=run_id,
             trader_type=tt,
             window_days=int(window),
             as_of_date=as_of_date,
-            run_id=run_id,
             run_dir=run_dir,
-            manifest_path=manifest_path,
-            artifact_id=str(artifact_id),
-            eval_metrics=eval_metrics,
-            promotion_decision=dict(promotion_decision),
-            selection_fact=selection_fact,
-            metadata=meta,
-        )
-        _append_history(history_path=history_path, entry=hist_entry)
-
-        finished_at_utc = manifest.finished_at_utc
-        duration_sec: int | None = None
-        try:
-            duration_sec = int(max(0.0, (datetime.utcnow() - started_at_dt).total_seconds()))
-        except Exception:
-            duration_sec = None
-
-        best_effort_write_run_receipt(
-            tool="rl_training_runtime",
-            kind="trader_rl_training",
-            stage="finish",
-            receipt_id=receipt_id,
-            payload=_build_run_receipt_finish_payload(
-                run_id=run_id,
-                trader_type=tt,
-                started_at_utc=started_at,
-                finished_at_utc=finished_at_utc,
-                duration_sec=duration_sec,
-                manifest_path=manifest_path,
-                artifact_id=str(artifact_id),
-                quality_gate_passed=bool(quality_passed),
-                evidence_gate=dict(evidence_gate),
-                eval_metrics=dict(eval_metrics or {}),
-                promotion_decision=dict(promotion_decision),
-                bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
-                progress_path=progress_path,
-            ),
-        )
-        _best_effort_write_progress(
-            _build_training_progress_finish_payload(
-                started_at_utc=started_at,
-                finished_at_utc=finished_at_utc,
-                duration_sec=duration_sec,
-                stage1_steps=int(stage1_steps),
-                stage2_steps=int(stage2_steps),
-                eval_episodes=int(eval_episodes),
-                artifact_id=str(artifact_id),
-                quality_gate_passed=bool(quality_passed),
-                evidence_gate=dict(evidence_gate),
-                promotion_decision=dict(promotion_decision),
-                bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
-            )
-        )
-        return _build_completed_training_result_payload(
-            run_id=run_id,
-            trader_type=tt,
             artifact_id=str(artifact_id),
             manifest_path=manifest_path,
             history_path=history_path,
@@ -9087,82 +9266,38 @@ def run_scheduled_trader_rl_training_job(
             evidence_gate=dict(evidence_gate),
             promotion_decision=dict(promotion_decision),
             bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
+            selection_fact=selection_fact,
+            receipt_id=receipt_id,
+            progress_path=progress_path,
+            write_progress=_best_effort_write_progress,
+            stage1_steps=int(stage1_steps),
+            stage2_steps=int(stage2_steps),
+            eval_episodes=int(eval_episodes),
+            quality_passed=bool(quality_passed),
         )
 
     except Exception as exc:
-        observation_runtime_consistency = meta.setdefault(
-            "observation_runtime_consistency",
-            {"status": "pending", "failure_reason": None, "entries": []},
-        )
-        if isinstance(observation_runtime_consistency, dict):
-            observation_runtime_consistency["status"] = "failed"
-            observation_runtime_consistency["failure_reason"] = str(exc)
-        runtime_timing["failed_at_utc"] = _utc_now_iso()
-        _record_timing("total_runtime", run_total_started)
-        manifest.status = "failed"
-        manifest.finished_at_utc = _utc_now_iso()
-        manifest.error = str(exc)
-        manifest.metadata = dict(meta)
-        manifest_path = run_dir / "manifest.json"
-        manifest_path.write_text(
-            json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        hist_entry = _build_failed_training_history_entry(
-            finished_at_utc=manifest.finished_at_utc,
+        return _finalize_failed_training_run(
+            exc=exc,
+            manifest=manifest,
+            runtime_metadata=meta,
+            runtime_timing=runtime_timing,
+            record_timing=_record_timing,
+            run_total_started=run_total_started,
+            started_at_dt=started_at_dt,
+            started_at_utc=started_at,
+            run_id=run_id,
             trader_type=tt,
             window_days=int(window),
             as_of_date=as_of_date,
-            run_id=run_id,
             run_dir=run_dir,
-            manifest_path=manifest_path,
-            error=str(exc),
-            selection_fact=selection_fact,
-            metadata=meta,
-        )
-        try:
-            _append_history(history_path=history_path, entry=hist_entry)
-        except Exception:
-            pass
-        finished_at_utc = manifest.finished_at_utc
-        duration_sec: int | None = None
-        try:
-            duration_sec = int(max(0.0, (datetime.utcnow() - started_at_dt).total_seconds()))
-        except Exception:
-            duration_sec = None
-
-        best_effort_write_run_receipt(
-            tool="rl_training_runtime",
-            kind="trader_rl_training",
-            stage="exception",
-            receipt_id=receipt_id,
-            payload=_build_run_receipt_exception_payload(
-                run_id=run_id,
-                trader_type=tt,
-                started_at_utc=started_at,
-                finished_at_utc=finished_at_utc,
-                duration_sec=duration_sec,
-                error=str(exc),
-                manifest_path=manifest_path,
-                progress_path=progress_path,
-            ),
-        )
-        _best_effort_write_progress(
-            _build_training_progress_exception_payload(
-                started_at_utc=started_at,
-                finished_at_utc=finished_at_utc,
-                duration_sec=duration_sec,
-                stage1_steps=int(stage1_steps),
-                stage2_steps=int(stage2_steps),
-                error=str(exc),
-            )
-        )
-        return _build_failed_training_result_payload(
-            error=str(exc),
-            run_id=run_id,
-            trader_type=tt,
-            manifest_path=manifest_path,
             history_path=history_path,
+            selection_fact=selection_fact,
+            receipt_id=receipt_id,
+            progress_path=progress_path,
+            write_progress=_best_effort_write_progress,
+            stage1_steps=int(stage1_steps),
+            stage2_steps=int(stage2_steps),
         )
     finally:
         seen_env_ids: set[int] = set()

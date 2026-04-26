@@ -247,6 +247,15 @@ def test_build_h2_gate_summary_distinguishes_compare_blocked_from_not_run() -> N
             "results": {
                 "loss_layer_summary": {
                     "dominant_loss_layers": ["upstream_selection_loss"],
+                    "aggregate": {
+                        "upstream_selection_loss": {
+                            "status": "ready",
+                            "loss_signal": "selection_weaker_than_equal_weight",
+                            "metric_key": "team_minus_equal_weight_total_return",
+                            "metric_value": -0.012541,
+                            "headline": "team 相对等权 total_return 差值=-0.012541；说明当前票池整体仍在吃利润。",
+                        }
+                    },
                 }
             }
         },
@@ -265,6 +274,13 @@ def test_build_h2_gate_summary_distinguishes_compare_blocked_from_not_run() -> N
     assert "same_direction_assist_compare_not_passed" in out["system_blockers"]
     assert "promotion_recommendation_blocked" in out["system_blockers"]
     assert "profit_path_has_dominant_loss_layers" in out["system_blockers"]
+    assert out["blocking_attribution"]["scope"] == "readonly_h2_apply_candidate_diagnostics_only"
+    assert "layer_2_current_phase_readonly_completion" in out["blocking_attribution"]["does_not_block"]
+    assert out["blocking_attribution"]["next_focus"] == ["upstream_selection_loss"]
+    upstream_loss = out["blocking_attribution"]["loss_layer_attribution"]["upstream_selection_loss"]
+    assert upstream_loss["metric_key"] == "team_minus_equal_weight_total_return"
+    assert upstream_loss["metric_value"] == -0.012541
+    assert upstream_loss["loss_signal"] == "selection_weaker_than_equal_weight"
 
 
 def test_build_responsibility_layer_2_completion_freezes_h3_and_marks_current_phase_done() -> None:
@@ -451,6 +467,43 @@ def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidenc
     assert out["new_latest_or_history_added"] is False
     assert out["existing_evidence_sufficient_for_next_step"] is True
     assert out["selected_repair_traders"] == ["explorer", "opportunistic"]
+    scope = out["responsibility_scope_validation"]
+    assert scope["scope"] == "layer_1_selector_candidate_quality_style_fit_repair_priority"
+    assert scope["status"] == "passed"
+    assert scope["selected_repair_traders_covered"] is True
+    assert scope["selected_repair_traders"] == ["explorer", "opportunistic"]
+    assert scope["priority_handoff_claim"] == "selected_repair_priority_is_covered"
+    assert scope["paired_control_evidence_status"] == "selected_pairs_need_review_or_run"
+    assert scope["pair_evidence_by_selected_trader"] == [
+        {
+            "trader_type": "explorer",
+            "review_status": "not_run",
+            "adoption_recommendation": "run_paired_selector_repair_before_adopt",
+            "paired_control_run_id": "",
+            "candidate_run_id": "",
+            "candidate_weighted_top10_avg_return": None,
+            "candidate_weighted_total_score": None,
+            "next_required_action": "run_or_reuse_paired_control_before_selector_adopt",
+        },
+        {
+            "trader_type": "opportunistic",
+            "review_status": "not_run",
+            "adoption_recommendation": "run_paired_selector_repair_before_adopt",
+            "paired_control_run_id": "",
+            "candidate_run_id": "",
+            "candidate_weighted_top10_avg_return": None,
+            "candidate_weighted_total_score": None,
+            "next_required_action": "run_or_reuse_paired_control_before_selector_adopt",
+        },
+    ]
+    assert scope["responsibilities_in_scope"] == [
+        "candidate_quality_review",
+        "trader_style_matching_review",
+        "next_trader_repair_priority_order",
+    ]
+    assert "final_portfolio_return" in scope["out_of_scope_hard_gates"]
+    assert "team_gate_formal_weight" in scope["out_of_scope_hard_gates"]
+    assert "formal_selector_money_improvement" in scope["does_not_claim"]
     assert out["top_weaknesses"][0]["weakness_type"] == "selector_money_first_negative"
     assert out["style_fit_mismatch_traders"] == ["explorer", "opportunistic"]
     assert out["formal_selector_model_change_allowed"] is False

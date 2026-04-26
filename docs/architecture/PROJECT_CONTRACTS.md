@@ -97,11 +97,13 @@
 
 - 固定通过条件
   - `owner_module` 明确：谁接手、接手哪一段职责。
+  - `responsibility_scope` 明确：本次只验收该层要迁移的职责，不得用与该职责无关的整条交易链路、最终组合收益、下游仓位、执行约束或其他层损耗一票否决。
   - `source_of_truth` 明确：latest/history/manifest/版本/读板入口齐全。
   - `behavior_delta_scope` 明确：允许哪些输出变化，禁止哪些输出变化。
   - `risk_bounds` 明确：不得扩大未授权资金暴露、不得绕过 seat / reentry / execution gate。
   - `rollback_plan` 明确：可回到上一版正式行为。
   - `system_evidence_status` 至少不强烈反对：不要求单次更赚钱，但不得出现明确收益质量、回撤、换手、费用、执行损耗强阻断。
+  - 人话：迁移 selector 职责就看“找票/分票/修题优先级”有没有接住；迁移 held 职责就看“解释/同方向辅助”有没有接住；只有申请真钱订单、仓位、团队权重或 held 主裁决时，才用完整交易链和最终收益做发布级硬门。
 
 - 与 Money Gate 的关系
   - 有界职责迁移不要求每次单独证明收益提高。
@@ -585,6 +587,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `review_case_pack_last.json.governance_summary.held_action_same_direction_assist_apply_request`
       - 该摘要只回答“是否已具备最小自动接线条件、当前是否已自动进入正式同方向辅助层”；只有总 gate 与 apply_candidate compare 同时通过，才允许 `auto_apply_enabled=true`。compare 单卡通过只代表证据来源可用，不能绕过总 gate；若总 gate blocked，headline 必须写“未自动进入”，禁止一边 blocked 一边说已经生效。
       - H2 总 gate 必须区分“compare 未跑”和“compare 已跑但未通过”：只有没有 `held_action_same_direction_assist_apply_candidate_compare.system_review_status` 时，才允许写 `same_direction_assist_compare_not_run`；若 compare 已存在但状态为 `blocked / failed / pending`，必须写 `same_direction_assist_compare_not_passed` 或保留更具体的 `promotion_recommendation_blocked / profit_path_has_dominant_loss_layers / compare_*` 原因。人话：不要把“已经跑了但系统不让上车”误写成“根本没跑”，否则后续会重复补同一张证据。
+      - H2 总 gate 若因为 `profit_path_has_dominant_loss_layers` 阻断，必须在 `blocking_attribution` 只读字段里透出 `dominant_loss_layers` 及对应 `metric_key / metric_value / loss_signal / headline`；该字段只服务排障与下一步优先级，不得作为自动接线条件，不得改正式持仓动作。人话：要告诉人“现在主要亏在票池弱还是团队调权弱”，但不能因为解释清楚了就自动拿真钱上车。
       - 当前没有正式 `H4` 定义；后续若要新增 H4，必须先写清是否接管 held 主裁决、是否改变真钱行为、对应 `apply_path`、回滚方式和 Docker 验证命令。
       - 第 2 层当前阶段完成卡固定入口：`formal_evidence_summary.responsibility_layer_2_completion`
         - 完成范围：`style_fit` 正式辅助排序 + `held_action_score` 的 `H0 shadow / H1 formal_candidate / H2 same_direction_assist` 只读或同方向辅助闭环。
@@ -1021,6 +1024,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 固定读板：`formal_evidence_summary.responsibility_layer_1_capability_handoff`、`trading_plan_brief_last.json.responsibility_layer_1_capability_handoff`、`review_case_pack_last.json.governance_summary.responsibility_layer_1_capability_handoff`。
     - 完成状态：`status=ready_for_selector_repair_plan_readonly`，且 `apply_path=bounded_responsibility_transfer`。
     - 固定实现原则：不得新增脚本、不得新增独立 latest/history；只允许复用 `stock_selection_quality_last`、`style_fit_shadow_report_last`、`fix_jiaqiang_stage1_rootcause_last.quality_section.upstream_selection_repair_priority`、`stock_selector_factor_matrix.experiment_records` 和第 1 层完成卡。
+    - 固定职责范围读板：必须输出 `responsibility_scope_validation.scope=layer_1_selector_candidate_quality_style_fit_repair_priority`，只验收 `candidate_quality_review / trader_style_matching_review / next_trader_repair_priority_order` 是否有承担方和证据；`final_portfolio_return / downstream_position_sizing / team_gate_formal_weight / execution_constraint_loss` 不得作为第 1 层职责迁移完成的硬阻断。人话：第 1 层看“谁负责找票、分票、排修题顺序”，不是拿仓位、团队融合、成交执行或最终组合收益来一票否定。
     - 完成含义：用于一眼列出第 1 层当前最该修的 1-2 个 trader、风格错配 trader、现有证据是否足够支撑下一步 selector 修题计划；若已有配对实验被证伪，必须写入 `tested_selector_repair_pair_reviews / rejected_selector_repair_hypotheses`，避免新人或新 AI 重复跑负向路线。
     - selector 修题 adopt 材料性口径（2026-04-22，强约束）：`tested_selector_repair_pair_reviews` 必须使用 `selector_repair_pair_materiality_v1`，并写出 `pair_review_materiality_policy / top10_delta_materiality / total_score_delta_materiality / materiality_thresholds`。`weighted_top10_avg_return` 的材料性阈值固定为 `0.002`，`weighted_total_score` 的材料性阈值固定为 `0.001`；小于阈值的正负波动只能视为 `noise_band`，不得直接写成 `do_not_adopt`，但也不得包装成已经通过 adopt。
       - 硬阻断：若 `weighted_top10_avg_return` 明显负向超过阈值，必须 `review_status=negative / adoption_recommendation=do_not_adopt`。

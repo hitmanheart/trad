@@ -481,6 +481,17 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert layer1_handoff["script_added"] is False
     assert layer1_handoff["new_latest_or_history_added"] is False
     assert layer1_handoff["selected_repair_traders"] == ["trend", "stable"]
+    assert layer1_handoff["responsibility_scope_validation"]["scope"] == (
+        "layer_1_selector_candidate_quality_style_fit_repair_priority"
+    )
+    assert layer1_handoff["responsibility_scope_validation"]["selected_repair_traders"] == ["trend", "stable"]
+    assert layer1_handoff["responsibility_scope_validation"]["priority_handoff_claim"] == (
+        "selected_repair_priority_is_covered"
+    )
+    assert layer1_handoff["responsibility_scope_validation"]["paired_control_evidence_status"] == (
+        "selected_pairs_need_review_or_run"
+    )
+    assert "final_portfolio_return" in layer1_handoff["responsibility_scope_validation"]["out_of_scope_hard_gates"]
     assert layer1_handoff["formal_selector_model_change_allowed"] is False
     assert layer1_handoff["formal_selector_registry_change_allowed"] is False
     assert layer1_handoff["formal_selector_money_claim_allowed"] is False
@@ -498,7 +509,15 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     held_gate = out["held_action_same_direction_assist_gate"]
     assert held_gate["formal_apply_candidate_allowed"] is False
     assert held_gate["status"] == "await_apply_candidate_compare"
-    assert held_gate["reason"] == "same_direction_assist_compare_not_run"
+    assert held_gate["reason"] == "same_direction_assist_compare_not_passed"
+    assert "same_direction_assist_compare_not_run" not in held_gate["system_blockers"]
+    assert "same_direction_assist_compare_not_passed" in held_gate["system_blockers"]
+    assert held_gate["blocking_attribution"]["scope"] == "readonly_h2_apply_candidate_diagnostics_only"
+    assert held_gate["blocking_attribution"]["does_not_block"] == [
+        "layer_2_current_phase_readonly_completion",
+        "research_positive_record",
+        "five_layer_current_phase_readonly_overview",
+    ]
     assert held_gate["system_review_gate"]["promotion_evidence_status"] == "ready"
     assert held_gate["system_review_gate"]["profit_path_status"] == "ready"
     compare_summary = out["held_action_same_direction_assist_apply_candidate_compare"]

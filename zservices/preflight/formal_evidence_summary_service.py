@@ -2325,11 +2325,99 @@ def build_responsibility_layer_1_capability_handoff_summary(
         negative_pair_reviews=negative_pair_reviews,
         adopted_pair_reviews=adopted_pair_reviews,
     )
+    pair_reviews_by_trader = {
+        str(row.get("trader_type") or ""): row
+        for row in pair_reviews
+        if isinstance(row, dict) and str(row.get("trader_type") or "")
+    }
+    pair_evidence_by_selected_trader: list[dict[str, Any]] = []
+    for trader_type in selected_repair_traders:
+        review = pair_reviews_by_trader.get(trader_type, {})
+        adoption_recommendation = str(review.get("adoption_recommendation") or "")
+        review_status = str(review.get("review_status") or "")
+        if adoption_recommendation == "already_adopted_in_current_production":
+            next_required_action = "monitor_current_production"
+        elif adoption_recommendation == "run_paired_selector_repair_before_adopt":
+            next_required_action = "run_or_reuse_paired_control_before_selector_adopt"
+        elif adoption_recommendation == "do_not_adopt":
+            next_required_action = "do_not_repeat_negative_route_design_next_hypothesis"
+        elif adoption_recommendation:
+            next_required_action = "manual_review_pair_evidence"
+        else:
+            next_required_action = "pair_evidence_missing"
+        pair_evidence_by_selected_trader.append(
+            {
+                "trader_type": trader_type,
+                "review_status": review_status,
+                "adoption_recommendation": adoption_recommendation,
+                "paired_control_run_id": str(review.get("paired_control_run_id") or ""),
+                "candidate_run_id": str(review.get("candidate_run_id") or ""),
+                "candidate_weighted_top10_avg_return": review.get("candidate_weighted_top10_avg_return"),
+                "candidate_weighted_total_score": review.get("candidate_weighted_total_score"),
+                "next_required_action": next_required_action,
+            }
+        )
+    selected_review_statuses = {
+        str(item.get("adoption_recommendation") or "")
+        for item in pair_evidence_by_selected_trader
+        if str(item.get("adoption_recommendation") or "")
+    }
+    if not selected_repair_traders:
+        paired_control_evidence_status = "missing_selected_repair_traders"
+    elif selected_review_statuses and all(
+        item == "already_adopted_in_current_production" for item in selected_review_statuses
+    ):
+        paired_control_evidence_status = "all_selected_pairs_adopted_in_current_production"
+    elif "already_adopted_in_current_production" in selected_review_statuses:
+        paired_control_evidence_status = "partial_selected_pair_evidence_present"
+    elif selected_review_statuses:
+        paired_control_evidence_status = "selected_pairs_need_review_or_run"
+    else:
+        paired_control_evidence_status = "selected_pair_evidence_missing"
+    responsibility_scope_validation = {
+        "scope": "layer_1_selector_candidate_quality_style_fit_repair_priority",
+        "status": "passed" if ready else "blocked",
+        "responsibilities_in_scope": [
+            "candidate_quality_review",
+            "trader_style_matching_review",
+            "next_trader_repair_priority_order",
+        ],
+        "evidence_in_scope": [
+            "stock_selection_quality_ready",
+            "supervised_style_fit_loaded",
+            "upstream_selection_repair_priority_ready",
+            "selected_repair_traders_present",
+        ],
+        "selected_repair_traders_covered": bool(selected_repair_traders),
+        "selected_repair_traders": selected_repair_traders,
+        "priority_handoff_claim": "selected_repair_priority_is_covered" if selected_repair_traders else "",
+        "paired_control_evidence_status": paired_control_evidence_status,
+        "pair_evidence_by_selected_trader": pair_evidence_by_selected_trader,
+        "out_of_scope_hard_gates": [
+            "final_portfolio_return",
+            "downstream_position_sizing",
+            "team_gate_formal_weight",
+            "execution_constraint_loss",
+            "formal_selector_registry_change",
+        ],
+        "does_not_claim": [
+            "formal_selector_money_improvement",
+            "formal_selector_registry_change_allowed",
+            "rl_overall_burden_reduction_done",
+        ],
+        "headline": (
+            "第 1 层只按 selector 职责验收：找票质量、风格分票和修题优先级已由现有读板接住；"
+            "paired-control 只判断具体修法是否可 adopt，不否定修题优先级已接住。"
+            if ready
+            else "第 1 层 selector 职责范围证据未齐：先补 stock_selection_quality、style_fit 或修题优先级读板。"
+        ),
+    }
     return {
         "responsibility_layer": "layer_1_selector_upstream_candidate_quality",
         "status": "ready_for_selector_repair_plan_readonly" if ready else "in_progress",
         "apply_path": "bounded_responsibility_transfer",
         "capability_scope": "selector_candidate_quality_style_fit_repair_priority",
+        "responsibility_scope_validation": responsibility_scope_validation,
         "script_added": False,
         "new_latest_or_history_added": False,
         "existing_evidence_sufficient_for_next_step": ready,
@@ -3116,6 +3204,23 @@ def build_held_action_same_direction_assist_gate_summary(
         )
         if str(item or "")
     ]
+    profit_aggregate = profit.get("aggregate") if isinstance(profit.get("aggregate"), dict) else {}
+    loss_layer_aggregate = (
+        profit_loss_layer_summary.get("aggregate")
+        if isinstance(profit_loss_layer_summary.get("aggregate"), dict)
+        else {}
+    )
+    attribution_source = profit_aggregate or loss_layer_aggregate
+    loss_layer_attribution: dict[str, Any] = {}
+    for layer in dominant_loss_layers:
+        layer_payload = attribution_source.get(layer) if isinstance(attribution_source.get(layer), dict) else {}
+        loss_layer_attribution[layer] = {
+            "status": str(layer_payload.get("status") or ""),
+            "loss_signal": str(layer_payload.get("loss_signal") or ""),
+            "metric_key": str(layer_payload.get("metric_key") or ""),
+            "metric_value": layer_payload.get("metric_value"),
+            "headline": str(layer_payload.get("headline") or ""),
+        }
 
     structural_ready = bool(eligible_traders)
     offline_by_trader = offline.get("by_trader") if isinstance(offline.get("by_trader"), dict) else {}
@@ -3158,13 +3263,20 @@ def build_held_action_same_direction_assist_gate_summary(
         system_blockers.append("same_direction_assist_compare_not_run")
     elif not compare_passed:
         system_blockers.append("same_direction_assist_compare_not_passed")
+    compare_pending_only = bool(
+        len(system_blockers) == 1
+        and system_blockers[0] == "same_direction_assist_compare_not_passed"
+        and compare_status == "pending"
+    )
     if not structural_ready:
         status = "blocked_by_structure"
         reason = "no_h2_candidate_trader"
     elif not offline_ready or not promotion_ready or not profit_ready:
         status = "missing_system_evidence"
         reason = "system_review_inputs_incomplete"
-    elif system_blockers and not (len(system_blockers) == 1 and system_blockers[0] == "same_direction_assist_compare_not_run"):
+    elif system_blockers and not (
+        len(system_blockers) == 1 and system_blockers[0] == "same_direction_assist_compare_not_run"
+    ) and not compare_pending_only:
         status = "blocked_pending_system_review"
         reason = system_blockers[0]
     elif system_capital_action_blockers:
@@ -3175,7 +3287,7 @@ def build_held_action_same_direction_assist_gate_summary(
         reason = ""
     else:
         status = "await_apply_candidate_compare"
-        reason = "same_direction_assist_compare_not_run"
+        reason = "same_direction_assist_compare_not_passed" if compare_pending_only else "same_direction_assist_compare_not_run"
     final_apply_candidate_allowed = bool(compare_passed and not system_blockers and not system_capital_action_blockers)
 
     return {
@@ -3219,6 +3331,34 @@ def build_held_action_same_direction_assist_gate_summary(
             "profitability_blocks_formal_capital_action": bool(profitability_blocks_formal_capital_action),
             "execution_sanity_status": str(execution_sanity.get("status") or ""),
             "dominant_loss_layers": dominant_loss_layers,
+        },
+        "blocking_attribution": {
+            "scope": "readonly_h2_apply_candidate_diagnostics_only",
+            "applies_to": [
+                "h2_auto_apply",
+                "h3_independent_override",
+                "formal_held_main_decision",
+            ],
+            "does_not_block": [
+                "layer_2_current_phase_readonly_completion",
+                "research_positive_record",
+                "five_layer_current_phase_readonly_overview",
+            ],
+            "promotion_decision": str(promotion_rec.get("decision") or ""),
+            "promotion_reason": str(promotion_rec.get("reason") or ""),
+            "dominant_loss_layers": dominant_loss_layers,
+            "loss_layer_attribution": loss_layer_attribution,
+            "next_focus": [
+                layer
+                for layer in ["upstream_selection_loss", "team_gate_loss", "posterior_sizing_loss", "execution_constraint_loss"]
+                if layer in dominant_loss_layers
+            ],
+            "headline": (
+                "H2 当前不是 held 结构本身先失败，而是系统级赚钱链仍有主导损耗；"
+                "该归因只用于排障，不自动放行正式持仓动作。"
+                if dominant_loss_layers
+                else "H2 当前没有 profit_path 主导损耗归因；继续按 gate 状态判断是否可接线。"
+            ),
         },
         "apply_candidate_required_evidence": [
             "same_direction_assist_apply_candidate_compare",
