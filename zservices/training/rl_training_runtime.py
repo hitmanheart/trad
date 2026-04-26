@@ -303,6 +303,10 @@ def _safe_float(v: Any, default: float) -> float:
     return float(safe_float(v, default))
 
 
+def _clamp_unit_float(value: Any, default: float = 0.0) -> float:
+    return float(max(0.0, min(1.0, _safe_float(value, default))))
+
+
 def _normalize_preferred_holding_count_band(
     *,
     seat_symbol_count: int,
@@ -371,8 +375,8 @@ def _extract_runtime_risk_meta_from_env(env: Any) -> dict[str, Any]:
     risk_params = getattr(env, "risk_params", {})
     risk_params = risk_params if isinstance(risk_params, dict) else {}
     return {
-        "max_position_size": float(max(0.0, min(1.0, _safe_float(risk_params.get("max_position_size"), 0.8)))),
-        "buy_step_ratio": float(max(0.0, min(1.0, _safe_float(risk_params.get("buy_step_ratio"), 0.1)))),
+        "max_position_size": _clamp_unit_float(risk_params.get("max_position_size"), 0.8),
+        "buy_step_ratio": _clamp_unit_float(risk_params.get("buy_step_ratio"), 0.1),
         "runtime_state_status": str(getattr(env, "risk_manager_runtime_state_status", "") or "unknown"),
         "runtime_state_error": getattr(env, "risk_manager_runtime_state_error", None),
     }
@@ -1305,7 +1309,7 @@ def _resolve_shadow_reset_policy(
     no_promotion_threshold = max(1, _safe_int(meta.get("shadow_reset_trigger_no_promotion_streak"), 4))
     regression_threshold = max(1, _safe_int(meta.get("shadow_reset_trigger_regression_streak"), 2))
     quality_fail_threshold = max(1, _safe_int(meta.get("shadow_reset_trigger_quality_fail_streak"), 2))
-    fine_symbol_overlap_min = max(0.0, min(1.0, _safe_float(meta.get("shadow_reset_trigger_fine_symbol_overlap_min"), 0.35)))
+    fine_symbol_overlap_min = _clamp_unit_float(meta.get("shadow_reset_trigger_fine_symbol_overlap_min"), 0.35)
 
     history = _filter_history_by_trader(_load_history_entries(history_path), trader_type)
     no_promotion_streak = _count_recent_streak(

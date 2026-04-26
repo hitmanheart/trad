@@ -105,22 +105,24 @@ def _write_seat_ledger(
     path: Path,
     *,
     trader_type: str = "stable",
+    symbol: str = "000001.SZ",
     shares_total: float = 100.0,
     sellable_shares: float | None = None,
     locked_shares_today: float = 0.0,
     avg_cost: float = 10.2,
+    as_of_date: str = "2026-01-08",
 ) -> Path:
     sellable = shares_total if sellable_shares is None else sellable_shares
     return _write_json_file(
         path,
         {
             "schema_version": 1,
-            "as_of_date": "2026-01-08",
+            "as_of_date": str(as_of_date),
             "status": "ok",
             "seats": {
                 str(trader_type): {
                     "positions": {
-                        "000001.SZ": {
+                        str(symbol): {
                             "owner_trader": str(trader_type),
                             "shares_total": float(shares_total),
                             "sellable_shares": float(sellable),
@@ -145,6 +147,7 @@ def _single_seat_plan_inputs(
     symbol_count: int = 1,
     sellable_symbol_count: int = 1,
     locked_symbol_count: int = 0,
+    as_of_date: str = "2026-01-08",
 ) -> dict:
     trader = str(trader_type)
     return {
@@ -154,7 +157,7 @@ def _single_seat_plan_inputs(
                 "seat_state_snapshot": {
                     "facts_only": True,
                     "read_only": True,
-                    "as_of_date": "2026-01-08",
+                    "as_of_date": str(as_of_date),
                     "source_versions": {},
                     "artifacts": {},
                     "seats": {
@@ -186,13 +189,14 @@ def _single_seat_plan_inputs(
 def _single_position_account_config(
     *,
     seat_ledger_path: Path,
+    symbol: str = "000001.SZ",
     shares: float = 100.0,
     cost_price: float = 10.2,
     available_cash: float = 0.0,
 ) -> dict:
     return {
         "available_cash": float(available_cash),
-        "positions": {"000001.SZ": {"shares": float(shares), "cost_price": float(cost_price)}},
+        "positions": {str(symbol): {"shares": float(shares), "cost_price": float(cost_price)}},
         "seat_ledger": {"path": str(seat_ledger_path)},
     }
 
@@ -686,6 +690,197 @@ def _write_held_action_same_direction_assist_runtime_inputs(
     )
 
 
+def _patch_static_ohlcv_data_manager(
+    monkeypatch,
+    close: list[float],
+    *,
+    high_low_spread: float = 0.03,
+    open_offset: float = 0.01,
+) -> None:
+    import zinfra.persistence.unified_data_manager as udm
+
+    data_manager = _StaticOHLCVDataManager(
+        close,
+        high_low_spread=high_low_spread,
+        open_offset=open_offset,
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
+
+
+def _generate_single_trader_plan(
+    m,
+    *,
+    tmp_path: Path,
+    trader_type: str,
+    snapshot_path: Path,
+    account_config: dict | None,
+    plan_inputs: dict,
+    as_of_date: str = "2026-01-08",
+    out_dir_name: str = "plans",
+) -> dict:
+    _ = snapshot_path
+    out_dir = tmp_path / out_dir_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    m.generate_trading_plan_for_date(
+        as_of_date=str(as_of_date),
+        trader_types=[str(trader_type)],
+        account_config=account_config,
+        output_dir=str(out_dir),
+        plan_inputs=plan_inputs,
+        config=_basic_trading_plan_config(m),
+        prefer_governed_output=False,
+    )
+    return json.loads((out_dir / f"trading_plan_{trader_type}.json").read_text(encoding="utf-8"))
+
+
+def _single_symbol_holding_plan_setup(
+    tmp_path: Path,
+    *,
+    trader_type: str,
+    symbol: str = "000001.SZ",
+    snapshot_name: str,
+    selected_symbols: list[str] | None,
+    shares_total: float = 600.0,
+    avg_cost: float = 10.2,
+    cost_price: float = 10.2,
+    deployable_cash: float = 0.0,
+    approved_buying_power: float = 0.0,
+    committed_capital: float = 100000.0,
+    reserved_cash: float = 0.0,
+    account_shares: float | None = None,
+    available_cash: float = 0.0,
+    as_of_date: str = "2026-01-23",
+) -> tuple[Path, dict, dict]:
+    snapshot_path = tmp_path / snapshot_name
+    _write_stock_selection_snapshot(
+        snapshot_path,
+        trader_type=trader_type,
+        symbols=list(selected_symbols or []),
+    )
+    seat_ledger_path = tmp_path / "seat_ledger_last.json"
+    _write_seat_ledger(
+        seat_ledger_path,
+        trader_type=trader_type,
+        symbol=symbol,
+        shares_total=shares_total,
+        avg_cost=avg_cost,
+        as_of_date=as_of_date,
+    )
+    plan_inputs = _single_seat_plan_inputs(
+        snapshot_path=snapshot_path,
+        trader_type=trader_type,
+        deployable_cash=deployable_cash,
+        approved_buying_power=approved_buying_power,
+        committed_capital=committed_capital,
+        reserved_cash=reserved_cash,
+        as_of_date=as_of_date,
+    )
+    account_config = _single_position_account_config(
+        seat_ledger_path=seat_ledger_path,
+        symbol=symbol,
+        shares=shares_total if account_shares is None else account_shares,
+        cost_price=cost_price,
+        available_cash=available_cash,
+    )
+    return snapshot_path, plan_inputs, account_config
+
+
+def _install_held_add_flag_fake_builder(
+    m,
+    monkeypatch,
+    *,
+    trader_type: str,
+    symbol: str,
+    flag_name: str,
+    baseline_target_position: float,
+    experiment_target_position: float,
+) -> None:
+    original_build = m._build_trader_signals_from_stock_selection_snapshot
+
+    target_trader = str(trader_type)
+
+    def _fake_build(snapshot, *, trader_type, plan_inputs=None, **kwargs):  # noqa: ANN001
+        if str(trader_type) != target_trader:
+            return original_build(snapshot, trader_type=trader_type, plan_inputs=plan_inputs, **kwargs)
+        portfolio_context = (
+            ((plan_inputs or {}).get("default") or {}).get("portfolio_context")
+            if isinstance((plan_inputs or {}).get("default"), dict)
+            else {}
+        )
+        experiment_flags = (
+            portfolio_context.get("experiment_flags")
+            if isinstance(portfolio_context, dict) and isinstance(portfolio_context.get("experiment_flags"), dict)
+            else {}
+        )
+        held_add_enabled = bool(experiment_flags.get(str(flag_name)))
+        target_position = float(experiment_target_position if held_add_enabled else baseline_target_position)
+        action = "buy" if held_add_enabled else "hold"
+        seat_action_mode = "held_add" if held_add_enabled else "held_keep"
+        reasoning = f"{trader_type}_held_add_experiment(enabled)" if held_add_enabled else f"{trader_type}_baseline_hold"
+        return {
+            str(symbol): {
+                "target_position": target_position,
+                "trader_intended_target_position": target_position,
+                "action": action,
+                "signal_action": action,
+                "seat_action_mode": seat_action_mode,
+                "reasoning": reasoning,
+                "owner_trader": str(trader_type),
+                "seat_id": str(trader_type),
+                "source_traders": [str(trader_type)],
+                "raw_strength": 1.0,
+                "selection_score": 1.0,
+                "policy_entry_score": 1.0,
+                "has_position": True,
+                "sellable_shares": 1000.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 9.8,
+                "source": f"{trader_type}.generate_signals",
+            }
+        }, {"reason": "ok", "candidate_count": 1}
+
+    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+
+
+def _trader_action_summary(payload: dict) -> dict:
+    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    trader_diag = diagnostics.get("trader") if isinstance(diagnostics.get("trader"), dict) else {}
+    return (
+        trader_diag.get("seat_state_action_summary")
+        if isinstance(trader_diag.get("seat_state_action_summary"), dict)
+        else {}
+    )
+
+
+def _trader_evidence_action_summary(payload: dict) -> dict:
+    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
+    diagnostics = trader_evidence.get("diagnostics") if isinstance(trader_evidence.get("diagnostics"), dict) else {}
+    trader_diag = diagnostics.get("trader") if isinstance(diagnostics.get("trader"), dict) else {}
+    return (
+        trader_diag.get("seat_state_action_summary")
+        if isinstance(trader_diag.get("seat_state_action_summary"), dict)
+        else {}
+    )
+
+
+def _signal_rows(payload: dict, action: str) -> list[dict]:
+    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    return [row for row in signals if isinstance(row, dict) and str(row.get("signal_action") or "") == str(action)]
+
+
+def _plan_orders(payload: dict, action: str, *, symbol: str = "000001.SZ") -> list[dict]:
+    plan = payload.get("trading_plan") if isinstance(payload.get("trading_plan"), dict) else {}
+    orders = plan.get("orders") if isinstance(plan.get("orders"), list) else []
+    return [
+        row
+        for row in orders
+        if isinstance(row, dict)
+        and str(row.get("action") or "") == str(action)
+        and str(row.get("symbol") or "") == str(symbol)
+    ]
+
+
 def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_path, monkeypatch) -> None:
     import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
@@ -1163,89 +1358,41 @@ def test_stable_plan_surfaces_seat_state_action_summary_when_budget_blocks_new_b
 
 
 def test_stable_plan_emits_sell_signal_for_owned_sellable_holding_when_trend_breaks(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.05 for i in range(30)] + [11.0, 10.7, 10.3, 10.0, 9.8, 9.6, 9.4, 9.2, 9.1, 9.0],
         high_low_spread=0.05,
         open_offset=0.02,
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
-    snapshot = {
-        "stock_selection_by_trader": {
-            "stable": {"selected_symbols": [], "scores": []},
-        }
-    }
     snapshot_path = tmp_path / "snapshot_sell.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger = {
-        "schema_version": 1,
-        "as_of_date": "2026-01-08",
-        "status": "ok",
-        "seats": {
-            "stable": {
-                "positions": {
-                    "000001.SZ": {
-                        "owner_trader": "stable",
-                        "shares_total": 100.0,
-                        "sellable_shares": 100.0,
-                        "locked_shares_today": 0.0,
-                        "avg_cost": 10.2,
-                    }
-                }
-            }
-        }
-    }
+    _write_stock_selection_snapshot(snapshot_path, symbols=[])
     seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(json.dumps(seat_ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_seat_ledger(seat_ledger_path)
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {"seat_state_snapshot": {"facts_only": True, "read_only": True, "as_of_date": "2026-01-08", "source_versions": {}, "artifacts": {}, "seats": {"stable": {"owner_trader": "stable", "status": "active", "deployable_cash": 10000.0, "reserved_cash": 0.0, "committed_capital": 10000.0, "approved_buying_power": 10000.0, "constraints_applied": [], "override_reason": "", "performance_evidence_status": "ok", "evidence_source_summary": {}, "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0}}}}}
-        },
-        "stable": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}
-        }
-    }
-    account_config = {
-        "available_cash": 0.0,
-        "positions": {"000001.SZ": {"shares": 100.0, "cost_price": 10.2}},
-        "seat_ledger": {"path": str(seat_ledger_path)},
-    }
+    plan_inputs = _single_seat_plan_inputs(snapshot_path=snapshot_path)
+    account_config = _single_position_account_config(seat_ledger_path=seat_ledger_path)
 
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    m.generate_trading_plan_for_date(
-        as_of_date="2026-01-08",
-        trader_types=["stable"],
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="stable",
+        snapshot_path=snapshot_path,
         account_config=account_config,
-        output_dir=str(out_dir),
         plan_inputs=plan_inputs,
-        config=cfg,
-        prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_stable.json").read_text(encoding="utf-8"))
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    sell_rows = [row for row in signals if isinstance(row, dict) and str(row.get("signal_action") or "") == "sell"]
+    sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
     target_position = sell_rows[0].get("target_position")
     assert target_position is not None
     assert float(target_position) == 0.0
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    sell_orders = [row for row in orders if isinstance(row, dict) and str(row.get("action") or "") == "sell"]
-    assert sell_orders
+    assert _plan_orders(payload, "sell")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
     assert int((summary.get("non_buy_reason_counts") or {}).get("held_exit_minimal") or 0) >= 1
@@ -1253,9 +1400,7 @@ def test_stable_plan_emits_sell_signal_for_owned_sellable_holding_when_trend_bre
     examples = summary.get("held_reasoning_snapshot_examples") if isinstance(summary.get("held_reasoning_snapshot_examples"), list) else []
     assert any(str((row or {}).get("reasoning_key") or "") == "held_exit_minimal" for row in examples if isinstance(row, dict))
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
+    ev_summary = _trader_evidence_action_summary(payload)
     assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
     assert int((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_exit_minimal") or 0) >= 1
@@ -1544,14 +1689,12 @@ def test_held_action_same_direction_assist_only_blocks_without_changing_behavior
 
 
 def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.05 for i in range(30)] + [11.50, 11.52, 11.50, 11.45, 11.40, 11.36, 11.33, 11.30, 11.26, 11.22]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot_path = tmp_path / "snapshot_reduce.json"
     _write_stock_selection_snapshot(snapshot_path, symbols=["000001.SZ"])
@@ -1571,23 +1714,16 @@ def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp
         cost_price=10.8,
     )
 
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    m.generate_trading_plan_for_date(
-        as_of_date="2026-01-08",
-        trader_types=["stable"],
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="stable",
+        snapshot_path=snapshot_path,
         account_config=account_config,
-        output_dir=str(out_dir),
         plan_inputs=plan_inputs,
-        config=cfg,
-        prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_stable.json").read_text(encoding="utf-8"))
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    reduce_rows = [row for row in signals if isinstance(row, dict) and str(row.get("signal_action") or "") == "reduce"]
+    reduce_rows = _signal_rows(payload, "reduce")
     assert reduce_rows
     row = reduce_rows[0]
     assert str(row.get("symbol") or "") == "000001.SZ"
@@ -1595,12 +1731,9 @@ def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp
     assert float(row.get("trader_intended_target_position") or 0.0) == float(row.get("target_position") or 0.0)
     assert "held_reduce_minimal" in str(row.get("reasoning") or "")
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    sell_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "sell" and str(entry.get("symbol") or "") == "000001.SZ"]
-    assert sell_orders
+    assert _plan_orders(payload, "sell")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
     assert int((summary.get("non_buy_reason_counts") or {}).get("held_reduce_minimal") or 0) >= 1
@@ -1613,15 +1746,13 @@ def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp
 
 
 def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.06 for i in range(30)] + [11.9, 12.0, 12.05, 12.12, 12.18, 12.24, 12.30, 12.36, 12.42, 12.48],
         open_offset=-0.01,
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot_path = tmp_path / "snapshot_held_add.json"
     _write_stock_selection_snapshot(snapshot_path, symbols=["000001.SZ"])
@@ -1643,21 +1774,15 @@ def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tm
         available_cash=30000.0,
     )
 
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    m.generate_trading_plan_for_date(
-        as_of_date="2026-01-08",
-        trader_types=["stable"],
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="stable",
+        snapshot_path=snapshot_path,
         account_config=account_config,
-        output_dir=str(out_dir),
         plan_inputs=plan_inputs,
-        config=cfg,
-        prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_stable.json").read_text(encoding="utf-8"))
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     buy_rows = [row for row in signals if isinstance(row, dict) and str(row.get("symbol") or "") == "000001.SZ"]
     assert buy_rows
@@ -1670,33 +1795,26 @@ def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tm
     assert str(signal_snapshot.get("reasoning_key") or "") == "held_add_minimal"
     assert float(signal_snapshot.get("target_position") or 0.0) > 0.0
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    buy_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "buy" and str(entry.get("symbol") or "") == "000001.SZ"]
-    assert buy_orders
+    assert _plan_orders(payload, "buy")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("held_add_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("active_buy") or 0) >= 1
     assert int((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0) >= 1
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
+    ev_summary = _trader_evidence_action_summary(payload)
     assert int(ev_summary.get("held_add_count") or 0) >= 1
     assert int((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0) >= 1
 
 
 def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_sufficient(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.06 for i in range(30)] + [11.9, 12.0, 12.05, 12.12, 12.18, 12.24, 12.30, 12.36, 12.42, 12.48],
         open_offset=-0.01,
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot_path = tmp_path / "snapshot_held_keep.json"
     _write_stock_selection_snapshot(snapshot_path, symbols=["000001.SZ"])
@@ -1716,126 +1834,55 @@ def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_suff
         cost_price=10.8,
     )
 
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    m.generate_trading_plan_for_date(
-        as_of_date="2026-01-08",
-        trader_types=["stable"],
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="stable",
+        snapshot_path=snapshot_path,
         account_config=account_config,
-        output_dir=str(out_dir),
         plan_inputs=plan_inputs,
-        config=cfg,
-        prefer_governed_output=False,
     )
 
-    payload = json.loads((out_dir / "trading_plan_stable.json").read_text(encoding="utf-8"))
     assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     assert signals == []
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
     assert int(summary.get("sell_signal_symbol_count") or 0) == 0
     assert int((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0) >= 1
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
+    ev_summary = _trader_evidence_action_summary(payload)
     assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
     assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
     assert int((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0) >= 1
 
 
 def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.04 for i in range(34)] + [11.30, 11.24, 11.18, 11.12, 11.06, 11.00]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"trend": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
-    snapshot_path = tmp_path / "snapshot_trend_reduce.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {
-                    "trend": {
-                        "positions": {
-                            "000001.SZ": {
-                                "owner_trader": "trend",
-                                "shares_total": 600.0,
-                                "sellable_shares": 600.0,
-                                "locked_shares_today": 0.0,
-                                "avg_cost": 10.2,
-                            }
-                        }
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="trend",
+        snapshot_name="snapshot_trend_reduce.json",
+        selected_symbols=["000001.SZ"],
+    )
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="trend",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
     )
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {
-                "seat_state_snapshot": {
-                    "facts_only": True,
-                    "read_only": True,
-                    "as_of_date": "2026-01-23",
-                    "source_versions": {},
-                    "artifacts": {},
-                    "seats": {
-                        "trend": {
-                            "owner_trader": "trend",
-                            "status": "active",
-                            "deployable_cash": 0.0,
-                            "reserved_cash": 0.0,
-                            "committed_capital": 100000.0,
-                            "approved_buying_power": 0.0,
-                            "constraints_applied": [],
-                            "override_reason": "",
-                            "performance_evidence_status": "ok",
-                            "evidence_source_summary": {},
-                            "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0},
-                        }
-                    },
-                }
-            },
-        },
-        "trend": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {
-        "available_cash": 0.0,
-        "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}},
-        "seat_ledger": {"path": str(seat_ledger_path)},
-    }
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["trend"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_trend.json").read_text(encoding="utf-8"))
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    reduce_rows = [row for row in signals if isinstance(row, dict) and str(row.get("signal_action") or "") == "reduce"]
+    reduce_rows = _signal_rows(payload, "reduce")
     assert reduce_rows
     row = reduce_rows[0]
     assert str(row.get("symbol") or "") == "000001.SZ"
@@ -1843,164 +1890,78 @@ def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_
     assert abs(float(row.get("trader_intended_target_position") or 0.0) - float(row.get("target_position") or 0.0)) < 1e-9
     assert "held_reduce_minimal" in str(row.get("reasoning") or "")
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    sell_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "sell" and str(entry.get("symbol") or "") == "000001.SZ"]
-    assert sell_orders
+    assert _plan_orders(payload, "sell")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
+    ev_summary = _trader_evidence_action_summary(payload)
     assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
 
 def test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.04 for i in range(34)] + [11.10, 10.95, 10.80, 10.60, 10.40, 10.20]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"trend": {"selected_symbols": [], "scores": []}}}
-    snapshot_path = tmp_path / "snapshot_trend_exit.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {"trend": {"positions": {"000001.SZ": {"owner_trader": "trend", "shares_total": 600.0, "sellable_shares": 600.0, "locked_shares_today": 0.0, "avg_cost": 10.2}}}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="trend",
+        snapshot_name="snapshot_trend_exit.json",
+        selected_symbols=[],
+    )
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="trend",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
     )
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {"seat_state_snapshot": {"facts_only": True, "read_only": True, "as_of_date": "2026-01-23", "source_versions": {}, "artifacts": {}, "seats": {"trend": {"owner_trader": "trend", "status": "active", "deployable_cash": 0.0, "reserved_cash": 0.0, "committed_capital": 100000.0, "approved_buying_power": 0.0, "constraints_applied": [], "override_reason": "", "performance_evidence_status": "ok", "evidence_source_summary": {}, "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0}}}}},
-        },
-        "trend": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["trend"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_trend.json").read_text(encoding="utf-8"))
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    sell_rows = [row for row in signals if isinstance(row, dict) and str(row.get("signal_action") or "") == "sell"]
+    sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
     assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 1.0) == 0.0
     assert float(sell_rows[0].get("trader_intended_target_position") if sell_rows[0].get("trader_intended_target_position") is not None else 1.0) == 0.0
     assert "held_exit_minimal" in str(sell_rows[0].get("reasoning") or "")
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    sell_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "sell" and str(entry.get("symbol") or "") == "000001.SZ"]
-    assert sell_orders
+    assert _plan_orders(payload, "sell")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
 
 
 def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager([10.0 + i * 0.05 for i in range(40)])
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"trend": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
-    snapshot_path = tmp_path / "snapshot_trend_held_add.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_trend_add.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {
-                    "trend": {
-                        "positions": {
-                            "000001.SZ": {
-                                "owner_trader": "trend",
-                                "shares_total": 600.0,
-                                "sellable_shares": 600.0,
-                                "locked_shares_today": 0.0,
-                                "avg_cost": 10.2,
-                            }
-                        }
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    _patch_static_ohlcv_data_manager(monkeypatch, [10.0 + i * 0.05 for i in range(40)])
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="trend",
+        snapshot_name="snapshot_trend_held_add.json",
+        selected_symbols=["000001.SZ"],
+        deployable_cash=20000.0,
+        approved_buying_power=10000.0,
+        committed_capital=70000.0,
+        reserved_cash=10000.0,
+        account_shares=50.0,
+        available_cash=30000.0,
     )
-
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {
-                "seat_state_snapshot": {
-                    "facts_only": True,
-                    "read_only": True,
-                    "as_of_date": "2026-01-23",
-                    "source_versions": {},
-                    "artifacts": {},
-                    "seats": {
-                        "trend": {
-                            "owner_trader": "trend",
-                            "status": "active",
-                            "deployable_cash": 20000.0,
-                            "reserved_cash": 10000.0,
-                            "committed_capital": 70000.0,
-                            "approved_buying_power": 10000.0,
-                            "constraints_applied": [],
-                            "override_reason": "",
-                            "performance_evidence_status": "ok",
-                            "evidence_source_summary": {},
-                            "positions_summary": {
-                                "symbol_count": 1,
-                                "sellable_symbol_count": 1,
-                                "locked_symbol_count": 0,
-                            },
-                        }
-                    },
-                }
-            },
-        },
-        "trend": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {"available_cash": 30000.0, "positions": {"000001.SZ": {"shares": 50.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["trend"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_trend.json").read_text(encoding="utf-8"))
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="trend",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
+    )
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     buy_rows = [row for row in signals if isinstance(row, dict) and str(row.get("symbol") or "") == "000001.SZ"]
     assert buy_rows
@@ -2010,127 +1971,75 @@ def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp
     assert str(row.get("seat_action_mode") or "") == "active_buy"
     assert "held_add_minimal" in str(row.get("reasoning") or "")
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    buy_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "buy" and str(entry.get("symbol") or "") == "000001.SZ"]
-    assert buy_orders
+    assert _plan_orders(payload, "buy")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("held_add_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("active_buy") or 0) >= 1
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
+    ev_summary = _trader_evidence_action_summary(payload)
     assert int(ev_summary.get("held_add_count") or 0) >= 1
 
 
 def test_trend_plan_keeps_holding_when_trend_stays_strong(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.05 for i in range(34)] + [11.58, 11.64, 11.70, 11.76, 11.82, 11.88]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"trend": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
-    snapshot_path = tmp_path / "snapshot_trend_keep.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {"trend": {"positions": {"000001.SZ": {"owner_trader": "trend", "shares_total": 600.0, "sellable_shares": 600.0, "locked_shares_today": 0.0, "avg_cost": 10.2}}}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="trend",
+        snapshot_name="snapshot_trend_keep.json",
+        selected_symbols=["000001.SZ"],
     )
-
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {"seat_state_snapshot": {"facts_only": True, "read_only": True, "as_of_date": "2026-01-23", "source_versions": {}, "artifacts": {}, "seats": {"trend": {"owner_trader": "trend", "status": "active", "deployable_cash": 0.0, "reserved_cash": 0.0, "committed_capital": 100000.0, "approved_buying_power": 0.0, "constraints_applied": [], "override_reason": "", "performance_evidence_status": "ok", "evidence_source_summary": {}, "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0}}}}},
-        },
-        "trend": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["trend"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_trend.json").read_text(encoding="utf-8"))
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="trend",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
+    )
     assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     assert signals == []
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
+    ev_summary = _trader_evidence_action_summary(payload)
     assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
     assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
 
 def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term_edge_weakens(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.05 for i in range(35)] + [11.78, 11.70, 11.62, 11.55, 11.49]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"opportunistic": {"selected_symbols": [], "scores": []}}}
-    snapshot_path = tmp_path / "snapshot_opp_reduce.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {"opportunistic": {"positions": {"000001.SZ": {"owner_trader": "opportunistic", "shares_total": 600.0, "sellable_shares": 600.0, "locked_shares_today": 0.0, "avg_cost": 10.2}}}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="opportunistic",
+        snapshot_name="snapshot_opp_reduce.json",
+        selected_symbols=[],
+    )
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="opportunistic",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
     )
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {"seat_state_snapshot": {"facts_only": True, "read_only": True, "as_of_date": "2026-01-23", "source_versions": {}, "artifacts": {}, "seats": {"opportunistic": {"owner_trader": "opportunistic", "status": "active", "deployable_cash": 0.0, "reserved_cash": 0.0, "committed_capital": 100000.0, "approved_buying_power": 0.0, "constraints_applied": [], "override_reason": "", "performance_evidence_status": "ok", "evidence_source_summary": {}, "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0}}}}},
-        },
-        "opportunistic": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["opportunistic"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_opportunistic.json").read_text(encoding="utf-8"))
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    reduce_rows = [row for row in signals if isinstance(row, dict) and str(row.get("signal_action") or "") == "reduce"]
+    reduce_rows = _signal_rows(payload, "reduce")
     assert reduce_rows
     row = reduce_rows[0]
     assert str(row.get("symbol") or "") == "000001.SZ"
@@ -2138,321 +2047,191 @@ def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term
     assert abs(float(row.get("trader_intended_target_position") or 0.0) - float(row.get("target_position") or 0.0)) < 1e-9
     assert "held_reduce_minimal" in str(row.get("reasoning") or "")
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    sell_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "sell" and str(entry.get("symbol") or "") == "000001.SZ"]
-    assert sell_orders
+    assert _plan_orders(payload, "sell")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
+    ev_summary = _trader_evidence_action_summary(payload)
     assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
 
 def test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_breaks_hard(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.05 for i in range(35)] + [11.60, 11.35, 11.05, 10.80, 10.55]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"opportunistic": {"selected_symbols": [], "scores": []}}}
-    snapshot_path = tmp_path / "snapshot_opp_exit.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {"opportunistic": {"positions": {"000001.SZ": {"owner_trader": "opportunistic", "shares_total": 600.0, "sellable_shares": 600.0, "locked_shares_today": 0.0, "avg_cost": 10.2}}}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="opportunistic",
+        snapshot_name="snapshot_opp_exit.json",
+        selected_symbols=[],
+    )
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="opportunistic",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
     )
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {"seat_state_snapshot": {"facts_only": True, "read_only": True, "as_of_date": "2026-01-23", "source_versions": {}, "artifacts": {}, "seats": {"opportunistic": {"owner_trader": "opportunistic", "status": "active", "deployable_cash": 0.0, "reserved_cash": 0.0, "committed_capital": 100000.0, "approved_buying_power": 0.0, "constraints_applied": [], "override_reason": "", "performance_evidence_status": "ok", "evidence_source_summary": {}, "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0}}}}},
-        },
-        "opportunistic": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["opportunistic"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_opportunistic.json").read_text(encoding="utf-8"))
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    sell_rows = [row for row in signals if isinstance(row, dict) and str(row.get("signal_action") or "") == "sell"]
+    sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
     assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 1.0) == 0.0
     assert float(sell_rows[0].get("trader_intended_target_position") if sell_rows[0].get("trader_intended_target_position") is not None else 1.0) == 0.0
     assert "held_exit_minimal" in str(sell_rows[0].get("reasoning") or "")
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    sell_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "sell" and str(entry.get("symbol") or "") == "000001.SZ"]
-    assert sell_orders
+    assert _plan_orders(payload, "sell")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
 
 
 def test_opportunistic_plan_keeps_holding_when_short_term_edge_stays_good(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.05 for i in range(35)] + [11.95, 12.02, 12.10, 12.18, 12.26]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"opportunistic": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
-    snapshot_path = tmp_path / "snapshot_opp_keep.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {"opportunistic": {"positions": {"000001.SZ": {"owner_trader": "opportunistic", "shares_total": 600.0, "sellable_shares": 600.0, "locked_shares_today": 0.0, "avg_cost": 10.2}}}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="opportunistic",
+        snapshot_name="snapshot_opp_keep.json",
+        selected_symbols=["000001.SZ"],
     )
-
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {"seat_state_snapshot": {"facts_only": True, "read_only": True, "as_of_date": "2026-01-23", "source_versions": {}, "artifacts": {}, "seats": {"opportunistic": {"owner_trader": "opportunistic", "status": "active", "deployable_cash": 0.0, "reserved_cash": 0.0, "committed_capital": 100000.0, "approved_buying_power": 0.0, "constraints_applied": [], "override_reason": "", "performance_evidence_status": "ok", "evidence_source_summary": {}, "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0}}}}},
-        },
-        "opportunistic": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["opportunistic"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_opportunistic.json").read_text(encoding="utf-8"))
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="opportunistic",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
+    )
     assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     assert signals == []
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
+    ev_summary = _trader_evidence_action_summary(payload)
     assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
     assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
 
 def test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.05 for i in range(34)] + [11.74, 11.72, 11.70, 11.69, 11.68, 11.69]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"explorer": {"selected_symbols": [], "scores": []}}}
-    snapshot_path = tmp_path / "snapshot_explorer_reduce.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {"explorer": {"positions": {"000001.SZ": {"owner_trader": "explorer", "shares_total": 600.0, "sellable_shares": 600.0, "locked_shares_today": 0.0, "avg_cost": 10.2}}}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="explorer",
+        snapshot_name="snapshot_explorer_reduce.json",
+        selected_symbols=[],
+    )
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="explorer",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
     )
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {"seat_state_snapshot": {"facts_only": True, "read_only": True, "as_of_date": "2026-01-23", "source_versions": {}, "artifacts": {}, "seats": {"explorer": {"owner_trader": "explorer", "status": "active", "deployable_cash": 0.0, "reserved_cash": 0.0, "committed_capital": 100000.0, "approved_buying_power": 0.0, "constraints_applied": [], "override_reason": "", "performance_evidence_status": "ok", "evidence_source_summary": {}, "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0}}}}},
-        },
-        "explorer": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["explorer"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_explorer.json").read_text(encoding="utf-8"))
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    sell_rows = [entry for entry in signals if isinstance(entry, dict) and str(entry.get("signal_action") or "") == "reduce"]
+    sell_rows = _signal_rows(payload, "reduce")
     assert sell_rows
     assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 0.0) > 0.0
     assert float(sell_rows[0].get("trader_intended_target_position") if sell_rows[0].get("trader_intended_target_position") is not None else 0.0) > 0.0
     assert "held_reduce_minimal" in str(sell_rows[0].get("reasoning") or "")
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    sell_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "sell" and str(entry.get("symbol") or "") == "000001.SZ"]
-    assert sell_orders
+    assert _plan_orders(payload, "sell")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
 
 def test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_down(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.05 for i in range(34)] + [11.62, 11.45, 11.20, 10.95, 10.78, 10.60]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"explorer": {"selected_symbols": [], "scores": []}}}
-    snapshot_path = tmp_path / "snapshot_explorer_exit.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {"explorer": {"positions": {"000001.SZ": {"owner_trader": "explorer", "shares_total": 600.0, "sellable_shares": 600.0, "locked_shares_today": 0.0, "avg_cost": 10.2}}}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="explorer",
+        snapshot_name="snapshot_explorer_exit.json",
+        selected_symbols=[],
+    )
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="explorer",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
     )
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {"seat_state_snapshot": {"facts_only": True, "read_only": True, "as_of_date": "2026-01-23", "source_versions": {}, "artifacts": {}, "seats": {"explorer": {"owner_trader": "explorer", "status": "active", "deployable_cash": 0.0, "reserved_cash": 0.0, "committed_capital": 100000.0, "approved_buying_power": 0.0, "constraints_applied": [], "override_reason": "", "performance_evidence_status": "ok", "evidence_source_summary": {}, "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0}}}}},
-        },
-        "explorer": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["explorer"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_explorer.json").read_text(encoding="utf-8"))
-    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
-    sell_rows = [entry for entry in signals if isinstance(entry, dict) and str(entry.get("signal_action") or "") == "sell"]
+    sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
     assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 1.0) == 0.0
     assert float(sell_rows[0].get("trader_intended_target_position") if sell_rows[0].get("trader_intended_target_position") is not None else 1.0) == 0.0
     assert "held_exit_minimal" in str(sell_rows[0].get("reasoning") or "")
 
-    orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
-    sell_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "sell" and str(entry.get("symbol") or "") == "000001.SZ"]
-    assert sell_orders
+    assert _plan_orders(payload, "sell")
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
 
 
 def test_explorer_plan_keeps_holding_when_anomaly_stays_alive(tmp_path, monkeypatch) -> None:
-    import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
-    data_manager = _StaticOHLCVDataManager(
+    _patch_static_ohlcv_data_manager(
+        monkeypatch,
         [10.0 + i * 0.05 for i in range(35)] + [11.96, 12.05, 12.14, 12.24, 12.35]
     )
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
-
-    snapshot = {"stock_selection_by_trader": {"explorer": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
-    snapshot_path = tmp_path / "snapshot_explorer_keep.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-23",
-                "status": "ok",
-                "seats": {"explorer": {"positions": {"000001.SZ": {"owner_trader": "explorer", "shares_total": 600.0, "sellable_shares": 600.0, "locked_shares_today": 0.0, "avg_cost": 10.2}}}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    snapshot_path, plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="explorer",
+        snapshot_name="snapshot_explorer_keep.json",
+        selected_symbols=["000001.SZ"],
     )
-
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {"seat_state_snapshot": {"facts_only": True, "read_only": True, "as_of_date": "2026-01-23", "source_versions": {}, "artifacts": {}, "seats": {"explorer": {"owner_trader": "explorer", "status": "active", "deployable_cash": 0.0, "reserved_cash": 0.0, "committed_capital": 100000.0, "approved_buying_power": 0.0, "constraints_applied": [], "override_reason": "", "performance_evidence_status": "ok", "evidence_source_summary": {}, "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0}}}}},
-        },
-        "explorer": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
-
-    cfg = _basic_trading_plan_config(m)
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["explorer"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
-
-    payload = json.loads((out_dir / "trading_plan_explorer.json").read_text(encoding="utf-8"))
+    payload = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="explorer",
+        snapshot_path=snapshot_path,
+        account_config=account_config,
+        plan_inputs=plan_inputs,
+        as_of_date="2026-01-23",
+    )
     assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     assert signals == []
 
-    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
-    summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+    summary = _trader_action_summary(payload)
     assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
     assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
-    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
-    ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
+    ev_summary = _trader_evidence_action_summary(payload)
     assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
     assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
@@ -2587,115 +2366,39 @@ def test_opportunistic_plan_writes_held_add_experiment_artifact_only_when_flag_e
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
 
-    original_build = m._build_trader_signals_from_stock_selection_snapshot
-
-    def _fake_build(snapshot, *, trader_type, plan_inputs=None, **kwargs):  # noqa: ANN001
-        if str(trader_type) != "opportunistic":
-            return original_build(snapshot, trader_type=trader_type, plan_inputs=plan_inputs, **kwargs)
-        portfolio_context = ((plan_inputs or {}).get("default") or {}).get("portfolio_context") if isinstance((plan_inputs or {}).get("default"), dict) else {}
-        experiment_flags = portfolio_context.get("experiment_flags") if isinstance(portfolio_context, dict) and isinstance(portfolio_context.get("experiment_flags"), dict) else {}
-        held_add_enabled = bool(experiment_flags.get("opportunistic_held_add"))
-        target_position = 0.12 if held_add_enabled else 0.09
-        action = "buy" if held_add_enabled else "hold"
-        seat_action_mode = "held_add" if held_add_enabled else "held_keep"
-        reasoning = "opportunistic_held_add_experiment(enabled)" if held_add_enabled else "opportunistic_baseline_hold"
-        return {
-            "000003.SZ": {
-                "target_position": target_position,
-                "trader_intended_target_position": target_position,
-                "action": action,
-                "signal_action": action,
-                "seat_action_mode": seat_action_mode,
-                "reasoning": reasoning,
-                "owner_trader": "opportunistic",
-                "seat_id": "opportunistic",
-                "source_traders": ["opportunistic"],
-                "raw_strength": 1.0,
-                "selection_score": 1.0,
-                "policy_entry_score": 1.0,
-                "has_position": True,
-                "sellable_shares": 1000.0,
-                "locked_shares_today": 0.0,
-                "avg_cost": 9.8,
-                "source": "opportunistic.generate_signals",
-            }
-        }, {"reason": "ok", "candidate_count": 1}
-
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
-
-    snapshot = {
-        "stock_selection_by_trader": {
-            "opportunistic": {"selected_symbols": ["000003.SZ"], "scores": [1.0]},
-        }
-    }
-    snapshot_path = tmp_path / "snapshot_opportunistic.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    base_plan_inputs = {
-        "default": {
-            "candidate_pool": {
-                "stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}
-            },
-            "portfolio_context": {
-                "seat_state_snapshot": {
-                    "facts_only": True,
-                    "read_only": True,
-                    "seats": {
-                        "opportunistic": {
-                            "owner_trader": "opportunistic",
-                            "deployable_cash": 50000.0,
-                            "approved_buying_power": 50000.0,
-                            "committed_capital": 9000.0,
-                            "reserved_cash": 0.0,
-                        }
-                    },
-                },
-            },
-        }
-    }
-    seat_ledger_path = tmp_path / "seat_ledger_opportunistic.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "seats": {
-                    "opportunistic": {
-                        "positions": {
-                            "000003.SZ": {
-                                "owner_trader": "opportunistic",
-                                "shares_total": 1000,
-                                "sellable_shares": 1000,
-                                "locked_shares_today": 0,
-                                "avg_cost": 9.8,
-                            }
-                        }
-                    }
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    _install_held_add_flag_fake_builder(
+        m,
+        monkeypatch,
+        trader_type="opportunistic",
+        symbol="000003.SZ",
+        flag_name="opportunistic_held_add",
+        baseline_target_position=0.09,
+        experiment_target_position=0.12,
     )
-    account_config = {
-        "seat_ledger": {"path": str(seat_ledger_path)},
-        "positions": {
-            "000003.SZ": {"shares": 1000, "cost_price": 9.8}
-        },
-        "total_value": 100000.0,
-        "available_cash": 50000.0,
-    }
-    cfg = _basic_trading_plan_config(m)
+    snapshot_path, base_plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="opportunistic",
+        symbol="000003.SZ",
+        snapshot_name="snapshot_opportunistic.json",
+        selected_symbols=["000003.SZ"],
+        shares_total=1000.0,
+        avg_cost=9.8,
+        cost_price=9.8,
+        deployable_cash=50000.0,
+        approved_buying_power=50000.0,
+        committed_capital=9000.0,
+        available_cash=50000.0,
+    )
 
     out_dir_no_flag = tmp_path / "plans_no_flag_opp"
-    out_dir_no_flag.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(
-        as_of_date="2026-01-08",
-        trader_types=["opportunistic"],
+    _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="opportunistic",
+        snapshot_path=snapshot_path,
         account_config=account_config,
-        output_dir=str(out_dir_no_flag),
         plan_inputs=base_plan_inputs,
-        config=cfg,
-        prefer_governed_output=False,
+        out_dir_name="plans_no_flag_opp",
     )
     assert not (out_dir_no_flag / "trading_plan_held_add_experiment_opportunistic.json").exists()
 
@@ -2703,18 +2406,16 @@ def test_opportunistic_plan_writes_held_add_experiment_artifact_only_when_flag_e
     plan_inputs_with_flag["default"]["portfolio_context"]["experiment_flags"] = {"opportunistic_held_add": True}
 
     out_dir = tmp_path / "plans_with_flag_opp"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(
-        as_of_date="2026-01-08",
-        trader_types=["opportunistic"],
+    canonical = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="opportunistic",
+        snapshot_path=snapshot_path,
         account_config=account_config,
-        output_dir=str(out_dir),
         plan_inputs=plan_inputs_with_flag,
-        config=cfg,
-        prefer_governed_output=False,
+        out_dir_name="plans_with_flag_opp",
     )
 
-    canonical = json.loads((out_dir / "trading_plan_opportunistic.json").read_text(encoding="utf-8"))
     canonical_signals = canonical.get("signals") or []
     assert isinstance(canonical_signals, list)
     assert canonical_signals
@@ -2767,115 +2468,39 @@ def test_trend_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(t
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
 
-    original_build = m._build_trader_signals_from_stock_selection_snapshot
-
-    def _fake_build(snapshot, *, trader_type, plan_inputs=None, **kwargs):  # noqa: ANN001
-        if str(trader_type) != "trend":
-            return original_build(snapshot, trader_type=trader_type, plan_inputs=plan_inputs, **kwargs)
-        portfolio_context = ((plan_inputs or {}).get("default") or {}).get("portfolio_context") if isinstance((plan_inputs or {}).get("default"), dict) else {}
-        experiment_flags = portfolio_context.get("experiment_flags") if isinstance(portfolio_context, dict) and isinstance(portfolio_context.get("experiment_flags"), dict) else {}
-        held_add_enabled = bool(experiment_flags.get("trend_held_add"))
-        target_position = 0.36 if held_add_enabled else 0.31
-        action = "buy" if held_add_enabled else "hold"
-        seat_action_mode = "held_add" if held_add_enabled else "held_keep"
-        reasoning = "trend_held_add_experiment(enabled)" if held_add_enabled else "trend_baseline_hold"
-        return {
-            "000002.SZ": {
-                "target_position": target_position,
-                "trader_intended_target_position": target_position,
-                "action": action,
-                "signal_action": action,
-                "seat_action_mode": seat_action_mode,
-                "reasoning": reasoning,
-                "owner_trader": "trend",
-                "seat_id": "trend",
-                "source_traders": ["trend"],
-                "raw_strength": 1.0,
-                "selection_score": 1.0,
-                "policy_entry_score": 1.0,
-                "has_position": True,
-                "sellable_shares": 1000.0,
-                "locked_shares_today": 0.0,
-                "avg_cost": 9.8,
-                "source": "trend.generate_signals",
-            }
-        }, {"reason": "ok", "candidate_count": 1}
-
-    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
-
-    snapshot = {
-        "stock_selection_by_trader": {
-            "trend": {"selected_symbols": ["000002.SZ"], "scores": [1.0]},
-        }
-    }
-    snapshot_path = tmp_path / "snapshot_trend.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    base_plan_inputs = {
-        "default": {
-            "candidate_pool": {
-                "stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}
-            },
-            "portfolio_context": {
-                "seat_state_snapshot": {
-                    "facts_only": True,
-                    "read_only": True,
-                    "seats": {
-                        "trend": {
-                            "owner_trader": "trend",
-                            "deployable_cash": 50000.0,
-                            "approved_buying_power": 50000.0,
-                            "committed_capital": 31000.0,
-                            "reserved_cash": 0.0,
-                        }
-                    },
-                },
-            },
-        }
-    }
-    seat_ledger_path = tmp_path / "seat_ledger_trend.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "seats": {
-                    "trend": {
-                        "positions": {
-                            "000002.SZ": {
-                                "owner_trader": "trend",
-                                "shares_total": 1000,
-                                "sellable_shares": 1000,
-                                "locked_shares_today": 0,
-                                "avg_cost": 9.8,
-                            }
-                        }
-                    }
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    _install_held_add_flag_fake_builder(
+        m,
+        monkeypatch,
+        trader_type="trend",
+        symbol="000002.SZ",
+        flag_name="trend_held_add",
+        baseline_target_position=0.31,
+        experiment_target_position=0.36,
     )
-    account_config = {
-        "seat_ledger": {"path": str(seat_ledger_path)},
-        "positions": {
-            "000002.SZ": {"shares": 1000, "cost_price": 9.8}
-        },
-        "total_value": 100000.0,
-        "available_cash": 50000.0,
-    }
-    cfg = _basic_trading_plan_config(m)
+    snapshot_path, base_plan_inputs, account_config = _single_symbol_holding_plan_setup(
+        tmp_path,
+        trader_type="trend",
+        symbol="000002.SZ",
+        snapshot_name="snapshot_trend.json",
+        selected_symbols=["000002.SZ"],
+        shares_total=1000.0,
+        avg_cost=9.8,
+        cost_price=9.8,
+        deployable_cash=50000.0,
+        approved_buying_power=50000.0,
+        committed_capital=31000.0,
+        available_cash=50000.0,
+    )
 
     out_dir_no_flag = tmp_path / "plans_no_flag"
-    out_dir_no_flag.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(
-        as_of_date="2026-01-08",
-        trader_types=["trend"],
+    _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="trend",
+        snapshot_path=snapshot_path,
         account_config=account_config,
-        output_dir=str(out_dir_no_flag),
         plan_inputs=base_plan_inputs,
-        config=cfg,
-        prefer_governed_output=False,
+        out_dir_name="plans_no_flag",
     )
     assert not (out_dir_no_flag / "trading_plan_held_add_experiment_trend.json").exists()
 
@@ -2883,18 +2508,16 @@ def test_trend_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(t
     plan_inputs_with_flag["default"]["portfolio_context"]["experiment_flags"] = {"trend_held_add": True}
 
     out_dir = tmp_path / "plans_with_flag"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    m.generate_trading_plan_for_date(
-        as_of_date="2026-01-08",
-        trader_types=["trend"],
+    canonical = _generate_single_trader_plan(
+        m,
+        tmp_path=tmp_path,
+        trader_type="trend",
+        snapshot_path=snapshot_path,
         account_config=account_config,
-        output_dir=str(out_dir),
         plan_inputs=plan_inputs_with_flag,
-        config=cfg,
-        prefer_governed_output=False,
+        out_dir_name="plans_with_flag",
     )
 
-    canonical = json.loads((out_dir / "trading_plan_trend.json").read_text(encoding="utf-8"))
     canonical_signals = canonical.get("signals") or []
     assert isinstance(canonical_signals, list)
     assert canonical_signals

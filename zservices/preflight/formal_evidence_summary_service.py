@@ -3124,6 +3124,7 @@ def build_held_action_same_direction_assist_gate_summary(
     promotion_ready = bool(promotion)
     profit_ready = bool(profit)
     compare_status = str(compare.get("system_review_status") or "")
+    compare_present = bool(compare_status)
     compare_passed = bool(compare.get("formal_apply_candidate_allowed")) and compare_status == "passed"
     profitability_decision_level = str(profitability_gate.get("decision_level") or "")
     profitability_blocks_formal_capital_action = False
@@ -3153,8 +3154,10 @@ def build_held_action_same_direction_assist_gate_summary(
         system_blockers.append("execution_sanity_failed")
     if dominant_loss_layers:
         system_blockers.append("profit_path_has_dominant_loss_layers")
-    if not compare_passed:
+    if not compare_present:
         system_blockers.append("same_direction_assist_compare_not_run")
+    elif not compare_passed:
+        system_blockers.append("same_direction_assist_compare_not_passed")
     if not structural_ready:
         status = "blocked_by_structure"
         reason = "no_h2_candidate_trader"

@@ -61,7 +61,7 @@ def _write_step_c_smoke_plan(runtime_root: Path, field: str) -> None:
     )
 
 
-def test_generate_rl_step_c_system_review_blocks_when_rl_closure_not_ready(tmp_path: Path) -> None:
+def test_generate_rl_step_c_system_review_allows_selection_scores_raw_zero_behavior_deletion_when_rl_closure_not_ready(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     _write_step_c_smoke_plan(runtime_root, "selection_scores_raw")
     _write_json(
@@ -142,10 +142,10 @@ def test_generate_rl_step_c_system_review_blocks_when_rl_closure_not_ready(tmp_p
     assert out["zero_behavior_cleanup_blockers"] == []
     assert out["money_gate_status"] == "passed"
     assert out["money_gate_blockers"] == []
-    assert out["system_review_status"] == "blocked"
+    assert out["system_review_status"] == "passed_zero_behavior"
     assert out["ready_for_deletion_discussion"] is True
-    assert out["ready_for_formal_deletion"] is False
-    assert out["blocking_reason"] == "rl_closure_readiness_not_ready"
+    assert out["ready_for_formal_deletion"] is True
+    assert out["blocking_reason"] == "formal_behavior_blocked_but_zero_behavior_cleanup_allowed"
     assert out["blocking_scope"] == "formal_behavior_only"
     assert "rl_closure_readiness_not_ready" in out["hard_blockers"]
     assert out["local_shadow"]["status"] == "ready"
@@ -157,6 +157,17 @@ def test_generate_rl_step_c_system_review_blocks_when_rl_closure_not_ready(tmp_p
     assert out["system_review_gate"]["posterior_windows_used"] == 0
     assert out["system_review_gate"]["posterior_traders_ready_count"] == 0
     assert (runtime_root / "tmp" / "rl_step_c_selection_scores_raw_system_review_last.json").exists()
+
+    _write_step_c_smoke_plan(runtime_root, "effective_scores")
+    effective_out = generate_rl_step_c_system_review(
+        field="effective_scores",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=False,
+    )
+    assert effective_out["system_review_status"] == "blocked"
+    assert effective_out["ready_for_formal_deletion"] is False
+    assert effective_out["blocking_reason"] == "rl_closure_readiness_not_ready"
 
 
 def test_generate_rl_step_c_system_review_can_pass_when_all_gates_ready(tmp_path: Path) -> None:

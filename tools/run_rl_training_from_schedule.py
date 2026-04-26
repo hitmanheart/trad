@@ -1997,6 +1997,7 @@ def _build_initial_batch_results(
     training_preflight: dict[str, Any],
     out_path: Path,
 ) -> dict[str, Any]:
+    execution = _build_serial_execution_record(args=args)
     return {
         "status": "running",
         "batch_id": bid,
@@ -2008,18 +2009,7 @@ def _build_initial_batch_results(
         "results_by_trader_type": {},
         "training_preflight": dict(training_preflight),
         "is_stub": False,
-        "execution": {
-            "requested_max_parallel_traders": int(args.max_parallel_traders),
-            "effective_max_parallel_traders": 1,
-            "serial_fallback": True,
-            "parallelized_by_batch_runner": False,
-            "wave_count": 0,
-            "waves": [],
-            "clean_after": True,
-            "preflight_before": [],
-            "preflight_after": [],
-            "child_batches": [],
-        },
+        "execution": execution,
         "result_path": str(out_path.as_posix()),
         "last_path": "runtime_data/tmp/rl_training_batch_last.json",
     }
@@ -2048,6 +2038,21 @@ def _build_batch_start_receipt_payload(
         "training_preflight_summary": dict(
             training_preflight.get("summary") if isinstance(training_preflight.get("summary"), dict) else {}
         ),
+    }
+
+
+def _build_serial_execution_record(*, args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "requested_max_parallel_traders": int(args.max_parallel_traders),
+        "effective_max_parallel_traders": 1,
+        "serial_fallback": True,
+        "parallelized_by_batch_runner": False,
+        "wave_count": 0,
+        "waves": [],
+        "clean_after": True,
+        "preflight_before": [],
+        "preflight_after": [],
+        "child_batches": [],
     }
 
 

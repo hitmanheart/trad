@@ -224,6 +224,49 @@ def test_build_h2_gate_summary_treats_profitability_fail_as_soft_advisory() -> N
     assert "profitability_gate_advisory:watch" in out["system_warnings"]
 
 
+def test_build_h2_gate_summary_distinguishes_compare_blocked_from_not_run() -> None:
+    out = build_held_action_same_direction_assist_gate_summary(
+        held_action_formal_candidate_evidence={
+            "current_stage": "h1_formal_candidate",
+            "eligible_traders": ["stable"],
+            "blocked_traders": [],
+            "uniform_contract_required": True,
+            "apply_mode": "auto_when_compare_passed",
+            "by_trader": {"stable": {"h2_candidate": True}},
+        },
+        offline_eval={"by_trader": {"stable": {"status": "ready"}}},
+        promotion_evidence={
+            "recommendation": {
+                "decision": "propose_pause_and_investigate",
+                "reason": "paper_trading_feedback_insufficient_days",
+            },
+            "profitability_gate": {"status": "pass"},
+            "execution_sanity": {"status": "pass"},
+        },
+        profit_path={
+            "results": {
+                "loss_layer_summary": {
+                    "dominant_loss_layers": ["upstream_selection_loss"],
+                }
+            }
+        },
+        held_action_same_direction_assist_apply_candidate_compare={
+            "system_review_status": "blocked",
+            "formal_apply_candidate_allowed": False,
+            "blocking_reason": "promotion_recommendation_blocked",
+        },
+    )
+
+    assert out["status"] == "blocked_pending_system_review"
+    assert out["reason"] == "promotion_recommendation_blocked"
+    assert out["formal_apply_candidate_allowed"] is False
+    assert out["compare_system_review_status"] == "blocked"
+    assert "same_direction_assist_compare_not_run" not in out["system_blockers"]
+    assert "same_direction_assist_compare_not_passed" in out["system_blockers"]
+    assert "promotion_recommendation_blocked" in out["system_blockers"]
+    assert "profit_path_has_dominant_loss_layers" in out["system_blockers"]
+
+
 def test_build_responsibility_layer_2_completion_freezes_h3_and_marks_current_phase_done() -> None:
     out = build_responsibility_layer_2_completion_summary(
         style_fit_shadow_report={

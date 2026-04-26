@@ -221,6 +221,74 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
     assert str(((diag.get("rl_serving_summary") or {}).get("decision_source")) or "") == "trader_rl_incumbent_serving"
 
 
+def test_trader_rl_serving_drops_selection_scores_raw_before_runtime_but_preserves_signal_field(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    captured: dict[str, object] = {}
+
+    def _capture_predict(**kwargs):
+        captured["selection_scores_raw"] = dict(kwargs.get("selection_scores_raw") or {})
+        return {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "raw_strength": 0.3,
+                    "confidence": 0.7,
+                    "effective_selection_score": 0.8,
+                    "selection_score_raw": 0.0,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.6,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "demo",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+            },
+        }
+
+    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _capture_predict)
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+
+    signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": _build_df()},
+        portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        owned_symbol_positions={},
+    )
+
+    assert captured["selection_scores_raw"] == {}
+    assert float(signals["AAA.SZ"]["selection_score_raw"]) == 0.2
+    summary = diag.get("rl_serving_summary") if isinstance(diag.get("rl_serving_summary"), dict) else {}
+    assert summary["zero_behavior_cleaned_input_fields"] == ["selection_scores_raw"]
+    assert summary["selection_scores_raw_runtime_input_symbol_count"] == 0
+    assert summary["selection_scores_raw_output_preserved_symbol_count"] == 1
+
+
 def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatch) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"

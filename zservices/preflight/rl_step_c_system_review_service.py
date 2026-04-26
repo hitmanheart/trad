@@ -425,6 +425,14 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
         "soft_warnings": soft_warnings,
     }
 
+    if formal_behavior_blockers and zero_behavior_cleanup_allowed and str(field) == "selection_scores_raw":
+        return {
+            **base,
+            "system_review_status": "passed_zero_behavior",
+            "ready_for_deletion_discussion": ready_for_deletion_discussion,
+            "ready_for_formal_deletion": True,
+            "blocking_reason": "formal_behavior_blocked_but_zero_behavior_cleanup_allowed",
+        }
     if formal_behavior_blockers:
         return {
             **base,

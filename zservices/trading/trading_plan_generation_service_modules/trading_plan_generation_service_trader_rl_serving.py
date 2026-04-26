@@ -74,12 +74,14 @@ def build_trader_signals_from_rl_serving(
     owned_symbol_positions: dict[str, dict[str, Any]] | None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
+    original_selection_scores_raw = dict(selection_scores_raw or {})
+    runtime_selection_scores_raw: dict[str, float] = {}
     result = predict_trader_rl_target_rows(
         trader_type=str(trader_type),
         as_of_date=str(as_of_date),
         ranked_symbols=list(ranked_symbols or []),
         effective_scores=dict(effective_scores or {}),
-        selection_scores_raw=dict(selection_scores_raw or {}),
+        selection_scores_raw=dict(runtime_selection_scores_raw),
         symbol_to_df=dict(symbol_to_df or {}),
         portfolio_context=dict(safe_portfolio_context),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
@@ -138,6 +140,11 @@ def build_trader_signals_from_rl_serving(
         if action_hint in {"sell", "reduce"}:
             signal_action = "reduce" if target_position > 0.0 else "sell"
         policy_entry_score = _compute_policy_entry_score(row)
+        selection_score_raw = (
+            float(original_selection_scores_raw.get(sym, 0.0) or 0.0)
+            if sym in original_selection_scores_raw
+            else float(row.get("selection_score_raw") or 0.0)
+        )
         signals[sym] = {
             "target_position": float(target_position),
             "signal_strength": float(max(0.0, float(row.get("raw_strength") or 0.0))),
@@ -149,7 +156,7 @@ def build_trader_signals_from_rl_serving(
             "seat_id": str(trader_type),
             "raw_strength": float(max(0.0, float(row.get("raw_strength") or 0.0))),
             "selection_score": float(row.get("effective_selection_score") or 0.0),
-            "selection_score_raw": float(row.get("selection_score_raw") or 0.0),
+            "selection_score_raw": float(selection_score_raw),
             "effective_selection_score": float(row.get("effective_selection_score") or 0.0),
             "rank_reason": "rl_incumbent_target_position",
             "signal_action": str(signal_action),
@@ -197,6 +204,9 @@ def build_trader_signals_from_rl_serving(
             "rl_manifest_path": str(rl_manifest_path or ""),
             "signature_summary": dict(signature_summary),
             "rl_signature_summary": dict(rl_signature_summary),
+            "zero_behavior_cleaned_input_fields": ["selection_scores_raw"],
+            "selection_scores_raw_runtime_input_symbol_count": int(len(runtime_selection_scores_raw)),
+            "selection_scores_raw_output_preserved_symbol_count": int(len(original_selection_scores_raw)),
         }
     )
     shadow_summary: dict[str, Any] | None = None
@@ -211,7 +221,7 @@ def build_trader_signals_from_rl_serving(
             as_of_date=str(as_of_date),
             ranked_symbols=list(ranked_symbols or []),
             effective_scores=dict(effective_scores or {}),
-            selection_scores_raw=dict(selection_scores_raw or {}),
+            selection_scores_raw=dict(runtime_selection_scores_raw),
             symbol_to_df=dict(symbol_to_df or {}),
             portfolio_context=dict(safe_portfolio_context),
             owned_symbol_positions=dict(owned_symbol_positions or {}),

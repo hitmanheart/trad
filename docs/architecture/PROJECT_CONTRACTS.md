@@ -584,6 +584,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `trading_plan_brief_last.json.held_action_same_direction_assist_apply_request`
       - `review_case_pack_last.json.governance_summary.held_action_same_direction_assist_apply_request`
       - 该摘要只回答“是否已具备最小自动接线条件、当前是否已自动进入正式同方向辅助层”；只有总 gate 与 apply_candidate compare 同时通过，才允许 `auto_apply_enabled=true`。compare 单卡通过只代表证据来源可用，不能绕过总 gate；若总 gate blocked，headline 必须写“未自动进入”，禁止一边 blocked 一边说已经生效。
+      - H2 总 gate 必须区分“compare 未跑”和“compare 已跑但未通过”：只有没有 `held_action_same_direction_assist_apply_candidate_compare.system_review_status` 时，才允许写 `same_direction_assist_compare_not_run`；若 compare 已存在但状态为 `blocked / failed / pending`，必须写 `same_direction_assist_compare_not_passed` 或保留更具体的 `promotion_recommendation_blocked / profit_path_has_dominant_loss_layers / compare_*` 原因。人话：不要把“已经跑了但系统不让上车”误写成“根本没跑”，否则后续会重复补同一张证据。
       - 当前没有正式 `H4` 定义；后续若要新增 H4，必须先写清是否接管 held 主裁决、是否改变真钱行为、对应 `apply_path`、回滚方式和 Docker 验证命令。
       - 第 2 层当前阶段完成卡固定入口：`formal_evidence_summary.responsibility_layer_2_completion`
         - 完成范围：`style_fit` 正式辅助排序 + `held_action_score` 的 `H0 shadow / H1 formal_candidate / H2 same_direction_assist` 只读或同方向辅助闭环。
@@ -1165,12 +1166,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - Step C 只负责“RL 输入可见性 / 回灌边界 / 字段瘦身”这一条子路径，不等于完整 RL 减负。
         - `apply_path=readonly_or_zero_behavior` 只代表输入瘦身或旧解释字段退场可推进，不代表 RL 职责已经完成迁移。
         - 真正的职责迁移必须另看 `apply_path=bounded_responsibility_transfer` 和 `fix-jiaqiang-1.md` 的五层职责矩阵。
+        - 减负顺序必须是“职责先被非 RL 模块稳定承接，再减少 RL 输入、输出或默认职责”；禁止只清理输入字段却继续让 RL 背同一职责，再包装成真实减负。
         - 人话：少喂一个字段是清理输入；让上游候选池、`style_fit`、`held_action_score`、posterior、Team Gate 真正接走职责，才叫减轻 RL 的工作。
       - 当前固定语义：
         - `apply_path` 是第一判断字段；旧四门公开字段已从正式摘要退役。
         - `selection_scores_raw` 是第一条最轻删除候选；若局部 shadow 零意外差异且正式行为骨架不变，正式摘要只输出 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup`。
         - `effective_scores` 和 `ranked_symbols` 必须排在 `selection_scores_raw` 之后；即使局部能力已迁移，也不能越过对应 `apply_path` 直接删。
-        - `request_status=zero_behavior_ready_for_apply` 表示“允许做不改变正式交易结果的字段瘦身 / serving 清理”，不等于收益已改善，也不能误报为“RL 职责迁移完成”。
+        - `request_status=zero_behavior_ready_for_apply` 表示“允许做不改变正式交易结果的字段瘦身 / serving 清理”，不等于收益已改善，也不能误报为“RL 职责迁移完成”。`selection_scores_raw` 若进入 `system_review_status=passed_zero_behavior / ready_for_formal_deletion=true`，仍必须同时保留 `formal_behavior_apply_allowed=false`，只代表零行为字段清理准入。
+        - `selection_scores_raw` 的正式零行为清理实现点固定在 `trading_plan_generation_service_trader_rl_serving.build_trader_signals_from_rl_serving(...)`：传给 `predict_trader_rl_target_rows(...)` 的 `selection_scores_raw` 必须为空；正式 signal 上的 `selection_score_raw` 可继续由上游原始分数回填，作为输出留痕，不再作为 RL runtime 输入。
       - `same_window_evidence_preparation` 固定用途：
         - 只回答“正式删除前还缺哪些同窗口系统级证据”
         - 不新建第二套审批卡
@@ -1211,7 +1214,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `rl_feedback_policy=readonly_shadow_only` 时，不得把阶段 7 解释成 RL 正式缩责已经完成。
     - 固定禁止：
       - 不得改默认 `reward / observation / serving`。
-      - 不得直接删除 `selection_scores_raw / effective_scores / ranked_symbols`。
+      - 不得直接删除 `effective_scores / ranked_symbols`；`selection_scores_raw` 只有在 `system_review_status=passed_zero_behavior / ready_for_formal_deletion=true / formal_behavior_apply_allowed=false` 同时成立时，才允许按零行为字段清理流程推进，且不得改 reward / observation / action space / RL serving 主线行为。
       - 不得新建第二套 `promotion_evidence / profit_path_diagnostics / RL 评分中心` 来绕过正式 latest。
     - 人话：
       - 阶段 7 的目标是判断“RL 主脑还能不能继续减负”，不是为了把 RL 强行削弱；只有上游选股、trader 差异、posterior / Team Gate / seat 约束和正式赚钱证据都站稳后，才允许讨论正式缩责。

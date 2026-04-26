@@ -2705,6 +2705,17 @@ def _build_report_adopt_readiness_delta_row(
     }
 
 
+def _add_report_adopt_readiness_blocker(
+    *,
+    blocked_reasons: list[str],
+    headline_parts: list[str],
+    reason: str,
+    headline: str,
+) -> None:
+    blocked_reasons.append(str(reason))
+    headline_parts.append(str(headline))
+
+
 def _collect_report_adopt_readiness_row_blockers(row: dict[str, Any]) -> tuple[list[str], list[str]]:
     trader_type = str(row.get("trader_type") or "")
     delta_top10 = _safe_float_or_none(row.get("delta_weighted_top10_avg_return"))
@@ -2712,14 +2723,26 @@ def _collect_report_adopt_readiness_row_blockers(row: dict[str, Any]) -> tuple[l
     blocked_reasons: list[str] = []
     headline_parts: list[str] = []
     if delta_top10 is None:
-        blocked_reasons.append(f"{trader_type}_missing_target_money_delta")
-        headline_parts.append(f"{trader_type} 缺少可复核真钱前排 delta")
+        _add_report_adopt_readiness_blocker(
+            blocked_reasons=blocked_reasons,
+            headline_parts=headline_parts,
+            reason=f"{trader_type}_missing_target_money_delta",
+            headline=f"{trader_type} 缺少可复核真钱前排 delta",
+        )
     elif delta_top10 <= 0.0:
-        blocked_reasons.append(f"{trader_type}_top10_not_improved")
-        headline_parts.append(f"{trader_type} 前排真钱层未改善(delta_top10={float(delta_top10):+.4f})")
+        _add_report_adopt_readiness_blocker(
+            blocked_reasons=blocked_reasons,
+            headline_parts=headline_parts,
+            reason=f"{trader_type}_top10_not_improved",
+            headline=f"{trader_type} 前排真钱层未改善(delta_top10={float(delta_top10):+.4f})",
+        )
     if str(row.get("total_score_delta_materiality") or "") == "material_negative":
-        blocked_reasons.append(f"{trader_type}_total_score_material_negative")
-        headline_parts.append(f"{trader_type} 综合总分恶化(delta_total={float(total_delta or 0.0):+.4f})")
+        _add_report_adopt_readiness_blocker(
+            blocked_reasons=blocked_reasons,
+            headline_parts=headline_parts,
+            reason=f"{trader_type}_total_score_material_negative",
+            headline=f"{trader_type} 综合总分恶化(delta_total={float(total_delta or 0.0):+.4f})",
+        )
     return blocked_reasons, headline_parts
 
 
