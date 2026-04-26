@@ -410,6 +410,73 @@ def test_multi_horizon_stable_positive_rate_return_floor_is_formal_label_family(
     assert requires_experimental_multi_horizon_label_gate("stable_positive_rate_return_floor_v1") is False
 
 
+def test_multi_horizon_stable_return_first_compounding_rewards_real_profit_over_flat_safety() -> None:
+    real_profit = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_return_first_compounding_v1",
+        future_returns_by_horizon={"5d": 0.040, "10d": 0.080, "20d": 0.160, "60d": 0.250},
+        future_max_drawdowns_by_horizon={"20d": 0.10, "60d": 0.16},
+    )
+    flat_safety = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_return_first_compounding_v1",
+        future_returns_by_horizon={"5d": 0.005, "10d": 0.010, "20d": 0.015, "60d": 0.030},
+        future_max_drawdowns_by_horizon={"20d": 0.03, "60d": 0.05},
+    )
+    clear_break = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_return_first_compounding_v1",
+        future_returns_by_horizon={"5d": 0.060, "10d": 0.080, "20d": -0.040, "60d": 0.100},
+        future_max_drawdowns_by_horizon={"20d": 0.16, "60d": 0.24},
+    )
+    assert real_profit is not None and flat_safety is not None and clear_break is not None
+    assert float(real_profit) > float(flat_safety)
+    assert float(real_profit) > float(clear_break)
+
+
+def test_multi_horizon_stable_mid_short_return_confirmation_blocks_weak_10d_20d_path() -> None:
+    confirmed = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_mid_short_return_confirmation_v1",
+        future_returns_by_horizon={"5d": 0.015, "10d": 0.045, "20d": 0.080, "60d": 0.120},
+        future_max_drawdowns_by_horizon={"10d": 0.04, "20d": 0.08, "60d": 0.13},
+    )
+    late_only = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_mid_short_return_confirmation_v1",
+        future_returns_by_horizon={"5d": -0.010, "10d": -0.035, "20d": -0.030, "60d": 0.220},
+        future_max_drawdowns_by_horizon={"10d": 0.06, "20d": 0.09, "60d": 0.14},
+    )
+    assert confirmed is not None and late_only is not None
+    assert float(confirmed) > float(late_only)
+
+
+def test_multi_horizon_stable_profit_capture_no_cap_allows_controlled_big_winner() -> None:
+    controlled_winner = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_profit_capture_no_cap_v1",
+        future_returns_by_horizon={"5d": 0.070, "10d": 0.120, "20d": 0.220, "60d": 0.300},
+        future_max_drawdowns_by_horizon={"5d": 0.06, "10d": 0.10, "20d": 0.16, "60d": 0.24},
+    )
+    small_steady = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_profit_capture_no_cap_v1",
+        future_returns_by_horizon={"5d": 0.010, "10d": 0.025, "20d": 0.050, "60d": 0.080},
+        future_max_drawdowns_by_horizon={"5d": 0.02, "10d": 0.04, "20d": 0.07, "60d": 0.11},
+    )
+    deep_drawdown = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_profit_capture_no_cap_v1",
+        future_returns_by_horizon={"5d": 0.070, "10d": 0.120, "20d": 0.220, "60d": 0.300},
+        future_max_drawdowns_by_horizon={"5d": 0.16, "10d": 0.21, "20d": 0.30, "60d": 0.40},
+    )
+    assert controlled_winner is not None and small_steady is not None and deep_drawdown is not None
+    assert float(controlled_winner) > float(small_steady)
+    assert float(controlled_winner) > float(deep_drawdown)
+
+
+def test_multi_horizon_stable_s7_s8_s9_are_formal_label_families() -> None:
+    for family in (
+        "stable_return_first_compounding_v1",
+        "stable_mid_short_return_confirmation_v1",
+        "stable_profit_capture_no_cap_v1",
+    ):
+        assert is_multi_horizon_ranker_label_family(family) is True
+        assert requires_experimental_multi_horizon_label_gate(family) is False
+
+
 def test_multi_horizon_explorer_repair_confirmation_penalizes_short_pop_without_follow_through() -> None:
     confirmed = build_ranker_label_from_multi_horizon_outcomes(
         label_family="explorer_repair_horizon_confirmation_v1",

@@ -934,6 +934,10 @@ def generate_trading_plan_briefing_report(
             rl_step_c_system_review_raw_by_field.get("effective_scores"),
             field="effective_scores",
         ),
+        "rl_step_c_ranked_symbols_system_review": _summarize_rl_step_c_system_review(
+            rl_step_c_system_review_raw_by_field.get("ranked_symbols"),
+            field="ranked_symbols",
+        ),
         "held_action_same_direction_assist_apply_request": held_action_same_direction_assist_apply_request,
         "risk_boundary": {
             "trade_gate": diagnostics.get("trade_gate") if isinstance(diagnostics.get("trade_gate"), dict) else {},

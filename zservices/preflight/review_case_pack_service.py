@@ -1172,6 +1172,10 @@ def generate_review_case_pack_report(
                 rl_step_c_system_review_raw_by_field.get("effective_scores"),
                 field="effective_scores",
             ),
+            "rl_step_c_ranked_symbols_system_review": _summarize_rl_step_c_system_review(
+                rl_step_c_system_review_raw_by_field.get("ranked_symbols"),
+                field="ranked_symbols",
+            ),
             "held_action_same_direction_assist_apply_request": held_action_same_direction_assist_apply_request,
             "analysis_appendix_references": analysis_appendix_references,
             "analysis_appendix_missing": analysis_appendix_missing,

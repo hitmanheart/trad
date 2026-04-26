@@ -1039,7 +1039,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 已验证正向可进入生产候选或已 targeted adopt，但必须人工显式 adopt，不得静默写 registry；
       - 已证伪路线必须写入 `rejected_selector_repair_hypotheses / stock_selector_factor_matrix / STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER`，不得重复作为默认下一候选；
       - `stable` 当前已证伪方向索引：`selector_stable_compounding_consistency_v1` 属于 `label_domain only` 历史假设，权重草案 `5d=0.10 / 10d=0.20 / 20d=0.35 / 60d=0.35` 不得继续作为默认下一候选；`stable_minus_crash_tail_v2` 也已证伪，禁止因其曾是 `formal_preset_trainable_by_default` 而重复运行或包装成待 adopt。
-      - S5/S6 stable 近似标签均已负向，正式 stable 仍读 `stable_compounding_quality_floor_v1`，后续 stable 标签题进入维护/观察，除非先有非同质化新证据；
+      - S5/S6 stable 近似标签均已负向；2026-04-26 S7 已取得 paired-control 材料性正向，并已由人工显式 targeted adopt 到正式 stable；S8 只作保守备选，S9 因 baseline 未成不计业务结论；任何后续 stable 正式切换仍必须先写入实验账本、独立 run_id、结果留痕，并由人工显式触发；
+      - paired-control candidate 在启动重训或 manifest-only adopt 前必须先确认同 `paired_control_run_id` 的 `baseline_shared` 已成功、manifest 可读、quality snapshot 可读且 final score 不为空；否则必须 fail-fast（人话：先挡住没基线的候选，避免像 S9 一样浪费长跑并留下不可比较结果）。
       - paired-control 加速缓存只代表工程效率，不替代 `manifest / frozen quality snapshot / repair history / factor matrix` 的正式证据。
       - 简化推进动作（2026-04-23，北京时间）：正向结果直接推进 `positive_ready_for_production_candidate`；微小正向进入观察；噪音或负向只记录/证伪，不再发明多层 formalize 待办。人话：门禁负责防止坏票进真钱前排，不负责让项目在重复流程里空转。
       - 已接入生产后的读板口径（2026-04-25，北京时间）：若 paired control 正向路线已经能在 `stock_selector_factor_matrix.current_production` 里匹配到当前正式 `label_version_by_trader / feature_scope_by_trader`，`formal_evidence_summary.responsibility_layer_1_capability_handoff` 只能写 `adopted_in_current_production / already_adopted_in_current_production`，不得继续写成 `manual_adopt_positive_manifest_to_production` 或塞进 `selector_repair_production_candidates`。人话：已经上线的好路线进入观察，不要让读板反复提示同一个 adopt。
@@ -1059,7 +1060,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 固定读板：`formal_evidence_summary.responsibility_layer_4_completion`、`trading_plan_brief_last.json.responsibility_layer_4_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_4_completion`。
     - 完成状态：`status=complete_readonly_team_coordination_strict_apply_split`，且 `apply_path=bounded_responsibility_transfer`。
     - 完成含义：Team Gate 已只读承担 `market_env_trader_weight_policy / team_seat_budget / risk_hard_limits` 的团队协调解释职责；这不等于允许正式团队权重或席位行为变化。
-    - 风险边界口径：若 `risk_hard_limits.status=risk_capped`，仍可视为“风险边界已被 Team Gate 读到并纳入只读协调”，不得单独把第 4 层当前阶段完成卡打回未完成；真正继续冻结的，是 `formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false`。只有风险边界缺失、异常或 seat budget/policy 证据本身未就绪，才阻断这张只读完成卡。
+    - 风险边界口径：若 `risk_hard_limits.status=risk_capped`，仍可视为“风险边界已被 Team Gate 读到并纳入只读协调”，不得单独把第 4 层当前阶段完成卡打回未完成；若 seat budget 已给出 `risk_hard_limits.status=unknown` 但同时明确 `permission_mode=normal/capped_reentry*`、`allow_new_buy=true`、`global_risk_blocked=false`，只可视为“只读边界可读但状态需观察”，不得放行真钱权重或席位行为变化。真正继续冻结的，是 `formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false`。只有风险边界缺失、异常、权限摘要不可读、全局风险阻断或 seat budget/policy 证据本身未就绪，才阻断这张只读完成卡。
     - 严格边界：`formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false` 必须保留；正式 Team Gate apply 仍需长窗 compare、promotion / profit_path / Money Gate 软提醒和底层安全门共同复核。
     - 人话：这张卡证明“当前市场该更信谁、谁受席位限制、风险边界在哪里”已经有 Team Gate 承担；但真正改团队权重和真钱订单仍要另走严格门禁。
 

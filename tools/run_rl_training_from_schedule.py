@@ -2299,6 +2299,51 @@ def _update_active_training_task(
     )
 
 
+def _publish_active_training_task_update(
+    *,
+    should_publish: bool,
+    job_key: str,
+    task_id: str,
+    status: str,
+    mode: str,
+    bid: str,
+    traders: list[str],
+    active_traders: list[str],
+    completed_units: int,
+    batch_started_at: float,
+    args: argparse.Namespace,
+    results: dict[str, Any],
+    as_of_date: str,
+    sched_path: Path,
+    out_path: Path,
+    last_event: str,
+    last_event_detail: dict[str, Any] | None = None,
+    effective_max_parallel_traders_override: int | None = None,
+) -> None:
+    _update_active_training_task(
+        should_publish=should_publish,
+        job_key=job_key,
+        task_id=str(task_id),
+        payload=_build_active_training_task_payload(
+            status=status,
+            mode=mode,
+            bid=bid,
+            traders=traders,
+            active_traders=active_traders,
+            completed_units=completed_units,
+            batch_started_at=batch_started_at,
+            args=args,
+            results=results,
+            as_of_date=as_of_date,
+            sched_path=sched_path,
+            out_path=out_path,
+            last_event=last_event,
+            last_event_detail=last_event_detail,
+            effective_max_parallel_traders_override=effective_max_parallel_traders_override,
+        ),
+    )
+
+
 def _derive_training_job_key(*, mode: str) -> str:
     current = str(mode or "").strip().lower()
     if current == "formal":
@@ -3895,27 +3940,25 @@ def main() -> int:
                 last_event_detail: dict[str, Any] | None = None,
                 effective_max_parallel_traders_override: int | None = None,
             ) -> None:
-                _update_active_training_task(
+                _publish_active_training_task_update(
                     should_publish=should_publish_active_training_task,
                     job_key=job_key,
                     task_id=str(bid),
-                    payload=_build_active_training_task_payload(
-                        status=status,
-                        mode=str(mode),
-                        bid=bid,
-                        traders=traders,
-                        active_traders=active_traders,
-                        completed_units=completed_units,
-                        batch_started_at=batch_started_at,
-                        args=args,
-                        results=results,
-                        as_of_date=str(as_of_date),
-                        sched_path=sched_path,
-                        out_path=out_path,
-                        last_event=last_event,
-                        last_event_detail=last_event_detail,
-                        effective_max_parallel_traders_override=effective_max_parallel_traders_override,
-                    ),
+                    status=status,
+                    mode=str(mode),
+                    bid=bid,
+                    traders=traders,
+                    active_traders=active_traders,
+                    completed_units=completed_units,
+                    batch_started_at=batch_started_at,
+                    args=args,
+                    results=results,
+                    as_of_date=str(as_of_date),
+                    sched_path=sched_path,
+                    out_path=out_path,
+                    last_event=last_event,
+                    last_event_detail=last_event_detail,
+                    effective_max_parallel_traders_override=effective_max_parallel_traders_override,
                 )
 
             def _write_results() -> None:

@@ -199,6 +199,7 @@ def _run_label_domain_experiment_retrain(
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(runtime_dir, paired_control_run_id=paired_control_run_id)
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
@@ -238,6 +239,85 @@ def _assert_stable_label_domain_delta(
     assert out["inputs"]["retrain_paired_control_role"] == "stable_label_only_delta"
     assert out["experiment_accounting"]["trader_label_domain_experiment"] == experiment_code
     assert out["paired_control_plan"]["target_traders"] == ["stable"]
+
+
+def _write_paired_control_baseline_record(
+    runtime_dir: Path,
+    *,
+    paired_control_run_id: str,
+    trader_types: tuple[str, ...] = ("stable",),
+) -> None:
+    baseline_manifest_path = (
+        runtime_dir / "stock_selection_lgbm_ranker" / f"2026-04-13_lgbm_ranker_manifest__{paired_control_run_id}.json"
+    )
+    baseline_quality_path = runtime_dir / "stock_selection_quality_history" / f"{paired_control_run_id}__baseline.json"
+    _write_json(baseline_manifest_path, {"as_of_date": "2026-04-13", "models": []})
+    _write_json(
+        baseline_quality_path,
+        {
+            "by_trader": {
+                trader_type: {"topk_quality_by_horizon": {"20d": {"avg_return": 0.01}}}
+                for trader_type in trader_types
+            }
+        },
+    )
+    matrix_path = runtime_dir / "stock_selector_factor_matrix.json"
+    matrix_payload = json.loads(matrix_path.read_text(encoding="utf-8")) if matrix_path.exists() else {}
+    records = list(matrix_payload.get("experiment_records") or []) if isinstance(matrix_payload, dict) else []
+    records = [
+        record
+        for record in records
+        if not (
+            isinstance(record, dict)
+            and str(record.get("paired_control_run_id") or "") == paired_control_run_id
+            and str(record.get("paired_control_role") or "") == "baseline_shared"
+        )
+    ]
+    records.append(
+        {
+            "run_id": f"{paired_control_run_id}__baseline",
+            "paired_control_run_id": paired_control_run_id,
+            "paired_control_role": "baseline_shared",
+            "record_status": "retrained_reference",
+            "manifest_path": baseline_manifest_path.as_posix(),
+            "stock_selection_quality_history_path": baseline_quality_path.as_posix(),
+            "final_score_layer": {"ranking": list(trader_types)},
+        }
+    )
+    _write_json(
+        matrix_path,
+        {
+            **(matrix_payload if isinstance(matrix_payload, dict) else {}),
+            "experiment_records": records,
+        },
+    )
+
+
+def _assert_manual_stable_label_domain_preset(
+    *,
+    tmp_path: Path,
+    monkeypatch,
+    experiment_code: str,
+    paired_control_run_id: str,
+    training_profile_id: str,
+    expected_label_family: str,
+) -> None:
+    from tools.stock_selector_quality_repair_presets import _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
+
+    out, captured = _run_label_domain_experiment_retrain(
+        tmp_path,
+        monkeypatch,
+        experiment_code=experiment_code,
+        paired_control_run_id=paired_control_run_id,
+        training_profile_id=training_profile_id,
+    )
+    _assert_stable_label_domain_delta(
+        out=out,
+        captured=captured,
+        experiment_code=experiment_code,
+        expected_label_family=expected_label_family,
+    )
+    assert "stable" not in _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
 
 
 def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) -> None:
@@ -788,44 +868,70 @@ def test_run_stock_selector_quality_repair_applies_stable_high_certainty_trade_q
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from tools.stock_selector_quality_repair_presets import _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
-
-    out, captured = _run_label_domain_experiment_retrain(
-        tmp_path,
-        monkeypatch,
+    _assert_manual_stable_label_domain_preset(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
         experiment_code="selector_stable_high_certainty_trade_quality_v1",
         paired_control_run_id="pair_demo_selector_s5_001",
         training_profile_id="profile_demo__stable_high_certainty_trade_quality_label",
-    )
-    _assert_stable_label_domain_delta(
-        out=out,
-        captured=captured,
-        experiment_code="selector_stable_high_certainty_trade_quality_v1",
         expected_label_family="stable_high_certainty_trade_quality_v1",
     )
-    assert "stable" not in _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
 
 
 def test_run_stock_selector_quality_repair_applies_stable_positive_rate_return_floor_as_manual_preset(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from tools.stock_selector_quality_repair_presets import _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
-
-    out, captured = _run_label_domain_experiment_retrain(
-        tmp_path,
-        monkeypatch,
+    _assert_manual_stable_label_domain_preset(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
         experiment_code="selector_stable_positive_rate_return_floor_v1",
         paired_control_run_id="pair_demo_selector_s6_001",
         training_profile_id="profile_demo__stable_positive_rate_return_floor",
-    )
-    _assert_stable_label_domain_delta(
-        out=out,
-        captured=captured,
-        experiment_code="selector_stable_positive_rate_return_floor_v1",
         expected_label_family="stable_positive_rate_return_floor_v1",
     )
-    assert "stable" not in _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
+
+
+def test_run_stock_selector_quality_repair_applies_stable_return_first_compounding_as_manual_preset(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    _assert_manual_stable_label_domain_preset(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        experiment_code="selector_stable_return_first_compounding_v1",
+        paired_control_run_id="pair_demo_selector_s7_001",
+        training_profile_id="profile_demo__stable_return_first_compounding",
+        expected_label_family="stable_return_first_compounding_v1",
+    )
+
+
+def test_run_stock_selector_quality_repair_applies_stable_mid_short_return_confirmation_as_manual_preset(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    _assert_manual_stable_label_domain_preset(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        experiment_code="selector_stable_mid_short_return_confirmation_v1",
+        paired_control_run_id="pair_demo_selector_s8_001",
+        training_profile_id="profile_demo__stable_mid_short_return_confirmation",
+        expected_label_family="stable_mid_short_return_confirmation_v1",
+    )
+
+
+def test_run_stock_selector_quality_repair_applies_stable_profit_capture_no_cap_as_manual_preset(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    _assert_manual_stable_label_domain_preset(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        experiment_code="selector_stable_profit_capture_no_cap_v1",
+        paired_control_run_id="pair_demo_selector_s9_001",
+        training_profile_id="profile_demo__stable_profit_capture_no_cap",
+        expected_label_family="stable_profit_capture_no_cap_v1",
+    )
 
 
 def test_run_stock_selector_quality_repair_applies_stable_drawdown_aware_compounding_quality_v2_as_manual_preset(
@@ -1058,6 +1164,26 @@ def test_run_stock_selector_quality_repair_updates_independent_factor_matrix(tmp
         "models": [],
     }
     _write_json(manifest_path, manifest_payload)
+    baseline_manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "2026-04-13_lgbm_ranker_manifest__baseline.json"
+    baseline_quality_path = runtime_dir / "stock_selection_quality_history" / "demo_scope_baseline.json"
+    _write_json(baseline_manifest_path, {"as_of_date": "2026-04-13", "models": []})
+    _write_json(baseline_quality_path, {"by_trader": {"trend": {"topk_quality_by_horizon": {"20d": {"avg_return": 0.01}}}}})
+    _write_json(
+        runtime_dir / "stock_selector_factor_matrix.json",
+        {
+            "experiment_records": [
+                {
+                    "run_id": "baseline_ready",
+                    "paired_control_run_id": "pair_demo_scope_001",
+                    "paired_control_role": "baseline_shared",
+                    "record_status": "retrained_reference",
+                    "manifest_path": baseline_manifest_path.as_posix(),
+                    "stock_selection_quality_history_path": baseline_quality_path.as_posix(),
+                    "final_score_layer": {"ranking": ["trend"]},
+                }
+            ]
+        },
+    )
 
     monkeypatch.setattr(
         repair_tool,
@@ -1473,6 +1599,83 @@ def test_run_stock_selector_quality_repair_failed_retrain_does_not_fallback_to_o
     assert "当前不能 adopt" in out["adopt_readiness"]["headline"]
 
 
+def test_run_stock_selector_quality_repair_blocks_candidate_when_baseline_incomplete(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_json(
+        runtime_dir / "stock_selector_factor_matrix.json",
+        {
+            "experiment_records": [
+                {
+                    "run_id": "baseline_failed",
+                    "paired_control_run_id": "pair_demo_incomplete",
+                    "paired_control_role": "baseline_shared",
+                    "record_status": "training_failed",
+                    "manifest_path": "",
+                    "stock_selection_quality_history_path": "",
+                    "final_score_layer": {"ranking": []},
+                }
+            ]
+        },
+    )
+    called = {"retrain": False}
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        called["retrain"] = True
+        return _successful_retrain_result()
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    out = _run_selector_repair(
+        repair_tool,
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        run_retrain=True,
+        retrain_trader_label_domain_experiment="selector_stable_return_first_compounding_v1",
+        retrain_paired_control_run_id="pair_demo_incomplete",
+    )
+
+    assert called["retrain"] is False
+    assert out["retrain_result"]["success"] is False
+    assert out["retrain_result"]["error"] == "paired_control_baseline_guard_failed"
+    assert out["retrain_result"]["paired_control_baseline_guard"]["blockers"] == [
+        "baseline_training_failed",
+        "baseline_manifest_missing",
+        "baseline_quality_snapshot_missing",
+        "baseline_final_score_missing",
+    ]
+
+
+def test_run_selector_quality_repair_adopt_step_passes_target_trader_types(tmp_path: Path, monkeypatch) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    manifest_path = tmp_path / "manifest.json"
+    _write_json(manifest_path, {"as_of_date": "2026-04-13", "models": []})
+    captured: dict[str, Any] = {}
+
+    def _fake_adopt(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {"success": True, "version_id_after": "selector_targeted"}
+
+    monkeypatch.setattr(repair_tool, "_adopt_manifest", _fake_adopt)
+
+    out = repair_tool._run_selector_quality_repair_adopt_step(
+        manifest_path=manifest_path,
+        retrain_result=None,
+        auto_adopt=True,
+        env_tag="global",
+        note="demo",
+        target_trader_types=["stable"],
+    )
+
+    assert out["version_id_after"] == "selector_targeted"
+    assert captured["target_trader_types"] == ["stable"]
+
+
 def test_build_report_adopt_readiness_returns_not_paired_control_candidate_when_pair_identity_missing() -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
@@ -1581,6 +1784,7 @@ def test_run_stock_selector_quality_repair_passes_retrain_scope(tmp_path: Path, 
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(runtime_dir, paired_control_run_id="pair_demo_001")
 
     captured: dict[str, object] = {}
 
@@ -1629,6 +1833,7 @@ def test_run_stock_selector_quality_repair_passes_per_trader_feature_scope_spec(
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(runtime_dir, paired_control_run_id="pair_demo_001")
 
     captured: dict[str, object] = {}
 
@@ -1744,6 +1949,11 @@ def test_run_stock_selector_quality_repair_merges_paired_control_metadata_withou
     _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
     _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
     _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_l1_001",
+        trader_types=("stable", "trend", "opportunistic", "explorer"),
+    )
 
     captured: dict[str, object] = {}
 
@@ -1882,6 +2092,10 @@ def test_run_stock_selector_quality_repair_forces_non_target_traders_back_to_sha
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_002",
+    )
 
     captured: dict[str, object] = {}
 
@@ -1935,6 +2149,11 @@ def test_run_stock_selector_quality_repair_supports_label_only_delta_roles(tmp_p
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_label_001",
+        trader_types=("explorer",),
+    )
 
     captured: dict[str, object] = {}
 
@@ -1984,6 +2203,11 @@ def test_run_stock_selector_quality_repair_supports_multi_target_label_only_delt
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_mix1_001",
+        trader_types=("stable", "opportunistic"),
+    )
 
     captured: dict[str, object] = {}
 
@@ -2040,6 +2264,11 @@ def test_run_stock_selector_quality_repair_supports_opportunistic_only_factor_de
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_o_scope_001",
+        trader_types=("opportunistic",),
+    )
 
     captured: dict[str, object] = {}
 
@@ -2095,6 +2324,11 @@ def test_run_stock_selector_quality_repair_supports_explorer_only_factor_delta(t
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_e_scope_001",
+        trader_types=("explorer",),
+    )
 
     captured: dict[str, object] = {}
 
@@ -2222,6 +2456,11 @@ def test_run_stock_selector_quality_repair_applies_shared_label_domain_experimen
     _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
     _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
     _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_l1_001",
+        trader_types=("stable", "trend", "opportunistic", "explorer"),
+    )
 
     captured: dict[str, object] = {}
 
@@ -2291,6 +2530,11 @@ def test_run_stock_selector_quality_repair_applies_trader_label_domain_experimen
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_label_e_001",
+        trader_types=("explorer",),
+    )
 
     captured: dict[str, object] = {}
 
@@ -2349,6 +2593,16 @@ def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_pres
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_selector_e_001",
+        trader_types=("explorer",),
+    )
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_selector_o_001",
+        trader_types=("opportunistic",),
+    )
 
     captured_runs: list[dict[str, object]] = []
 
@@ -2428,6 +2682,11 @@ def test_run_stock_selector_quality_repair_applies_research_only_trader_label_do
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(
+        runtime_dir,
+        paired_control_run_id="pair_demo_research_o_001",
+        trader_types=("opportunistic",),
+    )
 
     captured: dict[str, object] = {}
 
@@ -2513,6 +2772,7 @@ def test_run_stock_selector_quality_repair_applies_feature_scope_experiment_pres
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(runtime_dir, paired_control_run_id="pair_demo_fscope_s_001")
 
     captured: dict[str, object] = {}
 

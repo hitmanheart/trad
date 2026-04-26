@@ -78,7 +78,7 @@
     - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
     - 当前正式版本：`lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`
     - 当前正式 `feature_scope_by_trader`：`trend=trend_minus_legacy_noise_keep_core_v1`，`stable / opportunistic / explorer=shared_scope_all_traders`
-    - 当前正式 `label_version_by_trader`：`stable=label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`，`trend=label_v7_industry_neutral_trend_retention_v2_h10`，`opportunistic=label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5`，`explorer=label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`
+    - 当前正式 `label_version_by_trader`：`stable=label_v7_industry_neutral_stable_return_first_compounding_v1_h12`，`trend=label_v7_industry_neutral_trend_retention_v2_h10`，`opportunistic=label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5`，`explorer=label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`
     - 当前证据结论：`stock_behavior` 恢复回来的 3 个股性因子（`amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d`）都没有表现出“全局删除后 4 个 trader 最终赚钱同步变好”的证据
     - 下一阶段方向：继续保持主干共用，但按账本小步增加已验证的 shared scope 或 per-trader scope。
     - 人话：同一版 selector 可以还是同一家族版本，但必须明确写清楚：`stable / trend / opportunistic / explorer` 实际各自吃了哪些因子，不能再默认“四个人同吃一套题”
@@ -110,8 +110,8 @@
     - 当前生产矩阵
       - `stable`
         - 当前职责：偏复利、偏中长稳收益的 selector 个性标签覆盖。
-        - 共享/个性：继承共享 feature scope，个性覆盖 `label_version=label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`
-        - 当前生产模型：`/app/models/stock_selection_lgbm_ranker/stable__selector_quality_repair__moe_train_20260424_014752.pkl`
+        - 共享/个性：继承共享 feature scope，个性覆盖 `label_version=label_v7_industry_neutral_stable_return_first_compounding_v1_h12`
+        - 当前生产模型：`/app/models/stock_selection_lgbm_ranker/stable__selector_quality_repair__lgbm_train_20260426_023300.pkl`
         - 当前 override：`label_version`
         - 当前证据状态：已 adopt 进入生产
       - `trend`
@@ -143,7 +143,7 @@
     - 当前已证伪 / 不再重复路线
       - 详细实验历史统一看：`docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`
       - 当前摘要：`explorer` 旧 `FScope-E`、`opportunistic` 旧 `FScope-O / label_o_tail_guard_007 / selector_opportunistic_front_row_drawdown_guard_v1`、`stable` 多条 S3-S6 近似标签路线均已记录为不 adopt 或不得默认重复。
-      - `stable` 最新摘要：S5 `selector_stable_high_certainty_trade_quality_v1` 与 S6 `selector_stable_positive_rate_return_floor_v1` 都已完成 paired-control 且材料性负向，正式 stable 仍读 `stable_compounding_quality_floor_v1`。
+      - `stable` 最新摘要：S5 `selector_stable_high_certainty_trade_quality_v1` 与 S6 `selector_stable_positive_rate_return_floor_v1` 都已完成 paired-control 且材料性负向；2026-04-26 S7 `selector_stable_return_first_compounding_v1` paired-control 材料性正向，并已人工显式 targeted adopt 到正式 stable，registry 当前 stable 模型为 `/app/models/stock_selection_lgbm_ranker/stable__selector_quality_repair__lgbm_train_20260426_023300.pkl`；S8 小幅/噪音带正向仅作备选，S9 工程未完成不计业务结论。
       - 加速摘要：S6 paired-control 已证明 candidate 可命中 `hit_reencoded`、换票解释可命中 `paired_control_shared_dataset_cache`；该结论只代表工程加速有效，不代表 S6 可 adopt。
       - 人话：版本登记只写“当前版本和关键红线”；不要在这里继续追加每轮选股流水，详细历史进 selector 实验账本。
     - 第 1 层当前业务结论

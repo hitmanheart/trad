@@ -557,95 +557,109 @@ def _build_selector_repair_production_candidates(
 
 _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
     "stable": {
-        "hypothesis_id": "selector_stable_positive_rate_return_floor_v1",
-        "target_failure": "stable_high_certainty_trade_quality_reduced_tail_loss_but_killed_front_row_win_rate_and_return",
+        "hypothesis_id": "selector_stable_return_first_compounding_v1",
+        "target_failure": "stable_s5_s6_risk_constraints_killed_front_row_profitability",
         "intended_behavior": (
-            "prefer high_probability_small_gain trades only when front-row positive_rate and average return do not "
-            "materially deteriorate; keep the loss-tail benefit from S5 but add explicit return floor protection"
+            "prefer stable candidates with real 10d/20d/60d profit potential first, keep only wide loss and drawdown "
+            "guards, and avoid repeating capped-return or over-penalized risk labels"
         ),
-        "proposed_change_kind": "design_only_after_s5_negative_paired_control",
+        "proposed_change_kind": "implemented_manual_batch_after_s5_s6_negative_paired_control",
         "business_reason": (
-            "S5 确实压小了尾部亏损，但把 stable 前排平均收益和胜率一起压坏；"
-            "下一题必须先保证小赚概率和收益地板，再谈低回撤，否则会变成少亏但不赚钱。"
+            "S5/S6 连续说明强收益封顶和强风险约束会把 stable 做成少亏但不赚钱；"
+            "下一组必须先让真实收益重新站到主位，再用宽风险线守住明显破位。"
         ),
         "proposed_label_contract": {
             "contract_status": "formal_preset_trainable",
             "required_dataset_change": "",
-            "return_horizon_weights": {"5d": 0.15, "10d": 0.30, "20d": 0.35, "60d": 0.20},
-            "return_reward_caps": {"5d": 0.035, "10d": 0.060, "20d": 0.100, "60d": 0.160},
-            "drawdown_penalty_weights": {"5d": 0.06, "10d": 0.18, "20d": 0.26, "60d": 0.14},
-            "terminal_loss_penalty_weights": {"5d": 0.10, "10d": 0.18, "20d": 0.25, "60d": 0.18},
+            "return_horizon_weights": {"5d": 0.05, "10d": 0.20, "20d": 0.45, "60d": 0.30},
+            "return_reward_caps": {},
+            "drawdown_penalty_weights": {"20d": 0.18, "60d": 0.18},
+            "terminal_loss_penalty_weights": {"20d": 0.12, "60d": 0.12},
             "hard_risk_guards": {
-                "5d_return_floor": -0.02,
-                "10d_return_floor": -0.015,
-                "20d_return_floor": -0.005,
-                "60d_return_floor": -0.04,
-                "5d_max_drawdown_ceiling": 0.08,
-                "10d_max_drawdown_ceiling": 0.10,
-                "20d_max_drawdown_ceiling": 0.14,
-                "60d_max_drawdown_ceiling": 0.22,
+                "20d_return_floor": -0.03,
+                "60d_return_floor": -0.06,
+                "20d_max_drawdown_ceiling": 0.20,
+                "60d_max_drawdown_ceiling": 0.28,
             },
             "paired_control_gate": {
-                "top10_positive_rate_delta_floor_by_horizon": {"5d": -0.01, "10d": -0.01, "20d": -0.01, "60d": -0.03},
-                "weighted_top10_avg_return_delta_floor": -0.005,
-                "weighted_total_score_delta_floor": -0.002,
+                "top10_positive_rate_delta_floor_by_horizon": {"5d": -0.02, "10d": -0.01, "20d": -0.01, "60d": -0.02},
+                "weighted_top10_avg_return_delta_floor": 0.002,
+                "weighted_total_score_delta_floor": 0.001,
                 "tail_loss_should_not_worsen": True,
             },
             "path_consistency_guards": [
-                "candidate_top10_positive_rate_must_not_deteriorate",
-                "candidate_top10_avg_return_must_not_be_material_negative",
+                "candidate_top10_avg_return_must_improve_materially_or_stop",
+                "candidate_new_top10_returns_must_not_be_negative_across_all_horizons",
                 "tail_loss_improvement_cannot_compensate_for_losing_front_row_profitability",
             ],
         },
+        "paired_control_batch_candidates": [
+            {
+                "hypothesis_id": "selector_stable_return_first_compounding_v1",
+                "paired_control_run_id_hint": "pair_20260426_selector_stable_s7_return_first_compounding_v1",
+                "focus": "收益优先复利，不封顶收益，宽风险线。",
+            },
+            {
+                "hypothesis_id": "selector_stable_mid_short_return_confirmation_v1",
+                "paired_control_run_id_hint": "pair_20260426_selector_stable_s8_mid_short_return_confirmation_v1",
+                "focus": "10d/20d 确认优先，避免只靠 60d 后验。",
+            },
+            {
+                "hypothesis_id": "selector_stable_profit_capture_no_cap_v1",
+                "paired_control_run_id_hint": "pair_20260426_selector_stable_s9_profit_capture_no_cap_v1",
+                "focus": "允许回撤可控的大赢家，不再把真实收益压平。",
+            },
+        ],
         "implementation_prerequisites": [
             "s5_negative_paired_control_recorded",
-            "design_s6_label_contract",
-            "update_or_optimize_symbol_level_top10_diff_before_next_long_review",
-            "paired_control_required_after_s6_implementation",
+            "s6_negative_paired_control_recorded",
+            "ledger_records_non_homogeneous_s7_s8_s9_design",
+            "paired_control_required_before_any_adopt",
         ],
         "research_only_precheck": {"status": "not_started"},
         "formal_preset_precheck": {
-            "status": "blocked_until_new_contract",
-            "evidence_strength": "s5_negative_formal_paired_control",
+            "status": "formal_preset_trainable_by_default",
+            "evidence_strength": "s5_s6_negative_formal_paired_control",
             "headline": (
-                "S5 已完成 formal paired-control，但 stable 前排赚钱能力材料性变差；"
-                "下一步不是重复跑 S5，而是先设计 S6 的收益地板 + 正收益率约束。"
+                "S5/S6 已完成 formal paired-control 且材料性负向；"
+                "下一步只允许跑 S7/S8/S9 非同质化 paired-control，不能重复封顶收益或强压风险。"
             ),
             "dataset_precheck": {
-                "status": "not_required_until_s6_contract_exists",
+                "status": "allowed_by_default",
                 "required_allow_flag": "",
                 "default_block_error": "",
                 "dataset_semantics": (
-                    "S6 暂不需要新数据源；若沿用多周期标签，仍使用 5d/10d/20d/60d future return "
-                    "与 drawdown，但必须先修正 S5 只顾尾部而压坏收益的目标函数。"
+                    "S7/S8/S9 不新增数据源，仍使用 5d/10d/20d/60d future return 与 drawdown；"
+                    "变化点只在 stable 老师题权重和风险线。"
                 ),
             },
             "training_precheck": {
-                "status": "blocked_until_s6_preset_exists",
+                "status": "manual_preset_trainable",
                 "required_allow_flag": "",
                 "default_block_error": "",
                 "training_semantics": (
-                    "当前没有可直接训练的新 stable preset；继续训练 S5 只会重复已知负向证据。"
+                    "当前存在 S7/S8/S9 三个手动 stable preset；只允许 paired-control，不允许自动 adopt。"
                 ),
             },
             "formal_apply_blockers": [
                 "s5_paired_control_material_negative",
-            "s6_paired_control_not_run",
-            "manual_adopt_not_executed_yet",
-            "rollback_manifest_must_remain_available",
+                "s6_paired_control_material_negative",
+                "s7_s8_s9_paired_control_not_run",
+                "manual_adopt_not_executed_yet",
+                "rollback_manifest_must_remain_available",
             ],
             "next_required_evidence": [
-                "s6_contract_explains_how_positive_rate_and_return_floor_are_protected",
-                "s6_paired_control_shows_top10_positive_rate_not_worse",
-                "s6_paired_control_shows_weighted_top10_avg_return_not_material_negative",
+                "at_least_one_s7_s8_s9_pair_has_positive_weighted_top10_avg_return_delta",
+                "candidate_new_top10_symbol_diff_not_negative_across_5d_10d_20d_60d",
+                "non_target_traders_unchanged_or_explicitly_reviewed",
             ],
         },
         "acceptance_checks": [
-            "s6_contract_review_required_before_training",
-            "stable_top10_positive_rate_improves_or_holds",
-            "stable_top10_avg_return_not_materially_worse",
+            "s7_s8_s9_each_use独立_paired_control_run_id",
+            "stable_top10_avg_return_improves_materially",
+            "stable_weighted_total_score_improves_materially",
             "stable_tail_loss_p10_shrinks_or_holds",
-            "stable_weighted_top10_avg_return_not_materially_worse",
+            "stable_positive_rate_not_materially_worse",
             "non_target_traders_unchanged_or_explicitly_reviewed",
         ],
         "stop_conditions": [
@@ -654,7 +668,7 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "positive_rate_worse",
             "avg_loss_when_negative_worse",
             "tail_loss_p10_worse",
-            "large_single_winner_drives_all_improvement",
+            "large_single_winner_drives_all_improvement_without_top10_breadth",
             "drawdown_materially_worse",
         ],
         "forbidden_repeats": [
@@ -665,6 +679,7 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "selector_stable_drawdown_aware_compounding_quality_v2",
             "selector_stable_short_mid_confirmation_floor_v1",
             "selector_stable_high_certainty_trade_quality_v1",
+            "selector_stable_positive_rate_return_floor_v1",
         ],
         "implementation_status": "implemented_manual_preset_pending_paired_control",
         "paired_control_training_allowed": True,
@@ -906,6 +921,11 @@ def _build_selector_repair_next_hypotheses(
                     str(item)
                     for item in (template.get("implementation_prerequisites") or [])
                     if str(item or "").strip()
+                ],
+                "paired_control_batch_candidates": [
+                    dict(item)
+                    for item in (template.get("paired_control_batch_candidates") or [])
+                    if isinstance(item, dict)
                 ],
                 "research_only_precheck": (
                     dict(template.get("research_only_precheck") or {})
@@ -2708,6 +2728,10 @@ def build_responsibility_layer_4_completion_summary(
     seat_apply_mode = str(team_gate.get("seat_apply_mode_effective") or "")
     performance_evidence_status = str(team_gate.get("performance_evidence_status") or "")
     risk_hard_limits_status = str(team_gate.get("risk_hard_limits_status") or "")
+    risk_hard_limits_permission_mode = str(team_gate.get("risk_hard_limits_permission_mode") or "")
+    risk_hard_limits_global_risk_blocked = bool(team_gate.get("risk_hard_limits_global_risk_blocked"))
+    risk_hard_limits_allow_new_buy = team_gate.get("risk_hard_limits_allow_new_buy")
+    risk_hard_limits_readable = bool(team_gate.get("risk_hard_limits_readable"))
     policy_environment_count = int(team_gate.get("policy_environment_count") or 0)
     seat_count = int(team_gate.get("seat_count") or 0)
     active_seat_count = int(team_gate.get("active_seat_count") or 0)
@@ -2728,7 +2752,14 @@ def build_responsibility_layer_4_completion_summary(
         blockers.append("team_seat_budget_not_ready")
     if seat_count <= 0:
         blockers.append("team_seat_budget_seats_missing")
-    if risk_hard_limits_status and risk_hard_limits_status not in {"ok", "pass", "success", "risk_capped"}:
+    risk_hard_limits_readonly_usable = risk_hard_limits_status in {"ok", "pass", "success", "risk_capped"} or (
+        risk_hard_limits_status == "unknown"
+        and risk_hard_limits_readable
+        and risk_hard_limits_permission_mode in {"normal", "capped_reentry", "capped_reentry_l1", "capped_reentry_l2"}
+        and bool(risk_hard_limits_allow_new_buy)
+        and not risk_hard_limits_global_risk_blocked
+    )
+    if risk_hard_limits_status and not risk_hard_limits_readonly_usable:
         blockers.append("risk_hard_limits_not_ok")
 
     soft_warnings: list[str] = []
@@ -2738,6 +2769,10 @@ def build_responsibility_layer_4_completion_summary(
         soft_warnings.append(f"performance_evidence_status={performance_evidence_status}")
     if risk_hard_limits_status == "risk_capped":
         soft_warnings.append("risk_hard_limits_status=risk_capped")
+    if risk_hard_limits_status == "unknown" and risk_hard_limits_readonly_usable:
+        soft_warnings.append(
+            f"risk_hard_limits_status=unknown_permission_mode={risk_hard_limits_permission_mode}"
+        )
     if frozen_seat_count > 0:
         soft_warnings.append(f"frozen_seat_count={frozen_seat_count}")
     if len(policy_trader_types) and len(policy_trader_types) < 4:
@@ -2775,6 +2810,10 @@ def build_responsibility_layer_4_completion_summary(
         "frozen_seat_count": frozen_seat_count,
         "performance_evidence_status": performance_evidence_status,
         "risk_hard_limits_status": risk_hard_limits_status,
+        "risk_hard_limits_permission_mode": risk_hard_limits_permission_mode,
+        "risk_hard_limits_global_risk_blocked": risk_hard_limits_global_risk_blocked,
+        "risk_hard_limits_allow_new_buy": bool(risk_hard_limits_allow_new_buy),
+        "risk_hard_limits_readable": risk_hard_limits_readable,
         "behavior_delta_scope": (
             "readonly_team_weight_policy_seat_budget_coordination_only;"
             "formal_team_weight_apply_and_seat_budget_behavior_change_stay_strict"
@@ -3210,6 +3249,11 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
         if isinstance(seat_budget.get("evidence_source_summary"), dict)
         else {}
     )
+    risk_hard_limits_summary = (
+        evidence_sources.get("risk_hard_limits")
+        if isinstance(evidence_sources.get("risk_hard_limits"), dict)
+        else {}
+    )
     change_reasons = (
         seat_budget.get("change_reason_summary")
         if isinstance(seat_budget.get("change_reason_summary"), dict)
@@ -3236,11 +3280,11 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
         "limited_seat_count": int(change_reasons.get("limited_seat_count") or 0),
         "active_seat_count": int(change_reasons.get("active_seat_count") or 0),
         "performance_evidence_status": str(performance_evidence.get("status") or ""),
-        "risk_hard_limits_status": str(
-            ((evidence_sources.get("risk_hard_limits") or {}).get("status") or "")
-            if isinstance(evidence_sources.get("risk_hard_limits"), dict)
-            else ""
-        ),
+        "risk_hard_limits_status": str(risk_hard_limits_summary.get("status") or ""),
+        "risk_hard_limits_permission_mode": str(risk_hard_limits_summary.get("permission_mode") or ""),
+        "risk_hard_limits_global_risk_blocked": bool(risk_hard_limits_summary.get("global_risk_blocked")),
+        "risk_hard_limits_allow_new_buy": bool(risk_hard_limits_summary.get("allow_new_buy")),
+        "risk_hard_limits_readable": bool(risk_hard_limits_summary),
     }
 
 

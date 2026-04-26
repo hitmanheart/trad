@@ -76,7 +76,7 @@
   - 当前职责：`opportunistic` 个性标签版本。
   - 标签改动：按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重定义收益与回撤惩罚。
   - 业务解释：保留短中期弹性，但避免把 20d/60d 深回撤或终点大亏的高波动票推到真钱前排。
-  - 当前状态：已有同窗口 paired control 强正向，已通过 targeted adopt 接入 `opportunistic` 生产；当前正式状态下 `stable` 已切到 `stable_compounding_quality_floor_v1` 个性标签版本，`explorer` 已切到 `explorer_repair_horizon_confirmation_v1` 个性标签版本，`trend` 保持既有配置。
+  - 当前状态：已有同窗口 paired control 强正向，已通过 targeted adopt 接入 `opportunistic` 生产；当前正式状态下 `stable` 已切到 S7 `stable_return_first_compounding_v1` 个性标签版本，`explorer` 已切到 `explorer_repair_horizon_confirmation_v1` 个性标签版本，`trend` 保持既有配置。
   - 当前正式版本：`lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`。
   - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`。
   - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_081520.json`。
@@ -109,8 +109,11 @@
 | `selector_stable_compounding_consistency_v1` | 2026-04-23 | `stable` 中长复利一致性标签 | 无 | 无 | `stable`：`delta_weighted_top10_avg_return=-0.0259`、`delta_weighted_total_score=+0.0094`；新增票 `20d=-0.0058 / 60d=+0.0505` 弱于被挤出票 `20d=+0.0210 / 60d=+0.0759` | `rejected_do_not_adopt` | 不 adopt；不得重复跑同 preset |
 | `selector_stable_drawdown_aware_compounding_quality_v2` | 2026-04-24 | `stable` 回撤感知复利质量复测 | 无 | 混合信号：综合分改善 | `stable`：加权 top10 `0.0581 -> 0.0545`，delta=`-0.0036`；5d/10d/20d 前排收益变差，仅 60d 与回撤侧改善 | `mixed_negative_do_not_adopt` | 不 adopt；视为复测证据，不新增正式标签 |
 | `selector_stable_short_mid_confirmation_floor_v1` | 2026-04-25 | `stable` 短中期确认地板标签 | 无 | 无 | 未作为最终默认候选继续推进；被后续 S5/S6 语义替代，旧设计不得再占用下一轮默认训练入口 | `superseded_do_not_repeat_as_default` | 保留为历史设计/工程候选，不再作为默认下一候选 |
-| `pair_20260425_selector_stable_s5_high_certainty_v1` | 2026-04-25 | `stable` 高确定性交易质量标签 | 无 | 无 | `stable`：加权 top10 `0.0405 -> -0.0121`，综合分 `0.0020 -> -0.0053`，top10 正收益率在 5d/10d/20d/60d 均下降 | `rejected_do_not_adopt`：少亏但不赚钱，未做成高确定性小赚 | 不 adopt；不再作为默认下一候选；正式 stable 继续读 `stable_compounding_quality_floor_v1` |
+| `pair_20260425_selector_stable_s5_high_certainty_v1` | 2026-04-25 | `stable` 高确定性交易质量标签 | 无 | 无 | `stable`：加权 top10 `0.0405 -> -0.0121`，综合分 `0.0020 -> -0.0053`，top10 正收益率在 5d/10d/20d/60d 均下降 | `rejected_do_not_adopt`：少亏但不赚钱，未做成高确定性小赚 | 不 adopt；不再作为默认下一候选；该结论仍有效，正式 stable 后续已由 S7 替换 |
 | `pair_20260425_selector_stable_s6_positive_rate_return_floor_v1` | 2026-04-25 | `stable` 正收益率 + 收益地板 + 风险约束标签 | 无 | 无 | `stable`：加权 top10 `0.0716 -> -0.0280`，综合分 `0.0113 -> -0.0134`；新增前排票 5d/10d/20d/60d 平均收益均为负 | `rejected_do_not_adopt`：把 baseline 赚钱票换成弱票；加速链路有效但不是 adopt 证据 | 不 adopt；不再作为默认下一候选；后续 stable 标签题进入维护/观察，除非先有非同质化新证据 |
+| `pair_20260426_selector_stable_s7_return_first_compounding_v1` | 2026-04-26 | `stable` 收益优先复利标签，取消 S5/S6 收益封顶并降低风险惩罚 | `stable`：加权 top10 `0.0726 -> 0.2029`，delta=`+0.1303`；综合分 `0.0115 -> 0.0783`，delta=`+0.0669` | 无 | 风险代价：新增票 5d/10d 平均收益弱于被挤出票，20d/60d 明显更强；5d/10d/20d 最大回撤略变深，60d 回撤略改善 | `targeted_adopted`：已人工显式 targeted adopt 到正式 `stable`，只替换 stable，非目标 trader 继承 adopt 前生产模型 | 已 adopt；下一步看 post-adopt stock_selection / promotion_evidence 是否读到新 registry，replay 仍只是可选降风险复核，不是硬前置 |
+| `pair_20260426_selector_stable_s8_mid_short_return_confirmation_v1` | 2026-04-26 | `stable` 10d/20d 中短期确认标签 | `stable`：综合分 `0.0115 -> 0.0189`，delta=`+0.0074` | 加权 top10 `0.0726 -> 0.0740`，delta=`+0.0013`，属于噪音带 | 无 | `observe_not_primary_candidate`：换票后 5d/20d 小幅更好、10d/60d 小幅更弱，但回撤全周期变浅 | 不 adopt；可作为保守备选或 S7 风险对照，不作为第一候选 |
+| `pair_20260426_selector_stable_s9_profit_capture_no_cap_v1` | 2026-04-26 | `stable` 不封顶收益捕获标签 | 无 | 无 | 本轮没有形成有效 paired-control：baseline 首次 `shared_dataset_build_incomplete`，补跑 `stock_behavior_preflight_failed`，candidate 报 `paired_control_baseline_missing` | `engineering_incomplete_not_business_negative`：不能把它记成参数证伪 | 暂停 S9；等数据 preflight 恢复后如仍需要，再用新独立 run_id 重跑 |
 | `pair_20260423_selector_explorer_repair_horizon_confirmation_v1_priority_repair` | 2026-04-23 | `explorer` 多周期修复确认标签 | `explorer`：加权 top10 `-0.0650 -> +0.1129`，综合分 `-0.0163 -> +0.0520`，两项都属材料性正向 | `stable / trend / opportunistic` 保持 adopt 前生产模型与配置 | 无 | `per_trader_label_version`：纳入 `explorer` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `explorer`，保留其他 trader 生产模型 |
 | `pair_20260423_fscope_s_priority_repair` | 2026-04-23 | `FScope-S`: `stable` 排除 `crash_tail_ratio_20d` | 无 | 无 | `stable`：加权 top10 `+0.0414 -> -0.1101`，综合分 `+0.0075 -> -0.0296`，且两项都属材料性负向 | `rejected_do_not_adopt`：修复数据完整性并锁同窗口后，正式证伪 | 不 adopt；不再重复跑同 preset；下一步改做更贴合 `stable` 复利/稳回撤的标签假设 |
 
@@ -174,6 +177,15 @@
 - `selector_stable_compounding_consistency_v1` 已完成 paired control 且证明会把 `stable` 前排几乎整排换成更弱的票；除非先改收益地板语义或标签结构，否则不得重复跑同 preset。
 - `selector_stable_high_certainty_trade_quality_v1` 已完成 paired control 且证明会降低 stable 前排赚钱概率和平均收益；不得继续作为默认下一候选。
 - `selector_stable_positive_rate_return_floor_v1` 已完成 paired control 且证明会把 baseline 赚钱票换成弱票；不得继续作为默认下一候选。加速命中只能证明工程效率改善，不能抵消业务负向。
+- `selector_stable_return_first_compounding_v1` 已取得材料性正向，并已人工显式 targeted adopt 到正式 `stable`；本次只替换 `stable`，非目标 trader 继续继承 adopt 前生产模型。若人工担心 5d/10d 早期风险，可选补隔离 replay（回放，人话：用历史计划模拟真实交易结果），但 replay 不是 paired-control 正向后的硬前置。
+- `selector_stable_mid_short_return_confirmation_v1` 只作为 S7 的保守风险对照；因加权 top10 改善接近噪音，不应优先 adopt。
+- `selector_stable_profit_capture_no_cap_v1` 当前是工程未完成，不是业务证伪；未补出有效 baseline 前，不得参与方案排序。
+- paired-control baseline 保护已补：candidate 重训或 manifest-only adopt 前会检查同组 `baseline_shared` 是否成功、manifest/quality 是否可读、final score 是否为空；不满足则 fail-fast，不再让候选在缺基线时继续消耗长跑资源。
+- `stable` 下一组只允许跑非同质化 paired-control：
+  - `selector_stable_return_first_compounding_v1`：收益优先复利标签，取消 S5/S6 的收益封顶，降低回撤 / 终点亏损惩罚，只阻断明显亏损或深回撤路径。
+  - `selector_stable_mid_short_return_confirmation_v1`：中短期确认标签，把 10d/20d 放在主位，避免只靠 60d 后验好看但短中期已经走弱的票。
+  - `selector_stable_profit_capture_no_cap_v1`：不封顶收益捕获标签，允许回撤可控的大赢家胜过过度平滑的小收益票。
+  - 验收：三组必须各自使用独立 `paired_control_run_id`，跑完记录 baseline / candidate manifest、`weighted_top10_avg_return`、`weighted_total_score`、top10 正收益率、换票诊断；任何一组负向不得拿“更安全”包装成赚钱改善。
 - `FScope-O / FScope-E` 的“直接删 `amplitude_mean_20d`”已被 paired control 证伪，后续不再重复跑同 preset；除非先出现新的反证，否则默认转去对应 `label_domain` 实验。
 - `label_e_repair_tail_guard_008 / label_o_tail_guard_007` 已被当前 paired control 证实不能直接 adopt；除非先改假设或补更强反证，否则不得把它们继续当“下一条轻量修法”重复跑。
 - `selector_opportunistic_executable_quality_breakout_v1` 已被当前 paired control 证实不能直接 adopt；除非先补强反证，否则不得重复作为 `opportunistic` 下一假设。

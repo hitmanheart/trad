@@ -722,32 +722,30 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
     assert review["review_status"] == "negative"
     assert review["adoption_recommendation"] == "do_not_adopt"
     assert hypothesis["trader_type"] == "stable"
-    assert hypothesis["hypothesis_id"] == "selector_stable_positive_rate_return_floor_v1"
-    assert hypothesis["proposed_change_kind"] == "design_only_after_s5_negative_paired_control"
+    assert hypothesis["hypothesis_id"] == "selector_stable_return_first_compounding_v1"
+    assert hypothesis["proposed_change_kind"] == "implemented_manual_batch_after_s5_s6_negative_paired_control"
     assert hypothesis["implementation_status"] == "implemented_manual_preset_pending_paired_control"
-    assert hypothesis["formal_preset_precheck"]["status"] == "blocked_until_new_contract"
-    assert hypothesis["formal_preset_precheck"]["evidence_strength"] == "s5_negative_formal_paired_control"
+    assert hypothesis["formal_preset_precheck"]["status"] == "formal_preset_trainable_by_default"
+    assert hypothesis["formal_preset_precheck"]["evidence_strength"] == "s5_s6_negative_formal_paired_control"
     assert hypothesis["paired_control_training_allowed"] is True
     assert hypothesis["research_execution_entry_ready"] is True
     assert hypothesis["proposed_label_contract"]["contract_status"] == "formal_preset_trainable"
     assert hypothesis["proposed_label_contract"]["return_horizon_weights"] == {
-        "5d": 0.15,
-        "10d": 0.30,
-        "20d": 0.35,
-        "60d": 0.20,
+        "5d": 0.05,
+        "10d": 0.20,
+        "20d": 0.45,
+        "60d": 0.30,
     }
-    assert hypothesis["proposed_label_contract"]["return_reward_caps"] == {
-        "5d": 0.035,
-        "10d": 0.060,
-        "20d": 0.100,
-        "60d": 0.160,
-    }
-    assert hypothesis["proposed_label_contract"]["paired_control_gate"]["weighted_top10_avg_return_delta_floor"] == -0.005
+    assert hypothesis["proposed_label_contract"]["return_reward_caps"] == {}
+    assert hypothesis["proposed_label_contract"]["paired_control_gate"]["weighted_top10_avg_return_delta_floor"] == 0.002
+    assert len(hypothesis["paired_control_batch_candidates"]) == 3
+    assert hypothesis["paired_control_batch_candidates"][1]["hypothesis_id"] == "selector_stable_mid_short_return_confirmation_v1"
     assert "stable_minus_crash_tail_v2" in hypothesis["forbidden_repeats"]
     assert "selector_stable_compounding_consistency_v1" in hypothesis["forbidden_repeats"]
     assert "selector_stable_drawdown_aware_compounding_quality_v2" in hypothesis["forbidden_repeats"]
     assert "selector_stable_short_mid_confirmation_floor_v1" in hypothesis["forbidden_repeats"]
     assert "selector_stable_high_certainty_trade_quality_v1" in hypothesis["forbidden_repeats"]
+    assert "selector_stable_positive_rate_return_floor_v1" in hypothesis["forbidden_repeats"]
 
 
 def test_build_responsibility_layer_1_capability_handoff_surfaces_explorer_new_multi_horizon_hypothesis() -> None:
@@ -1097,6 +1095,37 @@ def test_build_responsibility_layer_4_completion_accepts_risk_capped_for_readonl
     assert out["blockers"] == []
     assert "risk_hard_limits_status=risk_capped" in out["soft_warnings"]
     assert "frozen_seat_count=4" in out["soft_warnings"]
+
+
+def test_build_responsibility_layer_4_completion_accepts_readable_unknown_normal_risk_for_readonly_stage() -> None:
+    out = build_responsibility_layer_4_completion_summary(
+        team_gate_context={
+            "policy_status": "ok",
+            "policy_environment_count": 4,
+            "policy_trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "environment": "low_volatility",
+            "risk_level": "medium",
+            "seat_budget_status": "success",
+            "seat_apply_mode_effective": "preview",
+            "seat_count": 4,
+            "active_seat_count": 0,
+            "limited_seat_count": 4,
+            "frozen_seat_count": 0,
+            "performance_evidence_status": "ok",
+            "risk_hard_limits_status": "unknown",
+            "risk_hard_limits_permission_mode": "normal",
+            "risk_hard_limits_global_risk_blocked": False,
+            "risk_hard_limits_allow_new_buy": True,
+            "risk_hard_limits_readable": True,
+        },
+    )
+
+    assert out["status"] == "complete_readonly_team_coordination_strict_apply_split"
+    assert out["team_gate_coordination_review_ready"] is True
+    assert out["formal_team_weight_change_allowed"] is False
+    assert out["formal_seat_budget_behavior_change_allowed"] is False
+    assert out["blockers"] == []
+    assert "risk_hard_limits_status=unknown_permission_mode=normal" in out["soft_warnings"]
 
 
 def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_readonly() -> None:

@@ -331,6 +331,9 @@ MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
         "stable_short_mid_confirmation_floor_v1",
         "stable_high_certainty_trade_quality_v1",
         "stable_positive_rate_return_floor_v1",
+        "stable_return_first_compounding_v1",
+        "stable_mid_short_return_confirmation_v1",
+        "stable_profit_capture_no_cap_v1",
     }
 )
 
@@ -343,6 +346,9 @@ FORMAL_MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
         "stable_short_mid_confirmation_floor_v1",
         "stable_high_certainty_trade_quality_v1",
         "stable_positive_rate_return_floor_v1",
+        "stable_return_first_compounding_v1",
+        "stable_mid_short_return_confirmation_v1",
+        "stable_profit_capture_no_cap_v1",
     }
 )
 
@@ -435,6 +441,45 @@ MULTI_HORIZON_RANKER_LABEL_DEFAULTS: dict[str, dict[str, Any]] = {
             "10d_max_drawdown_ceiling": 0.10,
             "20d_max_drawdown_ceiling": 0.14,
             "60d_max_drawdown_ceiling": 0.22,
+        },
+    },
+    "stable_return_first_compounding_v1": {
+        "return_horizon_weights": {"5d": 0.05, "10d": 0.20, "20d": 0.45, "60d": 0.30},
+        "drawdown_penalty_weights": {"20d": 0.18, "60d": 0.18},
+        "terminal_loss_penalty_weights": {"20d": 0.12, "60d": 0.12},
+        "hard_risk_guards": {
+            "20d_return_floor": -0.03,
+            "60d_return_floor": -0.06,
+            "20d_max_drawdown_ceiling": 0.20,
+            "60d_max_drawdown_ceiling": 0.28,
+        },
+    },
+    "stable_mid_short_return_confirmation_v1": {
+        "return_horizon_weights": {"5d": 0.08, "10d": 0.32, "20d": 0.40, "60d": 0.20},
+        "drawdown_penalty_weights": {"10d": 0.08, "20d": 0.16, "60d": 0.10},
+        "terminal_loss_penalty_weights": {"10d": 0.08, "20d": 0.12, "60d": 0.08},
+        "hard_risk_guards": {
+            "10d_return_floor": -0.025,
+            "20d_return_floor": -0.02,
+            "60d_return_floor": -0.07,
+            "10d_max_drawdown_ceiling": 0.14,
+            "20d_max_drawdown_ceiling": 0.18,
+            "60d_max_drawdown_ceiling": 0.28,
+        },
+    },
+    "stable_profit_capture_no_cap_v1": {
+        "return_horizon_weights": {"5d": 0.15, "10d": 0.25, "20d": 0.40, "60d": 0.20},
+        "drawdown_penalty_weights": {"5d": 0.03, "10d": 0.08, "20d": 0.13, "60d": 0.06},
+        "terminal_loss_penalty_weights": {"5d": 0.04, "10d": 0.07, "20d": 0.10, "60d": 0.06},
+        "hard_risk_guards": {
+            "5d_return_floor": -0.04,
+            "10d_return_floor": -0.035,
+            "20d_return_floor": -0.03,
+            "60d_return_floor": -0.08,
+            "5d_max_drawdown_ceiling": 0.12,
+            "10d_max_drawdown_ceiling": 0.16,
+            "20d_max_drawdown_ceiling": 0.22,
+            "60d_max_drawdown_ceiling": 0.32,
         },
     },
 }

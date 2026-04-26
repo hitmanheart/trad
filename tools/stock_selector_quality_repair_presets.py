@@ -365,6 +365,39 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
             "当前只是手动 paired-control 实验入口，不改变 stable 默认 priority，也不直接 adopt。"
         ),
     ),
+    "selector_stable_return_first_compounding_v1": _build_trader_label_domain_experiment_preset(
+        paired_control_role="stable_label_only_delta",
+        trader_type="stable",
+        trader_overrides={"label_family": "stable_return_first_compounding_v1"},
+        sample_time_decay_half_life_days=84,
+        experiment_note=(
+            "Selector-Hyp-S7: stable 改用 return_first_compounding 多周期标签，"
+            "取消 S5/S6 的收益封顶，降低回撤与终点亏损惩罚，只用硬线挡明显亏损或深回撤路径；"
+            "当前只是手动 paired-control 实验入口，不改变 stable 默认 priority，也不直接 adopt。"
+        ),
+    ),
+    "selector_stable_mid_short_return_confirmation_v1": _build_trader_label_domain_experiment_preset(
+        paired_control_role="stable_label_only_delta",
+        trader_type="stable",
+        trader_overrides={"label_family": "stable_mid_short_return_confirmation_v1"},
+        sample_time_decay_half_life_days=84,
+        experiment_note=(
+            "Selector-Hyp-S8: stable 改用 mid_short_return_confirmation 多周期标签，"
+            "把 10d/20d 真实收益确认放在主位，避免只靠 60d 后验好看但短中期已走弱的票；"
+            "当前只是手动 paired-control 实验入口，不改变 stable 默认 priority，也不直接 adopt。"
+        ),
+    ),
+    "selector_stable_profit_capture_no_cap_v1": _build_trader_label_domain_experiment_preset(
+        paired_control_role="stable_label_only_delta",
+        trader_type="stable",
+        trader_overrides={"label_family": "stable_profit_capture_no_cap_v1"},
+        sample_time_decay_half_life_days=84,
+        experiment_note=(
+            "Selector-Hyp-S9: stable 改用 profit_capture_no_cap 多周期标签，"
+            "允许回撤可控的大赢家胜过过度平滑的小收益票，同时用宽硬线挡真实破位路径；"
+            "当前只是手动 paired-control 实验入口，不改变 stable 默认 priority，也不直接 adopt。"
+        ),
+    ),
 }
 RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
     "selector_opportunistic_style_horizon_weighting_v1": _build_trader_label_domain_experiment_preset(

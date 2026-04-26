@@ -3,20 +3,20 @@
 文件职责：在不破坏当前正式主链的前提下，固化“现有机制去重与根因前置复核 + Bayes/Kelly 扩展 + 监督学习增强 + Team Gate 证据化 + 自动调参研究辅助 + RL 减负迁移动线 + RL 职责收口评估”的统一实施方案，并把 `123RL.txt`、`123炒股思路.docx` 第 3–6 章、`112233.txt` 的有效结论收口到一份防脑裂主方案中。
 创建日期：2026-04-15
 最近修订：2026-04-25
-状态：🟢 当前阶段收口（RL 五层当前阶段只读职责迁移已完成；正式资金行为、Team Gate 权重、held H3 override 与 RL 主线变更仍全部冻结）
+状态：🟡 当前阶段只读边界收口（五层承接地基可读；真实 RL 减负仍未完成，正式资金行为、Team Gate 权重、held H3 override、RL 输入删除与 RL 主线变更仍全部冻结）
 
 # fix-jiaqiang-1：交易能力增强与职责收口统一方案
 
 ## 状态说明（当前有效）
 
-- 最新收口结论（2026-04-25，北京时间）
-  - 我们想做什么：把本阶段主线固定为 `fix-jiaqiang-1` 的 RL 职责五层迁移收口，而不是继续围绕 stable selector 近似标签空转。
-  - 为什么要做：五层迁移解决的是“RL 不再背所有最终裁决职责”；如果把每个真钱弱点都硬绑成迁移前置，项目会长期卡在选股或 Team Gate 调参里，反而耽误真正能赚钱的主链边界清理。
-  - 做完如何判断：`formal_evidence_summary.responsibility_layers_completion_overview.status=complete_all_five_layers_current_phase_readonly_overview`、`completed_layer_count=5`、`all_layers_current_phase_completed=true`，同时 `formal_behavior_change_allowed=false`。
+- 最新收口结论（2026-04-26，北京时间）
+  - 我们想做什么：把本阶段主线固定为 `fix-jiaqiang-1` 的 RL 职责五层边界与承接地基收口，而不是把只读读板误报成真实 RL 减负完成。
+  - 为什么要做：真实减负必须同时看到“新模块接住职责、RL 少读输入、RL 少背输出”；如果只因为五层读板齐备就说 RL 已经减负，后续亏钱时仍分不清是选股、Team Gate、posterior 还是 RL 局部动作在拖累。
+  - 做完如何判断：`formal_evidence_summary.responsibility_layers_completion_overview.status=complete_all_five_layers_current_phase_readonly_overview` 只能代表五层当前阶段只读边界齐备；同时必须继续看到 `formal_behavior_change_allowed=false`、`rl_overall_burden_reduction_claim_allowed=false`、Step C 三字段 `ready_for_formal_deletion=false`，才说明“只读收口完成但真实减负未完成”。
   - 当前证据链：freshness 已对齐 registry current，`offline_eval.stale_plan_inputs=false`；`profitability_gate.status=fail` 与 `promotion_recommendation_blocked` 仍只阻断正式资金行为，不推翻五层只读职责迁移完成。
   - 当前真钱弱点：主导损耗仍是 `upstream_selection_loss + team_gate_loss`；`execution_constraint_loss=0` 本轮仅继续观察。
   - 当前红线：不得改正式订单、正式仓位、正式 Team Gate 权重、正式 held 主裁决、RL reward / observation / serving 输入；`stable_exit_protection_semantics_v1` 继续保持 `research_positive / evidence_chain_blocked_upstream / research_only`。
-  - 下一步建议：推荐方案（最省心）是做收尾检查、红线守护和必要的文档/读板一致性验证；备选方案（更强但更复杂）是把 `upstream_selection_loss / team_gate_loss` 单独立项为真钱能力增强，不再作为本阶段五层迁移收口硬前置。
+  - 下一步建议：推荐方案（最省心）是先修正“只读完成 ≠ 真实减负完成”的文档与读板口径，再从 `selection_scores_raw` 做 Step C 零行为输入瘦身；备选方案（更强但更复杂）是逐层准备正式放权证据，但不得一次性宣称 RL 五层整体正式放权。
   - 历史阶段锚点（供阶段 6 文档守卫识别，不代表最新状态）：状态：🟡 活跃方案（阶段 0–5 已完成；阶段 6 文档/边界/审批卡已完成但正式行为阻断；阶段 7 门槛/契约已完成但正式收口未做）
 
 - 本轮修订结论
@@ -5221,7 +5221,7 @@
     - Step C 边界：`rl_step_c_next_apply_candidate.field=selection_scores_raw`，`ready_for_formal_deletion=false`，不得删除 `selection_scores_raw / effective_scores / ranked_symbols` 等正式 RL serving 输入；
     - 业务结论：本轮已经解除第 1 层 stale_plan_inputs 硬缺口，五层“当前阶段只读职责迁移”可以收口；但真钱主链仍不允许正式资金放权、Team Gate 调权、held H3 override 或 RL 主线变更；
     - 下一步建议：推荐方案（最省心）是把 `fix-jiaqiang-1` 下一节改成“五层矩阵当前阶段收口 + 保留红线”，不再继续围绕 stable selector 造新标签；备选方案（更强但更复杂）是单独立项 Team Gate / upstream_selection_loss 钱效修复，但不能作为五层只读迁移完成的硬前置。
-  - 五层矩阵当前阶段收口卡（2026-04-25，北京时间）：
+  - 五层矩阵当前阶段只读边界收口卡（2026-04-25，北京时间，2026-04-26 口径纠偏）：
     - 我们想做什么：把 `fix-jiaqiang-1` 从 stable selector 连续试验收回到 RL 职责五层迁移矩阵，明确“当前阶段完成”和“正式放权未完成”的边界；
     - 为什么要做：职责迁移解决的是“RL 不再背上所有最终裁决职责”，不是要求每条真钱能力都马上变强；如果把真钱优化当作五层迁移硬门，会导致项目长期卡在选股/Team Gate 调参里；
     - 做完如何判断：读 `formal_evidence_summary.responsibility_layers_completion_overview`、`trading_plan_brief_last.json`、`review_case_pack_last.json.governance_summary`，应看到 5 层当前阶段均完成，同时所有正式行为红线仍为 false；
@@ -5236,7 +5236,7 @@
     - 主导真钱弱点：当前仍是 `upstream_selection_loss + team_gate_loss`；执行约束本轮 `execution_constraint_loss=0`，只继续观察；
     - 对 stable selector 的处理：S5/S6 已证伪，后续不再把“继续造 stable 近似标签”作为主线默认下一步；若将来重启 stable，必须先有非同质化证据；
     - 对 `stable_exit_protection_semantics_v1` 的处理：继续保持 `research_positive / evidence_chain_blocked_upstream / research_only`，不得写成 `do_not_adopt`，也不得升格为第 5 层正式 held 主裁决；
-    - 推荐方案（最省心）：把本阶段标为“RL 五层当前阶段只读职责迁移完成，正式行为放权未完成”，下一步转入收尾检查、红线守护和必要的真钱弱点独立立项；
+    - 推荐方案（最省心）：把本阶段标为“五层当前阶段只读边界与承接地基完成，真实 RL 减负未完成”，下一步转入 Step C 输入瘦身、红线守护和必要的真钱弱点独立立项；
     - 备选方案（更强但更复杂）：单独开启 `upstream_selection_loss / team_gate_loss` 钱效修复项目，但它属于赚钱能力增强，不再作为本阶段 RL 五层职责迁移收口的硬前置；
     - 停止条件：若下一步要改订单、仓位、Team Gate 权重、held H3 override、RL reward / observation / serving 输入，必须另立正式行为变更任务并重新跑对应 Money Gate（真钱门禁，人话：影响资金动作前必须证明不会伤钱）。
   - 五层未来正式放权证据清单（2026-04-25，北京时间）：
@@ -5294,6 +5294,41 @@
     - 推荐实现方向：先不改正式交易逻辑，只在下一轮代码任务中拆出更清楚的读板字段，例如 `zero_behavior_cleanup_allowed / zero_behavior_cleanup_blockers / formal_behavior_apply_allowed / formal_behavior_blockers`；若保留 `ready_for_formal_deletion`，必须明确它指的是“零行为正式字段删除”，不能混成“RL 主线正式行为放权”；
     - 验收条件：三读板必须能同时回答“是否允许零行为输入瘦身”和“是否允许 RL 主线行为变更”；前者看职责承接、行为骨架和回滚，后者才看 `rl_closure_readiness`、promotion、profit path 和完整资金门；
     - 停止条件：在读板字段未拆清前，不得把 `ready_for_formal_deletion=false` 继续解释成“职责迁移失败”；也不得反过来把 `zero_behavior_apply_allowed=true` 解释成“可以改变订单、仓位、reward、observation 或 action space”。
+
+  - stable S7/S8/S9 非同质化 paired-control 执行记录（2026-04-26，北京时间）：
+    - 我们想做什么：在 S5/S6 已证伪后，只跑非同质化 stable 参数对照，确认是否存在能改善 stable 赚钱前排的新老师题；
+    - 为什么要做：S5/S6 的共同问题是“更安全但不赚钱”，如果继续重复封顶收益和强风险惩罚，会浪费训练窗口；S7/S8/S9 改成先看真实收益，再用宽风险线守底；
+    - 怎么判断有没有用：看 paired-control（配对对照，人话：同一批考题只改一个变量）的 `weighted_top10_avg_return / weighted_total_score`、换票后 5d/10d/20d/60d 平均收益和最大回撤；正向也只能进入候选，不自动 adopt；
+    - S7 `selector_stable_return_first_compounding_v1`：`pair_20260426_selector_stable_s7_return_first_compounding_v1`，baseline manifest=`runtime_data/stock_selection_lgbm_ranker/2026-04-26_lgbm_ranker_manifest__selector_quality_repair__lgbm_train_20260426_014525.json`，candidate manifest=`runtime_data/stock_selection_lgbm_ranker/2026-04-26_lgbm_ranker_manifest__selector_quality_repair__lgbm_train_20260426_023300.json`；
+    - S7 结果：`weighted_top10_avg_return=0.0726 -> 0.2029 / delta=+0.1303`，`weighted_total_score=0.0115 -> 0.0783 / delta=+0.0669`，为材料性正向；换票诊断=`temp/pair_20260426_selector_stable_s7_return_first_compounding_v1_top10_symbol_diff.json`；
+    - S7 风险：新增票 20d/60d 平均收益显著强于被挤出票，但 5d/10d 平均收益变弱且短中期最大回撤略变深；结论已从 `manual_adopt_candidate` 推进为人工显式 targeted adopt，正式 stable 已切到 S7，非目标 trader 继承 adopt 前生产模型；
+    - S8 `selector_stable_mid_short_return_confirmation_v1`：`pair_20260426_selector_stable_s8_mid_short_return_confirmation_v1`，baseline manifest=`runtime_data/stock_selection_lgbm_ranker/2026-04-26_lgbm_ranker_manifest__selector_quality_repair__lgbm_train_20260426_023513.json`，candidate manifest=`runtime_data/stock_selection_lgbm_ranker/2026-04-26_lgbm_ranker_manifest__selector_quality_repair__lgbm_train_20260426_032206.json`；
+    - S8 结果：`weighted_top10_avg_return=0.0726 -> 0.0740 / delta=+0.0013`，属于噪音带；`weighted_total_score=0.0115 -> 0.0189 / delta=+0.0074`，为综合分正向；换票诊断=`temp/pair_20260426_selector_stable_s8_mid_short_return_confirmation_v1_top10_symbol_diff.json`；
+    - S8 风险：新增票 5d/20d 略好、10d/60d 略弱，但最大回撤全周期变浅；结论是 `observe_not_primary_candidate`，可作为 S7 保守风险对照，不作为第一候选；
+    - S9 `selector_stable_profit_capture_no_cap_v1`：`pair_20260426_selector_stable_s9_profit_capture_no_cap_v1`，baseline 首次 `shared_dataset_build_incomplete`，补跑 `stock_behavior_preflight_failed`，candidate `paired_control_baseline_missing`；
+    - S9 结论：`engineering_incomplete_not_business_negative`，本轮不能把 S9 记成参数证伪；若下次还要跑，必须等 stock behavior preflight 恢复并使用新的独立 run_id；
+    - 当前支持方案：支持 S7 targeted adopt 结果继续作为 stable 第一生产候选观察；`profitability_gate=fail / candidate_worse_than_equal_weight: horizons=[20, 60]` 只作为整体股票池健康软提醒，不应一票否决 per-trader stable 正向候选；
+    - 推荐方案（最省心）：已按既有 selector 流程做人工 targeted adopt；下一步只观察正式 stock_selection / promotion_evidence 是否读到新 registry，若人工特别担心 5d/10d 早期风险，再把隔离 replay 作为可选复核，不作为硬前置；
+    - 备选方案（更强但更复杂）：把 S7 与 S8 做组合式二阶段标签设计，但这需要新一轮 contract-first，不得直接把两者混合上线；
+    - baseline 保护补丁：paired-control candidate 重训或 manifest-only adopt 前必须先确认同组 `baseline_shared` 已成功、manifest/quality 可读且 final score 不为空；不满足会 fail-fast，避免 S9 这类缺基线候选继续长跑。
+    - 停止条件：若上线后正式窗口显示 stable 前排退化或回撤显著变深，应按 registry history 回滚；无论 S7 是否 adopt，都不得把它包装成 RL 五层正式放权证据。
+
+  - RL 五层职责迁移当前阶段只读边界收口（2026-04-26，北京时间）：
+    - 我们想做什么：按最新读板与用户纠偏收口 `fix-jiaqiang-1` 的 RL 职责迁移五层矩阵，把主线结论固定为“当前阶段只读边界/承接地基可收口，真实 RL 减负未完成”。
+    - 为什么要做：对炒股赚钱来说，当前最重要的是防止 RL 继续背上选股、持仓解释、仓位可信度、团队调权和最终资金门禁这些不该由它单独承担的职责；但也不能因为读板完成，就把订单、仓位、Team Gate 权重、H3 held override 或 RL serving 输入删除提前放行。
+    - 做完如何判断：`runtime_data/trading_plan_brief_last.json` 与 `runtime_data/review/review_case_pack_last.json` 均能读到第 1-5 层完成卡；若总览为 `complete_all_five_layers_current_phase_readonly_overview`，也只代表只读边界齐备；同时 Step C 三张卡继续显示 `zero_behavior_cleanup_allowed=true / formal_behavior_apply_allowed=false / ready_for_formal_deletion=false`，说明真实输入减负还没发生。
+    - 交接文件状态：上一窗口临时交接文件 `111.txt` 已由用户删除；本节把其中有效结论固化到方案正文，后续不再依赖该临时文件。
+    - 第 1 层 selector：当前阶段完成的是“候选质量、风格适配、修题优先级”从 RL 身上拆出；S7 已 targeted adopt 到 `stable`，但它只属于 selector 生产候选落地，不得包装成 RL 五层正式放权。
+    - 第 2 层 style_fit / held_action_score：H0-H2 只读/同方向辅助闭环完成；H2 仍被 `promotion_recommendation_blocked / profit_path_has_dominant_loss_layers` 阻断，H3 independent override 继续冻结。
+    - 第 3 层 posterior：只读可信度解释完成；正式仓位 enforce 仍必须看 `position_sizing_posterior.ready_for_governed_enforce`，不得用 Step C 轻量复核绕过真钱仓位门。
+    - 第 4 层 Team Gate：市场环境权重策略、席位预算、风险边界已进入只读协调；正式团队权重与席位行为变化仍未放行，`team_gate_loss` 只作为后续真钱能力修复线索。
+    - 第 5 层 RL 保留边界：RL 保留 `trader_intended_target_position / urgency / trader 内局部动作 / held 微调` 等局部职责；`rl_closure_readiness.status=not_ready` 时，不得改 reward、observation、action space、serving 主线，也不得删除正式 RL 输入。
+    - Step C 三字段结论：`selection_scores_raw / effective_scores / ranked_symbols` 都已进入 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup`，说明可以讨论零行为输入瘦身；但三者仍是 `ready_for_formal_deletion=false`，不得从正式 serving 删除。
+    - 当前阻断解释：`rl_closure_readiness_not_ready / promotion_recommendation_blocked / profit_path_has_dominant_loss_layers` 继续阻断正式行为放权；它们不推翻五层只读边界收口价值，但也明确说明真实 RL 减负还没完成，不应继续用 S9 或 replay 反复证明第 1 层。
+    - 推荐方案（最省心）：本阶段以五层当前阶段只读边界收口为阶段点，后续继续推进 Step C 单字段输入瘦身；若要继续赚钱能力增强，单独立项 `upstream_selection_loss / team_gate_loss`，不要再混成“RL 真实减负已经完成”。
+    - 备选方案（更强但更复杂）：逐层准备正式放权证据，但每一层都必须单独 compare、单独验收、单独回滚；禁止一次性宣称“RL 五层已经整体正式放权”。
+    - 停止条件：只要 `ready_for_formal_deletion=false`、`formal_behavior_apply_allowed=false` 或 `formal_*_change_allowed=false` 仍存在，就不得改订单、仓位、Team Gate 权重、held 主裁决、RL reward / observation / action space / serving 输入。
+    - 聚合读板收尾修复（2026-04-26，北京时间）：已补 `trading_plan_brief_last.json.rl_step_c_ranked_symbols_system_review` 与 `review_case_pack_last.json.governance_summary.rl_step_c_ranked_symbols_system_review` 顶层兼容字段；三张 Step C 卡现在同时存在于顶层字段与 `rl_step_c_system_reviews.{selection_scores_raw,effective_scores,ranked_symbols}` 嵌套字段。人话：以后不用记住只去嵌套表里找第三张卡，正式简报和复盘包都能一眼看到三张卡。
 
 ## 9）停止条件
 

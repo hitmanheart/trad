@@ -633,6 +633,9 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert ranked_review["field"] == "ranked_symbols"
     assert ranked_review["system_review_status"] == "blocked"
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
+    ranked_top_level_review = out["rl_step_c_ranked_symbols_system_review"]
+    assert ranked_top_level_review["field"] == "ranked_symbols"
+    assert ranked_top_level_review["system_review_status"] == "blocked"
     assert str(out["input_sources"]["rl_step_c_ranked_symbols_system_review"]).endswith(
         "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json"
     )

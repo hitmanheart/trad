@@ -1907,7 +1907,12 @@ def _build_factor_matrix_experiment_record(
         "excluded_features": list(feature_delta_summary.get("excluded_features") or []),
         "change_items": list(experiment_accounting.get("change_items") or []),
         "manifest_path": str(manifest_path or retrain_result.get("manifest_path") or ""),
-        "stock_selection_quality_history_path": str(retrain_result.get("stock_selection_quality_history_path") or report.get("stock_selection_quality_history_path") or ""),
+        "stock_selection_quality_history_path": str(
+            retrain_result.get("stock_selection_quality_history_path")
+            or manifest_payload.get("stock_selection_quality_history_path")
+            or report.get("stock_selection_quality_history_path")
+            or ""
+        ),
         "training_profile_id": str(
             retrain_result.get("training_profile_id")
             or manifest_payload.get("training_profile_id")
@@ -2221,7 +2226,7 @@ def _build_factor_matrix_update_result(
     }
 
 
-def _update_stock_selector_factor_matrix(
+def _collect_factor_matrix_update_context(
     *,
     matrix_path: Path,
     runtime_dir: Path,
@@ -2233,30 +2238,61 @@ def _update_stock_selector_factor_matrix(
     adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
     current = adopt_result.get("current") if isinstance(adopt_result.get("current"), dict) else {}
     current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-    scope_details_by_trader = _extract_scope_details_by_trader(
-        manifest_payload=manifest_payload,
-        current_metadata=current_metadata,
-    )
-    generated_at = _utc_now_iso()
-
-    _initialize_factor_matrix_header(matrix=matrix, generated_at=generated_at)
-
-    if bool(adopt_result.get("success")):
-        _apply_factor_matrix_current_production(
-            matrix=matrix,
-            adopt_result=adopt_result,
-            current=current,
+    return {
+        "matrix": matrix,
+        "manifest_payload": manifest_payload,
+        "manifest_path": manifest_path,
+        "adopt_result": adopt_result,
+        "current": current,
+        "current_metadata": current_metadata,
+        "scope_details_by_trader": _extract_scope_details_by_trader(
+            manifest_payload=manifest_payload,
             current_metadata=current_metadata,
-            manifest_path=manifest_path,
-            scope_details_by_trader=scope_details_by_trader,
-            generated_at=generated_at,
-        )
+        ),
+        "generated_at": _utc_now_iso(),
+    }
+
+
+def _apply_factor_matrix_current_production_when_adopted(
+    *,
+    matrix: dict[str, Any],
+    context: dict[str, Any],
+) -> None:
+    adopt_result = context["adopt_result"]
+    if not bool(adopt_result.get("success")):
+        return
+    _apply_factor_matrix_current_production(
+        matrix=matrix,
+        adopt_result=adopt_result,
+        current=context["current"],
+        current_metadata=context["current_metadata"],
+        manifest_path=context["manifest_path"],
+        scope_details_by_trader=context["scope_details_by_trader"],
+        generated_at=context["generated_at"],
+    )
+
+
+def _update_stock_selector_factor_matrix(
+    *,
+    matrix_path: Path,
+    runtime_dir: Path,
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    context = _collect_factor_matrix_update_context(
+        matrix_path=matrix_path,
+        runtime_dir=runtime_dir,
+        report=report,
+    )
+    matrix = context["matrix"]
+
+    _initialize_factor_matrix_header(matrix=matrix, generated_at=context["generated_at"])
+    _apply_factor_matrix_current_production_when_adopted(matrix=matrix, context=context)
 
     record = _apply_factor_matrix_experiment_record(
         matrix=matrix,
         report=report,
-        manifest_payload=manifest_payload,
-        manifest_path=manifest_path,
+        manifest_payload=context["manifest_payload"],
+        manifest_path=context["manifest_path"],
     )
     _safe_write_json(matrix_path, matrix)
     return _build_factor_matrix_update_result(matrix_path=matrix_path, matrix=matrix, record=record)
@@ -2966,6 +3002,93 @@ def _build_report_adopt_readiness(
         baseline_run_id=baseline_run_id,
         by_trader=by_trader,
     )
+
+
+def _paired_control_candidate_requires_baseline(*, pair_id: str, role: str) -> bool:
+    normalized_role = str(role or "").strip()
+    return bool(str(pair_id or "").strip() and normalized_role and normalized_role != PAIRED_CONTROL_BASELINE_ROLE)
+
+
+def _build_paired_control_baseline_guard(
+    *,
+    runtime_dir: Path,
+    factor_matrix_payload: dict[str, Any] | None,
+    paired_control_plan: dict[str, Any] | None,
+) -> dict[str, Any]:
+    pair_plan = paired_control_plan if isinstance(paired_control_plan, dict) else {}
+    pair_id = str(pair_plan.get("paired_control_run_id") or "").strip()
+    role = str(pair_plan.get("paired_control_role") or "").strip()
+    target_traders = _resolve_paired_control_target_traders(pair_plan)
+    if not _paired_control_candidate_requires_baseline(pair_id=pair_id, role=role):
+        return {
+            "enabled": False,
+            "allowed": True,
+            "paired_control_run_id": pair_id,
+            "paired_control_role": role,
+            "target_traders": target_traders,
+            "reason": "not_paired_control_candidate",
+            "blockers": [],
+        }
+
+    baseline_record = _find_report_adopt_readiness_baseline_record(
+        factor_matrix_payload=factor_matrix_payload,
+        pair_id=pair_id,
+    )
+    blockers: list[str] = []
+    baseline_run_id = ""
+    baseline_manifest_path = ""
+    baseline_quality_path = ""
+    if not isinstance(baseline_record, dict):
+        blockers.append("missing_baseline_shared_record")
+    else:
+        baseline_run_id = str(baseline_record.get("run_id") or "").strip()
+        baseline_manifest_path = str(baseline_record.get("manifest_path") or "").strip()
+        baseline_quality_path = str(baseline_record.get("stock_selection_quality_history_path") or "").strip()
+        if str(baseline_record.get("record_status") or "").strip() == "training_failed":
+            blockers.append("baseline_training_failed")
+        if not baseline_manifest_path or _resolve_existing_report_path(
+            runtime_dir=runtime_dir,
+            raw_path=baseline_manifest_path,
+        ) is None:
+            blockers.append("baseline_manifest_missing")
+        if not baseline_quality_path or _resolve_existing_report_path(
+            runtime_dir=runtime_dir,
+            raw_path=baseline_quality_path,
+        ) is None:
+            blockers.append("baseline_quality_snapshot_missing")
+        final_score_layer = (
+            baseline_record.get("final_score_layer")
+            if isinstance(baseline_record.get("final_score_layer"), dict)
+            else {}
+        )
+        if not list(final_score_layer.get("ranking") or []):
+            blockers.append("baseline_final_score_missing")
+
+    return {
+        "enabled": True,
+        "allowed": not blockers,
+        "paired_control_run_id": pair_id,
+        "paired_control_role": role,
+        "target_traders": target_traders,
+        "baseline_run_id": baseline_run_id,
+        "baseline_manifest_path": baseline_manifest_path,
+        "baseline_quality_path": baseline_quality_path,
+        "reason": "baseline_ready" if not blockers else "baseline_incomplete",
+        "blockers": blockers,
+    }
+
+
+def _build_paired_control_baseline_guard_failure_result(
+    *,
+    guard: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "success": False,
+        "error": "paired_control_baseline_guard_failed",
+        "paired_control_run_id": str(guard.get("paired_control_run_id") or ""),
+        "paired_control_role": str(guard.get("paired_control_role") or ""),
+        "paired_control_baseline_guard": dict(guard),
+    }
 
 
 def _build_pool_gate_status(
@@ -3850,6 +3973,29 @@ def _resolve_report_quality_evidence_paths(
     }
 
 
+def _resolve_manifest_quality_evidence_paths(manifest_path: Path | None) -> dict[str, str]:
+    if not isinstance(manifest_path, Path) or not str(manifest_path).strip():
+        return {
+            "stock_selection_quality_snapshot_path": "",
+            "stock_selection_quality_frozen_snapshot_path": "",
+            "stock_selection_quality_history_path": "",
+        }
+    manifest = _safe_read_json(manifest_path)
+    payload = manifest if isinstance(manifest, dict) else {}
+    history_path = str(payload.get("stock_selection_quality_history_path") or "").strip()
+    frozen_path = str(
+        payload.get("stock_selection_quality_frozen_snapshot_path")
+        or payload.get("stock_selection_quality_history_path")
+        or ""
+    ).strip()
+    snapshot_path = str(payload.get("stock_selection_quality_snapshot_path") or "").strip()
+    return {
+        "stock_selection_quality_snapshot_path": snapshot_path,
+        "stock_selection_quality_frozen_snapshot_path": frozen_path,
+        "stock_selection_quality_history_path": history_path,
+    }
+
+
 def _refresh_training_manifest_snapshot(
     *,
     runtime_dir: Path,
@@ -4029,7 +4175,13 @@ def _run_lgbm_retrain(
     }
 
 
-def _adopt_manifest(*, manifest_path: Path, env_tag: str, note: str) -> dict[str, Any]:
+def _adopt_manifest(
+    *,
+    manifest_path: Path,
+    env_tag: str,
+    note: str,
+    target_trader_types: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
     from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -4039,10 +4191,12 @@ def _adopt_manifest(*, manifest_path: Path, env_tag: str, note: str) -> dict[str
         manifest=manifest,
         manifest_path=manifest_path.as_posix(),
         note=(str(note or "").strip() or "selector_quality_repair"),
+        target_trader_types=list(target_trader_types or []),
     )
     return {
         "success": True,
         "manifest_path": manifest_path.as_posix(),
+        "target_trader_types": list(target_trader_types or []),
         "version_id_after": str(current.get("version_id") or ""),
         "current": current,
     }
@@ -4275,6 +4429,11 @@ def _run_selector_quality_repair_execution(
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
     effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
+    paired_control_plan = (
+        dict(retrain_context.get("paired_control_plan") or {})
+        if isinstance(retrain_context.get("paired_control_plan"), dict)
+        else {}
+    )
     retrain_result = _run_selector_quality_repair_retrain_step(
         runtime_dir=runtime_dir,
         model_dir=model_dir,
@@ -4294,6 +4453,7 @@ def _run_selector_quality_repair_execution(
         auto_adopt=bool(auto_adopt),
         env_tag=str(env_tag or "global"),
         note=str(note or "selector_quality_repair"),
+        target_trader_types=_resolve_paired_control_target_traders(paired_control_plan),
     )
     return retrain_result, adopt_result
 
@@ -4339,6 +4499,7 @@ def _run_selector_quality_repair_adopt_step(
     auto_adopt: bool,
     env_tag: str,
     note: str,
+    target_trader_types: list[str] | None = None,
 ) -> dict[str, Any] | None:
     if not bool(auto_adopt):
         return None
@@ -4349,6 +4510,7 @@ def _run_selector_quality_repair_adopt_step(
         manifest_path=Path(str(manifest_for_adopt)),
         env_tag=str(env_tag or "global"),
         note=str(note or "selector_quality_repair"),
+        target_trader_types=list(target_trader_types or []),
     )
 
 
@@ -4548,6 +4710,10 @@ def _build_selector_quality_repair_acceptance_context(
         refresh_result=refresh_result,
         retrain_result=retrain_result,
     )
+    if not bool(run_retrain):
+        manifest_quality_paths = _resolve_manifest_quality_evidence_paths(manifest_path)
+        if str(manifest_quality_paths.get("stock_selection_quality_history_path") or "").strip():
+            quality_evidence_paths = manifest_quality_paths
     effective_quality_payload = _safe_read_json(
         Path(str(quality_evidence_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip())
     )
@@ -4682,6 +4848,51 @@ def _write_selector_quality_repair_report_snapshot(
     _safe_write_json(paths["repair_history"] / hist_name, report)
 
 
+def _build_selector_quality_repair_history_name(*, as_of_date: str, report: dict[str, Any]) -> str:
+    return f"{str(as_of_date or 'unknown')}__{str(report.get('run_id') or 'unknown')}.json"
+
+
+def _apply_selector_quality_repair_paired_control_retention(
+    *,
+    report: dict[str, Any],
+    paths: dict[str, Path],
+    runtime_dir: Path,
+    paired_control_history_keep_runs: int,
+) -> None:
+    report["paired_control_retention"] = _prune_paired_control_history(
+        runtime_dir=runtime_dir,
+        repair_history_dir=paths["repair_history"],
+        current_report=report,
+        keep_run_count=int(paired_control_history_keep_runs),
+    )
+
+
+def _apply_selector_quality_repair_recent_success_index(
+    *,
+    report: dict[str, Any],
+    paths: dict[str, Path],
+) -> None:
+    report["recent_success_index"] = _update_recent_success_index(
+        repair_history_dir=paths["repair_history"],
+        output_path=paths["recent_success_index"],
+        keep_count=3,
+    )
+
+
+def _apply_selector_quality_repair_factor_matrix_update(
+    *,
+    report: dict[str, Any],
+    paths: dict[str, Path],
+    runtime_dir: Path,
+) -> None:
+    report["factor_matrix_update"] = _update_stock_selector_factor_matrix(
+        matrix_path=paths["factor_matrix"],
+        runtime_dir=runtime_dir,
+        report=report,
+    )
+    report["factor_matrix_path"] = paths["factor_matrix"].as_posix()
+
+
 def _persist_selector_quality_repair_report(
     *,
     report: dict[str, Any],
@@ -4693,26 +4904,17 @@ def _persist_selector_quality_repair_report(
 ) -> dict[str, Any]:
     if not bool(write):
         return report
-    hist_name = f"{str(as_of_date or 'unknown')}__{str(report.get('run_id') or 'unknown')}.json"
+    hist_name = _build_selector_quality_repair_history_name(as_of_date=as_of_date, report=report)
     _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
-    report["paired_control_retention"] = _prune_paired_control_history(
-        runtime_dir=runtime_dir,
-        repair_history_dir=paths["repair_history"],
-        current_report=report,
-        keep_run_count=int(paired_control_history_keep_runs),
-    )
-    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
-    report["recent_success_index"] = _update_recent_success_index(
-        repair_history_dir=paths["repair_history"],
-        output_path=paths["recent_success_index"],
-        keep_count=3,
-    )
-    report["factor_matrix_update"] = _update_stock_selector_factor_matrix(
-        matrix_path=paths["factor_matrix"],
-        runtime_dir=runtime_dir,
+    _apply_selector_quality_repair_paired_control_retention(
         report=report,
+        paths=paths,
+        runtime_dir=runtime_dir,
+        paired_control_history_keep_runs=paired_control_history_keep_runs,
     )
-    report["factor_matrix_path"] = paths["factor_matrix"].as_posix()
+    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
+    _apply_selector_quality_repair_recent_success_index(report=report, paths=paths)
+    _apply_selector_quality_repair_factor_matrix_update(report=report, paths=paths, runtime_dir=runtime_dir)
     _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
     return report
 
@@ -4923,22 +5125,39 @@ def run_stock_selector_quality_repair(
         retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
         retrain_paired_control_role=str(retrain_paired_control_role or ""),
     )
-    retrain_result, adopt_result = _run_selector_quality_repair_execution(
+    paired_control_baseline_guard = _build_paired_control_baseline_guard(
         runtime_dir=runtime_dir,
-        model_dir=model_dir,
-        manifest_path=manifest_path,
-        as_of_date=str(as_of_date),
-        trader_types=list(trader_types),
-        run_retrain=bool(run_retrain),
-        auto_adopt=bool(auto_adopt),
-        env_tag=str(env_tag or "global"),
-        note=str(note or "selector_quality_repair"),
-        retrain_exclude_feature_groups=retrain_exclude_feature_groups,
-        retrain_exclude_features=retrain_exclude_features,
-        retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
-        retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
-        retrain_context=retrain_context,
+        factor_matrix_payload=report_context["factor_matrix_payload"],
+        paired_control_plan=dict(retrain_context.get("paired_control_plan") or {}),
     )
+    if bool(run_retrain or auto_adopt) and not bool(paired_control_baseline_guard.get("allowed")):
+        retrain_result = (
+            _build_paired_control_baseline_guard_failure_result(guard=paired_control_baseline_guard)
+            if bool(run_retrain)
+            else None
+        )
+        adopt_result = (
+            _build_paired_control_baseline_guard_failure_result(guard=paired_control_baseline_guard)
+            if bool(auto_adopt)
+            else None
+        )
+    else:
+        retrain_result, adopt_result = _run_selector_quality_repair_execution(
+            runtime_dir=runtime_dir,
+            model_dir=model_dir,
+            manifest_path=manifest_path,
+            as_of_date=str(as_of_date),
+            trader_types=list(trader_types),
+            run_retrain=bool(run_retrain),
+            auto_adopt=bool(auto_adopt),
+            env_tag=str(env_tag or "global"),
+            note=str(note or "selector_quality_repair"),
+            retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+            retrain_exclude_features=retrain_exclude_features,
+            retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+            retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
+            retrain_context=retrain_context,
+        )
     report = _build_selector_quality_repair_report_from_context(
         run_id=run_id,
         as_of_date=str(as_of_date),
@@ -5022,7 +5241,11 @@ def _build_parser() -> argparse.ArgumentParser:
             "selector_stable_compounding_quality_floor_v1 / "
             "selector_stable_drawdown_aware_compounding_quality_v2 / "
             "selector_stable_short_mid_confirmation_floor_v1 / "
-            "selector_stable_high_certainty_trade_quality_v1"
+            "selector_stable_high_certainty_trade_quality_v1 / "
+            "selector_stable_positive_rate_return_floor_v1 / "
+            "selector_stable_return_first_compounding_v1 / "
+            "selector_stable_mid_short_return_confirmation_v1 / "
+            "selector_stable_profit_capture_no_cap_v1"
         ),
     )
     parser.add_argument(

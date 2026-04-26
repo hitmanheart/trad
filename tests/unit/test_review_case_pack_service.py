@@ -652,6 +652,9 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert ranked_review["field"] == "ranked_symbols"
     assert ranked_review["system_review_status"] == "blocked"
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
+    ranked_top_level_review = out["governance_summary"]["rl_step_c_ranked_symbols_system_review"]
+    assert ranked_top_level_review["field"] == "ranked_symbols"
+    assert ranked_top_level_review["system_review_status"] == "blocked"
     assert str(out["input_sources"]["rl_step_c_ranked_symbols_system_review_last"]).endswith(
         "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json"
     )
