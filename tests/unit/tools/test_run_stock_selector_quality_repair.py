@@ -44,6 +44,20 @@ def _write_priority_rootcause(
     return payload
 
 
+def _write_priority_rootcause_rows(runtime_dir: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    payload = {
+        "quality_section": {
+            "upstream_selection_repair_priority": {
+                "status": "ready",
+                "summary_line": "先修=explorer/opportunistic/trend",
+                "priority_rows": rows,
+            }
+        }
+    }
+    _write_json(runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json", payload)
+    return payload
+
+
 def _quality_by_horizon(trader_type: str, returns: dict[str, float]) -> dict:
     return {
         "by_trader": {
@@ -323,62 +337,55 @@ def _assert_manual_stable_label_domain_preset(
 def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) -> None:
     from tools.run_stock_selector_quality_repair import run_stock_selector_quality_repair
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-
-    _write_json(
-        runtime_dir / "stock_selection_quality_last.json",
-        {
-            "canonical_horizons_days": [5, 10, 20, 60],
-            "by_trader": {
-                "stable": {
-                    "rank_ic_by_horizon": {
-                        "5d": {"sample_days": 12, "rank_ic_mean": -0.01, "ic_ir": -0.1},
-                        "10d": {"sample_days": 12, "rank_ic_mean": -0.02, "ic_ir": -0.2},
-                        "20d": {"sample_days": 12, "rank_ic_mean": -0.05, "ic_ir": -0.4},
-                        "60d": {"sample_days": 12, "rank_ic_mean": -0.03, "ic_ir": -0.3},
-                    },
-                    "topk_quality_by_horizon": {
-                        "5d": {"avg_return": -0.01, "avg_max_drawdown": 0.03, "worst_max_drawdown": 0.08},
-                        "10d": {"avg_return": -0.015, "avg_max_drawdown": 0.04, "worst_max_drawdown": 0.09},
-                        "20d": {"avg_return": -0.02, "avg_max_drawdown": 0.05, "worst_max_drawdown": 0.10},
-                        "60d": {"avg_return": -0.03, "avg_max_drawdown": 0.06, "worst_max_drawdown": 0.12},
-                    },
-                    "decile_spread_by_horizon": {
-                        "5d": {"spread": -0.01},
-                        "10d": {"spread": -0.02},
-                        "20d": {"spread": -0.03},
-                        "60d": {"spread": -0.02},
-                    },
+    quality_payload = {
+        "canonical_horizons_days": [5, 10, 20, 60],
+        "by_trader": {
+            "stable": {
+                "rank_ic_by_horizon": {
+                    "5d": {"sample_days": 12, "rank_ic_mean": -0.01, "ic_ir": -0.1},
+                    "10d": {"sample_days": 12, "rank_ic_mean": -0.02, "ic_ir": -0.2},
+                    "20d": {"sample_days": 12, "rank_ic_mean": -0.05, "ic_ir": -0.4},
+                    "60d": {"sample_days": 12, "rank_ic_mean": -0.03, "ic_ir": -0.3},
                 },
-                "trend": {
-                    "rank_ic_by_horizon": {
-                        "5d": {"sample_days": 12, "rank_ic_mean": 0.02, "ic_ir": 0.1},
-                        "10d": {"sample_days": 12, "rank_ic_mean": 0.03, "ic_ir": 0.15},
-                        "20d": {"sample_days": 12, "rank_ic_mean": 0.04, "ic_ir": 0.2},
-                        "60d": {"sample_days": 12, "rank_ic_mean": 0.03, "ic_ir": 0.12},
-                    },
-                    "topk_quality_by_horizon": {
-                        "5d": {"avg_return": 0.01, "avg_max_drawdown": 0.02, "worst_max_drawdown": 0.04},
-                        "10d": {"avg_return": 0.015, "avg_max_drawdown": 0.03, "worst_max_drawdown": 0.05},
-                        "20d": {"avg_return": 0.02, "avg_max_drawdown": 0.04, "worst_max_drawdown": 0.06},
-                        "60d": {"avg_return": 0.01, "avg_max_drawdown": 0.05, "worst_max_drawdown": 0.07},
-                    },
-                    "decile_spread_by_horizon": {
-                        "5d": {"spread": 0.01},
-                        "10d": {"spread": 0.02},
-                        "20d": {"spread": 0.03},
-                        "60d": {"spread": 0.02},
-                    },
+                "topk_quality_by_horizon": {
+                    "5d": {"avg_return": -0.01, "avg_max_drawdown": 0.03, "worst_max_drawdown": 0.08},
+                    "10d": {"avg_return": -0.015, "avg_max_drawdown": 0.04, "worst_max_drawdown": 0.09},
+                    "20d": {"avg_return": -0.02, "avg_max_drawdown": 0.05, "worst_max_drawdown": 0.10},
+                    "60d": {"avg_return": -0.03, "avg_max_drawdown": 0.06, "worst_max_drawdown": 0.12},
                 },
-            }
+                "decile_spread_by_horizon": {
+                    "5d": {"spread": -0.01},
+                    "10d": {"spread": -0.02},
+                    "20d": {"spread": -0.03},
+                    "60d": {"spread": -0.02},
+                },
+            },
+            "trend": {
+                "rank_ic_by_horizon": {
+                    "5d": {"sample_days": 12, "rank_ic_mean": 0.02, "ic_ir": 0.1},
+                    "10d": {"sample_days": 12, "rank_ic_mean": 0.03, "ic_ir": 0.15},
+                    "20d": {"sample_days": 12, "rank_ic_mean": 0.04, "ic_ir": 0.2},
+                    "60d": {"sample_days": 12, "rank_ic_mean": 0.03, "ic_ir": 0.12},
+                },
+                "topk_quality_by_horizon": {
+                    "5d": {"avg_return": 0.01, "avg_max_drawdown": 0.02, "worst_max_drawdown": 0.04},
+                    "10d": {"avg_return": 0.015, "avg_max_drawdown": 0.03, "worst_max_drawdown": 0.05},
+                    "20d": {"avg_return": 0.02, "avg_max_drawdown": 0.04, "worst_max_drawdown": 0.06},
+                    "60d": {"avg_return": 0.01, "avg_max_drawdown": 0.05, "worst_max_drawdown": 0.07},
+                },
+                "decile_spread_by_horizon": {
+                    "5d": {"spread": 0.01},
+                    "10d": {"spread": 0.02},
+                    "20d": {"spread": 0.03},
+                    "60d": {"spread": 0.02},
+                },
+            },
         },
-    )
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(
-        runtime_dir / "stock_selection_factor_governance_last.json",
-        {
+    }
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(
+        tmp_path,
+        quality_payload=quality_payload,
+        factor_governance_payload={
             "status": "ok",
             "group_rollups": [
                 {
@@ -391,49 +398,36 @@ def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) 
                 }
             ],
         },
-    )
-    _write_json(
-        runtime_dir / "promotion_evidence_last.json",
-        {
-            "profitability_gate": {
-                "status": "fail",
-                "reason": "candidate_worse_than_equal_weight: horizons=[20, 60]",
-            }
+        promotion_gate={
+            "status": "fail",
+            "reason": "candidate_worse_than_equal_weight: horizons=[20, 60]",
         },
     )
-    _write_json(
-        runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
-        {
-            "quality_section": {
-                "upstream_selection_repair_priority": {
-                    "status": "ready",
-                    "summary_line": "先修=explorer/opportunistic/trend",
-                    "priority_rows": [
-                        {
-                            "trader_type": "explorer",
-                            "priority_tier": "high",
-                            "blocking_horizons": ["20d", "60d"],
-                            "weighted_top10_avg_return": -0.06,
-                            "reason": "explorer 同时出现在 promotion tail",
-                        },
-                        {
-                            "trader_type": "opportunistic",
-                            "priority_tier": "high",
-                            "blocking_horizons": ["20d", "60d"],
-                            "weighted_top10_avg_return": -0.02,
-                            "reason": "opportunistic 同时出现在 promotion tail",
-                        },
-                        {
-                            "trader_type": "trend",
-                            "priority_tier": "high",
-                            "blocking_horizons": ["20d", "60d"],
-                            "weighted_top10_avg_return": 0.04,
-                            "reason": "trend 同时出现在 promotion tail",
-                        },
-                    ],
-                }
-            }
-        },
+    _write_priority_rootcause_rows(
+        runtime_dir,
+        [
+            {
+                "trader_type": "explorer",
+                "priority_tier": "high",
+                "blocking_horizons": ["20d", "60d"],
+                "weighted_top10_avg_return": -0.06,
+                "reason": "explorer 同时出现在 promotion tail",
+            },
+            {
+                "trader_type": "opportunistic",
+                "priority_tier": "high",
+                "blocking_horizons": ["20d", "60d"],
+                "weighted_top10_avg_return": -0.02,
+                "reason": "opportunistic 同时出现在 promotion tail",
+            },
+            {
+                "trader_type": "trend",
+                "priority_tier": "high",
+                "blocking_horizons": ["20d", "60d"],
+                "weighted_top10_avg_return": 0.04,
+                "reason": "trend 同时出现在 promotion tail",
+            },
+        ],
     )
     _write_json(
         runtime_dir / "stock_selector_factor_matrix.json",

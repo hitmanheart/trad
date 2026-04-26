@@ -854,6 +854,78 @@ def _publish_completed_incumbent_and_serving_snapshots(
     return registry_write_gate, snapshot_sync_result
 
 
+def _write_training_run_manifest(*, manifest: TraderRLTrainingRunManifest, manifest_path: Path) -> None:
+    manifest_path.write_text(
+        json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _elapsed_seconds_since(started_at_dt: datetime) -> int | None:
+    try:
+        return int(max(0.0, (datetime.utcnow() - started_at_dt).total_seconds()))
+    except Exception:
+        return None
+
+
+def _build_completed_history_entry_from_finalize_context(
+    *,
+    manifest: TraderRLTrainingRunManifest,
+    runtime_metadata: dict[str, Any],
+    run_id: str,
+    trader_type: str,
+    window_days: int,
+    as_of_date: str,
+    run_dir: Path,
+    manifest_path: Path,
+    artifact_id: str,
+    eval_metrics: dict[str, Any],
+    promotion_decision: dict[str, Any],
+    selection_fact: dict[str, Any] | None,
+) -> dict[str, Any]:
+    return _build_completed_training_history_entry(
+        finished_at_utc=manifest.finished_at_utc,
+        trader_type=trader_type,
+        window_days=int(window_days),
+        as_of_date=as_of_date,
+        run_id=run_id,
+        run_dir=run_dir,
+        manifest_path=manifest_path,
+        artifact_id=str(artifact_id),
+        eval_metrics=eval_metrics,
+        promotion_decision=dict(promotion_decision),
+        selection_fact=selection_fact,
+        metadata=runtime_metadata,
+    )
+
+
+def _build_failed_history_entry_from_finalize_context(
+    *,
+    exc: Exception,
+    manifest: TraderRLTrainingRunManifest,
+    runtime_metadata: dict[str, Any],
+    run_id: str,
+    trader_type: str,
+    window_days: int,
+    as_of_date: str,
+    run_dir: Path,
+    manifest_path: Path,
+    selection_fact: dict[str, Any] | None,
+) -> dict[str, Any]:
+    return _build_failed_training_history_entry(
+        finished_at_utc=manifest.finished_at_utc,
+        trader_type=trader_type,
+        window_days=int(window_days),
+        as_of_date=as_of_date,
+        run_id=run_id,
+        run_dir=run_dir,
+        manifest_path=manifest_path,
+        error=str(exc),
+        selection_fact=selection_fact,
+        metadata=runtime_metadata,
+    )
+
+
 def _finalize_completed_training_run(
     *,
     manifest: TraderRLTrainingRunManifest,
@@ -881,33 +953,26 @@ def _finalize_completed_training_run(
     eval_episodes: int,
     quality_passed: bool,
 ) -> dict[str, Any]:
-    manifest_path.write_text(
-        json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    _write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
 
-    hist_entry = _build_completed_training_history_entry(
-        finished_at_utc=manifest.finished_at_utc,
+    hist_entry = _build_completed_history_entry_from_finalize_context(
+        manifest=manifest,
+        runtime_metadata=runtime_metadata,
+        run_id=run_id,
         trader_type=trader_type,
         window_days=int(window_days),
         as_of_date=as_of_date,
-        run_id=run_id,
         run_dir=run_dir,
         manifest_path=manifest_path,
         artifact_id=str(artifact_id),
         eval_metrics=eval_metrics,
         promotion_decision=dict(promotion_decision),
         selection_fact=selection_fact,
-        metadata=runtime_metadata,
     )
     _append_history(history_path=history_path, entry=hist_entry)
 
     finished_at_utc = manifest.finished_at_utc
-    duration_sec: int | None = None
-    try:
-        duration_sec = int(max(0.0, (datetime.utcnow() - started_at_dt).total_seconds()))
-    except Exception:
-        duration_sec = None
+    duration_sec = _elapsed_seconds_since(started_at_dt)
 
     best_effort_write_run_receipt(
         tool="rl_training_runtime",
@@ -995,32 +1060,25 @@ def _finalize_failed_training_run(
     manifest.error = str(exc)
     manifest.metadata = dict(runtime_metadata)
     manifest_path = run_dir / "manifest.json"
-    manifest_path.write_text(
-        json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    hist_entry = _build_failed_training_history_entry(
-        finished_at_utc=manifest.finished_at_utc,
+    _write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
+    hist_entry = _build_failed_history_entry_from_finalize_context(
+        exc=exc,
+        manifest=manifest,
+        runtime_metadata=runtime_metadata,
+        run_id=run_id,
         trader_type=trader_type,
         window_days=int(window_days),
         as_of_date=as_of_date,
-        run_id=run_id,
         run_dir=run_dir,
         manifest_path=manifest_path,
-        error=str(exc),
         selection_fact=selection_fact,
-        metadata=runtime_metadata,
     )
     try:
         _append_history(history_path=history_path, entry=hist_entry)
     except Exception:
         pass
     finished_at_utc = manifest.finished_at_utc
-    duration_sec: int | None = None
-    try:
-        duration_sec = int(max(0.0, (datetime.utcnow() - started_at_dt).total_seconds()))
-    except Exception:
-        duration_sec = None
+    duration_sec = _elapsed_seconds_since(started_at_dt)
 
     best_effort_write_run_receipt(
         tool="rl_training_runtime",
@@ -7214,10 +7272,7 @@ def run_scheduled_trader_rl_training_job(
             "disabled_reason": "not_evaluated_yet",
         },
     )
-    (run_dir / "manifest.json").write_text(
-        json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
     history_path = runtime_dir / "training_history.json"
     env1: Any | None = None
@@ -7393,10 +7448,7 @@ def run_scheduled_trader_rl_training_job(
         )
         meta["algo_cfg_effective"] = dict(algo_cfg_effective)
         manifest.metadata = dict(meta)
-        (run_dir / "manifest.json").write_text(
-            json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
         _best_effort_write_progress(
             _build_training_progress_reset_payload(
                 updated_at_utc=_utc_now_iso(),
@@ -7427,10 +7479,7 @@ def run_scheduled_trader_rl_training_job(
         )
         meta["trader_style_profile"] = dict(trader_style_profile)
         manifest.metadata = dict(meta)
-        (run_dir / "manifest.json").write_text(
-            json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
         env1_build_started = time.perf_counter()
         env1 = _build_learning_env(
@@ -7566,10 +7615,7 @@ def run_scheduled_trader_rl_training_job(
         # Persist warm-start facts early (avoid losing evidence on later failures).
         manifest.warm_start = dict(warm_start)
         manifest.metadata = dict(meta)
-        (run_dir / "manifest.json").write_text(
-            json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
         # Stage progress callback (facts-only): does not affect training semantics.
         try:

@@ -665,15 +665,11 @@ def _build_active_task_payload_from_parallel_event(
     remaining_traders = _normalized_trader_list([str(x) for x in (evt.get("remaining_traders") or [])])
     total_units = max(len(_normalized_trader_list(total_traders)), 1)
     completed_units = max(0, min(len(completed_traders), total_units))
-    event_name = str(evt.get("event") or "").strip().lower()
-    if event_name == "wave_started":
-        active_traders = list(wave_traders)
-    elif event_name == "trader_completed":
-        active_traders = [trader for trader in wave_traders if trader not in completed_traders]
-    elif event_name == "wave_completed":
-        active_traders = []
-    else:
-        active_traders = list(wave_traders)
+    active_traders = _active_traders_for_parallel_event(
+        event_name=str(evt.get("event") or ""),
+        wave_traders=wave_traders,
+        completed_traders=completed_traders,
+    )
     return {
         "completed_units": int(completed_units),
         "active_traders": list(active_traders),
@@ -689,6 +685,21 @@ def _build_active_task_payload_from_parallel_event(
         },
         "effective_max_parallel_traders": int(evt.get("effective_max_parallel_traders") or 1),
     }
+
+
+def _active_traders_for_parallel_event(
+    *,
+    event_name: str,
+    wave_traders: list[str],
+    completed_traders: list[str],
+) -> list[str]:
+    normalized_event = str(event_name or "").strip().lower()
+    if normalized_event == "wave_completed":
+        return []
+    if normalized_event == "trader_completed":
+        completed = set(completed_traders)
+        return [trader for trader in wave_traders if trader not in completed]
+    return list(wave_traders)
 
 
 def _normalize_optimization_lane(raw: Any) -> str:

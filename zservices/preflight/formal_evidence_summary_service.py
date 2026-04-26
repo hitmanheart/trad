@@ -2333,8 +2333,10 @@ def build_responsibility_layer_1_capability_handoff_summary(
     pair_evidence_by_selected_trader: list[dict[str, Any]] = []
     for trader_type in selected_repair_traders:
         review = pair_reviews_by_trader.get(trader_type, {})
-        adoption_recommendation = str(review.get("adoption_recommendation") or "")
-        review_status = str(review.get("review_status") or "")
+        adoption_recommendation = str(
+            review.get("adoption_recommendation") or "run_paired_selector_repair_before_adopt"
+        )
+        review_status = str(review.get("review_status") or "not_run")
         if adoption_recommendation == "already_adopted_in_current_production":
             next_required_action = "monitor_current_production"
         elif adoption_recommendation == "run_paired_selector_repair_before_adopt":
