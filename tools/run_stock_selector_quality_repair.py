@@ -4879,6 +4879,47 @@ def _build_selector_quality_repair_report_decision_context(
     }
 
 
+def _resolve_selector_quality_repair_acceptance_evidence_paths(
+    *,
+    manifest_path: Path | None,
+    refresh_result: dict[str, Any],
+    retrain_result: dict[str, Any],
+    run_retrain: bool,
+) -> dict[str, str]:
+    quality_evidence_paths = _resolve_report_quality_evidence_paths(
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
+    )
+    if bool(run_retrain):
+        return quality_evidence_paths
+    manifest_quality_paths = _resolve_manifest_quality_evidence_paths(manifest_path)
+    if str(manifest_quality_paths.get("stock_selection_quality_history_path") or "").strip():
+        return manifest_quality_paths
+    return quality_evidence_paths
+
+
+def _selector_retrain_failed_without_fresh_quality(
+    *,
+    retrain_result: dict[str, Any],
+    run_retrain: bool,
+) -> bool:
+    retrain_quality_paths = _resolve_report_quality_evidence_paths(
+        refresh_result=None,
+        retrain_result=retrain_result,
+    )
+    retrain_has_fresh_quality_snapshot = bool(
+        str(retrain_quality_paths.get("stock_selection_quality_snapshot_path") or "").strip()
+        or str(retrain_quality_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip()
+        or str(retrain_quality_paths.get("stock_selection_quality_history_path") or "").strip()
+    )
+    return bool(
+        bool(run_retrain)
+        and isinstance(retrain_result, dict)
+        and not bool(retrain_result.get("success"))
+        and not retrain_has_fresh_quality_snapshot
+    )
+
+
 def _build_selector_quality_repair_acceptance_context(
     *,
     runtime_dir: Path,
@@ -4889,33 +4930,19 @@ def _build_selector_quality_repair_acceptance_context(
     profitability_gate: dict[str, Any] | None,
     run_retrain: bool,
 ) -> tuple[dict[str, str], dict[str, Any], dict[str, Any]]:
-    quality_evidence_paths = _resolve_report_quality_evidence_paths(
+    quality_evidence_paths = _resolve_selector_quality_repair_acceptance_evidence_paths(
+        manifest_path=manifest_path,
         refresh_result=refresh_result,
         retrain_result=retrain_result,
+        run_retrain=bool(run_retrain),
     )
-    if not bool(run_retrain):
-        manifest_quality_paths = _resolve_manifest_quality_evidence_paths(manifest_path)
-        if str(manifest_quality_paths.get("stock_selection_quality_history_path") or "").strip():
-            quality_evidence_paths = manifest_quality_paths
     effective_quality_payload = _safe_read_json(
         Path(str(quality_evidence_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip())
     )
-    retrain_quality_paths = _resolve_report_quality_evidence_paths(
-        refresh_result=None,
+    if _selector_retrain_failed_without_fresh_quality(
         retrain_result=retrain_result,
-    )
-    retrain_has_fresh_quality_snapshot = bool(
-        str(retrain_quality_paths.get("stock_selection_quality_snapshot_path") or "").strip()
-        or str(retrain_quality_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip()
-        or str(retrain_quality_paths.get("stock_selection_quality_history_path") or "").strip()
-    )
-    retrain_failed_without_fresh_quality = bool(
-        bool(run_retrain)
-        and isinstance(retrain_result, dict)
-        and not bool(retrain_result.get("success"))
-        and not retrain_has_fresh_quality_snapshot
-    )
-    if retrain_failed_without_fresh_quality:
+        run_retrain=bool(run_retrain),
+    ):
         return (
             quality_evidence_paths,
             {},
