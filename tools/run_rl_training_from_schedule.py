@@ -3293,6 +3293,51 @@ def _write_regression_report_outputs(*, reg_out: Path, report: dict[str, Any]) -
     )
 
 
+def _load_regression_baseline_summary(
+    *,
+    base_path: Path,
+    as_of_date: str,
+    seed: int,
+    traders: list[str],
+) -> tuple[dict[str, Any] | None, bool, list[str]]:
+    baseline_sum: dict[str, Any] | None = None
+    baseline_ok = False
+    baseline_notes: list[str] = []
+    if not base_path.exists():
+        return baseline_sum, baseline_ok, baseline_notes
+    try:
+        baseline_obj = _read_json(base_path)
+        if not isinstance(baseline_obj, dict):
+            baseline_notes.append("baseline_invalid_shape")
+            return baseline_sum, baseline_ok, baseline_notes
+        baseline_sum = (
+            baseline_obj.get("summary_by_trader_type")
+            if isinstance(baseline_obj.get("summary_by_trader_type"), dict)
+            else None
+        )
+        if not isinstance(baseline_sum, dict):
+            baseline_notes.append("baseline_invalid_shape")
+            return baseline_sum, baseline_ok, baseline_notes
+        if baseline_obj.get("as_of_date") != str(as_of_date):
+            baseline_notes.append("as_of_date_mismatch")
+        if int(baseline_obj.get("seed") or -1) != int(seed):
+            baseline_notes.append("seed_mismatch")
+        baseline_traders = baseline_obj.get("trader_types")
+        baseline_traders = baseline_traders if isinstance(baseline_traders, list) else []
+        baseline_trader_set = {str(x) for x in baseline_traders if str(x).strip()}
+        current_trader_set = {str(x) for x in traders if str(x).strip()}
+        if baseline_trader_set and baseline_trader_set != current_trader_set:
+            baseline_notes.append("trader_types_mismatch")
+        if not baseline_trader_set:
+            baseline_notes.append("baseline_missing_trader_types")
+        baseline_ok = bool(not baseline_notes)
+    except Exception:
+        baseline_sum = None
+        baseline_ok = False
+        baseline_notes.append("baseline_read_failed")
+    return baseline_sum, baseline_ok, baseline_notes
+
+
 def _run_regression_mode(
     *,
     args: argparse.Namespace,
@@ -3338,36 +3383,12 @@ def _run_regression_mode(
         r = node.get("result") if isinstance(node.get("result"), dict) else {}
         new_sum[str(tt)] = _extract_regression_metrics_from_result(r if isinstance(r, dict) else {})
 
-    baseline_obj: dict[str, Any] | None = None
-    baseline_sum: dict[str, Any] | None = None
-    baseline_ok = False
-    baseline_notes: list[str] = []
-    if base_path.exists():
-        try:
-            baseline_obj = _read_json(base_path)
-            baseline_sum = baseline_obj.get("summary_by_trader_type") if isinstance(baseline_obj.get("summary_by_trader_type"), dict) else None
-            if not isinstance(baseline_obj, dict) or not isinstance(baseline_sum, dict):
-                baseline_notes.append("baseline_invalid_shape")
-            else:
-                if baseline_obj.get("as_of_date") != str(as_of_date):
-                    baseline_notes.append("as_of_date_mismatch")
-                if int(baseline_obj.get("seed") or -1) != int(args.seed):
-                    baseline_notes.append("seed_mismatch")
-                bt = baseline_obj.get("trader_types")
-                bt = bt if isinstance(bt, list) else []
-                bt_set = {str(x) for x in bt if str(x).strip()}
-                cur_set = {str(x) for x in traders if str(x).strip()}
-                if bt_set and bt_set != cur_set:
-                    baseline_notes.append("trader_types_mismatch")
-                if not bt_set:
-                    baseline_notes.append("baseline_missing_trader_types")
-
-                baseline_ok = bool(not baseline_notes)
-        except Exception:
-            baseline_obj = None
-            baseline_sum = None
-            baseline_ok = False
-            baseline_notes.append("baseline_read_failed")
+    baseline_sum, baseline_ok, baseline_notes = _load_regression_baseline_summary(
+        base_path=base_path,
+        as_of_date=str(as_of_date),
+        seed=int(args.seed),
+        traders=traders,
+    )
 
     deltas = _build_regression_delta_summary_by_trader(
         traders=traders,

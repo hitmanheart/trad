@@ -1197,6 +1197,50 @@ def _append_priority_repair_summary_part(
         summary_parts.append(f"{label}={_priority_repair_trader_summary(rows)}")
 
 
+def _append_priority_repair_redesign_summary_parts(
+    summary_parts: list[str],
+    *,
+    redesign_rows: list[dict[str, Any]],
+) -> None:
+    if not redesign_rows:
+        return
+    _append_priority_repair_summary_part(
+        summary_parts,
+        label="旧方案为负需新设计",
+        rows=redesign_rows,
+    )
+    _append_priority_repair_summary_part(
+        summary_parts,
+        label="标签新方案可跑",
+        rows=[item for item in redesign_rows if str(item.get("fallback_label_domain_experiment") or "").strip()],
+    )
+    _append_priority_repair_summary_part(
+        summary_parts,
+        label="研究标签新方案可跑",
+        rows=[item for item in redesign_rows if str(item.get("research_label_domain_experiment") or "").strip()],
+    )
+
+
+def _append_priority_repair_insufficient_summary_part(
+    summary_parts: list[str],
+    *,
+    insufficient_rows: list[dict[str, Any]],
+    old_scope_insufficient_rows: list[dict[str, Any]],
+) -> None:
+    if insufficient_rows:
+        _append_priority_repair_summary_part(
+            summary_parts,
+            label="旧证据不足",
+            rows=insufficient_rows,
+        )
+    elif old_scope_insufficient_rows:
+        _append_priority_repair_summary_part(
+            summary_parts,
+            label="旧scope证据不足",
+            rows=old_scope_insufficient_rows,
+        )
+
+
 def _priority_repair_should_focus_row(recommendation_status: str) -> bool:
     return recommendation_status in {
         "ready_to_run",
@@ -1228,32 +1272,10 @@ def _build_priority_repair_summary_line(recommendations: list[dict[str, Any]]) -
         label="建议先跑",
         rows=summary_groups["ready"],
     )
-    if summary_groups["redesign"]:
-        _append_priority_repair_summary_part(
-            summary_parts,
-            label="旧方案为负需新设计",
-            rows=summary_groups["redesign"],
-        )
-        label_ready = [
-            item
-            for item in summary_groups["redesign"]
-            if str(item.get("fallback_label_domain_experiment") or "").strip()
-        ]
-        _append_priority_repair_summary_part(
-            summary_parts,
-            label="标签新方案可跑",
-            rows=label_ready,
-        )
-        research_ready = [
-            item
-            for item in summary_groups["redesign"]
-            if str(item.get("research_label_domain_experiment") or "").strip()
-        ]
-        _append_priority_repair_summary_part(
-            summary_parts,
-            label="研究标签新方案可跑",
-            rows=research_ready,
-        )
+    _append_priority_repair_redesign_summary_parts(
+        summary_parts,
+        redesign_rows=summary_groups["redesign"],
+    )
     _append_priority_repair_summary_part(
         summary_parts,
         label="正向待adopt复核",
@@ -1269,18 +1291,11 @@ def _build_priority_repair_summary_line(recommendations: list[dict[str, Any]]) -
         label="弱证据观察",
         rows=summary_groups["weak_observe"],
     )
-    if summary_groups["insufficient"]:
-        _append_priority_repair_summary_part(
-            summary_parts,
-            label="旧证据不足",
-            rows=summary_groups["insufficient"],
-        )
-    elif summary_groups["old_scope_insufficient"]:
-        _append_priority_repair_summary_part(
-            summary_parts,
-            label="旧scope证据不足",
-            rows=summary_groups["old_scope_insufficient"],
-        )
+    _append_priority_repair_insufficient_summary_part(
+        summary_parts,
+        insufficient_rows=summary_groups["insufficient"],
+        old_scope_insufficient_rows=summary_groups["old_scope_insufficient"],
+    )
     _append_priority_repair_summary_part(
         summary_parts,
         label="待复核",
@@ -2732,45 +2747,40 @@ def _build_report_adopt_readiness_delta_row(
     }
 
 
-def _add_report_adopt_readiness_blocker(
-    *,
-    blocked_reasons: list[str],
-    headline_parts: list[str],
-    reason: str,
-    headline: str,
-) -> None:
-    blocked_reasons.append(str(reason))
-    headline_parts.append(str(headline))
+def _build_report_adopt_readiness_blocker(*, reason: str, headline: str) -> dict[str, str]:
+    return {
+        "reason": str(reason),
+        "headline": str(headline),
+    }
 
 
 def _collect_report_adopt_readiness_row_blockers(row: dict[str, Any]) -> tuple[list[str], list[str]]:
     trader_type = str(row.get("trader_type") or "")
     delta_top10 = _safe_float_or_none(row.get("delta_weighted_top10_avg_return"))
     total_delta = _safe_float_or_none(row.get("delta_weighted_total_score"))
-    blocked_reasons: list[str] = []
-    headline_parts: list[str] = []
+    blockers: list[dict[str, str]] = []
     if delta_top10 is None:
-        _add_report_adopt_readiness_blocker(
-            blocked_reasons=blocked_reasons,
-            headline_parts=headline_parts,
-            reason=f"{trader_type}_missing_target_money_delta",
-            headline=f"{trader_type} 缺少可复核真钱前排 delta",
+        blockers.append(
+            _build_report_adopt_readiness_blocker(
+                reason=f"{trader_type}_missing_target_money_delta",
+                headline=f"{trader_type} 缺少可复核真钱前排 delta",
+            )
         )
     elif delta_top10 <= 0.0:
-        _add_report_adopt_readiness_blocker(
-            blocked_reasons=blocked_reasons,
-            headline_parts=headline_parts,
-            reason=f"{trader_type}_top10_not_improved",
-            headline=f"{trader_type} 前排真钱层未改善(delta_top10={float(delta_top10):+.4f})",
+        blockers.append(
+            _build_report_adopt_readiness_blocker(
+                reason=f"{trader_type}_top10_not_improved",
+                headline=f"{trader_type} 前排真钱层未改善(delta_top10={float(delta_top10):+.4f})",
+            )
         )
     if str(row.get("total_score_delta_materiality") or "") == "material_negative":
-        _add_report_adopt_readiness_blocker(
-            blocked_reasons=blocked_reasons,
-            headline_parts=headline_parts,
-            reason=f"{trader_type}_total_score_material_negative",
-            headline=f"{trader_type} 综合总分恶化(delta_total={float(total_delta or 0.0):+.4f})",
+        blockers.append(
+            _build_report_adopt_readiness_blocker(
+                reason=f"{trader_type}_total_score_material_negative",
+                headline=f"{trader_type} 综合总分恶化(delta_total={float(total_delta or 0.0):+.4f})",
+            )
         )
-    return blocked_reasons, headline_parts
+    return [item["reason"] for item in blockers], [item["headline"] for item in blockers]
 
 
 def _build_report_adopt_readiness_blocked_headline(headline_parts: list[str]) -> str:

@@ -307,7 +307,7 @@ def _write_paired_control_baseline_record(
     )
 
 
-def _assert_manual_stable_label_domain_preset(
+def _assert_stable_label_domain_preset(
     *,
     tmp_path: Path,
     monkeypatch,
@@ -821,17 +821,12 @@ def test_run_stock_selector_quality_repair_applies_stable_compounding_quality_fl
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    out, captured = _run_label_domain_experiment_retrain(
-        tmp_path,
-        monkeypatch,
+    _assert_stable_label_domain_preset(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
         experiment_code="selector_stable_compounding_quality_floor_v1",
         paired_control_run_id="pair_demo_selector_s_001",
         training_profile_id="profile_demo__stable_compounding_quality_floor_label",
-    )
-    _assert_stable_label_domain_delta(
-        out=out,
-        captured=captured,
-        experiment_code="selector_stable_compounding_quality_floor_v1",
         expected_label_family="stable_compounding_quality_floor_v1",
     )
 
@@ -840,29 +835,21 @@ def test_run_stock_selector_quality_repair_applies_stable_short_mid_confirmation
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from tools.stock_selector_quality_repair_presets import _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
-
-    out, captured = _run_label_domain_experiment_retrain(
-        tmp_path,
-        monkeypatch,
+    _assert_stable_label_domain_preset(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
         experiment_code="selector_stable_short_mid_confirmation_floor_v1",
         paired_control_run_id="pair_demo_selector_s4_001",
         training_profile_id="profile_demo__stable_short_mid_confirmation_floor_label",
-    )
-    _assert_stable_label_domain_delta(
-        out=out,
-        captured=captured,
-        experiment_code="selector_stable_short_mid_confirmation_floor_v1",
         expected_label_family="stable_short_mid_confirmation_floor_v1",
     )
-    assert "stable" not in _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
 
 
 def test_run_stock_selector_quality_repair_applies_stable_high_certainty_trade_quality_label_domain_experiment(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    _assert_manual_stable_label_domain_preset(
+    _assert_stable_label_domain_preset(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,
         experiment_code="selector_stable_high_certainty_trade_quality_v1",
@@ -876,7 +863,7 @@ def test_run_stock_selector_quality_repair_applies_stable_positive_rate_return_f
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    _assert_manual_stable_label_domain_preset(
+    _assert_stable_label_domain_preset(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,
         experiment_code="selector_stable_positive_rate_return_floor_v1",
@@ -890,7 +877,7 @@ def test_run_stock_selector_quality_repair_applies_stable_return_first_compoundi
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    _assert_manual_stable_label_domain_preset(
+    _assert_stable_label_domain_preset(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,
         experiment_code="selector_stable_return_first_compounding_v1",
@@ -904,7 +891,7 @@ def test_run_stock_selector_quality_repair_applies_stable_mid_short_return_confi
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    _assert_manual_stable_label_domain_preset(
+    _assert_stable_label_domain_preset(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,
         experiment_code="selector_stable_mid_short_return_confirmation_v1",
@@ -918,7 +905,7 @@ def test_run_stock_selector_quality_repair_applies_stable_profit_capture_no_cap_
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    _assert_manual_stable_label_domain_preset(
+    _assert_stable_label_domain_preset(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,
         experiment_code="selector_stable_profit_capture_no_cap_v1",
@@ -932,22 +919,14 @@ def test_run_stock_selector_quality_repair_applies_stable_drawdown_aware_compoun
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from tools.stock_selector_quality_repair_presets import _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
-
-    out, captured = _run_label_domain_experiment_retrain(
-        tmp_path,
-        monkeypatch,
+    _assert_stable_label_domain_preset(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
         experiment_code="selector_stable_drawdown_aware_compounding_quality_v2",
         paired_control_run_id="pair_demo_selector_s3_001",
         training_profile_id="profile_demo__stable_drawdown_aware_compounding_quality_v2",
-    )
-    _assert_stable_label_domain_delta(
-        out=out,
-        captured=captured,
-        experiment_code="selector_stable_drawdown_aware_compounding_quality_v2",
         expected_label_family="stable_compounding_quality_floor_v1",
     )
-    assert "stable" not in _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
 
 
 def test_priority_repair_plan_marks_positive_research_only_result_as_production_candidate(tmp_path: Path) -> None:
