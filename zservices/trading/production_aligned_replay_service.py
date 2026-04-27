@@ -13,7 +13,7 @@ import hashlib
 import json
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -133,9 +133,11 @@ def _build_replay_plan_generation_config(*, readonly_candidate_shadow_field: str
     field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
     if field == "off":
         return None
-    cfg = _try_build_trading_plan_generation_config_from_ssot()
-    cfg.rl_serving_readonly_candidate_shadow_field = field
-    return cfg
+    try:
+        cfg = _try_build_trading_plan_generation_config_from_ssot()
+    except Exception:
+        cfg = TradingPlanGenerationConfig()
+    return replace(cfg, rl_serving_readonly_candidate_shadow_field=field)
 
 
 def _load_trading_days(*, start_date: str, end_date: str) -> list[str]:
