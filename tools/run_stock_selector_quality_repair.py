@@ -1266,50 +1266,6 @@ def _append_priority_repair_summary_part(
         summary_parts.append(f"{label}={_priority_repair_trader_summary(rows)}")
 
 
-def _append_priority_repair_redesign_summary_parts(
-    summary_parts: list[str],
-    *,
-    redesign_rows: list[dict[str, Any]],
-) -> None:
-    if not redesign_rows:
-        return
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="旧方案为负需新设计",
-        rows=redesign_rows,
-    )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="标签新方案可跑",
-        rows=[item for item in redesign_rows if str(item.get("fallback_label_domain_experiment") or "").strip()],
-    )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="研究标签新方案可跑",
-        rows=[item for item in redesign_rows if str(item.get("research_label_domain_experiment") or "").strip()],
-    )
-
-
-def _append_priority_repair_insufficient_summary_part(
-    summary_parts: list[str],
-    *,
-    insufficient_rows: list[dict[str, Any]],
-    old_scope_insufficient_rows: list[dict[str, Any]],
-) -> None:
-    if insufficient_rows:
-        _append_priority_repair_summary_part(
-            summary_parts,
-            label="旧证据不足",
-            rows=insufficient_rows,
-        )
-    elif old_scope_insufficient_rows:
-        _append_priority_repair_summary_part(
-            summary_parts,
-            label="旧scope证据不足",
-            rows=old_scope_insufficient_rows,
-        )
-
-
 def _priority_repair_should_focus_row(recommendation_status: str) -> bool:
     return recommendation_status in {
         "ready_to_run",
@@ -1341,9 +1297,28 @@ def _build_priority_repair_summary_line(recommendations: list[dict[str, Any]]) -
         label="建议先跑",
         rows=summary_groups["ready"],
     )
-    _append_priority_repair_redesign_summary_parts(
+    _append_priority_repair_summary_part(
         summary_parts,
-        redesign_rows=summary_groups["redesign"],
+        label="旧方案为负需新设计",
+        rows=summary_groups["redesign"],
+    )
+    _append_priority_repair_summary_part(
+        summary_parts,
+        label="标签新方案可跑",
+        rows=[
+            item
+            for item in summary_groups["redesign"]
+            if str(item.get("fallback_label_domain_experiment") or "").strip()
+        ],
+    )
+    _append_priority_repair_summary_part(
+        summary_parts,
+        label="研究标签新方案可跑",
+        rows=[
+            item
+            for item in summary_groups["redesign"]
+            if str(item.get("research_label_domain_experiment") or "").strip()
+        ],
     )
     _append_priority_repair_summary_part(
         summary_parts,
@@ -1360,11 +1335,18 @@ def _build_priority_repair_summary_line(recommendations: list[dict[str, Any]]) -
         label="弱证据观察",
         rows=summary_groups["weak_observe"],
     )
-    _append_priority_repair_insufficient_summary_part(
-        summary_parts,
-        insufficient_rows=summary_groups["insufficient"],
-        old_scope_insufficient_rows=summary_groups["old_scope_insufficient"],
-    )
+    if summary_groups["insufficient"]:
+        _append_priority_repair_summary_part(
+            summary_parts,
+            label="旧证据不足",
+            rows=summary_groups["insufficient"],
+        )
+    elif summary_groups["old_scope_insufficient"]:
+        _append_priority_repair_summary_part(
+            summary_parts,
+            label="旧scope证据不足",
+            rows=summary_groups["old_scope_insufficient"],
+        )
     _append_priority_repair_summary_part(
         summary_parts,
         label="待复核",
@@ -2868,10 +2850,6 @@ def _collect_report_adopt_readiness_row_blockers(row: dict[str, Any]) -> tuple[l
     return [item["reason"] for item in blockers], [item["headline"] for item in blockers]
 
 
-def _build_report_adopt_readiness_blocked_headline(headline_parts: list[str]) -> str:
-    return "当前不能 adopt：" + "；".join(headline_parts)
-
-
 def _analyze_report_adopt_readiness_blockers(by_trader: list[dict[str, Any]]) -> tuple[list[str], str]:
     blocked_reasons: list[str] = []
     headline_parts: list[str] = []
@@ -2879,7 +2857,7 @@ def _analyze_report_adopt_readiness_blockers(by_trader: list[dict[str, Any]]) ->
         row_reasons, row_headline_parts = _collect_report_adopt_readiness_row_blockers(row)
         blocked_reasons.extend(row_reasons)
         headline_parts.extend(row_headline_parts)
-    return blocked_reasons, _build_report_adopt_readiness_blocked_headline(headline_parts)
+    return blocked_reasons, "当前不能 adopt：" + "；".join(headline_parts)
 
 
 def _resolve_report_adopt_readiness_context(
@@ -2970,10 +2948,12 @@ def _build_report_adopt_readiness_precheck_result(
     return None
 
 
-def _extract_report_adopt_readiness_experiment_rows(
+def _find_report_adopt_readiness_baseline_record(
+    *,
     factor_matrix_payload: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
-    return [
+    pair_id: str,
+) -> dict[str, Any] | None:
+    experiment_rows = [
         dict(item)
         for item in (
             factor_matrix_payload.get("experiment_records")
@@ -2982,14 +2962,6 @@ def _extract_report_adopt_readiness_experiment_rows(
         )
         if isinstance(item, dict)
     ]
-
-
-def _find_report_adopt_readiness_baseline_record(
-    *,
-    factor_matrix_payload: dict[str, Any] | None,
-    pair_id: str,
-) -> dict[str, Any] | None:
-    experiment_rows = _extract_report_adopt_readiness_experiment_rows(factor_matrix_payload)
     baseline_record = _find_paired_control_record(
         experiment_rows,
         pair_id=pair_id,
@@ -4064,6 +4036,25 @@ def _append_selector_intervention_next_actions(
         next_actions.append("保持自动监控，只有当门禁转弱或弱组持续放大时再人工介入。")
 
 
+def _build_selector_intervention_summary_payload(
+    *,
+    status: str,
+    severity: str,
+    title: str,
+    reasons: list[str],
+    next_actions: list[str],
+) -> dict[str, Any]:
+    return {
+        "status": status,
+        "severity": severity,
+        "title": title,
+        "summary": " ".join(reasons[:2]) if reasons else title,
+        "reasons": reasons,
+        "next_actions": next_actions,
+        "manual_review_required": bool(status in {"review_required", "retrained_pending_adopt"}),
+    }
+
+
 def _build_intervention_summary(
     *,
     profitability_gate: dict[str, Any] | None,
@@ -4098,15 +4089,13 @@ def _build_intervention_summary(
         status=status,
         refresh_result=refresh_result,
     )
-    return {
-        "status": status,
-        "severity": severity,
-        "title": title,
-        "summary": " ".join(reasons[:2]) if reasons else title,
-        "reasons": reasons,
-        "next_actions": next_actions,
-        "manual_review_required": bool(status in {"review_required", "retrained_pending_adopt"}),
-    }
+    return _build_selector_intervention_summary_payload(
+        status=status,
+        severity=severity,
+        title=title,
+        reasons=reasons,
+        next_actions=next_actions,
+    )
 
 
 def _resolve_report_quality_evidence_paths(
@@ -5107,59 +5096,6 @@ def _build_selector_quality_repair_payload_result_fields(
     }
 
 
-def _build_selector_quality_repair_payload_sections(
-    *,
-    run_id: str,
-    run_retrain: bool,
-    auto_adopt: bool,
-    report_inputs: dict[str, Any],
-    decision_context: dict[str, Any],
-    adopt_section: dict[str, Any],
-    profitability_gate: dict[str, Any] | None,
-    weekly_rollup_payload: dict[str, Any] | None,
-    factor_governance_payload: dict[str, Any] | None,
-    weak_traders: list[dict[str, Any]],
-    global_group_candidates: dict[str, list[dict[str, Any]]],
-    training_group_candidates: dict[str, list[dict[str, Any]]],
-    group_candidates: dict[str, list[dict[str, Any]]],
-    refresh_result: dict[str, Any],
-    retrain_result: dict[str, Any] | None,
-    adopt_result: dict[str, Any] | None,
-) -> dict[str, dict[str, Any]]:
-    return {
-        "header": _build_selector_quality_repair_payload_header_fields(
-            run_id=run_id,
-            run_retrain=bool(run_retrain),
-            auto_adopt=bool(auto_adopt),
-            decision_context=decision_context,
-        ),
-        "decision": _build_selector_quality_repair_payload_decision_fields(
-            report_inputs=report_inputs,
-            decision_context=decision_context,
-        ),
-        "evidence": _build_selector_quality_repair_payload_evidence_fields(
-            adopt_section=adopt_section,
-        ),
-        "status": _build_selector_quality_repair_payload_status_fields(
-            profitability_gate=profitability_gate,
-            weekly_rollup_payload=weekly_rollup_payload,
-            factor_governance_payload=factor_governance_payload,
-        ),
-        "candidates": _build_selector_quality_repair_payload_candidate_fields(
-            weak_traders=weak_traders,
-            global_group_candidates=global_group_candidates,
-            training_group_candidates=training_group_candidates,
-            group_candidates=group_candidates,
-        ),
-        "results": _build_selector_quality_repair_payload_result_fields(
-            decision_context=decision_context,
-            refresh_result=refresh_result,
-            retrain_result=retrain_result,
-            adopt_result=adopt_result,
-        ),
-    }
-
-
 def _build_selector_quality_repair_report_payload(
     *,
     run_id: str,
@@ -5179,31 +5115,37 @@ def _build_selector_quality_repair_report_payload(
     retrain_result: dict[str, Any] | None,
     adopt_result: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    sections = _build_selector_quality_repair_payload_sections(
-        run_id=run_id,
-        run_retrain=bool(run_retrain),
-        auto_adopt=bool(auto_adopt),
-        report_inputs=report_inputs,
-        decision_context=decision_context,
-        adopt_section=adopt_section,
-        profitability_gate=profitability_gate,
-        weekly_rollup_payload=weekly_rollup_payload,
-        factor_governance_payload=factor_governance_payload,
-        weak_traders=weak_traders,
-        global_group_candidates=global_group_candidates,
-        training_group_candidates=training_group_candidates,
-        group_candidates=group_candidates,
-        refresh_result=refresh_result,
-        retrain_result=retrain_result,
-        adopt_result=adopt_result,
-    )
     return {
-        **sections["header"],
-        **sections["decision"],
-        **sections["evidence"],
-        **sections["status"],
-        **sections["candidates"],
-        **sections["results"],
+        **_build_selector_quality_repair_payload_header_fields(
+            run_id=run_id,
+            run_retrain=bool(run_retrain),
+            auto_adopt=bool(auto_adopt),
+            decision_context=decision_context,
+        ),
+        **_build_selector_quality_repair_payload_decision_fields(
+            report_inputs=report_inputs,
+            decision_context=decision_context,
+        ),
+        **_build_selector_quality_repair_payload_evidence_fields(
+            adopt_section=adopt_section,
+        ),
+        **_build_selector_quality_repair_payload_status_fields(
+            profitability_gate=profitability_gate,
+            weekly_rollup_payload=weekly_rollup_payload,
+            factor_governance_payload=factor_governance_payload,
+        ),
+        **_build_selector_quality_repair_payload_candidate_fields(
+            weak_traders=weak_traders,
+            global_group_candidates=global_group_candidates,
+            training_group_candidates=training_group_candidates,
+            group_candidates=group_candidates,
+        ),
+        **_build_selector_quality_repair_payload_result_fields(
+            decision_context=decision_context,
+            refresh_result=refresh_result,
+            retrain_result=retrain_result,
+            adopt_result=adopt_result,
+        ),
     }
 
 
