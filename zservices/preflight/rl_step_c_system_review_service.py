@@ -410,6 +410,7 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
         "unexpected_difference_symbol_count_total": int(unexpected_difference_symbol_count_total),
         "generated_days": int(backfill.get("generated_days") or 0),
         "files_written": int(backfill.get("files_written") or 0),
+        "days_with_missing_account_snapshot": int(backfill.get("days_with_missing_account_snapshot") or 0),
         "errors": int(backfill.get("errors") or 0),
         "formal_latest_not_overwritten": bool(formal_latest_not_overwritten),
         "orders_positions_reward_observation_action_space_label_unchanged": True,

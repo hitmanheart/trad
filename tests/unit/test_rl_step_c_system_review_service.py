@@ -138,6 +138,7 @@ def _write_rank_based_replay_report(runtime_root: Path) -> None:
                 "backfill": {
                     "generated_days": len(days),
                     "files_written": len(days) * len(traders),
+                    "days_with_missing_account_snapshot": 1,
                     "errors": 0,
                 },
             },
@@ -396,6 +397,7 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert historical_replay["unexpected_difference_symbol_count_total"] == 0
     assert historical_replay["generated_days"] == 2
     assert historical_replay["files_written"] == 4
+    assert historical_replay["days_with_missing_account_snapshot"] == 1
     assert historical_replay["formal_latest_not_overwritten"] is True
     assert historical_replay["orders_positions_reward_observation_action_space_label_unchanged"] is True
     assert "formal_deletion" in historical_replay["does_not_allow"]
