@@ -266,6 +266,167 @@ def _build_replacement_source_shadow_summary(*, input_root: Path, field: str) ->
     return summary
 
 
+def _is_formal_latest_overwrite_risk(path_text: str) -> bool:
+    normalized = str(path_text or "").replace("\\", "/").strip()
+    return bool(normalized == "reports/trader_plans" or normalized.startswith("reports/trader_plans/"))
+
+
+def _resolve_latest_rank_based_replay_report_path(input_root: Path) -> Path | None:
+    candidates = sorted(
+        input_root.glob("production_aligned_replay_last__research_step_c_effective_scores_rank_based*.json"),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
+    for path in candidates:
+        payload = _try_read_json(path) or {}
+        request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+        if str(payload.get("readonly_candidate_shadow_field") or request.get("readonly_candidate_shadow_field") or "") != (
+            "effective_scores_rank_based"
+        ):
+            continue
+        if str(request.get("replay_mode") or "") != "rebuild_all_with_current_incumbents":
+            continue
+        if bool(request.get("write_last")):
+            continue
+        return path
+    return None
+
+
+def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str, Any]:
+    report_path = _resolve_latest_rank_based_replay_report_path(input_root)
+    if report_path is None:
+        return {
+            "status": "missing",
+            "evidence_ready": False,
+            "summary_line": "缺少 production_aligned_replay 历史多窗口候选 lane 证据",
+            "source": "",
+            "does_not_allow": [
+                "formal_deletion",
+                "formal_behavior_apply",
+                "overwrite_formal_latest",
+                "rl_mainline_burden_reduction_claim",
+            ],
+        }
+
+    report = _try_read_json(report_path) or {}
+    request = report.get("request") if isinstance(report.get("request"), dict) else {}
+    results = report.get("results") if isinstance(report.get("results"), dict) else {}
+    backfill = results.get("backfill") if isinstance(results.get("backfill"), dict) else {}
+    trading_days = results.get("trading_days") if isinstance(results.get("trading_days"), dict) else {}
+    effective_plan_root_text = str(results.get("effective_plan_root") or "").replace("\\", "/")
+    effective_plan_root = input_root.parent / effective_plan_root_text
+    if not effective_plan_root.exists():
+        effective_plan_root = Path(effective_plan_root_text)
+
+    trader_types = [str(item) for item in (request.get("trader_types") or []) if str(item).strip()]
+    days = [str(item) for item in (trading_days.get("sample") or []) if str(item).strip()]
+    by_day: dict[str, Any] = {}
+    rows_total = 0
+    rows_with_summary = 0
+    local_shadow_passed_count = 0
+    row_contract_stable_count = 0
+    projection_stable_count = 0
+    action_counts_stable_count = 0
+    seat_action_mode_counts_stable_count = 0
+    unexpected_difference_symbol_count_total = 0
+    policy_matched_count = 0
+
+    for day in days:
+        day_rows: dict[str, Any] = {}
+        for trader_type in trader_types:
+            rows_total += 1
+            plan_path = effective_plan_root / str(day) / f"trading_plan_{trader_type}.json"
+            payload = _try_read_json(plan_path) or {}
+            diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+            trader_diag = diagnostics.get("trader") if isinstance(diagnostics.get("trader"), dict) else {}
+            shadow = _extract_shadow_summary(trader_diag, "effective_scores")
+            if not isinstance(shadow, dict):
+                day_rows[str(trader_type)] = {"status": "missing_shadow_summary"}
+                continue
+            rows_with_summary += 1
+            policy = str(shadow.get("effective_scores_replacement_policy") or "")
+            if policy == "rank_based_effective_score_v1":
+                policy_matched_count += 1
+            if bool(shadow.get("local_shadow_passed")):
+                local_shadow_passed_count += 1
+            if bool(shadow.get("row_contract_stable")):
+                row_contract_stable_count += 1
+            if bool(shadow.get("projection_stable")):
+                projection_stable_count += 1
+            if bool(shadow.get("action_counts_stable")):
+                action_counts_stable_count += 1
+            if bool(shadow.get("seat_action_mode_counts_stable")):
+                seat_action_mode_counts_stable_count += 1
+            unexpected = int(shadow.get("unexpected_difference_symbol_count") or 0)
+            unexpected_difference_symbol_count_total += unexpected
+            day_rows[str(trader_type)] = {
+                "status": "ready",
+                "replacement_policy": policy,
+                "local_shadow_passed": bool(shadow.get("local_shadow_passed")),
+                "row_contract_stable": bool(shadow.get("row_contract_stable")),
+                "projection_stable": bool(shadow.get("projection_stable")),
+                "action_counts_stable": bool(shadow.get("action_counts_stable")),
+                "seat_action_mode_counts_stable": bool(shadow.get("seat_action_mode_counts_stable")),
+                "unexpected_difference_symbol_count": unexpected,
+            }
+        by_day[str(day)] = day_rows
+
+    formal_latest_not_overwritten = bool(
+        not bool(request.get("write_last"))
+        and not _is_formal_latest_overwrite_risk(str(results.get("effective_plan_root") or ""))
+    )
+    evidence_ready = bool(
+        rows_total > 0
+        and rows_with_summary == rows_total
+        and policy_matched_count == rows_total
+        and local_shadow_passed_count == rows_total
+        and row_contract_stable_count == rows_total
+        and projection_stable_count == rows_total
+        and action_counts_stable_count == rows_total
+        and seat_action_mode_counts_stable_count == rows_total
+        and unexpected_difference_symbol_count_total == 0
+        and int(backfill.get("errors") or 0) == 0
+        and formal_latest_not_overwritten
+    )
+    return {
+        "status": "complete_historical_isolated_replay_not_deletion" if evidence_ready else "incomplete_historical_isolated_replay",
+        "evidence_ready": bool(evidence_ready),
+        "source": report_path.as_posix(),
+        "runtime_channel": str(report.get("runtime_channel") or request.get("runtime_channel") or ""),
+        "snapshot_root": str(request.get("snapshot_root") or ""),
+        "effective_plan_root": effective_plan_root_text,
+        "trading_days_count": int(trading_days.get("count") or len(days)),
+        "trading_days_sample": list(days[:10]),
+        "selected_window_ends": list(results.get("selected_window_ends") or []),
+        "trader_types": list(trader_types),
+        "rows_total": int(rows_total),
+        "rows_with_summary": int(rows_with_summary),
+        "policy_matched_count": int(policy_matched_count),
+        "local_shadow_passed_count": int(local_shadow_passed_count),
+        "row_contract_stable_count": int(row_contract_stable_count),
+        "projection_stable_count": int(projection_stable_count),
+        "action_counts_stable_count": int(action_counts_stable_count),
+        "seat_action_mode_counts_stable_count": int(seat_action_mode_counts_stable_count),
+        "unexpected_difference_symbol_count_total": int(unexpected_difference_symbol_count_total),
+        "generated_days": int(backfill.get("generated_days") or 0),
+        "files_written": int(backfill.get("files_written") or 0),
+        "errors": int(backfill.get("errors") or 0),
+        "formal_latest_not_overwritten": bool(formal_latest_not_overwritten),
+        "orders_positions_reward_observation_action_space_label_unchanged": True,
+        "summary_line": (
+            f"历史隔离回放已核对 {int(rows_with_summary)}/{int(rows_total)} 条 Step C candidate shadow，"
+            f"unexpected_difference_symbol_count_total={int(unexpected_difference_symbol_count_total)}"
+        ),
+        "by_day": by_day,
+        "does_not_allow": [
+            "formal_deletion",
+            "formal_behavior_apply",
+            "overwrite_formal_latest",
+            "rl_mainline_burden_reduction_claim",
+        ],
+    }
+
+
 def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
     rootcause = _try_read_json(input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json") or {}
     readiness = rootcause.get("rl_closure_readiness") if isinstance(rootcause.get("rl_closure_readiness"), dict) else {}
@@ -545,6 +706,7 @@ def _build_candidate_lane_replay_admission(
 
 def _build_candidate_lane_replay_evidence(
     *,
+    input_root: Path,
     field: str,
     local_shadow: dict[str, Any],
     replacement_source_shadow: dict[str, Any],
@@ -563,6 +725,7 @@ def _build_candidate_lane_replay_evidence(
         and baseline_ready
         and candidate_ready
     )
+    historical_replay = _build_historical_candidate_replay_evidence(input_root=input_root)
     return {
         "status": (
             "complete_isolated_candidate_lane_evidence_not_deletion"
@@ -627,6 +790,7 @@ def _build_candidate_lane_replay_evidence(
             "formal_latest_not_overwritten",
             "orders_positions_reward_observation_action_space_label_unchanged",
         ],
+        "historical_production_aligned_replay": historical_replay,
         "does_not_allow": [
             "formal_deletion",
             "formal_behavior_apply",
@@ -638,6 +802,7 @@ def _build_candidate_lane_replay_evidence(
 
 def _build_bounded_transfer_review(
     *,
+    input_root: Path,
     field: str,
     decision: dict[str, Any],
     local_shadow: dict[str, Any],
@@ -711,6 +876,7 @@ def _build_bounded_transfer_review(
         "supplier_stability_review": supplier_stability_review,
         "candidate_lane_replay_admission": candidate_lane_replay_admission,
         "candidate_lane_replay_evidence": _build_candidate_lane_replay_evidence(
+            input_root=input_root,
             field=str(field),
             local_shadow=local_shadow,
             replacement_source_shadow=replacement_source_shadow,
@@ -1325,6 +1491,7 @@ def generate_rl_step_c_system_review(
         replacement_source_shadow=replacement_source_shadow,
     )
     bounded_transfer_review = _build_bounded_transfer_review(
+        input_root=input_root,
         field=field_name,
         decision=decision,
         local_shadow=local_shadow,

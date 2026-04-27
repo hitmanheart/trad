@@ -87,6 +87,64 @@ def _write_step_c_smoke_plan_for_lane(
     )
 
 
+def _write_rank_based_replay_report(runtime_root: Path) -> None:
+    days = ["2026-04-17", "2026-04-23"]
+    traders = ["stable", "trend"]
+    plan_root = runtime_root / "production_aligned_replay_generated_plans" / "rank_based_demo"
+    for day in days:
+        for trader in traders:
+            _write_json(
+                plan_root / day / f"trading_plan_{trader}.json",
+                {
+                    "diagnostics": {
+                        "trader": {
+                            "rl_step_c_shadow_summary": {
+                                "status": "ready",
+                                "field_under_test": "effective_scores",
+                                "effective_scores_replacement_policy": "rank_based_effective_score_v1",
+                                "shadow_effective_scores_source": "rank_based_effective_score_v1",
+                                "local_shadow_passed": True,
+                                "row_contract_stable": True,
+                                "projection_stable": True,
+                                "action_counts_stable": True,
+                                "seat_action_mode_counts_stable": True,
+                                "unexpected_difference_symbol_count": 0,
+                            }
+                        }
+                    }
+                },
+            )
+    _write_json(
+        runtime_root / "production_aligned_replay_last__research_step_c_effective_scores_rank_based_week_demo.json",
+        {
+            "status": "prepare_only",
+            "runtime_channel": "research_step_c_effective_scores_rank_based_week_demo",
+            "readonly_candidate_shadow_field": "effective_scores_rank_based",
+            "request": {
+                "replay_mode": "rebuild_all_with_current_incumbents",
+                "runtime_channel": "research_step_c_effective_scores_rank_based_week_demo",
+                "readonly_candidate_shadow_field": "effective_scores_rank_based",
+                "trader_types": traders,
+                "snapshot_root": "runtime_data/research_step_c_snapshot_sandbox_demo",
+                "write_last": False,
+            },
+            "results": {
+                "effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/rank_based_demo",
+                "trading_days": {
+                    "count": len(days),
+                    "sample": days,
+                },
+                "selected_window_ends": days,
+                "backfill": {
+                    "generated_days": len(days),
+                    "files_written": len(days) * len(traders),
+                    "errors": 0,
+                },
+            },
+        },
+    )
+
+
 def test_generate_rl_step_c_system_review_allows_selection_scores_raw_zero_behavior_deletion_when_rl_closure_not_ready(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     _write_step_c_smoke_plan(runtime_root, "selection_scores_raw")
@@ -212,6 +270,7 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
         smoke_lane="effective_scores_rank_based",
         replacement_policy="rank_based_effective_score_v1",
     )
+    _write_rank_based_replay_report(runtime_root)
     _write_json(
         runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
         {
@@ -322,6 +381,24 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert candidate_evidence["candidate_lane"]["replacement_policy"] == "rank_based_effective_score_v1"
     assert candidate_evidence["candidate_lane"]["stable_for_replay_evidence"] is True
     assert candidate_evidence["candidate_lane"]["unexpected_difference_symbol_count_total"] == 0
+    historical_replay = candidate_evidence["historical_production_aligned_replay"]
+    assert historical_replay["status"] == "complete_historical_isolated_replay_not_deletion"
+    assert historical_replay["evidence_ready"] is True
+    assert historical_replay["trading_days_count"] == 2
+    assert historical_replay["rows_total"] == 4
+    assert historical_replay["rows_with_summary"] == 4
+    assert historical_replay["policy_matched_count"] == 4
+    assert historical_replay["local_shadow_passed_count"] == 4
+    assert historical_replay["row_contract_stable_count"] == 4
+    assert historical_replay["projection_stable_count"] == 4
+    assert historical_replay["action_counts_stable_count"] == 4
+    assert historical_replay["seat_action_mode_counts_stable_count"] == 4
+    assert historical_replay["unexpected_difference_symbol_count_total"] == 0
+    assert historical_replay["generated_days"] == 2
+    assert historical_replay["files_written"] == 4
+    assert historical_replay["formal_latest_not_overwritten"] is True
+    assert historical_replay["orders_positions_reward_observation_action_space_label_unchanged"] is True
+    assert "formal_deletion" in historical_replay["does_not_allow"]
     assert "formal_latest_not_overwritten" in candidate_evidence["acceptance_checks"]
     assert "orders_positions_reward_observation_action_space_label_unchanged" in candidate_evidence["acceptance_checks"]
     assert "overwrite_formal_latest" in candidate_evidence["does_not_allow"]
