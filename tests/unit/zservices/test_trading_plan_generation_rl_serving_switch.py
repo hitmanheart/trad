@@ -43,16 +43,6 @@ def test_trader_rl_serving_formal_path_bypasses_legacy_rule_prediction(monkeypat
     monkeypatch.setattr(svc, "_select_eval_candidates", lambda symbols, *_args, **_kwargs: list(symbols))
     monkeypatch.setattr(svc, "_try_load_local_ohlcv", lambda **kwargs: df)
     monkeypatch.setattr(
-        svc,
-        "_predict_trader_decision",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("formal RL mainline must not call legacy rule prediction")),
-    )
-    monkeypatch.setattr(
-        svc,
-        "_create_trader_instance",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("formal RL mainline must not create legacy trader instance")),
-    )
-    monkeypatch.setattr(
         rl_mod,
         "try_build_trader_signals_from_rl_serving",
         lambda **kwargs: (

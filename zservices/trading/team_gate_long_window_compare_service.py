@@ -439,17 +439,6 @@ def _replay_stock_selection_history_for_days(
         "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
     }
 
-    def _score_records(selected: list[str], scores: list[float]) -> list[dict[str, Any]]:
-        if not selected or not scores or len(selected) != len(scores):
-            return []
-        out: list[dict[str, Any]] = []
-        for idx, (sym, score) in enumerate(zip(selected, scores, strict=False), start=1):
-            try:
-                out.append({"symbol": str(sym), "score": float(score), "rank": int(idx), "metric": "model_score"})
-            except Exception:
-                continue
-        return out
-
     def _dedup_keep_order(items: list[str], *, cap: int | None = None) -> list[str]:
         seen: set[str] = set()
         out: list[str] = []
@@ -499,11 +488,15 @@ def _replay_stock_selection_history_for_days(
             selected = [str(x) for x in (trader_res.get("selected_symbols") or []) if str(x).strip()]
             raw_scores = trader_res.get("scores") or []
             scores = [float(x) for x in raw_scores] if isinstance(raw_scores, list) else []
+            aligned_scores = scores[: len(selected)]
+            if len(aligned_scores) < len(selected):
+                aligned_scores.extend([0.0] * (len(selected) - len(aligned_scores)))
             row: dict[str, Any] = {
                 "trader_type": str(trader_type),
                 "selection_count": int(len(selected)),
                 "selected_symbols": selected,
-                "scores": _score_records(selected, scores),
+                "scores": aligned_scores,
+                "score_schema_version": "v2_float_aligned",
                 "diagnostics": dict(trader_res.get("diagnostics") or {}) if isinstance(trader_res.get("diagnostics"), dict) else {},
                 "used_moe": bool(trader_res.get("used_moe", False)),
                 "trace_id": str(trader_res.get("trace_id") or f"{trace_id}:{day}:{trader_type}"),
@@ -536,6 +529,7 @@ def _replay_stock_selection_history_for_days(
                 "as_of_date": str(day),
                 "generated_at": datetime.now().isoformat(),
                 "trace_id": str(trace_id),
+                "snapshot_schema_version": "v2",
                 "stock_selector_version_id": selector_version_id,
                 "candidate_universe": _dedup_keep_order(cand_union_raw, cap=600),
                 "candidate_universe_tradable": _dedup_keep_order(cand_union_tradable, cap=600),
@@ -1222,7 +1216,7 @@ def _build_decision_fast_report(
     trader_types: list[str],
     request_preset: str | None,
 ) -> dict[str, Any]:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
+    from zservices.trading.trading_plan_generation_service import (
         _load_team_offline_eval_verify_summary,
         _load_team_promotion_verify_summary,
     )

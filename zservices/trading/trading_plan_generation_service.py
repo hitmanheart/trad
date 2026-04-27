@@ -22,7 +22,6 @@ from __future__ import annotations
 # - Team diagnostics：trading_plan_generation_service_modules/trading_plan_generation_service_team_diagnostics.py
 # - Orders 构建：trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py
 import json
-import math
 import os
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -31,10 +30,6 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from strategies.ai_traders.trader_runtime_contracts import (
-    TraderLearningFieldsRuntimeContract,
-    TraderSignalRuntimeContract,
-)
 
 
 @dataclass(frozen=True)
@@ -661,6 +656,13 @@ def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | N
     return _m._try_load_paper_active_trading_policy_override()
 
 
+def _predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
+    """Thin wrapper: keep RL serving prediction patch surface in this canonical module."""
+    from zservices.training.rl_serving_runtime import predict_trader_rl_target_rows
+
+    return predict_trader_rl_target_rows(**kwargs)
+
+
 def _attach_contract_validation(plan: dict[str, Any]) -> None:
     """Attach minimal contract validation issues into plan.diagnostics (facts-only).
 
@@ -873,6 +875,30 @@ def _extract_excluded_symbols_from_plan_inputs_payload(payload: dict[str, Any]) 
         if sym:
             out.add(sym)
     return out
+
+
+def with_plan_input_seat_state_snapshot(
+    *,
+    plan_inputs: dict[str, Any] | None,
+    as_of_date: str,
+    trader_type: str | None,
+    account_config: dict[str, Any] | None,
+    diagnostics: dict[str, Any] | None,
+    load_json: Any,
+) -> dict[str, Any] | None:
+    """Thin wrapper: keep plan-input seat snapshot helper on the canonical import surface."""
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate_plan_inputs as _m,
+    )
+
+    return _m.with_plan_input_seat_state_snapshot(
+        plan_inputs=plan_inputs,
+        as_of_date=str(as_of_date),
+        trader_type=trader_type,
+        account_config=account_config,
+        diagnostics=diagnostics,
+        load_json=load_json,
+    )
 
 
 def _filter_stock_selection_snapshot_excluding_symbols(
@@ -1360,6 +1386,22 @@ def _try_get_market_env_evidence(
     return _m._try_get_market_env_evidence(as_of_date=str(as_of_date), index_symbol=str(index_symbol), lookback_days=int(lookback_days))
 
 
+def _load_active_market_env_daily_fact(
+    *,
+    as_of_date: str,
+    index_symbol: str = "000001.SH",
+    lookback_days: int = 120,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Thin wrapper: keep MarketEnv daily facts patch surface in this canonical module."""
+    from zservices.market_env.daily_facts_runtime import load_active_market_env_daily_fact
+
+    return load_active_market_env_daily_fact(
+        as_of_date=str(as_of_date),
+        index_symbol=str(index_symbol),
+        lookback_days=int(lookback_days),
+    )
+
+
 def _suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None) -> float:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
@@ -1435,235 +1477,6 @@ def _risk_thresholds_from_ssot() -> dict[str, Any]:
         }
     except Exception:
         return {}
-
-
-def _normalize_trader_prediction(pred: Any) -> dict[str, Any]:
-    # Normalized output contract:
-    # - action: "buy"|"sell"|"hold"
-    # - position: float (>=0 for long-only target)
-    # - confidence: float in [0,1]
-    # - optional passthrough (facts-only; Phase 2.5 source wiring):
-    #   `trader_intended_target_position` / `urgency` / `training_run_id` / `training_manifest_path`
-    if isinstance(pred, dict):
-        action = str(pred.get("action") or "hold").lower()
-        try:
-            position = float(pred.get("position", 0.0) or 0.0)
-        except Exception:
-            position = 0.0
-        try:
-            confidence = float(pred.get("confidence", 0.0) or 0.0)
-        except Exception:
-            confidence = 0.0
-
-        out = {
-            "action": action if action in {"buy", "sell", "hold"} else "hold",
-            "position": float(max(0.0, position)),
-            "confidence": float(min(1.0, max(0.0, confidence))),
-            "raw": pred,
-        }
-
-        try:
-            intended_tp = pred.get("trader_intended_target_position")
-            if intended_tp is not None:
-                out["trader_intended_target_position"] = float(max(0.0, float(intended_tp)))
-        except Exception:
-            pass
-        try:
-            urgency = pred.get("urgency")
-            if urgency is not None:
-                out["urgency"] = float(min(1.0, max(0.0, float(urgency))))
-        except Exception:
-            pass
-        try:
-            run_id = str(pred.get("training_run_id") or "").strip()
-            if run_id:
-                out["training_run_id"] = str(run_id)
-        except Exception:
-            pass
-        try:
-            manifest_path = str(pred.get("training_manifest_path") or "").strip()
-            if manifest_path:
-                out["training_manifest_path"] = str(manifest_path)
-        except Exception:
-            pass
-        return out
-
-    # Non-contract trader may return an int action (-1/0/1).
-    if isinstance(pred, (int, float)):
-        try:
-            a = int(pred)
-        except Exception:
-            a = 0
-        if a > 0:
-            return {"action": "buy", "position": 1.0, "confidence": 0.5, "raw": pred}
-        if a < 0:
-            return {"action": "sell", "position": 0.0, "confidence": 0.5, "raw": pred}
-        return {"action": "hold", "position": 0.0, "confidence": 0.5, "raw": pred}
-
-    return {"action": "hold", "position": 0.0, "confidence": 0.0, "raw": pred}
-
-
-def _extract_trader_learning_fields(*, trader: TraderLearningFieldsRuntimeContract | Any, ohlcv: Any, prediction: dict[str, Any], portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
-    """可选学习字段 hook（Phase 2.5 Train 最小接线）。
-
-    约束：
-    - 仅允许输出 `trader_intended_target_position / urgency / training_run_id / training_manifest_path / technical_feature_snapshot`；
-    - canonical adapter 应 best-effort 向该 hook 透传 `portfolio_context`，供统一读取席位/市场/板块只读事实；
-    - fail-closed：hook 缺失、返回异常、或返回非法结构时，统一按“不提供学习字段”处理；
-    - 不在此处发明业务动作语义，只做可选字段合并。
-    """
-    provider = getattr(trader, "generate_learning_fields", None)
-    if not callable(provider):
-        return {}
-
-    raw: Any = None
-    try:
-        raw = provider(
-            ohlcv=ohlcv,
-            prediction=dict(prediction or {}),
-            portfolio_context=(dict(portfolio_context or {}) if isinstance(portfolio_context, dict) else {}),
-        )
-    except TypeError:
-        try:
-            raw = provider(ohlcv=ohlcv, prediction=dict(prediction or {}))
-        except TypeError:
-            try:
-                raw = provider(ohlcv)
-            except Exception:
-                return {}
-        except Exception:
-            return {}
-    except Exception:
-        return {}
-
-    if not isinstance(raw, dict) or not raw:
-        return {}
-
-    out: dict[str, Any] = {}
-    try:
-        intended_tp = raw.get("trader_intended_target_position")
-        if intended_tp is not None:
-            out["trader_intended_target_position"] = float(max(0.0, float(intended_tp)))
-    except Exception:
-        pass
-    try:
-        urgency = raw.get("urgency")
-        if urgency is not None:
-            out["urgency"] = float(min(1.0, max(0.0, float(urgency))))
-    except Exception:
-        pass
-    try:
-        run_id = str(raw.get("training_run_id") or "").strip()
-        if run_id:
-            out["training_run_id"] = str(run_id)
-    except Exception:
-        pass
-    try:
-        manifest_path = str(raw.get("training_manifest_path") or "").strip()
-        if manifest_path:
-            out["training_manifest_path"] = str(manifest_path)
-    except Exception:
-        pass
-    try:
-        technical_feature_snapshot = raw.get("technical_feature_snapshot")
-        if isinstance(technical_feature_snapshot, dict) and technical_feature_snapshot:
-            out["technical_feature_snapshot"] = dict(technical_feature_snapshot)
-    except Exception:
-        pass
-    return out
-
-
-def _predict_trader_decision(*, trader: TraderSignalRuntimeContract | Any, trader_type: str, ohlcv: Any, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Patchable prediction adapter.
-
-    This function must be deterministic given the same local OHLCV input.
-    Contract（Phase C1 最小统一骨架）：
-    - canonical adapter 统一尝试向 trader 传入 `portfolio_context`；
-    - 新 trader 必须沿 `generate_signals(ohlcv, **kwargs)` 对齐；
-    - 旧签名对象允许回退到 `generate_signals(ohlcv)`，只为兼容对象不被一次性打断；
-      该适配层不代表“旧规则重新回到正式生产主链”。
-    """
-    t = str(trader_type or "").lower()
-    try:
-        if hasattr(trader, "generate_signals"):
-            try:
-                pred = trader.generate_signals(
-                    ohlcv,
-                    portfolio_context=(dict(portfolio_context or {}) if isinstance(portfolio_context, dict) else {}),
-                )
-            except TypeError:
-                pred = trader.generate_signals(ohlcv)
-        else:
-            # Canonical contract: production traders used by the team pipeline expose
-            # `generate_signals(ohlcv, **kwargs) -> dict`. Missing this method means "no data".
-            pred = {}
-    except Exception as exc:
-        return {"action": "hold", "position": 0.0, "confidence": 0.0, "error": str(exc)}
-
-    # Int actions (-1/0/1) are treated as a non-contract adapter input. For CN A-stock long-only:
-    # - negative actions do not translate to "short" and should not imply a sell signal here;
-    #   we treat them as hold and let other parts of the system handle exit/portfolio rules.
-    if isinstance(pred, (int, float)):
-        try:
-            a = int(pred)
-        except Exception:
-            a = 0
-        try:
-            pos_size = float(getattr(trader, "position_size", 0.0) or 0.0)
-        except Exception:
-            pos_size = 0.0
-        pos_size = float(max(0.0, min(1.0, pos_size)))
-        if a > 0:
-            out = _normalize_trader_prediction(
-                {"action": "buy", "position": pos_size, "confidence": 0.5, "raw": pred, "source": f"int_action:{t}"}
-            )
-            extra = _extract_trader_learning_fields(trader=trader, ohlcv=ohlcv, prediction=out, portfolio_context=portfolio_context)
-            if extra:
-                out.update(extra)
-            return out
-        out = _normalize_trader_prediction(
-            {"action": "hold", "position": 0.0, "confidence": 0.5, "raw": pred, "source": f"int_action:{t}"}
-        )
-        extra = _extract_trader_learning_fields(trader=trader, ohlcv=ohlcv, prediction=out, portfolio_context=portfolio_context)
-        if extra:
-            out.update(extra)
-        return out
-
-    out = _normalize_trader_prediction(pred)
-    extra = _extract_trader_learning_fields(trader=trader, ohlcv=ohlcv, prediction=out, portfolio_context=portfolio_context)
-    if extra:
-        out.update(extra)
-    return out
-
-
-def _create_trader_instance(*, trader_type: str) -> Any | None:
-    """Create a trader runtime contract instance for compatibility surfaces only.
-
-    人话：
-    - 这里返回的 trader 类实例，当前主要服务 learning-fields 提取、局部诊断与历史兼容测试；
-    - 正式 team plan 主链的默认 trader 主脑，已经是 `RL incumbent serving`，不是这里的规则壳。
-    - 因此，这里即便还传入部分历史配置，也不代表这些旧规则配置正在正式赚钱主链里生效。
-    """
-    t = str(trader_type or "").lower()
-    if t == "trend":
-        from strategies.ai_traders.trader_trend import TrendTrader
-
-        return TrendTrader({})
-    if t == "opportunistic":
-        from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
-
-        return OpportunisticTrader({})
-    if t == "stable":
-        from strategies.ai_traders.trader_stable import StableTrader
-
-        # NEWS/POLICY is non-mandatory in current business constraints.
-        return StableTrader({})
-    if t == "explorer":
-        from strategies.ai_traders.trader_explorer import ExplorerTrader
-
-        # Phase B3-2: explorer must be deterministic + local OHLCV only.
-        return ExplorerTrader({})
-    return None
 
 
 def _build_trader_signals_from_stock_selection_snapshot(
@@ -1746,6 +1559,31 @@ def _build_team_signals_from_trader_models(
         plan_inputs=(dict(plan_inputs) if isinstance(plan_inputs, dict) else None),
         account_config=(dict(account_config) if isinstance(account_config, dict) else None),
     )
+
+
+def _load_team_offline_eval_verify_summary(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    per_trader_diag: dict[str, Any],
+) -> dict[str, Any]:
+    """Thin wrapper: keep production callers on the canonical import surface."""
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_team_signals as _m,
+    )
+
+    return _m._load_team_offline_eval_verify_summary(
+        cfg=cfg,
+        per_trader_diag=dict(per_trader_diag or {}),
+    )
+
+
+def _load_team_promotion_verify_summary() -> dict[str, Any]:
+    """Thin wrapper: keep production callers on the canonical import surface."""
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_team_signals as _m,
+    )
+
+    return _m._load_team_promotion_verify_summary()
 
 
 def _try_load_json(path: str) -> dict[str, Any] | None:

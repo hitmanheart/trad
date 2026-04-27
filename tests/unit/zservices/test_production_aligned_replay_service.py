@@ -452,6 +452,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
     assert captured
     account_config = captured[0]["account_config"]
     assert isinstance(account_config, dict)
+    assert account_config["positions_schema_version"] == "account_positions_v1"
     assert float(account_config["available_cash"]) == 88000.0
     assert str((account_config.get("seat_ledger") or {}).get("path") or "").endswith(
         "runtime_data/accounting/seat_ledger_history/2026-01-05_seat_ledger.json"
@@ -542,6 +543,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_supports_
     assert captured
     account_config = captured[0]["account_config"]
     assert isinstance(account_config, dict)
+    assert account_config["positions_schema_version"] == "account_positions_v1"
     assert float(account_config["available_cash"]) == 76000.0
     assert account_config["positions"]["000001.SZ"]["shares"] == 800.0
 

@@ -8,11 +8,11 @@ from __future__ import annotations
 
 
 def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch) -> None:
-    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_market_env as mod
+    import zservices.trading.trading_plan_generation_service as svc
 
     monkeypatch.setattr(
-        mod,
-        "load_active_market_env_daily_fact",
+        svc,
+        "_load_active_market_env_daily_fact",
         lambda **_kwargs: (
             {
                 "trade_date": "2026-03-19",
@@ -28,7 +28,7 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch) -> None:
         ),
     )
 
-    out = mod._try_get_market_env_evidence(as_of_date="2026-03-19")
+    out = svc._try_get_market_env_evidence(as_of_date="2026-03-19")
 
     assert out["status"] == "success"
     assert out["source"] == "market_env_daily_facts"

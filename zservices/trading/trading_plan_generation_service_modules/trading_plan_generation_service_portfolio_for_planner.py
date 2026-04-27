@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import Any
 
+ACCOUNT_POSITIONS_SCHEMA_VERSION = "account_positions_v1"
+
 
 def _build_portfolio_for_planner(
     *,
@@ -25,7 +27,21 @@ def _build_portfolio_for_planner(
     _get_unified_data_manager = svc._get_unified_data_manager
     _try_get_last_close_price = svc._try_get_last_close_price
 
-    diag: dict[str, Any] = {"source": "default_empty"}
+    diag: dict[str, Any] = {
+        "source": "default_empty",
+        "positions_schema_version": ACCOUNT_POSITIONS_SCHEMA_VERSION,
+        "positions_contract": {
+            "account_config_positions": "dict_by_symbol_with_shares_and_optional_cost_price",
+            "portfolio_for_planner_positions": "weight_by_symbol",
+            "legacy_float_positions": "share_count_compat_only",
+        },
+        "positions_schema_detected": "missing",
+        "dict_positions_count": 0,
+        "legacy_float_positions_count": 0,
+        "legacy_float_positions_symbols": [],
+        "invalid_positions_count": 0,
+        "invalid_positions_symbols": [],
+    }
     total_value = float(cfg.total_value_default)
     cash = float(cfg.total_value_default)
     shares_by_symbol: dict[str, float] = {}
@@ -48,23 +64,48 @@ def _build_portfolio_for_planner(
 
         pos = account_config.get("positions")
         if isinstance(pos, dict):
+            dict_positions_count = 0
+            legacy_float_symbols: list[str] = []
+            invalid_symbols: list[str] = []
             for sym, row in pos.items():
                 if not sym:
                     continue
+                sym_text = str(sym)
                 if isinstance(row, dict):
+                    dict_positions_count += 1
                     if "shares" in row:
                         try:
-                            shares_by_symbol[str(sym)] = float(row.get("shares") or 0.0)
+                            shares_by_symbol[sym_text] = float(row.get("shares") or 0.0)
                         except Exception:
-                            shares_by_symbol[str(sym)] = 0.0
+                            shares_by_symbol[sym_text] = 0.0
                     if "cost_price" in row:
                         try:
-                            cost_by_symbol[str(sym)] = float(row.get("cost_price") or 0.0)
+                            cost_by_symbol[sym_text] = float(row.get("cost_price") or 0.0)
                         except Exception:
                             pass
                 elif isinstance(row, (int, float)):
-                    # Backward-compatible: if someone passes a float here, treat it as share count.
-                    shares_by_symbol[str(sym)] = float(row)
+                    # Legacy compatibility only: bare numeric positions are share counts, not weights.
+                    shares_by_symbol[sym_text] = float(row)
+                    legacy_float_symbols.append(sym_text)
+                else:
+                    invalid_symbols.append(sym_text)
+            diag["dict_positions_count"] = int(dict_positions_count)
+            diag["legacy_float_positions_count"] = int(len(legacy_float_symbols))
+            diag["legacy_float_positions_symbols"] = list(legacy_float_symbols[:20])
+            diag["invalid_positions_count"] = int(len(invalid_symbols))
+            diag["invalid_positions_symbols"] = list(invalid_symbols[:20])
+            if dict_positions_count and legacy_float_symbols:
+                diag["positions_schema_detected"] = "mixed_dict_and_legacy_float"
+            elif dict_positions_count:
+                diag["positions_schema_detected"] = ACCOUNT_POSITIONS_SCHEMA_VERSION
+            elif legacy_float_symbols:
+                diag["positions_schema_detected"] = "legacy_float_share_count"
+            elif invalid_symbols:
+                diag["positions_schema_detected"] = "invalid_positions"
+            else:
+                diag["positions_schema_detected"] = "empty"
+        elif pos is not None:
+            diag["positions_schema_detected"] = "invalid_positions_container"
 
     # Convert shares -> weights using local prices when possible (fallback to cost_price).
     positions: dict[str, float] = {}

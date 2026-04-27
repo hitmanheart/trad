@@ -1207,10 +1207,42 @@ def test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative(tmp_pa
     (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_trader_rl_serving as rl_mod,
+    )
+
     monkeypatch.setattr(
-        m,
-        "_predict_trader_decision",
-        lambda **_kwargs: {"action": "buy", "position": 0.6, "confidence": 0.8},
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **_kwargs: {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "000001.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.06,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.06,
+                    "raw_strength": 0.8,
+                    "confidence": 0.8,
+                    "effective_selection_score": 1.0,
+                    "selection_score_raw": 0.0,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 100000.0,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.8,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "rl_incumbent_target(slot=0,delta=0.0600)",
+                }
+            ],
+            "diagnostics": {"status": "ready", "decision_source": "trader_rl_incumbent_serving"},
+        },
     )
 
     snapshot = {

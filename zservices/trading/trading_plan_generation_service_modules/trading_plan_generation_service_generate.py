@@ -6,15 +6,13 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
-)
-from zservices.trading.trading_plan_generation_service_modules import (
-    trading_plan_generation_service_generate_plan_inputs as _plan_inputs,
 )
 
 _REENTRY_L1_PROBE_POSITION_LIMIT = 0.05
@@ -26,6 +24,16 @@ _HELD_ACTION_SAME_DIRECTION_ASSIST_APPLY_CANDIDATE_COMPARE_LAST = (
 )
 _PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
 _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
+
+if TYPE_CHECKING:  # pragma: no cover
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+
+def _plan_inputs() -> Any:
+    return import_module(
+        "zservices.trading.trading_plan_generation_service_modules."
+        "trading_plan_generation_service_generate_plan_inputs"
+    )
 
 
 def _utc_now_iso() -> str:
@@ -374,7 +382,7 @@ def _build_order_builder_seat_state_snapshot(
     diagnostics: dict[str, Any] | None,
     load_json,
 ) -> dict[str, Any] | None:
-    enriched = _plan_inputs.with_plan_input_seat_state_snapshot(
+    enriched = _plan_inputs().with_plan_input_seat_state_snapshot(
         plan_inputs=plan_inputs_payload,
         as_of_date=str(as_of_date),
         trader_type=str(trader_type or "default"),
@@ -434,7 +442,7 @@ def _build_default_order_builder_plan_inputs_with_live_team_budget(
             risk_hard_limits=dict(risk_hard_limits or {}),
             account_exposure=dict(live_account_exposure or {}),
         )
-        return _plan_inputs.with_plan_input_seat_state_snapshot(
+        return _plan_inputs().with_plan_input_seat_state_snapshot(
             plan_inputs=plan_inputs_payload,
             as_of_date=str(as_of_date),
             trader_type="default",
@@ -495,7 +503,7 @@ def _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
             risk_hard_limits=dict(risk_hard_limits or {}),
             account_exposure={},
         )
-        return _plan_inputs.with_plan_input_seat_state_snapshot(
+        return _plan_inputs().with_plan_input_seat_state_snapshot(
             plan_inputs=plan_inputs_payload,
             as_of_date=str(as_of_date),
             trader_type=str(target_label),
@@ -1459,7 +1467,7 @@ def generate_trading_plan_for_date(
                     snapshot=snapshot,
                     trader_type=str(tr_type or "default"),
                 )
-                team_signals_plan_inputs = _plan_inputs.without_held_add_experiment_flag_for_trader(
+                team_signals_plan_inputs = _plan_inputs().without_held_add_experiment_flag_for_trader(
                     plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
                     trader_type=str(tr_type) if tr_type else None,
                 )
@@ -1584,7 +1592,7 @@ def generate_trading_plan_for_date(
         )
 
         portfolio = dict(portfolio_for_planner)
-        canonical_plan_inputs = _plan_inputs.without_held_add_experiment_flag_for_trader(
+        canonical_plan_inputs = _plan_inputs().without_held_add_experiment_flag_for_trader(
             plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
             trader_type=str(tr_type) if tr_type else None,
         )
@@ -2409,7 +2417,7 @@ def generate_trading_plan_for_date(
         if isinstance(plan_diagnostics, dict):
             plan_diagnostics["held_action_same_direction_assist"] = dict(held_action_same_direction_assist_summary)
         if isinstance(plan_diagnostics, dict) and "seat_ownership_summary" not in plan_diagnostics:
-            seat_summary = _plan_inputs.build_seat_ownership_summary_from_signals_list(signals_list)
+            seat_summary = _plan_inputs().build_seat_ownership_summary_from_signals_list(signals_list)
             if isinstance(seat_summary, dict) and seat_summary:
                 plan_diagnostics["seat_ownership_summary"] = dict(seat_summary)
 
@@ -2470,7 +2478,7 @@ def generate_trading_plan_for_date(
                         if not trader_name or trader_name == "data_manager":
                             continue
                         row = dict(trader_diag_row) if isinstance(trader_diag_row, dict) else {}
-                        row["team_seat_budget_feedback"] = _plan_inputs.build_team_seat_budget_feedback(
+                        row["team_seat_budget_feedback"] = _plan_inputs().build_team_seat_budget_feedback(
                             team_budget=dict(budget_payload),
                             trader_type=trader_name,
                         )
@@ -2634,7 +2642,7 @@ def generate_trading_plan_for_date(
                 "as_of_date": str(as_of_date),
             }
 
-        plan_inputs_effective = _plan_inputs.with_plan_input_seat_state_snapshot(
+        plan_inputs_effective = _plan_inputs().with_plan_input_seat_state_snapshot(
             plan_inputs=canonical_plan_inputs,
             as_of_date=str(as_of_date),
             trader_type=str(tr_type) if tr_type else "default",
@@ -3016,7 +3024,7 @@ def generate_trading_plan_for_date(
                 gov_held_action_same_direction_assist_summary
             )
             if "seat_ownership_summary" not in gov_plan_diagnostics:
-                gov_seat_summary = _plan_inputs.build_seat_ownership_summary_from_signals_list(gov_signals_list)
+                gov_seat_summary = _plan_inputs().build_seat_ownership_summary_from_signals_list(gov_signals_list)
                 if isinstance(gov_seat_summary, dict) and gov_seat_summary:
                     gov_plan_diagnostics["seat_ownership_summary"] = dict(gov_seat_summary)
             try:

@@ -18,7 +18,6 @@ from zservices.training.rl_serving_runtime import (
     build_effective_scores_shadow_summary,
     build_ranked_symbols_shadow_summary,
     build_selection_scores_raw_shadow_summary,
-    predict_trader_rl_target_rows,
     sanitize_portfolio_context_for_rl,
 )
 
@@ -60,6 +59,12 @@ def _resolve_readonly_candidate_shadow_field(cfg: Any) -> str:
         raw = getattr(cfg, "rl_serving_selection_scores_raw_shadow_mode", "off")
     text = str(raw or "").strip().lower()
     return text if text in {"off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} else "off"
+
+
+def predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
+    import zservices.trading.trading_plan_generation_service as svc
+
+    return svc._predict_trader_rl_target_rows(**kwargs)
 
 
 def build_trader_signals_from_rl_serving(

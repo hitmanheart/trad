@@ -54,12 +54,40 @@ def test_team_plan_uses_paper_active_trading_policy_override(tmp_path: Path, mon
             close = pd.Series(range(1, n + 1), dtype="float64")
             return pd.DataFrame({"close": close, "volume": 1000.0})
 
-    def _fake_predict(*, trader, trader_type: str, ohlcv):  # noqa: ANN001
-        _ = (trader, trader_type, ohlcv)
-        return {"action": "buy", "position": 1.0, "confidence": 0.8}
-
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *a, **k: _DummyDM())
-    monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
+    monkeypatch.setattr(
+        tpg,
+        "_predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": str((kwargs.get("ranked_symbols") or ["AAPL"])[0]),
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "raw_strength": 0.8,
+                    "confidence": 0.8,
+                    "effective_selection_score": 0.9,
+                    "selection_score_raw": 0.9,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 100000.0,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.8,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "rl_incumbent_target(slot=0,delta=0.0500)",
+                }
+            ],
+            "diagnostics": {"status": "ready", "decision_source": "trader_rl_incumbent_serving"},
+        },
+    )
     monkeypatch.setattr(
         tpg,
         "_try_load_paper_active_trading_policy_override",

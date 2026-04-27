@@ -17,9 +17,48 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _patch_rl_serving_reduce(monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_trader_rl_serving as rl_mod,
+    )
+
+    monkeypatch.setattr(
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "000001.SZ",
+                    "action_hint": "reduce",
+                    "target_position": 0.05,
+                    "current_position": 0.15,
+                    "delta_target_position": -0.10,
+                    "raw_strength": 0.8,
+                    "confidence": 0.8,
+                    "effective_selection_score": 0.9,
+                    "selection_score_raw": 0.0,
+                    "seat_action_mode": "held_reduce",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 8000.0,
+                    "deployable_cash": 20000.0,
+                    "sellable_shares": 600.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 10.2,
+                    "has_position": True,
+                    "urgency": 0.8,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "rl_incumbent_target(slot=0,delta=-0.1000)",
+                }
+            ],
+            "diagnostics": {"status": "ready", "decision_source": "trader_rl_incumbent_serving"},
+        },
+    )
+
+
 def test_build_trader_signals_snapshot_preserves_opportunistic_reduce_target(monkeypatch, tmp_path) -> None:
     import zservices.trading.trading_plan_generation_service as m
-    from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
     class _DM:
@@ -42,8 +81,8 @@ def test_build_trader_signals_snapshot_preserves_opportunistic_reduce_target(mon
         )
     df = pd.DataFrame(rows)
 
-    monkeypatch.setattr(m, "_create_trader_instance", lambda trader_type: OpportunisticTrader({"position_size": 0.10}))
     monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
+    _patch_rl_serving_reduce(monkeypatch)
 
     seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
     _write_json(
@@ -94,8 +133,8 @@ def test_build_trader_signals_snapshot_preserves_opportunistic_reduce_target(mon
     assert 0.0 < float(row["target_position"]) < 0.2
     assert str(row.get("signal_action") or "") == "reduce"
     assert str(row.get("owner_trader") or "") == "opportunistic"
-    assert "owned_reduce_signal" in str(row.get("rank_reason") or "")
-    assert str(diag.get("reason") or "") == "sell_signals_only"
+    assert str(row.get("rank_reason") or "") == "rl_incumbent_target_position"
+    assert str(diag.get("reason") or "") == "ok"
     lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 1
-    assert int((lfs or {}).get("trader_intended_target_position_count") or 0) == 1
+    assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 0
+    assert int((lfs or {}).get("trader_intended_target_position_count") or 0) == 0

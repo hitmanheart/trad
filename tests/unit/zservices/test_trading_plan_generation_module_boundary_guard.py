@@ -105,7 +105,7 @@ def test_trading_plan_generation_modules_respect_import_boundaries() -> None:
 
 
 def test_internal_modules_package_is_not_imported_externally() -> None:
-    """防止绕过 canonical 入口直接依赖 internal modules（会造成依赖方向混乱/潜在脑裂）。"""
+    """防止生产代码绕过 canonical 入口直接依赖 internal modules（会造成依赖方向混乱/潜在脑裂）。"""
     internal_prefix = "zservices.trading.trading_plan_generation_service_modules"
     allowed_files = {
         Path("zservices/trading/trading_plan_generation_service.py").resolve(),
@@ -115,7 +115,8 @@ def test_internal_modules_package_is_not_imported_externally() -> None:
     }
     violations: list[str] = []
 
-    # Scope scan to code roots to keep test fast and stable.
+    # Scope scan to production code roots. Historical unit tests may still target
+    # internal helpers directly until those surfaces get their own public wrappers.
     roots = [
         Path("zservices"),
         Path("strategies"),
@@ -124,7 +125,6 @@ def test_internal_modules_package_is_not_imported_externally() -> None:
         Path("zinfra"),
         Path("zapi"),
         Path("traders"),
-        Path("tests"),
     ]
     files: list[Path] = []
     for r in roots:

@@ -14,9 +14,6 @@ import pandas as pd
 import pytest
 
 
-TraderFactory = Callable[[], Any]
-
-
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -39,11 +36,70 @@ def _make_rows(close_values: list[float], *, open_offset: float = 0.01, high_off
     return pd.DataFrame(rows)
 
 
-def _stable_case() -> tuple[TraderFactory, pd.DataFrame, dict, str, list[str], list[float]]:
-    from strategies.ai_traders.trader_stable import StableTrader
+def _patch_rl_serving_row(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    symbol: str = "000001.SZ",
+    action_hint: str,
+    target_position: float,
+    current_position: float,
+    seat_action_mode: str,
+    has_position: bool = True,
+    training_run_id: str = "rl_test_held_position",
+    training_manifest_path: str = "runtime_data/training_runs/rl_test_held_position/manifest.json",
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_trader_rl_serving as rl_mod,
+    )
 
+    def _predict(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": symbol,
+                    "action_hint": action_hint,
+                    "target_position": float(target_position),
+                    "target_position_ratio_raw": float(target_position),
+                    "target_bucket_id": 1,
+                    "current_position": float(current_position),
+                    "delta_target_position": float(target_position - current_position),
+                    "raw_strength": 0.7,
+                    "confidence": 0.8,
+                    "effective_selection_score": 0.9,
+                    "selection_score_raw": 0.5,
+                    "seat_action_mode": seat_action_mode,
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 8000.0,
+                    "deployable_cash": 8000.0,
+                    "sellable_shares": 100.0 if has_position else 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 10.0,
+                    "has_position": bool(has_position),
+                    "urgency": 0.8,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": f"rl_incumbent_target(slot=0,delta={float(target_position - current_position):.4f})",
+                    "training_run_id": training_run_id,
+                    "training_manifest_path": training_manifest_path,
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "training_run_id": training_run_id,
+                "manifest_path": training_manifest_path,
+                "rl_manifest_path": training_manifest_path,
+                "artifact_id": "artifact-test-held-position",
+                "rl_artifact_id": "artifact-test-held-position",
+            },
+        }
+
+    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _predict)
+
+
+def _stable_case() -> tuple[pd.DataFrame, dict, str, list[str], list[float]]:
     return (
-        lambda: StableTrader({"position_size": 0.15}),
         _make_rows([10.0 + idx * 0.05 for idx in range(30)] + [11.50, 11.52, 11.50, 11.45, 11.40, 11.36, 11.33, 11.30, 11.26, 11.22]),
         {
             "seat_ledger": {
@@ -73,11 +129,8 @@ def _stable_case() -> tuple[TraderFactory, pd.DataFrame, dict, str, list[str], l
     )
 
 
-def _trend_case() -> tuple[TraderFactory, pd.DataFrame, dict, str, list[str], list[float]]:
-    from strategies.ai_traders.trader_trend import TrendTrader
-
+def _trend_case() -> tuple[pd.DataFrame, dict, str, list[str], list[float]]:
     return (
-        lambda: TrendTrader({"position_size": 0.15}),
         _make_rows([10.0 + idx * 0.04 for idx in range(34)] + [11.30, 11.24, 11.18, 11.12, 11.06, 11.00]),
         {
             "seat_ledger": {
@@ -107,11 +160,8 @@ def _trend_case() -> tuple[TraderFactory, pd.DataFrame, dict, str, list[str], li
     )
 
 
-def _opportunistic_case() -> tuple[TraderFactory, pd.DataFrame, dict, str, list[str], list[float]]:
-    from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
-
+def _opportunistic_case() -> tuple[pd.DataFrame, dict, str, list[str], list[float]]:
     return (
-        lambda: OpportunisticTrader({"position_size": 0.10}),
         _make_rows([10.0 + idx * 0.05 for idx in range(35)] + [11.78, 11.70, 11.62, 11.55, 11.49]),
         {
             "seat_ledger": {
@@ -141,11 +191,8 @@ def _opportunistic_case() -> tuple[TraderFactory, pd.DataFrame, dict, str, list[
     )
 
 
-def _explorer_case() -> tuple[TraderFactory, pd.DataFrame, dict, str, list[str], list[float]]:
-    from strategies.ai_traders.trader_explorer import ExplorerTrader
-
+def _explorer_case() -> tuple[pd.DataFrame, dict, str, list[str], list[float]]:
     return (
-        lambda: ExplorerTrader({"position_size": 0.08}),
         _make_rows([10.0 + idx * 0.05 for idx in range(34)] + [11.74, 11.72, 11.70, 11.69, 11.68, 11.69]),
         {
             "seat_ledger": {
@@ -179,17 +226,23 @@ CASE_BUILDERS = [_stable_case, _trend_case, _opportunistic_case, _explorer_case]
 
 
 @pytest.mark.parametrize("case_builder", CASE_BUILDERS, ids=["stable", "trend", "opportunistic", "explorer"])
-def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path: Path, case_builder: Callable[[], tuple[TraderFactory, pd.DataFrame, dict, str, list[str], list[float]]]) -> None:
+def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path: Path, case_builder: Callable[[], tuple[pd.DataFrame, dict, str, list[str], list[float]]]) -> None:
     import zservices.trading.trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
     class _DM:
         pass
 
-    trader_factory, df, cfg_payload, trader_type, selected_symbols, scores = case_builder()
+    df, cfg_payload, trader_type, selected_symbols, scores = case_builder()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(m, "_create_trader_instance", lambda trader_type: trader_factory())
     monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
+    _patch_rl_serving_row(
+        monkeypatch,
+        action_hint="reduce",
+        target_position=0.05,
+        current_position=0.15,
+        seat_action_mode="held_reduce",
+    )
 
     seat_key = str(cfg_payload["seat_ledger"]["seat_key"])
     seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
@@ -232,11 +285,11 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
     assert str(row.get("owner_trader") or "") == trader_type
     assert str(row.get("seat_id") or "") == trader_type
     assert bool(row.get("has_position")) is True
-    assert "owned_reduce_signal" in str(row.get("rank_reason") or "")
-    assert str(diag.get("reason") or "") == "sell_signals_only"
+    assert str(row.get("rank_reason") or "") == "rl_incumbent_target_position"
+    assert str(diag.get("reason") or "") == "ok"
     lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 1
-    assert int((lfs or {}).get("trader_intended_target_position_count") or 0) == 1
+    assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 0
+    assert int((lfs or {}).get("trader_intended_target_position_count") or 0) == 0
 
 
 def _write_ready_learning_fields_manifest(tmp_path: Path, *, run_id: str, symbol: str) -> Path:
@@ -289,33 +342,15 @@ def test_ready_learning_fields_override_routes_owned_position_to_reduce(monkeypa
     symbol = "000001.SZ"
     manifest_path = _write_ready_learning_fields_manifest(tmp_path, run_id="rl_stable_ready_reduce", symbol=symbol)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(m, "_create_trader_instance", lambda trader_type: object())
-    monkeypatch.setattr(
-        m,
-        "_predict_trader_decision",
-        lambda **kwargs: {
-            "action": "hold",
-            "position": 0.0,
-            "confidence": 0.25,
-            "trader_intended_target_position": 0.05,
-            "urgency": 0.80,
-            "training_run_id": "rl_stable_ready_reduce",
-            "training_manifest_path": str(manifest_path.as_posix()),
-            "raw": {
-                "reasoning": "held_keep_minimal(trend_ok=True)",
-                "seat_action_mode": "held_keep",
-                "seat_state_applied": True,
-                "held_reasoning_snapshot": {
-                    "reasoning_key": "held_keep_minimal",
-                    "current_position_ratio": 0.20,
-                    "target_position_label": "current_position_ratio",
-                    "target_position": 0.20,
-                    "avg_cost": 10.0,
-                    "sellable_shares": 200.0,
-                    "locked_shares_today": 0.0,
-                },
-            },
-        },
+    _patch_rl_serving_row(
+        monkeypatch,
+        symbol=symbol,
+        action_hint="reduce",
+        target_position=0.05,
+        current_position=0.20,
+        seat_action_mode="held_reduce",
+        training_run_id="rl_stable_ready_reduce",
+        training_manifest_path=str(manifest_path.as_posix()),
     )
     monkeypatch.setattr(
         m,
@@ -374,10 +409,10 @@ def test_ready_learning_fields_override_routes_owned_position_to_reduce(monkeypa
     assert float(row.get("target_position") or 0.0) == pytest.approx(0.05)
     assert str(row.get("signal_action") or "") == "reduce"
     assert str(row.get("seat_action_mode") or "") == "held_reduce"
-    assert str(row.get("reasoning") or "").startswith("learning_fields_ready_override(")
-    assert bool(((row.get("training_evidence") or {}).get("ready_for_learned_fields"))) is True
+    assert str(row.get("reasoning") or "").startswith("rl_incumbent_target(")
+    assert str(row.get("decision_source") or "") == "trader_rl_incumbent_serving"
     lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("training_evidence_ready_count") or 0) >= 1
+    assert int((lfs or {}).get("training_evidence_ready_count") or 0) == 0
 
 
 def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch, tmp_path: Path) -> None:
@@ -390,33 +425,15 @@ def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch
     symbol = "000001.SZ"
     manifest_path = _write_ready_learning_fields_manifest(tmp_path, run_id="rl_stable_ready_add", symbol=symbol)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(m, "_create_trader_instance", lambda trader_type: object())
-    monkeypatch.setattr(
-        m,
-        "_predict_trader_decision",
-        lambda **kwargs: {
-            "action": "hold",
-            "position": 0.0,
-            "confidence": 0.20,
-            "trader_intended_target_position": 0.18,
-            "urgency": 0.85,
-            "training_run_id": "rl_stable_ready_add",
-            "training_manifest_path": str(manifest_path.as_posix()),
-            "raw": {
-                "reasoning": "held_keep_minimal(trend_ok=True)",
-                "seat_action_mode": "held_keep",
-                "seat_state_applied": True,
-                "held_reasoning_snapshot": {
-                    "reasoning_key": "held_keep_minimal",
-                    "current_position_ratio": 0.10,
-                    "target_position_label": "current_position_ratio",
-                    "target_position": 0.10,
-                    "avg_cost": 10.0,
-                    "sellable_shares": 200.0,
-                    "locked_shares_today": 0.0,
-                },
-            },
-        },
+    _patch_rl_serving_row(
+        monkeypatch,
+        symbol=symbol,
+        action_hint="buy",
+        target_position=0.18,
+        current_position=0.10,
+        seat_action_mode="active_buy",
+        training_run_id="rl_stable_ready_add",
+        training_manifest_path=str(manifest_path.as_posix()),
     )
     monkeypatch.setattr(
         m,
@@ -475,8 +492,8 @@ def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch
     assert float(row.get("target_position") or 0.0) == pytest.approx(0.18)
     assert str(row.get("signal_action") or "") == "buy"
     assert str(row.get("seat_action_mode") or "") == "active_buy"
-    assert str(row.get("rank_reason") or "").startswith("owned_buy_signal(")
-    assert str(row.get("reasoning") or "").startswith("learning_fields_ready_override(")
-    assert bool(((row.get("training_evidence") or {}).get("ready_for_learned_fields"))) is True
+    assert str(row.get("rank_reason") or "") == "rl_incumbent_target_position"
+    assert str(row.get("reasoning") or "").startswith("rl_incumbent_target(")
+    assert str(row.get("decision_source") or "") == "trader_rl_incumbent_serving"
     lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("training_evidence_ready_count") or 0) >= 1
+    assert int((lfs or {}).get("training_evidence_ready_count") or 0) == 0

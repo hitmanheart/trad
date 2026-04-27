@@ -626,17 +626,6 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
 
     monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
     monkeypatch.setattr(tpg, "_try_load_local_ohlcv", lambda **kwargs: df)
-    monkeypatch.setattr(
-        tpg,
-        "_predict_trader_decision",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("formal team plan must not call legacy rule prediction")),
-    )
-    monkeypatch.setattr(
-        tpg,
-        "_create_trader_instance",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("formal team plan must not create legacy trader instance")),
-    )
-
     def _fake_rl_serving(**kwargs):  # noqa: ANN001
         trader_type = str(kwargs.get("trader_type") or "")
         if trader_type == "stable":

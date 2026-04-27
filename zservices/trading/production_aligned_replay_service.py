@@ -473,6 +473,7 @@ def _build_historical_account_config_for_replay_day(
         "as_of_date": str(as_of_date),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
         "source": "ssot(runtime_data/accounting/account_snapshot_history)",
+        "positions_schema_version": "account_positions_v1",
         "total_value": float(_to_float(snapshot.get("current_portfolio_value"), 0.0)),
         "cash": float(_to_float(snapshot.get("cash"), 0.0)),
         "available_cash": float(_to_float(snapshot.get("cash"), 0.0)),

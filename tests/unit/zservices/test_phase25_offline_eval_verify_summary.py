@@ -9,6 +9,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from zservices.trading.trading_plan_generation_service import (
+    _load_team_offline_eval_verify_summary,
+)
+
 
 class _Cfg:
     def __init__(self, report_path: Path, *, horizon: int = 60) -> None:
@@ -94,10 +98,6 @@ def _write_report_for_trader(path: Path, *, trader_type: str, total_return: floa
 
 
 def test_offline_eval_verify_summary_emits_formal_profitability_metrics_for_core_non_explorer_traders(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     cases = [
         ("stable", "稳健席位"),
         ("trend", "趋势席位"),
@@ -141,10 +141,6 @@ def test_offline_eval_verify_summary_emits_formal_profitability_metrics_for_core
 
 
 def test_offline_eval_verify_summary_attaches_bucket_contract_identity_to_note_and_snapshot(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     report = tmp_path / "offline_eval_stable.json"
     _write_report_for_trader(
         report,
@@ -185,10 +181,6 @@ def test_offline_eval_verify_summary_attaches_bucket_contract_identity_to_note_a
 
 
 def test_offline_eval_verify_summary_attaches_action_space_identity_to_note_and_snapshot(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     report = tmp_path / "offline_eval_trend.json"
     _write_report_for_trader(
         report,
@@ -229,10 +221,6 @@ def test_offline_eval_verify_summary_attaches_action_space_identity_to_note_and_
 
 
 def test_offline_eval_verify_summary_attaches_optimization_context_to_note_and_snapshot(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     report = tmp_path / "offline_eval_stable_opt.json"
     _write_report_for_trader(
         report,
@@ -273,10 +261,6 @@ def test_offline_eval_verify_summary_attaches_optimization_context_to_note_and_s
 
 
 def test_offline_eval_verify_summary_emits_d1_v2_stop_note_for_finer_bucket_without_gain(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     report = tmp_path / "offline_eval_trend.json"
     _write_report_for_trader(
         report,
@@ -314,10 +298,6 @@ def test_offline_eval_verify_summary_emits_d1_v2_stop_note_for_finer_bucket_with
 
 
 def test_offline_eval_verify_summary_emits_pass_decision_for_explorer(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -394,10 +374,6 @@ def test_offline_eval_verify_summary_emits_pass_decision_for_explorer(tmp_path: 
 
 
 def test_offline_eval_verify_summary_emits_c2_defer_for_explorer_when_compare_incomplete(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -454,10 +430,6 @@ def test_offline_eval_verify_summary_emits_c2_defer_for_explorer_when_compare_in
 
 
 def test_offline_eval_verify_summary_emits_defer_decision_for_explorer_when_underperforming(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=0.01, eq_return=0.03, success=True, max_drawdown=-0.05, turnover=0.12)
 
@@ -473,10 +445,6 @@ def test_offline_eval_verify_summary_emits_defer_decision_for_explorer_when_unde
 
 
 def test_offline_eval_verify_summary_emits_fail_decision_for_explorer_when_empty_universe(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     report = tmp_path / "offline_eval.json"
     _write_report(report, total_return=None, eq_return=0.02, success=False, reason="empty_universe", max_drawdown=None, turnover=None)
 
@@ -491,10 +459,6 @@ def test_offline_eval_verify_summary_emits_fail_decision_for_explorer_when_empty
 
 
 def test_offline_eval_verify_summary_emits_c2_pass_for_explorer_when_risk_compare_ready(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -542,7 +506,6 @@ def test_offline_eval_verify_summary_emits_c2_pass_for_explorer_when_risk_compar
 
     out = _load_team_offline_eval_verify_summary(cfg=_Cfg(report), per_trader_diag={"explorer": {}})
     item = (out.get("by_trader") or {}).get("explorer") or {}
-    snap = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
     note = str((item.get("business_readout") or {}).get("note") or "")
     assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in note
     assert "C2结论=可进入最小 held_add 实验" in note
@@ -551,10 +514,6 @@ def test_offline_eval_verify_summary_emits_c2_pass_for_explorer_when_risk_compar
 
 
 def test_offline_eval_verify_summary_prefers_formal_c2_gate_headline_over_local_recompute(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -605,10 +564,6 @@ def test_offline_eval_verify_summary_prefers_formal_c2_gate_headline_over_local_
 
 
 def test_offline_eval_verify_summary_emits_trend_formal_c2_note_when_gate_present(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -674,10 +629,6 @@ def test_offline_eval_verify_summary_emits_trend_formal_c2_note_when_gate_presen
 
 
 def test_offline_eval_verify_summary_emits_project_compare_note_for_opportunistic_when_not_ready(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -747,10 +698,6 @@ def test_offline_eval_verify_summary_emits_project_compare_note_for_opportunisti
 
 
 def test_offline_eval_verify_summary_emits_c2_pass_note_for_opportunistic_when_gate_present(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -814,10 +761,6 @@ def test_offline_eval_verify_summary_emits_c2_pass_note_for_opportunistic_when_g
     assert snap.get("c2_eval_scope") == "held_add_gate"
 
 def test_offline_eval_verify_summary_downgrades_pass_when_window_end_missing(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
-        _load_team_offline_eval_verify_summary,
-    )
-
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "offline_eval.json"
     payload = {

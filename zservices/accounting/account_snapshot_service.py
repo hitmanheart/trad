@@ -26,7 +26,7 @@ class AccountSnapshotPaths:
     base_dir: Path
 
     @staticmethod
-    def default() -> "AccountSnapshotPaths":
+    def default() -> AccountSnapshotPaths:
         return AccountSnapshotPaths(base_dir=Path("runtime_data") / "accounting")
 
     @property
@@ -299,6 +299,7 @@ class AccountSnapshotService:
             "as_of_date": str(as_of_date),
             "timezone": str(self.timezone),
             "source": "ssot(runtime_data/accounting)",
+            "positions_schema_version": "account_positions_v1",
             "total_value": float(total_value),
             "cash": float(cash),
             "available_cash": float(cash),

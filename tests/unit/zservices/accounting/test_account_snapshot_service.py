@@ -65,6 +65,7 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
     account_config = svc.try_build_account_config(as_of_date="2025-01-03")
     assert isinstance(account_config, dict)
     assert account_config["timezone"] == "Asia/Shanghai"
+    assert account_config["positions_schema_version"] == "account_positions_v1"
     assert account_config["positions"]["AAA"]["shares"] == 100.0
     assert account_config["risk_inputs"]["current_portfolio_value"] > 0.0
     seat_ledger = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}

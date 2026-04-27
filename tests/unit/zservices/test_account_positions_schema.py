@@ -1,0 +1,83 @@
+"""
+文件路径：tests/unit/zservices/test_account_positions_schema.py
+文件名：test_account_positions_schema.py
+文件职责：保护 account_config.positions 长期 schema，避免股数与仓位权重被误读。
+"""
+
+from __future__ import annotations
+
+
+def test_portfolio_for_planner_reports_dict_positions_schema(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+
+    portfolio, shares_by_symbol, diag = m._build_portfolio_for_planner(
+        cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
+        as_of_date="2026-01-08",
+        account_config={
+            "total_value": 100000.0,
+            "available_cash": 80000.0,
+            "positions": {"000001.SZ": {"shares": 1000.0, "cost_price": 8.0}},
+        },
+    )
+
+    assert diag["positions_schema_version"] == "account_positions_v1"
+    assert diag["positions_schema_detected"] == "account_positions_v1"
+    assert diag["dict_positions_count"] == 1
+    assert diag["legacy_float_positions_count"] == 0
+    assert shares_by_symbol == {"000001.SZ": 1000.0}
+    assert portfolio["positions"] == {"000001.SZ": 0.1}
+
+
+def test_portfolio_for_planner_keeps_legacy_float_as_observable_share_count(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+
+    portfolio, shares_by_symbol, diag = m._build_portfolio_for_planner(
+        cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
+        as_of_date="2026-01-08",
+        account_config={
+            "total_value": 100000.0,
+            "available_cash": 80000.0,
+            "positions": {"000001.SZ": 1000.0},
+        },
+    )
+
+    assert diag["positions_schema_version"] == "account_positions_v1"
+    assert diag["positions_schema_detected"] == "legacy_float_share_count"
+    assert diag["dict_positions_count"] == 0
+    assert diag["legacy_float_positions_count"] == 1
+    assert diag["legacy_float_positions_symbols"] == ["000001.SZ"]
+    assert shares_by_symbol == {"000001.SZ": 1000.0}
+    assert portfolio["positions"] == {"000001.SZ": 0.1}
+
+
+def test_portfolio_for_planner_reports_mixed_positions_schema(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+
+    _portfolio, shares_by_symbol, diag = m._build_portfolio_for_planner(
+        cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
+        as_of_date="2026-01-08",
+        account_config={
+            "total_value": 100000.0,
+            "available_cash": 80000.0,
+            "positions": {
+                "000001.SZ": {"shares": 1000.0, "cost_price": 8.0},
+                "000002.SZ": 200.0,
+                "000003.SZ": "bad",
+            },
+        },
+    )
+
+    assert diag["positions_schema_detected"] == "mixed_dict_and_legacy_float"
+    assert diag["dict_positions_count"] == 1
+    assert diag["legacy_float_positions_count"] == 1
+    assert diag["invalid_positions_count"] == 1
+    assert shares_by_symbol == {"000001.SZ": 1000.0, "000002.SZ": 200.0}

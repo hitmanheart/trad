@@ -44,6 +44,7 @@ def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_
     assert out["seat_ledger_count"] == 2
     latest = json.loads((snapshot_root.parent / "account_snapshot_last.json").read_text(encoding="utf-8"))
     assert latest["as_of_date"] == "2026-01-06"
+    assert latest["positions_schema_version"] == "account_positions_v1"
     assert latest["positions"]["000002.SZ"]["shares"] == 500.0
     assert latest["positions"]["000002.SZ"]["seat_holdings"][0]["seat_id"] == "trend"
     seat_ledger = json.loads(

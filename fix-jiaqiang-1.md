@@ -3,24 +3,25 @@
 文件职责：在不破坏当前正式主链的前提下，固化“现有机制去重与根因前置复核 + Bayes/Kelly 扩展 + 监督学习增强 + Team Gate 证据化 + 自动调参研究辅助 + RL 减负迁移动线 + RL 职责收口评估”的统一实施方案，并把 `123RL.txt`、`123炒股思路.docx` 第 3–6 章、`112233.txt` 的有效结论收口到一份防脑裂主方案中。
 创建日期：2026-04-15
 最近修订：2026-04-27
-状态：🟡 当前阶段只读边界收口（五层承接地基可读；真实 RL 减负仍未完成，除 `selection_scores_raw` 零行为 runtime 入参清理已应用外，`effective_scores` 已补两窗口隔离回放证据并只允许进入有界人工评审；正式资金行为、Team Gate 权重、held H3 override、`effective_scores / ranked_symbols` 输入删除与 RL 主线变更仍全部冻结）
+状态：🟡 当前阶段只读边界收口（五层承接地基可读；真实 RL 减负仍未完成，`selection_scores_raw` 零行为 runtime 入参清理已应用，`effective_scores` 已完成有界人工评审 closed_not_deletion，`ranked_symbols` 已完成只读前置复核 keep_blocked；正式资金行为、Team Gate 权重、held H3 override、`effective_scores / ranked_symbols` 输入删除与 RL 主线变更仍全部冻结）
 
 # fix-jiaqiang-1：交易能力增强与职责收口统一方案
 
 ## 状态说明（当前有效）
 
-  - 最新收口结论（2026-04-26，北京时间）
+  - 最新收口结论（2026-04-27，北京时间）
     - 固定收口结论：只读边界与 Step C 红线完成，真实 RL 主线减负未完成；Team Gate 钱效只登记为后续真钱能力修复线索，不再拉回当前主线。
+    - 本轮新增收口：`effective_scores` 已完成 `manual_review_closed_not_deletion`；`ranked_symbols` 已完成 `readonly_closure_readout.status=complete_readonly_closure_keep_blocked`；二者都不允许删除字段、不允许改订单仓位、不允许改 RL reward / observation / action_space / training label。
     - 当前有效入口（防误读）：新窗口只按本节、`五层矩阵当前阶段只读边界收口卡`、`RL 五层职责迁移当前阶段只读边界收口`、`docs/architecture/PROJECT_CONTRACTS.md` 与正式读板推进；旧阶段流水记录只作背景，不得反推当前状态。
     - 我们想做什么：把本阶段主线固定为 `fix-jiaqiang-1` 的 RL 职责五层边界与承接地基收口，而不是把只读读板误报成真实 RL 减负完成。
     - 为什么要做：真实减负必须同时看到“新模块接住职责、RL 少读输入、RL 少背输出”；如果只因为五层读板齐备就说 RL 已经减负，后续亏钱时仍分不清是选股、Team Gate、posterior 还是 RL 局部动作在拖累。
     - 减负总顺序红线：必须先证明对应职责已被非 RL 模块稳定承接，再减少 RL 输入、输出或默认职责；禁止只做“少喂字段”就宣称减负完成。人话：先有人接班，再让 RL 少干活，不能先把 RL 的材料抽走但责任还让它背。
     - 当前阶段收口字段：`responsibility_layers_completion_overview.current_phase_closure_status=complete_readonly_boundary_step_c_guarded` 与 `current_phase_closure_read=all_five_layers_current_phase_complete_step_c_fields_guarded_rl_mainline_not_released` 只表示五层只读边界和 Step C 三字段红线已经收口，不表示 RL 主线正式放权。
-    - 做完如何判断：`formal_evidence_summary.responsibility_layers_completion_overview.status=complete_all_five_layers_current_phase_readonly_overview` 只能代表五层当前阶段只读边界齐备；同时必须继续看到 `formal_behavior_change_allowed=false`、`rl_overall_burden_reduction_claim_allowed=false`、Step C 矩阵中 `selection_scores_raw.field_status=zero_behavior_cleanup_applied / action_allowed=runtime_input_removed_output_trace_preserved`，且 adapter 传给 RL runtime 的 `selection_scores_raw` 为空、正式 signal 的 `selection_score_raw` 留痕保留，`effective_scores / ranked_symbols` 仍为 `ready_for_formal_deletion=false`，才说明“第一项零行为输入瘦身已落到 runtime 入参，但真实 RL 主线减负未完成”。
+    - 做完如何判断：`formal_evidence_summary.responsibility_layers_completion_overview.status=complete_all_five_layers_current_phase_readonly_overview` 只能代表五层当前阶段只读边界齐备；同时必须继续看到 `formal_behavior_change_allowed=false`、`rl_overall_burden_reduction_claim_allowed=false`、Step C 矩阵中 `selection_scores_raw.field_status=zero_behavior_cleanup_applied / action_allowed=runtime_input_removed_output_trace_preserved`，且 adapter 传给 RL runtime 的 `selection_scores_raw` 为空、正式 signal 的 `selection_score_raw` 留痕保留，`effective_scores.ready_for_formal_deletion=false / formal_behavior_apply_allowed=false`，`ranked_symbols.ready_for_formal_deletion=false / formal_behavior_apply_allowed=false`，才说明“第一项零行为输入瘦身已落到 runtime 入参，但真实 RL 主线减负未完成”。
   - 当前证据链：freshness 已对齐 registry current，`offline_eval.stale_plan_inputs=false`；`profitability_gate.status=fail` 与 `promotion_recommendation_blocked` 仍只阻断正式资金行为，不推翻五层当前阶段只读边界收口。
   - 当前真钱弱点：主导损耗仍可只读记录为 `upstream_selection_loss + team_gate_loss`；`execution_constraint_loss=0` 本轮仅继续观察。这些不作为当前 RL 五层职责迁移收口阻塞项。
   - 当前红线：不得改正式订单、正式仓位、正式 Team Gate 权重、正式 held 主裁决、RL reward / observation / serving 输入；`stable_exit_protection_semantics_v1` 继续保持 `research_positive / evidence_chain_blocked_upstream / research_only`。
-  - 下一步建议：推荐方案（最省心）是继续推进 Step C 中 `effective_scores` 的有界职责迁移人工评审准备，但不删除字段、不改 RL 主线；备选方案（更强但更复杂）是逐层准备正式放权证据，但不得一次性宣称 RL 五层整体正式放权。
+  - 下一步建议：推荐方案（最省心）是停止当前 Step C 只读复核扩表，整理阶段收口并等待另起 Step D；备选方案（更强但更复杂）是逐层准备正式输入降级准入，但必须先补正式赚钱证据、消费者边界和回滚契约，不得一次性宣称 RL 五层整体正式放权。
   - 历史阶段锚点（供阶段 6 文档守卫识别，不代表最新状态）：状态：🟡 活跃方案（阶段 0–5 已完成；阶段 6 文档/边界/审批卡已完成但正式行为阻断；阶段 7 门槛/契约已完成但正式收口未做）
   - 历史内容清理规则：历史阶段流水、旧截图口径、已证伪 selector 标签题和临时窗口记录不再作为当前推进依据；若后续瘦身，只允许在保留当前有效入口、契约锚点和测试锚点后迁入归档，不直接大段删除当前证据链。
 
@@ -2793,6 +2794,1007 @@
     - 禁止动作至少包括：删除 runtime 输入、置空候选池、改订单/仓位、改 reward / observation / action_space / rl_training_label。
     - 继续推进前必须先看到：`selection_scores_raw` 零行为清理已完成、`effective_scores` 有界职责迁移评审已收口、候选投影稳定、`no_active_symbols_for_rl_serving` 未恶化。
     - 人话：这一步不是“下一刀立刻删候选顺序”，而是先守住候选顺序红线，等前两项收口后再评估。
+
+### 8.7.1A Step D 正式输入降级准入设计（只设计，不实施，2026-04-27）
+
+- 0）结论小结
+  - 我们想做什么（目标）：
+    - 给未来“RL 正式少读 `effective_scores / ranked_symbols`”先写准入规则，当前只设计，不编码、不删除字段、不改正式交易行为。
+  - 为什么要做（贴近炒股赚钱）：
+    - `effective_scores` 会影响强弱分和新买入排序，`ranked_symbols` 会影响候选顺序；如果没有准入规则就直接降级输入，最直接风险是买票顺序被改坏，后续收益变差却说不清责任在 selector、Team Gate 还是 RL。
+  - 做完如何判断有没有用（验收）：
+    - 后续任何 Step D 申请，都必须能回答“谁接手、谁消费、坏了怎么回滚、看哪些正式报告、哪些指标一票停止”；回答不完整就不能进入实现。
+  - 当前固定结论：
+    - 支持写 Step D 准入设计。
+    - 反对现在删除 `effective_scores / ranked_symbols`。
+    - 反对现在改 RL serving 主线、reward、observation、action_space、RL training label 或真钱订单仓位。
+
+- Step 1：需求理解
+  - 业务目标：
+    - 把 Step C 的只读证据升级为“未来正式输入降级前的准入清单”，而不是把只读证据直接当正式放权。
+  - 影响模块：
+    - 只读证据层：`runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`、`runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json`。
+    - 正式读板层：`runtime_data/trading_plan_brief_last.json`、`runtime_data/review/review_case_pack_last.json`、`formal_evidence_summary.responsibility_layers_completion_overview`。
+    - 未来可能实现层：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`、`zservices/training/rl_serving_runtime.py`。
+  - 输入输出：
+    - 输入：Step C 三字段复核卡、人工 ack、历史隔离 replay 证据、正式 `offline_eval / promotion_evidence / profit_path_diagnostics`。
+    - 输出：Step D 准入规则、停止条件、验证命令；本轮不输出新 runtime 代码。
+  - 与长期 RL 职责迁移的关系：
+    - Step D 只能在“第 1 层强弱解释供货”和“第 5 层 RL 保留边界”都说清楚后推进；不能绕过第 1-4 层承接证明，直接削弱 RL 输入。
+
+- Step 2：方案对比
+  - 推荐方案（最省心）：先写准入规则，等待下一轮单独实现。
+    - 收益：最小风险，后续不会误删字段。
+    - 代价：不会立刻减少 RL 输入。
+    - 风险：文档写完后被误读成已授权实现；控制方式是固定 `formal_behavior_apply_allowed=false`。
+  - 备选方案（更强但更复杂）：现在开始做正式输入降级实现。
+    - 收益：可能更快看到 RL 输入减少。
+    - 代价：必须同步改代码、契约、测试、正式报告和回滚逻辑。
+    - 风险：当前真钱证据仍未形成发布级放行，容易把研究证据误接入正式交易；当前不推荐。
+  - 是否支持当前方案：
+    - 支持推荐方案。
+    - 反对备选方案在本轮直接实施。
+
+- Step 3：关键确认点
+  - 当前已确认：
+    - 只做 Step D 准入设计。
+    - 禁止删除 `effective_scores / ranked_symbols`。
+    - 禁止改订单、仓位、Team Gate 权重、held H3 override。
+    - 禁止改 RL reward / observation / action_space / RL training label。
+  - 若未来要进入实现，必须重新确认：
+    - 是否允许改正式 RL serving 输入；
+    - 是否已有发布级赚钱证据；
+    - 是否已有回滚开关和失败保底。
+
+- Step 4：反脑裂调研
+  - 使用的检索关键词：
+    - `Step D`
+    - `ready_for_formal_deletion`
+    - `effective_scores`
+    - `ranked_symbols`
+    - `readonly_candidate_shadow_field`
+    - `rl_serving_readonly_candidate_shadow_field`
+    - `plan_inputs`
+    - `rl_serving_runtime`
+    - `formal_behavior_apply_allowed`
+    - `responsibility_layers_completion_overview`
+  - 关键命中摘要：
+    - `docs/architecture/PROJECT_CONTRACTS.md` 已固定 `effective_scores_rank_based` 只能作为 `effective_scores` 子证据，不得新增第二审批卡。
+    - `docs/architecture/PROJECT_CONTRACTS.md` 已固定 `ranked_symbols` 只允许只读 shadow 阻断，不允许删除或有界迁移。
+    - `fix-jiaqiang-1.md` 已固定当前 `effective_scores / ranked_symbols.ready_for_formal_deletion=false`。
+    - `zservices/trading/production_aligned_replay_service.py` 已支持 `readonly_candidate_shadow_field=effective_scores_rank_based` 的研究 replay，不覆盖正式 latest。
+    - `zservices/trading/trading_plan_generation_service.py` 当前只允许 `off | selection_scores_raw | effective_scores | effective_scores_rank_based | ranked_symbols` 作为只读 shadow 字段。
+    - `zservices/trading/trading_plan_generation_service_trader_rl_serving.py` 当前已对 `selection_scores_raw` 做 runtime 入参清理，但 `effective_scores / ranked_symbols` 仍作为正式输入保留。
+    - `zservices/training/rl_serving_runtime.py` 显示 `effective_scores` 会影响 `confidence / raw_strength / effective_selection_score`，`ranked_symbols` 会参与候选投影和 dropped examples。
+    - `formal_evidence_summary` 当前读到 `real_rl_mainline_burden_reduction=not_complete` 与 `formal_behavior_change_allowed=false`。
+  - 调研结论：
+    - 本轮是扩展设计，不是替换。
+    - 复用现有 Step C 复核卡、人工 ack、正式五层总览和 production-aligned replay。
+    - 不新建模块，不新增第二套 latest/history，不重写 RL serving。
+
+- Step 5：契约优先（Contract First）
+  - Step D 准入字段建议只写在现有文档与未来同一张 Step C/五层总览下，不新增第二张读板。
+  - 必须固定的准入语义：
+    - `step_d_admission_status=pending | ready_for_design_review | blocked | ready_for_implementation_review`
+    - `formal_behavior_apply_allowed=false` 在未进入实现前必须保留。
+    - `ready_for_formal_deletion=false` 对 `effective_scores / ranked_symbols` 必须保留，直到单独实现轮有发布级证据。
+  - 当前模型职责：
+    - RL 保留 trader 内局部动作、短期执行偏好、无法被上游稳定替代的微调。
+  - 当前训练目标：
+    - 本轮不改训练；不改 reward（奖励规则）、observation（模型看到的输入）、action_space（模型可选动作）、label / target。
+  - 当前正式考核目标：
+    - `offline_eval`、`promotion_evidence`、`profit_path_diagnostics`、五层总览、Step C 复核卡。
+  - 三者是否一致：
+    - 一致，因为本轮只写准入设计，不让训练目标、正式考核和业务职责发生冲突。
+
+- Step 6：集成设计
+  - 当前结构：
+    - `selection_scores_raw`：已做零行为 runtime 入参清理。
+    - `effective_scores`：已完成人工评审 `closed_not_deletion`，仍不可删除。
+    - `ranked_symbols`：已完成只读前置复核 `keep_blocked`，仍不可删除。
+  - 目标结构：
+    - Step D 先形成正式输入降级准入清单。
+    - 未来实现必须分字段、分窗口、分消费者推进，不能一次删除多个输入。
+  - 迁移动线：
+    - D0：保留当前状态，只写准入。
+    - D1：若未来要动 `effective_scores`，先要求 `rank_based_effective_score_v1` 的正式消费者边界、版本契约、回滚开关齐备。
+    - D2：若未来要动 `ranked_symbols`，必须先证明候选顺序职责已经由非 RL 模块稳定接住，且候选池不会被置空。
+    - D3：只有发布级正式证据不反对，才允许进入实现评审。
+  - 本次同步修订范围：
+    - 代码：无。
+    - 文档：`fix-jiaqiang-1.md`。
+    - 测试：本轮无新增测试；未来实现轮必须补 Docker 内单测和最小回放验证。
+
+- Step 7：验证与停止条件
+  - 本轮最小验证命令：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_c_system_review.py --field effective_scores"`
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_c_system_review.py --field ranked_symbols"`
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py tests/unit/test_trading_plan_briefing_service.py tests/unit/test_review_case_pack_service.py"`
+  - 未来实现轮必须额外验证：
+    - 正式信号、订单、目标仓位、动作提示、候选投影是否保持在允许变化范围内。
+    - `offline_eval` 是否没有收益质量、最大回撤、换手、费用、交易次数明显恶化。
+    - `promotion_evidence` 是否没有给出暂停、延后、反对晋级或人工阻断。
+    - `profit_path_diagnostics` 是否没有新增明显损耗层。
+  - 停止条件：
+    - 说不清谁生产、谁消费、谁回滚，停止。
+    - 任何字段会改变订单、仓位、reward、observation、action_space、RL training label，停止当前 Step D 准入设计，改走发布级行为变更流程。
+    - `effective_scores / ranked_symbols.ready_for_formal_deletion=false` 仍为 false 时，禁止进入删除实现。
+    - 需要覆盖正式 `reports/trader_plans/*` 或官方账本来补证据，停止。
+    - 正式赚钱证据缺失、过期或相互冲突，停止。
+
+- 影响面调研
+  - 本次改动的数据源：
+    - `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`
+    - `runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json`
+    - `runtime_data/manual_review_ack.json`
+    - `runtime_data/trading_plan_brief_last.json`
+    - `runtime_data/review/review_case_pack_last.json`
+    - `runtime_data/trading_plan_offline_eval_last.json`
+    - `runtime_data/promotion_evidence_last.json`
+    - `runtime_data/profit_path_diagnostics_last.json`
+  - 本次改动的消费者：
+    - 正式读板消费者：五层总览、交易简报、review case pack。
+    - 研究消费者：Step C replay / shadow 证据链。
+    - 人工消费者：新窗口 AI 和人工评审者。
+  - 直接受影响模块：
+    - 文档层：`fix-jiaqiang-1.md`。
+  - 间接受影响模块：
+    - 未来 Step D 实现轮可能影响 RL serving adapter、RL serving runtime、正式读板和测试；本轮不触发。
+  - 需要同步修订：
+    - 本轮只同步文档。
+    - 未来实现轮必须同步代码、契约、测试和读板。
+  - 已确认不受影响：
+    - 正式 `reports/trader_plans/*`：本轮不写。
+    - 正式账本与账户快照：本轮不写。
+    - RL 训练与模型产物：本轮不改 reward、observation、action_space、label、manifest。
+    - Team Gate / held H3 / posterior 正式行为：本轮不改。
+
+- 门禁设计合理性校验
+  - 当前业务主目标：
+    - 先守住交易行为不被只读证据误改，再为未来真实 RL 减负准备准入。
+  - 当前阶段：
+    - 修复 / 治理阶段，不是正式增强发布阶段。
+  - 主指标：
+    - 不误改订单、仓位、候选顺序、RL 训练语义。
+  - 辅助指标：
+    - 多窗口 replay 证据、Step C 复核状态、五层总览可读性。
+  - 安全底线：
+    - 不覆盖正式 latest，不改真钱行为，不删除未授权字段。
+  - 门禁类型：
+    - 当前是硬阻断正式行为、软放行设计评审。
+  - 是否支持当前门禁：
+    - 支持。
+  - 主要支持点：
+    - 它防止把只读证据误读成正式放权。
+  - 主要反对点：
+    - 若长期停留在只读设计，不会真正减少 RL 输入；后续需要单独 Step D 实现轮。
+  - 短期风险：
+    - 后续误读“准入设计已完成”为“可以实现删除”。
+  - 长期风险：
+    - Step D 长期不进入实现，真实 RL 减负仍停在 `selection_scores_raw` 这一项。
+  - 最省心替代方案：
+    - 保持当前设计冻结，等待正式赚钱证据更稳后再开实现轮。
+  - 停止条件：
+    - 任何人试图绕过正式证据直接删 `effective_scores / ranked_symbols`，必须停止。
+
+### 8.7.1B Step D 实现准入快审（只读结论，不实施，2026-04-27）
+
+- 结论小结
+  - 我们想做什么（目标）：
+    - 用现有正式读板和 Step C 复核卡，判断现在是否可以进入 Step D 正式输入降级实现。
+  - 为什么要做（贴近炒股赚钱）：
+    - 正式输入降级会影响 RL 看见的强弱分和候选顺序；如果当前证据仍写着禁止正式行为，却提前实现，最直接风险是买入排序、持仓建议或候选过滤被悄悄改坏。
+  - 做完如何判断有没有用（验收）：
+    - 只要正式读板仍显示 `formal_behavior_apply_allowed=false`、`ready_for_formal_deletion=false` 或 `real_rl_mainline_burden_reduction=not_complete`，就只能继续做设计和隔离证据，不能实现删除或正式接线。
+  - 快审结论：
+    - 不支持本轮进入 Step D 正式输入降级实现。
+    - 支持继续准备隔离回放、消费者边界、版本契约、回滚计划和 Docker 内最小验证。
+
+- 快审证据
+  - `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`
+    - `system_review_status=blocked`
+    - `ready_for_formal_deletion=false`
+    - `formal_behavior_apply_allowed=false`
+  - `runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json`
+    - `system_review_status=blocked`
+    - `ready_for_formal_deletion=false`
+    - `formal_behavior_apply_allowed=false`
+    - `readonly_closure_readout.status=complete_readonly_closure_keep_blocked`
+  - `runtime_data/trading_plan_brief_last.json`
+    - `responsibility_layers_completion_overview.current_phase_closure_status=complete_readonly_boundary_step_c_guarded`
+    - `responsibility_layers_completion_overview.rl_overall_burden_reduction_claim_allowed=false`
+    - `responsibility_layers_completion_overview.rl_responsibility_migration_progress_summary.final_acceptance_readout.real_rl_mainline_burden_reduction=not_complete`
+  - `runtime_data/review/review_case_pack_last.json`
+    - 正式复盘包同步显示 `effective_scores / ranked_symbols.ready_for_formal_deletion=false` 与 `formal_behavior_apply_allowed=false`。
+
+- 架构设计师结论
+  - 当前结构：
+    - Step C 已完成只读边界、人工 ack 和前置复核收口。
+    - `selection_scores_raw` 已完成零行为 runtime 入参清理。
+    - `effective_scores / ranked_symbols` 仍是正式输入边界内的冻结字段。
+  - 目标结构：
+    - Step D 先补“准入证据包”，再进入实现评审。
+    - 实现评审通过前，不修改 RL serving adapter、RL runtime、训练目标、订单、仓位或 Team Gate。
+  - 迁移动线：
+    - D0：当前只读准入设计已完成。
+    - D1：补隔离证据包，证明候选池不空、候选投影稳定、动作计数稳定、允许变化仅限解释分。
+    - D2：补版本契约、消费者边界和失败回滚。
+    - D3：再决定是否进入正式输入降级实现。
+
+- 技术军师结论
+  - 是否支持当前立即实现：
+    - 不支持。
+  - 主要支持点：
+    - 当前证据足够支持“继续研究和隔离验证”，不是空转。
+  - 主要反对点：
+    - 正式读板仍硬阻断，直接实现会违反当前赚钱安全线。
+  - 短期风险：
+    - 若误把 `complete_readonly_closure_keep_blocked` 当成放行，会造成字段删除或正式接线提前发生。
+  - 长期风险：
+    - 若一直只做设计不补隔离证据，真实 RL 减负会停在 `selection_scores_raw`，后续收益改善空间有限。
+  - 推荐方案（最省心）：
+    - 下一步只补 Step D 隔离证据包，不改正式行为。
+  - 备选方案（更强但更复杂）：
+    - 同步设计正式发布流程，但必须先拉入 `offline_eval / promotion_evidence / profit_path_diagnostics` 和回滚开关，工作量更大。
+
+- 代码执行者结论
+  - 本轮代码改动：
+    - 无。
+  - 本轮文档改动：
+    - `fix-jiaqiang-1.md` 增加 Step D 设计与只读准入快审。
+  - 本轮验证：
+    - Docker 内最小单测通过：`pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py tests/unit/test_trading_plan_briefing_service.py tests/unit/test_review_case_pack_service.py`。
+  - 下一步建议：
+    - 推荐方案（最省心）：生成 Step D 隔离证据包的只读诊断入口，先输出报告，不覆盖 formal latest。
+    - 备选方案（更强但更复杂）：进入正式输入降级实现评审，但当前证据不支持直接编码。
+
+### 8.7.1C Step D 隔离证据包只读入口落地（不实施正式降级，2026-04-27）
+
+- 结论小结
+  - 我们想做什么（目标）：
+    - 给 Step D 增加一个只读诊断入口，把 `effective_scores` 主 lane、`effective_scores_rank_based` candidate lane、人工 ack、`ranked_symbols` 前置阻断和 historical replay 证据汇成一份证据包。
+  - 为什么要做（贴近炒股赚钱）：
+    - 这一步能先确认“替代强弱分不会把候选池、动作计数、候选投影带坏”；如果这层不稳，后续贸然让 RL 少读正式输入，可能直接影响买入排序和持仓建议。
+  - 做完如何判断有没有用（验收）：
+    - `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json` 必须显示 `readonly_evidence_pack_ready=true`，同时 `implementation_admission.status=blocked_formal_implementation`、`formal_behavior_apply_allowed=false`、`ready_for_formal_deletion=false`。
+
+- 架构设计师结论
+  - 当前结构：
+    - Step C 系统复核卡仍是唯一审批事实源：`runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`。
+    - Step D 证据包只是派生只读报告，不是第二审批卡。
+  - 目标结构：
+    - 后续评审先读 Step D 证据包，看隔离证据是否齐；再决定是否进入正式实现评审。
+  - 迁移动线：
+    - D0：只读准入设计完成。
+    - D1：只读证据包已可生成。
+    - D2：若要实现正式输入降级，必须另起实现评审，补正式消费者边界、版本契约、回滚开关和发布级赚钱证据。
+
+- 技术军师结论
+  - 是否支持当前立即正式实现：
+    - 不支持。
+  - 主要支持点：
+    - 证据包显示隔离证据齐，适合继续推进实现评审准备。
+  - 主要反对点：
+    - 正式实现准入仍固定 `blocked_formal_implementation`，不能把只读证据直接当正式放权。
+  - 短期风险：
+    - 后续误把 `readonly_evidence_pack_ready=true` 看成可以删除字段。
+  - 长期风险：
+    - 若不进入后续实现评审，真实 RL 减负仍只完成 `selection_scores_raw` 这一项。
+  - 推荐方案（最省心）：
+    - 下一步只做 Step D 实现评审准备，不碰正式交易行为。
+  - 备选方案（更强但更复杂）：
+    - 直接设计正式降级实现，但必须同步补读板、回滚、测试和发布证据；当前不推荐。
+
+- 代码执行者结论
+  - 新增文件：
+    - `tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py`
+      - 原有职责：无，新只读入口。
+      - 修改原因：把现有 Step C candidate lane 证据整理成 Step D 专用证据包，避免人工在多份 JSON 中拼判断。
+  - 修改文件：
+    - `tools/readme-tools.md`
+      - 原有职责：项目工具索引。
+      - 修改原因：登记新诊断入口、输出路径和禁止边界。
+    - `tests/unit/test_rl_step_c_system_review_service.py`
+      - 原有职责：保护 Step C 系统复核卡契约。
+      - 修改原因：增加 Step D 只读证据包契约测试，确保它不会变成正式放权。
+  - 生成产物：
+    - `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`
+    - `runtime_data/tmp/rl_step_d_candidate_lane_evidence_history/`
+  - 当前关键结果：
+    - `status=complete_readonly_candidate_lane_evidence_not_deletion`
+    - `readonly_evidence_pack_ready=true`
+    - `readonly_evidence_blockers=[]`
+    - `implementation_admission.status=blocked_formal_implementation`
+    - `formal_behavior_apply_allowed=false`
+    - `ready_for_formal_deletion=false`
+    - historical replay：`rows_total=36 / rows_with_summary=36 / unexpected_difference_symbol_count_total=0 / errors=0 / formal_latest_not_overwritten=true`
+  - 验证命令：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py"`
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py"`
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_trading_plan_briefing_service.py tests/unit/test_review_case_pack_service.py tests/unit/test_formal_evidence_summary_service.py tests/unit/zservices/test_production_aligned_replay_service.py"`
+
+### 8.7.1D Step D 正式实现评审准备清单（只评审，不编码，2026-04-27）
+
+- 结论小结
+  - 我们想做什么（目标）：
+    - 把 Step D 如果未来要正式降级 `effective_scores` 输入时，必须先满足的生产者、消费者、版本、回滚、测试和停止条件写清楚。
+  - 为什么要做（贴近炒股赚钱）：
+    - 只读证据包已经说明替代强弱分在隔离回放里没有带坏结构，但真钱交易要更严；如果直接实现，最坏会让买票顺序、目标仓位或候选过滤被改坏。
+  - 做完如何判断有没有用（验收）：
+    - 后续任何实现申请，都必须逐项回答本节清单；只要有一项答不清，就不得改 RL serving adapter、RL runtime 或任何正式交易行为。
+
+- Step 1：需求理解
+  - 业务目标：
+    - 为未来“RL 少读完整 `effective_scores`，改用更窄强弱解释供货方”准备实现评审，不是本轮编码。
+  - 影响模块：
+    - 当前只读证据：`runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`。
+    - 审批 SSOT（唯一事实源，人话：以后只认这一张审批卡）：`runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`。
+    - 未来可能实现模块：`trading_plan_generation_service_trader_rl_serving.py`、`rl_serving_runtime.py`。
+  - 输入输出：
+    - 输入：Step D 证据包、Step C 审批卡、人工 ack、`ranked_symbols` 阻断卡、正式 `offline_eval / promotion_evidence / profit_path_diagnostics`。
+    - 输出：实现评审清单和停止条件；本轮不输出 runtime 代码。
+  - 与长期演化关系：
+    - Step D 只属于第 5 层 RL 保留层收口，不能绕过第 1-4 层承接证明，也不能把 selector / posterior / Team Gate 的职责偷偷塞回 RL。
+
+- Step 2：方案对比
+  - 推荐方案（最省心）：只写实现评审清单。
+    - 收益：把后续编码前必须证明的事项固定下来，避免误把只读证据当真钱许可。
+    - 代价：本轮不会减少 RL 正式输入。
+    - 风险：推进速度慢；但这能避免买卖顺序被提前改坏。
+  - 备选方案（更强但更复杂）：现在设计正式输入降级代码。
+    - 收益：可能更快看到 RL 输入减少。
+    - 代价：必须同步改正式消费者、版本契约、回滚开关、读板和测试。
+    - 风险：当前 `implementation_admission.status=blocked_formal_implementation`，直接编码会违反现有证据边界；当前不推荐。
+  - 是否支持当前方案：
+    - 支持推荐方案。
+    - 反对本轮进入正式代码实现。
+
+- Step 3：关键确认点
+  - 已确认：
+    - 只做实现评审准备。
+    - 不删除 `effective_scores / ranked_symbols`。
+    - 不改订单、仓位、Team Gate 权重、held H3 override。
+    - 不改 RL reward（奖励规则）、observation（模型输入）、action_space（动作范围）、RL training label（训练标签）。
+  - 未来实现前必须重新确认：
+    - 是否允许改 RL serving adapter；
+    - 是否允许新增正式版本字段或正式配置开关；
+    - 是否已有发布级赚钱证据不反对；
+    - 是否已有一键回滚到原 `effective_scores` 输入的路径。
+
+- Step 4：反脑裂调研
+  - 使用的检索关键词：
+    - `implementation_admission`
+    - `formal_behavior_apply_allowed`
+    - `ready_for_formal_deletion`
+    - `effective_scores_rank_based`
+    - `candidate_lane_replay_evidence`
+    - `rl_serving_readonly_candidate_shadow_field`
+    - `PROJECT_CONTRACTS`
+    - `production_aligned_replay`
+    - `trading_plan_generation_service_trader_rl_serving`
+    - `rl_serving_runtime`
+  - 关键命中摘要：
+    - `PROJECT_CONTRACTS.md` 已固定 `effective_scores_rank_based` 只能作为 `effective_scores` 子证据，不得新增第二审批卡。
+    - `PROJECT_CONTRACTS.md` 已新增 Step D 实现评审准备契约，要求先写生产者、消费者、版本、产物、回滚、发布级证据和停止条件。
+    - Step D 证据包显示 `readonly_evidence_pack_ready=true`，但 `implementation_admission.status=blocked_formal_implementation`。
+    - Step C 审批卡仍显示 `effective_scores.formal_behavior_apply_allowed=false / ready_for_formal_deletion=false`。
+    - `ranked_symbols` 前置复核仍是 `complete_readonly_closure_keep_blocked`，不能删除、不能迁移、不能改正式行为。
+    - `trading_plan_generation_service_trader_rl_serving.py` 当前正式仍把 `effective_scores` 传入 RL runtime，`effective_scores_rank_based` 只在只读 shadow 下构造摘要。
+  - 调研结论：
+    - 本轮是扩展评审清单，不替换正式主链。
+    - 不新建第二审批卡，不新增正式接线，不修改 RL serving。
+
+- Step 5：契约优先（Contract First）
+  - 当前模型职责：
+    - RL 只保留 trader 内局部动作、短期执行偏好、无法被上游稳定替代的微调。
+  - 当前训练目标：
+    - 本轮不改训练，不改 reward / observation / action_space / label / target。
+  - 当前正式考核目标：
+    - `offline_eval`、`promotion_evidence`、`profit_path_diagnostics`、交易简报、复盘包、Step C/Step D 证据包。
+  - 三者是否一致：
+    - 一致，因为本轮只做评审准备，不让训练目标、正式考核和业务职责发生冲突。
+  - 未来正式实现必须签出的契约：
+    - 生产者：`StockSelector effective scoring + RL post-processing diagnostics`。
+    - 消费者：RL serving adapter 与 RL runtime；未实现前仍读原 `effective_scores`。
+    - 版本：`rank_based_effective_score_v1` 必须显式留痕。
+    - 产物：不得覆盖正式计划、正式 offline eval latest、官方账本、RL incumbent manifest、selector registry。
+    - 回滚：失败时继续读原 `effective_scores`，忽略 rank-based 正式接线，只保留 shadow 审计。
+
+- Step 6：集成设计
+  - 当前结构：
+    - `effective_scores` 仍是正式 RL serving 输入。
+    - `effective_scores_rank_based` 只是 candidate lane 只读证据。
+    - Step D 证据包只是派生报告。
+  - 目标结构：
+    - 实现评审通过前，所有正式行为保持不变。
+    - 若未来进入实现，只允许单字段、单入口、带开关、可回滚推进。
+  - 本次同步修订范围：
+    - 代码：无。
+    - 文档：`docs/architecture/PROJECT_CONTRACTS.md`、`fix-jiaqiang-1.md`。
+    - 测试：本轮无新增代码测试；用现有 Docker 内测试确认文档相关代码链未退化。
+
+- Step 7：验证与停止条件
+  - 当前证据读法：
+    - `readonly_evidence_pack_ready=true` 只表示“证据包可用于评审”。
+    - `implementation_admission.status=blocked_formal_implementation` 表示“仍不能实现正式接线”。
+  - 未来实现前必须通过：
+    - Docker 内 Step D 证据包生成。
+    - Docker 内 Step C 复核服务测试。
+    - Docker 内 trading brief / review case pack / formal summary 测试。
+    - 至少一轮发布级 `offline_eval / promotion_evidence / profit_path_diagnostics` 不反对。
+  - 停止条件：
+    - 说不清谁生产、谁消费、坏了怎么回滚，停止。
+    - 任一正式报告仍写 `formal_behavior_apply_allowed=false` 或 `ready_for_formal_deletion=false`，停止正式实现。
+    - 任一改动会影响订单、仓位、`target_position`、`action_hint`、`projection`、`seat_action_mode`、reward、observation、action_space、RL training label，停止当前轻量实现评审，改走发布级行为变更流程。
+    - 需要覆盖正式 latest、正式计划、官方账本、模型 manifest 或 selector registry，停止。
+
+- 影响面调研
+  - 本次改动的数据源：
+    - `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`
+    - `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`
+    - `runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json`
+    - `runtime_data/manual_review_ack.json`
+    - `runtime_data/trading_plan_offline_eval_last.json`
+    - `runtime_data/promotion_evidence_last.json`
+    - `runtime_data/profit_path_diagnostics_last.json`
+  - 本次改动的消费者：
+    - 人工评审者、新窗口 AI、后续实现评审。
+    - 正式生产消费者本轮不读到新行为。
+  - 直接受影响模块：
+    - 文档层：`docs/architecture/PROJECT_CONTRACTS.md`、`fix-jiaqiang-1.md`。
+  - 间接受影响模块：
+    - 未来可能影响 RL serving adapter、RL runtime、formal summary、交易简报、复盘包；本轮不触发，因为不改代码和产物契约。
+  - 需要同步修订：
+    - 本轮同步文档。
+    - 未来实现轮必须同步代码、文档、测试、读板、回滚说明。
+  - 已确认不受影响：
+    - 正式 `reports/trader_plans/*`：本轮不写。
+    - 官方账本与账户快照：本轮不写。
+    - RL 模型产物 / manifest：本轮不写。
+    - selector registry：本轮不写。
+    - Team Gate / held H3 / posterior 正式行为：本轮不改。
+
+- 门禁设计合理性校验
+  - 当前业务主目标：
+    - 在不破坏真钱交易链路的前提下，为真实 RL 减负准备实现评审。
+  - 当前阶段：
+    - 治理 / 修复阶段，不是正式发布阶段。
+  - 主指标：
+    - 不改订单、仓位、正式输入、训练语义。
+  - 辅助指标：
+    - Step D 证据包完整、历史隔离回放无意外差异、前置阻断可见。
+  - 安全底线：
+    - 不覆盖 formal latest，不删除字段，不把只读证据当正式放权。
+  - 门禁类型：
+    - 硬阻断正式实现，软放行实现评审准备。
+  - 是否支持当前门禁：
+    - 支持。
+  - 主要支持点：
+    - 它能防止“证据包齐了就直接改真钱链路”的误读。
+  - 主要反对点：
+    - 真实 RL 输入仍未进一步减少，后续还需单独实现轮。
+  - 短期风险：
+    - 文档清单被误读成实现许可。
+  - 长期风险：
+    - 长期停留评审准备，收益改善不会落到正式链路。
+  - 最省心替代方案：
+    - 维持当前阻断，继续补发布级赚钱证据后再开实现轮。
+  - 停止条件：
+    - 任何人试图绕过本节清单直接改 RL serving 输入，必须停止。
+
+### 8.7.1E Step D 发布级证据清单（只列证据，不编码，2026-04-27）
+
+- 结论小结
+  - 我们想做什么（目标）：
+    - 列清未来 Step D 若要正式降级 `effective_scores` 输入，必须先看哪些赚钱证据和安全证据。
+  - 为什么要做（贴近炒股赚钱）：
+    - 隔离证据只能证明“替代强弱分没有破坏结构”；真钱上线还必须证明收益、回撤、换手、费用、交易次数和损耗归因没有被带坏，否则可能影响实际赚钱。
+  - 做完如何判断有没有用（验收）：
+    - 后续实现申请必须逐项填完本清单；只要 `promotion_evidence` 仍建议暂停/调查，或 `profitability_gate` 仍是关键软警报，或 Step D 证据包仍写 `blocked_formal_implementation`，就不得编码。
+
+- 当前证据快照
+  - `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`
+    - `status=complete_readonly_candidate_lane_evidence_not_deletion`
+    - `readonly_evidence_pack_ready=true`
+    - `implementation_admission.status=blocked_formal_implementation`
+    - 读法：证据包可用于评审，但不是正式实现许可。
+  - `runtime_data/promotion_evidence_last.json`
+    - 当前 `recommendation.decision=propose_pause_and_investigate`
+    - 当前 `profitability_gate.status=fail`
+    - 当前 `formal_capital_action_allowed=false`
+    - 读法：赚钱健康仪表盘仍要求谨慎，不能进入正式降级实现。
+  - `runtime_data/profit_path_diagnostics_last.json`
+    - 当前 `status=ok`
+    - 当前 headline 显示 team 近窗收益偏弱，仍需归因观察。
+  - `runtime_data/trading_plan_offline_eval_last.json`
+    - 当前可读 `window_end=2026-04-23`，但不能单独替代 promotion / profit path 的发布级判断。
+
+- 发布级证据清单
+  - 1）离线评估证据：`runtime_data/trading_plan_offline_eval_last.json`
+    - 必须看：
+      - `window_end` 是否新鲜；
+      - candidate 相对 baseline / equal_weight 的收益是否未恶化；
+      - 最大回撤是否未恶化；
+      - 换手、交易次数、费用是否未恶化；
+      - 是否能对齐 Step D 隔离 replay 的窗口。
+    - 通过标准：
+      - 没有出现“收益变差但风险/成本也更高”的组合。
+    - 停止条件：
+      - 离线评估过期、字段缺失、窗口不对齐，或收益/回撤/费用出现无法解释恶化。
+  - 2）晋级证据：`runtime_data/promotion_evidence_last.json`
+    - 必须看：
+      - `recommendation.decision`；
+      - `recommendation.blockers`；
+      - `capital_action_blockers`；
+      - `profitability_gate.status / decision_level / advisory_level / release_mode_guidance`。
+    - 通过标准：
+      - 没有暂停、调查、延后、阻断类建议；
+      - 若 `profitability_gate.status=fail`，只能作为 advisory（软提醒，人话：提醒谨慎，不是自动否定）且必须有清晰归因。
+    - 停止条件：
+      - `decision=propose_pause_and_investigate` 或存在与 Step D 相关 blocker。
+  - 3）赚钱路径诊断：`runtime_data/profit_path_diagnostics_last.json`
+    - 必须看：
+      - `upstream_selection_loss`；
+      - `posterior_sizing_loss`；
+      - `team_gate_loss`；
+      - `execution_constraint_loss`；
+      - `loss_layer_summary`。
+    - 通过标准：
+      - 没有新增可归因于 candidate lane 的明显损耗层。
+    - 停止条件：
+      - 新损耗能指向强弱分替代、候选顺序、仓位可信度或执行约束。
+  - 4）正式读板一致性：`runtime_data/trading_plan_brief_last.json` 与 `runtime_data/review/review_case_pack_last.json`
+    - 必须看：
+      - Step C / Step D 状态是否一致；
+      - `formal_behavior_apply_allowed=false` 是否仍被正确展示；
+      - `ready_for_formal_deletion=false` 是否仍被正确展示；
+      - 是否仍显示真实 RL 主线减负未完成。
+    - 通过标准：
+      - 读板不把只读证据误写成正式放权。
+    - 停止条件：
+      - 任一读板把 Step D 证据包解释成删除许可或正式实现许可。
+  - 5）Step D 证据包：`runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`
+    - 必须看：
+      - `readonly_evidence_pack_ready=true`；
+      - `readonly_evidence_blockers=[]`；
+      - `historical_production_aligned_replay.rows_total == rows_with_summary`；
+      - `unexpected_difference_symbol_count_total=0`；
+      - `formal_latest_not_overwritten=true`；
+      - `implementation_admission.status=blocked_formal_implementation`。
+    - 通过标准：
+      - 证据包完整，但仍不自动放行正式实现。
+    - 停止条件：
+      - 历史 replay 缺行、意外差异不为 0、覆盖 formal latest，或 implementation admission 被误改成放行。
+  - 6）回滚证据
+    - 必须看：
+      - 失败时是否继续读取原 `effective_scores`；
+      - 是否不清空 latest/history/manifest；
+      - 是否不替换 RL incumbent；
+      - 是否不覆盖 selector registry；
+      - 是否能保留 `effective_scores_rank_based` 为 shadow 审计。
+    - 通过标准：
+      - 回滚路径能让系统回到当前稳定正式输入。
+    - 停止条件：
+      - 回滚需要人工猜测、需要删除产物、或会影响正式模型/账本/计划。
+
+- 架构设计师结论
+  - 当前结构：
+    - 发布级证据分散在 offline eval、promotion evidence、profit path、brief、case pack 和 Step D 证据包中。
+  - 目标结构：
+    - 未来实现评审必须按本清单逐项勾选，不允许只看单个 replay 报告。
+  - 迁移动线：
+    - E0：本轮只列清单。
+    - E1：后续可做只读 checklist 生成器。
+    - E2：checklist 连续不反对后，再讨论实现方案。
+
+- 技术军师结论
+  - 是否支持当前进入正式实现：
+    - 不支持。
+  - 主要支持点：
+    - Step D 隔离证据完整，说明继续做发布级证据准备有价值。
+  - 主要反对点：
+    - 当前 `promotion_evidence` 仍建议暂停/调查，赚钱健康证据不支持上线。
+  - 短期风险：
+    - 把 `readonly_evidence_pack_ready=true` 当成上线许可。
+  - 长期风险：
+    - 如果不把发布级证据做成清单或报告，后续每次都要人工拼 JSON，容易漏看赚钱风险。
+  - 推荐方案（最省心）：
+    - 下一步做只读 checklist 生成器，自动汇总上述 6 类证据，但仍不编码改正式输入。
+  - 备选方案（更强但更复杂）：
+    - 直接做正式降级实现方案；当前不推荐，因为发布级证据仍不支持。
+
+- 代码执行者结论
+  - 本轮代码改动：
+    - 无。
+  - 本轮文档改动：
+    - `docs/architecture/PROJECT_CONTRACTS.md`
+    - `fix-jiaqiang-1.md`
+  - 本轮需要验证：
+    - Step D 证据包脚本仍能生成；
+    - 相关单测仍通过；
+    - 文档中能检索到发布级证据清单。
+
+### 8.7.1F Step D 不等真实时间的历史证据推进路线（只读复核，不编码，2026-04-27）
+
+- 结论小结
+  - 我们想做什么（目标）：
+    - 不等未来真实交易日刷新，直接复用项目已有历史评估、历史 promotion、profit path 场景和 Step D rank-based replay 做只读复核。
+  - 为什么要做（贴近炒股赚钱）：
+    - 当前卡点不是“没有时间等”，而是要分清：到底是 Step D 替代强弱分本身会伤害交易，还是正式赚钱主链本来就弱。如果分不清，贸然改 RL 输入可能把亏钱责任归错层。
+  - 做完如何判断有没有用（验收）：
+    - 历史复核必须能给出一句清楚结论：当前阻断是否由 Step D candidate lane 引起；如果不是，就继续保持 Step D 只读准备，不进入正式输入降级。
+
+- 可复用的已有历史证据
+  - Step D rank-based replay：
+    - `runtime_data/production_aligned_replay_last__research_step_c_effective_scores_rank_based_2w_20260317_20260327.json`
+    - `runtime_data/production_aligned_replay_last__research_step_c_effective_scores_rank_based_2w_20260330_20260410.json`
+    - `runtime_data/production_aligned_replay_last__research_step_c_effective_scores_rank_based_2w_20260413_20260423.json`
+  - offline eval history：
+    - `runtime_data/trading_plan_offline_eval_history/`
+  - promotion history：
+    - `runtime_data/promotion_evidence_history/`
+  - profit path scene：
+    - `runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json`
+    - `runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`
+
+- 当前只读复核结果
+  - Step D 证据包：
+    - `readonly_evidence_pack_ready=true`
+    - `implementation_admission.status=blocked_formal_implementation`
+    - 读法：Step D candidate lane 证据完整，但仍不是正式接线许可。
+  - promotion history：
+    - 最近历史 promotion 仍反复出现 `decision=propose_pause_and_investigate`。
+    - 最近原因包括 `paper_trading_feedback_insufficient_days`、`stale_plan_inputs_detected`、`candidate_worse_than_equal_weight`。
+  - offline eval history 最近 8 个窗口只读统计：
+    - `2026-03-13 avg_ret_edge=-0.04403`
+    - `2026-03-20 avg_ret_edge=-0.06464`
+    - `2026-03-27 avg_ret_edge=-0.08763`
+    - `2026-04-03 avg_ret_edge=-0.11743`
+    - `2026-04-10 avg_ret_edge=-0.07636`
+    - `2026-04-17 avg_ret_edge=-0.02660`
+    - `2026-04-20 avg_ret_edge=-0.01603`
+    - `2026-04-23 avg_ret_edge=-0.06466`
+    - 人话：最近多个历史窗口里，candidate 平均仍弱于 equal_weight（等权基准，人话：最基础的平均买法），所以当前阻断更像整体赚钱主链仍弱，不是 Step D 替代强弱分单独导致。
+
+- 架构设计师结论
+  - 当前结构：
+    - Step D candidate lane 只负责证明替代强弱分不破坏 RL 行为结构。
+    - 发布级赚钱结论仍由 offline eval、promotion evidence、profit path 共同判断。
+  - 目标结构：
+    - 不等真实时间时，优先使用已有历史窗口做归因复核；但复核产物仍只能是只读结论。
+  - 迁移动线：
+    - F0：用已有历史数据判断阻断来源。
+    - F1：若阻断来自整体赚钱主链，保持 Step D 阻断，转去上游选股 / Team Gate / posterior / seat 归因。
+    - F2：只有历史证据显示 Step D candidate lane 长期稳定且正式赚钱链不反对，才进入实现评审。
+
+- 技术军师结论
+  - 是否支持当前正式实现：
+    - 不支持。
+  - 主要支持点：
+    - 不依赖真实时间也能继续推进，因为已有历史窗口足够说明当前赚钱阻断不是单纯等待问题。
+  - 主要反对点：
+    - 历史收益边际仍偏弱，不能为了推进而把 Step D 只读证据包装成上线许可。
+  - 短期风险：
+    - 把历史复核当成新的发布级放行。
+  - 长期风险：
+    - 如果只围绕 Step D 继续打转，会忽略真正拖累收益的上游选股、Team Gate、posterior 或 seat 约束。
+  - 推荐方案（最省心）：
+    - 不新增脚本，先把历史复核结论写入主方案，并把下一步转向“阻断来源归因”。
+  - 备选方案（更强但更复杂）：
+    - 之后做一个只读历史复核工具；当前不是必须。
+
+- 代码执行者结论
+  - 本轮代码改动：
+    - 无。
+  - 本轮文档改动：
+    - `docs/architecture/PROJECT_CONTRACTS.md`
+    - `fix-jiaqiang-1.md`
+  - 本轮不需要新增脚本：
+    - 因为已有历史数据已经能回答当前关键问题：不是“必须等真实时间”，而是“正式赚钱主链仍不支持 Step D 上线”。
+  - 下一步建议：
+    - 推荐方案（最省心）：转向只读归因，定位最近历史窗口中 candidate 弱于 equal_weight 的主要来源是上游选股、Team Gate、posterior、seat 约束还是执行。
+    - 备选方案（更强但更复杂）：对 Step D candidate lane 做更多历史 replay，但当前边际价值低于先查赚钱阻断来源。
+
+### 8.7.1G Step D 后续阻断来源归因（只读结论，不编码，2026-04-27）
+
+- 结论小结
+  - 我们想做什么（目标）：
+    - 查清最近 `candidate` 弱于 `equal_weight` 的主要来源，判断下一步应该修哪里，而不是继续在 Step D 上追加工具。
+  - 为什么要做（贴近炒股赚钱）：
+    - 如果真正吃利润的是候选池质量或 Team Gate 团队调权，继续改 RL 输入不会直接提高赚钱能力，反而可能把问题归错层。
+  - 做完如何判断有没有用（验收）：
+    - 能给出主损耗排序，并明确哪些层现在不应优先动。
+
+- 当前只读归因结论
+  - 主损耗 1：`upstream_selection_loss`
+    - 证据：`runtime_data/profit_path_diagnostics_last.json::aggregate.upstream_selection_loss.status=ready`
+    - 关键值：`team_minus_equal_weight_total_return=-0.012541`
+    - 人话：团队最终买法跑输最基础的等权买法，说明当前票池 / 候选质量仍在吃利润。
+  - 主损耗 2：`team_gate_loss`
+    - 证据：`runtime_data/profit_path_diagnostics_last.json::aggregate.team_gate_loss.status=ready`
+    - 关键值：`team_minus_best_single_total_return=-0.039153`
+    - 人话：团队融合结果弱于当期最强单 trader，Team Gate / 团队调权当前窗口更像在拖后腿。
+  - 非优先项：`execution_constraint_loss`
+    - 证据：`loss_signal=no_material_constraint_detected`
+    - 关键值：`total_dropped_ranked_symbol_count=0`
+    - 人话：没有看到执行约束是主损耗，当前不应优先修执行层。
+  - 暂不定性项：`posterior_sizing_loss`
+    - 证据：`status=missing_dilution_evidence`
+    - 人话：缺少意图到仓位推进链读板，暂时不能把锅扣给 posterior / sizing。
+
+- `offline_eval` 细项补充
+  - `default__20`：
+    - `ret_edge=-0.01254`
+    - 平均现金占比：candidate `0.9829`，equal_weight `0.6447`
+    - 读法：团队几乎没有充分下场，导致跑输等权。
+  - `stable__20`：
+    - `ret_edge=-0.03083`
+    - candidate 有 2 笔拒单，equal_weight 拒单为 0。
+  - `trend__20`：
+    - `ret_edge=-0.06032`
+    - candidate 有 3 笔拒单，equal_weight 拒单为 0。
+  - `opportunistic__20`：
+    - `ret_edge=-0.11937`
+    - 同时收益弱、回撤更差，属于需要优先复核的 trader。
+  - `explorer__20`：
+    - `ret_edge=+0.01107`
+    - 读法：不是所有 trader 都弱，说明问题更像“团队选择 / 分配 / 候选质量分层”，不是 RL Step D 单字段问题。
+
+- 架构设计师结论
+  - 当前结构：
+    - Step D candidate lane 只证明替代强弱分不破坏结构。
+    - 正式赚钱弱点已经由 profit path 指向上游票池和 Team Gate。
+  - 目标结构：
+    - 下一步应转到第 1 层候选池质量和第 4 层 Team Gate 调权归因，而不是继续改第 5 层 RL 输入。
+  - 迁移动线：
+    - G0：锁定主损耗为 `upstream_selection_loss + team_gate_loss`。
+    - G1：先查为什么 default/team 下场不足、现金占比过高。
+    - G2：再查为什么 Team Gate 没有偏向更强 trader，尤其是 explorer / stable 与 opportunistic 的差异。
+    - G3：只有上游和 Team Gate 归因不反对后，再回到 Step D 实现评审。
+
+- 技术军师结论
+  - 是否支持继续推进 Step D 正式实现：
+    - 不支持。
+  - 主要支持点：
+    - Step D 证据完整，但它不是当前赚钱短板主因。
+  - 主要反对点：
+    - 当前主损耗在上游候选和 Team Gate；继续动 RL 输入收益低、风险高。
+  - 短期风险：
+    - 若继续围绕 Step D 加 replay 或 checklist，会延误真正赚钱弱点修复。
+  - 长期风险：
+    - 如果 Team Gate 长期不能把资金分给更强 trader，系统即使 RL 减负也难以提升收益。
+  - 推荐方案（最省心）：
+    - 下一步只读复核 `default/team` 下场不足和 Team Gate 权重选择原因，不改权重、不改订单。
+  - 备选方案（更强但更复杂）：
+    - 做 Team Gate 长窗 compare；但这是更重的研究任务，当前先做只读归因更省心。
+
+- 代码执行者结论
+  - 本轮代码改动：
+    - 无。
+  - 本轮文档改动：
+    - `fix-jiaqiang-1.md`
+  - 当前不新增脚本：
+    - 现有 `profit_path_diagnostics` 和 `offline_eval` 已足够给出主损耗排序。
+  - 下一步建议：
+    - 推荐方案（最省心）：只读查看 Team Gate / default team 当日权重、目标仓位、现金占比和拒单原因，确认是“没下场”还是“选错 trader / 票”。
+    - 备选方案（更强但更复杂）：启动 Team Gate 长窗对照研究，但必须先预告长跑范围和时长。
+
+### 8.7.1H default/team 下场不足与 Team Gate 分配只读复核（不改权重，不改订单，2026-04-27）
+
+- 结论小结
+  - 我们想做什么（目标）：
+    - 查清 `default/team` 为什么没充分下场，以及 Team Gate 为什么没有把钱更好分给强 trader。
+  - 为什么要做（贴近炒股赚钱）：
+    - 如果没有信号或没有下场，账户就算有钱也买不到好票；如果 Team Gate 分配缺诊断，强 trader 赚钱机会也可能被错过。
+  - 做完如何判断有没有用（验收）：
+    - 能把“没下场”的直接原因落到具体文件、具体字段和可执行下一步，而不是笼统说 Team Gate 有问题。
+
+- 当前只读复核结论
+  - 直接原因 1：单 trader 信号断流
+    - `reports/trader_plans/2026-04-23/trading_plan_stable.json`
+    - `reports/trader_plans/2026-04-23/trading_plan_trend.json`
+    - `reports/trader_plans/2026-04-23/trading_plan_opportunistic.json`
+    - `reports/trader_plans/2026-04-23/trading_plan_explorer.json`
+    - 共同现象：`signals=0`。
+    - 共同原因：`diagnostics.trader.reason=snapshot_scores_schema_legacy_unmigrated`。
+    - 人话：候选票其实存在，但分数字段还是旧格式，生成计划时被 fail-fast 拦住，所以没有正式信号。
+  - 直接原因 2：default/team 没有可汇总信号
+    - `reports/trader_plans/2026-04-23/trading_plan_default.json`
+    - 关键字段：`trading_plan.status=no_signals`
+    - 关键字段：`diagnostics.reason=no_trader_signals`
+    - 关键字段：`signals=[]`
+    - 人话：团队层不是主动不买，而是下面 trader 没给出可用信号。
+  - 直接原因 3：Team Gate 权重诊断缺口
+    - `runtime_data/trading_plan_offline_eval_last.json::inputs.team_arbitration_weight_policy_compare.status=missing`
+    - 原因：`missing_team_arbitration_weights_diagnostics`
+    - 人话：当前离线评估里没有稳定展示“当时团队权重为什么这么分”，后续评审 Team Gate 时证据不够顺手。
+
+- schema 迁移 dry-run 结果
+  - 命令：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/migrate_stock_selection_snapshots_to_v2.py --dry-run --snapshot-root runtime_data/stock_selection_history"`
+  - 结果：
+    - `scanned_files=639`
+    - `migrated_files=4`
+    - `traders_converted=16`
+    - `errors=0`
+  - 需要迁移的 4 个历史文件：
+    - `runtime_data/stock_selection_history/2026-03-16_stock_selection_by_trader.json`
+    - `runtime_data/stock_selection_history/2026-03-18_stock_selection_by_trader.json`
+    - `runtime_data/stock_selection_history/2026-04-01_stock_selection_by_trader.json`
+    - `runtime_data/stock_selection_history/2026-04-23_stock_selection_by_trader.json`
+  - 人话：
+    - 不是全库大面积坏，只有 4 天历史快照还是旧格式；其中 `2026-04-23` 正好影响当前最新评估窗口。
+
+- Team Gate / seat 只读补充
+  - `runtime_data/trading_plan_arbitration_weights_last.json`
+    - `weights.trend=0.617093`
+    - `weights.opportunistic=0.285086`
+    - `weights.stable=0.057443`
+    - `weights.explorer=0.040378`
+    - 人话：最新权重本身偏向 trend / opportunistic，但 `2026-04-23` 当天单 trader 信号断流，所以权重再怎么分也没有信号可买。
+  - `runtime_data/team_seat_budget_last.json`
+    - 4 个 seat 都是 `active`，但 `deployable_cash=0.0`。
+    - `explorer` 20 日相对等权为正：`delta_vs_equal_weight=0.011073569`。
+    - `stable` 60 日相对等权小幅为正：`delta_vs_equal_weight=0.002528384`。
+    - 人话：seat 证据不是单纯“全局不让买”，更像当天信号 / 席位现金 / 拥仓约束组合导致 default/team 没下场。
+
+- 架构设计师结论
+  - 当前结构：
+    - 上游 stock selection history 有少数旧 schema 文件。
+    - trader 计划生成遇到旧 schema 会 fail-fast，导致无信号。
+    - default/team 依赖 trader 信号汇总，因此跟着无信号。
+  - 目标结构：
+    - 先让历史 stock selection snapshot schema 与生成器契约一致，再重新评估 Team Gate 是否真分配失效。
+  - 迁移动线：
+    - H0：只读确认旧 schema 文件清单。
+    - H1：经确认后运行已有迁移工具，备份并迁移 4 个历史文件。
+    - H2：重新生成或回放受影响窗口的 trader plan / offline eval。
+    - H3：再判断 Team Gate 是否仍弱。
+
+- 技术军师结论
+  - 是否支持现在改 Team Gate 权重：
+    - 不支持。
+  - 主要支持点：
+    - 已经找到更前置、更具体的断点：stock selection snapshot schema 未迁移。
+  - 主要反对点：
+    - 在信号断流状态下调 Team Gate 权重，等于在没有可买信号时调分配，不能解决赚钱问题。
+  - 短期风险：
+    - 如果直接执行迁移，会原地改写 `runtime_data/stock_selection_history` 文件；必须依赖工具备份，且迁移后要重跑受影响窗口验证。
+  - 长期风险：
+    - 如果不迁移，后续每次碰到这些历史窗口都会继续误判为 Team Gate 或 RL 问题。
+  - 推荐方案（最省心）：
+    - 下一步经确认后执行现有迁移工具，只迁移 stock selection history 旧 schema 文件，然后重跑受影响窗口的最小回放验证。
+  - 备选方案（更强但更复杂）：
+    - 不改历史文件，新增兼容解析；但这会恢复已被要求迁移的旧格式兼容逻辑，长期维护成本更高，当前不推荐。
+
+- 代码执行者结论
+  - 本轮代码改动：
+    - 无。
+  - 本轮数据改动：
+    - 无。
+  - 本轮只读命令：
+    - 读取 `reports/trader_plans/2026-04-23/*.json`
+    - 读取 `runtime_data/trading_plan_offline_eval_last.json`
+    - 读取 `runtime_data/team_seat_budget_last.json`
+    - 执行 `tools/migrate_stock_selection_snapshots_to_v2.py --dry-run`
+  - 停止条件：
+    - 未明确允许迁移前，不执行写入模式。
+    - 迁移后若备份缺失或 errors 不为 0，停止后续回放。
+    - 重跑后仍无信号，再查生成器和 selector 输出契约，不直接改 Team Gate。
+  - 下一步建议：
+    - 推荐方案（最省心）：允许执行已有迁移工具的写入模式，工具会备份原文件；随后只重跑受影响窗口的最小验证。
+    - 备选方案（更保守）：暂不迁移，只把 4 个旧 schema 文件列为已知阻断，后续需要评估这些日期时再处理。
+
+### 8.7.1I stock selection history v2 迁移与 2026-04-23 最小重导验证（不改策略，不改权重，2026-04-27）
+
+- 结论小结
+  - 我们想做什么（目标）：
+    - 按已确认的推荐方案，迁移 4 个旧 schema 的 `stock_selection_history` 历史快照，并重导 `2026-04-23` 交易计划。
+  - 为什么要做（贴近炒股赚钱）：
+    - 旧 schema 会让 trader 计划生成 fail-fast，导致有候选票也不能形成正式信号；修掉后才能判断真实的买票能力、Team Gate 分配和资金使用是否有效。
+  - 做完如何判断有没有用（验收）：
+    - 迁移 dry-run 不再发现待迁移文件；`2026-04-23` 计划文件不再出现 `snapshot_scores_schema_legacy_unmigrated`；default/team 和单 trader 计划能产出真实状态。
+
+- 执行结果
+  - 迁移命令：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/migrate_stock_selection_snapshots_to_v2.py --snapshot-root runtime_data/stock_selection_history"`
+  - 迁移结果：
+    - `scanned_files=639`
+    - `migrated_files=4`
+    - `traders_converted=16`
+    - `errors=0`
+    - 备份目录：`temp/stock_selection_history_legacy_backup/20260427T124555Z`
+  - 迁移后 dry-run：
+    - `migrated_files=0`
+    - `errors=0`
+    - 人话：旧格式快照已迁完，当前没有继续待迁移的历史快照。
+
+- 2026-04-23 计划重导结果
+  - 重导命令：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/run_trader_plan_export_once.py --as-of-date 2026-04-23 --plan-mode force_regenerate"`
+  - 重导结果：
+    - `handler_ok=True`
+    - `orders=11`
+    - `total_value=43867.00`
+    - 输出汇总：`reports/trader_plans/2026-04-23/trading_plan_summary.csv`
+  - 计划快检：
+    - `trading_plan_default.json`：`status=success`，`orders=5`，`signals=13`
+    - `trading_plan_trend.json`：`status=success`，`orders=3`，`signals=6`，`reason=ok`
+    - `trading_plan_opportunistic.json`：`status=success`，`orders=2`，`signals=6`，`reason=ok`
+    - `trading_plan_explorer.json`：`status=success`，`orders=1`，`signals=1`，`reason=ok`
+    - `trading_plan_stable.json`：`status=no_signals`，`orders=0`，`signals=0`，`reason=rl_serving_no_actionable_signals`
+    - 所有上述计划：`legacy_reason_present=false`
+  - 人话：
+    - 之前“所有 trader 无信号”的主要原因已经被修掉；现在变成 trend / opportunistic / explorer 能出真实订单，stable 单线仍无可行动信号。
+
+- 影响面与同步修订
+  - 本次数据源：
+    - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+    - `reports/trader_plans/2026-04-23/*.json`
+  - 本次消费者：
+    - 正式生产消费者：trader plan 生成链、default/team 汇总、后续 `offline_eval / promotion / profit_path` 证据链。
+    - 诊断 / 研究消费者：Step D 证据包、只读回放、Team Gate 归因读板。
+    - 历史残留消费者：依赖旧 `reports/trader_plans/2026-04-23` 的人工记录；需以本节新结果为准。
+  - 直接受影响模块：
+    - `tools/migrate_stock_selection_snapshots_to_v2.py`
+    - `tools/run_trader_plan_export_once.py`
+    - `zservices.trading.trading_plan_generation_service`
+  - 间接受影响模块：
+    - `trading_plan_offline_eval`
+    - `promotion_evidence`
+    - `profit_path_diagnostics`
+    - `trading_plan_brief / review_case_pack`
+    - 原因：这些模块读取交易计划结果，不直接读取本次迁移工具，但会受到重导计划的订单、信号和收益口径影响。
+  - 已确认不受影响：
+    - RL reward / observation / action_space / training label：本次未修改训练代码、模型契约或训练产物。
+    - Team Gate 权重：本次未修改权重生成逻辑，只重导既有计划。
+    - `effective_scores / ranked_symbols` 正式字段：本次未删除、未降级、未改 serving 输入边界。
+
+- 验证结果
+  - Step D 证据包快检：
+    - `readonly_evidence_pack_ready=True`
+    - `implementation_admission_status=blocked_formal_implementation`
+    - `formal_behavior_apply_allowed=False`
+    - `ready_for_formal_deletion=False`
+  - Docker 单测：
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py tests/unit/test_trading_plan_briefing_service.py tests/unit/test_review_case_pack_service.py tests/unit/test_formal_evidence_summary_service.py tests/unit/zservices/test_production_aligned_replay_service.py"`
+    - 结果：通过，退出码 0。
+
+- 受影响赚钱证据刷新
+  - 刷新命令：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"`
+  - 刷新结果：
+    - `handler_ok=True`
+    - `offline_eval.window_end=2026-04-27`
+    - `promotion_evidence.recommendation.decision=propose_pause_and_investigate`
+    - `promotion_evidence.recommendation.status=pending_review`
+    - `profitability_gate.status=fail`
+    - `profitability_gate.reason=candidate_worse_than_equal_weight: horizons=[20, 60]`
+  - 关键收益抽检：
+    - `default__5`：candidate `-0.005509`，equal_weight `-0.013644`，相对 `+0.008134`
+    - `opportunistic__5`：candidate `+0.026301`，equal_weight `-0.002614`，相对 `+0.028915`
+    - `default__20`：candidate `-0.005868`，equal_weight `+0.029121`，相对 `-0.034989`
+    - `default__60`：candidate `-0.005868`，equal_weight `+0.042433`，相对 `-0.048300`
+    - `opportunistic__60`：candidate `-0.040469`，equal_weight `+0.367088`，相对 `-0.407556`
+  - `profit_path_diagnostics` 分层损耗：
+    - `upstream_selection_loss.status=ready`
+    - `upstream_selection_loss.loss_signal=selection_weaker_than_equal_weight`
+    - `team_gate_loss.status=ready`
+    - `team_gate_loss.loss_signal=team_gate_weaker_than_baseline`
+    - `team_gate_loss.metric_value=-0.033396`
+    - `execution_constraint_loss.loss_signal=constraints_active`
+    - `execution_constraint_loss.metric_value=53`
+    - `posterior_sizing_loss.status=needs_execution_followup`
+  - 人话：
+    - 旧 schema 修复让计划链恢复出单，但中长窗赚钱证据仍没有通过；当前更像“票池整体弱 + Team Gate 调权吃利润 + 执行约束挤掉候选”共同拖累，不支持正式放权或删除 RL 输入字段。
+
+- 下一步建议
+  - 推荐方案（最省心）：
+    - 不继续动 `effective_scores / ranked_symbols`；转入 `upstream_selection_loss + team_gate_loss` 的只读根因下钻，先查哪些 trader / 哪些候选池在 20/60 日把收益拖成负相对收益。
+  - 备选方案（更强但更复杂）：
+    - 做更长窗口的 production-aligned replay（生产对齐回放，人话：按正式生成链复盘历史多天），但需要预告长跑范围、容器和预计耗时。
+  - 停止条件：
+    - 如果刷新后的赚钱证据显示候选/团队计划仍显著弱于等权或最佳单 trader，先做 Team Gate / upstream selection 归因，不回头删除 `effective_scores / ranked_symbols`。
 
 ### 8.7.2 RL 减负执行版分步方案（当前推荐顺序）
 
@@ -5621,6 +6623,108 @@
     - 备选方案（更强但更复杂）：逐层准备正式放权证据，但每一层都必须单独 compare、单独验收、单独回滚；禁止一次性宣称“RL 五层已经整体正式放权”。
     - 停止条件：只要对应字段 `ready_for_formal_deletion=false`、`formal_behavior_apply_allowed=false` 或 `formal_*_change_allowed=false` 仍存在，就不得改订单、仓位、Team Gate 权重、held 主裁决、RL reward / observation / action space / serving 主线；`selection_scores_raw.ready_for_formal_deletion=true` 只允许零行为字段清理。
     - 聚合读板收尾修复（2026-04-26，北京时间）：已补 `trading_plan_brief_last.json.rl_step_c_ranked_symbols_system_review` 与 `review_case_pack_last.json.governance_summary.rl_step_c_ranked_symbols_system_review` 顶层兼容字段；三张 Step C 卡现在同时存在于顶层字段与 `rl_step_c_system_reviews.{selection_scores_raw,effective_scores,ranked_symbols}` 嵌套字段。人话：以后不用记住只去嵌套表里找第三张卡，正式简报和复盘包都能一眼看到三张卡。
+
+- `stock_selection_history` v2 生产者治理修复（2026-04-27，北京时间）：
+  - 我们想做什么：把 `stock_selection_history` 新快照的正确格式固定在生产者侧，而不是只靠迁移工具或门禁发现旧历史快照。
+  - 为什么要做：对炒股赚钱来说，选股快照是交易计划的候选票源；如果分数字段还是旧格式，计划生成侧会 fail-fast（人话：主动停止读取，避免误读旧数据），直接造成候选信号缺失或无法正确排序，影响买票机会。
+  - 根因结论：4 个旧格式快照属于旧 schema 遗留；同时发现 Team Gate 长窗回放入口 `_replay_stock_selection_history_for_days` 会把 `scores` 重新包装成 `{symbol, score, rank}` 行格式，后续再依赖 `tools/migrate_stock_selection_snapshots_to_v2.py` 迁移。这个设计会在迁移步骤未执行、被跳过或中断时留下旧格式新产物。
+  - 修复方式：`zservices/trading/team_gate_long_window_compare_service.py` 现在直接写 `snapshot_schema_version=v2`，并让每个 trader 的 `scores` 写成与 `selected_symbols` 对齐的数字列表，附 `score_schema_version=v2_float_aligned`；`zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 在正式落盘前也会把旧 `{symbol, score}` 行格式规范化为 v2，避免新快照再次写出旧 schema。
+  - 契约同步：`docs/architecture/PROJECT_CONTRACTS.md` 已固定新快照 schema 约束；历史旧快照只能用迁移工具处理，计划生成侧不重新兼容旧格式。
+  - 验证结果：Docker 内通过 `pytest -q --no-cov tests/unit/zservices/test_team_gate_long_window_compare_service.py tests/unit/zservices/jobs/test_scheduler_stock_selection_style_fit_refresh.py`，结果 `14 passed`；`python -m py_compile zservices/trading/team_gate_long_window_compare_service.py zservices/jobs/data_update_scheduler/scheduler_stock_selection.py` 通过；`python tools/migrate_stock_selection_snapshots_to_v2.py --dry-run --snapshot-root runtime_data/stock_selection_history` 显示 `scanned_files=639 / migrated_files=0 / errors=0`。
+  - 剩余说明：扩展回归中 `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py:442` 暴露既有语法错误，属于本次快照生产者修复之外的阻断；不能为了通过 unrelated 测试修改交易计划真钱逻辑。
+  - 下一步推荐：继续用“生产者契约 + 写入测试 + 消费端 fail-fast + 存量 dry-run 巡检”作为治理闭环；后续若再跑 Team Gate 长窗或 selector fresh replay，不再需要先生成旧格式再迁移。
+
+- `held_position_routing` 测试口径对齐（2026-04-27，北京时间）：
+  - 我们想做什么：把持仓路由测试从旧规则 trader fallback 口径改为正式 RL serving 口径。
+  - 为什么要做：正式契约已写明 per-trader 主链不允许模型失败后静默回退旧规则；如果测试还依赖 `_predict_trader_decision`，会误导后续把旧 fallback 接回真钱链，导致模型缺失时系统假装正常交易。
+  - 做完如何判断：测试应显式模拟 `predict_trader_rl_target_rows` 成功返回持仓 reduce/buy 行，再检查 adapter 是否稳定输出 `target_position / signal_action / owner_trader / seat_id / decision_source=trader_rl_incumbent_serving`。
+  - 业务结论：不改生产订单、仓位、reward、observation、action_space、RL training label；只修测试口径，继续坚持 RL serving 失败必须显式阻断、不得 silent fallback（人话：不能失败了还装作按旧规则正常交易）。
+  - 验证结果：
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/test_trader_held_position_routing_alignment.py"`：`6 passed`
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/unit/zservices/test_trading_plan_generation_evidence.py::test_held_action_same_direction_assist_only_blocks_without_changing_behavior_when_trader_not_ready tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_sufficient tests/unit/zservices/test_trading_plan_generation_evidence.py::test_held_action_same_direction_assist_ignores_profitability_soft_advisory"`：`14 passed`
+    - 本轮相关集合：`docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/test_team_gate_long_window_compare_service.py tests/unit/zservices/jobs/test_scheduler_stock_selection_style_fit_refresh.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py"`：`31 passed`
+
+- 旧 `_predict_trader_decision` fallback 删除准备与清理（2026-04-27，北京时间）：
+  - 我们想做什么：迁移旧测试引用，确认没有正式消费者后，删除 `_predict_trader_decision` 以及只服务它的 `_normalize_trader_prediction / _extract_trader_learning_fields`。
+  - 为什么要做：正式 per-trader 主链已经是 RL incumbent serving；如果旧 prediction fallback 继续留在生产入口里，后续很容易被误接回真钱链，导致模型失败时系统不阻断、而是假装按旧规则正常交易。
+  - 做完如何判断：`rg "_predict_trader_decision|_normalize_trader_prediction|_extract_trader_learning_fields" zservices tests docs DESIGN.md 123jixu.txt` 不再命中生产代码或测试，只剩本记录说明；Docker 内编译与相关测试通过。
+  - 清理内容：
+    - `zservices/trading/trading_plan_generation_service.py` 删除旧 fallback adapter 与其私有辅助函数。
+    - `tests/unit/zservices/test_trader_prediction_adapter.py` 改为只覆盖 `_try_load_local_ohlcv` 的 sector / CYQ 特征补齐；不再测试已退役 adapter。
+    - Phase C stable / trend / opportunistic reduce 测试、paper active policy 测试、team default 主链测试均迁移到 RL serving mock。
+    - `docs/architecture/PROJECT_CONTRACTS.md` 已把旧 `canonical prediction adapter` 描述改为退役说明。
+  - 影响面结论：
+    - 正式生产消费者：未发现仍调用旧 fallback。
+    - 测试消费者：已迁移。
+    - 直接影响模块：交易计划 canonical import surface 与相关测试。
+    - 间接影响模块：无正式订单/仓位变更；RL serving 失败仍必须显式阻断。
+  - 验证结果：
+    - `docker compose exec -T app sh -lc "cd /app && python -m py_compile zservices/trading/trading_plan_generation_service.py tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phaseC1_stable_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_trading_plan_generation_evidence.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/zservices/trading/test_trading_plan_generation_service_team_default.py tests/zservices/trading/test_trading_plan_generation_service_paper_active_policy.py"`：通过。
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phaseC1_stable_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative tests/zservices/trading/test_trading_plan_generation_service_team_default.py::test_default_team_plan_formal_mainline_uses_rl_incumbent_only tests/zservices/trading/test_trading_plan_generation_service_paper_active_policy.py::test_team_plan_uses_paper_active_trading_policy_override"`：`31 passed`。
+  - 下一步建议：推荐继续保持“RL serving 成功或显式阻断”的主链规则；不要再新增规则 fallback 开关。
+
+- 本轮收口验证（2026-04-27，北京时间）：
+  - 我们想做什么：确认 `stock_selection_history` v2 生产者治理、旧 `_predict_trader_decision` fallback 删除、RL serving 主链和持仓路由测试口径迁移没有互相打坏。
+  - 为什么要做：这些链路直接决定候选股票、信号生成和下单机会；如果清理误伤，可能出现少信号、错过减仓/补仓或交易计划无法生成。
+  - 做完如何判断：Docker 内相关回归通过，旧 fallback 关键词无残留，存量快照迁移 dry-run 不再发现旧格式。
+  - Docker 回归结果：
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/test_team_gate_long_window_compare_service.py tests/unit/zservices/jobs/test_scheduler_stock_selection_style_fit_refresh.py tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phaseC1_stable_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative tests/zservices/trading/test_trading_plan_generation_service_team_default.py::test_default_team_plan_formal_mainline_uses_rl_incumbent_only tests/zservices/trading/test_trading_plan_generation_service_paper_active_policy.py::test_team_plan_uses_paper_active_trading_policy_override"`：`45 passed`
+  - 旧 fallback 残留检查：
+    - `docker compose exec -T app sh -lc "cd /app && grep -R -n -E '_predict_trader_decision|_normalize_trader_prediction|_extract_trader_learning_fields' zservices tests docs DESIGN.md 123jixu.txt 2>/dev/null || true"`：无输出。
+  - 快照迁移 dry-run：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/migrate_stock_selection_snapshots_to_v2.py --dry-run --snapshot-root runtime_data/stock_selection_history"`
+    - 结果：`scanned_files=639 / migrated_files=0 / skipped_files=0 / traders_converted=0 / errors=0`
+  - 当前结论：本轮可以收口；不建议继续扩大到 `_create_trader_instance` 删除，因为它还关联训练/诊断兼容链。
+
+- 旧 `_create_trader_instance` compatibility surface 删除（2026-04-27，北京时间）：
+  - 我们想做什么：在用户同意备选方案后，继续评估并删除交易计划服务里的 `_create_trader_instance` 旧兼容工厂。
+  - 为什么要做：对炒股赚钱来说，正式 trader 主脑已经切到 RL incumbent serving；如果交易计划服务还保留“创建旧规则 trader 实例”的后门，后续很容易在模型缺失时被误接回旧规则，导致系统没有明确阻断却继续给出买卖信号。
+  - 做完如何判断：生产代码不再定义 `_create_trader_instance`；测试不再 monkeypatch 这个旧入口；Docker 内编译、定向回归、残留检索通过；文档明确旧工厂已退役。
+  - 根因结论：`_create_trader_instance` 之前留下是历史兼容面，主要服务旧测试对“不得调用旧规则实例”的保护桩；在 `_predict_trader_decision` fallback 删除、测试迁移到 RL serving mock 后，它已经没有正式生产调用点。
+  - 清理内容：
+    - `zservices/trading/trading_plan_generation_service.py` 删除 `_create_trader_instance(...)`。
+    - `tests/unit/zservices/test_phaseC1_stable_reduce_signal_routing.py`、`tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py`、`tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py`、`tests/unit/zservices/test_trader_held_position_routing_alignment.py`、`tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py`、`tests/zservices/trading/test_trading_plan_generation_service_team_default.py` 删除对旧工厂的 monkeypatch。
+    - `docs/architecture/PROJECT_CONTRACTS.md` 写明 `_create_trader_instance` 已退役，训练/诊断若需直接使用 trader 类，必须留在各自边界内，不得经正式交易计划主链绕回旧规则壳。
+  - 影响面结论：
+    - 数据源：本轮不改 runtime_data、latest、history、manifest、数据库、缓存或训练产物，只改代码、测试、文档。
+    - 正式消费者：交易计划生成服务；当前已确认正式代码不再消费 `_create_trader_instance`。
+    - 影子/研究消费者：相关单测已迁移为 RL serving mock；trader 类自身训练/诊断兼容链不受影响，因为它们直接使用 trader 类，不依赖交易计划服务旧工厂。
+    - 直接影响模块：`trading_plan_generation_service.py` 公开兼容面、相关交易计划测试、项目契约文档。
+    - 间接影响模块：无订单/仓位/reward/observation/action_space/训练 label 语义变化；RL serving 失败仍按 `rl_error + fallback_blocked=true` 阻断。
+  - 验证结果：
+    - `docker compose exec -T app sh -lc "cd /app && python -m py_compile zservices/trading/trading_plan_generation_service.py zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py tests/unit/zservices/test_phaseC1_stable_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/zservices/trading/test_trading_plan_generation_service_team_default.py"`：通过。
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/test_phaseC1_stable_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/zservices/trading/test_trading_plan_generation_service_team_default.py::test_default_team_plan_formal_mainline_uses_rl_incumbent_only"`：`24 passed`。
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/test_team_gate_long_window_compare_service.py tests/unit/zservices/jobs/test_scheduler_stock_selection_style_fit_refresh.py tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phaseC1_stable_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative tests/zservices/trading/test_trading_plan_generation_service_team_default.py::test_default_team_plan_formal_mainline_uses_rl_incumbent_only tests/zservices/trading/test_trading_plan_generation_service_paper_active_policy.py::test_team_plan_uses_paper_active_trading_policy_override"`：`45 passed`。
+    - `docker compose exec -T app sh -lc "cd /app && grep -R -n '_create_trader_instance' zservices tests docs DESIGN.md 123jixu.txt 2>/dev/null || true"`：只剩 `docs/architecture/PROJECT_CONTRACTS.md` 退役说明。
+  - 当前结论：本轮旧规则 fallback 清理可阶段性收口；正式主链继续只允许 RL serving 成功，或显式 `rl_error + fallback_blocked=true` 阻断。
+  - 下一步建议：推荐进入“只读证据补齐/历史回测类验证”主线，不继续清理 `effective_scores / ranked_symbols` 这类正式输入字段，除非后续报告证明对应字段的零行为删除已经可验收。
+
+- Step D candidate lane 只读证据包生成（2026-04-27，北京时间）：
+  - 我们想做什么：按推荐方案回到 `effective_scores candidate_lane` 隔离证据主线，生成 Step D 只读证据包，而不是继续删除字段或等待真实交易日刷新。
+  - 为什么要做：对炒股赚钱来说，`effective_scores` 是 RL serving 的正式强弱输入；如果没有隔离证据就替换或删除，可能让买卖信号的强弱排序、仓位目标和交易动作被悄悄带偏。只读证据包能先证明候选强弱分 `effective_scores_rank_based / rank_based_effective_score_v1` 没把正式动作带坏。
+  - 做完如何判断：`runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json` 必须显示 `readonly_evidence_pack_ready=true`，同时 `implementation_admission.status=blocked_formal_implementation`、`formal_behavior_apply_allowed=false`、`ready_for_formal_deletion=false`。
+  - 执行内容：
+    - 先用只读核对确认 `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json` 已是 `apply_path=bounded_responsibility_transfer / apply_path_status=ready_for_bounded_transfer_review / ready_for_formal_deletion=false`。
+    - 确认 `runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json` 仍是 `system_review_status=blocked / readonly_closure_readout.status=complete_readonly_closure_keep_blocked / ready_for_formal_deletion=false`。
+    - 执行 `tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py` 生成派生只读证据包；该脚本只汇总既有 Step C 复核、人工 ack、ranked_symbols 前置阻断和 historical replay 证据，不覆盖正式 `reports/trader_plans/*`、不改账本、不替换 RL incumbent、不改正式 latest 交易口径。
+  - 产物结论：
+    - `status=complete_readonly_candidate_lane_evidence_not_deletion`
+    - `readonly_evidence_pack_ready=true`
+    - `implementation_admission.status=blocked_formal_implementation`
+    - `manual_ack.effective_scores_manual_ack_visible=true`
+    - `ranked_symbols_precondition.readonly_block_visible=true`
+    - `readonly_evidence_blockers=[]`
+  - 验证结果：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py --no-write"`：通过，预览为 `complete_readonly_candidate_lane_evidence_not_deletion`。
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py"`：通过，写入 `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`。
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py::test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release"`：`1 passed`。
+  - 当前结论：Step D 证据包可用于后续人工/实现评审准备，但它不允许正式实现、不允许删除 `effective_scores`、不允许改订单/仓位/reward/observation/action_space/RL training label，也不允许宣称真实 RL 主线减负完成。
+  - 同窗口正式赚钱证据只读核对：
+    - `runtime_data/trading_plan_offline_eval_last.json` 存在，`window_end=2026-04-27`。
+    - `runtime_data/promotion_evidence_last.json` 显示 `recommendation.decision=propose_pause_and_investigate`，`recommendation.blockers=['paper_trading_feedback_insufficient_days']`，`profitability_gate.status=fail`，`profitability_gate.decision_level=advisory`。
+    - `runtime_data/profit_path_diagnostics_last.json` 显示 `status=ok`，`scene_type=official_offline_eval_latest`，摘要为 `team 近窗收益=-0.0059，相对最强单 Trader 差值=-0.0334`。
+  - 当前结论补充：candidate lane 证据包自身已 ready，但正式赚钱证据仍不支持进入正式接线；当前阻断更像“正式赚钱主链仍需继续观察/修复”，不是 Step D 证据包缺失。
+  - 下一步建议：推荐停止在只读评审准备，不进入正式实现；后续优先补 `paper_trading_feedback_insufficient_days` 所需样本，或继续用隔离历史回放扩充观察窗口，但不得覆盖正式 latest 或改交易行为。
 
 ## 9）停止条件
 

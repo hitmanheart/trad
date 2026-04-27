@@ -8,27 +8,65 @@
 
 from __future__ import annotations
 
-import json
+from importlib import import_module
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
-
-from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_team_signals_verify as _verify
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
 
-_load_team_learned_fields_verify_summary = _verify._load_team_learned_fields_verify_summary
-_attach_phase25_observation_context = _verify._attach_phase25_observation_context
-_extract_phase25_observation_note = _verify._extract_phase25_observation_note
-_append_business_note = _verify._append_business_note
-_build_phase25_verify_business_readout = _verify._build_phase25_verify_business_readout
-_load_team_promotion_verify_summary = _verify._load_team_promotion_verify_summary
-_build_promotion_verify_readout = _verify._build_promotion_verify_readout
-_load_team_training_sufficiency_summary = _verify._load_team_training_sufficiency_summary
-_build_training_sufficiency_readout = _verify._build_training_sufficiency_readout
-_fallback_verify_business_readout = _verify._fallback_verify_business_readout
-_read_json_dict = _verify._read_json_dict
+def _verify_module() -> Any:
+    return import_module(
+        "zservices.trading.trading_plan_generation_service_modules."
+        "trading_plan_generation_service_team_signals_verify"
+    )
+
+
+def _load_team_learned_fields_verify_summary(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _verify_module()._load_team_learned_fields_verify_summary(*args, **kwargs)
+
+
+def _attach_phase25_observation_context(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _verify_module()._attach_phase25_observation_context(*args, **kwargs)
+
+
+def _extract_phase25_observation_note(*args: Any, **kwargs: Any) -> str:
+    return _verify_module()._extract_phase25_observation_note(*args, **kwargs)
+
+
+def _append_business_note(*args: Any, **kwargs: Any) -> str:
+    return _verify_module()._append_business_note(*args, **kwargs)
+
+
+def _build_phase25_verify_business_readout(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _verify_module()._build_phase25_verify_business_readout(*args, **kwargs)
+
+
+def _load_team_promotion_verify_summary(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _verify_module()._load_team_promotion_verify_summary(*args, **kwargs)
+
+
+def _build_promotion_verify_readout(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _verify_module()._build_promotion_verify_readout(*args, **kwargs)
+
+
+def _load_team_training_sufficiency_summary(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _verify_module()._load_team_training_sufficiency_summary(*args, **kwargs)
+
+
+def _build_training_sufficiency_readout(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _verify_module()._build_training_sufficiency_readout(*args, **kwargs)
+
+
+def _fallback_verify_business_readout(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _verify_module()._fallback_verify_business_readout(*args, **kwargs)
+
+
+def _read_json_dict(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+    return _verify_module()._read_json_dict(*args, **kwargs)
+
+
 def _quantile_nearest_rank(sorted_vals: list[float], q: float) -> float | None:
     """Deterministic quantile helper (facts-only, monitoring-only).
 

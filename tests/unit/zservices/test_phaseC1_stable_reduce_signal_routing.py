@@ -17,6 +17,55 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _patch_rl_serving_row(
+    monkeypatch,
+    *,
+    action_hint: str,
+    target_position: float,
+    current_position: float,
+    seat_action_mode: str,
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_trader_rl_serving as rl_mod,
+    )
+
+    def _predict(**kwargs):
+        return {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "000001.SZ",
+                    "action_hint": action_hint,
+                    "target_position": float(target_position),
+                    "current_position": float(current_position),
+                    "delta_target_position": float(target_position - current_position),
+                    "raw_strength": 0.8,
+                    "confidence": 0.8,
+                    "effective_selection_score": 1.0,
+                    "selection_score_raw": 1.0,
+                    "seat_action_mode": seat_action_mode,
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 8000.0,
+                    "deployable_cash": 8000.0,
+                    "sellable_shares": 1000.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 10.0,
+                    "has_position": True,
+                    "urgency": 0.8,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": f"rl_incumbent_target(slot=0,delta={float(target_position - current_position):.4f})",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+            },
+        }
+
+    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _predict)
+
+
 def test_build_trader_signals_snapshot_preserves_reduce_target(monkeypatch, tmp_path) -> None:
     import zservices.trading.trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -33,12 +82,13 @@ def test_build_trader_signals_snapshot_preserves_reduce_target(monkeypatch, tmp_
             {"trade_date": "2026-01-23", "close": 10.2, "open": 10.2, "high": 10.3, "low": 10.1, "volume": 1.0},
         ]
     )
-    monkeypatch.setattr(m, "_create_trader_instance", lambda trader_type: object())
     monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
-    monkeypatch.setattr(
-        m,
-        "_predict_trader_decision",
-        lambda **kwargs: {"action": "sell", "position": 0.03, "trader_intended_target_position": 0.03, "confidence": 0.8, "reasoning": "held_reduce_minimal(...)"},
+    _patch_rl_serving_row(
+        monkeypatch,
+        action_hint="reduce",
+        target_position=0.03,
+        current_position=0.10,
+        seat_action_mode="held_reduce",
     )
 
     seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
@@ -75,11 +125,11 @@ def test_build_trader_signals_snapshot_preserves_reduce_target(monkeypatch, tmp_
     assert float(row["target_position"]) == 0.03
     assert float(row.get("trader_intended_target_position") or 0.0) == 0.03
     assert str(row.get("signal_action") or "") == "reduce"
-    assert "owned_reduce_signal" in str(row.get("rank_reason") or "")
-    assert str(diag.get("reason") or "") == "sell_signals_only"
+    assert str(row.get("rank_reason") or "") == "rl_incumbent_target_position"
+    assert str(diag.get("reason") or "") == "ok"
     lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 1
-    assert int((lfs or {}).get("trader_intended_target_position_count") or 0) == 1
+    assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 0
+    assert int((lfs or {}).get("trader_intended_target_position_count") or 0) == 0
 
 
 def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatch) -> None:
@@ -150,22 +200,13 @@ def test_build_trader_signals_snapshot_preserves_held_add_evidence(monkeypatch, 
             {"trade_date": "2026-01-23", "close": 10.2, "open": 10.2, "high": 10.3, "low": 10.1, "volume": 1.0},
         ]
     )
-    monkeypatch.setattr(m, "_create_trader_instance", lambda trader_type: object())
     monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
-    monkeypatch.setattr(
-        m,
-        "_predict_trader_decision",
-        lambda **kwargs: {
-            "action": "buy",
-            "position": 0.05,
-            "trader_intended_target_position": 0.05,
-            "confidence": 0.8,
-            "raw": {
-                "reasoning": "held_add_minimal(...)",
-                "seat_action_mode": "active_buy",
-                "seat_state_applied": True,
-            },
-        },
+    _patch_rl_serving_row(
+        monkeypatch,
+        action_hint="buy",
+        target_position=0.05,
+        current_position=0.02,
+        seat_action_mode="active_buy",
     )
 
     seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
@@ -204,8 +245,8 @@ def test_build_trader_signals_snapshot_preserves_held_add_evidence(monkeypatch, 
     assert bool(row.get("has_position")) is True
     assert float(row.get("sellable_shares") or 0.0) == 1000.0
     assert str(row.get("seat_action_mode") or "") == "active_buy"
-    assert "held_add_minimal" in str(row.get("reasoning") or "")
-    assert str(diag.get("reason") or "") != "sell_signals_only"
+    assert str(row.get("reasoning") or "").startswith("rl_incumbent_target(")
+    assert str(diag.get("reason") or "") == "ok"
 
 
 def test_build_team_signals_preserves_held_add_evidence_from_owner_signal(monkeypatch) -> None:

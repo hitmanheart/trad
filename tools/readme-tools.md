@@ -253,6 +253,11 @@
     - 用途：云端 AI 返回结果本地落盘
   - `tools/diagnostics/build_rl_attribution.py`
     - 用途：生成 RL 归因只读摘要，先回答更像上游选股、执行、治理还是市场环境在拖累结果
+  - `tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py`
+    - 用途：生成 RL Step D candidate lane 隔离证据包，只读汇总 `effective_scores` Step C 复核、`effective_scores_rank_based` 替代来源、historical replay 与 `ranked_symbols` 前置阻断
+    - 推荐容器：`app`
+    - 结果：`runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`、`runtime_data/tmp/rl_step_d_candidate_lane_evidence_history/`
+    - 关键边界：只读证据包，不新增第二审批卡，不覆盖 formal latest，不允许删除 `effective_scores / ranked_symbols`，不允许改订单、仓位、reward、observation、action_space 或 RL training label
 
 ### 5.3 运维工具
 

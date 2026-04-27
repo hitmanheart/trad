@@ -659,6 +659,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `plan_metadata.market_env`：必须记录 `feature_profile / model_version / pointer_generated_at / pointer_path`。
         - `plan_metadata.stock_selection`：必须记录 `stock_selector_version_id / manifest_path / design_version / feature_set_version / label_family_version / training_profile_id`；若来源于 `stock_selection_snapshot` 的快照事实，也应尽量补 `candidate_generation_version_id / stock_selector_version_id`。
         - 正式 replay 入口 `tools/replay_weekly_stock_selection_history.py` / `_replay_stock_selection_history_for_days` 必须复用 `load_effective_stock_selector_config` 的当前 selector registry 配置，并在 `runtime_data/stock_selection_history/{day}_stock_selection_by_trader.json` 顶层写入 `stock_selector_version_id`；禁止用基础配置重放后再让计划生成侧用 registry current “补版本号”。人话：重放出来的选股快照本身就要说明“实际用的是哪版选股模型”，不能让下游计划文件替它猜。
+        - 选股快照 schema 强约束：所有新生成的 `runtime_data/stock_selection_history/{day}_stock_selection_by_trader.json` 与 `runtime_data/stock_selection_by_trader.json` 顶层必须写 `snapshot_schema_version=v2`；每个 trader 的 `scores` 必须是与 `selected_symbols` 按索引对齐的数字列表，并写 `score_schema_version=v2_float_aligned`。禁止新生产 `{symbol, score, rank}` 旧行格式；历史旧快照只能通过 `tools/migrate_stock_selection_snapshots_to_v2.py` 迁移，不能让计划生成侧重新兼容旧格式。人话：新快照必须一开始就写成交易计划能读懂的格式，不能靠后面的门禁“发现坏文件”来兜底。
         - 自 `2026-04-13` 起，`plan_metadata.stock_selection` 进入 `feature_scope_by_trader` 治理准备期：
           - 一旦 selector 正式进入按 trader 区分输入范围，计划元数据必须继续追加 `feature_scope_by_trader / feature_scope_signature_by_trader`；
           - 若当前仍是统一输入，必须显式写 `feature_scope_by_trader=shared_scope_all_traders`，禁止留空；
@@ -1150,6 +1151,24 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `bounded_transfer_review.candidate_lane_replay_evidence` 是 `effective_scores` 的隔离回放证据摘要字段：必须同时读取 baseline lane 与 candidate lane 的既有隔离产物，汇总 `traders_with_summary / local_shadow_passed_count / row_contract_stable_count / projection_stable_count / action_counts_stable_count / seat_action_mode_counts_stable_count / unexpected_difference_symbol_count_total`，并固定写出 `formal_latest_not_overwritten` 与 `orders_positions_reward_observation_action_space_label_unchanged`。即使 `status=complete_isolated_candidate_lane_evidence_not_deletion`，也只表示隔离证据完整，不允许删除字段、不允许正式行为 apply、不允许覆盖正式 latest。
       - 历史多窗口补证据必须优先复用 `tools/run_production_aligned_replay.py --replay-mode rebuild_all_with_current_incumbents --readonly-candidate-shadow-field effective_scores_rank_based --runtime-channel <research_channel>`；该入口只能生成隔离 replay 计划与研究证据，不得覆盖正式 `reports/trader_plans/*`、不得写官方账本、不得把 replay 结果当正式 Money Gate 结论。`candidate_lane_replay_evidence.historical_production_aligned_replay` 必须只读取 `production_aligned_replay_last__research_step_c_effective_scores_rank_based*.json`，汇总 `trading_days_count / rows_total / rows_with_summary / policy_matched_count / local_shadow_passed_count / row_contract_stable_count / projection_stable_count / action_counts_stable_count / seat_action_mode_counts_stable_count / unexpected_difference_symbol_count_total / generated_days / files_written / days_with_missing_account_snapshot / errors`，并固定写出 `formal_latest_not_overwritten=true` 与 `orders_positions_reward_observation_action_space_label_unchanged=true` 后才可标记 `complete_historical_isolated_replay_not_deletion`。人话：可以用历史数据加速验证“强弱分替代会不会带坏主链”，但如果账户快照缺口大，只能说明计划结构没被候选分数带坏，不能当完整资金/仓位历史仿真。
       - 系统级复核聚合口径固定为 `--field effective_scores`；`effective_scores_rank_based` 只能作为 `replacement_source_shadow` 子证据进入 `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`，不得新增 `rl_step_c_effective_scores_rank_based_system_review_last.json` 这类第二审批卡。
+      - Step D 正式实现评审准备只允许读取 `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json` 作为派生只读证据包，并且必须继续回看 `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json` 这一张审批 SSOT；`readonly_evidence_pack_ready=true` 只表示证据包可用于评审，不得解释成正式实现许可。进入任何代码实现前，评审清单必须同时写清：
+        - 正式生产者：`StockSelector effective scoring + RL post-processing diagnostics` 继续生产 `effective_scores_rank_based / rank_based_effective_score_v1` 候选 lane；
+        - 正式消费者：未来只可能影响 RL serving adapter 与 RL runtime，未实现前正式消费者仍继续读原 `effective_scores`；
+        - 版本契约：必须新增或复用明确版本字段记录 `rank_based_effective_score_v1`，不得静默把 shadow lane 接入正式裁决；
+        - 产物契约：不得覆盖 `reports/trader_plans/*`、正式 offline eval latest、官方账本、RL incumbent manifest 或 selector registry；
+        - 回滚契约：失败时继续读取正式 `effective_scores` 输入，忽略 `effective_scores_rank_based` 正式接线，只保留 shadow 审计；
+        - 发布级证据：必须补 `offline_eval / promotion_evidence / profit_path_diagnostics / trading_plan_brief / review_case_pack` 一致不反对；
+        - 停止条件：任何一项会改变订单、仓位、`target_position`、`action_hint`、`projection`、`seat_action_mode`、reward、observation、action_space、RL training label，必须停止当前实现评审并改走发布级行为变更流程。
+      - Step D 实现评审准备必须把 `implementation_admission.status=blocked_formal_implementation` 作为默认状态；只有在单独实现评审明确把 `formal_behavior_apply_allowed` 和 `ready_for_formal_deletion` 的业务语义重新签出，并补齐 Docker 内验证命令后，才允许进入代码改动。人话：证据包齐了只是“可以开评审会”，不是“可以动真钱链路”。
+      - Step D 发布级证据清单必须先形成只读 checklist，不得自动改任何正式行为。该 checklist 至少覆盖：
+        - `runtime_data/trading_plan_offline_eval_last.json`：窗口终点、stale 状态、candidate 相对 baseline / equal_weight 的收益、回撤、换手、交易次数和费用不能出现未解释恶化；
+        - `runtime_data/promotion_evidence_last.json`：`recommendation.decision` 不得是暂停、调查、延后或阻断类结论；`recommendation.blockers` 与 `capital_action_blockers` 必须为空或与本次 Step D 无关；`profitability_gate` 若为 fail，只能在 `decision_level=advisory` 且有清晰归因时作为软提醒，不得冒充实现放行；
+        - `runtime_data/profit_path_diagnostics_last.json`：不得新增可归因于 candidate lane 的 `upstream_selection_loss / posterior_sizing_loss / team_gate_loss / execution_constraint_loss` 明显恶化；
+        - `runtime_data/trading_plan_brief_last.json` 与 `runtime_data/review/review_case_pack_last.json`：必须继续显示 `formal_behavior_apply_allowed=false`、`ready_for_formal_deletion=false`，直到单独发布评审明确签出；
+        - `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`：必须显示 `readonly_evidence_pack_ready=true`、历史 replay 全行齐、`unexpected_difference_symbol_count_total=0`、`formal_latest_not_overwritten=true`；
+        - 回滚证据：必须写清失败后继续读取原 `effective_scores`，不清空 latest/history/manifest，不替换 RL incumbent，不覆盖 selector registry。
+      - 当前若 `promotion_evidence.recommendation.decision` 仍是 `propose_pause_and_investigate`、`profitability_gate.status=fail` 或 Step D 证据包仍写 `implementation_admission.status=blocked_formal_implementation`，只能继续只读准备，不得进入实现编码。人话：赚钱证据还在提醒谨慎时，不能因为影子报告好看就动真钱链路。
+      - 不依赖真实时间刷新的推进方式：允许复用既有 `trading_plan_offline_eval_history/`、`promotion_evidence_history/`、`profit_path_diagnostics_scene_last/` 与 `production_aligned_replay_last__research_step_c_effective_scores_rank_based*.json` 做历史证据复核；该复核只能回答“当前阻断更像 Step D candidate lane 自身问题，还是正式赚钱主链仍弱”，不得直接覆盖 latest、不得自动改变正式输入、不得绕过 `promotion_evidence` 和 `profit_path_diagnostics`。
       - 人话：这一步是在试“强弱分的新供货方”，不是正式拔掉原来的强弱分。
     - `ranked_symbols` 当前只允许走“确定性 shadow 候选顺序”验证：
       - 替代顺序固定来自 `effective_scores → selection_scores_raw → symbol`
@@ -2023,7 +2042,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - 其中 `buy_execution_*` 只用于回答“买入请求整体满足率怎样、碎现金有没有继续回填到仍有原始缺口的票上”，不得反过来替 RL 选票或改目标仓位语义。
         - 其中 `sell_execution_*` 只用于回答“这轮卖出主要来自止损/止盈还是普通调仓，以及大致是在亏着卖还是赚着卖”，不得反过来直接改卖出决策或替 RL 做止盈止损判断。
       - 最小训练接入 hook（内部契约；用于 Phase 2.5 Train，避免脑裂）
-        - canonical prediction adapter 可选调用 `trader.generate_learning_fields(ohlcv, prediction)`
+        - trader 类的 `generate_learning_fields(...)` 仅服务训练/诊断/兼容测试链；正式 per-trader 交易计划主链不得通过旧 prediction adapter 回退到规则 `generate_signals(...)`
         - 4 个 trader 应统一暴露同名 hook；若当前 trader 尚未接真实训练侧 shadow，必须显式 fail-closed 返回空 dict，而不是另起一套私有入口
         - 该 hook 只允许补充：`trader_intended_target_position`、`urgency`、`training_run_id`、`training_manifest_path`
         - fail-closed：hook 缺失、异常、或返回非法结构时，必须退化为“不提供学习字段”，不得改变原有 `action/position/confidence`
@@ -2049,7 +2068,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
     - default/team 正式下单前（2026-04-19 起写死）：若订单层要消费 `seat_state_snapshot`，则该快照必须优先基于“当前最终团队信号”现算 live `team_account_exposure + team_seat_budget` 后生成；不得继续直接复用更早阶段为 RL/team build 预置的 preview 快照。
     - 订单层最小修正规则（2026-04-19 起写死，避免 stale snapshot 误杀）：若 `seat_state_snapshot.seats.{seat_id}.status=limited` 且 `constraints_applied` 包含 `no_owned_signals_today`，但当前信号本身已经携带正的 `approved_buying_power / deployable_cash`，则 `order_builder` 允许仅对该信号使用 `signal_meta_budget_fallback` 作为预算上限。该回退不得用于 `frozen / risk_blocked / sell_only / global_risk_blocked` 场景。
     - `plan_inputs.default.portfolio_context.seat_state_snapshot`：Phase B→C1 的唯一正式输入命名（文档先行，强约束）。
-    - Phase C1 最小统一消费契约：canonical prediction adapter 统一按 `generate_signals(ohlcv, **kwargs)` 尝试向 trader 传入 `portfolio_context`；`stable / trend / opportunistic / explorer` 都必须接受同一参数，禁止私自发明 `stable_budget_context / approved_state_input` 等别名。
+    - Phase C1 历史规则消费契约已退役出正式 per-trader 主链：`stable / trend / opportunistic / explorer` 的 `generate_signals(ohlcv, **kwargs)` 仅保留在 trader 类自身测试、训练/诊断兼容链中；正式交易计划主链只允许 `RL incumbent serving` 成功输出，或显式 `rl_error + fallback_blocked=true` 阻断，禁止私自发明 `stable_budget_context / approved_state_input` 等别名并借此恢复旧规则回退。
     - Phase C1 第二刀（证据先行）：允许 `diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary` 只读输出 `action_counts / seat_action_mode_counts / seat_blocked_count / held_add_count / cash_reserve_ratio_* / sellable_symbol_count_max / locked_symbol_count_max / non_buy_reason_counts`，用于回答“今天为什么没买/少买、有没有已持仓后继续保守加仓、保留现金大概多少、是否已有可卖仓位准备”；该字段只做解释与回放，不得直接改订单执行。
     - Phase C1 第二刀补充（最小买入统一契约，2026-03-10 起写死）：当 trader 原始决策为 `action=buy` 且已提供 `seat_state_snapshot.seats.{trader}` 时，4 个 trader（`stable / trend / opportunistic / explorer`）都必须沿同一买入侧约束口径消费 `status / approved_buying_power / deployable_cash / reserved_cash / committed_capital / constraints_applied / positions_summary`，并输出最小统一字段 `seat_state_applied=true / seat_action_mode / approved_buying_power / cash_reserve_ratio_hint`。其中 `seat_action_mode` 当前只允许 `blocked / limited_buy / active_buy` 三种，禁止各 trader 自行发明近义别名。
       - 当前业务边界：这层只负责把“团队席位管理器批准后的预算约束”落到买入动作，不改变各 trader 自己的选股/风格/触发阈值；也不意味着 `explorer` 已进入完整持仓交易员语义。
@@ -2566,6 +2585,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 自 `2026-04-08` 起，第二阶段正式主链也已切换：在不改变 `trader -> team fusion -> final plan` 主链结构的前提下，`stable / trend / opportunistic / explorer` 的正式 trader 主脑默认切到各自 `RL incumbent basket serving`；切换点固定在 `trader snapshot` 层，不得绕过 `team_signals.py` 或 `order_builder.py` 另起第二条生产链。人话：现在换掉的是 trader 的脑子，不是团队融合和下单职责。
       - `default` 在任何正式计划、回放计划、诊断计划里都只允许表示 `team/default plan`，不得被解释成独立 trader，更不得尝试解析 `missing_incumbent:default` 这类伪语义。人话：`default` 永远是团队融合结果，不是“默认也有一套 RL 模型”。
       - 当前正式主链硬约束：`trader -> team fusion -> final plan` 这条正式链上，不再保留 `shadow / learning_fields_only / mode switch` 这类 trader 主脑切换开关。模型缺失、签名不兼容、推理失败都只允许显式阻断，并稳定留痕 `decision_source=rl_error / fallback_blocked=true / fallback_reason=*`，不得再自动回退到规则 `generate_signals(...)`。人话：宁可明确失败，也不能假装正常继续按旧规则交易。
+      - 自 `2026-04-27` 起，`trading_plan_generation_service._create_trader_instance(...)` 旧兼容工厂已退役删除；正式 per-trader 主链不得再从交易计划服务里创建规则 trader 实例来补救 RL serving 缺失。训练/诊断若仍需直接使用 trader 类，只能在各自边界显式导入并说明用途，不得经交易计划主链绕回旧规则壳。人话：赚钱主链里少一扇旧后门，模型不在就明确阻断，不要偷偷换旧规则继续下单。
       - 当前 per-trader RL serving 输出契约写死：即使 trader 主脑切到 RL，进入 `team fusion / position sizing / order builder` 的 per-symbol signals 仍必须继续稳定提供 `target_position / signal_action / confidence / raw_strength / policy_entry_score / owner_trader / seat_id`；如有上游选股强度，还应继续透传 `selection_score_raw / effective_selection_score`。
       - 自 `2026-04-08` 起，正式主链还必须继续稳定透传：
         - 模型指纹：`decision_source / training_run_id / training_manifest_path / rl_manifest_path / rl_artifact_id / rl_signature_summary`

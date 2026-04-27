@@ -15,6 +15,10 @@ from zservices.preflight.rl_step_c_system_review_service import (
 from zservices.preflight.formal_evidence_summary_service import (
     build_rl_step_c_next_apply_candidate_summary,
 )
+from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
+from tools.diagnostics.build_rl_step_d_candidate_lane_evidence import (
+    build_rl_step_d_candidate_lane_evidence,
+)
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -422,6 +426,84 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert next_candidate["request_status"] == "bounded_transfer_ready_for_review"
     assert next_candidate["path_blockers"] == []
     assert next_candidate["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
+
+
+def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_step_c_smoke_plan(runtime_root, "effective_scores")
+    _write_step_c_smoke_plan_for_lane(
+        runtime_root,
+        field="effective_scores",
+        smoke_lane="effective_scores_rank_based",
+        replacement_policy="rank_based_effective_score_v1",
+    )
+    _write_rank_based_replay_report(runtime_root)
+    _write_step_c_smoke_plan(runtime_root, "ranked_symbols")
+    _write_json(
+        runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "rl_closure_readiness": {
+                "status": "not_ready",
+                "formal_mainline_change_allowed": False,
+                "step_c_review_ready": False,
+            }
+        },
+    )
+    _write_json(runtime_root / "trading_plan_offline_eval_last.json", {"results": {"stable__20": {"ok": True}}})
+    _write_json(
+        runtime_root / "promotion_evidence_last.json",
+        {"recommendation": {"decision": "continue_observe", "reason": "shadow_only"}},
+    )
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+    )
+    effective_review = generate_rl_step_c_system_review(
+        field="effective_scores",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=True,
+    )
+    generate_rl_step_c_system_review(
+        field="ranked_symbols",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=True,
+    )
+    _write_json(
+        runtime_root / "manual_review_ack.json",
+        {
+            "version": 1,
+            "ack": {
+                rl_step_c_bounded_transfer_item_id(effective_review): {
+                    "ack_at": "2026-04-27T12:00:00+00:00",
+                    "note": "closed_not_deletion",
+                }
+            },
+        },
+    )
+
+    payload = build_rl_step_d_candidate_lane_evidence(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=True,
+    )
+
+    assert payload["status"] == "complete_readonly_candidate_lane_evidence_not_deletion"
+    assert payload["readonly_evidence_pack_ready"] is True
+    assert payload["readonly_evidence_blockers"] == []
+    assert payload["implementation_admission"]["status"] == "blocked_formal_implementation"
+    assert payload["implementation_admission"]["formal_behavior_apply_allowed"] is False
+    assert payload["implementation_admission"]["ready_for_formal_deletion"] is False
+    assert payload["implementation_admission"]["rl_mainline_burden_reduction_claim_allowed"] is False
+    assert payload["manual_ack"]["effective_scores_manual_ack_visible"] is True
+    assert payload["ranked_symbols_precondition"]["readonly_block_visible"] is True
+    assert payload["candidate_lane_replay_admission"]["ready_for_replay_admission"] is True
+    assert payload["candidate_lane_replay_evidence"]["evidence_ready"] is True
+    assert payload["historical_production_aligned_replay"]["evidence_ready"] is True
+    assert "formal_deletion" in payload["does_not_allow"]
+    assert "change_orders_or_positions" in payload["does_not_allow"]
+    assert (runtime_root / "tmp" / "rl_step_d_candidate_lane_evidence_last.json").exists()
 
 
 def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_shadow(tmp_path: Path) -> None:

@@ -8,13 +8,13 @@
 
 from __future__ import annotations
 
+from zservices.trading.trading_plan_generation_service import (
+    with_plan_input_seat_state_snapshot,
+)
+
 
 def test_with_plan_input_seat_state_snapshot_injects_default_snapshot_for_non_default_trader() -> None:
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_generate_plan_inputs as m,
-    )
-
-    out = m.with_plan_input_seat_state_snapshot(
+    out = with_plan_input_seat_state_snapshot(
         plan_inputs={"trend": {"portfolio_context": {"current_symbol_position": {"shares": 100}}}},
         as_of_date="2026-01-30",
         trader_type="trend",
@@ -86,11 +86,7 @@ def test_with_plan_input_seat_state_snapshot_injects_default_snapshot_for_non_de
 
 
 def test_with_plan_input_seat_state_snapshot_falls_back_to_seat_ledger_when_team_budget_missing() -> None:
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_generate_plan_inputs as m,
-    )
-
-    out = m.with_plan_input_seat_state_snapshot(
+    out = with_plan_input_seat_state_snapshot(
         plan_inputs={"opportunistic": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
         as_of_date="2026-01-30",
         trader_type="opportunistic",
@@ -132,11 +128,7 @@ def test_with_plan_input_seat_state_snapshot_falls_back_to_seat_ledger_when_team
 
 
 def test_with_plan_input_seat_state_snapshot_uses_budget_limit_when_named_seat_missing_in_ledger() -> None:
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_generate_plan_inputs as m,
-    )
-
-    out = m.with_plan_input_seat_state_snapshot(
+    out = with_plan_input_seat_state_snapshot(
         plan_inputs={"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
         as_of_date="2026-04-10",
         trader_type="stable",
@@ -195,11 +187,7 @@ def test_with_plan_input_seat_state_snapshot_uses_budget_limit_when_named_seat_m
 
 
 def test_with_plan_input_seat_state_snapshot_does_not_treat_ratio_budget_as_cash_value() -> None:
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_generate_plan_inputs as m,
-    )
-
-    out = m.with_plan_input_seat_state_snapshot(
+    out = with_plan_input_seat_state_snapshot(
         plan_inputs={"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
         as_of_date="2026-04-10",
         trader_type="stable",

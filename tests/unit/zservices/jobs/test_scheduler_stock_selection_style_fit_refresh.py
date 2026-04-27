@@ -62,18 +62,22 @@ def _build_full_by_trader() -> dict[str, dict]:
     return {
         "stable": {
             "selected_symbols": ["600001.SH"],
+            "scores": [{"symbol": "600001.SH", "score": 0.81, "rank": 1}],
             "diagnostics": {"top_candidate_diagnostics": [{"symbol": "600001.SH", "score_style_fit": 0.81, "score_composite": 0.91}]},
         },
         "trend": {
             "selected_symbols": ["300001.SZ"],
+            "scores": [0.72],
             "diagnostics": {"top_candidate_diagnostics": [{"symbol": "300001.SZ", "score_style_fit": 0.72, "score_composite": 0.95}]},
         },
         "opportunistic": {
             "selected_symbols": ["300002.SZ"],
+            "scores": [0.31],
             "diagnostics": {"top_candidate_diagnostics": [{"symbol": "300002.SZ", "score_style_fit": 0.31, "score_composite": 0.99}]},
         },
         "explorer": {
             "selected_symbols": ["300003.SZ"],
+            "scores": [0.44],
             "diagnostics": {"top_candidate_diagnostics": [{"symbol": "300003.SZ", "score_style_fit": 0.44, "score_composite": 0.76}]},
         },
     }
@@ -168,6 +172,15 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
     assert refresh.get("fit_trader_count") == 2
     assert refresh.get("mismatch_trader_count") == 2
     assert (runtime_dir / "tmp" / "style_fit_shadow_report_last.json").exists()
+    snapshot = json.loads(
+        (runtime_dir / "stock_selection_history" / "2026-04-17_stock_selection_by_trader.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert snapshot.get("snapshot_schema_version") == "v2"
+    stable_payload = (snapshot.get("stock_selection_by_trader") or {}).get("stable") or {}
+    assert stable_payload.get("scores") == [0.81]
+    assert stable_payload.get("score_schema_version") == "v2_float_aligned"
 
 
 def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_partial_snapshot(tmp_path: Path, monkeypatch) -> None:

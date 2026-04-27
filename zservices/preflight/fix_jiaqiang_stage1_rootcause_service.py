@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_diagnostics import (
+from zservices.trading.trading_plan_generation_service import (
     _compute_team_signal_homogeneity,
 )
 

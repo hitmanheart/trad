@@ -26,7 +26,6 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
     generate_paper_trading_last_report,
 )
 
-
 DEFAULT_RUNTIME_INPUT_ROOT = Path("runtime_data")
 DEFAULT_SANDBOX_ROOT = DEFAULT_RUNTIME_INPUT_ROOT / "held_action_replay_sandboxes"
 DEFAULT_TRADER_TYPES = ["default", "stable", "trend", "opportunistic", "explorer"]
@@ -214,6 +213,7 @@ def build_isolated_account_snapshots_from_portfolio_history(
             "as_of_date": as_of_date,
             "timezone": "Asia/Shanghai",
             "status": "ok",
+            "positions_schema_version": "account_positions_v1",
             "cash": float(cash),
             "positions": positions,
             "seat_cash_by_id": {str(owner_trader): float(max(0.0, cash))},
@@ -311,7 +311,7 @@ def run_held_action_replay_sandbox(
         trace_id=f"{normalized_trace_id}__round1",
     )
 
-    round1_plan_root = Path(str(((round1.get("results") or {}).get("effective_plan_root") or ""))).resolve()
+    round1_plan_root = Path(str((round1.get("results") or {}).get("effective_plan_root") or "")).resolve()
     paper_payload = generate_paper_trading_last_report(
         plan_root=str(round1_plan_root),
         trader_type=str(paper_trader_type_resolved),
@@ -356,7 +356,7 @@ def run_held_action_replay_sandbox(
         runtime_channel=f"held_action_replay_{normalized_trace_id[:24]}_r2",
         trace_id=f"{normalized_trace_id}__round2",
     )
-    round2_plan_root = Path(str(((round2.get("results") or {}).get("effective_plan_root") or ""))).resolve()
+    round2_plan_root = Path(str((round2.get("results") or {}).get("effective_plan_root") or "")).resolve()
 
     evidence_output_root = round2_dir / "evidence"
     evidence = generate_held_action_formal_candidate_evidence(
@@ -401,7 +401,7 @@ def run_held_action_replay_sandbox(
             "paper_history_path": paper_history_path.as_posix(),
             "account_snapshot_root": snapshots_dir.as_posix(),
             "round2_plan_root": round2_plan_root.as_posix(),
-            "evidence_last_path": str(((evidence.get("artifacts") or {}).get("last_path") or "")),
+            "evidence_last_path": str((evidence.get("artifacts") or {}).get("last_path") or ""),
         },
         "round1": round1,
         "paper_trading": {

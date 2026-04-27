@@ -8,8 +8,6 @@ from typing import Any
 
 import pandas as pd
 
-from zservices.market_env.daily_facts_runtime import load_active_market_env_daily_fact
-
 
 def _try_get_market_env_evidence(
     *,
@@ -22,6 +20,7 @@ def _try_get_market_env_evidence(
 
     _get_unified_data_manager = svc._get_unified_data_manager
     _date_minus_days = svc._date_minus_days
+    _load_active_market_env_daily_fact = svc._load_active_market_env_daily_fact
     _try_extract_df_max_date_yyyymmdd = svc._try_extract_df_max_date_yyyymmdd
 
     out: dict[str, Any] = {
@@ -30,7 +29,7 @@ def _try_get_market_env_evidence(
         "index_symbol": str(index_symbol),
         "lookback_days": int(lookback_days),
     }
-    cached_row, cache_diag = load_active_market_env_daily_fact(
+    cached_row, cache_diag = _load_active_market_env_daily_fact(
         as_of_date=str(as_of_date),
         index_symbol=str(index_symbol),
         lookback_days=int(lookback_days),

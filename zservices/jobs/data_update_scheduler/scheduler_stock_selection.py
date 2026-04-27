@@ -716,6 +716,7 @@ def _run_selection_for_traders(
             "selection_count": len(selected),
             "selected_symbols": selected,
             "scores": scores,
+            "score_schema_version": "v2_float_aligned",
             "used_moe": bool(result.used_moe),
             "selection_mode": selection_mode,
             "diagnostics": diag,
@@ -910,6 +911,7 @@ def _run_selection_for_traders(
                 "selection_count": len(shadow_selected),
                 "selected_symbols": shadow_selected,
                 "scores": shadow_scores,
+                "score_schema_version": "v2_float_aligned",
                 "used_moe": bool(shadow_res.used_moe),
                 "selection_mode": shadow_selection_mode,
                 "diagnostics": shadow_diag,
@@ -956,6 +958,40 @@ def _persist_stock_selection_snapshots(
     challenger_candidate_generation_version_id: str | None,
     requested_trader_types: list[str],
 ) -> None:
+    def _normalize_by_trader_v2(source: dict[str, Any]) -> dict[str, Any]:
+        normalized: dict[str, Any] = {}
+        for trader_type, raw_payload in dict(source or {}).items():
+            if not isinstance(raw_payload, dict):
+                normalized[str(trader_type)] = raw_payload
+                continue
+            payload = dict(raw_payload)
+            selected_symbols = [str(x) for x in (payload.get("selected_symbols") or []) if str(x)]
+            scores_obj = payload.get("scores")
+            if isinstance(scores_obj, list):
+                if scores_obj and isinstance(scores_obj[0], dict):
+                    score_by_symbol: dict[str, float] = {}
+                    for row in scores_obj:
+                        if not isinstance(row, dict):
+                            continue
+                        sym = str(row.get("symbol") or row.get("ts_code") or row.get("code") or "")
+                        if not sym:
+                            continue
+                        try:
+                            score_by_symbol[sym] = float(row.get("score"))
+                        except Exception:
+                            continue
+                    payload["scores"] = [float(score_by_symbol.get(sym, 0.0)) for sym in selected_symbols]
+                elif all(isinstance(x, (int, float)) for x in scores_obj):
+                    aligned_scores = [float(x) for x in scores_obj[: len(selected_symbols)]]
+                    if len(aligned_scores) < len(selected_symbols):
+                        aligned_scores.extend([0.0] * (len(selected_symbols) - len(aligned_scores)))
+                    payload["scores"] = aligned_scores
+                payload["score_schema_version"] = "v2_float_aligned"
+            normalized[str(trader_type)] = payload
+        return normalized
+
+    by_trader_v2 = _normalize_by_trader_v2(by_trader)
+    shadow_by_trader_v2 = _normalize_by_trader_v2(shadow_by_trader)
     report = selector.get_performance_report()
     status_snapshot = {
         "as_of_date": as_of_date,
@@ -969,13 +1005,14 @@ def _persist_stock_selection_snapshots(
 
     selection_payload = {
         "as_of_date": as_of_date,
+        "snapshot_schema_version": "v2",
         "universe_source": universe_source,
         "candidate_generation_version_id": candidate_generation_version_id,
         "stock_selector_version_id": selector_version_id,
         # Facts-only: candidate universe used to load market snapshot (for ranker training / replay).
         "candidate_universe": task.metadata.get("stock_selection_candidate_universe"),
         "candidate_universe_tradable": task.metadata.get("stock_selection_candidate_universe_tradable"),
-        "stock_selection_by_trader": by_trader,
+        "stock_selection_by_trader": by_trader_v2,
         # Contract evidence (facts-only): keep quota/limit consistency checks replayable from SSOT.
         "requested_top_k_by_trader": task.metadata.get("requested_top_k_by_trader"),
         "stock_selection_contract_checks": task.metadata.get("stock_selection_contract_checks"),
@@ -986,7 +1023,7 @@ def _persist_stock_selection_snapshots(
 
     update_latest, latest_policy = _should_refresh_canonical_latest(
         requested_trader_types=requested_trader_types,
-        produced_by_trader=by_trader,
+        produced_by_trader=by_trader_v2,
     )
     history_suffix = None
     if not update_latest:
@@ -1006,13 +1043,14 @@ def _persist_stock_selection_snapshots(
     task.metadata["stock_selection_snapshot_paths"] = snapshot_paths
     task.metadata["stock_selection_latest_policy"] = latest_policy
 
-    if shadow_by_trader:
+    if shadow_by_trader_v2:
         shadow_payload = {
             "as_of_date": as_of_date,
+            "snapshot_schema_version": "v2",
             "universe_source": "candidate_generation_shadow",
             "candidate_generation_version_id": challenger_candidate_generation_version_id,
             "stock_selector_version_id": selector_version_id,
-            "stock_selection_by_trader": shadow_by_trader,
+            "stock_selection_by_trader": shadow_by_trader_v2,
             "requested_top_k_by_trader": task.metadata.get("requested_top_k_by_trader"),
             "stock_selection_contract_checks": task.metadata.get("stock_selection_contract_checks"),
             "trace_id": trace_id,

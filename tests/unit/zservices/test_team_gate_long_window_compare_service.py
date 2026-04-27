@@ -53,8 +53,12 @@ def test_team_gate_long_window_compare_service_replay_writes_snapshots_without_m
     assert ((res.get("written") or {}).get("sl")) == 2
     payload = json.loads((snapshot_dir / "2026-03-05_stock_selection_by_trader.json").read_text(encoding="utf-8"))
     assert payload.get("replay", {}).get("mode") == "sl"
+    assert payload.get("snapshot_schema_version") == "v2"
     assert payload.get("stock_selector_version_id") == "selector_v_registry_current"
     assert set((payload.get("stock_selection_by_trader") or {}).keys()) == {"stable", "trend"}
+    stable_payload = (payload.get("stock_selection_by_trader") or {}).get("stable") or {}
+    assert stable_payload.get("scores") == [0.9, 0.8]
+    assert stable_payload.get("score_schema_version") == "v2_float_aligned"
     assert payload.get("candidate_universe") == ["000001.SZ", "000002.SZ", "000003.SZ"]
     assert payload.get("universe_exclusions", {}).get("status") == "by_trader"
     progress = json.loads(progress_path.read_text(encoding="utf-8"))
