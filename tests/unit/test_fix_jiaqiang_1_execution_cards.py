@@ -618,6 +618,8 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
         "`risk_hard_limits_status=unknown`",
         "验证锚点：`responsibility_layer_4_completion`",
         "`best_single_trader` 只作事后诊断参照",
+        "`opportunity_cost_watch`",
+        "提示可能错过当期强势 trader，但不判 Team Gate 失败",
         "第 5 层 RL 保留边界判断：保留职责边界稳定，但 RL 主线减负未放行",
         "`rl_closure_status=not_ready / formal_rl_mainline_change_allowed=false`",
         "验证锚点：`responsibility_layer_5_completion`",
@@ -663,6 +665,27 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
     )
     for marker in required_markers:
         assert marker in text
+
+
+def test_best_single_is_locked_as_opportunity_cost_watch_not_hard_gate() -> None:
+    root = Path(__file__).resolve().parents[2]
+    fix_doc = _doc()
+    contracts = (root / "docs" / "architecture" / "PROJECT_CONTRACTS.md").read_text(encoding="utf-8")
+    ui_page = (root / "zui" / "pages" / "profit_path_diagnostics_page.py").read_text(encoding="utf-8")
+
+    required_markers = (
+        "`official_offline_eval_latest` 场景下",
+        "`opportunity_cost_watch`",
+        "提示可能错过当期强势 trader，但不判 Team Gate 失败",
+        "不得设计成“团队每个窗口必须超过事后最强单 trader”的硬门槛",
+    )
+    for marker in required_markers:
+        assert marker in fix_doc
+        assert marker in contracts
+
+    assert "相对最强单 Trader 只作机会成本观察" in ui_page
+    assert "不是 Team Gate 硬失败门槛" in ui_page
+    assert "正式判断优先看 baseline / EqualWeight、回撤、换手、费用和稳定性" in ui_page
 
 
 def test_rl_layer5_output_default_responsibility_contract_is_locked() -> None:

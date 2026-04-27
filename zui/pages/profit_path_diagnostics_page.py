@@ -88,6 +88,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
             st.write(f"- **最强单 Trader**：`{str(best_single.get('role') or best_single.get('status') or '')}`")
             st.write(f"- **相对最强单 Trader 差值**：`{best_single.get('delta_vs_default')}`")
             st.write(f"- **相对 EqualWeight 差值**：`{equal_weight.get('delta_vs_default')}`")
+            st.caption("相对最强单 Trader 只作机会成本观察：提示可能错过当期强势 trader，不是 Team Gate 硬失败门槛；正式判断优先看 baseline / EqualWeight、回撤、换手、费用和稳定性。")
             eq_committee = dict(team_value_add.get("equal_weight_committee") or {})
             if str(eq_committee.get("status") or "") == "missing_research_comparator":
                 st.caption("equal_weight_committee 当前仍是研究占位，不是正式现成资产。")

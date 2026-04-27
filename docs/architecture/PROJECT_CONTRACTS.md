@@ -1151,6 +1151,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 人话：这些属于后验裁决结果，喂回 RL 很容易变成“学系统怎么判我”，而不是“学更好的交易动作”。
 
   - Step C 系统级复核固定入口（零行为清理 / 有界评审 / 只读阻断，2026-04-20，强约束）
+    - 兼容锚点：`Step C 正式删除前系统级复核固定入口` 继续表示“任何字段进入正式删除前必须完成系统级复核”；当前标题扩展为同时覆盖零行为清理、有界评审与只读阻断三类路径。
     - 目标：
       - 任何 `readonly_candidate_for_rl` 字段想进入“正式删除”前，必须先复用现有正式 SSOT 做同窗口系统级复核；但不是所有复核字段都处在删除路径。
     - 固定输入：
@@ -1428,7 +1429,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`
       - `runtime_data/profit_path_diagnostics_scene_last/team_gate_long_window_compare.json`
     - 固定回答 5 类只读问题：
-      - `team_value_add`：`default/team` 相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异；`best_single_trader` 只作事后诊断参照，不得作为“团队每个窗口必须超过事后最强单 trader”的硬门槛
+      - `team_value_add`：`default/team` 相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异；`best_single_trader` 只作事后诊断参照，不得作为“团队每个窗口必须超过事后最强单 trader”的硬门槛。`official_offline_eval_latest` 场景下，若只看到 `team_minus_best_single_total_return<0`，只能读作 `opportunity_cost_watch`（机会成本观察，人话：提示可能错过当期强势 trader，但不判 Team Gate 失败）；只有长期弱于 baseline / equal_weight，且没有更低回撤、更低换手、更稳收益等风险补偿时，才允许单独立项 Team Gate 钱效修复。
       - `trader_style_authenticity`：4 个 trader 是否真的跑出行为差异
       - `buy_path_dilution`：`trader_intended_target_position -> final_target_position -> desired_delta_position -> scheduled_target_today`
       - `seat_capacity_pressure`：seat 是否被旧持仓与拥挤约束挤占
