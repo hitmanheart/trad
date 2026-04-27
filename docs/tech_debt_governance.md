@@ -68,13 +68,155 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 | 风险卡 | 风险类型 | 当前状态 | 已完成治理 | 推荐下一步 | 停止条件 |
 | --- | --- | --- | --- | --- | --- |
 | 交易计划生成入口“隐形主线”风险 | 证据链失真 / 调度入口治理 | `major_guards_complete_observing` | 已让 `invisible_mainline_scan` 输出完整 suspicious findings，并按治理车道分类；`ui_availability_probe_review_required` 已确认为只读可用性探测并改为不导入生成函数；`formal_gap_fill_review_required` 已收紧为 `formal_gap_fill_missing_only`；`training_orchestration_review_required` 已收口为 `formal_latest_plan_input_consistency_refresh_contract_governed`；`production_aligned_replay`、`long_window_compare_sandbox`、4 个 `offline_compare_evidence` 对象、`diagnostic_check_tool/check_position_sizing_auto_once` 均已完成正式根护栏或契约治理；见下方治理记录 | 暂停继续编码；提交前或读板对齐时复跑扫描 latest，确认无 `needs_owner_review`、旧 `*_review_required` 回潮 | 若入口会写正式计划、订单、仓位或官方账本，但说不清 scheduler 边界、回滚方式和 Docker 验证，暂停；若只剩已分类残留，不为清零继续编码 |
-| selector 修题与证据链复杂度过高 | 模型治理 / 赚钱证据链 / 大文件维护 | `candidate_not_started` | 未开始；只允许作为后续单对象治理候选 | 从 `tools/run_stock_selector_quality_repair.py` 选一个 helper 区域做零行为瘦身；不得改 CLI、schema、manifest、latest/history、正式 registry | 如果改动需要证明“更赚钱”，说明已越过只读/零行为边界，必须改为训练/评估治理任务 |
+| selector 修题与证据链复杂度过高 | 模型治理 / 赚钱证据链 / 大文件维护 | `in_progress_low_risk_zero_behavior` | 已开始单文件零行为治理；近期已处理 intervention_summary、report payload、adopt_readiness、priority_repair、持久化写入和主编排 report context 纯转发层；见下方风险 2 治理记录 | 继续只在 `tools/run_stock_selector_quality_repair.py` 内按同一职责带选择 1-3 个低风险对象；优先报告组装、摘要读板、持久化边界；不得改 CLI、schema、manifest、latest/history、正式 registry | 如果改动需要证明“更赚钱”，或影响 paired-control/adopt/recommendation_status/next_action/训练参数，说明已越过只读/零行为边界，必须停止并改为完整训练/评估治理任务 |
 | RL 正式训练主链复杂度和产物追踪风险 | 模型治理 / latest-history-manifest / 大文件维护 | `candidate_not_started` | 未开始；不建议第一刀直接动核心 runtime | 更省心第一刀是 `tools/run_rl_training_from_schedule.py` 内部 helper 或 batch 结果写入边界复核 | 如果无法回答“模型在学什么、谁生产、谁消费、失败如何回退、版本与产物如何追踪”，禁止修改训练主链 |
 
 - 风险卡 2 的边界摘要
   - 当前结构：`tools/run_stock_selector_quality_repair.py` 承担 selector paired-control、adopt readiness、factor matrix、正式读板同步等职责。
   - 治理收益：减少 selector 修题脚本误读和误改，让后续实验稳定回答“哪个 trader 的选股题目真的更赚钱”。
   - 最小验证命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`。
+
+### 风险 2：selector quality repair 主编排纯转发层治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 删除 `tools/run_stock_selector_quality_repair.py::_build_selector_quality_repair_report_from_context` 这层纯转发 helper，让主入口直接调用真实报告组装函数 `_build_selector_quality_repair_report`。
+- 为什么要做
+  - 对炒股赚钱来说，selector 修题报告要稳定回答“下一轮先修哪个 trader、哪些股票题目更可能贡献收益”；无语义中转层会增加跳转和误读成本，后续更容易看错证据链。
+- 做完如何判断有没有用
+  - `run_stock_selector_quality_repair` 仍生成同一份 report payload；CLI、schema、manifest、latest/history、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action` 和训练参数全部不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：主入口 `run_stock_selector_quality_repair` 调用 `_build_selector_quality_repair_report_from_context`，后者只把 `report_context` 展开后转发给 `_build_selector_quality_repair_report`。
+  - 目标结构：主入口直接调用 `_build_selector_quality_repair_report`，显式传入 `report_context` 中的 `quality_payload / weekly_rollup_payload / factor_governance_payload / rootcause_payload / factor_matrix_payload / weak_traders / group_candidates / profitability_gate`。
+  - 迁移动线：只删除纯转发层，不改报告字段、不改写盘顺序、不改 selector 训练/评估/adopt 语义。
+
+- 影响面结论
+  - 数据源：`runtime_data` 下 selector quality、weekly rollup、factor governance、promotion evidence、rootcause、factor matrix，以及可选 manifest 路径；本轮只读/传参不变。
+  - 消费者：直接消费者是本脚本产出的 selector repair report；测试消费者是 `tests/unit/tools/test_run_stock_selector_quality_repair.py`；正式读板消费者只会看到原字段。
+  - 直接影响模块：`tools/run_stock_selector_quality_repair.py`。
+  - 间接受影响模块：目标单测覆盖 review report、snapshot、adopt readiness、priority repair、paired-control 相关报告语义；因输出字段不变，间接影响止于测试验证。
+  - 确认不受影响：CLI、schema、manifest、latest/history 路径、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action`、训练参数均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式信号、订单、仓位、动作提示、候选投影，只减少无收益代码跳转）。
+  - 不是 `bounded_responsibility_transfer`（有界职责迁移，人话：让新模块接走一段职责），因为没有新模块接管 selector 职责。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为不改变任何交易计划或模型产物。
+
+- 本轮验证命令
+  - `git diff --check`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`
+  - 结果：ruff 通过；pytest `44 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐继续风险 2，但下一批仍先只读审计同一职责带内 1-3 个对象，优先看报告组装 / 摘要读板 / 持久化边界里是否还有“只转发、不增加可读性”的 helper。
+  - 备选方案：若下一批候选跨职责带，先画文件级长期治理图，不编码。
+  - 停止条件：若候选会改变 CLI、schema、manifest、latest/history、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action` 或训练参数，停止本风险 2 零行为治理。
+
+### 风险 2：adopt_readiness blocker 纯包装层治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 删除 `tools/run_stock_selector_quality_repair.py::_build_report_adopt_readiness_blocker` 这层纯包装 helper，让 `_build_report_adopt_readiness_money_blockers` 直接写出 `reason / headline` 字典。
+- 为什么要做
+  - 对炒股赚钱来说，`adopt_readiness` 首页判断要直接说明“为什么不能把某个 selector 候选推进生产候选”；纯包装层会让读者多跳一次，降低真钱阻断原因的可读性。
+- 做完如何判断有没有用
+  - 三条 blocker 的 `reason` 与 `headline` 文案保持原样；`adopt_readiness` 状态、paired-control delta 判断、adopt 条件和报告字段不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_build_report_adopt_readiness_money_blockers` 调用 `_build_report_adopt_readiness_blocker` 构造 `{reason, headline}`。
+  - 目标结构：`_build_report_adopt_readiness_money_blockers` 内直接列出三类真钱阻断字典，保留它作为 adopt 首页真钱层阻断规则的单一阅读点。
+  - 迁移动线：只删除纯字典包装层，不改 `_build_report_adopt_readiness_result` 统一状态出口，不改 paired-control delta 判断。
+
+- 影响面结论
+  - 数据源：`by_trader` delta 行中的 `delta_weighted_top10_avg_return / delta_weighted_total_score / total_score_delta_materiality`；本轮不改来源。
+  - 消费者：直接消费者是 `adopt_readiness.reasons/headline`；测试消费者是 selector repair 单测；正式读板消费者仍看到同一字段和文案。
+  - 直接影响模块：`tools/run_stock_selector_quality_repair.py`。
+  - 间接受影响模块：`tests/unit/tools/test_run_stock_selector_quality_repair.py`；无需改断言。
+  - 确认不受影响：CLI、schema、manifest、latest/history 路径、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action`、训练参数均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式信号、订单、仓位、动作提示、候选投影，只减少 adopt 首页判断的无收益跳转）。
+  - 不是 `bounded_responsibility_transfer`，因为没有转移 selector / posterior / Team Gate 职责。
+  - 不是 `capital_behavior_change`，因为不改变任何正式交易计划、资金暴露或模型产物。
+
+- 本轮验证命令
+  - `git diff --check`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`
+
+- 下一步建议
+  - 推荐继续观察报告组装 / 摘要读板 / 持久化边界，但每批仍先证明对象不是业务状态出口或安全护栏。
+  - 停止条件：若候选会改变 adopt 状态码、reasons、headline、paired-control delta 计算、写盘路径或训练参数，停止零行为整理。
+
+### 风险 2：report decision context 单次转发层治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 删除 `tools/run_stock_selector_quality_repair.py::_build_selector_quality_repair_reference_context` 与 `_build_selector_quality_repair_experiment_context` 两个单次转发 helper，让 `_build_selector_quality_repair_report_decision_context` 直接调用真实业务 helper。
+- 为什么要做
+  - 对炒股赚钱来说，report decision context 负责把“这次修题是什么实验身份、能不能支撑正式 adopt、属于 feature scope 还是 label domain”讲清楚；只改名转发的 wrapper 会增加跳转，降低证据链阅读效率。
+- 做完如何判断有没有用
+  - `reference_classification` 与 `experiment_accounting` 两块报告字段保持原样；paired-control 身份、feature scope、label domain、research-only 标识、adopt 支撑判断均不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_build_selector_quality_repair_report_decision_context` → 两个 selector quality repair context wrapper → `_build_reference_classification / _build_experiment_accounting`。
+  - 目标结构：`_build_selector_quality_repair_report_decision_context` 直接调用 `_build_reference_classification / _build_experiment_accounting`。
+  - 迁移动线：只删除单次转发层，不改 `decision` 状态出口，不改 `priority_repair_plan`，不改报告 payload 字段名。
+
+- 影响面结论
+  - 数据源：`retrain_context` 中的 `resolved_label_domain / resolved_feature_scope_experiment / merged_feature_scope_spec / effective_feature_scope_spec / resolved_paired_control_role`，以及本轮入参 `retrain_paired_control_run_id / retrain_exclude_feature_groups / retrain_exclude_features`；来源不变。
+  - 消费者：直接消费者是 report payload 的 `reference_classification` 与 `experiment_accounting`；测试消费者是 selector repair 单测中 feature scope、label domain、research-only、paired-control 断言。
+  - 直接影响模块：`tools/run_stock_selector_quality_repair.py`。
+  - 间接受影响模块：`tests/unit/tools/test_run_stock_selector_quality_repair.py`；无需改断言。
+  - 确认不受影响：CLI、schema、manifest、latest/history 路径、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action`、训练参数均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式信号、订单、仓位、动作提示、候选投影，只减少报告决策上下文的无收益跳转）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接手 selector 职责。
+  - 不是 `capital_behavior_change`，因为不改变正式交易计划、资金暴露或模型产物。
+
+- 本轮验证命令
+  - `git diff --check`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`
+
+- 下一步建议
+  - 推荐下一批继续只读审计同一职责带，优先判断是否还有纯转发且不承担状态出口的 helper。
+  - 停止条件：若候选会改变 `reference_classification`、`experiment_accounting` 字段语义，或影响 paired-control/adopt/训练参数，停止零行为整理。
+
+### 风险 2：repair history 文件名单行 helper 治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 删除 `tools/run_stock_selector_quality_repair.py::_build_selector_quality_repair_history_name` 单行 helper，把 repair history 文件名规则直接放回 `_persist_selector_quality_repair_report`。
+- 为什么要做
+  - 对炒股赚钱来说，selector repair report 的 `last/history` 留痕必须容易核对；history 文件名规则如果藏在单行 helper 里，读写盘边界时需要多跳一步，增加误读“这次报告到底写到哪份历史”的成本。
+- 做完如何判断有没有用
+  - history 文件名仍为 `{as_of_date}__{run_id}.json`；`repair_last` 与 `repair_history` 写盘路径、写盘顺序、派生索引更新顺序均不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_persist_selector_quality_repair_report` → `_build_selector_quality_repair_history_name` → `_apply_selector_quality_repair_persisted_artifact_updates`。
+  - 目标结构：`_persist_selector_quality_repair_report` 内直接生成 `hist_name`，然后继续调用 `_apply_selector_quality_repair_persisted_artifact_updates`。
+  - 迁移动线：只删除单行命名 helper，不改 `_write_selector_quality_repair_report_snapshot`，不改 latest/history 路径，不改写盘顺序。
+
+- 影响面结论
+  - 数据源：`as_of_date` 与 report 中的 `run_id`；来源不变。
+  - 消费者：直接消费者是 `runtime_data/stock_selector_quality_repair_history/*.json` 的文件命名；测试消费者是 selector repair 单测中写盘存在性与 paired-control history 保留验证。
+  - 直接影响模块：`tools/run_stock_selector_quality_repair.py`。
+  - 间接受影响模块：`tests/unit/tools/test_run_stock_selector_quality_repair.py`；无需改断言。
+  - 确认不受影响：CLI、schema、manifest、latest/history 路径、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action`、训练参数均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式信号、订单、仓位、动作提示、候选投影，只让 history 命名规则在写盘入口可见）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接手职责。
+  - 不是 `capital_behavior_change`，因为不改变正式交易计划、资金暴露或模型产物。
+
+- 本轮验证命令
+  - `git diff --check`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`
+
+- 下一步建议
+  - 推荐下一批先暂停对持久化链继续删 helper，避免破坏“派生字段更新后再写最终报告”的阅读边界。
+  - 停止条件：若候选会改变 latest/history 路径、history 文件名格式、写盘顺序、paired-control retention 或 factor matrix update，停止零行为整理。
 
 - 风险卡 3 的边界摘要
   - 当前结构：`zservices/training/rl_training_runtime.py` 是 RL 正式训练 runtime，`tools/run_rl_training_from_schedule.py` 是 README 点名的 RL 正式训练主链入口。

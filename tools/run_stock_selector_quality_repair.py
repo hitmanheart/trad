@@ -2798,13 +2798,6 @@ def _build_report_adopt_readiness_delta_row(
     }
 
 
-def _build_report_adopt_readiness_blocker(*, reason: str, headline: str) -> dict[str, str]:
-    return {
-        "reason": str(reason),
-        "headline": str(headline),
-    }
-
-
 def _build_report_adopt_readiness_money_blockers(
     *,
     trader_type: str,
@@ -2815,24 +2808,24 @@ def _build_report_adopt_readiness_money_blockers(
     blockers: list[dict[str, str]] = []
     if delta_top10 is None:
         blockers.append(
-            _build_report_adopt_readiness_blocker(
-                reason=f"{trader_type}_missing_target_money_delta",
-                headline=f"{trader_type} 缺少可复核真钱前排 delta",
-            )
+            {
+                "reason": f"{trader_type}_missing_target_money_delta",
+                "headline": f"{trader_type} 缺少可复核真钱前排 delta",
+            }
         )
     elif delta_top10 <= 0.0:
         blockers.append(
-            _build_report_adopt_readiness_blocker(
-                reason=f"{trader_type}_top10_not_improved",
-                headline=f"{trader_type} 前排真钱层未改善(delta_top10={float(delta_top10):+.4f})",
-            )
+            {
+                "reason": f"{trader_type}_top10_not_improved",
+                "headline": f"{trader_type} 前排真钱层未改善(delta_top10={float(delta_top10):+.4f})",
+            }
         )
     if total_score_delta_materiality == "material_negative":
         blockers.append(
-            _build_report_adopt_readiness_blocker(
-                reason=f"{trader_type}_total_score_material_negative",
-                headline=f"{trader_type} 综合总分恶化(delta_total={float(total_delta or 0.0):+.4f})",
-            )
+            {
+                "reason": f"{trader_type}_total_score_material_negative",
+                "headline": f"{trader_type} 综合总分恶化(delta_total={float(total_delta or 0.0):+.4f})",
+            }
         )
     return blockers
 
@@ -4788,44 +4781,6 @@ def _build_selector_quality_repair_decision(
     }
 
 
-def _build_selector_quality_repair_reference_context(
-    *,
-    retrain_paired_control_run_id: str,
-    resolved_paired_control_role: str,
-    effective_feature_scope_spec: dict[str, Any],
-    retrain_exclude_feature_groups: list[str] | None,
-    retrain_exclude_features: list[str] | None,
-    resolved_label_domain: dict[str, Any],
-) -> dict[str, Any]:
-    return _build_reference_classification(
-        paired_control_run_id=str(retrain_paired_control_run_id or ""),
-        paired_control_role=str(resolved_paired_control_role or ""),
-        effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
-        retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
-        retrain_exclude_features=list(retrain_exclude_features or []),
-        label_domain_experiment_kind=str(resolved_label_domain.get("experiment_kind") or ""),
-    )
-
-
-def _build_selector_quality_repair_experiment_context(
-    *,
-    resolved_label_domain: dict[str, Any],
-    resolved_feature_scope_experiment: dict[str, Any],
-    retrain_exclude_feature_groups: list[str] | None,
-    retrain_exclude_features: list[str] | None,
-    merged_feature_scope_spec: dict[str, Any],
-    effective_feature_scope_spec: dict[str, Any],
-) -> dict[str, Any]:
-    return _build_experiment_accounting(
-        resolved_label_domain=dict(resolved_label_domain or {}),
-        resolved_feature_scope_experiment=dict(resolved_feature_scope_experiment or {}),
-        retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
-        retrain_exclude_features=list(retrain_exclude_features or []),
-        merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
-        effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
-    )
-
-
 def _build_selector_quality_repair_report_decision_context(
     *,
     runtime_dir: Path,
@@ -4865,21 +4820,21 @@ def _build_selector_quality_repair_report_decision_context(
             profitability_gate=profitability_gate,
             weak_traders=weak_traders,
         ),
-        "reference_classification": _build_selector_quality_repair_reference_context(
-            retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
-            resolved_paired_control_role=resolved_paired_control_role,
-            effective_feature_scope_spec=effective_feature_scope_spec,
-            retrain_exclude_feature_groups=retrain_exclude_feature_groups,
-            retrain_exclude_features=retrain_exclude_features,
-            resolved_label_domain=resolved_label_domain,
+        "reference_classification": _build_reference_classification(
+            paired_control_run_id=str(retrain_paired_control_run_id or ""),
+            paired_control_role=str(resolved_paired_control_role or ""),
+            effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
+            retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
+            retrain_exclude_features=list(retrain_exclude_features or []),
+            label_domain_experiment_kind=str(resolved_label_domain.get("experiment_kind") or ""),
         ),
-        "experiment_accounting": _build_selector_quality_repair_experiment_context(
-            resolved_label_domain=resolved_label_domain,
-            resolved_feature_scope_experiment=resolved_feature_scope_experiment,
-            retrain_exclude_feature_groups=retrain_exclude_feature_groups,
-            retrain_exclude_features=retrain_exclude_features,
-            merged_feature_scope_spec=merged_feature_scope_spec,
-            effective_feature_scope_spec=effective_feature_scope_spec,
+        "experiment_accounting": _build_experiment_accounting(
+            resolved_label_domain=dict(resolved_label_domain or {}),
+            resolved_feature_scope_experiment=dict(resolved_feature_scope_experiment or {}),
+            retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
+            retrain_exclude_features=list(retrain_exclude_features or []),
+            merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
+            effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
         ),
         "priority_repair_plan": _build_priority_repair_plan(
             runtime_dir=runtime_dir,
@@ -5159,10 +5114,6 @@ def _write_selector_quality_repair_report_snapshot(
     _safe_write_json(paths["repair_history"] / hist_name, report)
 
 
-def _build_selector_quality_repair_history_name(*, as_of_date: str, report: dict[str, Any]) -> str:
-    return f"{str(as_of_date or 'unknown')}__{str(report.get('run_id') or 'unknown')}.json"
-
-
 def _apply_selector_quality_repair_paired_control_retention(
     *,
     report: dict[str, Any],
@@ -5234,7 +5185,7 @@ def _persist_selector_quality_repair_report(
 ) -> dict[str, Any]:
     if not bool(write):
         return report
-    hist_name = _build_selector_quality_repair_history_name(as_of_date=as_of_date, report=report)
+    hist_name = f"{str(as_of_date or 'unknown')}__{str(report.get('run_id') or 'unknown')}.json"
     _apply_selector_quality_repair_persisted_artifact_updates(
         report=report,
         paths=paths,
@@ -5336,62 +5287,6 @@ def _build_selector_quality_repair_report(
         refresh_result=refresh_result,
         retrain_result=retrain_result,
         adopt_result=adopt_result,
-    )
-
-
-def _build_selector_quality_repair_report_from_context(
-    *,
-    run_id: str,
-    as_of_date: str,
-    runtime_dir: Path,
-    model_dir: Path,
-    trader_types: list[str],
-    paths: dict[str, Path],
-    manifest_path: Path | None,
-    run_retrain: bool,
-    auto_adopt: bool,
-    retrain_exclude_feature_groups: list[str] | None,
-    retrain_exclude_features: list[str] | None,
-    retrain_new_feature_coverage_gate_mode: str,
-    retrain_max_date_yyyymmdd: str,
-    paired_control_history_keep_runs: int,
-    retrain_paired_control_run_id: str,
-    retrain_context: dict[str, Any],
-    refresh_result: dict[str, Any],
-    retrain_result: dict[str, Any] | None,
-    adopt_result: dict[str, Any] | None,
-    report_context: dict[str, Any],
-) -> dict[str, Any]:
-    return _build_selector_quality_repair_report(
-        run_id=run_id,
-        as_of_date=str(as_of_date),
-        runtime_dir=runtime_dir,
-        model_dir=model_dir,
-        trader_types=list(trader_types),
-        paths=paths,
-        manifest_path=manifest_path,
-        run_retrain=bool(run_retrain),
-        auto_adopt=bool(auto_adopt),
-        retrain_exclude_feature_groups=retrain_exclude_feature_groups,
-        retrain_exclude_features=retrain_exclude_features,
-        retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
-        retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
-        paired_control_history_keep_runs=int(paired_control_history_keep_runs),
-        retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
-        retrain_context=retrain_context,
-        refresh_result=refresh_result,
-        retrain_result=retrain_result,
-        adopt_result=adopt_result,
-        quality_payload=report_context["quality_payload"],
-        weekly_rollup_payload=report_context["weekly_rollup_payload"],
-        factor_governance_payload=report_context["factor_governance_payload"],
-        rootcause_payload=report_context["rootcause_payload"],
-        factor_matrix_payload=report_context["factor_matrix_payload"],
-        weak_traders=report_context["weak_traders"],
-        global_group_candidates=report_context["global_group_candidates"],
-        training_group_candidates=report_context["training_group_candidates"],
-        group_candidates=report_context["group_candidates"],
-        profitability_gate=report_context["profitability_gate"],
     )
 
 
@@ -5519,7 +5414,7 @@ def run_stock_selector_quality_repair(
         retrain_context=retrain_context,
         report_context=report_context,
     )
-    report = _build_selector_quality_repair_report_from_context(
+    report = _build_selector_quality_repair_report(
         run_id=run_id,
         as_of_date=str(as_of_date),
         runtime_dir=runtime_dir,
@@ -5539,7 +5434,16 @@ def run_stock_selector_quality_repair(
         refresh_result=refresh_result,
         retrain_result=retrain_result,
         adopt_result=adopt_result,
-        report_context=report_context,
+        quality_payload=report_context["quality_payload"],
+        weekly_rollup_payload=report_context["weekly_rollup_payload"],
+        factor_governance_payload=report_context["factor_governance_payload"],
+        rootcause_payload=report_context["rootcause_payload"],
+        factor_matrix_payload=report_context["factor_matrix_payload"],
+        weak_traders=report_context["weak_traders"],
+        global_group_candidates=report_context["global_group_candidates"],
+        training_group_candidates=report_context["training_group_candidates"],
+        group_candidates=report_context["group_candidates"],
+        profitability_gate=report_context["profitability_gate"],
     )
     return _persist_selector_quality_repair_report(
         report=report,
