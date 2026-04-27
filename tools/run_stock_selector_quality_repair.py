@@ -5218,9 +5218,9 @@ def _apply_selector_quality_repair_persisted_artifact_updates(
         runtime_dir=runtime_dir,
         paired_control_history_keep_runs=paired_control_history_keep_runs,
     )
-    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
     _apply_selector_quality_repair_recent_success_index(report=report, paths=paths)
     _apply_selector_quality_repair_factor_matrix_update(report=report, paths=paths, runtime_dir=runtime_dir)
+    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
 
 
 def _persist_selector_quality_repair_report(
@@ -5242,7 +5242,6 @@ def _persist_selector_quality_repair_report(
         hist_name=hist_name,
         paired_control_history_keep_runs=paired_control_history_keep_runs,
     )
-    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
     return report
 
 
