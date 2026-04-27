@@ -2,8 +2,8 @@
 文件名：fix-jiaqiang-1.md
 文件职责：在不破坏当前正式主链的前提下，固化“现有机制去重与根因前置复核 + Bayes/Kelly 扩展 + 监督学习增强 + Team Gate 证据化 + 自动调参研究辅助 + RL 减负迁移动线 + RL 职责收口评估”的统一实施方案，并把 `123RL.txt`、`123炒股思路.docx` 第 3–6 章、`112233.txt` 的有效结论收口到一份防脑裂主方案中。
 创建日期：2026-04-15
-最近修订：2026-04-26
-状态：🟡 当前阶段只读边界收口（五层承接地基可读；真实 RL 减负仍未完成，除 `selection_scores_raw` 零行为 runtime 入参清理已应用外，正式资金行为、Team Gate 权重、held H3 override、`effective_scores / ranked_symbols` 输入删除与 RL 主线变更仍全部冻结）
+最近修订：2026-04-27
+状态：🟡 当前阶段只读边界收口（五层承接地基可读；真实 RL 减负仍未完成，除 `selection_scores_raw` 零行为 runtime 入参清理已应用外，`effective_scores` 已补两窗口隔离回放证据并只允许进入有界人工评审；正式资金行为、Team Gate 权重、held H3 override、`effective_scores / ranked_symbols` 输入删除与 RL 主线变更仍全部冻结）
 
 # fix-jiaqiang-1：交易能力增强与职责收口统一方案
 
@@ -2728,7 +2728,44 @@
     - 本轮收口小步：补 `manual_review_closure_contract`，把人工 ack 的含义固定为 `effective_scores_bounded_transfer_review_closed_not_deletion`。人话：ack 只表示人已看过强弱解释供货方评审，可关闭提醒；不表示删除 `effective_scores`，不表示改订单/仓位，也不表示 RL 主线放权。
     - 人话：`effective_scores` 这刀比 `selection_scores_raw` 重，必须先准备“强弱分的新供货方”，不能直接拔线。
 
-- `ranked_symbols` 当前阻断结论（2026-04-26，北京时间）
+- `effective_scores` 多窗口隔离回放评审结论（2026-04-27，北京时间）
+  - 我们想做什么（目标）：
+    - 用已有生产对齐回放能力，验证 `effective_scores_rank_based / rank_based_effective_score_v1` 在多个历史窗口里是否能稳定接住强弱解释供货职责。
+  - 为什么要做（贴近炒股赚钱）：
+    - 如果强弱解释供货方不稳定，后续删除或降级 `effective_scores` 会改变买票优先级，最直接风险是把该买的票排后、把不该优先的票排前。
+    - 如果它在多个窗口里只改变解释分数、不改变交易骨架，就可以减少 RL 继续背“完整强弱分细节”的压力，为后续真实减负准备证据。
+  - 做完如何判断有没有用（验收）：
+    - 必须同时看到 `rows_with_summary=rows_total`、`policy_matched_count=rows_total`、`local_shadow_passed_count=rows_total`、`row_contract_stable_count=rows_total`、`projection_stable_count=rows_total`、`action_counts_stable_count=rows_total`、`seat_action_mode_counts_stable_count=rows_total`、`unexpected_difference_symbol_count_total=0`、`days_with_missing_account_snapshot=0`、`errors=0`。
+    - 同时必须继续看到 `ready_for_formal_deletion=false` 与 `formal_behavior_apply_allowed=false`，否则就是把研究证据误读成正式放权。
+  - 当前完整证据窗口：
+    - 窗口 1：`2026-04-13` 到 `2026-04-23`，9 个交易日、4 个 trader、36 条 Step C candidate shadow 全部核对完成，账户快照缺失为 0，错误为 0。
+    - 窗口 2：`2026-03-17` 到 `2026-03-27`，`runtime_data/production_aligned_replay_last__research_step_c_effective_scores_rank_based_2w_20260317_20260327.json`；9 个交易日、`rows_total=36`、`rows_with_summary=36`、`policy_matched_count=36`、`local_shadow_passed_count=36`、`row_contract_stable_count=36`、`projection_stable_count=36`、`action_counts_stable_count=36`、`seat_action_mode_counts_stable_count=36`、`unexpected_difference_symbol_count_total=0`、`generated_days=9`、`files_written=36`、`days_with_missing_account_snapshot=0`、`errors=0`、`evidence_ready=true`。
+  - 降级为缺页样本的窗口：
+    - `2026-03-30` 到 `2026-04-10` 的回放账户快照和计划产物齐全，但 `2026-04-01` 缺 4 条 shadow summary，导致 `rows_with_summary=32/36` 与 `evidence_ready=false`。
+    - 人话：这不是交易逻辑失败，而是证据单少了一页；不能拿它否定候选供货方，也不能拿它当完整通过窗口。
+  - 当前读板状态：
+    - `runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json` 已刷新到完整窗口证据。
+    - `historical_production_aligned_replay.status=complete_historical_isolated_replay_not_deletion`。
+    - `apply_path=bounded_responsibility_transfer`。
+    - `apply_path_status=ready_for_bounded_transfer_review`。
+    - `system_review_status=blocked` 仍是正确状态，意思是只允许评审，不允许正式行为 apply。
+  - 当前军师结论：
+    - 支持停止继续追加长窗口验证。
+    - 支持把 `effective_scores` 推进到“有界人工评审读板整理”。
+    - 反对删除 `effective_scores`，反对改 RL serving 主线，反对把历史 replay 当 Money Gate 正式放行。
+  - 人工评审读板收口（2026-04-27，北京时间）：
+    - 当前最新 `manual_review_item_id=rl_step_c_bounded_transfer:effective_scores:2026-04-27T11:58:37+00:00` 已写入 `runtime_data/manual_review_ack.json`。
+    - ack 含义固定为 `effective_scores_bounded_transfer_review_closed_not_deletion`。
+    - 读板状态应读为 `manual_review_closed_not_deletion`，下一步只允许 `ranked_symbols_readonly_precondition_recheck_only`。
+    - 人话：这只表示“强弱解释供货方评审已经读完并关闭提醒”；不表示删除 `effective_scores`，不表示改订单或仓位，也不表示 RL 主线减负完成。
+  - 风险清单：
+    - 短期风险：后续实施者把 `evidence_ready=true` 误读成“可以删字段”；控制方式是继续固定 `ready_for_formal_deletion=false / formal_behavior_apply_allowed=false`。
+    - 长期风险：如果只继续堆更多历史窗口，会消耗开发时间但不改变当前“只能评审不能放权”的结论；控制方式是停止长跑，转入人工评审读板和后续准入设计。
+  - 下一步建议：
+    - 推荐方案（最省心）：停止继续长跑，把两段完整窗口和人工 ack 作为当前有界评审收口证据，下一步只做 `ranked_symbols` 只读前置复核，不删除字段、不改真钱行为。
+    - 备选方案（更强但更复杂）：未来若要进入正式输入降级，再另起 Step D 准入，补正式消费者、版本契约、回滚计划和 Money Gate / promotion evidence / profit path 的发布级证据。
+
+- `ranked_symbols` 当前阻断结论（2026-04-27，北京时间）
   - 我们想做什么（目标）：
     - 把 `ranked_symbols` 的状态写回五层矩阵，而不是再新增一张读板。
   - 为什么要做（贴近炒股赚钱）：
@@ -2736,6 +2773,18 @@
   - 做完如何判断有没有用（验收）：
     - 只看 `responsibility_layers_completion_overview.step_c_field_matrix.by_field.ranked_symbols.field_status=blocked_readonly_shadow_only`，即可判断它仍只允许 shadow，不允许删除、不允许迁移、不允许改正式行为。
   - 当前结论：
+    - `effective_scores` 人工评审闭环已可见，`ranked_symbols` 只读前置复核已刷新。
+    - 当前复核卡：`runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json`。
+    - `readonly_precondition_recheck.status=checked`。
+    - `readonly_precondition_recheck.precondition_recheck_result=closed_not_deletion_keep_blocked`。
+    - `readonly_closure_readout.status=complete_readonly_closure_keep_blocked`。
+    - `candidate_order_integrity_review.status=complete_readonly_integrity_not_deletion`。
+    - `unexpected_difference_symbol_count_total=0`。
+    - `deletion_allowed_after_readonly_closure=false`。
+    - `bounded_transfer_review_allowed_after_readonly_closure=false`。
+    - `formal_behavior_apply_allowed_after_readonly_closure=false`。
+    - `rl_mainline_burden_reduction_done=false`。
+    - 人话：候选顺序只读证据齐了，当前只读复核可以停在这里；但它仍不是删除许可、不是迁移许可、不是真钱行为许可。
     - `ranked_symbols` 继续保持阻断；系统级复核卡必须输出 `ranked_symbols_blocking_review`。
     - 本轮只读前置复核：`ranked_symbols_blocking_review.required_preconditions_before_next_review` 必须读到 `effective_scores_bounded_transfer_review_closed_not_deletion`，并通过 `precondition_contracts.effective_scores_review_closure` 指向 `effective_scores` 的 `manual_review_closure_contract.ack_meaning` 与 `runtime_data/manual_review_ack.json` 的 ack 状态。`readonly_precondition_recheck` 必须进一步写清 `effective_scores_closure_visible`、`precondition_recheck_result` 与 `ranked_symbols_status_after_recheck`；ack 已读时只能是 `closed_not_deletion_keep_blocked / blocked_readonly_shadow_only`，ack 未完成或缺失时只能是 `pending_or_missing_keep_blocked / blocked_readonly_shadow_only`。`readonly_closure_readout.status=complete_readonly_closure_keep_blocked` 只表示“前置已可见、候选顺序完整、只读证据齐，可以停止当前只读复核”，仍必须固定 `deletion_allowed_after_readonly_closure=false / formal_behavior_apply_allowed_after_readonly_closure=false / rl_mainline_burden_reduction_done=false`。人话：这只是确认强弱解释评审的收口语义已经能被下一层看见；即使只读收口完成，也不代表可以删除候选顺序字段。
     - 本轮候选顺序完整性复核：`ranked_symbols_blocking_review.candidate_order_integrity_review.status=complete_readonly_integrity_not_deletion` 只表示 `effective_scores_then_selection_scores_raw_then_symbol` 这条确定性替代顺序在只读 shadow 中稳定，且没有观察到候选池被置空或意外差异；它不允许删除 `ranked_symbols`，也不允许开启有界迁移或正式行为。

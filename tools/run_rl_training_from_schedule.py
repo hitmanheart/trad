@@ -2301,6 +2301,42 @@ def _build_active_training_profile_by_trader(
     return profile_by_trader
 
 
+def _build_active_training_progress_metrics(
+    *,
+    completed_units: int,
+    total_traders: int,
+    batch_started_at: float,
+) -> dict[str, Any]:
+    total_units = max(int(total_traders), 1)
+    completed = max(0, min(int(completed_units), total_units))
+    elapsed = max(time.monotonic() - batch_started_at, 0.0)
+    eta_seconds = None
+    if completed > 0 and completed < total_units and elapsed > 0:
+        eta_seconds = elapsed * (float(total_units - completed) / float(completed))
+    return {
+        "completed": int(completed),
+        "total_units": int(total_units),
+        "progress_pct": round(float(completed) / float(total_units) * 100.0, 2),
+        "elapsed_seconds": round(float(elapsed), 3),
+        "eta_seconds": round(float(eta_seconds), 3) if eta_seconds is not None else None,
+    }
+
+
+def _resolve_active_training_effective_parallel(
+    *,
+    effective_max_parallel_traders_override: int | None,
+    results: dict[str, Any],
+    args: argparse.Namespace,
+    active_traders: list[str],
+    traders: list[str],
+) -> int:
+    return int(
+        effective_max_parallel_traders_override
+        or ((results.get("execution") or {}).get("effective_max_parallel_traders"))
+        or (1 if not active_traders else min(int(args.max_parallel_traders), len(traders)))
+    )
+
+
 def _build_active_training_task_payload(
     *,
     status: str,
@@ -2319,32 +2355,33 @@ def _build_active_training_task_payload(
     last_event_detail: dict[str, Any] | None = None,
     effective_max_parallel_traders_override: int | None = None,
 ) -> dict[str, Any]:
-    total_units = max(len(traders), 1)
-    completed = max(0, min(int(completed_units), total_units))
-    elapsed = max(time.monotonic() - batch_started_at, 0.0)
-    eta_seconds = None
-    if completed > 0 and completed < total_units and elapsed > 0:
-        eta_seconds = elapsed * (float(total_units - completed) / float(completed))
+    progress_metrics = _build_active_training_progress_metrics(
+        completed_units=completed_units,
+        total_traders=len(traders),
+        batch_started_at=batch_started_at,
+    )
     return {
         "status": str(status),
         "training_kind": str(mode),
         "batch_id": str(bid),
         "targets": list(traders),
         "active_traders": list(active_traders),
-        "completed_units": int(completed),
-        "total_units": int(total_units),
-        "progress_pct": round(float(completed) / float(total_units) * 100.0, 2),
-        "elapsed_seconds": round(float(elapsed), 3),
-        "eta_seconds": round(float(eta_seconds), 3) if eta_seconds is not None else None,
+        "completed_units": int(progress_metrics["completed"]),
+        "total_units": int(progress_metrics["total_units"]),
+        "progress_pct": progress_metrics["progress_pct"],
+        "elapsed_seconds": progress_metrics["elapsed_seconds"],
+        "eta_seconds": progress_metrics["eta_seconds"],
         "started_at_utc": str(results.get("started_at_utc") or _utc_now_iso()),
         "as_of_date": str(as_of_date),
         "schedule_path": str(sched_path.as_posix()),
         "device": str(args.device),
         "requested_max_parallel_traders": int(args.max_parallel_traders),
-        "effective_max_parallel_traders": int(
-            effective_max_parallel_traders_override
-            or ((results.get("execution") or {}).get("effective_max_parallel_traders"))
-            or (1 if not active_traders else min(int(args.max_parallel_traders), len(traders)))
+        "effective_max_parallel_traders": _resolve_active_training_effective_parallel(
+            effective_max_parallel_traders_override=effective_max_parallel_traders_override,
+            results=results,
+            args=args,
+            active_traders=active_traders,
+            traders=traders,
         ),
         "last_event": str(last_event),
         "last_event_detail": dict(last_event_detail or {}),

@@ -296,6 +296,83 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐下一批先只读审计 active task payload 组装；如果只是可读性整理，每批仍只处理 1 个对象。
   - 停止条件：若候选会改变 active task 字段语义、清理时机、batch JSON 字段名/含义、registry 写入、manifest 路径、reward、observation、action 或训练参数，停止低风险治理。
 
+### 风险 3：RL schedule active task progress/ETA helper 治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 从 `tools/run_rl_training_from_schedule.py::_build_active_training_task_payload` 中抽出 `_build_active_training_progress_metrics`，集中计算 `completed / total_units / progress_pct / elapsed_seconds / eta_seconds`。
+- 为什么要做
+  - 对炒股赚钱来说，active task 是判断 RL 训练是否还在跑、跑到哪里、预计还要多久的读板入口；把 progress/ETA 计算和 payload 字段装配分开，可以降低后续误改训练进度读板的风险。
+- 做完如何判断有没有用
+  - `runtime_data/tmp/active_training_tasks.json` 字段名、字段含义和值格式保持不变；`progress_pct` 保持 2 位 round，`elapsed_seconds / eta_seconds` 保持 3 位 round，`eta_seconds=None` 场景保持不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_build_active_training_task_payload` 内联计算 `total_units / completed / elapsed / eta_seconds / progress_pct`，并同时装配 active task payload。
+  - 目标结构：`_build_active_training_progress_metrics` 只负责 progress/ETA 纯计算；`_build_active_training_task_payload` 继续负责最终 payload 字段装配、`profile_by_trader` 汇总和 `effective_max_parallel_traders` 推导。
+  - 迁移动线：只新增 helper 并替换原内联计算，不改 active task 字段名、字段含义、清理时机、UI 展示口径、batch JSON、training runtime、reward、observation、action、manifest schema 或 registry 写入。
+
+- 影响面结论
+  - 数据源：batch `results`、CLI 参数、trader 列表、`training_preflight`、parallel event；本轮只复用既有入参，不新增读取来源。
+  - 消费者：直接消费者是 `runtime_data/tmp/active_training_tasks.json`；下游消费者包括 `tools/show_rl_training_progress.py`、`zui/pages/system_overview_page.py`、`zui/services/rl_training_data_service.py`、`tools/run_rl_high_budget_training.py` 和人工长训读板。
+  - 直接影响模块：`tools/run_rl_training_from_schedule.py`。
+  - 间接受影响模块：`zservices/training/training_activity_runtime.py`、`tools/show_rl_training_progress.py`、`zui/pages/system_overview_page.py`、`zui/services/rl_training_data_service.py`；字段和清理语义不变，间接影响止于目标测试验证。
+  - 已确认不受影响：reward、observation、action、label、target、训练参数、manifest schema、incumbent registry、serving snapshot、batch latest/history 路径、child batch 合并语义、active task 发布/清理时机均不受影响，因为本轮只移动同一函数内的纯计算表达。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式训练结果和模型接班规则，只减少 active task 进度读板误读风险）。
+  - 不是 `bounded_responsibility_transfer`（有界职责迁移，人话：让新模块接走一段职责），因为没有新模块接管 RL 训练职责。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变订单、仓位或资金暴露），因为不改变任何交易计划、模型产物或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py tests/unit/test_run_rl_training_from_schedule.py tests/unit/zservices/test_training_activity_runtime.py tests/unit/test_show_rl_training_progress.py && python -m pytest -q -o addopts='' tests/unit/test_run_rl_training_from_schedule.py tests/unit/zservices/test_training_activity_runtime.py tests/unit/zui/test_system_overview_periodic_workbench.py tests/unit/test_show_rl_training_progress.py"`
+  - 结果：`git diff --check` 通过。
+  - 结果：原建议 ruff 命令被 `tests/unit/test_show_rl_training_progress.py` 既有 `UP032` 格式债阻塞；该文件本轮未修改，未纳入本批格式化。
+  - 补充 Docker 验证：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py tests/unit/test_run_rl_training_from_schedule.py tests/unit/zservices/test_training_activity_runtime.py && python -m pytest -q -o addopts='' tests/unit/test_run_rl_training_from_schedule.py tests/unit/zservices/test_training_activity_runtime.py tests/unit/zui/test_system_overview_periodic_workbench.py tests/unit/test_show_rl_training_progress.py"`
+  - 结果：ruff 通过；pytest `52 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐下一批仍停留在 `tools/run_rl_training_from_schedule.py` 外壳层，单独只读审计 `effective_max_parallel_traders` 推导是否值得抽 helper；不要和其他 active task 字段同批做。
+  - 停止条件：若候选会改变 active task 字段语义、清理时机、batch JSON 字段名/含义、registry 写入、manifest 路径、reward、observation、action 或训练参数，停止低风险治理。
+
+### 风险 3：RL schedule active task effective parallel helper 治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 从 `tools/run_rl_training_from_schedule.py::_build_active_training_task_payload` 中抽出 `_resolve_active_training_effective_parallel`，集中表达 `effective_max_parallel_traders` 的推导优先级。
+- 为什么要做
+  - 对炒股赚钱来说，active task 里的实际并行度会影响人工判断“当前训练资源是否按计划运行”；把 override、batch execution 与 fallback 逻辑集中，可以降低后续误改并行读板的风险。
+- 做完如何判断有没有用
+  - `effective_max_parallel_traders` 字段名、字段含义和值来源优先级保持不变：显式 override 优先，其次 `results.execution.effective_max_parallel_traders`，最后按 `active_traders` 与 CLI `max_parallel_traders` 兜底；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_build_active_training_task_payload` 同时装配 payload 字段，并内联推导 `effective_max_parallel_traders`。
+  - 目标结构：`_resolve_active_training_effective_parallel` 只负责实际并行度推导；`_build_active_training_task_payload` 继续负责最终 payload 字段装配。
+  - 迁移动线：只移动同一表达式到 helper，不改 active task 字段名、字段含义、清理时机、UI 展示口径、batch JSON、training runtime、reward、observation、action、manifest schema 或 registry 写入。
+
+- 影响面结论
+  - 数据源：`effective_max_parallel_traders_override`、batch `results.execution`、CLI `args.max_parallel_traders`、`active_traders` 和 trader 列表；本轮不新增读取来源。
+  - 消费者：直接消费者是 `runtime_data/tmp/active_training_tasks.json`；下游消费者包括 `tools/show_rl_training_progress.py`、`zui/pages/system_overview_page.py`、`zui/services/rl_training_data_service.py`、`tools/run_rl_high_budget_training.py` 和人工长训读板。
+  - 直接影响模块：`tools/run_rl_training_from_schedule.py`。
+  - 间接受影响模块：`tools/rl_formal_batch_runner.py` 仍生产 parallel event 的 effective 值；`zservices/training/training_activity_runtime.py` 仍只负责 upsert/list/prune；UI/CLI 仍只读字段，字段不变，间接影响止于目标测试验证。
+  - 已确认不受影响：reward、observation、action、label、target、训练参数、manifest schema、incumbent registry、serving snapshot、batch latest/history 路径、child batch 合并语义、active task 发布/清理时机均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式训练结果和模型接班规则，只减少 active task 并行读板误读风险）。
+  - 不是 `bounded_responsibility_transfer`（有界职责迁移，人话：让新模块接走一段职责），因为没有新模块接管 RL 训练职责。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变订单、仓位或资金暴露），因为不改变任何交易计划、模型产物或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py tests/unit/test_run_rl_training_from_schedule.py tests/unit/zservices/test_training_activity_runtime.py && python -m pytest -q -o addopts='' tests/unit/test_run_rl_training_from_schedule.py tests/unit/zservices/test_training_activity_runtime.py tests/unit/zui/test_system_overview_periodic_workbench.py tests/unit/test_show_rl_training_progress.py"`
+  - 结果：`git diff --check -- tools/run_rl_training_from_schedule.py docs/tech_debt_governance.md` 通过。
+  - 结果：ruff 通过；pytest `52 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐下一批暂停 active task 连续编码，先复核是否还有真正降低“训练主链误读 / 产物追踪风险”的单对象；如果没有，就停止风险 3 小治理，等待新证据。
+  - 备选方案：单独小批次处理 `tests/unit/test_show_rl_training_progress.py` 既有 ruff `UP032` 格式债，但它不属于风险 3 训练主链语义治理。
+  - 停止条件：若下一候选只是让代码更整齐，但不能降低训练主链误读、读板误判或产物追踪风险，停止治理。
+
 ## invisible_mainline_scan 治理记录（2026-04-27，北京时间）
 
 - 我们想做什么
