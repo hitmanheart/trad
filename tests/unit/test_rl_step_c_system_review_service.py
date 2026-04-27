@@ -490,7 +490,40 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     )
     _write_json(
         runtime_root / "profit_path_diagnostics_last.json",
-        {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+        {
+            "summary": {"headline": "team 近窗收益=-0.0059，相对最强单 Trader 差值=-0.0334"},
+            "aggregate": {
+                "upstream_selection_loss": {
+                    "status": "ready",
+                    "loss_signal": "selection_weaker_than_equal_weight",
+                    "metric_key": "team_minus_equal_weight_total_return",
+                    "metric_value": -0.034989,
+                    "headline": "team 相对等权 total_return 差值=-0.034989；说明当前票池整体仍在吃利润。",
+                },
+                "team_gate_loss": {
+                    "status": "ready",
+                    "loss_signal": "team_gate_weaker_than_baseline",
+                    "metric_key": "team_minus_best_single_total_return",
+                    "metric_value": -0.033396,
+                    "headline": "Team Gate / 团队调权差值=-0.033396；当前窗口里更像在吃利润。",
+                },
+                "execution_constraint_loss": {
+                    "status": "ready",
+                    "loss_signal": "constraints_active",
+                    "metric_key": "total_dropped_ranked_symbol_count",
+                    "metric_value": 53,
+                    "headline": "seat / 执行约束当前冻结席位=0，被挤掉的 ranked symbol=53。",
+                },
+                "posterior_sizing_loss": {
+                    "status": "needs_execution_followup",
+                    "loss_signal": "sizing_dilution_pending_execution_evidence",
+                    "metric_key": "sizing_gap_abs_sum",
+                    "metric_value": 0.159146,
+                    "headline": "posterior / sizing 需要执行事实跟进。",
+                },
+            },
+            "results": {"loss_layer_summary": {"dominant_loss_layers": []}},
+        },
     )
     effective_review = generate_rl_step_c_system_review(
         field="effective_scores",
@@ -567,6 +600,36 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert "tries_to_delete_effective_scores" in checklist["readonly_development_stop_conditions"]
     assert "tries_to_create_second_step_d_table" in checklist["readonly_development_stop_conditions"]
     assert "create_second_step_d_table" in checklist["does_not_allow"]
+    rollback = payload["rollback_contract"]
+    assert rollback["status"] == "ready_readonly_contract"
+    assert rollback["failure_default"] == "continue_reading_formal_effective_scores"
+    assert rollback["formal_latest_policy"]["clear_latest_allowed"] is False
+    assert rollback["formal_latest_policy"]["clear_history_allowed"] is False
+    assert rollback["formal_latest_policy"]["clear_manifest_allowed"] is False
+    assert "replace_rl_incumbent" in rollback["does_not_allow"]
+    assert "overwrite_selector_registry" in rollback["does_not_allow"]
+    consumers = payload["consumer_boundary_review"]
+    assert consumers["status"] == "documented_readonly_boundaries"
+    assert consumers["boundary_rule"] == "effective_scores_rank_based_must_remain_shadow_until_release_review"
+    formal_consumers = {row["consumer"]: row for row in consumers["formal_consumers"]}
+    assert formal_consumers["rl_serving_runtime"]["current_input"] == "effective_scores"
+    assert formal_consumers["rl_serving_runtime"]["candidate_lane_mode"] == "shadow_research_only"
+    assert formal_consumers["rl_serving_runtime"]["formal_behavior_changed"] is False
+    assert "orders" in consumers["confirmed_not_affected_now"]
+    assert "reward" in consumers["confirmed_not_affected_now"]
+    profit_blocker = payload["readonly_profit_blocker_attribution"]
+    assert profit_blocker["status"] == "ready_readonly_attribution"
+    assert profit_blocker["read_only"] is True
+    assert profit_blocker["promotion_snapshot"]["decision"] == "propose_pause_and_investigate"
+    assert profit_blocker["promotion_snapshot"]["formal_capital_action_allowed"] is False
+    assert profit_blocker["attribution_readout"]["candidate_lane_blame_supported"] is False
+    assert profit_blocker["attribution_readout"]["clears_formal_release"] is False
+    assert "upstream_selection_loss" in profit_blocker["attribution_readout"]["likely_current_blockers"]
+    assert "team_gate_loss" in profit_blocker["attribution_readout"]["likely_current_blockers"]
+    assert "execution_constraint_loss" in profit_blocker["attribution_readout"]["likely_current_blockers"]
+    assert "posterior_sizing_loss_needs_execution_followup" in profit_blocker["attribution_readout"]["likely_current_blockers"]
+    assert "change_orders_or_positions" in profit_blocker["does_not_allow"]
+    assert "change_reward_observation_action_space_or_training_label" in profit_blocker["does_not_allow"]
     assert "formal_deletion" in payload["does_not_allow"]
     assert "change_orders_or_positions" in payload["does_not_allow"]
     assert (runtime_root / "tmp" / "rl_step_d_candidate_lane_evidence_last.json").exists()

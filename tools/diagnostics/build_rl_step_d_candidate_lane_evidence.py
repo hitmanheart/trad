@@ -354,6 +354,188 @@ def _build_implementation_review_checklist(
     }
 
 
+def _build_rollback_contract() -> dict[str, Any]:
+    return {
+        "status": "ready_readonly_contract",
+        "purpose": "keep_formal_effective_scores_as_fallback_until_release_review",
+        "failure_default": "continue_reading_formal_effective_scores",
+        "candidate_lane_formal_wiring": "ignored_until_explicit_release_review",
+        "formal_latest_policy": {
+            "clear_latest_allowed": False,
+            "clear_history_allowed": False,
+            "clear_manifest_allowed": False,
+            "overwrite_offline_eval_latest_allowed": False,
+            "overwrite_promotion_evidence_latest_allowed": False,
+        },
+        "protected_assets": [
+            "runtime_data/trading_plan_offline_eval_last.json",
+            "runtime_data/promotion_evidence_last.json",
+            "runtime_data/profit_path_diagnostics_last.json",
+            "runtime_data/rl_incumbent_manifest.json",
+            "selector_registry",
+        ],
+        "does_not_allow": [
+            "replace_rl_incumbent",
+            "overwrite_selector_registry",
+            "delete_effective_scores_runtime_input",
+            "clear_latest_history_or_manifest",
+            "capital_action_release",
+        ],
+        "human_read": "失败或证据不足时继续用原 effective_scores；candidate lane 只保留 shadow 审计，不清空 latest/history/manifest，不替换 RL incumbent，不覆盖 selector registry。",
+    }
+
+
+def _build_consumer_boundary_review() -> dict[str, Any]:
+    return {
+        "status": "documented_readonly_boundaries",
+        "formal_consumers": [
+            {
+                "consumer": "rl_serving_runtime",
+                "current_input": "effective_scores",
+                "candidate_lane_input": "effective_scores_rank_based",
+                "candidate_lane_mode": "shadow_research_only",
+                "formal_behavior_changed": False,
+            },
+            {
+                "consumer": "trading_plan_generation",
+                "current_input": "effective_scores",
+                "candidate_lane_input": "effective_scores_rank_based",
+                "candidate_lane_mode": "diagnostics_only",
+                "formal_behavior_changed": False,
+            },
+        ],
+        "shadow_or_research_consumers": [
+            "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json",
+            "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
+            "production_aligned_replay_last__research_step_c_effective_scores_rank_based*.json",
+        ],
+        "future_release_touchpoints": [
+            "rl_serving_adapter",
+            "trading_plan_generation_service_trader_rl_serving",
+            "formal_evidence_summary",
+            "trading_plan_brief",
+            "review_case_pack",
+        ],
+        "confirmed_not_affected_now": [
+            "orders",
+            "positions",
+            "team_gate_weights",
+            "reward",
+            "observation",
+            "action_space",
+            "training_label",
+            "selector_registry",
+        ],
+        "boundary_rule": "effective_scores_rank_based_must_remain_shadow_until_release_review",
+        "human_read": "当前正式消费者仍读原 effective_scores；effective_scores_rank_based 只给影子和研究读板，不影响订单、仓位、训练目标或正式 selector registry。",
+    }
+
+
+def _build_readonly_profit_blocker_attribution(input_root: Path) -> dict[str, Any]:
+    profit_path = input_root / "profit_path_diagnostics_last.json"
+    promotion_path = input_root / "promotion_evidence_last.json"
+    profit = _try_read_json(profit_path) or {}
+    promotion = _try_read_json(promotion_path) or {}
+
+    aggregate = profit.get("aggregate") if isinstance(profit.get("aggregate"), dict) else {}
+    recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
+    profitability_gate = (
+        promotion.get("profitability_gate")
+        if isinstance(promotion.get("profitability_gate"), dict)
+        else {}
+    )
+
+    loss_rows: list[dict[str, Any]] = []
+    for layer in [
+        "upstream_selection_loss",
+        "team_gate_loss",
+        "execution_constraint_loss",
+        "posterior_sizing_loss",
+    ]:
+        row = aggregate.get(layer) if isinstance(aggregate.get(layer), dict) else {}
+        if not row:
+            continue
+        loss_rows.append(
+            {
+                "layer": layer,
+                "status": str(row.get("status") or ""),
+                "loss_signal": str(row.get("loss_signal") or ""),
+                "metric_key": str(row.get("metric_key") or ""),
+                "metric_value": row.get("metric_value"),
+                "headline": str(row.get("headline") or ""),
+            }
+        )
+
+    ready_loss_layers = [
+        str(row.get("layer"))
+        for row in loss_rows
+        if str(row.get("status") or "") == "ready"
+    ]
+    needs_followup_layers = [
+        str(row.get("layer"))
+        for row in loss_rows
+        if str(row.get("status") or "").startswith("needs_")
+    ]
+    candidate_lane_blame_supported = False
+    likely_current_blockers = [
+        layer
+        for layer in [
+            "upstream_selection_loss",
+            "team_gate_loss",
+            "execution_constraint_loss",
+        ]
+        if layer in ready_loss_layers
+    ]
+    if "posterior_sizing_loss" in needs_followup_layers:
+        likely_current_blockers.append("posterior_sizing_loss_needs_execution_followup")
+
+    return {
+        "status": "ready_readonly_attribution" if profit or promotion else "missing_sources",
+        "read_only": True,
+        "sources": {
+            "profit_path_diagnostics": profit_path.as_posix(),
+            "promotion_evidence": promotion_path.as_posix(),
+        },
+        "promotion_snapshot": {
+            "decision": str(recommendation.get("decision") or ""),
+            "reason": str(recommendation.get("reason") or ""),
+            "blockers": [
+                str(item)
+                for item in (
+                    recommendation.get("blockers")
+                    if isinstance(recommendation.get("blockers"), list)
+                    else []
+                )
+            ],
+            "profitability_gate_status": str(profitability_gate.get("status") or ""),
+            "profitability_gate_decision_level": str(profitability_gate.get("decision_level") or ""),
+            "formal_capital_action_allowed": bool(promotion.get("formal_capital_action_allowed", False)),
+        },
+        "profit_path_snapshot": {
+            "headline": str(_get_nested(profit, "summary", "headline") or ""),
+            "loss_layers": loss_rows,
+        },
+        "attribution_readout": {
+            "candidate_lane_blame_supported": bool(candidate_lane_blame_supported),
+            "likely_current_blockers": likely_current_blockers,
+            "interpretation": (
+                "current_profit_blocker_points_to_upstream_team_gate_execution_and_posterior_followup_not_step_d_candidate_lane"
+                if likely_current_blockers
+                else "insufficient_profit_path_evidence_for_layered_attribution"
+            ),
+            "clears_formal_release": False,
+        },
+        "does_not_allow": [
+            "change_orders_or_positions",
+            "change_team_gate_weights",
+            "change_reward_observation_action_space_or_training_label",
+            "clear_promotion_evidence_blocker",
+            "formal_behavior_apply",
+        ],
+        "human_read": "当前赚钱阻断更像来自上游选股、Team Gate、执行约束和 posterior 后续执行事实，不是 Step D candidate lane 自身已经证明可正式接线；本字段只读归因，不解除正式 blocker。",
+    }
+
+
 def _manual_ack_visible(effective_review: dict[str, Any], manual_ack: dict[str, Any]) -> bool:
     item_id = rl_step_c_bounded_transfer_item_id(effective_review)
     ack_entries = manual_ack.get("ack") if isinstance(manual_ack.get("ack"), dict) else {}
@@ -385,6 +567,9 @@ def build_rl_step_d_candidate_lane_evidence(
     ranked_review = _load_ranked_symbols_review(input_root)
     manual_ack = _load_manual_ack(input_root)
     paper_feedback_context = _build_paper_feedback_research_context(input_root)
+    rollback_contract = _build_rollback_contract()
+    consumer_boundary_review = _build_consumer_boundary_review()
+    readonly_profit_blocker_attribution = _build_readonly_profit_blocker_attribution(input_root)
 
     bounded_review = (
         effective_review.get("bounded_transfer_review")
@@ -508,6 +693,9 @@ def build_rl_step_d_candidate_lane_evidence(
         "historical_production_aligned_replay": historical,
         "paper_feedback_research_context": paper_feedback_context,
         "implementation_review_checklist": implementation_review_checklist,
+        "rollback_contract": rollback_contract,
+        "consumer_boundary_review": consumer_boundary_review,
+        "readonly_profit_blocker_attribution": readonly_profit_blocker_attribution,
         "acceptance_summary": {
             "required": [
                 "candidate_lane_replay_admission_ready",

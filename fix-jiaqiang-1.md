@@ -6768,6 +6768,24 @@
     - 推荐方案（最省心）：把该 research-only 证据作为“继续推进开发”的旁证，后续只做读板解释、候选链治理、Step D 准入准备；正式资金行为继续冻结。
     - 备选方案（更强但更复杂）：再跑 3-5 个 reset archive 隔离窗口做研究汇总；代价是更耗时，且仍不能解除正式 `paper_trading_feedback_insufficient_days`。
 
+- Step D 五个允许项自主推进收口（2026-04-27，北京时间）：
+  - 我们想做什么：把用户睡前同意的五个允许项全部收进同一份 `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`，不新增第二张表。
+  - 为什么要做：对炒股赚钱来说，当前不能动真钱链路，但可以先把回滚、消费者边界和赚钱阻断归因写清楚，避免后续因为误读影子证据而删错 `effective_scores` 或误接 `effective_scores_rank_based`。
+  - 做完如何判断：证据包必须同时显示 `implementation_admission.status=blocked_formal_implementation`、`rollback_contract.failure_default=continue_reading_formal_effective_scores`、`consumer_boundary_review.boundary_rule=effective_scores_rank_based_must_remain_shadow_until_release_review`、`readonly_profit_blocker_attribution.attribution_readout.clears_formal_release=false`。
+  - 已完成项：
+    - `keep_step_d_evidence_pack_fresh`：继续刷新同一份 Step D 证据包。
+    - `maintain_research_backfill_context`：挂入 research-only paper feedback 历史补证，明确不解除正式 blocker。
+    - `prepare_rollback_contract`：新增 `rollback_contract`，失败时继续读原 `effective_scores`，不清空 latest/history/manifest，不替换 RL incumbent，不覆盖 selector registry。
+    - `document_consumer_boundaries`：新增 `consumer_boundary_review`，明确正式消费者仍读原 `effective_scores`，`effective_scores_rank_based` 只允许 shadow / research。
+    - `readonly_profit_blocker_attribution`：新增 `readonly_profit_blocker_attribution`，只读复用 `promotion_evidence_last.json` 与 `profit_path_diagnostics_last.json`，当前短板更像上游选股、Team Gate、执行约束与 posterior 执行事实跟进，不是 Step D candidate lane 已经可以正式接线。
+  - 边界：
+    - 不新增表，不新建第二套读板。
+    - 不改订单、仓位、Team Gate 权重、reward、observation、action_space、RL training label。
+    - 不清除 `paper_trading_feedback_insufficient_days`，不覆盖正式 latest。
+  - 下一步建议：
+    - 推荐方案（最省心）：今晚停在只读证据包闭环与 Docker 回归验证；明天只看证据包字段和测试结果决定是否进入“发布级评审准备”，不要直接接正式行为。
+    - 备选方案（更强但更复杂）：继续补更细的历史窗口归因，但代价是长跑耗时高，且仍不能替代正式 paper / promotion 放行。
+
 ## 9）停止条件
 
 - 若以下任一项不清晰，必须暂停，不允许边改边猜
