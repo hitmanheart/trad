@@ -69,7 +69,7 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 | --- | --- | --- | --- | --- | --- |
 | 交易计划生成入口“隐形主线”风险 | 证据链失真 / 调度入口治理 | `major_guards_complete_observing` | 已让 `invisible_mainline_scan` 输出完整 suspicious findings，并按治理车道分类；`ui_availability_probe_review_required` 已确认为只读可用性探测并改为不导入生成函数；`formal_gap_fill_review_required` 已收紧为 `formal_gap_fill_missing_only`；`training_orchestration_review_required` 已收口为 `formal_latest_plan_input_consistency_refresh_contract_governed`；`production_aligned_replay`、`long_window_compare_sandbox`、4 个 `offline_compare_evidence` 对象、`diagnostic_check_tool/check_position_sizing_auto_once` 均已完成正式根护栏或契约治理；见下方治理记录 | 暂停继续编码；提交前或读板对齐时复跑扫描 latest，确认无 `needs_owner_review`、旧 `*_review_required` 回潮 | 若入口会写正式计划、订单、仓位或官方账本，但说不清 scheduler 边界、回滚方式和 Docker 验证，暂停；若只剩已分类残留，不为清零继续编码 |
 | selector 修题与证据链复杂度过高 | 模型治理 / 赚钱证据链 / 大文件维护 | `in_progress_low_risk_zero_behavior` | 已开始单文件零行为治理；近期已处理 intervention_summary、report payload、adopt_readiness、priority_repair、持久化写入和主编排 report context 纯转发层；见下方风险 2 治理记录 | 继续只在 `tools/run_stock_selector_quality_repair.py` 内按同一职责带选择 1-3 个低风险对象；优先报告组装、摘要读板、持久化边界；不得改 CLI、schema、manifest、latest/history、正式 registry | 如果改动需要证明“更赚钱”，或影响 paired-control/adopt/recommendation_status/next_action/训练参数，说明已越过只读/零行为边界，必须停止并改为完整训练/评估治理任务 |
-| RL 正式训练主链复杂度和产物追踪风险 | 模型治理 / latest-history-manifest / 大文件维护 | `candidate_not_started` | 未开始；不建议第一刀直接动核心 runtime | 更省心第一刀是 `tools/run_rl_training_from_schedule.py` 内部 helper 或 batch 结果写入边界复核 | 如果无法回答“模型在学什么、谁生产、谁消费、失败如何回退、版本与产物如何追踪”，禁止修改训练主链 |
+| RL 正式训练主链复杂度和产物追踪风险 | 模型治理 / latest-history-manifest / 大文件维护 | `in_progress_low_risk_zero_behavior` | 已完成第一批只读审计，并开始从 `tools/run_rl_training_from_schedule.py` 的 batch 启动上下文做低风险整理；不碰核心 runtime / reward / observation / action / manifest / registry 语义 | 继续只在外壳层选择 1 个低风险对象；优先 batch 启动、active task、batch latest/history 可读性；暂不动 `zservices/training/rl_training_runtime.py` | 如果无法回答“模型在学什么、谁生产、谁消费、失败如何回退、版本与产物如何追踪”，或候选会改变 reward/observation/action/训练参数/manifest schema/registry 写入，禁止修改训练主链 |
 
 - 风险卡 2 的边界摘要
   - 当前结构：`tools/run_stock_selector_quality_repair.py` 承担 selector paired-control、adopt readiness、factor matrix、正式读板同步等职责。
@@ -222,6 +222,44 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 当前结构：`zservices/training/rl_training_runtime.py` 是 RL 正式训练 runtime，`tools/run_rl_training_from_schedule.py` 是 README 点名的 RL 正式训练主链入口。
   - 治理收益：让 RL 训练产物“谁训的、谁用、坏了回哪版、当前 latest 指哪版”更容易审计，降低训练失败后污染上一版可用模型的风险。
   - 最小验证命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py zservices/training/rl_training_runtime.py"`；若触及 runtime，必须补 `tests/zservices/training/test_rl_training_runtime_runs.py` 等训练产物测试。
+
+### 风险 3：RL schedule batch 启动上下文治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 从 `tools/run_rl_training_from_schedule.py::main.<locals>._run_one_batch` 中抽出 `_start_training_batch_runtime`，集中处理 batch `job_key`、启动时间、start receipt 与初始 batch runtime。
+- 为什么要做
+  - 对炒股赚钱来说，RL 训练批次必须能清楚回答“这轮训练什么时候开始、写到哪份 batch 结果、是否发布 active task”；如果 batch 启动和后续训练执行混在一起，后续排查失败训练或误读 latest 时更容易看错。
+- 做完如何判断有没有用
+  - `runtime_data/tmp/rl_training_batch/<batch_id>.json` 与 `runtime_data/tmp/rl_training_batch_last.json` 字段语义不变；active task 发布/清理时机不变；child batch 合并语义不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_run_one_batch` 内同时派生 `job_key`、写 start receipt、初始化 batch runtime，再继续处理 active task、parallel/serial 训练、成功/失败收口。
+  - 目标结构：`_run_one_batch` 先调用 `_start_training_batch_runtime` 获取 `job_key / batch_started_at / out_path / results / should_publish_active_training_task`，后续继续只负责训练执行与结果收口。
+  - 迁移动线：只抽取启动上下文，不改 CLI、schedule、batch latest/history 路径、active task payload 字段、child batch 合并、training runtime、reward、observation、action、manifest schema 或 registry 写入。
+
+- 影响面结论
+  - 数据源：`config/training_schedule.json`、`as_of_date`、`training_preflight`、CLI 参数、trader 列表；本轮只读/传参不变。
+  - 消费者：直接消费者是 batch result JSON、run receipt、active training task；下游消费者包括 `show_rl_training_batch_summary.py`、RL 训练总览、高预算外壳和人工交接读板。
+  - 直接影响模块：`tools/run_rl_training_from_schedule.py`。
+  - 间接受影响模块：`tests/unit/test_run_rl_training_from_schedule.py`、`tests/tools/test_rl_reward_regression_helpers.py`；字段不变，间接影响止于目标测试验证。
+  - 确认不受影响：`zservices/training/rl_training_runtime.py`、reward、observation、action、训练参数、manifest schema、incumbent registry、serving snapshot、batch latest/history 路径、child batch 合并语义均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式训练结果和模型接班规则，只减少 batch 启动路径的阅读成本）。
+  - 不是 `bounded_responsibility_transfer`（有界职责迁移，人话：让新模块接走一段职责），因为没有新模块接管 RL 训练职责。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变订单、仓位或资金暴露），因为不改变任何交易计划、模型产物或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py tests/unit/test_run_rl_training_from_schedule.py"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/unit/test_run_rl_training_from_schedule.py tests/tools/test_rl_reward_regression_helpers.py"`
+  - 结果：`git diff --check` 通过；ruff 通过；pytest `46 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+  - 备注：`tests/tools/test_rl_reward_regression_helpers.py` 当前存在既有 ruff 格式债（import 排序与多余括号），本轮未修改该文件，未把无关格式债混入风险 3 第一批治理。
+
+- 下一步建议
+  - 推荐下一批仍停留在 `tools/run_rl_training_from_schedule.py` 外壳层，可继续只读审计 `_write_batch_results` 的 latest/history 读板解释或 active task payload 组装；每批只做 1 个对象。
+  - 停止条件：若候选会改变 batch JSON 字段名/含义、active task 清理时机、child batch 合并语义、registry 写入、manifest 路径、reward、observation、action 或训练参数，停止低风险治理。
 
 ## invisible_mainline_scan 治理记录（2026-04-27，北京时间）
 

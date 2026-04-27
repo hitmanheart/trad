@@ -2055,6 +2055,52 @@ def _initialize_training_batch_runtime(
     }
 
 
+def _start_training_batch_runtime(
+    *,
+    mode: str,
+    bid: str,
+    args: argparse.Namespace,
+    traders: list[str],
+    as_of_date: str,
+    sched_path: Path,
+    auto_ymd: str,
+    training_preflight: dict[str, Any],
+) -> dict[str, Any]:
+    job_key = _derive_training_job_key(mode=str(mode))
+    batch_started_at = time.monotonic()
+    best_effort_write_run_receipt(
+        tool="run_rl_training_from_schedule",
+        kind="rl_training_batch",
+        stage="start",
+        receipt_id=bid,
+        payload=_build_batch_start_receipt_payload(
+            bid=bid,
+            mode=str(mode),
+            args=args,
+            traders=traders,
+            as_of_date=str(as_of_date),
+            sched_path=sched_path,
+            auto_ymd=str(auto_ymd or ""),
+            training_preflight=training_preflight,
+        ),
+    )
+    batch_runtime = _initialize_training_batch_runtime(
+        mode=str(mode),
+        bid=bid,
+        as_of_date=str(as_of_date),
+        args=args,
+        traders=traders,
+        training_preflight=training_preflight,
+    )
+    return {
+        "job_key": job_key,
+        "batch_started_at": batch_started_at,
+        "out_path": batch_runtime["out_path"],
+        "results": batch_runtime["results"],
+        "should_publish_active_training_task": bool(batch_runtime["should_publish_active_training_task"]),
+    }
+
+
 def _build_batch_start_receipt_payload(
     *,
     bid: str,
@@ -4032,33 +4078,18 @@ def main() -> int:
             return 2
 
         def _run_one_batch(*, mode: str, bid: str) -> dict[str, Any]:
-            job_key = _derive_training_job_key(mode=str(mode))
-            batch_started_at = time.monotonic()
-            best_effort_write_run_receipt(
-                tool="run_rl_training_from_schedule",
-                kind="rl_training_batch",
-                stage="start",
-                receipt_id=bid,
-                payload=_build_batch_start_receipt_payload(
-                    bid=bid,
-                    mode=str(mode),
-                    args=args,
-                    traders=traders,
-                    as_of_date=str(as_of_date),
-                    sched_path=sched_path,
-                    auto_ymd=str(auto_ymd or ""),
-                    training_preflight=training_preflight,
-                ),
-            )
-
-            batch_runtime = _initialize_training_batch_runtime(
+            batch_runtime = _start_training_batch_runtime(
                 mode=str(mode),
                 bid=bid,
-                as_of_date=str(as_of_date),
                 args=args,
                 traders=traders,
+                as_of_date=str(as_of_date),
+                sched_path=sched_path,
+                auto_ymd=str(auto_ymd or ""),
                 training_preflight=training_preflight,
             )
+            job_key = str(batch_runtime["job_key"])
+            batch_started_at = float(batch_runtime["batch_started_at"])
             out_path = batch_runtime["out_path"]
             results: dict[str, Any] = batch_runtime["results"]
             should_publish_active_training_task = bool(batch_runtime["should_publish_active_training_task"])
