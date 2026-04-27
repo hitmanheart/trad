@@ -322,6 +322,10 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert out["system_review_status"] == "blocked"
     assert out["apply_path"] == "readonly_or_zero_behavior"
     assert out["apply_path_status"] == "blocked_by_contract_sequence"
+    assert out["path_read"] == "readonly_shadow_blocked_no_deletion_no_transfer"
+    assert "不允许删除" in out["path_human_read"]
+    assert "bounded_transfer_review_allowed" in out["must_not_read_as"]
+    assert "rl_mainline_released" in out["must_not_read_as"]
     assert out["path_blockers"] == ["ranked_symbols_requires_explicit_contract_after_selection_scores_raw"]
     assert out["ready_for_formal_deletion"] is False
     assert "ranked_symbols_is_heavier_than_selection_scores_raw" in out["soft_warnings"]

@@ -616,6 +616,40 @@ def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidenc
         responsibility_layer_1_completion={
             "status": "complete_readonly_selector_responsibility_strict_money_split",
         },
+        rl_step_c_effective_scores_system_review={
+            "field": "effective_scores",
+            "apply_path": "bounded_responsibility_transfer",
+            "apply_path_status": "ready_for_bounded_transfer_review",
+            "ready_for_formal_deletion": False,
+            "formal_behavior_apply_allowed": False,
+            "bounded_transfer_review": {
+                "owner_module": "StockSelector effective scoring + RL post-processing diagnostics",
+                "source_of_truth": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
+                "replacement_source": "effective_scores_rank_based",
+                "replacement_policy": "rank_based_effective_score_v1",
+                "behavior_delta_scope": {
+                    "allowed_changes": [
+                        "confidence",
+                        "raw_strength",
+                        "effective_selection_score",
+                    ],
+                    "forbidden_changes": [
+                        "target_position",
+                        "action_hint",
+                        "orders",
+                        "positions",
+                        "reward",
+                        "observation",
+                        "action_space",
+                        "rl_training_label",
+                    ],
+                },
+                "manual_review_required": True,
+                "manual_review_closure_contract": {
+                    "ack_meaning": "effective_scores_bounded_transfer_review_closed_not_deletion",
+                },
+            },
+        },
     )
 
     assert out["status"] == "ready_for_selector_repair_plan_readonly"
@@ -661,6 +695,18 @@ def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidenc
     assert "final_portfolio_return" in scope["out_of_scope_hard_gates"]
     assert "team_gate_formal_weight" in scope["out_of_scope_hard_gates"]
     assert "formal_selector_money_improvement" in scope["does_not_claim"]
+    strength_review = out["strength_explanation_supplier_review"]
+    assert strength_review["status"] == "ready_for_manual_review_not_deletion"
+    assert strength_review["replacement_source"] == "effective_scores_rank_based"
+    assert strength_review["replacement_policy"] == "rank_based_effective_score_v1"
+    assert strength_review["ready_for_formal_deletion"] is False
+    assert strength_review["formal_behavior_apply_allowed"] is False
+    assert strength_review["ack_meaning"] == "effective_scores_bounded_transfer_review_closed_not_deletion"
+    assert strength_review["next_required_action"] == "manual_review_strength_explanation_supplier_only"
+    assert "confidence" in strength_review["allowed_changes"]
+    assert "orders" in strength_review["forbidden_changes"]
+    assert "effective_scores_formal_deletion_allowed" in strength_review["does_not_claim"]
+    assert "formal_selector_registry_change_allowed" in strength_review["does_not_claim"]
     assert out["top_weaknesses"][0]["weakness_type"] == "selector_money_first_negative"
     assert out["style_fit_mismatch_traders"] == ["explorer", "opportunistic"]
     assert out["formal_selector_model_change_allowed"] is False
@@ -668,6 +714,67 @@ def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidenc
     assert out["formal_selector_money_claim_allowed"] is False
     assert "no_rl_reward_observation_serving_feedback" in out["risk_bounds"]
     assert out["blockers"] == []
+
+
+def test_build_responsibility_layer_1_capability_handoff_marks_effective_scores_ack_closed_not_deletion() -> None:
+    out = build_responsibility_layer_1_capability_handoff_summary(
+        stock_selection_quality={
+            "by_trader": {"explorer": {"20d": -0.03}},
+        },
+        style_fit_shadow_report={
+            "by_trader": {"explorer": {"style_fit_bucket": "mismatch"}},
+        },
+        upstream_selection_repair_priority={
+            "selected_repair_traders": ["explorer"],
+            "top_weaknesses": [{"trader_type": "explorer", "weakness_type": "selector_money_first_negative"}],
+        },
+        responsibility_layer_1_completion={
+            "status": "complete_readonly_selector_responsibility_strict_money_split",
+        },
+        rl_step_c_effective_scores_system_review={
+            "field": "effective_scores",
+            "apply_path": "bounded_responsibility_transfer",
+            "apply_path_status": "ready_for_bounded_transfer_review",
+            "generated_at": "2026-04-26T09:00:00+00:00",
+            "ready_for_formal_deletion": False,
+            "formal_behavior_apply_allowed": False,
+            "bounded_transfer_review": {
+                "replacement_source": "effective_scores_rank_based",
+                "replacement_policy": "rank_based_effective_score_v1",
+                "behavior_delta_scope": {
+                    "allowed_changes": ["confidence", "raw_strength", "effective_selection_score"],
+                    "forbidden_changes": ["orders", "positions", "reward", "observation", "action_space"],
+                },
+                "manual_review_required": True,
+                "manual_review_closure_contract": {
+                    "ack_meaning": "effective_scores_bounded_transfer_review_closed_not_deletion",
+                },
+            },
+        },
+        manual_review_ack={
+            "version": 1,
+            "ack": {
+                "rl_step_c_bounded_transfer:effective_scores:2026-04-26T09:00:00+00:00": {
+                    "ack_at": "2026-04-26T10:00:00+00:00",
+                    "note": "reviewed strength supplier only",
+                }
+            },
+        },
+    )
+
+    strength_review = out["strength_explanation_supplier_review"]
+    assert strength_review["status"] == "manual_review_closed_not_deletion"
+    assert strength_review["manual_review_item_id"] == (
+        "rl_step_c_bounded_transfer:effective_scores:2026-04-26T09:00:00+00:00"
+    )
+    assert strength_review["manual_review_acknowledged"] is True
+    assert strength_review["manual_review_status"] == "closed_not_deletion"
+    assert strength_review["next_required_action"] == "ranked_symbols_readonly_precondition_recheck_only"
+    assert strength_review["ready_for_formal_deletion"] is False
+    assert strength_review["formal_behavior_apply_allowed"] is False
+    assert "effective_scores_formal_deletion_allowed" in strength_review["does_not_claim"]
+    assert "rl_mainline_released" in strength_review["does_not_claim"]
+    assert "人工已读闭环" in strength_review["headline"]
 
 
 def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector_pair_do_not_adopt() -> None:

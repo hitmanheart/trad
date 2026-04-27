@@ -495,8 +495,8 @@
 - 结果产物位置
   - 汇总报告：
     - `runtime_data/tmp/vector_env_compare_full_20260403/compare_summary.json`
-  - 执行脚本：
-    - `runtime_data/tmp/vector_env_compare_full_20260403/run_compare.py`
+  - 历史执行脚本：
+    - 原一次性 runner `runtime_data/tmp/vector_env_compare_full_20260403/run_compare.py` 已在 `2026-04-27` ignored 临时脚本清理中删除；复盘和后续判断以 `compare_summary.json` 为准。
 
 ### 7.7 下一轮定向诊断清单（只查真正拖慢的位置）
 

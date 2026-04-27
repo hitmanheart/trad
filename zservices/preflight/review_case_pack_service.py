@@ -964,6 +964,11 @@ def generate_review_case_pack_report(
         upstream_selection_repair_priority=upstream_selection_repair_priority_summary,
         responsibility_layer_1_completion=responsibility_layer_1_completion,
         stock_selector_factor_matrix=stock_selector_factor_matrix,
+        rl_step_c_effective_scores_system_review=rl_step_c_system_reviews.get("effective_scores"),
+        manual_review_ack=_try_read_runtime_json(
+            relative_path=Path("manual_review_ack.json"),
+            preferred_root=out_root,
+        ),
     )
     responsibility_layer_2_completion = build_responsibility_layer_2_completion_summary(
         style_fit_shadow_report=_try_read_runtime_json(

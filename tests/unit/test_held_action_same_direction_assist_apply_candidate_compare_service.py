@@ -171,6 +171,53 @@ def test_generate_compare_marks_blocked_when_promotion_recommends_pause(tmp_path
     assert out["blocking_reason"] == "promotion_recommendation_blocked"
 
 
+def test_generate_compare_softens_legacy_profitability_pause_when_gate_is_advisory(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    compare_path = tmp_path / "compare_ok.json"
+    _write_gate_inputs(runtime_root, promotion_decision="propose_pause_and_investigate")
+    promotion_path = runtime_root / "promotion_evidence_last.json"
+    promotion_payload = json.loads(promotion_path.read_text(encoding="utf-8"))
+    promotion_payload["recommendation"]["reason"] = "profitability_gate_failed"
+    promotion_payload["profitability_gate"] = {
+        "status": "fail",
+        "reason": "candidate_worse_than_equal_weight: horizons=[20]",
+        "decision_level": "advisory",
+        "attribution_status": "ready",
+        "advisory_level": "critical",
+        "release_mode_guidance": "manual_review_or_canary_only",
+        "blocks_formal_capital_action": False,
+        "blocks_readonly_diagnostics": False,
+    }
+    _write_json(promotion_path, promotion_payload)
+    _write_json(
+        compare_path,
+        {
+            "status": "ok",
+            "compare_scope": "same_direction_assist_apply_candidate",
+            "structural_contract_ok": True,
+            "mainline_semantics_ok": True,
+            "attribution_explained": True,
+            "new_execution_failures": False,
+            "new_drawdown_regression": False,
+            "new_turnover_cost_regression": False,
+            "new_dominant_loss_layers": [],
+        },
+    )
+
+    out = generate_held_action_same_direction_assist_apply_candidate_compare(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        compare_evidence_path=compare_path,
+        write=False,
+    )
+
+    assert out["system_review_status"] == "passed"
+    assert out["formal_apply_candidate_allowed"] is True
+    assert out["blocking_reason"] == ""
+    assert "promotion_recommendation_blocked" not in out["hard_blockers"]
+    assert "legacy_profitability_gate_failed_softened" in out["soft_warnings"]
+
+
 def test_generate_compare_marks_failed_when_compare_adds_new_drawdown_regression(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     compare_path = tmp_path / "compare_failed.json"

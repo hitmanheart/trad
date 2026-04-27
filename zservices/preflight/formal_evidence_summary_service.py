@@ -19,6 +19,7 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
 )
+from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
 
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY = "selector_repair_pair_materiality_v1"
@@ -132,6 +133,7 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
         "market_env_trader_weight_policy": input_root / "market_env_trader_weight_policy_last.json",
         "team_seat_budget": input_root / "team_seat_budget_last.json",
         "fix_jiaqiang_stage1_rootcause": input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        "manual_review_ack": input_root / "manual_review_ack.json",
     }
     for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
         paths[f"rl_step_c_{field}_system_review"] = (
@@ -161,6 +163,7 @@ def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, Any]:
         "market_env_trader_weight_policy": _try_read_json(paths["market_env_trader_weight_policy"]),
         "team_seat_budget": _try_read_json(paths["team_seat_budget"]),
         "rootcause": _try_read_json(paths["fix_jiaqiang_stage1_rootcause"]),
+        "manual_review_ack": _try_read_json(paths["manual_review_ack"]),
     }
     raw_inputs["rl_step_c_system_reviews_by_field"] = {
         field: _try_read_json(paths[f"rl_step_c_{field}_system_review"])
@@ -2320,6 +2323,8 @@ def build_responsibility_layer_1_capability_handoff_summary(
     upstream_selection_repair_priority: dict[str, Any] | None,
     responsibility_layer_1_completion: dict[str, Any] | None,
     stock_selector_factor_matrix: dict[str, Any] | None = None,
+    rl_step_c_effective_scores_system_review: dict[str, Any] | None = None,
+    manual_review_ack: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     quality = stock_selection_quality if isinstance(stock_selection_quality, dict) else {}
     style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
@@ -2479,12 +2484,116 @@ def build_responsibility_layer_1_capability_handoff_summary(
             else "第 1 层 selector 职责范围证据未齐：先补 stock_selection_quality、style_fit 或修题优先级读板。"
         ),
     }
+    effective_scores_review = (
+        rl_step_c_effective_scores_system_review
+        if isinstance(rl_step_c_effective_scores_system_review, dict)
+        else {}
+    )
+    bounded_transfer_review = (
+        effective_scores_review.get("bounded_transfer_review")
+        if isinstance(effective_scores_review.get("bounded_transfer_review"), dict)
+        else {}
+    )
+    behavior_delta_scope = (
+        bounded_transfer_review.get("behavior_delta_scope")
+        if isinstance(bounded_transfer_review.get("behavior_delta_scope"), dict)
+        else {}
+    )
+    effective_scores_ready_for_review = bool(
+        str(effective_scores_review.get("field") or "") == "effective_scores"
+        and str(effective_scores_review.get("apply_path") or "") == "bounded_responsibility_transfer"
+        and str(effective_scores_review.get("apply_path_status") or "") == "ready_for_bounded_transfer_review"
+        and bool(bounded_transfer_review)
+    )
+    manual_review_item_id = (
+        rl_step_c_bounded_transfer_item_id(effective_scores_review)
+        if effective_scores_ready_for_review
+        else ""
+    )
+    ack_payload = manual_review_ack if isinstance(manual_review_ack, dict) else {}
+    ack_entries = ack_payload.get("ack") if isinstance(ack_payload.get("ack"), dict) else {}
+    manual_review_acknowledged = bool(
+        manual_review_item_id
+        and isinstance(ack_entries, dict)
+        and manual_review_item_id in ack_entries
+    )
+    manual_review_status = (
+        "closed_not_deletion"
+        if manual_review_acknowledged
+        else "pending_manual_review"
+        if effective_scores_ready_for_review
+        else "missing_review_card"
+    )
+    strength_explanation_supplier_review = {
+        "scope": "layer_1_selector_strength_explanation_supplier_readonly",
+        "status": (
+            "manual_review_closed_not_deletion"
+            if manual_review_acknowledged
+            else "ready_for_manual_review_not_deletion"
+            if effective_scores_ready_for_review
+            else "missing_effective_scores_bounded_transfer_review"
+        ),
+        "source_field": "effective_scores",
+        "source_of_truth": str(
+            bounded_transfer_review.get("source_of_truth")
+            or "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
+        ),
+        "owner_module": str(bounded_transfer_review.get("owner_module") or ""),
+        "replacement_source": str(bounded_transfer_review.get("replacement_source") or ""),
+        "replacement_policy": str(bounded_transfer_review.get("replacement_policy") or ""),
+        "allowed_changes": [
+            str(item)
+            for item in (behavior_delta_scope.get("allowed_changes") or [])
+            if str(item).strip()
+        ],
+        "forbidden_changes": [
+            str(item)
+            for item in (behavior_delta_scope.get("forbidden_changes") or [])
+            if str(item).strip()
+        ],
+        "ready_for_formal_deletion": bool(effective_scores_review.get("ready_for_formal_deletion")),
+        "formal_behavior_apply_allowed": bool(effective_scores_review.get("formal_behavior_apply_allowed")),
+        "manual_review_required": bool(bounded_transfer_review.get("manual_review_required")),
+        "manual_review_item_id": manual_review_item_id,
+        "manual_review_acknowledged": bool(manual_review_acknowledged),
+        "manual_review_status": manual_review_status,
+        "ack_meaning": str(
+            (
+                bounded_transfer_review.get("manual_review_closure_contract")
+                if isinstance(bounded_transfer_review.get("manual_review_closure_contract"), dict)
+                else {}
+            ).get("ack_meaning")
+            or ""
+        ),
+        "does_not_claim": [
+            "effective_scores_formal_deletion_allowed",
+            "orders_or_positions_change_allowed",
+            "rl_reward_observation_action_space_change_allowed",
+            "formal_selector_registry_change_allowed",
+            "rl_mainline_released",
+        ],
+        "next_required_action": (
+            "ranked_symbols_readonly_precondition_recheck_only"
+            if manual_review_acknowledged
+            else "manual_review_strength_explanation_supplier_only"
+            if effective_scores_ready_for_review
+            else "build_or_refresh_effective_scores_bounded_transfer_review"
+        ),
+        "headline": (
+            "第 1 层强弱解释供货候选已完成人工已读闭环：ack 只表示 effective_scores 强弱解释供货方评审已读，不允许删除 effective_scores 或改变正式行为。"
+            if manual_review_acknowledged
+            else "第 1 层强弱解释供货候选已可人工评审：rank_based_effective_score_v1 只允许接住 confidence/raw_strength/effective_selection_score 解释层，不允许删除 effective_scores 或改变正式行为。"
+            if effective_scores_ready_for_review
+            else "第 1 层强弱解释供货候选未齐：先刷新 effective_scores 的有界职责迁移复核卡。"
+        ),
+    }
     return {
         "responsibility_layer": "layer_1_selector_upstream_candidate_quality",
         "status": "ready_for_selector_repair_plan_readonly" if ready else "in_progress",
         "apply_path": "bounded_responsibility_transfer",
         "capability_scope": "selector_candidate_quality_style_fit_repair_priority",
         "responsibility_scope_validation": responsibility_scope_validation,
+        "strength_explanation_supplier_review": strength_explanation_supplier_review,
         "script_added": False,
         "new_latest_or_history_added": False,
         "existing_evidence_sufficient_for_next_step": ready,
@@ -3962,6 +4071,8 @@ def _add_responsibility_layer_formal_summary_fields(
         upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
         responsibility_layer_1_completion=summary.get("responsibility_layer_1_completion"),
         stock_selector_factor_matrix=raw_inputs.get("stock_selector_factor_matrix"),
+        rl_step_c_effective_scores_system_review=summary.get("rl_step_c_effective_scores_system_review"),
+        manual_review_ack=raw_inputs.get("manual_review_ack"),
     )
     _add_held_action_formal_summary_fields(summary)
     summary["responsibility_layer_3_completion"] = build_responsibility_layer_3_completion_summary(

@@ -1026,6 +1026,16 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert "effective_scores_review_is_not_formal_deletion" in overview["step_c_field_matrix"][
         "misread_guardrails"
     ]
+    layer1_handoff = payload["formal_evidence_summary"]["responsibility_layer_1_capability_handoff"]
+    strength_review = layer1_handoff["strength_explanation_supplier_review"]
+    assert strength_review["status"] == "ready_for_manual_review_not_deletion"
+    assert strength_review["replacement_source"] == "effective_scores_rank_based"
+    assert strength_review["replacement_policy"] == "rank_based_effective_score_v1"
+    assert strength_review["ready_for_formal_deletion"] is False
+    assert strength_review["formal_behavior_apply_allowed"] is False
+    assert "rl_mainline_released" in strength_review["does_not_claim"]
+    assert "responsibility_layer_1_capability_handoff" in payload["prompt_bundle"]["user_prompt"]
+    assert "strength_explanation_supplier_review" in payload["prompt_bundle"]["user_prompt"]
     step_c_review = payload["formal_evidence_summary"]["rl_step_c_selection_scores_raw_system_review"]
     assert step_c_review["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_review["apply_path_status"] == "ready_for_zero_behavior_cleanup"

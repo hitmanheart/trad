@@ -161,8 +161,19 @@ def _build_compare_decision(
         hard_blockers.append("promotion_evidence_missing")
     if str(system_review_gate.get("profit_path_status") or "") != "ready":
         hard_blockers.append("profit_path_diagnostics_missing")
-    if str(system_review_gate.get("promotion_decision") or "") == "propose_pause_and_investigate":
+    promotion_pause_is_profitability_advisory = bool(
+        str(system_review_gate.get("promotion_decision") or "") == "propose_pause_and_investigate"
+        and str(system_review_gate.get("promotion_reason") or "") == "profitability_gate_failed"
+        and str(system_review_gate.get("profitability_gate_decision_level") or "") == "advisory"
+        and not bool(system_review_gate.get("profitability_blocks_formal_capital_action"))
+    )
+    if (
+        str(system_review_gate.get("promotion_decision") or "") == "propose_pause_and_investigate"
+        and not promotion_pause_is_profitability_advisory
+    ):
         hard_blockers.append("promotion_recommendation_blocked")
+    if promotion_pause_is_profitability_advisory:
+        soft_warnings.append("legacy_profitability_gate_failed_softened")
     if str(system_review_gate.get("execution_sanity_status") or "") == "fail":
         hard_blockers.append("execution_sanity_failed")
     if list(system_review_gate.get("dominant_loss_layers") or []):

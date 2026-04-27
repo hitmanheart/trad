@@ -617,6 +617,14 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert layer1_handoff["formal_selector_model_change_allowed"] is False
     assert layer1_handoff["formal_selector_registry_change_allowed"] is False
     assert layer1_handoff["formal_selector_money_claim_allowed"] is False
+    strength_review = layer1_handoff["strength_explanation_supplier_review"]
+    assert strength_review["status"] == "ready_for_manual_review_not_deletion"
+    assert strength_review["replacement_source"] == "effective_scores_rank_based"
+    assert strength_review["replacement_policy"] == "rank_based_effective_score_v1"
+    assert strength_review["ready_for_formal_deletion"] is False
+    assert strength_review["formal_behavior_apply_allowed"] is False
+    assert "orders" in strength_review["forbidden_changes"]
+    assert "effective_scores_formal_deletion_allowed" in strength_review["does_not_claim"]
     held_gate = out["governance_summary"]["held_action_same_direction_assist_gate"]
     assert held_gate["formal_apply_candidate_allowed"] is False
     assert held_gate["status"] == "await_apply_candidate_compare"
