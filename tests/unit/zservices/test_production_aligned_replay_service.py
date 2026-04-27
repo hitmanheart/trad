@@ -217,8 +217,15 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         },
     )
     monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+    monkeypatch.setattr(
+        svc,
+        "_try_build_trading_plan_generation_config_from_ssot",
+        lambda: svc.TradingPlanGenerationConfig(),
+    )
+    generate_calls: list[dict[str, Any]] = []
 
     def _fake_generate_plan(**kwargs):
+        generate_calls.append(dict(kwargs))
         out_dir = Path(str(kwargs["output_dir"]))
         for trader_type in list(kwargs["trader_types"]):
             _write_plan_file(out_dir.parent, out_dir.name, str(trader_type))
@@ -243,6 +250,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         replay_mode="rebuild_all_with_current_incumbents",
         snapshot_root=str(snapshot_root),
         generated_plan_root_base=str(generated_root),
+        readonly_candidate_shadow_field="effective_scores_rank_based",
         write_reports=False,
         write_history=False,
     )
@@ -252,6 +260,13 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert effective_plan_root.startswith(str(generated_root).replace("\\", "/"))
     assert report["results"]["backfill"]["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert report["results"]["backfill"]["generated_days"] == len(trading_days)
+    assert report["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
+    assert report["request"]["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
+    assert report["results"]["backfill"]["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
+    assert generate_calls
+    cfg = generate_calls[0]["config"]
+    assert cfg is not None
+    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "effective_scores_rank_based"
     assert len(eval_calls) == 1
     assert eval_calls[0]["plan_root"] == effective_plan_root
 

@@ -27,7 +27,11 @@ from zservices.trading.trading_plan_backfill_service import (
     plan_path_for,
     snapshot_path_for,
 )
-from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+from zservices.trading.trading_plan_generation_service import (
+    TradingPlanGenerationConfig,
+    _try_build_trading_plan_generation_config_from_ssot,
+    generate_trading_plan_for_date,
+)
 from zservices.trading.trading_plan_offline_evaluation_service import (
     generate_trading_plan_offline_evaluation_report,
 )
@@ -46,6 +50,13 @@ SUPPORTED_REPLAY_MODES = {
     "rebuild_all_with_current_incumbents",
 }
 SUPPORTED_WINDOW_SAMPLING = {"latest_only", "weekly"}
+SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS = {
+    "off",
+    "selection_scores_raw",
+    "effective_scores",
+    "effective_scores_rank_based",
+    "ranked_symbols",
+}
 DEFAULT_RUNTIME_CHANNEL = "official"
 FORMAL_TRADING_PLAN_ROOT = Path("reports/trader_plans")
 
@@ -111,6 +122,20 @@ def _normalize_horizons(horizons: list[int] | None) -> list[int]:
         seen.add(value)
         out.append(value)
     return sorted(out) or [5, 20, 60]
+
+
+def _normalize_readonly_candidate_shadow_field(raw: str | None) -> str:
+    text = str(raw or "off").strip()
+    return text if text in SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS else "off"
+
+
+def _build_replay_plan_generation_config(*, readonly_candidate_shadow_field: str) -> TradingPlanGenerationConfig | None:
+    field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
+    if field == "off":
+        return None
+    cfg = _try_build_trading_plan_generation_config_from_ssot()
+    cfg.rl_serving_readonly_candidate_shadow_field = field
+    return cfg
 
 
 def _load_trading_days(*, start_date: str, end_date: str) -> list[str]:
@@ -563,6 +588,7 @@ def _rebuild_all_plans_with_current_incumbents(
     use_resume: bool,
     started_monotonic: float,
     runtime_state: dict[str, Any],
+    readonly_candidate_shadow_field: str = "off",
 ) -> dict[str, Any]:
     files_written = 0
     days_with_missing_snapshot = 0
@@ -623,6 +649,9 @@ def _rebuild_all_plans_with_current_incumbents(
                 account_config=account_config,
                 output_dir=str(day_dir).replace("\\", "/"),
                 plan_inputs=_build_plan_inputs_for_snapshot(snapshot_path, trader_types),
+                config=_build_replay_plan_generation_config(
+                    readonly_candidate_shadow_field=readonly_candidate_shadow_field
+                ),
                 prefer_governed_output=False,
             )
             generated_days += 1
@@ -663,6 +692,9 @@ def _rebuild_all_plans_with_current_incumbents(
         "errors": int(errors),
         "generated_days": int(generated_days),
         "skipped_complete_days": int(skipped_complete_days),
+        "readonly_candidate_shadow_field": _normalize_readonly_candidate_shadow_field(
+            readonly_candidate_shadow_field
+        ),
         "facts_only": True,
     }
 
@@ -705,6 +737,7 @@ class ProductionAlignedReplayRequest:
     use_resume: bool = True
     request_source: str = "cli"
     runtime_channel: str = DEFAULT_RUNTIME_CHANNEL
+    readonly_candidate_shadow_field: str = "off"
     trace_id: str = ""
     parent_trace_id: str = ""
 
@@ -716,6 +749,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
     replay_mode = str(request.replay_mode or "historical_artifacts_only").strip().lower()
     window_sampling = str(request.window_sampling or "latest_only").strip().lower()
     runtime_channel = _normalize_runtime_channel(request.runtime_channel)
+    readonly_candidate_shadow_field = _normalize_readonly_candidate_shadow_field(
+        request.readonly_candidate_shadow_field
+    )
     runtime_paths = _resolve_runtime_paths(runtime_channel)
     runtime_status_path = runtime_paths["runtime_status"]
     lock_path = runtime_paths["lock"]
@@ -732,6 +768,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         "trace_id": trace_id,
         "parent_trace_id": str(request.parent_trace_id or "").strip(),
         "runtime_channel": runtime_channel,
+        "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
         "generated_at": _utc_now_iso(),
         "status": "ok",
         "facts_only": True,
@@ -741,6 +778,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             "horizons": list(horizons),
             "plan_root": str(base_plan_root).replace("\\", "/"),
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
+            "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
         },
         "artifacts": {
             "runtime_status": str(runtime_status_path).replace("\\", "/"),
@@ -897,6 +935,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                     use_resume=bool(request.use_resume),
                     started_monotonic=started_monotonic,
                     runtime_state=runtime_state,
+                    readonly_candidate_shadow_field=readonly_candidate_shadow_field,
                 )
         else:
             backfill_summary = _summarize_backfill_result(

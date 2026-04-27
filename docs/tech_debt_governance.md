@@ -67,7 +67,7 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 
 | 风险卡 | 风险类型 | 当前状态 | 已完成治理 | 推荐下一步 | 停止条件 |
 | --- | --- | --- | --- | --- | --- |
-| 交易计划生成入口“隐形主线”风险 | 证据链失真 / 调度入口治理 | `in_progress` | 已让 `invisible_mainline_scan` 输出完整 suspicious findings，并按治理车道分类；`ui_availability_probe_review_required` 已确认为只读可用性探测并改为不导入生成函数；`formal_gap_fill_review_required` 已收紧为 `formal_gap_fill_missing_only`；`training_orchestration_review_required` 已收口为 `formal_latest_plan_input_consistency_refresh_contract_governed`，契约写入 `PROJECT_CONTRACTS.md`；见下方治理记录 | 后续准备提交前可复跑扫描 latest，确认旧 `training_orchestration_review_required` 不再出现 | 若入口会写正式计划、订单、仓位或官方账本，但说不清 scheduler 边界、回滚方式和 Docker 验证，暂停 |
+| 交易计划生成入口“隐形主线”风险 | 证据链失真 / 调度入口治理 | `major_guards_complete_observing` | 已让 `invisible_mainline_scan` 输出完整 suspicious findings，并按治理车道分类；`ui_availability_probe_review_required` 已确认为只读可用性探测并改为不导入生成函数；`formal_gap_fill_review_required` 已收紧为 `formal_gap_fill_missing_only`；`training_orchestration_review_required` 已收口为 `formal_latest_plan_input_consistency_refresh_contract_governed`；`production_aligned_replay`、`long_window_compare_sandbox`、4 个 `offline_compare_evidence` 对象、`diagnostic_check_tool/check_position_sizing_auto_once` 均已完成正式根护栏或契约治理；见下方治理记录 | 暂停继续编码；提交前或读板对齐时复跑扫描 latest，确认无 `needs_owner_review`、旧 `*_review_required` 回潮 | 若入口会写正式计划、订单、仓位或官方账本，但说不清 scheduler 边界、回滚方式和 Docker 验证，暂停；若只剩已分类残留，不为清零继续编码 |
 | selector 修题与证据链复杂度过高 | 模型治理 / 赚钱证据链 / 大文件维护 | `candidate_not_started` | 未开始；只允许作为后续单对象治理候选 | 从 `tools/run_stock_selector_quality_repair.py` 选一个 helper 区域做零行为瘦身；不得改 CLI、schema、manifest、latest/history、正式 registry | 如果改动需要证明“更赚钱”，说明已越过只读/零行为边界，必须改为训练/评估治理任务 |
 | RL 正式训练主链复杂度和产物追踪风险 | 模型治理 / latest-history-manifest / 大文件维护 | `candidate_not_started` | 未开始；不建议第一刀直接动核心 runtime | 更省心第一刀是 `tools/run_rl_training_from_schedule.py` 内部 helper 或 batch 结果写入边界复核 | 如果无法回答“模型在学什么、谁生产、谁消费、失败如何回退、版本与产物如何追踪”，禁止修改训练主链 |
 
@@ -114,8 +114,13 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 结果：`2 passed, 1 warning`。
   - 完整扫描 latest 刷新（2026-04-27）：`runtime_data/invisible_mainline_scan_last.json` 已刷新；`summary.suspicious_by_classification.formal_latest_plan_input_consistency_refresh_contract_governed=2`，旧 `training_orchestration_review_required` 未再出现在分类汇总中。
 
+- 当前收口状态（2026-04-27 提交前读板复核）
+  - 风险 1 当前状态为 `major_guards_complete_observing`：主要护栏已完成，进入观察状态；不再为了把 suspicious findings 清零而继续编码。
+  - 提交前读板复核已刷新 `runtime_data/invisible_mainline_scan_last.json`：`total_findings=67`、`allowed_findings=32`、`suspicious_findings=35`；分类只剩 `canonical_internal_runtime_bind=14`、`diagnostic_check_tool=2`、`formal_gap_fill_missing_only=2`、`formal_latest_plan_input_consistency_refresh_contract_governed=2`、`long_window_compare_sandbox=4`、`offline_compare_evidence=9`、`production_aligned_replay=2`。
+  - 未出现 `needs_owner_review`、`ui_availability_probe_review_required`、`training_orchestration_review_required`、`formal_gap_fill_review_required`。
+
 - 下一步建议
-  - 推荐继续保持风险 1 `in_progress`，后续按单对象继续审计剩余治理车道，不要直接跳到风险 2/3。
+  - 推荐暂停风险 1 编码；后续仅在新增未归类入口、旧待审分类回潮，或用户要求提交前/读板对齐时再复核。
   - 备选方案评估：暂不建议现在把训练前刷新迁到隔离目录或正式 request 边界；当前契约已把它限制为最新窗口 preflight 刷新，贸然迁移会改变训练前输入准备行为，需另开完整影响面审计。
 
 ### `production_aligned_replay` 生成根护栏治理结果（2026-04-27，北京时间）

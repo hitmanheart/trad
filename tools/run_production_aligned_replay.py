@@ -79,6 +79,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-resume", action="store_true", help="禁用同输入低风险 resume")
     parser.add_argument("--request-source", default="cli", help="请求来源标签（如 cli/ui）")
     parser.add_argument("--runtime-channel", default="official", help="运行通道；研究任务应使用独立通道")
+    parser.add_argument(
+        "--readonly-candidate-shadow-field",
+        default="off",
+        choices=["off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"],
+        help="仅 rebuild_all_with_current_incumbents 生成隔离计划时启用 Step C 只读 shadow 字段",
+    )
     parser.add_argument("--trace-id", default="", help="本次回放追踪编号")
     parser.add_argument("--parent-trace-id", default="", help="外层任务追踪编号")
     return parser
@@ -109,6 +115,7 @@ def main() -> int:
         use_resume=not bool(args.no_resume),
         request_source=str(args.request_source),
         runtime_channel=str(args.runtime_channel),
+        readonly_candidate_shadow_field=str(args.readonly_candidate_shadow_field),
         trace_id=str(args.trace_id),
         parent_trace_id=str(args.parent_trace_id),
     )
