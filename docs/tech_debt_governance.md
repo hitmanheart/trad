@@ -218,6 +218,42 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐下一批先暂停对持久化链继续删 helper，避免破坏“派生字段更新后再写最终报告”的阅读边界。
   - 停止条件：若候选会改变 latest/history 路径、history 文件名格式、写盘顺序、paired-control retention 或 factor matrix update，停止零行为整理。
 
+### 风险 2 候选观察项：selector repair 报告字段边界与推荐状态可读性风险（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 把风险 2 当前暂不适合继续编码的线索转为候选观察项，避免为了继续治理而误删有业务含义的报告边界。
+- 为什么要做
+  - 对炒股赚钱来说，selector repair report 里的 `recommendation_status`、`next_action`、`adopt_readiness`、`factor_matrix_update` 会影响“下一轮该跑实验、观察、还是人工 adopt”；如果为瘦身误改这些边界，后续可能把不该进生产候选的 selector 当成可推进对象。
+- 做完如何判断有没有用
+  - 后续读 selector report 时，若没有出现字段误读、推荐状态争议或维护卡点，本候选保持观察；若反复出现误读，再升级为单对象治理。
+
+- 当前结构 -> 目标结构
+  - 当前结构：风险 2 已治理多层纯转发/纯包装 helper；剩余多数 helper 承担报告字段分组、推荐状态解释、adopt 阻断、factor matrix 更新或持久化顺序表达。
+  - 目标结构：保留这些有业务含义的边界；只把“未来可能造成读板误解”的点登记为候选风险，不立即编码。
+  - 迁移动线：先观察真实读板/维护反馈；确认存在误读后，再按单对象、小批次、零行为治理处理。
+
+- 影响面结论
+  - 数据源：本轮只读 `tools/run_stock_selector_quality_repair.py` 与本治理记录；不读取或刷新 runtime latest。
+  - 消费者：后续 AI、人工治理复核、selector report 读板人员；正式 selector registry、训练产物、adopt 流程不消费本条记录。
+  - 直接影响模块：`docs/tech_debt_governance.md`。
+  - 间接受影响模块：无；本轮不改代码、不改字段、不改写盘、不改调度、不改训练参数。
+  - 确认不受影响：CLI、schema、manifest、latest/history、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action`、训练参数均不受影响。
+  - 需要同步修订：仅本治理记录；无需改 README / PROJECT_CONTRACTS / 测试，因为没有新增契约或行为变化。
+
+- 本轮分类判断
+  - 当前状态：`candidate_observing`。
+  - 属于候选 `readonly_or_zero_behavior`（只读或零行为清理，人话：未来若治理，也必须不改正式信号、订单、仓位、动作提示、候选投影）。
+  - 不是正式治理完成项，因为本轮没有代码改动和 Docker 行为验证。
+
+- 升级条件
+  - selector report 实际读板时，人工或 AI 反复误解 `recommendation_status`、`next_action`、`adopt_readiness`、`factor_matrix_update` 的含义。
+  - 新增维护任务需要修改这些字段边界，且能证明单对象整理会降低误读风险。
+  - 目标验证可以限定在 `tools/run_stock_selector_quality_repair.py` 与 `tests/unit/tools/test_run_stock_selector_quality_repair.py` 的 Docker 窄验证内。
+
+- 停止条件
+  - 如果候选只是让代码更整齐，但不能降低赚钱证据误读、读板误判或维护风险，继续保持观察，不进入编码。
+  - 如果候选会改变 CLI、schema、manifest、latest/history、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action` 或训练参数，停止零行为治理，改为完整模型/训练/评估影响面审计。
+
 - 风险卡 3 的边界摘要
   - 当前结构：`zservices/training/rl_training_runtime.py` 是 RL 正式训练 runtime，`tools/run_rl_training_from_schedule.py` 是 README 点名的 RL 正式训练主链入口。
   - 治理收益：让 RL 训练产物“谁训的、谁用、坏了回哪版、当前 latest 指哪版”更容易审计，降低训练失败后污染上一版可用模型的风险。
