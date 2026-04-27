@@ -65,6 +65,8 @@ from zservices.training.training_activity_runtime import (
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
+_RL_TRAINING_BATCH_DIR = Path("runtime_data/tmp/rl_training_batch")
+_RL_TRAINING_BATCH_LAST_PATH = Path("runtime_data/tmp/rl_training_batch_last.json")
 _STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST_PATH = Path("runtime_data/stock_selection_quality_weekly_rollup_last.json")
 _ROLE_CONTRACT_SOURCE_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md"
 _NEW_STANDARD_PRECHECK_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤"
@@ -2022,7 +2024,7 @@ def _build_initial_batch_results(
         "is_stub": False,
         "execution": execution,
         "result_path": str(out_path.as_posix()),
-        "last_path": "runtime_data/tmp/rl_training_batch_last.json",
+        "last_path": str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()),
     }
 
 
@@ -2035,7 +2037,7 @@ def _initialize_training_batch_runtime(
     traders: list[str],
     training_preflight: dict[str, Any],
 ) -> dict[str, Any]:
-    out_dir = Path("runtime_data/tmp/rl_training_batch")
+    out_dir = _RL_TRAINING_BATCH_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{bid}.json"
     results = _build_initial_batch_results(
@@ -2204,14 +2206,11 @@ def _build_repeat_result_entry(
 
 
 def _write_batch_results(*, results: dict[str, Any], out_path: Path) -> None:
-    tmp = out_path.with_suffix(out_path.suffix + ".tmp")
-    tmp.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    tmp.replace(out_path)
     # Stable "last" pointer for handoff (NOTE: regression mode will overwrite it twice).
-    Path("runtime_data/tmp/rl_training_batch_last.json").write_text(
-        json.dumps(results, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
+    _write_json_atomic_and_last(
+        path=out_path,
+        payload=results,
+        last_path=_RL_TRAINING_BATCH_LAST_PATH,
     )
 
 

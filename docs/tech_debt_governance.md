@@ -261,6 +261,41 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐下一批仍停留在 `tools/run_rl_training_from_schedule.py` 外壳层，可继续只读审计 `_write_batch_results` 的 latest/history 读板解释或 active task payload 组装；每批只做 1 个对象。
   - 停止条件：若候选会改变 batch JSON 字段名/含义、active task 清理时机、child batch 合并语义、registry 写入、manifest 路径、reward、observation、action 或训练参数，停止低风险治理。
 
+### 风险 3：RL schedule batch latest/history 路径常量治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 将 `tools/run_rl_training_from_schedule.py` 中 batch history 目录与 last 指针路径收口为 `_RL_TRAINING_BATCH_DIR / _RL_TRAINING_BATCH_LAST_PATH`，并让 `_write_batch_results` 复用已有 `_write_json_atomic_and_last` 写盘 helper。
+- 为什么要做
+  - 对炒股赚钱来说，RL 批次读板必须稳定回答“这次训练结果写在哪里、最新指针读哪份”；路径硬编码分散会增加后续误改 latest/history 的风险，可能让读板误看旧批次或错批次。
+- 做完如何判断有没有用
+  - `runtime_data/tmp/rl_training_batch/<batch_id>.json` 与 `runtime_data/tmp/rl_training_batch_last.json` 路径、字段、JSON 内容语义保持不变；`show_rl_training_batch_summary.py`、promotion evidence 与 RL 训练总览仍读取同一入口；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_initialize_training_batch_runtime`、`_build_initial_batch_results`、`_write_batch_results` 分别硬编码 batch history 目录或 last 指针路径。
+  - 目标结构：batch history 目录和 last 指针路径由文件内常量统一表达；`_write_batch_results` 继续同时写 history 文件和稳定 last 指针，但复用已有 JSON atomic-and-last 写盘 helper。
+  - 迁移动线：只收口路径表达和写盘实现复用，不改 CLI、schedule、batch JSON 字段、active task、child batch 合并、training runtime、reward、observation、action、manifest schema 或 registry 写入。
+
+- 影响面结论
+  - 数据源：`config/training_schedule.json`、CLI 参数、trader 列表、训练返回结果；本轮不改读取来源。
+  - 消费者：直接消费者是 batch history JSON 与 batch last JSON；下游消费者包括 `tools/show_rl_training_batch_summary.py`、`tools/write_rl_training_handoff.py`、`zservices/trading/promotion_evidence_service.py`、RL 训练总览和人工交接读板。
+  - 直接影响模块：`tools/run_rl_training_from_schedule.py`。
+  - 间接受影响模块：`tests/unit/test_run_rl_training_from_schedule.py`、`tests/tools/test_rl_reward_regression_helpers.py`；字段和路径不变，间接影响止于目标测试验证。
+  - 确认不受影响：`zservices/training/rl_training_runtime.py`、reward、observation、action、训练参数、manifest schema、incumbent registry、serving snapshot、active task 发布/清理、child batch 合并语义均不受影响。
+  - 需要同步修订：代码与本治理记录；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式训练结果和模型接班规则，只减少 latest/history 路径误读风险）。
+  - 不是 `bounded_responsibility_transfer`（有界职责迁移，人话：让新模块接走一段职责），因为没有新模块接管 RL 训练职责。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变订单、仓位或资金暴露），因为不改变任何交易计划、模型产物或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py tests/unit/test_run_rl_training_from_schedule.py && python -m pytest -q -o addopts='' tests/unit/test_run_rl_training_from_schedule.py tests/tools/test_rl_reward_regression_helpers.py"`
+
+- 下一步建议
+  - 推荐下一批先只读审计 active task payload 组装；如果只是可读性整理，每批仍只处理 1 个对象。
+  - 停止条件：若候选会改变 active task 字段语义、清理时机、batch JSON 字段名/含义、registry 写入、manifest 路径、reward、observation、action 或训练参数，停止低风险治理。
+
 ## invisible_mainline_scan 治理记录（2026-04-27，北京时间）
 
 - 我们想做什么
