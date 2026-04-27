@@ -221,6 +221,108 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 备选方案：等 2-3 个对象护栏稳定后，再评估是否抽共享 helper；当前不建议马上抽，避免一次改 4 条 compare 链。
   - 停止条件：若下一对象存在 batch/cache 分支导致合法 compare 根是否受影响说不清，停止编码，只补只读审计记录。
 
+### `offline_compare_evidence / exit_policy_offline_compare` plan root 护栏治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 单独治理 `zservices/trading/exit_policy_offline_compare_service.py`，给 `plan_root_off/on` 增加正式根护栏。
+- 为什么要做
+  - 对炒股赚钱来说，ExitPolicy 离线对照只是研究“卖出/减仓策略是否改善收益、回撤和交易次数”的证据；如果外部参数把计划根误传成 `reports/trader_plans` 或 `runtime_data/accounting`，后续 `offline_eval / profit_path_diagnostics / account_events` 可能把研究计划误读成正式交易事实。
+- 做完如何判断有没有用
+  - 误传 `plan_root_off=reports/trader_plans` 或 `plan_root_on=runtime_data/accounting/...` 时，服务返回 `exit_policy_compare_plan_root_points_to_formal_root`，不创建目录、不进入日历和计划生成；默认 `reports/exit_policy_compare/plans_off|plans_on` 以及 batch 自动隔离根继续保留。
+
+- 当前结构 → 目标结构
+  - 当前结构：`exit_policy_offline_compare` 默认写 `reports/exit_policy_compare/...`，batch 模式会按指纹分流到 `baseline_* / batch_*` 根；`offline_eval` 调用均为 `write=False`，但 CLI / request / service 参数允许外部覆盖 plan root。
+  - 目标结构：本批只处理 `exit_policy_offline_compare` 1 个对象，在进入日历、生成计划、offline_eval 与 off-branch cache 前先拦截正式计划根和正式账本根。
+  - 迁移动线：只加 `exit_policy_offline_compare` 入口校验 helper 和单测，不改 CLI 参数、不改 request schema、不改 `OUT_LAST/OUT_BATCH_LAST/OUT_HIST_DIR`、不改 batch 指纹根和 cache 语义。
+
+- 影响面结论
+  - 数据源：请求参数 `window_end/window_ends/window_ends_file/eval_horizon_trading_days/exit_policy_horizon_days/snapshot_root/plan_root_off/plan_root_on/overwrite_plans/resume/continue_on_error`、`runtime_data/stock_selection_history`、`runtime_data/trading_plan_offline_eval_history`、`runtime_data/score_return_calibration_last.json`、本地交易日历。
+  - 消费者：直接消费者是 `runtime_data/exit_policy_offline_compare_last.json`、batch last/history、scheduler metadata、CLI/运维触发的 ExitPolicy 对照任务；间接消费者是技术债治理读板和后续人工判断 ExitPolicy 是否值得继续。
+  - 直接影响模块：`zservices/trading/exit_policy_offline_compare_service.py`、`tests/unit/zservices/test_exit_policy_offline_compare_service.py`、本治理记录。
+  - 间接受影响模块：`task_request_inbox`、scheduler handler 和 `tools/submit_exit_policy_offline_compare_request.py` 仍只透传既有字段；本轮不改协议，不改调度入口。
+  - 确认不受影响：正式 `reports/trader_plans`、官方 `runtime_data/accounting/account_events.jsonl`、正式 `trading_plan_offline_eval_last.json`、selector / RL 训练主链均不受影响；本轮只拦截危险 plan root。
+
+- 本轮分类判断
+  - 属于 `offline_compare_evidence` 车道内的 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式交易信号、订单、仓位，只加误用防线）。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为合法 compare 输出语义不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/exit_policy_offline_compare_service.py tests/unit/zservices/test_exit_policy_offline_compare_service.py tests/tools/test_exit_policy_compare_helpers.py tests/unit/zservices/jobs/test_scheduler_exit_policy_offline_compare_task.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_exit_policy_offline_compare_service.py tests/tools/test_exit_policy_compare_helpers.py tests/unit/zservices/jobs/test_scheduler_exit_policy_offline_compare_task.py"`
+  - `git diff --check`
+
+- 下一步建议
+  - 推荐继续风险 1 的下一小批：只读审计 `max_position_size_offline_compare_service.py` 或 `position_sizing_mode_offline_compare_service.py` 中 1 个对象的 plan root 覆盖风险。
+  - 备选方案：等剩余 1-2 个对象完成后，再评估是否抽共享 helper；当前仍不建议马上抽。
+  - 停止条件：若下一对象存在多根、多模式或缓存复用导致合法 compare 根是否受影响说不清，停止编码，只补只读审计记录。
+
+### `offline_compare_evidence / max_position_size_offline_compare` plan root 护栏治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 单独治理 `zservices/trading/max_position_size_offline_compare_service.py`，给 `plan_root_prefix` 增加正式根护栏。
+- 为什么要做
+  - 对炒股赚钱来说，单票仓位上限对照只是研究“上限从 10% 提到更高，是否真的提高收益而不是放大回撤”的证据；如果外部参数把前缀根误传成 `reports/trader_plans` 或 `runtime_data/accounting`，所有 `cap_*` 档位计划都可能污染正式计划或账本附近目录。
+- 做完如何判断有没有用
+  - 误传 `plan_root_prefix=reports/trader_plans` 或 `runtime_data/accounting/...` 时，服务返回 `max_position_size_compare_plan_root_prefix_points_to_formal_root`，不创建目录、不进入日历和计划生成；默认 `reports/max_position_size_compare/cap_*` 继续保留。
+
+- 当前结构 → 目标结构
+  - 当前结构：`max_position_size_offline_compare` 默认从 `plan_root_prefix` 派生多个 `cap_*` 计划根；batch 模式会预生成所有窗口和所有档位计划；CLI / request / service 参数允许外部覆盖 `plan_root_prefix`。
+  - 目标结构：本批只处理 `max_position_size_offline_compare` 1 个对象，在进入日历、batch 预生成、单窗生成、offline_eval 与 off-eval cache 前先拦截正式计划根和正式账本根。
+  - 迁移动线：只加 `max_position_size_offline_compare` 入口校验 helper 和单测，不改 CLI 参数、不改 request schema、不改 `OUT_LAST/OUT_BATCH_LAST/OUT_HIST_DIR`、不改 batch 与 cache 语义。
+
+- 影响面结论
+  - 数据源：请求参数 `window_end/window_ends/window_ends_file/eval_horizon_trading_days/snapshot_root/plan_root_prefix/position_sizes/position_sizing_mode_requested/apply_mode/overwrite_plans/resume/continue_on_error/max_trade_fraction_per_day/require_evidence`、`runtime_data/stock_selection_history`、`runtime_data/score_return_calibration_last.json`、`runtime_data/position_sizing_posterior_last.json`、本地交易日历。
+  - 消费者：直接消费者是 `runtime_data/max_position_size_offline_compare_last.json`、batch last/history、scheduler metadata、CLI/运维触发的单票仓位上限对照任务；间接消费者是技术债治理读板和后续人工判断仓位上限是否值得调整。
+  - 直接影响模块：`zservices/trading/max_position_size_offline_compare_service.py`、`tests/unit/zservices/test_max_position_size_offline_compare_service.py`、本治理记录。
+  - 间接受影响模块：`task_request_inbox`、scheduler handler 和 `tools/submit_max_position_size_offline_compare_request.py` 仍只透传既有字段；本轮不改协议，不改调度入口。
+  - 确认不受影响：正式 `reports/trader_plans`、官方 `runtime_data/accounting/account_events.jsonl`、正式 `trading_plan_offline_eval_last.json`、selector / RL 训练主链均不受影响；本轮只拦截危险 plan root prefix。
+
+- 本轮分类判断
+  - 属于 `offline_compare_evidence` 车道内的 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式交易信号、订单、仓位，只加误用防线）。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为合法 compare 输出语义不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/max_position_size_offline_compare_service.py tests/unit/zservices/test_max_position_size_offline_compare_service.py tests/tools/test_max_position_size_compare_helpers.py tests/unit/zservices/jobs/test_scheduler_max_position_size_offline_compare_task.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_max_position_size_offline_compare_service.py tests/tools/test_max_position_size_compare_helpers.py tests/unit/zservices/jobs/test_scheduler_max_position_size_offline_compare_task.py"`
+  - `git diff --check`
+
+- 下一步建议
+  - 推荐继续风险 1 的下一小批：只读审计剩余 `position_sizing_mode_offline_compare_service.py`，确认它的 `plan_root_a/b` 或 batch 分支是否同样需要护栏。
+  - 备选方案：完成剩余对象后再评估共享 helper；当前仍不建议为了整齐提前抽象。
+  - 停止条件：若剩余对象的合法输出根、cache 复用或正式消费者影响说不清，停止编码，只补审计记录。
+
+### `offline_compare_evidence / position_sizing_mode_offline_compare` plan root 护栏治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 单独治理 `zservices/trading/position_sizing_mode_offline_compare_service.py`，给 `plan_root_a/b` 增加正式根护栏。
+- 为什么要做
+  - 对炒股赚钱来说，仓位模式 A/B 对照只是研究 `kelly_cap_only` 和 `bayes_kelly` 哪个更稳、更赚钱的证据；如果外部参数把 A/B 计划根误传成 `reports/trader_plans` 或 `runtime_data/accounting`，后续赚钱诊断可能把研究计划误当成正式交易事实。
+- 做完如何判断有没有用
+  - 误传 `plan_root_a=reports/trader_plans` 或 `plan_root_b=runtime_data/accounting/...` 时，服务返回 `position_sizing_mode_compare_plan_root_points_to_formal_root`，不创建目录、不进入日历和计划生成；默认 `reports/position_sizing_mode_compare/plans_a|plans_b` 继续保留。
+
+- 当前结构 → 目标结构
+  - 当前结构：`position_sizing_mode_offline_compare` 默认写 `reports/position_sizing_mode_compare/plans_a|plans_b`，batch 模式会预生成 A/B 两套重叠窗口计划；CLI / request / service 参数允许外部覆盖 `plan_root_a/b`。
+  - 目标结构：本批只处理 `position_sizing_mode_offline_compare` 1 个对象，在进入日历、batch 预生成、单窗生成、offline_eval 与 off-eval cache 前先拦截正式计划根和正式账本根。
+  - 迁移动线：只加 `position_sizing_mode_offline_compare` 入口校验 helper 和单测，不改 CLI 参数、不改 request schema、不改 `OUT_LAST/OUT_BATCH_LAST/OUT_HIST_DIR`、不改 batch 与 cache 语义。
+
+- 影响面结论
+  - 数据源：请求参数 `window_end/window_ends/window_ends_file/eval_horizon_trading_days/snapshot_root/plan_root_a/plan_root_b/mode_a/mode_b/apply_mode/overwrite_plans/resume/continue_on_error/max_trade_fraction_per_day/require_evidence`、`runtime_data/stock_selection_history`、`runtime_data/score_return_calibration_last.json`、`runtime_data/position_sizing_posterior_last.json`、本地交易日历。
+  - 消费者：直接消费者是 `runtime_data/position_sizing_mode_offline_compare_last.json`、batch last/history、scheduler metadata、CLI/运维触发的仓位模式对照任务；间接消费者是 weekly governance review、position sizing rootcause 工具和后续人工判断 `bayes_kelly` 是否值得推进。
+  - 直接影响模块：`zservices/trading/position_sizing_mode_offline_compare_service.py`、`tests/unit/zservices/test_position_sizing_mode_offline_compare_service.py`、本治理记录。
+  - 间接受影响模块：`task_request_inbox`、scheduler handler、`tools/submit_position_sizing_mode_offline_compare_request.py`、`tools/diagnostics/position_sizing_rootcause_report.py` 仍按既有字段读写；本轮不改协议，不改调度入口。
+  - 确认不受影响：正式 `reports/trader_plans`、官方 `runtime_data/accounting/account_events.jsonl`、正式 `trading_plan_offline_eval_last.json`、selector / RL 训练主链均不受影响；本轮只拦截危险 plan root。
+
+- 本轮分类判断
+  - 属于 `offline_compare_evidence` 车道内的 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式交易信号、订单、仓位，只加误用防线）。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为合法 compare 输出语义不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/position_sizing_mode_offline_compare_service.py tests/unit/zservices/test_position_sizing_mode_offline_compare_service.py tests/unit/zservices/jobs/test_scheduler_position_sizing_mode_offline_compare_task.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_position_sizing_mode_offline_compare_service.py tests/unit/zservices/jobs/test_scheduler_position_sizing_mode_offline_compare_task.py"`
+  - `git diff --check`
+
+- 下一步建议
+  - 推荐短暂停在风险 1 的 offline_compare 护栏批次，先做一次只读总复核：确认 4 个 offline_compare 对象的护栏状态、剩余 suspicious_findings 是否仍需要单对象治理。
+  - 备选方案：若继续编码，先只读审计 `diagnostic_check_tool` 车道里的 `tools/checks/check_position_sizing_auto_once.py`，不要直接改。
+  - 停止条件：若下一步需要刷新 `runtime_data/invisible_mainline_scan_last.json`，必须等准备提交或用户明确要求对齐读板；普通开发节奏不刷新 runtime latest。
+
 ### `training_orchestration_review_required` 复核结果（2026-04-27，北京时间）
 
 - 我们想做什么

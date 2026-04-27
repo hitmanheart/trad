@@ -380,6 +380,18 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert recheck["effective_scores_review_closure"]["manual_review_acknowledged"] is False
     assert recheck["deletion_allowed_after_precondition_recheck"] is False
     assert recheck["next_required_action"] == "keep_ranked_symbols_readonly_blocked"
+    closure_readout = blocking_review["readonly_closure_readout"]
+    assert closure_readout["status"] == "pending_readonly_closure_keep_blocked"
+    assert closure_readout["effective_scores_closure_visible"] is False
+    assert closure_readout["candidate_order_integrity_complete"] is True
+    assert closure_readout["readonly_evidence_complete"] is True
+    assert closure_readout["ranked_symbols_final_status"] == "blocked_readonly_shadow_only"
+    assert closure_readout["deletion_allowed_after_readonly_closure"] is False
+    assert closure_readout["bounded_transfer_review_allowed_after_readonly_closure"] is False
+    assert closure_readout["formal_behavior_apply_allowed_after_readonly_closure"] is False
+    assert closure_readout["rl_mainline_burden_reduction_done"] is False
+    assert closure_readout["next_allowed_work"] == "keep_ranked_symbols_readonly_precondition_recheck"
+    assert "ranked_symbols_deletion_allowed" in closure_readout["must_not_read_as"]
     integrity = blocking_review["candidate_order_integrity_review"]
     assert integrity["status"] == "complete_readonly_integrity_not_deletion"
     assert integrity["scope"] == "ranked_symbols_candidate_order_only"
@@ -508,6 +520,18 @@ def test_generate_rl_step_c_system_review_reads_effective_scores_ack_for_ranked_
     assert recheck["formal_behavior_apply_allowed_after_precondition_recheck"] is False
     assert recheck["next_required_action"] == "keep_ranked_symbols_readonly_blocked"
     assert "仍只允许只读前置复核" in recheck["headline"]
+    closure_readout = blocking_review["readonly_closure_readout"]
+    assert closure_readout["status"] == "complete_readonly_closure_keep_blocked"
+    assert closure_readout["effective_scores_closure_visible"] is True
+    assert closure_readout["candidate_order_integrity_complete"] is True
+    assert closure_readout["readonly_evidence_complete"] is True
+    assert closure_readout["ranked_symbols_final_status"] == "blocked_readonly_shadow_only"
+    assert closure_readout["deletion_allowed_after_readonly_closure"] is False
+    assert closure_readout["bounded_transfer_review_allowed_after_readonly_closure"] is False
+    assert closure_readout["formal_behavior_apply_allowed_after_readonly_closure"] is False
+    assert closure_readout["rl_mainline_burden_reduction_done"] is False
+    assert closure_readout["next_allowed_work"] == "stop_current_readonly_closure_no_deletion"
+    assert "rl_mainline_released" in closure_readout["must_not_read_as"]
     completeness = blocking_review["readonly_evidence_completeness_review"]
     assert completeness["effective_scores_review_closure_status"] == "closed_not_deletion"
     assert blocking_review["deletion_allowed"] is False

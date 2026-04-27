@@ -175,6 +175,38 @@ def _snapshot_path_for(snapshot_root: Path, *, day: str) -> Path:
     return snapshot_root / f"{str(day)}_stock_selection_by_trader.json"
 
 
+def _is_path_equal_or_under(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_position_sizing_mode_compare_plan_roots(*, plan_root_a: Path, plan_root_b: Path) -> dict[str, Any]:
+    protected_roots = {
+        "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
+        "formal_accounting_root": Path("runtime_data/accounting").resolve(),
+    }
+    for param_name, plan_root in {
+        "plan_root_a": plan_root_a.resolve(),
+        "plan_root_b": plan_root_b.resolve(),
+    }.items():
+        for root_name, root in protected_roots.items():
+            if _is_path_equal_or_under(plan_root, root):
+                return {
+                    "ok": False,
+                    "status": "error",
+                    "reason": "position_sizing_mode_compare_plan_root_points_to_formal_root",
+                    "parameter": param_name,
+                    "protected_root": root_name,
+                    "plan_root": str(plan_root).replace("\\", "/"),
+                    "formal_root": str(root).replace("\\", "/"),
+                    "facts_only": True,
+                }
+    return {"ok": True, "facts_only": True}
+
+
 def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
     res = rep.get("results") if isinstance(rep.get("results"), dict) else {}
     blk = res.get(trader_key) if isinstance(res.get(trader_key), dict) else {}
@@ -595,6 +627,21 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
     window_ends = _parse_window_ends(args)
     if not window_ends:
         raise RuntimeError("window_ends_empty")
+
+    root_validation = _validate_position_sizing_mode_compare_plan_roots(
+        plan_root_a=Path(str(args.plan_root_a)),
+        plan_root_b=Path(str(args.plan_root_b)),
+    )
+    if root_validation.get("ok") is not True:
+        return {
+            "schema_version": 1,
+            "run_id": "",
+            "generated_at": _utc_now_iso(),
+            "status": "error",
+            "reason": root_validation.get("reason"),
+            "error": root_validation,
+            "facts_only": True,
+        }
 
     fp_sha12, fp_obj = _inputs_fingerprint_sha1_12(args=args)
     off_eval_cache_key_a = {

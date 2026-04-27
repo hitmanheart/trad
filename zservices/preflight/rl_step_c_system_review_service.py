@@ -683,6 +683,12 @@ def _build_ranked_symbols_blocking_review(
         if effective_scores_closure_visible
         else "pending_or_missing_keep_blocked"
     )
+    readonly_closure_complete = bool(
+        effective_scores_closure_visible
+        and candidate_order_integrity_complete
+        and projection_stable
+        and no_unexpected_difference
+    )
     return {
         "status": "blocked_readonly_shadow_only",
         "summary": (
@@ -735,6 +741,37 @@ def _build_ranked_symbols_blocking_review(
                 "effective_scores 已完成人工已读闭环；ranked_symbols 仍只允许只读前置复核，不允许删除或迁移。"
                 if bool(effective_scores_closure.get("manual_review_acknowledged"))
                 else "effective_scores 人工已读闭环尚未完成；ranked_symbols 继续只读阻断。"
+            ),
+        },
+        "readonly_closure_readout": {
+            "status": (
+                "complete_readonly_closure_keep_blocked"
+                if readonly_closure_complete
+                else "pending_readonly_closure_keep_blocked"
+            ),
+            "effective_scores_closure_visible": effective_scores_closure_visible,
+            "candidate_order_integrity_complete": candidate_order_integrity_complete,
+            "readonly_evidence_complete": bool(projection_stable and no_unexpected_difference),
+            "ranked_symbols_final_status": "blocked_readonly_shadow_only",
+            "deletion_allowed_after_readonly_closure": False,
+            "bounded_transfer_review_allowed_after_readonly_closure": False,
+            "formal_behavior_apply_allowed_after_readonly_closure": False,
+            "rl_mainline_burden_reduction_done": False,
+            "next_allowed_work": (
+                "stop_current_readonly_closure_no_deletion"
+                if readonly_closure_complete
+                else "keep_ranked_symbols_readonly_precondition_recheck"
+            ),
+            "must_not_read_as": [
+                "ranked_symbols_deletion_allowed",
+                "bounded_transfer_review_allowed",
+                "formal_behavior_change_allowed",
+                "rl_mainline_released",
+            ],
+            "headline": (
+                "ranked_symbols 只读前置复核已收口：前置已可见、候选顺序证据齐，但仍保持阻断，不允许删除或迁移。"
+                if readonly_closure_complete
+                else "ranked_symbols 只读前置复核尚未收口：继续保持阻断，不允许删除或迁移。"
             ),
         },
         "candidate_order_integrity_review": {

@@ -33,8 +33,9 @@ from zservices.trading.trading_plan_generation_service import (
     _build_trading_plan_generation_config_with_overrides,
     generate_trading_plan_for_date,
 )
-from zservices.trading.trading_plan_offline_evaluation_service import generate_trading_plan_offline_evaluation_report
-
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    generate_trading_plan_offline_evaluation_report,
+)
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "exit_policy_offline_compare_last.json"
@@ -95,6 +96,38 @@ def _plan_path_for(plan_root: Path, *, day: str) -> Path:
 
 def _snapshot_path_for(snapshot_root: Path, *, day: str) -> Path:
     return snapshot_root / f"{str(day)}_stock_selection_by_trader.json"
+
+
+def _is_path_equal_or_under(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_exit_policy_compare_plan_roots(*, plan_root_off: Path, plan_root_on: Path) -> dict[str, Any]:
+    protected_roots = {
+        "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
+        "formal_accounting_root": Path("runtime_data/accounting").resolve(),
+    }
+    for param_name, plan_root in {
+        "plan_root_off": plan_root_off.resolve(),
+        "plan_root_on": plan_root_on.resolve(),
+    }.items():
+        for root_name, root in protected_roots.items():
+            if _is_path_equal_or_under(plan_root, root):
+                return {
+                    "ok": False,
+                    "status": "error",
+                    "reason": "exit_policy_compare_plan_root_points_to_formal_root",
+                    "parameter": param_name,
+                    "protected_root": root_name,
+                    "plan_root": str(plan_root).replace("\\", "/"),
+                    "formal_root": str(root).replace("\\", "/"),
+                    "facts_only": True,
+                }
+    return {"ok": True, "facts_only": True}
 
 
 def _extract_metrics(off: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
@@ -260,7 +293,7 @@ def _parse_window_ends(args: argparse.Namespace) -> list[str]:
     if getattr(args, "window_end", None):
         return [str(args.window_end).strip()]
     if getattr(args, "window_ends", None):
-        we = getattr(args, "window_ends")
+        we = args.window_ends
         if isinstance(we, list):
             raw = " ".join(str(x) for x in we if str(x).strip())
         else:
@@ -752,6 +785,20 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
 
     plan_root_off = Path(plan_root_off_s)
     plan_root_on = Path(plan_root_on_s)
+    root_validation = _validate_exit_policy_compare_plan_roots(
+        plan_root_off=plan_root_off,
+        plan_root_on=plan_root_on,
+    )
+    if root_validation.get("ok") is not True:
+        return {
+            "schema_version": 1,
+            "run_id": "",
+            "generated_at": _utc_now_iso(),
+            "status": "error",
+            "reason": root_validation.get("reason"),
+            "error": root_validation,
+            "facts_only": True,
+        }
     off_eval_cache_key["plan_root_off"] = str(plan_root_off).replace("\\", "/")
 
     items: list[dict[str, Any]] = []

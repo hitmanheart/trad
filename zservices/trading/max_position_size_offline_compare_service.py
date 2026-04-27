@@ -188,6 +188,35 @@ def _build_plan_root(plan_root_prefix: Path, *, position_size: float) -> Path:
     return plan_root_prefix / f"cap_{_position_size_tag(position_size)}"
 
 
+def _is_path_equal_or_under(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_max_position_size_compare_plan_root_prefix(*, plan_root_prefix: Path) -> dict[str, Any]:
+    protected_roots = {
+        "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
+        "formal_accounting_root": Path("runtime_data/accounting").resolve(),
+    }
+    resolved_prefix = plan_root_prefix.resolve()
+    for root_name, root in protected_roots.items():
+        if _is_path_equal_or_under(resolved_prefix, root):
+            return {
+                "ok": False,
+                "status": "error",
+                "reason": "max_position_size_compare_plan_root_prefix_points_to_formal_root",
+                "parameter": "plan_root_prefix",
+                "protected_root": root_name,
+                "plan_root_prefix": str(resolved_prefix).replace("\\", "/"),
+                "formal_root": str(root).replace("\\", "/"),
+                "facts_only": True,
+            }
+    return {"ok": True, "facts_only": True}
+
+
 def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
     res = rep.get("results") if isinstance(rep.get("results"), dict) else {}
     blk = res.get(trader_key) if isinstance(res.get(trader_key), dict) else {}
@@ -600,7 +629,7 @@ def _run_one(
         plan_effects_by_position_size[label] = _summarize_plan_effects_on_day(_plan_path_for(plan_root, day=str(window_end)))
 
     baseline_metrics = dict(metrics_by_position_size.get(baseline_label) or {})
-    for label, metrics in metrics_by_position_size.items():
+    for _label, metrics in metrics_by_position_size.items():
         metrics["delta_vs_baseline"] = {
             "total_return": _delta(baseline_metrics.get("total_return"), metrics.get("total_return")),
             "max_drawdown": _delta(baseline_metrics.get("max_drawdown"), metrics.get("max_drawdown")),
@@ -780,6 +809,20 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
     window_ends = _parse_window_ends(args)
     if not window_ends:
         raise RuntimeError("window_ends_empty")
+
+    root_validation = _validate_max_position_size_compare_plan_root_prefix(
+        plan_root_prefix=Path(str(args.plan_root_prefix)),
+    )
+    if root_validation.get("ok") is not True:
+        return {
+            "schema_version": 1,
+            "run_id": "",
+            "generated_at": _utc_now_iso(),
+            "status": "error",
+            "reason": root_validation.get("reason"),
+            "error": root_validation,
+            "facts_only": True,
+        }
 
     position_sizes = _parse_position_sizes(getattr(args, "position_sizes", None))
     fp_sha12, fp_obj = _inputs_fingerprint_sha1_12(args=args)
