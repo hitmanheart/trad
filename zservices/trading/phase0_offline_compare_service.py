@@ -88,6 +88,38 @@ def _snapshot_path_for(snapshot_root: Path, *, day: str) -> Path:
     return snapshot_root / f"{str(day)}_stock_selection_by_trader.json"
 
 
+def _is_path_equal_or_under(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_phase0_compare_plan_roots(*, plan_root_off: Path, plan_root_on: Path) -> dict[str, Any]:
+    protected_roots = {
+        "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
+        "formal_accounting_root": Path("runtime_data/accounting").resolve(),
+    }
+    for param_name, plan_root in {
+        "plan_root_off": plan_root_off.resolve(),
+        "plan_root_on": plan_root_on.resolve(),
+    }.items():
+        for root_name, root in protected_roots.items():
+            if _is_path_equal_or_under(plan_root, root):
+                return {
+                    "ok": False,
+                    "status": "error",
+                    "reason": "phase0_compare_plan_root_points_to_formal_root",
+                    "parameter": param_name,
+                    "protected_root": root_name,
+                    "plan_root": str(plan_root).replace("\\", "/"),
+                    "formal_root": str(root).replace("\\", "/"),
+                    "facts_only": True,
+                }
+    return {"ok": True, "facts_only": True}
+
+
 def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
     res = rep.get("results") if isinstance(rep.get("results"), dict) else {}
     blk = res.get(trader_key) if isinstance(res.get(trader_key), dict) else {}
@@ -228,6 +260,20 @@ def generate_phase0_offline_compare_report(
     snapshot_root = Path(str(args.snapshot_root))
     plan_root_off = Path(str(args.plan_root_off))
     plan_root_on = Path(str(args.plan_root_on))
+    root_validation = _validate_phase0_compare_plan_roots(
+        plan_root_off=plan_root_off,
+        plan_root_on=plan_root_on,
+    )
+    if root_validation.get("ok") is not True:
+        return {
+            "schema_version": 1,
+            "run_id": "",
+            "generated_at": _utc_now_iso(),
+            "status": "error",
+            "reason": root_validation.get("reason"),
+            "error": root_validation,
+            "facts_only": True,
+        }
 
     # Resolve window days.
     from datetime import timedelta  # keep header small

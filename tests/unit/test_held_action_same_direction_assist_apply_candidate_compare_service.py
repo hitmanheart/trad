@@ -216,6 +216,15 @@ def test_generate_compare_softens_legacy_profitability_pause_when_gate_is_adviso
     assert out["blocking_reason"] == ""
     assert "promotion_recommendation_blocked" not in out["hard_blockers"]
     assert "legacy_profitability_gate_failed_softened" in out["soft_warnings"]
+    soft_gate = out["soft_gate_readout"]
+    assert soft_gate["scope"] == "h2_apply_candidate_profitability_advisory_only"
+    assert soft_gate["promotion_pause_is_profitability_advisory"] is True
+    assert soft_gate["profitability_gate_decision_level"] == "advisory"
+    assert soft_gate["profitability_gate_advisory_level"] == "critical"
+    assert soft_gate["profitability_gate_release_mode_guidance"] == "manual_review_or_canary_only"
+    assert soft_gate["blocks_h2_apply_candidate_by_itself"] is False
+    assert soft_gate["blocks_layer_2_current_phase_readonly_completion"] is False
+    assert "promotion_recommendation_blocked" in soft_gate["must_not_read_as"]
 
 
 def test_generate_compare_marks_failed_when_compare_adds_new_drawdown_regression(tmp_path: Path) -> None:

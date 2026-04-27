@@ -256,6 +256,24 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert eval_calls[0]["plan_root"] == effective_plan_root
 
 
+def test_production_aligned_replay_rebuild_all_rejects_formal_generated_plan_root() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-07",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        generated_plan_root_base="reports/trader_plans",
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "generated_plan_root_base_points_to_formal_trading_plan_root"
+    assert report["results"]["generated_plan_root_guard"]["status"] == "blocked"
+
+
 def test_production_aligned_replay_prepare_only_stops_after_plan_artifacts(
     tmp_path: Path,
     monkeypatch,
@@ -420,7 +438,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
     account_config = captured[0]["account_config"]
     assert isinstance(account_config, dict)
     assert float(account_config["available_cash"]) == 88000.0
-    assert str(((account_config.get("seat_ledger") or {}).get("path") or "")).endswith(
+    assert str((account_config.get("seat_ledger") or {}).get("path") or "").endswith(
         "runtime_data/accounting/seat_ledger_history/2026-01-05_seat_ledger.json"
     )
     assert report["results"]["backfill"]["days_with_missing_account_snapshot"] == 0

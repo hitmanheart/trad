@@ -235,6 +235,22 @@ def _build_compare_decision(
         "compare_failures": compare_failures,
         "pending_reasons": pending_reasons,
         "soft_warnings": soft_warnings,
+        "soft_gate_readout": {
+            "scope": "h2_apply_candidate_profitability_advisory_only",
+            "promotion_pause_is_profitability_advisory": bool(promotion_pause_is_profitability_advisory),
+            "profitability_gate_decision_level": str(system_review_gate.get("profitability_gate_decision_level") or ""),
+            "profitability_gate_advisory_level": str(system_review_gate.get("profitability_gate_advisory_level") or ""),
+            "profitability_gate_release_mode_guidance": str(
+                system_review_gate.get("profitability_gate_release_mode_guidance") or ""
+            ),
+            "blocks_h2_apply_candidate_by_itself": False,
+            "blocks_layer_2_current_phase_readonly_completion": False,
+            "must_not_read_as": [
+                "promotion_recommendation_blocked",
+                "formal_held_main_decision_allowed",
+                "h3_independent_override_allowed",
+            ],
+        },
         "compare_payload": compare_info,
     }
 
@@ -369,6 +385,7 @@ def generate_held_action_same_direction_assist_apply_candidate_compare(
         "compare_failures": list(decision.get("compare_failures") or []),
         "pending_reasons": list(decision.get("pending_reasons") or []),
         "soft_warnings": list(decision.get("soft_warnings") or []),
+        "soft_gate_readout": dict(decision.get("soft_gate_readout") or {}),
         "gate_snapshot": gate,
         "current_gate_readout": held_summary,
         "candidate_compare": dict(decision.get("compare_payload") or {}),

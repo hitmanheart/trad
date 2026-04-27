@@ -4,7 +4,6 @@ import json
 from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from zui.pages.trading_plan_page import TradingPlanPage
@@ -27,6 +26,17 @@ def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
     page = TradingPlanPage()
     assert not hasattr(page, "_generate_trading_signals")
     assert not hasattr(page, "_generate_trading_plan")
+
+
+def test_trading_plan_page_availability_probe_does_not_import_generator() -> None:
+    """UI availability probe must not touch the plan-generation function."""
+
+    page = TradingPlanPage()
+
+    with patch("zui.pages.trading_plan_page.importlib.util.find_spec", return_value=object()) as mock_find:
+        assert page._check_services_availability() is True
+
+    mock_find.assert_called_once_with("zservices.trading.trading_plan_generation_service")
 
 
 def _make_price_frame(*, start: float, returns: list[float]) -> object:

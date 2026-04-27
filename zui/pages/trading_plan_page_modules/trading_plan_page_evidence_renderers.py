@@ -2195,6 +2195,75 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
     }
 
 
+def _build_h2_soft_gate_ui_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
+    payload = full_plan if isinstance(full_plan, dict) else {}
+    gate = (
+        payload.get("held_action_same_direction_assist_gate")
+        if isinstance(payload.get("held_action_same_direction_assist_gate"), dict)
+        else {}
+    )
+    compare = (
+        payload.get("held_action_same_direction_assist_apply_candidate_compare")
+        if isinstance(payload.get("held_action_same_direction_assist_apply_candidate_compare"), dict)
+        else {}
+    )
+    gate_soft = gate.get("soft_gate_readout") if isinstance(gate.get("soft_gate_readout"), dict) else {}
+    compare_soft = compare.get("soft_gate_readout") if isinstance(compare.get("soft_gate_readout"), dict) else {}
+    if not gate_soft and not compare_soft:
+        return None
+
+    gate_blocks_readonly = bool(gate_soft.get("blocks_h2_readonly_assist_evidence"))
+    gate_blocks_completion = bool(gate_soft.get("blocks_layer_2_current_phase_readonly_completion"))
+    compare_blocks_apply = bool(compare_soft.get("blocks_h2_apply_candidate_by_itself"))
+    compare_blocks_completion = bool(compare_soft.get("blocks_layer_2_current_phase_readonly_completion"))
+    advisory_level = str(
+        gate_soft.get("profitability_gate_advisory_level")
+        or compare_soft.get("profitability_gate_advisory_level")
+        or ""
+    )
+    decision_level = str(
+        gate_soft.get("profitability_gate_decision_level")
+        or compare_soft.get("profitability_gate_decision_level")
+        or ""
+    )
+    release_mode = str(
+        gate_soft.get("release_mode_guidance")
+        or compare_soft.get("profitability_gate_release_mode_guidance")
+        or ""
+    )
+    return {
+        "headline": (
+            "H2 赚钱门禁当前按软提醒展示：提醒谨慎观察，不等于 H2 只读辅助失败。"
+            if not gate_blocks_readonly and not gate_blocks_completion and not compare_blocks_apply and not compare_blocks_completion
+            else "H2 赚钱门禁存在需要人工复核的限制，请先看 gate 明细。"
+        ),
+        "rows": [
+            {
+                "位置": "H2 总 gate",
+                "软门禁等级": advisory_level or "未声明",
+                "decision_level": decision_level or "未声明",
+                "发布建议": release_mode or "未声明",
+                "阻断只读证据": "否" if not gate_blocks_readonly else "是",
+                "阻断当前阶段完成": "否" if not gate_blocks_completion else "是",
+            },
+            {
+                "位置": "H2 compare",
+                "软门禁等级": str(compare_soft.get("profitability_gate_advisory_level") or advisory_level or "未声明"),
+                "decision_level": str(compare_soft.get("profitability_gate_decision_level") or decision_level or "未声明"),
+                "发布建议": str(compare_soft.get("profitability_gate_release_mode_guidance") or release_mode or "未声明"),
+                "阻断自动接线": "否" if not compare_blocks_apply else "是",
+                "阻断当前阶段完成": "否" if not compare_blocks_completion else "是",
+            },
+        ],
+        "must_not_read_as": sorted(
+            set(
+                [str(item or "") for item in (gate_soft.get("must_not_read_as") or []) if str(item or "")]
+                + [str(item or "") for item in (compare_soft.get("must_not_read_as") or []) if str(item or "")]
+            )
+        ),
+    }
+
+
 def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tuple[str, ...]) -> None:
     """渲染证据字段(只读展示, 不参与交易语义生成)。
 
@@ -2226,6 +2295,18 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             except Exception:
                 return "未知"
             return f"{x*100.0:.1f}%"
+
+        h2_soft_gate = _build_h2_soft_gate_ui_readout(full_plan)
+        if isinstance(h2_soft_gate, dict):
+            st.markdown("**H2 同方向辅助｜赚钱软门禁读板**")
+            st.caption("人话：这里是赚钱健康提醒，不是 H2 只读辅助失败；不会改订单、仓位或 held 主裁决。")
+            st.write(str(h2_soft_gate.get("headline") or ""))
+            rows = h2_soft_gate.get("rows") if isinstance(h2_soft_gate.get("rows"), list) else []
+            if rows:
+                st.table(rows)
+            must_not = [str(item or "") for item in (h2_soft_gate.get("must_not_read_as") or []) if str(item or "")]
+            if must_not:
+                st.caption("不得误读为：" + " / ".join(must_not[:6]))
 
         # --- Contract validation summary (facts-only)
         cv = diagnostics.get("contract_validation")

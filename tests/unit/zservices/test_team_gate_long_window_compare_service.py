@@ -173,6 +173,52 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
     assert (((payload.get("results") or {}).get("execution_profile") or {}).get("profile_name") or "") == "publish_compare"
 
 
+def test_team_gate_long_window_compare_service_rejects_formal_trading_plan_sandbox_root(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        m,
+        "_ensure_trading_days",
+        lambda *, start_date, end_date: (_ for _ in ()).throw(AssertionError("must reject before generating")),
+    )
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root="reports/trader_plans/subdir",
+        months=1,
+        end_date="2026-03-06",
+    )
+
+    assert summary.get("status") == "error"
+    assert summary.get("reason") == "sandbox_root_points_to_formal_root"
+    error = summary.get("error") or {}
+    assert error.get("protected_root") == "formal_trading_plan_root"
+    assert not (tmp_path / "reports" / "trader_plans" / "subdir").exists()
+
+
+def test_team_gate_long_window_compare_service_rejects_formal_accounting_sandbox_root(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        m,
+        "_ensure_trading_days",
+        lambda *, start_date, end_date: (_ for _ in ()).throw(AssertionError("must reject before generating")),
+    )
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root="runtime_data/accounting",
+        months=1,
+        end_date="2026-03-06",
+    )
+
+    assert summary.get("status") == "error"
+    assert summary.get("reason") == "sandbox_root_points_to_formal_root"
+    error = summary.get("error") or {}
+    assert error.get("protected_root") == "formal_accounting_root"
+    assert not (tmp_path / "runtime_data" / "accounting").exists()
+
+
 def test_team_gate_long_window_compare_service_capability_profile_runs_apply_only(tmp_path, monkeypatch) -> None:
     from zservices.trading import team_gate_long_window_compare_service as m
 
@@ -246,8 +292,8 @@ def test_team_gate_long_window_compare_service_capability_profile_runs_apply_onl
     assert (((summary.get("results") or {}).get("execution_profile") or {}).get("profile_name") or "") == "capability_validation"
     assert (((summary.get("results") or {}).get("diff") or {}).get("compare_mode") or "") == "apply_only"
     assert (((summary.get("results") or {}).get("off") or {}).get("status") or "") == "skipped_compare_not_requested"
-    assert (((summary.get("results") or {}).get("decision") or "") == "observe_apply_only")
-    assert "apply 单路" in str(((summary.get("results") or {}).get("summary_headline") or ""))
+    assert ((summary.get("results") or {}).get("decision") or "") == "observe_apply_only"
+    assert "apply 单路" in str((summary.get("results") or {}).get("summary_headline") or "")
 
 
 def test_team_gate_long_window_compare_service_supports_summary_only_partial(tmp_path, monkeypatch) -> None:
@@ -581,7 +627,7 @@ def test_team_gate_long_window_compare_service_resume_reuses_completed_stage_pro
     paper_dir.mkdir(parents=True, exist_ok=True)
     out_apply = paper_dir / "paper_apply.json"
     out_apply.write_text(json.dumps({"status": "ok", "result": {"metrics_basic": {"final_value": 101000.0, "total_return": 0.01, "max_drawdown": -0.01, "trade_count": 2}}}, ensure_ascii=False), encoding="utf-8")
-    apply_fp = m._fingerprint_payload({"stage": "paper_trading_replay", "mode": "apply", "plan_root": str((exp_root / "reports" / "trader_plans_apply")).replace("\\", "/"), "window_end": "2026-03-06", "horizon_trading_days": 2})
+    apply_fp = m._fingerprint_payload({"stage": "paper_trading_replay", "mode": "apply", "plan_root": str(exp_root / "reports" / "trader_plans_apply").replace("\\", "/"), "window_end": "2026-03-06", "horizon_trading_days": 2})
     m._write_stage_progress(progress_dir / "07_paper_trading_replay_apply.json", stage="paper_trading_replay", result={"status": "ok"}, stage_input_fingerprint=apply_fp, artifact_summary={"out_path": str(out_apply).replace("\\", "/")})
     monkeypatch.setattr(m, "_paper_trading_replay", lambda **kwargs: (_ for _ in ()).throw(AssertionError("paper replay should be reused")))
 

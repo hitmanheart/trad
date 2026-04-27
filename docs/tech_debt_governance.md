@@ -56,6 +56,273 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 推荐清理优先级：dual_entry > silent_fallback > compat_shim > docs_only > unknown。
 - 任何删除必须先做证据闭环：引用点扫描 + 最小验证命令 + 明确移除窗口（未闭环则先保持 monitoring-only）。
 
+## 架构治理风险候选池（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 把 `架构治理.txt` 只作为方法文档，把具体风险卡、治理进度和治理结果集中记录在本文件。
+- 为什么要做
+  - 对炒股赚钱来说，方法文档如果混入具体任务，会让新 AI 分不清“治理规则”和“当前任务”；具体风险卡放在技术债治理 SSOT，可以持续追踪收益、风险、验证命令和停止条件。
+- 做完如何判断有没有用
+  - 新 AI 先读 `架构治理.txt` 知道怎么审计，再读本节知道当前 3 张风险卡的状态、下一步和不要碰的边界。
+
+| 风险卡 | 风险类型 | 当前状态 | 已完成治理 | 推荐下一步 | 停止条件 |
+| --- | --- | --- | --- | --- | --- |
+| 交易计划生成入口“隐形主线”风险 | 证据链失真 / 调度入口治理 | `in_progress` | 已让 `invisible_mainline_scan` 输出完整 suspicious findings，并按治理车道分类；`ui_availability_probe_review_required` 已确认为只读可用性探测并改为不导入生成函数；`formal_gap_fill_review_required` 已收紧为 `formal_gap_fill_missing_only`；`training_orchestration_review_required` 已收口为 `formal_latest_plan_input_consistency_refresh_contract_governed`，契约写入 `PROJECT_CONTRACTS.md`；见下方治理记录 | 后续准备提交前可复跑扫描 latest，确认旧 `training_orchestration_review_required` 不再出现 | 若入口会写正式计划、订单、仓位或官方账本，但说不清 scheduler 边界、回滚方式和 Docker 验证，暂停 |
+| selector 修题与证据链复杂度过高 | 模型治理 / 赚钱证据链 / 大文件维护 | `candidate_not_started` | 未开始；只允许作为后续单对象治理候选 | 从 `tools/run_stock_selector_quality_repair.py` 选一个 helper 区域做零行为瘦身；不得改 CLI、schema、manifest、latest/history、正式 registry | 如果改动需要证明“更赚钱”，说明已越过只读/零行为边界，必须改为训练/评估治理任务 |
+| RL 正式训练主链复杂度和产物追踪风险 | 模型治理 / latest-history-manifest / 大文件维护 | `candidate_not_started` | 未开始；不建议第一刀直接动核心 runtime | 更省心第一刀是 `tools/run_rl_training_from_schedule.py` 内部 helper 或 batch 结果写入边界复核 | 如果无法回答“模型在学什么、谁生产、谁消费、失败如何回退、版本与产物如何追踪”，禁止修改训练主链 |
+
+- 风险卡 2 的边界摘要
+  - 当前结构：`tools/run_stock_selector_quality_repair.py` 承担 selector paired-control、adopt readiness、factor matrix、正式读板同步等职责。
+  - 治理收益：减少 selector 修题脚本误读和误改，让后续实验稳定回答“哪个 trader 的选股题目真的更赚钱”。
+  - 最小验证命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`。
+
+- 风险卡 3 的边界摘要
+  - 当前结构：`zservices/training/rl_training_runtime.py` 是 RL 正式训练 runtime，`tools/run_rl_training_from_schedule.py` 是 README 点名的 RL 正式训练主链入口。
+  - 治理收益：让 RL 训练产物“谁训的、谁用、坏了回哪版、当前 latest 指哪版”更容易审计，降低训练失败后污染上一版可用模型的风险。
+  - 最小验证命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py zservices/training/rl_training_runtime.py"`；若触及 runtime，必须补 `tests/zservices/training/test_rl_training_runtime_runs.py` 等训练产物测试。
+
+## invisible_mainline_scan 治理记录（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 治理 `generate_trading_plan_for_date` 的“隐形主线”风险，让扫描报告不只输出前 20 条样例，而是完整列出可疑调用点并按治理车道分类。
+- 为什么要做
+  - 对炒股赚钱来说，交易计划一旦被研究脚本、compare 服务、UI 或补洞链路绕开正式入口生成，就可能让 `offline_eval / promotion_evidence / profit_path_diagnostics` 评估的不是同一套计划，最终误判到底是谁在赚钱或亏钱。
+- 做完如何判断有没有用
+  - `runtime_data/invisible_mainline_scan_last.json` 后续应包含完整 `suspicious_findings`、`summary.suspicious_by_classification`，并继续保留 `suspicious_findings_sample` 兼容旧读法。
+
+- 本轮治理收益
+  - 完整性：36 个 suspicious findings 不再只露出 20 个 sample。
+  - 降误删风险：`trading_plan_generation_service_modules/*` 内部 runtime-bind 调用被标为 `canonical_internal_runtime_bind`，不得误判为外部第二主线。
+  - 降漏判风险：`zui/pages/trading_plan_page.py` 被单独标为 `ui_availability_probe_review_required`，后续必须复核 UI 是否只是可用性检查或正式触发，不得在 UI 内绕过 scheduler 写正式产物。
+  - 降混淆风险：离线 compare、生产对齐回放、Team Gate 长窗、计划补洞、RL 训练调度、手工检查工具分到不同治理车道，后续不用把所有命中混成一个大风险。
+
+- 当前分类口径
+
+| 分类 | 含义 | 当前动作 | 停止条件 |
+| --- | --- | --- | --- |
+| `canonical_internal_runtime_bind` | canonical 交易计划生成模块内部 runtime-bind，用于稳定 monkeypatch / helper 边界 | 保留在 canonical 边界内，不作为外部隐形主线处理 | 若调用从内部 helper 扩散到外部生产链，必须重新分类 |
+| `diagnostic_check_tool` | 手工/CI 检查工具调用 | 只允许诊断，不写正式计划链 | 若写 `reports/trader_plans`、官方账本或正式 latest，必须停止 |
+| `offline_compare_evidence` | 离线 compare 服务调用 | 只允许生成 compare / sandbox 证据 | 若覆盖正式计划或官方账本，必须停止 |
+| `production_aligned_replay` | 生产对齐回放调用 | 必须保持 replay 场景隔离，不覆盖 official offline eval latest | 若污染正式 latest/history，必须停止 |
+| `long_window_compare_sandbox` | Team Gate 长窗研究调用 | 必须限制在 sandbox/compare 证据 | 若直接改变正式资金行为，必须停止 |
+| `formal_gap_fill_missing_only` | 计划补洞服务调用 | 已治理为 missing-only，只补不存在的计划文件，不覆盖既有历史 | 若未来恢复重写已有计划文件，必须重新进入 review_required |
+| `formal_latest_plan_input_consistency_refresh_contract_governed` | RL 训练调度入口为训练前一致性预检刷新正式最新计划根 | 按 `PROJECT_CONTRACTS.md` 契约保留：只允许最新窗口、preflight 留痕、失败 fail-fast；不得补历史或写官方账本 | 若未来扩成历史窗口刷新、latest/history/manifest 写入或官方账本写入，必须重新进入 review_required |
+| `ui_availability_probe_review_required` | UI 页面导入计划生成入口 | 优先改成只读能力探测或 scheduler request 边界复核 | 若 UI 直接写正式计划，必须改入口 |
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/preflight/invisible_mainline_scan_service.py tests/unit/zservices/test_invisible_mainline_scan_service.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_invisible_mainline_scan_service.py"`
+  - 结果：`2 passed, 1 warning`。
+  - 完整扫描 latest 刷新（2026-04-27）：`runtime_data/invisible_mainline_scan_last.json` 已刷新；`summary.suspicious_by_classification.formal_latest_plan_input_consistency_refresh_contract_governed=2`，旧 `training_orchestration_review_required` 未再出现在分类汇总中。
+
+- 下一步建议
+  - 推荐继续保持风险 1 `in_progress`，后续按单对象继续审计剩余治理车道，不要直接跳到风险 2/3。
+  - 备选方案评估：暂不建议现在把训练前刷新迁到隔离目录或正式 request 边界；当前契约已把它限制为最新窗口 preflight 刷新，贸然迁移会改变训练前输入准备行为，需另开完整影响面审计。
+
+### `production_aligned_replay` 生成根护栏治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 给 `rebuild_all_with_current_incumbents` 增加生成根护栏，拒绝把 `generated_plan_root_base` 指向正式 `reports/trader_plans`。
+- 为什么要做
+  - 对炒股赚钱来说，生产对齐回放如果被外部参数误写到正式历史计划根，后续 `offline_eval / promotion_evidence / profit_path_diagnostics` 可能把研究重建计划当成真实历史计划，误判哪条交易链路真的赚钱。
+- 做完如何判断有没有用
+  - 误传 `generated_plan_root_base=reports/trader_plans` 时，服务返回 `generated_plan_root_base_points_to_formal_trading_plan_root`，不进入计划生成；合法独立 replay 根继续通过既有隔离测试。
+
+- 当前结构 → 目标结构
+  - 当前结构：`production_aligned_replay` 复用正式 `generate_trading_plan_for_date()`，并通过 `effective_plan_root=generated_plan_root_base/<fingerprint>` 隔离 `rebuild_all_with_current_incumbents` 输出。
+  - 目标结构：保留复用正式生成主链，但在重建前先拦截正式计划根，避免 replay 生成目录被误配置成 `reports/trader_plans`。
+  - 迁移动线：只加参数护栏和单测，不改 CLI 参数、不改 offline_eval schema、不改 runtime latest/history 指针。
+
+- 影响面结论
+  - 数据源：`runtime_data/stock_selection_history`、当前 incumbent snapshot、可选历史账户快照、请求参数 `generated_plan_root_base`。
+  - 消费者：直接消费者是 production aligned replay 报告、生产对齐回放 UI/CLI；间接消费者是 replay 场景 `profit_path_diagnostics`。
+  - 直接影响模块：`zservices/trading/production_aligned_replay_service.py`、`tests/unit/zservices/test_production_aligned_replay_service.py`、本治理记录。
+  - 间接受影响模块：`tools/run_production_aligned_replay.py` 行为口径不变；`trading_plan_offline_evaluation_service` 仍只读取 `effective_plan_root`；官方账本不受影响。
+  - 确认不受影响：正式 `reports/trader_plans`、官方 `account_events.jsonl`、正式 offline eval latest 默认写入、selector / RL 训练主链均不受影响；本轮没有改它们的输入输出、落盘路径或调度入口。
+
+- 本轮分类判断
+  - 属于 `production_aligned_replay` 车道内的 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式交易信号、订单、仓位，只加误用防线）。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为正常合法 replay 输出不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/production_aligned_replay_service.py tools/run_production_aligned_replay.py tests/unit/zservices/test_production_aligned_replay_service.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_production_aligned_replay_service.py"`
+  - 结果：`12 passed, 1 warning`，ruff 通过。
+  - `git diff --check`：通过。
+
+- 下一步建议
+  - 推荐继续风险 1 的下一小批：只读审计 `long_window_compare_sandbox` 的 1 个对象，确认 sandbox 根、offline_eval 写法、官方账本边界。
+  - 备选方案：若继续围绕 replay，可只读复核 UI 发起生产对齐回放时是否默认要求研究类任务传独立 `runtime_channel`。
+  - 停止条件：若下一对象无法证明不会污染正式计划历史、官方账本或正式 latest/history/manifest，停止编码，只输出影响面审计。
+
+### `long_window_compare_sandbox` sandbox_root 护栏治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 给 `zservices/trading/team_gate_long_window_compare_service.py` 的 `sandbox_root` 增加最小护栏，拒绝把 Team Gate 长窗研究目录指向正式交易计划根或正式账本根。
+- 为什么要做
+  - 对炒股赚钱来说，长窗 Team Gate 研究如果被误写到 `reports/trader_plans` 或 `runtime_data/accounting`，后续 `offline_eval / profit_path_diagnostics / account_events` 可能把研究产物误读成正式交易事实，导致判断“哪条链路真赚钱”失真。
+- 做完如何判断有没有用
+  - 误传 `sandbox_root=reports/trader_plans`、`reports/trader_plans/subdir` 或 `runtime_data/accounting` 时，服务返回 `sandbox_root_points_to_formal_root`，不创建目录、不进入计划生成；合法 `temp/team_gate_apply_18m/...` sandbox 继续按原路径写研究产物。
+
+- 当前结构 → 目标结构
+  - 当前结构：`team_gate_long_window_compare` 复用正式 `generate_trading_plan_for_date()` 生成长窗研究计划，但通过 `sandbox_root/runtime_data/experiments/team_gate_apply_18m/...` 隔离产物。
+  - 目标结构：保留复用正式生成能力和现有 sandbox 目录结构，只在入口创建目录前拦截正式根误传。
+  - 迁移动线：只加入口校验 helper 和单测，不改 request schema、CLI 参数、scheduler handler、offline_eval 写法、paper replay 写法、latest/history/manifest。
+
+- 影响面结论
+  - 数据源：请求参数 `sandbox_root/months/end_date/trader_types/mode/resume/request_*`、正式 stock selection 历史快照、本地行情与交易日历、sandbox 内中间产物。
+  - 消费者：直接消费者是 Team Gate 长窗 `final_summary.json`、scheduler 任务 metadata、CLI/运维补跑；间接消费者是 `profit_path_diagnostics` 的 `team_gate_long_window_compare` 场景读板。
+  - 直接影响模块：`zservices/trading/team_gate_long_window_compare_service.py`、`tests/unit/zservices/test_team_gate_long_window_compare_service.py`、本治理记录。
+  - 间接受影响模块：`zservices/jobs/data_update_scheduler/*` 与 `tools/submit_team_gate_long_window_compare_request.py` 仍只透传既有字段；本轮不改协议，只靠现有测试确认不漂移。
+  - 确认不受影响：正式 `reports/trader_plans`、官方 `runtime_data/accounting/account_events.jsonl`、正式 `trading_plan_offline_eval_last.json`、selector / RL 训练主链均不受影响；本轮没有改它们的输入输出、落盘路径或调度入口。
+
+- 本轮分类判断
+  - 属于 `long_window_compare_sandbox` 车道内的 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式交易信号、订单、仓位，只加误用防线）。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为合法 sandbox 的研究输出语义不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/team_gate_long_window_compare_service.py tests/unit/zservices/test_team_gate_long_window_compare_service.py tests/unit/zservices/jobs/test_scheduler_team_gate_long_window_compare_task.py tests/tools/test_submit_team_gate_long_window_compare_request.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_team_gate_long_window_compare_service.py tests/unit/zservices/jobs/test_scheduler_team_gate_long_window_compare_task.py tests/tools/test_submit_team_gate_long_window_compare_request.py"`
+  - `git diff --check`
+
+- 下一步建议
+  - 推荐继续风险 1 的下一小批：单独审计 offline_compare_evidence 共同的外部 plan root 覆盖风险，先只读确认是否值得抽统一护栏。
+  - 备选方案：准备提交前复跑 `invisible_mainline_scan` latest，但不要在普通开发节奏里刷新 runtime latest。
+  - 停止条件：若下一批无法证明合法 compare/sandbox 输出不受影响，或会触碰正式 latest/history/manifest，停止编码，只输出影响面审计。
+
+### `offline_compare_evidence / phase0_offline_compare` plan root 护栏治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 先从 4 个 `offline_compare_evidence` 对象中选择最小对象 `zservices/trading/phase0_offline_compare_service.py`，给 `plan_root_off/on` 增加正式根护栏。
+- 为什么要做
+  - 对炒股赚钱来说，Phase0 离线对照只是研究“分批/仓位 cap 是否更稳”的证据；如果外部参数把计划根误传成 `reports/trader_plans` 或 `runtime_data/accounting`，后续 `offline_eval / profit_path_diagnostics / account_events` 可能把研究计划误读成正式交易事实。
+- 做完如何判断有没有用
+  - 误传 `plan_root_off=reports/trader_plans` 或 `plan_root_on=runtime_data/accounting/...` 时，服务返回 `phase0_compare_plan_root_points_to_formal_root`，不创建目录、不进入日历和计划生成；默认 `reports/phase0_compare/plans_off|plans_on` 继续保留。
+
+- 当前结构 → 目标结构
+  - 当前结构：4 个 offline compare 服务默认写各自 `reports/*_compare/...` 根，`offline_eval` 调用均为 `write=False`，但参数允许外部覆盖 plan root。
+  - 目标结构：本批只处理 `phase0_offline_compare` 1 个对象，先证明“正式计划根 / 正式账本根”护栏不会影响合法 compare 根；其他 3 个对象后续单独立批。
+  - 迁移动线：只加 `phase0_offline_compare` 入口校验 helper 和单测，不改 CLI 参数、不改 request schema、不改 `OUT_LAST/OUT_HIST_DIR`、不改 offline_eval 写法。
+
+- 影响面结论
+  - 数据源：请求参数 `window_end/eval_horizon_trading_days/snapshot_root/plan_root_off/plan_root_on/overwrite_plans/max_trade_fraction_per_day`、`runtime_data/stock_selection_history` 快照、本地交易日历。
+  - 消费者：直接消费者是 `runtime_data/phase0_offline_compare_last.json` 与 history、scheduler/运维触发的 Phase0 对照任务；间接消费者是技术债治理读板和后续人工判断 Phase0 是否值得继续。
+  - 直接影响模块：`zservices/trading/phase0_offline_compare_service.py`、`tests/unit/zservices/test_phase0_offline_compare_service.py`、本治理记录。
+  - 间接受影响模块：`task_request_inbox` 和 scheduler handler 仍只透传既有字段；本轮不改协议，不改调度入口。
+  - 确认不受影响：正式 `reports/trader_plans`、官方 `runtime_data/accounting/account_events.jsonl`、正式 `trading_plan_offline_eval_last.json`、selector / RL 训练主链均不受影响；本轮只拦截危险 plan root。
+
+- 本轮分类判断
+  - 属于 `offline_compare_evidence` 车道内的 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式交易信号、订单、仓位，只加误用防线）。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为合法 compare 输出语义不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/phase0_offline_compare_service.py tests/unit/zservices/test_phase0_offline_compare_service.py tests/unit/zservices/test_task_request_inbox.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_phase0_offline_compare_service.py tests/unit/zservices/test_task_request_inbox.py -k 'phase0_offline_compare or task_request_inbox_accepts_phase0_offline_compare'"`
+  - `git diff --check`
+
+- 下一步建议
+  - 推荐继续风险 1 的下一小批：按同一护栏口径处理 `exit_policy_offline_compare_service.py`，因为它也直接暴露 `plan_root_off/on`，但有 batch/cache 分支，需要单独审计。
+  - 备选方案：等 2-3 个对象护栏稳定后，再评估是否抽共享 helper；当前不建议马上抽，避免一次改 4 条 compare 链。
+  - 停止条件：若下一对象存在 batch/cache 分支导致合法 compare 根是否受影响说不清，停止编码，只补只读审计记录。
+
+### `training_orchestration_review_required` 复核结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 复核 `tools/run_rl_training_from_schedule.py` 对 `generate_trading_plan_for_date` 的调用边界，并把扫描分类从笼统训练调度复核收口为 `formal_latest_plan_input_consistency_refresh_contract_governed`。
+- 为什么要做
+  - 对炒股赚钱来说，RL 训练 preflight 如果刷新正式 `reports/trader_plans` 最新窗口，后续训练、离线评估、晋级证据和赚钱诊断可能看到“后来修过”的计划，而不是当时真实可交易计划；这会误判模型是否真的更会赚钱。
+- 做完如何判断有没有用
+  - `invisible_mainline_scan` 后续不再把该入口简单写成训练调度待审，而是直接提示“正式最新计划一致性刷新已受契约治理”；新 AI 看到分类就知道只能按最新窗口、preflight 留痕、失败 fail-fast 的边界执行。
+
+- 当前结构 → 目标结构
+  - 当前结构：`tools/run_rl_training_from_schedule.py` 在训练 preflight 中检查最新 `reports/trader_plans` 与 `runtime_data/stock_selection_history` 的输入一致性；若 stale 且非 dry-run，会先 missing-only 补缺，再调用 `generate_trading_plan_for_date()` 刷新 stale trader 的正式计划文件。
+  - 目标结构：该入口不改行为，但必须被扫描器标成“正式最新计划刷新受契约治理”，并在 `PROJECT_CONTRACTS.md` 写清允许写最新窗口、禁止补历史、消费者、失败回退和留痕字段。
+  - 迁移动线：先改扫描分类和治理记录；本批补正式契约；后续若要改变行为，再单独审计是否迁到隔离目录或正式 request 边界。
+
+- 影响面结论
+  - 数据源：`reports/trader_plans/<date>/trading_plan_*.json`、`runtime_data/stock_selection_history/<date>_stock_selection_by_trader.json`、训练 schedule、plan input consistency snapshot。
+  - 消费者：直接消费者是 RL 训练 preflight 和训练 batch 结果；间接消费者包括 offline_eval、promotion_evidence、profit_path_diagnostics，以及后续阅读正式计划历史的人。
+  - 直接影响模块：`zservices/preflight/invisible_mainline_scan_service.py`、`tests/unit/zservices/test_invisible_mainline_scan_service.py`、本治理记录。
+  - 间接受影响模块：`tools/run_rl_training_from_schedule.py` 行为本轮不变；`zservices/trading/trading_plan_backfill_service.py` 的 missing-only 合同不变；正式计划生成器、官方账本、latest/history/manifest 本轮不改。
+  - 确认不受影响：reward、observation、action、训练 runtime、CLI 参数、计划落盘行为、scheduler 正式写盘边界均不受影响；本轮只是让治理报告更准确。
+
+- 本轮分类判断
+  - 不是 `formal_gap_fill_missing_only`：因为 stale trader 刷新路径可能对已有计划文件再次调用生成函数，不只是补缺。
+  - 不是 `production_aligned_replay` 或 sandbox：因为默认根就是正式 `reports/trader_plans`。
+  - 可作为契约治理车道保留：因为 `PROJECT_CONTRACTS.md` 已限定为最新窗口、preflight 留痕、失败 fail-fast，并禁止补历史或写官方账本。
+
+- 停止条件
+  - 若后续有人要把训练 preflight 扩成历史窗口刷新、latest/history/manifest 写入或官方账本写入，必须暂停并重新进入完整影响面审计。
+
+### `ui_availability_probe_review_required` 治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 复核并治理 `zui/pages/trading_plan_page.py` 中 UI 可用性探测对 `generate_trading_plan_for_date` 的导入。
+- 为什么要做
+  - 对炒股赚钱来说，UI 如果直接触碰计划生成函数，后续维护者容易误以为页面可以绕过 scheduler 写 `reports/trader_plans`，导致正式计划、离线评估和赚钱诊断看的不是同一套交易事实。
+- 做完如何判断有没有用
+  - UI 生成计划仍只提交 `task_request` 的 `trader_plan_export` 请求；`_check_services_availability()` 只用 `importlib.util.find_spec()` 探测模块是否存在，不再导入 `generate_trading_plan_for_date`；扫描器后续不应再因 UI 可用性探测命中 `ui_availability_probe_review_required`。
+
+- 当前结构 → 目标结构
+  - 当前结构：UI 页面提交后台请求走 `submit_task_request(request_type="trader_plan_export")`，但服务可用性检查仍导入计划生成函数。
+  - 目标结构：UI 只负责请求提交、回执展示和落盘计划读取；计划生成函数只由 scheduler 的 `TRADER_PLAN_EXPORT` 执行链触发。
+  - 迁移动线：把 `_check_services_availability()` 从“导入函数”改为“只读模块解析探测”，并补 UI 单测锁住该边界。
+
+- 影响面结论
+  - 数据源：代码模块解析结果、`runtime_data/task_requests` 请求/回执、`reports/trader_plans/YYYY-MM-DD/trading_plan_*.json` 只读展示。
+  - 消费者：正式消费者是 Web 交易计划页；正式执行消费者仍是 scheduler；诊断消费者是 `invisible_mainline_scan`。
+  - 直接影响模块：`zui/pages/trading_plan_page.py`、`tests/ui/pages/test_trading_plan_page.py`、本治理记录。
+  - 间接受影响模块：`zservices/jobs/data_update_scheduler/task_request_inbox.py` 与 `scheduler_trader_plan_export.py` 语义不变；影响止于 UI 可用性探测，因为本轮不改 request payload、不改 scheduler handler、不改计划落盘路径。
+  - 确认不受影响：交易计划生成函数、正式计划 latest/history/manifest、离线评估、promotion evidence、profit path diagnostics 均不受影响；本轮没有改它们的输入输出、落盘路径或调度入口。
+
+- 同步修订范围
+  - 代码：`zui/pages/trading_plan_page.py`。
+  - 测试：`tests/ui/pages/test_trading_plan_page.py`。
+  - 文档：`docs/tech_debt_governance.md`。
+  - 不需要修订：`DESIGN.md`、`PROJECT_CONTRACTS.md`、README；原因是本轮只是收紧已有 UI→scheduler 边界，没有新增正式入口或新契约。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zui/pages/trading_plan_page.py tests/ui/pages/test_trading_plan_page.py zservices/preflight/invisible_mainline_scan_service.py tests/unit/zservices/test_invisible_mainline_scan_service.py && python -m pytest -q -o addopts='' tests/ui/pages/test_trading_plan_page.py tests/unit/zservices/test_invisible_mainline_scan_service.py"`
+  - 结果：`9 passed, 1 warning`；warning 是 requests 依赖版本提示，不是本轮逻辑失败。
+  - 只读扫描探针：`generate_invisible_mainline_scan_report(write=False)` 返回 `ui_availability_probe_review_required=0`，说明 UI 不再因为函数导入进入该治理车道。
+
+- 停止条件
+  - 若后续发现 UI 仍有直接写 `reports/trader_plans`、官方账本或正式 latest 的路径，必须暂停并改为 scheduler request 边界治理。
+
+### `formal_gap_fill_review_required` 治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 复核并治理 `zservices/trading/trading_plan_backfill_service.py` 的计划补洞入口，确认它只补缺失 trader plan 文件，不覆盖已有历史计划。
+- 为什么要做
+  - 对炒股赚钱来说，历史计划文件是离线评估、promotion evidence 和 profit path diagnostics 的基础事实；如果补洞服务把已有历史计划重写，后续报告会误以为“当时就是这么交易的”，从而误判真实收益来源。
+- 做完如何判断有没有用
+  - `backfill_missing_trader_plans()` 只把不存在的 `trading_plan_{trader}.json` 加入待生成列表；即使传入已废弃的 `rewrite_no_signals_reason`，也不会重写已有 `no_signals` 文件；扫描分类从 `formal_gap_fill_review_required` 收口为 `formal_gap_fill_missing_only`。
+
+- 当前结构 → 目标结构
+  - 当前结构：offline_eval 前置补链、production aligned replay 的 `rebuild_missing_artifacts`、RL 训练窗口输入一致性刷新都会复用 `backfill_missing_trader_plans()`；该函数默认只补缺，但曾保留 `rewrite_no_signals_reason` 重写入口。
+  - 目标结构：补洞服务固定为 missing-only（只补缺，人话：只生成不存在的计划文件）；已有历史计划不作为“可修正对象”，如需重算必须走独立 replay/sandbox 或显式 force_regenerate 主链。
+  - 迁移动线：废弃 `rewrite_no_signals_reason` 的实际行为，保留参数兼容但作为 no-op（不做事的人话：旧调用不报错，但不会覆盖文件），并用单测锁住边界。
+
+- 影响面结论
+  - 数据源：`reports/trader_plans/<date>/trading_plan_*.json`、`runtime_data/stock_selection_history/<date>_stock_selection_by_trader.json`、交易日历服务。
+  - 消费者：
+    - 正式生产/证据消费者：scheduler 的 trading_plan_offline_eval 前置补链。
+    - 研究/诊断消费者：production aligned replay 的 `rebuild_missing_artifacts`、RL 训练窗口输入一致性刷新、CLI `tools/backfill_trader_plans.py`。
+    - 历史残留消费者：旧 CLI 参数 `--rewrite-no-signals-reason` 仅保留兼容，不再产生覆盖行为。
+  - 直接影响模块：`zservices/trading/trading_plan_backfill_service.py`、`tools/backfill_trader_plans.py`、`zservices/preflight/invisible_mainline_scan_service.py`、对应单测与本治理记录。
+  - 间接受影响模块：offline_eval / replay / RL 训练刷新只能收到“缺失文件被补齐”的结果，不会收到“已有文件被改写”的结果；影响止于补洞服务，因为本轮不改 `generate_trading_plan_for_date`、不改 scheduler task metadata、不改计划落盘目录。
+  - 确认不受影响：正式 `TRADER_PLAN_EXPORT` 生成链、UI 请求链、paper 账本、订单/仓位生成、模型 reward/训练目标均不受影响；本轮只限制补洞服务对已有历史文件的写权限。
+
+- 同步修订范围
+  - 代码：`zservices/trading/trading_plan_backfill_service.py`、`tools/backfill_trader_plans.py`、`zservices/preflight/invisible_mainline_scan_service.py`。
+  - 测试：`tests/unit/zservices/test_trading_plan_backfill_service.py`、`tests/unit/zservices/test_invisible_mainline_scan_service.py`。
+  - 文档：`docs/tech_debt_governance.md`。
+  - 不需要修订：`DESIGN.md`、README、`PROJECT_CONTRACTS.md`；原因是既有正式契约已经写明 fixed `generate_if_missing` / 只补缺，本轮是让代码更严格服从该契约。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/trading_plan_backfill_service.py tools/backfill_trader_plans.py zservices/preflight/invisible_mainline_scan_service.py tests/unit/zservices/test_trading_plan_backfill_service.py tests/unit/zservices/test_invisible_mainline_scan_service.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_trading_plan_backfill_service.py tests/unit/zservices/test_invisible_mainline_scan_service.py"`
+  - 结果：`4 passed, 1 warning`；warning 是 requests 依赖版本提示，不是本轮逻辑失败。
+  - 只读扫描探针：`generate_invisible_mainline_scan_report(write=False)` 返回 `formal_gap_fill_review_required=0`、`formal_gap_fill_missing_only=2`、`ui_availability_probe_review_required=0`。
+
+- 停止条件
+  - 若未来确实需要重算已有历史计划，禁止通过 backfill 服务静默覆盖；必须走独立 replay/sandbox 或显式 force_regenerate，并先说明会影响哪些评估窗口和回滚路径。
+
 ## compat_migration_top10_report 审计记录（2026-04-26，北京时间）
 
 - 我们想做什么

@@ -71,3 +71,50 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(tmp_path, monke
     assert (plan_root / "2026-01-08" / "trading_plan_default.json").exists()
     assert (plan_root / "2026-01-08" / "trading_plan_stable.json").exists()
     assert json.loads(existing_path.read_text(encoding="utf-8")) == existing_payload
+
+
+def test_backfill_missing_trader_plans_does_not_rewrite_existing_no_signals(tmp_path, monkeypatch) -> None:
+    from zservices.trading import trading_plan_backfill_service as svc
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
+    day_dir = plan_root / "2026-01-08"
+    day_dir.mkdir(parents=True, exist_ok=True)
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    (snapshot_root / "2026-01-08_stock_selection_by_trader.json").write_text(
+        json.dumps({"stock_selection_by_trader": {"stable": {"selected_symbols": []}}}),
+        encoding="utf-8",
+    )
+
+    existing_payload = {
+        "trading_plan": {"status": "no_signals", "reason": "no_positive_scores_legacy"},
+        "plan_metadata": {"version": "historical"},
+    }
+    existing_path = day_dir / "trading_plan_stable.json"
+    existing_path.write_text(json.dumps(existing_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    class _FakeCalendar:
+        def get_trading_days(self, start_date: str, end_date: str) -> SimpleNamespace:
+            _ = (start_date, end_date)
+            return SimpleNamespace(trading_days=["2026-01-08"])
+
+    def _fake_generate_trading_plan_for_date(**kwargs) -> None:
+        raise AssertionError(f"must not regenerate existing files: {kwargs}")
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _FakeCalendar())
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_trading_plan_for_date)
+
+    result = svc.backfill_missing_trader_plans(
+        plan_root=str(plan_root),
+        snapshot_root=str(snapshot_root),
+        end_date="2026-01-08",
+        horizon_trading_days=1,
+        trader_types=["stable"],
+        dry_run=False,
+        rewrite_no_signals_reason="no_positive_scores",
+    )
+
+    assert result.missing_files_total == 0
+    assert result.files_written == 0
+    assert result.errors == 0
+    assert json.loads(existing_path.read_text(encoding="utf-8")) == existing_payload

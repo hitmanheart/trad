@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime
+
 from zservices.trading.trading_plan_backfill_service import (
     backfill_missing_trader_plans,
 )
@@ -37,8 +38,7 @@ def main() -> None:
     parser.add_argument(
         "--rewrite-no-signals-reason",
         default=None,
-        help="If set, rewrite existing plan files whose trading_plan.status=no_signals "
-        "and reason startswith this prefix (e.g. 'no_positive_scores').",
+        help="Deprecated no-op. Backfill is missing-only and never rewrites existing plan files.",
     )
     args = parser.parse_args()
 

@@ -16,9 +16,10 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
 import hmac
+import importlib.util
+import json
 import logging
 import os
 import uuid
@@ -479,8 +480,8 @@ class TradingPlanPage(ZBasePage):
             return
 
         try:
-            from zinfra.di.bootstrap import get_container
             from share.interfaces import IMarketEnvJudge
+            from zinfra.di.bootstrap import get_container
 
             container = get_container()
 
@@ -493,7 +494,7 @@ class TradingPlanPage(ZBasePage):
             logger.info(
                 "services initialized: "
                 f"MarketEnvJudge={'yes' if self._market_env_judge else 'no'}, "
-                f"TradingPlanGenerationService={'yes' if self._check_services_availability() else 'no'}"
+                f"TradingPlanGenerationServiceModule={'yes' if self._check_services_availability() else 'no'}"
             )
 
         except Exception as e:
@@ -1134,17 +1135,13 @@ class TradingPlanPage(ZBasePage):
             st.error(f"❌ 操作失败: {str(e)}\n\n请查看日志获取详细信息。")
 
     def _check_services_availability(self) -> bool:
-        """检查核心服务是否可用
+        """检查核心服务模块是否可被解析。
 
         Returns:
-            True表示核心服务可用
+            True表示 scheduler 侧 canonical 模块可被导入系统解析。
         """
-        try:
-            from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
-        except Exception:
-            generate_trading_plan_for_date = None
-        if generate_trading_plan_for_date is None:
-            logger.warning("TradingPlanGenerationService 不可用")
+        if importlib.util.find_spec("zservices.trading.trading_plan_generation_service") is None:
+            logger.warning("TradingPlanGenerationService module 不可用")
             return False
         return True
 
@@ -1418,11 +1415,6 @@ class TradingPlanPage(ZBasePage):
         strategy_quality = (
             full_plan.get("strategy_quality")
             if isinstance(full_plan.get("strategy_quality"), dict)
-            else {}
-        )
-        summary = (
-            strategy_quality.get("summary")
-            if isinstance(strategy_quality.get("summary"), dict)
             else {}
         )
         if not warnings and not strategy_quality:

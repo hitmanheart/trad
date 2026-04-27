@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
+
 
 SCHEMA_VERSION = "rl_step_c_system_review_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -63,6 +65,57 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _build_effective_scores_review_closure_precondition(input_root: Path) -> dict[str, Any]:
+    effective_scores_review_path = input_root / "tmp" / "rl_step_c_effective_scores_system_review_last.json"
+    manual_review_ack_path = input_root / "manual_review_ack.json"
+    effective_scores_review = _try_read_json(effective_scores_review_path) or {}
+    bounded_review = (
+        effective_scores_review.get("bounded_transfer_review")
+        if isinstance(effective_scores_review.get("bounded_transfer_review"), dict)
+        else {}
+    )
+    closure_contract = (
+        bounded_review.get("manual_review_closure_contract")
+        if isinstance(bounded_review.get("manual_review_closure_contract"), dict)
+        else {}
+    )
+    required_ack_meaning = (
+        str(closure_contract.get("ack_meaning") or "").strip()
+        or "effective_scores_bounded_transfer_review_closed_not_deletion"
+    )
+    review_ready = bool(
+        str(effective_scores_review.get("field") or "") == "effective_scores"
+        and str(effective_scores_review.get("apply_path") or "") == "bounded_responsibility_transfer"
+        and str(effective_scores_review.get("apply_path_status") or "") == "ready_for_bounded_transfer_review"
+        and bool(bounded_review)
+    )
+    manual_review_item_id = rl_step_c_bounded_transfer_item_id(effective_scores_review) if review_ready else ""
+    ack_payload = _try_read_json(manual_review_ack_path) or {}
+    ack_entries = ack_payload.get("ack") if isinstance(ack_payload.get("ack"), dict) else {}
+    acked = bool(manual_review_item_id and manual_review_item_id in ack_entries)
+    return {
+        "status": (
+            "closed_not_deletion"
+            if acked
+            else "pending_manual_review"
+            if review_ready
+            else "missing_effective_scores_bounded_transfer_review"
+        ),
+        "required_ack_meaning": required_ack_meaning,
+        "manual_review_item_id": manual_review_item_id,
+        "manual_review_acknowledged": bool(acked),
+        "review_ready": bool(review_ready),
+        "ack_state_source": manual_review_ack_path.as_posix(),
+        "review_source": effective_scores_review_path.as_posix(),
+        "deletion_allowed_after_closure": False,
+        "formal_behavior_apply_allowed_after_closure": False,
+        "next_allowed_work_after_ack": str(
+            closure_contract.get("next_allowed_work_after_ack")
+            or "ranked_symbols_readonly_precondition_recheck_only"
+        ),
+    }
 
 
 def _prune_history(history_dir: Path, keep: int) -> None:
@@ -292,10 +345,121 @@ def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
     }
 
 
+def _lane_has_stable_behavior(summary: dict[str, Any]) -> bool:
+    traders_with_summary = int(summary.get("traders_with_summary") or 0)
+    return bool(
+        str(summary.get("status") or "") == "ready"
+        and traders_with_summary > 0
+        and int(summary.get("row_contract_stable_count") or 0) == traders_with_summary
+        and int(summary.get("projection_stable_count") or 0) == traders_with_summary
+        and int(summary.get("action_counts_stable_count") or 0) == traders_with_summary
+        and int(summary.get("seat_action_mode_counts_stable_count") or 0) == traders_with_summary
+        and int(summary.get("unexpected_difference_symbol_count_total") or 0) == 0
+    )
+
+
+def _build_supplier_stability_review(
+    *,
+    field: str,
+    local_shadow: dict[str, Any],
+    replacement_source_shadow: dict[str, Any],
+) -> dict[str, Any]:
+    if str(field) != "effective_scores":
+        return {}
+    expected_policy = "rank_based_effective_score_v1"
+    replacement_policy = str(replacement_source_shadow.get("effective_scores_replacement_policy") or "")
+    replacement_traders = int(replacement_source_shadow.get("traders_with_summary") or 0)
+    replacement_policy_matched = bool(
+        replacement_policy == expected_policy
+        and replacement_traders > 0
+        and int(replacement_source_shadow.get("effective_scores_replacement_policy_matched_count") or 0)
+        == replacement_traders
+    )
+    main_lane_stable = _lane_has_stable_behavior(local_shadow)
+    replacement_lane_stable = bool(
+        replacement_source_shadow.get("replacement_source_ready")
+        and replacement_policy_matched
+        and _lane_has_stable_behavior(replacement_source_shadow)
+    )
+    stable_for_manual_review = bool(main_lane_stable and replacement_lane_stable)
+    return {
+        "status": (
+            "stable_for_manual_review_not_deletion"
+            if stable_for_manual_review
+            else "needs_readonly_recheck_not_deletion"
+        ),
+        "scope": "strength_explanation_supplier_only",
+        "main_lane": {
+            "field": str(field),
+            "status": str(local_shadow.get("status") or ""),
+            "traders_with_summary": int(local_shadow.get("traders_with_summary") or 0),
+            "row_contract_stable_count": int(local_shadow.get("row_contract_stable_count") or 0),
+            "projection_stable_count": int(local_shadow.get("projection_stable_count") or 0),
+            "action_counts_stable_count": int(local_shadow.get("action_counts_stable_count") or 0),
+            "seat_action_mode_counts_stable_count": int(
+                local_shadow.get("seat_action_mode_counts_stable_count") or 0
+            ),
+            "unexpected_difference_symbol_count_total": int(
+                local_shadow.get("unexpected_difference_symbol_count_total") or 0
+            ),
+            "stable_for_supplier_review": bool(main_lane_stable),
+        },
+        "replacement_lane": {
+            "field": str(replacement_source_shadow.get("field_under_test") or ""),
+            "shadow_lane": str(replacement_source_shadow.get("shadow_lane") or ""),
+            "status": str(replacement_source_shadow.get("status") or ""),
+            "replacement_source_ready": bool(replacement_source_shadow.get("replacement_source_ready")),
+            "replacement_policy": replacement_policy,
+            "expected_replacement_policy": expected_policy,
+            "replacement_policy_matched": bool(replacement_policy_matched),
+            "traders_with_summary": replacement_traders,
+            "row_contract_stable_count": int(replacement_source_shadow.get("row_contract_stable_count") or 0),
+            "projection_stable_count": int(replacement_source_shadow.get("projection_stable_count") or 0),
+            "action_counts_stable_count": int(replacement_source_shadow.get("action_counts_stable_count") or 0),
+            "seat_action_mode_counts_stable_count": int(
+                replacement_source_shadow.get("seat_action_mode_counts_stable_count") or 0
+            ),
+            "difference_symbol_count_total": int(
+                replacement_source_shadow.get("difference_symbol_count_total") or 0
+            ),
+            "allowed_difference_symbol_count_total": int(
+                replacement_source_shadow.get("allowed_difference_symbol_count_total") or 0
+            ),
+            "unexpected_difference_symbol_count_total": int(
+                replacement_source_shadow.get("unexpected_difference_symbol_count_total") or 0
+            ),
+            "stable_for_supplier_review": bool(replacement_lane_stable),
+        },
+        "allowed_difference_scope": [
+            "confidence",
+            "raw_strength",
+            "effective_selection_score",
+        ],
+        "forbidden_unlocks": [
+            "delete_effective_scores_runtime_input",
+            "change_orders_or_positions",
+            "change_reward",
+            "change_observation",
+            "change_action_space",
+            "change_rl_training_label",
+            "enable_formal_rl_mainline_change",
+        ],
+        "manual_review_allowed": bool(stable_for_manual_review),
+        "deletion_allowed": False,
+        "formal_behavior_apply_allowed": False,
+        "next_required_action": (
+            "manual_review_strength_explanation_supplier_only"
+            if stable_for_manual_review
+            else "refresh_effective_scores_readonly_shadow_evidence"
+        ),
+    }
+
+
 def _build_bounded_transfer_review(
     *,
     field: str,
     decision: dict[str, Any],
+    local_shadow: dict[str, Any],
     replacement_source_shadow: dict[str, Any],
     system_review_gate: dict[str, Any],
 ) -> dict[str, Any]:
@@ -352,6 +516,11 @@ def _build_bounded_transfer_review(
             else "review_ready_no_release_blockers"
         ),
         "system_evidence_blockers": list(dict.fromkeys(formal_behavior_blockers + money_gate_blockers)),
+        "supplier_stability_review": _build_supplier_stability_review(
+            field=str(field),
+            local_shadow=local_shadow,
+            replacement_source_shadow=replacement_source_shadow,
+        ),
         "manual_review_required": True,
         "manual_review_closure_contract": {
             "ack_meaning": (
@@ -448,6 +617,7 @@ def _build_ranked_symbols_blocking_review(
     decision: dict[str, Any],
     local_shadow: dict[str, Any],
     system_review_gate: dict[str, Any],
+    effective_scores_review_closure_precondition: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if str(field) != "ranked_symbols":
         return {}
@@ -470,13 +640,49 @@ def _build_ranked_symbols_blocking_review(
         "attempt_to_change_orders_positions_reward_observation_action_space_or_rl_training_label",
     ]
     traders_with_summary = int(local_shadow.get("traders_with_summary") or 0)
+    local_shadow_passed_count = int(local_shadow.get("local_shadow_passed_count") or 0)
+    row_contract_stable_count = int(local_shadow.get("row_contract_stable_count") or 0)
     projection_stable_count = int(local_shadow.get("projection_stable_count") or 0)
+    action_counts_stable_count = int(local_shadow.get("action_counts_stable_count") or 0)
+    seat_action_mode_counts_stable_count = int(local_shadow.get("seat_action_mode_counts_stable_count") or 0)
     unexpected_difference_symbol_count_total = int(
         local_shadow.get("unexpected_difference_symbol_count_total") or 0
+    )
+    expected_replacement_order = "effective_scores_then_selection_scores_raw_then_symbol"
+    by_trader = local_shadow.get("by_trader") if isinstance(local_shadow.get("by_trader"), dict) else {}
+    replacement_order_matched_count = sum(
+        1
+        for row in by_trader.values()
+        if isinstance(row, dict)
+        and str(row.get("shadow_ranked_symbols_source") or "") == expected_replacement_order
     )
     local_shadow_ready = str(local_shadow.get("status") or "") == "ready" and traders_with_summary > 0
     projection_stable = bool(local_shadow_ready and projection_stable_count == traders_with_summary)
     no_unexpected_difference = bool(local_shadow_ready and unexpected_difference_symbol_count_total == 0)
+    candidate_order_integrity_complete = bool(
+        local_shadow_ready
+        and local_shadow_passed_count == traders_with_summary
+        and row_contract_stable_count == traders_with_summary
+        and projection_stable_count == traders_with_summary
+        and action_counts_stable_count == traders_with_summary
+        and seat_action_mode_counts_stable_count == traders_with_summary
+        and replacement_order_matched_count == traders_with_summary
+        and unexpected_difference_symbol_count_total == 0
+    )
+    effective_scores_closure = (
+        effective_scores_review_closure_precondition
+        if isinstance(effective_scores_review_closure_precondition, dict)
+        else {}
+    )
+    effective_scores_closure_visible = bool(
+        str(effective_scores_closure.get("status") or "") == "closed_not_deletion"
+        and bool(effective_scores_closure.get("manual_review_acknowledged"))
+    )
+    precondition_recheck_result = (
+        "closed_not_deletion_keep_blocked"
+        if effective_scores_closure_visible
+        else "pending_or_missing_keep_blocked"
+    )
     return {
         "status": "blocked_readonly_shadow_only",
         "summary": (
@@ -495,21 +701,77 @@ def _build_ranked_symbols_blocking_review(
         ],
         "precondition_contracts": {
             "effective_scores_review_closure": {
-                "required_ack_meaning": "effective_scores_bounded_transfer_review_closed_not_deletion",
+                "required_ack_meaning": str(
+                    effective_scores_closure.get("required_ack_meaning")
+                    or "effective_scores_bounded_transfer_review_closed_not_deletion"
+                ),
                 "source_contract": (
                     "rl_step_c_effective_scores_system_review_last."
                     "bounded_transfer_review.manual_review_closure_contract.ack_meaning"
                 ),
-                "ack_state_integration_required_now": False,
+                "ack_state_integration_required_now": True,
+                "manual_review_item_id": str(effective_scores_closure.get("manual_review_item_id") or ""),
+                "manual_review_acknowledged": bool(effective_scores_closure.get("manual_review_acknowledged")),
+                "precondition_status": str(
+                    effective_scores_closure.get("status") or "missing_effective_scores_bounded_transfer_review"
+                ),
+                "ack_state_source": str(effective_scores_closure.get("ack_state_source") or ""),
+                "review_source": str(effective_scores_closure.get("review_source") or ""),
                 "deletion_allowed_after_closure": False,
                 "formal_behavior_apply_allowed_after_closure": False,
             }
+        },
+        "readonly_precondition_recheck": {
+            "status": "checked",
+            "effective_scores_closure_visible": effective_scores_closure_visible,
+            "precondition_recheck_result": precondition_recheck_result,
+            "ranked_symbols_status_after_recheck": "blocked_readonly_shadow_only",
+            "effective_scores_review_closure": dict(effective_scores_closure),
+            "deletion_allowed_after_precondition_recheck": False,
+            "bounded_transfer_review_allowed_after_precondition_recheck": False,
+            "formal_behavior_apply_allowed_after_precondition_recheck": False,
+            "next_required_action": "keep_ranked_symbols_readonly_blocked",
+            "headline": (
+                "effective_scores 已完成人工已读闭环；ranked_symbols 仍只允许只读前置复核，不允许删除或迁移。"
+                if bool(effective_scores_closure.get("manual_review_acknowledged"))
+                else "effective_scores 人工已读闭环尚未完成；ranked_symbols 继续只读阻断。"
+            ),
+        },
+        "candidate_order_integrity_review": {
+            "status": (
+                "complete_readonly_integrity_not_deletion"
+                if candidate_order_integrity_complete
+                else "incomplete_readonly_integrity_not_deletion"
+            ),
+            "scope": "ranked_symbols_candidate_order_only",
+            "expected_replacement_order": expected_replacement_order,
+            "replacement_order_matched_count": int(replacement_order_matched_count),
+            "traders_with_summary": traders_with_summary,
+            "local_shadow_passed_count": local_shadow_passed_count,
+            "row_contract_stable_count": row_contract_stable_count,
+            "projection_stable_count": projection_stable_count,
+            "action_counts_stable_count": action_counts_stable_count,
+            "seat_action_mode_counts_stable_count": seat_action_mode_counts_stable_count,
+            "unexpected_difference_symbol_count_total": unexpected_difference_symbol_count_total,
+            "candidate_pool_empty_guard_present": "empty_candidate_pool" in required_forbidden_actions,
+            "no_active_symbols_for_rl_serving_status": (
+                "not_observed_worse"
+                if candidate_order_integrity_complete
+                else "needs_manual_recheck"
+            ),
+            "deletion_allowed_after_integrity_complete": False,
+            "bounded_transfer_review_allowed_after_integrity_complete": False,
+            "formal_behavior_apply_allowed_after_integrity_complete": False,
+            "next_required_action": "keep_ranked_symbols_readonly_blocked",
         },
         "readonly_evidence_completeness_review": {
             "status": (
                 "complete_readonly_blocking_evidence"
                 if projection_stable and no_unexpected_difference
                 else "incomplete_readonly_blocking_evidence"
+            ),
+            "effective_scores_review_closure_status": str(
+                effective_scores_closure.get("status") or "missing_effective_scores_bounded_transfer_review"
             ),
             "projection_stability_status": "passed" if projection_stable else "blocked_or_missing",
             "projection_stable_count": projection_stable_count,
@@ -833,15 +1095,22 @@ def generate_rl_step_c_system_review(
     bounded_transfer_review = _build_bounded_transfer_review(
         field=field_name,
         decision=decision,
+        local_shadow=local_shadow,
         replacement_source_shadow=replacement_source_shadow,
         system_review_gate=system_review_gate,
     )
     path_guardrails = _build_path_read_guardrails(field_name, decision)
+    effective_scores_review_closure_precondition = (
+        _build_effective_scores_review_closure_precondition(input_root)
+        if field_name == "ranked_symbols"
+        else {}
+    )
     ranked_symbols_blocking_review = _build_ranked_symbols_blocking_review(
         field=field_name,
         decision=decision,
         local_shadow=local_shadow,
         system_review_gate=system_review_gate,
+        effective_scores_review_closure_precondition=effective_scores_review_closure_precondition,
     )
 
     headline = (

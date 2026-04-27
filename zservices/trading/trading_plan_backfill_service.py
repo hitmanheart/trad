@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -119,6 +118,7 @@ def backfill_missing_trader_plans(
     missing_files_total = 0
     missing_by_trader: dict[str, int] = {str(trader): 0 for trader in effective_traders}
     errors = 0
+    _ = rewrite_no_signals_reason  # deprecated: backfill is strictly missing-only
 
     for trading_day in considered_days:
         day = _parse_iso_date(trading_day)
@@ -131,17 +131,6 @@ def backfill_missing_trader_plans(
             if not plan_path.exists():
                 missing_traders.append(trader_type)
                 continue
-            if not rewrite_no_signals_reason:
-                continue
-            try:
-                payload = json.loads(plan_path.read_text("utf-8"))
-            except Exception:
-                continue
-            trading_plan = payload.get("trading_plan") if isinstance(payload, dict) else None
-            status = (trading_plan or {}).get("status") if isinstance(trading_plan, dict) else None
-            reason = (trading_plan or {}).get("reason") if isinstance(trading_plan, dict) else None
-            if str(status or "") == "no_signals" and str(reason or "").startswith(str(rewrite_no_signals_reason)):
-                missing_traders.append(trader_type)
 
         if not missing_traders:
             continue

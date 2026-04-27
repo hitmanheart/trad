@@ -1034,6 +1034,11 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert strength_review["ready_for_formal_deletion"] is False
     assert strength_review["formal_behavior_apply_allowed"] is False
     assert "rl_mainline_released" in strength_review["does_not_claim"]
+    closure_readout = strength_review["manual_review_closure_readout"]
+    assert closure_readout["status"] == "pending_manual_review"
+    assert closure_readout["ack_state_source"] == "runtime_data/manual_review_ack.json"
+    assert closure_readout["formal_deletion_allowed_after_ack"] is False
+    assert "delete_effective_scores_runtime_input" in closure_readout["does_not_unlock"]
     assert "responsibility_layer_1_capability_handoff" in payload["prompt_bundle"]["user_prompt"]
     assert "strength_explanation_supplier_review" in payload["prompt_bundle"]["user_prompt"]
     step_c_review = payload["formal_evidence_summary"]["rl_step_c_selection_scores_raw_system_review"]

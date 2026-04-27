@@ -47,6 +47,7 @@ SUPPORTED_REPLAY_MODES = {
 }
 SUPPORTED_WINDOW_SAMPLING = {"latest_only", "weekly"}
 DEFAULT_RUNTIME_CHANNEL = "official"
+FORMAL_TRADING_PLAN_ROOT = Path("reports/trader_plans")
 
 
 def _utc_now_iso() -> str:
@@ -68,6 +69,16 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         return obj if isinstance(obj, dict) else {}
     except Exception:
         return {}
+
+
+def _is_formal_trading_plan_root(path: str | Path) -> bool:
+    try:
+        candidate = Path(str(path)).resolve()
+        formal_root = FORMAL_TRADING_PLAN_ROOT.resolve()
+        candidate.relative_to(formal_root)
+        return True
+    except Exception:
+        return False
 
 
 def _normalize_trader_types(trader_types: list[str] | None) -> list[str]:
@@ -656,7 +667,7 @@ def _rebuild_all_plans_with_current_incumbents(
     }
 
 
-def _write_report_artifacts(*, report: dict[str, Any], request: "ProductionAlignedReplayRequest") -> None:
+def _write_report_artifacts(*, report: dict[str, Any], request: ProductionAlignedReplayRequest) -> None:
     if not request.write_reports:
         return
     runtime_paths = _resolve_runtime_paths(request.runtime_channel)
@@ -744,6 +755,19 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         raise ValueError(f"unsupported_replay_mode:{replay_mode}")
     if window_sampling not in SUPPORTED_WINDOW_SAMPLING:
         raise ValueError(f"unsupported_window_sampling:{window_sampling}")
+    if replay_mode == "rebuild_all_with_current_incumbents" and _is_formal_trading_plan_root(
+        request.generated_plan_root_base
+    ):
+        out["status"] = "error"
+        out["reason"] = "generated_plan_root_base_points_to_formal_trading_plan_root"
+        out["results"]["generated_plan_root_guard"] = {
+            "status": "blocked",
+            "generated_plan_root_base": str(request.generated_plan_root_base).replace("\\", "/"),
+            "formal_plan_root": str(FORMAL_TRADING_PLAN_ROOT).replace("\\", "/"),
+            "facts_only": True,
+        }
+        _write_report_artifacts(report=out, request=request)
+        return out
 
     if replay_mode == "rebuild_all_with_current_incumbents":
         current_incumbents_snapshot = _build_current_incumbents_snapshot(trader_types=trader_types)

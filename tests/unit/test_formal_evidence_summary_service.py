@@ -379,6 +379,16 @@ def test_build_h2_gate_summary_treats_profitability_fail_as_soft_advisory() -> N
     assert "profitability_gate_failed" not in out["system_blockers"]
     assert "profitability_gate_capital_block" not in out["system_capital_action_blockers"]
     assert "profitability_gate_advisory:watch" in out["system_warnings"]
+    soft_gate = out["soft_gate_readout"]
+    assert soft_gate["scope"] == "h2_same_direction_assist_profitability_advisory_only"
+    assert soft_gate["profitability_gate_decision_level"] == "advisory"
+    assert soft_gate["profitability_gate_advisory_level"] == "watch"
+    assert soft_gate["release_mode_guidance"] == "observe_or_shadow_until_exposure_is_attributable"
+    assert soft_gate["blocks_layer_2_current_phase_readonly_completion"] is False
+    assert soft_gate["blocks_h2_readonly_assist_evidence"] is False
+    assert soft_gate["blocks_h2_auto_apply_by_itself"] is False
+    assert "promotion_recommendation_blocked" in soft_gate["must_not_read_as"]
+    assert soft_gate["next_required_action"] == "keep_h2_readonly_assist_evidence_continue_gate_review"
 
 
 def test_build_h2_gate_summary_distinguishes_compare_blocked_from_not_run() -> None:
@@ -770,6 +780,25 @@ def test_build_responsibility_layer_1_capability_handoff_marks_effective_scores_
     assert strength_review["manual_review_acknowledged"] is True
     assert strength_review["manual_review_status"] == "closed_not_deletion"
     assert strength_review["next_required_action"] == "ranked_symbols_readonly_precondition_recheck_only"
+    closure_readout = strength_review["manual_review_closure_readout"]
+    assert closure_readout["status"] == "closed_not_deletion"
+    assert closure_readout["manual_review_item_id"] == (
+        "rl_step_c_bounded_transfer:effective_scores:2026-04-26T09:00:00+00:00"
+    )
+    assert closure_readout["ack_state_source"] == "runtime_data/manual_review_ack.json"
+    assert closure_readout["acknowledged"] is True
+    assert closure_readout["ack_at"] == "2026-04-26T10:00:00+00:00"
+    assert closure_readout["ack_note_present"] is True
+    assert closure_readout["required_ack_meaning"] == (
+        "effective_scores_bounded_transfer_review_closed_not_deletion"
+    )
+    assert "manual_review_pending_item" in closure_readout["closes_only"]
+    assert "delete_effective_scores_runtime_input" in closure_readout["does_not_unlock"]
+    assert closure_readout["next_allowed_work_after_ack"] == (
+        "ranked_symbols_readonly_precondition_recheck_only"
+    )
+    assert closure_readout["formal_deletion_allowed_after_ack"] is False
+    assert closure_readout["formal_behavior_apply_allowed_after_ack"] is False
     assert strength_review["ready_for_formal_deletion"] is False
     assert strength_review["formal_behavior_apply_allowed"] is False
     assert "effective_scores_formal_deletion_allowed" in strength_review["does_not_claim"]
@@ -1535,6 +1564,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         responsibility_layer_3_completion={
             "status": "complete_readonly_posterior_confidence_strict_enforce_split",
             "apply_path": "bounded_responsibility_transfer",
+            "posterior_step_c_review_ready": True,
+            "formal_position_sizing_enforce_allowed": False,
+            "ready_for_governed_enforce": False,
             "blockers": [],
         },
         responsibility_layer_4_completion={
@@ -1594,6 +1626,22 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
                 "ranked_symbols_blocking_review": {
                     "status": "blocked_readonly_shadow_only",
                     "deletion_allowed": False,
+                    "readonly_precondition_recheck": {
+                        "status": "checked",
+                        "effective_scores_closure_visible": True,
+                        "precondition_recheck_result": "closed_not_deletion_keep_blocked",
+                        "ranked_symbols_status_after_recheck": "blocked_readonly_shadow_only",
+                        "effective_scores_review_closure": {
+                            "status": "closed_not_deletion",
+                            "manual_review_acknowledged": True,
+                            "required_ack_meaning": (
+                                "effective_scores_bounded_transfer_review_closed_not_deletion"
+                            ),
+                        },
+                        "deletion_allowed_after_precondition_recheck": False,
+                        "bounded_transfer_review_allowed_after_precondition_recheck": False,
+                        "formal_behavior_apply_allowed_after_precondition_recheck": False,
+                    },
                 },
             },
         },
@@ -1658,7 +1706,90 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
         "blocked_readonly_shadow_only"
     )
+    next_plan = step_c_matrix["next_readonly_review_plan"]
+    assert next_plan["status"] == "continue_effective_scores_then_ranked_symbols_readonly_review"
+    assert next_plan["current_landed_reduction"] == (
+        "selection_scores_raw_runtime_input_removed_output_trace_preserved"
+    )
+    assert next_plan["ordered_next_fields"] == ["effective_scores", "ranked_symbols"]
+    assert next_plan["by_field"]["effective_scores"]["next_allowed_action"] == (
+        "manual_review_strength_explanation_supplier_only"
+    )
+    assert next_plan["by_field"]["effective_scores"]["current_read"] == (
+        "bounded_transfer_review_ready_not_deletion"
+    )
+    assert "delete_effective_scores_runtime_input" in next_plan["by_field"]["effective_scores"][
+        "still_forbidden"
+    ]
+    assert next_plan["by_field"]["ranked_symbols"]["next_allowed_action"] == (
+        "readonly_precondition_recheck_only"
+    )
+    assert next_plan["by_field"]["ranked_symbols"]["current_read"] == "blocked_readonly_shadow_only"
+    assert "empty_candidate_pool" in next_plan["by_field"]["ranked_symbols"]["still_forbidden"]
+    assert next_plan["formal_behavior_change_allowed"] is False
+    assert next_plan["ready_for_formal_deletion_allowed_now"] is False
+    assert "rl_mainline_released" in next_plan["must_not_read_as"]
+    acceptance_sources = step_c_matrix["readonly_acceptance_sources"]
+    assert acceptance_sources["effective_scores_manual_review_closure_readout"]["status"] == "closed_not_deletion"
+    assert (
+        acceptance_sources["effective_scores_manual_review_closure_readout"]["manual_review_acknowledged"]
+        is True
+    )
+    assert acceptance_sources["ranked_symbols_readonly_precondition_recheck"][
+        "precondition_recheck_result"
+    ] == "closed_not_deletion_keep_blocked"
     assert "effective_scores_review_is_not_formal_deletion" in step_c_matrix["misread_guardrails"]
+    progress = out["rl_responsibility_migration_progress_summary"]
+    assert progress["status"] == "ready_for_next_readonly_review"
+    assert progress["layer_1_selector_handoff"]["formal_money_or_registry_change_allowed"] is False
+    assert progress["layer_2_style_held_handoff"]["h3_independent_override_allowed"] is False
+    assert progress["layer_3_posterior_handoff"]["status"] == (
+        "readonly_posterior_handoff_complete_enforce_split"
+    )
+    assert progress["layer_3_posterior_handoff"]["posterior_step_c_review_ready"] is True
+    assert progress["layer_3_posterior_handoff"]["formal_position_sizing_enforce_allowed"] is False
+    assert progress["layer_3_posterior_handoff"]["ready_for_governed_enforce"] is False
+    assert progress["step_c_reduction_state"]["landed_reduction"] == (
+        "selection_scores_raw_runtime_input_removed_output_trace_preserved"
+    )
+    assert "effective_scores_formal_deletion" in progress["step_c_reduction_state"]["not_landed_reduction"]
+    final_readout = progress["final_acceptance_readout"]
+    assert final_readout["status"] == "reuse_existing_overview_no_new_checklist"
+    assert final_readout["single_read_entry"] == "responsibility_layers_completion_overview"
+    assert final_readout["closure_decision_locked"] is True
+    assert final_readout["current_phase_acceptance"] == "readonly_boundary_and_step_c_red_lines_complete"
+    assert final_readout["real_rl_mainline_burden_reduction"] == "not_complete"
+    assert final_readout["landed_reduction"] == "selection_scores_raw_runtime_input_removed_output_trace_preserved"
+    assert "effective_scores_runtime_input_deletion" in final_readout["still_frozen"]
+    assert "ranked_symbols_readonly_precondition_recheck" in final_readout["next_allowed_work"]
+    evidence_status = final_readout["acceptance_evidence_status"]
+    assert evidence_status["effective_scores_manual_review_closure_readout"] == "closed_not_deletion_visible"
+    assert evidence_status["ranked_symbols_readonly_precondition_recheck"] == (
+        "closed_not_deletion_keep_blocked_visible"
+    )
+    assert evidence_status["all_recommended_readonly_work_visible"] is True
+    assert evidence_status["formal_behavior_change_allowed_after_visibility"] is False
+    assert evidence_status["deletion_allowed_after_visibility"] is False
+    assert "do_not_add_new_checklist" in final_readout["current_mainline_stop_conditions"]
+    assert (
+        "do_not_pull_team_gate_money_efficiency_back_into_current_rl_migration_closure"
+        in final_readout["current_mainline_stop_conditions"]
+    )
+    assert final_readout["new_checklist_added"] is False
+    assert final_readout["new_readboard_added"] is False
+    assert final_readout["formal_behavior_change_allowed"] is False
+    assert "new_final_checklist_required" in final_readout["must_not_read_as"]
+    assert "真实 RL 主线减负未完成" in final_readout["human_read"]
+    assert progress["recommended_next_focus"] == (
+        "do_not_reopen_layer_3_posterior_mainline_use_existing_readonly_handoff_to_continue_step_c_effective_scores_and_ranked_symbols_reviews"
+    )
+    assert progress["formal_behavior_change_allowed"] is False
+    assert progress["rl_overall_burden_reduction_done"] is False
+    assert "posterior_enforce_allowed" in progress["must_not_read_as"]
+    assert (
+        "responsibility_layers_completion_overview.rl_responsibility_migration_progress_summary"
+        in out["read_first_order"]
+    )
     assert "no_new_script" in out["risk_bounds"]
     assert "no_new_latest_or_history" in out["risk_bounds"]
     assert out["blockers"] == []

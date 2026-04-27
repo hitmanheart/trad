@@ -393,8 +393,8 @@ def _resolve_local_stock_daily_end_date() -> str:
 
 
 def _ensure_trading_days(*, start_date: str, end_date: str) -> list[str]:
-    from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
     from zinfra.utils.offline_mode import enforce_offline_env
+    from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
 
     with enforce_offline_env(reason="team_gate_apply_18m_calendar", enabled=True):
         days = ensure_trading_calendar_ready(
@@ -926,6 +926,38 @@ def _build_skipped_report(*, status: str, reason: str) -> dict[str, Any]:
     }
 
 
+def _is_path_equal_or_under(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_team_gate_long_window_sandbox_root(sandbox_root: str) -> dict[str, Any]:
+    sandbox = Path(str(sandbox_root)).resolve()
+    protected_roots = {
+        "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
+        "formal_accounting_root": Path("runtime_data/accounting").resolve(),
+    }
+    for root_name, root in protected_roots.items():
+        if _is_path_equal_or_under(sandbox, root):
+            return {
+                "ok": False,
+                "status": "error",
+                "reason": "sandbox_root_points_to_formal_root",
+                "protected_root": root_name,
+                "sandbox_root": str(sandbox).replace("\\", "/"),
+                "formal_root": str(root).replace("\\", "/"),
+                "facts_only": True,
+            }
+    return {
+        "ok": True,
+        "sandbox": sandbox,
+        "facts_only": True,
+    }
+
+
 def _build_inputs_payload(
     *,
     sandbox: Path,
@@ -1441,7 +1473,16 @@ def generate_team_gate_long_window_compare_report(
     request_purpose: str | None = None,
     request_preset: str | None = None,
 ) -> dict[str, Any]:
-    sandbox = Path(str(sandbox_root)).resolve()
+    sandbox_validation = _validate_team_gate_long_window_sandbox_root(sandbox_root)
+    if sandbox_validation.get("ok") is not True:
+        return {
+            "generated_at": _utc_now_iso(),
+            "facts_only": True,
+            "status": "error",
+            "reason": sandbox_validation.get("reason"),
+            "error": sandbox_validation,
+        }
+    sandbox = sandbox_validation["sandbox"]
     sandbox.mkdir(parents=True, exist_ok=True)
     resolved_mode = _normalize_mode(mode)
     raw_traders = list(trader_types or ["stable", "trend", "opportunistic", "explorer"])
@@ -2046,11 +2087,11 @@ def _generate_offline_eval_and_policy(
     stage_input_fingerprint: str | None = None,
 ) -> tuple[Path, Path]:
     """Generate offline_eval_last + market_env_policy_last for this window_end (no lookahead, local-only)."""
-    from zservices.trading.trading_plan_offline_evaluation_service import (
-        generate_trading_plan_offline_evaluation_report,
-    )
     from zservices.trading.market_env_trader_weight_calibration_service import (
         generate_market_env_trader_weight_policy_report,
+    )
+    from zservices.trading.trading_plan_offline_evaluation_service import (
+        generate_trading_plan_offline_evaluation_report,
     )
 
     offline_eval_out_dir.mkdir(parents=True, exist_ok=True)

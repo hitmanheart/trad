@@ -14,7 +14,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "invisible_mainline_scan_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "invisible_mainline_scan_history"
@@ -31,6 +30,15 @@ class ScanFinding:
     col: int
     kind: str
     detail: str
+
+
+@dataclass(frozen=True)
+class ClassifiedFinding:
+    finding: ScanFinding
+    rel_path: str
+    classification: str
+    governance_action: str
+    risk_note: str
 
 
 def _resolve_repo_root() -> Path:
@@ -132,6 +140,63 @@ def _scan_file_for_target_calls(*, path: Path) -> list[ScanFinding]:
     return findings
 
 
+def _classify_suspicious_finding(*, finding: ScanFinding, repo_root: Path) -> ClassifiedFinding:
+    rel = str(Path(finding.path).resolve().relative_to(repo_root)).replace("\\", "/")
+    classification = "needs_owner_review"
+    governance_action = "review_before_allowing_or_migrating"
+    risk_note = "未归类调用点；进入治理前必须确认是否会写正式计划、订单、仓位或正式 latest。"
+
+    if rel.startswith("tools/checks/"):
+        classification = "diagnostic_check_tool"
+        governance_action = "keep_as_manual_or_ci_check_if_output_is_not_formal_plan"
+        risk_note = "检查工具调用；重点确认只用于人工/CI 诊断，不写正式计划链。"
+    elif rel.startswith("zservices/trading/trading_plan_generation_service_modules/"):
+        classification = "canonical_internal_runtime_bind"
+        governance_action = "keep_inside_canonical_generator_boundary"
+        risk_note = "交易计划 canonical 内部模块运行时绑定；用于稳定 monkeypatch/内部 helper，不是外部第二主线。"
+    elif rel == "zui/pages/trading_plan_page.py":
+        classification = "ui_availability_probe_review_required"
+        governance_action = "review_ui_trigger_boundary_and_prefer_request_or_readonly_probe"
+        risk_note = "UI 页面导入计划生成入口；需确认只是可用性检查或正式触发，不在 UI 内绕过 scheduler 写正式产物。"
+    elif rel == "tools/run_rl_training_from_schedule.py":
+        classification = "formal_latest_plan_input_consistency_refresh_contract_governed"
+        governance_action = "allow_only_with_latest_window_preflight_contract"
+        risk_note = "RL 训练调度入口会为训练前一致性预检刷新正式最新计划根；已按契约限制为最新窗口、preflight 留痕与 fail-fast，不得补历史或写官方账本。"
+    elif rel.endswith("_offline_compare_service.py"):
+        classification = "offline_compare_evidence"
+        governance_action = "allow_only_if_outputs_are_compare_or_sandbox_evidence"
+        risk_note = "离线对照服务调用；需确认输出为 compare 证据，不覆盖正式 reports/trader_plans 或官方账本。"
+    elif rel == "zservices/trading/production_aligned_replay_service.py":
+        classification = "production_aligned_replay"
+        governance_action = "allow_only_with_isolated_replay_outputs"
+        risk_note = "生产对齐回放调用；必须保持 replay 场景隔离，不覆盖 official offline eval latest。"
+    elif rel == "zservices/trading/team_gate_long_window_compare_service.py":
+        classification = "long_window_compare_sandbox"
+        governance_action = "allow_only_with_sandbox_root_and_no_formal_write"
+        risk_note = "Team Gate 长窗研究调用；必须限制在 sandbox/compare 证据，不直接改变正式资金行为。"
+    elif rel == "zservices/trading/trading_plan_backfill_service.py":
+        classification = "formal_gap_fill_missing_only"
+        governance_action = "allow_as_missing_only_gap_fill_with_existing_file_no_rewrite_contract"
+        risk_note = "计划补洞服务调用；已治理为 missing-only，只补不存在的计划文件，不覆盖既有历史。"
+
+    return ClassifiedFinding(
+        finding=finding,
+        rel_path=rel,
+        classification=classification,
+        governance_action=governance_action,
+        risk_note=risk_note,
+    )
+
+
+def _classified_finding_to_dict(item: ClassifiedFinding) -> dict[str, Any]:
+    out = dict(item.finding.__dict__)
+    out["rel_path"] = item.rel_path
+    out["classification"] = item.classification
+    out["governance_action"] = item.governance_action
+    out["risk_note"] = item.risk_note
+    return out
+
+
 def generate_invisible_mainline_scan_report(
     *,
     repo_root: Path | None = None,
@@ -165,14 +230,18 @@ def generate_invisible_mainline_scan_report(
     for p in files:
         findings.extend(_scan_file_for_target_calls(path=p))
 
-    suspicious: list[ScanFinding] = []
+    suspicious: list[ClassifiedFinding] = []
     allowed_hits: list[ScanFinding] = []
     for f in findings:
         rel = str(Path(f.path).resolve().relative_to(root)).replace("\\", "/")
         if rel in allowed_set or rel.startswith("tests/"):
             allowed_hits.append(f)
         else:
-            suspicious.append(f)
+            suspicious.append(_classify_suspicious_finding(finding=f, repo_root=root))
+
+    suspicious_by_classification: dict[str, int] = {}
+    for item in suspicious:
+        suspicious_by_classification[item.classification] = suspicious_by_classification.get(item.classification, 0) + 1
 
     run_id = uuid.uuid4().hex[:12]
     out: dict[str, Any] = {
@@ -190,9 +259,11 @@ def generate_invisible_mainline_scan_report(
             "total_findings": int(len(findings)),
             "allowed_findings": int(len(allowed_hits)),
             "suspicious_findings": int(len(suspicious)),
+            "suspicious_by_classification": dict(sorted(suspicious_by_classification.items())),
         },
         "status": "ok" if not suspicious else "suspicious",
-        "suspicious_findings_sample": [f.__dict__ for f in suspicious[:20]],
+        "suspicious_findings": [_classified_finding_to_dict(f) for f in suspicious],
+        "suspicious_findings_sample": [_classified_finding_to_dict(f) for f in suspicious[:20]],
     }
 
     if write:

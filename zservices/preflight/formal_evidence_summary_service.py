@@ -1454,6 +1454,7 @@ def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw:
     evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
     candidate_compare = raw.get("candidate_compare") if isinstance(raw.get("candidate_compare"), dict) else {}
     artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
+    soft_gate_readout = raw.get("soft_gate_readout") if isinstance(raw.get("soft_gate_readout"), dict) else {}
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "status": str(raw.get("status") or ""),
@@ -1467,6 +1468,30 @@ def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw:
         "compare_failures": [str(item or "") for item in (raw.get("compare_failures") or []) if str(item or "")],
         "pending_reasons": [str(item or "") for item in (raw.get("pending_reasons") or []) if str(item or "")],
         "soft_warnings": [str(item or "") for item in (raw.get("soft_warnings") or []) if str(item or "")],
+        "soft_gate_readout": {
+            "scope": str(soft_gate_readout.get("scope") or ""),
+            "promotion_pause_is_profitability_advisory": bool(
+                soft_gate_readout.get("promotion_pause_is_profitability_advisory")
+            ),
+            "profitability_gate_decision_level": str(
+                soft_gate_readout.get("profitability_gate_decision_level") or ""
+            ),
+            "profitability_gate_advisory_level": str(
+                soft_gate_readout.get("profitability_gate_advisory_level") or ""
+            ),
+            "profitability_gate_release_mode_guidance": str(
+                soft_gate_readout.get("profitability_gate_release_mode_guidance") or ""
+            ),
+            "blocks_h2_apply_candidate_by_itself": bool(
+                soft_gate_readout.get("blocks_h2_apply_candidate_by_itself")
+            ),
+            "blocks_layer_2_current_phase_readonly_completion": bool(
+                soft_gate_readout.get("blocks_layer_2_current_phase_readonly_completion")
+            ),
+            "must_not_read_as": [
+                str(item or "") for item in (soft_gate_readout.get("must_not_read_as") or []) if str(item or "")
+            ],
+        },
         "candidate_compare": {
             "status": str(candidate_compare.get("status") or ""),
             "compare_scope": str(candidate_compare.get("compare_scope") or ""),
@@ -2512,6 +2537,11 @@ def build_responsibility_layer_1_capability_handoff_summary(
     )
     ack_payload = manual_review_ack if isinstance(manual_review_ack, dict) else {}
     ack_entries = ack_payload.get("ack") if isinstance(ack_payload.get("ack"), dict) else {}
+    ack_entry = (
+        ack_entries.get(manual_review_item_id)
+        if manual_review_item_id and isinstance(ack_entries.get(manual_review_item_id), dict)
+        else {}
+    )
     manual_review_acknowledged = bool(
         manual_review_item_id
         and isinstance(ack_entries, dict)
@@ -2524,6 +2554,48 @@ def build_responsibility_layer_1_capability_handoff_summary(
         if effective_scores_ready_for_review
         else "missing_review_card"
     )
+    manual_review_closure_readout = {
+        "status": manual_review_status,
+        "manual_review_item_id": manual_review_item_id,
+        "ack_state_source": "runtime_data/manual_review_ack.json",
+        "acknowledged": bool(manual_review_acknowledged),
+        "ack_at": str(ack_entry.get("ack_at") or ""),
+        "ack_note_present": bool(str(ack_entry.get("note") or "").strip()),
+        "required_ack_meaning": str(
+            (
+                bounded_transfer_review.get("manual_review_closure_contract")
+                if isinstance(bounded_transfer_review.get("manual_review_closure_contract"), dict)
+                else {}
+            ).get("ack_meaning")
+            or "effective_scores_bounded_transfer_review_closed_not_deletion"
+        ),
+        "closes_only": [
+            "manual_review_pending_item",
+            "strength_explanation_supplier_review_notice",
+        ],
+        "does_not_unlock": [
+            "delete_effective_scores_runtime_input",
+            "change_orders_or_positions",
+            "change_reward_observation_action_space_or_rl_training_label",
+            "enable_formal_rl_mainline_change",
+        ],
+        "next_allowed_work_after_ack": (
+            "ranked_symbols_readonly_precondition_recheck_only"
+            if manual_review_acknowledged
+            else "manual_review_strength_explanation_supplier_only"
+            if effective_scores_ready_for_review
+            else "build_or_refresh_effective_scores_bounded_transfer_review"
+        ),
+        "formal_deletion_allowed_after_ack": False,
+        "formal_behavior_apply_allowed_after_ack": False,
+        "headline": (
+            "effective_scores 人工评审 ack 已闭环：只关闭强弱解释供货方提醒，不允许删除字段或改变正式行为。"
+            if manual_review_acknowledged
+            else "effective_scores 人工评审待确认：ack 后也只关闭提醒，不允许删除字段或改变正式行为。"
+            if effective_scores_ready_for_review
+            else "effective_scores 人工评审卡缺失：先刷新有界职责迁移复核卡。"
+        ),
+    }
     strength_explanation_supplier_review = {
         "scope": "layer_1_selector_strength_explanation_supplier_readonly",
         "status": (
@@ -2557,6 +2629,7 @@ def build_responsibility_layer_1_capability_handoff_summary(
         "manual_review_item_id": manual_review_item_id,
         "manual_review_acknowledged": bool(manual_review_acknowledged),
         "manual_review_status": manual_review_status,
+        "manual_review_closure_readout": manual_review_closure_readout,
         "ack_meaning": str(
             (
                 bounded_transfer_review.get("manual_review_closure_contract")
@@ -3320,6 +3393,106 @@ def _build_step_c_field_matrix_for_overview(
             ],
         },
     }
+    next_readonly_review_plan = {
+        "status": "continue_effective_scores_then_ranked_symbols_readonly_review",
+        "scope": "step_c_remaining_rl_input_reduction_evidence_only",
+        "current_landed_reduction": "selection_scores_raw_runtime_input_removed_output_trace_preserved",
+        "ordered_next_fields": [
+            "effective_scores",
+            "ranked_symbols",
+        ],
+        "by_field": {
+            "effective_scores": {
+                "current_read": str(by_field.get("effective_scores", {}).get("field_status") or ""),
+                "next_allowed_action": "manual_review_strength_explanation_supplier_only",
+                "review_source": "rl_step_c_effective_scores_system_review_last.bounded_transfer_review",
+                "success_condition": (
+                    "manual_review_closed_not_deletion_and_allowed_changes_stay_within_"
+                    "confidence_raw_strength_effective_selection_score"
+                ),
+                "still_forbidden": [
+                    "delete_effective_scores_runtime_input",
+                    "change_orders_or_positions",
+                    "change_reward_observation_action_space_or_rl_training_label",
+                    "claim_rl_mainline_released",
+                ],
+            },
+            "ranked_symbols": {
+                "current_read": str(by_field.get("ranked_symbols", {}).get("field_status") or ""),
+                "next_allowed_action": "readonly_precondition_recheck_only",
+                "review_source": "rl_step_c_ranked_symbols_system_review_last.ranked_symbols_blocking_review",
+                "success_condition": (
+                    "effective_scores_review_closure_visible_and_candidate_order_integrity_complete_"
+                    "while_remaining_blocked_readonly_shadow_only"
+                ),
+                "still_forbidden": [
+                    "delete_ranked_symbols_runtime_input",
+                    "empty_candidate_pool",
+                    "bounded_transfer_review_allowed",
+                    "change_orders_positions_reward_observation_action_space_or_rl_training_label",
+                ],
+            },
+        },
+        "formal_behavior_change_allowed": False,
+        "ready_for_formal_deletion_allowed_now": False,
+        "must_not_read_as": [
+            "effective_scores_deletion_allowed",
+            "ranked_symbols_deletion_allowed",
+            "rl_mainline_released",
+            "orders_or_positions_change_allowed",
+        ],
+        "headline": (
+            "Step C 下一步只读复核顺序固定为 effective_scores → ranked_symbols；"
+            "前者只看强弱解释供货人工评审，后者只做候选顺序前置复核，均不得删除正式输入。"
+        ),
+    }
+    ranked_symbols_review = (
+        reviews.get("ranked_symbols") if isinstance(reviews.get("ranked_symbols"), dict) else {}
+    )
+    ranked_symbols_blocking_review = (
+        ranked_symbols_review.get("ranked_symbols_blocking_review")
+        if isinstance(ranked_symbols_review.get("ranked_symbols_blocking_review"), dict)
+        else {}
+    )
+    ranked_symbols_precondition_recheck = (
+        ranked_symbols_blocking_review.get("readonly_precondition_recheck")
+        if isinstance(ranked_symbols_blocking_review.get("readonly_precondition_recheck"), dict)
+        else {}
+    )
+    effective_scores_closure_for_ranked_symbols = (
+        ranked_symbols_precondition_recheck.get("effective_scores_review_closure")
+        if isinstance(ranked_symbols_precondition_recheck.get("effective_scores_review_closure"), dict)
+        else {}
+    )
+    readonly_acceptance_sources = {
+        "effective_scores_manual_review_closure_readout": {
+            "status": str(effective_scores_closure_for_ranked_symbols.get("status") or ""),
+            "manual_review_acknowledged": bool(
+                effective_scores_closure_for_ranked_symbols.get("manual_review_acknowledged")
+            ),
+            "required_ack_meaning": str(
+                effective_scores_closure_for_ranked_symbols.get("required_ack_meaning") or ""
+            ),
+            "source": "ranked_symbols_blocking_review.readonly_precondition_recheck.effective_scores_review_closure",
+            "deletion_allowed_after_closure": False,
+            "formal_behavior_apply_allowed_after_closure": False,
+        },
+        "ranked_symbols_readonly_precondition_recheck": {
+            "status": str(ranked_symbols_precondition_recheck.get("status") or ""),
+            "effective_scores_closure_visible": bool(
+                ranked_symbols_precondition_recheck.get("effective_scores_closure_visible")
+            ),
+            "precondition_recheck_result": str(
+                ranked_symbols_precondition_recheck.get("precondition_recheck_result") or ""
+            ),
+            "ranked_symbols_status_after_recheck": str(
+                ranked_symbols_precondition_recheck.get("ranked_symbols_status_after_recheck") or ""
+            ),
+            "deletion_allowed_after_precondition_recheck": False,
+            "bounded_transfer_review_allowed_after_precondition_recheck": False,
+            "formal_behavior_apply_allowed_after_precondition_recheck": False,
+        },
+    }
     return {
         "status": "embedded_in_existing_five_layer_overview",
         "new_readboard_added": False,
@@ -3327,6 +3500,8 @@ def _build_step_c_field_matrix_for_overview(
         "source": "rl_step_c_system_reviews",
         "by_field": by_field,
         "final_status_summary": final_status_summary,
+        "next_readonly_review_plan": next_readonly_review_plan,
+        "readonly_acceptance_sources": readonly_acceptance_sources,
         "misread_guardrails": [
             "selection_scores_raw_cleanup_is_not_rl_mainline_release",
             "effective_scores_review_is_not_formal_deletion",
@@ -3340,6 +3515,191 @@ def _build_step_c_field_matrix_for_overview(
         "headline": (
             "Step C 三字段状态已合并进五层职责迁移总览："
             "selection_scores_raw 看零行为清理，effective_scores 看有界评审，ranked_symbols 保持只读阻断。"
+        ),
+    }
+
+
+def _build_rl_responsibility_migration_progress_summary(
+    *,
+    layer_rows: dict[str, dict[str, Any]],
+    step_c_field_matrix: dict[str, Any],
+) -> dict[str, Any]:
+    layer1 = layer_rows.get("layer_1_selector_upstream_candidate_quality") or {}
+    layer2 = layer_rows.get("layer_2_style_fit_held_action_score") or {}
+    layer3 = layer_rows.get("layer_3_posterior_position_confidence") or {}
+    layer5 = layer_rows.get("layer_5_rl_retained_local_action_and_held_adjustment") or {}
+    step_c_by_field = (
+        step_c_field_matrix.get("by_field")
+        if isinstance(step_c_field_matrix.get("by_field"), dict)
+        else {}
+    )
+    selection_scores_raw = (
+        step_c_by_field.get("selection_scores_raw")
+        if isinstance(step_c_by_field.get("selection_scores_raw"), dict)
+        else {}
+    )
+    effective_scores = (
+        step_c_by_field.get("effective_scores")
+        if isinstance(step_c_by_field.get("effective_scores"), dict)
+        else {}
+    )
+    ranked_symbols = (
+        step_c_by_field.get("ranked_symbols")
+        if isinstance(step_c_by_field.get("ranked_symbols"), dict)
+        else {}
+    )
+    readonly_acceptance_sources = (
+        step_c_field_matrix.get("readonly_acceptance_sources")
+        if isinstance(step_c_field_matrix.get("readonly_acceptance_sources"), dict)
+        else {}
+    )
+    effective_scores_closure_for_ranked_symbols = (
+        readonly_acceptance_sources.get("effective_scores_manual_review_closure_readout")
+        if isinstance(readonly_acceptance_sources.get("effective_scores_manual_review_closure_readout"), dict)
+        else {}
+    )
+    ranked_symbols_precondition_recheck = (
+        readonly_acceptance_sources.get("ranked_symbols_readonly_precondition_recheck")
+        if isinstance(readonly_acceptance_sources.get("ranked_symbols_readonly_precondition_recheck"), dict)
+        else {}
+    )
+    effective_scores_manual_review_closed = bool(
+        str(effective_scores_closure_for_ranked_symbols.get("status") or "") == "closed_not_deletion"
+        and bool(effective_scores_closure_for_ranked_symbols.get("manual_review_acknowledged"))
+    )
+    ranked_symbols_recheck_closed_not_deletion = bool(
+        str(ranked_symbols_precondition_recheck.get("precondition_recheck_result") or "")
+        == "closed_not_deletion_keep_blocked"
+        and str(ranked_symbols_precondition_recheck.get("ranked_symbols_status_after_recheck") or "")
+        == "blocked_readonly_shadow_only"
+    )
+    layer3_complete = str(layer3.get("status") or "") == "complete_readonly_posterior_confidence_strict_enforce_split"
+    formal_position_sizing_enforce_allowed = bool(layer3.get("formal_position_sizing_enforce_allowed"))
+    return {
+        "status": "ready_for_next_readonly_review",
+        "summary_scope": "layers_1_2_3_5_progress_and_next_focus_only",
+        "layer_1_selector_handoff": {
+            "status": str(layer1.get("status") or ""),
+            "claim": "selector_quality_and_strength_explanation_readonly_handoff",
+            "formal_money_or_registry_change_allowed": False,
+        },
+        "layer_2_style_held_handoff": {
+            "status": str(layer2.get("status") or ""),
+            "claim": "style_fit_and_h2_same_direction_assist_readonly_or_same_direction_only",
+            "h2_auto_apply_enabled": bool(layer2.get("h2_auto_apply_enabled")),
+            "h3_independent_override_allowed": bool(layer2.get("h3_independent_override_allowed")),
+        },
+        "layer_3_posterior_handoff": {
+            "status": (
+                "readonly_posterior_handoff_complete_enforce_split"
+                if layer3_complete
+                else "posterior_readonly_handoff_needs_evidence"
+            ),
+            "posterior_step_c_review_ready": bool(layer3.get("posterior_step_c_review_ready")),
+            "formal_position_sizing_enforce_allowed": formal_position_sizing_enforce_allowed,
+            "ready_for_governed_enforce": bool(layer3.get("ready_for_governed_enforce")),
+            "claim": (
+                "posterior_already_covers_trader_credibility_regime_credibility_rebalance_thresholds_readonly"
+                if layer3_complete
+                else "refresh_position_sizing_posterior_before_claiming_layer_3_readonly_handoff"
+            ),
+            "must_not_read_as": [
+                "formal_position_sizing_enforce_allowed",
+                "target_position_can_change",
+                "orders_or_positions_can_change",
+            ],
+        },
+        "layer_5_rl_retention_boundary": {
+            "status": str(layer5.get("status") or ""),
+            "formal_rl_mainline_change_allowed": bool(layer5.get("formal_rl_mainline_change_allowed")),
+            "rl_feedback_policy": str(layer5.get("rl_feedback_policy") or ""),
+            "current_allowed_reduction": "selection_scores_raw_input_only_runtime_cleanup",
+        },
+        "step_c_reduction_state": {
+            "selection_scores_raw": str(selection_scores_raw.get("field_status") or ""),
+            "effective_scores": str(effective_scores.get("field_status") or ""),
+            "ranked_symbols": str(ranked_symbols.get("field_status") or ""),
+            "landed_reduction": "selection_scores_raw_runtime_input_removed_output_trace_preserved",
+            "not_landed_reduction": [
+                "effective_scores_formal_deletion",
+                "ranked_symbols_formal_deletion_or_bounded_transfer",
+                "rl_output_or_default_responsibility_reduction",
+            ],
+        },
+        "final_acceptance_readout": {
+            "status": "reuse_existing_overview_no_new_checklist",
+            "single_read_entry": "responsibility_layers_completion_overview",
+            "closure_decision_locked": True,
+            "current_phase_acceptance": "readonly_boundary_and_step_c_red_lines_complete",
+            "real_rl_mainline_burden_reduction": "not_complete",
+            "landed_reduction": "selection_scores_raw_runtime_input_removed_output_trace_preserved",
+            "still_frozen": [
+                "effective_scores_runtime_input_deletion",
+                "ranked_symbols_runtime_input_deletion_or_bounded_transfer",
+                "orders_or_positions_change",
+                "team_gate_formal_weight_change",
+                "held_h3_independent_override",
+                "reward_observation_action_space_serving_or_rl_training_label_change",
+            ],
+            "next_allowed_work": [
+                "readboard_contract_acceptance",
+                "effective_scores_manual_review_closure_readout",
+                "ranked_symbols_readonly_precondition_recheck",
+            ],
+            "acceptance_evidence_status": {
+                "effective_scores_manual_review_closure_readout": (
+                    "closed_not_deletion_visible"
+                    if effective_scores_manual_review_closed
+                    else "pending_or_missing_keep_readonly"
+                ),
+                "ranked_symbols_readonly_precondition_recheck": (
+                    "closed_not_deletion_keep_blocked_visible"
+                    if ranked_symbols_recheck_closed_not_deletion
+                    else "pending_or_missing_keep_blocked"
+                ),
+                "all_recommended_readonly_work_visible": bool(
+                    effective_scores_manual_review_closed and ranked_symbols_recheck_closed_not_deletion
+                ),
+                "formal_behavior_change_allowed_after_visibility": False,
+                "deletion_allowed_after_visibility": False,
+            },
+            "current_mainline_stop_conditions": [
+                "do_not_add_new_checklist",
+                "do_not_add_new_step_c_readboard",
+                "do_not_pull_team_gate_money_efficiency_back_into_current_rl_migration_closure",
+                "do_not_expand_current_mainline_after_readonly_acceptance_visible",
+            ],
+            "new_checklist_added": False,
+            "new_readboard_added": False,
+            "formal_behavior_change_allowed": False,
+            "must_not_read_as": [
+                "new_final_checklist_required",
+                "rl_mainline_released",
+                "all_rl_burden_reduction_completed",
+                "formal_money_behavior_allowed",
+            ],
+            "human_read": (
+                "只看现有五层总览即可验收：当前阶段只读边界和 Step C 红线完成；"
+                "真实 RL 主线减负未完成，下一步仍只做读板、契约和只读复核。"
+            ),
+        },
+        "recommended_next_focus": (
+            "do_not_reopen_layer_3_posterior_mainline_use_existing_readonly_handoff_to_continue_step_c_effective_scores_and_ranked_symbols_reviews"
+            if layer3_complete
+            else "refresh_position_sizing_posterior_readonly_evidence_before_next_step_c_review"
+        ),
+        "formal_behavior_change_allowed": False,
+        "rl_overall_burden_reduction_done": False,
+        "must_not_read_as": [
+            "rl_mainline_released",
+            "posterior_enforce_allowed",
+            "effective_scores_or_ranked_symbols_deletion_allowed",
+            "h3_or_team_gate_formal_apply_allowed",
+        ],
+        "headline": (
+            "第 1/2/3/5 层只读承接证据已可读；第 3 层 posterior 不需要重开主线，下一步应复用其只读证据继续守住 Step C effective_scores / ranked_symbols 不删除边界。"
+            if layer3_complete
+            else "第 3 层 posterior 只读承接证据不足；先刷新 posterior 样本与可信度读板，再继续 Step C 后续复核。"
         ),
     }
 
@@ -3408,6 +3768,7 @@ def build_responsibility_layers_completion_overview(
         if isinstance(layer5_row.get("rl_output_default_responsibility_contract"), dict)
         else {}
     )
+    step_c_field_matrix = _build_step_c_field_matrix_for_overview(rl_step_c_system_reviews)
     return {
         "status": status,
         "current_phase_closure_status": current_phase_closure_status,
@@ -3456,9 +3817,14 @@ def build_responsibility_layers_completion_overview(
         "formal_behavior_change_allowed": False,
         "rl_overall_burden_reduction_claim_allowed": False,
         "by_layer": by_layer,
-        "step_c_field_matrix": _build_step_c_field_matrix_for_overview(rl_step_c_system_reviews),
+        "step_c_field_matrix": step_c_field_matrix,
+        "rl_responsibility_migration_progress_summary": _build_rl_responsibility_migration_progress_summary(
+            layer_rows=layer_rows,
+            step_c_field_matrix=step_c_field_matrix,
+        ),
         "read_first_order": [
             "responsibility_layers_completion_overview",
+            "responsibility_layers_completion_overview.rl_responsibility_migration_progress_summary",
             "responsibility_layers_completion_overview.step_c_field_matrix",
             "responsibility_layer_1_completion",
             "responsibility_layer_2_completion",
@@ -3594,6 +3960,19 @@ def build_held_action_same_direction_assist_gate_summary(
     compare_passed = bool(compare.get("formal_apply_candidate_allowed")) and compare_status == "passed"
     profitability_decision_level = str(profitability_gate.get("decision_level") or "")
     profitability_blocks_formal_capital_action = False
+    profitability_soft_advisory = bool(
+        str(profitability_gate.get("status") or "") == "fail"
+        and profitability_decision_level == "advisory"
+        and not bool(profitability_gate.get("blocks_formal_capital_action"))
+    )
+    legacy_profitability_pause_softened = bool(
+        str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate"
+        and str(promotion_rec.get("reason") or "") == "profitability_gate_failed"
+        and (
+            profitability_soft_advisory
+            or not bool(profitability_gate.get("blocks_formal_capital_action"))
+        )
+    )
 
     system_blockers: list[str] = []
     system_capital_action_blockers: list[str] = []
@@ -3606,10 +3985,7 @@ def build_held_action_same_direction_assist_gate_summary(
         system_blockers.append("promotion_evidence_missing")
     if not profit_ready:
         system_blockers.append("profit_path_diagnostics_missing")
-    if (
-        str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate"
-        and str(promotion_rec.get("reason") or "") == "profitability_gate_failed"
-    ):
+    if legacy_profitability_pause_softened:
         system_warnings.append("legacy_profitability_gate_failed_softened")
     elif str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate":
         system_blockers.append("promotion_recommendation_blocked")
@@ -3719,6 +4095,31 @@ def build_held_action_same_direction_assist_gate_summary(
                 "该归因只用于排障，不自动放行正式持仓动作。"
                 if dominant_loss_layers
                 else "H2 当前没有 profit_path 主导损耗归因；继续按 gate 状态判断是否可接线。"
+            ),
+        },
+        "soft_gate_readout": {
+            "scope": "h2_same_direction_assist_profitability_advisory_only",
+            "profitability_gate_status": str(profitability_gate.get("status") or ""),
+            "profitability_gate_reason": str(profitability_gate.get("reason") or ""),
+            "profitability_gate_decision_level": profitability_decision_level,
+            "profitability_gate_advisory_level": str(profitability_gate.get("advisory_level") or ""),
+            "release_mode_guidance": str(profitability_gate.get("release_mode_guidance") or ""),
+            "legacy_profitability_pause_softened": bool(legacy_profitability_pause_softened),
+            "readonly_diagnostics_allowed": True,
+            "blocks_layer_2_current_phase_readonly_completion": False,
+            "blocks_h2_readonly_assist_evidence": False,
+            "blocks_h2_auto_apply_by_itself": False,
+            "blocks_h3_or_formal_held_override_by_itself": False,
+            "must_not_read_as": [
+                "promotion_recommendation_blocked",
+                "h2_readonly_completion_failed",
+                "formal_held_main_decision_allowed",
+                "h3_independent_override_allowed",
+            ],
+            "next_required_action": (
+                "keep_h2_readonly_assist_evidence_continue_gate_review"
+                if profitability_soft_advisory or legacy_profitability_pause_softened
+                else "no_profitability_soft_gate_active"
             ),
         },
         "apply_candidate_required_evidence": [

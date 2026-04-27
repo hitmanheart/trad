@@ -47,5 +47,43 @@ def test_invisible_mainline_scan_detects_suspicious_calls(tmp_path: Path) -> Non
     # Assert
     assert report["facts_only"] is True
     assert report["status"] == "suspicious"
+    findings = report.get("suspicious_findings") or []
+    assert any("foo/sneaky.py" in str(item.get("path") or "") for item in findings)
+    assert any(str(item.get("classification") or "") == "needs_owner_review" for item in findings)
     sample = report.get("suspicious_findings_sample") or []
     assert any("foo/sneaky.py" in str(item.get("path") or "") for item in sample)
+
+
+def test_invisible_mainline_scan_classifies_known_governance_lanes(tmp_path: Path) -> None:
+    # Arrange: representative current-repo lanes that legitimately need different review paths.
+    paths = [
+        tmp_path / "tools" / "checks" / "check_position_sizing_auto_once.py",
+        tmp_path / "zservices" / "trading" / "production_aligned_replay_service.py",
+        tmp_path / "zservices" / "trading" / "team_gate_long_window_compare_service.py",
+        tmp_path / "zservices" / "trading" / "trading_plan_backfill_service.py",
+        tmp_path / "zservices" / "trading" / "trading_plan_generation_service_modules" / "some_internal.py",
+        tmp_path / "tools" / "run_rl_training_from_schedule.py",
+        tmp_path / "zui" / "pages" / "trading_plan_page.py",
+    ]
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f"from {TARGET_MODULE} import {TARGET_FUNC}\n"
+            f"def y():\n"
+            f"    {TARGET_FUNC}()\n",
+            encoding="utf-8",
+        )
+
+    # Act
+    report = generate_invisible_mainline_scan_report(repo_root=tmp_path, write=False)
+
+    # Assert
+    summary = report.get("summary") or {}
+    by_class = summary.get("suspicious_by_classification") or {}
+    assert by_class["diagnostic_check_tool"] == 2
+    assert by_class["production_aligned_replay"] == 2
+    assert by_class["long_window_compare_sandbox"] == 2
+    assert by_class["formal_gap_fill_missing_only"] == 2
+    assert by_class["canonical_internal_runtime_bind"] == 2
+    assert by_class["formal_latest_plan_input_consistency_refresh_contract_governed"] == 2
+    assert by_class["ui_availability_probe_review_required"] == 2

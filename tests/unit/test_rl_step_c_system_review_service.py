@@ -38,6 +38,12 @@ def _write_step_c_smoke_plan_for_lane(
         if str(replacement_policy).strip()
         else {}
     )
+    if str(field) == "ranked_symbols":
+        extra = {
+            **extra,
+            "shadow_ranked_symbols_source": "effective_scores_then_selection_scores_raw_then_symbol",
+            "attribution_hint": "ranked_symbols_replaced_by_deterministic_shadow_order",
+        }
     _write_json(
         runtime_root / "test" / "step_c_readout_smoke" / smoke_lane / "2026-04-17" / "trading_plan_default.json",
         {
@@ -267,6 +273,24 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert "no_order_or_position_change" in bounded_review["risk_bounds"]
     assert bounded_review["system_evidence_status"] == "review_ready_but_formal_behavior_blocked"
     assert bounded_review["formal_deletion_allowed"] is False
+    supplier_stability = bounded_review["supplier_stability_review"]
+    assert supplier_stability["status"] == "stable_for_manual_review_not_deletion"
+    assert supplier_stability["scope"] == "strength_explanation_supplier_only"
+    assert supplier_stability["main_lane"]["stable_for_supplier_review"] is True
+    assert supplier_stability["replacement_lane"]["shadow_lane"] == "effective_scores_rank_based"
+    assert supplier_stability["replacement_lane"]["replacement_policy"] == "rank_based_effective_score_v1"
+    assert supplier_stability["replacement_lane"]["replacement_policy_matched"] is True
+    assert supplier_stability["replacement_lane"]["stable_for_supplier_review"] is True
+    assert supplier_stability["allowed_difference_scope"] == [
+        "confidence",
+        "raw_strength",
+        "effective_selection_score",
+    ]
+    assert "change_orders_or_positions" in supplier_stability["forbidden_unlocks"]
+    assert supplier_stability["manual_review_allowed"] is True
+    assert supplier_stability["deletion_allowed"] is False
+    assert supplier_stability["formal_behavior_apply_allowed"] is False
+    assert supplier_stability["next_required_action"] == "manual_review_strength_explanation_supplier_only"
     closure_contract = bounded_review["manual_review_closure_contract"]
     assert closure_contract["ack_meaning"] == "effective_scores_bounded_transfer_review_closed_not_deletion"
     assert closure_contract["ack_closes_pending_item_only"] is True
@@ -344,10 +368,40 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert closure_precondition["required_ack_meaning"] == (
         "effective_scores_bounded_transfer_review_closed_not_deletion"
     )
-    assert closure_precondition["ack_state_integration_required_now"] is False
+    assert closure_precondition["ack_state_integration_required_now"] is True
+    assert closure_precondition["manual_review_acknowledged"] is False
+    assert closure_precondition["precondition_status"] == "missing_effective_scores_bounded_transfer_review"
     assert closure_precondition["deletion_allowed_after_closure"] is False
+    recheck = blocking_review["readonly_precondition_recheck"]
+    assert recheck["status"] == "checked"
+    assert recheck["effective_scores_closure_visible"] is False
+    assert recheck["precondition_recheck_result"] == "pending_or_missing_keep_blocked"
+    assert recheck["ranked_symbols_status_after_recheck"] == "blocked_readonly_shadow_only"
+    assert recheck["effective_scores_review_closure"]["manual_review_acknowledged"] is False
+    assert recheck["deletion_allowed_after_precondition_recheck"] is False
+    assert recheck["next_required_action"] == "keep_ranked_symbols_readonly_blocked"
+    integrity = blocking_review["candidate_order_integrity_review"]
+    assert integrity["status"] == "complete_readonly_integrity_not_deletion"
+    assert integrity["scope"] == "ranked_symbols_candidate_order_only"
+    assert integrity["expected_replacement_order"] == "effective_scores_then_selection_scores_raw_then_symbol"
+    assert integrity["replacement_order_matched_count"] == integrity["traders_with_summary"]
+    assert integrity["local_shadow_passed_count"] == integrity["traders_with_summary"]
+    assert integrity["row_contract_stable_count"] == integrity["traders_with_summary"]
+    assert integrity["projection_stable_count"] == integrity["traders_with_summary"]
+    assert integrity["action_counts_stable_count"] == integrity["traders_with_summary"]
+    assert integrity["seat_action_mode_counts_stable_count"] == integrity["traders_with_summary"]
+    assert integrity["unexpected_difference_symbol_count_total"] == 0
+    assert integrity["candidate_pool_empty_guard_present"] is True
+    assert integrity["no_active_symbols_for_rl_serving_status"] == "not_observed_worse"
+    assert integrity["deletion_allowed_after_integrity_complete"] is False
+    assert integrity["bounded_transfer_review_allowed_after_integrity_complete"] is False
+    assert integrity["formal_behavior_apply_allowed_after_integrity_complete"] is False
+    assert integrity["next_required_action"] == "keep_ranked_symbols_readonly_blocked"
     completeness = blocking_review["readonly_evidence_completeness_review"]
     assert completeness["status"] == "complete_readonly_blocking_evidence"
+    assert completeness["effective_scores_review_closure_status"] == (
+        "missing_effective_scores_bounded_transfer_review"
+    )
     assert completeness["projection_stability_status"] == "passed"
     assert completeness["no_active_symbols_for_rl_serving_status"] == "not_observed_worse"
     assert completeness["forbidden_actions_complete"] is True
@@ -370,6 +424,97 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert next_candidate["request_status"] == "blocked_by_contract_sequence"
     assert next_candidate["next_action"] == "keep_heavy_field_shadow_only_until_contract_updates"
     assert next_candidate["ready_for_formal_deletion"] is False
+
+
+def test_generate_rl_step_c_system_review_reads_effective_scores_ack_for_ranked_symbols_precondition(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_step_c_smoke_plan(runtime_root, "ranked_symbols")
+    generated_at = "2026-04-26T09:00:00+00:00"
+    _write_json(
+        runtime_root / "tmp" / "rl_step_c_effective_scores_system_review_last.json",
+        {
+            "field": "effective_scores",
+            "generated_at": generated_at,
+            "apply_path": "bounded_responsibility_transfer",
+            "apply_path_status": "ready_for_bounded_transfer_review",
+            "ready_for_formal_deletion": False,
+            "formal_behavior_apply_allowed": False,
+            "bounded_transfer_review": {
+                "manual_review_required": True,
+                "manual_review_closure_contract": {
+                    "ack_meaning": "effective_scores_bounded_transfer_review_closed_not_deletion",
+                    "next_allowed_work_after_ack": "ranked_symbols_readonly_precondition_recheck_only",
+                },
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "manual_review_ack.json",
+        {
+            "version": 1,
+            "ack": {
+                f"rl_step_c_bounded_transfer:effective_scores:{generated_at}": {
+                    "ack_at": "2026-04-26T10:00:00+00:00",
+                    "note": "reviewed strength supplier only",
+                }
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "rl_closure_readiness": {
+                "status": "not_ready",
+                "formal_mainline_change_allowed": False,
+                "reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+            }
+        },
+    )
+    _write_json(runtime_root / "trading_plan_offline_eval_last.json", {"results": {"stable__20": {"ok": True}}})
+    _write_json(
+        runtime_root / "promotion_evidence_last.json",
+        {"recommendation": {"decision": "continue_observe", "reason": "shadow_only"}},
+    )
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+    )
+
+    out = generate_rl_step_c_system_review(
+        field="ranked_symbols",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=False,
+    )
+
+    blocking_review = out["ranked_symbols_blocking_review"]
+    closure_precondition = blocking_review["precondition_contracts"]["effective_scores_review_closure"]
+    assert closure_precondition["manual_review_item_id"] == (
+        f"rl_step_c_bounded_transfer:effective_scores:{generated_at}"
+    )
+    assert closure_precondition["manual_review_acknowledged"] is True
+    assert closure_precondition["precondition_status"] == "closed_not_deletion"
+    assert closure_precondition["deletion_allowed_after_closure"] is False
+    recheck = blocking_review["readonly_precondition_recheck"]
+    assert recheck["effective_scores_closure_visible"] is True
+    assert recheck["precondition_recheck_result"] == "closed_not_deletion_keep_blocked"
+    assert recheck["ranked_symbols_status_after_recheck"] == "blocked_readonly_shadow_only"
+    assert recheck["effective_scores_review_closure"]["status"] == "closed_not_deletion"
+    assert recheck["effective_scores_review_closure"]["manual_review_acknowledged"] is True
+    assert recheck["deletion_allowed_after_precondition_recheck"] is False
+    assert recheck["bounded_transfer_review_allowed_after_precondition_recheck"] is False
+    assert recheck["formal_behavior_apply_allowed_after_precondition_recheck"] is False
+    assert recheck["next_required_action"] == "keep_ranked_symbols_readonly_blocked"
+    assert "仍只允许只读前置复核" in recheck["headline"]
+    completeness = blocking_review["readonly_evidence_completeness_review"]
+    assert completeness["effective_scores_review_closure_status"] == "closed_not_deletion"
+    assert blocking_review["deletion_allowed"] is False
+    assert blocking_review["bounded_transfer_review_allowed"] is False
+    assert blocking_review["formal_behavior_apply_allowed"] is False
+    assert out["ready_for_formal_deletion"] is False
+    assert out["formal_behavior_apply_allowed"] is False
 
 
 def test_generate_rl_step_c_system_review_can_pass_when_all_gates_ready(tmp_path: Path) -> None:

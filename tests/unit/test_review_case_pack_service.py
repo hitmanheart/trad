@@ -255,6 +255,16 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
             "compare_failures": [],
             "pending_reasons": ["compare_attribution_not_explained"],
             "soft_warnings": [],
+            "soft_gate_readout": {
+                "scope": "h2_apply_candidate_profitability_advisory_only",
+                "promotion_pause_is_profitability_advisory": True,
+                "profitability_gate_decision_level": "advisory",
+                "profitability_gate_advisory_level": "watch",
+                "profitability_gate_release_mode_guidance": "observe_or_shadow_until_exposure_is_attributable",
+                "blocks_h2_apply_candidate_by_itself": False,
+                "blocks_layer_2_current_phase_readonly_completion": False,
+                "must_not_read_as": ["promotion_recommendation_blocked"],
+            },
             "candidate_compare": {
                 "status": "ok",
                 "compare_scope": "same_direction_assist_apply_candidate",
@@ -625,6 +635,13 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert strength_review["formal_behavior_apply_allowed"] is False
     assert "orders" in strength_review["forbidden_changes"]
     assert "effective_scores_formal_deletion_allowed" in strength_review["does_not_claim"]
+    closure_readout = strength_review["manual_review_closure_readout"]
+    assert closure_readout["status"] == "pending_manual_review"
+    assert closure_readout["ack_state_source"] == "runtime_data/manual_review_ack.json"
+    assert closure_readout["acknowledged"] is False
+    assert closure_readout["formal_deletion_allowed_after_ack"] is False
+    assert closure_readout["formal_behavior_apply_allowed_after_ack"] is False
+    assert "delete_effective_scores_runtime_input" in closure_readout["does_not_unlock"]
     held_gate = out["governance_summary"]["held_action_same_direction_assist_gate"]
     assert held_gate["formal_apply_candidate_allowed"] is False
     assert held_gate["status"] == "await_apply_candidate_compare"
@@ -643,6 +660,10 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert compare_summary["system_review_status"] == "pending"
     assert compare_summary["blocking_reason"] == "compare_attribution_not_explained"
     assert compare_summary["candidate_compare"]["compare_scope"] == "same_direction_assist_apply_candidate"
+    assert compare_summary["soft_gate_readout"]["scope"] == "h2_apply_candidate_profitability_advisory_only"
+    assert compare_summary["soft_gate_readout"]["blocks_h2_apply_candidate_by_itself"] is False
+    assert compare_summary["soft_gate_readout"]["blocks_layer_2_current_phase_readonly_completion"] is False
+    assert "promotion_recommendation_blocked" in compare_summary["soft_gate_readout"]["must_not_read_as"]
     h3_readiness = out["governance_summary"]["held_action_h3_independent_override_readiness"]
     assert h3_readiness["status"] == "blocked_h3_frozen"
     assert h3_readiness["global_h3_enable_allowed"] is False
