@@ -24,14 +24,7 @@ from strategies.ai_traders.expert_contracts import (
     create_expert_prediction,
 )
 from strategies.ai_traders.trader_runtime_support import (
-    apply_buy_side_seat_state,
-    attach_named_seat_state_features,
     build_runtime_status_summary,
-    build_seat_state_feature_snapshot,
-    build_technical_feature_snapshot,
-    compute_named_seat_current_position_ratio,
-    extract_named_seat_feature_snapshot,
-    extract_named_seat_state,
 )
 
 logger = logging.getLogger(__name__)

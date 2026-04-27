@@ -126,8 +126,8 @@
   - `config/path_config.py` → 已删除（路径 SSOT 已收口到 `config/path_manager.py`）
   - `config/service_governance_config.py` → 已删除（治理主链已走 `zservices.governance/*`）
   - `config/service_governance_validator.py` → 已删除（未发现真实消费者）
-  - `config/adjustment_rules.json` → 已删除（仅旧 `DynamicParameterAdjuster` 研究支线可显式传入，未见正式主链消费者）
-  - `config/gating_rules.json` → 已删除（仅旧 `DynamicParameterAdjuster` 研究支线可显式传入，未见正式主链消费者）
+  - `config/adjustment_rules.json` → 已删除（旧 `DynamicParameterAdjuster` / `OptimizationLoop` 研究支线已退役删除，未见正式主链消费者）
+  - `config/gating_rules.json` → 已删除（旧 `DynamicParameterAdjuster` / `OptimizationLoop` 研究支线已退役删除，未见正式主链消费者）
   - `config/monitor_config.json` → 已删除（未发现真实消费者）
   - `config/news_source_weights.json` → 已删除（新闻正式读取已转为局部 yaml / 运行时权重文件）
   - `config/training_coordinator_config.json` → 已删除（正式训练协调配置来自统一配置键 `training_coordinator`）

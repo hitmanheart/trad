@@ -430,7 +430,7 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
         "`trading_plan_brief_last.json.responsibility_layer_5_completion`",
         "`review_case_pack_last.json.governance_summary.responsibility_layer_5_completion`",
         "complete_rl_retention_boundary_readonly",
-        "第 5 层只允许把 `selection_scores_raw` 记为 `readonly_or_zero_behavior` 的输入瘦身候选",
+        "第 5 层只允许把 `selection_scores_raw` 记为 `readonly_or_zero_behavior` 的已应用输入瘦身项",
         "RL 仍保留正式局部动作、目标仓位意图和 held 微调职责",
         "不得改 RL reward、observation、serving 默认输入、动作空间、订单、目标仓位、`action_hint` 或 held 主裁决",
         "`effective_scores / ranked_symbols` 到 `ready_for_formal_deletion=yes` 前不得删除正式输入",
@@ -500,14 +500,14 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
         "`readonly_candidate_for_rl` 缩减时的最小 shadow 实验验收清单",
         "验证“这项责任拆出去后，系统主链没有被破坏，替代承担方能稳定接住这部分职责”",
         "局部 shadow：只看稳定与可归因。",
-        "正式删除前：再看系统级业务证据。",
+        "正式字段清理或行为变更前：再看系统级业务证据。",
         "局部 shadow 是“定位器”，不是“正式删除审批器”",
         "不要求“这一步单独必须更赚钱”",
         "不要求“这一步单独必须优于旧版 RL 输入”",
         "必须再看 `offline_eval / promotion_evidence / profit_path_diagnostics`",
         "若局部 shadow 暴露缺口，优先补新的责任承担方，而不是直接把职责塞回 RL",
         "真正决定“能不能正式删”的，仍是后面的系统级业务证据",
-        "当前删除候选讨论准入结论",
+        "当前 Step C 路径讨论准入结论",
         "后续任何人只要先看 `apply_path`，就能立刻回答 6 个问题",
         "这属于只读/零行为清理、有界职责迁移还是真钱行为变化",
         "`apply_path = readonly_or_zero_behavior`",
@@ -534,7 +534,7 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
         "`readonly_or_zero_behavior`：只读或零行为清理",
         "`bounded_responsibility_transfer`：有界职责迁移",
         "`capital_behavior_change`：真钱行为变化",
-        "本轮只允许填 1 个字段，禁止一次删多项",
+        "复核字段：本轮只允许填 1 个字段，禁止一次推进多项；字段进入复核不等于进入删除。",
         "只读引用现有正式 SSOT",
         "`runtime_data/trading_plan_offline_eval_last.json`",
         "`runtime_data/promotion_evidence_last.json`",
@@ -556,6 +556,12 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
         "`effective_scores` 有界职责迁移推进（2026-04-26，北京时间）",
         "`rank_based_effective_score_v1` 作为更窄强弱解释供货方",
         "`bounded_responsibility_transfer` 人工评审",
+        "五层责任边界与迁移信息复用评估（2026-04-26，北京时间）",
+        "直接复用：`8.7.1 RL 职责迁移矩阵`",
+        "轻量修订：只把“承接式减负”集中写进 `responsibility_layers_completion_overview.handoff_first_burden_reduction_contract`",
+        "不重画第二套矩阵，不新增第二张五层读板",
+        "暂不推进：不把 cloud review、`upstream_selection_loss / team_gate_loss`、第 1 层钱效修复、H2/H3 正式接线当成本阶段五层收口前置",
+        "已有五层边界信息足够直接用来推进“当前阶段只读边界 + Step C 红线守护”",
         "当前评审读板已补 `bounded_transfer_review`",
         "`owner_module=StockSelector effective scoring + RL post-processing diagnostics`",
         "`source_of_truth=runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`",
@@ -654,6 +660,25 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
         "文档回归：`tests/unit/test_fix_jiaqiang_1_execution_cards.py`",
         "RL 入口边界：`tests/unit/zservices/test_rl_serving_runtime.py`",
         "Team Gate 现有模式/解释链地基：`tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py`",
+    )
+    for marker in required_markers:
+        assert marker in text
+
+
+def test_rl_layer5_output_default_responsibility_contract_is_locked() -> None:
+    text = _doc()
+
+    required_markers = (
+        "RL 输出职责 / 默认职责收口核对表（2026-04-26，北京时间）",
+        "`responsibility_layer_5_completion.rl_output_default_responsibility_contract.status=current_phase_classified_no_output_or_default_reduction`",
+        "不允许读成 RL 输出已减负、`target_position / action_hint` 可改、或最终裁决可回灌 RL",
+        "本轮收口落地（2026-04-26，北京时间）",
+        "`retained_rl_outputs` 固定为 RL 局部意图与 held 微调",
+        "`stable_signal_outputs_keep_for_now` 固定为短期必须保持稳定的 `target_position / action_hint / confidence / raw_strength / effective_selection_score`",
+        "`downstream_owned_outputs_not_rl_default` 固定为 `policy_entry_score / seat_action_mode / final_target_position / desired_delta_position / scheduled_target_today / orders / positions`",
+        "`current_allowed_reduction=selection_scores_raw_input_only_runtime_cleanup`",
+        "`output_reduction_allowed=false` 与 `default_responsibility_expansion_allowed=false` 必须同时保留",
+        "这一小步不是让 RL 少输出，也不是让下游最终答案重新喂给 RL",
     )
     for marker in required_markers:
         assert marker in text

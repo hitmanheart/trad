@@ -74,6 +74,15 @@ def _write_effective_scores_bounded_transfer_review(runtime_dir: Path) -> Path:
                 "generated_at": "2026-04-26T09:00:00+00:00",
                 "apply_path": "bounded_responsibility_transfer",
                 "apply_path_status": "ready_for_bounded_transfer_review",
+                "path_read": "bounded_transfer_manual_review_not_deletion",
+                "path_human_read": (
+                    "effective_scores 只允许人工评审强弱解释供货方，不允许删除正式 RL serving 输入"
+                ),
+                "must_not_read_as": [
+                    "formal_deletion_allowed",
+                    "orders_or_positions_change_allowed",
+                    "rl_mainline_released",
+                ],
                 "system_review_status": "blocked",
                 "ready_for_formal_deletion": False,
                 "formal_behavior_apply_allowed": False,
@@ -141,10 +150,13 @@ def test_manual_review_pending_items_include_rl_step_c_effective_scores_bounded_
     assert item.item_id == "rl_step_c_bounded_transfer:effective_scores:2026-04-26T09:00:00+00:00"
     assert item.page_key == "trading_plan"
     assert item.severity == "warning"
-    assert "可进入人工评审" in item.summary
+    assert "只允许人工评审强弱解释供货方" in item.summary
+    assert "不允许删除正式 RL serving 输入" in item.summary
     assert "rank_based_effective_score_v1" in item.summary
     assert "confidence / raw_strength / effective_selection_score" in item.summary
     assert "effective_scores_bounded_transfer_review_closed_not_deletion" in str(item.action_hint)
+    assert "formal_deletion_allowed" in str(item.action_hint)
+    assert "rl_mainline_released" in str(item.action_hint)
     assert "不得把本项 ack 解读成删除 effective_scores" in str(item.action_hint)
 
 
@@ -166,7 +178,10 @@ def test_manual_review_page_renders_rl_step_c_bounded_transfer_safety_copy(
 
     rendered_text = "\n".join(text for _, text in streamlit_stub.messages)
     assert "RL Step C：effective_scores 有界职责迁移评审" in rendered_text
+    assert "只允许人工评审强弱解释供货方" in rendered_text
+    assert "不允许删除正式 RL serving 输入" in rendered_text
     assert "允许变化仅限 confidence / raw_strength / effective_selection_score" in rendered_text
     assert "effective_scores_bounded_transfer_review_closed_not_deletion" in rendered_text
+    assert "formal_deletion_allowed" in rendered_text
     assert "不得把本项 ack 解读成删除 effective_scores" in rendered_text
     assert "改订单/仓位或放权 RL 主线" in rendered_text

@@ -671,9 +671,19 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert layer5["formal_rl_mainline_change_allowed"] is False
     assert "trader_intended_target_position" in layer5["retained_responsibilities"]
     assert "final_team_gate_decision" in layer5["forbidden_feedback_to_rl"]
+    output_contract = layer5["rl_output_default_responsibility_contract"]
+    assert output_contract["status"] == "current_phase_classified_no_output_or_default_reduction"
+    assert "target_position" in output_contract["stable_signal_outputs_keep_for_now"]
+    assert "orders" in output_contract["downstream_owned_outputs_not_rl_default"]
+    assert output_contract["output_reduction_allowed"] is False
+    assert output_contract["default_responsibility_expansion_allowed"] is False
     assert layer5["blockers"] == []
     overview = out["responsibility_layers_completion_overview"]
     assert overview["status"] == "complete_all_five_layers_current_phase_readonly_overview"
+    assert overview["current_phase_closure_status"] == "complete_readonly_boundary_step_c_guarded"
+    assert overview["current_phase_closure_read"] == (
+        "all_five_layers_current_phase_complete_step_c_fields_guarded_rl_mainline_not_released"
+    )
     assert overview["script_added"] is False
     assert overview["new_latest_or_history_added"] is False
     assert overview["completed_layer_count"] == 5
@@ -681,6 +691,25 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert overview["h3_formal_override_frozen"] is True
     assert overview["formal_behavior_change_allowed"] is False
     assert overview["rl_overall_burden_reduction_claim_allowed"] is False
+    burden_contract = overview["handoff_first_burden_reduction_contract"]
+    assert burden_contract["sequence"] == [
+        "non_rl_responsibility_handoff_first",
+        "then_reduce_rl_input_output_or_default_responsibility",
+        "formal_money_behavior_requires_separate_evidence",
+    ]
+    assert burden_contract["minimum_landed_reduction"] == (
+        "selection_scores_raw_zero_behavior_runtime_input_cleanup_only"
+    )
+    assert burden_contract["current_allowed_claim"] == (
+        "selection_scores_raw_runtime_input_removed_signal_trace_preserved"
+    )
+    assert "money_weakness_blocks_readonly_handoff" in burden_contract["must_not_read_as"]
+    overview_output_contract = overview["rl_output_default_responsibility_contract"]
+    assert overview_output_contract["current_allowed_reduction"] == (
+        "selection_scores_raw_input_only_runtime_cleanup"
+    )
+    assert overview_output_contract["output_reduction_allowed"] is False
+    assert "final_decisions_can_feedback_to_rl" in overview_output_contract["must_not_read_as"]
     step_c_matrix = overview["step_c_field_matrix"]
     assert step_c_matrix["new_readboard_added"] is False
     assert step_c_matrix["by_field"]["selection_scores_raw"]["field_status"] == "zero_behavior_cleanup_applied"
@@ -689,6 +718,18 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     )
     assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_transfer_review_ready_not_deletion"
     assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == "blocked_readonly_shadow_only"
+    assert step_c_matrix["final_status_summary"]["selection_scores_raw"]["final_read"] == (
+        "runtime_input_removed_output_trace_preserved"
+    )
+    assert step_c_matrix["final_status_summary"]["effective_scores"]["final_read"] == (
+        "bounded_transfer_review_ready_not_deletion"
+    )
+    assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
+        "blocked_readonly_shadow_only"
+    )
+    assert "ranked_symbols_complete_evidence_is_still_blocked_readonly_shadow_only" in step_c_matrix[
+        "misread_guardrails"
+    ]
     assert str(out["input_sources"]["held_action_formal_candidate_evidence"]).endswith(
         "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
     )
@@ -728,6 +769,8 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert step_c_next["field"] == "selection_scores_raw"
     assert step_c_next["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_next["apply_path_status"] == "ready_for_zero_behavior_cleanup"
+    assert step_c_next["path_read"] == "zero_behavior_cleanup_runtime_input_removed_trace_preserved"
+    assert "rl_mainline_released" in step_c_next["must_not_read_as"]
     assert step_c_next["request_status"] == "zero_behavior_ready_for_apply"
     assert step_c_next["path_blockers"] == []
     for retired_key in (

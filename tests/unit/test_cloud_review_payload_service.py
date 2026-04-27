@@ -997,6 +997,10 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     ] == ["20", "60"]
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"]["posterior_reason"] == "too_few_windows_per_trader"
     overview = payload["formal_evidence_summary"]["responsibility_layers_completion_overview"]
+    assert overview["current_phase_closure_status"] == "in_progress"
+    assert overview["current_phase_closure_read"] == "not_all_layers_current_phase_complete"
+    assert overview["formal_behavior_change_allowed"] is False
+    assert overview["rl_overall_burden_reduction_claim_allowed"] is False
     assert overview["step_c_field_matrix"]["new_readboard_added"] is False
     assert overview["step_c_field_matrix"]["by_field"]["selection_scores_raw"]["field_status"] == (
         "zero_behavior_cleanup_applied"
@@ -1010,6 +1014,18 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["field_status"] == (
         "blocked_readonly_shadow_only"
     )
+    assert overview["step_c_field_matrix"]["final_status_summary"]["selection_scores_raw"]["final_read"] == (
+        "runtime_input_removed_output_trace_preserved"
+    )
+    assert overview["step_c_field_matrix"]["final_status_summary"]["effective_scores"]["final_read"] == (
+        "bounded_transfer_review_ready_not_deletion"
+    )
+    assert overview["step_c_field_matrix"]["final_status_summary"]["ranked_symbols"]["final_read"] == (
+        "blocked_readonly_shadow_only"
+    )
+    assert "effective_scores_review_is_not_formal_deletion" in overview["step_c_field_matrix"][
+        "misread_guardrails"
+    ]
     step_c_review = payload["formal_evidence_summary"]["rl_step_c_selection_scores_raw_system_review"]
     assert step_c_review["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_review["apply_path_status"] == "ready_for_zero_behavior_cleanup"
@@ -1031,6 +1047,8 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert step_c_next["field"] == "selection_scores_raw"
     assert step_c_next["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_next["apply_path_status"] == "ready_for_zero_behavior_cleanup"
+    assert step_c_next["path_read"] == "zero_behavior_cleanup_runtime_input_removed_trace_preserved"
+    assert "rl_mainline_released" in step_c_next["must_not_read_as"]
     assert step_c_next["request_status"] == "zero_behavior_ready_for_apply"
     assert step_c_next["path_blockers"] == []
     for retired_key in (
@@ -1102,6 +1120,9 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "upstream_selection_loss",
         "team_gate_loss",
     ]
+    assert any("只作为决策过程和模块分工背景" in item for item in payload["review_request"]["scene_specific_checks"])
+    assert any("云端反馈只帮助改进分析" in item for item in payload["review_request"]["guardrails"])
+    assert any("当前决策过程由哪些模块或方法承接" in item for item in payload["review_request"]["focus_questions"])
     assert payload["review_request"]["responsibility_split_hint"]["upstream_selection"] == [
         "stock_selection_quality",
         "style_fit_shadow_report",

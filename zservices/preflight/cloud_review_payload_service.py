@@ -317,6 +317,7 @@ def _build_formal_evidence_summary(*, input_root: Path) -> tuple[dict[str, Any],
 def _build_scene_specific_checks(review_scene: str) -> list[str]:
     common = [
         "先看 formal_evidence_summary，再看 artifacts / scene_artifacts；若两者冲突，正式赚钱证据优先。",
+        "若涉及 RL 减负，responsibility_layers_completion_overview / rl_step_c_next_apply_candidate 只作为决策过程和模块分工背景，不作为云端评审门禁。",
         "必须区分 real、paper、backfill、replay 的证据强弱，不能把弱证据包装成正式上线依据。",
         "若 formal_evidence_summary 缺失，也必须明确写出缺口，不能假装正式赚钱裁决已经存在。",
     ]
@@ -463,6 +464,7 @@ def _build_analysis_request_with_evidence(
         ],
         "focus_questions": [
             "这次结果最主要的 1-3 个原因是什么？",
+            "若涉及 RL 减负，当前决策过程由哪些模块或方法承接，是否只是只读边界、零行为字段瘦身，还是已经具备有界职责迁移证据？",
             "上游候选排序本身是否还有真实信息含量，还是问题主要发生在下游执行/训练层？",
             "最近真实周度与回放周度是否同向，还是出现了明显背离？",
             "哪些 lesson 在重复出现，是否已经形成长期模式？",
@@ -472,6 +474,7 @@ def _build_analysis_request_with_evidence(
         ],
         "guardrails": [
             "只读分析，不得自动改正式交易计划、晋级结果或训练参数。",
+            "不得把五层矩阵当前阶段收口误报成 RL 主线放权；云端反馈只帮助改进分析，不决定 RL 职责迁移是否推进。",
             "若证据只来自 backfill/replay，只能建议进入 paper 或真实验证。",
             "不得新造第二套评估指标，统一复用现有 SSOT。",
         ],

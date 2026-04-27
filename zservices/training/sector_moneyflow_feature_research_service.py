@@ -29,8 +29,8 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
 )
 from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
-    SSOTRankerDatasetConfig,
     SharedTraderDatasetRequest,
+    SSOTRankerDatasetConfig,
     build_ssot_ranker_datasets_shared_scan,
 )
 from zservices.training.stock_selection_quality_service import (

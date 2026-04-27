@@ -171,7 +171,7 @@
     - 确保输出的决策轨迹符合评估框架的输入格式。
   - 5）评估与自进化：
     - 通过已有的评估器/回测引擎跑多环境、多周期测试；
-    - 如需自进化/优化，将策略纳入 `OptimizationLoop` 等编排中。
+    - 如需自进化/优化，必须先接入 README / PROJECT_CONTRACTS 点名的正式训练、离线评估、promotion evidence 和 review 证据链；不得恢复旧 `OptimizationLoop` 参数调整支线。
 
 ### 3.2 新评价指标/奖励函数引入
 

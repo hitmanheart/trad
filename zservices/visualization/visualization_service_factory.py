@@ -5,12 +5,9 @@
 """
 
 import threading
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any
 
 from zinfra.base.factory_base import SingletonFactory
-
-if TYPE_CHECKING:
-    from zinfra.base.service_governance_base import ServiceConfigProtocol
 
 
 def get_config_manager():
@@ -177,7 +174,7 @@ class VisualizationServiceFactory(SingletonFactory):
     def _create_instance(
         self,
         config: dict[str, Any] | None = None,
-        config_manager: Optional["ServiceConfigProtocol"] = None,
+        config_manager: Any | None = None,
         **kwargs: Any,
     ) -> Any:
         """创建可视化服务实例

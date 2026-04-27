@@ -65,6 +65,8 @@ def test_build_rl_step_c_next_apply_candidate_summary_prefers_lightest_field_fir
     assert out["field"] == "selection_scores_raw"
     assert out["apply_path"] == "readonly_or_zero_behavior"
     assert out["apply_path_status"] == "ready_for_zero_behavior_cleanup"
+    assert out["path_read"] == "zero_behavior_cleanup_runtime_input_removed_trace_preserved"
+    assert "rl_mainline_released" in out["must_not_read_as"]
     assert out["request_status"] == "zero_behavior_ready_for_apply"
     assert out["path_blockers"] == []
     for retired_key in (
@@ -77,6 +79,7 @@ def test_build_rl_step_c_next_apply_candidate_summary_prefers_lightest_field_fir
     assert out["why_this_next"] == "lightest_candidate_first"
     assert out["next_action"] == "apply_zero_behavior_serving_cleanup"
     assert out["same_window_evidence_preparation"]["status"] == "not_needed_for_zero_behavior_apply"
+    assert "serving 瘦身" in out["same_window_evidence_preparation"]["summary"]
     assert out["same_window_evidence_preparation"]["open_blockers"] == []
     assert "offline_eval_not_worse" in out["same_window_evidence_preparation"]["required_checks"]
     assert "rl_closure_readiness_allows_formal_mainline_change" in out["same_window_evidence_preparation"]["required_checks"]
@@ -115,6 +118,7 @@ def test_build_rl_step_c_next_apply_candidate_summary_keeps_heavy_field_shadow_o
 
     assert out is not None
     assert out["field"] == "effective_scores"
+    assert out["path_read"] == "readonly_or_zero_behavior:blocked_by_contract_sequence"
     assert out["request_status"] == "blocked_by_contract_sequence"
     assert out["next_action"] == "keep_heavy_field_shadow_only_until_contract_updates"
     assert out["path_blockers"] == ["effective_scores_requires_explicit_contract_after_selection_scores_raw"]
@@ -179,6 +183,8 @@ def test_build_rl_step_c_next_apply_candidate_summary_exposes_bounded_transfer_r
     assert out["field"] == "effective_scores"
     assert out["apply_path"] == "bounded_responsibility_transfer"
     assert out["apply_path_status"] == "ready_for_bounded_transfer_review"
+    assert out["path_read"] == "bounded_transfer_manual_review_not_deletion"
+    assert "formal_deletion_allowed" in out["must_not_read_as"]
     assert out["request_status"] == "bounded_transfer_ready_for_review"
     assert out["next_action"] == "review_bounded_responsibility_transfer"
     assert out["manual_decision_required"] is True
@@ -191,6 +197,46 @@ def test_build_rl_step_c_next_apply_candidate_summary_exposes_bounded_transfer_r
         "effective_selection_score",
     ]
     assert "orders" in out["bounded_transfer_review"]["behavior_delta_scope"]["forbidden_changes"]
+    assert "不得解读为可删除正式 RL serving 输入" in out["same_window_evidence_preparation"]["summary"]
+
+
+def test_build_rl_step_c_next_apply_candidate_summary_marks_ranked_symbols_readonly_blocked() -> None:
+    out = build_rl_step_c_next_apply_candidate_summary(
+        {
+            "selection_scores_raw": {
+                "field": "selection_scores_raw",
+                "apply_path": "readonly_or_zero_behavior",
+                "apply_path_status": "ready_for_zero_behavior_cleanup",
+                "system_review_status": "passed_zero_behavior",
+                "ready_for_deletion_discussion": True,
+                "ready_for_formal_deletion": True,
+            },
+            "effective_scores": {
+                "field": "effective_scores",
+                "apply_path": "bounded_responsibility_transfer",
+                "apply_path_status": "ready_for_bounded_transfer_review",
+                "system_review_status": "passed",
+                "ready_for_deletion_discussion": True,
+                "ready_for_formal_deletion": True,
+            },
+            "ranked_symbols": {
+                "field": "ranked_symbols",
+                "apply_path": "readonly_or_zero_behavior",
+                "apply_path_status": "blocked_by_contract_sequence",
+                "system_review_status": "blocked",
+                "ready_for_deletion_discussion": False,
+                "ready_for_formal_deletion": False,
+                "blocking_reason": "ranked_symbols_readonly_shadow_only",
+            },
+        }
+    )
+
+    assert out is not None
+    assert out["field"] == "ranked_symbols"
+    assert out["path_read"] == "readonly_shadow_blocked_no_deletion_no_transfer"
+    assert "candidate_order_can_be_removed" in out["must_not_read_as"]
+    assert out["ready_for_formal_deletion"] is False
+    assert out["request_status"] == "blocked_by_contract_sequence"
 
 
 def test_build_h2_apply_request_summary_auto_enables_when_gate_and_compare_pass() -> None:
@@ -1354,6 +1400,15 @@ def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_rea
     assert "trader_intended_target_position" in out["retained_responsibilities"]
     assert "held_exit" in out["retained_responsibilities"]
     assert "final_team_gate_decision" in out["forbidden_feedback_to_rl"]
+    output_contract = out["rl_output_default_responsibility_contract"]
+    assert output_contract["status"] == "current_phase_classified_no_output_or_default_reduction"
+    assert "trader_intended_target_position" in output_contract["retained_rl_outputs"]
+    assert "target_position" in output_contract["stable_signal_outputs_keep_for_now"]
+    assert "orders" in output_contract["downstream_owned_outputs_not_rl_default"]
+    assert output_contract["current_allowed_reduction"] == "selection_scores_raw_input_only_runtime_cleanup"
+    assert output_contract["output_reduction_allowed"] is False
+    assert output_contract["default_responsibility_expansion_allowed"] is False
+    assert "target_position_or_action_hint_can_change" in output_contract["must_not_read_as"]
     assert "no_reward_change" in out["risk_bounds"]
     assert out["blockers"] == []
 
@@ -1384,6 +1439,19 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
             "status": "complete_rl_retention_boundary_readonly",
             "apply_path": "bounded_responsibility_transfer",
             "blockers": [],
+            "rl_output_default_responsibility_contract": {
+                "status": "current_phase_classified_no_output_or_default_reduction",
+                "retained_rl_outputs": ["trader_intended_target_position", "urgency"],
+                "stable_signal_outputs_keep_for_now": ["target_position", "action_hint"],
+                "downstream_owned_outputs_not_rl_default": ["orders", "positions"],
+                "current_allowed_reduction": "selection_scores_raw_input_only_runtime_cleanup",
+                "output_reduction_allowed": False,
+                "default_responsibility_expansion_allowed": False,
+                "must_not_read_as": [
+                    "rl_output_reduction_done",
+                    "target_position_or_action_hint_can_change",
+                ],
+            },
         },
         held_action_h3_stage_completion={
             "status": "complete_readonly_h3_research_scaffold_formal_override_frozen",
@@ -1425,6 +1493,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
 
     assert out["status"] == "complete_all_five_layers_current_phase_readonly_overview"
+    assert out["current_phase_closure_status"] == "complete_readonly_boundary_step_c_guarded"
+    assert out["current_phase_closure_read"] == (
+        "all_five_layers_current_phase_complete_step_c_fields_guarded_rl_mainline_not_released"
+    )
     assert out["apply_path"] == "bounded_responsibility_transfer"
     assert out["script_added"] is False
     assert out["new_latest_or_history_added"] is False
@@ -1434,6 +1506,29 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert out["h3_formal_override_frozen"] is True
     assert out["formal_behavior_change_allowed"] is False
     assert out["rl_overall_burden_reduction_claim_allowed"] is False
+    burden_contract = out["handoff_first_burden_reduction_contract"]
+    assert burden_contract["status"] == "current_phase_readonly_handoff_foundation_not_formal_rl_reduction"
+    assert burden_contract["handoff_required_before_reduction"] is True
+    assert burden_contract["sequence"] == [
+        "non_rl_responsibility_handoff_first",
+        "then_reduce_rl_input_output_or_default_responsibility",
+        "formal_money_behavior_requires_separate_evidence",
+    ]
+    assert burden_contract["minimum_landed_reduction"] == (
+        "selection_scores_raw_zero_behavior_runtime_input_cleanup_only"
+    )
+    assert burden_contract["current_allowed_claim"] == (
+        "selection_scores_raw_runtime_input_removed_signal_trace_preserved"
+    )
+    assert burden_contract["formal_behavior_change_allowed"] is False
+    assert "rl_overall_burden_reduction_done" in burden_contract["must_not_read_as"]
+    assert "money_weakness_blocks_readonly_handoff" in burden_contract["must_not_read_as"]
+    output_contract = out["rl_output_default_responsibility_contract"]
+    assert output_contract["status"] == "current_phase_classified_no_output_or_default_reduction"
+    assert output_contract["current_allowed_reduction"] == "selection_scores_raw_input_only_runtime_cleanup"
+    assert output_contract["output_reduction_allowed"] is False
+    assert output_contract["default_responsibility_expansion_allowed"] is False
+    assert "target_position_or_action_hint_can_change" in output_contract["must_not_read_as"]
     step_c_matrix = out["step_c_field_matrix"]
     assert step_c_matrix["status"] == "embedded_in_existing_five_layer_overview"
     assert step_c_matrix["new_readboard_added"] is False
@@ -1447,6 +1542,16 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_transfer_review_ready_not_deletion"
     assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == "blocked_readonly_shadow_only"
     assert step_c_matrix["by_field"]["ranked_symbols"]["action_allowed"] == "readonly_shadow_only"
+    assert step_c_matrix["final_status_summary"]["selection_scores_raw"]["final_read"] == (
+        "runtime_input_removed_output_trace_preserved"
+    )
+    assert step_c_matrix["final_status_summary"]["effective_scores"]["final_read"] == (
+        "bounded_transfer_review_ready_not_deletion"
+    )
+    assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
+        "blocked_readonly_shadow_only"
+    )
+    assert "effective_scores_review_is_not_formal_deletion" in step_c_matrix["misread_guardrails"]
     assert "no_new_script" in out["risk_bounds"]
     assert "no_new_latest_or_history" in out["risk_bounds"]
     assert out["blockers"] == []

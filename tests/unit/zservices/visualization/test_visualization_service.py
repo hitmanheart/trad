@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from zinfra.base.service_governance_base import ServiceGovernanceBase
+from zcore.rules.governance.service_base import ServiceGovernanceBase
 from zservices.visualization.visualization_service import VisualizationService
 
 

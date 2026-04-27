@@ -1672,7 +1672,7 @@ def _build_rl_step_c_same_window_evidence_preparation(
     if ready_for_formal_deletion or apply_path_status == "ready_for_capital_behavior_review":
         return {
             "status": "not_needed",
-            "summary": "当前字段已到正式删除候选阶段，不再需要额外的同窗口证据准备摘要。",
+            "summary": "当前字段已到对应路径准入阶段；继续按 apply_path 判断，不得把准入摘要误读成 RL 主线放权。",
             "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
             "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
             "open_blockers": [],
@@ -1687,7 +1687,7 @@ def _build_rl_step_c_same_window_evidence_preparation(
     if zero_behavior_apply_allowed or apply_path_status == "ready_for_zero_behavior_cleanup":
         return {
             "status": "not_needed_for_zero_behavior_apply",
-            "summary": "零行为影响已放行；本次只允许做不改变正式交易结果的 serving 瘦身或字段删除，Money Gate 不再作为阻断。",
+            "summary": "零行为影响已放行；本次只允许做不改变正式交易结果的 serving 瘦身，Money Gate 不再作为阻断。",
             "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
             "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
             "open_blockers": [],
@@ -1703,7 +1703,7 @@ def _build_rl_step_c_same_window_evidence_preparation(
     if capability_migration_ready or apply_path == "bounded_responsibility_transfer":
         return {
             "status": "required",
-            "summary": "能力迁移已成立；下一步只补正式行为门和 Money Gate，不再否认替代模块已接住这项 RL 输入能力。",
+            "summary": "有界职责迁移评审已可读；下一步只做人工评审或补正式行为证据，不得解读为可删除正式 RL serving 输入。",
             "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
             "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
             "open_blockers": formal_behavior_blockers or hard_blockers,
@@ -1739,7 +1739,7 @@ def _build_rl_step_c_same_window_evidence_preparation(
         }
     return {
         "status": "pending_review",
-        "summary": "当前还没进入同窗口系统级证据准备阶段，先完成现有 Step C 审批卡所需的基础复核。",
+        "summary": "当前还没进入同窗口系统级证据准备阶段，先完成现有 Step C 复核卡所需的基础复核。",
         "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
         "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
         "open_blockers": capability_blockers or formal_behavior_blockers or compare_failures,
@@ -1751,6 +1751,52 @@ def _build_rl_step_c_same_window_evidence_preparation(
             include_profitability_core_horizons=False,
             include_rl_closure_details=False,
         ),
+    }
+
+
+def _build_rl_step_c_path_read(
+    *,
+    field: str,
+    apply_path: str,
+    apply_path_status: str,
+) -> dict[str, Any]:
+    if field == "selection_scores_raw" and apply_path_status == "ready_for_zero_behavior_cleanup":
+        return {
+            "path_read": "zero_behavior_cleanup_runtime_input_removed_trace_preserved",
+            "path_human_read": "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留",
+            "must_not_read_as": [
+                "rl_mainline_released",
+                "formal_behavior_change_allowed",
+                "all_rl_burden_reduction_completed",
+            ],
+        }
+    if field == "effective_scores" and apply_path_status == "ready_for_bounded_transfer_review":
+        return {
+            "path_read": "bounded_transfer_manual_review_not_deletion",
+            "path_human_read": "effective_scores 只允许人工评审强弱解释供货方，不允许删除正式 RL serving 输入",
+            "must_not_read_as": [
+                "formal_deletion_allowed",
+                "orders_or_positions_change_allowed",
+                "rl_mainline_released",
+            ],
+        }
+    if field == "ranked_symbols":
+        return {
+            "path_read": "readonly_shadow_blocked_no_deletion_no_transfer",
+            "path_human_read": "ranked_symbols 仍是只读 shadow 阻断，不允许删除、不允许迁移、不允许改正式行为",
+            "must_not_read_as": [
+                "candidate_order_can_be_removed",
+                "bounded_transfer_review_allowed",
+                "formal_behavior_change_allowed",
+            ],
+        }
+    return {
+        "path_read": f"{apply_path}:{apply_path_status}",
+        "path_human_read": "按 apply_path 与 apply_path_status 继续复核，不得越过正式行为红线",
+        "must_not_read_as": [
+            "rl_mainline_released",
+            "formal_behavior_change_allowed",
+        ],
     }
 
 
@@ -1877,12 +1923,19 @@ def build_rl_step_c_next_apply_candidate_summary(
         capability_blockers=capability_blockers,
         compare_failures=compare_failures,
     )
+    field_name = str(selected_review.get("field") or selected_field)
+    path_read = _build_rl_step_c_path_read(
+        field=field_name,
+        apply_path=apply_path,
+        apply_path_status=apply_path_status,
+    )
 
     return {
         "apply_path": apply_path,
         "apply_path_status": apply_path_status,
         "request_status": request_status,
-        "field": str(selected_review.get("field") or selected_field),
+        "field": field_name,
+        **path_read,
         "capability_scope": capability_scope,
         "replacement_owner_module": replacement_owner_module,
         "field_weight": field_weight,
@@ -1911,7 +1964,8 @@ def build_rl_step_c_next_apply_candidate_summary(
         "ready_fields": ready_fields,
         "capability_ready_fields": capability_ready_fields,
         "headline": (
-            f"Step C 下一条正式删除申请候选固定先看 {str(selected_review.get('field') or selected_field)}；"
+            f"Step C 下一条路径复核固定先看 {field_name}；"
+            f"path_read={path_read['path_read']}；"
             f"apply_path={apply_path}；"
             f"apply_path_status={apply_path_status}。"
         ),
@@ -3004,6 +3058,45 @@ def build_responsibility_layer_5_completion_summary(
             "final_execution_gate_decision",
             "h3_independent_override_final_decision",
         ],
+        "rl_output_default_responsibility_contract": {
+            "status": "current_phase_classified_no_output_or_default_reduction",
+            "retained_rl_outputs": [
+                "trader_intended_target_position",
+                "urgency",
+                "trader_local_action_intent",
+                "held_keep",
+                "held_reduce",
+                "held_exit",
+                "held_add",
+            ],
+            "stable_signal_outputs_keep_for_now": [
+                "target_position",
+                "action_hint",
+                "confidence",
+                "raw_strength",
+                "effective_selection_score",
+            ],
+            "downstream_owned_outputs_not_rl_default": [
+                "policy_entry_score",
+                "seat_action_mode",
+                "seat_budget_ok",
+                "budget_block_reason",
+                "final_target_position",
+                "desired_delta_position",
+                "scheduled_target_today",
+                "orders",
+                "positions",
+            ],
+            "current_allowed_reduction": "selection_scores_raw_input_only_runtime_cleanup",
+            "output_reduction_allowed": False,
+            "default_responsibility_expansion_allowed": False,
+            "next_review_focus": "classify_confidence_raw_strength_effective_selection_score_replacement_before_effective_scores_deletion",
+            "must_not_read_as": [
+                "rl_output_reduction_done",
+                "target_position_or_action_hint_can_change",
+                "final_decisions_can_feedback_to_rl",
+            ],
+        },
         "behavior_delta_scope": (
             "readonly_rl_retention_boundary_only;"
             "no_reward_observation_serving_training_label_or_action_space_change"
@@ -3089,12 +3182,47 @@ def _build_step_c_field_matrix_for_overview(
                 else ""
             ),
         }
+    final_status_summary = {
+        "selection_scores_raw": {
+            "final_read": "runtime_input_removed_output_trace_preserved",
+            "human_read": "selection_scores_raw 已完成零行为 runtime 入参清理，正式 signal 留痕保留",
+            "must_not_read_as": [
+                "rl_mainline_released",
+                "formal_behavior_change_allowed",
+                "all_rl_burden_reduction_completed",
+            ],
+        },
+        "effective_scores": {
+            "final_read": "bounded_transfer_review_ready_not_deletion",
+            "human_read": "effective_scores 可做强弱解释供货方人工评审，但不可删除正式 RL serving 输入",
+            "must_not_read_as": [
+                "formal_deletion_allowed",
+                "orders_or_positions_change_allowed",
+                "rl_mainline_released",
+            ],
+        },
+        "ranked_symbols": {
+            "final_read": "blocked_readonly_shadow_only",
+            "human_read": "ranked_symbols 只读 shadow 阻断，候选顺序字段不可删除、不可迁移、不可改正式行为",
+            "must_not_read_as": [
+                "candidate_order_can_be_removed",
+                "bounded_transfer_review_allowed",
+                "formal_behavior_change_allowed",
+            ],
+        },
+    }
     return {
         "status": "embedded_in_existing_five_layer_overview",
         "new_readboard_added": False,
         "new_latest_or_history_added": False,
         "source": "rl_step_c_system_reviews",
         "by_field": by_field,
+        "final_status_summary": final_status_summary,
+        "misread_guardrails": [
+            "selection_scores_raw_cleanup_is_not_rl_mainline_release",
+            "effective_scores_review_is_not_formal_deletion",
+            "ranked_symbols_complete_evidence_is_still_blocked_readonly_shadow_only",
+        ],
         "read_order_hint": [
             "selection_scores_raw",
             "effective_scores",
@@ -3157,8 +3285,53 @@ def build_responsibility_layers_completion_overview(
     )
     all_layers_completed = len(completed_layers) == 5
     status = "complete_all_five_layers_current_phase_readonly_overview" if all_layers_completed else "in_progress"
+    current_phase_closure_status = (
+        "complete_readonly_boundary_step_c_guarded" if all_layers_completed else "in_progress"
+    )
+    current_phase_closure_read = (
+        "all_five_layers_current_phase_complete_step_c_fields_guarded_rl_mainline_not_released"
+        if all_layers_completed
+        else "not_all_layers_current_phase_complete"
+    )
+    layer5_row = layer_rows["layer_5_rl_retained_local_action_and_held_adjustment"]
+    output_default_contract = (
+        layer5_row.get("rl_output_default_responsibility_contract")
+        if isinstance(layer5_row.get("rl_output_default_responsibility_contract"), dict)
+        else {}
+    )
     return {
         "status": status,
+        "current_phase_closure_status": current_phase_closure_status,
+        "current_phase_closure_read": current_phase_closure_read,
+        "handoff_first_burden_reduction_contract": {
+            "status": "current_phase_readonly_handoff_foundation_not_formal_rl_reduction",
+            "handoff_required_before_reduction": True,
+            "sequence": [
+                "non_rl_responsibility_handoff_first",
+                "then_reduce_rl_input_output_or_default_responsibility",
+                "formal_money_behavior_requires_separate_evidence",
+            ],
+            "minimum_landed_reduction": "selection_scores_raw_zero_behavior_runtime_input_cleanup_only",
+            "current_allowed_claim": "selection_scores_raw_runtime_input_removed_signal_trace_preserved",
+            "formal_behavior_change_allowed": False,
+            "must_not_read_as": [
+                "rl_overall_burden_reduction_done",
+                "formal_behavior_change_allowed",
+                "money_weakness_blocks_readonly_handoff",
+            ],
+        },
+        "rl_output_default_responsibility_contract": dict(output_default_contract)
+        if output_default_contract
+        else {
+            "status": "missing_layer_5_output_default_contract",
+            "output_reduction_allowed": False,
+            "default_responsibility_expansion_allowed": False,
+            "must_not_read_as": [
+                "rl_output_reduction_done",
+                "target_position_or_action_hint_can_change",
+                "final_decisions_can_feedback_to_rl",
+            ],
+        },
         "apply_path": "bounded_responsibility_transfer",
         "script_added": False,
         "new_latest_or_history_added": False,

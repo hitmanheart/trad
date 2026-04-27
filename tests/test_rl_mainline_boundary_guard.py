@@ -14,8 +14,10 @@ import ast
 import json
 from pathlib import Path
 
-from tests.fixtures.moe_boundary_samples import DAILY_WORKFLOW_SAMPLE, FEATURE_FLAGS_SAMPLE
-
+from tests.fixtures.moe_boundary_samples import (
+    DAILY_WORKFLOW_SAMPLE,
+    FEATURE_FLAGS_SAMPLE,
+)
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _DELETED_PATHS = (

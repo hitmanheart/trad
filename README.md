@@ -80,7 +80,7 @@
   - 当前接口治理速记：
     - `share.interfaces`：共享抽象正式入口；已收掉一批零消费者顶层导出
     - `zservices.interfaces`：只保留运行态服务注册表 + 数据验证最小接口
-    - `zinfra.interfaces`：只保留正式底层接口；`i_cache_manager.py` 只是兼容 shim，不是第二套标准
+    - `zinfra.interfaces`：只保留正式底层接口；`i_cache_manager.py` 兼容 shim 已退役，缓存契约统一从 `share.interfaces.i_cache_manager` 导入
     - `zcore.interfaces`：主要保留策略接口 + 指标 shim；真正指标标准在 `zcore.kernel.interfaces`
   - 5 分钟固定交接清单：`README.md` 中的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`
 

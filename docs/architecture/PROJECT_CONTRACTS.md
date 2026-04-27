@@ -262,8 +262,6 @@
   - `zinfra/interfaces/` 只保留正式仍在消费的文件；零正式消费者文件退役后，Docker 相关测试继续通过。
 
 - 当前正式保留
-  - `zinfra/interfaces/i_cache_manager.py`
-    - 迁移 shim：历史导入面仍保留，但 SSOT（单一真实来源，人话：真正标准入口）已是 `share.interfaces.i_cache_manager`
   - `zinfra/interfaces/data_catalog_service.py`
   - `zinfra/interfaces/i_data_download_service.py`
   - `zinfra/interfaces/i_data_integrity_service.py`
@@ -271,12 +269,13 @@
   - `zinfra/interfaces/i_data_operation_service.py`
 
 - 已退役且不得恢复为正式入口
+  - `zinfra/interfaces/i_cache_manager.py`
   - `zinfra/interfaces/i_data_validation_framework.py`
   - `zinfra/interfaces/i_news_data_service.py`
   - `zinfra/interfaces/i_validation_service_provider.py`
 
 - 人话
-  - 现在 `zinfra/interfaces` 里只有 `i_cache_manager.py` 还作为历史导入兼容壳保留；新闻服务、验证提供者、数据验证框架这些旧入口都不再属于正式标准。正式底层接口主要围绕缓存 shim、目录、下载、完整性、数据管理、数据操作这 6 类。
+  - 现在 `zinfra/interfaces` 不再保留缓存历史导入兼容壳；缓存契约统一从 `share.interfaces.i_cache_manager` 导入。正式底层接口主要围绕目录、下载、完整性、数据管理、数据操作这 5 类；新闻服务、验证提供者、数据验证框架和缓存 shim 都不再属于正式标准。
 
 0.5 `zcore/interfaces` 当前正式口径（2026-04-10，强约束）
 
@@ -1074,6 +1073,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 固定读板：`formal_evidence_summary.responsibility_layer_5_completion`、`trading_plan_brief_last.json.responsibility_layer_5_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_5_completion`。
     - 完成状态：`status=complete_rl_retention_boundary_readonly`，且 `apply_path=bounded_responsibility_transfer`。
     - 完成含义：RL 保留层边界已写清，短中期仍由 `RL incumbent basket serving` 承担 `trader_intended_target_position / urgency / trader 内局部动作 / held_keep / held_reduce / held_exit / held_add`；这不等于允许继续扩张 RL 职责。
+    - 输出 / 默认职责契约必须随第 5 层完成卡输出：`rl_output_default_responsibility_contract.status=current_phase_classified_no_output_or_default_reduction`。当前只允许声明 `selection_scores_raw` 输入侧零行为 runtime 清理；不得把它解释成 RL 输出减少、`target_position / action_hint` 可改、或最终裁决可回灌 RL。
+    - 输出分类固定读法：`retained_rl_outputs` 只包含 RL 局部意图与 held 微调；`stable_signal_outputs_keep_for_now` 中的 `target_position / action_hint / confidence / raw_strength / effective_selection_score` 短期必须保持稳定；`downstream_owned_outputs_not_rl_default` 中的 `policy_entry_score / seat_action_mode / final_target_position / desired_delta_position / scheduled_target_today / orders / positions` 不得再扩成 RL 默认职责。
     - 严格边界：`formal_rl_mainline_change_allowed` 必须只跟随 `rl_closure_readiness.formal_mainline_change_allowed`；当 `rl_closure_readiness.status=not_ready` 时，禁止改默认 reward、observation、serving、训练 label 或动作空间。
     - 禁止回灌：最终上游候选裁决、最终 Team Gate 结论、最终 `promotion_evidence / profitability_gate` 结果、最终 `capital_scale_hint`、最终执行门禁、H3 independent override 裁决不得伪装成 RL reward / observation / training_label / serving 输入。
     - 人话：这张卡证明“RL 以后还应该保留哪一块局部交易判断”已经写清；不是说 RL 可以继续加职责，也不是说现在能改 RL 主脑。
@@ -1081,11 +1082,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 五层职责迁移总览卡（2026-04-21，强约束）
     - 固定读板：`formal_evidence_summary.responsibility_layers_completion_overview`、`trading_plan_brief_last.json.responsibility_layers_completion_overview`、`review_case_pack_last.json.governance_summary.responsibility_layers_completion_overview`。
     - 完成状态：`status=complete_all_five_layers_current_phase_readonly_overview` 只表示第 1-5 层当前阶段边界卡齐备。
+    - 当前阶段收口读法：当 5 层完成卡齐备时，必须同步输出 `current_phase_closure_status=complete_readonly_boundary_step_c_guarded` 与 `current_phase_closure_read=all_five_layers_current_phase_complete_step_c_fields_guarded_rl_mainline_not_released`；该字段只表示“五层只读边界 + Step C 三字段红线已收口”，不得解释为 RL 主线放权。
+    - 承接式减负契约必须内嵌在同一张总览卡：`handoff_first_burden_reduction_contract.status=current_phase_readonly_handoff_foundation_not_formal_rl_reduction`，`handoff_required_before_reduction=true`，`sequence=[non_rl_responsibility_handoff_first, then_reduce_rl_input_output_or_default_responsibility, formal_money_behavior_requires_separate_evidence]`。人话：先有人接班，再让 RL 少干活；当前只允许声明 `selection_scores_raw` 第一刀零行为 runtime 入参瘦身，不得包装成 RL 整体减负完成。
     - 固定实现原则：不得新增脚本、不得新增独立 latest/history；只允许复用第 1-5 层完成卡与 `held_action_h3_stage_completion` 汇总。
     - Step C 三字段状态必须合并进已有总览卡的 `step_c_field_matrix`，不得新增第二张“五层矩阵读板”：
       - `selection_scores_raw`：只表示零行为清理已应用到 RL runtime 入参，正式 signal 的 `selection_score_raw` 留痕仍保留；
       - `effective_scores`：只表示有界职责迁移人工评审状态，不等于允许删除；
       - `ranked_symbols`：只表示只读 shadow 阻断状态，不允许删除、不允许迁移、不允许改正式行为。
+    - `step_c_field_matrix.final_status_summary` 必须固定三字段最终读法：`selection_scores_raw=runtime_input_removed_output_trace_preserved`、`effective_scores=bounded_transfer_review_ready_not_deletion`、`ranked_symbols=blocked_readonly_shadow_only`；并必须带 `misread_guardrails`，防止把零行为清理、人工评审、只读阻断误读成 RL 主线放权。
     - 完成含义：用于一眼判断五层当前阶段是否都已有边界卡、哪些只读完成、哪些真钱行为仍冻结；不得包装成“RL 已整体减负完成”或“正式交易行为已全部放行”。
     - 严格边界：总览卡不得改变订单、仓位、Team Gate 权重、RL reward、RL observation、RL serving 或训练 label。
     - 人话：这是一张目录总表，不是一把新锤子；它帮新人先看全局，不再为每个小判断新写脚本。
@@ -1146,11 +1150,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 人话：这一步不是直接把候选股票列表拔掉，而是先验证“换一个更窄、更稳定的替代顺序后，主链会不会被带坏”。
       - 人话：这些属于后验裁决结果，喂回 RL 很容易变成“学系统怎么判我”，而不是“学更好的交易动作”。
 
-  - Step C 正式删除前系统级复核固定入口（2026-04-20，强约束）
+  - Step C 系统级复核固定入口（零行为清理 / 有界评审 / 只读阻断，2026-04-20，强约束）
     - 目标：
-      - 任何 `readonly_candidate_for_rl` 字段从“删除候选讨论”进入“正式删除”前，必须先复用现有正式 SSOT 做同窗口系统级复核。
+      - 任何 `readonly_candidate_for_rl` 字段想进入“正式删除”前，必须先复用现有正式 SSOT 做同窗口系统级复核；但不是所有复核字段都处在删除路径。
     - 固定输入：
-      - 当前申请字段：`selection_scores_raw | effective_scores | ranked_symbols`
+      - 当前复核字段与路径状态：
+        - `selection_scores_raw`：零行为 runtime 入参清理已应用，正式 signal 留痕保留。
+        - `effective_scores`：只允许有界职责迁移人工评审，固定 `ready_for_formal_deletion=false`。
+        - `ranked_symbols`：只允许只读 shadow 阻断复核，固定不可删除、不可有界迁移、不可改正式行为。
       - 固定 latest 产物：
         - `runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json`
         - 后续同类字段沿用同一命名规则：`runtime_data/tmp/rl_step_c_<field>_system_review_last.json`
@@ -1171,6 +1178,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `rl_step_c_next_apply_candidate` 固定最小字段：
         - `apply_path`
         - `apply_path_status`
+        - `path_read`
+        - `path_human_read`
+        - `must_not_read_as`
         - `request_status`
         - `field`
         - `capability_scope`
@@ -1194,12 +1204,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 人话：少喂一个字段是清理输入；让上游候选池、`style_fit`、`held_action_score`、posterior、Team Gate 真正接走职责，才叫减轻 RL 的工作。
       - 当前固定语义：
         - `apply_path` 是第一判断字段；旧四门公开字段已从正式摘要退役。
-        - `selection_scores_raw` 是第一条最轻删除候选；若局部 shadow 零意外差异且正式行为骨架不变，正式摘要只输出 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup`，五层总览可上翻译为 `field_status=zero_behavior_cleanup_applied / action_allowed=runtime_input_removed_output_trace_preserved`。
-        - `effective_scores` 和 `ranked_symbols` 必须排在 `selection_scores_raw` 之后；即使局部能力已迁移，也不能越过对应 `apply_path` 直接删。
+        - `path_read / path_human_read / must_not_read_as` 是给人和 AI 的三分法防误读字段：`selection_scores_raw=zero_behavior_cleanup_runtime_input_removed_trace_preserved`、`effective_scores=bounded_transfer_manual_review_not_deletion`、`ranked_symbols=readonly_shadow_blocked_no_deletion_no_transfer`。
+        - `selection_scores_raw` 是第一条最轻零行为清理候选；若局部 shadow 零意外差异且正式行为骨架不变，正式摘要只输出 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup`，五层总览可上翻译为 `field_status=zero_behavior_cleanup_applied / action_allowed=runtime_input_removed_output_trace_preserved`。
+        - `effective_scores` 和 `ranked_symbols` 必须排在 `selection_scores_raw` 之后；当前不得把二者写成删除候选已放行。`effective_scores` 只能进入人工评审，`ranked_symbols` 只能保持只读阻断。
         - `request_status=zero_behavior_ready_for_apply` 表示“允许做不改变正式交易结果的字段瘦身 / serving 清理”，不等于收益已改善，也不能误报为“RL 职责迁移完成”。`selection_scores_raw` 若进入 `system_review_status=passed_zero_behavior / ready_for_formal_deletion=true`，仍必须同时保留 `formal_behavior_apply_allowed=false`，只代表零行为字段清理准入；当前正式实现只允许在 RL runtime 入参清空该字段，正式 signal 的 `selection_score_raw` 留痕必须保留。
         - `selection_scores_raw` 的正式零行为清理实现点固定在 `trading_plan_generation_service_trader_rl_serving.build_trader_signals_from_rl_serving(...)`：传给 `predict_trader_rl_target_rows(...)` 的 `selection_scores_raw` 必须为空；正式 signal 上的 `selection_score_raw` 可继续由上游原始分数回填，作为输出留痕，不再作为 RL runtime 输入。
       - `same_window_evidence_preparation` 固定用途：
-        - 只回答“正式删除前还缺哪些同窗口系统级证据”
+        - 只回答“对应路径继续推进前还缺哪些同窗口系统级证据”
         - 不新建第二套审批卡
         - 不替代 `rl_step_c_<field>_system_review`
       - `same_window_evidence_preparation.system_gate_snapshot` 允许补充“当前为什么没放行”的最小阻断细节，但必须继续复用现有正式 SSOT：
@@ -1208,7 +1219,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 允许透传 `profitability_gate_reason / profitability_gate_core_horizons`
         - 允许透传 `posterior_reason / posterior_windows_used / posterior_traders_ready_count`
         - 禁止为这些说明字段再造第二套门禁或第二套收益口径
-      - 人话：Step C 以后不能只存在“文档模板”；至少要有一张系统真的会生成、AI 和人都能读的审批卡，明确写出现在能不能继续删字段。
+      - 人话：Step C 以后不能只存在“文档模板”；至少要有一张系统真的会生成、AI 和人都能读的复核卡，明确写出现在是零行为清理、人工评审，还是只读阻断。
       - 人话：除了分别看 3 张卡，还必须有一张“下一步先推哪个字段”的正式摘要，避免新人或新 AI 每次都自己猜顺序。
       - 当前局部 shadow 证据：`rl_serving_summary.step_c_shadow_summary`
       - 当前边界护栏证据：`rl_serving_summary.portfolio_context_guard`
@@ -1224,7 +1235,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `apply_path=capital_behavior_change` 代表真钱行为变化，必须看 Money Gate 软提醒、`offline_eval / promotion_evidence / profit_path_diagnostics`、底层安全门和发布级正式证据。
       - `path_blockers=[]` 代表当前路径没有直接阻断；若非空，先修阻断，不要再从旧四门字段猜原因。
     - 人话：
-      - 局部 shadow 能证明“这项输入能力已经有人接住，RL 不必继续负责解释它”；正式删除必须再证明“整套交易系统扣费后仍然更稳、更会赚钱，或者至少没有被这次删除带坏”。
+      - 局部 shadow 只能证明“这项输入能力可能已有替代解释或更窄供货方”；若要进入正式字段清理或行为变更，还必须证明“整套交易系统扣费后仍然更稳、更会赚钱，或者至少没有被这次推进带坏”。
       - Money Gate 是赚钱健康仪表盘，不是能力迁移否决票或发布法官；它可以提示降级发布、小仓位观察或人工复核，但不能把 `selection_scores_raw` 这类零行为字段清理重新打回零进展，也不能单独阻断真钱行为变更。
 
   - 阶段 7 RL 职责收口准入固定入口（2026-04-20，强约束）

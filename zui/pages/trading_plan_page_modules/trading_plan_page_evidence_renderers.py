@@ -459,6 +459,86 @@ def _humanize_step_c_shadow_attribution_hint(value: Any) -> str:
     return mapping.get(key, key or "未记录")
 
 
+def _fallback_step_c_path_guardrail(field_name: str) -> dict[str, Any]:
+    mapping: dict[str, dict[str, Any]] = {
+        "selection_scores_raw": {
+            "path_human_read": "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留",
+            "must_not_read_as": [
+                "rl_mainline_released",
+                "formal_behavior_change_allowed",
+                "all_rl_burden_reduction_completed",
+            ],
+        },
+        "effective_scores": {
+            "path_human_read": "effective_scores 只允许人工评审强弱解释供货方，不允许删除正式 RL serving 输入",
+            "must_not_read_as": [
+                "formal_deletion_allowed",
+                "orders_or_positions_change_allowed",
+                "rl_mainline_released",
+            ],
+        },
+        "ranked_symbols": {
+            "path_human_read": "ranked_symbols 仍是只读 shadow 阻断，不允许删除、不允许迁移、不允许改正式行为",
+            "must_not_read_as": [
+                "candidate_order_can_be_removed",
+                "bounded_transfer_review_allowed",
+                "formal_behavior_change_allowed",
+            ],
+        },
+    }
+    return dict(mapping.get(field_name, {}))
+
+
+def _build_step_c_path_guardrail(
+    *,
+    payload: dict[str, Any],
+    field_name: str,
+) -> dict[str, Any]:
+    next_candidate = (
+        payload.get("rl_step_c_next_apply_candidate")
+        if isinstance(payload.get("rl_step_c_next_apply_candidate"), dict)
+        else {}
+    )
+    if str(next_candidate.get("field") or "").strip() == field_name:
+        return {
+            "path_human_read": str(next_candidate.get("path_human_read") or "").strip(),
+            "must_not_read_as": [
+                str(item or "").strip()
+                for item in (next_candidate.get("must_not_read_as") or [])
+                if str(item or "").strip()
+            ],
+        }
+
+    overview = (
+        payload.get("responsibility_layers_completion_overview")
+        if isinstance(payload.get("responsibility_layers_completion_overview"), dict)
+        else {}
+    )
+    step_c_matrix = (
+        overview.get("step_c_field_matrix") if isinstance(overview.get("step_c_field_matrix"), dict) else {}
+    )
+    final_status_summary = (
+        step_c_matrix.get("final_status_summary")
+        if isinstance(step_c_matrix.get("final_status_summary"), dict)
+        else {}
+    )
+    field_summary = (
+        final_status_summary.get(field_name)
+        if isinstance(final_status_summary.get(field_name), dict)
+        else {}
+    )
+    if field_summary:
+        return {
+            "path_human_read": str(field_summary.get("human_read") or "").strip(),
+            "must_not_read_as": [
+                str(item or "").strip()
+                for item in (field_summary.get("must_not_read_as") or [])
+                if str(item or "").strip()
+            ],
+        }
+    return _fallback_step_c_path_guardrail(field_name)
+
+
 def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
@@ -500,6 +580,12 @@ def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, 
             source = str(shadow.get("shadow_ranked_symbols_source") or "").strip()
             if source:
                 diff_summary_parts.append(f"替代顺序={source}")
+        path_guardrail = _build_step_c_path_guardrail(payload=payload, field_name=field_name)
+        must_not_read_as = [
+            str(item or "").strip()
+            for item in (path_guardrail.get("must_not_read_as") or [])
+            if str(item or "").strip()
+        ]
 
         rows.append(
             {
@@ -514,6 +600,8 @@ def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, 
                 "投影稳定": "是" if bool(shadow.get("projection_stable")) else "否",
                 "差异摘要": "｜".join(diff_summary_parts),
                 "归因提示": _humanize_step_c_shadow_attribution_hint(shadow.get("attribution_hint")),
+                "路径读法": str(path_guardrail.get("path_human_read") or "按当前 Step C 只读证据继续复核"),
+                "禁止误读": " / ".join(must_not_read_as) if must_not_read_as else "不得解读成 RL 主线放权",
             }
         )
 
@@ -526,7 +614,7 @@ def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, 
 
     return {
         "summary_line": "｜".join(summary_bits),
-        "note": "人话：这块不是比谁更赚钱，而是看把某项输入缩掉后，RL 主链有没有被带坏，差异能不能清楚归因。",
+        "note": "人话：这块不是比谁更赚钱，而是看把某项输入缩掉后，RL 主链有没有被带坏，差异能不能清楚归因；页面只展示只读边界，不代表允许删除 RL 输入或改变订单仓位。",
         "rows": rows,
     }
 

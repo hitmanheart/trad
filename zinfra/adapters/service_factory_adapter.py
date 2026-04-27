@@ -5,10 +5,11 @@
 
 from typing import Any
 
-from ..exceptions import ConfigurationError, ServiceCreationError
-from ..interfaces.i_cache_manager import ICacheManager
-from ..interfaces.i_data_manager import IDataManager
+from share.interfaces.i_cache_manager import ICacheManager
 from share.interfaces.i_config_manager import IConfigManager
+
+from ..exceptions import ConfigurationError, ServiceCreationError
+from ..interfaces.i_data_manager import IDataManager
 
 
 class ServiceFactoryAdapter:

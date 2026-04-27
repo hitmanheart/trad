@@ -449,6 +449,29 @@ def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_p
     monkeypatch.chdir(tmp_path)
     out = _build_position_sizing_reason_sheet(
         {
+            "rl_step_c_next_apply_candidate": {
+                "field": "selection_scores_raw",
+                "path_human_read": "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留",
+                "must_not_read_as": [
+                    "rl_mainline_released",
+                    "formal_behavior_change_allowed",
+                    "all_rl_burden_reduction_completed",
+                ],
+            },
+            "responsibility_layers_completion_overview": {
+                "step_c_field_matrix": {
+                    "final_status_summary": {
+                        "ranked_symbols": {
+                            "human_read": "ranked_symbols 只读 shadow 阻断，候选顺序字段不可删除、不可迁移、不可改正式行为",
+                            "must_not_read_as": [
+                                "candidate_order_can_be_removed",
+                                "bounded_transfer_review_allowed",
+                                "formal_behavior_change_allowed",
+                            ],
+                        },
+                    },
+                },
+            },
             "diagnostics": {
                 "position_sizing": {
                     "mode_effective": "kelly_cap_only",
@@ -503,6 +526,7 @@ def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_p
     assert "通过=1" in str(shadow.get("summary_line") or "")
     assert "字段=ranked_symbols、selection_scores_raw" in str(shadow.get("summary_line") or "")
     assert "不是比谁更赚钱" in str(shadow.get("note") or "")
+    assert "不代表允许删除 RL 输入或改变订单仓位" in str(shadow.get("note") or "")
     rows = shadow.get("rows") if isinstance(shadow.get("rows"), list) else []
     assert rows[0]["席位"] == "稳健席位"
     assert rows[0]["测试字段"] == "selection_scores_raw"
@@ -510,6 +534,8 @@ def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_p
     assert rows[0]["骨架稳定"] == "是"
     assert rows[0]["投影稳定"] == "是"
     assert rows[0]["归因提示"] == "原始分数只影响说明字段，没有带坏正式骨架"
+    assert rows[0]["路径读法"] == "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留"
+    assert "rl_mainline_released" in str(rows[0]["禁止误读"] or "")
     assert rows[1]["席位"] == "趋势席位"
     assert rows[1]["测试字段"] == "ranked_symbols"
     assert rows[1]["结果"] == "关注"
@@ -518,6 +544,8 @@ def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_p
     assert "异常差异=2" in str(rows[1]["差异摘要"] or "")
     assert "替代顺序=effective_scores_then_selection_scores_raw_then_symbol" in str(rows[1]["差异摘要"] or "")
     assert rows[1]["归因提示"] == "候选顺序替代后投影异常，需要继续复核"
+    assert rows[1]["路径读法"] == "ranked_symbols 只读 shadow 阻断，候选顺序字段不可删除、不可迁移、不可改正式行为"
+    assert "candidate_order_can_be_removed" in str(rows[1]["禁止误读"] or "")
 
 
 def test_build_d1_observation_contract_brief_surfaces_schema_and_mixed_feature_sets() -> None:

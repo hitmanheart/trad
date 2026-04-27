@@ -73,6 +73,12 @@ def _label_trader(trader: Any) -> str:
     return _TRADER_LABELS.get(key, key or "未知席位")
 
 
+def _clean_string_list(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    return [str(item).strip() for item in raw if str(item).strip()]
+
+
 @dataclass(frozen=True)
 class ManualReviewItem:
     item_id: str
@@ -379,6 +385,18 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                 str(closure_contract.get("ack_meaning") or "").strip()
                 or "effective_scores_bounded_transfer_review_closed_not_deletion"
             )
+            path_human_read = (
+                str(step_c_effective_scores_review.get("path_human_read") or "").strip()
+                or "effective_scores 只允许人工评审强弱解释供货方，不允许删除正式 RL serving 输入"
+            )
+            must_not_read_as = _clean_string_list(step_c_effective_scores_review.get("must_not_read_as"))
+            if not must_not_read_as:
+                must_not_read_as = [
+                    "formal_deletion_allowed",
+                    "orders_or_positions_change_allowed",
+                    "rl_mainline_released",
+                ]
+            must_not_text = " / ".join(must_not_read_as[:4])
             updated = (
                 str(step_c_effective_scores_review.get("generated_at") or "").strip()
                 or _safe_mtime_iso(RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST)
@@ -392,13 +410,14 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     updated_at_utc=updated,
                     page_key="trading_plan",
                     summary=(
-                        f"effective_scores 可进入人工评审；替代来源={source}，策略={policy}；"
+                        f"{path_human_read}；替代来源={source}，策略={policy}；"
                         f"允许变化仅限 {allowed_text}。"
                     ),
                     detail_hint=str(RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST).replace("\\", "/"),
                     action_hint=(
                         "建议：只审核强弱解释供货方是否可继续评审；"
                         f"ack 仅表示 {ack_meaning}；"
+                        f"不得误读为 {must_not_text}；"
                         "不得把本项 ack 解读成删除 effective_scores、改订单/仓位或放权 RL 主线。"
                     ),
                 )
