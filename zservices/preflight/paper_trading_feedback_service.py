@@ -203,11 +203,26 @@ def generate_paper_trading_feedback_report(
     plan_missing_cnt = _safe_int(paper_last.get("plan_missing_days_count"))
     universe_size = _safe_int(paper_last.get("universe_size"))
     plan_root = None
+    epoch_reset_day = None
     try:
         inputs = paper_last.get("inputs") if isinstance(paper_last.get("inputs"), dict) else {}
         plan_root = str(inputs.get("plan_root") or "").strip() or None
     except Exception:
         plan_root = None
+    try:
+        epoch = paper_last.get("epoch") if isinstance(paper_last.get("epoch"), dict) else {}
+        epoch_reset_day = str(epoch.get("reset_day") or "").strip() or None
+    except Exception:
+        epoch_reset_day = None
+
+    gate_cfg = load_paper_feedback_gate_config()
+    min_portfolio_days = int(gate_cfg.get("min_portfolio_days", 20) or 20)
+    portfolio_days_remaining = int(max(0, int(min_portfolio_days) - int(portfolio_days)))
+    blocker_source = (
+        f"account_epoch_reset_at:{epoch_reset_day}"
+        if epoch_reset_day and portfolio_days_remaining > 0
+        else "paper_trading_window"
+    )
 
     mb_success = bool(mb.get("success")) if isinstance(mb, dict) else False
 
@@ -244,6 +259,7 @@ def generate_paper_trading_feedback_report(
         "plan_days_present": plan_present,
         "plan_missing_days_count": plan_missing_cnt,
         "universe_size": universe_size,
+        "epoch_reset_day": epoch_reset_day,
     }
 
     # Keep only a stable, small subset for governance consumption.
@@ -276,6 +292,10 @@ def generate_paper_trading_feedback_report(
     base["summary"] = {
         "window_end": window_end,
         "portfolio_days": int(portfolio_days),
+        "min_portfolio_days": int(min_portfolio_days),
+        "portfolio_days_remaining": int(portfolio_days_remaining),
+        "portfolio_days_ready": bool(portfolio_days >= min_portfolio_days),
+        "blocker_source": str(blocker_source),
         "plan_coverage_ratio": plan_cov,
         "total_return": _safe_float(base["metrics_basic"].get("total_return")),
         "max_drawdown_abs": abs(float(base["metrics_basic"].get("max_drawdown") or 0.0)),

@@ -6726,6 +6726,48 @@
   - 当前结论补充：candidate lane 证据包自身已 ready，但正式赚钱证据仍不支持进入正式接线；当前阻断更像“正式赚钱主链仍需继续观察/修复”，不是 Step D 证据包缺失。
   - 下一步建议：推荐停止在只读评审准备，不进入正式实现；后续优先补 `paper_trading_feedback_insufficient_days` 所需样本，或继续用隔离历史回放扩充观察窗口，但不得覆盖正式 latest 或改交易行为。
 
+- Step D candidate lane 追加历史窗口尝试（2026-04-27，北京时间）：
+  - 我们想做什么：按用户同意继续推进“隔离历史回放扩充观察窗口”，尝试给 `effective_scores_rank_based / rank_based_effective_score_v1` 补一个更早窗口 `2026-03-02~2026-03-13`。
+  - 为什么要做：对炒股赚钱来说，只看已有窗口可能低估历史环境差异；多一个更早窗口能更早发现候选强弱分是否会在不同市场阶段把买卖动作带偏。
+  - 做完如何判断：只接受研究通道产物，不覆盖正式 latest；关键看 `generated_days / files_written / errors / unexpected_difference_symbol_count_total / formal_latest_not_overwritten`。
+  - dry-run 结果：
+    - 命令使用 `tools/run_production_aligned_replay.py --replay-mode rebuild_all_with_current_incumbents --readonly-candidate-shadow-field effective_scores_rank_based --runtime-channel research_step_c_effective_scores_rank_based_2w_20260302_20260313 --prepare-only --dry-run --no-resume`。
+    - 结果显示 `status=dry_run`，交易日 `count=10`，当前 selector 与 4 个 RL incumbent 均 `status=ok`，`current_incumbents_validation.status=ok`。
+  - 长跑尝试与止损：
+    - 正式 prepare-only weekly 回放启动后明显超出预估，原因是 `weekly + 10 个交易日 + 5 类计划` 需要逐日逐角色加载大量候选股票行情并重建隔离计划。
+    - 改用 `latest_only` 后仍因该历史日候选股票较多而持续加载行情，未能在合理等待窗口内完成。
+    - 两次长跑均已主动终止；`docker compose top app` 最终只剩 Streamlit 主进程，未留下 `run_production_aligned_replay.py` 后台进程。
+  - 当前产物状态：
+    - 未新增可用 `production_aligned_replay_last__research_step_c_effective_scores_rank_based_2w_20260302_20260313.json`。
+    - 已有三段完整窗口仍是当前可用证据：`2026-03-17~2026-03-27`、`2026-03-30~2026-04-10`、`2026-04-13~2026-04-23`。
+    - Step C 当前汇总仍显示历史隔离回放 `status=complete_historical_isolated_replay_not_deletion`，`rows_total=36`、`rows_with_summary=36`、`policy_matched_count=36`、`local_shadow_passed_count=36`、`row_contract_stable_count=36`、`projection_stable_count=36`、`action_counts_stable_count=36`、`seat_action_mode_counts_stable_count=36`、`unexpected_difference_symbol_count_total=0`、`generated_days=9`、`files_written=36`、`errors=0`、`formal_latest_not_overwritten=true`。
+  - 当前结论：追加更早窗口 dry-run 可行，但完整生成成本过高；不应继续用大窗口阻塞开发。当前 Step D 证据包已 ready，正式赚钱证据未放行，因此继续停在只读评审准备。
+  - 下一步建议：推荐不再扩大历史回放窗口，先回到正式赚钱阻断 `paper_trading_feedback_insufficient_days` 与 `promotion_evidence / profitability_gate` 的样本补齐；若未来还要补历史窗口，优先设计更小的候选集或缓存复用方案，再跑长任务。
+
+- Paper feedback 样本缺口与历史隔离补证（2026-04-27，北京时间）：
+  - 我们想做什么：在不等待真实时间刷新的前提下，用项目已有历史数据回放能力补一个研究侧 paper feedback 观察窗口，同时保留正式 `paper_trading_feedback_insufficient_days` 阻断。
+  - 为什么要做：对炒股赚钱来说，正式新账户 reset 后只有 4 个模拟交易日，不能证明策略稳定赚钱；但研发不应因此完全停住，可以用旧正式归档历史先判断“这条链是否值得继续投入”。
+  - 做完如何判断：研究产物必须写在隔离目录，显示 `formal_publish_allowed=false / formal_latest_not_overwritten=true / does_not_clear_formal_blocker=paper_trading_feedback_insufficient_days`；正式 `paper_trading_feedback_last.json` 仍必须显示还差 16 天，`promotion_evidence_last.json` 仍必须保留 blocker。
+  - 正式样本缺口事实：
+    - `runtime_data/paper_trading_feedback_last.json`：`portfolio_days=4 / min_portfolio_days=20 / portfolio_days_remaining=16 / portfolio_days_ready=false / blocker_source=account_epoch_reset_at:2026-04-17`。
+    - `runtime_data/promotion_evidence_last.json`：`recommendation.decision=propose_pause_and_investigate / reason=paper_trading_feedback_insufficient_days / blockers=['paper_trading_feedback_insufficient_days']`。
+    - 根因不是计划覆盖缺失，`plan_coverage_ratio=1.0 / plan_coverage_ratio_recent_60d=1.0`；根因是 `account_epoch.reset_at=2026-04-17` 后真实 paper 组合天数不足。
+  - 隔离研究补证结果：
+    - 研究入口：`generate_paper_trading_last_report(plan_root='runtime_data/reset_archives/trading_reset_20260419_091327/reports__trader_plans', window_end='2026-04-16', horizon=30, apply_epoch_reset=False, write=False)`。
+    - 研究摘要产物：`runtime_data/tmp/paper_feedback_research_backfill/research_backfill_reset_archive_summary_last.json`。
+    - 研究 paper 产物：`runtime_data/tmp/paper_feedback_research_backfill/paper_trading_research_reset_archive_2026-04-16_h30.json`。
+    - 研究 feedback 产物：`runtime_data/tmp/paper_feedback_research_backfill/paper_trading_feedback_research_reset_archive_2026-04-16_h30.json`。
+    - 研究结果：窗口 `2026-03-05~2026-04-16`，`portfolio_history_len=30`，`portfolio_days=29`，`trade_history_len=72`，`order_history_len=73`，`total_return=0.009189345000000237`，`max_drawdown=-0.0021502169411317393`，`profit_factor=1.9041059133363727`。
+    - 研究边界：`source_lane=research_only_reset_archive_backfill`，只能说明旧正式归档历史里策略链有继续研究价值；不能解除 reset 后正式模拟盘还差 16 天的门禁，不能写官方账本，不能覆盖正式 latest。
+  - 对照排除：
+    - 直接用当前 `reports/trader_plans` 的 reset 前窗口 `2026-03-05~2026-04-16` 虽然也有 `portfolio_days=29`，但 `trade_history_len=0 / order_history_len=0 / total_return=0.0`，原因是 default 正式计划信号为空；它不能作为赚钱判断证据，只能证明隔离写入没有污染正式 latest。
+  - 当前结论：
+    - 支持继续开发：reset archive 隔离研究窗口已有 29 个组合日与 72 笔成交，研发侧不必等 16 个真实交易日才能继续做只读证据、读板解释和候选链治理。
+    - 不支持正式放行：正式 paper 门禁仍必须等 reset 后真实组合样本补足，或另立发布级决策；历史研究样本不得冒充当前真钱放行依据。
+  - 下一步建议：
+    - 推荐方案（最省心）：把该 research-only 证据作为“继续推进开发”的旁证，后续只做读板解释、候选链治理、Step D 准入准备；正式资金行为继续冻结。
+    - 备选方案（更强但更复杂）：再跑 3-5 个 reset archive 隔离窗口做研究汇总；代价是更耗时，且仍不能解除正式 `paper_trading_feedback_insufficient_days`。
+
 ## 9）停止条件
 
 - 若以下任一项不清晰，必须暂停，不允许边改边猜

@@ -92,6 +92,268 @@ def _get_nested(payload: dict[str, Any], *keys: str) -> Any:
     return current
 
 
+def _build_paper_feedback_research_context(input_root: Path) -> dict[str, Any]:
+    """Attach paper feedback facts without changing Step D admission.
+
+    This block is intentionally read-only. It helps reviewers distinguish
+    research evidence from formal paper-trading release evidence.
+    """
+
+    research_path = input_root / "tmp" / "paper_feedback_research_backfill" / "research_backfill_reset_archive_summary_last.json"
+    formal_feedback_path = input_root / "paper_trading_feedback_last.json"
+    promotion_path = input_root / "promotion_evidence_last.json"
+    research = _try_read_json(research_path) or {}
+    formal_feedback = _try_read_json(formal_feedback_path) or {}
+    promotion = _try_read_json(promotion_path) or {}
+
+    research_metrics = (
+        research.get("metrics_basic")
+        if isinstance(research.get("metrics_basic"), dict)
+        else {}
+    )
+    research_feedback = (
+        research.get("feedback_summary")
+        if isinstance(research.get("feedback_summary"), dict)
+        else {}
+    )
+    formal_summary = (
+        formal_feedback.get("summary")
+        if isinstance(formal_feedback.get("summary"), dict)
+        else {}
+    )
+    recommendation = (
+        promotion.get("recommendation")
+        if isinstance(promotion.get("recommendation"), dict)
+        else {}
+    )
+    formal_blockers = (
+        recommendation.get("blockers")
+        if isinstance(recommendation.get("blockers"), list)
+        else []
+    )
+
+    research_available = bool(research)
+    formal_blocker = "paper_trading_feedback_insufficient_days" in [str(item) for item in formal_blockers]
+    return {
+        "status": "ready" if research_available or formal_feedback or promotion else "missing",
+        "purpose": "separate_research_backfill_from_formal_paper_gate",
+        "research_only_backfill": {
+            "path": research_path.as_posix(),
+            "available": bool(research_available),
+            "source_lane": str(research.get("source_lane") or ""),
+            "formal_publish_allowed": bool(research.get("formal_publish_allowed", False)),
+            "formal_latest_not_overwritten": bool(research.get("formal_latest_not_overwritten", False)),
+            "does_not_clear_formal_blocker": str(research.get("does_not_clear_formal_blocker") or ""),
+            "portfolio_history_len": research.get("portfolio_history_len"),
+            "trade_history_len": research.get("trade_history_len"),
+            "order_history_len": research.get("order_history_len"),
+            "total_return": research_metrics.get("total_return"),
+            "max_drawdown": research_metrics.get("max_drawdown"),
+            "portfolio_days": research_feedback.get("portfolio_days"),
+        },
+        "formal_paper_gate": {
+            "path": formal_feedback_path.as_posix(),
+            "status": str(formal_feedback.get("status") or ""),
+            "window_end": formal_summary.get("window_end"),
+            "portfolio_days": formal_summary.get("portfolio_days"),
+            "min_portfolio_days": formal_summary.get("min_portfolio_days"),
+            "portfolio_days_remaining": formal_summary.get("portfolio_days_remaining"),
+            "portfolio_days_ready": formal_summary.get("portfolio_days_ready"),
+            "blocker_source": formal_summary.get("blocker_source"),
+        },
+        "formal_promotion_gate": {
+            "path": promotion_path.as_posix(),
+            "decision": str(recommendation.get("decision") or ""),
+            "reason": str(recommendation.get("reason") or ""),
+            "blockers": [str(item) for item in formal_blockers],
+        },
+        "readout": {
+            "supports_development_without_waiting_real_time": bool(research_available),
+            "clears_formal_paper_gate": False,
+            "formal_blocker_still_visible": bool(formal_blocker),
+            "interpretation": (
+                "research_only_backfill_supports_development_but_formal_paper_gate_remains_blocked"
+                if research_available
+                else "formal_paper_gate_context_only"
+            ),
+        },
+        "does_not_allow": [
+            "clear_paper_trading_feedback_insufficient_days",
+            "overwrite_formal_paper_latest",
+            "formal_behavior_apply",
+            "capital_action_release",
+        ],
+    }
+
+
+def _build_implementation_review_checklist(
+    *,
+    readonly_pack_ready: bool,
+    formal_behavior_apply_allowed: bool,
+    ready_for_formal_deletion: bool,
+    paper_feedback_context: dict[str, Any],
+) -> dict[str, Any]:
+    readout = (
+        paper_feedback_context.get("readout")
+        if isinstance(paper_feedback_context.get("readout"), dict)
+        else {}
+    )
+    formal_promotion = (
+        paper_feedback_context.get("formal_promotion_gate")
+        if isinstance(paper_feedback_context.get("formal_promotion_gate"), dict)
+        else {}
+    )
+    formal_blockers = (
+        formal_promotion.get("blockers")
+        if isinstance(formal_promotion.get("blockers"), list)
+        else []
+    )
+    formal_paper_gate_clear = bool(readout.get("clears_formal_paper_gate"))
+    formal_promotion_clear = not any(str(item).strip() for item in formal_blockers)
+    research_supports_development = bool(readout.get("supports_development_without_waiting_real_time"))
+    formal_release_ready = bool(
+        readonly_pack_ready
+        and formal_paper_gate_clear
+        and formal_promotion_clear
+        and formal_behavior_apply_allowed
+        and ready_for_formal_deletion
+    )
+    return {
+        "status": "blocked_formal_implementation",
+        "new_table_required": False,
+        "recommended_container": "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json",
+        "reason": "reuse_existing_step_d_evidence_pack_to_avoid_parallel_readboards",
+        "formal_release_ready": bool(formal_release_ready),
+        "checks": [
+            {
+                "id": "reuse_existing_step_d_evidence_pack",
+                "status": "pass",
+                "human_read": "复用现有 Step D 证据包，不新增第二张表。",
+            },
+            {
+                "id": "readonly_candidate_lane_evidence_ready",
+                "status": "pass" if readonly_pack_ready else "blocked",
+                "human_read": "candidate lane 只读证据是否齐备。",
+            },
+            {
+                "id": "formal_paper_gate_clear",
+                "status": "pass" if formal_paper_gate_clear else "blocked",
+                "human_read": "正式 paper 样本门禁是否已解除。",
+            },
+            {
+                "id": "promotion_evidence_allows_release",
+                "status": "pass" if formal_promotion_clear else "blocked",
+                "human_read": "promotion evidence 是否不再建议暂停或调查。",
+            },
+            {
+                "id": "formal_behavior_apply_signed_out",
+                "status": "pass" if formal_behavior_apply_allowed else "blocked",
+                "human_read": "正式行为变更是否已签出允许。",
+            },
+            {
+                "id": "ready_for_formal_deletion_signed_out",
+                "status": "pass" if ready_for_formal_deletion else "blocked",
+                "human_read": "正式输入删除是否已签出允许。",
+            },
+        ],
+        "missing_for_formal_implementation": [
+            item["id"]
+            for item in [
+                {"id": "formal_paper_gate_clear", "ok": formal_paper_gate_clear},
+                {"id": "promotion_evidence_allows_release", "ok": formal_promotion_clear},
+                {"id": "formal_behavior_apply_signed_out", "ok": formal_behavior_apply_allowed},
+                {"id": "ready_for_formal_deletion_signed_out", "ok": ready_for_formal_deletion},
+            ]
+            if not bool(item["ok"])
+        ],
+        "gap_resolution_plan": [
+            {
+                "id": "formal_paper_gate_clear",
+                "current_status": "blocked" if not formal_paper_gate_clear else "pass",
+                "can_use_research_backfill": False,
+                "can_continue_development": bool(research_supports_development),
+                "recommended_next_action": "wait_for_or_accumulate_reset_epoch_formal_paper_days",
+                "human_read": "正式 paper 门禁只能由 reset 后真实模拟交易天数解除；历史研究样本只能支持继续研发，不能抵扣正式天数。",
+            },
+            {
+                "id": "promotion_evidence_allows_release",
+                "current_status": "blocked" if not formal_promotion_clear else "pass",
+                "can_use_research_backfill": False,
+                "can_continue_development": bool(research_supports_development),
+                "recommended_next_action": "keep_readonly_development_until_promotion_recommendation_stops_pausing",
+                "human_read": "promotion 仍建议暂停/调查时，不进入正式实现；可以继续做只读证据、读板解释和归因准备。",
+            },
+            {
+                "id": "formal_behavior_apply_signed_out",
+                "current_status": "blocked" if not formal_behavior_apply_allowed else "pass",
+                "can_use_research_backfill": False,
+                "can_continue_development": True,
+                "recommended_next_action": "do_not_sign_out_until_formal_money_evidence_allows_release",
+                "human_read": "正式行为签出必须等赚钱证据不反对；当前只能保留 blocked_formal_implementation。",
+            },
+            {
+                "id": "ready_for_formal_deletion_signed_out",
+                "current_status": "blocked" if not ready_for_formal_deletion else "pass",
+                "can_use_research_backfill": False,
+                "can_continue_development": True,
+                "recommended_next_action": "keep_effective_scores_formal_input_and_prepare_rollback_contract_only",
+                "human_read": "正式输入删除签出必须等发布级证据和回滚契约齐备；当前只能准备清单，不能删字段。",
+            },
+        ],
+        "readonly_development_continue_items": [
+            {
+                "id": "keep_step_d_evidence_pack_fresh",
+                "status": "allowed",
+                "requires_real_time_wait": False,
+                "writes_formal_latest": False,
+                "human_read": "继续刷新现有 Step D 只读证据包，保持研究证据、正式 blocker 和缺口清单同屏可见。",
+            },
+            {
+                "id": "maintain_research_backfill_context",
+                "status": "allowed",
+                "requires_real_time_wait": False,
+                "writes_formal_latest": False,
+                "human_read": "继续维护 research-only 历史补证摘要，用于判断研发是否值得继续，不抵扣正式 paper 天数。",
+            },
+            {
+                "id": "prepare_rollback_contract",
+                "status": "allowed",
+                "requires_real_time_wait": False,
+                "writes_formal_latest": False,
+                "human_read": "只读准备回滚契约：失败时继续读取原 effective_scores，不清空 latest/history/manifest。",
+            },
+            {
+                "id": "document_consumer_boundaries",
+                "status": "allowed",
+                "requires_real_time_wait": False,
+                "writes_formal_latest": False,
+                "human_read": "继续补消费者边界说明：未正式签出前，RL serving 仍读原 effective_scores。",
+            },
+            {
+                "id": "readonly_profit_blocker_attribution",
+                "status": "allowed",
+                "requires_real_time_wait": False,
+                "writes_formal_latest": False,
+                "human_read": "继续只读归因 promotion / profit path 阻断来源，判断短板是上游选股、Team Gate、posterior 还是执行约束。",
+            },
+        ],
+        "readonly_development_stop_conditions": [
+            "tries_to_delete_effective_scores",
+            "tries_to_change_orders_or_positions",
+            "tries_to_change_reward_observation_action_space_or_training_label",
+            "tries_to_clear_paper_trading_feedback_insufficient_days_with_research_backfill",
+            "tries_to_create_second_step_d_table",
+        ],
+        "does_not_allow": [
+            "create_second_step_d_table",
+            "formal_behavior_apply",
+            "formal_deletion",
+            "clear_paper_trading_feedback_insufficient_days",
+            "capital_action_release",
+        ],
+    }
+
+
 def _manual_ack_visible(effective_review: dict[str, Any], manual_ack: dict[str, Any]) -> bool:
     item_id = rl_step_c_bounded_transfer_item_id(effective_review)
     ack_entries = manual_ack.get("ack") if isinstance(manual_ack.get("ack"), dict) else {}
@@ -122,6 +384,7 @@ def build_rl_step_d_candidate_lane_evidence(
     effective_review = _load_effective_scores_review(input_root, refresh_step_c=refresh_step_c)
     ranked_review = _load_ranked_symbols_review(input_root)
     manual_ack = _load_manual_ack(input_root)
+    paper_feedback_context = _build_paper_feedback_research_context(input_root)
 
     bounded_review = (
         effective_review.get("bounded_transfer_review")
@@ -185,6 +448,12 @@ def build_rl_step_d_candidate_lane_evidence(
         blockers.append("formal_behavior_apply_allowed_must_remain_false")
     if ready_for_formal_deletion:
         blockers.append("ready_for_formal_deletion_must_remain_false")
+    implementation_review_checklist = _build_implementation_review_checklist(
+        readonly_pack_ready=readonly_pack_ready,
+        formal_behavior_apply_allowed=formal_behavior_apply_allowed,
+        ready_for_formal_deletion=ready_for_formal_deletion,
+        paper_feedback_context=paper_feedback_context,
+    )
 
     generated_at = _utc_now_iso()
     last_path = output_root / "tmp" / DEFAULT_LAST_NAME
@@ -237,6 +506,8 @@ def build_rl_step_d_candidate_lane_evidence(
         "candidate_lane_replay_admission": admission,
         "candidate_lane_replay_evidence": evidence,
         "historical_production_aligned_replay": historical,
+        "paper_feedback_research_context": paper_feedback_context,
+        "implementation_review_checklist": implementation_review_checklist,
         "acceptance_summary": {
             "required": [
                 "candidate_lane_replay_admission_ready",

@@ -1386,6 +1386,62 @@ def test_run_stock_selector_quality_repair_updates_independent_factor_matrix(tmp
     assert "stock_selector_quality_repair_last.json" not in matrix["human_readable_contract"]
 
 
+def test_rebuild_factor_matrix_from_history_returns_no_history_when_empty(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selector_quality_repair_history"
+    matrix_path = runtime_dir / "stock_selector_factor_matrix.json"
+
+    out = repair_tool._rebuild_stock_selector_factor_matrix_from_history(
+        matrix_path=matrix_path,
+        runtime_dir=runtime_dir,
+        repair_history_dir=history_dir,
+    )
+
+    assert out == {
+        "schema_version": "stock_selector_factor_matrix_v1",
+        "path": matrix_path.as_posix(),
+        "status": "no_history",
+        "history_reports_scanned": 0,
+        "experiment_record_count": 0,
+    }
+    assert not matrix_path.exists()
+
+
+def test_rebuild_factor_matrix_from_history_returns_failed_when_staging_missing(tmp_path: Path, monkeypatch) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selector_quality_repair_history"
+    matrix_path = runtime_dir / "stock_selector_factor_matrix.json"
+    _write_json(
+        history_dir / "demo.json",
+        {
+            "run_id": "demo_failed_rebuild",
+            "generated_at": "2026-04-13T00:00:00Z",
+        },
+    )
+
+    monkeypatch.setattr(repair_tool, "_update_stock_selector_factor_matrix", lambda **_: {})
+
+    out = repair_tool._rebuild_stock_selector_factor_matrix_from_history(
+        matrix_path=matrix_path,
+        runtime_dir=runtime_dir,
+        repair_history_dir=history_dir,
+    )
+
+    assert out == {
+        "schema_version": "stock_selector_factor_matrix_v1",
+        "path": matrix_path.as_posix(),
+        "status": "failed",
+        "history_reports_scanned": 1,
+        "experiment_record_count": 0,
+        "error": "staging_matrix_missing_or_invalid",
+    }
+    assert not matrix_path.exists()
+
+
 def test_rebuild_factor_matrix_from_history_records_pending_experiments(tmp_path: Path) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
@@ -1503,11 +1559,6 @@ def test_rebuild_factor_matrix_from_history_records_pending_experiments(tmp_path
     assert matrix["rejected_experiments"][0]["adoption_recommendation"] == (
         "do_not_adopt_until_complete_pair_exists"
     )
-    assert repair_tool._matrix_manifest_path_matches(
-        "/app/runtime_data/stock_selection_lgbm_ranker/demo_pending_manifest.json",
-        "runtime_data/stock_selection_lgbm_ranker/demo_pending_manifest.json",
-    )
-
 
 def test_factor_matrix_rebuild_splits_rejected_and_weak_observe_from_pending(tmp_path: Path) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool

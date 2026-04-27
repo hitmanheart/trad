@@ -42,6 +42,7 @@ def test_paper_trading_feedback_ok_extracts_small_summary(tmp_path: Path, monkey
             "reasons": [],
             "window_start": "2026-01-01",
             "window_end": "2026-01-10",
+            "epoch": {"reset_day": "2026-01-01"},
             "plan_coverage_ratio": 1.0,
             "plan_days_expected": 10,
             "plan_days_present": 10,
@@ -68,6 +69,11 @@ def test_paper_trading_feedback_ok_extracts_small_summary(tmp_path: Path, monkey
     assert out["paper"]["window_end"] == "2026-01-10"
     assert out["metrics_basic"]["success"] is True
     assert out["summary"]["portfolio_days"] == 1
+    assert out["summary"]["min_portfolio_days"] == 20
+    assert out["summary"]["portfolio_days_remaining"] == 19
+    assert out["summary"]["portfolio_days_ready"] is False
+    assert out["summary"]["blocker_source"] == "account_epoch_reset_at:2026-01-01"
+    assert out["paper"]["epoch_reset_day"] == "2026-01-01"
     assert "weekly_series" not in str(out)  # ensure we didn't copy the large series
 
 

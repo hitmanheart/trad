@@ -254,6 +254,52 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 如果候选只是让代码更整齐，但不能降低赚钱证据误读、读板误判或维护风险，继续保持观察，不进入编码。
   - 如果候选会改变 CLI、schema、manifest、latest/history、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action` 或训练参数，停止零行为治理，改为完整模型/训练/评估影响面审计。
 
+### 候选观察项：profit path 主损耗归因与治理优先级风险（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 把 `profit_path_diagnostics_last.json` 当前暴露的主损耗信号登记为候选风险，先观察和归因，不立即改 selector、Team Gate、posterior sizing 或执行约束。
+- 为什么要做
+  - 对炒股赚钱来说，当前亏损可能同时来自上游票池、Team Gate 调权和 seat / 执行约束；如果没先分清谁在吃利润，就直接改某个模块，容易把真正赚钱的单 Trader 压低，或者把研究/诊断现象误当成正式生产问题。
+- 做完如何判断有没有用
+  - 后续读 `profit_path_diagnostics_last.json`、`promotion_evidence_last.json` 和 `trading_plan_offline_eval_last.json` 时，应能回答“这次主要亏在选股、调权、仓位 sizing，还是执行约束”；若连续窗口同一层为主损耗，再升级为单对象治理。
+
+- 当前证据
+  - `runtime_data/profit_path_diagnostics_last.json`：`summary.headline=team 近窗收益=-0.0059，相对最强单 Trader 差值=-0.0334`。
+  - `aggregate.upstream_selection_loss.metric_value=-0.034989`：team 相对等权 total_return 偏弱，说明票池整体仍可能吃利润。
+  - `aggregate.team_gate_loss.metric_value=-0.033396`：Team Gate / 团队调权当前窗口弱于最强单 Trader。
+  - `aggregate.execution_constraint_loss.metric_value=53`：seat / 执行约束挤掉 ranked symbol 数较高，首要约束为 `industry_crowding`。
+  - `aggregate.posterior_sizing_loss.status=needs_execution_followup`：已看到 sizing 稀释，但全部 symbol 缺执行事实，不能直接当作已证明赚钱损耗。
+  - `runtime_data/promotion_evidence_last.json`：`profitability_gate.status=fail`、`decision_level=advisory`、`advisory_level=critical`，20d/60d 尾部窗口均为负。
+
+- 当前结构 -> 目标结构
+  - 当前结构：赚钱链路已有多份运行态读板，但损耗信号同时落在上游选股、Team Gate、seat/执行约束和 sizing 观察项。
+  - 目标结构：先把该问题作为跨层候选风险记录，只做归因复核；不在同一批里跨层改 selector、Team Gate、posterior sizing 或交易计划执行。
+  - 迁移动线：先连续观察 2-3 个正式窗口；若主损耗层稳定重复，再拆成单对象治理卡。
+
+- 影响面结论
+  - 数据源：本轮只读 `runtime_data/profit_path_diagnostics_last.json`、`runtime_data/promotion_evidence_last.json`、`runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/trading_policy_chain_last.json`。
+  - 消费者：后续治理复核、人工读板、候选风险排序；正式交易计划、模型训练、registry、latest/history 不消费本条记录。
+  - 直接影响模块：`docs/tech_debt_governance.md`。
+  - 间接受影响模块：无；本轮不改代码、不改 runtime、不改调度、不改模型、不改资金行为。
+  - 确认不受影响：selector / RL 训练、Team Gate、posterior sizing、paper trading、offline_eval、promotion_evidence、profit_path_diagnostics 的产出均不受影响。
+  - 需要同步修订：仅本治理记录；无需改 README / PROJECT_CONTRACTS / 测试，因为没有新增契约或行为变化。
+
+- 本轮分类判断
+  - 当前状态：`candidate_observing`。
+  - 候选风险类型：赚钱证据链 / 跨层归因 / 治理优先级。
+  - 不是 `readonly_or_zero_behavior` 的编码项，因为它现在不是代码清理，而是跨层损耗归因候选。
+  - 不是 `capital_behavior_change`，因为本轮不改变订单、仓位、资金暴露或正式裁决。
+
+- 升级条件
+  - 连续 2-3 个正式窗口里 `team_minus_best_single_total_return` 或 `team_minus_equal_weight_total_return` 仍为材料性负值。
+  - `profit_path_diagnostics` 明确显示同一层连续成为 dominant loss layer。
+  - 能把治理对象缩小到单层单对象，例如 Team Gate 调权、seat 约束、selector 上游票池或 sizing 读板其中之一。
+
+- 停止条件
+  - 如果证据仍同时指向多层，禁止跨层编码；只保留观察和归因复核。
+  - 如果只有单窗口异常，且无法证明会持续影响赚钱证据，保持候选观察，不升级正式治理。
+  - 如果治理需要改变资金、订单、仓位、正式裁决或模型训练目标，必须另开完整影响面审计和模型一致性校验。
+
 - 风险卡 3 的边界摘要
   - 当前结构：`zservices/training/rl_training_runtime.py` 是 RL 正式训练 runtime，`tools/run_rl_training_from_schedule.py` 是 README 点名的 RL 正式训练主链入口。
   - 治理收益：让 RL 训练产物“谁训的、谁用、坏了回哪版、当前 latest 指哪版”更容易审计，降低训练失败后污染上一版可用模型的风险。

@@ -452,7 +452,41 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     _write_json(runtime_root / "trading_plan_offline_eval_last.json", {"results": {"stable__20": {"ok": True}}})
     _write_json(
         runtime_root / "promotion_evidence_last.json",
-        {"recommendation": {"decision": "continue_observe", "reason": "shadow_only"}},
+        {
+            "recommendation": {
+                "decision": "propose_pause_and_investigate",
+                "reason": "paper_trading_feedback_insufficient_days",
+                "blockers": ["paper_trading_feedback_insufficient_days"],
+            }
+        },
+    )
+    _write_json(
+        runtime_root / "paper_trading_feedback_last.json",
+        {
+            "status": "ok",
+            "summary": {
+                "window_end": "2026-04-23",
+                "portfolio_days": 4,
+                "min_portfolio_days": 20,
+                "portfolio_days_remaining": 16,
+                "portfolio_days_ready": False,
+                "blocker_source": "account_epoch_reset_at:2026-04-17",
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "tmp" / "paper_feedback_research_backfill" / "research_backfill_reset_archive_summary_last.json",
+        {
+            "source_lane": "research_only_reset_archive_backfill",
+            "formal_publish_allowed": False,
+            "formal_latest_not_overwritten": True,
+            "does_not_clear_formal_blocker": "paper_trading_feedback_insufficient_days",
+            "portfolio_history_len": 30,
+            "trade_history_len": 72,
+            "order_history_len": 73,
+            "metrics_basic": {"total_return": 0.009, "max_drawdown": -0.002},
+            "feedback_summary": {"portfolio_days": 29},
+        },
     )
     _write_json(
         runtime_root / "profit_path_diagnostics_last.json",
@@ -501,6 +535,38 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert payload["candidate_lane_replay_admission"]["ready_for_replay_admission"] is True
     assert payload["candidate_lane_replay_evidence"]["evidence_ready"] is True
     assert payload["historical_production_aligned_replay"]["evidence_ready"] is True
+    paper_context = payload["paper_feedback_research_context"]
+    assert paper_context["research_only_backfill"]["source_lane"] == "research_only_reset_archive_backfill"
+    assert paper_context["research_only_backfill"]["formal_publish_allowed"] is False
+    assert paper_context["formal_paper_gate"]["portfolio_days_remaining"] == 16
+    assert paper_context["formal_promotion_gate"]["reason"] == "paper_trading_feedback_insufficient_days"
+    assert paper_context["readout"]["supports_development_without_waiting_real_time"] is True
+    assert paper_context["readout"]["clears_formal_paper_gate"] is False
+    assert paper_context["readout"]["formal_blocker_still_visible"] is True
+    checklist = payload["implementation_review_checklist"]
+    assert checklist["new_table_required"] is False
+    assert checklist["recommended_container"] == "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json"
+    assert checklist["formal_release_ready"] is False
+    assert "formal_paper_gate_clear" in checklist["missing_for_formal_implementation"]
+    assert "promotion_evidence_allows_release" in checklist["missing_for_formal_implementation"]
+    assert "formal_behavior_apply_signed_out" in checklist["missing_for_formal_implementation"]
+    assert "ready_for_formal_deletion_signed_out" in checklist["missing_for_formal_implementation"]
+    gap_plan = {row["id"]: row for row in checklist["gap_resolution_plan"]}
+    assert gap_plan["formal_paper_gate_clear"]["can_use_research_backfill"] is False
+    assert gap_plan["formal_paper_gate_clear"]["can_continue_development"] is True
+    assert gap_plan["formal_paper_gate_clear"]["recommended_next_action"] == "wait_for_or_accumulate_reset_epoch_formal_paper_days"
+    assert gap_plan["promotion_evidence_allows_release"]["recommended_next_action"] == "keep_readonly_development_until_promotion_recommendation_stops_pausing"
+    assert gap_plan["formal_behavior_apply_signed_out"]["recommended_next_action"] == "do_not_sign_out_until_formal_money_evidence_allows_release"
+    assert gap_plan["ready_for_formal_deletion_signed_out"]["recommended_next_action"] == "keep_effective_scores_formal_input_and_prepare_rollback_contract_only"
+    continue_items = {row["id"]: row for row in checklist["readonly_development_continue_items"]}
+    assert continue_items["keep_step_d_evidence_pack_fresh"]["status"] == "allowed"
+    assert continue_items["maintain_research_backfill_context"]["requires_real_time_wait"] is False
+    assert continue_items["prepare_rollback_contract"]["writes_formal_latest"] is False
+    assert continue_items["document_consumer_boundaries"]["status"] == "allowed"
+    assert continue_items["readonly_profit_blocker_attribution"]["status"] == "allowed"
+    assert "tries_to_delete_effective_scores" in checklist["readonly_development_stop_conditions"]
+    assert "tries_to_create_second_step_d_table" in checklist["readonly_development_stop_conditions"]
+    assert "create_second_step_d_table" in checklist["does_not_allow"]
     assert "formal_deletion" in payload["does_not_allow"]
     assert "change_orders_or_positions" in payload["does_not_allow"]
     assert (runtime_root / "tmp" / "rl_step_d_candidate_lane_evidence_last.json").exists()

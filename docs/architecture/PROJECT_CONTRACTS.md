@@ -1168,6 +1168,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`：必须显示 `readonly_evidence_pack_ready=true`、历史 replay 全行齐、`unexpected_difference_symbol_count_total=0`、`formal_latest_not_overwritten=true`；
         - 回滚证据：必须写清失败后继续读取原 `effective_scores`，不清空 latest/history/manifest，不替换 RL incumbent，不覆盖 selector registry。
       - 当前若 `promotion_evidence.recommendation.decision` 仍是 `propose_pause_and_investigate`、`profitability_gate.status=fail` 或 Step D 证据包仍写 `implementation_admission.status=blocked_formal_implementation`，只能继续只读准备，不得进入实现编码。人话：赚钱证据还在提醒谨慎时，不能因为影子报告好看就动真钱链路。
+      - Step D 证据包允许只读挂接 `paper_feedback_research_context`，同时展示 `runtime_data/tmp/paper_feedback_research_backfill/research_backfill_reset_archive_summary_last.json` 的 research-only 历史补证与正式 `paper_trading_feedback_last.json / promotion_evidence_last.json` 的当前 blocker；该字段只用于说明“可以继续研发但不能正式放行”，不得清除 `paper_trading_feedback_insufficient_days`，不得覆盖正式 paper latest，不得触发资金行为。
+      - Step D 实现评审清单不得新增第二张表；必须作为 `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json::implementation_review_checklist` 的只读小节存在，并显式写出 `new_table_required=false`、`recommended_container=runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`、正式实现缺口、`gap_resolution_plan`、`readonly_development_continue_items`、`readonly_development_stop_conditions` 与 `does_not_allow`。`gap_resolution_plan` 必须说明哪些缺口只能靠正式 paper / promotion 解除，哪些只允许继续研发准备，不得用 research-only 历史补证抵扣正式放行条件。`readonly_development_continue_items` 只能列不改订单、仓位、reward、observation、action_space、RL training label、正式 latest 的只读工作。人话：以后看一张 Step D 证据包即可，不允许为了“更清楚”再造一张容易误读的并列表。
       - 不依赖真实时间刷新的推进方式：允许复用既有 `trading_plan_offline_eval_history/`、`promotion_evidence_history/`、`profit_path_diagnostics_scene_last/` 与 `production_aligned_replay_last__research_step_c_effective_scores_rank_based*.json` 做历史证据复核；该复核只能回答“当前阻断更像 Step D candidate lane 自身问题，还是正式赚钱主链仍弱”，不得直接覆盖 latest、不得自动改变正式输入、不得绕过 `promotion_evidence` 和 `profit_path_diagnostics`。
       - 人话：这一步是在试“强弱分的新供货方”，不是正式拔掉原来的强弱分。
     - `ranked_symbols` 当前只允许走“确定性 shadow 候选顺序”验证：
@@ -1672,6 +1674,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - PaperTrading 自反馈摘要（供治理链路消费，facts-only，小型 SSOT）：`runtime_data/paper_trading_feedback_last.json`
     - 门禁配置（paper-only；缺失是否阻断、覆盖/天数阈值）：`config/system/paper_feedback_gate_config.json`
       - `enforce_missing_feedback`: true 时“缺失即暂停晋升/进化”（仅 paper-only；不影响建议生成主链路）
+    - 样本进度说明字段（只读，不改变交易行为）：`summary.min_portfolio_days / portfolio_days_remaining / portfolio_days_ready / blocker_source`，用于解释 `paper_trading_feedback_insufficient_days` 是“还差多少模拟交易天数”以及是否由 `account_epoch.reset_at` 触发的新纪元窗口造成。
   - 账户快照（供计划链路消费，facts-only）：`runtime_data/accounting/account_snapshot_last.json`（+ history）
     - 当快照主体来源是 `paper_trading_last.json` 时，兼容期允许从 `account_events.jsonl` 补挂 `positions[*].seat_holdings` 这类席位归属事实；禁止改写 paper 的现金/总资产估值口径
   - Phase A 席位账本（facts-only，席位制旁路 SSOT）：`runtime_data/accounting/seat_ledger_last.json`（+ history）

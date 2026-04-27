@@ -2391,20 +2391,6 @@ def _update_stock_selector_factor_matrix(
     return _build_factor_matrix_update_result(matrix_path=matrix_path, matrix=matrix, record=record)
 
 
-def _matrix_manifest_path_matches(left: str, right: str) -> bool:
-    left_raw = str(left or "").strip()
-    right_raw = str(right or "").strip()
-    if not left_raw or not right_raw:
-        return False
-    if left_raw == right_raw:
-        return True
-    left_path = Path(left_raw)
-    right_path = Path(right_raw)
-    if left_path.as_posix() == right_path.as_posix():
-        return True
-    return bool(left_path.name and left_path.name == right_path.name)
-
-
 def _collect_factor_matrix_rebuild_history_rows(
     repair_history_dir: Path,
 ) -> list[tuple[str, str, dict[str, Any]]]:
@@ -2419,27 +2405,6 @@ def _collect_factor_matrix_rebuild_history_rows(
         generated_at = str(payload.get("generated_at") or path.name)
         history_rows.append((generated_at, path.as_posix(), payload))
     return history_rows
-
-
-def _build_factor_matrix_rebuild_no_history_result(matrix_path: Path) -> dict[str, Any]:
-    return {
-        "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
-        "path": matrix_path.as_posix(),
-        "status": "no_history",
-        "history_reports_scanned": 0,
-        "experiment_record_count": 0,
-    }
-
-
-def _build_factor_matrix_rebuild_failed_result(*, matrix_path: Path, history_count: int) -> dict[str, Any]:
-    return {
-        "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
-        "path": matrix_path.as_posix(),
-        "status": "failed",
-        "history_reports_scanned": int(history_count),
-        "experiment_record_count": 0,
-        "error": "staging_matrix_missing_or_invalid",
-    }
 
 
 def _build_factor_matrix_rebuild_success_result(
@@ -2470,7 +2435,13 @@ def _rebuild_stock_selector_factor_matrix_from_history(
     history_rows = _collect_factor_matrix_rebuild_history_rows(repair_history_dir)
 
     if not history_rows:
-        return _build_factor_matrix_rebuild_no_history_result(matrix_path)
+        return {
+            "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
+            "path": matrix_path.as_posix(),
+            "status": "no_history",
+            "history_reports_scanned": 0,
+            "experiment_record_count": 0,
+        }
 
     staging_path = matrix_path.with_name(f"{matrix_path.name}.rebuild_tmp")
     if staging_path.exists():
@@ -2486,10 +2457,14 @@ def _rebuild_stock_selector_factor_matrix_from_history(
 
     staging_payload = _safe_read_json(staging_path)
     if not isinstance(staging_payload, dict):
-        return _build_factor_matrix_rebuild_failed_result(
-            matrix_path=matrix_path,
-            history_count=len(history_rows),
-        )
+        return {
+            "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
+            "path": matrix_path.as_posix(),
+            "status": "failed",
+            "history_reports_scanned": len(history_rows),
+            "experiment_record_count": 0,
+            "error": "staging_matrix_missing_or_invalid",
+        }
 
     _sync_factor_matrix_current_production_from_registry(
         matrix=staging_payload,
@@ -2897,23 +2872,6 @@ def _build_report_adopt_readiness_artifact_incomplete_result(
     )
 
 
-def _build_report_adopt_readiness_not_candidate_result(
-    *,
-    pair_id: str,
-    role: str,
-    target_traders: list[str],
-) -> dict[str, Any]:
-    return _build_report_adopt_readiness_result(
-        status="not_paired_control_candidate",
-        headline="当前报告不是待 paired control adopt 的候选，不生成首页 adopt 判断。",
-        pair_id=pair_id,
-        role=role,
-        target_traders=target_traders,
-        reasons=[],
-        by_trader=[],
-    )
-
-
 def _build_report_adopt_readiness_precheck_result(
     *,
     retrain_node: dict[str, Any],
@@ -2933,10 +2891,14 @@ def _build_report_adopt_readiness_precheck_result(
             failed_target_models=failed_target_models,
         )
     if not pair_id or not role or not target_traders:
-        return _build_report_adopt_readiness_not_candidate_result(
+        return _build_report_adopt_readiness_result(
+            status="not_paired_control_candidate",
+            headline="当前报告不是待 paired control adopt 的候选，不生成首页 adopt 判断。",
             pair_id=pair_id,
             role=role,
             target_traders=target_traders,
+            reasons=[],
+            by_trader=[],
         )
     return None
 

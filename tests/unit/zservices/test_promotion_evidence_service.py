@@ -586,6 +586,10 @@ def test_promotion_evidence_prefers_recent_60d_plan_coverage_for_paper_gate(tmp_
                 "plan_coverage_ratio": 0.5,
                 "plan_coverage_ratio_recent_60d": 1.0,
                 "portfolio_days": 60,
+                "min_portfolio_days": 20,
+                "portfolio_days_remaining": 0,
+                "portfolio_days_ready": True,
+                "blocker_source": "paper_trading_window",
             },
             "metrics_basic": {"success": True, "total_return": 0.01, "max_drawdown": -0.20},
         },
@@ -597,6 +601,10 @@ def test_promotion_evidence_prefers_recent_60d_plan_coverage_for_paper_gate(tmp_
     assert rec["decision"] != "propose_pause_and_investigate"
     assert paper_gate.get("plan_coverage_ratio_source") == "recent_60d"
     assert paper_gate.get("plan_coverage_ratio_used") == 1.0
+    assert paper_gate.get("min_portfolio_days_reported") == 20
+    assert paper_gate.get("portfolio_days_remaining") == 0
+    assert paper_gate.get("portfolio_days_ready") is True
+    assert paper_gate.get("blocker_source") == "paper_trading_window"
 
 
 def test_promotion_evidence_does_not_block_on_historical_raw_snapshot_gaps_when_current_window_end_gap_repair_is_clean(
