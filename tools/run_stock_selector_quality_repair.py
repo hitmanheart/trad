@@ -3154,31 +3154,11 @@ def _paired_control_candidate_requires_baseline(*, pair_id: str, role: str) -> b
     return bool(str(pair_id or "").strip() and normalized_role and normalized_role != PAIRED_CONTROL_BASELINE_ROLE)
 
 
-def _build_paired_control_baseline_guard(
+def _build_paired_control_baseline_guard_details(
     *,
     runtime_dir: Path,
-    factor_matrix_payload: dict[str, Any] | None,
-    paired_control_plan: dict[str, Any] | None,
+    baseline_record: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    pair_plan = paired_control_plan if isinstance(paired_control_plan, dict) else {}
-    pair_id = str(pair_plan.get("paired_control_run_id") or "").strip()
-    role = str(pair_plan.get("paired_control_role") or "").strip()
-    target_traders = _resolve_paired_control_target_traders(pair_plan)
-    if not _paired_control_candidate_requires_baseline(pair_id=pair_id, role=role):
-        return {
-            "enabled": False,
-            "allowed": True,
-            "paired_control_run_id": pair_id,
-            "paired_control_role": role,
-            "target_traders": target_traders,
-            "reason": "not_paired_control_candidate",
-            "blockers": [],
-        }
-
-    baseline_record = _find_report_adopt_readiness_baseline_record(
-        factor_matrix_payload=factor_matrix_payload,
-        pair_id=pair_id,
-    )
     blockers: list[str] = []
     baseline_run_id = ""
     baseline_manifest_path = ""
@@ -3208,6 +3188,48 @@ def _build_paired_control_baseline_guard(
         )
         if not list(final_score_layer.get("ranking") or []):
             blockers.append("baseline_final_score_missing")
+
+    return {
+        "blockers": blockers,
+        "baseline_run_id": baseline_run_id,
+        "baseline_manifest_path": baseline_manifest_path,
+        "baseline_quality_path": baseline_quality_path,
+    }
+
+
+def _build_paired_control_baseline_guard(
+    *,
+    runtime_dir: Path,
+    factor_matrix_payload: dict[str, Any] | None,
+    paired_control_plan: dict[str, Any] | None,
+) -> dict[str, Any]:
+    pair_plan = paired_control_plan if isinstance(paired_control_plan, dict) else {}
+    pair_id = str(pair_plan.get("paired_control_run_id") or "").strip()
+    role = str(pair_plan.get("paired_control_role") or "").strip()
+    target_traders = _resolve_paired_control_target_traders(pair_plan)
+    if not _paired_control_candidate_requires_baseline(pair_id=pair_id, role=role):
+        return {
+            "enabled": False,
+            "allowed": True,
+            "paired_control_run_id": pair_id,
+            "paired_control_role": role,
+            "target_traders": target_traders,
+            "reason": "not_paired_control_candidate",
+            "blockers": [],
+        }
+
+    baseline_record = _find_report_adopt_readiness_baseline_record(
+        factor_matrix_payload=factor_matrix_payload,
+        pair_id=pair_id,
+    )
+    baseline_guard_details = _build_paired_control_baseline_guard_details(
+        runtime_dir=runtime_dir,
+        baseline_record=baseline_record,
+    )
+    blockers = list(baseline_guard_details["blockers"])
+    baseline_run_id = str(baseline_guard_details["baseline_run_id"])
+    baseline_manifest_path = str(baseline_guard_details["baseline_manifest_path"])
+    baseline_quality_path = str(baseline_guard_details["baseline_quality_path"])
 
     return {
         "enabled": True,
@@ -5271,7 +5293,6 @@ def _persist_selector_quality_repair_report(
     if not bool(write):
         return report
     hist_name = _build_selector_quality_repair_history_name(as_of_date=as_of_date, report=report)
-    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
     _apply_selector_quality_repair_persisted_artifact_updates(
         report=report,
         paths=paths,

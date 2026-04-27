@@ -688,6 +688,41 @@ def test_best_single_is_locked_as_opportunity_cost_watch_not_hard_gate() -> None
     assert "正式判断优先看 baseline / EqualWeight、回撤、换手、费用和稳定性" in ui_page
 
 
+def test_current_phase_closure_is_readonly_step_c_not_rl_mainline_release() -> None:
+    text = _doc()
+
+    required_markers = (
+        "固定收口结论：只读边界与 Step C 红线完成，真实 RL 主线减负未完成",
+        "Team Gate 钱效只登记为后续真钱能力修复线索，不再拉回当前主线",
+        "`responsibility_layers_completion_overview.current_phase_closure_status=complete_readonly_boundary_step_c_guarded`",
+        "`current_phase_closure_read=all_five_layers_current_phase_complete_step_c_fields_guarded_rl_mainline_not_released`",
+        "`rl_overall_burden_reduction_claim_allowed=false`",
+        "`effective_scores / ranked_symbols` 仍为 `ready_for_formal_deletion=false`",
+        "`selection_scores_raw` 已完成零行为 runtime 入参清理",
+    )
+    for marker in required_markers:
+        assert marker in text
+
+
+def test_team_gate_money_efficiency_special_work_is_separate_from_rl_closure() -> None:
+    text = _doc()
+
+    required_markers = (
+        "Team Gate 钱效独立专项卡（后续，不并入当前 RL 收口主线）",
+        "`special_work_status=registered_not_started_after_rl_readonly_closure`",
+        "按 baseline / EqualWeight、回撤、换手、费用和收益稳定性做长窗评估",
+        "不得用单窗口 `best_single` 差值当硬门",
+        "不得反向否定“只读边界与 Step C 红线完成”",
+        "只有在 RL 当前阶段只读收口已固定",
+        "若只是 `team_minus_best_single_total_return<0`，仍只读成 `opportunity_cost_watch`",
+        "`team_minus_equal_weight_total_return`",
+        "`team_minus_off_total_return`",
+        "只记录观察，不改正式权重",
+    )
+    for marker in required_markers:
+        assert marker in text
+
+
 def test_rl_layer5_output_default_responsibility_contract_is_locked() -> None:
     text = _doc()
 

@@ -45,17 +45,8 @@ python --version
 echo "PYTHONPATH: $PYTHONPATH"
 echo ""
 
-# 2. 运行验证脚本
-echo "2️⃣ 运行导入验证脚本..."
-if [ -f "tools/checks/verify_import_fixes.py" ]; then
-    python tools/checks/verify_import_fixes.py
-else
-    echo -e "${YELLOW}⚠ 验证脚本不存在,跳过${NC}"
-fi
-echo ""
-
-# 3. 测试核心模块导入
-echo "3️⃣ 测试核心模块导入..."
+# 2. 测试核心模块导入
+echo "2️⃣ 测试核心模块导入..."
 
 run_test "share.types 导入" \
     "python -c 'from share.types import DataType, OperationType, ValidationSeverity, CacheLevel; print(\"OK\")'"
@@ -69,8 +60,8 @@ run_test "LifecycleHooksMixin 导入" \
 run_test "UnifiedManager 导入" \
     "python -c 'from zinfra.base.unified_base_manager import BaseManager, UnifiedManager; print(\"OK\")'"
 
-# 4. 测试关键导入链
-echo "4️⃣ 测试关键导入链..."
+# 3. 测试关键导入链
+echo "3️⃣ 测试关键导入链..."
 
 run_test "share.interfaces 导入" \
     "python -c 'from share.interfaces.i_cache_manager import ICacheManager; print(\"OK\", ICacheManager.__name__)'"
@@ -78,8 +69,8 @@ run_test "share.interfaces 导入" \
 run_test "zinfra.base 导入" \
     "python -c 'from zinfra.base import UnifiedManager; print(\"OK\")'"
 
-# 5. 检查错误导入残留
-echo "5️⃣ 检查错误导入残留..."
+# 4. 检查错误导入残留
+echo "4️⃣ 检查错误导入残留..."
 ERROR_IMPORTS=$(grep -rn "from share\.types\.data_types import" --include="*.py" . 2>/dev/null | wc -l || echo "0")
 if [ "$ERROR_IMPORTS" -eq "0" ]; then
     echo -e "${GREEN}✓ 无错误导入残留${NC}"
@@ -91,13 +82,13 @@ else
 fi
 echo ""
 
-# 6. 尝试导入 Web UI 入口模块（最终测试）
-echo "6️⃣ 测试 web_ui.py 导入..."
+# 5. 尝试导入 Web UI 入口模块（最终测试）
+echo "5️⃣ 测试 web_ui.py 导入..."
 run_test "web_ui.py 导入" \
     "python -c 'import sys; sys.path.insert(0, \"/app\"); import web_ui; print(\"OK\")'"
 
-# 7. 契约测试（下载管道入口）
-echo "7️⃣ 运行下载管道契约测试..."
+# 6. 契约测试（下载管道入口）
+echo "6️⃣ 运行下载管道契约测试..."
 if [ -f "tests/contracts/test_data_download_facade_contract.py" ]; then
     run_test "DataDownloadFacade 契约测试" \
         "pytest --no-cov -q -p no:cacheprovider tests/contracts/test_data_download_facade_contract.py"

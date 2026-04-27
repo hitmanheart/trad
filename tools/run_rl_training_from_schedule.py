@@ -2220,6 +2220,18 @@ def _finalize_successful_training_batch(
     return results
 
 
+def _build_batch_started_active_event_detail(
+    *,
+    mode: str,
+    training_preflight: dict[str, Any],
+) -> dict[str, Any]:
+    summary = training_preflight.get("summary") if isinstance(training_preflight.get("summary"), dict) else {}
+    return {
+        "mode": str(mode),
+        "training_preflight_summary": dict(summary),
+    }
+
+
 def _build_active_training_profile_by_trader(
     *,
     traders: list[str],
@@ -4090,12 +4102,10 @@ def main() -> int:
                 completed_units=0,
                 active_traders=[],
                 last_event="batch_started",
-                last_event_detail={
-                    "mode": str(mode),
-                    "training_preflight_summary": dict(
-                        training_preflight.get("summary") if isinstance(training_preflight.get("summary"), dict) else {}
-                    ),
-                },
+                last_event_detail=_build_batch_started_active_event_detail(
+                    mode=str(mode),
+                    training_preflight=training_preflight,
+                ),
             )
 
             try:

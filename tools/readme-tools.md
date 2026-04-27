@@ -193,6 +193,11 @@
   - 不作为正式交易决策入口。
 
 - **代表工具**
+  - `tools/checks/check_unified_download_dry_run.py`
+    - 用途：对统一数据下载入口做最小 dry-run 检查，只分析 stock / index_daily 缺口，不触发真实下载
+    - 推荐容器：`scheduler_iofast`
+    - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/checks/check_unified_download_dry_run.py"`
+    - 关键边界：只读检查，不写正式数据、不刷新 latest/history、不替代正式下载任务
   - `tools/diagnostics/build_market_env_validation.py`
     - 用途：生成 `MarketEnv` 验证闭环报告，回答“当前大盘环境判断到底准不准、哪里偏、是否存在多指数分歧”
     - 推荐容器：`scheduler_iofast`

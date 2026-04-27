@@ -396,6 +396,52 @@ def _build_bounded_transfer_review(
     }
 
 
+def _build_path_read_guardrails(field: str, decision: dict[str, Any]) -> dict[str, Any]:
+    apply_path_status = str(decision.get("apply_path_status") or "")
+    if field == "selection_scores_raw":
+        return {
+            "path_read": "zero_behavior_cleanup_runtime_input_removed_trace_preserved",
+            "path_human_read": "selection_scores_raw 只表示零行为 runtime 入参瘦身，正式 signal 留痕保留",
+            "must_not_read_as": [
+                "rl_mainline_released",
+                "orders_or_positions_change_allowed",
+                "reward_or_observation_change_allowed",
+            ],
+        }
+    if field == "effective_scores" and apply_path_status == "ready_for_bounded_transfer_review":
+        return {
+            "path_read": "bounded_transfer_manual_review_not_deletion",
+            "path_human_read": "effective_scores 只允许人工评审强弱解释供货方，不允许删除正式 RL serving 输入",
+            "must_not_read_as": [
+                "formal_deletion_allowed",
+                "orders_or_positions_change_allowed",
+                "rl_mainline_released",
+                "reward_or_observation_change_allowed",
+                "rl_training_label_change_allowed",
+            ],
+        }
+    if field == "ranked_symbols":
+        return {
+            "path_read": "readonly_shadow_blocked_no_deletion_no_transfer",
+            "path_human_read": "ranked_symbols 当前只读 shadow 阻断，不允许删除、不允许迁移、不允许改正式行为",
+            "must_not_read_as": [
+                "formal_deletion_allowed",
+                "bounded_transfer_review_allowed",
+                "orders_or_positions_change_allowed",
+                "rl_mainline_released",
+            ],
+        }
+    return {
+        "path_read": "blocked_or_pending_system_review",
+        "path_human_read": f"{field} 仍需按 Step C 系统级复核结果判断，不允许直接改正式行为",
+        "must_not_read_as": [
+            "formal_deletion_allowed",
+            "orders_or_positions_change_allowed",
+            "rl_mainline_released",
+        ],
+    }
+
+
 def _build_ranked_symbols_blocking_review(
     *,
     field: str,
@@ -790,6 +836,7 @@ def generate_rl_step_c_system_review(
         replacement_source_shadow=replacement_source_shadow,
         system_review_gate=system_review_gate,
     )
+    path_guardrails = _build_path_read_guardrails(field_name, decision)
     ranked_symbols_blocking_review = _build_ranked_symbols_blocking_review(
         field=field_name,
         decision=decision,
@@ -809,6 +856,9 @@ def generate_rl_step_c_system_review(
         "status": "ok",
         "apply_path": str(decision.get("apply_path") or ""),
         "apply_path_status": str(decision.get("apply_path_status") or ""),
+        "path_read": str(path_guardrails.get("path_read") or ""),
+        "path_human_read": str(path_guardrails.get("path_human_read") or ""),
+        "must_not_read_as": list(path_guardrails.get("must_not_read_as") or []),
         "path_blockers": list(decision.get("path_blockers") or []),
         "capability_gate_status": str(decision.get("capability_gate_status") or ""),
         "capability_migration_ready": bool(decision.get("capability_migration_ready")),

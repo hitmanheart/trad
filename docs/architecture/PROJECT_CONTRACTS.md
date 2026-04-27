@@ -1429,7 +1429,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`
       - `runtime_data/profit_path_diagnostics_scene_last/team_gate_long_window_compare.json`
     - 固定回答 5 类只读问题：
-      - `team_value_add`：`default/team` 相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异；`best_single_trader` 只作事后诊断参照，不得作为“团队每个窗口必须超过事后最强单 trader”的硬门槛。`official_offline_eval_latest` 场景下，若只看到 `team_minus_best_single_total_return<0`，只能读作 `opportunity_cost_watch`（机会成本观察，人话：提示可能错过当期强势 trader，但不判 Team Gate 失败）；只有长期弱于 baseline / equal_weight，且没有更低回撤、更低换手、更稳收益等风险补偿时，才允许单独立项 Team Gate 钱效修复。
+      - `team_value_add`：`default/team` 相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异；`best_single_trader` 只作事后诊断参照，不得作为“团队每个窗口必须超过事后最强单 trader”的硬门槛，也不得设计成“团队每个窗口必须超过事后最强单 trader”的硬门槛。`official_offline_eval_latest` 场景下，若只看到 `team_minus_best_single_total_return<0`，只能读作 `opportunity_cost_watch`（机会成本观察，人话：提示可能错过当期强势 trader，但不判 Team Gate 失败）；只有长期弱于 baseline / equal_weight，且没有更低回撤、更低换手、更稳收益等风险补偿时，才允许单独立项 Team Gate 钱效修复。
       - `trader_style_authenticity`：4 个 trader 是否真的跑出行为差异
       - `buy_path_dilution`：`trader_intended_target_position -> final_target_position -> desired_delta_position -> scheduled_target_today`
       - `seat_capacity_pressure`：seat 是否被旧持仓与拥挤约束挤占
@@ -2281,7 +2281,8 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - `opportunistic` RL 正式口径（自 `2026-03-29` 起收口）
     - 正式主链固定为 `PPO-only`
     - 边界：不得再把 `A2C` 作为 `opportunistic` 的正式训练/续训/冠军来源；若未来要重开算法选型，必须先更新 README + 契约文档，再恢复入口。
-    - `runtime_data/tmp/run_shadow_paper_window.py` 仅视为诊断/高级回放工具，不是机会型算法选型入口。
+    - 诊断/高级回放统一使用已跟踪入口 `tools/run_production_aligned_replay.py`；历史本地 `runtime_data/tmp/run_shadow_paper_window.py` 不得作为恢复后入口、不得 force-add、不得登记为机会型算法选型入口。
+    - 若是研究回放，必须使用独立 `runtime_channel`（人话：研究任务单独车道）与独立输出目录，禁止污染正式 `latest/history/manifest`。
     - `runtime_data/tmp/opportunistic_algo_longcmp_*/` 下的一次性 `.sh / pid / nohup.log / 临时 schedule / final_report` 等，仅属 D 类一次性调试产物（人话：这类实验壳和过程文件跑完就该清掉），不得在 README/howto 中登记为正式入口。
   - RL 训练安排统一契约（自 `2026-03-17` 起）
     - `config/training_schedule.json` 可按 trader 配置：`formal_repeat_runs / smoke_repeat_runs / repeat_seed_stride`

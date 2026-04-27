@@ -940,6 +940,14 @@ def _build_failed_history_entry_from_finalize_context(
     )
 
 
+def _resolve_training_finish_timing(
+    *,
+    manifest: TraderRLTrainingRunManifest,
+    started_at_dt: datetime,
+) -> tuple[str, float]:
+    return str(manifest.finished_at_utc), _elapsed_seconds_since(started_at_dt)
+
+
 def _finalize_completed_training_run(
     *,
     manifest: TraderRLTrainingRunManifest,
@@ -985,8 +993,10 @@ def _finalize_completed_training_run(
     )
     _append_history(history_path=history_path, entry=hist_entry)
 
-    finished_at_utc = manifest.finished_at_utc
-    duration_sec = _elapsed_seconds_since(started_at_dt)
+    finished_at_utc, duration_sec = _resolve_training_finish_timing(
+        manifest=manifest,
+        started_at_dt=started_at_dt,
+    )
 
     best_effort_write_run_receipt(
         tool="rl_training_runtime",
@@ -1091,8 +1101,10 @@ def _finalize_failed_training_run(
         _append_history(history_path=history_path, entry=hist_entry)
     except Exception:
         pass
-    finished_at_utc = manifest.finished_at_utc
-    duration_sec = _elapsed_seconds_since(started_at_dt)
+    finished_at_utc, duration_sec = _resolve_training_finish_timing(
+        manifest=manifest,
+        started_at_dt=started_at_dt,
+    )
 
     best_effort_write_run_receipt(
         tool="rl_training_runtime",

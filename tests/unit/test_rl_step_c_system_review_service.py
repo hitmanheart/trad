@@ -244,6 +244,10 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     )
     assert out["apply_path"] == "bounded_responsibility_transfer"
     assert out["apply_path_status"] == "ready_for_bounded_transfer_review"
+    assert out["path_read"] == "bounded_transfer_manual_review_not_deletion"
+    assert "强弱解释供货方" in out["path_human_read"]
+    assert "formal_deletion_allowed" in out["must_not_read_as"]
+    assert "rl_mainline_released" in out["must_not_read_as"]
     assert out["path_blockers"] == []
     assert out["system_review_status"] == "blocked"
     assert out["blocking_reason"] == "formal_behavior_blocked_but_bounded_transfer_review_allowed"

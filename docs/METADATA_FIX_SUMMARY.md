@@ -288,8 +288,8 @@ def normalize_date_format(date_str):
 ### 日期格式验证
 
 ```bash
-# 验证所有元数据文件日期格式
-python tools/checks/verify_metadata_and_storage.py
+# 历史一次性本地验证脚本（已退役，不作为 Git 恢复入口）
+# 原路径 tools/checks/verify_metadata_and_storage.py 位于 ignored 本地产物范围
 ```
 
 **结果**:

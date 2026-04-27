@@ -185,3 +185,38 @@ def test_manual_review_page_renders_rl_step_c_bounded_transfer_safety_copy(
     assert "formal_deletion_allowed" in rendered_text
     assert "不得把本项 ack 解读成删除 effective_scores" in rendered_text
     assert "改订单/仓位或放权 RL 主线" in rendered_text
+
+
+def test_ack_effective_scores_bounded_transfer_does_not_release_deletion_or_behavior(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zui.services.manual_review_data_service import acknowledge, is_acknowledged, list_pending_manual_reviews
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    review_path = _write_effective_scores_bounded_transfer_review(runtime_dir)
+
+    items = list_pending_manual_reviews()
+    item = next(it for it in items if it.title == "RL Step C：effective_scores 有界职责迁移评审")
+    assert is_acknowledged(item_id=item.item_id) is False
+
+    assert acknowledge(item_id=item.item_id, note="reviewed strength supplier only") is True
+    assert is_acknowledged(item_id=item.item_id) is True
+
+    review_after_ack = json.loads(review_path.read_text(encoding="utf-8"))
+    assert review_after_ack["ready_for_formal_deletion"] is False
+    assert review_after_ack["formal_behavior_apply_allowed"] is False
+    assert review_after_ack["path_read"] == "bounded_transfer_manual_review_not_deletion"
+    assert "formal_deletion_allowed" in review_after_ack["must_not_read_as"]
+
+    bounded_review = review_after_ack["bounded_transfer_review"]
+    assert bounded_review["formal_deletion_allowed"] is False
+    assert bounded_review["formal_behavior_apply_allowed"] is False
+    closure = bounded_review["manual_review_closure_contract"]
+    assert closure["ack_meaning"] == "effective_scores_bounded_transfer_review_closed_not_deletion"
+    assert "delete_effective_scores_runtime_input" in closure["ack_does_not_allow"]
+    assert "enable_formal_rl_mainline_change" in closure["ack_does_not_allow"]
+
+    ack_path = runtime_dir / "manual_review_ack.json"
+    ack_payload = json.loads(ack_path.read_text(encoding="utf-8"))
+    assert item.item_id in ack_payload["ack"]

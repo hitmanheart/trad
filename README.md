@@ -1192,8 +1192,9 @@
   - paper lane（paper-only；写入前必须人工 ack；可能不存在）：
     - `runtime_data/paper_active/*`（如 trading_policy_config / trader_model_overrides / risk_management_overrides）
     - 人工触发（手工调试/回放；不属于生产每日默认）：
-      - shadow 回放：`runtime_data/tmp/run_shadow_paper_window.py`、`runtime_data/shadow_runs/*`
-        - 人话：这是诊断/高级排查入口，不是新人或 AI 做日常算法对照时的默认入口；默认先看对应 `tools/` 下是否已有正式工具。
+      - 生产对齐 / shadow 研究回放：`tools/run_production_aligned_replay.py`
+        - 研究通道必须显式传独立 `--runtime-channel`，产物落到隔离的 `runtime_data/production_aligned_replay_*__<channel>` 与独立回放计划目录；不得使用 `runtime_data/tmp/` 下未跟踪脚本作为恢复后入口。
+        - 人话：这是诊断/高级排查入口，不是新人或 AI 做日常算法对照时的默认入口；默认先看 `docs/howto/evaluation_entrypoints.md` 的 `0.5B 回测 / 回放工具地图`，不要把研究回放包装成正式赚钱证据。
 
   - 长跑前共通检查（最省心）
     - 第 1 步：看 `run_receipt`（运行回执，意思是“这次任务有没有真的启动/结束、是不是重复开跑”）
