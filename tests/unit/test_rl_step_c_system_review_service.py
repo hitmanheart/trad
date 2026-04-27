@@ -291,6 +291,40 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert supplier_stability["deletion_allowed"] is False
     assert supplier_stability["formal_behavior_apply_allowed"] is False
     assert supplier_stability["next_required_action"] == "manual_review_strength_explanation_supplier_only"
+    candidate_admission = bounded_review["candidate_lane_replay_admission"]
+    assert candidate_admission["status"] == "ready_for_candidate_lane_replay_design_not_deletion"
+    assert candidate_admission["ready_for_replay_admission"] is True
+    assert candidate_admission["scope"] == "effective_scores_rank_based_candidate_lane_isolated_replay_only"
+    assert candidate_admission["baseline_lane"]["shadow_lane"] == "effective_scores"
+    assert candidate_admission["candidate_lane"]["shadow_lane"] == "effective_scores_rank_based"
+    assert candidate_admission["candidate_lane"]["replacement_policy"] == "rank_based_effective_score_v1"
+    assert candidate_admission["source_of_truth"] == "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
+    assert "row_contract_stable" in candidate_admission["required_stability_checks"]
+    assert "no_active_symbols_for_rl_serving_not_worse" in candidate_admission["required_stability_checks"]
+    assert candidate_admission["allowed_output_delta_fields"] == [
+        "confidence",
+        "raw_strength",
+        "effective_selection_score",
+    ]
+    assert "target_position" in candidate_admission["forbidden_output_delta_fields"]
+    assert "orders" in candidate_admission["forbidden_output_delta_fields"]
+    assert "overwrite_formal_latest" in candidate_admission["forbidden_actions"]
+    assert "delete_effective_scores_runtime_input" in candidate_admission["forbidden_actions"]
+    assert "keep_formal_effective_scores_runtime_input" in candidate_admission["rollback_plan"]
+    assert "formal_deletion" in candidate_admission["does_not_allow"]
+    candidate_evidence = bounded_review["candidate_lane_replay_evidence"]
+    assert candidate_evidence["status"] == "complete_isolated_candidate_lane_evidence_not_deletion"
+    assert candidate_evidence["evidence_ready"] is True
+    assert candidate_evidence["source_of_truth"] == "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
+    assert candidate_evidence["baseline_lane"]["shadow_lane"] == "effective_scores"
+    assert candidate_evidence["baseline_lane"]["stable_for_replay_evidence"] is True
+    assert candidate_evidence["candidate_lane"]["shadow_lane"] == "effective_scores_rank_based"
+    assert candidate_evidence["candidate_lane"]["replacement_policy"] == "rank_based_effective_score_v1"
+    assert candidate_evidence["candidate_lane"]["stable_for_replay_evidence"] is True
+    assert candidate_evidence["candidate_lane"]["unexpected_difference_symbol_count_total"] == 0
+    assert "formal_latest_not_overwritten" in candidate_evidence["acceptance_checks"]
+    assert "orders_positions_reward_observation_action_space_label_unchanged" in candidate_evidence["acceptance_checks"]
+    assert "overwrite_formal_latest" in candidate_evidence["does_not_allow"]
     closure_contract = bounded_review["manual_review_closure_contract"]
     assert closure_contract["ack_meaning"] == "effective_scores_bounded_transfer_review_closed_not_deletion"
     assert closure_contract["ack_closes_pending_item_only"] is True

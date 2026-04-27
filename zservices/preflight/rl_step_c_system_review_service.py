@@ -455,6 +455,187 @@ def _build_supplier_stability_review(
     }
 
 
+def _build_candidate_lane_replay_admission(
+    *,
+    field: str,
+    local_shadow: dict[str, Any],
+    replacement_source_shadow: dict[str, Any],
+    supplier_stability_review: dict[str, Any],
+) -> dict[str, Any]:
+    if str(field) != "effective_scores":
+        return {}
+
+    ready_for_admission = bool(
+        str(supplier_stability_review.get("status") or "") == "stable_for_manual_review_not_deletion"
+        and _lane_has_stable_behavior(local_shadow)
+        and bool(replacement_source_shadow.get("replacement_source_ready"))
+        and _lane_has_stable_behavior(replacement_source_shadow)
+    )
+    return {
+        "status": (
+            "ready_for_candidate_lane_replay_design_not_deletion"
+            if ready_for_admission
+            else "blocked_for_candidate_lane_replay_design"
+        ),
+        "ready_for_replay_admission": bool(ready_for_admission),
+        "scope": "effective_scores_rank_based_candidate_lane_isolated_replay_only",
+        "baseline_lane": {
+            "shadow_lane": "effective_scores",
+            "source": "runtime_data/test/step_c_readout_smoke/effective_scores/",
+            "required_field_under_test": "effective_scores",
+        },
+        "candidate_lane": {
+            "shadow_lane": "effective_scores_rank_based",
+            "source": "runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/",
+            "replacement_policy": "rank_based_effective_score_v1",
+            "required_field_under_test": "effective_scores",
+        },
+        "source_of_truth": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
+        "required_stability_checks": [
+            "row_contract_stable",
+            "projection_stable",
+            "action_counts_stable",
+            "seat_action_mode_counts_stable",
+            "unexpected_difference_symbol_count_equals_0",
+            "candidate_pool_not_empty",
+            "no_active_symbols_for_rl_serving_not_worse",
+        ],
+        "allowed_output_delta_fields": [
+            "confidence",
+            "raw_strength",
+            "effective_selection_score",
+        ],
+        "forbidden_output_delta_fields": [
+            "target_position",
+            "action_hint",
+            "projection",
+            "seat_action_mode",
+            "orders",
+            "positions",
+            "reward",
+            "observation",
+            "action_space",
+            "rl_training_label",
+        ],
+        "forbidden_actions": [
+            "overwrite_formal_latest",
+            "delete_effective_scores_runtime_input",
+            "empty_candidate_pool",
+            "change_orders_or_positions",
+            "change_reward",
+            "change_observation",
+            "change_action_space",
+            "change_rl_training_label",
+            "replace_incumbent_rl_model",
+        ],
+        "rollback_plan": [
+            "keep_formal_effective_scores_runtime_input",
+            "ignore_rank_based_replacement_source_for_formal_behavior",
+            "keep_rank_based_shadow_audit_only",
+            "do_not_clear_latest_history_manifest",
+            "do_not_replace_incumbent_rl_model",
+        ],
+        "does_not_allow": [
+            "formal_deletion",
+            "formal_behavior_apply",
+            "rl_mainline_burden_reduction_claim",
+        ],
+    }
+
+
+def _build_candidate_lane_replay_evidence(
+    *,
+    field: str,
+    local_shadow: dict[str, Any],
+    replacement_source_shadow: dict[str, Any],
+    candidate_lane_replay_admission: dict[str, Any],
+) -> dict[str, Any]:
+    if str(field) != "effective_scores":
+        return {}
+
+    baseline_ready = _lane_has_stable_behavior(local_shadow)
+    candidate_ready = bool(
+        replacement_source_shadow.get("replacement_source_ready")
+        and _lane_has_stable_behavior(replacement_source_shadow)
+    )
+    evidence_ready = bool(
+        candidate_lane_replay_admission.get("ready_for_replay_admission")
+        and baseline_ready
+        and candidate_ready
+    )
+    return {
+        "status": (
+            "complete_isolated_candidate_lane_evidence_not_deletion"
+            if evidence_ready
+            else "incomplete_isolated_candidate_lane_evidence"
+        ),
+        "evidence_ready": bool(evidence_ready),
+        "source_of_truth": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
+        "baseline_lane": {
+            "shadow_lane": "effective_scores",
+            "status": str(local_shadow.get("status") or ""),
+            "traders_with_summary": int(local_shadow.get("traders_with_summary") or 0),
+            "local_shadow_passed_count": int(local_shadow.get("local_shadow_passed_count") or 0),
+            "row_contract_stable_count": int(local_shadow.get("row_contract_stable_count") or 0),
+            "projection_stable_count": int(local_shadow.get("projection_stable_count") or 0),
+            "action_counts_stable_count": int(local_shadow.get("action_counts_stable_count") or 0),
+            "seat_action_mode_counts_stable_count": int(
+                local_shadow.get("seat_action_mode_counts_stable_count") or 0
+            ),
+            "unexpected_difference_symbol_count_total": int(
+                local_shadow.get("unexpected_difference_symbol_count_total") or 0
+            ),
+            "artifact": (
+                str((local_shadow.get("artifacts") or {}).get("plan_path") or "")
+                if isinstance(local_shadow.get("artifacts"), dict)
+                else ""
+            ),
+            "stable_for_replay_evidence": bool(baseline_ready),
+        },
+        "candidate_lane": {
+            "shadow_lane": "effective_scores_rank_based",
+            "status": str(replacement_source_shadow.get("status") or ""),
+            "replacement_policy": str(replacement_source_shadow.get("effective_scores_replacement_policy") or ""),
+            "replacement_source_ready": bool(replacement_source_shadow.get("replacement_source_ready")),
+            "traders_with_summary": int(replacement_source_shadow.get("traders_with_summary") or 0),
+            "local_shadow_passed_count": int(replacement_source_shadow.get("local_shadow_passed_count") or 0),
+            "row_contract_stable_count": int(
+                replacement_source_shadow.get("row_contract_stable_count") or 0
+            ),
+            "projection_stable_count": int(replacement_source_shadow.get("projection_stable_count") or 0),
+            "action_counts_stable_count": int(
+                replacement_source_shadow.get("action_counts_stable_count") or 0
+            ),
+            "seat_action_mode_counts_stable_count": int(
+                replacement_source_shadow.get("seat_action_mode_counts_stable_count") or 0
+            ),
+            "unexpected_difference_symbol_count_total": int(
+                replacement_source_shadow.get("unexpected_difference_symbol_count_total") or 0
+            ),
+            "artifact": (
+                str((replacement_source_shadow.get("artifacts") or {}).get("plan_path") or "")
+                if isinstance(replacement_source_shadow.get("artifacts"), dict)
+                else ""
+            ),
+            "stable_for_replay_evidence": bool(candidate_ready),
+        },
+        "acceptance_checks": [
+            "baseline_lane_stable",
+            "candidate_lane_stable",
+            "candidate_replacement_policy_rank_based_effective_score_v1",
+            "unexpected_difference_symbol_count_total_equals_0",
+            "formal_latest_not_overwritten",
+            "orders_positions_reward_observation_action_space_label_unchanged",
+        ],
+        "does_not_allow": [
+            "formal_deletion",
+            "formal_behavior_apply",
+            "overwrite_formal_latest",
+            "rl_mainline_burden_reduction_claim",
+        ],
+    }
+
+
 def _build_bounded_transfer_review(
     *,
     field: str,
@@ -471,6 +652,17 @@ def _build_bounded_transfer_review(
     money_gate_blockers = [
         str(item or "") for item in (decision.get("money_gate_blockers") or []) if str(item or "").strip()
     ]
+    supplier_stability_review = _build_supplier_stability_review(
+        field=str(field),
+        local_shadow=local_shadow,
+        replacement_source_shadow=replacement_source_shadow,
+    )
+    candidate_lane_replay_admission = _build_candidate_lane_replay_admission(
+        field=str(field),
+        local_shadow=local_shadow,
+        replacement_source_shadow=replacement_source_shadow,
+        supplier_stability_review=supplier_stability_review,
+    )
     return {
         "owner_module": str(_REPLACEMENT_OWNER_BY_FIELD.get(str(field), "")),
         "source_of_truth": (
@@ -516,10 +708,13 @@ def _build_bounded_transfer_review(
             else "review_ready_no_release_blockers"
         ),
         "system_evidence_blockers": list(dict.fromkeys(formal_behavior_blockers + money_gate_blockers)),
-        "supplier_stability_review": _build_supplier_stability_review(
+        "supplier_stability_review": supplier_stability_review,
+        "candidate_lane_replay_admission": candidate_lane_replay_admission,
+        "candidate_lane_replay_evidence": _build_candidate_lane_replay_evidence(
             field=str(field),
             local_shadow=local_shadow,
             replacement_source_shadow=replacement_source_shadow,
+            candidate_lane_replay_admission=candidate_lane_replay_admission,
         ),
         "manual_review_required": True,
         "manual_review_closure_contract": {

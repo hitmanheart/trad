@@ -26,6 +26,11 @@ from typing import Any
 
 from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig, generate_trading_plan_for_date
 
+PROTECTED_OUTPUT_ROOTS: tuple[tuple[str, Path], ...] = (
+    ("formal_trading_plan_root", Path("reports/trader_plans")),
+    ("formal_accounting_root", Path("runtime_data/accounting")),
+)
+
 
 def _load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
@@ -34,6 +39,35 @@ def _load_json(path: Path) -> dict[str, Any]:
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _resolve_for_guard(path: Path) -> Path:
+    return path.expanduser().resolve(strict=False)
+
+
+def _path_is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def _display_path(path: Path) -> str:
+    return str(path).replace("\\", "/")
+
+
+def _reject_protected_out_root(out_root: Path) -> None:
+    resolved_out_root = _resolve_for_guard(out_root)
+    for protected_name, protected_root in PROTECTED_OUTPUT_ROOTS:
+        resolved_protected_root = _resolve_for_guard(protected_root)
+        if resolved_out_root == resolved_protected_root or _path_is_relative_to(resolved_out_root, resolved_protected_root):
+            raise SystemExit(
+                "position_sizing_auto_check_out_root_points_to_formal_root:"
+                f"parameter=out_root:"
+                f"protected_root={protected_name}:"
+                f"out_root={_display_path(out_root)}"
+            )
 
 
 def main() -> int:
@@ -59,6 +93,7 @@ def main() -> int:
         raise SystemExit(f"snapshot_not_found:{snap}")
 
     out_root = Path(str(args.out_root))
+    _reject_protected_out_root(out_root)
     run_id = uuid.uuid4().hex[:8]
     out_dir = out_root / as_of / run_id
     out_dir.mkdir(parents=True, exist_ok=True)

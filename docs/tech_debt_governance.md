@@ -323,6 +323,40 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 备选方案：若继续编码，先只读审计 `diagnostic_check_tool` 车道里的 `tools/checks/check_position_sizing_auto_once.py`，不要直接改。
   - 停止条件：若下一步需要刷新 `runtime_data/invisible_mainline_scan_last.json`，必须等准备提交或用户明确要求对齐读板；普通开发节奏不刷新 runtime latest。
 
+### `diagnostic_check_tool / check_position_sizing_auto_once` out_root 护栏治理结果（2026-04-27，北京时间）
+
+- 我们想做什么
+  - 单独治理 `tools/checks/check_position_sizing_auto_once.py`，给 `--out-root` 增加正式根护栏。
+- 为什么要做
+  - 对炒股赚钱来说，这个工具只应该生成 PositionSizing auto 生效验证证据；如果外部参数把输出根误传成 `reports/trader_plans` 或 `runtime_data/accounting`，后续赚钱诊断可能把诊断计划误当成正式交易事实或官方账本附近的可信事实。
+- 做完如何判断有没有用
+  - 误传 `--out-root reports/trader_plans` 或 `--out-root runtime_data/accounting/...` 时，工具在创建目录和生成计划前退出，reason 为 `position_sizing_auto_check_out_root_points_to_formal_root`；默认 `reports/verify_position_sizing_auto` 隔离输出继续可用。
+
+- 当前结构 → 目标结构
+  - 当前结构：`check_position_sizing_auto_once` 调用正式 `generate_trading_plan_for_date()` 生成单日验证计划，默认写 `reports/verify_position_sizing_auto/<date>/<run_id>/trading_plan_default.json`，并在同日目录写 `verify_position_sizing_auto_last.json` 与 run_id 摘要。
+  - 目标结构：保留诊断工具与默认隔离输出，只在 `out_root` 指向正式交易计划根或正式账本根及其子目录时提前拒绝。
+  - 迁移动线：只加 `out_root` 护栏 helper 和单测，不改 CLI 参数名、不改默认输出根、不改计划生成配置、不改 runtime latest/history/manifest。
+
+- 影响面结论
+  - 数据源：命令参数 `as_of_date/selection_snapshot_path/out_root/apply_mode`、`runtime_data/stock_selection_history/<date>_stock_selection_by_trader.json`、本进程内临时环境变量 `TRADING_PLAN_POSITION_SIZING_*`。
+  - 消费者：直接消费者是人工/CI 诊断输出 `reports/verify_position_sizing_auto/...` 与 README 生效验证说明；诊断消费者是 `invisible_mainline_scan`。
+  - 直接影响模块：`tools/checks/check_position_sizing_auto_once.py`、`tests/tools/test_check_position_sizing_auto_once.py`、本治理记录。
+  - 间接受影响模块：`generate_trading_plan_for_date()` 合法默认调用不变；正式 scheduler、正式 `reports/trader_plans`、官方 `runtime_data/accounting/account_events.jsonl`、offline_eval、promotion_evidence、profit_path_diagnostics 均不受影响。
+  - 确认不受影响：selector / RL 训练主链、reward、observation、action、label、正式 latest/history/manifest 均不受影响；本轮只拦截危险诊断输出根。
+
+- 本轮分类判断
+  - 属于 `diagnostic_check_tool` 车道内的 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式交易信号、订单、仓位，只加误用防线）。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为合法默认验证输出语义不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/checks/check_position_sizing_auto_once.py tests/tools/test_check_position_sizing_auto_once.py && python -m py_compile tools/checks/check_position_sizing_auto_once.py tests/tools/test_check_position_sizing_auto_once.py && python -m pytest -q -o addopts='' tests/tools/test_check_position_sizing_auto_once.py"`
+  - 结果：`3 passed, 1 warning`；warning 是 requests 依赖版本提示，不是本轮逻辑失败。
+
+- 下一步建议
+  - 推荐继续只读复核剩余 `diagnostic_check_tool` 车道是否还有第二个独立对象；若没有，就回到风险 1 总复核，判断是否可以暂停风险 1 编码。
+  - 备选方案：准备提交前按用户要求再刷新 `runtime_data/invisible_mainline_scan_last.json` 对齐读板；普通开发节奏不刷新 runtime latest。
+  - 停止条件：若下一对象只是扫描分类残留但无法证明会污染正式计划、官方账本或正式 latest/history/manifest，停止编码，只补只读审计结论。
+
 ### `training_orchestration_review_required` 复核结果（2026-04-27，北京时间）
 
 - 我们想做什么
