@@ -4052,20 +4052,17 @@ def build_held_action_same_direction_assist_gate_summary(
     compare_status = str(compare.get("system_review_status") or "")
     compare_present = bool(compare_status)
     compare_passed = bool(compare.get("formal_apply_candidate_allowed")) and compare_status == "passed"
-    profitability_decision_level = str(profitability_gate.get("decision_level") or "")
-    profitability_blocks_formal_capital_action = False
-    profitability_soft_advisory = bool(
-        str(profitability_gate.get("status") or "") == "fail"
-        and profitability_decision_level == "advisory"
-        and not bool(profitability_gate.get("blocks_formal_capital_action"))
+    profitability_soft_gate = _build_profitability_soft_gate_readout_fields(
+        profitability_gate=profitability_gate,
+        promotion_rec=promotion_rec,
     )
+    profitability_decision_level = str(profitability_soft_gate["profitability_decision_level"])
+    profitability_blocks_formal_capital_action = bool(
+        profitability_soft_gate["profitability_blocks_formal_capital_action"]
+    )
+    profitability_soft_advisory = bool(profitability_soft_gate["profitability_soft_advisory"])
     legacy_profitability_pause_softened = bool(
-        str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate"
-        and str(promotion_rec.get("reason") or "") == "profitability_gate_failed"
-        and (
-            profitability_soft_advisory
-            or not bool(profitability_gate.get("blocks_formal_capital_action"))
-        )
+        profitability_soft_gate["legacy_profitability_pause_softened"]
     )
 
     system_blockers: list[str] = []
@@ -4223,6 +4220,33 @@ def build_held_action_same_direction_assist_gate_summary(
             "profitability_gate_advisory_reviewed",
             "profit_path_no_new_dominant_loss",
         ],
+    }
+
+
+def _build_profitability_soft_gate_readout_fields(
+    *,
+    profitability_gate: dict[str, Any],
+    promotion_rec: dict[str, Any],
+) -> dict[str, Any]:
+    profitability_decision_level = str(profitability_gate.get("decision_level") or "")
+    profitability_soft_advisory = bool(
+        str(profitability_gate.get("status") or "") == "fail"
+        and profitability_decision_level == "advisory"
+        and not bool(profitability_gate.get("blocks_formal_capital_action"))
+    )
+    legacy_profitability_pause_softened = bool(
+        str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate"
+        and str(promotion_rec.get("reason") or "") == "profitability_gate_failed"
+        and (
+            profitability_soft_advisory
+            or not bool(profitability_gate.get("blocks_formal_capital_action"))
+        )
+    )
+    return {
+        "profitability_decision_level": profitability_decision_level,
+        "profitability_blocks_formal_capital_action": False,
+        "profitability_soft_advisory": profitability_soft_advisory,
+        "legacy_profitability_pause_softened": legacy_profitability_pause_softened,
     }
 
 

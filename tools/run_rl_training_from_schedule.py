@@ -2684,14 +2684,6 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
     market_env = raw.get("market_env_daily_facts") if isinstance(raw.get("market_env_daily_facts"), dict) else {}
     targets = raw.get("market_env_cache_targets") if isinstance(raw.get("market_env_cache_targets"), dict) else {}
     ohlcv_prewarm = raw.get("ohlcv_prewarm") if isinstance(raw.get("ohlcv_prewarm"), dict) else {}
-    plan_input_consistency = (
-        raw.get("plan_input_consistency") if isinstance(raw.get("plan_input_consistency"), dict) else {}
-    )
-    selector_quality_quickcheck = (
-        raw.get("stock_selection_quality_quickcheck")
-        if isinstance(raw.get("stock_selection_quality_quickcheck"), dict)
-        else {}
-    )
     market_env_status = str(market_env.get("status") or "").strip()
     market_env_ready = bool(market_env.get("ready"))
     if "ready" not in market_env:
@@ -2707,6 +2699,18 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
         "market_env_effective_source": market_env_effective_source,
         "market_env_index_symbols": list(targets.get("index_symbols") or []),
         "market_env_lookback_days": int(targets.get("lookback_days") or 0),
+        **_build_plan_input_consistency_summary_fields(raw.get("plan_input_consistency")),
+        **_build_selector_quality_quickcheck_summary_fields(raw.get("stock_selection_quality_quickcheck")),
+        "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
+        "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
+        "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
+        "ohlcv_prewarm_wall_seconds": float(ohlcv_prewarm.get("wall_seconds") or 0.0),
+    }
+
+
+def _build_plan_input_consistency_summary_fields(payload: Any) -> dict[str, Any]:
+    plan_input_consistency = payload if isinstance(payload, dict) else {}
+    return {
         "plan_input_consistency_status": str(plan_input_consistency.get("status") or ""),
         "plan_input_consistency_window_end": str(plan_input_consistency.get("latest_plan_window_end") or ""),
         "plan_input_consistency_stale": bool(plan_input_consistency.get("stale_plan_inputs")),
@@ -2714,6 +2718,12 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
         "plan_input_consistency_stale_trader_count": int(
             len(plan_input_consistency.get("stale_traders") or [])
         ),
+    }
+
+
+def _build_selector_quality_quickcheck_summary_fields(payload: Any) -> dict[str, Any]:
+    selector_quality_quickcheck = payload if isinstance(payload, dict) else {}
+    return {
         "selector_quality_quickcheck_status": str(selector_quality_quickcheck.get("status") or ""),
         "selector_quality_quickcheck_recommended_action": str(
             selector_quality_quickcheck.get("recommended_action") or ""
@@ -2728,10 +2738,6 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
             len(selector_quality_quickcheck.get("warning_traders") or [])
         ),
         "selector_quality_quickcheck_summary_line": str(selector_quality_quickcheck.get("summary_line") or ""),
-        "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
-        "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
-        "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
-        "ohlcv_prewarm_wall_seconds": float(ohlcv_prewarm.get("wall_seconds") or 0.0),
     }
 
 
