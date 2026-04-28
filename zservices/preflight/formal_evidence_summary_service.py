@@ -1296,50 +1296,48 @@ def _build_held_action_score_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _build_held_action_formal_candidate_compact_row(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "held_action_count": int(item.get("held_action_count") or 0),
+        "supervised_action_count": int(item.get("supervised_action_count") or 0),
+        "same_direction_count": int(item.get("same_direction_count") or 0),
+        "formal_candidate_allowed_count": int(item.get("formal_candidate_allowed_count") or 0),
+        "rule_fallback_count": int(item.get("rule_fallback_count") or 0),
+        "model_readiness_counts": item.get("model_readiness_counts")
+        if isinstance(item.get("model_readiness_counts"), dict)
+        else {},
+    }
+
+
+def _build_held_action_readiness_compact_row(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "same_direction_assist_stage": str(item.get("same_direction_assist_stage") or ""),
+        "h2_candidate": bool(item.get("h2_candidate")),
+        "formal_disabled_with_reason": str(item.get("formal_disabled_with_reason") or ""),
+        "model_readiness": str(item.get("model_readiness") or ""),
+        "same_direction_rate": item.get("same_direction_rate") if _is_number(item.get("same_direction_rate")) else None,
+        "formal_candidate_allowed_rate": item.get("formal_candidate_allowed_rate")
+        if _is_number(item.get("formal_candidate_allowed_rate"))
+        else None,
+        "supervised_action_rate": item.get("supervised_action_rate")
+        if _is_number(item.get("supervised_action_rate"))
+        else None,
+    }
+
+
 def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
     totals = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
-    by_trader = raw.get("by_trader") if isinstance(raw.get("by_trader"), dict) else {}
-    compact_by_trader: dict[str, Any] = {}
-    for trader_type, item in by_trader.items():
-        if not isinstance(item, dict):
-            continue
-        compact_by_trader[str(trader_type)] = {
-            "held_action_count": int(item.get("held_action_count") or 0),
-            "supervised_action_count": int(item.get("supervised_action_count") or 0),
-            "same_direction_count": int(item.get("same_direction_count") or 0),
-            "formal_candidate_allowed_count": int(item.get("formal_candidate_allowed_count") or 0),
-            "rule_fallback_count": int(item.get("rule_fallback_count") or 0),
-            "model_readiness_counts": item.get("model_readiness_counts")
-            if isinstance(item.get("model_readiness_counts"), dict)
-            else {},
-        }
-    readiness_by_trader = (
-        raw.get("same_direction_assist_readiness_by_trader")
-        if isinstance(raw.get("same_direction_assist_readiness_by_trader"), dict)
-        else {}
+    compact_by_trader = _build_compact_by_trader(
+        raw.get("by_trader"),
+        _build_held_action_formal_candidate_compact_row,
     )
-    compact_readiness_by_trader: dict[str, Any] = {}
-    for trader_type, item in readiness_by_trader.items():
-        if not isinstance(item, dict):
-            continue
-        compact_readiness_by_trader[str(trader_type)] = {
-            "same_direction_assist_stage": str(item.get("same_direction_assist_stage") or ""),
-            "h2_candidate": bool(item.get("h2_candidate")),
-            "formal_disabled_with_reason": str(item.get("formal_disabled_with_reason") or ""),
-            "model_readiness": str(item.get("model_readiness") or ""),
-            "same_direction_rate": item.get("same_direction_rate")
-            if _is_number(item.get("same_direction_rate"))
-            else None,
-            "formal_candidate_allowed_rate": item.get("formal_candidate_allowed_rate")
-            if _is_number(item.get("formal_candidate_allowed_rate"))
-            else None,
-            "supervised_action_rate": item.get("supervised_action_rate")
-            if _is_number(item.get("supervised_action_rate"))
-            else None,
-        }
+    compact_readiness_by_trader = _build_compact_by_trader(
+        raw.get("same_direction_assist_readiness_by_trader"),
+        _build_held_action_readiness_compact_row,
+    )
     h2_readiness_summary = raw.get("h2_readiness_summary") if isinstance(raw.get("h2_readiness_summary"), dict) else {}
     examples: list[dict[str, Any]] = []
     for item in raw.get("examples") if isinstance(raw.get("examples"), list) else []:
@@ -3709,6 +3707,27 @@ def _build_rl_responsibility_migration_progress_summary(
             "new_checklist_added": False,
             "new_readboard_added": False,
             "formal_behavior_change_allowed": False,
+            "process_simplification_review": {
+                "decision": "reuse_existing_overview_no_new_flow",
+                "complexity_reduction_status": "active",
+                "current_flow_entry": "responsibility_layers_completion_overview",
+                "allowed_next_action": (
+                    "continue_existing_step_c_effective_scores_and_ranked_symbols_readonly_boundary_review"
+                ),
+                "new_evidence_pack_allowed": False,
+                "new_readboard_allowed": False,
+                "new_checklist_allowed": False,
+                "new_long_replay_required": False,
+                "why": (
+                    "existing_overview_already_answers_layer_apply_path_next_allowed_work_and_stop_conditions"
+                ),
+                "cut_now": [
+                    "separate_step_d_flow_expansion",
+                    "new_human_readout_material",
+                    "new_formal_switch_policy",
+                    "repeat_posterior_mainline_review",
+                ],
+            },
             "must_not_read_as": [
                 "new_final_checklist_required",
                 "rl_mainline_released",

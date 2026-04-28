@@ -1778,6 +1778,14 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert final_readout["new_checklist_added"] is False
     assert final_readout["new_readboard_added"] is False
     assert final_readout["formal_behavior_change_allowed"] is False
+    process_review = final_readout["process_simplification_review"]
+    assert process_review["decision"] == "reuse_existing_overview_no_new_flow"
+    assert process_review["current_flow_entry"] == "responsibility_layers_completion_overview"
+    assert process_review["new_evidence_pack_allowed"] is False
+    assert process_review["new_readboard_allowed"] is False
+    assert process_review["new_checklist_allowed"] is False
+    assert process_review["new_long_replay_required"] is False
+    assert "repeat_posterior_mainline_review" in process_review["cut_now"]
     assert "new_final_checklist_required" in final_readout["must_not_read_as"]
     assert "真实 RL 主线减负未完成" in final_readout["human_read"]
     assert progress["recommended_next_focus"] == (

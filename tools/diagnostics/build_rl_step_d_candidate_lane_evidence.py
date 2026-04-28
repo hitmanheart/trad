@@ -1900,13 +1900,11 @@ def _build_ai_development_preparation(
             "forbidden_signal_keys": [
                 "candidate_effective_scores",
                 "candidate_effective_score_count",
-                "effective_scores_rank_based_candidate_adapter_payload",
                 "effective_scores_rank_based_candidate_preview",
-                "rl_candidate_adapter_payload",
                 "rl_rank_based_effective_scores_preview",
             ],
             "formal_signal_must_not_include_candidate_payload": True,
-            "human_read": "内部护栏会检查候选 payload 没有混进正式 signal；这服务于 AI 开发自检，不是新增人类读板。",
+            "human_read": "内部护栏会检查候选预览没有混进正式 signal；这服务于 AI 开发自检，不是新增人类读板。",
         },
         "development_stage_readout": {
             "immediate_mis_trade_risk": False,

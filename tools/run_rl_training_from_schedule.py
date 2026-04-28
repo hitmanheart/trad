@@ -2502,6 +2502,11 @@ def _write_style_divergence_manifest_metadata(
         )
 
 
+def _attach_style_divergence_result_paths(*, results: dict[str, Any], homo_path: Path) -> None:
+    results["homogeneity_report_path"] = str(homo_path.as_posix())
+    results["homogeneity_report_last_path"] = str(_RL_TRAINING_HOMOGENEITY_LAST_PATH.as_posix())
+
+
 def _update_active_training_task(
     *,
     should_publish: bool,
@@ -4000,8 +4005,7 @@ def _write_style_divergence_for_batch(
         results=results,
     )
 
-    results["homogeneity_report_path"] = str(homo_path.as_posix())
-    results["homogeneity_report_last_path"] = str(_RL_TRAINING_HOMOGENEITY_LAST_PATH.as_posix())
+    _attach_style_divergence_result_paths(results=results, homo_path=homo_path)
     write_results()
 
 

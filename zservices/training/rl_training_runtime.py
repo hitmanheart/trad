@@ -6569,6 +6569,40 @@ def _build_sector_evidence_gate_payload(*, meta: dict[str, Any]) -> tuple[dict[s
     }, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used
 
 
+def _build_post_eval_gate_and_compare_payloads(
+    *,
+    eval_metrics: dict[str, Any],
+    meta: dict[str, Any],
+    compare_cfg: dict[str, Any],
+    min_profitability: float,
+    min_win_rate: float,
+) -> tuple[bool, list[str], dict[str, Any], dict[str, Any], bool, bool, dict[str, Any], float]:
+    quality_passed, quality_reasons, quality_gate_payload = _build_quality_gate_payload(
+        eval_metrics=eval_metrics,
+        min_profitability=float(min_profitability),
+        min_win_rate=float(min_win_rate),
+    )
+    evidence_gate, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used = _build_sector_evidence_gate_payload(
+        meta=meta,
+    )
+    challenger_compare_summary = _build_eval_compare_summary(
+        eval_metrics=eval_metrics,
+        quality_passed=bool(quality_passed),
+        evidence_gate=dict(evidence_gate),
+    )
+    challenger_compare_score = _compute_compare_score(challenger_compare_summary, compare_cfg)
+    return (
+        bool(quality_passed),
+        list(quality_reasons),
+        dict(quality_gate_payload),
+        dict(evidence_gate),
+        bool(member_snapshot_fallback_used),
+        bool(member_snapshot_earliest_anchor_used),
+        dict(challenger_compare_summary),
+        float(challenger_compare_score),
+    )
+
+
 def _build_promotion_compare_window_payload(
     *,
     as_of_date: str,
@@ -9430,8 +9464,19 @@ def run_scheduled_trader_rl_training_job(
         # ── Quality gate ──────────────────────────────────────────────
         _MIN_PROFITABILITY = 0.001  # 至少 0.1% 收益
         _MIN_WIN_RATE = 0.01  # 至少 1% 胜率
-        quality_passed, quality_reasons, quality_gate_payload = _build_quality_gate_payload(
+        (
+            quality_passed,
+            quality_reasons,
+            quality_gate_payload,
+            evidence_gate,
+            member_snapshot_fallback_used,
+            member_snapshot_earliest_anchor_used,
+            challenger_compare_summary,
+            challenger_compare_score,
+        ) = _build_post_eval_gate_and_compare_payloads(
             eval_metrics=eval_metrics,
+            meta=meta,
+            compare_cfg=compare_cfg,
             min_profitability=_MIN_PROFITABILITY,
             min_win_rate=_MIN_WIN_RATE,
         )
@@ -9439,9 +9484,6 @@ def run_scheduled_trader_rl_training_job(
         # ── Evidence/data-vintage gate (facts-only; does NOT change training semantics) ──
         # Rationale (人话): THS_MEMBER 常见只有“最新快照”。当发生 fallback 时，板块成分口径是近似的，
         # 可能引入“未来成分泄漏到过去”的评估偏差。因此我们必须把该事实写入证据，并默认不作为晋升证据。
-        evidence_gate, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used = _build_sector_evidence_gate_payload(
-            meta=meta,
-        )
         if member_snapshot_fallback_used:
             logger.warning(
                 "板块成分口径发生 fallback（member_snapshot_fallback_used=true）："
@@ -9463,12 +9505,6 @@ def run_scheduled_trader_rl_training_job(
             )
 
         model_key = f"trader_rl_{tt}_{as_of_date}_{run_id}"
-        challenger_compare_summary = _build_eval_compare_summary(
-            eval_metrics=eval_metrics,
-            quality_passed=bool(quality_passed),
-            evidence_gate=dict(evidence_gate),
-        )
-        challenger_compare_score = _compute_compare_score(challenger_compare_summary, compare_cfg)
         promotion_decision = _evaluate_promotion_decision(
             challenger_artifact_id=str(model_key),
             challenger_summary=challenger_compare_summary,

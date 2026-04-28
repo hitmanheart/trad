@@ -3958,24 +3958,27 @@ def _append_selector_intervention_reasons(
 ) -> None:
 
     if weak_trader_rows:
-        trader_names = "、".join(str(item.get("trader_type") or "") for item in weak_trader_rows[:4])
-        reasons.append(f"这些 trader 最近排序和 TopK 收益同时偏弱：{trader_names}。")
+        reasons.append(f"这些 trader 最近排序和 TopK 收益同时偏弱：{_join_report_row_names(weak_trader_rows, 'trader_type')}。")
     elif watch_trader_rows:
-        trader_names = "、".join(str(item.get("trader_type") or "") for item in watch_trader_rows[:4])
-        reasons.append(f"这些 trader 已进入观察态：{trader_names}。")
+        reasons.append(f"这些 trader 已进入观察态：{_join_report_row_names(watch_trader_rows, 'trader_type')}。")
 
     if risk_groups:
-        group_names = "、".join(str(item.get("group_name") or "") for item in risk_groups[:4])
-        reasons.append(f"因子治理只读层把这些组标成 `degrade_watch`（人话：更像拖后腿候选）：{group_names}。")
+        reasons.append(
+            f"因子治理只读层把这些组标成 `degrade_watch`（人话：更像拖后腿候选）："
+            f"{_join_report_row_names(risk_groups, 'group_name')}。"
+        )
     if data_groups:
-        group_names = "、".join(str(item.get("group_name") or "") for item in data_groups[:4])
-        reasons.append(f"这些组更像“数据还不够完整”，应先补样本后再判断：{group_names}。")
+        reasons.append(f"这些组更像“数据还不够完整”，应先补样本后再判断：{_join_report_row_names(data_groups, 'group_name')}。")
     if isinstance(refresh_result, dict) and bool(refresh_result.get("success")):
         mode = str(refresh_result.get("mode") or "")
         if mode == "reuse_existing_training_snapshot":
             reasons.append("已复用现成训练域全特征快照，可直接据此定位弱组，不必每次重跑大诊断。")
         else:
             reasons.append("已补跑训练域全特征诊断，可直接据此定位弱组，不必凭感觉改 selector。")
+
+
+def _join_report_row_names(rows: list[dict[str, Any]], field: str, *, limit: int = 4) -> str:
+    return "、".join(str(item.get(field) or "") for item in rows[:limit])
 
 
 def _append_selector_intervention_next_actions(
