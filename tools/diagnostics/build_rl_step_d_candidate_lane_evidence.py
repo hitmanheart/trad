@@ -1906,21 +1906,6 @@ def _build_ai_development_preparation(
             "formal_signal_must_not_include_candidate_payload": True,
             "human_read": "内部护栏会检查候选 payload 没有混进正式 signal；这服务于 AI 开发自检，不是新增人类读板。",
         },
-        "formal_wiring_switch_policy": {
-            "status": "no_new_formal_switch_required",
-            "new_formal_switch_required": False,
-            "new_runtime_config_required": False,
-            "reuse_existing_shadow_config": True,
-            "future_formal_wiring_policy": "single_source_selection_contract_only_after_unified_release_conditions",
-            "forbidden_switch_patterns": [
-                "enable_effective_scores_rank_based_formal",
-                "use_rank_based_effective_scores",
-                "formal_effective_scores_source",
-                "effective_scores_source",
-            ],
-            "why": "避免逐步迁移时形成开关森林，导致回测、诊断、正式链路难以归因。",
-            "human_read": "当前不新增正式接线开关；候选 lane 继续只走 shadow/诊断，未来若真接线也必须走统一来源选择和统一发布条件。",
-        },
         "development_stage_readout": {
             "immediate_mis_trade_risk": False,
             "primary_reason_to_keep_contracts_now": "reduce_future_wiring_rework_and_boundary_drift",

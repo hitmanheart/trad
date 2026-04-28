@@ -6649,6 +6649,151 @@ def _build_reward_decomposition_report_payload(
     }
 
 
+def _build_reward_knob_influence_audit_payload(
+    *,
+    reward_decomposition_report: dict[str, Any],
+    eval_metrics: dict[str, Any],
+    reward_params_effective: dict[str, Any],
+    algo_cfg_effective: dict[str, Any],
+) -> dict[str, Any]:
+    reward_report0 = dict(reward_decomposition_report or {}) if isinstance(reward_decomposition_report, dict) else {}
+    reward_params0 = dict(reward_params_effective or {}) if isinstance(reward_params_effective, dict) else {}
+    algo_cfg0 = dict(algo_cfg_effective or {}) if isinstance(algo_cfg_effective, dict) else {}
+    cost_proxy0 = reward_report0.get("cost_proxy") if isinstance(reward_report0.get("cost_proxy"), dict) else {}
+    turnover_proxy0 = cost_proxy0.get("turnover_proxy") if isinstance(cost_proxy0.get("turnover_proxy"), dict) else {}
+    invalid_proxy0 = cost_proxy0.get("invalid_action") if isinstance(cost_proxy0.get("invalid_action"), dict) else {}
+    episode_metrics0 = eval_metrics.get("episode_metrics") if isinstance(eval_metrics.get("episode_metrics"), list) else []
+    risk_response0 = eval_metrics.get("risk_response_diagnostics") if isinstance(eval_metrics.get("risk_response_diagnostics"), dict) else {}
+
+    def _episode_metric_mean(metric_key: str) -> float | None:
+        vals: list[float] = []
+        for row in episode_metrics0:
+            if not isinstance(row, dict):
+                continue
+            try:
+                val = row.get(metric_key)
+                if val is None:
+                    continue
+                vals.append(float(val))
+            except Exception:
+                continue
+        return float(np.mean(vals)) if vals else None
+
+    def _approx_ratio(value: float | None, *, anchor_abs: float) -> float | None:
+        if value is None:
+            return None
+        if not np.isfinite(anchor_abs) or float(anchor_abs) <= 1e-9:
+            return None
+        return float(value) / float(anchor_abs)
+
+    def _fmt_ratio(value: float | None) -> str:
+        if value is None:
+            return "-"
+        try:
+            return f"{float(value):.3f}x"
+        except Exception:
+            return "-"
+
+    profitability_mean_anchor = float(eval_metrics.get("profitability_mean") or 0.0)
+    profitability_mean_abs = float(abs(profitability_mean_anchor))
+    ent_coef_eff = float(algo_cfg0.get("ent_coef") or 0.0)
+    turnover_proxy_estimate = float(turnover_proxy0.get("executed_total") or 0.0) * float(
+        turnover_proxy0.get("coef") or 0.0
+    )
+    invalid_action_proxy_estimate = float(invalid_proxy0.get("blocked_total") or 0.0) * float(
+        invalid_proxy0.get("coef") or 0.0
+    )
+    holding_penalty_last_mean = _episode_metric_mean("holding_style_last_penalty")
+    risk_pressure_last_reward_adjustment_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment")
+    risk_pressure_last_reward_adjustment_raw_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment_raw")
+    risk_pressure_last_stop_loss_count_mean = _episode_metric_mean("risk_pressure_last_stop_loss_count")
+    risk_pressure_last_take_profit_count_mean = _episode_metric_mean("risk_pressure_last_take_profit_count")
+
+    ratio_payload = {
+        "turnover_proxy_estimate_vs_profitability_abs": _approx_ratio(
+            turnover_proxy_estimate,
+            anchor_abs=profitability_mean_abs,
+        ),
+        "invalid_action_proxy_estimate_vs_profitability_abs": _approx_ratio(
+            invalid_action_proxy_estimate,
+            anchor_abs=profitability_mean_abs,
+        ),
+        "holding_count_penalty_last_mean_vs_profitability_abs": _approx_ratio(
+            holding_penalty_last_mean,
+            anchor_abs=profitability_mean_abs,
+        ),
+        "risk_pressure_last_reward_adjustment_mean_vs_profitability_abs": _approx_ratio(
+            risk_pressure_last_reward_adjustment_mean,
+            anchor_abs=profitability_mean_abs,
+        ),
+    }
+    limitations = [
+        "近似影响占比审计：锚点使用 |profitability_mean|，用于回答“旋钮大概打到多大力度”，不是逐步精确 reward 分解。",
+        "turnover / invalid_action 基于现有 proxy 统计，不代表真实逐步奖励轨迹。",
+        "holding_count / risk_pressure 当前优先使用 episode 末端近似值与行为激活强度，不得误读成逐步精确占比。",
+    ]
+    if profitability_mean_abs <= 1e-9:
+        limitations.append("profitability_mean 过小，relative ratio 可能为空或参考价值有限。")
+    reward_report_status = str(reward_report0.get("status") or "ready")
+    return {
+        "facts_only": True,
+        "status": ("degraded" if reward_report_status in {"degraded", "error"} else "ready"),
+        "computed_at_utc": _utc_now_iso(),
+        "summary_line": (
+            "anchor=|profitability_mean| "
+            f"turnover~{_fmt_ratio(ratio_payload.get('turnover_proxy_estimate_vs_profitability_abs'))} "
+            f"invalid~{_fmt_ratio(ratio_payload.get('invalid_action_proxy_estimate_vs_profitability_abs'))} "
+            f"holding_last~{_fmt_ratio(ratio_payload.get('holding_count_penalty_last_mean_vs_profitability_abs'))} "
+            f"risk_last~{_fmt_ratio(ratio_payload.get('risk_pressure_last_reward_adjustment_mean_vs_profitability_abs'))} "
+            f"ent={ent_coef_eff:.4f}"
+        ),
+        "anchor_metric": {
+            "name": "profitability_mean_abs",
+            "profitability_mean": float(profitability_mean_anchor),
+            "anchor_abs": float(profitability_mean_abs),
+            "episodes": int(eval_metrics.get("episodes") or 0),
+            "collected": int(eval_metrics.get("collected") or 0),
+        },
+        "knob_snapshot": {
+            "ent_coef": float(ent_coef_eff),
+            "turnover_penalty_coef": float(reward_params0.get("turnover_penalty_coef") or 0.0),
+            "invalid_action_penalty": float(reward_params0.get("invalid_action_penalty") or 0.0),
+            "holding_count_penalty_coef": float(reward_params0.get("holding_count_penalty_coef") or 0.0),
+            "risk_pressure_reward_scale": float(reward_params0.get("risk_pressure_reward_scale") or 0.0),
+        },
+        "influence_estimates": {
+            "turnover_proxy_estimate": float(turnover_proxy_estimate),
+            "invalid_action_proxy_estimate": float(invalid_action_proxy_estimate),
+            "holding_count_penalty_last_mean": (
+                float(holding_penalty_last_mean) if holding_penalty_last_mean is not None else None
+            ),
+            "risk_pressure_last_reward_adjustment_mean": (
+                float(risk_pressure_last_reward_adjustment_mean)
+                if risk_pressure_last_reward_adjustment_mean is not None
+                else None
+            ),
+            "risk_pressure_last_reward_adjustment_raw_mean": (
+                float(risk_pressure_last_reward_adjustment_raw_mean)
+                if risk_pressure_last_reward_adjustment_raw_mean is not None
+                else None
+            ),
+            "risk_pressure_last_stop_loss_count_mean": (
+                float(risk_pressure_last_stop_loss_count_mean)
+                if risk_pressure_last_stop_loss_count_mean is not None
+                else None
+            ),
+            "risk_pressure_last_take_profit_count_mean": (
+                float(risk_pressure_last_take_profit_count_mean)
+                if risk_pressure_last_take_profit_count_mean is not None
+                else None
+            ),
+            "risk_response_activity": dict(risk_response0),
+        },
+        "relative_ratio_vs_profitability_abs": dict(ratio_payload),
+        "limitations": list(limitations),
+    }
+
+
 def _build_training_runtime_progress_helpers(
     *,
     meta: dict[str, Any],
@@ -9213,142 +9358,12 @@ def run_scheduled_trader_rl_training_job(
 
         reward_knob_influence_audit: dict[str, Any] | None = None
         try:
-            reward_report0 = dict(reward_decomposition_report or {}) if isinstance(reward_decomposition_report, dict) else {}
-            reward_params0 = meta.get("reward_params_effective") if isinstance(meta.get("reward_params_effective"), dict) else {}
-            algo_cfg0 = meta.get("algo_cfg_effective") if isinstance(meta.get("algo_cfg_effective"), dict) else {}
-            cost_proxy0 = reward_report0.get("cost_proxy") if isinstance(reward_report0.get("cost_proxy"), dict) else {}
-            turnover_proxy0 = cost_proxy0.get("turnover_proxy") if isinstance(cost_proxy0.get("turnover_proxy"), dict) else {}
-            invalid_proxy0 = cost_proxy0.get("invalid_action") if isinstance(cost_proxy0.get("invalid_action"), dict) else {}
-            episode_metrics0 = eval_metrics.get("episode_metrics") if isinstance(eval_metrics.get("episode_metrics"), list) else []
-            risk_response0 = eval_metrics.get("risk_response_diagnostics") if isinstance(eval_metrics.get("risk_response_diagnostics"), dict) else {}
-
-            def _episode_metric_mean(metric_key: str) -> float | None:
-                vals: list[float] = []
-                for row in episode_metrics0:
-                    if not isinstance(row, dict):
-                        continue
-                    try:
-                        val = row.get(metric_key)
-                        if val is None:
-                            continue
-                        vals.append(float(val))
-                    except Exception:
-                        continue
-                return float(np.mean(vals)) if vals else None
-
-            def _approx_ratio(value: float | None, *, anchor_abs: float) -> float | None:
-                if value is None:
-                    return None
-                if not np.isfinite(anchor_abs) or float(anchor_abs) <= 1e-9:
-                    return None
-                return float(value) / float(anchor_abs)
-
-            def _fmt_ratio(value: float | None) -> str:
-                if value is None:
-                    return "-"
-                try:
-                    return f"{float(value):.3f}x"
-                except Exception:
-                    return "-"
-
-            profitability_mean_anchor = float(eval_metrics.get("profitability_mean") or 0.0)
-            profitability_mean_abs = float(abs(profitability_mean_anchor))
-            ent_coef_eff = float(algo_cfg0.get("ent_coef") or 0.0)
-            turnover_proxy_estimate = float(turnover_proxy0.get("executed_total") or 0.0) * float(
-                turnover_proxy0.get("coef") or 0.0
+            reward_knob_influence_audit = _build_reward_knob_influence_audit_payload(
+                reward_decomposition_report=dict(reward_decomposition_report or {}),
+                eval_metrics=eval_metrics,
+                reward_params_effective=dict(meta.get("reward_params_effective") or {}),
+                algo_cfg_effective=dict(meta.get("algo_cfg_effective") or {}),
             )
-            invalid_action_proxy_estimate = float(invalid_proxy0.get("blocked_total") or 0.0) * float(
-                invalid_proxy0.get("coef") or 0.0
-            )
-            holding_penalty_last_mean = _episode_metric_mean("holding_style_last_penalty")
-            risk_pressure_last_reward_adjustment_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment")
-            risk_pressure_last_reward_adjustment_raw_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment_raw")
-            risk_pressure_last_stop_loss_count_mean = _episode_metric_mean("risk_pressure_last_stop_loss_count")
-            risk_pressure_last_take_profit_count_mean = _episode_metric_mean("risk_pressure_last_take_profit_count")
-
-            ratio_payload = {
-                "turnover_proxy_estimate_vs_profitability_abs": _approx_ratio(
-                    turnover_proxy_estimate,
-                    anchor_abs=profitability_mean_abs,
-                ),
-                "invalid_action_proxy_estimate_vs_profitability_abs": _approx_ratio(
-                    invalid_action_proxy_estimate,
-                    anchor_abs=profitability_mean_abs,
-                ),
-                "holding_count_penalty_last_mean_vs_profitability_abs": _approx_ratio(
-                    holding_penalty_last_mean,
-                    anchor_abs=profitability_mean_abs,
-                ),
-                "risk_pressure_last_reward_adjustment_mean_vs_profitability_abs": _approx_ratio(
-                    risk_pressure_last_reward_adjustment_mean,
-                    anchor_abs=profitability_mean_abs,
-                ),
-            }
-            limitations = [
-                "近似影响占比审计：锚点使用 |profitability_mean|，用于回答“旋钮大概打到多大力度”，不是逐步精确 reward 分解。",
-                "turnover / invalid_action 基于现有 proxy 统计，不代表真实逐步奖励轨迹。",
-                "holding_count / risk_pressure 当前优先使用 episode 末端近似值与行为激活强度，不得误读成逐步精确占比。",
-            ]
-            if profitability_mean_abs <= 1e-9:
-                limitations.append("profitability_mean 过小，relative ratio 可能为空或参考价值有限。")
-            reward_report_status = str(reward_report0.get("status") or "ready")
-            reward_knob_influence_audit = {
-                "facts_only": True,
-                "status": ("degraded" if reward_report_status in {"degraded", "error"} else "ready"),
-                "computed_at_utc": _utc_now_iso(),
-                "summary_line": (
-                    "anchor=|profitability_mean| "
-                    f"turnover~{_fmt_ratio(ratio_payload.get('turnover_proxy_estimate_vs_profitability_abs'))} "
-                    f"invalid~{_fmt_ratio(ratio_payload.get('invalid_action_proxy_estimate_vs_profitability_abs'))} "
-                    f"holding_last~{_fmt_ratio(ratio_payload.get('holding_count_penalty_last_mean_vs_profitability_abs'))} "
-                    f"risk_last~{_fmt_ratio(ratio_payload.get('risk_pressure_last_reward_adjustment_mean_vs_profitability_abs'))} "
-                    f"ent={ent_coef_eff:.4f}"
-                ),
-                "anchor_metric": {
-                    "name": "profitability_mean_abs",
-                    "profitability_mean": float(profitability_mean_anchor),
-                    "anchor_abs": float(profitability_mean_abs),
-                    "episodes": int(eval_metrics.get("episodes") or 0),
-                    "collected": int(eval_metrics.get("collected") or 0),
-                },
-                "knob_snapshot": {
-                    "ent_coef": float(ent_coef_eff),
-                    "turnover_penalty_coef": float(reward_params0.get("turnover_penalty_coef") or 0.0),
-                    "invalid_action_penalty": float(reward_params0.get("invalid_action_penalty") or 0.0),
-                    "holding_count_penalty_coef": float(reward_params0.get("holding_count_penalty_coef") or 0.0),
-                    "risk_pressure_reward_scale": float(reward_params0.get("risk_pressure_reward_scale") or 0.0),
-                },
-                "influence_estimates": {
-                    "turnover_proxy_estimate": float(turnover_proxy_estimate),
-                    "invalid_action_proxy_estimate": float(invalid_action_proxy_estimate),
-                    "holding_count_penalty_last_mean": (
-                        float(holding_penalty_last_mean) if holding_penalty_last_mean is not None else None
-                    ),
-                    "risk_pressure_last_reward_adjustment_mean": (
-                        float(risk_pressure_last_reward_adjustment_mean)
-                        if risk_pressure_last_reward_adjustment_mean is not None
-                        else None
-                    ),
-                    "risk_pressure_last_reward_adjustment_raw_mean": (
-                        float(risk_pressure_last_reward_adjustment_raw_mean)
-                        if risk_pressure_last_reward_adjustment_raw_mean is not None
-                        else None
-                    ),
-                    "risk_pressure_last_stop_loss_count_mean": (
-                        float(risk_pressure_last_stop_loss_count_mean)
-                        if risk_pressure_last_stop_loss_count_mean is not None
-                        else None
-                    ),
-                    "risk_pressure_last_take_profit_count_mean": (
-                        float(risk_pressure_last_take_profit_count_mean)
-                        if risk_pressure_last_take_profit_count_mean is not None
-                        else None
-                    ),
-                    "risk_response_activity": dict(risk_response0),
-                },
-                "relative_ratio_vs_profitability_abs": dict(ratio_payload),
-                "limitations": list(limitations),
-            }
         except Exception as exc:
             reward_knob_influence_audit = {
                 "facts_only": True,
