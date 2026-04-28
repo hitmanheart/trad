@@ -2414,25 +2414,6 @@ def _collect_factor_matrix_rebuild_history_rows(
     return history_rows
 
 
-def _build_factor_matrix_rebuild_success_result(
-    *,
-    matrix_path: Path,
-    history_count: int,
-    staging_payload: dict[str, Any],
-    update_result: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
-        "path": matrix_path.as_posix(),
-        "status": "rebuilt",
-        "history_reports_scanned": int(history_count),
-        "experiment_record_count": len(list(staging_payload.get("experiment_records") or [])),
-        "pending_review_count": len(list(staging_payload.get("pending_review_experiments") or [])),
-        "current_production_version_id": str((staging_payload.get("current_production") or {}).get("version_id") or ""),
-        "last_update_result": update_result,
-    }
-
-
 def _rebuild_stock_selector_factor_matrix_from_history(
     *,
     matrix_path: Path,
@@ -2482,12 +2463,16 @@ def _rebuild_stock_selector_factor_matrix_from_history(
     matrix_path.parent.mkdir(parents=True, exist_ok=True)
     _safe_write_json(staging_path, staging_payload)
     staging_path.replace(matrix_path)
-    return _build_factor_matrix_rebuild_success_result(
-        matrix_path=matrix_path,
-        history_count=len(history_rows),
-        staging_payload=staging_payload,
-        update_result=update_result,
-    )
+    return {
+        "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
+        "path": matrix_path.as_posix(),
+        "status": "rebuilt",
+        "history_reports_scanned": int(len(history_rows)),
+        "experiment_record_count": len(list(staging_payload.get("experiment_records") or [])),
+        "pending_review_count": len(list(staging_payload.get("pending_review_experiments") or [])),
+        "current_production_version_id": str((staging_payload.get("current_production") or {}).get("version_id") or ""),
+        "last_update_result": update_result,
+    }
 
 
 def _pick_horizon_payload(trader_payload: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]:
