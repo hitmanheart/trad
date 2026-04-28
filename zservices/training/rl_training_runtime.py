@@ -6569,6 +6569,86 @@ def _build_sector_evidence_gate_payload(*, meta: dict[str, Any]) -> tuple[dict[s
     }, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used
 
 
+def _build_reward_decomposition_report_payload(
+    *,
+    eval_metrics: dict[str, Any],
+    reward_mode_effective: str,
+    state_standardization_mode_effective: str,
+    turnover_penalty_coef: float,
+    invalid_action_penalty: float,
+) -> dict[str, Any]:
+    ad0 = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics, dict) else None
+    ad0 = ad0 if isinstance(ad0, dict) else {}
+    ad0_state = ad0.get("diagnostics_state") if isinstance(ad0.get("diagnostics_state"), dict) else {}
+    te0 = ad0.get("trade_execution") if isinstance(ad0, dict) else None
+    te0 = te0 if isinstance(te0, dict) else {}
+    cost_diag0 = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
+    cost_diag_status = str(cost_diag0.get("status") or ("missing" if not cost_diag0 else "ready"))
+    action_diag_status = str(ad0_state.get("status") or ad0.get("status") or ("missing" if not ad0 else "ready"))
+    reward_report_notes: list[str] = []
+    if cost_diag_status not in {"ready", "not_applicable"}:
+        reward_report_notes.append(f"cost_diagnostics_status={cost_diag_status}")
+    if action_diag_status not in {"ready", "not_applicable"}:
+        reward_report_notes.append(f"action_diagnostics_status={action_diag_status}")
+    positive_day_rate_mean = float(
+        eval_metrics.get("positive_day_rate_mean")
+        if eval_metrics.get("positive_day_rate_mean") is not None
+        else (eval_metrics.get("win_rate_mean") or 0.0)
+    )
+    reward_mode_eff = str(reward_mode_effective)
+    return {
+        "facts_only": True,
+        "status": ("degraded" if reward_report_notes else "ready"),
+        "computed_at_utc": _utc_now_iso(),
+        "reward_mode_effective": reward_mode_eff,
+        "state_standardization_mode_effective": str(state_standardization_mode_effective),
+        "notes": list(reward_report_notes),
+        "diagnostics_state": {
+            "cost_diagnostics_status": str(cost_diag_status),
+            "action_diagnostics_status": str(action_diag_status),
+        },
+        "cost_proxy": {
+            "turnover_proxy": {
+                "executed_total": int((te0.get("buy") or {}).get("executed", 0) or 0)
+                + int((te0.get("sell") or {}).get("executed", 0) or 0),
+                "coef": float(turnover_penalty_coef),
+            },
+            "fee_proxy": {
+                "enabled": bool(_reward_mode_uses_rate_only_fee_reward(reward_mode_eff)),
+                "model": "rate_only_min0" if _reward_mode_uses_rate_only_fee_reward(reward_mode_eff) else "disabled",
+            },
+            "invalid_action": {
+                "blocked_total": int((te0.get("buy") or {}).get("blocked", 0) or 0)
+                + int((te0.get("sell") or {}).get("blocked", 0) or 0),
+                "sell_no_position_count": int(((te0.get("sell") or {}).get("block_reasons") or {}).get("no_position", 0) or 0),
+                "coef": float(invalid_action_penalty),
+            },
+        },
+        "eval_summary": {
+            "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
+            "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
+            "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
+            "win_rate_mean": float(eval_metrics.get("win_rate_mean") or 0.0),
+            "positive_day_rate_mean": float(positive_day_rate_mean),
+            "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
+            "episodes": int(eval_metrics.get("episodes") or 0),
+            "collected": int(eval_metrics.get("collected") or 0),
+        },
+        "gate_aligned_metrics": {
+            "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
+            "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
+            "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
+            "positive_day_rate_mean": float(positive_day_rate_mean),
+            "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
+            "notes": "facts-only: risk_adjusted_return_mean is Sharpe-like; used as gate-aligned proxy",
+        },
+        "realistic_cost_estimate": eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics, dict) else None,
+        "limits": {
+            "note": "Phase1 minimal report: based on eval metrics + trade_execution counts; not a full per-step reward component trace.",
+        },
+    }
+
+
 def _build_training_runtime_progress_helpers(
     *,
     meta: dict[str, Any],
@@ -9115,84 +9195,13 @@ def run_scheduled_trader_rl_training_job(
         # Note: this is diagnostics-only; MUST NOT affect training semantics.
         reward_decomposition_report: dict[str, Any] | None = None
         try:
-            ad0 = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics, dict) else None
-            ad0 = ad0 if isinstance(ad0, dict) else {}
-            ad0_state = ad0.get("diagnostics_state") if isinstance(ad0.get("diagnostics_state"), dict) else {}
-            te0 = ad0.get("trade_execution") if isinstance(ad0, dict) else None
-            te0 = te0 if isinstance(te0, dict) else {}
-            cost_diag0 = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
-            cost_diag_status = str(cost_diag0.get("status") or ("missing" if not cost_diag0 else "ready"))
-            action_diag_status = str(ad0_state.get("status") or ad0.get("status") or ("missing" if not ad0 else "ready"))
-            reward_report_notes: list[str] = []
-            if cost_diag_status not in {"ready", "not_applicable"}:
-                reward_report_notes.append(f"cost_diagnostics_status={cost_diag_status}")
-            if action_diag_status not in {"ready", "not_applicable"}:
-                reward_report_notes.append(f"action_diagnostics_status={action_diag_status}")
-            reward_decomposition_report = {
-                "facts_only": True,
-                "status": ("degraded" if reward_report_notes else "ready"),
-                "computed_at_utc": _utc_now_iso(),
-                "reward_mode_effective": str(reward_mode_eff),
-                "state_standardization_mode_effective": str(state_std_eff),
-                "notes": list(reward_report_notes),
-                "diagnostics_state": {
-                    "cost_diagnostics_status": str(cost_diag_status),
-                    "action_diagnostics_status": str(action_diag_status),
-                },
-                "cost_proxy": {
-                    # Proxy only (Phase 0/1): counts are based on executed trades, not notional amounts.
-                    "turnover_proxy": {
-                        "executed_total": int((te0.get("buy") or {}).get("executed", 0) or 0)
-                        + int((te0.get("sell") or {}).get("executed", 0) or 0),
-                        "coef": float(turnover_penalty_coef_eff),
-                    },
-                    "fee_proxy": {
-                        "enabled": bool(_reward_mode_uses_rate_only_fee_reward(reward_mode_eff)),
-                        "model": "rate_only_min0" if _reward_mode_uses_rate_only_fee_reward(reward_mode_eff) else "disabled",
-                    },
-                    "invalid_action": {
-                        # NOTE: invalid_action_penalty 在 TradingEnv 里会作用于“attempted 且未 executed”的动作，
-                        # 这里的统计只能基于 eval 的 trade_execution（facts-only），因此给出粗略计数。
-                        "blocked_total": int((te0.get("buy") or {}).get("blocked", 0) or 0)
-                        + int((te0.get("sell") or {}).get("blocked", 0) or 0),
-                        "sell_no_position_count": int(((te0.get("sell") or {}).get("block_reasons") or {}).get("no_position", 0) or 0),
-                        "coef": float(invalid_action_penalty_eff),
-                    },
-                },
-                "eval_summary": {
-                    "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
-                    "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
-                    "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
-                    "win_rate_mean": float(eval_metrics.get("win_rate_mean") or 0.0),
-                    "positive_day_rate_mean": float(
-                        eval_metrics.get("positive_day_rate_mean")
-                        if eval_metrics.get("positive_day_rate_mean") is not None
-                        else (eval_metrics.get("win_rate_mean") or 0.0)
-                    ),
-                    "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
-                    "episodes": int(eval_metrics.get("episodes") or 0),
-                    "collected": int(eval_metrics.get("collected") or 0),
-                },
-                # Gate-aligned metrics (facts-only):
-                # RL eval currently exposes `risk_adjusted_return_mean` (Sharpe-like) rather than a separate "sharpe_ratio".
-                # Record the mapping here so "reward vs gate" decisions are explainable and do not depend on memory.
-                "gate_aligned_metrics": {
-                    "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
-                    "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
-                    "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
-                    "positive_day_rate_mean": float(
-                        eval_metrics.get("positive_day_rate_mean")
-                        if eval_metrics.get("positive_day_rate_mean") is not None
-                        else (eval_metrics.get("win_rate_mean") or 0.0)
-                    ),
-                    "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
-                    "notes": "facts-only: risk_adjusted_return_mean is Sharpe-like; used as gate-aligned proxy",
-                },
-                "realistic_cost_estimate": eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics, dict) else None,
-                "limits": {
-                    "note": "Phase1 minimal report: based on eval metrics + trade_execution counts; not a full per-step reward component trace.",
-                },
-            }
+            reward_decomposition_report = _build_reward_decomposition_report_payload(
+                eval_metrics=eval_metrics,
+                reward_mode_effective=str(reward_mode_eff),
+                state_standardization_mode_effective=str(state_std_eff),
+                turnover_penalty_coef=float(turnover_penalty_coef_eff),
+                invalid_action_penalty=float(invalid_action_penalty_eff),
+            )
         except Exception as exc:
             reward_decomposition_report = {
                 "facts_only": True,

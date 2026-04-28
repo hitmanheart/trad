@@ -912,6 +912,14 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert ai_prep["internal_boundary_guard"]["guard"] == "candidate_adapter_signal_pollution_check"
     assert ai_prep["internal_boundary_guard"]["formal_signal_must_not_include_candidate_payload"] is True
     assert "candidate_effective_scores" in ai_prep["internal_boundary_guard"]["forbidden_signal_keys"]
+    switch_policy = ai_prep["formal_wiring_switch_policy"]
+    assert switch_policy["status"] == "no_new_formal_switch_required"
+    assert switch_policy["new_formal_switch_required"] is False
+    assert switch_policy["new_runtime_config_required"] is False
+    assert switch_policy["reuse_existing_shadow_config"] is True
+    assert switch_policy["future_formal_wiring_policy"] == "single_source_selection_contract_only_after_unified_release_conditions"
+    assert "enable_effective_scores_rank_based_formal" in switch_policy["forbidden_switch_patterns"]
+    assert "use_rank_based_effective_scores" in switch_policy["forbidden_switch_patterns"]
     assert ai_prep["development_stage_readout"]["immediate_mis_trade_risk"] is False
     assert (
         ai_prep["development_stage_readout"]["primary_reason_to_keep_contracts_now"]

@@ -758,6 +758,23 @@ def test_rank_based_effective_scores_shadow_does_not_change_formal_rl_serving_ou
     assert signals["AAA.SZ"]["seat_action_mode"] == "active_buy"
 
 
+def test_rank_based_effective_scores_shadow_uses_existing_shadow_config_without_formal_switch() -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+    cfg = TradingPlanGenerationConfig()
+    attrs = set(vars(cfg).keys())
+    forbidden_attrs = {
+        "enable_effective_scores_rank_based_formal",
+        "use_rank_based_effective_scores",
+        "formal_effective_scores_source",
+        "effective_scores_source",
+    }
+
+    assert not (attrs & forbidden_attrs)
+    assert cfg.rl_serving_readonly_candidate_shadow_field == "off"
+    assert hasattr(cfg, "rl_serving_readonly_candidate_shadow_field")
+
+
 def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monkeypatch) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
