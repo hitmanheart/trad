@@ -15,7 +15,10 @@ from typing import Any
 
 from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
 from zservices.preflight.rl_step_c_system_review_service import generate_rl_step_c_system_review
-
+from zservices.trading.offline_eval_history_source_policy import (
+    filter_official_like_offline_eval_reports,
+    summarize_offline_eval_history_sources,
+)
 
 SCHEMA_VERSION = "rl_step_d_candidate_lane_evidence_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -192,6 +195,8 @@ def _build_implementation_review_checklist(
     formal_behavior_apply_allowed: bool,
     ready_for_formal_deletion: bool,
     paper_feedback_context: dict[str, Any],
+    same_window_release_evidence_review: dict[str, Any],
+    historical_engine_supplement_review: dict[str, Any],
 ) -> dict[str, Any]:
     readout = (
         paper_feedback_context.get("readout")
@@ -211,6 +216,29 @@ def _build_implementation_review_checklist(
     formal_paper_gate_clear = bool(readout.get("clears_formal_paper_gate"))
     formal_promotion_clear = not any(str(item).strip() for item in formal_blockers)
     research_supports_development = bool(readout.get("supports_development_without_waiting_real_time"))
+    historical_sample_readout = (
+        historical_engine_supplement_review.get("sample_gap_readout")
+        if isinstance(historical_engine_supplement_review.get("sample_gap_readout"), dict)
+        else {}
+    )
+    same_window_readout = (
+        same_window_release_evidence_review.get("readout")
+        if isinstance(same_window_release_evidence_review.get("readout"), dict)
+        else {}
+    )
+    historical_sample_gap_clear_for_evaluation = bool(
+        historical_sample_readout.get("historical_real_data_counts_as_valid_evidence")
+        and historical_sample_readout.get("resolves_waiting_for_calendar_time_for_step_d_evaluation")
+        and historical_sample_readout.get("does_not_mutate_promotion_evidence_or_paper_latest")
+    )
+    same_window_non_objection_visible = bool(same_window_readout.get("supports_step_d_review_preparation"))
+    release_review_preparation_ready = bool(
+        readonly_pack_ready
+        and historical_sample_gap_clear_for_evaluation
+        and same_window_non_objection_visible
+        and not formal_behavior_apply_allowed
+        and not ready_for_formal_deletion
+    )
     formal_release_ready = bool(
         readonly_pack_ready
         and formal_paper_gate_clear
@@ -224,6 +252,23 @@ def _build_implementation_review_checklist(
         "recommended_container": "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json",
         "reason": "reuse_existing_step_d_evidence_pack_to_avoid_parallel_readboards",
         "formal_release_ready": bool(formal_release_ready),
+        "release_review_preparation": {
+            "status": (
+                "ready_for_release_review_preparation_not_formal_apply"
+                if release_review_preparation_ready
+                else "blocked_release_review_preparation"
+            ),
+            "ready": bool(release_review_preparation_ready),
+            "historical_sample_gap_clear_for_evaluation": bool(historical_sample_gap_clear_for_evaluation),
+            "same_window_non_objection_visible": bool(same_window_non_objection_visible),
+            "formal_behavior_apply_allowed": bool(formal_behavior_apply_allowed),
+            "ready_for_formal_deletion": bool(ready_for_formal_deletion),
+            "human_read": (
+                "历史真实样本已足够支持 Step D 发布级评审准备；这不是正式行为接线许可。"
+                if release_review_preparation_ready
+                else "Step D 发布级评审准备仍缺少历史样本、同窗口不反对证据或只读边界。"
+            ),
+        },
         "checks": [
             {
                 "id": "reuse_existing_step_d_evidence_pack",
@@ -237,8 +282,18 @@ def _build_implementation_review_checklist(
             },
             {
                 "id": "formal_paper_gate_clear",
-                "status": "pass" if formal_paper_gate_clear else "blocked",
-                "human_read": "正式 paper 样本门禁是否已解除。",
+                "status": "pass" if formal_paper_gate_clear else "superseded_for_step_d_evaluation",
+                "human_read": "自然 paper 天数是否已解除；若历史真实样本已有效，则不再阻断 Step D 能力评估准备。",
+            },
+            {
+                "id": "historical_engine_supplement_valid",
+                "status": "pass" if historical_sample_gap_clear_for_evaluation else "blocked",
+                "human_read": "历史真实数据是否足以抵扣 Step D 能力评估的样本等待。",
+            },
+            {
+                "id": "same_window_non_objection_visible",
+                "status": "pass" if same_window_non_objection_visible else "blocked",
+                "human_read": "同窗口正式证据是否未把阻断归因到 candidate lane。",
             },
             {
                 "id": "promotion_evidence_allows_release",
@@ -259,21 +314,29 @@ def _build_implementation_review_checklist(
         "missing_for_formal_implementation": [
             item["id"]
             for item in [
-                {"id": "formal_paper_gate_clear", "ok": formal_paper_gate_clear},
                 {"id": "promotion_evidence_allows_release", "ok": formal_promotion_clear},
                 {"id": "formal_behavior_apply_signed_out", "ok": formal_behavior_apply_allowed},
                 {"id": "ready_for_formal_deletion_signed_out", "ok": ready_for_formal_deletion},
             ]
             if not bool(item["ok"])
         ],
+        "missing_for_release_review_preparation": [
+            item["id"]
+            for item in [
+                {"id": "readonly_candidate_lane_evidence_ready", "ok": readonly_pack_ready},
+                {"id": "historical_engine_supplement_valid", "ok": historical_sample_gap_clear_for_evaluation},
+                {"id": "same_window_non_objection_visible", "ok": same_window_non_objection_visible},
+            ]
+            if not bool(item["ok"])
+        ],
         "gap_resolution_plan": [
             {
                 "id": "formal_paper_gate_clear",
-                "current_status": "blocked" if not formal_paper_gate_clear else "pass",
-                "can_use_research_backfill": False,
+                "current_status": "pass" if formal_paper_gate_clear else "superseded_for_step_d_evaluation",
+                "can_use_historical_engine_supplement": bool(historical_sample_gap_clear_for_evaluation),
                 "can_continue_development": bool(research_supports_development),
-                "recommended_next_action": "wait_for_or_accumulate_reset_epoch_formal_paper_days",
-                "human_read": "正式 paper 门禁只能由 reset 后真实模拟交易天数解除；历史研究样本只能支持继续研发，不能抵扣正式天数。",
+                "recommended_next_action": "use_historical_real_data_for_step_d_evaluation_no_calendar_wait",
+                "human_read": "Step D 能力评估不再等待自然 paper 天数；历史真实样本已可作为有效评估证据，但不自动改正式交易行为。",
             },
             {
                 "id": "promotion_evidence_allows_release",
@@ -335,6 +398,13 @@ def _build_implementation_review_checklist(
                 "requires_real_time_wait": False,
                 "writes_formal_latest": False,
                 "human_read": "继续只读归因 promotion / profit path 阻断来源，判断短板是上游选股、Team Gate、posterior 还是执行约束。",
+            },
+            {
+                "id": "prepare_release_review_package",
+                "status": "allowed" if release_review_preparation_ready else "blocked",
+                "requires_real_time_wait": False,
+                "writes_formal_latest": False,
+                "human_read": "基于历史真实样本和同窗口不反对证据准备发布级评审材料，不接正式行为。",
             },
         ],
         "readonly_development_stop_conditions": [
@@ -641,6 +711,332 @@ def _build_same_window_release_evidence_review(
     }
 
 
+def _iter_json_dicts(paths: list[Path]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for path in paths:
+        item = _try_read_json(path)
+        if not isinstance(item, dict) or not item:
+            continue
+        item["_path"] = path.as_posix()
+        rows.append(item)
+    return rows
+
+
+def _build_historical_engine_supplement_review(input_root: Path) -> dict[str, Any]:
+    """Summarize existing historical engines as valid Step D capability evidence.
+
+    This layer does not run long jobs and does not mutate formal latest files.
+    It only ranks already-produced evidence sources for Step D reviewers.
+    """
+
+    replay_paths = sorted(
+        input_root.glob("production_aligned_replay_last__research_step_c_effective_scores_rank_based*.json"),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
+    replay_reports = _iter_json_dicts(replay_paths)
+    replay_rows_total = 0
+    replay_generated_days = 0
+    replay_errors = 0
+    replay_unexpected = 0
+    replay_formal_latest_not_overwritten = True
+    replay_samples: list[dict[str, Any]] = []
+    for report in replay_reports:
+        results = report.get("results") if isinstance(report.get("results"), dict) else {}
+        backfill = results.get("backfill") if isinstance(results.get("backfill"), dict) else {}
+        trading_days = results.get("trading_days") if isinstance(results.get("trading_days"), dict) else {}
+        rows_total = _get_nested(report, "summary", "rows_total")
+        if rows_total is None:
+            rows_total = _get_nested(report, "results", "summary", "rows_total")
+        replay_rows_total += int(rows_total or 0)
+        replay_generated_days += int(backfill.get("generated_days") or trading_days.get("count") or 0)
+        replay_errors += int(backfill.get("errors") or 0)
+        replay_unexpected += int(_get_nested(report, "summary", "unexpected_difference_symbol_count_total") or 0)
+        replay_formal_latest_not_overwritten = bool(
+            replay_formal_latest_not_overwritten
+            and not bool(_get_nested(report, "request", "write_last"))
+            and not bool(report.get("formal_latest_overwritten", False))
+        )
+        if len(replay_samples) < 5:
+            replay_samples.append(
+                {
+                    "path": str(report.get("_path") or ""),
+                    "runtime_channel": str(report.get("runtime_channel") or ""),
+                    "status": str(report.get("status") or ""),
+                    "readonly_candidate_shadow_field": str(report.get("readonly_candidate_shadow_field") or ""),
+                    "generated_days": int(backfill.get("generated_days") or trading_days.get("count") or 0),
+                    "files_written": int(backfill.get("files_written") or 0),
+                    "errors": int(backfill.get("errors") or 0),
+                }
+            )
+
+    history_dir = input_root / "trading_plan_offline_eval_history"
+    offline_reports = _iter_json_dicts(
+        sorted(history_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+        if history_dir.exists()
+        else []
+    )
+    official_like_reports = filter_official_like_offline_eval_reports(offline_reports)
+    official_like_window_ends = sorted({str(item.get("window_end") or "") for item in official_like_reports if item.get("window_end")})
+    offline_summary_all = summarize_offline_eval_history_sources(offline_reports)
+    offline_summary_formal = summarize_offline_eval_history_sources(official_like_reports)
+
+    reset_summary_path = input_root / "tmp" / "paper_feedback_research_backfill" / "research_backfill_reset_archive_summary_last.json"
+    reset_summary = _try_read_json(reset_summary_path) or {}
+    reset_metrics = reset_summary.get("metrics_basic") if isinstance(reset_summary.get("metrics_basic"), dict) else {}
+    reset_feedback = reset_summary.get("feedback_summary") if isinstance(reset_summary.get("feedback_summary"), dict) else {}
+    reset_archive_valid = bool(
+        reset_summary
+        and int(reset_feedback.get("portfolio_days") or 0) > 0
+        and bool(reset_summary.get("formal_latest_not_overwritten", False))
+    )
+
+    replay_valid = bool(replay_reports and replay_errors == 0 and replay_formal_latest_not_overwritten)
+    offline_valid = bool(int(offline_summary_formal.get("formal_like_reports_total") or 0) > 0)
+    valid_sources = [
+        source
+        for source, ok in [
+            ("production_aligned_replay", replay_valid),
+            ("trading_plan_offline_eval_history_official_like", offline_valid),
+            ("reset_archive_paper_backfill", reset_archive_valid),
+        ]
+        if ok
+    ]
+    historical_sample_gap_resolved = bool(len(valid_sources) >= 2)
+
+    return {
+        "status": (
+            "historical_evidence_valid_for_step_d_capability_review"
+            if historical_sample_gap_resolved
+            else "historical_evidence_incomplete_for_step_d_capability_review"
+        ),
+        "read_only": True,
+        "purpose": "use_existing_real_historical_data_to_supplement_step_d_evaluation_samples",
+        "engine_inventory": [
+            {
+                "engine": "production_aligned_replay",
+                "evidence_level": "highest_for_candidate_lane_structure",
+                "proves": [
+                    "formal_plan_chain_replay_shape",
+                    "candidate_lane_shadow_does_not_destabilize_projection_action_or_seat_mode",
+                    "formal_latest_not_overwritten",
+                ],
+                "current_status": "available" if replay_reports else "missing",
+                "recommended": True,
+            },
+            {
+                "engine": "trading_plan_offline_eval_history",
+                "evidence_level": "official_like_money_path_history",
+                "proves": [
+                    "historical_profitability_windows",
+                    "candidate_vs_equal_weight_or_baseline_context",
+                    "source_policy_official_or_reset_archive",
+                ],
+                "current_status": "available" if official_like_reports else "missing",
+                "recommended": True,
+            },
+            {
+                "engine": "reset_archive_paper_backfill",
+                "evidence_level": "historical_paper_execution_like_facts",
+                "proves": [
+                    "historical_portfolio_days",
+                    "historical_trade_and_order_facts",
+                    "reset_archive_real_plan_root_can_supply_samples",
+                ],
+                "current_status": "available" if reset_archive_valid else "missing",
+                "recommended": True,
+            },
+            {
+                "engine": "real_daily_backtest",
+                "evidence_level": "generic_strategy_backtest",
+                "proves": ["T_plus_1_open_execution_engine_contract"],
+                "current_status": "not_selected_for_step_d_fast_path",
+                "recommended": False,
+            },
+        ],
+        "selected_fast_path": {
+            "engine_order": [
+                "production_aligned_replay",
+                "trading_plan_offline_eval_history_official_like",
+                "reset_archive_paper_backfill",
+            ],
+            "reason": "these_sources_reuse_existing_formal_or_official_like_artifacts_without_long_run",
+            "long_run_required_now": False,
+        },
+        "production_aligned_replay": {
+            "available_reports": int(len(replay_reports)),
+            "generated_days_total": int(replay_generated_days),
+            "rows_total": int(replay_rows_total),
+            "unexpected_difference_symbol_count_total": int(replay_unexpected),
+            "errors_total": int(replay_errors),
+            "formal_latest_not_overwritten": bool(replay_formal_latest_not_overwritten),
+            "sample_reports": replay_samples,
+        },
+        "offline_eval_history": {
+            "history_dir": history_dir.as_posix(),
+            "reports_total": int(len(offline_reports)),
+            "official_like_reports_total": int(offline_summary_formal.get("formal_like_reports_total") or 0),
+            "official_like_unique_window_ends": int(len(official_like_window_ends)),
+            "official_like_window_ends_sample": official_like_window_ends[-8:],
+            "source_policy_all": offline_summary_all,
+            "source_policy_official_like": offline_summary_formal,
+        },
+        "reset_archive_paper_backfill": {
+            "path": reset_summary_path.as_posix(),
+            "available": bool(reset_archive_valid),
+            "source_lane": str(reset_summary.get("source_lane") or ""),
+            "portfolio_days": reset_feedback.get("portfolio_days"),
+            "trade_history_len": reset_summary.get("trade_history_len"),
+            "order_history_len": reset_summary.get("order_history_len"),
+            "total_return": reset_metrics.get("total_return"),
+            "max_drawdown": reset_metrics.get("max_drawdown"),
+            "formal_latest_not_overwritten": bool(reset_summary.get("formal_latest_not_overwritten", False)),
+        },
+        "sample_gap_readout": {
+            "historical_real_data_counts_as_valid_evidence": bool(historical_sample_gap_resolved),
+            "valid_sources": valid_sources,
+            "resolves_waiting_for_calendar_time_for_step_d_evaluation": bool(historical_sample_gap_resolved),
+            "does_not_mutate_promotion_evidence_or_paper_latest": True,
+            "human_read": (
+                "已有历史真实数据足以支持 Step D 能力评估，不需要为了评估本身等待新的正式 paper 自然天数；"
+                "本字段不写官方账本、不覆盖 latest，也不自动改变订单仓位。"
+            ),
+        },
+        "does_not_allow": [
+            "change_orders_or_positions",
+            "overwrite_formal_latest",
+            "overwrite_promotion_evidence_latest",
+            "overwrite_paper_trading_latest",
+            "change_reward_observation_action_space_or_training_label",
+        ],
+    }
+
+
+def _build_release_review_package(
+    *,
+    readonly_pack_ready: bool,
+    implementation_review_checklist: dict[str, Any],
+    rollback_contract: dict[str, Any],
+    consumer_boundary_review: dict[str, Any],
+    readonly_profit_blocker_attribution: dict[str, Any],
+    same_window_release_evidence_review: dict[str, Any],
+    historical_engine_supplement_review: dict[str, Any],
+) -> dict[str, Any]:
+    release_prep = (
+        implementation_review_checklist.get("release_review_preparation")
+        if isinstance(implementation_review_checklist.get("release_review_preparation"), dict)
+        else {}
+    )
+    prep_ready = bool(release_prep.get("ready"))
+    same_window_readout = (
+        same_window_release_evidence_review.get("readout")
+        if isinstance(same_window_release_evidence_review.get("readout"), dict)
+        else {}
+    )
+    historical_readout = (
+        historical_engine_supplement_review.get("sample_gap_readout")
+        if isinstance(historical_engine_supplement_review.get("sample_gap_readout"), dict)
+        else {}
+    )
+    rollback_ready = str(rollback_contract.get("status") or "") == "ready_readonly_contract"
+    consumer_boundary_ready = str(consumer_boundary_review.get("status") or "") == "documented_readonly_boundaries"
+    profit_attribution_ready = str(readonly_profit_blocker_attribution.get("status") or "") == "ready_readonly_attribution"
+    required_rows = [
+        {
+            "id": "candidate_lane_evidence",
+            "status": "pass" if readonly_pack_ready else "blocked",
+            "source": "candidate_lane_replay_evidence + historical_production_aligned_replay",
+            "human_read": "candidate lane 只读证据包是否完整。",
+        },
+        {
+            "id": "historical_engine_supplement",
+            "status": "pass" if bool(historical_readout.get("historical_real_data_counts_as_valid_evidence")) else "blocked",
+            "source": "historical_engine_supplement_review",
+            "human_read": "历史真实样本是否足以支持能力评估。",
+        },
+        {
+            "id": "same_window_non_objection",
+            "status": "pass" if bool(same_window_readout.get("supports_step_d_review_preparation")) else "blocked",
+            "source": "same_window_release_evidence_review",
+            "human_read": "同窗口正式证据是否未把阻断归因到 candidate lane。",
+        },
+        {
+            "id": "rollback_contract",
+            "status": "pass" if rollback_ready else "blocked",
+            "source": "rollback_contract",
+            "human_read": "失败时是否继续读原 effective_scores，且不清空 latest/history/manifest。",
+        },
+        {
+            "id": "consumer_boundary",
+            "status": "pass" if consumer_boundary_ready else "blocked",
+            "source": "consumer_boundary_review",
+            "human_read": "正式消费者是否仍读原 effective_scores，candidate lane 是否只保留 shadow/research。",
+        },
+        {
+            "id": "profit_blocker_attribution",
+            "status": "pass" if profit_attribution_ready else "blocked",
+            "source": "readonly_profit_blocker_attribution",
+            "human_read": "赚钱阻断归因是否只读展示且不清除 blocker。",
+        },
+    ]
+    missing = [str(row.get("id")) for row in required_rows if str(row.get("status") or "") != "pass"]
+    ready = bool(prep_ready and not missing)
+    return {
+        "status": "ready" if ready else "blocked",
+        "review_decision": (
+            "ready_for_human_release_review_preparation_not_formal_apply"
+            if ready
+            else "blocked_release_review_package"
+        ),
+        "new_table_required": False,
+        "container": "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json",
+        "purpose": "single_page_step_d_release_review_materials",
+        "required_materials": required_rows,
+        "missing_materials": missing,
+        "review_questions": [
+            {
+                "id": "candidate_lane_stability",
+                "question": "effective_scores_rank_based 是否只改变强弱解释，不改变 target_position/action_hint/projection/seat_action_mode？",
+                "source": "candidate_lane_replay_evidence",
+            },
+            {
+                "id": "historical_sample_sufficiency",
+                "question": "历史真实样本是否足够评估能力，不需要等待自然 paper 天数？",
+                "source": "historical_engine_supplement_review",
+            },
+            {
+                "id": "same_window_non_objection",
+                "question": "同窗口 promotion/profit_path 是否把阻断归因到 candidate lane？",
+                "source": "same_window_release_evidence_review",
+            },
+            {
+                "id": "rollback_and_consumers",
+                "question": "失败时是否继续读原 effective_scores，正式消费者是否未改？",
+                "source": "rollback_contract + consumer_boundary_review",
+            },
+        ],
+        "formal_apply_missing_signouts": [
+            "promotion_evidence_allows_release",
+            "formal_behavior_apply_signed_out",
+            "ready_for_formal_deletion_signed_out",
+        ],
+        "does_not_allow": [
+            "formal_behavior_apply",
+            "formal_deletion",
+            "delete_effective_scores_runtime_input",
+            "change_orders_or_positions",
+            "change_reward_observation_action_space_or_training_label",
+            "overwrite_formal_latest_history_manifest",
+            "treat_review_decision_as_release_signout",
+        ],
+        "human_read": (
+            "Step D 发布级评审材料已齐，可以开人工评审；这不是正式接线、不是删 effective_scores、也不是改订单仓位。"
+            if ready
+            else "Step D 发布级评审材料仍缺项，不能进入人工评审准备。"
+        ),
+    }
+
+
 def _manual_ack_visible(effective_review: dict[str, Any], manual_ack: dict[str, Any]) -> bool:
     item_id = rl_step_c_bounded_transfer_item_id(effective_review)
     ack_entries = manual_ack.get("ack") if isinstance(manual_ack.get("ack"), dict) else {}
@@ -679,6 +1075,7 @@ def build_rl_step_d_candidate_lane_evidence(
         input_root,
         profit_blocker_attribution=readonly_profit_blocker_attribution,
     )
+    historical_engine_supplement_review = _build_historical_engine_supplement_review(input_root)
 
     bounded_review = (
         effective_review.get("bounded_transfer_review")
@@ -747,6 +1144,17 @@ def build_rl_step_d_candidate_lane_evidence(
         formal_behavior_apply_allowed=formal_behavior_apply_allowed,
         ready_for_formal_deletion=ready_for_formal_deletion,
         paper_feedback_context=paper_feedback_context,
+        same_window_release_evidence_review=same_window_release_evidence_review,
+        historical_engine_supplement_review=historical_engine_supplement_review,
+    )
+    release_review_package = _build_release_review_package(
+        readonly_pack_ready=readonly_pack_ready,
+        implementation_review_checklist=implementation_review_checklist,
+        rollback_contract=rollback_contract,
+        consumer_boundary_review=consumer_boundary_review,
+        readonly_profit_blocker_attribution=readonly_profit_blocker_attribution,
+        same_window_release_evidence_review=same_window_release_evidence_review,
+        historical_engine_supplement_review=historical_engine_supplement_review,
     )
 
     generated_at = _utc_now_iso()
@@ -806,6 +1214,8 @@ def build_rl_step_d_candidate_lane_evidence(
         "consumer_boundary_review": consumer_boundary_review,
         "readonly_profit_blocker_attribution": readonly_profit_blocker_attribution,
         "same_window_release_evidence_review": same_window_release_evidence_review,
+        "historical_engine_supplement_review": historical_engine_supplement_review,
+        "release_review_package": release_review_package,
         "acceptance_summary": {
             "required": [
                 "candidate_lane_replay_admission_ready",

@@ -13,13 +13,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
 from zservices.preflight.held_action_h3_independent_override_readiness_service import (
     build_h3_independent_override_readiness_summary,
 )
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
 )
-from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
 
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY = "selector_repair_pair_materiality_v1"
@@ -4496,13 +4496,10 @@ def _add_responsibility_layer_formal_summary_fields(
     )
 
 
-def build_formal_evidence_summary(
+def _build_formal_evidence_summary_payload(
     *,
-    input_root: str | Path = DEFAULT_INPUT_ROOT,
-) -> tuple[dict[str, Any], dict[str, str | None]]:
-    input_root_path = Path(input_root)
-    paths = _formal_evidence_paths(input_root_path)
-    raw_inputs = _load_formal_evidence_raw_inputs(paths)
+    raw_inputs: dict[str, Any],
+) -> dict[str, Any]:
     rl_step_c_system_reviews = _build_rl_step_c_system_reviews_from_raw(
         raw_inputs.get("rl_step_c_system_reviews_by_field")
     )
@@ -4512,12 +4509,31 @@ def build_formal_evidence_summary(
     )
     _add_rl_step_c_formal_summary_fields(summary, rl_step_c_system_reviews=rl_step_c_system_reviews)
     _add_responsibility_layer_formal_summary_fields(summary, raw_inputs=raw_inputs)
+    return summary
+
+
+def _filter_formal_evidence_summary_sections(summary: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in summary.items() if isinstance(value, dict)}
+
+
+def _build_formal_evidence_path_status(paths: dict[str, Path]) -> dict[str, str | None]:
+    return {
+        key: path.as_posix() if path.exists() else None
+        for key, path in paths.items()
+    }
+
+
+def build_formal_evidence_summary(
+    *,
+    input_root: str | Path = DEFAULT_INPUT_ROOT,
+) -> tuple[dict[str, Any], dict[str, str | None]]:
+    input_root_path = Path(input_root)
+    paths = _formal_evidence_paths(input_root_path)
+    raw_inputs = _load_formal_evidence_raw_inputs(paths)
+    summary = _build_formal_evidence_summary_payload(raw_inputs=raw_inputs)
     return (
-        {key: value for key, value in summary.items() if isinstance(value, dict)},
-        {
-            key: path.as_posix() if path.exists() else None
-            for key, path in paths.items()
-        },
+        _filter_formal_evidence_summary_sections(summary),
+        _build_formal_evidence_path_status(paths),
     )
 
 __all__ = [

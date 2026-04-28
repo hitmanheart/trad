@@ -4672,13 +4672,12 @@ def _build_selector_quality_repair_report_inputs(
     retrain_max_date_yyyymmdd: str,
     paired_control_history_keep_runs: int,
     retrain_paired_control_run_id: str,
-    retrain_context: dict[str, Any],
+    retrain_context_parts: dict[str, Any],
 ) -> dict[str, Any]:
-    resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
-    resolved_feature_scope_experiment = dict(retrain_context.get("resolved_feature_scope_experiment") or {})
-    merged_feature_scope_spec = dict(retrain_context.get("merged_feature_scope_spec") or {})
-    effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
-    resolved_paired_control_role = str(retrain_context.get("resolved_paired_control_role") or "")
+    resolved_label_domain = retrain_context_parts["resolved_label_domain"]
+    resolved_feature_scope_experiment = retrain_context_parts["resolved_feature_scope_experiment"]
+    merged_feature_scope_spec = retrain_context_parts["merged_feature_scope_spec"]
+    effective_feature_scope_spec = retrain_context_parts["effective_feature_scope_spec"]
     return {
         "runtime_dir": runtime_dir.as_posix(),
         "model_dir": model_dir.as_posix(),
@@ -4697,10 +4696,25 @@ def _build_selector_quality_repair_report_inputs(
         "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
         **_build_selector_report_label_domain_input_fields(resolved_label_domain=resolved_label_domain),
         "retrain_paired_control_run_id": str(retrain_paired_control_run_id or ""),
-        "retrain_paired_control_role": resolved_paired_control_role,
+        "retrain_paired_control_role": str(retrain_context_parts["resolved_paired_control_role"]),
         "retrain_new_feature_coverage_gate_mode": str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
         "retrain_max_date_yyyymmdd": str(retrain_max_date_yyyymmdd or ""),
         "paired_control_history_keep_runs": int(paired_control_history_keep_runs),
+    }
+
+
+def _resolve_selector_quality_repair_retrain_context_parts(
+    retrain_context: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "resolved_label_domain": dict(retrain_context.get("resolved_label_domain") or {}),
+        "resolved_feature_scope_experiment": dict(
+            retrain_context.get("resolved_feature_scope_experiment") or {}
+        ),
+        "merged_feature_scope_spec": dict(retrain_context.get("merged_feature_scope_spec") or {}),
+        "effective_feature_scope_spec": dict(retrain_context.get("effective_feature_scope_spec") or {}),
+        "resolved_paired_control_role": str(retrain_context.get("resolved_paired_control_role") or ""),
+        "paired_control_plan": dict(retrain_context.get("paired_control_plan") or {}),
     }
 
 
@@ -4748,9 +4762,9 @@ def _build_selector_quality_repair_report_decision_context(
     runtime_dir: Path,
     as_of_date: str,
     retrain_paired_control_run_id: str,
-    retrain_context: dict[str, Any],
     retrain_exclude_feature_groups: list[str] | None,
     retrain_exclude_features: list[str] | None,
+    retrain_context_parts: dict[str, Any],
     refresh_result: dict[str, Any],
     retrain_result: dict[str, Any] | None,
     adopt_result: dict[str, Any] | None,
@@ -4760,11 +4774,11 @@ def _build_selector_quality_repair_report_decision_context(
     weak_traders: list[dict[str, Any]],
     group_candidates: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
-    resolved_feature_scope_experiment = dict(retrain_context.get("resolved_feature_scope_experiment") or {})
-    resolved_paired_control_role = str(retrain_context.get("resolved_paired_control_role") or "")
-    merged_feature_scope_spec = dict(retrain_context.get("merged_feature_scope_spec") or {})
-    effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
+    resolved_label_domain = retrain_context_parts["resolved_label_domain"]
+    resolved_feature_scope_experiment = retrain_context_parts["resolved_feature_scope_experiment"]
+    resolved_paired_control_role = str(retrain_context_parts["resolved_paired_control_role"])
+    merged_feature_scope_spec = retrain_context_parts["merged_feature_scope_spec"]
+    effective_feature_scope_spec = retrain_context_parts["effective_feature_scope_spec"]
     intervention_summary = _build_intervention_summary(
         profitability_gate=profitability_gate,
         weak_traders=weak_traders,
@@ -4774,7 +4788,7 @@ def _build_selector_quality_repair_report_decision_context(
         adopt_result=adopt_result,
     )
     return {
-        "paired_control_plan": dict(retrain_context.get("paired_control_plan") or {}),
+        "paired_control_plan": dict(retrain_context_parts["paired_control_plan"]),
         "intervention_summary": intervention_summary,
         "decision": _build_selector_quality_repair_decision(
             intervention_summary=intervention_summary,
@@ -5190,13 +5204,14 @@ def _build_selector_quality_repair_report(
     group_candidates: dict[str, list[dict[str, Any]]],
     profitability_gate: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    retrain_context_parts = _resolve_selector_quality_repair_retrain_context_parts(retrain_context)
     decision_context = _build_selector_quality_repair_report_decision_context(
         runtime_dir=runtime_dir,
         as_of_date=str(as_of_date),
         retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
-        retrain_context=retrain_context,
         retrain_exclude_feature_groups=retrain_exclude_feature_groups,
         retrain_exclude_features=retrain_exclude_features,
+        retrain_context_parts=retrain_context_parts,
         refresh_result=refresh_result,
         retrain_result=retrain_result,
         adopt_result=adopt_result,
@@ -5230,7 +5245,7 @@ def _build_selector_quality_repair_report(
         retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
         paired_control_history_keep_runs=int(paired_control_history_keep_runs),
         retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
-        retrain_context=retrain_context,
+        retrain_context_parts=retrain_context_parts,
     )
     return _build_selector_quality_repair_report_payload(
         run_id=run_id,

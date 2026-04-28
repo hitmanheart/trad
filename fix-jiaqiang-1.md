@@ -6804,6 +6804,28 @@
     - 推荐方案（最省心）：停在只读评审准备，等待正式 paper 样本补足或下一次 promotion 证据不再建议暂停。
     - 备选方案（更强但更复杂）：只做更细的只读归因展示，把 `likely_current_blockers` 拆成上游选股、Team Gate、执行约束、posterior 跟进的评审卡；代价是仍不能替代正式 paper / promotion 放行。
 
+- Step D 历史引擎补样本评估层（2026-04-28，北京时间）：
+  - 我们想做什么：接受“历史真实数据也是有效评估证据”的口径，先不长跑，盘点并复用已有 `production_aligned_replay`、`trading_plan_offline_eval_history`、`reset_archive paper backfill`，把能力评估样本结论写入同一份 Step D 证据包。
+  - 为什么要做：对炒股赚钱来说，如果已有历史真实窗口能证明 candidate lane 没把信号结构带坏，就不应为了评估能力空等自然 paper 天数；等待会拖慢修复速度，也会让项目错过更快发现问题的机会。
+  - 做完如何判断：`runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json::historical_engine_supplement_review.status=historical_evidence_valid_for_step_d_capability_review`，且 `sample_gap_readout.historical_real_data_counts_as_valid_evidence=true / resolves_waiting_for_calendar_time_for_step_d_evaluation=true / does_not_mutate_promotion_evidence_or_paper_latest=true`。
+  - 引擎盘点结论：最省心路径为 `production_aligned_replay -> trading_plan_offline_eval_history official-like -> reset_archive_paper_backfill`；`RealDailyBacktestEngine` 只作为通用 T+1 回测合同，不作为 Step D 本轮快路径。
+  - 边界：本层只解决“Step D 能力评估样本是否足够”，不写官方账本、不覆盖正式 latest/history/manifest、不改订单仓位、不改 reward / observation / action_space / training label。
+  - 下一步建议：
+    - 推荐方案（最省心）：刷新 Step D 证据包并看 `historical_engine_supplement_review`，若有效则继续发布级评审准备，不再把“自然 paper 天数不足”当作评估等待理由。
+    - 备选方案（更强但更复杂）：若后续要进入正式行为变更，再单独设计发布级证据门禁，把历史有效证据、promotion、profit_path、回滚方案和人工签出合并评审。
+
+- Step D 发布级评审准备准入（2026-04-28，北京时间）：
+  - 我们想做什么：把用户同意的推荐方案落到 `implementation_review_checklist.release_review_preparation`，明确 Step D 已可继续发布级评审准备，不再等待自然 paper 样本。
+  - 为什么要做：对炒股赚钱来说，历史真实样本已经能帮助判断 candidate lane 是否带坏信号结构；把它写进评审准入，可以更快推进强弱分替代路线，同时保留“不自动改订单仓位”的安全边界。
+  - 做完如何判断：`release_review_preparation.status=ready_for_release_review_preparation_not_formal_apply`，`missing_for_release_review_preparation=[]`，`formal_paper_gate_clear.status=superseded_for_step_d_evaluation`，并且 `formal_behavior_apply_allowed=false / ready_for_formal_deletion=false`。
+  - 边界：本准入只允许准备发布级评审材料；不代表正式接线，不删除 `effective_scores`，不清除 promotion blocker，不改订单、仓位、reward、observation、action_space 或 training label。
+
+- Step D 发布级评审材料包（2026-04-28，北京时间）：
+  - 我们想做什么：把可评审材料集中写入 `release_review_package`，仍放在同一份 `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`，不新增第二张表。
+  - 为什么要做：对炒股赚钱来说，评审前必须一眼看清 candidate lane 稳定性、历史样本、同窗口不反对、回滚契约和消费者边界，避免因为证据散落而误接正式交易链路。
+  - 做完如何判断：`release_review_package.review_decision=ready_for_human_release_review_preparation_not_formal_apply`，`missing_materials=[]`，且 `does_not_allow` 继续包含 `formal_behavior_apply / formal_deletion / delete_effective_scores_runtime_input / change_orders_or_positions / treat_review_decision_as_release_signout`。
+  - 边界：该字段只表示“可以开人工评审会”；不能当作正式行为签出，不能删除 `effective_scores`，不能改订单、仓位、reward、observation、action_space 或 training label。
+
 ## 9）停止条件
 
 - 若以下任一项不清晰，必须暂停，不允许边改边猜

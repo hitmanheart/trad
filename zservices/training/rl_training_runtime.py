@@ -5807,6 +5807,105 @@ def _apply_observation_profile_effective_metadata(
         meta.pop("observation_profile_ignored_compat_only_keys", None)
 
 
+def _initialize_fundamental_runtime(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+) -> tuple[bool, bool, Any | None, dict[str, Any] | None, str | None, str]:
+    enable_fundamental_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_fundamental", False)
+    )
+    fundamental_config = meta.get("fundamental_config")
+    fundamental_config = fundamental_config if isinstance(fundamental_config, dict) else None
+    (
+        enable_fundamental,
+        fundamental_analyzer,
+        fundamental_disabled_reason,
+        fundamental_resolution_mode,
+    ) = _resolve_optional_fundamental_analyzer(
+        enable_requested=bool(enable_fundamental_requested),
+        fundamental_analyzer=None,
+        fundamental_config=fundamental_config,
+    )
+    meta.setdefault(
+        "fundamental",
+        _build_fundamental_runtime_metadata(
+            enabled_requested=bool(enable_fundamental_requested),
+            enabled_effective=bool(enable_fundamental),
+            disabled_reason=fundamental_disabled_reason,
+            resolution_mode=fundamental_resolution_mode,
+        ),
+    )
+    return (
+        bool(enable_fundamental_requested),
+        bool(enable_fundamental),
+        fundamental_analyzer,
+        fundamental_config,
+        fundamental_disabled_reason,
+        str(fundamental_resolution_mode),
+    )
+
+
+def _initialize_cyq_feature_runtime(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+) -> tuple[bool, bool, Any | None, str | None]:
+    enable_cyq_features_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
+    )
+    enable_cyq_features, cyq_provider, cyq_disabled_reason = _init_cyq_feature_provider(
+        enabled_requested=bool(enable_cyq_features_requested),
+    )
+    meta.setdefault(
+        "cyq_features",
+        {
+            "enabled_requested": bool(enable_cyq_features_requested),
+            "enabled_effective": bool(enable_cyq_features),
+            "disabled_reason": cyq_disabled_reason,
+            "coverage": {},
+        },
+    )
+    return (
+        bool(enable_cyq_features_requested),
+        bool(enable_cyq_features),
+        cyq_provider,
+        cyq_disabled_reason,
+    )
+
+
+def _initialize_stock_behavior_feature_runtime(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+) -> tuple[bool, bool, Any | None, str | None]:
+    enable_stock_behavior_features_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_stock_behavior_features", False)
+    )
+    (
+        enable_stock_behavior_features,
+        stock_behavior_provider,
+        stock_behavior_disabled_reason,
+    ) = _init_stock_behavior_feature_provider(
+        enabled_requested=bool(enable_stock_behavior_features_requested),
+    )
+    meta.setdefault(
+        "stock_behavior_features",
+        {
+            "enabled_requested": bool(enable_stock_behavior_features_requested),
+            "enabled_effective": bool(enable_stock_behavior_features),
+            "disabled_reason": stock_behavior_disabled_reason,
+            "coverage": {},
+        },
+    )
+    return (
+        bool(enable_stock_behavior_features_requested),
+        bool(enable_stock_behavior_features),
+        stock_behavior_provider,
+        stock_behavior_disabled_reason,
+    )
+
+
 @dataclass
 class TraderRLTrainingRunManifest:
     run_id: str
@@ -5874,37 +5973,14 @@ def run_scheduled_trader_rl_training_job(
     disable_dynamic_risk_scaling = bool(meta.get("disable_dynamic_risk_scaling", False))
     # Persist effective training-env toggle for replayability (facts-only).
     meta.setdefault("disable_dynamic_risk_scaling", bool(disable_dynamic_risk_scaling))
-    # Fundamental feature flag (训练域可选):
-    # - Default OFF for manual runs to keep minimal verification loop stable.
-    # - Schedules may explicitly enable it; in that case we must keep warm-start + RL env aligned
-    #   on observation dim (fail-closed when analyzer init fails).
-    enable_fundamental_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_fundamental", False)
-    )
-    enable_fundamental = bool(enable_fundamental_requested)
-    fundamental_config = meta.get("fundamental_config")
-    fundamental_config = fundamental_config if isinstance(fundamental_config, dict) else None
     (
+        enable_fundamental_requested,
         enable_fundamental,
         fundamental_analyzer,
+        fundamental_config,
         fundamental_disabled_reason,
         fundamental_resolution_mode,
-    ) = _resolve_optional_fundamental_analyzer(
-        enable_requested=bool(enable_fundamental),
-        fundamental_analyzer=None,
-        fundamental_config=fundamental_config,
-    )
-
-    # Persist the effective fundamental toggle into metadata for replayability (facts-only).
-    meta.setdefault(
-        "fundamental",
-        _build_fundamental_runtime_metadata(
-            enabled_requested=bool(enable_fundamental_requested),
-            enabled_effective=bool(enable_fundamental),
-            disabled_reason=fundamental_disabled_reason,
-            resolution_mode=fundamental_resolution_mode,
-        ),
-    )
+    ) = _initialize_fundamental_runtime(meta=meta, observation_profile_diag=observation_profile_diag)
 
     # ── Sector features (SSOT: ths_member + ths_daily) ──
     # 业务语义：训练默认启用板块特征；Env 不负责读盘/下载，上游把列合并进 OHLCV DataFrame。
@@ -5917,43 +5993,25 @@ def run_scheduled_trader_rl_training_job(
     sector_provider = sector_runtime.get("sector_provider")
 
     # ── CYQ features (SSOT: cyq_perf) ──
-    enable_cyq_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
-    )
-    enable_cyq_features, cyq_provider, cyq_disabled_reason = _init_cyq_feature_provider(
-        enabled_requested=bool(enable_cyq_features_requested),
-    )
-
-    meta.setdefault(
-        "cyq_features",
-        {
-            "enabled_requested": bool(enable_cyq_features_requested),
-            "enabled_effective": bool(enable_cyq_features),
-            "disabled_reason": cyq_disabled_reason,
-            "coverage": {},
-        },
+    (
+        enable_cyq_features_requested,
+        enable_cyq_features,
+        cyq_provider,
+        cyq_disabled_reason,
+    ) = _initialize_cyq_feature_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
     )
 
     # ── Stock behavior features (SSOT: derived/stock_behavior) ──
-    enable_stock_behavior_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_stock_behavior_features", False)
-    )
     (
+        enable_stock_behavior_features_requested,
         enable_stock_behavior_features,
         stock_behavior_provider,
         stock_behavior_disabled_reason,
-    ) = _init_stock_behavior_feature_provider(
-        enabled_requested=bool(enable_stock_behavior_features_requested),
-    )
-
-    meta.setdefault(
-        "stock_behavior_features",
-        {
-            "enabled_requested": bool(enable_stock_behavior_features_requested),
-            "enabled_effective": bool(enable_stock_behavior_features),
-            "disabled_reason": stock_behavior_disabled_reason,
-            "coverage": {},
-        },
+    ) = _initialize_stock_behavior_feature_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
     )
 
     # ── Market environment features (SSOT: local index_daily + MarketEnvJudgeService index-only facts) ──

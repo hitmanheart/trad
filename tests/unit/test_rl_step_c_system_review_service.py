@@ -9,15 +9,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from zservices.preflight.rl_step_c_system_review_service import (
-    generate_rl_step_c_system_review,
+from tools.diagnostics.build_rl_step_d_candidate_lane_evidence import (
+    build_rl_step_d_candidate_lane_evidence,
 )
+from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
 from zservices.preflight.formal_evidence_summary_service import (
     build_rl_step_c_next_apply_candidate_summary,
 )
-from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
-from tools.diagnostics.build_rl_step_d_candidate_lane_evidence import (
-    build_rl_step_d_candidate_lane_evidence,
+from zservices.preflight.rl_step_c_system_review_service import (
+    generate_rl_step_c_system_review,
 )
 
 
@@ -454,6 +454,24 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
         {"window_end": "2026-04-27", "results": {"stable__20": {"ok": True}}},
     )
     _write_json(
+        runtime_root / "trading_plan_offline_eval_history" / "2026-03-20_demo_trading_plan_offline_eval.json",
+        {
+            "window_end": "2026-03-20",
+            "inputs": {"plan_root": "reports/trader_plans"},
+            "results": {"stable__20": {"ok": True}},
+        },
+    )
+    _write_json(
+        runtime_root / "trading_plan_offline_eval_history" / "2026-04-10_reset_trading_plan_offline_eval.json",
+        {
+            "window_end": "2026-04-10",
+            "inputs": {
+                "plan_root": "runtime_data/reset_archives/trading_reset_demo/reports__trader_plans",
+            },
+            "results": {"stable__20": {"ok": True}},
+        },
+    )
+    _write_json(
         runtime_root / "promotion_evidence_last.json",
         {
             "recommendation": {
@@ -590,14 +608,29 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert checklist["new_table_required"] is False
     assert checklist["recommended_container"] == "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json"
     assert checklist["formal_release_ready"] is False
-    assert "formal_paper_gate_clear" in checklist["missing_for_formal_implementation"]
+    release_prep = checklist["release_review_preparation"]
+    assert release_prep["status"] == "ready_for_release_review_preparation_not_formal_apply"
+    assert release_prep["ready"] is True
+    assert release_prep["historical_sample_gap_clear_for_evaluation"] is True
+    assert release_prep["same_window_non_objection_visible"] is True
+    assert release_prep["formal_behavior_apply_allowed"] is False
+    assert release_prep["ready_for_formal_deletion"] is False
+    checks = {row["id"]: row for row in checklist["checks"]}
+    assert checks["formal_paper_gate_clear"]["status"] == "superseded_for_step_d_evaluation"
+    assert checks["historical_engine_supplement_valid"]["status"] == "pass"
+    assert checks["same_window_non_objection_visible"]["status"] == "pass"
+    assert "formal_paper_gate_clear" not in checklist["missing_for_formal_implementation"]
     assert "promotion_evidence_allows_release" in checklist["missing_for_formal_implementation"]
     assert "formal_behavior_apply_signed_out" in checklist["missing_for_formal_implementation"]
     assert "ready_for_formal_deletion_signed_out" in checklist["missing_for_formal_implementation"]
+    assert checklist["missing_for_release_review_preparation"] == []
     gap_plan = {row["id"]: row for row in checklist["gap_resolution_plan"]}
-    assert gap_plan["formal_paper_gate_clear"]["can_use_research_backfill"] is False
+    assert gap_plan["formal_paper_gate_clear"]["can_use_historical_engine_supplement"] is True
     assert gap_plan["formal_paper_gate_clear"]["can_continue_development"] is True
-    assert gap_plan["formal_paper_gate_clear"]["recommended_next_action"] == "wait_for_or_accumulate_reset_epoch_formal_paper_days"
+    assert (
+        gap_plan["formal_paper_gate_clear"]["recommended_next_action"]
+        == "use_historical_real_data_for_step_d_evaluation_no_calendar_wait"
+    )
     assert gap_plan["promotion_evidence_allows_release"]["recommended_next_action"] == "keep_readonly_development_until_promotion_recommendation_stops_pausing"
     assert gap_plan["formal_behavior_apply_signed_out"]["recommended_next_action"] == "do_not_sign_out_until_formal_money_evidence_allows_release"
     assert gap_plan["ready_for_formal_deletion_signed_out"]["recommended_next_action"] == "keep_effective_scores_formal_input_and_prepare_rollback_contract_only"
@@ -607,6 +640,8 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert continue_items["prepare_rollback_contract"]["writes_formal_latest"] is False
     assert continue_items["document_consumer_boundaries"]["status"] == "allowed"
     assert continue_items["readonly_profit_blocker_attribution"]["status"] == "allowed"
+    assert continue_items["prepare_release_review_package"]["status"] == "allowed"
+    assert continue_items["prepare_release_review_package"]["writes_formal_latest"] is False
     assert "tries_to_delete_effective_scores" in checklist["readonly_development_stop_conditions"]
     assert "tries_to_create_second_step_d_table" in checklist["readonly_development_stop_conditions"]
     assert "create_second_step_d_table" in checklist["does_not_allow"]
@@ -652,6 +687,34 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert same_window["readout"]["supports_step_d_review_preparation"] is True
     assert same_window["readout"]["clears_formal_release"] is False
     assert "clear_promotion_or_paper_blocker" in same_window["does_not_allow"]
+    historical_supplement = payload["historical_engine_supplement_review"]
+    assert historical_supplement["status"] == "historical_evidence_valid_for_step_d_capability_review"
+    assert historical_supplement["read_only"] is True
+    assert historical_supplement["selected_fast_path"]["long_run_required_now"] is False
+    assert historical_supplement["production_aligned_replay"]["available_reports"] == 1
+    assert historical_supplement["production_aligned_replay"]["errors_total"] == 0
+    assert historical_supplement["offline_eval_history"]["official_like_reports_total"] == 2
+    assert historical_supplement["reset_archive_paper_backfill"]["available"] is True
+    assert historical_supplement["sample_gap_readout"]["historical_real_data_counts_as_valid_evidence"] is True
+    assert historical_supplement["sample_gap_readout"]["resolves_waiting_for_calendar_time_for_step_d_evaluation"] is True
+    assert historical_supplement["sample_gap_readout"]["does_not_mutate_promotion_evidence_or_paper_latest"] is True
+    assert "production_aligned_replay" in historical_supplement["sample_gap_readout"]["valid_sources"]
+    assert "change_orders_or_positions" in historical_supplement["does_not_allow"]
+    review_package = payload["release_review_package"]
+    assert review_package["status"] == "ready"
+    assert review_package["review_decision"] == "ready_for_human_release_review_preparation_not_formal_apply"
+    assert review_package["new_table_required"] is False
+    assert review_package["container"] == "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json"
+    assert review_package["missing_materials"] == []
+    package_materials = {row["id"]: row for row in review_package["required_materials"]}
+    assert package_materials["candidate_lane_evidence"]["status"] == "pass"
+    assert package_materials["historical_engine_supplement"]["status"] == "pass"
+    assert package_materials["same_window_non_objection"]["status"] == "pass"
+    assert package_materials["rollback_contract"]["status"] == "pass"
+    assert package_materials["consumer_boundary"]["status"] == "pass"
+    assert "formal_behavior_apply" in review_package["does_not_allow"]
+    assert "treat_review_decision_as_release_signout" in review_package["does_not_allow"]
+    assert "formal_behavior_apply_signed_out" in review_package["formal_apply_missing_signouts"]
     assert "formal_deletion" in payload["does_not_allow"]
     assert "change_orders_or_positions" in payload["does_not_allow"]
     assert (runtime_root / "tmp" / "rl_step_d_candidate_lane_evidence_last.json").exists()
