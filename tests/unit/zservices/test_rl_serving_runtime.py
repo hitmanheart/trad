@@ -27,11 +27,10 @@ def _build_price_df(close_values: list[float]) -> pd.DataFrame:
 
 
 def test_rl_serving_formal_entry_signature_excludes_final_decision_fields() -> None:
-    from zservices.training import rl_serving_runtime as runtime_mod
-    from zservices.training import rl_serving_runtime_observation as observation_mod
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_trader_rl_serving as serving_mod,
     )
+    from zservices.training import rl_serving_runtime as runtime_mod, rl_serving_runtime_observation as observation_mod
 
     runtime_params = set(inspect.signature(runtime_mod.predict_trader_rl_target_rows).parameters.keys())
     observation_params = set(inspect.signature(observation_mod.build_live_seat_runtime_state).parameters.keys())
@@ -1061,6 +1060,51 @@ def test_effective_scores_rank_based_shadow_summary_uses_ranked_order(monkeypatc
     assert summary["local_shadow_passed"] is True
     assert int(summary["unexpected_difference_symbol_count"]) == 0
     assert str(summary["attribution_hint"]) == "effective_scores_replaced_by_rank_based_effective_score_v1"
+
+
+def test_effective_scores_rank_based_candidate_adapter_keeps_retained_rl_inputs_review() -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    payload = mod.build_effective_scores_rank_based_candidate_adapter_payload(
+        ranked_symbols=["AAA.SZ", "BBB.SZ", "AAA.SZ", ""],
+        current_effective_scores={"AAA.SZ": 0.2, "CCC.SZ": 0.8},
+    )
+
+    assert payload["status"] == "ready_readonly_candidate_adapter_payload"
+    assert payload["replacement_policy"] == "rank_based_effective_score_v1"
+    assert payload["formal_apply_allowed"] is False
+    assert payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
+    assert payload["candidate_symbols_missing_current_effective_scores"] == ["BBB.SZ"]
+    assert payload["current_effective_scores_missing_candidate_symbols"] == ["CCC.SZ"]
+    input_review = payload["input_retention_review"]
+    assert input_review["do_not_delete_inputs_by_migrated_responsibility_name_only"] is True
+    assert input_review["current_effective_scores_retained_for_baseline_and_output_trace"] is True
+    assert input_review["ranked_symbols_required_for_candidate_generation"] is True
+    assert input_review["portfolio_context_still_required_for_retained_rl_position_responsibility"] is True
+    assert input_review["owned_symbol_positions_still_required_for_retained_rl_position_responsibility"] is True
+    assert input_review["symbol_to_df_still_required_for_retained_rl_observation_responsibility"] is True
+    output_review = payload["migrated_responsibility_output_to_rl_review"]
+    assert output_review["candidate_output_available_to_rl_as"] == "candidate_effective_scores"
+    assert output_review["current_allowed_mode"] == "shadow_diagnostics_only"
+    assert output_review["does_not_change_observation_reward_action_space_or_training_label"] is True
+    assert "effective_selection_score" in payload["allowed_output_delta_fields"]
+    assert "target_position" in payload["forbidden_output_delta_fields"]
+    assert "delete_retained_rl_inputs_without_dependency_review" in payload["does_not_allow"]
+
+
+def test_effective_scores_rank_based_candidate_adapter_blocks_formal_apply_request() -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    payload = mod.build_effective_scores_rank_based_candidate_adapter_payload(
+        ranked_symbols=["AAA.SZ"],
+        current_effective_scores={"AAA.SZ": 0.2},
+        formal_apply_requested=True,
+    )
+
+    assert payload["status"] == "blocked_formal_apply_not_supported_by_adapter_preview"
+    assert payload["formal_apply_requested"] is True
+    assert payload["formal_apply_allowed"] is False
+    assert "wire_effective_scores_rank_based_into_formal_rl_serving" in payload["does_not_allow"]
 
 
 def test_ranked_symbols_shadow_summary_uses_deterministic_shadow_order(monkeypatch) -> None:

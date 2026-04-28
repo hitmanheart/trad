@@ -6445,6 +6445,130 @@ def _build_nonnull_coverage_payload(
     return payload
 
 
+def _attach_sector_features_to_fine_map(
+    *,
+    fine_map: dict[str, pd.DataFrame],
+    sector_provider: Any,
+    as_of_date: str,
+    meta: dict[str, Any],
+) -> dict[str, pd.DataFrame]:
+    end_s = str(as_of_date or "").replace("-", "")
+    if not (len(end_s) == 8 and end_s.isdigit()):
+        end_s = str(meta.get("sector_features", {}).get("coverage", {}).get("range_end") or "")
+    if not (len(end_s) == 8 and end_s.isdigit()):
+        end_s = pd.Timestamp(max(df.index.max() for df in fine_map.values())).strftime("%Y%m%d")
+    for sym, df in list(fine_map.items()):
+        fine_map[sym] = sector_provider.attach_sector_features_to_stock_df(
+            stock_df=df,
+            con_code=str(sym),
+            member_date=end_s,
+        )
+    return fine_map
+
+
+def _attach_cyq_features_to_fine_map(
+    *,
+    fine_map: dict[str, pd.DataFrame],
+    cyq_provider: Any,
+) -> dict[str, pd.DataFrame]:
+    for sym, df in list(fine_map.items()):
+        fine_map[sym] = cyq_provider.attach_cyq_features_to_stock_df(stock_df=df, symbol=str(sym))
+    return fine_map
+
+
+def _resolve_fine_market_env_feature_frame(
+    *,
+    fine_map: dict[str, pd.DataFrame],
+    broad_market_env_frame: pd.DataFrame | None,
+    market_env_data_manager: Any,
+    market_env_service: Any,
+    market_env_index_symbol: str,
+    market_env_lookback_days: int,
+) -> tuple[pd.DataFrame | None, dict[str, Any]]:
+    fine_frame = broad_market_env_frame
+    fine_frame_diag: dict[str, Any] = {"reused_broad_frame": False}
+    valid_fine_frames = [df for df in fine_map.values() if isinstance(df, pd.DataFrame) and not df.empty]
+    fine_min_dt = (
+        min(pd.Timestamp(df.index.min()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
+        if valid_fine_frames
+        else None
+    )
+    fine_max_dt = (
+        max(pd.Timestamp(df.index.max()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
+        if valid_fine_frames
+        else None
+    )
+    if (
+        fine_frame is not None
+        and not fine_frame.empty
+        and fine_min_dt is not None
+        and fine_max_dt is not None
+        and pd.Timestamp(fine_frame.index.min()).normalize() <= fine_min_dt
+        and pd.Timestamp(fine_frame.index.max()).normalize() >= fine_max_dt
+    ):
+        fine_frame_diag["reused_broad_frame"] = True
+        return fine_frame, fine_frame_diag
+    return _build_market_env_feature_frame_for_symbol_map(
+        symbol_map=fine_map,
+        data_manager=market_env_data_manager,
+        market_env_service=market_env_service,
+        index_symbol=str(market_env_index_symbol),
+        lookback_days=int(market_env_lookback_days),
+    )
+
+
+def _build_quality_gate_payload(
+    *,
+    eval_metrics: dict[str, Any],
+    min_profitability: float,
+    min_win_rate: float,
+) -> tuple[bool, list[str], dict[str, Any]]:
+    profitability_mean = float(eval_metrics.get("profitability_mean") or 0)
+    win_rate_mean = float(eval_metrics.get("win_rate_mean") or 0)
+    quality_reasons: list[str] = []
+    if profitability_mean < float(min_profitability):
+        quality_reasons.append("profitability_below_min")
+    if win_rate_mean < float(min_win_rate):
+        quality_reasons.append("win_rate_below_min")
+    quality_passed = profitability_mean >= float(min_profitability) and win_rate_mean >= float(min_win_rate)
+    positive_day_rate_mean = float(
+        eval_metrics.get("positive_day_rate_mean")
+        if eval_metrics.get("positive_day_rate_mean") is not None
+        else win_rate_mean
+    )
+    trade_win_rate_mean = float(eval_metrics.get("trade_win_rate_mean") or 0.0)
+    return quality_passed, quality_reasons, {
+        "passed": bool(quality_passed),
+        "reasons": list(quality_reasons),
+        "profitability_mean": float(profitability_mean),
+        "win_rate_mean": float(win_rate_mean),
+        "win_rate_metric_name": "positive_day_rate",
+        "positive_day_rate_mean": float(positive_day_rate_mean),
+        "trade_win_rate_mean": float(trade_win_rate_mean),
+        "thresholds": {
+            "min_profitability": float(min_profitability),
+            "min_win_rate": float(min_win_rate),
+        },
+    }
+
+
+def _build_sector_evidence_gate_payload(*, meta: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
+    sector_cov = (meta.get("sector_features") or {}).get("coverage") if isinstance(meta.get("sector_features"), dict) else {}
+    sector_cov = sector_cov if isinstance(sector_cov, dict) else {}
+    member_snapshot_fallback_used = bool(sector_cov.get("member_snapshot_fallback_used", False))
+    member_snapshot_earliest_anchor_used = bool(sector_cov.get("member_snapshot_earliest_anchor_used", False))
+    evidence_reasons: list[str] = []
+    if member_snapshot_fallback_used:
+        evidence_reasons.append("sector_member_snapshot_fallback_used")
+    if member_snapshot_earliest_anchor_used:
+        evidence_reasons.append("sector_member_snapshot_earliest_anchor_used")
+    return {
+        "facts_only": True,
+        "passed": (not evidence_reasons),
+        "reasons": list(evidence_reasons),
+    }, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used
+
+
 def _build_training_runtime_progress_helpers(
     *,
     meta: dict[str, Any],
@@ -7178,49 +7302,24 @@ def run_scheduled_trader_rl_training_job(
             fine_map = dict(broad_map)
             fine_stats = dict(broad_stats)
 
-    if selection_mode != "reused_artifact" and enable_sector_features and sector_provider is not None and fine_map:
+    if enable_sector_features and sector_provider is not None and fine_map:
         fine_sector_started = time.perf_counter()
         try:
-            end_s = str(as_of_date or "").replace("-", "")
-            if not (len(end_s) == 8 and end_s.isdigit()):
-                end_s = str(meta.get("sector_features", {}).get("coverage", {}).get("range_end") or "")
-            if not (len(end_s) == 8 and end_s.isdigit()):
-                end_s = pd.Timestamp(max(df.index.max() for df in fine_map.values())).strftime("%Y%m%d")
-            for sym, df in list(fine_map.items()):
-                fine_map[sym] = sector_provider.attach_sector_features_to_stock_df(stock_df=df, con_code=str(sym), member_date=end_s)
-        except Exception:
-            pass
-        finally:
-            _record_timing("fine_sector_attach", fine_sector_started, selection_mode=str(selection_mode), rows=int(sum(len(df) for df in fine_map.values())))
-    elif selection_mode == "reused_artifact" and enable_sector_features and sector_provider is not None and fine_map:
-        fine_sector_started = time.perf_counter()
-        try:
-            end_s = str(as_of_date or "").replace("-", "")
-            if not (len(end_s) == 8 and end_s.isdigit()):
-                end_s = str(meta.get("sector_features", {}).get("coverage", {}).get("range_end") or "")
-            if not (len(end_s) == 8 and end_s.isdigit()):
-                end_s = pd.Timestamp(max(df.index.max() for df in fine_map.values())).strftime("%Y%m%d")
-            for sym, df in list(fine_map.items()):
-                fine_map[sym] = sector_provider.attach_sector_features_to_stock_df(stock_df=df, con_code=str(sym), member_date=end_s)
+            fine_map = _attach_sector_features_to_fine_map(
+                fine_map=fine_map,
+                sector_provider=sector_provider,
+                as_of_date=as_of_date,
+                meta=meta,
+            )
         except Exception:
             pass
         finally:
             _record_timing("fine_sector_attach", fine_sector_started, selection_mode=str(selection_mode), rows=int(sum(len(df) for df in fine_map.values())))
 
-    if selection_mode != "reused_artifact" and enable_cyq_features and cyq_provider is not None and fine_map:
+    if enable_cyq_features and cyq_provider is not None and fine_map:
         fine_cyq_started = time.perf_counter()
         try:
-            for sym, df in list(fine_map.items()):
-                fine_map[sym] = cyq_provider.attach_cyq_features_to_stock_df(stock_df=df, symbol=str(sym))
-        except Exception:
-            pass
-        finally:
-            _record_timing("fine_cyq_attach", fine_cyq_started, selection_mode=str(selection_mode), rows=int(sum(len(df) for df in fine_map.values())))
-    elif selection_mode == "reused_artifact" and enable_cyq_features and cyq_provider is not None and fine_map:
-        fine_cyq_started = time.perf_counter()
-        try:
-            for sym, df in list(fine_map.items()):
-                fine_map[sym] = cyq_provider.attach_cyq_features_to_stock_df(stock_df=df, symbol=str(sym))
+            fine_map = _attach_cyq_features_to_fine_map(fine_map=fine_map, cyq_provider=cyq_provider)
         except Exception:
             pass
         finally:
@@ -7229,38 +7328,14 @@ def run_scheduled_trader_rl_training_job(
     if enable_market_env_features and market_env_service is not None and market_env_data_manager is not None and fine_map:
         fine_market_env_started = time.perf_counter()
         try:
-            fine_frame = market_env_feature_frame
-            fine_frame_diag: dict[str, Any] = {"reused_broad_frame": False}
-            valid_fine_frames = [
-                df for df in fine_map.values() if isinstance(df, pd.DataFrame) and not df.empty
-            ]
-            fine_min_dt = (
-                min(pd.Timestamp(df.index.min()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
-                if valid_fine_frames
-                else None
+            fine_frame, fine_frame_diag = _resolve_fine_market_env_feature_frame(
+                fine_map=fine_map,
+                broad_market_env_frame=market_env_feature_frame,
+                market_env_data_manager=market_env_data_manager,
+                market_env_service=market_env_service,
+                market_env_index_symbol=str(market_env_index_symbol),
+                market_env_lookback_days=int(market_env_lookback_days),
             )
-            fine_max_dt = (
-                max(pd.Timestamp(df.index.max()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
-                if valid_fine_frames
-                else None
-            )
-            if (
-                fine_frame is not None
-                and not fine_frame.empty
-                and fine_min_dt is not None
-                and fine_max_dt is not None
-                and pd.Timestamp(fine_frame.index.min()).normalize() <= fine_min_dt
-                and pd.Timestamp(fine_frame.index.max()).normalize() >= fine_max_dt
-            ):
-                fine_frame_diag["reused_broad_frame"] = True
-            else:
-                fine_frame, fine_frame_diag = _build_market_env_feature_frame_for_symbol_map(
-                    symbol_map=fine_map,
-                    data_manager=market_env_data_manager,
-                    market_env_service=market_env_service,
-                    index_symbol=str(market_env_index_symbol),
-                    lookback_days=int(market_env_lookback_days),
-                )
             if fine_frame is None or fine_frame.empty:
                 raise RuntimeError(str(fine_frame_diag.get("reason") or "fine_market_env_feature_frame_empty"))
             fine_map, fine_attach_diag = _attach_market_env_feature_frame_to_symbol_map(
@@ -9280,32 +9355,18 @@ def run_scheduled_trader_rl_training_job(
         # ── Quality gate ──────────────────────────────────────────────
         _MIN_PROFITABILITY = 0.001  # 至少 0.1% 收益
         _MIN_WIN_RATE = 0.01  # 至少 1% 胜率
-        _prof = float(eval_metrics.get("profitability_mean") or 0)
-        _wr = float(eval_metrics.get("win_rate_mean") or 0)
-        quality_reasons: list[str] = []
-        if _prof < _MIN_PROFITABILITY:
-            quality_reasons.append("profitability_below_min")
-        if _wr < _MIN_WIN_RATE:
-            quality_reasons.append("win_rate_below_min")
-        quality_passed = _prof >= _MIN_PROFITABILITY and _wr >= _MIN_WIN_RATE
+        quality_passed, quality_reasons, quality_gate_payload = _build_quality_gate_payload(
+            eval_metrics=eval_metrics,
+            min_profitability=_MIN_PROFITABILITY,
+            min_win_rate=_MIN_WIN_RATE,
+        )
 
         # ── Evidence/data-vintage gate (facts-only; does NOT change training semantics) ──
         # Rationale (人话): THS_MEMBER 常见只有“最新快照”。当发生 fallback 时，板块成分口径是近似的，
         # 可能引入“未来成分泄漏到过去”的评估偏差。因此我们必须把该事实写入证据，并默认不作为晋升证据。
-        _sector_cov = (meta.get("sector_features") or {}).get("coverage") if isinstance(meta.get("sector_features"), dict) else {}
-        _sector_cov = _sector_cov if isinstance(_sector_cov, dict) else {}
-        member_snapshot_fallback_used = bool(_sector_cov.get("member_snapshot_fallback_used", False))
-        member_snapshot_earliest_anchor_used = bool(_sector_cov.get("member_snapshot_earliest_anchor_used", False))
-        evidence_reasons: list[str] = []
-        if member_snapshot_fallback_used:
-            evidence_reasons.append("sector_member_snapshot_fallback_used")
-        if member_snapshot_earliest_anchor_used:
-            evidence_reasons.append("sector_member_snapshot_earliest_anchor_used")
-        evidence_gate = {
-            "facts_only": True,
-            "passed": (not evidence_reasons),
-            "reasons": list(evidence_reasons),
-        }
+        evidence_gate, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used = _build_sector_evidence_gate_payload(
+            meta=meta,
+        )
         if member_snapshot_fallback_used:
             logger.warning(
                 "板块成分口径发生 fallback（member_snapshot_fallback_used=true）："
@@ -9322,29 +9383,9 @@ def run_scheduled_trader_rl_training_job(
             logger.warning(
                 "模型质量门禁未通过 (profitability=%.6f, win_rate=%.6f)，"
                 "模型仍保存但标记为 staging，不会被 Expert 加载",
-                _prof,
-                _wr,
+                float(quality_gate_payload.get("profitability_mean") or 0.0),
+                float(quality_gate_payload.get("win_rate_mean") or 0.0),
             )
-
-        positive_day_rate_mean = float(
-            eval_metrics.get("positive_day_rate_mean")
-            if eval_metrics.get("positive_day_rate_mean") is not None
-            else _wr
-        )
-        trade_win_rate_mean = float(eval_metrics.get("trade_win_rate_mean") or 0.0)
-        quality_gate_payload = {
-            "passed": quality_passed,
-            "reasons": list(quality_reasons),
-            "profitability_mean": _prof,
-            "win_rate_mean": _wr,
-            "win_rate_metric_name": "positive_day_rate",
-            "positive_day_rate_mean": positive_day_rate_mean,
-            "trade_win_rate_mean": trade_win_rate_mean,
-            "thresholds": {
-                "min_profitability": _MIN_PROFITABILITY,
-                "min_win_rate": _MIN_WIN_RATE,
-            },
-        }
 
         model_key = f"trader_rl_{tt}_{as_of_date}_{run_id}"
         challenger_compare_summary = _build_eval_compare_summary(

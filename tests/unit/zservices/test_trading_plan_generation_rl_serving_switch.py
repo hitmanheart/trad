@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import importlib
 import json
-from pathlib import Path
 
 import pandas as pd
 
@@ -633,6 +632,130 @@ def test_trader_rl_serving_can_attach_rank_based_effective_scores_shadow_summary
     assert str(top_level.get("field_under_test") or "") == "effective_scores"
     assert str(top_level.get("effective_scores_replacement_policy") or "") == "rank_based_effective_score_v1"
     assert str(nested.get("shadow_effective_scores_source") or "") == "rank_based_effective_score_v1"
+
+
+def test_rank_based_effective_scores_shadow_does_not_change_formal_rl_serving_output(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+    captured: dict[str, object] = {}
+
+    def _predict(**kwargs):
+        formal_effective_scores = dict(kwargs.get("effective_scores") or {})
+        captured["formal_effective_scores"] = dict(formal_effective_scores)
+        return {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "raw_strength": float(formal_effective_scores.get("AAA.SZ", 0.0)),
+                    "confidence": 0.7,
+                    "effective_selection_score": float(formal_effective_scores.get("AAA.SZ", 0.0)),
+                    "selection_score_raw": 0.2,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.6,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "demo",
+                    "training_run_id": "rl_demo_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "training_run_id": "rl_demo_001",
+                "manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "rl_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "artifact_id": "artifact-demo-001",
+                "rl_artifact_id": "artifact-demo-001",
+                "signature_summary": {},
+                "rl_signature_summary": {},
+            },
+        }
+
+    def _shadow_summary(**kwargs):
+        captured["shadow_builder_effective_scores"] = dict(kwargs.get("effective_scores") or {})
+        captured["shadow_builder_baseline"] = dict(kwargs.get("baseline_result") or {})
+        return {
+            "status": "ready",
+            "field_under_test": "effective_scores",
+            "local_shadow_passed": True,
+            "effective_scores_replacement_policy": "rank_based_effective_score_v1",
+            "shadow_effective_scores_source": "rank_based_effective_score_v1",
+        }
+
+    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _predict)
+    monkeypatch.setattr(rl_mod, "build_effective_scores_rank_based_shadow_summary", _shadow_summary)
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+        rl_serving_readonly_candidate_shadow_field = "effective_scores_rank_based"
+
+    signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ", "BBB.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2, "BBB.SZ": 0.9},
+        effective_scores={"AAA.SZ": 0.2, "BBB.SZ": 0.9},
+        symbol_to_df={"AAA.SZ": _build_df(), "BBB.SZ": _build_df()},
+        portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        owned_symbol_positions={},
+    )
+
+    assert captured["formal_effective_scores"] == {"AAA.SZ": 0.2, "BBB.SZ": 0.9}
+    assert captured["shadow_builder_effective_scores"] == {"AAA.SZ": 0.2, "BBB.SZ": 0.9}
+    baseline_rows = list(dict(captured["shadow_builder_baseline"]).get("rows") or [])
+    assert float(baseline_rows[0]["effective_selection_score"]) == 0.2
+    assert float(signals["AAA.SZ"]["effective_selection_score"]) == 0.2
+    assert float(signals["AAA.SZ"]["raw_strength"]) == 0.2
+    assert "rl_step_c_shadow_summary" in diag
+    adapter_payload = diag.get("rl_candidate_adapter_payload") if isinstance(diag.get("rl_candidate_adapter_payload"), dict) else {}
+    nested_adapter_payload = (
+        (diag.get("rl_serving_summary") or {}).get("effective_scores_rank_based_candidate_adapter_payload")
+        if isinstance((diag.get("rl_serving_summary") or {}).get("effective_scores_rank_based_candidate_adapter_payload"), dict)
+        else {}
+    )
+    assert adapter_payload["status"] == "ready_readonly_candidate_adapter_payload"
+    assert adapter_payload["formal_apply_allowed"] is False
+    assert adapter_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
+    assert nested_adapter_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
+    pollution_check = (
+        diag.get("candidate_adapter_signal_pollution_check")
+        if isinstance(diag.get("candidate_adapter_signal_pollution_check"), dict)
+        else {}
+    )
+    nested_pollution_check = (
+        (diag.get("rl_serving_summary") or {}).get("candidate_adapter_signal_pollution_check")
+        if isinstance((diag.get("rl_serving_summary") or {}).get("candidate_adapter_signal_pollution_check"), dict)
+        else {}
+    )
+    assert pollution_check["status"] == "pass"
+    assert pollution_check["diagnostics_only"] is True
+    assert pollution_check["polluted_symbols"] == []
+    assert nested_pollution_check["status"] == "pass"
+    assert adapter_payload["signal_pollution_check"]["status"] == "pass"
+    assert "candidate_effective_scores" not in signals["AAA.SZ"]
+    assert "rl_candidate_adapter_payload" not in signals["AAA.SZ"]
+    assert float(signals["AAA.SZ"]["effective_selection_score"]) != float(
+        adapter_payload["candidate_effective_scores"]["AAA.SZ"]
+    )
+    assert float(signals["AAA.SZ"]["target_position"]) == 0.05
+    assert signals["AAA.SZ"]["signal_action"] == "buy"
+    assert signals["AAA.SZ"]["seat_action_mode"] == "active_buy"
 
 
 def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monkeypatch) -> None:

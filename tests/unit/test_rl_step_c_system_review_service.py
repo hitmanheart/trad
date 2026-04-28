@@ -895,6 +895,28 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert ai_prep["next_minimal_slice"]["can_edit_formal_wiring_now"] is False
     assert ai_prep["next_minimal_slice"]["can_delete_effective_scores_now"] is False
     assert ai_prep["next_minimal_slice"]["can_change_money_behavior_now"] is False
+    assert ai_prep["implemented_minimal_slice"]["status"] == "ready_readonly_adapter_boundary_not_wired"
+    assert (
+        ai_prep["implemented_minimal_slice"]["function"]
+        == "zservices.training.rl_serving_runtime.build_effective_scores_rank_based_candidate_adapter_payload"
+    )
+    assert ai_prep["implemented_minimal_slice"]["responsibility_layer"] == "layer_1_strength_explanation_supplier"
+    assert ai_prep["implemented_minimal_slice"]["keeps_formal_runtime_input"] == "effective_scores"
+    assert ai_prep["implemented_minimal_slice"]["candidate_output"] == "candidate_effective_scores"
+    assert ai_prep["implemented_minimal_slice"]["input_output_review_required"] is True
+    assert ai_prep["readonly_consumer_demo"]["status"] == "ready_diagnostics_only_not_formal_signal"
+    assert ai_prep["readonly_consumer_demo"]["consumer"] == "trading_plan_generation_service_trader_rl_serving"
+    assert ai_prep["readonly_consumer_demo"]["formal_signal_unchanged"] is True
+    assert ai_prep["readonly_consumer_demo"]["candidate_payload_can_be_seen_but_not_used_for_formal_decision"] is True
+    assert ai_prep["internal_boundary_guard"]["status"] == "ready_signal_pollution_check_added"
+    assert ai_prep["internal_boundary_guard"]["guard"] == "candidate_adapter_signal_pollution_check"
+    assert ai_prep["internal_boundary_guard"]["formal_signal_must_not_include_candidate_payload"] is True
+    assert "candidate_effective_scores" in ai_prep["internal_boundary_guard"]["forbidden_signal_keys"]
+    assert ai_prep["development_stage_readout"]["immediate_mis_trade_risk"] is False
+    assert (
+        ai_prep["development_stage_readout"]["primary_reason_to_keep_contracts_now"]
+        == "reduce_future_wiring_rework_and_boundary_drift"
+    )
     assert ai_prep["readiness_inputs"]["primary_human_signouts"] == [
         "promotion_evidence_allows_release",
         "consumer_wiring_review",
