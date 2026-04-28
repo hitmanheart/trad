@@ -838,6 +838,31 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert "continue_bounded_responsibility_transfer_review" in promotion_readout["allowed_next_work"]
     assert "rollback_drill_signed" in promotion_readout["release_signout_missing_until"]
     assert "treat_promotion_gap_as_rl_responsibility_transfer_failure" in promotion_readout["does_not_allow"]
+    consumer_wiring = payload["consumer_wiring_readout_material"]
+    assert consumer_wiring["status"] == "ready_for_human_reading_not_wiring"
+    assert consumer_wiring["answer"]["consumer_wiring_review_material_ready"] is True
+    assert consumer_wiring["answer"]["formal_wiring_allowed_now"] is False
+    assert consumer_wiring["answer"]["formal_behavior_changed_now"] is False
+    assert consumer_wiring["answer"]["blocks_bounded_responsibility_transfer_review"] is False
+    current_consumers = {row["consumer"]: row for row in consumer_wiring["current_formal_consumers"]}
+    assert current_consumers["rl_serving_runtime"]["current_input"] == "effective_scores"
+    assert current_consumers["rl_serving_runtime"]["candidate_lane_input"] == "effective_scores_rank_based"
+    assert current_consumers["rl_serving_runtime"]["formal_behavior_changed"] is False
+    assert current_consumers["trading_plan_generation"]["candidate_lane_mode"] == "diagnostics_only"
+    assert "rl_serving_adapter" in consumer_wiring["future_review_touchpoints"]
+    assert "trading_plan_generation_service_trader_rl_serving" in consumer_wiring["future_review_touchpoints"]
+    assert consumer_wiring["wiring_scope"]["current_boundary_rule"] == "effective_scores_rank_based_must_remain_shadow_until_release_review"
+    assert consumer_wiring["wiring_scope"]["gate_stage"] == "preview_not_enforce"
+    assert "rl_serving_adapter_boundary" in consumer_wiring["wiring_scope"]["allowed_to_design"]
+    assert "set_formal_rl_serving_input_to_effective_scores_rank_based" in consumer_wiring["wiring_scope"]["not_allowed_to_apply"]
+    assert "orders" in consumer_wiring["must_remain_unchanged"]
+    assert "target_position" in consumer_wiring["must_remain_unchanged"]
+    assert "reward" in consumer_wiring["must_remain_unchanged"]
+    assert "selector_registry" in consumer_wiring["confirmed_not_affected_now"]
+    assert consumer_wiring["signout_dependency"]["consumer_wiring_review_status"] == "material_ready_for_review"
+    assert consumer_wiring["signout_dependency"]["formal_behavior_apply_still_false"] is True
+    assert "promotion_evidence_allows_release" in consumer_wiring["signout_dependency"]["requires_before_apply"]
+    assert "wire_effective_scores_rank_based_into_formal_rl_serving" in consumer_wiring["does_not_allow"]
     assert "formal_deletion" in payload["does_not_allow"]
     assert "change_orders_or_positions" in payload["does_not_allow"]
     assert (runtime_root / "tmp" / "rl_step_d_candidate_lane_evidence_last.json").exists()

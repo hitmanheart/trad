@@ -1596,6 +1596,135 @@ def _build_promotion_release_readout_material(
     }
 
 
+def _build_consumer_wiring_readout_material(
+    *,
+    consumer_boundary_review: dict[str, Any],
+    formal_behavior_change_gate_design: dict[str, Any],
+    formal_signout_gap_checklist: dict[str, Any],
+) -> dict[str, Any]:
+    formal_consumers = (
+        consumer_boundary_review.get("formal_consumers")
+        if isinstance(consumer_boundary_review.get("formal_consumers"), list)
+        else []
+    )
+    future_touchpoints = [
+        str(item)
+        for item in (
+            consumer_boundary_review.get("future_release_touchpoints")
+            if isinstance(consumer_boundary_review.get("future_release_touchpoints"), list)
+            else []
+        )
+    ]
+    confirmed_not_affected = [
+        str(item)
+        for item in (
+            consumer_boundary_review.get("confirmed_not_affected_now")
+            if isinstance(consumer_boundary_review.get("confirmed_not_affected_now"), list)
+            else []
+        )
+    ]
+    signout_rows = (
+        formal_signout_gap_checklist.get("required_signouts")
+        if isinstance(formal_signout_gap_checklist.get("required_signouts"), list)
+        else []
+    )
+    consumer_signout = next(
+        (row for row in signout_rows if isinstance(row, dict) and str(row.get("id") or "") == "consumer_wiring_review"),
+        {},
+    )
+    current_rows: list[dict[str, Any]] = []
+    for row in formal_consumers:
+        if not isinstance(row, dict):
+            continue
+        current_rows.append(
+            {
+                "consumer": str(row.get("consumer") or ""),
+                "current_input": str(row.get("current_input") or ""),
+                "candidate_lane_input": str(row.get("candidate_lane_input") or ""),
+                "candidate_lane_mode": str(row.get("candidate_lane_mode") or ""),
+                "formal_behavior_changed": bool(row.get("formal_behavior_changed")),
+                "review_read": "current_formal_consumer_still_on_effective_scores",
+            }
+        )
+    return {
+        "status": "ready_for_human_reading_not_wiring",
+        "purpose": "document_consumer_wiring_boundaries_before_any_formal_apply",
+        "source": "consumer_boundary_review + formal_behavior_change_gate_design + formal_signout_gap_checklist",
+        "review_question": "未来若接入 effective_scores_rank_based，哪些消费者可评审、哪些行为必须保持不变？",
+        "answer": {
+            "consumer_wiring_review_material_ready": bool(
+                str(consumer_signout.get("status") or "") == "material_ready_for_review"
+            ),
+            "formal_wiring_allowed_now": False,
+            "formal_behavior_changed_now": False,
+            "blocks_bounded_responsibility_transfer_review": False,
+            "human_read": "消费者边界材料已可读，但只是画未来接线地图；当前不允许把 candidate lane 接进正式行为。",
+        },
+        "current_formal_consumers": current_rows,
+        "future_review_touchpoints": future_touchpoints,
+        "shadow_or_research_consumers": [
+            str(item)
+            for item in (
+                consumer_boundary_review.get("shadow_or_research_consumers")
+                if isinstance(consumer_boundary_review.get("shadow_or_research_consumers"), list)
+                else []
+            )
+        ],
+        "wiring_scope": {
+            "candidate_lane": "effective_scores_rank_based",
+            "replacement_policy": "rank_based_effective_score_v1",
+            "current_boundary_rule": str(consumer_boundary_review.get("boundary_rule") or ""),
+            "gate_stage": str(formal_behavior_change_gate_design.get("gate_stage") or ""),
+            "allowed_to_design": [
+                "rl_serving_adapter_boundary",
+                "trading_plan_generation_service_trader_rl_serving_boundary",
+                "formal_evidence_summary_readout",
+                "trading_plan_brief_readout",
+                "review_case_pack_readout",
+            ],
+            "not_allowed_to_apply": [
+                "set_formal_rl_serving_input_to_effective_scores_rank_based",
+                "delete_effective_scores_runtime_input",
+                "overwrite_formal_latest_history_manifest",
+            ],
+        },
+        "must_remain_unchanged": [
+            "orders",
+            "positions",
+            "target_position",
+            "action_hint",
+            "projection",
+            "seat_action_mode",
+            "reward",
+            "observation",
+            "action_space",
+            "training_label",
+            "selector_registry",
+        ],
+        "confirmed_not_affected_now": confirmed_not_affected,
+        "signout_dependency": {
+            "consumer_wiring_review_status": str(consumer_signout.get("status") or ""),
+            "formal_behavior_apply_still_false": True,
+            "requires_before_apply": [
+                "promotion_evidence_allows_release",
+                "rollback_drill",
+                "docker_regression",
+                "formal_behavior_apply_final_human_confirmation",
+            ],
+        },
+        "does_not_allow": [
+            "formal_behavior_apply",
+            "wire_effective_scores_rank_based_into_formal_rl_serving",
+            "delete_effective_scores_runtime_input",
+            "change_orders_or_positions",
+            "change_target_position_action_hint_projection_or_seat_action_mode",
+            "change_reward_observation_action_space_or_training_label",
+            "overwrite_formal_latest_history_manifest",
+        ],
+        "human_read": "consumer wiring 这页只说明未来哪些消费者需要评审；当前正式消费者仍读 effective_scores，不会改变订单、仓位或训练语义。",
+    }
+
+
 def _manual_ack_visible(effective_review: dict[str, Any], manual_ack: dict[str, Any]) -> bool:
     item_id = rl_step_c_bounded_transfer_item_id(effective_review)
     ack_entries = manual_ack.get("ack") if isinstance(manual_ack.get("ack"), dict) else {}
@@ -1736,6 +1865,11 @@ def build_rl_step_d_candidate_lane_evidence(
         formal_money_gate_simplification_review=formal_money_gate_simplification_review,
         paper_feedback_context=paper_feedback_context,
     )
+    consumer_wiring_readout_material = _build_consumer_wiring_readout_material(
+        consumer_boundary_review=consumer_boundary_review,
+        formal_behavior_change_gate_design=formal_behavior_change_gate_design,
+        formal_signout_gap_checklist=formal_signout_gap_checklist,
+    )
 
     generated_at = _utc_now_iso()
     last_path = output_root / "tmp" / DEFAULT_LAST_NAME
@@ -1800,6 +1934,7 @@ def build_rl_step_d_candidate_lane_evidence(
         "formal_signout_gap_checklist": formal_signout_gap_checklist,
         "formal_money_gate_simplification_review": formal_money_gate_simplification_review,
         "promotion_release_readout_material": promotion_release_readout_material,
+        "consumer_wiring_readout_material": consumer_wiring_readout_material,
         "acceptance_summary": {
             "required": [
                 "candidate_lane_replay_admission_ready",
