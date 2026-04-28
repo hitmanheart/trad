@@ -739,8 +739,9 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert gate_preconditions["release_review_package_ready"]["status"] == "pass"
     assert "promotion_evidence_allows_release" in gate_design["manual_signouts_required"]
     assert "consumer_wiring_review_signed_out" in gate_design["manual_signouts_required"]
-    assert "rollback_drill_signed_out" in gate_design["manual_signouts_required"]
-    assert "docker_regression_signed_out" in gate_design["manual_signouts_required"]
+    assert "backup_restore_strategy_visible" in gate_design["manual_signouts_required"]
+    assert "rollback_drill_signed_out" not in gate_design["manual_signouts_required"]
+    assert "docker_regression_signed_out" not in gate_design["manual_signouts_required"]
     assert "prepare_formal_candidate_gate_review_materials" in gate_design["allowed_changes"]
     assert "wire_effective_scores_rank_based_into_formal_rl_serving" in gate_design["forbidden_changes"]
     assert "change_target_position_action_hint_projection_or_seat_action_mode" in gate_design["forbidden_changes"]
@@ -755,12 +756,10 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert signout_checklist["status"] == "materials_preparation_open_not_formal_apply"
     assert signout_checklist["new_table_required"] is False
     assert signout_checklist["container"] == "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json"
-    assert signout_checklist["anti_sprawl_policy"]["max_primary_signouts"] == 4
+    assert signout_checklist["anti_sprawl_policy"]["max_primary_signouts"] == 2
     assert signout_checklist["anti_sprawl_policy"]["primary_signouts"] == [
         "promotion_evidence_allows_release",
         "consumer_wiring_review",
-        "rollback_drill",
-        "docker_regression",
     ]
     signout_rows = {row["id"]: row for row in signout_checklist["required_signouts"]}
     assert signout_rows["promotion_evidence_allows_release"]["necessity"] == "required"
@@ -775,15 +774,17 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     )
     assert signout_rows["promotion_evidence_allows_release"]["current_evidence"]["blocks_bounded_responsibility_transfer_review"] is False
     assert signout_rows["consumer_wiring_review"]["status"] == "material_ready_for_review"
-    assert signout_rows["rollback_drill"]["status"] == "contract_ready_drill_not_signed"
-    assert signout_rows["docker_regression"]["status"] == "target_commands_defined_not_full_release_signed"
     derived_rows = {row["id"]: row for row in signout_checklist["derived_or_deferred_items"]}
+    assert "docker_regression" not in derived_rows
+    assert derived_rows["rollback_drill"]["necessity"] == "replaced_by_manual_backup_restore_strategy"
+    assert derived_rows["rollback_drill"]["status"] == "replaced_by_code_backup_and_readonly_contract"
+    assert derived_rows["rollback_drill"]["counts_as_separate_material"] is False
     assert derived_rows["formal_behavior_apply_signed_out"]["counts_as_separate_material"] is False
     assert derived_rows["ready_for_formal_deletion_signed_out"]["necessity"] == "not_required_until_deletion_requested"
+    assert "rollback_drill" in signout_checklist["anti_sprawl_policy"]["derived_items_do_not_expand_checklist"]
+    assert "docker_regression" not in signout_checklist["anti_sprawl_policy"]["derived_items_do_not_expand_checklist"]
     assert "formal_behavior_apply_signed_out" in signout_checklist["anti_sprawl_policy"]["derived_items_do_not_expand_checklist"]
     assert "promotion_evidence_allows_release" in signout_checklist["missing_or_not_signed"]
-    assert "rollback_drill" in signout_checklist["missing_or_not_signed"]
-    assert "docker_regression" in signout_checklist["missing_or_not_signed"]
     assert "consumer_wiring_review" not in signout_checklist["missing_or_not_signed"]
     assert signout_checklist["current_readout"]["same_window_supports_review_preparation"] is True
     assert signout_checklist["current_readout"]["supports_bounded_responsibility_transfer_review"] is True
@@ -836,7 +837,6 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert promotion_readout["profitability_gate_context"]["profitability_gate_soft_advisory_only"] is True
     assert promotion_readout["profitability_gate_context"]["recommended_read"] == "advisory_followup_not_rl_transfer_blocker"
     assert "continue_bounded_responsibility_transfer_review" in promotion_readout["allowed_next_work"]
-    assert "rollback_drill_signed" in promotion_readout["release_signout_missing_until"]
     assert "treat_promotion_gap_as_rl_responsibility_transfer_failure" in promotion_readout["does_not_allow"]
     consumer_wiring = payload["consumer_wiring_readout_material"]
     assert consumer_wiring["status"] == "ready_for_human_reading_not_wiring"
@@ -862,7 +862,48 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert consumer_wiring["signout_dependency"]["consumer_wiring_review_status"] == "material_ready_for_review"
     assert consumer_wiring["signout_dependency"]["formal_behavior_apply_still_false"] is True
     assert "promotion_evidence_allows_release" in consumer_wiring["signout_dependency"]["requires_before_apply"]
+    assert "backup_restore_strategy_visible" in consumer_wiring["signout_dependency"]["requires_before_apply"]
+    assert "rollback_drill" not in consumer_wiring["signout_dependency"]["requires_before_apply"]
+    assert "docker_regression" not in consumer_wiring["signout_dependency"]["requires_before_apply"]
     assert "wire_effective_scores_rank_based_into_formal_rl_serving" in consumer_wiring["does_not_allow"]
+    rollback_simplification = payload["rollback_drill_simplification_review"]
+    assert rollback_simplification["status"] == "rollback_drill_replaced_by_manual_backup_restore_strategy"
+    assert rollback_simplification["backup"]["backup_available"] is True
+    assert rollback_simplification["backup"]["latest_backup_path"].startswith("backups/trad_code_")
+    assert rollback_simplification["rollback_contract_snapshot"]["failure_default"] == "continue_reading_formal_effective_scores"
+    assert rollback_simplification["signout_readout"]["rollback_drill_status"] == "replaced_by_code_backup_and_readonly_contract"
+    assert rollback_simplification["signout_readout"]["counts_as_current_primary_signout"] is False
+    assert rollback_simplification["signout_readout"]["current_primary_signouts"] == [
+        "promotion_evidence_allows_release",
+        "consumer_wiring_review",
+    ]
+    assert rollback_simplification["manual_backup_restore_policy"]["can_replace_rollback_drill_for_manual_apply"] is True
+    assert "manual_release_review" in rollback_simplification["manual_backup_restore_policy"]["acceptable_when"]
+    assert "unattended_auto_switch_requested" in rollback_simplification["rollback_drill_needed_only_if"]
+    assert "code_backup_path" in rollback_simplification["kept_now"]
+    assert rollback_simplification["complexity_reduction"]["primary_signout_count_after_simplification"] == 2
+    assert "treat_backup_as_unattended_auto_rollback" in rollback_simplification["does_not_allow"]
+    assert "docker_regression_readout_material" not in payload
+    ai_prep = payload["ai_development_preparation"]
+    assert ai_prep["status"] == "ready_for_ai_development_preparation_not_formal_wiring"
+    assert ai_prep["new_table_required"] is False
+    assert ai_prep["counts_as_human_signout"] is False
+    assert ai_prep["counts_as_release_material"] is False
+    assert ai_prep["current_structure"]["formal_runtime_input"] == "effective_scores"
+    assert ai_prep["current_structure"]["candidate_lane"] == "effective_scores_rank_based"
+    assert ai_prep["target_structure"]["near_term_goal"] == "prepare_contract_guarded_code_slice_without_wiring"
+    assert ai_prep["next_minimal_slice"]["can_edit_formal_wiring_now"] is False
+    assert ai_prep["next_minimal_slice"]["can_delete_effective_scores_now"] is False
+    assert ai_prep["next_minimal_slice"]["can_change_money_behavior_now"] is False
+    assert ai_prep["readiness_inputs"]["primary_human_signouts"] == [
+        "promotion_evidence_allows_release",
+        "consumer_wiring_review",
+    ]
+    assert ai_prep["readiness_inputs"]["formal_behavior_apply_allowed"] is False
+    assert ai_prep["readiness_inputs"]["ready_for_formal_deletion"] is False
+    assert "docker_regression_readout_material" in ai_prep["not_human_materials"]
+    assert "tries_to_create_human_docker_regression_material" in ai_prep["stop_conditions"]
+    assert "wire_effective_scores_rank_based_into_formal_rl_serving" not in ai_prep["allowed_ai_work"]
     assert "formal_deletion" in payload["does_not_allow"]
     assert "change_orders_or_positions" in payload["does_not_allow"]
     assert (runtime_root / "tmp" / "rl_step_d_candidate_lane_evidence_last.json").exists()

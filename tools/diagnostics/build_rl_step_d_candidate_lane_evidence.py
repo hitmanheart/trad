@@ -1128,15 +1128,14 @@ def _build_formal_behavior_change_gate_design(
             "promotion_evidence_allows_release",
             "formal_behavior_apply_signed_out",
             "consumer_wiring_review_signed_out",
-            "rollback_drill_signed_out",
-            "docker_regression_signed_out",
+            "backup_restore_strategy_visible",
             "ready_for_formal_deletion_signed_out",
         ],
         "allowed_changes": [
             "prepare_formal_candidate_gate_review_materials",
             "review_effective_scores_rank_based_as_strength_explanation_supplier",
             "document_future_consumer_wiring_plan",
-            "document_rollback_drill_plan",
+            "document_backup_restore_strategy",
         ],
         "forbidden_changes": [
             "delete_effective_scores_runtime_input",
@@ -1214,10 +1213,7 @@ def _build_formal_signout_gap_checklist(
     profitability_blocks_capital = bool(formal_release.get("profitability_gate_blocks_formal_capital_action"))
     capital_action_block_reason = str(formal_release.get("formal_capital_action_block_reason") or "")
     consumer_material_ready = str(consumer_boundary_review.get("status") or "") == "documented_readonly_boundaries"
-    rollback_contract_ready = str(rollback_contract.get("status") or "") == "ready_readonly_contract"
     release_package_ready = str(release_review_package.get("status") or "") == "ready"
-    gate_preview_ready = str(formal_behavior_change_gate_design.get("gate_stage") or "") == "preview_not_enforce"
-
     required_signouts = [
         {
             "id": "promotion_evidence_allows_release",
@@ -1269,51 +1265,22 @@ def _build_formal_signout_gap_checklist(
                 "confirmed_not_affected_now",
             ],
         },
-        {
-            "id": "rollback_drill",
-            "necessity": "required_before_release",
-            "status": "contract_ready_drill_not_signed" if rollback_contract_ready else "missing_contract",
-            "source": "rollback_contract",
-            "current_evidence": {
-                "failure_default": str(rollback_contract.get("failure_default") or ""),
-                "candidate_lane_formal_wiring": str(rollback_contract.get("candidate_lane_formal_wiring") or ""),
-            },
-            "why_needed": "真钱链路一旦异常，必须能立刻退回原 effective_scores，不清空历史产物。",
-            "material_to_prepare": [
-                "rollback_command_or_toggle_plan",
-                "assets_that_must_not_be_cleared",
-                "post_rollback_readback_check",
-            ],
-        },
-        {
-            "id": "docker_regression",
-            "necessity": "required_before_release",
-            "status": "target_commands_defined_not_full_release_signed" if gate_preview_ready else "missing_commands",
-            "source": "formal_behavior_change_gate_design.docker_verification_required",
-            "current_evidence": {
-                "docker_command_count": len(
-                    formal_behavior_change_gate_design.get("docker_verification_required")
-                    if isinstance(formal_behavior_change_gate_design.get("docker_verification_required"), list)
-                    else []
-                ),
-                "release_package_ready": bool(release_package_ready),
-            },
-            "why_needed": "所有正式判断必须在 Docker 容器内复现，避免宿主机环境差异造成误判。",
-            "material_to_prepare": [
-                "py_compile_and_ruff",
-                "step_d_targeted_test",
-                "evidence_pack_refresh",
-                "small_consumer_regression",
-            ],
-        },
     ]
     derived_items = [
+        {
+            "id": "rollback_drill",
+            "necessity": "replaced_by_manual_backup_restore_strategy",
+            "status": "replaced_by_code_backup_and_readonly_contract",
+            "counts_as_separate_material": False,
+            "source": "rollback_contract + manual_code_backup",
+            "human_read": "已有 code backup 和只读回滚契约，rollback drill 不再作为当前主签出缺口；未来人工接线也可优先使用手动备份恢复。",
+        },
         {
             "id": "formal_behavior_apply_signed_out",
             "necessity": "derived_final_human_confirmation",
             "status": "not_ready_until_required_signouts_pass",
             "counts_as_separate_material": False,
-            "human_read": "这是 4 个主签出通过后的最终人工确认，不应拆成第五份重复材料。",
+            "human_read": "这是 2 个主签出通过后的最终人工确认，不应拆成第三份重复材料。",
         },
         {
             "id": "ready_for_formal_deletion_signed_out",
@@ -1333,10 +1300,10 @@ def _build_formal_signout_gap_checklist(
         "container": "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json",
         "new_table_required": False,
         "anti_sprawl_policy": {
-            "max_primary_signouts": 4,
+            "max_primary_signouts": 2,
             "primary_signouts": [str(row.get("id")) for row in required_signouts],
             "derived_items_do_not_expand_checklist": [str(row.get("id")) for row in derived_items],
-            "human_read": "只保留会直接影响真钱安全、消费者边界、回滚能力和 Docker 验证的签出项，避免清单越做越长。",
+            "human_read": "当前只读评审准备只保留 promotion 与 consumer wiring 两个主项；Docker 由 AI 自检，不做人类材料。",
         },
         "required_signouts": required_signouts,
         "derived_or_deferred_items": derived_items,
@@ -1356,8 +1323,7 @@ def _build_formal_signout_gap_checklist(
         "allowed_now": [
             "prepare_promotion_release_readout",
             "prepare_consumer_wiring_review_material",
-            "prepare_rollback_drill_material",
-            "prepare_docker_regression_material",
+            "use_code_backup_as_current_development_safety_net",
         ],
         "does_not_allow": [
             "formal_behavior_apply",
@@ -1367,7 +1333,7 @@ def _build_formal_signout_gap_checklist(
             "overwrite_formal_latest_history_manifest",
             "expand_checklist_without_direct_money_safety_reason",
         ],
-        "human_read": "正式签出清单已压缩为 4 个主项；当前只准备材料，不接线、不删除、不改订单仓位。",
+        "human_read": "正式签出清单已压缩为 2 个主项；Docker 验证交给 AI 执行，不接线、不删除、不改订单仓位。",
     }
 
 
@@ -1571,16 +1537,15 @@ def _build_promotion_release_readout_material(
         "allowed_next_work": [
             "continue_bounded_responsibility_transfer_review",
             "prepare_consumer_wiring_review_material",
-            "prepare_rollback_drill_material",
-            "prepare_docker_regression_material",
+            "keep_manual_backup_restore_strategy_visible",
+            "run_docker_validation_as_ai_execution_step",
             "keep_promotion_release_gap_visible",
         ],
         "release_signout_missing_until": [
             "promotion_decision_no_longer_pause_or_investigate",
             "promotion_blockers_empty_or_irrelevant_to_step_d_candidate_lane",
             "formal_behavior_apply_final_human_confirmation",
-            "rollback_drill_signed",
-            "docker_release_regression_signed",
+            "backup_restore_strategy_visible",
         ],
         "does_not_allow": [
             "formal_behavior_apply",
@@ -1707,8 +1672,7 @@ def _build_consumer_wiring_readout_material(
             "formal_behavior_apply_still_false": True,
             "requires_before_apply": [
                 "promotion_evidence_allows_release",
-                "rollback_drill",
-                "docker_regression",
+                "backup_restore_strategy_visible",
                 "formal_behavior_apply_final_human_confirmation",
             ],
         },
@@ -1722,6 +1686,242 @@ def _build_consumer_wiring_readout_material(
             "overwrite_formal_latest_history_manifest",
         ],
         "human_read": "consumer wiring 这页只说明未来哪些消费者需要评审；当前正式消费者仍读 effective_scores，不会改变订单、仓位或训练语义。",
+    }
+
+
+def _build_rollback_drill_simplification_review(
+    *,
+    rollback_contract: dict[str, Any],
+    formal_signout_gap_checklist: dict[str, Any],
+) -> dict[str, Any]:
+    backup_paths = sorted(Path("backups").glob("trad_code_*.zip"), key=lambda item: item.stat().st_mtime, reverse=True)
+    latest_backup = backup_paths[0].as_posix() if backup_paths else ""
+    derived_items = (
+        formal_signout_gap_checklist.get("derived_or_deferred_items")
+        if isinstance(formal_signout_gap_checklist.get("derived_or_deferred_items"), list)
+        else []
+    )
+    rollback_row = next(
+        (row for row in derived_items if isinstance(row, dict) and str(row.get("id") or "") == "rollback_drill"),
+        {},
+    )
+    return {
+        "status": "rollback_drill_replaced_by_manual_backup_restore_strategy",
+        "purpose": "reduce_current_review_complexity_while_preserving_recovery_path",
+        "backup": {
+            "command": "python tools/create_backup_v2.py --mode code --auto --include-key-models",
+            "latest_backup_path": latest_backup,
+            "backup_available": bool(latest_backup),
+            "human_read": "当前已有代码备份，可作为只读评审和未来人工接线的恢复安全垫；它不承诺无人值守自动回滚。",
+        },
+        "rollback_contract_snapshot": {
+            "status": str(rollback_contract.get("status") or ""),
+            "failure_default": str(rollback_contract.get("failure_default") or ""),
+            "candidate_lane_formal_wiring": str(rollback_contract.get("candidate_lane_formal_wiring") or ""),
+            "protected_assets": [
+                str(item)
+                for item in (
+                    rollback_contract.get("protected_assets")
+                    if isinstance(rollback_contract.get("protected_assets"), list)
+                    else []
+                )
+            ],
+        },
+        "signout_readout": {
+            "rollback_drill_status": str(rollback_row.get("status") or ""),
+            "counts_as_current_primary_signout": bool(rollback_row.get("counts_as_separate_material", True)),
+            "current_primary_signouts": [
+                str(item)
+                for item in (
+                    formal_signout_gap_checklist.get("anti_sprawl_policy", {}).get("primary_signouts")
+                    if isinstance(formal_signout_gap_checklist.get("anti_sprawl_policy"), dict)
+                    else []
+                )
+            ],
+        },
+        "manual_backup_restore_policy": {
+            "can_replace_rollback_drill_for_manual_apply": True,
+            "requires_human_operator": True,
+            "acceptable_when": [
+                "manual_release_review",
+                "manual_wiring_change",
+                "system_can_pause_for_restore",
+                "backup_created_before_apply",
+            ],
+            "not_enough_when": [
+                "unattended_auto_switch",
+                "zero_downtime_rollback_required",
+                "automated_capital_action_without_human_checkpoint",
+            ],
+        },
+        "rollback_drill_needed_only_if": [
+            "unattended_auto_switch_requested",
+            "zero_downtime_rollback_required",
+            "automated_capital_action_without_human_checkpoint",
+            "manual_backup_restore_time_window_unacceptable",
+        ],
+        "kept_now": [
+            "rollback_contract",
+            "code_backup_path",
+            "continue_reading_effective_scores_default",
+            "candidate_lane_shadow_only",
+        ],
+        "complexity_reduction": {
+            "removes_current_primary_signout": "rollback_drill",
+            "primary_signout_count_after_simplification": 2,
+            "developer_speed_benefit": "avoid_designing_toggle_and_drill_when_manual_backup_restore_is_acceptable",
+        },
+        "does_not_allow": [
+            "formal_behavior_apply",
+            "wire_effective_scores_rank_based_into_formal_rl_serving",
+            "delete_effective_scores_runtime_input",
+            "treat_backup_as_unattended_auto_rollback",
+            "clear_latest_history_or_manifest",
+        ],
+        "human_read": "rollback drill 可以被手动备份恢复策略替代；只有需要无人值守或零停机自动回滚时，才再设计 drill。",
+    }
+
+
+def _build_ai_development_preparation(
+    *,
+    release_review_package: dict[str, Any],
+    formal_behavior_change_gate_design: dict[str, Any],
+    formal_signout_gap_checklist: dict[str, Any],
+    consumer_wiring_readout_material: dict[str, Any],
+    rollback_drill_simplification_review: dict[str, Any],
+) -> dict[str, Any]:
+    release_ready = str(release_review_package.get("status") or "") == "ready"
+    gate_snapshot = (
+        formal_behavior_change_gate_design.get("readiness_snapshot")
+        if isinstance(formal_behavior_change_gate_design.get("readiness_snapshot"), dict)
+        else {}
+    )
+    signout_policy = (
+        formal_signout_gap_checklist.get("anti_sprawl_policy")
+        if isinstance(formal_signout_gap_checklist.get("anti_sprawl_policy"), dict)
+        else {}
+    )
+    consumer_answer = (
+        consumer_wiring_readout_material.get("answer")
+        if isinstance(consumer_wiring_readout_material.get("answer"), dict)
+        else {}
+    )
+    rollback_policy = (
+        rollback_drill_simplification_review.get("manual_backup_restore_policy")
+        if isinstance(rollback_drill_simplification_review.get("manual_backup_restore_policy"), dict)
+        else {}
+    )
+    formal_behavior_apply_allowed = bool(gate_snapshot.get("formal_behavior_apply_allowed"))
+    ready_for_formal_deletion = bool(gate_snapshot.get("ready_for_formal_deletion"))
+    consumer_material_ready = bool(consumer_answer.get("consumer_wiring_review_material_ready"))
+    manual_backup_restore_available = bool(rollback_policy.get("can_replace_rollback_drill_for_manual_apply"))
+    ready = bool(
+        release_ready
+        and consumer_material_ready
+        and manual_backup_restore_available
+        and not formal_behavior_apply_allowed
+        and not ready_for_formal_deletion
+    )
+    return {
+        "status": (
+            "ready_for_ai_development_preparation_not_formal_wiring"
+            if ready
+            else "blocked_ai_development_preparation"
+        ),
+        "purpose": "ai_execution_plan_for_next_rl_responsibility_transfer_slice",
+        "new_table_required": False,
+        "container": "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json",
+        "counts_as_human_signout": False,
+        "counts_as_release_material": False,
+        "current_structure": {
+            "formal_runtime_input": "effective_scores",
+            "candidate_lane": "effective_scores_rank_based",
+            "candidate_lane_policy": "rank_based_effective_score_v1",
+            "candidate_lane_mode": "shadow_diagnostics_research_only",
+            "formal_consumers_still_read_effective_scores": True,
+            "human_read": "当前真钱链路仍读原 effective_scores，candidate lane 只在影子诊断里出现。",
+        },
+        "target_structure": {
+            "near_term_goal": "prepare_contract_guarded_code_slice_without_wiring",
+            "future_wiring_touchpoints": [
+                "zservices/training/rl_serving_runtime.py",
+                "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py",
+            ],
+            "allowed_future_delta": [
+                "confidence",
+                "raw_strength",
+                "effective_selection_score",
+            ],
+            "forbidden_future_delta": [
+                "orders",
+                "positions",
+                "target_position",
+                "action_hint",
+                "projection",
+                "seat_action_mode",
+                "reward",
+                "observation",
+                "action_space",
+                "training_label",
+                "selector_registry",
+            ],
+            "human_read": "下一步只准备受保护的小切口，最多触碰强弱解释字段，不碰订单、仓位和训练目标。",
+        },
+        "next_minimal_slice": {
+            "recommended": "contract_tests_first_then_readonly_adapter_boundary",
+            "can_edit_formal_wiring_now": False,
+            "can_delete_effective_scores_now": False,
+            "can_change_money_behavior_now": False,
+            "why": "release_review_package 已 ready，但 promotion 和正式行为签出仍未放行；只能做 AI 实施准备，不接正式链路。",
+        },
+        "allowed_ai_work": [
+            "write_or_adjust_contract_tests_that_prove_effective_scores_remains_formal_input",
+            "prepare_readonly_adapter_boundary_for_future_review",
+            "keep_step_d_evidence_pack_fresh",
+            "run_docker_validation_as_ai_execution_step",
+        ],
+        "not_human_materials": [
+            "docker_regression_readout_material",
+            "extra_human_signout_checklist",
+            "second_step_d_table",
+        ],
+        "readiness_inputs": {
+            "release_review_package_ready": bool(release_ready),
+            "consumer_wiring_review_material_ready": bool(consumer_material_ready),
+            "manual_backup_restore_available": bool(manual_backup_restore_available),
+            "primary_human_signouts": [
+                str(item)
+                for item in (
+                    signout_policy.get("primary_signouts")
+                    if isinstance(signout_policy.get("primary_signouts"), list)
+                    else []
+                )
+            ],
+            "formal_behavior_apply_allowed": bool(formal_behavior_apply_allowed),
+            "ready_for_formal_deletion": bool(ready_for_formal_deletion),
+        },
+        "docker_validation_for_ai": [
+            "python -m py_compile tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py "
+            "tests/unit/test_rl_step_c_system_review_service.py",
+            "python -m ruff check tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py "
+            "tests/unit/test_rl_step_c_system_review_service.py",
+            "pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py::"
+            "test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release",
+        ],
+        "stop_conditions": [
+            "tries_to_wire_effective_scores_rank_based_into_formal_rl_serving",
+            "tries_to_delete_effective_scores_runtime_input",
+            "tries_to_change_orders_or_positions",
+            "tries_to_change_target_position_action_hint_projection_or_seat_action_mode",
+            "tries_to_change_reward_observation_action_space_or_training_label",
+            "tries_to_create_human_docker_regression_material",
+            "tries_to_create_second_step_d_table",
+        ],
+        "human_read": (
+            "AI 可以继续准备下一步最小代码切口，但这不是人类新增审批材料，也不是正式接线。"
+            if ready
+            else "AI 实施准备仍缺只读评审材料、消费者边界或手动备份恢复口径。"
+        ),
     }
 
 
@@ -1870,7 +2070,17 @@ def build_rl_step_d_candidate_lane_evidence(
         formal_behavior_change_gate_design=formal_behavior_change_gate_design,
         formal_signout_gap_checklist=formal_signout_gap_checklist,
     )
-
+    rollback_drill_simplification_review = _build_rollback_drill_simplification_review(
+        rollback_contract=rollback_contract,
+        formal_signout_gap_checklist=formal_signout_gap_checklist,
+    )
+    ai_development_preparation = _build_ai_development_preparation(
+        release_review_package=release_review_package,
+        formal_behavior_change_gate_design=formal_behavior_change_gate_design,
+        formal_signout_gap_checklist=formal_signout_gap_checklist,
+        consumer_wiring_readout_material=consumer_wiring_readout_material,
+        rollback_drill_simplification_review=rollback_drill_simplification_review,
+    )
     generated_at = _utc_now_iso()
     last_path = output_root / "tmp" / DEFAULT_LAST_NAME
     history_dir = output_root / "tmp" / DEFAULT_HISTORY_DIR_NAME
@@ -1935,6 +2145,8 @@ def build_rl_step_d_candidate_lane_evidence(
         "formal_money_gate_simplification_review": formal_money_gate_simplification_review,
         "promotion_release_readout_material": promotion_release_readout_material,
         "consumer_wiring_readout_material": consumer_wiring_readout_material,
+        "rollback_drill_simplification_review": rollback_drill_simplification_review,
+        "ai_development_preparation": ai_development_preparation,
         "acceptance_summary": {
             "required": [
                 "candidate_lane_replay_admission_ready",

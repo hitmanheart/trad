@@ -6125,6 +6125,429 @@ def _initialize_reward_and_state_effective_metadata(
     }
 
 
+def _resolve_training_selection_pools(
+    *,
+    meta: dict[str, Any],
+    runtime_dir: Path,
+    data_root: Path,
+    raw_root: Path,
+    trader_type: str,
+    enable_cyq_features: bool,
+) -> dict[str, Any]:
+    stock_pool_symbols = _load_universe_symbols_from_stock_pool()
+    universe_symbols: list[str] = []
+    universe_source = "unknown"
+    if isinstance(meta.get("universe_symbols"), list):
+        universe_symbols = [str(s).strip() for s in meta["universe_symbols"] if str(s).strip()]
+        if universe_symbols:
+            universe_source = "metadata.universe_symbols"
+    if not universe_symbols and stock_pool_symbols:
+        universe_symbols = list(stock_pool_symbols)
+        universe_source = "stock_pool_manager"
+    if not universe_symbols:
+        universe_symbols = _load_universe_symbols_from_local_daily_dir(data_root=data_root)
+        if universe_symbols:
+            universe_source = "local_daily_dir_fallback"
+
+    candidate_path = meta.get("candidate_snapshot_path")
+    candidate_snapshot_facts = _load_candidate_snapshot_facts(
+        runtime_dir=runtime_dir,
+        explicit_path=candidate_path,
+    )
+    candidate_symbols_full = _load_candidate_pool(
+        runtime_dir=runtime_dir,
+        trader_type=trader_type,
+        explicit_path=candidate_path,
+    )
+    pool_filters: dict[str, Any] = {}
+    if stock_pool_symbols:
+        universe_symbols, universe_formal_diag = _restrict_symbols_to_formal_universe(
+            symbols=universe_symbols,
+            allowed_symbols=stock_pool_symbols,
+            label="universe_formal_stock_pool",
+        )
+        pool_filters["universe_formal_stock_pool"] = dict(universe_formal_diag)
+        if str(universe_source).startswith("metadata.") and int(universe_formal_diag.get("removed_count") or 0) > 0:
+            universe_source = "metadata.universe_symbols_restricted_to_stock_pool"
+        candidate_symbols_full, candidate_formal_diag = _restrict_symbols_to_formal_universe(
+            symbols=candidate_symbols_full,
+            allowed_symbols=stock_pool_symbols,
+            label="candidate_formal_stock_pool",
+        )
+        pool_filters["candidate_formal_stock_pool"] = dict(candidate_formal_diag)
+    universe_symbols, universe_filter_diag = _filter_symbols_for_local_d1_features(
+        symbols=universe_symbols,
+        raw_root=raw_root,
+        enable_cyq_features=bool(enable_cyq_features),
+        label="universe",
+    )
+    pool_filters["universe"] = dict(universe_filter_diag)
+    candidate_symbols_full, candidate_filter_diag = _filter_symbols_for_local_d1_features(
+        symbols=candidate_symbols_full,
+        raw_root=raw_root,
+        enable_cyq_features=bool(enable_cyq_features),
+        label="candidate",
+    )
+    pool_filters["candidate"] = dict(candidate_filter_diag)
+    return {
+        "stock_pool_symbols": list(stock_pool_symbols),
+        "universe_symbols": list(universe_symbols),
+        "universe_source": str(universe_source),
+        "candidate_snapshot_facts": dict(candidate_snapshot_facts),
+        "candidate_symbols_full": list(candidate_symbols_full),
+        "pool_filters": dict(pool_filters),
+    }
+
+
+def _resolve_selection_artifact_path(
+    *,
+    selection_artifact_hint: str,
+    selection_reuse_run_id: str,
+    runtime_dir: Path,
+) -> Path | None:
+    if selection_artifact_hint:
+        s = str(selection_artifact_hint).strip()
+        if s.startswith("/app/"):
+            s = s[len("/app/") :]
+        p = Path(s)
+        if not p.is_absolute():
+            p = Path.cwd() / p
+        return p
+    if selection_reuse_run_id:
+        return runtime_dir / "training_runs" / selection_reuse_run_id / "selection_symbols.json"
+    return None
+
+
+def _build_session_ohlcv_window_loader(
+    *,
+    meta: dict[str, Any],
+    data_root: Path,
+    window_days: int,
+    as_of_date: str,
+    min_rows_required: int,
+) -> Callable[[str], pd.DataFrame | None]:
+    session_ohlcv_cache: dict[tuple[str, str, int, str, int], pd.DataFrame | None] = {}
+    session_ohlcv_cache_stats = {
+        "status": "ready",
+        "hits": 0,
+        "misses": 0,
+        "requested_symbols": 0,
+        "cached_symbol_windows": 0,
+    }
+    meta["session_ohlcv_cache"] = session_ohlcv_cache_stats
+
+    def _load_symbol_window_with_session_cache(sym: str) -> pd.DataFrame | None:
+        session_ohlcv_cache_stats["requested_symbols"] = int(session_ohlcv_cache_stats["requested_symbols"]) + 1
+        key = _build_ohlcv_session_cache_key(
+            data_root=data_root,
+            symbol=str(sym),
+            window_days=int(window_days),
+            as_of_date=as_of_date,
+            min_rows_required=int(min_rows_required),
+        )
+        if key in session_ohlcv_cache:
+            session_ohlcv_cache_stats["hits"] = int(session_ohlcv_cache_stats["hits"]) + 1
+        else:
+            session_ohlcv_cache_stats["misses"] = int(session_ohlcv_cache_stats["misses"]) + 1
+        df = _load_ohlcv_df_via_session_cache(
+            session_cache=session_ohlcv_cache,
+            data_root=data_root,
+            symbol=str(sym),
+            window_days=int(window_days),
+            as_of_date=as_of_date,
+            min_rows_required=int(min_rows_required),
+        )
+        session_ohlcv_cache_stats["cached_symbol_windows"] = int(len(session_ohlcv_cache))
+        return df
+
+    return _load_symbol_window_with_session_cache
+
+
+def _pick_symbols_with_data(
+    *,
+    pool: list[str],
+    max_loaded: int,
+    seed0: int,
+    min_rows_required: int,
+    load_symbol_window: Callable[[str], pd.DataFrame | None],
+    preserve_candidate_order: bool = False,
+    ordered_prefix_target: int = 0,
+    backfill_shuffle: bool = True,
+) -> tuple[list[str], dict[str, pd.DataFrame], dict[str, Any]]:
+    ordered = list(dict.fromkeys(str(s).strip() for s in pool if str(s).strip()))
+    if not ordered:
+        return [], {}, {
+            "pool_size": 0,
+            "scanned": 0,
+            "loaded": 0,
+            "missing": 0,
+            "invalid": 0,
+            "too_short": 0,
+            "priority_mode": "empty_pool",
+            "preserve_candidate_order": bool(preserve_candidate_order),
+            "ordered_prefix_target": int(ordered_prefix_target),
+            "ordered_prefix_loaded": 0,
+            "ordered_scan_count": 0,
+            "backfill_shuffle": bool(backfill_shuffle),
+            "backfill_used": False,
+            "backfill_loaded": 0,
+        }
+
+    picked: list[str] = []
+    loaded: dict[str, pd.DataFrame] = {}
+    missing = 0
+    invalid = 0
+    too_short = 0
+    scanned = 0
+
+    def _try_load_symbol(sym: str) -> bool:
+        nonlocal missing, invalid, too_short, scanned
+        scanned += 1
+        df = load_symbol_window(sym)
+        if df is None:
+            missing += 1
+            return False
+        if df.empty:
+            invalid += 1
+            return False
+        if len(df) < int(min_rows_required):
+            too_short += 1
+            return False
+        loaded[sym] = df
+        picked.append(sym)
+        return True
+
+    ordered_prefix_loaded = 0
+    ordered_scan_count = 0
+    backfill_used = False
+    backfill_loaded = 0
+    priority_mode = "seeded_shuffle_scan"
+    if bool(preserve_candidate_order):
+        priority_mode = "candidate_order_prefix_then_seeded_backfill"
+        ordered_prefix_target_eff = max(0, min(int(max_loaded), int(ordered_prefix_target)))
+        if ordered_prefix_target_eff > 0:
+            for sym in ordered:
+                if _try_load_symbol(sym):
+                    ordered_prefix_loaded += 1
+                if len(loaded) >= int(ordered_prefix_target_eff):
+                    break
+            ordered_scan_count = int(scanned)
+        remaining = [sym for sym in ordered if sym not in loaded]
+        if len(loaded) < int(max_loaded) and remaining:
+            backfill_used = True
+            if bool(backfill_shuffle):
+                rng = np.random.default_rng(int(seed0))
+                perm = list(rng.permutation(len(remaining)))
+                remaining = [remaining[int(i)] for i in perm]
+            for sym in remaining:
+                if _try_load_symbol(sym):
+                    backfill_loaded += 1
+                if len(loaded) >= int(max_loaded):
+                    break
+    else:
+        rng = np.random.default_rng(int(seed0))
+        perm = list(rng.permutation(len(ordered)))
+        for i in perm:
+            sym = ordered[int(i)]
+            _try_load_symbol(sym)
+            if len(loaded) >= int(max_loaded):
+                break
+    stats = {
+        "pool_size": int(len(ordered)),
+        "scanned": int(scanned),
+        "loaded": int(len(loaded)),
+        "missing": int(missing),
+        "invalid": int(invalid),
+        "too_short": int(too_short),
+        "max_loaded": int(max_loaded),
+        "priority_mode": str(priority_mode),
+        "preserve_candidate_order": bool(preserve_candidate_order),
+        "ordered_prefix_target": int(max(0, ordered_prefix_target)),
+        "ordered_prefix_loaded": int(ordered_prefix_loaded),
+        "ordered_scan_count": int(ordered_scan_count),
+        "backfill_shuffle": bool(backfill_shuffle),
+        "backfill_used": bool(backfill_used),
+        "backfill_loaded": int(backfill_loaded),
+    }
+    return picked, loaded, stats
+
+
+def _load_fixed_symbols_with_data(
+    *,
+    symbols: list[str],
+    label: str,
+    min_rows_required: int,
+    load_symbol_window: Callable[[str], pd.DataFrame | None],
+) -> tuple[list[str], dict[str, pd.DataFrame], dict[str, Any]]:
+    ordered = [str(s).strip() for s in symbols if str(s).strip()]
+    if not ordered:
+        return [], {}, {
+            "pool_size": 0,
+            "loaded": 0,
+            "missing": 0,
+            "invalid": 0,
+            "too_short": 0,
+            "selection_mode": "reused_artifact",
+        }
+    picked: list[str] = []
+    loaded: dict[str, pd.DataFrame] = {}
+    missing_syms: list[str] = []
+    invalid_syms: list[str] = []
+    too_short_syms: list[str] = []
+    for sym in ordered:
+        df = load_symbol_window(sym)
+        if df is None:
+            missing_syms.append(sym)
+            continue
+        if df.empty:
+            invalid_syms.append(sym)
+            continue
+        if len(df) < int(min_rows_required):
+            too_short_syms.append(sym)
+            continue
+        loaded[sym] = df
+        picked.append(sym)
+    stats = {
+        "pool_size": int(len(ordered)),
+        "loaded": int(len(loaded)),
+        "missing": int(len(missing_syms)),
+        "invalid": int(len(invalid_syms)),
+        "too_short": int(len(too_short_syms)),
+        "selection_mode": "reused_artifact",
+        "requested_symbols": int(len(ordered)),
+        "missing_symbols_sample": list(missing_syms[:5]),
+        "invalid_symbols_sample": list(invalid_syms[:5]),
+        "too_short_symbols_sample": list(too_short_syms[:5]),
+        "label": str(label),
+    }
+    if missing_syms or invalid_syms or too_short_syms:
+        raise RuntimeError(f"{label}_fixed_selection_incomplete")
+    return picked, loaded, stats
+
+
+def _build_nonnull_coverage_payload(
+    *,
+    symbol_map: dict[str, pd.DataFrame],
+    column_ratio_keys: dict[str, str],
+) -> dict[str, Any]:
+    total_rows = 0
+    nonnull_counts = {str(column): 0 for column in column_ratio_keys}
+    for df in list(symbol_map.values()):
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            continue
+        total_rows += int(len(df))
+        for column in nonnull_counts:
+            if column in df.columns:
+                nonnull_counts[column] += int(df[column].notna().sum())
+    payload: dict[str, Any] = {"rows_total": int(total_rows)}
+    for column, ratio_key in column_ratio_keys.items():
+        payload[str(ratio_key)] = float(nonnull_counts[str(column)] / total_rows) if total_rows > 0 else 0.0
+    return payload
+
+
+def _build_training_runtime_progress_helpers(
+    *,
+    meta: dict[str, Any],
+    runtime_timing: dict[str, Any],
+    progress_path: Path,
+    manifest_path: Path,
+    run_id: str,
+    trader_type: str,
+    as_of_date: str,
+    window_days: int,
+    env_family: str,
+    action_space_family: str,
+) -> dict[str, Callable[..., None]]:
+    def _best_effort_write_progress(payload: dict[str, Any]) -> None:
+        try:
+            body = dict(payload or {})
+            body.setdefault("facts_only", True)
+            body.setdefault("run_id", run_id)
+            body.setdefault("trader_type", trader_type)
+            body.setdefault("as_of_date", as_of_date)
+            body.setdefault("window_days", int(window_days))
+            body.setdefault("progress_path", str(progress_path.as_posix()))
+            body.setdefault("manifest_path", str(manifest_path.as_posix()))
+            tmp = progress_path.with_suffix(progress_path.suffix + ".tmp")
+            tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+            tmp.replace(progress_path)
+        except Exception:
+            pass
+
+    def _record_timing(name: str, started_perf: float, **extra: Any) -> None:
+        try:
+            seg = {"seconds": float(max(0.0, time.perf_counter() - float(started_perf)))}
+            if extra:
+                seg.update({str(k): v for k, v in extra.items()})
+            runtime_timing.setdefault("segments", {})[str(name)] = seg
+            meta["runtime_timing"] = runtime_timing
+        except Exception:
+            pass
+
+    def _set_timing_segment(name: str, seconds: float, **extra: Any) -> None:
+        try:
+            seg = {"seconds": float(max(0.0, float(seconds or 0.0)))}
+            if extra:
+                seg.update({str(k): v for k, v in extra.items()})
+            runtime_timing.setdefault("segments", {})[str(name)] = seg
+            meta["runtime_timing"] = runtime_timing
+        except Exception:
+            pass
+
+    def _append_vector_env_note(note: str) -> None:
+        try:
+            node = meta.setdefault(
+                "vector_env_consistency",
+                {
+                    "observation_contract_check_passed": True,
+                    "action_space_contract_check_passed": True,
+                    "env_family": str(_normalize_env_family_id(env_family)),
+                    "action_space_family": str(action_space_family),
+                    "diagnostic_notes": [],
+                },
+            )
+            notes = node.setdefault("diagnostic_notes", [])
+            if isinstance(notes, list) and str(note).strip():
+                notes.append(str(note))
+        except Exception:
+            pass
+
+    def _record_vector_env_stage(
+        stage_name: str,
+        *,
+        build_sec: float | None = None,
+        learn_sec: float | None = None,
+        timesteps: int | None = None,
+        env_obj: Any | None = None,
+    ) -> None:
+        try:
+            node = runtime_timing.setdefault("vector_env", {})
+            stage_breakdown = node.setdefault("stage_breakdown", {})
+            stage_node = stage_breakdown.setdefault(str(stage_name), {})
+            if build_sec is not None:
+                stage_node["env_build_sec"] = float(build_sec)
+                node["env_build_sec"] = float(node.get("env_build_sec") or 0.0) + float(build_sec)
+            if learn_sec is not None:
+                stage_node["learn_wall_time_sec"] = float(learn_sec)
+                node["learn_wall_time_sec"] = float(node.get("learn_wall_time_sec") or 0.0) + float(learn_sec)
+                if timesteps is not None and float(learn_sec) > 0.0:
+                    stage_node["steps_per_sec"] = float(timesteps) / float(learn_sec)
+            if env_obj is not None:
+                stage_node["env_class"] = str(type(env_obj).__name__)
+                stage_node["num_envs"] = int(getattr(env_obj, "num_envs", 1) or 1)
+            meta["runtime_timing"] = runtime_timing
+        except Exception:
+            pass
+
+    return {
+        "write_progress": _best_effort_write_progress,
+        "record_timing": _record_timing,
+        "set_timing_segment": _set_timing_segment,
+        "append_vector_env_note": _append_vector_env_note,
+        "record_vector_env_stage": _record_vector_env_stage,
+    }
+
+
 @dataclass
 class TraderRLTrainingRunManifest:
     run_id: str
@@ -6317,22 +6740,6 @@ def run_scheduled_trader_rl_training_job(
     progress_dir.mkdir(parents=True, exist_ok=True)
     progress_path = progress_dir / f"{run_id}.json"
 
-    def _best_effort_write_progress(payload: dict[str, Any]) -> None:
-        try:
-            body = dict(payload or {})
-            body.setdefault("facts_only", True)
-            body.setdefault("run_id", run_id)
-            body.setdefault("trader_type", tt)
-            body.setdefault("as_of_date", as_of_date)
-            body.setdefault("window_days", int(window))
-            body.setdefault("progress_path", str(progress_path.as_posix()))
-            body.setdefault("manifest_path", str((run_dir / "manifest.json").as_posix()))
-            tmp = progress_path.with_suffix(progress_path.suffix + ".tmp")
-            tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-            tmp.replace(progress_path)
-        except Exception:
-            pass
-
     runtime_timing: dict[str, Any] = {
         "schema_version": 1,
         "started_at_utc": started_at,
@@ -6348,70 +6755,23 @@ def run_scheduled_trader_rl_training_job(
     }
     meta["runtime_timing"] = runtime_timing
 
-    def _record_timing(name: str, started_perf: float, **extra: Any) -> None:
-        try:
-            seg = {"seconds": float(max(0.0, time.perf_counter() - float(started_perf)))}
-            if extra:
-                seg.update({str(k): v for k, v in extra.items()})
-            runtime_timing.setdefault("segments", {})[str(name)] = seg
-            meta["runtime_timing"] = runtime_timing
-        except Exception:
-            pass
-
-    def _set_timing_segment(name: str, seconds: float, **extra: Any) -> None:
-        try:
-            seg = {"seconds": float(max(0.0, float(seconds or 0.0)))}
-            if extra:
-                seg.update({str(k): v for k, v in extra.items()})
-            runtime_timing.setdefault("segments", {})[str(name)] = seg
-            meta["runtime_timing"] = runtime_timing
-        except Exception:
-            pass
-
-    def _append_vector_env_note(note: str) -> None:
-        try:
-            node = meta.setdefault(
-                "vector_env_consistency",
-                {
-                    "observation_contract_check_passed": True,
-                    "action_space_contract_check_passed": True,
-                    "env_family": str(_normalize_env_family_id(env_family)),
-                    "action_space_family": str(action_space_family),
-                    "diagnostic_notes": [],
-                },
-            )
-            notes = node.setdefault("diagnostic_notes", [])
-            if isinstance(notes, list) and str(note).strip():
-                notes.append(str(note))
-        except Exception:
-            pass
-
-    def _record_vector_env_stage(
-        stage_name: str,
-        *,
-        build_sec: float | None = None,
-        learn_sec: float | None = None,
-        timesteps: int | None = None,
-        env_obj: Any | None = None,
-    ) -> None:
-        try:
-            node = runtime_timing.setdefault("vector_env", {})
-            stage_breakdown = node.setdefault("stage_breakdown", {})
-            stage_node = stage_breakdown.setdefault(str(stage_name), {})
-            if build_sec is not None:
-                stage_node["env_build_sec"] = float(build_sec)
-                node["env_build_sec"] = float(node.get("env_build_sec") or 0.0) + float(build_sec)
-            if learn_sec is not None:
-                stage_node["learn_wall_time_sec"] = float(learn_sec)
-                node["learn_wall_time_sec"] = float(node.get("learn_wall_time_sec") or 0.0) + float(learn_sec)
-                if timesteps is not None and float(learn_sec) > 0.0:
-                    stage_node["steps_per_sec"] = float(timesteps) / float(learn_sec)
-            if env_obj is not None:
-                stage_node["env_class"] = str(type(env_obj).__name__)
-                stage_node["num_envs"] = int(getattr(env_obj, "num_envs", 1) or 1)
-            meta["runtime_timing"] = runtime_timing
-        except Exception:
-            pass
+    progress_helpers = _build_training_runtime_progress_helpers(
+        meta=meta,
+        runtime_timing=runtime_timing,
+        progress_path=progress_path,
+        manifest_path=run_dir / "manifest.json",
+        run_id=run_id,
+        trader_type=tt,
+        as_of_date=as_of_date,
+        window_days=int(window),
+        env_family=str(env_family),
+        action_space_family=str(action_space_family),
+    )
+    _best_effort_write_progress = progress_helpers["write_progress"]
+    _record_timing = progress_helpers["record_timing"]
+    _set_timing_segment = progress_helpers["set_timing_segment"]
+    _append_vector_env_note = progress_helpers["append_vector_env_note"]
+    _record_vector_env_stage = progress_helpers["record_vector_env_stage"]
 
     receipt_id = uuid.uuid4().hex[:12]
     best_effort_write_run_receipt(
@@ -6466,58 +6826,20 @@ def run_scheduled_trader_rl_training_job(
     except Exception as exc:  # pragma: no cover
         strategy_snapshot["error"] = str(exc)
 
-    stock_pool_symbols = _load_universe_symbols_from_stock_pool()
-    universe_symbols: list[str] = []
-    universe_source = "unknown"
-    if isinstance(meta.get("universe_symbols"), list):
-        universe_symbols = [str(s).strip() for s in meta["universe_symbols"] if str(s).strip()]
-        if universe_symbols:
-            universe_source = "metadata.universe_symbols"
-    if not universe_symbols:
-        if stock_pool_symbols:
-            universe_symbols = list(stock_pool_symbols)
-            universe_source = "stock_pool_manager"
-    if not universe_symbols:
-        universe_symbols = _load_universe_symbols_from_local_daily_dir(data_root=data_root)
-        if universe_symbols:
-            universe_source = "local_daily_dir_fallback"
-
-    candidate_path = meta.get("candidate_snapshot_path")
-    candidate_snapshot_facts = _load_candidate_snapshot_facts(
+    selection_pools = _resolve_training_selection_pools(
+        meta=meta,
         runtime_dir=runtime_dir,
-        explicit_path=candidate_path,
-    )
-    candidate_symbols_full = _load_candidate_pool(runtime_dir=runtime_dir, trader_type=tt, explicit_path=candidate_path)
-    pool_filters: dict[str, Any] = {}
-    if stock_pool_symbols:
-        universe_symbols, universe_formal_diag = _restrict_symbols_to_formal_universe(
-            symbols=universe_symbols,
-            allowed_symbols=stock_pool_symbols,
-            label="universe_formal_stock_pool",
-        )
-        pool_filters["universe_formal_stock_pool"] = dict(universe_formal_diag)
-        if str(universe_source).startswith("metadata.") and int(universe_formal_diag.get("removed_count") or 0) > 0:
-            universe_source = "metadata.universe_symbols_restricted_to_stock_pool"
-        candidate_symbols_full, candidate_formal_diag = _restrict_symbols_to_formal_universe(
-            symbols=candidate_symbols_full,
-            allowed_symbols=stock_pool_symbols,
-            label="candidate_formal_stock_pool",
-        )
-        pool_filters["candidate_formal_stock_pool"] = dict(candidate_formal_diag)
-    universe_symbols, universe_filter_diag = _filter_symbols_for_local_d1_features(
-        symbols=universe_symbols,
+        data_root=data_root,
         raw_root=raw_root,
+        trader_type=tt,
         enable_cyq_features=bool(enable_cyq_features),
-        label="universe",
     )
-    pool_filters["universe"] = dict(universe_filter_diag)
-    candidate_symbols_full, candidate_filter_diag = _filter_symbols_for_local_d1_features(
-        symbols=candidate_symbols_full,
-        raw_root=raw_root,
-        enable_cyq_features=bool(enable_cyq_features),
-        label="candidate",
-    )
-    pool_filters["candidate"] = dict(candidate_filter_diag)
+    stock_pool_symbols = list(selection_pools["stock_pool_symbols"])
+    universe_symbols = list(selection_pools["universe_symbols"])
+    universe_source = str(selection_pools["universe_source"])
+    candidate_snapshot_facts = dict(selection_pools["candidate_snapshot_facts"])
+    candidate_symbols_full = list(selection_pools["candidate_symbols_full"])
+    pool_filters = dict(selection_pools["pool_filters"])
     meta["selection_pool_filters"] = dict(pool_filters)
     selection_reuse_run_id = str(meta.get("selection_reuse_run_id") or "").strip()
     selection_artifact_hint = str(meta.get("selection_artifact_path") or "").strip()
@@ -6533,201 +6855,21 @@ def run_scheduled_trader_rl_training_job(
         max_loaded=int(max_fine),
     )
     meta["fine_selection_policy"] = dict(fine_selection_policy)
-    session_ohlcv_cache: dict[tuple[str, str, int, str, int], pd.DataFrame | None] = {}
-    session_ohlcv_cache_stats = {
-        "status": "ready",
-        "hits": 0,
-        "misses": 0,
-        "requested_symbols": 0,
-        "cached_symbol_windows": 0,
-    }
-    meta["session_ohlcv_cache"] = session_ohlcv_cache_stats
-
-    def _load_symbol_window_with_session_cache(sym: str) -> pd.DataFrame | None:
-        session_ohlcv_cache_stats["requested_symbols"] = int(session_ohlcv_cache_stats["requested_symbols"]) + 1
-        key = _build_ohlcv_session_cache_key(
-            data_root=data_root,
-            symbol=str(sym),
-            window_days=int(window),
-            as_of_date=as_of_date,
-            min_rows_required=int(min_rows_required),
-        )
-        if key in session_ohlcv_cache:
-            session_ohlcv_cache_stats["hits"] = int(session_ohlcv_cache_stats["hits"]) + 1
-        else:
-            session_ohlcv_cache_stats["misses"] = int(session_ohlcv_cache_stats["misses"]) + 1
-        df = _load_ohlcv_df_via_session_cache(
-            session_cache=session_ohlcv_cache,
-            data_root=data_root,
-            symbol=str(sym),
-            window_days=int(window),
-            as_of_date=as_of_date,
-            min_rows_required=int(min_rows_required),
-        )
-        session_ohlcv_cache_stats["cached_symbol_windows"] = int(len(session_ohlcv_cache))
-        return df
-
-    def _resolve_selection_artifact_path() -> Path | None:
-        if selection_artifact_hint:
-            s = str(selection_artifact_hint).strip()
-            if s.startswith("/app/"):
-                s = s[len("/app/") :]
-            p = Path(s)
-            if not p.is_absolute():
-                p = Path.cwd() / p
-            return p
-        if selection_reuse_run_id:
-            return runtime_dir / "training_runs" / selection_reuse_run_id / "selection_symbols.json"
-        return None
-
-    def _pick_symbols_with_data(
-        *,
-        pool: list[str],
-        max_loaded: int,
-        seed0: int,
-        preserve_candidate_order: bool = False,
-        ordered_prefix_target: int = 0,
-        backfill_shuffle: bool = True,
-    ) -> tuple[list[str], dict[str, pd.DataFrame], dict[str, Any]]:
-        ordered = list(dict.fromkeys(str(s).strip() for s in pool if str(s).strip()))
-        if not ordered:
-            return [], {}, {
-                "pool_size": 0,
-                "scanned": 0,
-                "loaded": 0,
-                "missing": 0,
-                "invalid": 0,
-                "too_short": 0,
-                "priority_mode": "empty_pool",
-                "preserve_candidate_order": bool(preserve_candidate_order),
-                "ordered_prefix_target": int(ordered_prefix_target),
-                "ordered_prefix_loaded": 0,
-                "ordered_scan_count": 0,
-                "backfill_shuffle": bool(backfill_shuffle),
-                "backfill_used": False,
-                "backfill_loaded": 0,
-            }
-
-        picked: list[str] = []
-        loaded: dict[str, pd.DataFrame] = {}
-        missing = 0
-        invalid = 0
-        too_short = 0
-        scanned = 0
-
-        def _try_load_symbol(sym: str) -> bool:
-            nonlocal missing, invalid, too_short, scanned
-            scanned += 1
-            df = _load_symbol_window_with_session_cache(sym)
-            if df is None:
-                missing += 1
-                return False
-            if df.empty:
-                invalid += 1
-                return False
-            if len(df) < int(min_rows_required):
-                too_short += 1
-                return False
-            loaded[sym] = df
-            picked.append(sym)
-            return True
-
-        ordered_prefix_loaded = 0
-        ordered_scan_count = 0
-        backfill_used = False
-        backfill_loaded = 0
-        priority_mode = "seeded_shuffle_scan"
-        if bool(preserve_candidate_order):
-            priority_mode = "candidate_order_prefix_then_seeded_backfill"
-            ordered_prefix_target_eff = max(0, min(int(max_loaded), int(ordered_prefix_target)))
-            if ordered_prefix_target_eff > 0:
-                for sym in ordered:
-                    if _try_load_symbol(sym):
-                        ordered_prefix_loaded += 1
-                    if len(loaded) >= int(ordered_prefix_target_eff):
-                        break
-                ordered_scan_count = int(scanned)
-            remaining = [sym for sym in ordered if sym not in loaded]
-            if len(loaded) < int(max_loaded) and remaining:
-                backfill_used = True
-                if bool(backfill_shuffle):
-                    rng = np.random.default_rng(int(seed0))
-                    perm = list(rng.permutation(len(remaining)))
-                    remaining = [remaining[int(i)] for i in perm]
-                for sym in remaining:
-                    if _try_load_symbol(sym):
-                        backfill_loaded += 1
-                    if len(loaded) >= int(max_loaded):
-                        break
-        else:
-            rng = np.random.default_rng(int(seed0))
-            perm = list(rng.permutation(len(ordered)))
-            for i in perm:
-                sym = ordered[int(i)]
-                _try_load_symbol(sym)
-                if len(loaded) >= int(max_loaded):
-                    break
-        stats = {
-            "pool_size": int(len(ordered)),
-            "scanned": int(scanned),
-            "loaded": int(len(loaded)),
-            "missing": int(missing),
-            "invalid": int(invalid),
-            "too_short": int(too_short),
-            "max_loaded": int(max_loaded),
-            "priority_mode": str(priority_mode),
-            "preserve_candidate_order": bool(preserve_candidate_order),
-            "ordered_prefix_target": int(max(0, ordered_prefix_target)),
-            "ordered_prefix_loaded": int(ordered_prefix_loaded),
-            "ordered_scan_count": int(ordered_scan_count),
-            "backfill_shuffle": bool(backfill_shuffle),
-            "backfill_used": bool(backfill_used),
-            "backfill_loaded": int(backfill_loaded),
-        }
-        return picked, loaded, stats
-
-    def _load_fixed_symbols_with_data(*, symbols: list[str], label: str) -> tuple[list[str], dict[str, pd.DataFrame], dict[str, Any]]:
-        ordered = [str(s).strip() for s in symbols if str(s).strip()]
-        if not ordered:
-            return [], {}, {"pool_size": 0, "loaded": 0, "missing": 0, "invalid": 0, "too_short": 0, "selection_mode": "reused_artifact"}
-        picked: list[str] = []
-        loaded: dict[str, pd.DataFrame] = {}
-        missing_syms: list[str] = []
-        invalid_syms: list[str] = []
-        too_short_syms: list[str] = []
-        for sym in ordered:
-            df = _load_symbol_window_with_session_cache(sym)
-            if df is None:
-                missing_syms.append(sym)
-                continue
-            if df.empty:
-                invalid_syms.append(sym)
-                continue
-            if len(df) < int(min_rows_required):
-                too_short_syms.append(sym)
-                continue
-            loaded[sym] = df
-            picked.append(sym)
-        stats = {
-            "pool_size": int(len(ordered)),
-            "loaded": int(len(loaded)),
-            "missing": int(len(missing_syms)),
-            "invalid": int(len(invalid_syms)),
-            "too_short": int(len(too_short_syms)),
-            "selection_mode": "reused_artifact",
-            "requested_symbols": int(len(ordered)),
-            "missing_symbols_sample": list(missing_syms[:5]),
-            "invalid_symbols_sample": list(invalid_syms[:5]),
-            "too_short_symbols_sample": list(too_short_syms[:5]),
-            "label": str(label),
-        }
-        if missing_syms or invalid_syms or too_short_syms:
-            raise RuntimeError(f"{label}_fixed_selection_incomplete")
-        return picked, loaded, stats
+    _load_symbol_window_with_session_cache = _build_session_ohlcv_window_loader(
+        meta=meta,
+        data_root=data_root,
+        window_days=int(window),
+        as_of_date=as_of_date,
+        min_rows_required=int(min_rows_required),
+    )
 
     selection_total_started = time.perf_counter()
     selection_artifact_obj: dict[str, Any] | None = None
-    selection_reuse_effective_path = _resolve_selection_artifact_path()
+    selection_reuse_effective_path = _resolve_selection_artifact_path(
+        selection_artifact_hint=selection_artifact_hint,
+        selection_reuse_run_id=selection_reuse_run_id,
+        runtime_dir=runtime_dir,
+    )
     if selection_reuse_effective_path is not None:
         selection_artifact_obj = _read_json_dict(selection_reuse_effective_path)
         if not isinstance(selection_artifact_obj, dict):
@@ -6767,9 +6909,20 @@ def run_scheduled_trader_rl_training_job(
             pool_filters["reused_fine_formal_stock_pool"] = dict(reuse_fine_diag)
         if not broad_symbols_src:
             raise RuntimeError("selection_artifact_missing_broad_symbols")
-        broad_symbols, broad_map, broad_stats = _load_fixed_symbols_with_data(symbols=broad_symbols_src, label="broad")
+        broad_symbols, broad_map, broad_stats = _load_fixed_symbols_with_data(
+            symbols=broad_symbols_src,
+            label="broad",
+            min_rows_required=int(min_rows_required),
+            load_symbol_window=_load_symbol_window_with_session_cache,
+        )
     else:
-        broad_symbols, broad_map, broad_stats = _pick_symbols_with_data(pool=universe_symbols, max_loaded=max_broad, seed0=seed)
+        broad_symbols, broad_map, broad_stats = _pick_symbols_with_data(
+            pool=universe_symbols,
+            max_loaded=max_broad,
+            seed0=seed,
+            min_rows_required=int(min_rows_required),
+            load_symbol_window=_load_symbol_window_with_session_cache,
+        )
     _record_timing(
         "selection_broad_load",
         selection_total_started,
@@ -6807,25 +6960,19 @@ def run_scheduled_trader_rl_training_job(
                 member_snapshot_requested_date = ""
                 member_snapshot_effective_date = ""
 
-            pct_nonnull = 0
-            to_nonnull = 0
-            heat_nonnull = 0
-            breadth_nonnull = 0
-            total_rows = 0
             for sym, df in list(broad_map.items()):
                 df2 = sector_provider.attach_sector_features_to_stock_df(stock_df=df, con_code=str(sym), member_date=end_s)
                 broad_map[sym] = df2
-                if not df2.empty:
-                    total_rows += int(len(df2))
-                    if "sector_pct_change" in df2.columns:
-                        pct_nonnull += int(df2["sector_pct_change"].notna().sum())
-                    if "sector_turnover_rate" in df2.columns:
-                        to_nonnull += int(df2["sector_turnover_rate"].notna().sum())
-                    if "sector_heat_strength" in df2.columns:
-                        heat_nonnull += int(df2["sector_heat_strength"].notna().sum())
-                    if "sector_breadth_ratio" in df2.columns:
-                        breadth_nonnull += int(df2["sector_breadth_ratio"].notna().sum())
             meta.setdefault("sector_features", {}).setdefault("coverage", {})
+            sector_coverage = _build_nonnull_coverage_payload(
+                symbol_map=broad_map,
+                column_ratio_keys={
+                    "sector_pct_change": "pct_change_nonnull_ratio",
+                    "sector_turnover_rate": "turnover_rate_nonnull_ratio",
+                    "sector_heat_strength": "sector_heat_strength_nonnull_ratio",
+                    "sector_breadth_ratio": "sector_breadth_ratio_nonnull_ratio",
+                },
+            )
             meta["sector_features"]["coverage"].update(
                 {
                     "range_start": start_s,
@@ -6836,11 +6983,7 @@ def run_scheduled_trader_rl_training_job(
                     "member_snapshot_requested_date": str(member_snapshot_requested_date or ""),
                     "member_snapshot_effective_date": str(member_snapshot_effective_date or ""),
                     "member_snapshot_policy": "earliest_anchor_or_fail_open_to_latest_if_missing",
-                    "rows_total": int(total_rows),
-                    "pct_change_nonnull_ratio": float(pct_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "turnover_rate_nonnull_ratio": float(to_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "sector_heat_strength_nonnull_ratio": float(heat_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "sector_breadth_ratio_nonnull_ratio": float(breadth_nonnull / total_rows) if total_rows > 0 else 0.0,
+                    **sector_coverage,
                 }
             )
         except Exception as exc:
@@ -6852,33 +6995,20 @@ def run_scheduled_trader_rl_training_job(
     if enable_cyq_features and cyq_provider is not None:
         cyq_attach_started = time.perf_counter()
         try:
-            winner_nonnull = 0
-            cost50_nonnull = 0
-            band_nonnull = 0
-            ratio_nonnull = 0
-            total_rows = 0
             for sym, df in list(broad_map.items()):
                 df2 = cyq_provider.attach_cyq_features_to_stock_df(stock_df=df, symbol=str(sym))
                 broad_map[sym] = df2
-                if not df2.empty:
-                    total_rows += int(len(df2))
-                    if "cyq_winner_rate" in df2.columns:
-                        winner_nonnull += int(df2["cyq_winner_rate"].notna().sum())
-                    if "cyq_cost_50pct" in df2.columns:
-                        cost50_nonnull += int(df2["cyq_cost_50pct"].notna().sum())
-                    if "cyq_cost_band_width" in df2.columns:
-                        band_nonnull += int(df2["cyq_cost_band_width"].notna().sum())
-                    if "cyq_price_to_cost50" in df2.columns:
-                        ratio_nonnull += int(df2["cyq_price_to_cost50"].notna().sum())
             meta.setdefault("cyq_features", {}).setdefault("coverage", {})
             meta["cyq_features"]["coverage"].update(
-                {
-                    "rows_total": int(total_rows),
-                    "winner_rate_nonnull_ratio": float(winner_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "cost_50pct_nonnull_ratio": float(cost50_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "cost_band_width_nonnull_ratio": float(band_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "price_to_cost50_nonnull_ratio": float(ratio_nonnull / total_rows) if total_rows > 0 else 0.0,
-                }
+                _build_nonnull_coverage_payload(
+                    symbol_map=broad_map,
+                    column_ratio_keys={
+                        "cyq_winner_rate": "winner_rate_nonnull_ratio",
+                        "cyq_cost_50pct": "cost_50pct_nonnull_ratio",
+                        "cyq_cost_band_width": "cost_band_width_nonnull_ratio",
+                        "cyq_price_to_cost50": "price_to_cost50_nonnull_ratio",
+                    },
+                )
             )
         except Exception as exc:
             meta.setdefault("cyq_features", {}).setdefault("coverage", {})
@@ -6956,39 +7086,23 @@ def run_scheduled_trader_rl_training_job(
     if enable_stock_behavior_features and stock_behavior_provider is not None:
         broad_stock_behavior_started = time.perf_counter()
         try:
-            amplitude_nonnull = 0
-            spike_nonnull = 0
-            skew_nonnull = 0
-            crash_nonnull = 0
-            gap_nonnull = 0
-            total_rows = 0
             for sym, df in list(broad_map.items()):
                 df2 = stock_behavior_provider.attach_stock_behavior_features_to_stock_df(
                     stock_df=df,
                     symbol=str(sym),
                 )
                 broad_map[sym] = df2
-                if not df2.empty:
-                    total_rows += int(len(df2))
-                    if "amplitude_mean_20d" in df2.columns:
-                        amplitude_nonnull += int(df2["amplitude_mean_20d"].notna().sum())
-                    if "turnover_spike_freq_20d" in df2.columns:
-                        spike_nonnull += int(df2["turnover_spike_freq_20d"].notna().sum())
-                    if "return_skew_20d" in df2.columns:
-                        skew_nonnull += int(df2["return_skew_20d"].notna().sum())
-                    if "crash_tail_ratio_20d" in df2.columns:
-                        crash_nonnull += int(df2["crash_tail_ratio_20d"].notna().sum())
-                    if "gap_up_freq_20d" in df2.columns:
-                        gap_nonnull += int(df2["gap_up_freq_20d"].notna().sum())
             meta.setdefault("stock_behavior_features", {}).setdefault("coverage", {}).update(
-                {
-                    "rows_total": int(total_rows),
-                    "amplitude_mean_20d_nonnull_ratio": float(amplitude_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "turnover_spike_freq_20d_nonnull_ratio": float(spike_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "return_skew_20d_nonnull_ratio": float(skew_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "crash_tail_ratio_20d_nonnull_ratio": float(crash_nonnull / total_rows) if total_rows > 0 else 0.0,
-                    "gap_up_freq_20d_nonnull_ratio": float(gap_nonnull / total_rows) if total_rows > 0 else 0.0,
-                }
+                _build_nonnull_coverage_payload(
+                    symbol_map=broad_map,
+                    column_ratio_keys={
+                        "amplitude_mean_20d": "amplitude_mean_20d_nonnull_ratio",
+                        "turnover_spike_freq_20d": "turnover_spike_freq_20d_nonnull_ratio",
+                        "return_skew_20d": "return_skew_20d_nonnull_ratio",
+                        "crash_tail_ratio_20d": "crash_tail_ratio_20d_nonnull_ratio",
+                        "gap_up_freq_20d": "gap_up_freq_20d_nonnull_ratio",
+                    },
+                )
             )
         except Exception as exc:
             meta.setdefault("stock_behavior_features", {}).setdefault("coverage", {})
@@ -7017,7 +7131,12 @@ def run_scheduled_trader_rl_training_job(
             broad_train_map = dict(broad_map)
         if selection_requested_fine_symbols:
             fine_load_started = time.perf_counter()
-            fine_symbols, fine_map, fine_stats = _load_fixed_symbols_with_data(symbols=selection_requested_fine_symbols, label="fine")
+            fine_symbols, fine_map, fine_stats = _load_fixed_symbols_with_data(
+                symbols=selection_requested_fine_symbols,
+                label="fine",
+                min_rows_required=int(min_rows_required),
+                load_symbol_window=_load_symbol_window_with_session_cache,
+            )
             _record_timing("fine_load", fine_load_started, selection_mode=str(selection_mode), fine_loaded=int(len(fine_map)))
         else:
             fine_fallback_reason = "selection_artifact_missing_fine_symbols_fallback_to_broad"
@@ -7042,6 +7161,8 @@ def run_scheduled_trader_rl_training_job(
                 pool=candidate_symbols_full,
                 max_loaded=max_fine,
                 seed0=seed + 1,
+                min_rows_required=int(min_rows_required),
+                load_symbol_window=_load_symbol_window_with_session_cache,
                 preserve_candidate_order=bool(fine_selection_policy.get("preserve_candidate_order")),
                 ordered_prefix_target=int(fine_selection_policy.get("ordered_prefix_target") or 0),
                 backfill_shuffle=bool(fine_selection_policy.get("backfill_shuffle", True)),
