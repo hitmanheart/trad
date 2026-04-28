@@ -6264,15 +6264,14 @@ def run_scheduled_trader_rl_training_job(
         effective_switches=observation_profile_effective_switches,
     )
 
-    # ── Reward + observation standardization (training-domain only; facts-only manifest) ──
-    # Contract-first: persist "effective" values for replayability and to prevent brain-split.
-    # Long-term boundary: formal reward may optimize economic outcomes, but must not
-    # smuggle in runtime buy/sell/add/reduce rules that replace RL exploration.
-    reward_mode_req = str(meta.get("reward_mode") or "").strip()
     try:
-        reward_mode_eff = _normalize_reward_mode(reward_mode_req)
+        reward_state = _initialize_reward_and_state_effective_metadata(
+            meta=meta,
+            seat_symbol_count=int(seat_symbol_count),
+            seat_target_position_buckets_eff=[float(x) for x in seat_target_position_buckets_eff],
+        )
     except ValueError as exc:
-        meta.setdefault("reward_mode_invalid_requested", reward_mode_req)
+        meta.setdefault("reward_mode_invalid_requested", str(meta.get("reward_mode") or "").strip())
         return {
             "success": False,
             "error": str(exc),
@@ -6281,124 +6280,14 @@ def run_scheduled_trader_rl_training_job(
             "as_of_date": str(as_of_date),
             "metadata": dict(meta),
         }
-
-    turnover_penalty_coef_eff = max(0.0, _safe_float(meta.get("turnover_penalty_coef"), 0.0))
-    invalid_action_penalty_eff = max(0.0, _safe_float(meta.get("invalid_action_penalty"), 0.0))
-    preferred_holding_count_min_eff, preferred_holding_count_max_eff = _normalize_preferred_holding_count_band(
-        seat_symbol_count=int(seat_symbol_count),
-        preferred_min=meta.get("preferred_holding_count_min"),
-        preferred_max=meta.get("preferred_holding_count_max"),
-    )
-    holding_count_penalty_coef_requested = max(0.0, _safe_float(meta.get("holding_count_penalty_coef"), 0.0))
-    reward_shaping_guardrail_source = "unspecified"
-    reward_shaping_guardrail_mode = ""
-    for _mode_key in ("run_mode", "schedule_mode", "mode"):
-        _mode_value = str(meta.get(_mode_key) or "").strip()
-        if _mode_value:
-            reward_shaping_guardrail_source = str(_mode_key)
-            reward_shaping_guardrail_mode = str(_mode_value)
-            break
-    reward_shaping_guardrail_mode_low = str(reward_shaping_guardrail_mode).lower()
-    risk_pressure_reward_scale_default = (
-        _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP
-        if reward_shaping_guardrail_mode_low == "formal"
-        else 0.0
-    )
-    risk_pressure_reward_scale_requested = max(
-        0.0,
-        _safe_float(meta.get("risk_pressure_reward_scale"), risk_pressure_reward_scale_default),
-    )
-    if preferred_holding_count_min_eff is None and preferred_holding_count_max_eff is None:
-        holding_count_penalty_coef_eff = 0.0
-        meta["holding_count_penalty_status"] = "inactive_missing_preferred_band"
-    else:
-        holding_count_penalty_coef_eff = float(holding_count_penalty_coef_requested)
-        if reward_shaping_guardrail_mode_low == "formal":
-            formal_holding_cap = max(
-                0.0,
-                _safe_float(
-                    meta.get("formal_holding_count_penalty_coef_cap"),
-                    _FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP,
-                ),
-            )
-            holding_count_penalty_coef_eff = float(
-                min(float(holding_count_penalty_coef_requested), float(formal_holding_cap))
-            )
-            meta["formal_holding_count_penalty_coef_cap"] = float(formal_holding_cap)
-            if holding_count_penalty_coef_requested > float(formal_holding_cap):
-                meta["holding_count_penalty_status"] = "clamped_to_formal_cap"
-            else:
-                meta["holding_count_penalty_status"] = "formal_within_cap"
-        else:
-            meta["holding_count_penalty_status"] = "non_formal_requested"
-    reward_shaping_guardrail_status = "inactive"
-    reward_shaping_guardrail_reason = "non_formal_mode"
-    risk_pressure_reward_scale_eff = float(risk_pressure_reward_scale_requested)
-    if reward_shaping_guardrail_mode_low == "formal":
-        # In formal mode, weak runtime shaping is allowed only within a very small cap.
-        # Goal: keep RL as the main learner, while letting risk signals provide a
-        # light nudge against obviously dangerous add-risk behavior.
-        formal_cap = max(
-            0.0,
-            _safe_float(
-                meta.get("formal_risk_pressure_reward_scale_cap"),
-                _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP,
-            ),
-        )
-        risk_pressure_reward_scale_eff = float(
-            min(float(risk_pressure_reward_scale_requested), float(formal_cap))
-        )
-        meta["formal_risk_pressure_reward_scale_cap"] = float(formal_cap)
-        if risk_pressure_reward_scale_requested > float(formal_cap):
-            reward_shaping_guardrail_status = "clamped_to_formal_cap"
-            reward_shaping_guardrail_reason = "formal_training_caps_runtime_reward_shaping"
-        elif risk_pressure_reward_scale_requested > 0.0:
-            reward_shaping_guardrail_status = "formal_within_cap"
-            reward_shaping_guardrail_reason = "formal_training_allows_weak_runtime_reward_shaping_with_cap"
-        else:
-            reward_shaping_guardrail_status = "formal_zero_requested"
-            reward_shaping_guardrail_reason = "formal_training_zero_requested_runtime_reward_shaping"
-
-    state_std_req = str(meta.get("state_standardization_mode") or "window").strip()
-    state_std_low = state_std_req.lower()
-    if state_std_low in ("global", "scaler", "global_scaler", "legacy"):
-        state_std_eff = "global"
-    else:
-        # Default to per-window standardization to reduce look-ahead leakage risk.
-        state_std_eff = "window"
-        if state_std_low not in ("window", "rolling", "per_window"):
-            meta.setdefault("state_standardization_mode_invalid_requested", state_std_req)
-
-    meta["reward_mode"] = reward_mode_eff
-    meta["turnover_penalty_coef"] = float(turnover_penalty_coef_eff)
-    meta["invalid_action_penalty"] = float(invalid_action_penalty_eff)
-    meta["preferred_holding_count_min"] = preferred_holding_count_min_eff
-    meta["preferred_holding_count_max"] = preferred_holding_count_max_eff
-    meta["holding_count_penalty_coef"] = float(holding_count_penalty_coef_eff)
-    meta["holding_count_penalty_coef_requested"] = float(holding_count_penalty_coef_requested)
-    meta["risk_pressure_reward_scale"] = float(risk_pressure_reward_scale_eff)
-    meta["risk_pressure_reward_scale_requested"] = float(risk_pressure_reward_scale_requested)
-    meta["risk_pressure_reward_scale_effective"] = float(risk_pressure_reward_scale_eff)
-    meta["reward_shaping_guardrail_status"] = str(reward_shaping_guardrail_status)
-    meta["reward_shaping_guardrail_reason"] = str(reward_shaping_guardrail_reason)
-    meta["reward_shaping_guardrail_mode_source"] = str(reward_shaping_guardrail_source)
-    meta["reward_shaping_guardrail_mode_value"] = str(reward_shaping_guardrail_mode)
-    meta["seat_target_position_buckets"] = [float(x) for x in seat_target_position_buckets_eff]
-    meta["seat_target_bucket_count"] = int(len(seat_target_position_buckets_eff))
-    meta["state_standardization_mode"] = state_std_eff
-
-    meta["reward_mode_effective"] = str(reward_mode_eff)
-    meta["reward_params_effective"] = {
-        "turnover_penalty_coef": float(turnover_penalty_coef_eff),
-        "invalid_action_penalty": float(invalid_action_penalty_eff),
-        "preferred_holding_count_min": preferred_holding_count_min_eff,
-        "preferred_holding_count_max": preferred_holding_count_max_eff,
-        "holding_count_penalty_coef": float(holding_count_penalty_coef_eff),
-        "risk_pressure_reward_scale": float(risk_pressure_reward_scale_eff),
-        "fee_reward_model": "broker_min5_v1" if _reward_mode_uses_rate_only_fee_reward(reward_mode_eff) else "disabled",
-        "seat_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
-    }
-    meta["state_standardization_mode_effective"] = str(state_std_eff)
+    reward_mode_eff = str(reward_state["reward_mode_eff"])
+    turnover_penalty_coef_eff = float(reward_state["turnover_penalty_coef_eff"])
+    invalid_action_penalty_eff = float(reward_state["invalid_action_penalty_eff"])
+    preferred_holding_count_min_eff = reward_state["preferred_holding_count_min_eff"]
+    preferred_holding_count_max_eff = reward_state["preferred_holding_count_max_eff"]
+    holding_count_penalty_coef_eff = float(reward_state["holding_count_penalty_coef_eff"])
+    risk_pressure_reward_scale_eff = float(reward_state["risk_pressure_reward_scale_eff"])
+    state_std_eff = str(reward_state["state_std_eff"])
     vector_env_config = _resolve_vector_env_runtime_config(
         meta=meta,
         env_family=str(env_family),
