@@ -4523,13 +4523,19 @@ def _build_formal_evidence_path_status(paths: dict[str, Path]) -> dict[str, str 
     }
 
 
+def _load_formal_evidence_summary_inputs(
+    input_root: str | Path,
+) -> tuple[dict[str, Path], dict[str, Any]]:
+    input_root_path = Path(input_root)
+    paths = _formal_evidence_paths(input_root_path)
+    return paths, _load_formal_evidence_raw_inputs(paths)
+
+
 def build_formal_evidence_summary(
     *,
     input_root: str | Path = DEFAULT_INPUT_ROOT,
 ) -> tuple[dict[str, Any], dict[str, str | None]]:
-    input_root_path = Path(input_root)
-    paths = _formal_evidence_paths(input_root_path)
-    raw_inputs = _load_formal_evidence_raw_inputs(paths)
+    paths, raw_inputs = _load_formal_evidence_summary_inputs(input_root)
     summary = _build_formal_evidence_summary_payload(raw_inputs=raw_inputs)
     return (
         _filter_formal_evidence_summary_sections(summary),

@@ -5906,6 +5906,91 @@ def _initialize_stock_behavior_feature_runtime(
     )
 
 
+def _initialize_market_env_feature_runtime(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+) -> tuple[bool, bool, bool, bool, Any | None, Any | None, str | None, str, int, list[str]]:
+    enable_market_env_features_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_features", False)
+    )
+    enable_market_env_probe_features_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_probe_features", False)
+    )
+    enable_market_env_features = bool(enable_market_env_features_requested)
+    enable_market_env_probe_features = bool(enable_market_env_probe_features_requested)
+    market_env_service = None
+    market_env_data_manager = None
+    market_env_disabled_reason: str | None = None
+    market_env_index_symbol = str(meta.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
+    market_env_lookback_days = max(20, _safe_int(meta.get("market_env_lookback_days"), 120))
+    if enable_market_env_features:
+        try:
+            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+            from zservices.market_env.market_env_judge_service import (
+                MarketEnvJudgeService,
+                ServiceConfig,
+            )
+
+            market_env_data_manager = get_local_unified_data_manager()
+            market_env_service = MarketEnvJudgeService(config=ServiceConfig())
+        except Exception as exc:
+            enable_market_env_features = False
+            enable_market_env_probe_features = False
+            market_env_service = None
+            market_env_data_manager = None
+            market_env_disabled_reason = f"market_env_service_init_failed:{exc}"
+
+    meta.setdefault(
+        "market_env_features",
+        {
+            "enabled_requested": bool(enable_market_env_features_requested),
+            "enabled_effective": bool(enable_market_env_features),
+            "disabled_reason": market_env_disabled_reason,
+            "index_symbol": str(market_env_index_symbol),
+            "lookback_days": int(market_env_lookback_days),
+            "coverage": {},
+        },
+    )
+    meta.setdefault(
+        "market_env_probe_features",
+        {
+            "enabled_requested": bool(enable_market_env_probe_features_requested),
+            "enabled_effective": bool(enable_market_env_probe_features),
+            "feature_names": [],
+            "coverage": {},
+        },
+    )
+    market_env_probe_feature_names: list[str] = []
+    if enable_market_env_probe_features:
+        try:
+            from zservices.market_env.model_feature_contract import get_market_env_probe_feature_names
+
+            market_env_probe_feature_names = [
+                str(x) for x in get_market_env_probe_feature_names() if str(x).strip()
+            ]
+        except Exception:
+            market_env_probe_feature_names = []
+        meta["market_env_probe_features"]["feature_names"] = list(market_env_probe_feature_names)
+    meta["market_env_model_version_id"] = ""
+    meta["market_env_daily_facts_path"] = ""
+    meta["market_env_daily_facts_trade_date_max"] = ""
+    meta["market_env_feature_profile"] = ""
+    meta["market_env_feature_count"] = 0
+    return (
+        bool(enable_market_env_features_requested),
+        bool(enable_market_env_probe_features_requested),
+        bool(enable_market_env_features),
+        bool(enable_market_env_probe_features),
+        market_env_service,
+        market_env_data_manager,
+        market_env_disabled_reason,
+        str(market_env_index_symbol),
+        int(market_env_lookback_days),
+        list(market_env_probe_feature_names),
+    )
+
+
 @dataclass
 class TraderRLTrainingRunManifest:
     run_id: str
@@ -6015,72 +6100,21 @@ def run_scheduled_trader_rl_training_job(
     )
 
     # ── Market environment features (SSOT: local index_daily + MarketEnvJudgeService index-only facts) ──
-    enable_market_env_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_features", False)
+    (
+        enable_market_env_features_requested,
+        enable_market_env_probe_features_requested,
+        enable_market_env_features,
+        enable_market_env_probe_features,
+        market_env_service,
+        market_env_data_manager,
+        market_env_disabled_reason,
+        market_env_index_symbol,
+        market_env_lookback_days,
+        market_env_probe_feature_names,
+    ) = _initialize_market_env_feature_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
     )
-    enable_market_env_probe_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_probe_features", False)
-    )
-    enable_market_env_features = bool(enable_market_env_features_requested)
-    enable_market_env_probe_features = bool(enable_market_env_probe_features_requested)
-    market_env_service = None
-    market_env_data_manager = None
-    market_env_disabled_reason: str | None = None
-    market_env_index_symbol = str(meta.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
-    market_env_lookback_days = max(20, _safe_int(meta.get("market_env_lookback_days"), 120))
-    if enable_market_env_features:
-        try:
-            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-            from zservices.market_env.market_env_judge_service import (
-                MarketEnvJudgeService,
-                ServiceConfig,
-            )
-
-            market_env_data_manager = get_local_unified_data_manager()
-            market_env_service = MarketEnvJudgeService(config=ServiceConfig())
-        except Exception as exc:
-            enable_market_env_features = False
-            enable_market_env_probe_features = False
-            market_env_service = None
-            market_env_data_manager = None
-            market_env_disabled_reason = f"market_env_service_init_failed:{exc}"
-
-    meta.setdefault(
-        "market_env_features",
-        {
-            "enabled_requested": bool(enable_market_env_features_requested),
-            "enabled_effective": bool(enable_market_env_features),
-            "disabled_reason": market_env_disabled_reason,
-            "index_symbol": str(market_env_index_symbol),
-            "lookback_days": int(market_env_lookback_days),
-            "coverage": {},
-        },
-    )
-    meta.setdefault(
-        "market_env_probe_features",
-        {
-            "enabled_requested": bool(enable_market_env_probe_features_requested),
-            "enabled_effective": bool(enable_market_env_probe_features),
-            "feature_names": [],
-            "coverage": {},
-        },
-    )
-    market_env_probe_feature_names: list[str] = []
-    if enable_market_env_probe_features:
-        try:
-            from zservices.market_env.model_feature_contract import get_market_env_probe_feature_names
-
-            market_env_probe_feature_names = [
-                str(x) for x in get_market_env_probe_feature_names() if str(x).strip()
-            ]
-        except Exception:
-            market_env_probe_feature_names = []
-        meta["market_env_probe_features"]["feature_names"] = list(market_env_probe_feature_names)
-    meta["market_env_model_version_id"] = ""
-    meta["market_env_daily_facts_path"] = ""
-    meta["market_env_daily_facts_trade_date_max"] = ""
-    meta["market_env_feature_profile"] = ""
-    meta["market_env_feature_count"] = 0
     observation_profile_effective_switches = {
         "enable_fundamental": bool(enable_fundamental),
         "enable_sector_features": bool(enable_sector_features),

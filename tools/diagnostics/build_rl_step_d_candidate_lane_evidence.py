@@ -1037,6 +1037,123 @@ def _build_release_review_package(
     }
 
 
+def _build_formal_behavior_change_gate_design(
+    *,
+    readonly_pack_ready: bool,
+    release_review_package: dict[str, Any],
+) -> dict[str, Any]:
+    package_ready = str(release_review_package.get("status") or "") == "ready"
+    return {
+        "status": "designed_not_applied",
+        "gate_version_id": "effective_scores_rank_based_formal_candidate_gate_v0_preview",
+        "gate_stage": "preview_not_enforce",
+        "apply_path": "bounded_responsibility_transfer",
+        "apply_path_upgrade_required_if": [
+            "orders_change",
+            "positions_change",
+            "target_position_change",
+            "action_hint_change",
+            "projection_change",
+            "seat_action_mode_change",
+        ],
+        "upgrade_apply_path": "capital_behavior_change",
+        "review_decision": "ready_to_design_formal_candidate_gate_not_apply",
+        "new_table_required": False,
+        "container": "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json",
+        "readiness_snapshot": {
+            "readonly_evidence_pack_ready": bool(readonly_pack_ready),
+            "release_review_package_ready": bool(package_ready),
+            "formal_behavior_apply_allowed": False,
+            "ready_for_formal_deletion": False,
+        },
+        "required_preconditions": [
+            {
+                "id": "step_d_readonly_evidence_pack_ready",
+                "status": "pass" if readonly_pack_ready else "blocked",
+                "source": "readonly_evidence_pack_ready",
+                "human_read": "Step D 只读证据包必须完整，先证明候选强弱分不会带坏主链结构。",
+            },
+            {
+                "id": "release_review_package_ready",
+                "status": "pass" if package_ready else "blocked",
+                "source": "release_review_package",
+                "human_read": "人工评审材料必须齐，评审人员能一眼看到收益、风险、回滚和边界。",
+            },
+            {
+                "id": "formal_consumers_still_on_effective_scores",
+                "status": "pass",
+                "source": "consumer_boundary_review",
+                "human_read": "正式消费者当前仍读原 effective_scores，候选 lane 还没有影响真钱订单。",
+            },
+            {
+                "id": "rollback_contract_ready",
+                "status": "pass",
+                "source": "rollback_contract",
+                "human_read": "失败时继续读原 effective_scores，不清空 latest/history/manifest。",
+            },
+        ],
+        "manual_signouts_required": [
+            "promotion_evidence_allows_release",
+            "formal_behavior_apply_signed_out",
+            "consumer_wiring_review_signed_out",
+            "rollback_drill_signed_out",
+            "docker_regression_signed_out",
+            "ready_for_formal_deletion_signed_out",
+        ],
+        "allowed_changes": [
+            "prepare_formal_candidate_gate_review_materials",
+            "review_effective_scores_rank_based_as_strength_explanation_supplier",
+            "document_future_consumer_wiring_plan",
+            "document_rollback_drill_plan",
+        ],
+        "forbidden_changes": [
+            "delete_effective_scores_runtime_input",
+            "wire_effective_scores_rank_based_into_formal_rl_serving",
+            "change_orders_or_positions",
+            "change_target_position_action_hint_projection_or_seat_action_mode",
+            "change_reward_observation_action_space_or_training_label",
+            "overwrite_formal_latest_history_manifest",
+            "treat_preview_gate_as_release_signout",
+        ],
+        "rollback_plan": {
+            "default_runtime_input": "effective_scores",
+            "candidate_lane": "effective_scores_rank_based",
+            "on_failure": "continue_reading_effective_scores_keep_candidate_lane_shadow_only",
+            "must_not_clear": [
+                "formal_latest",
+                "history",
+                "manifest",
+                "rl_incumbent",
+                "selector_registry",
+            ],
+        },
+        "docker_verification_required": [
+            'docker compose exec -T app sh -lc "cd /app && python -m py_compile tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py tests/unit/test_rl_step_c_system_review_service.py"',
+            'docker compose exec -T app sh -lc "cd /app && python -m ruff check tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py tests/unit/test_rl_step_c_system_review_service.py"',
+            'docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py::test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release"',
+            'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py"',
+        ],
+        "stop_conditions": [
+            "any_formal_order_or_position_output_would_change",
+            "any_reward_observation_action_space_or_training_label_change_requested",
+            "formal_latest_history_manifest_overwrite_requested",
+            "manual_signout_missing_but_apply_requested",
+            "second_step_d_table_requested",
+        ],
+        "does_not_allow": [
+            "formal_behavior_apply",
+            "formal_deletion",
+            "delete_effective_scores_runtime_input",
+            "change_orders_or_positions",
+            "change_target_position_action_hint_projection_or_seat_action_mode",
+            "change_reward_observation_action_space_or_training_label",
+            "overwrite_formal_latest_history_manifest",
+            "treat_gate_design_as_release_signout",
+        ],
+        "human_read": "正式行为变更门禁已画好，但仍是预览规则；它告诉人工评审以后要看什么，不会自动改订单、仓位或删除 effective_scores。",
+    }
+
+
 def _manual_ack_visible(effective_review: dict[str, Any], manual_ack: dict[str, Any]) -> bool:
     item_id = rl_step_c_bounded_transfer_item_id(effective_review)
     ack_entries = manual_ack.get("ack") if isinstance(manual_ack.get("ack"), dict) else {}
