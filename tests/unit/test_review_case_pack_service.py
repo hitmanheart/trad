@@ -715,7 +715,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert "trader_intended_target_position" in layer5["retained_responsibilities"]
     assert "final_team_gate_decision" in layer5["forbidden_feedback_to_rl"]
     output_contract = layer5["rl_output_default_responsibility_contract"]
-    assert output_contract["status"] == "current_phase_classified_no_output_or_default_reduction"
+    assert output_contract["status"] == "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion"
     assert "target_position" in output_contract["stable_signal_outputs_keep_for_now"]
     assert "orders" in output_contract["downstream_owned_outputs_not_rl_default"]
     assert output_contract["output_reduction_allowed"] is False
@@ -741,15 +741,15 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
         "formal_money_behavior_requires_separate_evidence",
     ]
     assert burden_contract["minimum_landed_reduction"] == (
-        "selection_scores_raw_zero_behavior_runtime_input_cleanup_only"
+        "selection_scores_raw_zero_behavior_runtime_input_cleanup_plus_effective_scores_rank_based_strength_wiring"
     )
     assert burden_contract["current_allowed_claim"] == (
-        "selection_scores_raw_runtime_input_removed_signal_trace_preserved"
+        "selection_scores_raw_runtime_input_removed_signal_trace_preserved;effective_scores_rank_based_strength_wiring_landed_not_deletion"
     )
     assert "money_weakness_blocks_readonly_handoff" in burden_contract["must_not_read_as"]
     overview_output_contract = overview["rl_output_default_responsibility_contract"]
     assert overview_output_contract["current_allowed_reduction"] == (
-        "selection_scores_raw_input_only_runtime_cleanup"
+        "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring"
     )
     assert overview_output_contract["output_reduction_allowed"] is False
     assert "final_decisions_can_feedback_to_rl" in overview_output_contract["must_not_read_as"]
@@ -759,13 +759,13 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert step_c_matrix["by_field"]["selection_scores_raw"]["action_allowed"] == (
         "runtime_input_removed_output_trace_preserved"
     )
-    assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_transfer_review_ready_not_deletion"
+    assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == "blocked_readonly_shadow_only"
     assert step_c_matrix["final_status_summary"]["selection_scores_raw"]["final_read"] == (
         "runtime_input_removed_output_trace_preserved"
     )
     assert step_c_matrix["final_status_summary"]["effective_scores"]["final_read"] == (
-        "bounded_transfer_review_ready_not_deletion"
+        "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
     assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
         "blocked_readonly_shadow_only"

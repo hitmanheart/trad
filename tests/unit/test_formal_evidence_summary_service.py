@@ -1537,11 +1537,11 @@ def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_rea
     assert "held_exit" in out["retained_responsibilities"]
     assert "final_team_gate_decision" in out["forbidden_feedback_to_rl"]
     output_contract = out["rl_output_default_responsibility_contract"]
-    assert output_contract["status"] == "current_phase_classified_no_output_or_default_reduction"
+    assert output_contract["status"] == "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion"
     assert "trader_intended_target_position" in output_contract["retained_rl_outputs"]
     assert "target_position" in output_contract["stable_signal_outputs_keep_for_now"]
     assert "orders" in output_contract["downstream_owned_outputs_not_rl_default"]
-    assert output_contract["current_allowed_reduction"] == "selection_scores_raw_input_only_runtime_cleanup"
+    assert output_contract["current_allowed_reduction"] == "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring"
     assert output_contract["output_reduction_allowed"] is False
     assert output_contract["default_responsibility_expansion_allowed"] is False
     assert "target_position_or_action_hint_can_change" in output_contract["must_not_read_as"]
@@ -1579,11 +1579,11 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
             "apply_path": "bounded_responsibility_transfer",
             "blockers": [],
             "rl_output_default_responsibility_contract": {
-                "status": "current_phase_classified_no_output_or_default_reduction",
+                "status": "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion",
                 "retained_rl_outputs": ["trader_intended_target_position", "urgency"],
                 "stable_signal_outputs_keep_for_now": ["target_position", "action_hint"],
                 "downstream_owned_outputs_not_rl_default": ["orders", "positions"],
-                "current_allowed_reduction": "selection_scores_raw_input_only_runtime_cleanup",
+                "current_allowed_reduction": "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring",
                 "output_reduction_allowed": False,
                 "default_responsibility_expansion_allowed": False,
                 "must_not_read_as": [
@@ -1670,17 +1670,17 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "formal_money_behavior_requires_separate_evidence",
     ]
     assert burden_contract["minimum_landed_reduction"] == (
-        "selection_scores_raw_zero_behavior_runtime_input_cleanup_only"
+        "selection_scores_raw_zero_behavior_runtime_input_cleanup_plus_effective_scores_rank_based_strength_wiring"
     )
     assert burden_contract["current_allowed_claim"] == (
-        "selection_scores_raw_runtime_input_removed_signal_trace_preserved"
+        "selection_scores_raw_runtime_input_removed_signal_trace_preserved;effective_scores_rank_based_strength_wiring_landed_not_deletion"
     )
     assert burden_contract["formal_behavior_change_allowed"] is False
     assert "rl_overall_burden_reduction_done" in burden_contract["must_not_read_as"]
     assert "money_weakness_blocks_readonly_handoff" in burden_contract["must_not_read_as"]
     output_contract = out["rl_output_default_responsibility_contract"]
-    assert output_contract["status"] == "current_phase_classified_no_output_or_default_reduction"
-    assert output_contract["current_allowed_reduction"] == "selection_scores_raw_input_only_runtime_cleanup"
+    assert output_contract["status"] == "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion"
+    assert output_contract["current_allowed_reduction"] == "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring"
     assert output_contract["output_reduction_allowed"] is False
     assert output_contract["default_responsibility_expansion_allowed"] is False
     assert "target_position_or_action_hint_can_change" in output_contract["must_not_read_as"]
@@ -1694,29 +1694,29 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert step_c_matrix["by_field"]["selection_scores_raw"]["runtime_cleanup_contract"] == (
         "trader_rl_serving_adapter_drops_runtime_selection_scores_raw_preserves_signal_selection_score_raw"
     )
-    assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_transfer_review_ready_not_deletion"
+    assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == "blocked_readonly_shadow_only"
     assert step_c_matrix["by_field"]["ranked_symbols"]["action_allowed"] == "readonly_shadow_only"
     assert step_c_matrix["final_status_summary"]["selection_scores_raw"]["final_read"] == (
         "runtime_input_removed_output_trace_preserved"
     )
     assert step_c_matrix["final_status_summary"]["effective_scores"]["final_read"] == (
-        "bounded_transfer_review_ready_not_deletion"
+        "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
     assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
         "blocked_readonly_shadow_only"
     )
     next_plan = step_c_matrix["next_readonly_review_plan"]
-    assert next_plan["status"] == "continue_effective_scores_then_ranked_symbols_readonly_review"
+    assert next_plan["status"] == "continue_ranked_symbols_readonly_review_after_strength_wiring"
     assert next_plan["current_landed_reduction"] == (
         "selection_scores_raw_runtime_input_removed_output_trace_preserved"
     )
     assert next_plan["ordered_next_fields"] == ["effective_scores", "ranked_symbols"]
     assert next_plan["by_field"]["effective_scores"]["next_allowed_action"] == (
-        "manual_review_strength_explanation_supplier_only"
+        "keep_formal_deletion_blocked_validate_plan_level_delta_only"
     )
     assert next_plan["by_field"]["effective_scores"]["current_read"] == (
-        "bounded_transfer_review_ready_not_deletion"
+        "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
     assert "delete_effective_scores_runtime_input" in next_plan["by_field"]["effective_scores"][
         "still_forbidden"

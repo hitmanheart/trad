@@ -3308,7 +3308,7 @@ def build_responsibility_layer_5_completion_summary(
             "h3_independent_override_final_decision",
         ],
         "rl_output_default_responsibility_contract": {
-            "status": "current_phase_classified_no_output_or_default_reduction",
+            "status": "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion",
             "retained_rl_outputs": [
                 "trader_intended_target_position",
                 "urgency",
@@ -3321,6 +3321,8 @@ def build_responsibility_layer_5_completion_summary(
             "stable_signal_outputs_keep_for_now": [
                 "target_position",
                 "action_hint",
+            ],
+            "strength_explanation_outputs_transferred_to_rank_based_supplier": [
                 "confidence",
                 "raw_strength",
                 "effective_selection_score",
@@ -3336,12 +3338,16 @@ def build_responsibility_layer_5_completion_summary(
                 "orders",
                 "positions",
             ],
-            "current_allowed_reduction": "selection_scores_raw_input_only_runtime_cleanup",
+            "current_allowed_reduction": (
+                "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring"
+            ),
+            "effective_scores_rank_based_strength_wiring_landed": True,
             "output_reduction_allowed": False,
             "default_responsibility_expansion_allowed": False,
-            "next_review_focus": "classify_confidence_raw_strength_effective_selection_score_replacement_before_effective_scores_deletion",
+            "next_review_focus": "validate_no_order_position_delta_then_keep_effective_scores_deletion_blocked",
             "must_not_read_as": [
-                "rl_output_reduction_done",
+                "rl_output_deletion_done",
+                "effective_scores_can_be_deleted",
                 "target_position_or_action_hint_can_change",
                 "final_decisions_can_feedback_to_rl",
             ],
@@ -3400,6 +3406,9 @@ def _build_step_c_field_matrix_for_overview(
                 or "blocked_readonly_shadow_only"
             )
             action_allowed = "readonly_shadow_only"
+        elif field == "effective_scores" and apply_path_status == "ready_for_bounded_transfer_review":
+            field_status = "bounded_strength_supplier_formal_wiring_landed_not_deletion"
+            action_allowed = "formal_strength_wiring_only_not_deletion"
         elif apply_path_status == "ready_for_bounded_transfer_review":
             field_status = "bounded_transfer_review_ready_not_deletion"
             action_allowed = "manual_review_only"
@@ -3442,8 +3451,11 @@ def _build_step_c_field_matrix_for_overview(
             ],
         },
         "effective_scores": {
-            "final_read": "bounded_transfer_review_ready_not_deletion",
-            "human_read": "effective_scores 可做强弱解释供货方人工评审，但不可删除正式 RL serving 输入",
+            "final_read": "bounded_strength_supplier_formal_wiring_landed_not_deletion",
+            "human_read": (
+                "effective_scores_rank_based 已完成最小强弱解释字段 wiring；"
+                "effective_scores 正式输入仍不可删除，订单仓位仍不可改"
+            ),
             "must_not_read_as": [
                 "formal_deletion_allowed",
                 "orders_or_positions_change_allowed",
@@ -3461,20 +3473,22 @@ def _build_step_c_field_matrix_for_overview(
         },
     }
     next_readonly_review_plan = {
-        "status": "continue_effective_scores_then_ranked_symbols_readonly_review",
+        "status": "continue_ranked_symbols_readonly_review_after_strength_wiring",
         "scope": "step_c_remaining_rl_input_reduction_evidence_only",
-        "current_landed_reduction": "selection_scores_raw_runtime_input_removed_output_trace_preserved",
+        "current_landed_reduction": (
+            "selection_scores_raw_runtime_input_removed_output_trace_preserved;"
+            "effective_scores_rank_based_strength_wiring_landed"
+        ),
         "ordered_next_fields": [
-            "effective_scores",
             "ranked_symbols",
         ],
         "by_field": {
             "effective_scores": {
                 "current_read": str(by_field.get("effective_scores", {}).get("field_status") or ""),
-                "next_allowed_action": "manual_review_strength_explanation_supplier_only",
+                "next_allowed_action": "keep_formal_deletion_blocked_validate_plan_level_delta_only",
                 "review_source": "rl_step_c_effective_scores_system_review_last.bounded_transfer_review",
                 "success_condition": (
-                    "manual_review_closed_not_deletion_and_allowed_changes_stay_within_"
+                    "formal_wiring_landed_and_allowed_changes_stay_within_"
                     "confidence_raw_strength_effective_selection_score"
                 ),
                 "still_forbidden": [
@@ -3680,17 +3694,21 @@ def _build_rl_responsibility_migration_progress_summary(
             "status": str(layer5.get("status") or ""),
             "formal_rl_mainline_change_allowed": bool(layer5.get("formal_rl_mainline_change_allowed")),
             "rl_feedback_policy": str(layer5.get("rl_feedback_policy") or ""),
-            "current_allowed_reduction": "selection_scores_raw_input_only_runtime_cleanup",
+            "current_allowed_reduction": (
+                "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring"
+            ),
         },
         "step_c_reduction_state": {
             "selection_scores_raw": str(selection_scores_raw.get("field_status") or ""),
             "effective_scores": str(effective_scores.get("field_status") or ""),
             "ranked_symbols": str(ranked_symbols.get("field_status") or ""),
-            "landed_reduction": "selection_scores_raw_runtime_input_removed_output_trace_preserved",
+            "landed_reduction": (
+                "selection_scores_raw_runtime_input_removed_output_trace_preserved;"
+                "effective_scores_rank_based_strength_wiring_landed"
+            ),
             "not_landed_reduction": [
                 "effective_scores_formal_deletion",
                 "ranked_symbols_formal_deletion_or_bounded_transfer",
-                "rl_output_or_default_responsibility_reduction",
             ],
         },
         "final_acceptance_readout": {
@@ -3699,7 +3717,10 @@ def _build_rl_responsibility_migration_progress_summary(
             "closure_decision_locked": True,
             "current_phase_acceptance": "readonly_boundary_and_step_c_red_lines_complete",
             "real_rl_mainline_burden_reduction": "not_complete",
-            "landed_reduction": "selection_scores_raw_runtime_input_removed_output_trace_preserved",
+            "landed_reduction": (
+                "selection_scores_raw_runtime_input_removed_output_trace_preserved;"
+                "effective_scores_rank_based_strength_wiring_landed"
+            ),
             "still_frozen": [
                 "effective_scores_runtime_input_deletion",
                 "ranked_symbols_runtime_input_deletion_or_bounded_transfer",
@@ -3875,8 +3896,14 @@ def build_responsibility_layers_completion_overview(
                 "then_reduce_rl_input_output_or_default_responsibility",
                 "formal_money_behavior_requires_separate_evidence",
             ],
-            "minimum_landed_reduction": "selection_scores_raw_zero_behavior_runtime_input_cleanup_only",
-            "current_allowed_claim": "selection_scores_raw_runtime_input_removed_signal_trace_preserved",
+            "minimum_landed_reduction": (
+                "selection_scores_raw_zero_behavior_runtime_input_cleanup_plus_"
+                "effective_scores_rank_based_strength_wiring"
+            ),
+            "current_allowed_claim": (
+                "selection_scores_raw_runtime_input_removed_signal_trace_preserved;"
+                "effective_scores_rank_based_strength_wiring_landed_not_deletion"
+            ),
             "formal_behavior_change_allowed": False,
             "must_not_read_as": [
                 "rl_overall_burden_reduction_done",
