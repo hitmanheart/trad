@@ -723,35 +723,42 @@ def test_rank_based_effective_scores_shadow_does_not_change_formal_rl_serving_ou
     assert float(signals["AAA.SZ"]["effective_selection_score"]) == 0.2
     assert float(signals["AAA.SZ"]["raw_strength"]) == 0.2
     assert "rl_step_c_shadow_summary" in diag
-    adapter_payload = diag.get("rl_candidate_adapter_payload") if isinstance(diag.get("rl_candidate_adapter_payload"), dict) else {}
-    nested_adapter_payload = (
-        (diag.get("rl_serving_summary") or {}).get("effective_scores_rank_based_candidate_adapter_payload")
-        if isinstance((diag.get("rl_serving_summary") or {}).get("effective_scores_rank_based_candidate_adapter_payload"), dict)
+    preview_payload = (
+        diag.get("rl_rank_based_effective_scores_preview")
+        if isinstance(diag.get("rl_rank_based_effective_scores_preview"), dict)
         else {}
     )
-    assert adapter_payload["status"] == "ready_readonly_candidate_adapter_payload"
-    assert adapter_payload["formal_apply_allowed"] is False
-    assert adapter_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
-    assert nested_adapter_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
+    nested_preview_payload = (
+        (diag.get("rl_serving_summary") or {}).get("effective_scores_rank_based_candidate_preview")
+        if isinstance((diag.get("rl_serving_summary") or {}).get("effective_scores_rank_based_candidate_preview"), dict)
+        else {}
+    )
+    assert preview_payload["status"] == "ready_rank_based_effective_scores_preview"
+    assert preview_payload["formal_apply_allowed"] is False
+    assert preview_payload["adapter_required_for_serving"] is False
+    assert preview_payload["legacy_adapter_payload_retired_from_serving_path"] is True
+    assert preview_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
+    assert nested_preview_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
     pollution_check = (
-        diag.get("candidate_adapter_signal_pollution_check")
-        if isinstance(diag.get("candidate_adapter_signal_pollution_check"), dict)
+        diag.get("candidate_payload_signal_pollution_check")
+        if isinstance(diag.get("candidate_payload_signal_pollution_check"), dict)
         else {}
     )
     nested_pollution_check = (
-        (diag.get("rl_serving_summary") or {}).get("candidate_adapter_signal_pollution_check")
-        if isinstance((diag.get("rl_serving_summary") or {}).get("candidate_adapter_signal_pollution_check"), dict)
+        (diag.get("rl_serving_summary") or {}).get("candidate_payload_signal_pollution_check")
+        if isinstance((diag.get("rl_serving_summary") or {}).get("candidate_payload_signal_pollution_check"), dict)
         else {}
     )
     assert pollution_check["status"] == "pass"
     assert pollution_check["diagnostics_only"] is True
     assert pollution_check["polluted_symbols"] == []
     assert nested_pollution_check["status"] == "pass"
-    assert adapter_payload["signal_pollution_check"]["status"] == "pass"
+    assert preview_payload["signal_pollution_check"]["status"] == "pass"
     assert "candidate_effective_scores" not in signals["AAA.SZ"]
     assert "rl_candidate_adapter_payload" not in signals["AAA.SZ"]
+    assert "rl_rank_based_effective_scores_preview" not in signals["AAA.SZ"]
     assert float(signals["AAA.SZ"]["effective_selection_score"]) != float(
-        adapter_payload["candidate_effective_scores"]["AAA.SZ"]
+        preview_payload["candidate_effective_scores"]["AAA.SZ"]
     )
     assert float(signals["AAA.SZ"]["target_position"]) == 0.05
     assert signals["AAA.SZ"]["signal_action"] == "buy"

@@ -234,13 +234,20 @@ def _derive_rank_based_effective_scores(*, ranked_symbols: list[str] | None) -> 
     }
 
 
+def derive_effective_scores_rank_based_candidate_scores(
+    *,
+    ranked_symbols: list[str] | None,
+) -> dict[str, float]:
+    return _derive_rank_based_effective_scores(ranked_symbols=list(ranked_symbols or []))
+
+
 def build_effective_scores_rank_based_candidate_adapter_payload(
     *,
     ranked_symbols: list[str] | None,
     current_effective_scores: dict[str, float] | None = None,
     formal_apply_requested: bool = False,
 ) -> dict[str, Any]:
-    candidate_effective_scores = _derive_rank_based_effective_scores(ranked_symbols=list(ranked_symbols or []))
+    candidate_effective_scores = derive_effective_scores_rank_based_candidate_scores(ranked_symbols=list(ranked_symbols or []))
     current_scores = {
         str(symbol): float(value or 0.0)
         for symbol, value in dict(current_effective_scores or {}).items()
@@ -255,6 +262,7 @@ def build_effective_scores_rank_based_candidate_adapter_payload(
             else "ready_readonly_candidate_adapter_payload"
         ),
         "adapter_version": "effective_scores_rank_based_candidate_adapter_v0",
+        "adapter_role": "legacy_compat_thin_wrapper_not_required_for_serving",
         "replacement_policy": _EFFECTIVE_SCORES_RANK_BASED_POLICY,
         "formal_apply_requested": bool(formal_apply_requested),
         "formal_apply_allowed": False,

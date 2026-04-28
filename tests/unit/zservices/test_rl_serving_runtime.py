@@ -1062,7 +1062,17 @@ def test_effective_scores_rank_based_shadow_summary_uses_ranked_order(monkeypatc
     assert str(summary["attribution_hint"]) == "effective_scores_replaced_by_rank_based_effective_score_v1"
 
 
-def test_effective_scores_rank_based_candidate_adapter_keeps_retained_rl_inputs_review() -> None:
+def test_effective_scores_rank_based_candidate_scores_are_direct_rank_conversion() -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    scores = mod.derive_effective_scores_rank_based_candidate_scores(
+        ranked_symbols=["AAA.SZ", "BBB.SZ", "AAA.SZ", ""],
+    )
+
+    assert scores == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
+
+
+def test_effective_scores_rank_based_candidate_adapter_is_legacy_compat_thin_wrapper() -> None:
     from zservices.training import rl_serving_runtime as mod
 
     payload = mod.build_effective_scores_rank_based_candidate_adapter_payload(
@@ -1071,6 +1081,7 @@ def test_effective_scores_rank_based_candidate_adapter_keeps_retained_rl_inputs_
     )
 
     assert payload["status"] == "ready_readonly_candidate_adapter_payload"
+    assert payload["adapter_role"] == "legacy_compat_thin_wrapper_not_required_for_serving"
     assert payload["replacement_policy"] == "rank_based_effective_score_v1"
     assert payload["formal_apply_allowed"] is False
     assert payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
@@ -1105,6 +1116,25 @@ def test_effective_scores_rank_based_candidate_adapter_blocks_formal_apply_reque
     assert payload["formal_apply_requested"] is True
     assert payload["formal_apply_allowed"] is False
     assert "wire_effective_scores_rank_based_into_formal_rl_serving" in payload["does_not_allow"]
+
+
+def test_effective_scores_rank_based_candidate_adapter_empty_candidate_keeps_baseline_inputs() -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    payload = mod.build_effective_scores_rank_based_candidate_adapter_payload(
+        ranked_symbols=["", "  ", None],
+        current_effective_scores={"AAA.SZ": 0.2, "BBB.SZ": 0.7},
+    )
+
+    assert payload["status"] == "ready_readonly_candidate_adapter_payload"
+    assert payload["candidate_effective_scores"] == {}
+    assert payload["candidate_effective_score_count"] == 0
+    assert payload["candidate_symbols_missing_current_effective_scores"] == []
+    assert payload["current_effective_scores_missing_candidate_symbols"] == ["AAA.SZ", "BBB.SZ"]
+    assert payload["formal_apply_allowed"] is False
+    assert payload["input_retention_review"]["current_effective_scores_retained_for_baseline_and_output_trace"] is True
+    assert payload["migrated_responsibility_output_to_rl_review"]["current_allowed_mode"] == "shadow_diagnostics_only"
+    assert "delete_effective_scores_runtime_input" in payload["does_not_allow"]
 
 
 def test_ranked_symbols_shadow_summary_uses_deterministic_shadow_order(monkeypatch) -> None:

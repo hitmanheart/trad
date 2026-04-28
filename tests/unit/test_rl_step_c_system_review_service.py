@@ -895,10 +895,10 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert ai_prep["next_minimal_slice"]["can_edit_formal_wiring_now"] is False
     assert ai_prep["next_minimal_slice"]["can_delete_effective_scores_now"] is False
     assert ai_prep["next_minimal_slice"]["can_change_money_behavior_now"] is False
-    assert ai_prep["implemented_minimal_slice"]["status"] == "ready_readonly_adapter_boundary_not_wired"
+    assert ai_prep["implemented_minimal_slice"]["status"] == "ready_direct_candidate_score_conversion_not_wired"
     assert (
         ai_prep["implemented_minimal_slice"]["function"]
-        == "zservices.training.rl_serving_runtime.build_effective_scores_rank_based_candidate_adapter_payload"
+        == "zservices.training.rl_serving_runtime.derive_effective_scores_rank_based_candidate_scores"
     )
     assert ai_prep["implemented_minimal_slice"]["responsibility_layer"] == "layer_1_strength_explanation_supplier"
     assert ai_prep["implemented_minimal_slice"]["keeps_formal_runtime_input"] == "effective_scores"
@@ -909,10 +909,18 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert ai_prep["readonly_consumer_demo"]["formal_signal_unchanged"] is True
     assert ai_prep["readonly_consumer_demo"]["candidate_payload_can_be_seen_but_not_used_for_formal_decision"] is True
     assert ai_prep["internal_boundary_guard"]["status"] == "ready_signal_pollution_check_added"
-    assert ai_prep["internal_boundary_guard"]["guard"] == "candidate_adapter_signal_pollution_check"
+    assert ai_prep["internal_boundary_guard"]["guard"] == "candidate_payload_signal_pollution_check"
     assert ai_prep["internal_boundary_guard"]["formal_signal_must_not_include_candidate_payload"] is True
     assert "candidate_effective_scores" in ai_prep["internal_boundary_guard"]["forbidden_signal_keys"]
+    assert "rl_rank_based_effective_scores_preview" in ai_prep["internal_boundary_guard"]["forbidden_signal_keys"]
     assert "formal_wiring_switch_policy" not in ai_prep
+    assert "docker_regression_readout_material" not in payload
+    assert "formal_wiring_switch_policy" not in payload
+    ai_prep_keys = set(ai_prep.keys())
+    assert not any(key.endswith("_readout_material") for key in ai_prep_keys)
+    assert not any(key.endswith("_switch_policy") for key in ai_prep_keys)
+    assert "formal_signout_gap_checklist" not in ai_prep
+    assert "extra_human_signout_checklist" not in ai_prep
     assert ai_prep["development_stage_readout"]["immediate_mis_trade_risk"] is False
     assert (
         ai_prep["development_stage_readout"]["primary_reason_to_keep_contracts_now"]

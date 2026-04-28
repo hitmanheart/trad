@@ -14,19 +14,21 @@ from typing import Any
 
 from zservices.training.rl_serving_runtime import (
     TraderRlServingRuntimeError,
-    build_effective_scores_rank_based_candidate_adapter_payload,
     build_effective_scores_rank_based_shadow_summary,
     build_effective_scores_shadow_summary,
     build_ranked_symbols_shadow_summary,
     build_selection_scores_raw_shadow_summary,
+    derive_effective_scores_rank_based_candidate_scores,
     sanitize_portfolio_context_for_rl,
 )
 
-_CANDIDATE_ADAPTER_SIGNAL_FORBIDDEN_KEYS = {
+_CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS = {
     "candidate_effective_scores",
     "candidate_effective_score_count",
     "effective_scores_rank_based_candidate_adapter_payload",
+    "effective_scores_rank_based_candidate_preview",
     "rl_candidate_adapter_payload",
+    "rl_rank_based_effective_scores_preview",
 }
 
 
@@ -69,7 +71,7 @@ def _resolve_readonly_candidate_shadow_field(cfg: Any) -> str:
     return text if text in {"off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} else "off"
 
 
-def _build_candidate_adapter_signal_pollution_check(
+def _build_candidate_payload_signal_pollution_check(
     *,
     signals: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
@@ -78,7 +80,7 @@ def _build_candidate_adapter_signal_pollution_check(
     for symbol, row in dict(signals or {}).items():
         if not isinstance(row, dict):
             continue
-        polluted_keys = sorted(str(key) for key in _CANDIDATE_ADAPTER_SIGNAL_FORBIDDEN_KEYS if key in row)
+        polluted_keys = sorted(str(key) for key in _CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS if key in row)
         if not polluted_keys:
             continue
         polluted_symbols.append(str(symbol))
@@ -87,7 +89,7 @@ def _build_candidate_adapter_signal_pollution_check(
         "status": "pass" if not polluted_symbols else "blocked_candidate_payload_leaked_into_formal_signal",
         "diagnostics_only": not polluted_symbols,
         "checked_signal_count": int(len(dict(signals or {}))),
-        "forbidden_signal_keys": sorted(_CANDIDATE_ADAPTER_SIGNAL_FORBIDDEN_KEYS),
+        "forbidden_signal_keys": sorted(_CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS),
         "polluted_symbols": list(polluted_symbols),
         "polluted_keys_by_symbol": dict(polluted_keys_by_symbol),
     }
@@ -248,8 +250,8 @@ def build_trader_signals_from_rl_serving(
         }
     )
     shadow_summary: dict[str, Any] | None = None
-    candidate_adapter_payload: dict[str, Any] | None = None
-    candidate_adapter_signal_pollution_check: dict[str, Any] | None = None
+    candidate_preview_payload: dict[str, Any] | None = None
+    candidate_payload_signal_pollution_check: dict[str, Any] | None = None
     if shadow_field in {"selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} and str(result.get("status") or "") == "ready":
         shadow_builder = {
             "selection_scores_raw": build_selection_scores_raw_shadow_summary,
@@ -271,17 +273,24 @@ def build_trader_signals_from_rl_serving(
         )
         diag["step_c_shadow_summary"] = dict(shadow_summary)
         if shadow_field == "effective_scores_rank_based":
-            candidate_adapter_payload = build_effective_scores_rank_based_candidate_adapter_payload(
-                ranked_symbols=list(ranked_symbols or []),
-                current_effective_scores=dict(effective_scores or {}),
-                formal_apply_requested=False,
+            candidate_effective_scores = derive_effective_scores_rank_based_candidate_scores(
+                ranked_symbols=list(ranked_symbols or [])
             )
-            candidate_adapter_signal_pollution_check = _build_candidate_adapter_signal_pollution_check(
+            candidate_payload_signal_pollution_check = _build_candidate_payload_signal_pollution_check(
                 signals=dict(signals)
             )
-            candidate_adapter_payload["signal_pollution_check"] = dict(candidate_adapter_signal_pollution_check)
-            diag["effective_scores_rank_based_candidate_adapter_payload"] = dict(candidate_adapter_payload)
-            diag["candidate_adapter_signal_pollution_check"] = dict(candidate_adapter_signal_pollution_check)
+            candidate_preview_payload = {
+                "status": "ready_rank_based_effective_scores_preview",
+                "replacement_policy": "rank_based_effective_score_v1",
+                "formal_apply_allowed": False,
+                "candidate_effective_scores": dict(candidate_effective_scores),
+                "candidate_effective_score_count": int(len(candidate_effective_scores)),
+                "adapter_required_for_serving": False,
+                "legacy_adapter_payload_retired_from_serving_path": True,
+                "signal_pollution_check": dict(candidate_payload_signal_pollution_check),
+            }
+            diag["effective_scores_rank_based_candidate_preview"] = dict(candidate_preview_payload)
+            diag["candidate_payload_signal_pollution_check"] = dict(candidate_payload_signal_pollution_check)
     out_diag = {
         "reason": "ok" if signals else "rl_serving_no_actionable_signals",
         "decision_source": "trader_rl_incumbent_serving",
@@ -293,10 +302,10 @@ def build_trader_signals_from_rl_serving(
     }
     if isinstance(shadow_summary, dict) and shadow_summary:
         out_diag["rl_step_c_shadow_summary"] = dict(shadow_summary)
-    if isinstance(candidate_adapter_payload, dict) and candidate_adapter_payload:
-        out_diag["rl_candidate_adapter_payload"] = dict(candidate_adapter_payload)
-    if isinstance(candidate_adapter_signal_pollution_check, dict) and candidate_adapter_signal_pollution_check:
-        out_diag["candidate_adapter_signal_pollution_check"] = dict(candidate_adapter_signal_pollution_check)
+    if isinstance(candidate_preview_payload, dict) and candidate_preview_payload:
+        out_diag["rl_rank_based_effective_scores_preview"] = dict(candidate_preview_payload)
+    if isinstance(candidate_payload_signal_pollution_check, dict) and candidate_payload_signal_pollution_check:
+        out_diag["candidate_payload_signal_pollution_check"] = dict(candidate_payload_signal_pollution_check)
     return signals, out_diag
 
 

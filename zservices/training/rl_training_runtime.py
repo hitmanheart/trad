@@ -6569,6 +6569,37 @@ def _build_sector_evidence_gate_payload(*, meta: dict[str, Any]) -> tuple[dict[s
     }, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used
 
 
+def _build_promotion_compare_window_payload(
+    *,
+    as_of_date: str,
+    window_days: int,
+    selection_mode: str,
+    curriculum_plan: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "as_of_date": str(as_of_date),
+        "window_days": int(window_days),
+        "selection_mode": str(selection_mode),
+        "curriculum_window_plan": dict(curriculum_plan),
+    }
+
+
+def _resolve_learning_fields_shadow_readiness(
+    *,
+    quality_passed: bool,
+    evidence_gate: dict[str, Any],
+) -> tuple[bool, list[str]]:
+    ready_for_learned_fields = bool(quality_passed and bool(evidence_gate.get("passed")))
+    blocked_reasons: list[str] = []
+    if not bool(quality_passed):
+        blocked_reasons.append("quality_gate_failed")
+    if not bool(evidence_gate.get("passed")):
+        blocked_reasons.extend([str(x) for x in list(evidence_gate.get("reasons") or []) if str(x)])
+        if not blocked_reasons:
+            blocked_reasons.append("evidence_gate_failed")
+    return bool(ready_for_learned_fields), list(blocked_reasons)
+
+
 def _build_reward_decomposition_report_payload(
     *,
     eval_metrics: dict[str, Any],
@@ -6792,6 +6823,52 @@ def _build_reward_knob_influence_audit_payload(
         "relative_ratio_vs_profitability_abs": dict(ratio_payload),
         "limitations": list(limitations),
     }
+
+
+def _build_post_eval_reward_diagnostic_payloads(
+    *,
+    eval_metrics: dict[str, Any],
+    reward_mode_effective: str,
+    state_standardization_mode_effective: str,
+    turnover_penalty_coef: float,
+    invalid_action_penalty: float,
+    reward_params_effective: dict[str, Any],
+    algo_cfg_effective: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        reward_decomposition_report = _build_reward_decomposition_report_payload(
+            eval_metrics=eval_metrics,
+            reward_mode_effective=str(reward_mode_effective),
+            state_standardization_mode_effective=str(state_standardization_mode_effective),
+            turnover_penalty_coef=float(turnover_penalty_coef),
+            invalid_action_penalty=float(invalid_action_penalty),
+        )
+    except Exception as exc:
+        reward_decomposition_report = {
+            "facts_only": True,
+            "status": "error",
+            "computed_at_utc": _utc_now_iso(),
+            "error": str(exc),
+        }
+
+    try:
+        reward_knob_influence_audit = _build_reward_knob_influence_audit_payload(
+            reward_decomposition_report=dict(reward_decomposition_report or {}),
+            eval_metrics=eval_metrics,
+            reward_params_effective=dict(reward_params_effective or {}),
+            algo_cfg_effective=dict(algo_cfg_effective or {}),
+        )
+    except Exception as exc:
+        reward_knob_influence_audit = {
+            "facts_only": True,
+            "status": "error",
+            "computed_at_utc": _utc_now_iso(),
+            "error": str(exc),
+            "limitations": [
+                "reward_knob_influence_audit 生成失败；请先检查 reward_decomposition_report / episode_metrics 是否完整。"
+            ],
+        }
+    return dict(reward_decomposition_report or {}), dict(reward_knob_influence_audit or {})
 
 
 def _build_training_runtime_progress_helpers(
@@ -9338,42 +9415,16 @@ def run_scheduled_trader_rl_training_job(
 
         # Phase 1 minimal landing: reward decomposition report (facts-only).
         # Note: this is diagnostics-only; MUST NOT affect training semantics.
-        reward_decomposition_report: dict[str, Any] | None = None
-        try:
-            reward_decomposition_report = _build_reward_decomposition_report_payload(
-                eval_metrics=eval_metrics,
-                reward_mode_effective=str(reward_mode_eff),
-                state_standardization_mode_effective=str(state_std_eff),
-                turnover_penalty_coef=float(turnover_penalty_coef_eff),
-                invalid_action_penalty=float(invalid_action_penalty_eff),
-            )
-        except Exception as exc:
-            reward_decomposition_report = {
-                "facts_only": True,
-                "status": "error",
-                "computed_at_utc": _utc_now_iso(),
-                "error": str(exc),
-            }
+        reward_decomposition_report, reward_knob_influence_audit = _build_post_eval_reward_diagnostic_payloads(
+            eval_metrics=eval_metrics,
+            reward_mode_effective=str(reward_mode_eff),
+            state_standardization_mode_effective=str(state_std_eff),
+            turnover_penalty_coef=float(turnover_penalty_coef_eff),
+            invalid_action_penalty=float(invalid_action_penalty_eff),
+            reward_params_effective=dict(meta.get("reward_params_effective") or {}),
+            algo_cfg_effective=dict(meta.get("algo_cfg_effective") or {}),
+        )
         manifest.metadata["reward_decomposition_report"] = dict(reward_decomposition_report or {})
-
-        reward_knob_influence_audit: dict[str, Any] | None = None
-        try:
-            reward_knob_influence_audit = _build_reward_knob_influence_audit_payload(
-                reward_decomposition_report=dict(reward_decomposition_report or {}),
-                eval_metrics=eval_metrics,
-                reward_params_effective=dict(meta.get("reward_params_effective") or {}),
-                algo_cfg_effective=dict(meta.get("algo_cfg_effective") or {}),
-            )
-        except Exception as exc:
-            reward_knob_influence_audit = {
-                "facts_only": True,
-                "status": "error",
-                "computed_at_utc": _utc_now_iso(),
-                "error": str(exc),
-                "limitations": [
-                    "reward_knob_influence_audit 生成失败；请先检查 reward_decomposition_report / episode_metrics 是否完整。"
-                ],
-            }
         manifest.metadata["reward_knob_influence_audit"] = dict(reward_knob_influence_audit or {})
 
         # ── Quality gate ──────────────────────────────────────────────
@@ -9445,12 +9496,12 @@ def run_scheduled_trader_rl_training_job(
             training_mode=str(training_mode),
             meta=meta,
         )
-        promotion_decision["compare_window"] = {
-            "as_of_date": str(as_of_date),
-            "window_days": int(window),
-            "selection_mode": str(selection_mode),
-            "curriculum_window_plan": dict(curriculum_plan),
-        }
+        promotion_decision["compare_window"] = _build_promotion_compare_window_payload(
+            as_of_date=as_of_date,
+            window_days=int(window),
+            selection_mode=str(selection_mode),
+            curriculum_plan=dict(curriculum_plan),
+        )
         _detach_env(model)
         artifact_save_started = time.perf_counter()
         artifact_id = store.save_model(
@@ -9497,14 +9548,10 @@ def run_scheduled_trader_rl_training_job(
         shadow_started = time.perf_counter()
         try:
             shadow_symbol_map = fine_map if fine_map else (holdout_map if holdout_map else broad_train_map)
-            ready_for_learned_fields = bool(quality_passed and bool(evidence_gate.get("passed")))
-            blocked_reasons: list[str] = []
-            if not bool(quality_passed):
-                blocked_reasons.append("quality_gate_failed")
-            if not bool(evidence_gate.get("passed")):
-                blocked_reasons.extend([str(x) for x in list(evidence_gate.get("reasons") or []) if str(x)])
-                if not blocked_reasons:
-                    blocked_reasons.append("evidence_gate_failed")
+            ready_for_learned_fields, blocked_reasons = _resolve_learning_fields_shadow_readiness(
+                quality_passed=bool(quality_passed),
+                evidence_gate=dict(evidence_gate),
+            )
             learning_fields_shadow_summary = _build_learning_fields_shadow_artifact(
                 model=model,
                 symbol_to_df=dict(fine_map_effective if fine_map_effective else shadow_symbol_map or {}),
