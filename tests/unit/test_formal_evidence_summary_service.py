@@ -1709,9 +1709,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     next_plan = step_c_matrix["next_readonly_review_plan"]
     assert next_plan["status"] == "continue_ranked_symbols_readonly_review_after_strength_wiring"
     assert next_plan["current_landed_reduction"] == (
-        "selection_scores_raw_runtime_input_removed_output_trace_preserved"
+        "selection_scores_raw_runtime_input_removed_output_trace_preserved;effective_scores_rank_based_strength_wiring_landed"
     )
-    assert next_plan["ordered_next_fields"] == ["effective_scores", "ranked_symbols"]
+    assert next_plan["ordered_next_fields"] == ["ranked_symbols"]
+    assert "当前下一步只剩 ranked_symbols" in next_plan["headline"]
     assert next_plan["by_field"]["effective_scores"]["next_allowed_action"] == (
         "keep_formal_deletion_blocked_validate_plan_level_delta_only"
     )
@@ -1750,7 +1751,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert progress["layer_3_posterior_handoff"]["formal_position_sizing_enforce_allowed"] is False
     assert progress["layer_3_posterior_handoff"]["ready_for_governed_enforce"] is False
     assert progress["step_c_reduction_state"]["landed_reduction"] == (
-        "selection_scores_raw_runtime_input_removed_output_trace_preserved"
+        "selection_scores_raw_runtime_input_removed_output_trace_preserved;effective_scores_rank_based_strength_wiring_landed"
     )
     assert "effective_scores_formal_deletion" in progress["step_c_reduction_state"]["not_landed_reduction"]
     final_readout = progress["final_acceptance_readout"]
@@ -1759,7 +1760,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert final_readout["closure_decision_locked"] is True
     assert final_readout["current_phase_acceptance"] == "readonly_boundary_and_step_c_red_lines_complete"
     assert final_readout["real_rl_mainline_burden_reduction"] == "not_complete"
-    assert final_readout["landed_reduction"] == "selection_scores_raw_runtime_input_removed_output_trace_preserved"
+    assert (
+        final_readout["landed_reduction"]
+        == "selection_scores_raw_runtime_input_removed_output_trace_preserved;effective_scores_rank_based_strength_wiring_landed"
+    )
     assert "effective_scores_runtime_input_deletion" in final_readout["still_frozen"]
     assert "ranked_symbols_readonly_precondition_recheck" in final_readout["next_allowed_work"]
     evidence_status = final_readout["acceptance_evidence_status"]

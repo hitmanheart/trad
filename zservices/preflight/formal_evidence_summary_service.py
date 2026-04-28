@@ -3523,8 +3523,8 @@ def _build_step_c_field_matrix_for_overview(
             "orders_or_positions_change_allowed",
         ],
         "headline": (
-            "Step C 下一步只读复核顺序固定为 effective_scores → ranked_symbols；"
-            "前者只看强弱解释供货人工评审，后者只做候选顺序前置复核，均不得删除正式输入。"
+            "Step C 已完成 effective_scores 强弱解释字段最小 wiring；"
+            "当前下一步只剩 ranked_symbols 候选顺序前置复核，仍不得删除正式输入或改变正式行为。"
         ),
     }
     ranked_symbols_review = (
