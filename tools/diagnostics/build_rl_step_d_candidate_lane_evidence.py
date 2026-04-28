@@ -579,7 +579,7 @@ def _build_readonly_profit_blocker_attribution(input_root: Path) -> dict[str, An
             ],
             "profitability_gate_status": str(profitability_gate.get("status") or ""),
             "profitability_gate_decision_level": str(profitability_gate.get("decision_level") or ""),
-            "formal_capital_action_allowed": bool(promotion.get("formal_capital_action_allowed", False)),
+            "formal_capital_action_allowed": bool(recommendation.get("formal_capital_action_allowed", False)),
         },
         "profit_path_snapshot": {
             "headline": str(_get_nested(profit, "summary", "headline") or ""),
@@ -697,7 +697,7 @@ def _build_same_window_release_evidence_review(
             "profitability_gate_decision_level": str(profitability_gate.get("decision_level") or ""),
             "profitability_gate_blocks_formal_capital_action": profitability_gate_blocks_capital,
             "profitability_gate_soft_advisory_only": profitability_gate_soft_advisory,
-            "formal_capital_action_allowed": bool(promotion.get("formal_capital_action_allowed", False)),
+            "formal_capital_action_allowed": bool(recommendation.get("formal_capital_action_allowed", False)),
             "formal_release_clear": formal_release_clear,
             "formal_capital_action_block_reason": (
                 "promotion_recommendation_blocked_or_missing_signout"
@@ -1487,11 +1487,13 @@ def _build_promotion_release_readout_material(
         "review_question": "当前 promotion_evidence_allows_release 为什么还不能签出？它是否阻塞 RL 职责迁移评审？",
         "answer": {
             "promotion_evidence_allows_release": bool(formal_release_clear),
-            "blocks_formal_capital_action": True,
+            "blocks_formal_capital_action": bool(not formal_release_clear),
             "blocks_bounded_responsibility_transfer_review": False,
             "blocks_step_d_capability_evaluation": False,
             "human_read": (
-                "当前 promotion 只阻塞真钱行为签出，不阻塞 effective_scores_rank_based 的有界职责迁移评审。"
+                "当前 promotion 已满足发布材料要求，但仍需最终人工接线确认。"
+                if formal_release_clear
+                else "当前 promotion 只阻塞真钱行为签出，不阻塞 effective_scores_rank_based 的有界职责迁移评审。"
             ),
         },
         "current_blockers": {
@@ -1542,6 +1544,9 @@ def _build_promotion_release_readout_material(
             "keep_promotion_release_gap_visible",
         ],
         "release_signout_missing_until": [
+            "formal_behavior_apply_final_human_confirmation",
+            "backup_restore_strategy_visible",
+        ] if formal_release_clear else [
             "promotion_decision_no_longer_pause_or_investigate",
             "promotion_blockers_empty_or_irrelevant_to_step_d_candidate_lane",
             "formal_behavior_apply_final_human_confirmation",

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+
 def test_humanize_rejection_reason_category_labels_are_business_readable() -> None:
     from zservices.trading.promotion_evidence_service import humanize_rejection_reason_category
 
@@ -523,8 +524,6 @@ def test_execution_sanity_failure_overrides_recommendation(tmp_path: Path, monke
 def test_execution_sanity_rejected_count_rule_only_applies_to_small_samples(tmp_path: Path, monkeypatch) -> None:
     """回归保护：当订单数已达到 ratio 判定阈值时，不应再用 rejected_count>=2 直接判 FAIL。"""
 
-    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
-
 
 def test_paper_trading_feedback_plan_chain_gap_overrides_recommendation(tmp_path: Path, monkeypatch) -> None:
     """回归保护：当 paper 自反馈显示计划链路覆盖不足时，应暂停晋升建议（避免不可回放证据驱动进化）。"""
@@ -605,6 +604,64 @@ def test_promotion_evidence_prefers_recent_60d_plan_coverage_for_paper_gate(tmp_
     assert paper_gate.get("portfolio_days_remaining") == 0
     assert paper_gate.get("portfolio_days_ready") is True
     assert paper_gate.get("blocker_source") == "paper_trading_window"
+
+
+def test_paper_equivalent_release_evidence_clears_insufficient_paper_days(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(offline_eval_last, _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15))
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    _write_json(
+        tmp_path / "runtime_data" / "paper_trading_feedback_last.json",
+        {
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "facts_only": True,
+            "status": "ok",
+            "paper": {"window_end": "2026-01-10", "paper_status": "ok", "reasons": []},
+            "summary": {
+                "plan_coverage_ratio": 1.0,
+                "portfolio_days": 4,
+                "min_portfolio_days": 20,
+                "portfolio_days_remaining": 16,
+                "portfolio_days_ready": False,
+                "blocker_source": "paper_trading_window",
+            },
+            "metrics_basic": {"success": True, "total_return": 0.01, "max_drawdown": -0.02},
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "paper_equivalent_release_evidence_last.json",
+        {
+            "status": "ready_for_release_gate",
+            "facts_only": True,
+            "source": "production_aligned_replay_reset_archive_paper_equivalent",
+            "window_end": "2026-01-10",
+            "formal_latest_not_overwritten": True,
+            "same_formal_plan_generation_logic": True,
+            "same_cost_seat_execution_constraints": True,
+            "candidate_lane_blame_supported": False,
+            "summary": {"portfolio_days": 29, "plan_coverage_ratio": 1.0},
+        },
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rec = out["recommendation"]
+    paper_gate = ((out.get("inputs") or {}).get("paper_trading_feedback") or {})
+
+    assert "paper_trading_feedback_insufficient_days" not in rec.get("blockers", [])
+    assert rec.get("paper_trading_feedback_insufficient_days_cleared_by") == "paper_equivalent_release_evidence"
+    assert rec.get("formal_capital_action_allowed") is True
+    assert paper_gate.get("insufficient_days_cleared_by_equivalent_evidence") is True
+    assert paper_gate["equivalent_release_evidence"]["usable_for_paper_gate"] is True
+    assert paper_gate["equivalent_release_evidence"]["portfolio_days"] == 29
 
 
 def test_promotion_evidence_does_not_block_on_historical_raw_snapshot_gaps_when_current_window_end_gap_repair_is_clean(

@@ -37,6 +37,7 @@ STOCK_SELECTOR_QUALITY_REPAIR_LAST = RUNTIME_DIR / "stock_selector_quality_repai
 
 OUT_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "promotion_evidence_history"
+PAPER_EQUIVALENT_RELEASE_EVIDENCE_LAST = RUNTIME_DIR / "paper_equivalent_release_evidence_last.json"
 RL_TRAINING_BATCH_LAST = RUNTIME_DIR / "tmp" / "rl_training_batch_last.json"
 REQUIRED_OPEN_DAY_GAP_REPAIR_LAST = RUNTIME_DIR / "required_open_day_snapshot_gap_repair_last.json"
 _FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
@@ -184,6 +185,72 @@ def _read_paper_trading_feedback_gate(*, path: Path) -> dict[str, Any]:
         out["plan_coverage_ratio_used"] = cov_full
         out["plan_coverage_ratio_source"] = "full_history"
     return out
+
+
+def _read_paper_equivalent_release_evidence_gate(
+    *,
+    path: Path,
+    offline_eval_window_end: str | None,
+) -> dict[str, Any]:
+    """Optional formal-equivalent sample gate for release decisions.
+
+    Research-only backfills must not clear formal blockers. Only an explicit
+    paper-equivalent artifact can replace the formal paper day-count gate.
+    """
+
+    obj = _try_read_json_dict(path)
+    if not isinstance(obj, dict) or not obj:
+        return {"status": "missing", "usable_for_paper_gate": False}
+
+    status = str(obj.get("status") or "").strip().lower()
+    summary = obj.get("summary") if isinstance(obj.get("summary"), dict) else {}
+    window_end = str(obj.get("window_end") or summary.get("window_end") or "").strip()
+    offline_window = str(offline_eval_window_end or "").strip()
+    portfolio_days = summary.get("portfolio_days", obj.get("portfolio_days"))
+    plan_coverage = summary.get("plan_coverage_ratio", obj.get("plan_coverage_ratio"))
+    try:
+        portfolio_days_int = int(portfolio_days or 0)
+    except Exception:
+        portfolio_days_int = 0
+    try:
+        plan_coverage_float = float(plan_coverage) if plan_coverage is not None else None
+    except Exception:
+        plan_coverage_float = None
+
+    allowed_status = status in {"ready", "ok", "pass", "ready_for_release_gate"}
+    window_matches = bool(not offline_window or not window_end or window_end == offline_window)
+    formal_latest_not_overwritten = bool(obj.get("formal_latest_not_overwritten"))
+    same_formal_logic = bool(obj.get("same_formal_plan_generation_logic", True))
+    same_cost_execution = bool(obj.get("same_cost_seat_execution_constraints", True))
+    candidate_lane_blame_supported = bool(obj.get("candidate_lane_blame_supported", False))
+    facts_only = bool(obj.get("facts_only", True))
+
+    usable = bool(
+        allowed_status
+        and facts_only
+        and window_matches
+        and formal_latest_not_overwritten
+        and same_formal_logic
+        and same_cost_execution
+        and not candidate_lane_blame_supported
+        and portfolio_days_int > 0
+    )
+    return {
+        "status": str(obj.get("status") or "unknown"),
+        "path": str(path).replace("\\", "/"),
+        "usable_for_paper_gate": bool(usable),
+        "window_end": window_end,
+        "offline_eval_window_end": offline_window,
+        "window_matches": bool(window_matches),
+        "portfolio_days": int(portfolio_days_int),
+        "plan_coverage_ratio": plan_coverage_float,
+        "formal_latest_not_overwritten": bool(formal_latest_not_overwritten),
+        "same_formal_plan_generation_logic": bool(same_formal_logic),
+        "same_cost_seat_execution_constraints": bool(same_cost_execution),
+        "candidate_lane_blame_supported": bool(candidate_lane_blame_supported),
+        "facts_only": bool(facts_only),
+        "source": str(obj.get("source") or ""),
+    }
 
 
 def _safe_float(x: Any) -> float | None:
@@ -479,7 +546,7 @@ def _build_stock_selection_adopt_priority_reference(
     gate = profitability_gate if isinstance(profitability_gate, dict) else {}
     gate_by_horizon_raw = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
     gate_mean_key = (
-        str(((gate.get("config") or {}).get("mean_key") or "")).strip()
+        str((gate.get("config") or {}).get("mean_key") or "").strip()
         if isinstance(gate.get("config"), dict)
         else ""
     ) or "mean_cand_minus_eq_ret"
@@ -1272,7 +1339,11 @@ def _build_trader_held_add_gate(
         gate_reason = "sample_gate_not_ready"
         gate_claim_boundary = "当前项目级样本仍不足，不能宣称加仓值得进入主链"
         gate_next_focus = f"先补齐更多完整窗口回放，再继续观察 {trader_key}"
-    elif str(recommendation.get("decision") or "") == "propose_pause_and_investigate" or str(recommendation.get("profitability_gate_status") or "") == "fail" or str(recommendation.get("execution_sanity_status") or "") == "fail":
+    elif (
+        str(recommendation.get("decision") or "") == "propose_pause_and_investigate"
+        or str(recommendation.get("profitability_gate_status") or "") == "fail"
+        or str(recommendation.get("execution_sanity_status") or "") == "fail"
+    ):
         gate_reason = "project_governance_blocked"
         gate_claim_boundary = f"当前项目级治理仍有 blocker，不能把 {trader_key} 的局部正向窗口外推成可加仓"
         gate_next_focus = f"先处理治理 blocker，再继续观察 {trader_key} 是否值得进入 held_add 实验"
@@ -2180,10 +2251,39 @@ def generate_promotion_evidence_report(
         "required_open_day_gap_repair": dict(required_open_day_gap_repair_gate),
     }
     paper_feedback_gate = _read_paper_trading_feedback_gate(path=Path(str(PAPER_FEEDBACK_LAST)))
+    paper_equivalent_gate = _read_paper_equivalent_release_evidence_gate(
+        path=Path(str(PAPER_EQUIVALENT_RELEASE_EVIDENCE_LAST)),
+        offline_eval_window_end=window_end,
+    )
     paper_feedback_gate_with_path = {
         "path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),
         **dict(paper_feedback_gate),
     }
+    paper_equivalent_gate_with_path = {
+        "path": str(PAPER_EQUIVALENT_RELEASE_EVIDENCE_LAST).replace("\\", "/"),
+        **dict(paper_equivalent_gate),
+    }
+    paper_equivalent_usable = bool(paper_equivalent_gate.get("usable_for_paper_gate"))
+    paper_equivalent_days = 0
+    try:
+        paper_equivalent_days = int(paper_equivalent_gate.get("portfolio_days") or 0)
+    except Exception:
+        paper_equivalent_days = 0
+    paper_equivalent_coverage = paper_equivalent_gate.get("plan_coverage_ratio")
+    paper_equivalent_days_ready = bool(paper_equivalent_usable and paper_equivalent_days >= int(pf_min_days))
+    paper_equivalent_coverage_ready = False
+    try:
+        paper_equivalent_coverage_ready = bool(
+            paper_equivalent_usable
+            and paper_equivalent_coverage is not None
+            and float(paper_equivalent_coverage) >= float(pf_min_cov)
+        )
+    except Exception:
+        paper_equivalent_coverage_ready = False
+    try:
+        paper_feedback_days_for_readout = int(paper_feedback_gate.get("portfolio_days") or 0)
+    except Exception:
+        paper_feedback_days_for_readout = 0
 
     # Apply trader evidence completeness override (most conservative): missing evidence means
     # offline metrics are not auditable/replayable.
@@ -2232,13 +2332,19 @@ def generate_promotion_evidence_report(
             pdays = int(paper_feedback_gate.get("portfolio_days") or 0)
         except Exception:
             pdays = 0
-        if pdays < int(pf_min_days):
+        if pdays < int(pf_min_days) and not paper_equivalent_days_ready:
             blockers.append("paper_trading_feedback_insufficient_days")
+        elif pdays < int(pf_min_days) and paper_equivalent_days_ready:
+            recommendation["paper_trading_feedback_insufficient_days_cleared_by"] = (
+                "paper_equivalent_release_evidence"
+            )
 
         cov = paper_feedback_gate.get("plan_coverage_ratio_used")
         try:
-            if cov is not None and float(cov) < float(pf_min_cov):
+            if cov is not None and float(cov) < float(pf_min_cov) and not paper_equivalent_coverage_ready:
                 blockers.append("paper_plan_chain_gap")
+            elif cov is not None and float(cov) < float(pf_min_cov) and paper_equivalent_coverage_ready:
+                recommendation["paper_plan_chain_gap_cleared_by"] = "paper_equivalent_release_evidence"
         except Exception:
             blockers.append("paper_trading_feedback_invalid_coverage")
     elif p_status not in {"missing", "no_data", ""}:
@@ -2357,16 +2463,22 @@ def generate_promotion_evidence_report(
                 "min_plan_coverage_ratio": float(pf_min_cov),
                 "min_portfolio_days": int(pf_min_days),
                 "offline_eval_window_end": str(window_end or ""),
+                "equivalent_release_evidence": dict(paper_equivalent_gate_with_path),
+                "insufficient_days_cleared_by_equivalent_evidence": bool(
+                    paper_equivalent_days_ready
+                    and str(paper_feedback_gate.get("status") or "") == "ok"
+                    and paper_feedback_days_for_readout < int(pf_min_days)
+                ),
             },
             "rl_training_batch_last_path": str(Path(str(rl_training_batch_last_path))).replace("\\", "/"),
             "plan_input_consistency_window_end": dict(plan_input_consistency_window_end),
             "stock_selection_quality_reference": {
                 "status": str(stock_selection_quality_reference.get("status") or "missing"),
                 "snapshot_path": str(
-                    ((stock_selection_quality_reference.get("snapshot") or {}).get("path") or "")
+                    (stock_selection_quality_reference.get("snapshot") or {}).get("path") or ""
                 ),
                 "weekly_rollup_path": str(
-                    ((stock_selection_quality_reference.get("weekly_rollup") or {}).get("path") or "")
+                    (stock_selection_quality_reference.get("weekly_rollup") or {}).get("path") or ""
                 ),
                 "selector_repair_path": str(STOCK_SELECTOR_QUALITY_REPAIR_LAST).replace("\\", "/"),
                 "preferred_horizon": int(preferred_horizon),
