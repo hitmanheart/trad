@@ -536,6 +536,111 @@ def _build_readonly_profit_blocker_attribution(input_root: Path) -> dict[str, An
     }
 
 
+def _build_same_window_release_evidence_review(
+    input_root: Path,
+    *,
+    profit_blocker_attribution: dict[str, Any],
+) -> dict[str, Any]:
+    offline_path = input_root / "trading_plan_offline_eval_last.json"
+    promotion_path = input_root / "promotion_evidence_last.json"
+    profit_path = input_root / "profit_path_diagnostics_last.json"
+    offline = _try_read_json(offline_path) or {}
+    promotion = _try_read_json(promotion_path) or {}
+    profit = _try_read_json(profit_path) or {}
+
+    recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
+    profitability_gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
+    attribution_readout = (
+        profit_blocker_attribution.get("attribution_readout")
+        if isinstance(profit_blocker_attribution.get("attribution_readout"), dict)
+        else {}
+    )
+    likely_blockers = (
+        attribution_readout.get("likely_current_blockers")
+        if isinstance(attribution_readout.get("likely_current_blockers"), list)
+        else []
+    )
+    recommendation_blockers = (
+        recommendation.get("blockers")
+        if isinstance(recommendation.get("blockers"), list)
+        else []
+    )
+    promotion_blocks_release = (
+        str(recommendation.get("decision") or "") == "propose_pause_and_investigate"
+        or any(str(item).strip() for item in recommendation_blockers)
+    )
+    candidate_lane_blame_supported = bool(attribution_readout.get("candidate_lane_blame_supported"))
+    profit_path_has_non_candidate_blockers = bool(likely_blockers)
+    same_window_available = bool(offline or promotion or profit)
+    candidate_lane_not_blamed = bool(
+        same_window_available
+        and not candidate_lane_blame_supported
+        and profit_path_has_non_candidate_blockers
+    )
+    formal_release_clear = bool(
+        candidate_lane_not_blamed
+        and not promotion_blocks_release
+        and str(profitability_gate.get("status") or "") != "fail"
+    )
+    status = (
+        "formal_release_not_opposed_by_same_window_evidence"
+        if formal_release_clear
+        else "candidate_lane_not_blamed_but_formal_release_still_blocked"
+        if candidate_lane_not_blamed
+        else "same_window_evidence_insufficient_keep_blocked"
+    )
+
+    return {
+        "status": status,
+        "read_only": True,
+        "purpose": "promotion_and_profit_path_same_window_non_objection_for_step_d_candidate_lane",
+        "sources": {
+            "offline_eval": offline_path.as_posix(),
+            "promotion_evidence": promotion_path.as_posix(),
+            "profit_path_diagnostics": profit_path.as_posix(),
+        },
+        "window_alignment": {
+            "offline_eval_window_end": offline.get("window_end"),
+            "profit_path_window_end": profit.get("window_end"),
+            "profit_path_scene_type": str(profit.get("scene_type") or ""),
+            "same_window_available": same_window_available,
+        },
+        "candidate_lane_non_objection": {
+            "candidate_lane": "effective_scores_rank_based",
+            "replacement_policy": "rank_based_effective_score_v1",
+            "candidate_lane_blame_supported": candidate_lane_blame_supported,
+            "profit_path_points_to_non_candidate_blockers": profit_path_has_non_candidate_blockers,
+            "likely_current_blockers": [str(item) for item in likely_blockers],
+            "non_objection_visible": candidate_lane_not_blamed,
+        },
+        "formal_release_status": {
+            "promotion_decision": str(recommendation.get("decision") or ""),
+            "promotion_reason": str(recommendation.get("reason") or ""),
+            "promotion_blockers": [str(item) for item in recommendation_blockers],
+            "profitability_gate_status": str(profitability_gate.get("status") or ""),
+            "profitability_gate_decision_level": str(profitability_gate.get("decision_level") or ""),
+            "formal_capital_action_allowed": bool(promotion.get("formal_capital_action_allowed", False)),
+            "formal_release_clear": formal_release_clear,
+        },
+        "readout": {
+            "supports_step_d_review_preparation": candidate_lane_not_blamed,
+            "clears_formal_release": formal_release_clear,
+            "interpretation": status,
+            "human_read": "同窗口正式证据暂未把阻断归因到 effective_scores_rank_based；但 promotion / paper / profit gate 仍未放行，所以只能继续只读评审准备。",
+        },
+        "does_not_allow": [
+            "formal_behavior_apply",
+            "formal_deletion",
+            "clear_promotion_or_paper_blocker",
+            "overwrite_offline_eval_latest",
+            "overwrite_promotion_evidence_latest",
+            "overwrite_profit_path_diagnostics_latest",
+            "change_orders_or_positions",
+            "change_reward_observation_action_space_or_training_label",
+        ],
+    }
+
+
 def _manual_ack_visible(effective_review: dict[str, Any], manual_ack: dict[str, Any]) -> bool:
     item_id = rl_step_c_bounded_transfer_item_id(effective_review)
     ack_entries = manual_ack.get("ack") if isinstance(manual_ack.get("ack"), dict) else {}
@@ -570,6 +675,10 @@ def build_rl_step_d_candidate_lane_evidence(
     rollback_contract = _build_rollback_contract()
     consumer_boundary_review = _build_consumer_boundary_review()
     readonly_profit_blocker_attribution = _build_readonly_profit_blocker_attribution(input_root)
+    same_window_release_evidence_review = _build_same_window_release_evidence_review(
+        input_root,
+        profit_blocker_attribution=readonly_profit_blocker_attribution,
+    )
 
     bounded_review = (
         effective_review.get("bounded_transfer_review")
@@ -696,6 +805,7 @@ def build_rl_step_d_candidate_lane_evidence(
         "rollback_contract": rollback_contract,
         "consumer_boundary_review": consumer_boundary_review,
         "readonly_profit_blocker_attribution": readonly_profit_blocker_attribution,
+        "same_window_release_evidence_review": same_window_release_evidence_review,
         "acceptance_summary": {
             "required": [
                 "candidate_lane_replay_admission_ready",

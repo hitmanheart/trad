@@ -449,7 +449,10 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
             }
         },
     )
-    _write_json(runtime_root / "trading_plan_offline_eval_last.json", {"results": {"stable__20": {"ok": True}}})
+    _write_json(
+        runtime_root / "trading_plan_offline_eval_last.json",
+        {"window_end": "2026-04-27", "results": {"stable__20": {"ok": True}}},
+    )
     _write_json(
         runtime_root / "promotion_evidence_last.json",
         {
@@ -457,7 +460,12 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
                 "decision": "propose_pause_and_investigate",
                 "reason": "paper_trading_feedback_insufficient_days",
                 "blockers": ["paper_trading_feedback_insufficient_days"],
-            }
+            },
+            "profitability_gate": {
+                "status": "fail",
+                "decision_level": "advisory",
+            },
+            "formal_capital_action_allowed": False,
         },
     )
     _write_json(
@@ -491,6 +499,8 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     _write_json(
         runtime_root / "profit_path_diagnostics_last.json",
         {
+            "window_end": "2026-04-27",
+            "scene_type": "official_offline_eval_latest",
             "summary": {"headline": "team 近窗收益=-0.0059，相对最强单 Trader 差值=-0.0334"},
             "aggregate": {
                 "upstream_selection_loss": {
@@ -630,6 +640,18 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert "posterior_sizing_loss_needs_execution_followup" in profit_blocker["attribution_readout"]["likely_current_blockers"]
     assert "change_orders_or_positions" in profit_blocker["does_not_allow"]
     assert "change_reward_observation_action_space_or_training_label" in profit_blocker["does_not_allow"]
+    same_window = payload["same_window_release_evidence_review"]
+    assert same_window["status"] == "candidate_lane_not_blamed_but_formal_release_still_blocked"
+    assert same_window["read_only"] is True
+    assert same_window["window_alignment"]["offline_eval_window_end"] == "2026-04-27"
+    assert same_window["window_alignment"]["profit_path_window_end"] == "2026-04-27"
+    assert same_window["candidate_lane_non_objection"]["candidate_lane"] == "effective_scores_rank_based"
+    assert same_window["candidate_lane_non_objection"]["non_objection_visible"] is True
+    assert same_window["formal_release_status"]["promotion_decision"] == "propose_pause_and_investigate"
+    assert same_window["formal_release_status"]["formal_release_clear"] is False
+    assert same_window["readout"]["supports_step_d_review_preparation"] is True
+    assert same_window["readout"]["clears_formal_release"] is False
+    assert "clear_promotion_or_paper_blocker" in same_window["does_not_allow"]
     assert "formal_deletion" in payload["does_not_allow"]
     assert "change_orders_or_positions" in payload["does_not_allow"]
     assert (runtime_root / "tmp" / "rl_step_d_candidate_lane_evidence_last.json").exists()

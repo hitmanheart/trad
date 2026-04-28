@@ -6786,6 +6786,24 @@
     - 推荐方案（最省心）：今晚停在只读证据包闭环与 Docker 回归验证；明天只看证据包字段和测试结果决定是否进入“发布级评审准备”，不要直接接正式行为。
     - 备选方案（更强但更复杂）：继续补更细的历史窗口归因，但代价是长跑耗时高，且仍不能替代正式 paper / promotion 放行。
 
+- Step D 同窗口不反对证据补齐（2026-04-28，北京时间）：
+  - 我们想做什么：把 `promotion_evidence / profit_path_diagnostics / offline_eval` 对 Step D candidate lane 的同窗口只读判断写回同一份 `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`，不新增第二张表。
+  - 为什么要做：对炒股赚钱来说，当前要分清“候选强弱分有没有被正式赚钱证据点名带坏”和“真钱主链是否仍不允许放行”；这样可以继续做评审准备，同时避免误删 `effective_scores` 或误接 `effective_scores_rank_based`。
+  - 做完如何判断：证据包新增 `same_window_release_evidence_review.status=candidate_lane_not_blamed_but_formal_release_still_blocked`；同时继续显示 `promotion_decision=propose_pause_and_investigate`、`promotion_blockers=[paper_trading_feedback_insufficient_days]`、`profitability_gate_status=fail`、`formal_release_clear=false`。
+  - 契约更新：`docs/architecture/PROJECT_CONTRACTS.md` 已写明 `same_window_release_evidence_review` 只能复用正式 latest，回答 candidate lane 是否被归因，不得清除 blocker、不得覆盖 latest/history/manifest。
+  - 代码更新：`tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py` 新增同窗口只读聚合字段；只读取 `runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/promotion_evidence_last.json`、`runtime_data/profit_path_diagnostics_last.json`。
+  - 测试更新：`tests/unit/test_rl_step_c_system_review_service.py::test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release` 覆盖该字段仍只支持评审准备、不解除正式放行。
+  - Docker 验证：
+    - `docker compose exec -T app sh -lc "cd /app && python -m py_compile tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py tests/unit/test_rl_step_c_system_review_service.py"`：通过。
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py --no-write"`：通过。
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py::test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release"`：`1 passed`。
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py"`：通过，已刷新同一份 Step D 证据包。
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py::test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release tests/unit/test_trading_plan_briefing_service.py::test_trading_plan_briefing_report_uses_orders_and_selection_snapshot tests/unit/test_review_case_pack_service.py::test_review_case_pack_report_aggregates_existing_ssot tests/unit/test_formal_evidence_summary_service.py::test_build_responsibility_layers_completion_overview_reuses_existing_cards_without_script"`：`4 passed`。
+  - 当前结论：同窗口正式证据暂未把阻断归因到 `effective_scores_rank_based`，支持继续 Step D 发布级评审准备；但正式 paper / promotion / profitability 仍未放行，继续禁止正式实现、字段删除、订单仓位变化和 RL reward / observation / action_space / label 改动。
+  - 下一步建议：
+    - 推荐方案（最省心）：停在只读评审准备，等待正式 paper 样本补足或下一次 promotion 证据不再建议暂停。
+    - 备选方案（更强但更复杂）：只做更细的只读归因展示，把 `likely_current_blockers` 拆成上游选股、Team Gate、执行约束、posterior 跟进的评审卡；代价是仍不能替代正式 paper / promotion 放行。
+
 ## 9）停止条件
 
 - 若以下任一项不清晰，必须暂停，不允许边改边猜

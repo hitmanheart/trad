@@ -1158,6 +1158,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 产物契约：不得覆盖 `reports/trader_plans/*`、正式 offline eval latest、官方账本、RL incumbent manifest 或 selector registry；
         - 回滚契约：失败时继续读取正式 `effective_scores` 输入，忽略 `effective_scores_rank_based` 正式接线，只保留 shadow 审计；
         - 发布级证据：必须补 `offline_eval / promotion_evidence / profit_path_diagnostics / trading_plan_brief / review_case_pack` 一致不反对；
+        - 同窗口不反对证据：Step D 证据包必须在同一份 `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json` 内输出 `same_window_release_evidence_review`，只读复用正式 `trading_plan_offline_eval_last.json`、`promotion_evidence_last.json` 与 `profit_path_diagnostics_last.json`，回答“当前赚钱阻断是否能归因到 `effective_scores_rank_based` candidate lane”。若 `promotion_evidence` 仍建议暂停、正式 paper 样本不足、`profit_path_diagnostics` 的主损耗来自上游选股 / Team Gate / 执行约束 / posterior 跟进，则只能写成 `candidate_lane_not_blamed_but_formal_release_still_blocked`，不得改成正式放行、不得清除 blocker、不得覆盖 latest/history/manifest。人话：这张卡只能说明“候选强弱分暂时不是亏钱主因”，不能说明“可以上真钱”。
         - 停止条件：任何一项会改变订单、仓位、`target_position`、`action_hint`、`projection`、`seat_action_mode`、reward、observation、action_space、RL training label，必须停止当前实现评审并改走发布级行为变更流程。
       - Step D 实现评审准备必须把 `implementation_admission.status=blocked_formal_implementation` 作为默认状态；只有在单独实现评审明确把 `formal_behavior_apply_allowed` 和 `ready_for_formal_deletion` 的业务语义重新签出，并补齐 Docker 内验证命令后，才允许进入代码改动。人话：证据包齐了只是“可以开评审会”，不是“可以动真钱链路”。
       - Step D 发布级证据清单必须先形成只读 checklist，不得自动改任何正式行为。该 checklist 至少覆盖：
