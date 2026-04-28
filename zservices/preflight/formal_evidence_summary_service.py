@@ -2380,6 +2380,77 @@ def _resolve_selector_pair_review_next_step(
     return recommended_next_action, "no_selected_pair_review_yet"
 
 
+def _next_required_action_for_selector_pair_review(
+    *,
+    adoption_recommendation: str,
+) -> str:
+    if adoption_recommendation == "already_adopted_in_current_production":
+        return "monitor_current_production"
+    if adoption_recommendation == "run_paired_selector_repair_before_adopt":
+        return "run_or_reuse_paired_control_before_selector_adopt"
+    if adoption_recommendation == "do_not_adopt":
+        return "do_not_repeat_negative_route_design_next_hypothesis"
+    if adoption_recommendation:
+        return "manual_review_pair_evidence"
+    return "pair_evidence_missing"
+
+
+def _build_pair_evidence_by_selected_trader(
+    *,
+    selected_repair_traders: list[str],
+    pair_reviews: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    pair_reviews_by_trader = {
+        str(row.get("trader_type") or ""): row
+        for row in pair_reviews
+        if isinstance(row, dict) and str(row.get("trader_type") or "")
+    }
+    pair_evidence_by_selected_trader: list[dict[str, Any]] = []
+    for trader_type in selected_repair_traders:
+        review = pair_reviews_by_trader.get(trader_type, {})
+        adoption_recommendation = str(
+            review.get("adoption_recommendation") or "run_paired_selector_repair_before_adopt"
+        )
+        pair_evidence_by_selected_trader.append(
+            {
+                "trader_type": trader_type,
+                "review_status": str(review.get("review_status") or "not_run"),
+                "adoption_recommendation": adoption_recommendation,
+                "paired_control_run_id": str(review.get("paired_control_run_id") or ""),
+                "candidate_run_id": str(review.get("candidate_run_id") or ""),
+                "candidate_weighted_top10_avg_return": review.get("candidate_weighted_top10_avg_return"),
+                "candidate_weighted_total_score": review.get("candidate_weighted_total_score"),
+                "next_required_action": _next_required_action_for_selector_pair_review(
+                    adoption_recommendation=adoption_recommendation,
+                ),
+            }
+        )
+    return pair_evidence_by_selected_trader
+
+
+def _resolve_paired_control_evidence_status(
+    *,
+    selected_repair_traders: list[str],
+    pair_evidence_by_selected_trader: list[dict[str, Any]],
+) -> str:
+    selected_review_statuses = {
+        str(item.get("adoption_recommendation") or "")
+        for item in pair_evidence_by_selected_trader
+        if str(item.get("adoption_recommendation") or "")
+    }
+    if not selected_repair_traders:
+        return "missing_selected_repair_traders"
+    if selected_review_statuses and all(
+        item == "already_adopted_in_current_production" for item in selected_review_statuses
+    ):
+        return "all_selected_pairs_adopted_in_current_production"
+    if "already_adopted_in_current_production" in selected_review_statuses:
+        return "partial_selected_pair_evidence_present"
+    if selected_review_statuses:
+        return "selected_pairs_need_review_or_run"
+    return "selected_pair_evidence_missing"
+
+
 def build_responsibility_layer_1_capability_handoff_summary(
     *,
     stock_selection_quality: dict[str, Any] | None,
@@ -2459,57 +2530,14 @@ def build_responsibility_layer_1_capability_handoff_summary(
         negative_pair_reviews=negative_pair_reviews,
         adopted_pair_reviews=adopted_pair_reviews,
     )
-    pair_reviews_by_trader = {
-        str(row.get("trader_type") or ""): row
-        for row in pair_reviews
-        if isinstance(row, dict) and str(row.get("trader_type") or "")
-    }
-    pair_evidence_by_selected_trader: list[dict[str, Any]] = []
-    for trader_type in selected_repair_traders:
-        review = pair_reviews_by_trader.get(trader_type, {})
-        adoption_recommendation = str(
-            review.get("adoption_recommendation") or "run_paired_selector_repair_before_adopt"
-        )
-        review_status = str(review.get("review_status") or "not_run")
-        if adoption_recommendation == "already_adopted_in_current_production":
-            next_required_action = "monitor_current_production"
-        elif adoption_recommendation == "run_paired_selector_repair_before_adopt":
-            next_required_action = "run_or_reuse_paired_control_before_selector_adopt"
-        elif adoption_recommendation == "do_not_adopt":
-            next_required_action = "do_not_repeat_negative_route_design_next_hypothesis"
-        elif adoption_recommendation:
-            next_required_action = "manual_review_pair_evidence"
-        else:
-            next_required_action = "pair_evidence_missing"
-        pair_evidence_by_selected_trader.append(
-            {
-                "trader_type": trader_type,
-                "review_status": review_status,
-                "adoption_recommendation": adoption_recommendation,
-                "paired_control_run_id": str(review.get("paired_control_run_id") or ""),
-                "candidate_run_id": str(review.get("candidate_run_id") or ""),
-                "candidate_weighted_top10_avg_return": review.get("candidate_weighted_top10_avg_return"),
-                "candidate_weighted_total_score": review.get("candidate_weighted_total_score"),
-                "next_required_action": next_required_action,
-            }
-        )
-    selected_review_statuses = {
-        str(item.get("adoption_recommendation") or "")
-        for item in pair_evidence_by_selected_trader
-        if str(item.get("adoption_recommendation") or "")
-    }
-    if not selected_repair_traders:
-        paired_control_evidence_status = "missing_selected_repair_traders"
-    elif selected_review_statuses and all(
-        item == "already_adopted_in_current_production" for item in selected_review_statuses
-    ):
-        paired_control_evidence_status = "all_selected_pairs_adopted_in_current_production"
-    elif "already_adopted_in_current_production" in selected_review_statuses:
-        paired_control_evidence_status = "partial_selected_pair_evidence_present"
-    elif selected_review_statuses:
-        paired_control_evidence_status = "selected_pairs_need_review_or_run"
-    else:
-        paired_control_evidence_status = "selected_pair_evidence_missing"
+    pair_evidence_by_selected_trader = _build_pair_evidence_by_selected_trader(
+        selected_repair_traders=selected_repair_traders,
+        pair_reviews=pair_reviews,
+    )
+    paired_control_evidence_status = _resolve_paired_control_evidence_status(
+        selected_repair_traders=selected_repair_traders,
+        pair_evidence_by_selected_trader=pair_evidence_by_selected_trader,
+    )
     responsibility_scope_validation = {
         "scope": "layer_1_selector_candidate_quality_style_fit_repair_priority",
         "status": "passed" if ready else "blocked",

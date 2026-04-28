@@ -382,6 +382,44 @@ def _validate_paired_control_target_traders(
         raise ValueError(f"paired_control_target_not_in_trader_types:{','.join(missing_targets)}")
 
 
+def _resolve_paired_control_effective_scope_by_trader(
+    *,
+    role: str,
+    target_traders: list[str],
+    target_trader: str,
+    normalized_traders: list[str],
+    raw_by_trader: dict[str, dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    if role == PAIRED_CONTROL_BASELINE_ROLE or role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES:
+        return _build_shared_scope_by_trader(normalized_traders), sorted(raw_by_trader.keys())
+
+    if role in PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS or role in PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS:
+        _validate_paired_control_target_traders(
+            role=role,
+            target_traders=target_traders,
+            normalized_traders=normalized_traders,
+        )
+        return _build_shared_scope_by_trader(normalized_traders), _ignored_non_target_scope_overrides(
+            raw_by_trader=raw_by_trader,
+            target_traders=target_traders,
+        )
+
+    if role not in PAIRED_CONTROL_DELTA_ROLE_TARGETS:
+        raise ValueError(f"unsupported_paired_control_role:{role}")
+    if target_trader not in normalized_traders:
+        raise ValueError(f"paired_control_target_not_in_trader_types:{target_trader}")
+    target_node = _normalize_scope_node(raw_by_trader.get(target_trader))
+    if not _scope_node_has_delta(target_node):
+        raise ValueError(f"paired_control_role_requires_target_delta:{target_trader}")
+
+    effective_by_trader = _build_shared_scope_by_trader(normalized_traders)
+    effective_by_trader[target_trader] = target_node
+    return effective_by_trader, _ignored_non_target_scope_overrides(
+        raw_by_trader=raw_by_trader,
+        target_traders=[target_trader],
+    )
+
+
 def _build_effective_paired_control_scope_spec(
     *,
     trader_types: list[str],
@@ -403,8 +441,6 @@ def _build_effective_paired_control_scope_spec(
     role = str(paired_control_role or payload.get("paired_control_role") or "").strip()
     target_traders = _paired_control_target_traders_for_role(role)
     target_trader = str(target_traders[0] if len(target_traders) == 1 else "").strip()
-    effective_by_trader: dict[str, dict[str, Any]] = {}
-    ignored_override_traders: list[str] = []
 
     if not role:
         merged = _merge_paired_control_metadata(
@@ -423,35 +459,13 @@ def _build_effective_paired_control_scope_spec(
             ignored_override_traders=[],
         )
 
-    if role == PAIRED_CONTROL_BASELINE_ROLE or role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES:
-        effective_by_trader = _build_shared_scope_by_trader(normalized_traders)
-        ignored_override_traders = sorted(raw_by_trader.keys())
-    else:
-        if role in PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS or role in PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS:
-            _validate_paired_control_target_traders(
-                role=role,
-                target_traders=target_traders,
-                normalized_traders=normalized_traders,
-            )
-            effective_by_trader = _build_shared_scope_by_trader(normalized_traders)
-            ignored_override_traders = _ignored_non_target_scope_overrides(
-                raw_by_trader=raw_by_trader,
-                target_traders=target_traders,
-            )
-        else:
-            if role not in PAIRED_CONTROL_DELTA_ROLE_TARGETS:
-                raise ValueError(f"unsupported_paired_control_role:{role}")
-            if target_trader not in normalized_traders:
-                raise ValueError(f"paired_control_target_not_in_trader_types:{target_trader}")
-            target_node = _normalize_scope_node(raw_by_trader.get(target_trader))
-            if not _scope_node_has_delta(target_node):
-                raise ValueError(f"paired_control_role_requires_target_delta:{target_trader}")
-            effective_by_trader = _build_shared_scope_by_trader(normalized_traders)
-            effective_by_trader[target_trader] = target_node
-            ignored_override_traders = _ignored_non_target_scope_overrides(
-                raw_by_trader=raw_by_trader,
-                target_traders=[target_trader],
-            )
+    effective_by_trader, ignored_override_traders = _resolve_paired_control_effective_scope_by_trader(
+        role=role,
+        target_traders=target_traders,
+        target_trader=target_trader,
+        normalized_traders=normalized_traders,
+        raw_by_trader=raw_by_trader,
+    )
 
     decision_note = provided_note or (
         f"paired_control:{role}; target={','.join(target_traders) if target_traders else 'none'}; "

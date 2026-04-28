@@ -880,6 +880,126 @@ def _safe_float(v: Any) -> float | None:
         return None
 
 
+def _select_stock_selection_quality_weekly_row(
+    *,
+    rows: list[dict[str, Any]],
+    lane_order: list[str],
+    trader: str,
+    weeks: int,
+    horizon: str,
+) -> dict[str, Any]:
+    candidates = [
+        row
+        for row in rows
+        if str(row.get("trader_type") or "").strip() == str(trader)
+        and str(row.get("horizon") or "").strip() == str(horizon)
+        and int(row.get("weeks_requested") or 0) == int(weeks)
+    ]
+    if not candidates:
+        return {}
+
+    def _is_valid(node: dict[str, Any]) -> bool:
+        weeks_used = int(node.get("weeks_used") or 0)
+        total_sample_days = int(node.get("total_sample_days") or 0)
+        avg_coverage = _safe_float(node.get("avg_coverage"))
+        return weeks_used > 0 and (total_sample_days > 0 or (avg_coverage is not None and avg_coverage > 0))
+
+    for lane in lane_order:
+        for node in candidates:
+            if str(node.get("lane") or "").strip() == lane and _is_valid(node):
+                return dict(node)
+    for lane in lane_order:
+        for node in candidates:
+            if str(node.get("lane") or "").strip() == lane:
+                return dict(node)
+    return dict(candidates[0])
+
+
+def _build_stock_selection_quality_quickcheck_trader_row(
+    *,
+    trader: str,
+    rows: list[dict[str, Any]],
+    lane_order: list[str],
+    windows_requested: tuple[int, ...],
+    horizons: tuple[str, ...],
+) -> tuple[dict[str, Any], str]:
+    windows_out: dict[str, Any] = {}
+    valid_20_windows: list[int] = []
+    negative_20_windows: list[int] = []
+    valid_60_windows: list[int] = []
+    negative_60_windows: list[int] = []
+    chosen_lanes: list[str] = []
+    for weeks in windows_requested:
+        week_key = f"{int(weeks)}w"
+        horizon_map: dict[str, Any] = {}
+        for horizon in horizons:
+            row = _select_stock_selection_quality_weekly_row(
+                rows=rows,
+                lane_order=lane_order,
+                trader=str(trader),
+                weeks=int(weeks),
+                horizon=str(horizon),
+            )
+            avg_return = _safe_float(row.get("avg_topk_avg_return"))
+            weeks_used = int(row.get("weeks_used") or 0)
+            total_sample_days = int(row.get("total_sample_days") or 0)
+            avg_coverage = _safe_float(row.get("avg_coverage"))
+            valid = bool(row) and weeks_used > 0 and (
+                total_sample_days > 0 or (avg_coverage is not None and avg_coverage > 0)
+            )
+            lane = str(row.get("lane") or "").strip()
+            if lane and lane not in chosen_lanes:
+                chosen_lanes.append(lane)
+            horizon_map[str(horizon)] = {
+                "lane": lane,
+                "weeks_used": weeks_used,
+                "latest_week_end": str(row.get("latest_week_end") or ""),
+                "avg_topk_avg_return": avg_return,
+                "worst_topk_max_loss": _safe_float(row.get("worst_topk_max_loss")),
+                "avg_rank_ic_mean": _safe_float(row.get("avg_rank_ic_mean")),
+                "avg_decile_spread": _safe_float(row.get("avg_decile_spread")),
+                "avg_coverage": avg_coverage,
+                "valid": bool(valid),
+            }
+            if not valid or avg_return is None:
+                continue
+            if str(horizon) == "20d":
+                valid_20_windows.append(int(weeks))
+                if avg_return < 0:
+                    negative_20_windows.append(int(weeks))
+            if str(horizon) == "60d":
+                valid_60_windows.append(int(weeks))
+                if avg_return < 0:
+                    negative_60_windows.append(int(weeks))
+        windows_out[week_key] = horizon_map
+
+    if not valid_20_windows:
+        trader_status = "insufficient"
+        summary_line = "缺少可用的 20d 周度选股质量窗口，当前只做留痕。"
+    elif len(valid_20_windows) >= min(2, len(windows_requested)) and len(negative_20_windows) == len(valid_20_windows) and (
+        not valid_60_windows or len(negative_60_windows) == len(valid_60_windows)
+    ):
+        trader_status = "severe"
+        summary_line = f"20d 在 {','.join(str(x) for x in negative_20_windows)} 周窗口持续为负，建议先修 selector。"
+    elif negative_20_windows or negative_60_windows:
+        trader_status = "warning"
+        summary_line = (
+            f"20d负窗口={negative_20_windows or '无'}；60d负窗口={negative_60_windows or '无'}，继续训练前先人工复核。"
+        )
+    else:
+        trader_status = "pass"
+        summary_line = "最近 4/12 周未见持续性负向 topk 收益，当前不提示 selector 止损。"
+
+    return {
+        "status": trader_status,
+        "chosen_lanes": chosen_lanes,
+        "negative_20d_windows": negative_20_windows,
+        "negative_60d_windows": negative_60_windows,
+        "windows": windows_out,
+        "summary_line": summary_line,
+    }, trader_status
+
+
 def _build_stock_selection_quality_quickcheck(
     *,
     trader_types: list[str],
@@ -918,107 +1038,22 @@ def _build_stock_selection_quality_quickcheck(
         lane_order = ["real_weekly", "replay_weekly"]
     rows = [dict(item) for item in (payload.get("window_summaries") or []) if isinstance(item, dict)]
 
-    def _pick_row(*, trader: str, weeks: int, horizon: str) -> dict[str, Any]:
-        candidates = [
-            row
-            for row in rows
-            if str(row.get("trader_type") or "").strip() == str(trader)
-            and str(row.get("horizon") or "").strip() == str(horizon)
-            and int(row.get("weeks_requested") or 0) == int(weeks)
-        ]
-        if not candidates:
-            return {}
-
-        def _is_valid(node: dict[str, Any]) -> bool:
-            weeks_used = int(node.get("weeks_used") or 0)
-            total_sample_days = int(node.get("total_sample_days") or 0)
-            avg_coverage = _safe_float(node.get("avg_coverage"))
-            return weeks_used > 0 and (total_sample_days > 0 or (avg_coverage is not None and avg_coverage > 0))
-
-        for lane in lane_order:
-            for node in candidates:
-                if str(node.get("lane") or "").strip() == lane and _is_valid(node):
-                    return dict(node)
-        for lane in lane_order:
-            for node in candidates:
-                if str(node.get("lane") or "").strip() == lane:
-                    return dict(node)
-        return dict(candidates[0])
-
     by_trader: dict[str, Any] = {}
     severe_traders: list[str] = []
     warning_traders: list[str] = []
     for trader in normalized_traders:
-        windows_out: dict[str, Any] = {}
-        valid_20_windows: list[int] = []
-        negative_20_windows: list[int] = []
-        valid_60_windows: list[int] = []
-        negative_60_windows: list[int] = []
-        chosen_lanes: list[str] = []
-        for weeks in windows_requested:
-            week_key = f"{int(weeks)}w"
-            horizon_map: dict[str, Any] = {}
-            for horizon in horizons:
-                row = _pick_row(trader=str(trader), weeks=int(weeks), horizon=str(horizon))
-                avg_return = _safe_float(row.get("avg_topk_avg_return"))
-                weeks_used = int(row.get("weeks_used") or 0)
-                total_sample_days = int(row.get("total_sample_days") or 0)
-                avg_coverage = _safe_float(row.get("avg_coverage"))
-                valid = bool(row) and weeks_used > 0 and (
-                    total_sample_days > 0 or (avg_coverage is not None and avg_coverage > 0)
-                )
-                lane = str(row.get("lane") or "").strip()
-                if lane and lane not in chosen_lanes:
-                    chosen_lanes.append(lane)
-                horizon_map[str(horizon)] = {
-                    "lane": lane,
-                    "weeks_used": weeks_used,
-                    "latest_week_end": str(row.get("latest_week_end") or ""),
-                    "avg_topk_avg_return": avg_return,
-                    "worst_topk_max_loss": _safe_float(row.get("worst_topk_max_loss")),
-                    "avg_rank_ic_mean": _safe_float(row.get("avg_rank_ic_mean")),
-                    "avg_decile_spread": _safe_float(row.get("avg_decile_spread")),
-                    "avg_coverage": avg_coverage,
-                    "valid": bool(valid),
-                }
-                if not valid or avg_return is None:
-                    continue
-                if str(horizon) == "20d":
-                    valid_20_windows.append(int(weeks))
-                    if avg_return < 0:
-                        negative_20_windows.append(int(weeks))
-                if str(horizon) == "60d":
-                    valid_60_windows.append(int(weeks))
-                    if avg_return < 0:
-                        negative_60_windows.append(int(weeks))
-            windows_out[week_key] = horizon_map
-
-        if not valid_20_windows:
-            trader_status = "insufficient"
-            summary_line = "缺少可用的 20d 周度选股质量窗口，当前只做留痕。"
-        elif len(valid_20_windows) >= min(2, len(windows_requested)) and len(negative_20_windows) == len(valid_20_windows) and (
-            not valid_60_windows or len(negative_60_windows) == len(valid_60_windows)
-        ):
-            trader_status = "severe"
-            summary_line = f"20d 在 {','.join(str(x) for x in negative_20_windows)} 周窗口持续为负，建议先修 selector。"
+        row, trader_status = _build_stock_selection_quality_quickcheck_trader_row(
+            trader=str(trader),
+            rows=rows,
+            lane_order=lane_order,
+            windows_requested=windows_requested,
+            horizons=horizons,
+        )
+        if trader_status == "severe":
             severe_traders.append(str(trader))
-        elif negative_20_windows or negative_60_windows:
-            trader_status = "warning"
-            summary_line = (
-                f"20d负窗口={negative_20_windows or '无'}；60d负窗口={negative_60_windows or '无'}，继续训练前先人工复核。"
-            )
+        elif trader_status == "warning":
             warning_traders.append(str(trader))
-        else:
-            trader_status = "pass"
-            summary_line = "最近 4/12 周未见持续性负向 topk 收益，当前不提示 selector 止损。"
-        by_trader[str(trader)] = {
-            "status": trader_status,
-            "chosen_lanes": chosen_lanes,
-            "negative_20d_windows": negative_20_windows,
-            "negative_60d_windows": negative_60_windows,
-            "windows": windows_out,
-            "summary_line": summary_line,
-        }
+        by_trader[str(trader)] = row
 
     stop_training_recommended = len(severe_traders) >= 2
     if stop_training_recommended:
