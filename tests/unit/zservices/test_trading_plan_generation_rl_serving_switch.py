@@ -278,6 +278,104 @@ def test_trader_rl_serving_drops_selection_scores_raw_before_runtime_but_preserv
     assert summary["selection_scores_raw_output_preserved_symbol_count"] == 1
 
 
+def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    captured: dict[str, object] = {}
+
+    def _capture_predict(**kwargs):
+        captured["ranked_symbols"] = list(kwargs.get("ranked_symbols") or [])
+        captured["effective_scores"] = dict(kwargs.get("effective_scores") or {})
+        captured["selection_scores_raw"] = dict(kwargs.get("selection_scores_raw") or {})
+        captured["portfolio_context"] = dict(kwargs.get("portfolio_context") or {})
+        return {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "target_position_ratio_raw": 0.5,
+                    "raw_strength": 0.3,
+                    "confidence": 0.7,
+                    "effective_selection_score": 0.8,
+                    "selection_score_raw": 0.0,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.6,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "demo",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+            },
+        }
+
+    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _capture_predict)
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+
+    signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ", "BBB.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2, "BBB.SZ": 0.1},
+        effective_scores={"AAA.SZ": 0.8, "BBB.SZ": 0.4},
+        symbol_to_df={"AAA.SZ": _build_df(), "BBB.SZ": _build_df()},
+        portfolio_context={
+            "seat_state_snapshot": {"seats": {"explorer": {"deployable_cash": 1.0}}},
+            "team_gate": {"market_env_bias": {"mode": "apply"}},
+            "promotion_evidence": {"decision": "hold"},
+            "capital_scale_hint": 0.25,
+            "execution_gate": {"status": "blocked"},
+            "policy_entry_score": 0.99,
+            "final_target_position": 0.12,
+            "desired_delta_position": 0.07,
+            "scheduled_target_today": 0.03,
+            "orders": [{"symbol": "AAA.SZ", "action": "buy"}],
+            "positions": {"AAA.SZ": {"shares": 100.0}},
+        },
+        owned_symbol_positions={},
+    )
+
+    assert captured["ranked_symbols"] == ["AAA.SZ", "BBB.SZ"]
+    assert captured["effective_scores"] == {"AAA.SZ": 0.8, "BBB.SZ": 0.4}
+    assert captured["selection_scores_raw"] == {}
+    safe_ctx = captured["portfolio_context"]
+    assert isinstance(safe_ctx, dict)
+    assert set(safe_ctx.keys()) == {"seat_state_snapshot"}
+
+    signal = signals["AAA.SZ"]
+    assert float(signal["trader_intended_target_position"]) == 0.05
+    assert float(signal["urgency"]) == 0.6
+    assert str(signal["urgency_source"]) == "rl_target_gap_v1"
+    assert float(signal["selection_score_raw"]) == 0.2
+    assert float(signal["effective_selection_score"]) == 0.8
+    assert "candidate_effective_scores" not in signal
+    assert "rl_rank_based_effective_scores_preview" not in signal
+
+    summary = diag.get("rl_serving_summary") if isinstance(diag.get("rl_serving_summary"), dict) else {}
+    assert summary["zero_behavior_cleaned_input_fields"] == ["selection_scores_raw"]
+    assert summary["selection_scores_raw_runtime_input_symbol_count"] == 0
+    assert summary["selection_scores_raw_output_preserved_symbol_count"] == 2
+
+
 def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatch) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
@@ -787,10 +885,11 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
     )
 
-    monkeypatch.setattr(
-        rl_mod,
-        "predict_trader_rl_target_rows",
-        lambda **kwargs: {
+    captured: dict[str, object] = {}
+
+    def _predict(**kwargs):
+        captured["formal_ranked_symbols"] = list(kwargs.get("ranked_symbols") or [])
+        return {
             "status": "ready",
             "rows": [
                 {
@@ -830,18 +929,20 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
                 "signature_summary": {},
                 "rl_signature_summary": {},
             },
-        },
-    )
-    monkeypatch.setattr(
-        rl_mod,
-        "build_ranked_symbols_shadow_summary",
-        lambda **kwargs: {
+        }
+
+    def _shadow_summary(**kwargs):
+        captured["shadow_builder_ranked_symbols"] = list(kwargs.get("ranked_symbols") or [])
+        captured["shadow_builder_baseline"] = dict(kwargs.get("baseline_result") or {})
+        return {
             "status": "ready",
             "field_under_test": "ranked_symbols",
             "local_shadow_passed": True,
             "shadow_ranked_symbols_source": "effective_scores_then_selection_scores_raw_then_symbol",
-        },
-    )
+        }
+
+    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _predict)
+    monkeypatch.setattr(rl_mod, "build_ranked_symbols_shadow_summary", _shadow_summary)
 
     class _Cfg:
         trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
@@ -852,14 +953,18 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
         trader_type="explorer",
         as_of_date="2026-04-03",
         cfg=_Cfg(),
-        ranked_symbols=["AAA.SZ"],
-        selection_scores_raw={"AAA.SZ": 0.2},
-        effective_scores={"AAA.SZ": 0.8},
-        symbol_to_df={"AAA.SZ": _build_df()},
+        ranked_symbols=["ZZZ.SZ", "AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2, "ZZZ.SZ": 0.1},
+        effective_scores={"AAA.SZ": 0.8, "ZZZ.SZ": 0.3},
+        symbol_to_df={"AAA.SZ": _build_df(), "ZZZ.SZ": _build_df()},
         portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
         owned_symbol_positions={},
     )
 
+    assert captured["formal_ranked_symbols"] == ["ZZZ.SZ", "AAA.SZ"]
+    assert captured["shadow_builder_ranked_symbols"] == ["ZZZ.SZ", "AAA.SZ"]
+    baseline_rows = list(dict(captured["shadow_builder_baseline"]).get("rows") or [])
+    assert [str(row.get("symbol") or "") for row in baseline_rows] == ["AAA.SZ"]
     top_level = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
     nested = ((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary")) if isinstance((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary"), dict) else {}
     assert str(top_level.get("field_under_test") or "") == "ranked_symbols"

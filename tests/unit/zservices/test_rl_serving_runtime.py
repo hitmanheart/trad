@@ -72,10 +72,14 @@ def test_rl_serving_formal_entry_signature_excludes_final_decision_fields() -> N
             assert all(token not in normalized for token in forbidden_keywords), normalized
 
     disallowed_post_processed_fields = {
+        "budget_block_reason",
+        "desired_delta_position",
+        "final_target_position",
+        "orders",
         "policy_entry_score",
+        "scheduled_target_today",
         "seat_action_mode",
         "seat_budget_ok",
-        "budget_block_reason",
     }
     assert runtime_params.isdisjoint(disallowed_post_processed_fields)
     assert observation_params.isdisjoint(disallowed_post_processed_fields)
@@ -892,8 +896,24 @@ def test_effective_scores_shadow_summary_allows_only_post_processing_differences
     assert int(summary["allowed_difference_symbol_count"]) == 1
     assert int(summary["unexpected_difference_symbol_count"]) == 0
     assert str(summary["attribution_hint"]) == "effective_scores_affects_post_processing_only"
+    assert summary["projection_stable"] is True
+    assert summary["action_counts_stable"] is True
+    assert summary["seat_action_mode_counts_stable"] is True
     diff_example = list(summary["difference_examples"])[0]
-    assert {"effective_selection_score", "raw_strength"}.issubset(set(diff_example["diff_fields"]))
+    assert set(diff_example["diff_fields"]).issubset(
+        {"confidence", "effective_selection_score", "raw_strength"}
+    )
+    stable_fields = {
+        "action_hint",
+        "current_position",
+        "delta_target_position",
+        "seat_action_mode",
+        "target_position",
+        "target_position_ratio_raw",
+        "urgency",
+    }
+    for field in stable_fields:
+        assert diff_example["baseline"][field] == diff_example["shadow"][field]
     assert diff_example["unexpected_diff_fields"] == []
 
 

@@ -1325,20 +1325,7 @@ def _build_held_action_readiness_compact_row(item: dict[str, Any]) -> dict[str, 
     }
 
 
-def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, Any] | None:
-    if not isinstance(raw, dict):
-        return None
-    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
-    totals = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
-    compact_by_trader = _build_compact_by_trader(
-        raw.get("by_trader"),
-        _build_held_action_formal_candidate_compact_row,
-    )
-    compact_readiness_by_trader = _build_compact_by_trader(
-        raw.get("same_direction_assist_readiness_by_trader"),
-        _build_held_action_readiness_compact_row,
-    )
-    h2_readiness_summary = raw.get("h2_readiness_summary") if isinstance(raw.get("h2_readiness_summary"), dict) else {}
+def _build_held_action_formal_candidate_example_rows(raw: dict[str, Any]) -> list[dict[str, Any]]:
     examples: list[dict[str, Any]] = []
     for item in raw.get("examples") if isinstance(raw.get("examples"), list) else []:
         if not isinstance(item, dict):
@@ -1359,6 +1346,23 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
         )
         if len(examples) >= 3:
             break
+    return examples
+
+
+def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    totals = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
+    compact_by_trader = _build_compact_by_trader(
+        raw.get("by_trader"),
+        _build_held_action_formal_candidate_compact_row,
+    )
+    compact_readiness_by_trader = _build_compact_by_trader(
+        raw.get("same_direction_assist_readiness_by_trader"),
+        _build_held_action_readiness_compact_row,
+    )
+    h2_readiness_summary = raw.get("h2_readiness_summary") if isinstance(raw.get("h2_readiness_summary"), dict) else {}
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "status": str(raw.get("status") or ""),
@@ -1423,7 +1427,7 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
             else {},
         },
         "same_direction_assist_readiness_by_trader": compact_readiness_by_trader,
-        "examples": examples,
+        "examples": _build_held_action_formal_candidate_example_rows(raw),
     }
 
 

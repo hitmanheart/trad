@@ -4001,25 +4001,6 @@ def _append_selector_intervention_next_actions(
         next_actions.append("保持自动监控，只有当门禁转弱或弱组持续放大时再人工介入。")
 
 
-def _build_selector_intervention_summary_payload(
-    *,
-    status: str,
-    severity: str,
-    title: str,
-    reasons: list[str],
-    next_actions: list[str],
-) -> dict[str, Any]:
-    return {
-        "status": status,
-        "severity": severity,
-        "title": title,
-        "summary": " ".join(reasons[:2]) if reasons else title,
-        "reasons": reasons,
-        "next_actions": next_actions,
-        "manual_review_required": bool(status in {"review_required", "retrained_pending_adopt"}),
-    }
-
-
 def _build_intervention_summary(
     *,
     profitability_gate: dict[str, Any] | None,
@@ -4054,13 +4035,15 @@ def _build_intervention_summary(
         status=status,
         refresh_result=refresh_result,
     )
-    return _build_selector_intervention_summary_payload(
-        status=status,
-        severity=severity,
-        title=title,
-        reasons=reasons,
-        next_actions=next_actions,
-    )
+    return {
+        "status": status,
+        "severity": severity,
+        "title": title,
+        "summary": " ".join(reasons[:2]) if reasons else title,
+        "reasons": reasons,
+        "next_actions": next_actions,
+        "manual_review_required": bool(status in {"review_required", "retrained_pending_adopt"}),
+    }
 
 
 def _resolve_report_quality_evidence_paths(

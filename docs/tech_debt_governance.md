@@ -183,6 +183,41 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐下一批继续只读审计同一职责带，优先判断是否还有纯转发且不承担状态出口的 helper。
   - 停止条件：若候选会改变 `reference_classification`、`experiment_accounting` 字段语义，或影响 paired-control/adopt/训练参数，停止零行为整理。
 
+### 风险 2：intervention summary payload 单调用 helper 治理结果（2026-04-28，北京时间）
+
+- 我们想做什么
+  - 删除 `tools/run_stock_selector_quality_repair.py::_build_selector_intervention_summary_payload` 这层单调用 payload helper，让 `_build_intervention_summary` 在完成状态、原因和下一步建议组装后直接返回 `intervention_summary` 字典。
+- 为什么要做
+  - 对炒股赚钱来说，selector 修题报告的 `intervention_summary` 要一眼说明“现在该不该人工介入修题”；纯 payload 包装层会让读者多跳一次，增加误读当前 selector 风险状态的成本。
+- 做完如何判断有没有用
+  - `intervention_summary` 的 `status / severity / title / summary / reasons / next_actions / manual_review_required` 字段和值保持不变；CLI、schema、manifest、latest/history、正式 selector registry、paired-control、adopt 条件、`recommendation_status`、`next_action` 和训练参数全部不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_build_intervention_summary` 先计算 `status / severity / title / reasons / next_actions`，再调用 `_build_selector_intervention_summary_payload` 返回报告字典。
+  - 目标结构：`_build_intervention_summary` 直接返回同一份报告字典。
+  - 迁移动线：只删除单调用 payload helper，不改状态计算、不改文案、不改字段名、不改 `manual_review_required` 判断。
+
+- 影响面结论
+  - 数据源：`profitability_gate`、`weak_traders`、`group_candidates`、`refresh_result`、`retrain_result`、`adopt_result`；本轮不改来源。
+  - 消费者：直接消费者是 selector repair report 的 `intervention_summary` 与 `decision.manual_review_required`；测试消费者是 selector repair 单测。
+  - 直接影响模块：`tools/run_stock_selector_quality_repair.py`。
+  - 间接受影响模块：`tests/unit/tools/test_run_stock_selector_quality_repair.py`；无需改断言。
+  - 确认不受影响：CLI、schema、manifest、latest/history 路径、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action`、训练参数、交易计划、订单、仓位、资金暴露均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式信号、订单、仓位、动作提示、候选投影，只减少摘要读板跳转）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接手 selector / posterior / Team Gate 职责。
+  - 不是 `capital_behavior_change`，因为不改变任何正式交易计划、资金暴露或模型产物。
+
+- 本轮验证命令
+  - `git diff --check`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`
+
+- 下一步建议
+  - 推荐下一批仍优先只读观察同一职责带，不继续为了减少行数拆有业务含义的 payload 分组。
+  - 停止条件：若候选会改变 intervention 状态码、summary/reasons/next_actions 文案、字段名、paired-control/adopt 或训练参数，停止零行为整理。
+
 ### 风险 2：repair history 文件名单行 helper 治理结果（2026-04-27，北京时间）
 
 - 我们想做什么
@@ -710,6 +745,41 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 
 - 下一步建议
   - 推荐 Top3 第二轮到此收口，先汇总本轮三份脚本的验证结果；继续第三轮前必须重新只读审计，不沿着 helper 抽取惯性继续改。
+  - 停止条件：若候选会改变正式读板字段名、`formal_*_allowed`、Gate 语义、completion card、latest/history/manifest 或训练/评估目标，停止低风险治理。
+
+### 风险 4：held action formal candidate examples 样例行治理结果（2026-04-28，北京时间）
+
+- 我们想做什么
+  - 在 `zservices/preflight/formal_evidence_summary_service.py` 中抽出 `_build_held_action_formal_candidate_example_rows`，专门构造 `held_action_formal_candidate_evidence.examples` 的最多 3 条展示样例。
+- 为什么要做
+  - 对炒股赚钱来说，formal evidence summary 要清楚区分“正式放行字段”和“读板样例字段”；把 examples 展示行从长 compact 函数里独立出来，可以降低后续把样例展示误读成 Gate 或 formal_use_allowed 语义的风险。
+- 做完如何判断有没有用
+  - `examples` 输出字段和值保持不变；`formal_use_allowed`、`formal_candidate_allowed`、H2/H3 Gate、completion card、latest/history/manifest、训练/评估目标和交易行为全部不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_build_held_action_formal_candidate_evidence_compact` 同时负责 totals、by_trader、H2 readiness、examples 展示样例。
+  - 目标结构：主 compact 函数继续负责正式摘要结构，examples 样例行由 `_build_held_action_formal_candidate_example_rows` 单独构造。
+  - 迁移动线：只抽取展示样例行构造，不改 `examples` 字段名、不改最多 3 条截断规则、不改字段复制口径。
+
+- 影响面结论
+  - 数据源：`runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 中的 `examples`。
+  - 消费者：直接消费者是 `build_formal_evidence_summary()` 输出中的 `held_action_formal_candidate_evidence.examples`；下游为人工读板、cloud review / review case pack 等只读摘要链。
+  - 直接影响模块：`zservices/preflight/formal_evidence_summary_service.py` 与本治理记录。
+  - 间接受影响模块：`tests/unit/test_formal_evidence_summary_service.py`；字段和值不变，影响止于目标验证。
+  - 确认不受影响：`formal_use_allowed`、`formal_candidate_allowed`、profitability gate 软提醒、H2/H3 Gate、completion card、latest/history/manifest、selector registry、RL reward、observation、action、训练参数、交易计划、订单、仓位均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式信号、订单、仓位、动作提示、候选投影，只减少 formal evidence 展示样例的阅读噪声）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接手 held action、Team Gate 或 RL 职责。
+  - 不是 `capital_behavior_change`，因为不改变任何正式交易计划、资金暴露或模型产物。
+
+- 本轮验证命令
+  - `git diff --check -- zservices/preflight/formal_evidence_summary_service.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/preflight/formal_evidence_summary_service.py tests/unit/test_formal_evidence_summary_service.py && python -m pytest -q -o addopts='' tests/unit/test_formal_evidence_summary_service.py"`
+
+- 下一步建议
+  - 推荐 formal evidence compact 暂停继续做小收益拆分，除非发现新的读板误判或字段维护风险。
   - 停止条件：若候选会改变正式读板字段名、`formal_*_allowed`、Gate 语义、completion card、latest/history/manifest 或训练/评估目标，停止低风险治理。
 
 ## invisible_mainline_scan 治理记录（2026-04-27，北京时间）
