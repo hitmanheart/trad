@@ -74,7 +74,7 @@ def _safe_path_segment(text: str) -> str:
     return f"{sanitized[:48]}__{suffix}"
 
 
-def _paired_control_shared_dataset_cache_root(runtime_dir: Path) -> Path:
+def _paired_control_shared_dataset_cache_root() -> Path:
     override_root = str(os.getenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", "") or "").strip()
     if override_root:
         return Path(override_root).expanduser()
@@ -511,6 +511,10 @@ def _prune_unreferenced_frozen_snapshots(
     referenced_snapshot_paths: set[str],
 ) -> list[str]:
     quality_history_root = runtime_dir / "stock_selection_quality_history"
+    try:
+        quality_history_root_resolved = quality_history_root.resolve(strict=False)
+    except Exception:
+        return []
     pruned_snapshot_paths: list[str] = []
     for raw_path in sorted(pruned_snapshot_candidates):
         if not raw_path or raw_path in referenced_snapshot_paths:
@@ -520,10 +524,9 @@ def _prune_unreferenced_frozen_snapshots(
             candidate = runtime_dir.parent / raw_path
         try:
             resolved = candidate.resolve(strict=False)
-            root = quality_history_root.resolve(strict=False)
         except Exception:
             continue
-        if root not in resolved.parents:
+        if quality_history_root_resolved not in resolved.parents:
             continue
         if not resolved.exists():
             continue
@@ -537,11 +540,14 @@ def _prune_unreferenced_frozen_snapshots(
 
 def _prune_shared_dataset_cache_dirs_for_runs(
     *,
-    runtime_dir: Path,
     pruned_run_ids: list[str],
     kept_run_id_set: set[str],
 ) -> list[str]:
-    shared_dataset_cache_root = _paired_control_shared_dataset_cache_root(runtime_dir)
+    shared_dataset_cache_root = _paired_control_shared_dataset_cache_root()
+    try:
+        shared_dataset_cache_root_resolved = shared_dataset_cache_root.resolve(strict=False)
+    except Exception:
+        return []
     pruned_shared_dataset_cache_dirs: list[str] = []
     for run_id in sorted({str(item).strip() for item in pruned_run_ids if str(item).strip()}):
         if run_id in kept_run_id_set:
@@ -549,10 +555,12 @@ def _prune_shared_dataset_cache_dirs_for_runs(
         candidate = shared_dataset_cache_root / _safe_path_segment(run_id)
         try:
             resolved = candidate.resolve(strict=False)
-            root = shared_dataset_cache_root.resolve(strict=False)
         except Exception:
             continue
-        if root != resolved and root not in resolved.parents:
+        if (
+            shared_dataset_cache_root_resolved != resolved
+            and shared_dataset_cache_root_resolved not in resolved.parents
+        ):
             continue
         if not resolved.exists():
             continue
@@ -629,7 +637,6 @@ def _prune_paired_control_history(
         referenced_snapshot_paths=referenced_snapshot_paths,
     )
     pruned_shared_dataset_cache_dirs = _prune_shared_dataset_cache_dirs_for_runs(
-        runtime_dir=runtime_dir,
         pruned_run_ids=pruned_run_ids,
         kept_run_id_set=kept_run_id_set,
     )

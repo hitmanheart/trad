@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +107,21 @@ def _extract_delta_summary(*, left: dict[str, Any], right: dict[str, Any]) -> di
         if _is_number(left_value) and _is_number(right_value):
             out[name] = float(left_value) - float(right_value)
     return out
+
+
+def _copy_numeric_fields(
+    target: dict[str, Any],
+    source: dict[str, Any],
+    keys: tuple[str, ...],
+    *,
+    include_none: bool = False,
+) -> None:
+    for key in keys:
+        value = source.get(key)
+        if _is_number(value):
+            target[key] = value
+        elif include_none:
+            target[key] = None
 
 
 def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
@@ -1046,10 +1062,11 @@ def _build_execution_by_trader_compact(raw: Any) -> dict[str, Any]:
             "status": str(item.get("status") or ""),
             "reason": str(item.get("reason") or ""),
         }
-        for key in ("total", "rejected", "cash_constrained_partial_fill", "rejected_ratio"):
-            value = orders.get(key)
-            if _is_number(value):
-                compact[key] = value
+        _copy_numeric_fields(
+            compact,
+            orders,
+            ("total", "rejected", "cash_constrained_partial_fill", "rejected_ratio"),
+        )
         top_categories = orders.get("top_rejection_reason_categories")
         if isinstance(top_categories, list):
             compact["top_rejection_reason_categories"] = [
@@ -1065,20 +1082,21 @@ def _build_promotion_evidence_compact_row(item: dict[str, Any]) -> dict[str, Any
         "horizon_used": item.get("horizon_used"),
         "reason": str(item.get("reason") or ""),
     }
-    for key in (
-        "cand_ret",
-        "eq_ret",
-        "gov_ret",
-        "cand_minus_eq_ret",
-        "gov_minus_cand_ret",
-        "gov_minus_eq_ret",
-        "cand_fitness",
-        "eq_fitness",
-        "gov_fitness",
-    ):
-        value = item.get(key)
-        if _is_number(value):
-            compact_row[key] = value
+    _copy_numeric_fields(
+        compact_row,
+        item,
+        (
+            "cand_ret",
+            "eq_ret",
+            "gov_ret",
+            "cand_minus_eq_ret",
+            "gov_minus_cand_ret",
+            "gov_minus_eq_ret",
+            "cand_fitness",
+            "eq_fitness",
+            "gov_fitness",
+        ),
+    )
     return compact_row
 
 
@@ -1108,14 +1126,22 @@ def _build_execution_sanity_compact(execution_sanity: dict[str, Any]) -> dict[st
     execution_by_trader = _build_execution_by_trader_compact(
         execution_sanity.get("by_trader") if isinstance(execution_sanity.get("by_trader"), dict) else {}
     )
-    return {
+    out: dict[str, Any] = {
         "status": str(execution_sanity.get("status") or ""),
-        "orders_total": execution_summary.get("orders_total") if _is_number(execution_summary.get("orders_total")) else None,
-        "orders_rejected": execution_summary.get("orders_rejected") if _is_number(execution_summary.get("orders_rejected")) else None,
-        "cash_constrained_partial_fill": execution_summary.get("cash_constrained_partial_fill") if _is_number(execution_summary.get("cash_constrained_partial_fill")) else None,
-        "top_rejection_reason_categories": execution_summary.get("top_rejection_reason_categories") if isinstance(execution_summary.get("top_rejection_reason_categories"), list) else [],
         "by_trader": execution_by_trader,
     }
+    _copy_numeric_fields(
+        out,
+        execution_summary,
+        ("orders_total", "orders_rejected", "cash_constrained_partial_fill"),
+        include_none=True,
+    )
+    out["top_rejection_reason_categories"] = (
+        execution_summary.get("top_rejection_reason_categories")
+        if isinstance(execution_summary.get("top_rejection_reason_categories"), list)
+        else []
+    )
+    return out
 
 
 def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
@@ -1131,6 +1157,13 @@ def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
             continue
         compact_rows.append(_build_promotion_evidence_compact_row(item))
     summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    summary_compact: dict[str, Any] = {}
+    _copy_numeric_fields(
+        summary_compact,
+        summary,
+        ("traders_total", "traders_with_governed", "avg_gov_minus_cand_ret"),
+        include_none=True,
+    )
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "recommendation": {
@@ -1141,24 +1174,32 @@ def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
         },
         "profitability_gate": _build_profitability_gate_compact(profitability_gate),
         "execution_sanity": _build_execution_sanity_compact(execution_sanity),
-        "summary": {
-            "traders_total": summary.get("traders_total") if _is_number(summary.get("traders_total")) else None,
-            "traders_with_governed": summary.get("traders_with_governed") if _is_number(summary.get("traders_with_governed")) else None,
-            "avg_gov_minus_cand_ret": summary.get("avg_gov_minus_cand_ret") if _is_number(summary.get("avg_gov_minus_cand_ret")) else None,
-        },
+        "summary": summary_compact,
         "by_trader": compact_rows,
     }
+
+
+def _build_compact_by_trader(
+    rows: Any,
+    row_builder: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    if not isinstance(rows, dict):
+        return {}
+    compact_by_trader: dict[str, Any] = {}
+    for trader_type, item in rows.items():
+        if not isinstance(item, dict):
+            continue
+        compact_by_trader[str(trader_type)] = row_builder(item)
+    return compact_by_trader
 
 
 def _build_stock_selection_quality_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    by_trader = raw.get("by_trader") if isinstance(raw.get("by_trader"), dict) else {}
-    compact_by_trader: dict[str, Any] = {}
-    for trader_type, item in by_trader.items():
-        if not isinstance(item, dict):
-            continue
-        compact_by_trader[str(trader_type)] = _build_stock_selection_quality_compact_row(item)
+    compact_by_trader = _build_compact_by_trader(
+        raw.get("by_trader"),
+        _build_stock_selection_quality_compact_row,
+    )
     return {
         "quality_run_id": str(raw.get("quality_run_id") or ""),
         "generated_at": str(raw.get("generated_at") or ""),
@@ -1202,12 +1243,10 @@ def _build_style_fit_shadow_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
-    per_trader = raw.get("per_trader") if isinstance(raw.get("per_trader"), dict) else {}
-    compact_by_trader: dict[str, Any] = {}
-    for trader_type, item in per_trader.items():
-        if not isinstance(item, dict):
-            continue
-        compact_by_trader[str(trader_type)] = _build_style_fit_shadow_compact_row(item)
+    compact_by_trader = _build_compact_by_trader(
+        raw.get("per_trader"),
+        _build_style_fit_shadow_compact_row,
+    )
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "as_of_date": str(raw.get("as_of_date") or ""),
@@ -1240,12 +1279,10 @@ def _build_held_action_score_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
-    per_trader = raw.get("per_trader") if isinstance(raw.get("per_trader"), dict) else {}
-    compact_by_trader: dict[str, Any] = {}
-    for trader_type, item in per_trader.items():
-        if not isinstance(item, dict):
-            continue
-        compact_by_trader[str(trader_type)] = _build_held_action_score_compact_row(item)
+    compact_by_trader = _build_compact_by_trader(
+        raw.get("per_trader"),
+        _build_held_action_score_compact_row,
+    )
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "as_of_date": str(raw.get("as_of_date") or ""),

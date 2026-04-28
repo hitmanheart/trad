@@ -482,6 +482,7 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
             "profitability_gate": {
                 "status": "fail",
                 "decision_level": "advisory",
+                "blocks_formal_capital_action": False,
             },
             "formal_capital_action_allowed": False,
         },
@@ -684,7 +685,12 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert same_window["candidate_lane_non_objection"]["non_objection_visible"] is True
     assert same_window["formal_release_status"]["promotion_decision"] == "propose_pause_and_investigate"
     assert same_window["formal_release_status"]["formal_release_clear"] is False
+    assert same_window["formal_release_status"]["profitability_gate_soft_advisory_only"] is True
+    assert same_window["formal_release_status"]["profitability_gate_blocks_formal_capital_action"] is False
+    assert same_window["formal_release_status"]["formal_capital_action_block_reason"] == "promotion_recommendation_blocked_or_missing_signout"
+    assert same_window["formal_release_status"]["does_not_block_bounded_responsibility_transfer_review"] is True
     assert same_window["readout"]["supports_step_d_review_preparation"] is True
+    assert same_window["readout"]["supports_bounded_responsibility_transfer_review"] is True
     assert same_window["readout"]["clears_formal_release"] is False
     assert "clear_promotion_or_paper_blocker" in same_window["does_not_allow"]
     historical_supplement = payload["historical_engine_supplement_review"]
@@ -745,6 +751,93 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert "manual_signout_missing_but_apply_requested" in gate_design["stop_conditions"]
     assert "formal_behavior_apply" in gate_design["does_not_allow"]
     assert "treat_gate_design_as_release_signout" in gate_design["does_not_allow"]
+    signout_checklist = payload["formal_signout_gap_checklist"]
+    assert signout_checklist["status"] == "materials_preparation_open_not_formal_apply"
+    assert signout_checklist["new_table_required"] is False
+    assert signout_checklist["container"] == "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json"
+    assert signout_checklist["anti_sprawl_policy"]["max_primary_signouts"] == 4
+    assert signout_checklist["anti_sprawl_policy"]["primary_signouts"] == [
+        "promotion_evidence_allows_release",
+        "consumer_wiring_review",
+        "rollback_drill",
+        "docker_regression",
+    ]
+    signout_rows = {row["id"]: row for row in signout_checklist["required_signouts"]}
+    assert signout_rows["promotion_evidence_allows_release"]["necessity"] == "required"
+    assert signout_rows["promotion_evidence_allows_release"]["status"] == "blocked_now"
+    assert signout_rows["promotion_evidence_allows_release"]["current_evidence"]["profitability_gate_status"] == "fail"
+    assert signout_rows["promotion_evidence_allows_release"]["current_evidence"]["profitability_gate_soft_advisory_only"] is True
+    assert signout_rows["promotion_evidence_allows_release"]["current_evidence"]["profitability_gate_blocks_formal_capital_action"] is False
+    assert signout_rows["promotion_evidence_allows_release"]["current_evidence"]["formal_capital_action_allowed"] is False
+    assert (
+        signout_rows["promotion_evidence_allows_release"]["current_evidence"]["formal_capital_action_block_reason"]
+        == "promotion_recommendation_blocked_or_missing_signout"
+    )
+    assert signout_rows["promotion_evidence_allows_release"]["current_evidence"]["blocks_bounded_responsibility_transfer_review"] is False
+    assert signout_rows["consumer_wiring_review"]["status"] == "material_ready_for_review"
+    assert signout_rows["rollback_drill"]["status"] == "contract_ready_drill_not_signed"
+    assert signout_rows["docker_regression"]["status"] == "target_commands_defined_not_full_release_signed"
+    derived_rows = {row["id"]: row for row in signout_checklist["derived_or_deferred_items"]}
+    assert derived_rows["formal_behavior_apply_signed_out"]["counts_as_separate_material"] is False
+    assert derived_rows["ready_for_formal_deletion_signed_out"]["necessity"] == "not_required_until_deletion_requested"
+    assert "formal_behavior_apply_signed_out" in signout_checklist["anti_sprawl_policy"]["derived_items_do_not_expand_checklist"]
+    assert "promotion_evidence_allows_release" in signout_checklist["missing_or_not_signed"]
+    assert "rollback_drill" in signout_checklist["missing_or_not_signed"]
+    assert "docker_regression" in signout_checklist["missing_or_not_signed"]
+    assert "consumer_wiring_review" not in signout_checklist["missing_or_not_signed"]
+    assert signout_checklist["current_readout"]["same_window_supports_review_preparation"] is True
+    assert signout_checklist["current_readout"]["supports_bounded_responsibility_transfer_review"] is True
+    assert signout_checklist["current_readout"]["same_window_clears_formal_release"] is False
+    assert signout_checklist["current_readout"]["profitability_gate_soft_advisory_only"] is True
+    assert signout_checklist["current_readout"]["formal_capital_action_block_reason"] == "promotion_recommendation_blocked_or_missing_signout"
+    assert "expand_checklist_without_direct_money_safety_reason" in signout_checklist["does_not_allow"]
+    money_gate_review = payload["formal_money_gate_simplification_review"]
+    assert money_gate_review["status"] == "reviewed_keep_both_simplify_readout"
+    assert money_gate_review["overlap_assessment"]["has_surface_overlap"] is True
+    assert money_gate_review["overlap_assessment"]["has_role_overlap_after_split"] is False
+    assert money_gate_review["field_roles"]["profitability_gate_status"]["role"] == "diagnostic_advisory"
+    assert money_gate_review["field_roles"]["profitability_gate_status"]["current_value"] == "fail"
+    assert money_gate_review["field_roles"]["profitability_gate_status"]["blocks_formal_capital_action"] is False
+    assert money_gate_review["field_roles"]["profitability_gate_status"]["can_be_deleted"] is False
+    assert money_gate_review["field_roles"]["formal_capital_action_allowed"]["role"] == "derived_release_switch"
+    assert money_gate_review["field_roles"]["formal_capital_action_allowed"]["current_value"] is False
+    assert (
+        money_gate_review["field_roles"]["formal_capital_action_allowed"]["block_reason"]
+        == "promotion_recommendation_blocked_or_missing_signout"
+    )
+    assert money_gate_review["field_roles"]["formal_capital_action_allowed"]["can_be_deleted"] is False
+    assert money_gate_review["simplification_decision"]["delete_profitability_gate_status"] is False
+    assert money_gate_review["simplification_decision"]["delete_formal_capital_action_allowed"] is False
+    assert money_gate_review["simplification_decision"]["do_not_count_as_two_hard_gates"] is True
+    assert money_gate_review["alternative_profitability_deep_dive"]["needed_now"] is False
+    assert "profit_given_up_vs_drawdown_reduction" in money_gate_review["alternative_profitability_deep_dive"]["future_questions"]
+    assert money_gate_review["current_readout"]["supports_bounded_responsibility_transfer_review"] is True
+    assert "count_profitability_advisory_as_hard_release_blocker" in money_gate_review["does_not_allow"]
+    promotion_readout = payload["promotion_release_readout_material"]
+    assert promotion_readout["status"] == "ready_for_human_reading_not_formal_release"
+    assert promotion_readout["answer"]["promotion_evidence_allows_release"] is False
+    assert promotion_readout["answer"]["blocks_formal_capital_action"] is True
+    assert promotion_readout["answer"]["blocks_bounded_responsibility_transfer_review"] is False
+    assert promotion_readout["answer"]["blocks_step_d_capability_evaluation"] is False
+    assert promotion_readout["current_blockers"]["promotion_decision"] == "propose_pause_and_investigate"
+    assert promotion_readout["current_blockers"]["promotion_reason"] == "paper_trading_feedback_insufficient_days"
+    assert "paper_trading_feedback_insufficient_days" in promotion_readout["current_blockers"]["promotion_blockers"]
+    assert promotion_readout["current_blockers"]["paper_trading_feedback"]["portfolio_days"] == 4
+    assert promotion_readout["current_blockers"]["paper_trading_feedback"]["portfolio_days_remaining"] == 16
+    assert promotion_readout["current_blockers"]["formal_capital_action_allowed"] is False
+    assert (
+        promotion_readout["current_blockers"]["formal_capital_action_block_reason"]
+        == "promotion_recommendation_blocked_or_missing_signout"
+    )
+    assert "does_not_mean_candidate_lane_failed_responsibility_transfer" in promotion_readout["what_this_does_not_mean"]
+    assert promotion_readout["candidate_lane_context"]["candidate_lane_blame_supported"] is False
+    assert promotion_readout["candidate_lane_context"]["non_objection_visible"] is True
+    assert promotion_readout["candidate_lane_context"]["supports_bounded_responsibility_transfer_review"] is True
+    assert promotion_readout["profitability_gate_context"]["profitability_gate_soft_advisory_only"] is True
+    assert promotion_readout["profitability_gate_context"]["recommended_read"] == "advisory_followup_not_rl_transfer_blocker"
+    assert "continue_bounded_responsibility_transfer_review" in promotion_readout["allowed_next_work"]
+    assert "rollback_drill_signed" in promotion_readout["release_signout_missing_until"]
+    assert "treat_promotion_gap_as_rl_responsibility_transfer_failure" in promotion_readout["does_not_allow"]
     assert "formal_deletion" in payload["does_not_allow"]
     assert "change_orders_or_positions" in payload["does_not_allow"]
     assert (runtime_root / "tmp" / "rl_step_d_candidate_lane_evidence_last.json").exists()

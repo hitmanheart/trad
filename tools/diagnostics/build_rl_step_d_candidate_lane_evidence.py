@@ -639,6 +639,12 @@ def _build_same_window_release_evidence_review(
         str(recommendation.get("decision") or "") == "propose_pause_and_investigate"
         or any(str(item).strip() for item in recommendation_blockers)
     )
+    profitability_gate_blocks_capital = bool(profitability_gate.get("blocks_formal_capital_action"))
+    profitability_gate_soft_advisory = bool(
+        str(profitability_gate.get("status") or "") == "fail"
+        and str(profitability_gate.get("decision_level") or "") == "advisory"
+        and not profitability_gate_blocks_capital
+    )
     candidate_lane_blame_supported = bool(attribution_readout.get("candidate_lane_blame_supported"))
     profit_path_has_non_candidate_blockers = bool(likely_blockers)
     same_window_available = bool(offline or promotion or profit)
@@ -650,7 +656,7 @@ def _build_same_window_release_evidence_review(
     formal_release_clear = bool(
         candidate_lane_not_blamed
         and not promotion_blocks_release
-        and str(profitability_gate.get("status") or "") != "fail"
+        and not profitability_gate_blocks_capital
     )
     status = (
         "formal_release_not_opposed_by_same_window_evidence"
@@ -689,14 +695,36 @@ def _build_same_window_release_evidence_review(
             "promotion_blockers": [str(item) for item in recommendation_blockers],
             "profitability_gate_status": str(profitability_gate.get("status") or ""),
             "profitability_gate_decision_level": str(profitability_gate.get("decision_level") or ""),
+            "profitability_gate_blocks_formal_capital_action": profitability_gate_blocks_capital,
+            "profitability_gate_soft_advisory_only": profitability_gate_soft_advisory,
             "formal_capital_action_allowed": bool(promotion.get("formal_capital_action_allowed", False)),
             "formal_release_clear": formal_release_clear,
+            "formal_capital_action_block_reason": (
+                "promotion_recommendation_blocked_or_missing_signout"
+                if promotion_blocks_release
+                else "profitability_gate_blocks_formal_capital_action"
+                if profitability_gate_blocks_capital
+                else "no_same_window_candidate_lane_non_objection"
+                if not candidate_lane_not_blamed
+                else ""
+            ),
+            "does_not_block_bounded_responsibility_transfer_review": bool(
+                candidate_lane_not_blamed
+                and profitability_gate_soft_advisory
+            ),
         },
         "readout": {
             "supports_step_d_review_preparation": candidate_lane_not_blamed,
+            "supports_bounded_responsibility_transfer_review": bool(
+                candidate_lane_not_blamed
+                and not candidate_lane_blame_supported
+            ),
             "clears_formal_release": formal_release_clear,
             "interpretation": status,
-            "human_read": "同窗口正式证据暂未把阻断归因到 effective_scores_rank_based；但 promotion / paper / profit gate 仍未放行，所以只能继续只读评审准备。",
+            "human_read": (
+                "同窗口正式证据暂未把阻断归因到 effective_scores_rank_based；profitability_gate 若只是 advisory，"
+                "不阻塞职责迁移评审。当前不允许真钱行为，主要因为 promotion / paper / 签出仍未放行。"
+            ),
         },
         "does_not_allow": [
             "formal_behavior_apply",
@@ -1158,6 +1186,416 @@ def _build_formal_behavior_change_gate_design(
     }
 
 
+def _build_formal_signout_gap_checklist(
+    *,
+    release_review_package: dict[str, Any],
+    same_window_release_evidence_review: dict[str, Any],
+    consumer_boundary_review: dict[str, Any],
+    rollback_contract: dict[str, Any],
+    formal_behavior_change_gate_design: dict[str, Any],
+) -> dict[str, Any]:
+    formal_release = (
+        same_window_release_evidence_review.get("formal_release_status")
+        if isinstance(same_window_release_evidence_review.get("formal_release_status"), dict)
+        else {}
+    )
+    release_readout = (
+        same_window_release_evidence_review.get("readout")
+        if isinstance(same_window_release_evidence_review.get("readout"), dict)
+        else {}
+    )
+    gate_snapshot = (
+        formal_behavior_change_gate_design.get("readiness_snapshot")
+        if isinstance(formal_behavior_change_gate_design.get("readiness_snapshot"), dict)
+        else {}
+    )
+    promotion_clear = bool(formal_release.get("formal_release_clear"))
+    profitability_soft_advisory_only = bool(formal_release.get("profitability_gate_soft_advisory_only"))
+    profitability_blocks_capital = bool(formal_release.get("profitability_gate_blocks_formal_capital_action"))
+    capital_action_block_reason = str(formal_release.get("formal_capital_action_block_reason") or "")
+    consumer_material_ready = str(consumer_boundary_review.get("status") or "") == "documented_readonly_boundaries"
+    rollback_contract_ready = str(rollback_contract.get("status") or "") == "ready_readonly_contract"
+    release_package_ready = str(release_review_package.get("status") or "") == "ready"
+    gate_preview_ready = str(formal_behavior_change_gate_design.get("gate_stage") or "") == "preview_not_enforce"
+
+    required_signouts = [
+        {
+            "id": "promotion_evidence_allows_release",
+            "necessity": "required",
+            "status": "blocked_now" if not promotion_clear else "ready_for_signout",
+            "source": "same_window_release_evidence_review.formal_release_status",
+            "current_evidence": {
+                "promotion_decision": str(formal_release.get("promotion_decision") or ""),
+                "promotion_blockers": [
+                    str(item)
+                    for item in (
+                        formal_release.get("promotion_blockers")
+                        if isinstance(formal_release.get("promotion_blockers"), list)
+                        else []
+                    )
+                ],
+                "profitability_gate_status": str(formal_release.get("profitability_gate_status") or ""),
+                "profitability_gate_decision_level": str(formal_release.get("profitability_gate_decision_level") or ""),
+                "profitability_gate_soft_advisory_only": profitability_soft_advisory_only,
+                "profitability_gate_blocks_formal_capital_action": profitability_blocks_capital,
+                "formal_capital_action_allowed": bool(formal_release.get("formal_capital_action_allowed")),
+                "formal_release_clear": bool(formal_release.get("formal_release_clear")),
+                "formal_capital_action_block_reason": capital_action_block_reason,
+                "blocks_bounded_responsibility_transfer_review": False,
+            },
+            "why_needed": (
+                "正式 promotion 或资金行为签出没放行时，不能让候选强弱分影响真钱订单；"
+                "但 profitability_gate 仅为 advisory 时，不阻塞有界职责迁移评审。"
+            ),
+            "material_to_prepare": [
+                "promotion_evidence_last_json_snapshot",
+                "same_window_non_objection_readout",
+                "profit_blocker_attribution_summary",
+            ],
+        },
+        {
+            "id": "consumer_wiring_review",
+            "necessity": "required_before_any_formal_wiring",
+            "status": "material_ready_for_review" if consumer_material_ready else "missing_material",
+            "source": "consumer_boundary_review",
+            "current_evidence": {
+                "formal_consumers_still_on_effective_scores": bool(consumer_material_ready),
+                "formal_behavior_changed": False,
+            },
+            "why_needed": "确认未来接线只影响允许的消费者，避免候选 lane 偷偷影响订单、仓位或别的模块。",
+            "material_to_prepare": [
+                "formal_consumer_list",
+                "future_wiring_touchpoints",
+                "confirmed_not_affected_now",
+            ],
+        },
+        {
+            "id": "rollback_drill",
+            "necessity": "required_before_release",
+            "status": "contract_ready_drill_not_signed" if rollback_contract_ready else "missing_contract",
+            "source": "rollback_contract",
+            "current_evidence": {
+                "failure_default": str(rollback_contract.get("failure_default") or ""),
+                "candidate_lane_formal_wiring": str(rollback_contract.get("candidate_lane_formal_wiring") or ""),
+            },
+            "why_needed": "真钱链路一旦异常，必须能立刻退回原 effective_scores，不清空历史产物。",
+            "material_to_prepare": [
+                "rollback_command_or_toggle_plan",
+                "assets_that_must_not_be_cleared",
+                "post_rollback_readback_check",
+            ],
+        },
+        {
+            "id": "docker_regression",
+            "necessity": "required_before_release",
+            "status": "target_commands_defined_not_full_release_signed" if gate_preview_ready else "missing_commands",
+            "source": "formal_behavior_change_gate_design.docker_verification_required",
+            "current_evidence": {
+                "docker_command_count": len(
+                    formal_behavior_change_gate_design.get("docker_verification_required")
+                    if isinstance(formal_behavior_change_gate_design.get("docker_verification_required"), list)
+                    else []
+                ),
+                "release_package_ready": bool(release_package_ready),
+            },
+            "why_needed": "所有正式判断必须在 Docker 容器内复现，避免宿主机环境差异造成误判。",
+            "material_to_prepare": [
+                "py_compile_and_ruff",
+                "step_d_targeted_test",
+                "evidence_pack_refresh",
+                "small_consumer_regression",
+            ],
+        },
+    ]
+    derived_items = [
+        {
+            "id": "formal_behavior_apply_signed_out",
+            "necessity": "derived_final_human_confirmation",
+            "status": "not_ready_until_required_signouts_pass",
+            "counts_as_separate_material": False,
+            "human_read": "这是 4 个主签出通过后的最终人工确认，不应拆成第五份重复材料。",
+        },
+        {
+            "id": "ready_for_formal_deletion_signed_out",
+            "necessity": "not_required_until_deletion_requested",
+            "status": "not_required_for_candidate_wiring_preparation",
+            "counts_as_separate_material": False,
+            "human_read": "只要本阶段不删除 effective_scores，就不把删除签出塞进当前清单。",
+        },
+    ]
+    required_blockers = [
+        str(row.get("id"))
+        for row in required_signouts
+        if str(row.get("status") or "") not in {"ready_for_signout", "material_ready_for_review"}
+    ]
+    return {
+        "status": "materials_preparation_open_not_formal_apply",
+        "container": "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json",
+        "new_table_required": False,
+        "anti_sprawl_policy": {
+            "max_primary_signouts": 4,
+            "primary_signouts": [str(row.get("id")) for row in required_signouts],
+            "derived_items_do_not_expand_checklist": [str(row.get("id")) for row in derived_items],
+            "human_read": "只保留会直接影响真钱安全、消费者边界、回滚能力和 Docker 验证的签出项，避免清单越做越长。",
+        },
+        "required_signouts": required_signouts,
+        "derived_or_deferred_items": derived_items,
+        "missing_or_not_signed": required_blockers,
+        "current_readout": {
+            "release_review_package_ready": bool(release_package_ready),
+            "same_window_supports_review_preparation": bool(release_readout.get("supports_step_d_review_preparation")),
+            "supports_bounded_responsibility_transfer_review": bool(
+                release_readout.get("supports_bounded_responsibility_transfer_review")
+            ),
+            "same_window_clears_formal_release": bool(release_readout.get("clears_formal_release")),
+            "profitability_gate_soft_advisory_only": profitability_soft_advisory_only,
+            "formal_capital_action_block_reason": capital_action_block_reason,
+            "formal_behavior_apply_allowed": bool(gate_snapshot.get("formal_behavior_apply_allowed")),
+            "ready_for_formal_deletion": bool(gate_snapshot.get("ready_for_formal_deletion")),
+        },
+        "allowed_now": [
+            "prepare_promotion_release_readout",
+            "prepare_consumer_wiring_review_material",
+            "prepare_rollback_drill_material",
+            "prepare_docker_regression_material",
+        ],
+        "does_not_allow": [
+            "formal_behavior_apply",
+            "formal_deletion",
+            "wire_effective_scores_rank_based_into_formal_rl_serving",
+            "change_orders_or_positions",
+            "overwrite_formal_latest_history_manifest",
+            "expand_checklist_without_direct_money_safety_reason",
+        ],
+        "human_read": "正式签出清单已压缩为 4 个主项；当前只准备材料，不接线、不删除、不改订单仓位。",
+    }
+
+
+def _build_formal_money_gate_simplification_review(
+    *,
+    same_window_release_evidence_review: dict[str, Any],
+    formal_signout_gap_checklist: dict[str, Any],
+) -> dict[str, Any]:
+    formal_release = (
+        same_window_release_evidence_review.get("formal_release_status")
+        if isinstance(same_window_release_evidence_review.get("formal_release_status"), dict)
+        else {}
+    )
+    current_readout = (
+        formal_signout_gap_checklist.get("current_readout")
+        if isinstance(formal_signout_gap_checklist.get("current_readout"), dict)
+        else {}
+    )
+    profitability_status = str(formal_release.get("profitability_gate_status") or "")
+    profitability_decision_level = str(formal_release.get("profitability_gate_decision_level") or "")
+    profitability_blocks_capital = bool(formal_release.get("profitability_gate_blocks_formal_capital_action"))
+    soft_advisory_only = bool(formal_release.get("profitability_gate_soft_advisory_only"))
+    capital_allowed = bool(formal_release.get("formal_capital_action_allowed"))
+    block_reason = str(formal_release.get("formal_capital_action_block_reason") or "")
+    delete_profitability_gate_status = False
+    delete_formal_capital_action_allowed = False
+    simplify_readboard = bool(soft_advisory_only and not profitability_blocks_capital)
+    return {
+        "status": "reviewed_keep_both_simplify_readout",
+        "purpose": "separate_profit_health_diagnostic_from_capital_action_release_switch",
+        "overlap_assessment": {
+            "has_surface_overlap": True,
+            "has_role_overlap_after_split": False,
+            "overlap_type": "same_promotion_evidence_source_but_different_decision_layer",
+            "human_read": "两个字段都来自 promotion 证据，所以看起来像重复；但一个是赚钱健康诊断，一个是真钱行为总开关。",
+        },
+        "field_roles": {
+            "profitability_gate_status": {
+                "role": "diagnostic_advisory",
+                "human_read": "赚钱健康体检：提示收益、回撤、胜率、稳定性是否需要后续专项分析。",
+                "current_value": profitability_status,
+                "decision_level": profitability_decision_level,
+                "blocks_formal_capital_action": profitability_blocks_capital,
+                "blocks_bounded_responsibility_transfer_review": False,
+                "can_be_deleted": delete_profitability_gate_status,
+                "delete_recommendation": "keep_as_advisory_metric_not_hard_gate",
+            },
+            "formal_capital_action_allowed": {
+                "role": "derived_release_switch",
+                "human_read": "真钱行为总开关：回答现在能不能改变资金、订单、仓位或正式接线。",
+                "current_value": capital_allowed,
+                "block_reason": block_reason,
+                "blocks_bounded_responsibility_transfer_review": False,
+                "can_be_deleted": delete_formal_capital_action_allowed,
+                "delete_recommendation": "keep_as_final_capital_action_boolean_for_consumers",
+            },
+        },
+        "simplification_decision": {
+            "delete_profitability_gate_status": delete_profitability_gate_status,
+            "delete_formal_capital_action_allowed": delete_formal_capital_action_allowed,
+            "recommended_action": (
+                "keep_both_but_show_profitability_gate_as_advisory_followup_only"
+                if simplify_readboard
+                else "keep_both_and_require_explicit_block_reason"
+            ),
+            "do_not_count_as_two_hard_gates": True,
+            "formal_signout_gap_count_impact": "no_new_primary_signout_added",
+        },
+        "alternative_profitability_deep_dive": {
+            "needed_now": False,
+            "reason": "not_needed_to_decide_step_d_bounded_responsibility_transfer_review",
+            "defer_until": [
+                "capital_action_release_review",
+                "candidate_lane_blame_supported_true",
+                "profitability_gate_blocks_formal_capital_action_true",
+                "business_metric_degradation_material_to_candidate_lane",
+            ],
+            "future_questions": [
+                "profit_given_up_vs_drawdown_reduction",
+                "profit_given_up_vs_win_rate_improvement",
+                "profit_given_up_vs_volatility_or_tail_risk_reduction",
+                "per_trader_and_per_horizon_attribution",
+            ],
+        },
+        "current_readout": {
+            "supports_bounded_responsibility_transfer_review": bool(
+                current_readout.get("supports_bounded_responsibility_transfer_review")
+            ),
+            "formal_capital_action_allowed": capital_allowed,
+            "formal_capital_action_block_reason": block_reason,
+            "profitability_gate_soft_advisory_only": soft_advisory_only,
+        },
+        "does_not_allow": [
+            "delete_profitability_gate_status_without_consumer_migration",
+            "delete_formal_capital_action_allowed_without_release_switch_replacement",
+            "count_profitability_advisory_as_hard_release_blocker",
+            "block_bounded_responsibility_transfer_review_with_soft_profitability_gate",
+            "formal_behavior_apply",
+        ],
+        "human_read": "当前不建议删除任一字段；建议简化读法：profitability_gate_status 只当赚钱体检，formal_capital_action_allowed 才是真钱总开关。",
+    }
+
+
+def _build_promotion_release_readout_material(
+    *,
+    same_window_release_evidence_review: dict[str, Any],
+    formal_signout_gap_checklist: dict[str, Any],
+    formal_money_gate_simplification_review: dict[str, Any],
+    paper_feedback_context: dict[str, Any],
+) -> dict[str, Any]:
+    formal_release = (
+        same_window_release_evidence_review.get("formal_release_status")
+        if isinstance(same_window_release_evidence_review.get("formal_release_status"), dict)
+        else {}
+    )
+    candidate_non_objection = (
+        same_window_release_evidence_review.get("candidate_lane_non_objection")
+        if isinstance(same_window_release_evidence_review.get("candidate_lane_non_objection"), dict)
+        else {}
+    )
+    paper_gate = (
+        paper_feedback_context.get("formal_paper_gate")
+        if isinstance(paper_feedback_context.get("formal_paper_gate"), dict)
+        else {}
+    )
+    money_gate_readout = (
+        formal_money_gate_simplification_review.get("current_readout")
+        if isinstance(formal_money_gate_simplification_review.get("current_readout"), dict)
+        else {}
+    )
+    signout_readout = (
+        formal_signout_gap_checklist.get("current_readout")
+        if isinstance(formal_signout_gap_checklist.get("current_readout"), dict)
+        else {}
+    )
+    promotion_blockers = [
+        str(item)
+        for item in (
+            formal_release.get("promotion_blockers")
+            if isinstance(formal_release.get("promotion_blockers"), list)
+            else []
+        )
+    ]
+    candidate_lane_not_blamed = bool(candidate_non_objection.get("non_objection_visible"))
+    supports_bounded_transfer = bool(signout_readout.get("supports_bounded_responsibility_transfer_review"))
+    formal_release_clear = bool(formal_release.get("formal_release_clear"))
+    return {
+        "status": "ready_for_human_reading_not_formal_release",
+        "purpose": "explain_promotion_release_gap_without_blocking_rl_responsibility_transfer",
+        "source": "promotion_evidence_last + paper_trading_feedback_last + same_window_release_evidence_review",
+        "review_question": "当前 promotion_evidence_allows_release 为什么还不能签出？它是否阻塞 RL 职责迁移评审？",
+        "answer": {
+            "promotion_evidence_allows_release": bool(formal_release_clear),
+            "blocks_formal_capital_action": True,
+            "blocks_bounded_responsibility_transfer_review": False,
+            "blocks_step_d_capability_evaluation": False,
+            "human_read": (
+                "当前 promotion 只阻塞真钱行为签出，不阻塞 effective_scores_rank_based 的有界职责迁移评审。"
+            ),
+        },
+        "current_blockers": {
+            "promotion_decision": str(formal_release.get("promotion_decision") or ""),
+            "promotion_reason": str(formal_release.get("promotion_reason") or ""),
+            "promotion_blockers": promotion_blockers,
+            "paper_trading_feedback": {
+                "portfolio_days": paper_gate.get("portfolio_days"),
+                "min_portfolio_days": paper_gate.get("min_portfolio_days"),
+                "portfolio_days_remaining": paper_gate.get("portfolio_days_remaining"),
+                "portfolio_days_ready": paper_gate.get("portfolio_days_ready"),
+                "blocker_source": paper_gate.get("blocker_source"),
+            },
+            "formal_capital_action_allowed": bool(formal_release.get("formal_capital_action_allowed")),
+            "formal_capital_action_block_reason": str(
+                formal_release.get("formal_capital_action_block_reason") or ""
+            ),
+        },
+        "what_this_does_not_mean": [
+            "does_not_mean_candidate_lane_failed_responsibility_transfer",
+            "does_not_mean_profitability_gate_is_hard_blocker_when_advisory_only",
+            "does_not_mean_historical_real_data_is_invalid",
+            "does_not_mean_release_review_package_is_invalid",
+        ],
+        "candidate_lane_context": {
+            "candidate_lane": str(candidate_non_objection.get("candidate_lane") or "effective_scores_rank_based"),
+            "replacement_policy": str(candidate_non_objection.get("replacement_policy") or "rank_based_effective_score_v1"),
+            "candidate_lane_blame_supported": bool(candidate_non_objection.get("candidate_lane_blame_supported")),
+            "non_objection_visible": candidate_lane_not_blamed,
+            "supports_bounded_responsibility_transfer_review": supports_bounded_transfer,
+        },
+        "profitability_gate_context": {
+            "profitability_gate_status": str(formal_release.get("profitability_gate_status") or ""),
+            "profitability_gate_decision_level": str(formal_release.get("profitability_gate_decision_level") or ""),
+            "profitability_gate_soft_advisory_only": bool(
+                money_gate_readout.get("profitability_gate_soft_advisory_only")
+            ),
+            "profitability_gate_blocks_formal_capital_action": bool(
+                formal_release.get("profitability_gate_blocks_formal_capital_action")
+            ),
+            "recommended_read": "advisory_followup_not_rl_transfer_blocker",
+        },
+        "allowed_next_work": [
+            "continue_bounded_responsibility_transfer_review",
+            "prepare_consumer_wiring_review_material",
+            "prepare_rollback_drill_material",
+            "prepare_docker_regression_material",
+            "keep_promotion_release_gap_visible",
+        ],
+        "release_signout_missing_until": [
+            "promotion_decision_no_longer_pause_or_investigate",
+            "promotion_blockers_empty_or_irrelevant_to_step_d_candidate_lane",
+            "formal_behavior_apply_final_human_confirmation",
+            "rollback_drill_signed",
+            "docker_release_regression_signed",
+        ],
+        "does_not_allow": [
+            "formal_behavior_apply",
+            "formal_deletion",
+            "clear_paper_trading_feedback_insufficient_days_with_history_backfill",
+            "treat_promotion_gap_as_rl_responsibility_transfer_failure",
+            "change_orders_or_positions",
+        ],
+        "human_read": (
+            "promotion 这页材料只说明真钱行为还缺签出；candidate lane 暂未被归因为阻断源，"
+            "所以可以继续职责迁移评审准备，但不能正式接线。"
+        ),
+    }
+
+
 def _manual_ack_visible(effective_review: dict[str, Any], manual_ack: dict[str, Any]) -> bool:
     item_id = rl_step_c_bounded_transfer_item_id(effective_review)
     ack_entries = manual_ack.get("ack") if isinstance(manual_ack.get("ack"), dict) else {}
@@ -1281,6 +1719,23 @@ def build_rl_step_d_candidate_lane_evidence(
         readonly_pack_ready=readonly_pack_ready,
         release_review_package=release_review_package,
     )
+    formal_signout_gap_checklist = _build_formal_signout_gap_checklist(
+        release_review_package=release_review_package,
+        same_window_release_evidence_review=same_window_release_evidence_review,
+        consumer_boundary_review=consumer_boundary_review,
+        rollback_contract=rollback_contract,
+        formal_behavior_change_gate_design=formal_behavior_change_gate_design,
+    )
+    formal_money_gate_simplification_review = _build_formal_money_gate_simplification_review(
+        same_window_release_evidence_review=same_window_release_evidence_review,
+        formal_signout_gap_checklist=formal_signout_gap_checklist,
+    )
+    promotion_release_readout_material = _build_promotion_release_readout_material(
+        same_window_release_evidence_review=same_window_release_evidence_review,
+        formal_signout_gap_checklist=formal_signout_gap_checklist,
+        formal_money_gate_simplification_review=formal_money_gate_simplification_review,
+        paper_feedback_context=paper_feedback_context,
+    )
 
     generated_at = _utc_now_iso()
     last_path = output_root / "tmp" / DEFAULT_LAST_NAME
@@ -1342,6 +1797,9 @@ def build_rl_step_d_candidate_lane_evidence(
         "historical_engine_supplement_review": historical_engine_supplement_review,
         "release_review_package": release_review_package,
         "formal_behavior_change_gate_design": formal_behavior_change_gate_design,
+        "formal_signout_gap_checklist": formal_signout_gap_checklist,
+        "formal_money_gate_simplification_review": formal_money_gate_simplification_review,
+        "promotion_release_readout_material": promotion_release_readout_material,
         "acceptance_summary": {
             "required": [
                 "candidate_lane_replay_admission_ready",

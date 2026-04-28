@@ -67,6 +67,8 @@ _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
 _RL_TRAINING_BATCH_DIR = Path("runtime_data/tmp/rl_training_batch")
 _RL_TRAINING_BATCH_LAST_PATH = Path("runtime_data/tmp/rl_training_batch_last.json")
+_RL_TRAINING_HOMOGENEITY_DIR = Path("runtime_data/tmp/rl_training_homogeneity")
+_RL_TRAINING_HOMOGENEITY_LAST_PATH = Path("runtime_data/tmp/rl_training_homogeneity_last.json")
 _STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST_PATH = Path("runtime_data/stock_selection_quality_weekly_rollup_last.json")
 _ROLE_CONTRACT_SOURCE_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md"
 _NEW_STANDARD_PRECHECK_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤"
@@ -2129,34 +2131,58 @@ def _build_batch_start_receipt_payload(
     }
 
 
-def _build_serial_execution_record(*, args: argparse.Namespace) -> dict[str, Any]:
+def _build_batch_execution_record(
+    *,
+    requested_max_parallel_traders: int,
+    effective_max_parallel_traders: int,
+    serial_fallback: bool,
+    parallelized_by_batch_runner: bool,
+    wave_count: int,
+    waves: list[Any] | None = None,
+    clean_after: bool,
+    preflight_before: list[dict[str, Any]] | None = None,
+    preflight_after: list[dict[str, Any]] | None = None,
+    child_batches: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     return {
-        "requested_max_parallel_traders": int(args.max_parallel_traders),
-        "effective_max_parallel_traders": 1,
-        "serial_fallback": True,
-        "parallelized_by_batch_runner": False,
-        "wave_count": 0,
-        "waves": [],
-        "clean_after": True,
-        "preflight_before": [],
-        "preflight_after": [],
-        "child_batches": [],
+        "requested_max_parallel_traders": int(requested_max_parallel_traders),
+        "effective_max_parallel_traders": int(effective_max_parallel_traders),
+        "serial_fallback": bool(serial_fallback),
+        "parallelized_by_batch_runner": bool(parallelized_by_batch_runner),
+        "wave_count": int(wave_count),
+        "waves": list(waves or []),
+        "clean_after": bool(clean_after),
+        "preflight_before": list(preflight_before or []),
+        "preflight_after": list(preflight_after or []),
+        "child_batches": list(child_batches or []),
     }
+
+
+def _build_serial_execution_record(*, args: argparse.Namespace) -> dict[str, Any]:
+    return _build_batch_execution_record(
+        requested_max_parallel_traders=int(args.max_parallel_traders),
+        effective_max_parallel_traders=1,
+        serial_fallback=True,
+        parallelized_by_batch_runner=False,
+        wave_count=0,
+        clean_after=True,
+    )
 
 
 def _build_parallel_execution_record(*, execution: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
-    return {
-        "requested_max_parallel_traders": int(execution.get("requested_max_parallel_traders") or args.max_parallel_traders),
-        "effective_max_parallel_traders": int(execution.get("effective_max_parallel_traders") or 1),
-        "serial_fallback": bool(execution.get("serial_fallback")),
-        "parallelized_by_batch_runner": True,
-        "wave_count": int(execution.get("wave_count") or 0),
-        "waves": list(execution.get("waves") or []),
-        "clean_after": bool(execution.get("clean_after")),
-        "preflight_before": list(execution.get("preflight_before") or []),
-        "preflight_after": list(execution.get("preflight_after") or []),
-        "child_batches": [],
-    }
+    return _build_batch_execution_record(
+        requested_max_parallel_traders=int(
+            execution.get("requested_max_parallel_traders") or args.max_parallel_traders
+        ),
+        effective_max_parallel_traders=int(execution.get("effective_max_parallel_traders") or 1),
+        serial_fallback=bool(execution.get("serial_fallback")),
+        parallelized_by_batch_runner=True,
+        wave_count=int(execution.get("wave_count") or 0),
+        waves=list(execution.get("waves") or []),
+        clean_after=bool(execution.get("clean_after")),
+        preflight_before=list(execution.get("preflight_before") or []),
+        preflight_after=list(execution.get("preflight_after") or []),
+    )
 
 
 def _build_residual_training_execution_record(
@@ -2164,18 +2190,16 @@ def _build_residual_training_execution_record(
     args: argparse.Namespace,
     residuals: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    return {
-        "requested_max_parallel_traders": int(args.max_parallel_traders),
-        "effective_max_parallel_traders": 0,
-        "serial_fallback": False,
-        "parallelized_by_batch_runner": True,
-        "wave_count": 0,
-        "waves": [],
-        "clean_after": False,
-        "preflight_before": list(residuals),
-        "preflight_after": list(residuals),
-        "child_batches": [],
-    }
+    return _build_batch_execution_record(
+        requested_max_parallel_traders=int(args.max_parallel_traders),
+        effective_max_parallel_traders=0,
+        serial_fallback=False,
+        parallelized_by_batch_runner=True,
+        wave_count=0,
+        clean_after=False,
+        preflight_before=list(residuals),
+        preflight_after=list(residuals),
+    )
 
 
 def _build_repeat_result_entry(
@@ -2421,11 +2445,11 @@ def _persist_style_divergence_report(
     batch_id: str,
     report: dict[str, Any],
 ) -> Path:
-    homo_path = Path("runtime_data/tmp/rl_training_homogeneity") / f"{batch_id}.json"
+    homo_path = _RL_TRAINING_HOMOGENEITY_DIR / f"{batch_id}.json"
     _write_json_atomic_and_last(
         path=homo_path,
         payload=report,
-        last_path=Path("runtime_data/tmp/rl_training_homogeneity_last.json"),
+        last_path=_RL_TRAINING_HOMOGENEITY_LAST_PATH,
     )
     return homo_path
 
@@ -3794,7 +3818,7 @@ def _write_finish_receipt_for_batch(
             "seed": int(args.seed),
             "trader_types": list(traders),
             "result_path": str(out_path.as_posix()),
-            "last_path": "runtime_data/tmp/rl_training_batch_last.json",
+            "last_path": str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()),
             "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
             "training_preflight_summary": dict(
                 ((results.get("training_preflight") or {}).get("summary") or {})
@@ -3977,7 +4001,7 @@ def _write_style_divergence_for_batch(
     )
 
     results["homogeneity_report_path"] = str(homo_path.as_posix())
-    results["homogeneity_report_last_path"] = "runtime_data/tmp/rl_training_homogeneity_last.json"
+    results["homogeneity_report_last_path"] = str(_RL_TRAINING_HOMOGENEITY_LAST_PATH.as_posix())
     write_results()
 
 

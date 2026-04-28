@@ -289,6 +289,76 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐下一批继续先只读审计，不直接碰 `adopt_readiness`、baseline guard、factor matrix 成功结果或 payload 分区纪律。
   - 停止条件：若候选只是让代码更短，但不能降低读板误判或维护风险，保持观察；若候选会改变 `profitability_gate` 软提醒语义、adopt 状态、paired-control 规则或训练参数，停止零行为整理。
 
+### 风险 2：paired-control 历史清理根路径解析治理结果（2026-04-28，北京时间）
+
+- 我们想做什么
+  - 整理 `tools/run_stock_selector_quality_repair.py` 中 paired-control 历史清理的 3 个低风险对象：`_paired_control_shared_dataset_cache_root`、`_prune_unreferenced_frozen_snapshots`、`_prune_shared_dataset_cache_dirs_for_runs`。
+- 为什么要做
+  - 对炒股赚钱来说，paired-control 历史清理要稳定回答“哪些旧实验文件可以清，哪些仍要保留作对照证据”；未使用参数和循环内重复解析根目录会增加误读和排障成本，容易让后续维护者误以为 cache root 会跟随 `runtime_dir` 改变。
+- 做完如何判断有没有用
+  - `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT` 覆盖逻辑不变；默认 shared dataset cache root 不变；冻结快照和 shared dataset cache 仍只会在各自根目录下删除；CLI、schema、manifest、latest/history、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action` 和训练参数全部不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_paired_control_shared_dataset_cache_root(runtime_dir)` 接收但不使用 `runtime_dir`；两个 prune helper 在循环内重复解析同一个根目录。
+  - 目标结构：cache root helper 不再暴露误导参数；两个 prune helper 先解析根目录，再逐个候选做安全边界检查。
+  - 迁移动线：只整理 paired-control 历史清理内部表达，不改删除候选来源、不改保留集合、不改 report 字段、不改 history / cache 路径格式。
+
+- 影响面结论
+  - 数据源：`runtime_data/stock_selector_quality_repair_history/*`、`runtime_data/stock_selection_quality_history/*`、`STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT` 指向的 shared dataset cache；本轮不刷新 runtime latest。
+  - 消费者：直接消费者是 selector repair report 的 `paired_control_retention` 字段；测试消费者是 `tests/unit/tools/test_run_stock_selector_quality_repair.py`；正式读板消费者仍看到同一字段。
+  - 直接影响模块：`tools/run_stock_selector_quality_repair.py`、`tests/unit/tools/test_run_stock_selector_quality_repair.py`、`docs/tech_debt_governance.md`。
+  - 间接受影响模块：无新增正式消费者；影响止于 paired-control 历史清理与目标单测，因为本轮不改报告字段、不改写盘路径、不改训练或 adopt。
+  - 确认不受影响：CLI、schema、manifest、latest/history 路径、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action`、训练参数均不受影响。
+  - 需要同步修订：代码、目标测试、本治理记录；README / PROJECT_CONTRACTS 无需修改，因为契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式信号、订单、仓位、动作提示、候选投影，只减少维护误读）。
+  - 不是 `bounded_responsibility_transfer`（有界职责迁移，人话：让新模块接走一段职责），因为没有新模块接手 selector 或 paired-control 职责。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为不改变任何交易计划、模型产物或资金行为。
+
+- 本轮验证命令
+  - `git diff --check -- tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`
+
+- 下一步建议
+  - 推荐下一批进入第 2 名 `tools/run_rl_training_from_schedule.py` 前，先做外壳层全局审计，优先 batch latest/history、active task、preflight 摘要这类可读性治理。
+  - 停止条件：若候选会改变 reward、observation、action、训练参数、manifest schema、registry 写入、batch JSON 字段名/含义或 active task 清理时机，停止低风险治理，改为完整模型治理任务。
+
+### 风险 2：paired-control 共享缓存清理遗留参数治理结果（2026-04-28，北京时间）
+
+- 我们想做什么
+  - 清理 `tools/run_stock_selector_quality_repair.py::_prune_shared_dataset_cache_dirs_for_runs` 中第一轮治理后遗留的 `runtime_dir` 入参。
+- 为什么要做
+  - 对炒股赚钱来说，paired-control（成对对照，人话：同一批股票里比较实验组和对照组）历史清理必须让维护者一眼看懂“删的是哪批实验缓存”；无效参数会让后续误以为清理范围还受 `runtime_dir` 控制，增加误改证据链的风险。
+- 做完如何判断有没有用
+  - 函数签名只保留实际使用的 `pruned_run_ids / kept_run_id_set`；共享缓存根仍由 `_paired_control_shared_dataset_cache_root()` 决定；history、frozen snapshot、shared dataset cache 的清理结果字段不变；Docker 窄验证通过。
+
+- 反脑裂调研
+  - 使用关键词：`_prune_shared_dataset_cache_dirs_for_runs`、`runtime_dir`、`paired_control_shared_dataset_cache_root`、`pruned_shared_dataset_cache_dirs`、`paired_control_retention`。
+  - 关键命中摘要：函数定义处 `runtime_dir` 未参与任何计算；唯一调用方是 `_prune_paired_control_history`；共享缓存根已经固定走 `_paired_control_shared_dataset_cache_root()`；输出仍写入 `pruned_shared_dataset_cache_dirs`；相关消费者仍是 paired-control retention 报告字段和 selector repair 单测。
+  - 本轮动作：复用既有清理逻辑，只删除无效入参；不替换函数、不扩展新模块。
+
+- 影响面结论
+  - 数据源：`runtime_data/stock_selector_quality_repair_history/*.json`、报告中的 paired-control 身份、frozen snapshot 路径、共享数据集缓存目录；来源不变。
+  - 消费者：直接消费者是 selector quality repair 报告中的 `paired_control_retention.pruned_shared_dataset_cache_dirs`；测试消费者是 `tests/unit/tools/test_run_stock_selector_quality_repair.py`；无 UI 或资金下单消费者。
+  - 直接影响模块：`tools/run_stock_selector_quality_repair.py` 与本治理记录。
+  - 间接受影响模块：影响止于 paired-control 历史清理，因为本轮不改 CLI、schema、manifest、latest/history 指针、缓存根路径、删除条件或报告字段名。
+  - 确认不受影响：正式 selector registry、adopt readiness、priority repair、recommendation_status、next_action、训练参数、交易计划、订单、仓位均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为跨模块契约未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式信号、订单、仓位、训练或证据字段，只减少误读）。
+  - 第二轮第1名只找到 1 个确定高收益低风险对象；其余候选涉及 adopt / factor matrix / priority repair 金钱层状态，不为凑数继续动。
+
+- 本轮验证命令
+  - `git diff --check -- tools/run_stock_selector_quality_repair.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`
+  - 结果：`git diff --check` 通过；ruff 通过；pytest `46 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐第1名第二轮到此停止，进入第2名第二轮只读审计；若第2名也只剩 1 个确定对象，同样按“有收益才做”原则处理。
+  - 停止条件：如果下一候选需要改变 paired-control/adopt/factor matrix/priority repair 的判断语义、报告字段或写盘路径，停止本类瘦身，改为完整业务影响审计。
+
 ### 候选观察项：profit path 主损耗归因与治理优先级风险（2026-04-27，北京时间）
 
 - 我们想做什么
@@ -489,6 +559,158 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐下一批暂停 active task 连续编码，先复核是否还有真正降低“训练主链误读 / 产物追踪风险”的单对象；如果没有，就停止风险 3 小治理，等待新证据。
   - 备选方案：单独小批次处理 `tests/unit/test_show_rl_training_progress.py` 既有 ruff `UP032` 格式债，但它不属于风险 3 训练主链语义治理。
   - 停止条件：若下一候选只是让代码更整齐，但不能降低训练主链误读、读板误判或产物追踪风险，停止治理。
+
+### 风险 3：RL schedule batch execution record 骨架治理结果（2026-04-28，北京时间）
+
+- 我们想做什么
+  - 整理 `tools/run_rl_training_from_schedule.py` 中 3 个 batch execution record 对象：`_build_serial_execution_record`、`_build_parallel_execution_record`、`_build_residual_training_execution_record`，让它们复用同一份 `_build_batch_execution_record` 字段骨架。
+- 为什么要做
+  - 对炒股赚钱来说，RL 训练 batch 的 `execution` 字段是判断“这次训练是串行、并行还是被残留进程挡住”的读板入口；三份重复字段骨架长期分叉，会让后续新增字段时漏改某一路，进而误判训练是否真的按计划完成。
+- 做完如何判断有没有用
+  - `execution.requested_max_parallel_traders / effective_max_parallel_traders / serial_fallback / parallelized_by_batch_runner / wave_count / waves / clean_after / preflight_before / preflight_after / child_batches` 字段名和含义不变；reward、observation、action、训练参数、manifest schema、registry 写入、batch latest/history 路径均不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：serial / parallel / residual 三个 execution builder 各自手写同一批字段。
+  - 目标结构：新增 `_build_batch_execution_record` 统一字段骨架，三条分支只传入各自差异值。
+  - 迁移动线：只合并 batch 结果 JSON 内部字段组装骨架，不改并行调度、不改 child batch 合并、不改 active task 发布/清理、不改训练 runtime。
+
+- 影响面结论
+  - 数据源：CLI `args.max_parallel_traders`、parallel runner 返回的 `execution`、residual preflight 列表；本轮不新增读取来源。
+  - 消费者：直接消费者是 `runtime_data/tmp/rl_training_batch/*.json` 与 `runtime_data/tmp/rl_training_batch_last.json`；下游消费者包括 `tools/show_rl_training_batch_summary.py`、`tools/write_rl_training_handoff.py`、`tools/run_rl_high_budget_training.py` 和人工训练读板。
+  - 直接影响模块：`tools/run_rl_training_from_schedule.py`、`docs/tech_debt_governance.md`。
+  - 间接受影响模块：`tests/unit/test_run_rl_training_from_schedule.py`、`tests/tools/test_rl_reward_regression_helpers.py`；字段不变，间接影响止于目标测试验证。
+  - 已确认不受影响：reward、observation、action、label、target、训练参数、manifest schema、incumbent registry、serving snapshot、batch latest/history 路径、child batch 合并语义、active task 发布/清理时机均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式训练结果和模型接班规则，只减少 batch execution 读板字段分叉风险）。
+  - 不是 `bounded_responsibility_transfer`（有界职责迁移，人话：让新模块接走一段职责），因为没有新模块接管 RL 训练职责。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变订单、仓位或资金暴露），因为不改变任何交易计划、模型产物或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check -- tools/run_rl_training_from_schedule.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py tests/unit/test_run_rl_training_from_schedule.py tests/tools/test_rl_reward_regression_helpers.py && python -m pytest -q -o addopts='' tests/unit/test_run_rl_training_from_schedule.py tests/tools/test_rl_reward_regression_helpers.py"`
+  - 结果：`tests/tools/test_rl_reward_regression_helpers.py` 存在既有 ruff `I001 / UP034` 格式债；该文件本轮未修改，未纳入本批 ruff 结论。
+  - 补充 Docker 验证：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py tests/unit/test_run_rl_training_from_schedule.py && python -m pytest -q -o addopts='' tests/unit/test_run_rl_training_from_schedule.py tests/tools/test_rl_reward_regression_helpers.py"`
+  - 结果：ruff 通过；pytest `46 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐下一批进入第 3 名 `zservices/preflight/formal_evidence_summary_service.py` 前，先审计 evidence card 与 compact builder 的消费者，不直接改正式通过/阻断语义。
+  - 停止条件：若候选会改变 `execution` 字段含义、batch JSON 字段名、parallel child 合并语义、active task 清理时机、reward、observation、action、训练参数、manifest schema 或 registry 写入，停止低风险治理。
+
+### 风险 3：RL schedule homogeneity 路径常量补齐治理结果（2026-04-28，北京时间）
+
+- 我们想做什么
+  - 补齐 `tools/run_rl_training_from_schedule.py` 中 3 个路径表达对象：batch last receipt 字段、homogeneity history 目录、homogeneity last 指针。
+- 为什么要做
+  - 对炒股赚钱来说，RL 训练读板要稳定回答“最新训练批次在哪里、同质性报告在哪里”；同一类路径一半用常量、一半写死字符串，后续维护时容易漏改某个读板入口，导致误看旧报告或错把子批次当最新批次。
+- 做完如何判断有没有用
+  - 路径字符串仍为 `runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_training_homogeneity/<batch_id>.json`、`runtime_data/tmp/rl_training_homogeneity_last.json`；只把硬编码收口到 `_RL_TRAINING_BATCH_LAST_PATH / _RL_TRAINING_HOMOGENEITY_DIR / _RL_TRAINING_HOMOGENEITY_LAST_PATH`；Docker 窄验证通过。
+
+- 反脑裂调研
+  - 使用关键词：`runtime_data/tmp/rl_training_batch_last.json`、`rl_training_homogeneity_last`、`homogeneity_report_last_path`、`_persist_style_divergence_report`、`_write_finish_receipt_for_batch`、`_write_style_divergence_for_batch`。
+  - 关键命中摘要：batch last 已有常量但 finish receipt 仍写死字符串；homogeneity history 与 last 指针仍在持久化和结果字段处写死；消费者是 batch result JSON、finish receipt、训练总览/人工读板；未命中奖励、observation、action、manifest schema 或 registry 写入逻辑。
+  - 本轮动作：复用既有路径和写盘 helper，只补常量表达；不替换训练逻辑、不扩展新模块。
+
+- 影响面结论
+  - 数据源：训练 batch 运行结果、style divergence / homogeneity report；来源不变。
+  - 消费者：直接消费者是 `runtime_data/tmp/rl_training_batch*.json`、finish receipt payload、homogeneity report latest；下游消费者包括 `tools/show_rl_training_batch_summary.py`、`tools/write_rl_training_handoff.py`、RL 训练总览和人工交接读板。
+  - 直接影响模块：`tools/run_rl_training_from_schedule.py` 与本治理记录。
+  - 间接受影响模块：`tests/unit/test_run_rl_training_from_schedule.py`、`tests/tools/test_rl_reward_regression_helpers.py`；字段和值不变，影响止于目标验证。
+  - 确认不受影响：reward、observation、action、label、target、训练参数、manifest schema、incumbent registry、serving snapshot、active task 发布/清理、child batch 合并语义均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 模型一致性轻量校验
+  - 当前模型职责：RL 训练入口负责按 schedule 启动各 trader 模型训练，并记录 batch / homogeneity 运行证据。
+  - 当前训练目标：本轮不改 reward（奖励规则）、observation（模型看到的信息）、action（模型动作）、label / target（训练目标口径）或超参数。
+  - 当前正式考核目标：仍由 offline_eval、promotion_evidence、profit_path_diagnostics、incumbent registry 等证据链判断能否接班。
+  - 一致性结论：一致；本轮只改路径常量表达，不改变模型学什么、正式考什么、业务想要什么。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式训练结果和模型接班规则，只减少 latest / homogeneity 路径误读风险）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接管 RL 训练职责。
+  - 不是 `capital_behavior_change`，因为不改变订单、仓位、资金暴露或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check -- tools/run_rl_training_from_schedule.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_rl_training_from_schedule.py tests/unit/test_run_rl_training_from_schedule.py && python -m pytest -q -o addopts='' tests/unit/test_run_rl_training_from_schedule.py tests/tools/test_rl_reward_regression_helpers.py"`
+  - 结果：`git diff --check` 通过；ruff 通过；pytest `46 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐第2名第二轮到此停止，进入第3名第二轮只读审计；第2名剩余候选多数已靠近 active task / child batch 行为边界，不继续为缩短代码而动。
+  - 停止条件：若下一候选会改变 batch JSON 字段名/含义、homogeneity 报告内容、active task 清理时机、reward、observation、action、训练参数、manifest schema 或 registry 写入，停止低风险治理。
+
+### 风险 4：formal evidence compact 数值字段复制治理结果（2026-04-28，北京时间）
+
+- 我们想做什么
+  - 整理 `zservices/preflight/formal_evidence_summary_service.py` 中 3 个 compact builder 对象：`_build_execution_by_trader_compact`、`_build_promotion_evidence_compact_row`、`_build_promotion_evidence_compact` / `_build_execution_sanity_compact` 的数值字段复制逻辑。
+- 为什么要做
+  - 对炒股赚钱来说，formal evidence summary 是判断选股、离线收益、promotion evidence 和执行健康的读板入口；数值字段复制规则散在多处，后续新增收益或执行字段时容易漏掉 `_is_number` 护栏，导致报告里把非数字当成收益证据。
+- 做完如何判断有没有用
+  - compact 输出字段名和缺失字段 `None` 行为保持不变；`profitability_gate` 软提醒语义、`formal_*_allowed`、completion card、Gate（门禁，人话：是否放行下一步的规则）表达均不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：execution compact、promotion row compact、promotion summary compact 各自手写“只复制数字字段”的判断。
+  - 目标结构：新增 `_copy_numeric_fields`，集中表达“只有 int/float 且非 bool 才进入 compact”的规则；需要保留缺失字段 `None` 的摘要仍显式启用 `include_none=True`。
+  - 迁移动线：只合并数值字段复制规则，不改正式证据源、不改通过/阻断状态、不改任何读板字段含义。
+
+- 影响面结论
+  - 数据源：`runtime_data/promotion_evidence_last.json`、`runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/stock_selection_quality_last.json` 等 formal evidence raw inputs；本轮不刷新 runtime latest。
+  - 消费者：直接消费者是 `build_formal_evidence_summary()` 返回的 summary；下游消费者包括 `cloud_review_payload_service.py`、`rl_attribution_service.py`、review case pack / cloud review 读板链和人工复核。
+  - 直接影响模块：`zservices/preflight/formal_evidence_summary_service.py`、`docs/tech_debt_governance.md`。
+  - 间接受影响模块：`tests/unit/test_formal_evidence_summary_service.py`；字段不变，间接影响止于目标测试验证。
+  - 已确认不受影响：正式交易计划、selector registry、RL reward、observation、action、训练参数、manifest schema、latest/history 路径、`formal_*_allowed` 与 Gate 语义均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式信号、订单、仓位、动作提示、候选投影，只减少读板字段复制误差风险）。
+  - 不是 `bounded_responsibility_transfer`（有界职责迁移，人话：让新模块接走一段职责），因为没有新模块接管证据裁决职责。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变订单、仓位或资金暴露），因为不改变任何交易计划、模型产物或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check -- zservices/preflight/formal_evidence_summary_service.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/preflight/formal_evidence_summary_service.py tests/unit/test_formal_evidence_summary_service.py && python -m pytest -q -o addopts='' tests/unit/test_formal_evidence_summary_service.py"`
+  - 结果：ruff 通过；pytest `27 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐先暂停 Top3 首轮治理，汇总三份脚本的第一批验证结果；若继续第二轮，应重新从第1名开始做全局审计，而不是沿着当前文件随手找短函数。
+  - 停止条件：若候选会改变正式读板字段名、`formal_*_allowed`、Gate 语义、completion card、latest/history/manifest 或训练/评估目标，停止低风险治理，改为完整影响面评审。
+
+### 风险 4：formal evidence trader compact 遍历模板治理结果（2026-04-28，北京时间）
+
+- 我们想做什么
+  - 整理 `zservices/preflight/formal_evidence_summary_service.py` 中 3 个 trader compact 对象：`_build_stock_selection_quality_compact`、`_build_style_fit_shadow_compact`、`_build_held_action_score_compact`。
+- 为什么要做
+  - 对炒股赚钱来说，formal evidence summary 要稳定展示每个 trader 的选股质量、风格适配和持仓动作评分；三处都重复“遍历 trader 字典、跳过非 dict、调用 row builder”，长期会让某个读板分支漏掉防脏数据逻辑。
+- 做完如何判断有没有用
+  - 三个 compact 输出字段名和值保持不变；`formal_use_allowed`、Gate（门禁，人话：是否放行下一步的规则）、completion card、正式裁决语义均不变；Docker 窄验证通过。
+
+- 反脑裂调研
+  - 使用关键词：`_build_stock_selection_quality_compact`、`_build_style_fit_shadow_compact`、`_build_held_action_score_compact`、`by_trader`、`per_trader`、`formal_use_allowed`、`build_formal_evidence_summary`。
+  - 关键命中摘要：三处 compact builder 的重复点只在 trader 字典遍历模板；row builder 仍各自保留字段口径；消费者是 `build_formal_evidence_summary()`、cloud review / rl attribution / review case pack 读板链和目标单测；未命中正式写盘、latest/history 指针、Gate 判定或模型训练参数。
+  - 本轮动作：复用既有 row builder，只抽出 `_build_compact_by_trader` 遍历模板；不替换业务字段、不扩展新模块。
+
+- 影响面结论
+  - 数据源：`runtime_data/stock_selection_quality_last.json`、style fit shadow report、held action score report；来源不变。
+  - 消费者：直接消费者是 `build_formal_evidence_summary()` 返回的 `stock_selection_quality / style_fit_shadow_report / held_action_score_report`；下游消费者包括 cloud review payload、rl attribution、review case pack 和人工复核读板。
+  - 直接影响模块：`zservices/preflight/formal_evidence_summary_service.py` 与本治理记录。
+  - 间接受影响模块：`tests/unit/test_formal_evidence_summary_service.py`；字段和值不变，影响止于目标验证。
+  - 确认不受影响：`formal_*_allowed`、profitability gate 软提醒、completion card、latest/history/manifest、selector registry、RL reward、observation、action、训练参数、交易计划、订单、仓位均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式信号、订单、仓位、动作提示、候选投影，只减少读板摘要遍历分叉风险）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接管证据裁决职责。
+  - 不是 `capital_behavior_change`，因为不改变任何交易计划、模型产物或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check -- zservices/preflight/formal_evidence_summary_service.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/preflight/formal_evidence_summary_service.py tests/unit/test_formal_evidence_summary_service.py && python -m pytest -q -o addopts='' tests/unit/test_formal_evidence_summary_service.py"`
+  - 结果：`git diff --check` 通过；ruff 通过；pytest `27 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐 Top3 第二轮到此收口，先汇总本轮三份脚本的验证结果；继续第三轮前必须重新只读审计，不沿着 helper 抽取惯性继续改。
+  - 停止条件：若候选会改变正式读板字段名、`formal_*_allowed`、Gate 语义、completion card、latest/history/manifest 或训练/评估目标，停止低风险治理。
 
 ## invisible_mainline_scan 治理记录（2026-04-27，北京时间）
 

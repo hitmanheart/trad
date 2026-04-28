@@ -838,7 +838,7 @@ def test_shared_dataset_cache_root_prefers_env_override(tmp_path: Path, monkeypa
     override_root = tmp_path / "selector_quality_cache_local"
     monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(override_root))
 
-    out = repair_tool._paired_control_shared_dataset_cache_root(tmp_path / "runtime_data")
+    out = repair_tool._paired_control_shared_dataset_cache_root()
 
     assert out == override_root
 
