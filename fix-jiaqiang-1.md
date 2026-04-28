@@ -2601,6 +2601,8 @@
     - RL 原能力：不再让 RL 独自承担“哪些票值得看、哪类 trader 适合哪些票、优先修哪条 trader 线”的上游判断。
     - 承接模块：`StockSelector / LGBMRanker / stock_selection_quality / supervised style_fit / selector repair matrix`。
     - 当前承接证据：`responsibility_layer_1_completion` 已完成当前阶段只读边界；`responsibility_layer_1_capability_handoff` 已能输出候选质量、风格分票、修题优先级；`explorer / trend` selected pair 已显示 `adopted_in_current_production`。
+    - 第 1 层四项完成度核对（2026-04-28，北京时间）：`candidate_quality` 已由 `stock_selection_quality` 承接，用来看候选池质量；`trader_style_matching` 已由监督式 `style_fit` 承接，用来看票是否分给合适 trader；`repair_priority` 已由 `upstream_selection_repair_priority / selector repair matrix` 承接，用来看下一步先修哪条 trader 线；`strength_explanation_supplier` 只到 `effective_scores` 有界人工评审闭环，用来看强弱解释将来可由谁供货，但不得读成允许删除 `effective_scores`。
+    - 第 1 层优先推进结论：先完成第 1 层是合理的，因为它给后续第 2-5 层提供“票从哪里来、分给谁、先修谁”的地基；但第 1 层当前只要求职责接住、证据可查、边界清楚，不要求 selector 钱效永久完美后才允许后续层推进。
     - 当前可减 RL：可以继续把“选股质量解释、风格错配解释、下一条修题优先级”从 RL 职责中拆出；`selection_scores_raw` 仅允许按 Step C 走零行为输入瘦身。
     - 当前不能减 RL：不能直接删除 `effective_scores / ranked_symbols`，不能把 selector pair 结论包装成 RL 主线已放权，也不能把最终组合收益作为第 1 层职责迁移硬阻断。
     - 禁止越界：不得静默改 selector registry；不得把仓位、Team Gate、执行约束或最终收益回灌成第 1 层 hard gate；不得把 `request_status=zero_behavior_ready_for_apply` 写成“RL 整体减负完成”。

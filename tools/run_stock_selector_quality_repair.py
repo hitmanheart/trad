@@ -4948,21 +4948,6 @@ def _build_selector_quality_repair_payload_header_fields(
     }
 
 
-def _build_selector_quality_repair_payload_decision_fields(
-    *,
-    report_inputs: dict[str, Any],
-    decision_context: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "inputs": report_inputs,
-        "decision": decision_context["decision"],
-        "reference_classification": decision_context["reference_classification"],
-        "experiment_accounting": decision_context["experiment_accounting"],
-        "priority_repair_plan": decision_context["priority_repair_plan"],
-        "paired_control_plan": decision_context["paired_control_plan"],
-    }
-
-
 def _build_selector_quality_repair_payload_evidence_fields(
     *,
     adopt_section: dict[str, Any],
@@ -4972,49 +4957,6 @@ def _build_selector_quality_repair_payload_evidence_fields(
         "adopt_readiness": adopt_section["adopt_readiness"],
         "acceptance_summary": adopt_section["acceptance_summary"],
         **dict(adopt_section["quality_evidence_paths"]),
-    }
-
-
-def _build_selector_quality_repair_payload_status_fields(
-    *,
-    profitability_gate: dict[str, Any] | None,
-    weekly_rollup_payload: dict[str, Any] | None,
-    factor_governance_payload: dict[str, Any] | None,
-) -> dict[str, Any]:
-    return {
-        "profitability_gate": profitability_gate,
-        "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
-        "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
-    }
-
-
-def _build_selector_quality_repair_payload_candidate_fields(
-    *,
-    weak_traders: list[dict[str, Any]],
-    global_group_candidates: dict[str, list[dict[str, Any]]],
-    training_group_candidates: dict[str, list[dict[str, Any]]],
-    group_candidates: dict[str, list[dict[str, Any]]],
-) -> dict[str, Any]:
-    return {
-        "weak_traders": weak_traders,
-        "global_group_candidates": global_group_candidates,
-        "training_group_candidates": training_group_candidates,
-        "group_candidates": group_candidates,
-    }
-
-
-def _build_selector_quality_repair_payload_result_fields(
-    *,
-    decision_context: dict[str, Any],
-    refresh_result: dict[str, Any],
-    retrain_result: dict[str, Any] | None,
-    adopt_result: dict[str, Any] | None,
-) -> dict[str, Any]:
-    return {
-        "intervention_summary": decision_context["intervention_summary"],
-        "refresh_training_manifest_snapshot_result": refresh_result,
-        "retrain_result": retrain_result,
-        "adopt_result": adopt_result,
     }
 
 
@@ -5044,41 +4986,27 @@ def _build_selector_quality_repair_report_payload(
             auto_adopt=bool(auto_adopt),
             decision_context=decision_context,
         ),
-        **_build_selector_quality_repair_payload_decision_fields(
-            report_inputs=report_inputs,
-            decision_context=decision_context,
-        ),
+        "inputs": report_inputs,
+        "decision": decision_context["decision"],
+        "reference_classification": decision_context["reference_classification"],
+        "experiment_accounting": decision_context["experiment_accounting"],
+        "priority_repair_plan": decision_context["priority_repair_plan"],
+        "paired_control_plan": decision_context["paired_control_plan"],
         **_build_selector_quality_repair_payload_evidence_fields(
             adopt_section=adopt_section,
         ),
-        **_build_selector_quality_repair_payload_status_fields(
-            profitability_gate=profitability_gate,
-            weekly_rollup_payload=weekly_rollup_payload,
-            factor_governance_payload=factor_governance_payload,
-        ),
-        **_build_selector_quality_repair_payload_candidate_fields(
-            weak_traders=weak_traders,
-            global_group_candidates=global_group_candidates,
-            training_group_candidates=training_group_candidates,
-            group_candidates=group_candidates,
-        ),
-        **_build_selector_quality_repair_payload_result_fields(
-            decision_context=decision_context,
-            refresh_result=refresh_result,
-            retrain_result=retrain_result,
-            adopt_result=adopt_result,
-        ),
+        "profitability_gate": profitability_gate,
+        "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
+        "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
+        "weak_traders": weak_traders,
+        "global_group_candidates": global_group_candidates,
+        "training_group_candidates": training_group_candidates,
+        "group_candidates": group_candidates,
+        "intervention_summary": decision_context["intervention_summary"],
+        "refresh_training_manifest_snapshot_result": refresh_result,
+        "retrain_result": retrain_result,
+        "adopt_result": adopt_result,
     }
-
-
-def _write_selector_quality_repair_report_snapshot(
-    *,
-    paths: dict[str, Path],
-    hist_name: str,
-    report: dict[str, Any],
-) -> None:
-    _safe_write_json(paths["repair_last"], report)
-    _safe_write_json(paths["repair_history"] / hist_name, report)
 
 
 def _apply_selector_quality_repair_paired_control_retention(
@@ -5138,7 +5066,8 @@ def _apply_selector_quality_repair_persisted_artifact_updates(
     )
     _apply_selector_quality_repair_recent_success_index(report=report, paths=paths)
     _apply_selector_quality_repair_factor_matrix_update(report=report, paths=paths, runtime_dir=runtime_dir)
-    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
+    _safe_write_json(paths["repair_last"], report)
+    _safe_write_json(paths["repair_history"] / hist_name, report)
 
 
 def _persist_selector_quality_repair_report(

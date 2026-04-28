@@ -316,6 +316,12 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
                     "urgency": 0.6,
                     "urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
+                    "policy_entry_score": 0.99,
+                    "final_target_position": 0.12,
+                    "desired_delta_position": 0.07,
+                    "scheduled_target_today": 0.03,
+                    "orders": [{"symbol": "AAA.SZ", "action": "buy"}],
+                    "positions": {"AAA.SZ": {"shares": 100.0}},
                 }
             ],
             "diagnostics": {
@@ -362,11 +368,22 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert set(safe_ctx.keys()) == {"seat_state_snapshot"}
 
     signal = signals["AAA.SZ"]
+    assert float(signal["target_position"]) == 0.05
     assert float(signal["trader_intended_target_position"]) == 0.05
     assert float(signal["urgency"]) == 0.6
     assert str(signal["urgency_source"]) == "rl_target_gap_v1"
+    assert str(signal["signal_action"]) == "buy"
+    assert float(signal["delta_target_position"]) == 0.05
     assert float(signal["selection_score_raw"]) == 0.2
     assert float(signal["effective_selection_score"]) == 0.8
+    assert abs(float(signal["policy_entry_score"]) - 0.71) < 1e-9
+    assert float(signal["policy_entry_score"]) != 0.99
+    assert str(signal["policy_entry_score_source"]) == "trader_rl_serving_composite_v1"
+    assert "final_target_position" not in signal
+    assert "desired_delta_position" not in signal
+    assert "scheduled_target_today" not in signal
+    assert "orders" not in signal
+    assert "positions" not in signal
     assert "candidate_effective_scores" not in signal
     assert "rl_rank_based_effective_scores_preview" not in signal
 
