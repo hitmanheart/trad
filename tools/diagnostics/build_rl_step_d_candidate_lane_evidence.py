@@ -1043,6 +1043,10 @@ def _build_formal_behavior_change_gate_design(
     release_review_package: dict[str, Any],
 ) -> dict[str, Any]:
     package_ready = str(release_review_package.get("status") or "") == "ready"
+    target_test = (
+        "tests/unit/test_rl_step_c_system_review_service.py::"
+        "test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release"
+    )
     return {
         "status": "designed_not_applied",
         "gate_version_id": "effective_scores_rank_based_formal_candidate_gate_v0_preview",
@@ -1130,7 +1134,7 @@ def _build_formal_behavior_change_gate_design(
         "docker_verification_required": [
             'docker compose exec -T app sh -lc "cd /app && python -m py_compile tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py tests/unit/test_rl_step_c_system_review_service.py"',
             'docker compose exec -T app sh -lc "cd /app && python -m ruff check tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py tests/unit/test_rl_step_c_system_review_service.py"',
-            'docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_rl_step_c_system_review_service.py::test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release"',
+            f'docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov {target_test}"',
             'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py"',
         ],
         "stop_conditions": [
@@ -1273,6 +1277,10 @@ def build_rl_step_d_candidate_lane_evidence(
         same_window_release_evidence_review=same_window_release_evidence_review,
         historical_engine_supplement_review=historical_engine_supplement_review,
     )
+    formal_behavior_change_gate_design = _build_formal_behavior_change_gate_design(
+        readonly_pack_ready=readonly_pack_ready,
+        release_review_package=release_review_package,
+    )
 
     generated_at = _utc_now_iso()
     last_path = output_root / "tmp" / DEFAULT_LAST_NAME
@@ -1333,6 +1341,7 @@ def build_rl_step_d_candidate_lane_evidence(
         "same_window_release_evidence_review": same_window_release_evidence_review,
         "historical_engine_supplement_review": historical_engine_supplement_review,
         "release_review_package": release_review_package,
+        "formal_behavior_change_gate_design": formal_behavior_change_gate_design,
         "acceptance_summary": {
             "required": [
                 "candidate_lane_replay_admission_ready",

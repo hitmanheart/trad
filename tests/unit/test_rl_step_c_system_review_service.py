@@ -715,6 +715,36 @@ def test_build_rl_step_d_candidate_lane_evidence_is_readonly_not_formal_release(
     assert "formal_behavior_apply" in review_package["does_not_allow"]
     assert "treat_review_decision_as_release_signout" in review_package["does_not_allow"]
     assert "formal_behavior_apply_signed_out" in review_package["formal_apply_missing_signouts"]
+    gate_design = payload["formal_behavior_change_gate_design"]
+    assert gate_design["status"] == "designed_not_applied"
+    assert gate_design["gate_version_id"] == "effective_scores_rank_based_formal_candidate_gate_v0_preview"
+    assert gate_design["gate_stage"] == "preview_not_enforce"
+    assert gate_design["apply_path"] == "bounded_responsibility_transfer"
+    assert gate_design["upgrade_apply_path"] == "capital_behavior_change"
+    assert gate_design["review_decision"] == "ready_to_design_formal_candidate_gate_not_apply"
+    assert gate_design["new_table_required"] is False
+    assert gate_design["container"] == "runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json"
+    assert gate_design["readiness_snapshot"]["readonly_evidence_pack_ready"] is True
+    assert gate_design["readiness_snapshot"]["release_review_package_ready"] is True
+    assert gate_design["readiness_snapshot"]["formal_behavior_apply_allowed"] is False
+    assert gate_design["readiness_snapshot"]["ready_for_formal_deletion"] is False
+    gate_preconditions = {row["id"]: row for row in gate_design["required_preconditions"]}
+    assert gate_preconditions["step_d_readonly_evidence_pack_ready"]["status"] == "pass"
+    assert gate_preconditions["release_review_package_ready"]["status"] == "pass"
+    assert "promotion_evidence_allows_release" in gate_design["manual_signouts_required"]
+    assert "consumer_wiring_review_signed_out" in gate_design["manual_signouts_required"]
+    assert "rollback_drill_signed_out" in gate_design["manual_signouts_required"]
+    assert "docker_regression_signed_out" in gate_design["manual_signouts_required"]
+    assert "prepare_formal_candidate_gate_review_materials" in gate_design["allowed_changes"]
+    assert "wire_effective_scores_rank_based_into_formal_rl_serving" in gate_design["forbidden_changes"]
+    assert "change_target_position_action_hint_projection_or_seat_action_mode" in gate_design["forbidden_changes"]
+    assert gate_design["rollback_plan"]["default_runtime_input"] == "effective_scores"
+    assert gate_design["rollback_plan"]["candidate_lane"] == "effective_scores_rank_based"
+    assert "manifest" in gate_design["rollback_plan"]["must_not_clear"]
+    assert any("pytest -q --no-cov" in command for command in gate_design["docker_verification_required"])
+    assert "manual_signout_missing_but_apply_requested" in gate_design["stop_conditions"]
+    assert "formal_behavior_apply" in gate_design["does_not_allow"]
+    assert "treat_gate_design_as_release_signout" in gate_design["does_not_allow"]
     assert "formal_deletion" in payload["does_not_allow"]
     assert "change_orders_or_positions" in payload["does_not_allow"]
     assert (runtime_root / "tmp" / "rl_step_d_candidate_lane_evidence_last.json").exists()

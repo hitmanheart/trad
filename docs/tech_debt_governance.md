@@ -254,6 +254,41 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 如果候选只是让代码更整齐，但不能降低赚钱证据误读、读板误判或维护风险，继续保持观察，不进入编码。
   - 如果候选会改变 CLI、schema、manifest、latest/history、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action` 或训练参数，停止零行为治理，改为完整模型/训练/评估影响面审计。
 
+### 风险 2：profitability_gate 读取单调用 helper 治理结果（2026-04-28，北京时间）
+
+- 我们想做什么
+  - 删除 `tools/run_stock_selector_quality_repair.py::_extract_profitability_gate` 这层单调用 helper，把同等读取逻辑放回 `_build_selector_quality_repair_context`。
+- 为什么要做
+  - 对炒股赚钱来说，selector 修题报告里的 `profitability_gate` 只是赚钱健康软提醒，不应成为隐藏状态出口；把读取逻辑放在 context 组装处，可以少跳一层，更容易确认报告引用的是 `promotion_evidence` 的同一份软提醒。
+- 做完如何判断有没有用
+  - `profitability_gate` 字段仍来自 `promotion_evidence_payload["profitability_gate"]`；非 dict 时仍返回 `{}`；CLI、schema、manifest、latest/history、正式 selector registry、paired-control、adopt 条件、`recommendation_status`、`next_action` 和训练参数全部不变；Docker 窄验证通过。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_build_selector_quality_repair_context` 调用 `_extract_profitability_gate` 读取 `promotion_evidence_payload.profitability_gate`。
+  - 目标结构：`_build_selector_quality_repair_context` 内直接生成 `profitability_gate` 局部变量，并继续写入 context 的同名字段。
+  - 迁移动线：只删除单调用读取 helper，不改 `profitability_gate` 字段名、不改默认 `{}`、不改 `dict(...)` 复制语义。
+
+- 影响面结论
+  - 数据源：`runtime_data/promotion_evidence_last.json` 对应的 `promotion_evidence_payload.profitability_gate`；本轮不改来源。
+  - 消费者：直接消费者是 selector repair report payload 中的 `profitability_gate`；测试消费者是 `tests/unit/tools/test_run_stock_selector_quality_repair.py`；正式读板消费者仍看到同一字段。
+  - 直接影响模块：`tools/run_stock_selector_quality_repair.py`。
+  - 间接受影响模块：`tests/unit/tools/test_run_stock_selector_quality_repair.py`；字段和值不变，间接影响止于目标测试验证。
+  - 确认不受影响：CLI、schema、manifest、latest/history 路径、正式 selector registry、paired-control 规则、adopt 条件、`recommendation_status`、`next_action`、训练参数均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式信号、订单、仓位、动作提示、候选投影，只减少无收益代码跳转）。
+  - 不是 `bounded_responsibility_transfer`（有界职责迁移，人话：让新模块接走一段职责），因为没有新模块接手 selector 或 Money Gate 职责。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为不改变任何交易计划、模型产物或资金行为。
+
+- 本轮验证命令
+  - `git diff --check -- tools/run_stock_selector_quality_repair.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py"`
+
+- 下一步建议
+  - 推荐下一批继续先只读审计，不直接碰 `adopt_readiness`、baseline guard、factor matrix 成功结果或 payload 分区纪律。
+  - 停止条件：若候选只是让代码更短，但不能降低读板误判或维护风险，保持观察；若候选会改变 `profitability_gate` 软提醒语义、adopt 状态、paired-control 规则或训练参数，停止零行为整理。
+
 ### 候选观察项：profit path 主损耗归因与治理优先级风险（2026-04-27，北京时间）
 
 - 我们想做什么

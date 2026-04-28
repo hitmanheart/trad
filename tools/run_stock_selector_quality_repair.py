@@ -4382,12 +4382,6 @@ def _select_effective_group_candidates(
     return global_group_candidates, training_group_candidates, group_candidates
 
 
-def _extract_profitability_gate(promotion_evidence_payload: dict[str, Any] | None) -> dict[str, Any]:
-    if isinstance(promotion_evidence_payload, dict) and isinstance(promotion_evidence_payload.get("profitability_gate"), dict):
-        return dict(promotion_evidence_payload.get("profitability_gate") or {})
-    return {}
-
-
 def _resolve_retrain_label_domain_experiment_codes(
     *,
     feature_scope_experiment: str,
@@ -4420,6 +4414,12 @@ def _build_selector_quality_repair_context(
     quality_payload = payloads["quality_payload"]
     factor_governance_payload = payloads["factor_governance_payload"]
     promotion_evidence_payload = payloads["promotion_evidence_payload"]
+    profitability_gate = (
+        dict(promotion_evidence_payload.get("profitability_gate") or {})
+        if isinstance(promotion_evidence_payload, dict)
+        and isinstance(promotion_evidence_payload.get("profitability_gate"), dict)
+        else {}
+    )
     global_group_candidates, training_group_candidates, group_candidates = _select_effective_group_candidates(
         refresh_result=refresh_result if isinstance(refresh_result, dict) else None,
         factor_governance_payload=factor_governance_payload if isinstance(factor_governance_payload, dict) else None,
@@ -4430,9 +4430,7 @@ def _build_selector_quality_repair_context(
         "global_group_candidates": global_group_candidates,
         "training_group_candidates": training_group_candidates,
         "group_candidates": group_candidates,
-        "profitability_gate": _extract_profitability_gate(
-            promotion_evidence_payload if isinstance(promotion_evidence_payload, dict) else None
-        ),
+        "profitability_gate": profitability_gate,
     }
 
 
