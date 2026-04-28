@@ -749,7 +749,7 @@ def test_trader_rl_serving_can_attach_rank_based_effective_scores_shadow_summary
     assert str(nested.get("shadow_effective_scores_source") or "") == "rank_based_effective_score_v1"
 
 
-def test_rank_based_effective_scores_shadow_does_not_change_formal_rl_serving_output(monkeypatch) -> None:
+def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength_fields(monkeypatch) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
     )
@@ -835,8 +835,10 @@ def test_rank_based_effective_scores_shadow_does_not_change_formal_rl_serving_ou
     assert captured["shadow_builder_effective_scores"] == {"AAA.SZ": 0.2, "BBB.SZ": 0.9}
     baseline_rows = list(dict(captured["shadow_builder_baseline"]).get("rows") or [])
     assert float(baseline_rows[0]["effective_selection_score"]) == 0.2
-    assert float(signals["AAA.SZ"]["effective_selection_score"]) == 0.2
-    assert float(signals["AAA.SZ"]["raw_strength"]) == 0.2
+    assert float(signals["AAA.SZ"]["effective_selection_score"]) == 1.0
+    assert float(signals["AAA.SZ"]["raw_strength"]) == 1.0
+    assert float(signals["AAA.SZ"]["confidence"]) == 1.0
+    assert signals["AAA.SZ"]["effective_selection_score_source"] == "rank_based_effective_score_v1"
     assert "rl_step_c_shadow_summary" in diag
     preview_payload = (
         diag.get("rl_rank_based_effective_scores_preview")
@@ -848,12 +850,18 @@ def test_rank_based_effective_scores_shadow_does_not_change_formal_rl_serving_ou
         if isinstance((diag.get("rl_serving_summary") or {}).get("effective_scores_rank_based_candidate_preview"), dict)
         else {}
     )
-    assert preview_payload["status"] == "ready_rank_based_effective_scores_preview"
-    assert preview_payload["formal_apply_allowed"] is False
+    assert preview_payload["status"] == "applied_rank_based_effective_scores_formal_wiring"
+    assert preview_payload["formal_apply_allowed"] is True
+    assert preview_payload["formal_behavior_apply"] == "applied_allowed_strength_fields_only"
     assert preview_payload["adapter_required_for_serving"] is False
     assert preview_payload["legacy_adapter_payload_retired_from_serving_path"] is True
     assert preview_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
     assert nested_preview_payload["candidate_effective_scores"] == {"AAA.SZ": 1.0, "BBB.SZ": 0.5}
+    assert preview_payload["formal_wiring_apply_result"]["applied_fields"] == [
+        "confidence",
+        "raw_strength",
+        "effective_selection_score",
+    ]
     pollution_check = (
         diag.get("candidate_payload_signal_pollution_check")
         if isinstance(diag.get("candidate_payload_signal_pollution_check"), dict)
@@ -872,10 +880,12 @@ def test_rank_based_effective_scores_shadow_does_not_change_formal_rl_serving_ou
     assert "candidate_effective_scores" not in signals["AAA.SZ"]
     assert "rl_candidate_adapter_payload" not in signals["AAA.SZ"]
     assert "rl_rank_based_effective_scores_preview" not in signals["AAA.SZ"]
-    assert float(signals["AAA.SZ"]["effective_selection_score"]) != float(
-        preview_payload["candidate_effective_scores"]["AAA.SZ"]
-    )
+    formal_wiring = diag["effective_scores_rank_based_formal_wiring"]
+    assert formal_wiring["status"] == "applied_formal_wiring"
+    assert "policy_entry_score" in formal_wiring["kept_unchanged"]
     assert float(signals["AAA.SZ"]["target_position"]) == 0.05
+    assert float(signals["AAA.SZ"]["policy_entry_score"]) != float(signals["AAA.SZ"]["confidence"])
+    assert float(signals["AAA.SZ"]["signal_strength"]) == 0.2
     assert signals["AAA.SZ"]["signal_action"] == "buy"
     assert signals["AAA.SZ"]["seat_action_mode"] == "active_buy"
 

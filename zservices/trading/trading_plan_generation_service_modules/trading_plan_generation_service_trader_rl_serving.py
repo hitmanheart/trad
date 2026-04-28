@@ -95,6 +95,48 @@ def _build_candidate_payload_signal_pollution_check(
     }
 
 
+def _apply_effective_scores_rank_based_formal_wiring(
+    *,
+    signals: dict[str, dict[str, Any]],
+    candidate_effective_scores: dict[str, float],
+) -> dict[str, Any]:
+    applied_symbols: list[str] = []
+    for symbol, row in dict(signals or {}).items():
+        if not isinstance(row, dict) or symbol not in candidate_effective_scores:
+            continue
+        score = float(_clamp01(candidate_effective_scores.get(symbol)))
+        row["confidence"] = float(score)
+        row["raw_strength"] = float(score)
+        row["effective_selection_score"] = float(score)
+        row["effective_selection_score_source"] = "rank_based_effective_score_v1"
+        applied_symbols.append(str(symbol))
+    return {
+        "status": "applied_formal_wiring" if applied_symbols else "no_matching_formal_signals",
+        "replacement_policy": "rank_based_effective_score_v1",
+        "applied_fields": [
+            "confidence",
+            "raw_strength",
+            "effective_selection_score",
+        ],
+        "applied_symbols": list(applied_symbols),
+        "applied_symbol_count": int(len(applied_symbols)),
+        "kept_unchanged": [
+            "target_position",
+            "action_hint",
+            "projection",
+            "seat_action_mode",
+            "policy_entry_score",
+            "signal_strength",
+            "orders",
+            "positions",
+            "reward",
+            "observation",
+            "action_space",
+            "training_label",
+        ],
+    }
+
+
 def predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
     import zservices.trading.trading_plan_generation_service as svc
 
@@ -252,6 +294,7 @@ def build_trader_signals_from_rl_serving(
     shadow_summary: dict[str, Any] | None = None
     candidate_preview_payload: dict[str, Any] | None = None
     candidate_payload_signal_pollution_check: dict[str, Any] | None = None
+    formal_wiring_apply_result: dict[str, Any] | None = None
     if shadow_field in {"selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} and str(result.get("status") or "") == "ready":
         shadow_builder = {
             "selection_scores_raw": build_selection_scores_raw_shadow_summary,
@@ -279,18 +322,25 @@ def build_trader_signals_from_rl_serving(
             candidate_payload_signal_pollution_check = _build_candidate_payload_signal_pollution_check(
                 signals=dict(signals)
             )
+            formal_wiring_apply_result = _apply_effective_scores_rank_based_formal_wiring(
+                signals=signals,
+                candidate_effective_scores=dict(candidate_effective_scores),
+            )
             candidate_preview_payload = {
-                "status": "ready_rank_based_effective_scores_preview",
+                "status": "applied_rank_based_effective_scores_formal_wiring",
                 "replacement_policy": "rank_based_effective_score_v1",
-                "formal_apply_allowed": False,
+                "formal_apply_allowed": True,
+                "formal_behavior_apply": "applied_allowed_strength_fields_only",
                 "candidate_effective_scores": dict(candidate_effective_scores),
                 "candidate_effective_score_count": int(len(candidate_effective_scores)),
                 "adapter_required_for_serving": False,
                 "legacy_adapter_payload_retired_from_serving_path": True,
                 "signal_pollution_check": dict(candidate_payload_signal_pollution_check),
+                "formal_wiring_apply_result": dict(formal_wiring_apply_result),
             }
             diag["effective_scores_rank_based_candidate_preview"] = dict(candidate_preview_payload)
             diag["candidate_payload_signal_pollution_check"] = dict(candidate_payload_signal_pollution_check)
+            diag["effective_scores_rank_based_formal_wiring"] = dict(formal_wiring_apply_result)
     out_diag = {
         "reason": "ok" if signals else "rl_serving_no_actionable_signals",
         "decision_source": "trader_rl_incumbent_serving",
@@ -306,6 +356,8 @@ def build_trader_signals_from_rl_serving(
         out_diag["rl_rank_based_effective_scores_preview"] = dict(candidate_preview_payload)
     if isinstance(candidate_payload_signal_pollution_check, dict) and candidate_payload_signal_pollution_check:
         out_diag["candidate_payload_signal_pollution_check"] = dict(candidate_payload_signal_pollution_check)
+    if isinstance(formal_wiring_apply_result, dict) and formal_wiring_apply_result:
+        out_diag["effective_scores_rank_based_formal_wiring"] = dict(formal_wiring_apply_result)
     return signals, out_diag
 
 
