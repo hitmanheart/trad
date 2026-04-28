@@ -1781,6 +1781,12 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     process_review = final_readout["process_simplification_review"]
     assert process_review["decision"] == "reuse_existing_overview_no_new_flow"
     assert process_review["current_flow_entry"] == "responsibility_layers_completion_overview"
+    assert process_review["next_minimal_action"] == (
+        "read_step_c_field_matrix_next_readonly_review_plan_without_refreshing_step_d"
+    )
+    assert process_review["next_minimal_action_source"] == (
+        "responsibility_layers_completion_overview.step_c_field_matrix.next_readonly_review_plan"
+    )
     assert process_review["new_evidence_pack_allowed"] is False
     assert process_review["new_readboard_allowed"] is False
     assert process_review["new_checklist_allowed"] is False

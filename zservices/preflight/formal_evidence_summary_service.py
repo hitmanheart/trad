@@ -3714,6 +3714,12 @@ def _build_rl_responsibility_migration_progress_summary(
                 "allowed_next_action": (
                     "continue_existing_step_c_effective_scores_and_ranked_symbols_readonly_boundary_review"
                 ),
+                "next_minimal_action": (
+                    "read_step_c_field_matrix_next_readonly_review_plan_without_refreshing_step_d"
+                ),
+                "next_minimal_action_source": (
+                    "responsibility_layers_completion_overview.step_c_field_matrix.next_readonly_review_plan"
+                ),
                 "new_evidence_pack_allowed": False,
                 "new_readboard_allowed": False,
                 "new_checklist_allowed": False,
