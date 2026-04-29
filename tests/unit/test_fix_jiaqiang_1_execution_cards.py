@@ -615,10 +615,11 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
         "只读透出 `dominant_loss_layers` 与 `loss_layer_attribution`",
         "当前可指向 `upstream_selection_loss` 和 `team_gate_loss`",
         "票池和团队融合仍有赚钱压力",
-        "第 3 层 posterior 承接判断：只读可信度承接稳定，真钱仓位 enforce 未放行",
-        "`ready_for_governed_enforce=false / formal_position_sizing_enforce_allowed=false`",
+        "第 3 层 posterior 承接判断（2026-04-29 北京时间更新）",
+        "只读可信度承接稳定，posterior 样本成熟度已补齐，但真钱仓位 enforce 仍不得自动放行",
+        "`posterior_step_c_review_ready=true / trader_credibility_status=ready / ready_for_governed_enforce=true / traders_ready_count=5 / windows_used=17 / insufficient_windows=[]`",
         "验证锚点：`responsibility_layer_3_completion`",
-        "停止条件：只要 `ready_for_governed_enforce=false`",
+        "仍必须另走小范围人工确认、回滚和真钱行为门禁",
         "第 4 层 Team Gate 承接判断：只读团队协调承接可用，风险硬线未知只作为只读软提醒",
         "`risk_hard_limits_status=unknown`",
         "验证锚点：`responsibility_layer_4_completion`",
@@ -787,31 +788,38 @@ def test_current_window_decision_card_locks_apply_path_and_no_script_rebuild() -
         assert marker in text
 
 
-def test_posterior_history_evidence_refresh_must_not_thin_existing_governed_samples() -> None:
+def test_posterior_history_evidence_refresh_reaches_maturity_without_auto_enforce() -> None:
     text = _doc()
     contracts = _project_contracts_doc()
 
     fix_markers = (
-        "posterior/Bayes-Kelly 冻结处置",
-        "`default__5/20/60=3<12`",
-        "`stable__5=10<12`",
-        "现有 reset archive official-like history 共 18 条",
-        "未给 `default__5/20/60` 形成可提取 edge",
-        "根目录 `reports/trader_plans` 做 replay 会因同一 `window_end` 去重选择而挤掉 reset archive 厚样本",
-        "导致 `traders_ready_count` 退化为 0",
-        "只能先 dry-run / `write=False` 验证目标窗口不会降低现有样本厚度",
-        "不得写入新的 offline_eval_history",
+        "posterior/Bayes-Kelly 成熟度处置",
+        "`runtime_data/position_sizing_posterior_last.json.diagnostics.ready_for_governed_enforce=true / status=success / reason=ok`",
+        "只代表“有资格进入后续 shadow/apply_candidate 验证”，不代表自动放大真钱仓位",
+        "同窗口取样修正为按 `trader__horizon` 合并正式样本",
+        "只写入 default-only 与 stable__5 的 reset archive replay_weekly history",
+        "不覆盖 `trading_plan_offline_eval_last.json`",
+        "`windows_used=17 / traders_ready_count=5 / min_windows_per_trader=12 / insufficient_windows=[]`",
+        "`default=16/17/17`",
+        "`stable=13/14/14`",
+        "不得直接放大正式仓位，不得回灌 RL",
+        "第 3 层 posterior 承接判断（2026-04-29 北京时间更新）",
+        "`posterior_step_c_review_ready=true / trader_credibility_status=ready / ready_for_governed_enforce=true / traders_ready_count=5 / windows_used=17 / insufficient_windows=[]`",
+        "即使最新 `ready_for_governed_enforce=true`，也只能读成 posterior 样本成熟度已补齐",
     )
     for marker in fix_markers:
         assert marker in text
 
     contract_markers = (
         "posterior / Bayes-Kelly 补样本附加纪律",
-        "`position_sizing_posterior` 的 governed 口径按 `window_end` 选择正式样本",
-        "同一窗口新增 replay history 可能挤掉既有 reset archive 或 official 厚样本",
+        "`position_sizing_posterior` 的 governed 窗口轴仍按 `window_end` 去重",
+        "同一窗口内必须按 `trader__horizon` 选择正式样本",
+        "同一窗口新增 replay history 不得挤掉既有 reset archive 或 official 厚样本",
         "必须先 dry-run 或 `write=False` 核对",
         "`candidate.total_return - equal_weight.total_return` edge",
         "不得写入 `runtime_data/trading_plan_offline_eval_history`",
+        "即使最新 `position_sizing_posterior.ready_for_governed_enforce=true`，也只表示样本成熟度补齐",
+        "不得读成允许正式仓位自动放缩",
     )
     for marker in contract_markers:
         assert marker in contracts

@@ -4920,6 +4920,59 @@ def _build_selector_quality_repair_report_payload(
     retrain_result: dict[str, Any] | None,
     adopt_result: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    header_fields = _build_selector_quality_repair_report_header_fields(
+        run_id=run_id,
+        run_retrain=bool(run_retrain),
+        auto_adopt=bool(auto_adopt),
+        report_inputs=report_inputs,
+        decision_context=decision_context,
+    )
+    evidence_fields = _build_selector_quality_repair_report_evidence_fields(
+        adopt_section=adopt_section,
+        profitability_gate=profitability_gate,
+        weekly_rollup_payload=weekly_rollup_payload,
+        factor_governance_payload=factor_governance_payload,
+    )
+    return {
+        **header_fields,
+        **evidence_fields,
+        "weak_traders": weak_traders,
+        "global_group_candidates": global_group_candidates,
+        "training_group_candidates": training_group_candidates,
+        "group_candidates": group_candidates,
+        "intervention_summary": decision_context["intervention_summary"],
+        "refresh_training_manifest_snapshot_result": refresh_result,
+        "retrain_result": retrain_result,
+        "adopt_result": adopt_result,
+    }
+
+
+def _build_selector_quality_repair_report_evidence_fields(
+    *,
+    adopt_section: dict[str, Any],
+    profitability_gate: dict[str, Any] | None,
+    weekly_rollup_payload: dict[str, Any] | None,
+    factor_governance_payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    return {
+        "acceptance_protocol": _build_selector_acceptance_protocol(),
+        "adopt_readiness": adopt_section["adopt_readiness"],
+        "acceptance_summary": adopt_section["acceptance_summary"],
+        **dict(adopt_section["quality_evidence_paths"]),
+        "profitability_gate": profitability_gate,
+        "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
+        "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
+    }
+
+
+def _build_selector_quality_repair_report_header_fields(
+    *,
+    run_id: str,
+    run_retrain: bool,
+    auto_adopt: bool,
+    report_inputs: dict[str, Any],
+    decision_context: dict[str, Any],
+) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
@@ -4932,21 +4985,6 @@ def _build_selector_quality_repair_report_payload(
         "experiment_accounting": decision_context["experiment_accounting"],
         "priority_repair_plan": decision_context["priority_repair_plan"],
         "paired_control_plan": decision_context["paired_control_plan"],
-        "acceptance_protocol": _build_selector_acceptance_protocol(),
-        "adopt_readiness": adopt_section["adopt_readiness"],
-        "acceptance_summary": adopt_section["acceptance_summary"],
-        **dict(adopt_section["quality_evidence_paths"]),
-        "profitability_gate": profitability_gate,
-        "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
-        "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
-        "weak_traders": weak_traders,
-        "global_group_candidates": global_group_candidates,
-        "training_group_candidates": training_group_candidates,
-        "group_candidates": group_candidates,
-        "intervention_summary": decision_context["intervention_summary"],
-        "refresh_training_manifest_snapshot_result": refresh_result,
-        "retrain_result": retrain_result,
-        "adopt_result": adopt_result,
     }
 
 

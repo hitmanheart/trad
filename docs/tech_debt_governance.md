@@ -675,6 +675,111 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐第2名第二轮到此停止，进入第3名第二轮只读审计；第2名剩余候选多数已靠近 active task / child batch 行为边界，不继续为缩短代码而动。
   - 停止条件：若下一候选会改变 batch JSON 字段名/含义、homogeneity 报告内容、active task 清理时机、reward、observation、action、训练参数、manifest schema 或 registry 写入，停止低风险治理。
 
+### 风险 3：RL runtime registry JSON 读写 helper 治理结果（2026-04-29，北京时间）
+
+- 我们想做什么
+  - 整理 `zservices/training/rl_training_runtime.py` 中 incumbent registry 与 bootstrap incumbent registry 的重复 JSON 读写 helper。
+- 为什么要做
+  - 对炒股赚钱来说，registry 是 RL 冠军模型接班的正式索引；两套 registry 读写逻辑如果长期重复，后续修补原子写、默认 payload 或兼容字段时容易漏掉一边，造成“正式冠军”和“bootstrap 候选”留痕不一致。
+- 做完如何判断有没有用
+  - `trader_rl_incumbent_registry.json` 与 `trader_rl_bootstrap_incumbent_registry.json` 的路径、schema、`incumbents` 字段、写入门禁、serving snapshot 同步逻辑保持不变；只把默认 payload、读取 fallback、原子 JSON 写入收口到共用 helper；Docker 窄验证通过。
+
+- 反脑裂调研
+  - 使用关键词：`_load_incumbent_registry`、`_load_bootstrap_incumbent_registry`、`_write_incumbent_registry`、`_write_bootstrap_incumbent_registry`、`registry_write_gate`、`bootstrap_incumbent_registry_path`。
+  - 关键命中摘要：两套 load/write helper 结构重复；消费者集中在 `_publish_completed_incumbent_and_serving_snapshots`、incumbent resolution 和 RL runtime registry 测试；未命中 reward、observation、action、训练参数或 manifest schema 计算逻辑。
+  - 本轮动作：复用既有路径和 payload，只抽 `_empty_incumbent_registry_payload`、`_load_incumbent_registry_payload`、`_write_registry_json_atomic`；不替换 registry 写入门禁、不改变模型接班条件。
+
+- 影响面结论
+  - 数据源：`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/trader_rl_bootstrap_incumbent_registry.json`；来源和路径不变。
+  - 消费者：直接消费者是 RL runtime 的 incumbent 选择、registry write gate、serving snapshot 同步；测试消费者是 `tests/zservices/training/test_rl_training_runtime_runs.py`。
+  - 直接影响模块：`zservices/training/rl_training_runtime.py` 与本治理记录。
+  - 间接受影响模块：RL 训练 manifest/history/registry 读板；因字段、路径和写入条件不变，影响止于目标验证。
+  - 确认不受影响：reward、observation、action、label、target、训练参数、manifest schema、serving snapshot 触发条件、registry write gate 判定均不受影响。
+  - 需要同步修订：代码与本治理记录；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 模型一致性轻量校验
+  - 这个模型在学什么：本轮不改，仍按当前 RL 正式训练口径学习各 trader 的动作/目标仓位相关决策。
+  - 谁生产它：本轮不改，仍由 `zservices/training/rl_training_runtime.py` 生产训练产物。
+  - 谁消费它：本轮不改，仍由 incumbent registry / serving snapshot / 正式 trader runtime 相关链路消费。
+  - 失败时如何回退：本轮不改，仍按现有 registry gate、bootstrap/fallback 和显式失败留痕处理。
+  - 版本与产物如何追踪：本轮不改，仍通过 manifest、history、registry 和 artifact metadata 追踪。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变模型训练结果和接班规则，只减少 registry 读写维护误差）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接管 RL 训练或 serving 职责。
+  - 不是 `capital_behavior_change`，因为不改变订单、仓位、资金暴露或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check -- zservices/training/rl_training_runtime.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/training/rl_training_runtime.py tests/zservices/training/test_rl_training_runtime_runs.py && python -m pytest -q -o addopts='' tests/zservices/training/test_rl_training_runtime_runs.py"`
+  - 结果：`git diff --check` 通过；ruff 通过；pytest `43 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐阶段 3 到此停止，进入 `_SeatPortfolioEnv` 只读拆分可行性评估；不继续为了缩短 runtime 行数去碰 reward / observation / action / Env。
+  - 停止条件：若下一候选会改变 Env 状态推进、动作空间、reward 计算、observation 维度、训练参数、manifest schema、registry 写入门禁或 serving snapshot 同步条件，停止低风险治理。
+
+### 风险 3：`_SeatPortfolioEnv` 独立模块可行性评估（2026-04-29，北京时间）
+
+- 我们想做什么
+  - 评估是否可以把 `zservices/training/rl_training_runtime.py::_SeatPortfolioEnv` 直接独立为新模块。
+- 为什么要做
+  - 对炒股赚钱来说，Env 是 RL 训练“看到什么、能做什么、怎么奖惩”的核心；如果为减少文件行数贸然搬类，最坏后果不是测试红，而是训练行为、reward 或 observation 悄悄漂移，导致后续冠军模型证据失真。
+- 做完如何判断有没有用
+  - 能明确回答“现在能不能拆、拆之前缺什么证据、什么条件下再拆”，避免新窗口继续凭行数反复争论。
+
+- 当前事实
+  - `_SeatPortfolioEnv` 当前约 `2266` 行，方法约 `49` 个；其中 `step()` 约 `631` 行，是真正高风险核心。
+  - 外部引用不只训练构造器：`zservices/training/rl_serving_runtime.py` 也导入 `_SeatPortfolioEnv`，测试里 `tests/zservices/training/test_rl_training_runtime_env.py` 大量直接实例化该类，`tests/unit/zservices/test_rl_serving_runtime.py` 还 patch 该类。
+  - 类内部直接依赖 reward、action space、A 股一手规则、T+1 可卖、涨跌停/停牌快照、risk pressure、cash reserve、portfolio observation、market/sector/cyq/stock_behavior 开关等多类正式语义。
+
+- 结论
+  - 当前**不建议直接把 `_SeatPortfolioEnv` 整类独立成新模块**。
+  - 可以参考的更小方案：先在原文件内继续抽取 Env 周边纯 summary / diagnostic helper，或新建强关联模块只承接常量/纯函数；暂不移动类定义和 patch/import surface。
+  - 只有在补齐 golden behavior 对比后，才重新评估文件级移动。
+
+- 若未来要拆，推荐前置条件
+  - 先补 `_SeatPortfolioEnv` 的 golden 行为对比：同一输入下 observation shape/value、action_space identity、reward、info、episode metrics、T+1 可卖、A 股一手凑整、涨跌停/停牌阻断均一致。
+  - 先同步迁移测试 patch 面：`test_rl_training_runtime_env.py`、`test_rl_serving_runtime.py` 和 serving runtime import 不能继续依赖旧私有类路径。
+  - 拆分时保留极薄兼容 re-export，且写明移除窗口，避免一次性打断既有测试和 serving 侧引用。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tests/zservices/training/test_rl_training_runtime_env.py && python -m pytest -q -o addopts='' tests/zservices/training/test_rl_training_runtime_env.py"`
+  - 结果：修复目标测试文件既有 ruff 格式债后，ruff 通过；pytest `29 passed, 1 warning`。warning 为 requests 依赖版本提示，不是 Env 行为问题。
+
+- 停止条件
+  - 如果无法证明 reward、observation、action、risk/cash/position 状态推进逐步一致，禁止移动类文件。
+  - 如果只能证明 import 成功，不能证明行为一致，也禁止宣称 `_SeatPortfolioEnv` 已安全独立。
+
+### 风险 3：交易计划配置 builder 进一步治理评估（2026-04-29，北京时间）
+
+- 我们想做什么
+  - 评估 `_try_build_trading_plan_generation_config_from_ssot()` 是否适合在完成阶段 1-4 后推进为下一条治理线。
+- 为什么要做
+  - 对炒股赚钱来说，交易计划配置决定候选评估窗口、仓位上限、执行前检查和多类 shadow/apply 开关；配置读取如果重复、散落或绕过 SSOT，容易出现“代码默认值”和“正式配置”不一致，最终让计划生成证据失真。
+- 做完如何判断有没有用
+  - 后续修改能减少裸 `TradingPlanGenerationConfig()`、保持 `config/config.json::trading_plan_generation.*` 语义不变，并通过交易计划配置相关 Docker 窄测试。
+
+- 当前事实
+  - `_try_build_trading_plan_generation_config_from_ssot()` 当前约 `197` 行，确实存在重复的 get-config/coerce/default 模式。
+  - 它已有正式治理入口：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md` 明确当前 builder + SSOT 字段、字段分层和“不推荐立刻拆多个 dataclass”的边界。
+  - 直接/间接消费者包括交易计划生成、生产对齐回放、scheduler plan export、stock selection 预检查、walk-forward 治理报告和配置单测。
+
+- 结论
+  - 可以推进，但优先级低于当前已完成的 RL schedule / formal evidence / RL runtime registry 小治理。
+  - 推荐只做局部 helper 提取，不新建第二套配置框架，不把 B2/C 类字段随手并入 SSOT，不拆 `TradingPlanGenerationConfig` 为多 dataclass。
+
+- 工作量与收益
+  - 小方案：1-2 个小批次，提取 `_get_config_value + coerce + clamp` 类局部 helper，预计中低工作量；收益是降低配置字段新增/修改时的漏改概率。
+  - 中方案：按 market_env / RL serving shadow / candidate eval 等配置组拆局部 builder，预计中等工作量；收益更高，但需要更多消费者和测试同步。
+  - 大方案：重构配置 dataclass 分层，当前不建议；工作量高，收益暂不足，且容易违反既有治理文档“不推荐方案”。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/trading_plan_generation_service.py tests/unit/zservices/test_trading_plan_generation_config_ssot.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_trading_plan_generation_config_ssot.py"`
+  - 结果：ruff 通过；pytest `6 passed, 1 warning`。warning 为 requests 依赖版本提示，不是配置 builder 问题。
+
+- 停止条件
+  - 如果候选会改变配置默认值、字段名、环境/SSOT 优先级、交易计划生成行为、latest/history/schema 或调度入口，停止低风险治理，改走配置治理专项。
+
 ### 风险 4：formal evidence compact 数值字段复制治理结果（2026-04-28，北京时间）
 
 - 我们想做什么

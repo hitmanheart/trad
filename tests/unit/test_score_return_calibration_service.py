@@ -59,14 +59,23 @@ class _FakeDMIndex:
         return df
 
 
-def _write_offline_eval_history_stub(hist_dir: Path, *, window_end: str) -> None:
+def _write_offline_eval_history_stub(
+    hist_dir: Path,
+    *,
+    window_end: str,
+    plan_root: str | None = None,
+    evidence_mode: str = "real_weekly",
+) -> None:
     hist_dir.mkdir(parents=True, exist_ok=True)
     p = hist_dir / f"{window_end}_demo_trading_plan_offline_eval.json"
     p.write_text(
         json.dumps(
             {
                 "window_end": str(window_end),
-                "inputs": {"evidence_mode": "real_weekly"},
+                "inputs": {
+                    "evidence_mode": str(evidence_mode),
+                    **({"plan_root": str(plan_root)} if plan_root else {}),
+                },
                 "results": {},
             },
             ensure_ascii=False,
@@ -249,6 +258,120 @@ def test_score_return_calibration_supports_datetime_index_df(tmp_path: Path, mon
     diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
     assert str(diag.get("status")) == "success"
     assert int(diag.get("n_samples_total") or 0) == 2
+
+
+def test_score_return_calibration_uses_governed_history_plan_root_before_input_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RL 减负/Bayes 证据：history 绑定 reset_archive 计划根时，不应被空的 input plan_root 误卡。"""
+    from zservices.trading import score_return_calibration_service as m
+
+    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
+    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
+
+    hist_dir = tmp_path / "offline_eval_history"
+    fallback_root = tmp_path / "reports" / "trader_plans"
+    reset_root = tmp_path / "runtime_data" / "reset_archives" / "trading_reset_demo" / "reports__trader_plans"
+    _write_offline_eval_history_stub(
+        hist_dir,
+        window_end="2026-02-01",
+        plan_root=str(reset_root),
+        evidence_mode="replay_weekly",
+    )
+    # Fallback exists but is empty; governed history root has the actual official-like plan.
+    (fallback_root / "2026-02-01").mkdir(parents=True, exist_ok=True)
+    (fallback_root / "2026-02-01" / "trading_plan_default.json").write_text(
+        json.dumps({"signals": []}),
+        encoding="utf-8",
+    )
+    _write_default_plan(reset_root, window_end="2026-02-01")
+
+    import config.unified_config_v2 as uc
+
+    class _BT:
+        commission = 0.0
+        slippage = 0.0
+
+    monkeypatch.setattr(uc, "get_backtest_config", lambda: _BT())
+
+    rep = m.generate_score_return_calibration_report(
+        inputs=m.ScoreReturnCalibrationInputs(
+            offline_eval_history_dir=str(hist_dir),
+            plan_root=str(fallback_root),
+            trader_types=["default"],
+            horizons_days=[5],
+            retention_days=365,
+            min_total_samples=2,
+            min_samples_per_bucket=1,
+            max_age_days=9999,
+        ),
+        write=False,
+        calendar=_FakeCalendar(),
+        data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    inp = rep.get("inputs") if isinstance(rep.get("inputs"), dict) else {}
+    roots = inp.get("plan_root_by_window_end") if isinstance(inp.get("plan_root_by_window_end"), dict) else {}
+    counts = diag.get("plan_root_resolution_counts") if isinstance(diag.get("plan_root_resolution_counts"), dict) else {}
+
+    assert str(diag.get("status")) == "success"
+    assert int(diag.get("n_samples_total") or 0) == 2
+    assert str(roots.get("2026-02-01")).endswith("runtime_data/reset_archives/trading_reset_demo/reports__trader_plans")
+    assert int(counts.get("history_governed_safe") or 0) == 1
+
+
+def test_score_return_calibration_rejects_research_history_plan_root_for_governed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import score_return_calibration_service as m
+
+    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
+    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
+
+    hist_dir = tmp_path / "offline_eval_history"
+    fallback_root = tmp_path / "reports" / "trader_plans"
+    research_root = tmp_path / "runtime_data" / "held_action_replay_sandboxes" / "demo" / "generated_plans"
+    _write_offline_eval_history_stub(
+        hist_dir,
+        window_end="2026-02-01",
+        plan_root=str(research_root),
+        evidence_mode="replay_weekly",
+    )
+    _write_default_plan(research_root, window_end="2026-02-01")
+
+    import config.unified_config_v2 as uc
+
+    class _BT:
+        commission = 0.0
+        slippage = 0.0
+
+    monkeypatch.setattr(uc, "get_backtest_config", lambda: _BT())
+
+    rep = m.generate_score_return_calibration_report(
+        inputs=m.ScoreReturnCalibrationInputs(
+            offline_eval_history_dir=str(hist_dir),
+            plan_root=str(fallback_root),
+            trader_types=["default"],
+            horizons_days=[5],
+            retention_days=365,
+            min_total_samples=1,
+            min_samples_per_bucket=1,
+            max_age_days=9999,
+        ),
+        write=False,
+        calendar=_FakeCalendar(),
+        data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    counts = diag.get("plan_root_resolution_counts") if isinstance(diag.get("plan_root_resolution_counts"), dict) else {}
+
+    assert str(diag.get("status")) == "insufficient_calibration_data"
+    assert int(diag.get("n_samples_total") or 0) == 0
+    assert int(counts.get("missing") or 0) == 1
 
 
 def test_score_return_calibration_fail_closed_when_insufficient(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

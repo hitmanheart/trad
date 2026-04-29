@@ -28,10 +28,10 @@ import pandas as pd
 
 from zservices.governance.version_control import get_git_commit_hash
 
-
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "score_return_calibration_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "score_return_calibration_history"
+GOVERNED_SAFE_EVIDENCE_MODES = {"real_weekly", "replay_weekly"}
 
 
 def _utc_now_iso() -> str:
@@ -93,6 +93,26 @@ def _plan_path_for(*, plan_root: Path, window_end: str, trader_type: str) -> Pat
     if str(trader_type) == "default":
         return plan_root / str(window_end) / "trading_plan_default.json"
     return plan_root / str(window_end) / f"trading_plan_{str(trader_type)}.json"
+
+
+def _norm_path_str(v: Any) -> str:
+    return str(v or "").strip().replace("\\", "/")
+
+
+def _is_official_like_plan_root(v: Any) -> bool:
+    s = _norm_path_str(v).strip("/")
+    if s == "reports/trader_plans":
+        return True
+    return (
+        (s.startswith("runtime_data/reset_archives/") or "/runtime_data/reset_archives/" in s)
+        and s.endswith("/reports__trader_plans")
+    )
+
+
+def _append_unique(xs: list[str], v: Any) -> None:
+    s = _norm_path_str(v)
+    if s and s not in xs:
+        xs.append(s)
 
 
 def _extract_signals(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -357,6 +377,7 @@ def generate_score_return_calibration_report(
     # - backfill scripts MUST write evidence_mode=backfill
     evidence_modes_all: list[str] = []
     window_end_modes_seen: dict[str, set[str]] = {}
+    plan_roots_by_window_governed: dict[str, list[str]] = {}
 
     for p in files:
         d = _parse_day_prefix(p.name)
@@ -373,9 +394,13 @@ def generate_score_return_calibration_report(
             continue
         window_ends_all.append(we)
         md = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-        em = str(md.get("evidence_mode") or "").strip() or "real_weekly"
+        em = str(md.get("evidence_mode") or payload.get("evidence_mode") or "").strip() or "real_weekly"
         evidence_modes_all.append(em)
         window_end_modes_seen.setdefault(we, set()).add(em)
+        plan_root_from_history = _norm_path_str(md.get("plan_root"))
+        if em in GOVERNED_SAFE_EVIDENCE_MODES and _is_official_like_plan_root(plan_root_from_history):
+            plan_roots_by_window_governed.setdefault(str(we), [])
+            _append_unique(plan_roots_by_window_governed[str(we)], plan_root_from_history)
 
     # Keep unique, latest first (window_end is the weekly sample axis).
     window_ends_all = list(dict.fromkeys([str(x) for x in window_ends_all if str(x)]))
@@ -440,7 +465,7 @@ def generate_score_return_calibration_report(
 
     def _has_governed_safe_evidence(we: str) -> bool:
         modes = window_end_modes_seen.get(str(we), set())
-        return ("real_weekly" in modes) or ("replay_weekly" in modes)
+        return bool(modes.intersection(GOVERNED_SAFE_EVIDENCE_MODES))
 
     window_ends_governed_all = [we for we in window_ends_all if _has_governed_safe_evidence(we)]
     recent_governed = list(window_ends_governed_all[:max_windows])
@@ -508,6 +533,12 @@ def generate_score_return_calibration_report(
                 "max_horizon_days": int(max_h),
                 "note_human": "人话：为了让 60 天这类长周期不等现实时间，这里会额外选取一批“足够久远、能算出真实收益”的 window_end；同时保留最近窗口以保证短周期校准的新鲜度。",
             },
+            "plan_root_resolution_policy": {
+                "mode": "prefer_governed_safe_history_plan_root_then_input_fallback",
+                "allowed_history_roots": ["reports/trader_plans", "runtime_data/reset_archives/**/reports__trader_plans"],
+                "fallback_plan_root": str(plan_root).replace("\\", "/"),
+                "research_roots_excluded_from_governed": True,
+            },
         },
         "stale_policy": {
             "max_age_days": int(inp.max_age_days),
@@ -572,14 +603,49 @@ def generate_score_return_calibration_report(
     paper_set = set([str(x) for x in window_ends_paper if str(x)])
     governed_set = set([str(x) for x in window_ends_governed if str(x)])
     window_ends_union = sorted(paper_set.union(governed_set), reverse=True)
+    plan_root_by_window_end: dict[str, str] = {}
+    plan_root_resolution_counts: dict[str, int] = {
+        "history_governed_safe": 0,
+        "input_fallback": 0,
+        "missing": 0,
+    }
+
+    def _load_plan_payload_for_window(*, window_end: str, trader_type: str) -> tuple[dict[str, Any] | None, str | None, str]:
+        candidates: list[str] = []
+        for root_s in plan_roots_by_window_governed.get(str(window_end), []):
+            _append_unique(candidates, root_s)
+        _append_unique(candidates, str(plan_root))
+
+        empty_payload: tuple[dict[str, Any], str, str] | None = None
+        for root_s in candidates:
+            p = _plan_path_for(plan_root=Path(root_s), window_end=str(window_end), trader_type=str(trader_type))
+            payload = _load_json_dict(p)
+            if payload is None:
+                continue
+            source = "history_governed_safe" if root_s in plan_roots_by_window_governed.get(str(window_end), []) else "input_fallback"
+            if _extract_signals(payload):
+                return payload, _norm_path_str(root_s), source
+            if empty_payload is None:
+                empty_payload = (payload, _norm_path_str(root_s), source)
+        if empty_payload is not None:
+            payload, root_s, source = empty_payload
+            return payload, root_s, source
+        return None, None, "missing"
 
     for we in window_ends_union:
         for tr in trader_types:
-            plan_path = _plan_path_for(plan_root=plan_root, window_end=str(we), trader_type=str(tr))
-            payload = _load_json_dict(plan_path)
+            payload, resolved_plan_root, resolution_source = _load_plan_payload_for_window(
+                window_end=str(we),
+                trader_type=str(tr),
+            )
             if payload is None:
                 skipped["missing_plan_file"] += 1
+                plan_root_resolution_counts["missing"] += 1
                 continue
+            if resolved_plan_root:
+                plan_root_by_window_end[str(we)] = str(resolved_plan_root)
+            if resolution_source in plan_root_resolution_counts:
+                plan_root_resolution_counts[str(resolution_source)] += 1
             sigs = _extract_signals(payload)
             if not sigs:
                 continue
@@ -732,6 +798,10 @@ def generate_score_return_calibration_report(
     }
     out["diagnostics"]["paper_n_samples_total"] = int(total_samples_paper)
     out["diagnostics"]["paper_samples_by_horizon"] = dict(sbh_paper)
+    out["inputs"]["plan_root_by_window_end"] = {
+        str(k): str(v) for k, v in sorted(plan_root_by_window_end.items(), reverse=True)
+    }
+    out["diagnostics"]["plan_root_resolution_counts"] = dict(plan_root_resolution_counts)
 
     # Fail-closed rules.
     #

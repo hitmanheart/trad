@@ -226,7 +226,6 @@ def _build_trader_credibility_summary(
         for horizon in horizons:
             row = ((posteriors.get(str(trader_type)) or {}).get(str(horizon)) or {})
             edge = row.get("edge") if isinstance(row.get("edge"), dict) else {}
-            p_win = row.get("p_win") if isinstance(row.get("p_win"), dict) else {}
             n = int(edge.get("n") or 0)
             lcb = _safe_posterior_float(row, "edge", "lcb")
             p_mean = _safe_posterior_float(row, "p_win", "mean")
@@ -356,9 +355,15 @@ def generate_position_sizing_posterior_report(
     window_ends_governed_all = [we for we in window_ends_all if _has_governed_safe_evidence(we)]
     window_ends_governed = window_ends_governed_all[:max_windows]
 
-    # Pick a representative payload for each window_end, per mode.
-    # - governed: prefer real_weekly/replay_weekly
+    # Pick payloads for each window_end, per mode.
+    # - governed: prefer formal-like real_weekly/replay_weekly
     # - paper: allow any, prefer latest
+    #
+    # Important: sample extraction below must pick per result key, not one whole payload
+    # per window. Some governed-safe refreshes only backfill `default__*`, while older
+    # reset archives may contain the four single-trader keys. Whole-payload selection
+    # would let a thin default-only refresh erase existing trader evidence for the
+    # same window_end.
     def _payload_for_window_end(we: str, *, kind: str) -> dict[str, Any] | None:
         cands = by_window_end.get(str(we), [])
         if kind == "governed":
@@ -367,6 +372,21 @@ def generate_position_sizing_posterior_report(
             ]
             return _pick_best_payload_by_mode(candidates=list(formal_cands), prefer_modes=["real_weekly", "replay_weekly"])
         return _pick_best_payload_by_mode(candidates=list(cands), prefer_modes=None)
+
+    def _payload_for_window_end_result_key(we: str, *, kind: str, result_key: str) -> dict[str, Any] | None:
+        cands = by_window_end.get(str(we), [])
+        with_key: list[tuple[Path, dict[str, Any], str]] = []
+        for item in cands:
+            payload = item[1]
+            res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+            if isinstance(res.get(str(result_key)), dict):
+                with_key.append(item)
+        if kind == "governed":
+            with_key = [
+                t for t in with_key if bool((t[1].get("_source_policy") or {}).get("formal_like"))
+            ]
+            return _pick_best_payload_by_mode(candidates=list(with_key), prefer_modes=["real_weekly", "replay_weekly"])
+        return _pick_best_payload_by_mode(candidates=list(with_key), prefer_modes=None)
 
     # Infer trader_types/horizons if not provided.
     horizons = inputs.horizons_days or [5, 20, 60]
@@ -390,13 +410,13 @@ def generate_position_sizing_posterior_report(
     def _collect_samples(window_ends: list[str], *, kind: str) -> dict[str, dict[str, list[float]]]:
         out: dict[str, dict[str, list[float]]] = {t: {str(h): [] for h in horizons} for t in trader_types}
         for we in window_ends:
-            payload = _payload_for_window_end(str(we), kind=kind)
-            if not payload:
-                continue
-            res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
             for t in trader_types:
                 for h in horizons:
                     key = f"{t}__{h}"
+                    payload = _payload_for_window_end_result_key(str(we), kind=kind, result_key=key)
+                    if not payload:
+                        continue
+                    res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
                     entry = res.get(key) if isinstance(res.get(key), dict) else None
                     if not entry:
                         continue
@@ -412,17 +432,18 @@ def generate_position_sizing_posterior_report(
     def _collect_regime_samples(window_ends: list[str], *, kind: str) -> dict[str, dict[str, dict[str, list[float]]]]:
         out: dict[str, dict[str, dict[str, list[float]]]] = {}
         for we in window_ends:
-            payload = _payload_for_window_end(str(we), kind=kind)
-            if not payload:
-                continue
-            regime = _extract_market_regime_label(payload)
-            if not regime:
-                continue
-            res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-            regime_bucket = out.setdefault(str(regime), {t: {str(h): [] for h in horizons} for t in trader_types})
             for t in trader_types:
                 for h in horizons:
-                    entry = res.get(f"{t}__{h}") if isinstance(res.get(f"{t}__{h}"), dict) else None
+                    key = f"{t}__{h}"
+                    payload = _payload_for_window_end_result_key(str(we), kind=kind, result_key=key)
+                    if not payload:
+                        continue
+                    regime = _extract_market_regime_label(payload)
+                    if not regime:
+                        continue
+                    res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+                    regime_bucket = out.setdefault(str(regime), {tt: {str(hh): [] for hh in horizons} for tt in trader_types})
+                    entry = res.get(key) if isinstance(res.get(key), dict) else None
                     if not entry:
                         continue
                     edge = _extract_edge_sample_from_result(entry, edge_definition=str(inputs.edge_definition))

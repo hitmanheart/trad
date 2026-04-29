@@ -641,36 +641,40 @@ def _build_bootstrap_incumbent_registry_path(runtime_dir: Path) -> Path:
     return runtime_dir / "trader_rl_bootstrap_incumbent_registry.json"
 
 
-def _load_incumbent_registry(path: Path) -> dict[str, Any]:
+def _empty_incumbent_registry_payload() -> dict[str, Any]:
+    return {"schema_version": 1, "updated_at_utc": None, "incumbents": {}}
+
+
+def _load_incumbent_registry_payload(path: Path) -> dict[str, Any]:
     payload = _read_json_dict(path)
     if isinstance(payload, dict):
         payload.setdefault("schema_version", 1)
         payload.setdefault("incumbents", {})
         return payload
-    return {"schema_version": 1, "updated_at_utc": None, "incumbents": {}}
+    return _empty_incumbent_registry_payload()
+
+
+def _load_incumbent_registry(path: Path) -> dict[str, Any]:
+    return _load_incumbent_registry_payload(path)
 
 
 def _load_bootstrap_incumbent_registry(path: Path) -> dict[str, Any]:
-    payload = _read_json_dict(path)
-    if isinstance(payload, dict):
-        payload.setdefault("schema_version", 1)
-        payload.setdefault("incumbents", {})
-        return payload
-    return {"schema_version": 1, "updated_at_utc": None, "incumbents": {}}
+    return _load_incumbent_registry_payload(path)
+
+
+def _write_registry_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def _write_incumbent_registry(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _write_registry_json_atomic(path, payload)
 
 
 def _write_bootstrap_incumbent_registry(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _write_registry_json_atomic(path, payload)
 
 
 def _build_incumbent_registry_lock_path(runtime_dir: Path) -> Path:

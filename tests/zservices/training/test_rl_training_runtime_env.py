@@ -136,6 +136,7 @@ def test_seat_portfolio_env_applies_light_holding_count_penalty_and_records_summ
 
 def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypatch) -> None:
     import numpy as np
+
     from strategies.ai_traders import trader_stable as trader_stable_mod
 
     dates = pd.date_range("2025-01-01", periods=80, freq="D")
@@ -1230,8 +1231,8 @@ def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics()
     assert int((take_profit_response or {}).get("de_risking_count") or 0) == 1
     episode_risk_response = episode_metrics.get("risk_response_summary") if isinstance(episode_metrics, dict) else {}
     episode_by_signal_response = episode_risk_response.get("by_signal") if isinstance(episode_risk_response, dict) else {}
-    assert int((((episode_by_signal_response.get("stop_loss") if isinstance(episode_by_signal_response, dict) else {}) or {}).get("seen_count") or 0)) == 1
-    assert int((((episode_by_signal_response.get("take_profit") if isinstance(episode_by_signal_response, dict) else {}) or {}).get("seen_count") or 0)) == 1
+    assert int(((episode_by_signal_response.get("stop_loss") if isinstance(episode_by_signal_response, dict) else {}) or {}).get("seen_count") or 0) == 1
+    assert int(((episode_by_signal_response.get("take_profit") if isinstance(episode_by_signal_response, dict) else {}) or {}).get("seen_count") or 0) == 1
 
 
 def test_seat_portfolio_env_reports_adding_risk_when_buying_under_stop_loss_pressure() -> None:

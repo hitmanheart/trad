@@ -422,3 +422,82 @@ def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
     assert "held_action_replay_sandbox" in (source_policy.get("source_lane_counts") or {})
     assert int(edge_stats.get("n") or 0) == 2
     assert float(edge_stats.get("mean_shrunk") or 0.0) > 0.0
+
+
+def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_without_thinning(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """
+    人话：同一个 window_end 可能先有四个单 trader 的厚样本，后补 default/team 样本。
+    posterior 只能按 `trader__horizon` 补齐，不能让 default-only 新报告顶掉 stable 的旧样本。
+    """
+    from zservices.trading.position_sizing_posterior_service import (
+        PositionSizingPosteriorInputs,
+        generate_position_sizing_posterior_report,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    hist.mkdir(parents=True, exist_ok=True)
+
+    def _entry(trader: str, horizon: int, edge: float) -> dict[str, Any]:
+        return {
+            "trader_type": trader,
+            "horizon": horizon,
+            "candidate": {"metrics": {"success": True, "total_return": 0.10 + float(edge)}},
+            "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+        }
+
+    for day, stable_edge, default_edge in [
+        ("2026-04-01", 0.03, -0.01),
+        ("2026-04-02", 0.04, -0.02),
+    ]:
+        stable_payload = {
+            "generated_at": f"{day}T01:00:00+00:00",
+            "window_end": day,
+            "inputs": {
+                "evidence_mode": "replay_weekly",
+                "plan_root": "runtime_data/reset_archives/trading_reset_demo/reports__trader_plans",
+            },
+            "results": {"stable__20": _entry("stable", 20, stable_edge)},
+        }
+        default_payload = {
+            "generated_at": f"{day}T02:00:00+00:00",
+            "window_end": day,
+            "inputs": {
+                "evidence_mode": "replay_weekly",
+                "plan_root": "runtime_data/reset_archives/trading_reset_demo/reports__trader_plans",
+            },
+            "results": {"default__20": _entry("default", 20, default_edge)},
+        }
+        (hist / f"{day}_stable_trading_plan_offline_eval.json").write_text(
+            json.dumps(stable_payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (hist / f"{day}_default_later_trading_plan_offline_eval.json").write_text(
+            json.dumps(default_payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    out = generate_position_sizing_posterior_report(
+        inputs=PositionSizingPosteriorInputs(
+            offline_eval_history_dir=hist.as_posix(),
+            max_windows=8,
+            retention_days=30,
+            horizons_days=[20],
+            trader_types=["default", "stable"],
+            min_windows_per_trader=2,
+            max_age_days=60,
+        ),
+        write=False,
+    )
+
+    governed = out["governed"]
+    default_n = governed["posteriors"]["default"]["20"]["edge"]["n"]
+    stable_n = governed["posteriors"]["stable"]["20"]["edge"]["n"]
+
+    assert int(default_n) == 2
+    assert int(stable_n) == 2
+    assert out["diagnostics"]["ready_for_governed_enforce"] is True
+    assert out["diagnostics"]["traders_ready_count"] == 2

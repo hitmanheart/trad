@@ -6,6 +6,22 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+from typing import Any
+
+
+def _load_generate_module_function_variants(name: str) -> list[Any]:
+    path = Path("zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    variants: list[Any] = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    ]
+    variants.sort(key=lambda node: int(node.lineno))
+    return variants
+
 
 def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -> None:
     values = {
@@ -187,3 +203,57 @@ def test_trading_plan_generation_config_reads_legacy_step_c_shadow_key_as_compat
     cfg = _try_build_trading_plan_generation_config_from_ssot()
 
     assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "selection_scores_raw"
+
+
+def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior(monkeypatch) -> None:
+    get_cfg_variants = _load_generate_module_function_variants("_get_cfg")
+    get_cfg2_variants = _load_generate_module_function_variants("_get_cfg2")
+    unified_variants = _load_generate_module_function_variants("_get_runtime_trading_plan_generation_config")
+
+    assert get_cfg_variants == []
+    assert get_cfg2_variants == []
+    assert len(unified_variants) == 1
+
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_generate
+
+    def _fake_get_config_value(key_path: str, default: Any = None) -> Any:
+        values = {
+            "position_sizing.mode_requested": "direct_position_mode",
+            "trading_plan_generation.position_sizing.mode_requested": "prefixed_position_mode",
+            "trading_plan_generation.position_sizing.apply_mode_requested": "prefixed_position_apply",
+            "exit_policy.apply_mode_requested": "direct_exit_mode",
+            "trading_plan_generation.exit_policy.apply_mode_requested": "prefixed_exit_mode",
+            "trading_plan_generation.exit_policy.horizon_days": 21,
+        }
+        return values.get(str(key_path), default)
+
+    monkeypatch.setattr("config.unified_config_v2.get_config_value", _fake_get_config_value)
+    func = trading_plan_generation_service_generate._get_runtime_trading_plan_generation_config
+
+    monkeypatch.setenv("TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED", "auto")
+    monkeypatch.setenv("TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED", "shadow")
+    assert func("position_sizing.mode_requested", "off") == "auto"
+    assert func("position_sizing.apply_mode_requested", "enforce") == "shadow"
+
+    monkeypatch.delenv("TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED", raising=False)
+    monkeypatch.delenv("TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED", raising=False)
+    assert func("position_sizing.mode_requested", "off") == "direct_position_mode"
+    assert func("position_sizing.apply_mode_requested", "enforce") == "prefixed_position_apply"
+    assert func("position_sizing.unknown", "fallback") == "fallback"
+
+    monkeypatch.setenv("TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED", "enforce")
+    monkeypatch.setenv("TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS", "13")
+    monkeypatch.setenv("TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK", "0")
+    monkeypatch.setenv("TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH", "runtime_data/custom_exit_policy.json")
+    assert func("exit_policy.apply_mode_requested", "shadow") == "enforce"
+    assert func("exit_policy.horizon_days", 5) == 13
+    assert func("exit_policy.require_ack", True) is False
+    assert func("exit_policy.calibration_path", None) == "runtime_data/custom_exit_policy.json"
+
+    monkeypatch.delenv("TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED", raising=False)
+    monkeypatch.delenv("TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS", raising=False)
+    monkeypatch.delenv("TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK", raising=False)
+    monkeypatch.delenv("TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH", raising=False)
+    assert func("exit_policy.apply_mode_requested", "shadow") == "direct_exit_mode"
+    assert func("exit_policy.horizon_days", 5) == 21
+    assert func("exit_policy.unknown", "fallback") == "fallback"

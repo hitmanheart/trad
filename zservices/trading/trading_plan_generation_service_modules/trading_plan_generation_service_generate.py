@@ -5,10 +5,11 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
@@ -38,6 +39,42 @@ def _plan_inputs() -> Any:
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _get_runtime_trading_plan_generation_config(key_path: str, default: Any) -> Any:
+    # Env overrides stay verification-friendly and do not persist SSOT.
+    kp = str(key_path or "").strip()
+    if kp == "position_sizing.mode_requested":
+        v = os.getenv("TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED")
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+    if kp == "position_sizing.apply_mode_requested":
+        v = os.getenv("TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED")
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+    if kp == "exit_policy.apply_mode_requested":
+        v = os.getenv("TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED")
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+    if kp == "exit_policy.horizon_days":
+        v = os.getenv("TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS")
+        if v is not None and str(v).strip() != "":
+            return int(v)
+    if kp == "exit_policy.require_ack":
+        v = os.getenv("TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK")
+        if v is not None and str(v).strip() != "":
+            return bool(int(str(v)))
+    if kp == "exit_policy.calibration_path":
+        v = os.getenv("TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH")
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+
+    from config.unified_config_v2 import get_config_value
+
+    v = get_config_value(key_path, None)
+    if v is not None:
+        return v
+    return get_config_value(f"trading_plan_generation.{key_path}", default)
 
 
 def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
@@ -1772,31 +1809,18 @@ def generate_trading_plan_for_date(
 
                     # Phase 0: PositionSizer（仓位上限层）
                     try:
-                        import os
-
-                        from config.unified_config_v2 import get_config_value
-
-                        def _get_cfg(key_path: str, default: Any) -> Any:
-                            # Env overrides (verification-friendly; does NOT persist SSOT).
-                            # - TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED=off|kelly_cap_only|bayes_kelly|auto
-                            # - TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED=shadow|enforce
-                            kp = str(key_path or "").strip()
-                            if kp == "position_sizing.mode_requested":
-                                v = os.getenv("TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED")
-                                if v is not None and str(v).strip() != "":
-                                    return str(v).strip()
-                            if kp == "position_sizing.apply_mode_requested":
-                                v = os.getenv("TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED")
-                                if v is not None and str(v).strip() != "":
-                                    return str(v).strip()
-
-                            v = get_config_value(key_path, None)
-                            if v is not None:
-                                return v
-                            return get_config_value(f"trading_plan_generation.{key_path}", default)
-
-                        ps_mode_req = str(_get_cfg("position_sizing.mode_requested", "kelly_cap_only") or "").strip()
-                        ps_apply_req = str(_get_cfg("position_sizing.apply_mode_requested", "enforce") or "").strip()
+                        ps_mode_req = str(
+                            _get_runtime_trading_plan_generation_config(
+                                "position_sizing.mode_requested", "kelly_cap_only"
+                            )
+                            or ""
+                        ).strip()
+                        ps_apply_req = str(
+                            _get_runtime_trading_plan_generation_config(
+                                "position_sizing.apply_mode_requested", "enforce"
+                            )
+                            or ""
+                        ).strip()
                     except Exception:
                         ps_mode_req = "off"
                         ps_apply_req = "shadow"
@@ -1858,38 +1882,21 @@ def generate_trading_plan_for_date(
                     # Phase 1: ExitPolicy（卖出/减仓证据；cap-down only）
                     try:
                         try:
-                            import os
-
-                            from config.unified_config_v2 import get_config_value
-
-                            def _get_cfg2(key_path: str, default: Any) -> Any:
-                                kp = str(key_path or "").strip()
-                                if kp == "exit_policy.apply_mode_requested":
-                                    v = os.getenv("TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED")
-                                    if v is not None and str(v).strip() != "":
-                                        return str(v).strip()
-                                if kp == "exit_policy.horizon_days":
-                                    v = os.getenv("TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS")
-                                    if v is not None and str(v).strip() != "":
-                                        return int(v)
-                                if kp == "exit_policy.require_ack":
-                                    v = os.getenv("TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK")
-                                    if v is not None and str(v).strip() != "":
-                                        return bool(int(str(v)))
-                                if kp == "exit_policy.calibration_path":
-                                    v = os.getenv("TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH")
-                                    if v is not None and str(v).strip() != "":
-                                        return str(v).strip()
-
-                                v = get_config_value(key_path, None)
-                                if v is not None:
-                                    return v
-                                return get_config_value(f"trading_plan_generation.{key_path}", default)
-
-                            ep_apply_req = str(_get_cfg2("exit_policy.apply_mode_requested", "enforce") or "").strip()
-                            ep_horizon = int(_get_cfg2("exit_policy.horizon_days", 5) or 5)
-                            ep_require_ack = bool(_get_cfg2("exit_policy.require_ack", True))
-                            ep_calib_path = _get_cfg2("exit_policy.calibration_path", None)
+                            ep_apply_req = str(
+                                _get_runtime_trading_plan_generation_config(
+                                    "exit_policy.apply_mode_requested", "enforce"
+                                )
+                                or ""
+                            ).strip()
+                            ep_horizon = int(
+                                _get_runtime_trading_plan_generation_config("exit_policy.horizon_days", 5) or 5
+                            )
+                            ep_require_ack = bool(
+                                _get_runtime_trading_plan_generation_config("exit_policy.require_ack", True)
+                            )
+                            ep_calib_path = _get_runtime_trading_plan_generation_config(
+                                "exit_policy.calibration_path", None
+                            )
                             ep_calib_path = str(ep_calib_path).strip() if ep_calib_path is not None else ""
                         except Exception:
                             ep_apply_req = "shadow"
@@ -2159,31 +2166,18 @@ def generate_trading_plan_for_date(
                     if str(tr_type) == "default":
                         # Phase 0: PositionSizer（仓位上限层）
                         try:
-                            import os
-
-                            from config.unified_config_v2 import get_config_value
-
-                            def _get_cfg(key_path: str, default: Any) -> Any:
-                                # Env overrides (verification-friendly; does NOT persist SSOT).
-                                # - TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED=off|kelly_cap_only|bayes_kelly|auto
-                                # - TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED=shadow|enforce
-                                kp = str(key_path or "").strip()
-                                if kp == "position_sizing.mode_requested":
-                                    v = os.getenv("TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED")
-                                    if v is not None and str(v).strip() != "":
-                                        return str(v).strip()
-                                if kp == "position_sizing.apply_mode_requested":
-                                    v = os.getenv("TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED")
-                                    if v is not None and str(v).strip() != "":
-                                        return str(v).strip()
-
-                                v = get_config_value(key_path, None)
-                                if v is not None:
-                                    return v
-                                return get_config_value(f"trading_plan_generation.{key_path}", default)
-
-                            ps_mode_req = str(_get_cfg("position_sizing.mode_requested", "kelly_cap_only") or "").strip()
-                            ps_apply_req = str(_get_cfg("position_sizing.apply_mode_requested", "enforce") or "").strip()
+                            ps_mode_req = str(
+                                _get_runtime_trading_plan_generation_config(
+                                    "position_sizing.mode_requested", "kelly_cap_only"
+                                )
+                                or ""
+                            ).strip()
+                            ps_apply_req = str(
+                                _get_runtime_trading_plan_generation_config(
+                                    "position_sizing.apply_mode_requested", "enforce"
+                                )
+                                or ""
+                            ).strip()
                         except Exception:
                             ps_mode_req = "off"
                             ps_apply_req = "shadow"
@@ -2244,38 +2238,21 @@ def generate_trading_plan_for_date(
                         # Phase 1: ExitPolicy（卖出/减仓证据；cap-down only）
                         try:
                             try:
-                                import os
-
-                                from config.unified_config_v2 import get_config_value
-
-                                def _get_cfg2(key_path: str, default: Any) -> Any:
-                                    kp = str(key_path or "").strip()
-                                    if kp == "exit_policy.apply_mode_requested":
-                                        v = os.getenv("TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED")
-                                        if v is not None and str(v).strip() != "":
-                                            return str(v).strip()
-                                    if kp == "exit_policy.horizon_days":
-                                        v = os.getenv("TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS")
-                                        if v is not None and str(v).strip() != "":
-                                            return int(v)
-                                    if kp == "exit_policy.require_ack":
-                                        v = os.getenv("TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK")
-                                        if v is not None and str(v).strip() != "":
-                                            return bool(int(str(v)))
-                                    if kp == "exit_policy.calibration_path":
-                                        v = os.getenv("TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH")
-                                        if v is not None and str(v).strip() != "":
-                                            return str(v).strip()
-
-                                    v = get_config_value(key_path, None)
-                                    if v is not None:
-                                        return v
-                                    return get_config_value(f"trading_plan_generation.{key_path}", default)
-
-                                ep_apply_req = str(_get_cfg2("exit_policy.apply_mode_requested", "enforce") or "").strip()
-                                ep_horizon = int(_get_cfg2("exit_policy.horizon_days", 5) or 5)
-                                ep_require_ack = bool(_get_cfg2("exit_policy.require_ack", True))
-                                ep_calib_path = _get_cfg2("exit_policy.calibration_path", None)
+                                ep_apply_req = str(
+                                    _get_runtime_trading_plan_generation_config(
+                                        "exit_policy.apply_mode_requested", "enforce"
+                                    )
+                                    or ""
+                                ).strip()
+                                ep_horizon = int(
+                                    _get_runtime_trading_plan_generation_config("exit_policy.horizon_days", 5) or 5
+                                )
+                                ep_require_ack = bool(
+                                    _get_runtime_trading_plan_generation_config("exit_policy.require_ack", True)
+                                )
+                                ep_calib_path = _get_runtime_trading_plan_generation_config(
+                                    "exit_policy.calibration_path", None
+                                )
                                 ep_calib_path = str(ep_calib_path).strip() if ep_calib_path is not None else ""
                             except Exception:
                                 ep_apply_req = "shadow"
