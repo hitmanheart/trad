@@ -535,7 +535,14 @@ def test_build_held_action_h3_stage_completion_marks_readonly_scaffold_done() ->
             "shared_feature_count": 3,
             "feature_scope_mode": "shared_held_factors_plus_trader_specific_features",
             "global_blockers": ["formal_h3_disabled_by_contract", "h3_compare_not_ready"],
-        },
+                "responsibility_handoff_admission_review": {
+                    "status": "ready_for_responsibility_handoff_contract_review_not_formal_apply",
+                    "formal_apply_allowed": False,
+                    "formal_apply_precheck_minimal_checklist": {
+                        "formal_apply_allowed_after_checklist": False,
+                    },
+                },
+            },
         held_quality_for_team_gate_shadow={
             "status": "shadow_ready",
             "current_stage": "h3_team_gate_held_shadow",
@@ -560,6 +567,12 @@ def test_build_held_action_h3_stage_completion_marks_readonly_scaffold_done() ->
     assert out["step_statuses"]["step5_formal_h3_request"] == "frozen_pending_h3_compare_and_capital_behavior_gate"
     assert out["global_h3_enable_allowed"] is False
     assert out["formal_apply_allowed"] is False
+    assert out["responsibility_handoff_admission_review"]["status"] == (
+        "ready_for_responsibility_handoff_contract_review_not_formal_apply"
+    )
+    assert out["responsibility_handoff_admission_review"]["formal_apply_precheck_minimal_checklist"][
+        "formal_apply_allowed_after_checklist"
+    ] is False
     assert out["team_gate_formal_weight_allowed"] is False
     assert out["rl_mainline_feedback_allowed"] is False
     assert out["blockers"] == []
@@ -616,6 +629,14 @@ def test_build_responsibility_layer_1_completion_keeps_money_claim_strict() -> N
     assert {
         row["field"] for row in io_audit["rl_outputs_to_review_before_next_reduction"]
     } == {"confidence", "raw_strength", "effective_selection_score", "target_position"}
+    closure = io_audit["field_closure_review"]
+    assert closure["status"] == "layer_1_no_additional_runtime_input_removal_now"
+    assert "selection_scores_raw_removed_from_rl_runtime_input_signal_trace_preserved" in closure["already_landed"]
+    assert closure["candidate_inputs_for_removal"] == []
+    assert closure["still_retained"][0]["field"] == "effective_scores"
+    assert closure["still_retained"][0]["deletion_allowed"] is False
+    assert closure["formal_behavior_change_allowed"] is False
+    assert "ranked_symbols_can_be_deleted_after_selection_scores_raw_cleanup" in closure["must_not_read_as"]
     assert "selector_strength_can_change_target_position" in io_audit["must_not_read_as"]
 
 
@@ -1479,6 +1500,14 @@ def test_build_responsibility_layer_3_completion_splits_readonly_review_from_str
         "posterior_shrink",
         "capital_scale_hint",
     }
+    guard = io_audit["posterior_feedback_guard_review"]
+    assert guard["status"] == "posterior_outputs_downstream_only_no_rl_runtime_input_reduction"
+    assert "posterior_scale" in guard["downstream_only_fields"]
+    assert guard["rl_inputs_removed_by_layer_3"] == []
+    assert "portfolio_context.seat_state_snapshot" in guard["rl_inputs_retained_after_review"]
+    assert "capital_scale_hint" in guard["forbidden_feedback_to_rl"]
+    assert guard["candidate_inputs_for_removal"] == []
+    assert guard["formal_behavior_change_allowed"] is False
     assert "posterior_outputs_can_feedback_to_rl" in io_audit["must_not_read_as"]
 
 
@@ -1638,9 +1667,19 @@ def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_rea
     assert "held_reasoning_snapshot" in retained_review["current_degradable_explanation_only"]
     held_boundary = retained_review["held_mainline_io_boundary_review"]
     assert held_boundary["status"] == "rl_retains_held_mainline_until_h3_or_successor_formal_handoff"
+    assert held_boundary["consumer_audit_status"] == "formal_consumers_found_keep_fields_until_h3_handoff_plan"
     assert "held_add" in held_boundary["current_rl_owned_held_action_family"]
     assert "target_position" in held_boundary["compat_signal_fields_not_final_decision"]
     assert "held_action_same_direction_assist" in held_boundary["already_downgraded_explanation_fields"]
+    consumer_audit = held_boundary["consumer_audit"]
+    assert consumer_audit["status"] == "completed_minimal_static_audit_keep_fields"
+    assert "trading_plan_generation_service_order_builder" in consumer_audit["field_groups"]["target_position"]["formal_consumers"]
+    assert "held_action_shadow_training_service" in consumer_audit["field_groups"]["action_hint"]["formal_consumers"]
+    assert "team_seat_budget_and_evidence_snapshots" in consumer_audit["field_groups"]["seat_action_mode"]["formal_consumers"]
+    assert consumer_audit["field_groups"]["held_action_family"]["current_decision"] == (
+        "keep_rl_output_until_h3_or_successor_contract_signed_out"
+    )
+    assert consumer_audit["field_rename_or_deletion_allowed_now"] is False
     assert held_boundary["current_output_stop_or_rename_allowed"] is False
     assert "held_action_family_can_stop_rl_output_now" in held_boundary["must_not_read_as"]
     assert output_contract["future_degradable_outputs"] == []
@@ -1705,6 +1744,13 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         responsibility_layer_1_completion={
             "status": "complete_readonly_selector_responsibility_strict_money_split",
             "apply_path": "bounded_responsibility_transfer",
+            "rl_io_migration_audit": {
+                "status": "field_level_review_ready_no_additional_deletion",
+                "field_closure_review": {
+                    "status": "layer_1_no_additional_runtime_input_removal_now",
+                    "candidate_inputs_for_removal": [],
+                },
+            },
             "blockers": [],
         },
         responsibility_layer_2_completion={
@@ -1727,6 +1773,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
             "rl_io_migration_audit": {
                 "status": "field_level_review_required_after_responsibility_handoff",
                 "rule": "responsibility_handoff_does_not_imply_immediate_field_deletion",
+                "posterior_feedback_guard_review": {
+                    "status": "posterior_outputs_downstream_only_no_rl_runtime_input_reduction",
+                    "candidate_inputs_for_removal": [],
+                },
             },
             "blockers": [],
         },
@@ -1750,6 +1800,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
                     "current_degradable_outputs": [],
                     "held_mainline_io_boundary_review": {
                         "status": "rl_retains_held_mainline_until_h3_or_successor_formal_handoff",
+                        "consumer_audit": {
+                            "status": "completed_minimal_static_audit_keep_fields",
+                            "field_rename_or_deletion_allowed_now": False,
+                        },
                         "current_rl_owned_held_action_family": [
                             "held_keep",
                             "held_reduce",
@@ -1915,6 +1969,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "layer_4_team_gate_trader_weight_coordination" in io_policy["applies_to_layers"]
     assert "unchanged_field_means_responsibility_not_migrated" in io_policy["must_not_read_as"]
     progress = out["rl_responsibility_migration_progress_summary"]
+    assert progress["layer_1_selector_handoff"]["field_closure_review"]["status"] == (
+        "layer_1_no_additional_runtime_input_removal_now"
+    )
     assert progress["layer_4_team_gate_handoff"]["rl_io_audit_status"] == (
         "field_level_review_ready_team_gate_downstream_only"
     )
@@ -1935,6 +1992,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert serving_review["still_retained_or_frozen_inputs"][0]["field"] == "effective_scores"
     held_boundary = progress["layer_5_rl_retention_boundary"]["held_mainline_io_boundary_review"]
     assert held_boundary["status"] == "rl_retains_held_mainline_until_h3_or_successor_formal_handoff"
+    assert held_boundary["consumer_audit"]["status"] == "completed_minimal_static_audit_keep_fields"
     assert held_boundary["current_output_stop_or_rename_allowed"] is False
     assert progress["remaining_rl_burden_gap_summary"]["rl_mainline_burden_reduction_complete"] is False
     assert progress["strength_explanation_downgrade_review"]["status"] == (
@@ -1954,6 +2012,15 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert current_state["held_mainline_io_boundary_status"] == (
         "rl_retains_held_mainline_until_h3_or_successor_formal_handoff"
+    )
+    assert current_state["held_mainline_consumer_audit_status"] == (
+        "completed_minimal_static_audit_keep_fields"
+    )
+    assert current_state["layer_1_field_closure_review_status"] == (
+        "layer_1_no_additional_runtime_input_removal_now"
+    )
+    assert current_state["layer_3_posterior_feedback_guard_status"] == (
+        "posterior_outputs_downstream_only_no_rl_runtime_input_reduction"
     )
     assert current_state["h3_contract_card_status"] == "ready_minimal_card_complete_but_formal_apply_frozen"
     assert current_state["real_rl_mainline_burden_reduction_complete"] is False
@@ -2069,7 +2136,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     progress = out["rl_responsibility_migration_progress_summary"]
     assert progress["status"] == "ready_for_next_readonly_review"
     assert progress["layer_1_selector_handoff"]["formal_money_or_registry_change_allowed"] is False
-    assert progress["layer_1_selector_handoff"]["rl_io_audit_status"] == ""
+    assert progress["layer_1_selector_handoff"]["rl_io_audit_status"] == (
+        "field_level_review_ready_no_additional_deletion"
+    )
     assert progress["layer_2_style_held_handoff"]["h3_independent_override_allowed"] is False
     assert progress["layer_3_posterior_handoff"]["status"] == (
         "readonly_posterior_handoff_complete_enforce_split"
@@ -2077,6 +2146,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert progress["layer_3_posterior_handoff"]["posterior_step_c_review_ready"] is True
     assert progress["layer_3_posterior_handoff"]["formal_position_sizing_enforce_allowed"] is False
     assert progress["layer_3_posterior_handoff"]["ready_for_governed_enforce"] is False
+    assert progress["layer_3_posterior_handoff"]["posterior_feedback_guard_review"]["status"] == (
+        "posterior_outputs_downstream_only_no_rl_runtime_input_reduction"
+    )
     assert "unbounded_position_sizing_release" in progress["layer_3_posterior_handoff"]["must_not_read_as"]
     assert (
         "formal_position_sizing_enforce_allowed"
@@ -2277,6 +2349,123 @@ def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(t
     assert h3_gap_audit["formal_apply_allowed_after_audit"] is False
     assert h3_gap_audit["money_gate_hard_block"] is False
     assert h3_gap_audit["static_contract_applied"] is True
+    admission = h3["responsibility_handoff_admission_review"]
+    assert admission["status"] == "ready_for_responsibility_handoff_contract_review_not_formal_apply"
+    assert admission["review_scope"] == "held_keep_reduce_exit_add_responsibility_handoff_admission_only"
+    assert admission["responsibility_handoff_admission_allowed"] is True
+    assert admission["formal_apply_allowed"] is False
+    assert admission["money_gate_role"] == (
+        "advisory_only_clear_new_damage_check_not_profit_improvement_requirement"
+    )
+    assert "each_migration_more_profitable" in admission["does_not_require"]
+    assert "manual_capital_behavior_signout" in admission["still_required_before_formal_apply"]
+    precheck = admission["formal_apply_precheck_minimal_checklist"]
+    assert precheck["status"] == "blocked_before_formal_apply_minimal_items_open"
+    assert precheck["checklist_scope"] == "formal_h3_held_main_decision_apply_only"
+    assert [row["item"] for row in precheck["required_items"]] == [
+        "h3_isolation_compare_for_declared_behavior_delta_scope",
+        "manual_capital_behavior_signout",
+        "orders_positions_target_position_action_hint_scope_signed_out",
+        "disable_or_manual_backup_restore_path_confirmed",
+        "no_h3_attributable_clear_new_damage",
+    ]
+    assert {row["profit_improvement_required"] for row in precheck["required_items"]} == {False}
+    assert precheck["all_required_items_closed"] is False
+    assert precheck["formal_apply_allowed_after_checklist"] is False
+    assert precheck["closure_source_plan"]["status"] == "source_paths_declared_no_new_readboard_or_long_compare"
+    assert precheck["closure_source_plan"]["added_process_cost"] == (
+        "none_new_fields_only_inside_existing_h3_readiness_card"
+    )
+    assert "reuse_existing_h3_readiness" in precheck["closure_source_plan"]["replacement_for_new_process"]
+    assert (
+        precheck["closure_source_plan"]["items"]["no_h3_attributable_clear_new_damage"]["must_not_require"]
+        == "each_migration_more_profitable"
+    )
+    assert precheck["required_items"][0]["closure_source"]["source_type"] == "existing_or_cached_compare"
+    isolation_review = admission["h3_isolation_compare_scope_review"]
+    assert isolation_review["status"] == "isolation_compare_scope_declared_pending_cached_or_fixture_evidence"
+    assert isolation_review["compare_required_before_formal_apply"] is True
+    assert isolation_review["long_compare_required_now"] is False
+    assert isolation_review["new_readboard_required"] is False
+    assert "existing_plan_level_fixture" in isolation_review["preferred_evidence_sources"]
+    assert "future_held_keep_reduce_exit_add_owner_when_manually_signed_out" in (
+        isolation_review["allowed_delta_scope"]
+    )
+    assert "orders_without_manual_scope_signout" in isolation_review["forbidden_delta_scope"]
+    assert "rl_feedback_policy_remains_forbid_direct_feedback" in isolation_review["acceptance_checks"]
+    assert isolation_review["profit_improvement_required_to_close"] is False
+    assert isolation_review["all_windows_improve_required_to_close"] is False
+    assert isolation_review["formal_apply_allowed_after_review"] is False
+    assert "long_compare_authorized" in isolation_review["must_not_read_as"]
+    isolation_item = precheck["required_items"][0]
+    assert isolation_item["h3_isolation_compare_scope_review"]["status"] == (
+        "isolation_compare_scope_declared_pending_cached_or_fixture_evidence"
+    )
+    assert isolation_item["closure_source"]["isolation_compare_scope_review_status"] == (
+        "isolation_compare_scope_declared_pending_cached_or_fixture_evidence"
+    )
+    manual_signout_review = admission["manual_capital_behavior_signout_review"]
+    assert manual_signout_review["status"] == (
+        "manual_signout_scope_declared_pending_human_ack_not_formal_apply"
+    )
+    assert manual_signout_review["signout_record_required_before_close"] is True
+    assert manual_signout_review["signout_record_field"] == "manual_capital_behavior_signout_record"
+    assert "h3_handoff_scope_is_held_keep_reduce_exit_add_only" in manual_signout_review["must_confirm"]
+    assert "team_gate_formal_weight_change" in manual_signout_review["must_confirm_not"]
+    assert "backup_restore_signout_review" in manual_signout_review["acceptable_evidence_sources"]
+    assert manual_signout_review["profit_improvement_required_to_close"] is False
+    assert manual_signout_review["all_windows_improve_required_to_close"] is False
+    assert manual_signout_review["formal_apply_allowed_after_review"] is False
+    assert "manual_signout_already_completed" in manual_signout_review["must_not_read_as"]
+    manual_item = precheck["required_items"][1]
+    assert manual_item["manual_capital_behavior_signout_review"]["status"] == (
+        "manual_signout_scope_declared_pending_human_ack_not_formal_apply"
+    )
+    assert manual_item["closure_source"]["manual_signout_review_status"] == (
+        "manual_signout_scope_declared_pending_human_ack_not_formal_apply"
+    )
+    scope_review = admission["order_position_scope_signout_review"]
+    assert scope_review["status"] == "scope_declared_pending_manual_signout_not_formal_apply"
+    assert scope_review["h3_current_phase"]["orders_change_allowed"] is False
+    assert scope_review["h3_current_phase"]["positions_change_allowed"] is False
+    assert scope_review["h3_current_phase"]["target_position_change_allowed"] is False
+    assert scope_review["h3_current_phase"]["action_hint_change_allowed"] is False
+    assert scope_review["manual_signout_required_to_close"] is True
+    assert scope_review["profit_improvement_required_to_close"] is False
+    assert "orders" in scope_review["future_h3_apply_delta_policy"]["requires_explicit_separate_signout"]
+    assert "rl_reward" in scope_review["future_h3_apply_delta_policy"]["must_remain_forbidden_without_new_contract"]
+    assert scope_review["field_scope"]["target_position"]["h3_current_decision"] == "no_change"
+    scope_item = precheck["required_items"][2]
+    assert scope_item["order_position_scope_signout_review"]["status"] == (
+        "scope_declared_pending_manual_signout_not_formal_apply"
+    )
+    assert scope_item["closure_source"]["scope_review_status"] == (
+        "scope_declared_pending_manual_signout_not_formal_apply"
+    )
+    backup_review = admission["backup_restore_signout_review"]
+    assert backup_review["status"] == "backup_restore_path_declared_pending_backup_path_before_formal_apply"
+    assert backup_review["backup_path_required_before_close"] is True
+    assert backup_review["backup_path_field"] == "manual_backup_path"
+    assert "tools/create_backup_v2.py --mode code --auto --include-key-models" in (
+        backup_review["required_command_before_formal_apply"]
+    )
+    assert "manual_capital_behavior_signout" in backup_review["acceptable_when"]
+    assert "unattended_auto_switch_requested" in backup_review["rollback_drill_needed_only_if"]
+    assert "complex_rollback_drill" in backup_review["does_not_require"]
+    assert backup_review["formal_apply_allowed_after_review"] is False
+    assert "backup_already_created_for_h3_apply" in backup_review["must_not_read_as"]
+    backup_item = precheck["required_items"][3]
+    assert backup_item["backup_restore_signout_review"]["status"] == (
+        "backup_restore_path_declared_pending_backup_path_before_formal_apply"
+    )
+    assert backup_item["closure_source"]["backup_restore_review_status"] == (
+        "backup_restore_path_declared_pending_backup_path_before_formal_apply"
+    )
+    assert precheck["required_items"][3]["closure_source"]["preferred_source"] == (
+        "tools/create_backup_v2.py --mode code --auto --include-key-models"
+    )
+    assert "profit_improvement_hard_gate" in precheck["must_not_read_as"]
+    assert "h3_formal_apply_allowed" in admission["must_not_read_as"]
     static_contract = h3["minimal_responsibility_handoff_static_contract"]
     assert static_contract["owner_module"].endswith("held_action_h3_independent_override_readiness_service.py")
     assert static_contract["handoff_scope"] == "future_h3_held_main_action_responsibility_handoff"
@@ -2323,6 +2512,9 @@ def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(t
     assert h3_completion["status"] == "complete_readonly_h3_research_scaffold_formal_override_frozen"
     assert h3_completion["formal_apply_allowed"] is False
     assert h3_completion["rl_mainline_feedback_allowed"] is False
+    assert h3_completion["responsibility_handoff_admission_review"]["status"] == (
+        "ready_for_responsibility_handoff_contract_review_not_formal_apply"
+    )
     assert sources["held_quality_for_team_gate_shadow"].endswith(
         "runtime_data/tmp/held_quality_for_team_gate_shadow_last.json"
     )

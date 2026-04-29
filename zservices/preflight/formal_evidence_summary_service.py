@@ -2372,6 +2372,37 @@ def build_responsibility_layer_1_completion_summary(
                 "reason": "must_not_be_read_as_selector_or_rl_final_decision",
             },
         ],
+        "field_closure_review": {
+            "status": "layer_1_no_additional_runtime_input_removal_now",
+            "already_landed": [
+                "selection_scores_raw_removed_from_rl_runtime_input_signal_trace_preserved",
+                "confidence_raw_strength_effective_selection_score_strength_responsibility_downgraded_fields_retained",
+            ],
+            "still_retained": [
+                {
+                    "field": "effective_scores",
+                    "reason": "formal_rl_serving_input_and_fallback_after_rank_based_strength_wiring",
+                    "deletion_allowed": False,
+                },
+                {
+                    "field": "ranked_symbols",
+                    "reason": "candidate_order_context_and_rank_based_derivation_context_still_blocked_readonly",
+                    "deletion_allowed": False,
+                },
+            ],
+            "candidate_inputs_for_removal": [],
+            "next_before_any_additional_reduction": [
+                "consumer_audit_for_effective_scores_and_ranked_symbols",
+                "plan_level_no_delta_fixture_for_orders_positions_target_position_action_hint",
+                "manual_signout_if_runtime_input_or_formal_behavior_changes",
+            ],
+            "formal_behavior_change_allowed": False,
+            "must_not_read_as": [
+                "effective_scores_can_be_deleted_after_strength_wiring",
+                "ranked_symbols_can_be_deleted_after_selection_scores_raw_cleanup",
+                "selector_handoff_unblocks_order_or_position_changes",
+            ],
+        },
         "must_not_read_as": [
             "effective_scores_can_be_deleted",
             "ranked_symbols_can_be_deleted",
@@ -3185,6 +3216,11 @@ def build_held_action_h3_stage_completion_summary(
         and not bool(h3_readiness.get("default_rl_feedback_allowed"))
         and not bool(held_quality.get("default_rl_feedback_allowed"))
     )
+    h3_responsibility_handoff_admission = (
+        h3_readiness.get("responsibility_handoff_admission_review")
+        if isinstance(h3_readiness.get("responsibility_handoff_admission_review"), dict)
+        else {}
+    )
 
     blockers: list[str] = []
     if not layer2_ready:
@@ -3239,6 +3275,7 @@ def build_held_action_h3_stage_completion_summary(
             )
             if str(item or "").strip()
         ],
+        "responsibility_handoff_admission_review": dict(h3_responsibility_handoff_admission),
         "behavior_delta_scope": (
             "readonly_h3_research_readiness_and_team_gate_held_shadow_only;"
             "no_formal_held_override_no_team_gate_weight_change_no_rl_mainline_feedback"
@@ -3377,6 +3414,39 @@ def build_responsibility_layer_3_completion_summary(
                 "reason": "final_capital_scale_hint_is_downstream_decision_not_rl_learning_target",
             },
         ],
+        "posterior_feedback_guard_review": {
+            "status": "posterior_outputs_downstream_only_no_rl_runtime_input_reduction",
+            "already_handed_off": [
+                "trader_credibility_summary",
+                "position_confidence",
+                "posterior_scale",
+                "rebalance_evidence_thresholds",
+            ],
+            "downstream_only_fields": [
+                "posterior_scale",
+                "posterior_shrink",
+                "capital_scale_hint",
+            ],
+            "rl_inputs_removed_by_layer_3": [],
+            "rl_inputs_retained_after_review": [
+                "effective_scores",
+                "ranked_symbols",
+                "portfolio_context.seat_state_snapshot",
+            ],
+            "forbidden_feedback_to_rl": [
+                "posterior_scale",
+                "posterior_shrink",
+                "capital_scale_hint",
+                "ready_for_governed_enforce",
+            ],
+            "candidate_inputs_for_removal": [],
+            "formal_behavior_change_allowed": False,
+            "must_not_read_as": [
+                "posterior_handoff_allows_rl_serving_input_deletion",
+                "posterior_scale_can_become_rl_observation_or_training_label",
+                "capital_scale_hint_can_feedback_to_rl",
+            ],
+        },
         "next_allowed_action": "audit_consumers_before_deleting_or_stopping_any_rl_input_output",
         "must_not_read_as": [
             "all_related_rl_inputs_can_be_removed",
@@ -3799,6 +3869,7 @@ def build_responsibility_layer_5_completion_summary(
         ],
         "held_mainline_io_boundary_review": {
             "status": "rl_retains_held_mainline_until_h3_or_successor_formal_handoff",
+            "consumer_audit_status": "formal_consumers_found_keep_fields_until_h3_handoff_plan",
             "current_rl_owned_intent_fields": [
                 "trader_intended_target_position",
                 "urgency",
@@ -3819,6 +3890,63 @@ def build_responsibility_layer_5_completion_summary(
                 "held_reasoning_snapshot",
                 "held_action_same_direction_assist",
             ],
+            "consumer_audit": {
+                "status": "completed_minimal_static_audit_keep_fields",
+                "field_groups": {
+                    "target_position": {
+                        "current_role": "stable_signal_field_pre_sizing_or_post_sizing_compat",
+                        "formal_consumers": [
+                            "trading_plan_generation_service_order_builder",
+                            "trading_plan_generation_service_position_sizing",
+                            "trading_plan_generation_service_team_signals",
+                            "offline_eval_and_plan_contract_tests",
+                        ],
+                        "current_decision": "keep_field_do_not_rename_or_delete",
+                    },
+                    "action_hint": {
+                        "current_role": "stable_action_contract_for_signal_and_held_training_evidence",
+                        "formal_consumers": [
+                            "trader_rl_serving_signal_adapter",
+                            "held_action_shadow_training_service",
+                            "formal_evidence_step_c_stability_checks",
+                        ],
+                        "current_decision": "keep_field_do_not_reown_to_h2",
+                    },
+                    "seat_action_mode": {
+                        "current_role": "adapter_or_downstream_held_mode_and_seat_budget_context",
+                        "formal_consumers": [
+                            "held_action_same_direction_assist_attachment",
+                            "team_signals_owner_metadata_copy",
+                            "team_seat_budget_and_evidence_snapshots",
+                            "held_action_shadow_training_service",
+                        ],
+                        "current_decision": "keep_field_do_not_treat_as_rl_final_capital_decision",
+                    },
+                    "held_action_family": {
+                        "fields": [
+                            "held_keep",
+                            "held_reduce",
+                            "held_exit",
+                            "held_add",
+                        ],
+                        "current_role": "rl_or_existing_adapter_mainline_held_action_family",
+                        "formal_consumers": [
+                            "held_action_h3_readiness_contract",
+                            "project_contracts_and_formal_evidence_summary",
+                            "held_add_experiment_and_compare_diagnostics",
+                        ],
+                        "current_decision": "keep_rl_output_until_h3_or_successor_contract_signed_out",
+                    },
+                },
+                "next_before_any_field_change": [
+                    "trace_each_formal_consumer_with_plan_level_fixture",
+                    "declare_field_keep_rename_or_stop_output_policy",
+                    "prove_orders_positions_target_position_action_hint_scope_is_explicit",
+                    "manual_capital_behavior_signout_if_behavior_can_change",
+                ],
+                "formal_behavior_change_allowed": False,
+                "field_rename_or_deletion_allowed_now": False,
+            },
             "future_degradation_path": (
                 "h3_or_successor_may_take_held_main_action_family_only_after_contract_consumer_audit_and_capital_behavior_signout"
             ),
@@ -4523,6 +4651,26 @@ def _build_rl_responsibility_migration_progress_summary(
         if isinstance(layer5_output_contract.get("serving_default_inputs_review"), dict)
         else {}
     )
+    layer1_rl_io_audit = (
+        layer1.get("rl_io_migration_audit")
+        if isinstance(layer1.get("rl_io_migration_audit"), dict)
+        else {}
+    )
+    layer1_field_closure_review = (
+        layer1_rl_io_audit.get("field_closure_review")
+        if isinstance(layer1_rl_io_audit.get("field_closure_review"), dict)
+        else {}
+    )
+    layer3_rl_io_audit = (
+        layer3.get("rl_io_migration_audit")
+        if isinstance(layer3.get("rl_io_migration_audit"), dict)
+        else {}
+    )
+    layer3_posterior_feedback_guard = (
+        layer3_rl_io_audit.get("posterior_feedback_guard_review")
+        if isinstance(layer3_rl_io_audit.get("posterior_feedback_guard_review"), dict)
+        else {}
+    )
     layer2_rl_io_audit = (
         layer2.get("rl_io_migration_audit")
         if isinstance(layer2.get("rl_io_migration_audit"), dict)
@@ -4563,6 +4711,16 @@ def _build_rl_responsibility_migration_progress_summary(
             layer5_serving_default_inputs_review.get("status") or ""
         ),
         "held_mainline_io_boundary_status": str(layer5_held_io_boundary.get("status") or ""),
+        "held_mainline_consumer_audit_status": str(
+            (
+                layer5_held_io_boundary.get("consumer_audit")
+                if isinstance(layer5_held_io_boundary.get("consumer_audit"), dict)
+                else {}
+            ).get("status")
+            or ""
+        ),
+        "layer_1_field_closure_review_status": str(layer1_field_closure_review.get("status") or ""),
+        "layer_3_posterior_feedback_guard_status": str(layer3_posterior_feedback_guard.get("status") or ""),
         "h3_contract_card_status": "ready_minimal_card_complete_but_formal_apply_frozen",
         "real_rl_mainline_burden_reduction_complete": False,
         "formal_behavior_change_allowed": False,
@@ -4584,7 +4742,8 @@ def _build_rl_responsibility_migration_progress_summary(
             "status": str(layer1.get("status") or ""),
             "claim": "selector_quality_and_strength_explanation_readonly_handoff",
             "formal_money_or_registry_change_allowed": False,
-            "rl_io_audit_status": str((layer1.get("rl_io_migration_audit") or {}).get("status") or ""),
+            "rl_io_audit_status": str(layer1_rl_io_audit.get("status") or ""),
+            "field_closure_review": dict(layer1_field_closure_review),
         },
         "layer_2_style_held_handoff": {
             "status": str(layer2.get("status") or ""),
@@ -4603,6 +4762,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "posterior_step_c_review_ready": bool(layer3.get("posterior_step_c_review_ready")),
             "formal_position_sizing_enforce_allowed": formal_position_sizing_enforce_allowed,
             "ready_for_governed_enforce": bool(layer3.get("ready_for_governed_enforce")),
+            "posterior_feedback_guard_review": dict(layer3_posterior_feedback_guard),
             "claim": (
                 "posterior_already_covers_trader_credibility_regime_credibility_rebalance_thresholds_readonly"
                 if layer3_complete

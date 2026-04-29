@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from zservices.preflight.held_action_h3_independent_override_readiness_service import (
+    build_h3_apply_candidate_dry_run_fixture_diff,
     build_h3_independent_override_readiness_summary,
     generate_held_action_h3_independent_override_readiness,
 )
@@ -18,6 +19,108 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def test_h3_apply_candidate_dry_run_fixture_diff_passes_when_only_h3_candidate_changes() -> None:
+    baseline = {
+        "orders": [],
+        "positions": {"000001.SZ": {"qty": 100}},
+        "signals": [
+            {
+                "trader_type": "stable",
+                "symbol": "000001.SZ",
+                "seat_action_mode": "held_exit",
+                "signal_action": "sell",
+                "target_position": 0.0,
+                "target_pct": 0.0,
+                "action_hint": "sell",
+                "projection": {"next_action": "sell"},
+            }
+        ],
+    }
+    candidate = {
+        "orders": [],
+        "positions": {"000001.SZ": {"qty": 100}},
+        "signals": [
+            {
+                "trader_type": "stable",
+                "symbol": "000001.SZ",
+                "seat_action_mode": "held_exit",
+                "signal_action": "sell",
+                "target_position": 0.0,
+                "target_pct": 0.0,
+                "action_hint": "sell",
+                "projection": {"next_action": "sell"},
+                "h3_apply_candidate": {
+                    "owner_candidate": "h3_independent_override",
+                    "held_action": "held_exit",
+                    "reason": "fixture_only",
+                },
+            }
+        ],
+    }
+
+    out = build_h3_apply_candidate_dry_run_fixture_diff(
+        baseline_plan=baseline,
+        candidate_plan=candidate,
+    )
+
+    assert out["status"] == "passed_h3_apply_candidate_dry_run_scope_check"
+    assert out["formal_apply_allowed"] is False
+    assert out["behavior_changed"] is False
+    assert out["h3_candidate_row_count"] == 1
+    assert out["blockers"] == []
+    assert out["protected_plan_deltas"] == []
+    assert out["protected_signal_deltas"] == []
+    assert out["allowed_signal_deltas"][0]["field"] == "h3_apply_candidate"
+    assert out["profit_improvement_required"] is False
+    assert out["long_compare_required"] is False
+
+
+def test_h3_apply_candidate_dry_run_fixture_diff_blocks_protected_signal_and_order_changes() -> None:
+    baseline = {
+        "orders": [],
+        "positions": {},
+        "signals": [
+            {
+                "trader_type": "trend",
+                "symbol": "000002.SZ",
+                "seat_action_mode": "held_reduce",
+                "signal_action": "sell",
+                "target_position": 0.2,
+                "action_hint": "sell",
+            }
+        ],
+    }
+    candidate = {
+        "orders": [{"symbol": "000002.SZ", "side": "sell"}],
+        "positions": {},
+        "signals": [
+            {
+                "trader_type": "trend",
+                "symbol": "000002.SZ",
+                "seat_action_mode": "held_reduce",
+                "signal_action": "sell",
+                "target_position": 0.0,
+                "action_hint": "sell",
+                "h3_candidate_held_action": "buy",
+            }
+        ],
+    }
+
+    out = build_h3_apply_candidate_dry_run_fixture_diff(
+        baseline_plan=baseline,
+        candidate_plan=candidate,
+    )
+
+    assert out["status"] == "blocked_h3_apply_candidate_dry_run"
+    assert "orders_or_positions_changed" in out["blockers"]
+    assert "protected_signal_fields_changed" in out["blockers"]
+    assert "h3_candidate_outside_held_action_family" in out["blockers"]
+    assert out["protected_plan_deltas"][0]["field"] == "orders"
+    assert out["protected_signal_deltas"][0]["field"] == "target_position"
+    assert out["candidate_scope_violations"][0]["value"] == "buy"
+    assert out["formal_apply_allowed"] is False
 
 
 def test_generate_h3_readiness_freezes_global_enable_and_keeps_four_traders(tmp_path: Path) -> None:

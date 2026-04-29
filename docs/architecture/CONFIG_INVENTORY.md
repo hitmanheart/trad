@@ -216,3 +216,37 @@
     - `news_source_weights.json`
     - `training_coordinator_config.json`
     - `config_version_history.json`（已迁运行时）
+
+## 12）非 `config/` 配置 / 注册入口只读清单（2026-04-29）
+
+- 本节目标
+  - 补齐 DS-006 提到的 `news/config`、`models/registry`、`strategies/strategy_registry.json`、`trad_data/unified` 等非 `config/` 配置样入口。
+  - 当前只登记生产者 / 消费者 / 风险边界，不迁移、不删除、不改加载默认路径。
+- 为什么要做
+  - 对炒股赚钱来说，最怕“哪个配置才是正式入口”说不清，导致训练、选股、市场环境模型、新闻信号、数据索引读错来源。
+  - 先把外部入口登记清楚，可以减少后续误删 registry、误迁数据索引、误把旧策略注册表当默认正式主链的风险。
+- 做完如何判断有没有用
+  - 后续看到这些目录或文件时，能直接判断：正式入口、专项入口、历史/弱引用候选，还是需要单独审计。
+
+| 路径 | 当前角色判断 | 主要消费者证据 | 治理动作 |
+|---|---|---|---|
+| `news/config/signal_caps.json` | 新闻信号融合专项配置 | `news/signal_fuser.py` 默认路径；`tests/news/test_news_smoke_imports.py` 显式读取 | 保留；归入新闻专项配置，不迁到主 `config/` |
+| `news/config/news_source_weights.json` | 新闻旧权重配置 / 历史文档残留 | 当前代码未见直接消费者；`docs/news/*` 仍有历史说明；本文件第 8 节记录 `config/news_source_weights.json` 已删除且新闻正式读取转为局部 yaml / 运行时权重 | 暂缓；不作为正式默认入口，后续若要清理需先核对新闻链是否仍有人工复盘价值 |
+| `news/config/news_topics.json` | 新闻主题词库 / 历史支线候选 | 当前代码未见直接消费者；`docs/news/*` 有历史说明 | 暂缓；先按历史/研究配置候选理解，不直接删除 tracked 文件 |
+| `news/config/news_entity_mapping.json` | 新闻实体映射候选 | 当前代码未见直接消费者；文件仍 Git tracked | 暂缓；需要后续单对象确认是否仍服务新闻实体人工映射 |
+| `models/registry/versions.json`、`models/registry/evaluations.json`、`models/registry/models/*.pkl` | MarketEnv / KMeansTransformer 正式模型 registry 与产物根 | `zservices/market_env/model_management.py` 默认读写 `versions.json/evaluations.json`；`daily_facts_runtime.py`、`training_runtime.py`、`rl_training_runtime_market_env.py` 使用 `ModelRegistry("models/registry")`；备份工具也点名 | 强保留；这是模型 registry，不是普通配置文件；任何迁移/清理必须升级为模型治理影响面审计 |
+| `strategies/strategy_registry.json` | 策略注册表本地运行期文件，存在默认路径脑裂风险 | `strategies/strategy_registry.py` 默认写 `strategies/strategy_registry.json`；`strategies/strategy_manager.py` 默认配置却指向缺失的 `config/strategy_registry.json`；文件当前被 `*.json` 忽略、未 tracked | 暂缓并标记 `strategy_registry_path_mismatch_candidate`；后续需单独审计正式策略 registry SSOT，不能直接迁移或删除 |
+| `trad_data/unified/field_mapper.py` | 旧字段映射工具代码 | 文件 Git tracked；当前仅见自身测试代码，未见正式消费者 | 保留并候选观察；若未来清理，需先确认 `trad_data` 旧映射链是否已退役 |
+| `trad_data/unified/field_mapping.json` | 旧字段映射配置 | 文件 Git tracked；当前未见直接消费者 | 保留并候选观察；不得在未确认旧映射链前删除 tracked 配置 |
+| `trad_data/unified/index.json` | 数据目录索引运行期文件 | `trad_data/index_manager.py` 默认路径 `/app/trad_data/unified/index.json` | 保留；这是数据索引入口，不属于可随意迁移的配置文件 |
+
+- 当前治理结论
+  - `models/registry` 与 `trad_data/unified/index.json` 是高影响正式 / 准正式入口，不能按配置清理对象处理。
+  - `news/config` 是新闻专项配置区，其中 `signal_caps.json` 当前有代码消费者；其余文件需后续逐个判断是否仍有新闻复盘或历史研究价值。
+  - `strategies/strategy_registry.json` 暴露出策略 registry 默认路径不一致：一个默认写 `strategies/`，一个默认读 `config/`。当前只登记风险，不改路径。
+  - `trad_data/unified/field_mapper.py` 与 `field_mapping.json` 是 tracked 旧映射入口，当前消费者弱，但不能直接删除。
+
+- 下一步建议
+  - 推荐方案：下一步只做 `strategies/strategy_registry.json` 单对象审计，厘清正式策略 registry SSOT 与是否仍被运行链真实使用。
+  - 备选方案：先做 `news/config` 四个文件逐项审计，把活跃专项配置、历史文档残留、候选归档分开。
+  - 停止条件：只要涉及模型 registry、数据索引、正式策略加载、新闻信号融合默认值，就不得直接迁移或删除。

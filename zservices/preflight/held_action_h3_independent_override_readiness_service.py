@@ -22,6 +22,22 @@ DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 10
 TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
+HELD_ACTION_FAMILY: tuple[str, ...] = ("held_keep", "held_reduce", "held_exit", "held_add")
+H3_DRY_RUN_ALLOWED_SIGNAL_FIELDS: tuple[str, ...] = (
+    "h3_apply_candidate",
+    "h3_candidate_held_action",
+    "h3_candidate_owner",
+    "h3_candidate_diagnostics",
+)
+H3_DRY_RUN_PROTECTED_SIGNAL_FIELDS: tuple[str, ...] = (
+    "target_position",
+    "target_pct",
+    "action_hint",
+    "signal_action",
+    "projection",
+    "seat_action_mode",
+)
+H3_DRY_RUN_PROTECTED_PLAN_FIELDS: tuple[str, ...] = ("orders", "positions")
 
 
 def _utc_now_iso() -> str:
@@ -87,6 +103,159 @@ def _dict_str_map(raw: Any) -> dict[str, Any]:
 
 def _list_str(raw: Any) -> list[str]:
     return [str(item) for item in list(raw or []) if str(item).strip()]
+
+
+def _json_equal(left: Any, right: Any) -> bool:
+    return json.dumps(left, ensure_ascii=False, sort_keys=True, default=str) == json.dumps(
+        right, ensure_ascii=False, sort_keys=True, default=str
+    )
+
+
+def _extract_plan_signals(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = plan.get("signals")
+    if isinstance(raw, list):
+        return [row for row in raw if isinstance(row, dict)]
+    trading_plan = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}
+    raw = trading_plan.get("signals")
+    return [row for row in list(raw or []) if isinstance(row, dict)]
+
+
+def _extract_plan_field(plan: dict[str, Any], field: str) -> Any:
+    if field in plan:
+        return plan.get(field)
+    trading_plan = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}
+    return trading_plan.get(field)
+
+
+def _signal_key(row: dict[str, Any], index: int) -> str:
+    trader = str(row.get("trader_type") or row.get("trader") or "").strip() or "unknown_trader"
+    symbol = str(row.get("symbol") or row.get("ticker") or "").strip() or f"row_{index}"
+    return f"{trader}:{symbol}:{index}"
+
+
+def _extract_h3_candidate_action(row: dict[str, Any]) -> str:
+    direct = str(row.get("h3_candidate_held_action") or "").strip()
+    if direct:
+        return direct
+    candidate = row.get("h3_apply_candidate") if isinstance(row.get("h3_apply_candidate"), dict) else {}
+    return str(candidate.get("held_action") or candidate.get("seat_action_mode") or "").strip()
+
+
+def build_h3_apply_candidate_dry_run_fixture_diff(
+    *,
+    baseline_plan: dict[str, Any],
+    candidate_plan: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare H3 apply-candidate fixtures without allowing formal behavior changes."""
+    baseline_signals = _extract_plan_signals(baseline_plan if isinstance(baseline_plan, dict) else {})
+    candidate_signals = _extract_plan_signals(candidate_plan if isinstance(candidate_plan, dict) else {})
+    baseline_by_key = {_signal_key(row, idx): row for idx, row in enumerate(baseline_signals)}
+    candidate_by_key = {_signal_key(row, idx): row for idx, row in enumerate(candidate_signals)}
+
+    protected_plan_deltas: list[dict[str, Any]] = []
+    for field in H3_DRY_RUN_PROTECTED_PLAN_FIELDS:
+        before = _extract_plan_field(baseline_plan, field)
+        after = _extract_plan_field(candidate_plan, field)
+        if not _json_equal(before, after):
+            protected_plan_deltas.append({"field": field, "before": before, "after": after})
+
+    protected_signal_deltas: list[dict[str, Any]] = []
+    allowed_signal_deltas: list[dict[str, Any]] = []
+    candidate_scope_violations: list[dict[str, Any]] = []
+    missing_or_extra_rows: list[dict[str, Any]] = []
+    h3_candidate_row_count = 0
+
+    all_keys = sorted(set(baseline_by_key) | set(candidate_by_key))
+    for key in all_keys:
+        before = baseline_by_key.get(key)
+        after = candidate_by_key.get(key)
+        if before is None or after is None:
+            missing_or_extra_rows.append(
+                {
+                    "signal_key": key,
+                    "status": "missing_baseline" if before is None else "missing_candidate",
+                }
+            )
+            continue
+
+        for field in H3_DRY_RUN_PROTECTED_SIGNAL_FIELDS:
+            if not _json_equal(before.get(field), after.get(field)):
+                protected_signal_deltas.append(
+                    {
+                        "signal_key": key,
+                        "field": field,
+                        "before": before.get(field),
+                        "after": after.get(field),
+                    }
+                )
+
+        for field in H3_DRY_RUN_ALLOWED_SIGNAL_FIELDS:
+            if not _json_equal(before.get(field), after.get(field)):
+                allowed_signal_deltas.append(
+                    {
+                        "signal_key": key,
+                        "field": field,
+                        "before": before.get(field),
+                        "after": after.get(field),
+                    }
+                )
+
+        candidate_action = _extract_h3_candidate_action(after)
+        if candidate_action:
+            h3_candidate_row_count += 1
+            if candidate_action not in HELD_ACTION_FAMILY:
+                candidate_scope_violations.append(
+                    {
+                        "signal_key": key,
+                        "field": "h3_candidate_held_action",
+                        "value": candidate_action,
+                        "allowed_values": list(HELD_ACTION_FAMILY),
+                    }
+                )
+
+    blockers: list[str] = []
+    if missing_or_extra_rows:
+        blockers.append("signal_row_set_changed")
+    if protected_plan_deltas:
+        blockers.append("orders_or_positions_changed")
+    if protected_signal_deltas:
+        blockers.append("protected_signal_fields_changed")
+    if candidate_scope_violations:
+        blockers.append("h3_candidate_outside_held_action_family")
+    if h3_candidate_row_count <= 0:
+        blockers.append("no_h3_candidate_fixture_rows")
+
+    status = "passed_h3_apply_candidate_dry_run_scope_check" if not blockers else "blocked_h3_apply_candidate_dry_run"
+    return {
+        "status": status,
+        "apply_path": "capital_behavior_change",
+        "dry_run_scope": "h3_apply_candidate_fixture_diff_only",
+        "formal_apply_allowed": False,
+        "behavior_changed": False,
+        "formal_holding_decision_override": False,
+        "h3_candidate_row_count": h3_candidate_row_count,
+        "baseline_signal_count": len(baseline_signals),
+        "candidate_signal_count": len(candidate_signals),
+        "protected_plan_fields": list(H3_DRY_RUN_PROTECTED_PLAN_FIELDS),
+        "protected_signal_fields": list(H3_DRY_RUN_PROTECTED_SIGNAL_FIELDS),
+        "allowed_signal_fields": list(H3_DRY_RUN_ALLOWED_SIGNAL_FIELDS),
+        "allowed_held_action_family": list(HELD_ACTION_FAMILY),
+        "allowed_signal_deltas": allowed_signal_deltas,
+        "protected_plan_deltas": protected_plan_deltas,
+        "protected_signal_deltas": protected_signal_deltas,
+        "candidate_scope_violations": candidate_scope_violations,
+        "missing_or_extra_rows": missing_or_extra_rows,
+        "blockers": blockers,
+        "profit_improvement_required": False,
+        "long_compare_required": False,
+        "new_readboard_required": False,
+        "must_not_read_as": [
+            "h3_formal_apply_allowed",
+            "orders_positions_target_position_action_hint_signed_out",
+            "profit_improvement_gate",
+            "long_compare_completed",
+        ],
+    }
 
 
 def _feature_scope(feature_cols_by_trader: dict[str, list[str]]) -> tuple[list[str], dict[str, list[str]]]:
@@ -347,6 +516,388 @@ def _build_minimal_responsibility_handoff_card_gap_audit(payload: dict[str, Any]
     }
 
 
+def _build_responsibility_handoff_admission_review(
+    *,
+    payload: dict[str, Any],
+    static_contract: dict[str, Any],
+    gap_audit: dict[str, Any],
+) -> dict[str, Any]:
+    gap_ready = str(gap_audit.get("status") or "") == "ready_minimal_card_complete"
+    formal_apply_allowed = bool(payload.get("formal_apply_allowed"))
+    global_enable_allowed = bool(payload.get("global_h3_enable_allowed"))
+    behavior_changed = bool(payload.get("behavior_changed"))
+    order_position_scope_signout_review = {
+        "status": "scope_declared_pending_manual_signout_not_formal_apply",
+        "review_scope": "orders_positions_target_position_action_hint_for_future_h3_formal_apply",
+        "current_decision": "keep_existing_formal_consumers_and_require_explicit_delta_before_h3_apply",
+        "h3_current_phase": {
+            "orders_change_allowed": False,
+            "positions_change_allowed": False,
+            "target_position_change_allowed": False,
+            "action_hint_change_allowed": False,
+            "formal_holding_decision_override_allowed": False,
+            "formal_apply_allowed": False,
+        },
+        "future_h3_apply_delta_policy": {
+            "may_change_after_manual_signout": [
+                "held_keep_reduce_exit_add_decision_owner",
+                "h3_candidate_diagnostics",
+            ],
+            "requires_explicit_separate_signout": [
+                "orders",
+                "positions",
+                "target_position",
+                "action_hint",
+            ],
+            "must_remain_forbidden_without_new_contract": [
+                "team_gate_formal_weight",
+                "rl_reward",
+                "rl_observation",
+                "rl_action_space",
+                "rl_training_label",
+                "serving_default_inputs",
+            ],
+        },
+        "field_scope": {
+            "orders": {
+                "current_owner": "order_builder_downstream",
+                "h3_current_decision": "no_change",
+                "formal_apply_precondition": "manual_capital_behavior_signout_and_plan_level_diff",
+            },
+            "positions": {
+                "current_owner": "portfolio_or_runtime_state_downstream",
+                "h3_current_decision": "no_change",
+                "formal_apply_precondition": "manual_capital_behavior_signout_and_plan_level_diff",
+            },
+            "target_position": {
+                "current_owner": "stable_signal_or_position_sizing_compat_field",
+                "h3_current_decision": "no_change",
+                "formal_apply_precondition": "explicit_target_position_delta_policy_or_keep_unchanged_fixture",
+            },
+            "action_hint": {
+                "current_owner": "rl_or_existing_adapter_signal_contract",
+                "h3_current_decision": "no_change",
+                "formal_apply_precondition": "explicit_action_hint_delta_policy_or_keep_unchanged_fixture",
+            },
+        },
+        "verification_sources": [
+            "tests/unit/zservices/test_trading_plan_generation_evidence.py::test_held_action_same_direction_assist_only_adds_auxiliary_field",
+            "tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py",
+            "tests/unit/test_formal_evidence_summary_service.py",
+        ],
+        "manual_signout_required_to_close": True,
+        "profit_improvement_required_to_close": False,
+        "must_not_read_as": [
+            "orders_positions_target_position_action_hint_already_signed_out",
+            "h3_formal_apply_allowed",
+            "held_main_decision_migrated",
+            "target_position_or_action_hint_can_change_now",
+        ],
+    }
+    backup_restore_signout_review = {
+        "status": "backup_restore_path_declared_pending_backup_path_before_formal_apply",
+        "review_scope": "future_h3_formal_apply_manual_recovery_only",
+        "current_decision": "manual_backup_restore_strategy_replaces_complex_rollback_drill_for_h3_manual_apply",
+        "required_command_before_formal_apply": (
+            "docker compose exec -T app sh -lc \"cd /app && "
+            "python tools/create_backup_v2.py --mode code --auto --include-key-models\""
+        ),
+        "backup_path_required_before_close": True,
+        "backup_path_field": "manual_backup_path",
+        "restore_method": "restore_code_and_key_models_from_recorded_backup_zip_then_rerun_docker_guard_tests",
+        "acceptable_when": [
+            "manual_capital_behavior_signout",
+            "operator_can_pause_or_disable_h3_apply",
+            "latest_history_manifest_not_overwritten_by_h3_readiness_card",
+            "formal_apply_is_not_unattended_auto_switch",
+        ],
+        "rollback_drill_needed_only_if": [
+            "unattended_auto_switch_requested",
+            "manual_recovery_window_unacceptable",
+            "formal_auto_rollback_sla_declared",
+        ],
+        "still_required_before_close": [
+            "record_manual_backup_path",
+            "record_restore_owner_or_operator",
+            "record_disable_or_pause_switch_for_h3_apply",
+            "rerun_minimal_docker_guard_after_restore_if_restore_used",
+        ],
+        "does_not_require": [
+            "complex_rollback_drill",
+            "new_backup_tool",
+            "new_readboard",
+            "profit_improvement",
+        ],
+        "formal_apply_allowed_after_review": False,
+        "must_not_read_as": [
+            "backup_already_created_for_h3_apply",
+            "h3_formal_apply_allowed",
+            "automatic_rollback_system_exists",
+            "latest_history_manifest_can_be_overwritten",
+        ],
+    }
+    manual_capital_behavior_signout_review = {
+        "status": "manual_signout_scope_declared_pending_human_ack_not_formal_apply",
+        "review_scope": "future_h3_held_main_decision_capital_behavior_apply",
+        "current_decision": "human_signout_required_before_any_h3_formal_apply",
+        "signout_owner": "human_operator_or_project_owner",
+        "signout_record_required_before_close": True,
+        "signout_record_field": "manual_capital_behavior_signout_record",
+        "must_confirm": [
+            "h3_handoff_scope_is_held_keep_reduce_exit_add_only",
+            "orders_positions_target_position_action_hint_scope_is_declared",
+            "backup_restore_path_or_disable_switch_is_recorded",
+            "rl_reward_observation_action_space_training_label_serving_default_inputs_unchanged",
+            "money_gate_is_advisory_except_clear_h3_attributable_new_damage",
+        ],
+        "must_confirm_not": [
+            "team_gate_formal_weight_change",
+            "new_buy_selection_takeover",
+            "rl_mainline_feedback_or_label_change",
+            "unbounded_position_or_order_change",
+        ],
+        "acceptable_evidence_sources": [
+            "responsibility_handoff_admission_review",
+            "order_position_scope_signout_review",
+            "backup_restore_signout_review",
+            "h3_isolation_compare_or_cached_plan_level_diff",
+            "existing_profit_path_or_promotion_evidence_advisory",
+        ],
+        "profit_improvement_required_to_close": False,
+        "all_windows_improve_required_to_close": False,
+        "formal_apply_allowed_after_review": False,
+        "still_required_before_close": [
+            "record_human_ack",
+            "record_h3_apply_scope",
+            "record_allowed_and_forbidden_field_deltas",
+            "record_backup_or_disable_path",
+            "record_no_clear_h3_attributable_new_damage_readout",
+        ],
+        "must_not_read_as": [
+            "manual_signout_already_completed",
+            "h3_formal_apply_allowed",
+            "profit_improvement_hard_gate",
+            "orders_positions_target_position_action_hint_signed_out_by_default",
+        ],
+    }
+    h3_isolation_compare_scope_review = {
+        "status": "isolation_compare_scope_declared_pending_cached_or_fixture_evidence",
+        "review_scope": "future_h3_held_main_decision_behavior_delta_only",
+        "current_decision": "reuse_existing_plan_fixture_or_cached_compare_before_any_formal_h3_apply",
+        "compare_required_before_formal_apply": True,
+        "long_compare_required_now": False,
+        "new_readboard_required": False,
+        "preferred_evidence_sources": [
+            "held_action_h3_independent_override_readiness",
+            "held_quality_for_team_gate_shadow",
+            "existing_plan_level_fixture",
+            "cached_h3_isolation_compare_if_available",
+        ],
+        "allowed_delta_scope": [
+            "h3_candidate_diagnostics",
+            "readiness_block_reason_by_trader",
+            "future_held_keep_reduce_exit_add_owner_when_manually_signed_out",
+        ],
+        "forbidden_delta_scope": [
+            "orders_without_manual_scope_signout",
+            "positions_without_manual_scope_signout",
+            "target_position_without_manual_scope_signout",
+            "action_hint_without_manual_scope_signout",
+            "team_gate_formal_weight",
+            "rl_reward",
+            "rl_observation",
+            "rl_action_space",
+            "rl_training_label",
+            "serving_default_inputs",
+        ],
+        "acceptance_checks": [
+            "declared_h3_delta_scope_matches_allowed_behavior_delta_fields",
+            "orders_positions_target_position_action_hint_are_unchanged_or_explicitly_signed_out",
+            "rl_feedback_policy_remains_forbid_direct_feedback",
+            "no_new_latest_history_manifest_written_by_compare_review",
+            "no_h3_attributable_clear_new_damage_if_capital_behavior_is_requested",
+        ],
+        "profit_improvement_required_to_close": False,
+        "all_windows_improve_required_to_close": False,
+        "current_status_reason": "h3_compare_not_ready_but_scope_and_sources_declared",
+        "formal_apply_allowed_after_review": False,
+        "must_not_read_as": [
+            "h3_isolation_compare_already_passed",
+            "long_compare_authorized",
+            "profit_improvement_hard_gate",
+            "h3_formal_apply_allowed",
+        ],
+    }
+    closure_source_plan = {
+        "status": "source_paths_declared_no_new_readboard_or_long_compare",
+        "plan_scope": "close_existing_h3_formal_apply_precheck_items_only",
+        "current_flow_steps": [
+            "h3_readiness_contract_material",
+            "formal_apply_precheck_minimal_checklist",
+            "manual_signout_or_existing_evidence_closeout",
+        ],
+        "heaviest_current_step": "h3_isolation_compare_if_formal_behavior_delta_is_requested",
+        "added_process_cost": "none_new_fields_only_inside_existing_h3_readiness_card",
+        "replacement_for_new_process": [
+            "reuse_existing_h3_readiness",
+            "reuse_existing_team_gate_held_shadow",
+            "reuse_existing_plan_level_fixture_or_compare_cache",
+            "manual_capital_behavior_signout",
+            "manual_backup_restore_via_create_backup_v2",
+        ],
+        "deletion_or_downgrade_condition": (
+            "remove_or_compress_after_h3_formal_apply_policy_is_signed_out_or_h3_path_is_abandoned"
+        ),
+        "items": {
+            "h3_isolation_compare_for_declared_behavior_delta_scope": {
+                "source_type": "existing_or_cached_compare",
+                "preferred_source": "existing_h3_readiness_and_plan_level_fixture_or_cached_isolation_compare",
+                "close_when": (
+                    "declared_h3_delta_scope_matches_allowed_behavior_delta_fields_and_no_order_position_scope_leak"
+                ),
+                "must_not_require": "profit_improvement",
+                "isolation_compare_scope_review_status": h3_isolation_compare_scope_review["status"],
+            },
+            "manual_capital_behavior_signout": {
+                "source_type": "manual_signout",
+                "preferred_source": "human_signout_record_for_capital_behavior_change",
+                "close_when": "human_confirms_formal_held_main_decision_apply_scope",
+                "must_not_require": "automatic_profit_gate_pass",
+                "manual_signout_review_status": manual_capital_behavior_signout_review["status"],
+            },
+            "orders_positions_target_position_action_hint_scope_signed_out": {
+                "source_type": "consumer_scope_signout",
+                "preferred_source": "existing_plan_fixture_and_consumer_audit_for_orders_positions_target_position_action_hint",
+                "close_when": "changed_and_unchanged_fields_are_explicitly_declared_and_signed_out",
+                "must_not_require": "field_deletion",
+                "scope_review_status": order_position_scope_signout_review["status"],
+            },
+            "disable_or_manual_backup_restore_path_confirmed": {
+                "source_type": "existing_backup_restore_policy",
+                "preferred_source": "tools/create_backup_v2.py --mode code --auto --include-key-models",
+                "close_when": "backup_path_or_disable_switch_is_recorded_before_formal_apply",
+                "must_not_require": "complex_rollback_drill",
+                "backup_restore_review_status": backup_restore_signout_review["status"],
+            },
+            "no_h3_attributable_clear_new_damage": {
+                "source_type": "safety_readout",
+                "preferred_source": "existing_profit_path_promotion_evidence_or_cached_compare_as_advisory",
+                "close_when": "no_clear_h3_attributable_new_execution_cost_turnover_drawdown_or_loss_damage",
+                "must_not_require": "each_migration_more_profitable",
+            },
+        },
+    }
+    formal_apply_precheck_minimal_checklist = {
+        "status": "blocked_before_formal_apply_minimal_items_open",
+        "checklist_scope": "formal_h3_held_main_decision_apply_only",
+        "required_items": [
+            {
+                "item": "h3_isolation_compare_for_declared_behavior_delta_scope",
+                "purpose": "prove_h3_changes_only_declared_held_main_action_scope",
+                "current_status": "open",
+                "profit_improvement_required": False,
+                "h3_isolation_compare_scope_review": dict(h3_isolation_compare_scope_review),
+                "closure_source": dict(
+                    closure_source_plan["items"]["h3_isolation_compare_for_declared_behavior_delta_scope"]
+                ),
+            },
+            {
+                "item": "manual_capital_behavior_signout",
+                "purpose": "human_confirms_money_behavior_change_before_apply",
+                "current_status": "open",
+                "profit_improvement_required": False,
+                "manual_capital_behavior_signout_review": dict(manual_capital_behavior_signout_review),
+                "closure_source": dict(closure_source_plan["items"]["manual_capital_behavior_signout"]),
+            },
+            {
+                "item": "orders_positions_target_position_action_hint_scope_signed_out",
+                "purpose": "explicitly_bound_or_forbid_order_position_target_action_delta",
+                "current_status": "open",
+                "profit_improvement_required": False,
+                "order_position_scope_signout_review": dict(order_position_scope_signout_review),
+                "closure_source": dict(
+                    closure_source_plan["items"]["orders_positions_target_position_action_hint_scope_signed_out"]
+                ),
+            },
+            {
+                "item": "disable_or_manual_backup_restore_path_confirmed",
+                "purpose": "confirm_disable_switch_or_tools_create_backup_v2_manual_restore_path",
+                "current_status": "open",
+                "profit_improvement_required": False,
+                "backup_restore_signout_review": dict(backup_restore_signout_review),
+                "closure_source": dict(
+                    closure_source_plan["items"]["disable_or_manual_backup_restore_path_confirmed"]
+                ),
+            },
+            {
+                "item": "no_h3_attributable_clear_new_damage",
+                "purpose": "hard_stop_only_for_clear_new_execution_cost_turnover_drawdown_or_loss_damage",
+                "current_status": "open",
+                "profit_improvement_required": False,
+                "closure_source": dict(closure_source_plan["items"]["no_h3_attributable_clear_new_damage"]),
+            },
+        ],
+        "closure_source_plan": dict(closure_source_plan),
+        "all_required_items_closed": False,
+        "formal_apply_allowed_after_checklist": False,
+        "money_gate_role": "advisory_except_clear_h3_attributable_new_damage",
+        "does_not_require": [
+            "each_migration_more_profitable",
+            "all_windows_improve",
+            "single_window_profit_pass",
+        ],
+        "must_not_read_as": [
+            "new_process_or_readboard_required",
+            "profit_improvement_hard_gate",
+            "formal_apply_allowed",
+            "h3_held_main_decision_migrated",
+        ],
+    }
+    return {
+        "status": (
+            "ready_for_responsibility_handoff_contract_review_not_formal_apply"
+            if gap_ready
+            else "blocked_missing_minimal_handoff_contract_fields"
+        ),
+        "review_scope": "held_keep_reduce_exit_add_responsibility_handoff_admission_only",
+        "covered_actions": list(static_contract.get("covered_actions") or []),
+        "covered_traders": list(static_contract.get("covered_traders") or []),
+        "decision_owner_before": str(static_contract.get("decision_owner_before") or ""),
+        "decision_owner_after_candidate": str(static_contract.get("decision_owner_after_candidate") or ""),
+        "contract_material_ready": bool(gap_ready),
+        "responsibility_handoff_admission_allowed": bool(gap_ready),
+        "formal_apply_allowed": False,
+        "formal_apply_current_raw": bool(formal_apply_allowed),
+        "global_h3_enable_allowed": False,
+        "global_h3_enable_current_raw": bool(global_enable_allowed),
+        "behavior_changed": bool(behavior_changed),
+        "money_gate_role": "advisory_only_clear_new_damage_check_not_profit_improvement_requirement",
+        "does_not_require": [
+            "each_migration_more_profitable",
+            "all_windows_improve",
+            "single_window_profit_pass",
+        ],
+        "still_required_before_formal_apply": [
+            "h3_isolation_compare_for_declared_behavior_delta_scope",
+            "manual_capital_behavior_signout",
+            "orders_positions_target_position_action_hint_scope_signed_out",
+            "disable_or_manual_backup_restore_path_confirmed",
+            "no_h3_attributable_clear_new_execution_cost_turnover_drawdown_or_loss_damage",
+        ],
+        "formal_apply_precheck_minimal_checklist": dict(formal_apply_precheck_minimal_checklist),
+        "h3_isolation_compare_scope_review": dict(h3_isolation_compare_scope_review),
+        "manual_capital_behavior_signout_review": dict(manual_capital_behavior_signout_review),
+        "order_position_scope_signout_review": dict(order_position_scope_signout_review),
+        "backup_restore_signout_review": dict(backup_restore_signout_review),
+        "must_not_read_as": [
+            "h3_formal_apply_allowed",
+            "held_main_decision_already_migrated",
+            "orders_positions_or_target_position_can_change",
+            "profitability_gate_is_hard_requirement_for_responsibility_handoff",
+        ],
+    }
+
+
 def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
     payload = raw if isinstance(raw, dict) else {}
     by_trader_raw = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
@@ -367,6 +918,9 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
         }
     summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
     static_contract = _build_minimal_responsibility_handoff_static_contract(payload)
+    gap_audit = _build_minimal_responsibility_handoff_card_gap_audit(
+        {**payload, "minimal_responsibility_handoff_static_contract": dict(static_contract)}
+    )
     return {
         "status": str(payload.get("status") or "missing"),
         "current_stage": str(payload.get("current_stage") or ""),
@@ -387,8 +941,11 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
         "by_trader": by_trader,
         "artifacts": dict(payload.get("artifacts") or {}) if isinstance(payload.get("artifacts"), dict) else {},
         "minimal_responsibility_handoff_static_contract": dict(static_contract),
-        "minimal_responsibility_handoff_card_gap_audit": _build_minimal_responsibility_handoff_card_gap_audit(
-            {**payload, "minimal_responsibility_handoff_static_contract": dict(static_contract)}
+        "minimal_responsibility_handoff_card_gap_audit": dict(gap_audit),
+        "responsibility_handoff_admission_review": _build_responsibility_handoff_admission_review(
+            payload=payload,
+            static_contract=dict(static_contract),
+            gap_audit=dict(gap_audit),
         ),
     }
 
@@ -568,6 +1125,7 @@ __all__ = [
     "DEFAULT_INPUT_ROOT",
     "DEFAULT_OUTPUT_ROOT",
     "SCHEMA_VERSION",
+    "build_h3_apply_candidate_dry_run_fixture_diff",
     "build_h3_independent_override_readiness_summary",
     "generate_held_action_h3_independent_override_readiness",
 ]
