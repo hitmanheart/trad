@@ -7,14 +7,14 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
+    pass
 
 def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> bool:
     """执行基本面分析任务。
@@ -52,67 +52,3 @@ def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> 
         logger.error(f"[{trace_id}] 基本面分析任务执行失败: {e}", exc_info=True)
         task.error_message = str(e)
         return False
-
-
-def _execute_opponent_analysis(self, task: DataUpdateTask, trace_id: str) -> bool:
-    """执行对手盘分析任务（监控任务，不阻断当日计划产出）。
-
-    当前版本：
-    - 通过 OpponentValidatorService 执行一次“周度汇总/验证”（若缺数据则 skipped）；
-    - 结果写入 task.metadata["opponent_validation"]；
-    - 导入失败/依赖缺失时不抛异常，改为可观测 skipped（避免红灯噪音）。
-    """
-    try:
-        from zservices.jobs.opponent_validator_service import get_validator_service
-    except Exception as exc:  # pragma: no cover
-        summary = {
-            "status": "skipped",
-            "reason": "validator_service_import_failed",
-            "error": str(exc),
-        }
-        task.metadata["opponent_validation"] = summary
-        logger.warning(
-            f"[{trace_id}] 对手盘验证服务不可用，跳过监控任务: {exc}",
-            exc_info=True,
-        )
-        return True
-
-    logger.info(f"[{trace_id}] 开始对手盘分析/验证任务(监控)...")
-
-    try:
-        service = get_validator_service(
-            validation_window=int(task.metadata.get("validation_window", 3))
-        )
-        summary = service.run_weekly_validation(trace_id=trace_id)
-    except Exception as exc:  # pragma: no cover
-        summary = {
-            "status": "skipped",
-            "reason": "validator_service_runtime_error",
-            "error": str(exc),
-        }
-        task.metadata["opponent_validation"] = summary
-        logger.warning(
-            f"[{trace_id}] 对手盘验证执行异常，跳过监控任务: {exc}",
-            exc_info=True,
-        )
-        return True
-
-    task.metadata["opponent_validation"] = summary
-
-    status = str(summary.get("status") or "")
-    if status in {"success", "skipped"}:
-        if status == "success":
-            total = summary.get("total_predictions")
-            accuracy = summary.get("overall_accuracy")
-            logger.info(
-                f"[{trace_id}] 对手盘验证完成: total={total}, accuracy={accuracy}"
-            )
-        else:
-            reason = summary.get("reason")
-            logger.info(f"[{trace_id}] 对手盘验证跳过: reason={reason}")
-        return True
-
-    error_msg = str(summary.get("error") or "OpponentAnalyzer 验证失败")
-    task.error_message = error_msg
-    logger.error(f"[{trace_id}] 对手盘验证返回错误状态: {error_msg}")
-    return False

@@ -4,6 +4,7 @@
 > - 本文档主要解释早期 `StockSelector + FundamentalAnalyzer + AI Trader` 协作思路；
 > - 不代表当前正式 `RL` 训练主链，也不代表当前正式选股主链；
 > - 当前正式口径请优先查看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
+> - `OpponentAnalyzer` 和旧 `Planner` 已退役，本文中相关历史表述不得作为当前正式主链入口。
 > - 若只是追旧基本面历史残留壳收口背景，可补看 `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
 
@@ -33,7 +34,7 @@
   - `strategies/fundamental_analyzer.FundamentalAnalyzer`：历史基本面分析器（已退出正式主链默认输入）。
   - `zcore.indicators.technical_indicator_calculator.TechnicalIndicatorCalculator`：技术指标统一计算入口（封装 `indicators/*`）。
   - `zservices/market_env/market_env_judge_service.MarketEnvJudgeService`：市场环境判断（趋势、波动、风格等）。
-  - `strategies/opponent_analyzer_impl.OpponentAnalyzer`：对手盘与资金行为分析（在部分策略中作为辅助决策信号）。
+  - 对手盘链路：历史辅助决策思路，当前正式主链已退役，不得恢复为默认输入。
 
 - **选股决策层（历史总览说明，不等于当前正式主链）**
   - `strategies/stock_selector_moe.StockSelector`：
@@ -79,8 +80,8 @@
   - `FundamentalAnalyzer`：
     - 只应按历史残留背景理解；
     - 当前不应被误读为正式 `RL` 主链或正式选股主链的默认基本面输入器；
-  - `OpponentAnalyzer`（可选输入）：
-    - 基于资金行为日志与价格形态，给出对手盘模式与风险提示。
+  - 对手盘历史输入：
+    - 仅作为历史设计背景；当前正式选股、计划、信号、仓位与 RL 主链不得依赖已退役 OpponentAnalyzer。
 
 ---
 

@@ -2,14 +2,14 @@
 
 > 历史说明（2026-03-31）：
 > - 本文档偏系统能力总览，不等于当前正式训练/选股主链说明；
-> - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
+> - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界、已退役对手盘链路，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
 > - 若只是想追旧基本面历史残留壳的收口过程，可补看 `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
 
 ## 结论小结
 
 - 本指南只关注**代码层面的 AI 角色协作**，不重复 AGENT.md 中的人机协作规则。
-- 当前系统中已经存在多种 AI 角色（选股、对手盘、环境判断、AI Trader、自进化评估等），本指南给出它们的职责边界、上下游依赖和典型协作链路，避免后续新增策略时再造“平行子系统”。
+- 当前系统中已经存在多种 AI 角色（选股、环境判断、AI Trader、自进化评估等），本指南给出它们的职责边界、上下游依赖和典型协作链路，避免后续新增策略时再造“平行子系统”。
 - 对新增/调整角色的统一要求是：**先更新协同文档与契约，再更新代码与测试**，并保证所有评估与自进化逻辑都依托统一的回测/实盘评估框架。
 
 ---
@@ -19,7 +19,6 @@
 - **范围**：
   - 覆盖“从股票数据到交易决策”的**核心 AI 交易/分析角色**：
     - 选股 AI（StockSelector）；
-    - 对手盘分析官（OpponentAnalyzer）；
     - 环境判断官（MarketEnvJudgeService）；
     - 各类 AI Trader（Stable/Trend/Opportunistic/Explorer/Genetic 等）；
   - 同时给出这些 AI 角色所依赖的**系统组件/基础服务**：
@@ -66,18 +65,13 @@
   - 不直接决定最终仓位和下单，只负责“候选池 + 选股打分”层面的决策；
   - 不拉取原始数据（数据应从 `trad_data`/`unified_data_manager` 而来）。
 
-### 2.3 对手盘分析官（OpponentAnalyzer）
+### 2.3 已退役角色：对手盘分析官（OpponentAnalyzer）
 
-- **代表模块**：
-  - `strategies/opponent_analyzer_impl.py::OpponentAnalyzer`；
-  - 契约：`share/contracts/opponent_analyzer_contract.py`。
-- **主要职责**：
-  - 从主力资金与行为模式（吸筹/洗盘/拉升/出货/诱多等）视角分析个股；
-  - 结合资金行为分析（FundBehaviorAnalyzer）和价格/量信息，输出结构化的对手盘意图；
-  - 生成业务建议：选股调权、仓位管理、风险预警、交易策略建议等。
-- **不负责**：
-  - 不独立维护数据下载，资金数据应由 Data Services 提供；
-  - 不直接执行交易，只给出建议与风险提示。
+- **当前口径**：
+  - `OpponentAnalyzer`、旧 `Planner` 接入、对手盘契约和每日 DAG 对手盘任务已从正式主链退役；
+  - 历史文档中的对手盘链路只可作为旧设计背景，不得恢复为正式选股、交易计划、信号、订单、仓位或 RL 输入。
+- **保留判断**：
+  - 若未来确有资金行为诊断价值，应重新走 README / PROJECT_CONTRACTS 契约、影响面调研、Docker 验证，而不是复活旧文件名或旧 DAG。
 
 ### 2.4 AI Traders（稳健/趋势/机会/探索/遗传等）
 
@@ -158,13 +152,13 @@
 - **步骤概览**：
   - 1）需求与角色定位：
     - 明确该策略的交易风格（中短线/长线、趋势/博弈/套利等）；
-    - 确定该策略主要依赖的角色：选股 AI / 环境判断 / 对手盘 / AI Trader 等。
+    - 确定该策略主要依赖的角色：选股 AI / 环境判断 / AI Trader 等。
   - 2）数据与契约设计：
     - 确认数据来源（通过 `trad_data` + `unified_data_manager`）；
     - 若需新增字段/接口，在 `fix-shuli-1.md` + 附录 A 中补充规划；
     - 若需新增输入/输出契约，在 `share/contracts` 中补充对应 TypedDict/Protocol。
   - 3）实现选股/决策逻辑：
-    - 尽量通过 StockSelector 或 OpponentAnalyzer 的契约接入，不直接绕过；
+    - 尽量通过 StockSelector 和正式交易计划契约接入，不直接绕过；
     - 新策略若需要选股输入，优先消费 `StockSelectionRequest/Result` 契约。
   - 4）接入 AI Trader 与回测：
     - 在 Trader 层为该策略接入统一训练与回测引擎；
@@ -182,17 +176,12 @@
   - 4）在评估报告/进化监控契约中增加字段映射（如 `EvolutionGenerationRecord` 中的指标）；
   - 5）在 RewardMechanism 或自进化逻辑里使用这些指标，调整奖励权重。
 
-### 3.3 风控与对手盘协同（风险控制场景）
+### 3.3 风控协同（风险控制场景）
 
-- **典型链路**：
-  - 入场/加仓前：
-    - StockSelector 提供“候选股 + 打分”；
-    - OpponentAnalyzer 对候选股做对手盘与风险分析，输出风险提示与建议仓位范围；
-    - RiskManager 根据策略配置和风险提示，做最终仓位与杠杆决策。
-  - 持仓中：
-    - 定期/事件驱动触发 OpponentAnalyzer 对当前持仓进行复盘；
-    - 对异常模式（如 distribution/false_breakout）发出风险预警；
-    - RiskManager 决定减仓/止损/对冲动作。
+- **当前正式口径**：
+  - 入场/加仓前：StockSelector 提供“候选股 + 打分”，正式交易计划、position sizing、Team Gate 和执行约束负责仓位与风险边界；
+  - 持仓中：复盘、profit path、promotion evidence、held action 证据链负责解释风险与后续治理；
+  - 不得把已退役 OpponentAnalyzer 重新作为仓位或风险主链输入。
 
 ---
 

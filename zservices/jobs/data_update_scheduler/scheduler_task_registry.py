@@ -55,9 +55,6 @@ class SchedulerTaskRegistry:
         handlers[DataUpdateTaskType.FUNDAMENTAL_ANALYSIS] = self._make_business_handler(
             host._execute_fundamental_analysis
         )
-        handlers[DataUpdateTaskType.OPPONENT_ANALYSIS] = self._make_business_handler(
-            host._execute_opponent_analysis
-        )
         handlers[DataUpdateTaskType.STOCK_SELECTION] = self._make_business_handler(
             host._execute_stock_selection
         )

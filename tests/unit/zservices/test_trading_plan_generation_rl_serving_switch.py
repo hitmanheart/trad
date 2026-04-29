@@ -369,7 +369,11 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
 
     signal = signals["AAA.SZ"]
     assert float(signal["target_position"]) == 0.05
+    assert signal["target_position_semantic"] == "stable_signal_field_from_rl_intent_pre_position_sizing"
+    assert signal["target_position_role"] == "compat_signal_field_pre_sizing_not_final_capital_decision"
     assert float(signal["trader_intended_target_position"]) == 0.05
+    assert signal["trader_intended_target_position_semantic"] == "rl_raw_intent"
+    assert signal["trader_intended_target_position_role"] == "rl_raw_intent_for_position_sizing"
     assert float(signal["urgency"]) == 0.6
     assert str(signal["urgency_source"]) == "rl_target_gap_v1"
     assert str(signal["signal_action"]) == "buy"
@@ -892,6 +896,10 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     assert "team_behavior_confidence" in formal_wiring["behavior_backing_fields"]
     assert "team_behavior_strength" in formal_wiring["behavior_backing_fields"]
     assert float(signals["AAA.SZ"]["target_position"]) == 0.05
+    assert signals["AAA.SZ"]["target_position_semantic"] == "stable_signal_field_from_rl_intent_pre_position_sizing"
+    assert signals["AAA.SZ"]["target_position_role"] == "compat_signal_field_pre_sizing_not_final_capital_decision"
+    assert signals["AAA.SZ"]["trader_intended_target_position_semantic"] == "rl_raw_intent"
+    assert signals["AAA.SZ"]["trader_intended_target_position_role"] == "rl_raw_intent_for_position_sizing"
     assert float(signals["AAA.SZ"]["policy_entry_score"]) != float(signals["AAA.SZ"]["confidence"])
     assert float(signals["AAA.SZ"]["signal_strength"]) == 0.2
     assert signals["AAA.SZ"]["signal_action"] == "buy"

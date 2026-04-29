@@ -112,22 +112,6 @@ class SchedulerWorkflowFactory:
             dependent_tasks=[],
         )
 
-        task_opponent = DataUpdateTask(
-            task_id=f"{workflow_id}_opponent",
-            task_type=DataUpdateTaskType.OPPONENT_ANALYSIS,
-            priority=TaskPriority.HIGH,
-            max_retries=3,
-            metadata={
-                "workflow_id": workflow_id,
-                "step": 4,
-                "step_name": "对手盘分析",
-                "estimated_duration_minutes": 15,
-                "min_confidence": 0.6,
-            },
-            depends_on=[task_stock_pool.task_id],
-            dependent_tasks=[],
-        )
-
         task_selection = DataUpdateTask(
             task_id=f"{workflow_id}_selection",
             task_type=DataUpdateTaskType.STOCK_SELECTION,
@@ -233,7 +217,7 @@ class SchedulerWorkflowFactory:
             task_stock_pool.task_id,
             task_market_env_regime_similarity.task_id,
         ]
-        task_stock_pool.dependent_tasks = [task_opponent.task_id, task_selection.task_id]
+        task_stock_pool.dependent_tasks = [task_selection.task_id]
         task_selection.dependent_tasks = [task_trader_plan.task_id]
         task_trader_plan.dependent_tasks = [
             task_d1d2_evidence_check.task_id,
@@ -248,7 +232,6 @@ class SchedulerWorkflowFactory:
             pending[task_market_env_daily_facts.task_id] = task_market_env_daily_facts
             pending[task_market_env_regime_similarity.task_id] = task_market_env_regime_similarity
             pending[task_stock_pool.task_id] = task_stock_pool
-            pending[task_opponent.task_id] = task_opponent
             pending[task_selection.task_id] = task_selection
             pending[task_trader_plan.task_id] = task_trader_plan
             pending[task_trading_plan_brief.task_id] = task_trading_plan_brief
@@ -260,8 +243,7 @@ class SchedulerWorkflowFactory:
         logger.info("  - 任务2: 市场环境日级缓存刷新 [依赖: 数据采集]")
         logger.info("  - 任务2.1: 历史相似环境检索 [依赖: 市场环境日级缓存刷新]")
         logger.info("  - 任务3: 股票池更新 [依赖: 市场环境日级缓存刷新]")
-        logger.info("  - 任务4: 对手盘分析 [依赖: 股票池更新]")
-        logger.info("  - 任务5: 智能选股 [依赖: 股票池更新]（与对手盘分析并行）")
+        logger.info("  - 任务5: 智能选股 [依赖: 股票池更新]")
         logger.info("  - 任务6: Trader计划导出 [依赖: 智能选股]")
         logger.info("  - 任务6.1: 每日交易简报 [依赖: Trader计划导出]")
         logger.info("  - 任务7: D1/D2证据链护栏 [依赖: Trader计划导出]")

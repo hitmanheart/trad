@@ -870,7 +870,7 @@ class FundBehaviorAnalyzer:
     ) -> FundBehaviorAnalysisOutput:
         """分析资金行为并存储到MongoDB（标准化输出）
 
-        这是对外提供的主要接口，OpponentAnalyzer将调用此方法
+        这是对外提供的主要接口，供资金行为诊断与上层证据链复用。
 
         Args:
             symbol: 股票代码

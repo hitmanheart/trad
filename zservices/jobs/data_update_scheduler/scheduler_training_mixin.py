@@ -105,7 +105,6 @@ class DataUpdateSchedulerTrainingMixin:
         )
 
         return _impl(self, task=task, trace_id=trace_id)
-
     def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
@@ -113,7 +112,6 @@ class DataUpdateSchedulerTrainingMixin:
         )
 
         return _impl(self, task=task, trace_id=trace_id)
-
     def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
@@ -257,14 +255,6 @@ class DataUpdateSchedulerTrainingMixin:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_fundamental_analysis.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_fundamental_analysis import (
             _execute_fundamental_analysis as _impl,
-        )
-
-        return _impl(self, task=task, trace_id=trace_id)
-
-    def _execute_opponent_analysis(self, task: DataUpdateTask, trace_id: str) -> bool:
-        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_fundamental_analysis.py (avoid drift)."""
-        from .scheduler_training_mixin_modules.scheduler_training_mixin_fundamental_analysis import (
-            _execute_opponent_analysis as _impl,
         )
 
         return _impl(self, task=task, trace_id=trace_id)

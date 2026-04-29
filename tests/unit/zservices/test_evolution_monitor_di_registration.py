@@ -19,7 +19,7 @@ def test_evolution_monitor_registered_in_container() -> None:
     svc = container.resolve("evolution_monitor")
     assert svc is not None
     assert hasattr(svc, "get_evolution_summary")
-    assert callable(getattr(svc, "get_evolution_summary"))
+    assert callable(svc.get_evolution_summary)
 
 
 def test_trading_plan_offline_eval_can_record_to_evolution_monitor(tmp_path, monkeypatch) -> None:

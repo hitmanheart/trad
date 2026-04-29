@@ -461,7 +461,6 @@ class DataUpdateTaskType(Enum):
     # ✅ 每日工作流业务任务（2025-10-20新增）
     STOCK_POOL_UPDATE = "stock_pool_update"  # 股票池更新
     FUNDAMENTAL_ANALYSIS = "fundamental_analysis"  # 基本面分析
-    OPPONENT_ANALYSIS = "opponent_analysis"  # 对手盘分析
     STOCK_SELECTION = "stock_selection"  # 智能选股
     SIGNAL_GENERATION = "signal_generation"  # 交易信号生成
 

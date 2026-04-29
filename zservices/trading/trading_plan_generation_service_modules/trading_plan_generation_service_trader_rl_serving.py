@@ -31,6 +31,11 @@ _CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS = {
     "rl_rank_based_effective_scores_preview",
 }
 
+_TARGET_POSITION_SIGNAL_SEMANTIC = "stable_signal_field_from_rl_intent_pre_position_sizing"
+_TARGET_POSITION_SIGNAL_ROLE = "compat_signal_field_pre_sizing_not_final_capital_decision"
+_TRADER_INTENDED_TARGET_POSITION_SEMANTIC = "rl_raw_intent"
+_TRADER_INTENDED_TARGET_POSITION_ROLE = "rl_raw_intent_for_position_sizing"
+
 
 def _build_empty_learned_fields_summary() -> dict[str, Any]:
     return {
@@ -223,10 +228,10 @@ def build_trader_signals_from_rl_serving(
         if not sym:
             continue
         action_hint = str(row.get("action_hint") or "hold").strip().lower()
-        target_position = float(max(0.0, float(row.get("target_position") or 0.0)))
+        rl_intended_target_position = float(max(0.0, float(row.get("target_position") or 0.0)))
         signal_action = "buy"
         if action_hint in {"sell", "reduce"}:
-            signal_action = "reduce" if target_position > 0.0 else "sell"
+            signal_action = "reduce" if rl_intended_target_position > 0.0 else "sell"
         policy_entry_score = _compute_policy_entry_score(row)
         selection_score_raw = (
             float(original_selection_scores_raw.get(sym, 0.0) or 0.0)
@@ -234,7 +239,9 @@ def build_trader_signals_from_rl_serving(
             else float(row.get("selection_score_raw") or 0.0)
         )
         signals[sym] = {
-            "target_position": float(target_position),
+            "target_position": float(rl_intended_target_position),
+            "target_position_semantic": _TARGET_POSITION_SIGNAL_SEMANTIC,
+            "target_position_role": _TARGET_POSITION_SIGNAL_ROLE,
             "signal_strength": float(max(0.0, float(row.get("raw_strength") or 0.0))),
             "confidence": float(max(0.0, min(1.0, float(row.get("confidence") or 0.0)))),
             "policy_entry_score": float(policy_entry_score),
@@ -262,7 +269,9 @@ def build_trader_signals_from_rl_serving(
             "has_position": bool(row.get("has_position")),
             "reasoning": str(row.get("reasoning") or "") or None,
             "decision_source": "trader_rl_incumbent_serving",
-            "trader_intended_target_position": float(target_position),
+            "trader_intended_target_position": float(rl_intended_target_position),
+            "trader_intended_target_position_semantic": _TRADER_INTENDED_TARGET_POSITION_SEMANTIC,
+            "trader_intended_target_position_role": _TRADER_INTENDED_TARGET_POSITION_ROLE,
             "urgency": float(row.get("urgency") or 0.0),
             "urgency_source": str(row.get("urgency_source") or "") or "rl_target_gap_v1",
             "training_run_id": str(row.get("training_run_id") or training_run_id or ""),

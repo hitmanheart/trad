@@ -160,6 +160,193 @@ def _build_trader_readiness(
     }
 
 
+def _build_minimal_responsibility_handoff_static_contract(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "owner_module": "zservices/preflight/held_action_h3_independent_override_readiness_service.py",
+        "handoff_scope": "future_h3_held_main_action_responsibility_handoff",
+        "covered_actions": [
+            "held_keep",
+            "held_reduce",
+            "held_exit",
+            "held_add",
+        ],
+        "covered_traders": list(TRADERS),
+        "decision_owner_before": "rl_or_existing_adapter_held_mainline",
+        "decision_owner_after_candidate": "h3_independent_override_candidate_not_formal_apply",
+        "not_covered_actions": [
+            "new_buy_selection",
+            "team_gate_formal_weight",
+            "position_sizing_enforce",
+            "order_generation",
+            "rl_reward_observation_action_space_training_label",
+        ],
+        "allowed_behavior_delta_fields": [
+            "h3_candidate_by_trader",
+            "readiness_block_reason_by_trader",
+            "minimal_responsibility_handoff_card_gap_audit",
+        ],
+        "conflict_case_policy": (
+            "conflicts_are_diagnostics_only_until_formal_h3_apply_signout;"
+            "do_not_override_rl_or_existing_adapter_held_mainline"
+        ),
+        "rl_inputs_removed_or_retained": {
+            "removed_now": [],
+            "retained_now": [
+                "trader_intended_target_position",
+                "urgency",
+                "trader_local_action_intent",
+                "held_keep",
+                "held_reduce",
+                "held_exit",
+                "held_add",
+            ],
+        },
+        "rl_outputs_removed_or_retained": {
+            "removed_now": [],
+            "retained_now": [
+                "trader_intended_target_position",
+                "urgency",
+                "trader_local_action_intent",
+                "held_keep",
+                "held_reduce",
+                "held_exit",
+                "held_add",
+            ],
+        },
+        "backup_restore_reference": "tools/create_backup_v2.py --mode code --auto --include-key-models",
+        "manual_signout_required_for_capital_behavior": True,
+        "money_gate_readout": {
+            "advisory_status": "advisory_only_for_responsibility_handoff",
+            "clear_new_damage_check": (
+                "hard_stop_only_for_h3_attributable_execution_cost_turnover_drawdown_or_loss_damage"
+            ),
+            "must_not_block_responsibility_handoff_without_attributable_damage": True,
+        },
+        "formal_apply_allowed": False,
+        "source_status": str(payload.get("status") or ""),
+    }
+
+
+def _build_minimal_responsibility_handoff_card_gap_audit(payload: dict[str, Any]) -> dict[str, Any]:
+    static_contract = (
+        payload.get("minimal_responsibility_handoff_static_contract")
+        if isinstance(payload.get("minimal_responsibility_handoff_static_contract"), dict)
+        else _build_minimal_responsibility_handoff_static_contract(payload)
+    )
+    evidence_refs = payload.get("evidence_refs") if isinstance(payload.get("evidence_refs"), dict) else {}
+    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    consumer_boundaries = (
+        payload.get("consumer_boundaries") if isinstance(payload.get("consumer_boundaries"), dict) else {}
+    )
+    consumer_allowed = {str(item) for item in list(consumer_boundaries.get("allowed") or []) if str(item)}
+    forbidden_override_scope = {
+        str(item) for item in list(payload.get("forbidden_override_scope") or []) if str(item)
+    }
+    forbidden_rl_surfaces = {
+        str(item) for item in list(payload.get("forbidden_rl_feedback_surfaces") or []) if str(item)
+    }
+
+    checks = {
+        "identity": {
+            "owner_module": bool(str(static_contract.get("owner_module") or "").strip()),
+            "handoff_scope": bool(str(static_contract.get("handoff_scope") or "").strip()),
+            "apply_path": bool(str(payload.get("apply_path") or "").strip()),
+            "status": bool(str(payload.get("status") or "").strip()),
+        },
+        "responsibility_scope": {
+            "covered_actions": bool(static_contract.get("covered_actions")),
+            "covered_traders": bool(payload.get("by_trader")),
+            "decision_owner_before": bool(str(static_contract.get("decision_owner_before") or "").strip()),
+            "decision_owner_after_candidate": bool(
+                str(static_contract.get("decision_owner_after_candidate") or "").strip()
+            ),
+            "not_covered_actions": bool(static_contract.get("not_covered_actions")),
+        },
+        "contracts_and_consumers": {
+            "schema_version": bool(str(payload.get("schema_version") or "").strip()),
+            "latest_path": bool(str(artifacts.get("last_path") or "").strip()),
+            "history_path": bool(str(artifacts.get("history_dir") or "").strip()),
+            "manifest_or_trace_id": bool(str(evidence_refs.get("held_action_shadow_manifest") or "").strip()),
+            "formal_summary_consumer": "formal_evidence_summary" in consumer_allowed,
+            "brief_consumer": "trading_plan_brief" in consumer_allowed,
+            "review_case_pack_consumer": "review_case_pack" in consumer_allowed,
+        },
+        "behavior_delta_boundary": {
+            "allowed_behavior_delta_fields": bool(static_contract.get("allowed_behavior_delta_fields")),
+            "forbidden_behavior_delta_fields": bool(forbidden_override_scope),
+            "conflict_case_policy": bool(str(static_contract.get("conflict_case_policy") or "").strip()),
+            "orders_positions_target_position_action_hint_scope": bool(
+                {"order_generation", "target_position"} & forbidden_override_scope
+            ),
+        },
+        "rl_io_boundary": {
+            "rl_inputs_removed_or_retained": bool(static_contract.get("rl_inputs_removed_or_retained")),
+            "rl_outputs_removed_or_retained": bool(static_contract.get("rl_outputs_removed_or_retained")),
+            "forbidden_feedback_to_rl": bool(str(payload.get("rl_feedback_policy") or "").strip()),
+            "reward_observation_action_space_training_label_policy": bool(
+                {"reward", "observation", "training_label", "serving"} <= forbidden_rl_surfaces
+            ),
+        },
+        "safety_and_recovery": {
+            "rollback_or_disable_path": bool(str(payload.get("rollback_plan") or "").strip()),
+            "backup_restore_reference": bool(str(static_contract.get("backup_restore_reference") or "").strip()),
+            "isolation_compare_required_before_formal_apply": "h3_compare_not_ready"
+            in {str(item) for item in list(payload.get("global_blockers") or [])},
+            "manual_signout_required_for_capital_behavior": bool(
+                static_contract.get("manual_signout_required_for_capital_behavior")
+            ),
+        },
+        "money_gate_readout": {
+            "advisory_status": bool(
+                str((static_contract.get("money_gate_readout") or {}).get("advisory_status") or "").strip()
+            )
+            if isinstance(static_contract.get("money_gate_readout"), dict)
+            else False,
+            "clear_new_damage_check": bool(
+                str((static_contract.get("money_gate_readout") or {}).get("clear_new_damage_check") or "").strip()
+            )
+            if isinstance(static_contract.get("money_gate_readout"), dict)
+            else False,
+            "must_not_block_responsibility_handoff_without_attributable_damage": bool(
+                (static_contract.get("money_gate_readout") or {}).get(
+                    "must_not_block_responsibility_handoff_without_attributable_damage"
+                )
+            )
+            if isinstance(static_contract.get("money_gate_readout"), dict)
+            else False,
+        },
+    }
+    present: dict[str, list[str]] = {}
+    missing: dict[str, list[str]] = {}
+    for group, fields in checks.items():
+        present[group] = [field for field, ok in fields.items() if ok]
+        missing[group] = [field for field, ok in fields.items() if not ok]
+    missing_count = sum(len(items) for items in missing.values())
+    present_count = sum(len(items) for items in present.values())
+    return {
+        "status": (
+            "ready_minimal_card_complete"
+            if missing_count == 0
+            else "partial_existing_readiness_needs_minimal_card_completion"
+        ),
+        "source": "held_action_h3_independent_override_readiness_last",
+        "audit_scope": "future_h3_held_main_action_responsibility_handoff_card_only",
+        "present_fields": present,
+        "missing_fields": missing,
+        "present_field_count": int(present_count),
+        "missing_field_count": int(missing_count),
+        "static_contract_applied": True,
+        "formal_apply_allowed_after_audit": False,
+        "money_gate_hard_block": False,
+        "must_not_read_as": [
+            "h3_formal_apply_allowed",
+            "held_main_decision_migrated",
+            "profitability_required_for_responsibility_handoff",
+            "new_latest_or_history_generated",
+        ],
+    }
+
+
 def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
     payload = raw if isinstance(raw, dict) else {}
     by_trader_raw = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
@@ -179,6 +366,7 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
             ],
         }
     summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    static_contract = _build_minimal_responsibility_handoff_static_contract(payload)
     return {
         "status": str(payload.get("status") or "missing"),
         "current_stage": str(payload.get("current_stage") or ""),
@@ -198,6 +386,10 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
         "feature_scope_mode": str(payload.get("feature_scope_mode") or ""),
         "by_trader": by_trader,
         "artifacts": dict(payload.get("artifacts") or {}) if isinstance(payload.get("artifacts"), dict) else {},
+        "minimal_responsibility_handoff_static_contract": dict(static_contract),
+        "minimal_responsibility_handoff_card_gap_audit": _build_minimal_responsibility_handoff_card_gap_audit(
+            {**payload, "minimal_responsibility_handoff_static_contract": dict(static_contract)}
+        ),
     }
 
 
@@ -291,6 +483,9 @@ def generate_held_action_h3_independent_override_readiness(
         "formal_holding_decision_override": False,
         "all_trader_enable_policy": "all_or_none",
         "feature_scope_mode": "shared_held_factors_plus_trader_specific_features",
+        "minimal_responsibility_handoff_static_contract": _build_minimal_responsibility_handoff_static_contract(
+            {"status": "blocked_h3_frozen"}
+        ),
         "summary": {
             "headline": (
                 "H3 independent_override 当前保持全局冻结：4 个 trader 必须一齐启用或一齐不启用；"

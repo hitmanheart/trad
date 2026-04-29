@@ -2324,6 +2324,61 @@ def build_responsibility_layer_1_completion_summary(
         if selector_responsibility_review_ready
         else "in_progress"
     )
+    rl_io_migration_audit = {
+        "status": "field_level_review_ready_no_additional_deletion",
+        "scope": "layer_1_selector_upstream_candidate_quality",
+        "rule": "selector_handoff_does_not_imply_deleting_all_candidate_fields",
+        "transferred_responsibilities": [
+            "upstream_candidate_quality_review",
+            "trader_style_fit_reference",
+            "upstream_repair_priority_order",
+        ],
+        "rl_inputs_to_review_before_next_reduction": [
+            {
+                "field": "selection_scores_raw",
+                "current_decision": "runtime_input_removed_signal_trace_preserved",
+                "reason": "zero_behavior_cleanup_landed;formal_signal_audit_trace_still_kept",
+            },
+            {
+                "field": "effective_scores",
+                "current_decision": "keep_formal_input_not_deletion",
+                "reason": "rank_based_strength_supplier_wiring_landed_but_original_field_has_consumers",
+            },
+            {
+                "field": "ranked_symbols",
+                "current_decision": "keep_blocked_readonly_shadow_only",
+                "reason": "formal_candidate_order_input_still_blocked_from_deletion_or_transfer",
+            },
+        ],
+        "rl_outputs_to_review_before_next_reduction": [
+            {
+                "field": "confidence",
+                "current_decision": "keep_with_rank_based_strength_wiring_guard",
+                "reason": "selector_strength_explanation_can_feed_strength_fields_but_not_orders_or_positions",
+            },
+            {
+                "field": "raw_strength",
+                "current_decision": "keep_with_rank_based_strength_wiring_guard",
+                "reason": "selector_strength_explanation_can_feed_strength_fields_but_not_orders_or_positions",
+            },
+            {
+                "field": "effective_selection_score",
+                "current_decision": "keep_rank_based_strength_trace_not_deletion",
+                "reason": "serves_explanation_and_audit_after_strength_supplier_handoff",
+            },
+            {
+                "field": "target_position",
+                "current_decision": "keep_stable_signal_field_not_selector_output",
+                "reason": "must_not_be_read_as_selector_or_rl_final_decision",
+            },
+        ],
+        "must_not_read_as": [
+            "effective_scores_can_be_deleted",
+            "ranked_symbols_can_be_deleted",
+            "selector_strength_can_change_target_position",
+            "selector_handoff_means_rl_mainline_released",
+        ],
+    }
     return {
         "responsibility_layer": "layer_1_selector_upstream_candidate_quality",
         "owner_modules": [
@@ -2352,6 +2407,7 @@ def build_responsibility_layer_1_completion_summary(
         "style_fit_mismatch_trader_count": style_fit_mismatch_count,
         "upstream_selection_repair_priority_status": repair_priority_status,
         "upstream_selection_repair_priority_summary": str(repair_priority.get("summary_line") or ""),
+        "rl_io_migration_audit": rl_io_migration_audit,
         "priority_traders": [
             str(row.get("trader_type") or "") for row in priority_rows if isinstance(row, dict) and str(row.get("trader_type") or "")
         ],
@@ -2920,6 +2976,83 @@ def build_responsibility_layer_2_completion_summary(
     status = "complete_h0_to_h2_readonly_assist_h3_frozen" if not blockers and h3_frozen else "in_progress"
     h2_auto_apply_enabled = bool(h2_request.get("auto_apply_enabled"))
     h2_request_status = str(h2_request.get("request_status") or "")
+    rl_io_migration_audit = {
+        "status": "field_level_review_ready_h2_assist_only_h3_frozen",
+        "scope": "layer_2_style_fit_held_action_score",
+        "rule": "h2_same_direction_assist_does_not_replace_rl_held_main_decision",
+        "transferred_responsibilities": [
+            "style_fit_reference",
+            "held_action_score_readonly_explanation",
+            "h2_same_direction_assist_when_formal_mainline_already_has_same_direction_held_action",
+        ],
+        "h2_assist_evidence_fields": [
+            {
+                "field": "held_action_same_direction_assist",
+                "current_decision": "keep_as_formal_assist_evidence_only",
+                "reason": "h2_can_explain_or_confirm_same_direction_held_action_but_must_not_override_mainline",
+            },
+            {
+                "field": "held_action_score",
+                "current_decision": "keep_as_shadow_or_formal_candidate_score_evidence",
+                "reason": "score_supports_h2_assist_readout_not_h3_independent_override",
+            },
+            {
+                "field": "held_reasoning_snapshot",
+                "current_decision": "keep_as_explanation_and_audit_trace",
+                "reason": "downstream_review_needs_why_held_keep_reduce_exit_add_was_seen",
+            },
+        ],
+        "rl_outputs_to_keep_for_held_mainline": [
+            {
+                "field": "trader_intended_target_position",
+                "current_decision": "keep_as_rl_held_intent",
+                "reason": "h2_assist_does_not_own_base_held_target_or_exit_reduce_add_size",
+            },
+            {
+                "field": "urgency",
+                "current_decision": "keep_as_rl_local_action_intensity",
+                "reason": "h2_assist_does_not_set_execution_urgency",
+            },
+            {
+                "field": "action_hint",
+                "current_decision": "keep_as_stable_signal_action_contract",
+                "reason": "formal_consumers_still_depend_on_rl_mainline_action_shape",
+            },
+            {
+                "field": "seat_action_mode",
+                "current_decision": "keep_as_adapter_or_downstream_action_mode",
+                "reason": "h2_may_read_held_mode_but_must_not_become_owner_of_held_main_decision",
+            },
+            {
+                "field": "held_keep/held_reduce/held_exit/held_add",
+                "current_decision": "keep_as_rl_local_held_action_family",
+                "reason": "h3_independent_override_is_frozen_and_h2_is_same_direction_assist_only",
+            },
+        ],
+        "currently_forbidden_changes": [
+            "change_target_position",
+            "change_orders",
+            "change_positions",
+            "change_formal_holding_decision",
+            "enable_h3_independent_override",
+            "change_team_gate_formal_weight",
+            "feedback_held_action_score_to_rl_label",
+            "change_reward_observation_action_space_serving_default_inputs_or_training_label",
+        ],
+        "h3_frozen_fields_or_behaviors": [
+            "formal_holding_decision_override",
+            "h3_independent_override",
+            "team_gate_formal_weight",
+            "rl_mainline_feedback",
+        ],
+        "next_allowed_action": "audit_consumers_before_downgrading_any_rl_held_input_or_output",
+        "must_not_read_as": [
+            "h2_assist_replaces_rl_held_mainline",
+            "held_action_score_can_change_target_position",
+            "h3_frozen_blocks_h2_same_direction_assist",
+            "rl_held_outputs_can_be_deleted_now",
+        ],
+    }
     return {
         "responsibility_layer": "layer_2_style_fit_held_action_score",
         "owner_modules": [
@@ -2941,6 +3074,7 @@ def build_responsibility_layer_2_completion_summary(
         "h2_blocking_reason": str(h2_request.get("blocking_reason") or h2_gate.get("reason") or ""),
         "h3_independent_override_allowed": False,
         "h3_freeze_reason": "independent_override_changes_formal_held_decision_and_requires_capital_behavior_change_review",
+        "rl_io_migration_audit": rl_io_migration_audit,
         "behavior_delta_scope": (
             "style_fit_small_weight_sorting_and_held_same_direction_assist_only;"
             "no_target_position_or_order_override"
@@ -3152,6 +3286,67 @@ def build_responsibility_layer_3_completion_summary(
         if posterior_step_c_review_ready
         else "in_progress"
     )
+    rl_io_migration_audit = {
+        "status": "field_level_review_required_after_responsibility_handoff",
+        "scope": "layer_3_posterior_position_confidence",
+        "rule": "responsibility_handoff_does_not_imply_immediate_field_deletion",
+        "transferred_responsibilities": [
+            "trader_credibility_summary",
+            "position_confidence",
+            "posterior_scale",
+            "rebalance_evidence_thresholds",
+        ],
+        "rl_inputs_to_review_before_next_reduction": [
+            {
+                "field": "effective_scores",
+                "current_decision": "keep_until_step_c_formal_deletion_ready",
+                "reason": "still_used_by_strength_explanation_and_step_c_boundary;rank_based_supplier_landed_not_deletion",
+            },
+            {
+                "field": "ranked_symbols",
+                "current_decision": "keep_blocked_readonly_shadow_only",
+                "reason": "candidate_order_input_still_has_formal_consumers_and_contract_block",
+            },
+            {
+                "field": "selection_scores_raw",
+                "current_decision": "runtime_input_removed_signal_trace_preserved",
+                "reason": "zero_behavior_cleanup_landed_but_signal_audit_trace_still_kept",
+            },
+        ],
+        "rl_outputs_to_review_before_next_reduction": [
+            {
+                "field": "trader_intended_target_position",
+                "current_decision": "keep_as_rl_intent",
+                "reason": "position_sizing_needs_base_trader_intent_before_posterior_scaling",
+            },
+            {
+                "field": "target_position",
+                "current_decision": "keep_stable_signal_output_for_now",
+                "reason": "formal_order_and_position_consumers_still_depend_on_stable_signal_shape",
+            },
+            {
+                "field": "posterior_scale",
+                "current_decision": "owned_by_position_sizing_not_rl_output",
+                "reason": "layer_3_output_may_change_position_sizing_but_must_not_feed_back_to_rl_training",
+            },
+            {
+                "field": "posterior_shrink",
+                "current_decision": "owned_by_position_sizing_not_rl_output",
+                "reason": "layer_3_output_may_change_position_sizing_but_must_not_feed_back_to_rl_training",
+            },
+            {
+                "field": "capital_scale_hint",
+                "current_decision": "forbid_feedback_to_rl",
+                "reason": "final_capital_scale_hint_is_downstream_decision_not_rl_learning_target",
+            },
+        ],
+        "next_allowed_action": "audit_consumers_before_deleting_or_stopping_any_rl_input_output",
+        "must_not_read_as": [
+            "all_related_rl_inputs_can_be_removed",
+            "all_related_rl_outputs_can_be_removed",
+            "posterior_outputs_can_feedback_to_rl",
+        ],
+    }
     return {
         "responsibility_layer": "layer_3_posterior_position_confidence",
         "owner_modules": [
@@ -3171,6 +3366,7 @@ def build_responsibility_layer_3_completion_summary(
         "trader_credibility_status": trader_credibility_status,
         "regime_conditional_credibility_status": regime_status,
         "rebalance_evidence_thresholds_status": rebalance_status,
+        "rl_io_migration_audit": rl_io_migration_audit,
         "behavior_delta_scope": (
             "readonly_trader_credibility_regime_credibility_rebalance_thresholds_only;"
             "formal_position_sizing_enforce_stays_strict"
@@ -3264,6 +3460,100 @@ def build_responsibility_layer_4_completion_summary(
         if team_gate_coordination_review_ready
         else "in_progress"
     )
+    rl_io_migration_audit = {
+        "status": "field_level_review_ready_team_gate_downstream_only",
+        "scope": "layer_4_team_gate_trader_weight_coordination",
+        "rule": "team_gate_handoff_does_not_make_rl_responsible_for_final_team_decision",
+        "transferred_responsibilities": [
+            "market_env_trader_weight_policy",
+            "team_seat_budget_coordination",
+            "risk_hard_limits_coordination",
+            "performance_evidence_status_readout",
+            "team_gate_loss_attribution",
+        ],
+        "team_gate_downstream_coordination_fields": [
+            {
+                "field": "market_env_trader_weight_policy",
+                "current_decision": "owned_by_team_gate_not_rl",
+                "reason": "environment_level_trader_weighting_is_team_coordination_not_single_trader_intent",
+            },
+            {
+                "field": "team_seat_budget",
+                "current_decision": "owned_by_seat_budget_or_team_gate_not_rl",
+                "reason": "seat_cash_limits_and_freeze_state_are_downstream_execution_constraints",
+            },
+            {
+                "field": "risk_hard_limits",
+                "current_decision": "owned_by_risk_or_team_gate_not_rl",
+                "reason": "risk_caps_permission_mode_and_global_blocks_must_not_become_rl_training_targets",
+            },
+            {
+                "field": "performance_evidence_status",
+                "current_decision": "keep_as_team_gate_release_context_only",
+                "reason": "profitability_or_performance_status_can_gate_team_apply_but_must_not_label_rl_actions",
+            },
+            {
+                "field": "team_gate_loss_attribution",
+                "current_decision": "keep_as_profit_path_diagnostic_only",
+                "reason": "team_gate_loss_points_to_later_money_repair_not_current_rl_io_change",
+            },
+        ],
+        "rl_outputs_to_keep_for_local_trader_intent": [
+            {
+                "field": "trader_intended_target_position",
+                "current_decision": "keep_as_rl_local_intent",
+                "reason": "team_gate_consumes_or_coordinates_intent_but_does_not_own_base_trader_intent",
+            },
+            {
+                "field": "urgency",
+                "current_decision": "keep_as_rl_local_action_intensity",
+                "reason": "team_gate_may_constrain_execution_but_must_not_relabel_rl_urgency",
+            },
+            {
+                "field": "trader_local_action_intent",
+                "current_decision": "keep_as_rl_retained_responsibility",
+                "reason": "final_team_fusion_does_not_replace_trader_local_action_reasoning",
+            },
+            {
+                "field": "held_keep/held_reduce/held_exit/held_add",
+                "current_decision": "keep_as_rl_local_held_action_family",
+                "reason": "team_gate_can_coordinate_exposure_but_not_become_held_main_decision_owner",
+            },
+        ],
+        "currently_forbidden_feedback_to_rl": [
+            "formal_team_weight",
+            "seat_budget_behavior",
+            "risk_hard_limits",
+            "final_team_gate_decision",
+            "promotion_profitability_gate",
+            "team_gate_loss",
+            "orders",
+            "positions",
+            "reward",
+            "observation",
+            "action_space",
+            "serving_default_inputs",
+            "training_label",
+        ],
+        "currently_forbidden_changes": [
+            "change_formal_team_weight",
+            "change_seat_budget_behavior",
+            "change_risk_hard_limits",
+            "change_target_position",
+            "change_orders",
+            "change_positions",
+            "feedback_team_gate_result_to_rl_label",
+            "make_rl_responsible_for_team_gate_money_loss",
+        ],
+        "next_allowed_action": "audit_consumers_before_downgrading_rl_team_or_execution_related_inputs_outputs",
+        "must_not_read_as": [
+            "team_gate_loss_blocks_current_rl_handoff",
+            "rl_should_learn_final_team_weight",
+            "seat_or_risk_blocks_can_be_rl_training_labels",
+            "team_gate_coordination_replaces_rl_local_intent",
+            "formal_team_weight_change_allowed",
+        ],
+    }
     return {
         "responsibility_layer": "layer_4_team_gate_trader_weight_coordination",
         "owner_modules": [
@@ -3294,6 +3584,7 @@ def build_responsibility_layer_4_completion_summary(
         "risk_hard_limits_global_risk_blocked": risk_hard_limits_global_risk_blocked,
         "risk_hard_limits_allow_new_buy": bool(risk_hard_limits_allow_new_buy),
         "risk_hard_limits_readable": risk_hard_limits_readable,
+        "rl_io_migration_audit": rl_io_migration_audit,
         "behavior_delta_scope": (
             "readonly_team_weight_policy_seat_budget_coordination_only;"
             "formal_team_weight_apply_and_seat_budget_behavior_change_stay_strict"
@@ -3340,6 +3631,365 @@ def build_responsibility_layer_5_completion_summary(
 
     boundary_review_ready = not blockers
     status = "complete_rl_retention_boundary_readonly" if boundary_review_ready else "in_progress"
+    long_term_retained_outputs = [
+        "trader_intended_target_position",
+        "urgency",
+        "trader_local_action_intent",
+        "held_keep",
+        "held_reduce",
+        "held_exit",
+        "held_add",
+    ]
+    retained_rl_output_boundary_review = {
+        "status": "current_phase_all_retained_no_mainline_downgrade",
+        "scope": "trader_intent_urgency_and_held_action_family",
+        "must_keep_as_rl_local_intent_now": [
+            {
+                "field": "trader_intended_target_position",
+                "reason": "rl_raw_position_intent_required_by_position_sizing_and_signal_compat_contract",
+                "future_downgrade_allowed": False,
+            },
+            {
+                "field": "urgency",
+                "reason": "rl_local_pacing_intent_used_for_gap_and_policy_entry_context",
+                "future_downgrade_allowed": False,
+            },
+            {
+                "field": "trader_local_action_intent",
+                "reason": "semantic_holder_for_trader_local_action_before_downstream_team_or_execution_decisions",
+                "future_downgrade_allowed": False,
+            },
+        ],
+        "held_action_family_keep_as_rl_mainline_now": [
+            "held_keep",
+            "held_reduce",
+            "held_exit",
+            "held_add",
+        ],
+        "held_action_family_reason": (
+            "h2_is_same_direction_assist_only_and_h3_formal_override_is_frozen;"
+            "therefore_held_main_action_family_stays_with_rl_or_existing_adapter_mainline"
+        ),
+        "future_downgrade_only_after": [
+            "h3_or_successor_owner_has_formal_held_main_decision_contract",
+            "allowed_behavior_delta_scope_explicitly_names_held_keep_reduce_exit_add",
+            "orders_positions_target_position_and_action_hint_release_is_separately_signed_out",
+            "rollback_uses_existing_backup_restore_or_disable_switch",
+            "reward_observation_action_space_serving_default_inputs_and_training_label_boundaries_are_preserved_or_explicitly_recontracted",
+        ],
+        "h3_future_handoff_readiness_policy": {
+            "status": "designed_not_applied",
+            "minimal_responsibility_handoff_card_fields": {
+                "identity": [
+                    "owner_module",
+                    "handoff_scope",
+                    "apply_path",
+                    "status",
+                ],
+                "responsibility_scope": [
+                    "covered_actions",
+                    "covered_traders",
+                    "decision_owner_before",
+                    "decision_owner_after_candidate",
+                    "not_covered_actions",
+                ],
+                "contracts_and_consumers": [
+                    "schema_version",
+                    "latest_path",
+                    "history_path",
+                    "manifest_or_trace_id",
+                    "formal_summary_consumer",
+                    "brief_consumer",
+                    "review_case_pack_consumer",
+                ],
+                "behavior_delta_boundary": [
+                    "allowed_behavior_delta_fields",
+                    "forbidden_behavior_delta_fields",
+                    "conflict_case_policy",
+                    "orders_positions_target_position_action_hint_scope",
+                ],
+                "rl_io_boundary": [
+                    "rl_inputs_removed_or_retained",
+                    "rl_outputs_removed_or_retained",
+                    "forbidden_feedback_to_rl",
+                    "reward_observation_action_space_training_label_policy",
+                ],
+                "safety_and_recovery": [
+                    "rollback_or_disable_path",
+                    "backup_restore_reference",
+                    "isolation_compare_required_before_formal_apply",
+                    "manual_signout_required_for_capital_behavior",
+                ],
+                "money_gate_readout": [
+                    "advisory_status",
+                    "clear_new_damage_check",
+                    "must_not_block_responsibility_handoff_without_attributable_damage",
+                ],
+            },
+            "responsibility_gate": [
+                "owner_module_and_scope_explicit_for_held_keep_reduce_exit_add",
+                "shared_schema_and_consumers_cover_stable_trend_opportunistic_explorer",
+                "latest_history_manifest_or_readboard_entry_exists",
+                "allowed_and_forbidden_behavior_delta_fields_are_explicit",
+                "conflict_cases_are_explained_not_silently_overwritten",
+                "rl_feedback_forbidden_for_final_h3_or_team_gate_decisions",
+                "rollback_or_disable_path_uses_existing_backup_restore_or_switch",
+            ],
+            "money_gate_role": (
+                "advisory_for_responsibility_handoff;hard_only_for_unbounded_capital_release_or_clear_new_damage"
+            ),
+            "must_not_require": [
+                "each_responsibility_migration_must_be_more_profitable",
+                "all_windows_must_improve",
+                "single_window_profit_fail_blocks_role_handoff",
+                "h3_profitability_score_replaces_responsibility_boundary_review",
+            ],
+            "hard_stop_only_if": [
+                "missing_owner_or_scope",
+                "missing_latest_history_manifest_or_consumer_contract",
+                "unexplained_order_position_or_target_position_delta_outside_declared_scope",
+                "cannot_disable_or_restore_previous_behavior",
+                "clear_new_execution_cost_turnover_drawdown_or_loss_damage_attributable_to_h3",
+                "rl_reward_observation_action_space_or_training_label_is_changed_without_recontracting",
+            ],
+            "release_path": "bounded_responsibility_transfer_before_any_capital_behavior_expansion",
+            "formal_apply_allowed_now": False,
+        },
+        "current_degradable_outputs": [],
+        "current_degradable_explanation_only": [
+            "held_reasoning_snapshot",
+            "held_action_same_direction_assist",
+        ],
+        "forbidden_now": [
+            "downgrade_urgency",
+            "downgrade_trader_intended_target_position",
+            "move_held_main_decision_to_h2",
+            "enable_h3_formal_override",
+            "let_team_gate_or_posterior_become_rl_action_label",
+        ],
+        "must_not_read_as": [
+            "rl_retained_outputs_can_be_deleted",
+            "held_main_decision_already_migrated",
+            "urgency_can_be_replaced_by_downstream_policy_entry_score",
+            "team_gate_final_decision_can_feedback_to_rl",
+        ],
+    }
+    future_degradable_outputs: list[dict[str, Any]] = []
+    downgraded_outputs_fields_retained = [
+        {
+            "field": "selection_scores_raw",
+            "current_status": "runtime_input_removed_output_trace_preserved",
+            "downgraded_responsibility": "rl_runtime_input_removed",
+            "condition": "zero_behavior_cleanup_only",
+        },
+        {
+            "field": "confidence",
+            "current_status": "default_strength_explanation_responsibility_downgraded_keep_field",
+            "downgraded_responsibility": "rank_based_supplier_provides_signal_explanation_confidence",
+            "condition": "no_order_position_delta_and_effective_scores_not_deleted",
+        },
+        {
+            "field": "raw_strength",
+            "current_status": "default_strength_explanation_responsibility_downgraded_keep_field",
+            "downgraded_responsibility": "rank_based_supplier_provides_signal_explanation_raw_strength",
+            "condition": "no_reward_observation_action_space_serving_change",
+        },
+        {
+            "field": "effective_selection_score",
+            "current_status": "default_strength_explanation_responsibility_downgraded_keep_field",
+            "downgraded_responsibility": "rank_based_supplier_provides_signal_explanation_effective_selection_score",
+            "condition": "formal_behavior_apply_allowed_false_until_separate_signout",
+        },
+    ]
+    not_degradable_now_outputs = [
+        "effective_scores",
+        "ranked_symbols",
+        "target_position",
+        "action_hint",
+        "orders",
+        "positions",
+        "reward",
+        "observation",
+        "action_space",
+        "serving_default_inputs",
+        "training_label",
+    ]
+    serving_default_inputs_review = {
+        "status": "current_phase_input_slimming_audited_no_serving_default_change",
+        "already_slimmed_runtime_inputs": [
+            {
+                "field": "selection_scores_raw",
+                "runtime_effect": "removed_before_predict_trader_rl_target_rows",
+                "signal_trace": "preserved_as_selection_score_raw",
+                "evidence": "rl_serving_summary.zero_behavior_cleaned_input_fields",
+            },
+            {
+                "field": "portfolio_context",
+                "runtime_effect": "sanitized_by_rl_portfolio_context_guard",
+                "allowed_runtime_keys": ["seat_state_snapshot"],
+                "blocked_feedback": [
+                    "terminal_order_or_position_like_fields",
+                    "team_gate_final_decision",
+                    "posterior_final_capital_scale_hint",
+                ],
+            },
+        ],
+        "still_retained_or_frozen_inputs": [
+            {
+                "field": "effective_scores",
+                "reason": "original_strength_input_and_fallback_still_required_after_rank_based_strength_wiring",
+                "deletion_allowed": False,
+            },
+            {
+                "field": "ranked_symbols",
+                "reason": "readonly_shadow_only_and_not_ready_for_bounded_transfer",
+                "deletion_allowed": False,
+            },
+        ],
+        "not_candidates_for_this_review": [
+            "reward",
+            "observation",
+            "action_space",
+            "training_label",
+        ],
+        "candidate_inputs_for_removal": [],
+        "formal_serving_default_change_allowed": False,
+        "orders_positions_or_target_position_change_allowed": False,
+        "next_minimal_action": "keep_existing_runtime_guard_and_do_not_expand_serving_input_cleanup_without_field_consumer_audit",
+        "must_not_read_as": [
+            "serving_default_inputs_can_change",
+            "effective_scores_can_be_deleted",
+            "ranked_symbols_can_be_deleted_or_migrated",
+            "rl_reward_observation_action_space_or_training_label_can_change",
+        ],
+    }
+    remaining_rl_burden_gap_summary = {
+        "status": "partial_reduction_landed_mainline_burden_reduction_not_complete",
+        "already_handed_off_responsibilities": [
+            {
+                "layer": "layer_1_selector_upstream_candidate_quality",
+                "responsibilities": [
+                    "upstream_candidate_quality_review",
+                    "trader_style_fit_reference",
+                    "upstream_repair_priority_order",
+                ],
+                "rl_io_effect": "selection_scores_raw_runtime_input_removed_signal_trace_preserved",
+            },
+            {
+                "layer": "layer_2_style_fit_held_action_score",
+                "responsibilities": [
+                    "style_fit_reference",
+                    "held_action_score_readonly_explanation",
+                    "h2_same_direction_assist",
+                ],
+                "rl_io_effect": "h2_assist_evidence_only_rl_held_mainline_outputs_retained",
+            },
+            {
+                "layer": "layer_3_posterior_position_confidence",
+                "responsibilities": [
+                    "trader_credibility_summary",
+                    "position_confidence",
+                    "posterior_scale",
+                    "rebalance_evidence_thresholds",
+                ],
+                "rl_io_effect": "posterior_and_sizing_outputs_forbid_feedback_to_rl",
+            },
+            {
+                "layer": "layer_4_team_gate_trader_weight_coordination",
+                "responsibilities": [
+                    "market_env_trader_weight_policy",
+                    "team_seat_budget_coordination",
+                    "risk_hard_limits_coordination",
+                    "team_gate_loss_attribution",
+                ],
+                "rl_io_effect": "team_gate_downstream_decisions_forbid_feedback_to_rl",
+            },
+        ],
+        "landed_reductions": [
+            "selection_scores_raw_runtime_input_removed_signal_trace_preserved",
+            "effective_scores_rank_based_strength_wiring_landed_not_deletion",
+            "confidence_raw_strength_effective_selection_score_default_responsibility_downgraded_fields_retained",
+        ],
+        "future_degradable_candidates": [],
+        "downgraded_responsibilities_fields_retained": [
+            "confidence",
+            "raw_strength",
+            "effective_selection_score",
+        ],
+        "long_term_retained_responsibilities": list(long_term_retained_outputs),
+        "frozen_or_not_degradable_now": list(not_degradable_now_outputs),
+        "next_minimal_review": (
+            "reuse_existing_step_c_field_matrix_and_rl_output_default_responsibility_contract_no_new_readboard"
+        ),
+        "formal_behavior_change_allowed": False,
+        "rl_mainline_burden_reduction_complete": False,
+        "must_not_read_as": [
+            "rl_mainline_burden_reduction_done",
+            "effective_scores_or_ranked_symbols_can_be_deleted",
+            "target_position_or_action_hint_can_change",
+            "orders_or_positions_can_change",
+            "reward_observation_action_space_serving_or_training_label_can_change",
+        ],
+    }
+    strength_explanation_downgrade_review = {
+        "status": "default_strength_explanation_responsibility_downgraded_fields_retained",
+        "scope": "confidence_raw_strength_effective_selection_score_only",
+        "handoff_owner": "effective_scores_rank_based_strength_supplier",
+        "already_landed": [
+            "rank_based_effective_score_v1_can_supply_confidence",
+            "rank_based_effective_score_v1_can_supply_raw_strength",
+            "rank_based_effective_score_v1_can_supply_effective_selection_score",
+        ],
+        "current_decision": (
+            "rl_default_strength_explanation_responsibility_downgraded_to_rank_based_supplier;"
+            "fields_remain_stable_signal_outputs"
+        ),
+        "consumer_boundary": {
+            "allowed_to_use_rank_based_supplier": [
+                "signal_explanation_confidence",
+                "signal_explanation_raw_strength",
+                "signal_explanation_effective_selection_score",
+            ],
+            "must_keep_behavior_backing_fields": [
+                "team_behavior_confidence",
+                "team_behavior_strength",
+            ],
+            "must_keep_original_field_or_fallback": [
+                "effective_scores",
+            ],
+        },
+        "allowed_changes": [
+            "confidence",
+            "raw_strength",
+            "effective_selection_score",
+        ],
+        "forbidden_changes": [
+            "target_position",
+            "action_hint",
+            "policy_entry_score",
+            "signal_strength",
+            "seat_action_mode",
+            "orders",
+            "positions",
+            "reward",
+            "observation",
+            "action_space",
+            "serving_default_inputs",
+            "training_label",
+            "ranked_symbols",
+            "effective_scores_deletion",
+        ],
+        "next_minimal_action": "keep_monitoring_existing_overview_no_new_readboard",
+        "formal_behavior_change_allowed": False,
+        "field_deletion_allowed": False,
+        "must_not_read_as": [
+            "effective_scores_can_be_deleted",
+            "ranked_symbols_can_be_changed",
+            "rl_mainline_burden_reduction_done",
+            "orders_or_positions_can_change",
+            "money_behavior_release",
+        ],
+    }
     return {
         "responsibility_layer": "layer_5_rl_retained_local_action_and_held_adjustment",
         "owner_modules": [
@@ -3357,15 +4007,7 @@ def build_responsibility_layer_5_completion_summary(
         "formal_rl_mainline_change_allowed": formal_rl_mainline_change_allowed,
         "step_c_review_ready": bool(closure.get("step_c_review_ready")),
         "rl_feedback_policy": rl_feedback_policy,
-        "retained_responsibilities": [
-            "trader_intended_target_position",
-            "urgency",
-            "trader_local_action_intent",
-            "held_keep",
-            "held_reduce",
-            "held_exit",
-            "held_add",
-        ],
+        "retained_responsibilities": list(long_term_retained_outputs),
         "transferred_or_external_responsibilities": [
             "upstream_candidate_selection",
             "trader_style_fit",
@@ -3385,15 +4027,18 @@ def build_responsibility_layer_5_completion_summary(
         ],
         "rl_output_default_responsibility_contract": {
             "status": "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion",
-            "retained_rl_outputs": [
-                "trader_intended_target_position",
-                "urgency",
-                "trader_local_action_intent",
-                "held_keep",
-                "held_reduce",
-                "held_exit",
-                "held_add",
-            ],
+            "retained_rl_outputs": list(long_term_retained_outputs),
+            "long_term_retained_outputs": list(long_term_retained_outputs),
+            "retained_rl_output_boundary_review": dict(retained_rl_output_boundary_review),
+            "future_degradable_outputs": list(future_degradable_outputs),
+            "downgraded_outputs_fields_retained": list(downgraded_outputs_fields_retained),
+            "not_degradable_now_outputs": list(not_degradable_now_outputs),
+            "serving_default_inputs_review": dict(serving_default_inputs_review),
+            "remaining_rl_burden_gap_summary": dict(remaining_rl_burden_gap_summary),
+            "strength_explanation_downgrade_review": dict(strength_explanation_downgrade_review),
+            "downgrade_policy": (
+                "responsibility_can_move_before_field_deletion;formal_behavior_change_requires_separate_signout"
+            ),
             "stable_signal_outputs_keep_for_now": [
                 "target_position",
                 "action_hint",
@@ -3428,6 +4073,9 @@ def build_responsibility_layer_5_completion_summary(
                 "final_decisions_can_feedback_to_rl",
             ],
         },
+        "remaining_rl_burden_gap_summary": dict(remaining_rl_burden_gap_summary),
+        "strength_explanation_downgrade_review": dict(strength_explanation_downgrade_review),
+        "retained_rl_output_boundary_review": dict(retained_rl_output_boundary_review),
         "behavior_delta_scope": (
             "readonly_rl_retention_boundary_only;"
             "no_reward_observation_serving_training_label_or_action_space_change"
@@ -3656,6 +4304,33 @@ def _build_step_c_field_matrix_for_overview(
             "formal_behavior_apply_allowed_after_precondition_recheck": False,
         },
     }
+    current_phase_freeze_confirmation = {
+        "status": "closed_current_phase_keep_effective_scores_and_ranked_symbols_frozen",
+        "effective_scores": {
+            "field_status": str(by_field.get("effective_scores", {}).get("field_status") or ""),
+            "freeze_decision": "keep_original_field_no_formal_deletion",
+            "reason": "rank_based_strength_wiring_landed_but_effective_scores_still_has_formal_consumers_and_rollback_value",
+            "deletion_allowed": False,
+            "formal_behavior_apply_allowed": False,
+        },
+        "ranked_symbols": {
+            "field_status": str(by_field.get("ranked_symbols", {}).get("field_status") or ""),
+            "freeze_decision": "keep_blocked_readonly_shadow_only",
+            "reason": "candidate_order_integrity_remains_required_and_bounded_transfer_stays_blocked",
+            "deletion_allowed": False,
+            "bounded_transfer_allowed": False,
+            "formal_behavior_apply_allowed": False,
+        },
+        "current_phase_closure_decision": "stop_expanding_step_c_field_work_keep_existing_overview_only",
+        "next_allowed_action": "no_new_step_c_readboard_no_field_deletion_no_formal_behavior_change",
+        "must_not_read_as": [
+            "effective_scores_can_be_deleted",
+            "ranked_symbols_can_be_deleted_or_migrated",
+            "rl_mainline_burden_reduction_done",
+            "orders_or_positions_can_change",
+            "reward_observation_action_space_serving_or_training_label_can_change",
+        ],
+    }
     return {
         "status": "embedded_in_existing_five_layer_overview",
         "new_readboard_added": False,
@@ -3676,6 +4351,7 @@ def _build_step_c_field_matrix_for_overview(
         "final_status_summary": final_status_summary,
         "next_readonly_review_plan": next_readonly_review_plan,
         "readonly_acceptance_sources": readonly_acceptance_sources,
+        "current_phase_freeze_confirmation": current_phase_freeze_confirmation,
         "misread_guardrails": [
             "selection_scores_raw_cleanup_is_not_rl_mainline_release",
             "effective_scores_review_is_not_formal_deletion",
@@ -3701,6 +4377,7 @@ def _build_rl_responsibility_migration_progress_summary(
     layer1 = layer_rows.get("layer_1_selector_upstream_candidate_quality") or {}
     layer2 = layer_rows.get("layer_2_style_fit_held_action_score") or {}
     layer3 = layer_rows.get("layer_3_posterior_position_confidence") or {}
+    layer4 = layer_rows.get("layer_4_team_gate_trader_weight_coordination") or {}
     layer5 = layer_rows.get("layer_5_rl_retained_local_action_and_held_adjustment") or {}
     step_c_by_field = (
         step_c_field_matrix.get("by_field")
@@ -3749,19 +4426,82 @@ def _build_rl_responsibility_migration_progress_summary(
     )
     layer3_complete = str(layer3.get("status") or "") == "complete_readonly_posterior_confidence_strict_enforce_split"
     formal_position_sizing_enforce_allowed = bool(layer3.get("formal_position_sizing_enforce_allowed"))
+    layer5_output_contract = (
+        layer5.get("rl_output_default_responsibility_contract")
+        if isinstance(layer5.get("rl_output_default_responsibility_contract"), dict)
+        else {}
+    )
+    layer5_gap_summary = (
+        layer5_output_contract.get("remaining_rl_burden_gap_summary")
+        if isinstance(layer5_output_contract.get("remaining_rl_burden_gap_summary"), dict)
+        else (
+            layer5.get("remaining_rl_burden_gap_summary")
+            if isinstance(layer5.get("remaining_rl_burden_gap_summary"), dict)
+            else {}
+        )
+    )
+    layer5_strength_review = (
+        layer5_output_contract.get("strength_explanation_downgrade_review")
+        if isinstance(layer5_output_contract.get("strength_explanation_downgrade_review"), dict)
+        else (
+            layer5.get("strength_explanation_downgrade_review")
+            if isinstance(layer5.get("strength_explanation_downgrade_review"), dict)
+            else {}
+        )
+    )
+    layer5_serving_default_inputs_review = (
+        layer5_output_contract.get("serving_default_inputs_review")
+        if isinstance(layer5_output_contract.get("serving_default_inputs_review"), dict)
+        else {}
+    )
+    current_rl_migration_state_by_category = {
+        "status": "current_phase_mainline_summary_not_formal_release",
+        "transferred_responsibilities": [
+            "layer_1_selector_candidate_quality_style_reference_repair_priority",
+            "layer_2_h2_held_same_direction_assist_evidence_only",
+            "layer_3_posterior_trader_position_confidence_and_rebalance_threshold_explanation",
+            "layer_4_team_gate_seat_risk_and_weight_coordination_downstream_only",
+        ],
+        "landed_reductions": list(layer5_gap_summary.get("landed_reductions") or []),
+        "downgraded_fields_retained": list(
+            layer5_gap_summary.get("downgraded_responsibilities_fields_retained") or []
+        ),
+        "retained_rl_responsibilities": list(
+            layer5_gap_summary.get("long_term_retained_responsibilities") or []
+        ),
+        "frozen_or_blocked": list(layer5_gap_summary.get("frozen_or_not_degradable_now") or []),
+        "serving_default_inputs_review_status": str(
+            layer5_serving_default_inputs_review.get("status") or ""
+        ),
+        "h3_contract_card_status": "ready_minimal_card_complete_but_formal_apply_frozen",
+        "real_rl_mainline_burden_reduction_complete": False,
+        "formal_behavior_change_allowed": False,
+        "next_focus": (
+            "stop_expanding_h3_contract_card_reuse_five_layer_overview_for_next_rl_migration_decision"
+        ),
+        "must_not_read_as": [
+            "rl_mainline_released",
+            "h3_formal_apply_allowed",
+            "effective_scores_or_ranked_symbols_deletion_allowed",
+            "orders_or_positions_can_change",
+        ],
+    }
     return {
         "status": "ready_for_next_readonly_review",
-        "summary_scope": "layers_1_2_3_5_progress_and_next_focus_only",
+        "summary_scope": "layers_1_2_3_4_5_progress_and_next_focus_only",
+        "current_rl_migration_state_by_category": dict(current_rl_migration_state_by_category),
         "layer_1_selector_handoff": {
             "status": str(layer1.get("status") or ""),
             "claim": "selector_quality_and_strength_explanation_readonly_handoff",
             "formal_money_or_registry_change_allowed": False,
+            "rl_io_audit_status": str((layer1.get("rl_io_migration_audit") or {}).get("status") or ""),
         },
         "layer_2_style_held_handoff": {
             "status": str(layer2.get("status") or ""),
             "claim": "style_fit_and_h2_same_direction_assist_readonly_or_same_direction_only",
             "h2_auto_apply_enabled": bool(layer2.get("h2_auto_apply_enabled")),
             "h3_independent_override_allowed": bool(layer2.get("h3_independent_override_allowed")),
+            "rl_io_audit_status": str((layer2.get("rl_io_migration_audit") or {}).get("status") or ""),
         },
         "layer_3_posterior_handoff": {
             "status": (
@@ -3778,9 +4518,23 @@ def _build_rl_responsibility_migration_progress_summary(
                 else "refresh_position_sizing_posterior_before_claiming_layer_3_readonly_handoff"
             ),
             "must_not_read_as": [
-                "formal_position_sizing_enforce_allowed",
-                "target_position_can_change",
-                "orders_or_positions_can_change",
+                "unbounded_position_sizing_release",
+                "target_position_can_change_without_layer3_scope",
+                "orders_or_positions_can_change_without_manual_authorization",
+            ],
+        },
+        "layer_4_team_gate_handoff": {
+            "status": str(layer4.get("status") or ""),
+            "claim": "team_gate_seat_budget_and_risk_coordination_readonly_handoff",
+            "formal_team_weight_change_allowed": bool(layer4.get("formal_team_weight_change_allowed")),
+            "formal_seat_budget_behavior_change_allowed": bool(
+                layer4.get("formal_seat_budget_behavior_change_allowed")
+            ),
+            "rl_io_audit_status": str((layer4.get("rl_io_migration_audit") or {}).get("status") or ""),
+            "must_not_read_as": [
+                "rl_should_learn_final_team_weight",
+                "team_gate_loss_blocks_current_rl_handoff",
+                "seat_or_risk_blocks_can_be_rl_training_labels",
             ],
         },
         "layer_5_rl_retention_boundary": {
@@ -3790,6 +4544,9 @@ def _build_rl_responsibility_migration_progress_summary(
             "current_allowed_reduction": (
                 "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring"
             ),
+            "remaining_gap_status": str(layer5_gap_summary.get("status") or ""),
+            "strength_explanation_downgrade_status": str(layer5_strength_review.get("status") or ""),
+            "serving_default_inputs_review": dict(layer5_serving_default_inputs_review),
         },
         "step_c_reduction_state": {
             "selection_scores_raw": str(selection_scores_raw.get("field_status") or ""),
@@ -3809,6 +4566,14 @@ def _build_rl_responsibility_migration_progress_summary(
             "single_read_entry": "responsibility_layers_completion_overview",
             "closure_decision_locked": True,
             "current_phase_acceptance": "readonly_boundary_and_step_c_red_lines_complete",
+            "step_c_freeze_confirmation_status": str(
+                (
+                    step_c_field_matrix.get("current_phase_freeze_confirmation")
+                    if isinstance(step_c_field_matrix.get("current_phase_freeze_confirmation"), dict)
+                    else {}
+                ).get("status")
+                or ""
+            ),
             "real_rl_mainline_burden_reduction": "not_complete",
             "landed_reduction": (
                 "selection_scores_raw_runtime_input_removed_output_trace_preserved;"
@@ -3891,6 +4656,8 @@ def _build_rl_responsibility_migration_progress_summary(
                 "真实 RL 主线减负未完成，下一步仍只做读板、契约和只读复核。"
             ),
         },
+        "remaining_rl_burden_gap_summary": dict(layer5_gap_summary),
+        "strength_explanation_downgrade_review": dict(layer5_strength_review),
         "recommended_next_focus": (
             "do_not_reopen_layer_3_posterior_mainline_use_existing_readonly_handoff_to_continue_step_c_effective_scores_and_ranked_symbols_reviews"
             if layer3_complete
@@ -3905,7 +4672,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "h3_or_team_gate_formal_apply_allowed",
         ],
         "headline": (
-            "第 1/2/3/5 层只读承接证据已可读；第 3 层 posterior 不需要重开主线，下一步应复用其只读证据继续守住 Step C effective_scores / ranked_symbols 不删除边界。"
+            "第 1/2/3/4/5 层只读承接证据已可读；第 3 层 posterior 不需要重开主线，下一步应复用其只读证据继续守住 Step C effective_scores / ranked_symbols 不删除边界。"
             if layer3_complete
             else "第 3 层 posterior 只读承接证据不足；先刷新 posterior 样本与可信度读板，再继续 Step C 后续复核。"
         ),
@@ -4004,6 +4771,38 @@ def build_responsibility_layers_completion_overview(
                 "money_weakness_blocks_readonly_handoff",
             ],
         },
+        "post_handoff_rl_io_review_policy": {
+            "status": "required_for_each_layer_after_responsibility_handoff",
+            "rule": "each_migrated_responsibility_must_classify_related_rl_inputs_outputs",
+            "required_decisions": [
+                "keep_for_rl_retained_responsibility",
+                "keep_for_formal_consumer_or_audit_or_rollback",
+                "downgrade_to_readonly_trace",
+                "remove_from_rl_runtime_input",
+                "stop_rl_output_or_rename_intent_vs_final",
+                "forbid_feedback_to_rl",
+            ],
+            "current_layer3_readout": (
+                layer_rows["layer_3_posterior_position_confidence"].get("rl_io_migration_audit")
+                if isinstance(
+                    layer_rows["layer_3_posterior_position_confidence"].get("rl_io_migration_audit"),
+                    dict,
+                )
+                else {}
+            ),
+            "applies_to_layers": [
+                "layer_1_selector_upstream_candidate_quality",
+                "layer_2_style_fit_held_action_score",
+                "layer_3_posterior_position_confidence",
+                "layer_4_team_gate_trader_weight_coordination",
+                "layer_5_rl_retained_local_action_and_held_adjustment",
+            ],
+            "must_not_read_as": [
+                "responsibility_handoff_means_delete_field_immediately",
+                "unchanged_field_means_responsibility_not_migrated",
+                "downstream_final_decision_can_feedback_to_rl",
+            ],
+        },
         "rl_output_default_responsibility_contract": dict(output_default_contract)
         if output_default_contract
         else {
@@ -4014,6 +4813,36 @@ def build_responsibility_layers_completion_overview(
                 "rl_output_reduction_done",
                 "target_position_or_action_hint_can_change",
                 "final_decisions_can_feedback_to_rl",
+            ],
+        },
+        "target_position_semantic_contract": {
+            "status": "stable_signal_field_not_rl_final_decision",
+            "field": "target_position",
+            "signal_semantic_field": "target_position_semantic",
+            "signal_role_field": "target_position_role",
+            "expected_signal_role": "compat_signal_field_pre_sizing_not_final_capital_decision",
+            "human_read": (
+                "target_position 是正式 signal 的稳定仓位字段，可能承载 RL 原始意图和下游 sizing 调整后的结果；"
+                "不得把它简单读成 RL 最终仓位裁决。"
+            ),
+            "rl_intent_field": "trader_intended_target_position",
+            "rl_intent_role_field": "trader_intended_target_position_role",
+            "expected_rl_intent_role": "rl_raw_intent_for_position_sizing",
+            "position_sizing_adjustment_fields": [
+                "posterior_scale",
+                "posterior_shrink",
+                "final_target_position",
+            ],
+            "producer_boundary": [
+                "rl_serving_may_seed_trader_intent",
+                "position_sizing_may_adjust_target_position_within_authorized_scope",
+                "order_builder_consumes_stable_signal_shape",
+            ],
+            "must_not_read_as": [
+                "rl_final_capital_decision",
+                "selector_output",
+                "posterior_output_can_feedback_to_rl",
+                "safe_to_delete_without_consumer_audit",
             ],
         },
         "apply_path": "bounded_responsibility_transfer",

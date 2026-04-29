@@ -57,7 +57,7 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
     assert root_task.metadata["step_name"] == "数据采集"
 
     pending = host.pending_workflow_tasks
-    assert len(pending) == 9
+    assert len(pending) == 8
     market_env_daily_facts = next(
         task for task in pending.values() if task.task_type == DataUpdateTaskType.MARKET_ENV_TRAINING
     )
@@ -73,6 +73,7 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
     assert trader_plan.depends_on
     assert d1d2.depends_on == [trader_plan.task_id]
     assert signal.depends_on == [d1d2.task_id]
+    assert "OPPONENT_ANALYSIS" not in DataUpdateTaskType.__members__
     assert market_env_daily_facts.metadata["index_universe"] == [
         "000300.SH",
         "000905.SH",

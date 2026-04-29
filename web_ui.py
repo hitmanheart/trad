@@ -8,8 +8,8 @@ from typing import Any
 
 import streamlit as st
 
-from zservices.services.background_service_manager import get_service_manager
 from zinfra.logging.log_config import configure_logging, get_logger
+from zservices.services.background_service_manager import get_service_manager
 from zui.page_factory import page_factory
 
 configure_logging()
@@ -75,7 +75,7 @@ def initialize_services():
         )
         _sync_web_service_state_to_session()
 
-        # 初始化 DI/跨层服务注册（让 Web UI 可用 planner/market_env_judge 等）
+        # 初始化 DI/跨层服务注册（让 Web UI 可用正式 zservices 能力）
         try:
             from bootstrap_app_services import register_zservices_adapters
             from zinfra.app_config import initialize_app

@@ -18,9 +18,8 @@ class TradingActionType(Enum):
     定义了系统支持的所有交易操作类型,从简单的买卖到复杂的仓位管理操作。
 
     使用场景:
-    - Planner生成交易计划时指定操作类型
+    - 正式交易计划生成服务指定操作类型
     - WEB界面显示操作建议
-    - OpponentAnalyzer的仓位管理建议
 
     示例:
         >>> action = TradingActionType.from_position_change(current=0.1, target=0.2)

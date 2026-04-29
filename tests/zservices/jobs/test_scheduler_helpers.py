@@ -334,24 +334,21 @@ def test_daily_workflow_includes_market_env_daily_facts_refresh_before_stock_poo
     assert stock_pool_tasks[0].depends_on == [market_task.task_id]
 
 
-def test_daily_workflow_no_longer_includes_fundamental_analysis() -> None:
+def test_daily_workflow_no_longer_includes_fundamental_or_opponent_analysis() -> None:
     from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
 
     s = DataUpdateScheduler()
     s._create_daily_workflow()
     pending = list((getattr(s, "pending_workflow_tasks", {}) or {}).values())
     assert all(getattr(t, "task_type", None) != DataUpdateTaskType.FUNDAMENTAL_ANALYSIS for t in pending)
+    assert "OPPONENT_ANALYSIS" not in DataUpdateTaskType.__members__
 
     stock_pool = next(
         t for t in pending if getattr(t, "task_type", None) == DataUpdateTaskType.STOCK_POOL_UPDATE
     )
-    opponent = next(
-        t for t in pending if getattr(t, "task_type", None) == DataUpdateTaskType.OPPONENT_ANALYSIS
-    )
     selection = next(
         t for t in pending if getattr(t, "task_type", None) == DataUpdateTaskType.STOCK_SELECTION
     )
-    assert opponent.depends_on == [stock_pool.task_id]
     assert selection.depends_on == [stock_pool.task_id]
 
 
@@ -418,7 +415,7 @@ def test_infer_unique_workflow_id_returns_none_when_ambiguous() -> None:
 def test_infer_unique_workflow_id_falls_back_to_any_task_types() -> None:
     completed = {
         "t1": SimpleNamespace(
-            task_type=DataUpdateTaskType.OPPONENT_ANALYSIS,
+            task_type=DataUpdateTaskType.STOCK_POOL_UPDATE,
             metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},
         )
     }

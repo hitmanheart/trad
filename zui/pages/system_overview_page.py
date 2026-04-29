@@ -950,15 +950,6 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
             "match": {"task_type": "stock_pool_update", "workflow_prefix": "daily_workflow_"},
         },
         {
-            "job_key": "daily_opponent_analysis",
-            "job_name_en": "Daily Opponent Analysis",
-            "job_name_zh": "每日对手盘分析",
-            "business_meaning_zh": "补充对手盘与博弈线索，帮助计划层少在不利位置硬上仓位。",
-            "frequency": "每个交易日",
-            "cron_key": "daily_workflow",
-            "match": {"task_type": "opponent_analysis", "workflow_prefix": "daily_workflow_"},
-        },
-        {
             "job_key": "daily_stock_selection",
             "job_name_en": "Daily Stock Selection",
             "job_name_zh": "每日选股",
@@ -1112,8 +1103,7 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
     rows.append(_build_rl_regular_training_workbench_row(rl_latest))
 
     hb_acceptance = rl_high_budget.get("acceptance_summary") if isinstance(rl_high_budget.get("acceptance_summary"), dict) else {}
-    hb_execution = rl_high_budget.get("execution") if isinstance(rl_high_budget.get("execution"), dict) else {}
-    hb_status = str((rl_high_budget_progress.get("status") or rl_high_budget.get("status") or "N/A"))
+    hb_status = str(rl_high_budget_progress.get("status") or rl_high_budget.get("status") or "N/A")
     hb_turnover_ratio = _format_metric_float(hb_acceptance.get("turnover_cost_ratio_mean"))
     rows.append(
         {
@@ -1283,20 +1273,20 @@ def _extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None)
 
     try:
         from zui.pages.trading_plan_page import (
-            _build_team_seat_risk_readout,
-            _build_trader_team_seat_feedback_rows,
-            _build_seat_state_snapshot_readout,
             _build_learned_fields_verify_readout,
             _build_phase25_verify_readout,
-            _build_team_trader_seat_state_action_rows,
-            _build_team_trader_seat_state_action_evidence_rows,
+            _build_seat_state_snapshot_readout,
+            _build_team_seat_risk_readout,
+            _build_team_trader_held_add_summary_line,
+            _build_team_trader_held_reasoning_alert_summary_line,
             _build_team_trader_held_reasoning_comparison_rows,
             _build_team_trader_held_reasoning_comparison_summary_line,
-            _build_team_trader_held_reasoning_alert_summary_line,
-            _build_team_trader_held_add_summary_line,
+            _build_team_trader_seat_state_action_evidence_rows,
+            _build_team_trader_seat_state_action_rows,
+            _build_trader_team_seat_feedback_rows,
             _humanize_explicit_sell_execution_reason,
-            _humanize_reduce_execution_reason,
             _humanize_override_reason_counts,
+            _humanize_reduce_execution_reason,
         )
     except Exception:
         return None
@@ -1723,8 +1713,16 @@ class SystemOverviewPage(ZBasePage):
                         bits.append(f"未标作用域={int(order_policy_scope_summary.get('missing_count') or 0)}")
                     st.write("- 订单动作归因：" + "；".join(bits))
                     if not override_summary_line:
-                        override_counts_human = order_policy_scope_summary.get("override_reason_counts_human") if isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict) else {}
-                        override_counts = override_counts_human if override_counts_human else (order_policy_scope_summary.get("override_reason_counts") if isinstance(order_policy_scope_summary.get("override_reason_counts"), dict) else {})
+                        override_counts_human = (
+                            order_policy_scope_summary.get("override_reason_counts_human")
+                            if isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict)
+                            else {}
+                        )
+                        override_counts = override_counts_human if override_counts_human else (
+                            order_policy_scope_summary.get("override_reason_counts")
+                            if isinstance(order_policy_scope_summary.get("override_reason_counts"), dict)
+                            else {}
+                        )
                         if override_counts:
                             ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
                             override_summary_line = "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])

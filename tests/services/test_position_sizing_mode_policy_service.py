@@ -21,7 +21,7 @@ def test_mode_policy_defaults_follow_unified_governance_contract() -> None:
     assert defaults["mode_b"] == "bayes_kelly"
     assert defaults["min_valid_windows"] == 8
     assert defaults["min_delta_total_return"] == 0.001
-    assert defaults["max_drawdown_worsen_allowed"] == 0.0
+    assert defaults["max_drawdown_worsen_allowed"] == 0.0025
     assert defaults["max_age_days"] == 21
 
 

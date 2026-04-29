@@ -86,7 +86,6 @@ def test_workflow_task_types():
         required_types = [
             "STOCK_POOL_UPDATE",
             "FUNDAMENTAL_ANALYSIS",
-            "OPPONENT_ANALYSIS",
             "STOCK_SELECTION",
             "SIGNAL_GENERATION",
         ]

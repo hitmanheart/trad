@@ -652,19 +652,6 @@ def _extract_signal_governance_from_completed_tasks(
     return out
 
 
-def _compute_signal_governance_from_opponent_health(*, trace_id: str, logger: Any) -> dict[str, dict[str, Any]]:
-    """Phase B3-3: governance should not depend on SIGNAL_GENERATION ordering.
-
-    Compute a minimal cap_factor recommendation from OpponentAnalyzer health.
-    """
-    # NOTE:
-    # 当前项目版本尚未提供 OpponentAnalyzer 健康度 -> cap_factor 的 SSOT 服务实现。
-    # 之前引用的 zservices.monitoring.* 并不存在，会造成日志噪音与误导。
-    # 因此这里默认不做治理，返回空 dict（不会触发 cap/governed artifacts）。
-    _ = (trace_id, logger)
-    return {}
-
-
 def _infer_unique_workflow_id_for_as_of_date(
     completed_tasks: dict[Any, Any],
     *,
@@ -963,11 +950,6 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     scheduler.completed_tasks,
                     str(workflow_id),
                 )
-                if not governance_by_trader:
-                    governance_by_trader = _compute_signal_governance_from_opponent_health(
-                        trace_id=str(trace_id),
-                        logger=logger,
-                    )
             except Exception as exc:  # pragma: no cover - 防御性兜底
                 logger.warning(
                     "[%s] 从已完成任务中提取选股结果失败, 将不传入 plan_inputs: %s",

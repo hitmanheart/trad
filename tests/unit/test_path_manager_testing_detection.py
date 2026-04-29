@@ -39,3 +39,20 @@ def test_path_manager_runtime_dir_isolated_under_pytest(monkeypatch):
     runtime_dir = pm.get_runtime_dir()
     s = str(runtime_dir).replace("\\", "/")
     assert "/runtime_data/test" in s
+
+
+def test_path_manager_model_dir_isolated_under_runtime_test(monkeypatch):
+    # 赚钱语义风险：测试模型如果落到 models/test/models，会再次混入模型资产治理区。
+    # 合约：pytest 环境下模型持久化默认根必须写入 runtime_data/test/model_artifacts/*。
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "dummy::case (call)")
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setattr("sys.argv", ["pytest", "-q"])
+
+    from config.path_manager import PathManager
+
+    pm = PathManager()
+    assert pm.is_testing is True
+    model_dir = pm.get_model_dir()
+    s = str(model_dir).replace("\\", "/")
+    assert "/runtime_data/test/model_artifacts" in s
+    assert "/models/test" not in s

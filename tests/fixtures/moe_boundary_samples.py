@@ -64,15 +64,6 @@ DAILY_WORKFLOW_SAMPLE = {
             "estimated_duration_minutes": 5,
         },
         {
-            "task_id": "opponent_analysis",
-            "task_type": "opponent_analysis",
-            "description": "对手盘分析（监控任务：不阻断当日选股/计划产出）",
-            "priority": "high",
-            "max_retries": 3,
-            "depends_on": ["stock_pool_update"],
-            "estimated_duration_minutes": 15,
-        },
-        {
             "task_id": "stock_selection",
             "task_type": "stock_selection",
             "description": "智能选股（产出候选池，不直接生成交易语义）",
@@ -102,15 +93,8 @@ DAILY_WORKFLOW_SAMPLE = {
     ],
     "task_execution_config": {
         "stock_pool_update": {"min_stock_count": 2000, "alert_if_below": 1500},
-        "opponent_analysis": {
-            "min_confidence": 0.6,
-            "save_to_mongodb": True,
-            "use_cache": True,
-            "cache_expire_hours": 24,
-        },
         "stock_selection": {
             "max_selections": 20,
-            "enable_opponent_boost": True,
         },
         "trader_plan_export": {
             "plan_output_root": "reports/trader_plans",

@@ -32,6 +32,13 @@ from .market_env_contracts import (
     MarketEnvJudgeOutputContract,
 )
 from .model_version_contracts import (
+    HELD_ACTION_RL_ALLOWED_RESEARCH_MODE,
+    HELD_ACTION_RL_DIRECT_SOURCE_KEYS,
+    HELD_ACTION_RL_FEEDBACK_POLICY_ID,
+    HELD_ACTION_RL_FORBIDDEN_SURFACES,
+    HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION,
+    HELD_ACTION_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
+    HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION,
     MARKET_ENV_FEATURE_PROFILE_VERSION,
     MARKET_ENV_MANIFEST_SCHEMA_VERSION,
     MARKET_ENV_MODEL_FAMILY_VERSION,
@@ -64,25 +71,17 @@ from .model_version_contracts import (
     STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
-    HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION,
-    HELD_ACTION_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
-    HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION,
-    HELD_ACTION_RL_ALLOWED_RESEARCH_MODE,
-    HELD_ACTION_RL_DIRECT_SOURCE_KEYS,
-    HELD_ACTION_RL_FEEDBACK_POLICY_ID,
-    HELD_ACTION_RL_FORBIDDEN_SURFACES,
-    get_market_env_version_contract,
-    get_held_action_shadow_supervised_version_contract,
     get_held_action_rl_feedback_policy_contract,
+    get_held_action_shadow_supervised_version_contract,
+    get_market_env_version_contract,
     get_model_version_registry,
     get_rl_observation_version_contract,
     get_sector_env_version_contract,
-    get_style_fit_shadow_supervised_version_contract,
     get_stock_selection_lgbm_version_contract,
     get_stock_selection_supervised_version_contract,
+    get_style_fit_shadow_supervised_version_contract,
     validate_held_action_rl_feedback_request,
 )
-from .opponent_analyzer_contract import POSITION_RULES, STOCK_WEIGHT_RULES
 from .reward_function_contracts import RewardFunctionConfig, RewardFunctionType
 from .rl_environment_contracts import (
     EnhancedRLModelConfig,
@@ -90,13 +89,12 @@ from .rl_environment_contracts import (
     RLEnvironmentConfig,
     RLEnvironmentType,
 )
-from .symbol_service_contracts import SymbolServiceConfig, SymbolSource
 from .stock_selection_feature_supply_registry import (
     StockSelectionFeatureSupplySpec,
-    get_stock_selection_formal_coverage_gate_feature_names,
     get_stock_selection_feature_supply_registry,
     get_stock_selection_feature_supply_specs,
     get_stock_selection_feature_supply_summary,
+    get_stock_selection_formal_coverage_gate_feature_names,
 )
 from .stock_selection_quality_contracts import (
     CandidatePoolStats,
@@ -107,6 +105,7 @@ from .stock_selection_quality_contracts import (
     TopKQualitySummary,
     TraderQualitySnapshot,
 )
+from .symbol_service_contracts import SymbolServiceConfig, SymbolSource
 from .training_contracts import EvaluationMetrics, TrainingAlgorithm, TrainingConfig, TrainingResult
 from .ui_components import ComponentStatus, ExtendedPageFactory, RenderContext, SubPageComponent
 from .unified_evaluator_schema import IEvaluator, PerformanceMetrics

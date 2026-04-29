@@ -95,21 +95,6 @@ class ZServicesRegistration:
             allow_override=True,
         )
 
-        # ---- Web UI 交易计划页依赖（仅真实能力；缺失则返回 None，由 UI 空态处理） ----
-        def create_planner():
-            try:
-                from strategies.planner import Planner
-
-                return Planner()
-            except Exception:
-                return None
-
-        self.container.register(
-            "planner",
-            create_planner,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
         # MarketEnvJudge 属于跨层组合根注册的能力（zinfra 不可直接 import zservices）。
         # 约束：禁止在这里额外注册/覆盖，避免出现“同名服务多个实例”导致真值源分裂。
 

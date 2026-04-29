@@ -44,6 +44,17 @@
     - `README.md` / `PROJECT_CONTRACTS.md` 中引用到的正式入口
   - 人话：机器文件负责“系统真正在读哪一版”，总表负责“人一眼看懂现在是哪一版”；两边必须一起改，避免一边已经换版、另一边还停留在旧说法。
 
+- `models/test` 测试模型目录边界（2026-04-29，DS-003M）
+  - `models/test/models` 与 `models/test/metadata` 只允许作为测试/研究产物临时落点，不是正式模型入口。
+  - 正式消费者只能通过正式 registry / snapshot / manifest 找模型：
+    - selector：`runtime_data/stock_selector_registry__global.json`
+    - RL incumbent：`runtime_data/trader_rl_incumbent_registry.json`
+    - serving/model snapshot：`serving_model_snapshots`、`runtime_data/model_snapshots`
+  - 测试产物不得长期堆积在 `models/test/models` 与 `models/test/metadata`；若测试必须保留证据，应优先写入 `runtime_data/test/...`，并明确标注 `research_only` 或 `test_artifact`。
+  - 若确认对象无正式消费者、无 current registry / snapshot / 当前文档引用、无活动进程读取、且不承担回滚或复盘职责，可以按小批安全删除；是否备份由对象价值决定，不默认升级成第二套永久 registry。
+  - `models/test/stable_exit_protection_semantics_v1*` 当前仍按 `research_only_do_not_delete_without_archive` 理解；它们被 README / 本总表 / runtime_data/test 研究证据引用，不得套用普通测试残留清理结论。
+  - 人话：看到 `models/test` 先当“测试垃圾桶/研究证据区”，不要当赚钱主模型；真正决定系统用哪版模型，看 registry 和 snapshot。
+
 ## 2）当前正式版本入口
 
 - `stock_selection_lgbm_ranker`

@@ -369,19 +369,6 @@ class AIRoleRegistry:
                     ml_enabled=True,
                     tags=["遗传算法", "优化", "进化"],
                 ),
-                # 分析师角色
-                AIRoleMetadata(
-                    name="OpponentAnalyzer",
-                    role_type=AIRoleType.ANALYZER,
-                    description="对手盘分析师，识别主力行为和市场阶段",
-                    implementation_file="strategies/opponent_analyzer.py",
-                    class_name="OpponentAnalyzer",
-                    capabilities=["主力行为识别", "阶段判断", "资金流分析"],
-                    data_requirements=["资金流数据", "技术指标", "持仓数据"],
-                    evolution_support=True,
-                    ml_enabled=True,
-                    tags=["对手盘", "主力", "资金流"],
-                ),
                 # 选择器角色
                 AIRoleMetadata(
                     name="StockSelector",

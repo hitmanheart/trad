@@ -213,15 +213,12 @@ class PathManager:
 
     def get_model_dir(self) -> Path:
         """获取模型目录路径"""
-        if self._in_docker:
-            base_dir = Path("/app/models")
-        else:
-            base_dir = self._project_root / "models"
-
         if self._is_testing:
-            model_dir = base_dir / "test"
+            model_dir = self.get_runtime_dir("model_artifacts")
+        elif self._in_docker:
+            model_dir = Path("/app/models")
         else:
-            model_dir = base_dir
+            model_dir = self._project_root / "models"
 
         model_dir.mkdir(parents=True, exist_ok=True)
         return model_dir

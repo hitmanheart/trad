@@ -9,41 +9,17 @@
 
 
 import datetime
-import json
 import logging
-import math
 import os
-import threading
-import uuid
-from collections import deque
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
-
-from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.triggers.cron import CronTrigger
-
-from config.path_manager import get_path_manager
-from share.tasks.task_scheduler import BaseTaskScheduler
-from share.types import TaskStatus
-from zservices.governance.service_orchestrator import ServiceOrchestrator
+from typing import TYPE_CHECKING, Any
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .defaults import (
-    DEFAULT_HISTORY_DIR,
-    DEFAULT_HISTORY_RETENTION_DAYS,
-    DEFAULT_MAX_CONCURRENT_TASKS,
-    DEFAULT_MAX_FUNDAMENTAL_SYMBOLS,
-    DEFAULT_QUEUE_CHECK_INTERVAL,
-    DEFAULT_RETRY_DELAY,
-    DEFAULT_SCHEDULE_CONFIG,
     DEFAULT_SIGNAL_OUTPUT_DIR,
-    DEFAULT_TASK_TIMEOUT,
-    DEFAULT_TOP_N_SELECTIONS,
 )
-from .runner import enqueue_task, get_runnable_tasks, start_task_execution
-from .scheduler_settings_service import is_daily_scheduler_enabled
 from .state_store import DataUpdateTask
-from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskType, TaskPriority
+from .task_defs import DataUpdateTaskType
 
 logger = logging.getLogger(__name__)
 
@@ -218,8 +194,8 @@ class DataUpdateSchedulerSelectionMixin:
         - 信号 CSV 必须来自 canonical 计划落盘事实（`reports/trader_plans/...`）。
         """
         try:
-            import os
             import json
+            import os
 
             logger.info(f"[{trace_id}] 开始交易信号生成任务...")
 
@@ -278,7 +254,7 @@ class DataUpdateSchedulerSelectionMixin:
                 return False
 
             try:
-                import pandas as pd
+                pass
             except Exception as exc:  # pragma: no cover
                 raise RuntimeError("pandas is required for signal export") from exc
 
@@ -303,19 +279,8 @@ class DataUpdateSchedulerSelectionMixin:
             os.makedirs(output_dir, exist_ok=True)
             base_name = f"{workflow_id or 'daily_workflow'}_signals"
 
-            # 生成基于健康度治理的信号文件（预览用，不影响原始信号消费路径）
-            #
-            # 说明：
-            # - 当前项目版本尚未提供 OpponentAnalyzer 健康度 -> cap_factor 的 SSOT
-            #   服务实现（此前引用的 zservices.monitoring.* 不存在，会造成日志噪音）；
-            # - 因此这里默认不做治理，仅在 metadata 中记录 skipped，避免误导与
-            #   “脑裂式的隐形治理”。
             gov_grade: str | None = None
             gov_cap: float | None = None
-            task.metadata["opponent_governance"] = {
-                "status": "skipped",
-                "reason": "opponent_health_service_unavailable",
-            }
 
             # 1) 兼容旧路径：写入聚合信号文件（默认消费者继续读取该文件）
             output_path, governed_output_path, output_history_path, governed_history_path = self._write_signal_files(

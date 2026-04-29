@@ -30,8 +30,10 @@ def get_position_sizing_mode_governance_contract() -> dict[str, Any]:
             "mode_b": "bayes_kelly",
             "min_valid_windows": 8,
             "min_delta_total_return": 0.001,
-            "max_drawdown_worsen_allowed": 0.0,
+            "max_drawdown_worsen_allowed": 0.0025,
             "max_age_days": 21,
+            "release_scope": "manual_authorized_layer3_position_sizing_small_scope",
+            "rollback_strategy": "manual_backup_restore_via_create_backup_v2",
         },
         "compare": {
             "cadence_weeks": 1,
