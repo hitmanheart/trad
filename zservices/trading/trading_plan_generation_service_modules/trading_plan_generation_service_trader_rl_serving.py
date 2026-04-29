@@ -105,6 +105,8 @@ def _apply_effective_scores_rank_based_formal_wiring(
         if not isinstance(row, dict) or symbol not in candidate_effective_scores:
             continue
         score = float(_clamp01(candidate_effective_scores.get(symbol)))
+        row["team_behavior_confidence"] = float(_clamp01(row.get("confidence")))
+        row["team_behavior_strength"] = float(max(0.0, float(row.get("raw_strength") or 0.0)))
         row["confidence"] = float(score)
         row["raw_strength"] = float(score)
         row["effective_selection_score"] = float(score)
@@ -117,6 +119,10 @@ def _apply_effective_scores_rank_based_formal_wiring(
             "confidence",
             "raw_strength",
             "effective_selection_score",
+        ],
+        "behavior_backing_fields": [
+            "team_behavior_confidence",
+            "team_behavior_strength",
         ],
         "applied_symbols": list(applied_symbols),
         "applied_symbol_count": int(len(applied_symbols)),

@@ -391,7 +391,7 @@ def test_build_h2_gate_summary_treats_profitability_fail_as_soft_advisory() -> N
     assert soft_gate["next_required_action"] == "keep_h2_readonly_assist_evidence_continue_gate_review"
 
 
-def test_build_h2_gate_summary_distinguishes_compare_blocked_from_not_run() -> None:
+def test_build_h2_gate_summary_keeps_profit_path_as_advisory_when_compare_is_safe() -> None:
     out = build_held_action_same_direction_assist_gate_summary(
         held_action_formal_candidate_evidence={
             "current_stage": "h1_formal_candidate",
@@ -430,17 +430,27 @@ def test_build_h2_gate_summary_distinguishes_compare_blocked_from_not_run() -> N
             "system_review_status": "blocked",
             "formal_apply_candidate_allowed": False,
             "blocking_reason": "promotion_recommendation_blocked",
+            "candidate_compare": {
+                "structural_contract_ok": True,
+                "mainline_semantics_ok": True,
+                "attribution_explained": True,
+                "new_execution_failures": False,
+                "new_drawdown_regression": False,
+                "new_turnover_cost_regression": False,
+            },
         },
     )
 
-    assert out["status"] == "blocked_pending_system_review"
-    assert out["reason"] == "promotion_recommendation_blocked"
-    assert out["formal_apply_candidate_allowed"] is False
+    assert out["status"] == "passed"
+    assert out["reason"] == ""
+    assert out["formal_apply_candidate_allowed"] is True
     assert out["compare_system_review_status"] == "blocked"
     assert "same_direction_assist_compare_not_run" not in out["system_blockers"]
-    assert "same_direction_assist_compare_not_passed" in out["system_blockers"]
-    assert "promotion_recommendation_blocked" in out["system_blockers"]
-    assert "profit_path_has_dominant_loss_layers" in out["system_blockers"]
+    assert "same_direction_assist_compare_not_passed" not in out["system_blockers"]
+    assert "promotion_recommendation_blocked" not in out["system_blockers"]
+    assert "profit_path_has_dominant_loss_layers" not in out["system_blockers"]
+    assert "promotion_recommendation_advisory" in out["system_warnings"]
+    assert "profit_path_has_dominant_loss_layers" in out["system_warnings"]
     assert out["blocking_attribution"]["scope"] == "readonly_h2_apply_candidate_diagnostics_only"
     assert "layer_2_current_phase_readonly_completion" in out["blocking_attribution"]["does_not_block"]
     assert out["blocking_attribution"]["next_focus"] == ["upstream_selection_loss"]
@@ -1687,16 +1697,41 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     step_c_matrix = out["step_c_field_matrix"]
     assert step_c_matrix["status"] == "embedded_in_existing_five_layer_overview"
     assert step_c_matrix["new_readboard_added"] is False
+    assert step_c_matrix["field_reuse_policy"]["rule"] == (
+        "responsibility_handoff_does_not_imply_field_deletion"
+    )
+    assert step_c_matrix["field_reuse_policy"]["deletion_requires"] == [
+        "ready_for_formal_deletion_true",
+        "formal_behavior_apply_allowed_scope_explicit",
+        "no_formal_consumer_still_needs_trace_or_fallback",
+        "orders_positions_reward_observation_action_space_training_label_unchanged_or_separately_signed_out",
+    ]
     assert step_c_matrix["by_field"]["selection_scores_raw"]["field_status"] == "zero_behavior_cleanup_applied"
     assert step_c_matrix["by_field"]["selection_scores_raw"]["action_allowed"] == (
         "runtime_input_removed_output_trace_preserved"
     )
+    assert step_c_matrix["by_field"]["selection_scores_raw"]["responsibility_layers"] == [
+        "layer_1_selector_candidate_quality_style_fit_repair_priority",
+        "layer_5_rl_runtime_input_boundary",
+    ]
+    assert "audit_and_rollback_trace" in step_c_matrix["by_field"]["selection_scores_raw"][
+        "served_capabilities"
+    ]
     assert step_c_matrix["by_field"]["selection_scores_raw"]["runtime_cleanup_contract"] == (
         "trader_rl_serving_adapter_drops_runtime_selection_scores_raw_preserves_signal_selection_score_raw"
     )
     assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_strength_supplier_formal_wiring_landed_not_deletion"
+    assert step_c_matrix["by_field"]["effective_scores"]["deletion_policy"] == (
+        "not_deletable_after_strength_wiring_ready_for_bounded_transfer_review_only"
+    )
+    assert "fallback_to_original_effective_scores" in step_c_matrix["by_field"]["effective_scores"][
+        "served_capabilities"
+    ]
     assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == "blocked_readonly_shadow_only"
     assert step_c_matrix["by_field"]["ranked_symbols"]["action_allowed"] == "readonly_shadow_only"
+    assert step_c_matrix["by_field"]["ranked_symbols"]["deletion_policy"] == (
+        "blocked_readonly_shadow_only_not_deletable_not_migratable"
+    )
     assert step_c_matrix["final_status_summary"]["selection_scores_raw"]["final_read"] == (
         "runtime_input_removed_output_trace_preserved"
     )

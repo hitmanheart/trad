@@ -215,6 +215,21 @@ def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str)
     gate_status = str(gate_summary.get("status") or "missing")
     gate_reason = str(gate_summary.get("reason") or "")
     gate_system_review = gate_summary.get("system_review_gate") if isinstance(gate_summary.get("system_review_gate"), dict) else {}
+    effective_system_review_status = (
+        "passed"
+        if formal_apply_candidate_allowed and gate_status == "passed"
+        else str(compare_summary.get("system_review_status") or "missing")
+    )
+    effective_blocking_reason = (
+        ""
+        if formal_apply_candidate_allowed and gate_status == "passed"
+        else str(
+            gate_reason
+            or compare_summary.get("blocking_reason")
+            or (",".join(gate_summary.get("system_capital_action_blockers") or []) if not formal_capital_action_allowed else "")
+            or ""
+        )
+    )
 
     return {
         "assist_summary": dict(assist_summary or {}),
@@ -233,13 +248,8 @@ def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str)
         "gate_status": gate_status,
         "formal_capital_action_allowed": bool(formal_capital_action_allowed),
         "formal_apply_candidate_allowed": bool(formal_apply_candidate_allowed),
-        "system_review_status": str(compare_summary.get("system_review_status") or "missing"),
-        "blocking_reason": str(
-            gate_reason
-            or compare_summary.get("blocking_reason")
-            or (",".join(gate_summary.get("system_capital_action_blockers") or []) if not formal_capital_action_allowed else "")
-            or ""
-        ),
+        "system_review_status": effective_system_review_status,
+        "blocking_reason": effective_blocking_reason,
         "eligible_traders": eligible_traders,
         "blocked_traders": blocked_traders,
         "status": str(assist_summary.get("status") or "missing"),

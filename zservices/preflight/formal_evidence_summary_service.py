@@ -36,6 +36,62 @@ _RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
     "effective_scores",
     "ranked_symbols",
 )
+_RL_STEP_C_FIELD_RESPONSIBILITY_USAGE: dict[str, dict[str, Any]] = {
+    "selection_scores_raw": {
+        "responsibility_layers": [
+            "layer_1_selector_candidate_quality_style_fit_repair_priority",
+            "layer_5_rl_runtime_input_boundary",
+        ],
+        "served_capabilities": [
+            "selector_score_trace",
+            "rl_runtime_input_cleanup",
+            "audit_and_rollback_trace",
+        ],
+        "retention_reasons": [
+            "formal_signal_selection_score_raw_trace_preserved",
+            "audit_and_comparison_need_original_score_trace",
+            "runtime_input_cleanup_does_not_require_signal_trace_deletion",
+        ],
+        "deletion_policy": "runtime_input_removed_but_trace_field_retained_until_consumers_no_longer_need_audit",
+        "human_read": "selection_scores_raw 可从 RL runtime 入参瘦身，但正式 signal 留痕仍服务审计和回退。",
+    },
+    "effective_scores": {
+        "responsibility_layers": [
+            "layer_1_strength_explanation_supplier",
+            "layer_5_rl_serving_input_boundary",
+        ],
+        "served_capabilities": [
+            "confidence_raw_strength_effective_selection_score_supply",
+            "plan_signal_explanation",
+            "fallback_to_original_effective_scores",
+        ],
+        "retention_reasons": [
+            "effective_scores_rank_based_only_replaces_narrow_strength_explanation",
+            "orders_positions_reward_observation_action_space_training_label_must_stay_unchanged",
+            "original_effective_scores_remains_fallback_and_audit_source",
+        ],
+        "deletion_policy": "not_deletable_after_strength_wiring_ready_for_bounded_transfer_review_only",
+        "human_read": "effective_scores 可让 rank-based 强弱解释接班一小段，但原字段仍是正式输入、回退和审计来源。",
+    },
+    "ranked_symbols": {
+        "responsibility_layers": [
+            "layer_1_candidate_order_context",
+            "layer_5_rl_input_red_line",
+        ],
+        "served_capabilities": [
+            "candidate_order_trace",
+            "effective_scores_rank_based_derivation_context",
+            "readonly_shadow_precondition_review",
+        ],
+        "retention_reasons": [
+            "candidate_order_integrity_still_required",
+            "rank_based_effective_score_v1_depends_on_order_context",
+            "blocked_readonly_shadow_only_not_transfer_or_deletion",
+        ],
+        "deletion_policy": "blocked_readonly_shadow_only_not_deletable_not_migratable",
+        "human_read": "ranked_symbols 同时服务候选顺序留痕和 rank-based 推导上下文，当前只读阻断，不能删也不能迁。",
+    },
+}
 _RL_STEP_C_NEXT_APPLY_REASON_BY_FIELD: dict[str, str] = {
     "selection_scores_raw": "lightest_candidate_first",
     "effective_scores": "selection_scores_raw_reviewed_first",
@@ -1558,6 +1614,26 @@ def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw:
             "history_dir": str(artifacts.get("history_dir") or ""),
         },
     }
+
+
+def _held_action_compare_blocked_by_advisory_only(compare: dict[str, Any]) -> bool:
+    compare_status = str(compare.get("system_review_status") or "")
+    compare_candidate = compare.get("candidate_compare") if isinstance(compare.get("candidate_compare"), dict) else {}
+    return bool(
+        compare_status in {"blocked", "failed"}
+        and str(compare.get("blocking_reason") or "")
+        in {
+            "promotion_recommendation_blocked",
+            "profit_path_has_dominant_loss_layers",
+            "compare_new_dominant_loss_layers",
+        }
+        and bool(compare_candidate.get("structural_contract_ok"))
+        and bool(compare_candidate.get("mainline_semantics_ok"))
+        and bool(compare_candidate.get("attribution_explained"))
+        and not bool(compare_candidate.get("new_execution_failures"))
+        and not bool(compare_candidate.get("new_drawdown_regression"))
+        and not bool(compare_candidate.get("new_turnover_cost_regression"))
+    )
 
 
 def _clean_string_list(values: Any) -> list[str]:
@@ -3399,6 +3475,7 @@ def _build_step_c_field_matrix_for_overview(
     by_field: dict[str, dict[str, Any]] = {}
     for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
         row = reviews.get(field) if isinstance(reviews.get(field), dict) else {}
+        responsibility_usage = _RL_STEP_C_FIELD_RESPONSIBILITY_USAGE[field]
         apply_path_status = str(row.get("apply_path_status") or "missing")
         if field == "ranked_symbols" and isinstance(row.get("ranked_symbols_blocking_review"), dict):
             field_status = str(
@@ -3434,6 +3511,11 @@ def _build_step_c_field_matrix_for_overview(
             "formal_behavior_apply_allowed": bool(row.get("formal_behavior_apply_allowed")),
             "blocking_reason": str(row.get("blocking_reason") or ""),
             "path_blockers": _clean_string_list(row.get("path_blockers") or []),
+            "responsibility_layers": list(responsibility_usage["responsibility_layers"]),
+            "served_capabilities": list(responsibility_usage["served_capabilities"]),
+            "retention_reasons": list(responsibility_usage["retention_reasons"]),
+            "deletion_policy": str(responsibility_usage["deletion_policy"]),
+            "field_reuse_human_read": str(responsibility_usage["human_read"]),
             "runtime_cleanup_contract": (
                 "trader_rl_serving_adapter_drops_runtime_selection_scores_raw_preserves_signal_selection_score_raw"
                 if field == "selection_scores_raw" and apply_path_status == "ready_for_zero_behavior_cleanup"
@@ -3579,6 +3661,17 @@ def _build_step_c_field_matrix_for_overview(
         "new_readboard_added": False,
         "new_latest_or_history_added": False,
         "source": "rl_step_c_system_reviews",
+        "field_reuse_policy": {
+            "status": "existing_table_augmented_no_new_readboard",
+            "rule": "responsibility_handoff_does_not_imply_field_deletion",
+            "human_read": "一个字段可同时服务正式行为、只读诊断、审计留痕和回退；职责被接走后，只有删除条件也满足时才讨论删字段。",
+            "deletion_requires": [
+                "ready_for_formal_deletion_true",
+                "formal_behavior_apply_allowed_scope_explicit",
+                "no_formal_consumer_still_needs_trace_or_fallback",
+                "orders_positions_reward_observation_action_space_training_label_unchanged_or_separately_signed_out",
+            ],
+        },
         "by_field": by_field,
         "final_status_summary": final_status_summary,
         "next_readonly_review_plan": next_readonly_review_plan,
@@ -4078,7 +4171,11 @@ def build_held_action_same_direction_assist_gate_summary(
     profit_ready = bool(profit)
     compare_status = str(compare.get("system_review_status") or "")
     compare_present = bool(compare_status)
-    compare_passed = bool(compare.get("formal_apply_candidate_allowed")) and compare_status == "passed"
+    compare_soft_only_blocked = _held_action_compare_blocked_by_advisory_only(compare)
+    compare_passed = bool(
+        (bool(compare.get("formal_apply_candidate_allowed")) and compare_status == "passed")
+        or compare_soft_only_blocked
+    )
     profitability_soft_gate = _build_profitability_soft_gate_readout_fields(
         profitability_gate=profitability_gate,
         promotion_rec=promotion_rec,
@@ -4106,14 +4203,14 @@ def build_held_action_same_direction_assist_gate_summary(
     if legacy_profitability_pause_softened:
         system_warnings.append("legacy_profitability_gate_failed_softened")
     elif str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate":
-        system_blockers.append("promotion_recommendation_blocked")
+        system_warnings.append("promotion_recommendation_advisory")
     if str(profitability_gate.get("status") or "") == "fail":
         advisory_level = str(profitability_gate.get("advisory_level") or "warn")
         system_warnings.append(f"profitability_gate_advisory:{advisory_level}")
     if str(execution_sanity.get("status") or "") == "fail":
         system_blockers.append("execution_sanity_failed")
     if dominant_loss_layers:
-        system_blockers.append("profit_path_has_dominant_loss_layers")
+        system_warnings.append("profit_path_has_dominant_loss_layers")
     if not compare_present:
         system_blockers.append("same_direction_assist_compare_not_run")
     elif not compare_passed:
@@ -4210,7 +4307,7 @@ def build_held_action_same_direction_assist_gate_summary(
             ],
             "headline": (
                 "H2 当前不是 held 结构本身先失败，而是系统级赚钱链仍有主导损耗；"
-                "该归因只用于排障，不自动放行正式持仓动作。"
+                "该归因只用于排障与发布降级，不阻断 H2 同方向辅助接线。"
                 if dominant_loss_layers
                 else "H2 当前没有 profit_path 主导损耗归因；继续按 gate 状态判断是否可接线。"
             ),
@@ -4243,9 +4340,9 @@ def build_held_action_same_direction_assist_gate_summary(
         "apply_candidate_required_evidence": [
             "same_direction_assist_apply_candidate_compare",
             "offline_eval_not_worse",
-            "promotion_evidence_not_blocked",
+            "promotion_advisory_reviewed",
             "profitability_gate_advisory_reviewed",
-            "profit_path_no_new_dominant_loss",
+            "profit_path_dominant_loss_attribution_readonly",
         ],
     }
 

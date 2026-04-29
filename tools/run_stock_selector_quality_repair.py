@@ -4931,34 +4931,6 @@ def _build_selector_quality_repair_adopt_section(
     }
 
 
-def _build_selector_quality_repair_payload_header_fields(
-    *,
-    run_id: str,
-    run_retrain: bool,
-    auto_adopt: bool,
-    decision_context: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "run_id": run_id,
-        "generated_at": _utc_now_iso(),
-        "facts_only": not bool(run_retrain or auto_adopt),
-        "status": str(decision_context["intervention_summary"].get("status") or "unknown"),
-    }
-
-
-def _build_selector_quality_repair_payload_evidence_fields(
-    *,
-    adopt_section: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "acceptance_protocol": _build_selector_acceptance_protocol(),
-        "adopt_readiness": adopt_section["adopt_readiness"],
-        "acceptance_summary": adopt_section["acceptance_summary"],
-        **dict(adopt_section["quality_evidence_paths"]),
-    }
-
-
 def _build_selector_quality_repair_report_payload(
     *,
     run_id: str,
@@ -4979,21 +4951,21 @@ def _build_selector_quality_repair_report_payload(
     adopt_result: dict[str, Any] | None,
 ) -> dict[str, Any]:
     return {
-        **_build_selector_quality_repair_payload_header_fields(
-            run_id=run_id,
-            run_retrain=bool(run_retrain),
-            auto_adopt=bool(auto_adopt),
-            decision_context=decision_context,
-        ),
+        "schema_version": SCHEMA_VERSION,
+        "run_id": run_id,
+        "generated_at": _utc_now_iso(),
+        "facts_only": not bool(run_retrain or auto_adopt),
+        "status": str(decision_context["intervention_summary"].get("status") or "unknown"),
         "inputs": report_inputs,
         "decision": decision_context["decision"],
         "reference_classification": decision_context["reference_classification"],
         "experiment_accounting": decision_context["experiment_accounting"],
         "priority_repair_plan": decision_context["priority_repair_plan"],
         "paired_control_plan": decision_context["paired_control_plan"],
-        **_build_selector_quality_repair_payload_evidence_fields(
-            adopt_section=adopt_section,
-        ),
+        "acceptance_protocol": _build_selector_acceptance_protocol(),
+        "adopt_readiness": adopt_section["adopt_readiness"],
+        "acceptance_summary": adopt_section["acceptance_summary"],
+        **dict(adopt_section["quality_evidence_paths"]),
         "profitability_gate": profitability_gate,
         "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
         "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),

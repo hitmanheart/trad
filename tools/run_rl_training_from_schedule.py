@@ -70,6 +70,23 @@ _RL_TRAINING_BATCH_LAST_PATH = Path("runtime_data/tmp/rl_training_batch_last.jso
 _RL_TRAINING_HOMOGENEITY_DIR = Path("runtime_data/tmp/rl_training_homogeneity")
 _RL_TRAINING_HOMOGENEITY_LAST_PATH = Path("runtime_data/tmp/rl_training_homogeneity_last.json")
 _STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST_PATH = Path("runtime_data/stock_selection_quality_weekly_rollup_last.json")
+_STYLE_DIVERGENCE_SUMMARY_KEYS: tuple[str, ...] = (
+    "action_rates_cosine",
+    "symbols_traded_jaccard",
+    "fine_symbols_jaccard",
+    "fine_top20_jaccard",
+    "fine_top50_jaccard",
+    "fine_top100_jaccard",
+    "profitability_diff",
+    "max_drawdown_diff",
+    "turnover_cost_ratio_diff",
+    "trade_win_rate_diff",
+    "avg_target_position_ratio_diff",
+    "stop_loss_de_risk_rate_diff",
+    "stop_loss_adding_risk_rate_diff",
+    "take_profit_de_risk_rate_diff",
+    "take_profit_adding_risk_rate_diff",
+)
 _ROLE_CONTRACT_SOURCE_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md"
 _NEW_STANDARD_PRECHECK_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤"
 _ROLE_PROFIT_STYLE_CARDS: dict[str, dict[str, Any]] = {
@@ -1405,6 +1422,22 @@ def _build_style_divergence_pair_row(
     }
 
 
+def _build_style_divergence_summary_block(
+    *,
+    pairs: list[dict[str, Any]],
+    key: str,
+) -> dict[str, Any] | None:
+    vals = [float(p.get(key)) for p in pairs if isinstance(p, dict) and isinstance(p.get(key), (int, float))]
+    if not vals:
+        return None
+    return {
+        "n_pairs": int(len(vals)),
+        "avg": float(sum(vals) / float(len(vals))),
+        "min": float(min(vals)),
+        "max": float(max(vals)),
+    }
+
+
 def _build_style_divergence_report(
     *,
     batch_id: str,
@@ -1475,35 +1508,8 @@ def _build_style_divergence_report(
         },
     }
     try:
-        def _summary_block(key: str) -> dict[str, Any] | None:
-            vals = [float(p.get(key)) for p in pairs if isinstance(p, dict) and isinstance(p.get(key), (int, float))]
-            if not vals:
-                return None
-            return {
-                "n_pairs": int(len(vals)),
-                "avg": float(sum(vals) / float(len(vals))),
-                "min": float(min(vals)),
-                "max": float(max(vals)),
-            }
-
-        for key in (
-            "action_rates_cosine",
-            "symbols_traded_jaccard",
-            "fine_symbols_jaccard",
-            "fine_top20_jaccard",
-            "fine_top50_jaccard",
-            "fine_top100_jaccard",
-            "profitability_diff",
-            "max_drawdown_diff",
-            "turnover_cost_ratio_diff",
-            "trade_win_rate_diff",
-            "avg_target_position_ratio_diff",
-            "stop_loss_de_risk_rate_diff",
-            "stop_loss_adding_risk_rate_diff",
-            "take_profit_de_risk_rate_diff",
-            "take_profit_adding_risk_rate_diff",
-        ):
-            block = _summary_block(key)
+        for key in _STYLE_DIVERGENCE_SUMMARY_KEYS:
+            block = _build_style_divergence_summary_block(pairs=pairs, key=key)
             if block is not None:
                 report["summary"][str(key)] = block
         avg_cos = None

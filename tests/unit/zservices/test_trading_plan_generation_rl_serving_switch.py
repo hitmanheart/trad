@@ -838,6 +838,8 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     assert float(signals["AAA.SZ"]["effective_selection_score"]) == 1.0
     assert float(signals["AAA.SZ"]["raw_strength"]) == 1.0
     assert float(signals["AAA.SZ"]["confidence"]) == 1.0
+    assert float(signals["AAA.SZ"]["team_behavior_confidence"]) == 0.7
+    assert float(signals["AAA.SZ"]["team_behavior_strength"]) == 0.2
     assert signals["AAA.SZ"]["effective_selection_score_source"] == "rank_based_effective_score_v1"
     assert "rl_step_c_shadow_summary" in diag
     preview_payload = (
@@ -862,6 +864,10 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
         "raw_strength",
         "effective_selection_score",
     ]
+    assert preview_payload["formal_wiring_apply_result"]["behavior_backing_fields"] == [
+        "team_behavior_confidence",
+        "team_behavior_strength",
+    ]
     pollution_check = (
         diag.get("candidate_payload_signal_pollution_check")
         if isinstance(diag.get("candidate_payload_signal_pollution_check"), dict)
@@ -883,6 +889,8 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     formal_wiring = diag["effective_scores_rank_based_formal_wiring"]
     assert formal_wiring["status"] == "applied_formal_wiring"
     assert "policy_entry_score" in formal_wiring["kept_unchanged"]
+    assert "team_behavior_confidence" in formal_wiring["behavior_backing_fields"]
+    assert "team_behavior_strength" in formal_wiring["behavior_backing_fields"]
     assert float(signals["AAA.SZ"]["target_position"]) == 0.05
     assert float(signals["AAA.SZ"]["policy_entry_score"]) != float(signals["AAA.SZ"]["confidence"])
     assert float(signals["AAA.SZ"]["signal_strength"]) == 0.2

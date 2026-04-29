@@ -971,7 +971,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert held_gate["formal_apply_candidate_allowed"] is False
     assert held_gate["status"] == "blocked_by_structure"
     assert "same_direction_assist_compare_not_passed" in held_gate["system_blockers"]
-    assert "profit_path_has_dominant_loss_layers" in held_gate["system_blockers"]
+    assert "profit_path_has_dominant_loss_layers" in held_gate["system_warnings"]
     held_compare = payload["formal_evidence_summary"]["held_action_same_direction_assist_apply_candidate_compare"]
     assert held_compare["system_review_status"] == "pending"
     assert held_compare["blocking_reason"] == "same_direction_assist_apply_candidate_compare_not_run"
@@ -1002,6 +1002,9 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert overview["formal_behavior_change_allowed"] is False
     assert overview["rl_overall_burden_reduction_claim_allowed"] is False
     assert overview["step_c_field_matrix"]["new_readboard_added"] is False
+    assert overview["step_c_field_matrix"]["field_reuse_policy"]["rule"] == (
+        "responsibility_handoff_does_not_imply_field_deletion"
+    )
     assert overview["step_c_field_matrix"]["by_field"]["selection_scores_raw"]["field_status"] == (
         "zero_behavior_cleanup_applied"
     )
@@ -1009,16 +1012,22 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "runtime_input_removed_output_trace_preserved"
     )
     assert overview["step_c_field_matrix"]["by_field"]["effective_scores"]["field_status"] == (
-        "bounded_transfer_review_ready_not_deletion"
+        "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
+    assert "fallback_to_original_effective_scores" in overview["step_c_field_matrix"]["by_field"][
+        "effective_scores"
+    ]["served_capabilities"]
     assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["field_status"] == (
         "blocked_readonly_shadow_only"
+    )
+    assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["deletion_policy"] == (
+        "blocked_readonly_shadow_only_not_deletable_not_migratable"
     )
     assert overview["step_c_field_matrix"]["final_status_summary"]["selection_scores_raw"]["final_read"] == (
         "runtime_input_removed_output_trace_preserved"
     )
     assert overview["step_c_field_matrix"]["final_status_summary"]["effective_scores"]["final_read"] == (
-        "bounded_transfer_review_ready_not_deletion"
+        "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
     assert overview["step_c_field_matrix"]["final_status_summary"]["ranked_symbols"]["final_read"] == (
         "blocked_readonly_shadow_only"

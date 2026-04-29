@@ -554,6 +554,100 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
     assert int(((diag.get("decision_source_counts") or {}).get("trader_rl_incumbent_serving")) or 0) == 2
 
 
+def test_team_fusion_keeps_rank_based_effective_score_out_of_behavior_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.trading_plan_generation_service as svc
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_team_signals as mod
+
+    snapshot = {
+        "stock_selection_by_trader": {
+            "stable": {"selected_symbols": ["AAA.SZ"], "scores": [0.9]},
+            "trend": {"selected_symbols": ["BBB.SZ"], "scores": [0.8]},
+        }
+    }
+    stable_signal = {
+        "AAA.SZ": {
+            "target_position": 0.10,
+            "signal_action": "buy",
+            "raw_strength": 1.0,
+            "confidence": 1.0,
+            "team_behavior_confidence": 0.93,
+            "team_behavior_strength": 0.70,
+            "selection_score": 0.70,
+            "effective_selection_score": 1.0,
+            "effective_selection_score_source": "rank_based_effective_score_v1",
+            "policy_entry_score": 0.82,
+            "owner_trader": "stable",
+            "source_traders": ["stable"],
+            "seat_action_mode": "active_buy",
+            "decision_source": "trader_rl_incumbent_serving",
+        }
+    }
+    trend_signal = {
+        "BBB.SZ": {
+            "target_position": 0.08,
+            "signal_action": "buy",
+            "raw_strength": 0.5,
+            "confidence": 0.5,
+            "team_behavior_confidence": 0.87,
+            "team_behavior_strength": 0.60,
+            "selection_score": 0.60,
+            "effective_selection_score": 0.5,
+            "effective_selection_score_source": "rank_based_effective_score_v1",
+            "policy_entry_score": 0.76,
+            "owner_trader": "trend",
+            "source_traders": ["trend"],
+            "seat_action_mode": "active_buy",
+            "decision_source": "trader_rl_incumbent_serving",
+        }
+    }
+    captured: dict[str, dict[str, float]] = {}
+
+    def _fake_build(snapshot, *, trader_type, **kwargs):  # noqa: ANN001
+        _ = (snapshot, kwargs)
+        if trader_type == "stable":
+            return stable_signal, {"reason": "ok", "rl_serving_summary": {"status": "ready"}}
+        return trend_signal, {"reason": "ok", "rl_serving_summary": {"status": "ready"}}
+
+    def _capture_redistribute(**kwargs):  # noqa: ANN001
+        weights = dict(kwargs.get("weights_by_symbol") or {})
+        captured["weights_by_symbol"] = dict(weights)
+        total = float(sum(weights.values()))
+        target = float(kwargs.get("target_exposure") or 0.0)
+        return (
+            {symbol: float(target * float(weight) / total) for symbol, weight in weights.items()},
+            {"allocation_mode": "captured"},
+        )
+
+    monkeypatch.setattr(svc, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(svc, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(
+        svc,
+        "_load_trader_weights_from_offline_eval",
+        lambda **kwargs: ({"stable": 1.0, "trend": 1.0}, {"mode": "equal_weight"}),
+    )
+    monkeypatch.setattr(svc, "_redistribute_target_positions", _capture_redistribute)
+    monkeypatch.setattr(svc, "_compute_team_contribution_summary", lambda **kwargs: {"facts_only": True})
+    monkeypatch.setattr(svc, "_compute_team_signal_homogeneity", lambda **kwargs: {"facts_only": True})
+
+    signals, _diag = mod._build_team_signals_from_trader_models(
+        snapshot,
+        as_of_date="2026-04-03",
+        cfg=TradingPlanGenerationConfig(max_orders_per_trader=2),
+        plan_inputs={},
+        account_config=None,
+    )
+
+    assert captured["weights_by_symbol"] == {"AAA.SZ": 0.70, "BBB.SZ": 0.60}
+    assert abs(float(signals["AAA.SZ"]["target_position"]) - (0.70 / 1.30)) < 1e-9
+    assert abs(float(signals["BBB.SZ"]["target_position"]) - (0.60 / 1.30)) < 1e-9
+    assert abs(float(signals["AAA.SZ"]["policy_entry_score"]) - 0.93) < 1e-9
+    assert abs(float(signals["BBB.SZ"]["policy_entry_score"]) - 0.87) < 1e-9
+    assert abs(float(signals["AAA.SZ"]["signal_strength"]) - (0.70 / 1.30)) < 1e-9
+    assert abs(float(signals["BBB.SZ"]["signal_strength"]) - (0.60 / 1.30)) < 1e-9
+
+
 def test_summarize_training_evidence_surfaces_bucket_contract_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

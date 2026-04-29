@@ -167,17 +167,14 @@ def _build_compare_decision(
         and str(system_review_gate.get("profitability_gate_decision_level") or "") == "advisory"
         and not bool(system_review_gate.get("profitability_blocks_formal_capital_action"))
     )
-    if (
-        str(system_review_gate.get("promotion_decision") or "") == "propose_pause_and_investigate"
-        and not promotion_pause_is_profitability_advisory
-    ):
-        hard_blockers.append("promotion_recommendation_blocked")
-    if promotion_pause_is_profitability_advisory:
-        soft_warnings.append("legacy_profitability_gate_failed_softened")
+    if str(system_review_gate.get("promotion_decision") or "") == "propose_pause_and_investigate":
+        soft_warnings.append("promotion_recommendation_advisory")
+        if promotion_pause_is_profitability_advisory:
+            soft_warnings.append("legacy_profitability_gate_failed_softened")
     if str(system_review_gate.get("execution_sanity_status") or "") == "fail":
         hard_blockers.append("execution_sanity_failed")
     if list(system_review_gate.get("dominant_loss_layers") or []):
-        hard_blockers.append("profit_path_has_dominant_loss_layers")
+        soft_warnings.append("profit_path_has_dominant_loss_layers")
     for item in filtered_system_blockers:
         if item not in hard_blockers:
             hard_blockers.append(item)
@@ -201,7 +198,7 @@ def _build_compare_decision(
         if bool(compare_info.get("new_turnover_cost_regression")):
             compare_failures.append("compare_new_turnover_cost_regression")
         if list(compare_info.get("new_dominant_loss_layers") or []):
-            compare_failures.append("compare_new_dominant_loss_layers")
+            soft_warnings.append("compare_new_dominant_loss_layers")
         for item in list(compare_info.get("warning_flags") or []):
             if item not in soft_warnings:
                 soft_warnings.append(str(item))

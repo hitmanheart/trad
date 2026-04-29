@@ -1583,6 +1583,49 @@ def test_held_action_same_direction_assist_ignores_profitability_soft_advisory(t
     assert summary["profitability_gate_decision_level"] == "advisory"
 
 
+def test_held_action_same_direction_assist_only_adds_auxiliary_field(tmp_path, monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_held_action_same_direction_assist_runtime_inputs(
+        runtime_root=tmp_path / "runtime_data",
+        trader_type="stable",
+        trader_h2_candidate=True,
+        formal_apply_candidate_allowed=True,
+    )
+    original_row = {
+        "symbol": "000001.SZ",
+        "signal_action": "sell",
+        "target_position": 0.0,
+        "target_pct": 0.0,
+        "trader_intended_target_position": 0.0,
+        "action_hint": "sell",
+        "projection": {"next_action": "sell"},
+        "seat_action_mode": "held_exit",
+        "seat_budget_ok": True,
+        "budget_block_reason": "",
+        "policy_entry_score": 0.42,
+        "signal_strength": 0.7,
+        "held_reasoning_snapshot": {"reasoning_key": "held_exit_minimal"},
+    }
+
+    rows, summary = gen._attach_held_action_same_direction_assist_to_signals(
+        signals_list=[dict(original_row)],
+        trader_type="stable",
+    )
+
+    assert len(rows) == 1
+    row_after = dict(rows[0])
+    assist = row_after.pop("held_action_same_direction_assist", None)
+    assert isinstance(assist, dict)
+    assert bool(assist.get("applied_to_signal")) is True
+    assert row_after == original_row
+    assert bool(summary.get("behavior_changed")) is False
+    assert bool(summary.get("formal_holding_decision_override")) is False
+
+
 def test_held_action_same_direction_assist_ignores_legacy_profitability_block_when_compare_passed(tmp_path, monkeypatch) -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,

@@ -131,13 +131,16 @@ def _normalize_readonly_candidate_shadow_field(raw: str | None) -> str:
 
 def _build_replay_plan_generation_config(*, readonly_candidate_shadow_field: str) -> TradingPlanGenerationConfig | None:
     field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
-    if field == "off":
-        return None
     try:
         cfg = _try_build_trading_plan_generation_config_from_ssot()
     except Exception:
         cfg = TradingPlanGenerationConfig()
-    return replace(cfg, rl_serving_readonly_candidate_shadow_field=field)
+    return replace(
+        cfg,
+        rl_serving_readonly_candidate_shadow_field=field,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+    )
 
 
 def _load_trading_days(*, start_date: str, end_date: str) -> list[str]:

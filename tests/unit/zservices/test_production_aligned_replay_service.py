@@ -267,8 +267,77 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     cfg = generate_calls[0]["config"]
     assert cfg is not None
     assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "effective_scores_rank_based"
+    assert float(cfg.offline_eval_weight_ema_alpha) == 1.0
+    assert float(cfg.offline_eval_weight_max_delta_per_update) == 1.0
     assert len(eval_calls) == 1
     assert eval_calls[0]["plan_root"] == effective_plan_root
+
+
+def test_production_aligned_replay_rebuild_all_freezes_arbitration_weight_smoothing_for_off_lane(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    generated_root = tmp_path / "generated"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    trading_days = ["2026-01-05"]
+    for day in trading_days:
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=list(trading_days), error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        svc,
+        "_build_current_incumbents_snapshot",
+        lambda trader_types: {
+            "stock_selector": {"status": "ok", "model_paths": {"stable": "ok"}},
+            "rl_incumbents": {"status": "ok", "by_trader": {}},
+        },
+    )
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+    monkeypatch.setattr(
+        svc,
+        "_try_build_trading_plan_generation_config_from_ssot",
+        lambda: svc.TradingPlanGenerationConfig(),
+    )
+    generate_calls: list[dict[str, Any]] = []
+
+    def _fake_generate_plan(**kwargs):
+        generate_calls.append(dict(kwargs))
+        out_dir = Path(str(kwargs["output_dir"]))
+        for trader_type in list(kwargs["trader_types"]):
+            _write_plan_file(out_dir.parent, out_dir.name, str(trader_type))
+
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_plan)
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", lambda **kwargs: {"status": "ok", "summary": "ok", "artifacts": {}})
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        snapshot_root=str(snapshot_root),
+        generated_plan_root_base=str(generated_root),
+        readonly_candidate_shadow_field="off",
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "ok"
+    cfg = generate_calls[0]["config"]
+    assert cfg is not None
+    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "off"
+    assert float(cfg.offline_eval_weight_ema_alpha) == 1.0
+    assert float(cfg.offline_eval_weight_max_delta_per_update) == 1.0
 
 
 def test_production_aligned_replay_rebuild_all_rejects_formal_generated_plan_root() -> None:

@@ -144,7 +144,7 @@ def test_generate_compare_marks_passed_when_compare_and_system_gate_are_clean(tm
     assert out["blocking_reason"] == ""
 
 
-def test_generate_compare_marks_blocked_when_promotion_recommends_pause(tmp_path: Path) -> None:
+def test_generate_compare_treats_promotion_pause_as_h2_advisory_when_compare_is_safe(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     compare_path = tmp_path / "compare_ok.json"
     _write_gate_inputs(runtime_root, promotion_decision="propose_pause_and_investigate")
@@ -166,9 +166,10 @@ def test_generate_compare_marks_blocked_when_promotion_recommends_pause(tmp_path
         write=False,
     )
 
-    assert out["system_review_status"] == "blocked"
-    assert out["formal_apply_candidate_allowed"] is False
-    assert out["blocking_reason"] == "promotion_recommendation_blocked"
+    assert out["system_review_status"] == "passed"
+    assert out["formal_apply_candidate_allowed"] is True
+    assert out["blocking_reason"] == ""
+    assert "promotion_recommendation_advisory" in out["soft_warnings"]
 
 
 def test_generate_compare_softens_legacy_profitability_pause_when_gate_is_advisory(tmp_path: Path) -> None:
@@ -225,6 +226,53 @@ def test_generate_compare_softens_legacy_profitability_pause_when_gate_is_adviso
     assert soft_gate["blocks_h2_apply_candidate_by_itself"] is False
     assert soft_gate["blocks_layer_2_current_phase_readonly_completion"] is False
     assert "promotion_recommendation_blocked" in soft_gate["must_not_read_as"]
+
+
+def test_generate_compare_treats_profit_path_dominant_losses_as_h2_advisory(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    compare_path = tmp_path / "compare_ok.json"
+    _write_gate_inputs(runtime_root)
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {
+            "scene_type": "official_offline_eval_latest",
+            "window_end": "2026-03-28",
+            "results": {
+                "loss_layer_summary": {
+                    "dominant_loss_layers": ["upstream_selection_loss", "team_gate_loss"],
+                }
+            },
+        },
+    )
+    _write_json(
+        compare_path,
+        {
+            "status": "ok",
+            "compare_scope": "same_direction_assist_apply_candidate",
+            "structural_contract_ok": True,
+            "mainline_semantics_ok": True,
+            "attribution_explained": True,
+            "new_execution_failures": False,
+            "new_drawdown_regression": False,
+            "new_turnover_cost_regression": False,
+            "new_dominant_loss_layers": ["upstream_selection_loss"],
+        },
+    )
+
+    out = generate_held_action_same_direction_assist_apply_candidate_compare(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        compare_evidence_path=compare_path,
+        write=False,
+    )
+
+    assert out["system_review_status"] == "passed"
+    assert out["formal_apply_candidate_allowed"] is True
+    assert out["blocking_reason"] == ""
+    assert "profit_path_has_dominant_loss_layers" not in out["hard_blockers"]
+    assert "compare_new_dominant_loss_layers" not in out["compare_failures"]
+    assert "profit_path_has_dominant_loss_layers" in out["soft_warnings"]
+    assert "compare_new_dominant_loss_layers" in out["soft_warnings"]
 
 
 def test_generate_compare_marks_failed_when_compare_adds_new_drawdown_regression(tmp_path: Path) -> None:

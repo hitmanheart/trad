@@ -116,6 +116,32 @@ def _raw_strength_stats_from_signals(signals: dict[str, dict[str, Any]]) -> dict
     }
 
 
+def _is_rank_based_effective_score_signal(row: dict[str, Any]) -> bool:
+    return str(row.get("effective_selection_score_source") or "").strip() == "rank_based_effective_score_v1"
+
+
+def _resolve_team_behavior_strength(row: dict[str, Any]) -> float:
+    if _is_rank_based_effective_score_signal(row) and row.get("team_behavior_strength") is not None:
+        source_value = row.get("team_behavior_strength")
+    else:
+        source_value = row.get("raw_strength", 0.0)
+    try:
+        return float(max(0.0, float(source_value or 0.0)))
+    except Exception:
+        return 0.0
+
+
+def _resolve_team_policy_entry_score(row: dict[str, Any]) -> float:
+    if _is_rank_based_effective_score_signal(row) and row.get("team_behavior_confidence") is not None:
+        source_value = row.get("team_behavior_confidence")
+    else:
+        source_value = row.get("confidence", 0.0)
+    try:
+        return float(min(1.0, max(0.0, float(source_value or 0.0))))
+    except Exception:
+        return 0.0
+
+
 def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> dict[str, Any]:
     """聚合 team/default 视角的 learning-fields 摘要（facts-only）。"""
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_signals_snapshot import (
@@ -1343,10 +1369,7 @@ def _build_team_signals_from_trader_models(
         for sym, sig in (sigs or {}).items():
             row = sig if isinstance(sig, dict) else {}
             action = str(row.get("signal_action") or "").strip().lower()
-            try:
-                rs = float(row.get("raw_strength", 0.0) or 0.0)
-            except Exception:
-                rs = 0.0
+            rs = _resolve_team_behavior_strength(row)
             if action in {"sell", "reduce"}:
                 sell_score = float(max(0.0, rs))
                 if sell_score <= 0.0:
@@ -1435,10 +1458,10 @@ def _build_team_signals_from_trader_models(
         for t, _sc, _tw in items:
             meta = next((row for row in meta_list if str(row.get("owner_trader") or "") == str(t) or str(t) in [str(x) for x in (row.get("source_traders") or [])]), {})
             try:
-                conf = float((meta or {}).get("confidence", 0.0) or 0.0)
+                conf = _resolve_team_policy_entry_score(meta or {})
             except Exception:
                 conf = 0.0
-            conf_by_trader[str(t)] = float(min(1.0, max(0.0, conf)))
+            conf_by_trader[str(t)] = float(conf)
         owner_trader, supporting_traders = _pick_owner_and_supporting_traders(items)
         first_meta = meta_list[0] if meta_list else {}
         signals[str(sym)] = {
@@ -1478,10 +1501,10 @@ def _build_team_signals_from_trader_models(
         for t, _sc, _tw in items:
             meta = next((row for row in meta_list if str(row.get("owner_trader") or "") == str(t) or str(t) in [str(x) for x in (row.get("source_traders") or [])]), {})
             try:
-                conf = float((meta or {}).get("confidence", 0.0) or 0.0)
+                conf = _resolve_team_policy_entry_score(meta or {})
             except Exception:
                 conf = 0.0
-            conf_by_trader[str(t)] = float(min(1.0, max(0.0, conf)))
+            conf_by_trader[str(t)] = float(conf)
         owner_trader, supporting_traders = _pick_owner_and_supporting_traders(items)
         first_meta = meta_list[0] if meta_list else {}
         reduce_targets: list[float] = []
@@ -1534,10 +1557,10 @@ def _build_team_signals_from_trader_models(
         for t, _sc, _tw in items:
             try:
                 meta = (per_trader_signals.get(str(t)) or {}).get(str(sym)) or {}
-                conf = float(meta.get("confidence", 0.0) or 0.0)
+                conf = _resolve_team_policy_entry_score(meta)
             except Exception:
                 conf = 0.0
-            conf_by_trader[str(t)] = float(min(1.0, max(0.0, conf)))
+            conf_by_trader[str(t)] = float(conf)
         policy_entry_score = float(max(conf_by_trader.values())) if conf_by_trader else 0.0
 
         owner_trader, supporting_traders = _pick_owner_and_supporting_traders(items)
