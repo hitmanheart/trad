@@ -168,20 +168,6 @@ def get_technical_indicators(
 
 ---
 
-#### 消费者 #3: OpponentAnalyzer（间接）
-
-**文件：** `strategies/opponent_analyzer.py`
-
-**分析：**
-- 使用`FundBehaviorAnalyzer`进行资金流分析
-- 使用价格数据进行技术形态分析
-- **不直接消费stock_technical数据类型**
-- 如需技术指标，通过`UnifiedDataManager.get_stock_data(with_indicators=True)`获取
-
-**✅ 结论：OpponentAnalyzer不依赖stock_technical文件！**
-
----
-
 ### 3. 本地计算能力分析
 
 #### TechnicalIndicatorCalculator 支持的指标
@@ -240,7 +226,6 @@ def get_technical_indicators(
 
 1. **无真实消费者**
    - UnifiedDataManager已使用本地计算
-   - OpponentAnalyzer不直接依赖
    - 其他引用都是配置/元数据
 
 2. **本地计算优势明显**

@@ -2,7 +2,7 @@
 
 > 历史说明（2026-03-31）：
 > - 本文档偏系统能力总览，不等于当前正式训练/选股主链说明；
-> - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界、已退役对手盘链路，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
+> - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
 > - 若只是想追旧基本面历史残留壳的收口过程，可补看 `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
 
@@ -65,26 +65,18 @@
   - 不直接决定最终仓位和下单，只负责“候选池 + 选股打分”层面的决策；
   - 不拉取原始数据（数据应从 `trad_data`/`unified_data_manager` 而来）。
 
-### 2.3 已退役角色：对手盘分析官（OpponentAnalyzer）
-
-- **当前口径**：
-  - `OpponentAnalyzer`、旧 `Planner` 接入、对手盘契约和每日 DAG 对手盘任务已从正式主链退役；
-  - 历史文档中的对手盘链路只可作为旧设计背景，不得恢复为正式选股、交易计划、信号、订单、仓位或 RL 输入。
-- **保留判断**：
-  - 若未来确有资金行为诊断价值，应重新走 README / PROJECT_CONTRACTS 契约、影响面调研、Docker 验证，而不是复活旧文件名或旧 DAG。
-
-### 2.4 AI Traders（稳健/趋势/机会/探索/遗传等）
+### 2.3 AI Traders（稳健/趋势/机会/探索/遗传等）
 
 - **代表模块**：
   - RL/AI Trader：`strategies/ai_traders/*`（`trader_stable` / `trader_trend` / `trader_opportunistic` / `trader_explorer` / `genetic_trader` 等）；
   - Trader 管理：`traders/trader_manager.py::TraderManager`（本身更偏系统组件，但管理的对象是核心 AI 角色）。
 - **主要职责**：
-  - 将候选股（StockSelector）、环境标签（MarketEnv）、对手盘与风险信息综合成**具体交易动作**（买入/卖出/持仓调整）；
+  - 将候选股（StockSelector）、环境标签（MarketEnv）与风险证据综合成**具体交易动作**（买入/卖出/持仓调整）；
   - 在训练/回测过程中，作为“智能体”，接受参数与结构更新，参与自进化流程；
   - 输出统一格式的交易决策轨迹供评估与自进化模块使用。
 - **不负责**：
   - 不直接管理底层数据下载或目录结构；
-  - 不独立进行环境判断或对手盘分析，但可以消费它们的结果。
+  - 不独立进行环境判断，但可以消费环境与风险证据结果。
 
 > 说明：是否“具备自进化能力”，以 `strategies.ai_role_registry` 中 `evolution_support=True` 为准。当前个别 Trader 角色可能尚未完全接入统一进化框架，相关落地由 P3 系列任务逐步补齐。
 
@@ -181,7 +173,7 @@
 - **当前正式口径**：
   - 入场/加仓前：StockSelector 提供“候选股 + 打分”，正式交易计划、position sizing、Team Gate 和执行约束负责仓位与风险边界；
   - 持仓中：复盘、profit path、promotion evidence、held action 证据链负责解释风险与后续治理；
-  - 不得把已退役 OpponentAnalyzer 重新作为仓位或风险主链输入。
+  - 不得绕过正式交易计划、position sizing、Team Gate 和执行约束直接改写仓位或风险主链输入。
 
 ---
 

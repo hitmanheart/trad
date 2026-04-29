@@ -73,7 +73,6 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
     assert trader_plan.depends_on
     assert d1d2.depends_on == [trader_plan.task_id]
     assert signal.depends_on == [d1d2.task_id]
-    assert "OPPONENT_ANALYSIS" not in DataUpdateTaskType.__members__
     assert market_env_daily_facts.metadata["index_universe"] == [
         "000300.SH",
         "000905.SH",

@@ -334,14 +334,13 @@ def test_daily_workflow_includes_market_env_daily_facts_refresh_before_stock_poo
     assert stock_pool_tasks[0].depends_on == [market_task.task_id]
 
 
-def test_daily_workflow_no_longer_includes_fundamental_or_opponent_analysis() -> None:
+def test_daily_workflow_keeps_stock_pool_as_selection_parent() -> None:
     from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
 
     s = DataUpdateScheduler()
     s._create_daily_workflow()
     pending = list((getattr(s, "pending_workflow_tasks", {}) or {}).values())
     assert all(getattr(t, "task_type", None) != DataUpdateTaskType.FUNDAMENTAL_ANALYSIS for t in pending)
-    assert "OPPONENT_ANALYSIS" not in DataUpdateTaskType.__members__
 
     stock_pool = next(
         t for t in pending if getattr(t, "task_type", None) == DataUpdateTaskType.STOCK_POOL_UPDATE

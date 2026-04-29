@@ -1217,7 +1217,7 @@ def _resolve_generation_service_runtime_helpers(svc: Any) -> tuple[Any, ...]:
         svc._build_executable_orders_from_signals,
         svc._build_executable_orders_summary,
         svc._build_plan_summary,
-        svc._build_portfolio_for_planner,
+        svc._build_portfolio_snapshot,
         svc._build_signals_summary,
         svc._build_trade_gate_fact,
         svc._build_trader_evidence_snapshot,
@@ -1320,7 +1320,7 @@ def generate_trading_plan_for_date(
         _build_executable_orders_from_signals,
         _build_executable_orders_summary,
         _build_plan_summary,
-        _build_portfolio_for_planner,
+        _build_portfolio_snapshot,
         _build_signals_summary,
         _build_trade_gate_fact,
         _build_trader_evidence_snapshot,
@@ -1361,7 +1361,7 @@ def generate_trading_plan_for_date(
     cfg = config if config is not None else _try_build_trading_plan_generation_config_from_ssot()
 
     # account_config 暂作为占位输入：当前阶段以可验证闭环为主，避免引入不确定依赖。
-    portfolio_for_planner, shares_by_symbol, portfolio_diag = _build_portfolio_for_planner(
+    portfolio_snapshot, shares_by_symbol, portfolio_diag = _build_portfolio_snapshot(
         cfg=cfg,
         as_of_date=str(as_of_date),
         account_config=account_config,
@@ -1638,7 +1638,7 @@ def generate_trading_plan_for_date(
             trader_type=str(tr_type or "default"),
         )
 
-        portfolio = dict(portfolio_for_planner)
+        portfolio = dict(portfolio_snapshot)
         canonical_plan_inputs = _plan_inputs().without_held_add_experiment_flag_for_trader(
             plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
             trader_type=str(tr_type) if tr_type else None,

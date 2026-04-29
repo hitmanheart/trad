@@ -58,7 +58,7 @@ strategies/signal_fusion/
 **融合现有系统**:
 - 扩展 canonical `zservices/trading/trading_plan_generation_service.py`（team pipeline）
 - 历史上曾计划注入 `strategies/training_orchestrator.py`，但该旧训练编排器已退役；当前应接入正式 team pipeline / 训练运行时主链
-- 与 `strategies/opponent_analyzer.py` 和 `strategies/fund_behavior_analyzer.py` 集成
+- 与正式资金行为诊断和交易计划证据链接口集成
 
 **预期收益**:
 - 信号准确率提升: 10-15%
@@ -144,7 +144,6 @@ zui/pages/realtime_monitoring_dashboard.py  # 新增页面
 
 3. 策略层监控
    - 信号融合质量
-   - 对手分析准确率
    - 资金流分析覆盖率
 
 4. 决策层监控
@@ -354,13 +353,7 @@ strategies/risk/
    - 节省训练时间: 80%
    - **性价比**: ⭐⭐⭐⭐⭐
 
-4. **对手分析缓存优化**:
-   - 对手意图识别结果缓存
-   - 相似市场状态复用
-   - 节省计算时间: 60%
-   - **性价比**: ⭐⭐⭐⭐
-
-5. **策略预热机制**:
+4. **策略预热机制**:
    - 系统启动时预加载模型
    - 预计算常用指标
    - 减少首次运行延迟: 90%

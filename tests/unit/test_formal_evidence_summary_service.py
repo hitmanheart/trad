@@ -501,6 +501,12 @@ def test_build_responsibility_layer_2_completion_freezes_h3_and_marks_current_ph
     assert "held_keep/held_reduce/held_exit/held_add" in [
         row["field"] for row in io_audit["rl_outputs_to_keep_for_held_mainline"]
     ]
+    held_boundary = io_audit["held_mainline_io_boundary_review"]
+    assert held_boundary["status"] == "h2_assist_only_rl_held_mainline_outputs_retained"
+    assert "held_action_same_direction_assist" in held_boundary["h2_evidence_only_fields"]
+    assert "held_exit" in held_boundary["rl_mainline_outputs_retained_now"]
+    assert held_boundary["field_rename_or_stop_output_allowed_now"] is False
+    assert "held_keep_reduce_exit_add_can_be_removed_from_rl_outputs_now" in held_boundary["must_not_read_as"]
     assert "change_target_position" in io_audit["currently_forbidden_changes"]
     assert "h3_independent_override" in io_audit["h3_frozen_fields_or_behaviors"]
     assert "h2_assist_replaces_rl_held_mainline" in io_audit["must_not_read_as"]
@@ -1630,6 +1636,13 @@ def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_rea
     assert h3_policy["formal_apply_allowed_now"] is False
     assert "downgrade_urgency" in retained_review["forbidden_now"]
     assert "held_reasoning_snapshot" in retained_review["current_degradable_explanation_only"]
+    held_boundary = retained_review["held_mainline_io_boundary_review"]
+    assert held_boundary["status"] == "rl_retains_held_mainline_until_h3_or_successor_formal_handoff"
+    assert "held_add" in held_boundary["current_rl_owned_held_action_family"]
+    assert "target_position" in held_boundary["compat_signal_fields_not_final_decision"]
+    assert "held_action_same_direction_assist" in held_boundary["already_downgraded_explanation_fields"]
+    assert held_boundary["current_output_stop_or_rename_allowed"] is False
+    assert "held_action_family_can_stop_rl_output_now" in held_boundary["must_not_read_as"]
     assert output_contract["future_degradable_outputs"] == []
     assert {
         item["field"] for item in output_contract["downgraded_outputs_fields_retained"]
@@ -1699,6 +1712,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
             "apply_path": "bounded_responsibility_transfer",
             "rl_io_migration_audit": {
                 "status": "field_level_review_ready_h2_assist_only_h3_frozen",
+                "held_mainline_io_boundary_review": {
+                    "status": "h2_assist_only_rl_held_mainline_outputs_retained",
+                },
             },
             "blockers": [],
         },
@@ -1732,6 +1748,21 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
                 "retained_rl_output_boundary_review": {
                     "status": "current_phase_all_retained_no_mainline_downgrade",
                     "current_degradable_outputs": [],
+                    "held_mainline_io_boundary_review": {
+                        "status": "rl_retains_held_mainline_until_h3_or_successor_formal_handoff",
+                        "current_rl_owned_held_action_family": [
+                            "held_keep",
+                            "held_reduce",
+                            "held_exit",
+                            "held_add",
+                        ],
+                        "compat_signal_fields_not_final_decision": [
+                            "target_position",
+                            "action_hint",
+                            "seat_action_mode",
+                        ],
+                        "current_output_stop_or_rename_allowed": False,
+                    },
                 },
                 "future_degradable_outputs": [],
                 "downgraded_outputs_fields_retained": [
@@ -1887,6 +1918,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert progress["layer_4_team_gate_handoff"]["rl_io_audit_status"] == (
         "field_level_review_ready_team_gate_downstream_only"
     )
+    assert progress["layer_2_style_held_handoff"]["held_mainline_io_boundary_status"] == (
+        "h2_assist_only_rl_held_mainline_outputs_retained"
+    )
     assert progress["layer_4_team_gate_handoff"]["formal_team_weight_change_allowed"] is False
     assert "rl_should_learn_final_team_weight" in progress["layer_4_team_gate_handoff"]["must_not_read_as"]
     assert progress["layer_5_rl_retention_boundary"]["remaining_gap_status"] == (
@@ -1899,6 +1933,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert serving_review["candidate_inputs_for_removal"] == []
     assert serving_review["formal_serving_default_change_allowed"] is False
     assert serving_review["still_retained_or_frozen_inputs"][0]["field"] == "effective_scores"
+    held_boundary = progress["layer_5_rl_retention_boundary"]["held_mainline_io_boundary_review"]
+    assert held_boundary["status"] == "rl_retains_held_mainline_until_h3_or_successor_formal_handoff"
+    assert held_boundary["current_output_stop_or_rename_allowed"] is False
     assert progress["remaining_rl_burden_gap_summary"]["rl_mainline_burden_reduction_complete"] is False
     assert progress["strength_explanation_downgrade_review"]["status"] == (
         "default_strength_explanation_responsibility_downgraded_fields_retained"
@@ -1914,6 +1951,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "ranked_symbols" in current_state["frozen_or_blocked"]
     assert current_state["serving_default_inputs_review_status"] == (
         "current_phase_input_slimming_audited_no_serving_default_change"
+    )
+    assert current_state["held_mainline_io_boundary_status"] == (
+        "rl_retains_held_mainline_until_h3_or_successor_formal_handoff"
     )
     assert current_state["h3_contract_card_status"] == "ready_minimal_card_complete_but_formal_apply_frozen"
     assert current_state["real_rl_mainline_burden_reduction_complete"] is False

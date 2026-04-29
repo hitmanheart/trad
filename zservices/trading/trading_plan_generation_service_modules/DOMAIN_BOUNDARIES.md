@@ -38,7 +38,7 @@
   - `trading_plan_generation_service_order_builder.py`
 
 - 组合快照（Portfolio Snapshot）
-  - `trading_plan_generation_service_portfolio_for_planner.py`
+  - `trading_plan_generation_service_portfolio_snapshot.py`
 
 - 证据快照（Evidence Snapshot，facts-only）
   - `trading_plan_generation_service_trader_evidence_snapshot.py`

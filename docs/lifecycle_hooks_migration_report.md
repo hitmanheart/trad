@@ -482,12 +482,11 @@ python tools/checks/no_pyc_syntax_gate.py
 ✅ system_overview_page.py: Updated successfully
 ✅ backtest_training/btp_main.py: Updated successfully
 ⏭️ alert_center_page_v2.py: Already compliant
-⏭️ opponent_analyzer_dashboard.py: Already compliant
 ⏭️ system_introspection_page.py: Already compliant
 
 === 更新完成 ===
 成功: 7
-跳过: 3
+跳过: 2
 失败: 0
 总计: 10
 ```

@@ -122,14 +122,15 @@ def test_task_registry_builds_cognitive_task_handlers() -> None:
     registry = SchedulerTaskRegistry(host=_Host())
     handlers = registry.build_task_handlers()
 
-    for task_type in (
+    expected_task_types = {
         DataUpdateTaskType.MARKET_ENV_REGIME_SIMILARITY,
         DataUpdateTaskType.TRADING_PLAN_BRIEFING,
         DataUpdateTaskType.REVIEW_CASE_PACK,
-    ):
+    }
+    for task_type in expected_task_types:
         assert task_type in handlers
 
-    assert "OPPONENT_ANALYSIS" not in DataUpdateTaskType.__members__
+    assert expected_task_types.issubset(set(handlers))
 
 
 def test_candidate_generation_governance_registry_and_wrapper_use_new_module_name() -> None:

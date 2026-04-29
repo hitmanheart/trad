@@ -1,6 +1,6 @@
-# 路径: zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_portfolio_for_planner.py
-# 文件: trading_plan_generation_service_portfolio_for_planner.py
-# 职责: planner-friendly portfolio snapshot 构建实现下沉。
+# 路径: zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_portfolio_snapshot.py
+# 文件: trading_plan_generation_service_portfolio_snapshot.py
+# 职责: 交易计划组合快照构建实现下沉。
 
 from __future__ import annotations
 
@@ -9,16 +9,16 @@ from typing import Any
 ACCOUNT_POSITIONS_SCHEMA_VERSION = "account_positions_v1"
 
 
-def _build_portfolio_for_planner(
+def _build_portfolio_snapshot(
     *,
     cfg: TradingPlanGenerationConfig,
     as_of_date: str,
     account_config: Any | None,
 ) -> tuple[dict[str, Any], dict[str, float], dict[str, Any]]:
-    """Build a planner-friendly portfolio snapshot.
+    """Build a trading-plan portfolio snapshot.
 
     Returns:
-    - portfolio_for_planner: {cash,total_value,positions(weights)}
+    - portfolio_snapshot: {cash,total_value,positions(weights)}
     - shares_by_symbol: raw share quantities (if provided), used for executable order annotation
     - diagnostics: facts-only
     """
@@ -32,7 +32,7 @@ def _build_portfolio_for_planner(
         "positions_schema_version": ACCOUNT_POSITIONS_SCHEMA_VERSION,
         "positions_contract": {
             "account_config_positions": "dict_by_symbol_with_shares_and_optional_cost_price",
-            "portfolio_for_planner_positions": "weight_by_symbol",
+            "portfolio_snapshot_positions": "weight_by_symbol",
             "legacy_float_positions": "share_count_compat_only",
         },
         "positions_schema_detected": "missing",
@@ -135,7 +135,7 @@ def _build_portfolio_for_planner(
         if total_value > 0.0:
             positions[str(sym)] = float(mv) / float(total_value)
 
-    portfolio_for_planner = {
+    portfolio_snapshot = {
         "cash": float(cash),
         "total_value": float(total_value),
         "positions": dict(positions),
@@ -143,4 +143,4 @@ def _build_portfolio_for_planner(
         "market_data": {sym: {"last_price": float(p), "close": float(p)} for sym, p in prices.items()},
     }
     diag["positions_symbol_count"] = int(len(positions))
-    return portfolio_for_planner, shares_by_symbol, diag
+    return portfolio_snapshot, shares_by_symbol, diag

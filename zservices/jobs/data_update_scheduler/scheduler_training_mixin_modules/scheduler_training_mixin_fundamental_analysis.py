@@ -1,7 +1,7 @@
 """
 文件路径：zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_fundamental_analysis.py
 文件名：scheduler_training_mixin_fundamental_analysis.py
-文件职责：从 scheduler_training_mixin.py 拆分：基本面分析/对手分析等训练侧任务（facts-only）。
+文件职责：从 scheduler_training_mixin.py 拆分基本面分析训练侧任务（facts-only）。
 """
 
 from __future__ import annotations

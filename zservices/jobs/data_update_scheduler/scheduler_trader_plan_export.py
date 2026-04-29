@@ -996,9 +996,9 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             # - Plan generation only evaluates a bounded number of candidates per trader
             #   (TradingPlanGenerationConfig.max_candidate_eval_per_trader).
             # - Stock selection may intentionally emit a larger "explorer" list for training/compare lanes.
-            # - Preflight must align with what the planner will actually consume; otherwise we either:
+            # - Preflight must align with what the trading-plan generator will actually consume; otherwise we either:
             #   (a) silently sample (sample_limit=200) and miss real issues, or
-            #   (b) fail-fast due to symbols that are never evaluated by the planner.
+            #   (b) fail-fast due to symbols that are never evaluated by plan generation.
             try:
                 from zservices.trading.trading_plan_generation_service import (
                     _try_build_trading_plan_generation_config_from_ssot,

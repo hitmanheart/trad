@@ -102,7 +102,7 @@ class TradingPlanGenerationConfig:
     cost_model_id: str = "cn_a_stock_v0"
 
     def transaction_cost_rate(self) -> float:
-        """Planner-friendly combined cost rate (facts only; does not change semantics)."""
+        """Trading-plan combined cost rate (facts only; does not change semantics)."""
         commission, slippage, _ = _resolve_cost_model(self)
         return float(commission) + float(slippage)
 
@@ -1192,7 +1192,7 @@ def _try_get_last_close_price(
     return None
 
 
-def _build_portfolio_for_planner(
+def _build_portfolio_snapshot(
     *,
     cfg: TradingPlanGenerationConfig,
     as_of_date: str,
@@ -1200,10 +1200,10 @@ def _build_portfolio_for_planner(
 ) -> tuple[dict[str, Any], dict[str, float], dict[str, Any]]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_portfolio_for_planner as _m,
+        trading_plan_generation_service_portfolio_snapshot as _m,
     )
 
-    return _m._build_portfolio_for_planner(cfg=cfg, as_of_date=str(as_of_date), account_config=account_config)
+    return _m._build_portfolio_snapshot(cfg=cfg, as_of_date=str(as_of_date), account_config=account_config)
 
 
 def _build_executable_orders_from_signals(

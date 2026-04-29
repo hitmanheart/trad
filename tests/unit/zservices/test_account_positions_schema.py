@@ -7,13 +7,13 @@
 from __future__ import annotations
 
 
-def test_portfolio_for_planner_reports_dict_positions_schema(monkeypatch) -> None:
+def test_portfolio_snapshot_reports_dict_positions_schema(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
     monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
-    portfolio, shares_by_symbol, diag = m._build_portfolio_for_planner(
+    portfolio, shares_by_symbol, diag = m._build_portfolio_snapshot(
         cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
         as_of_date="2026-01-08",
         account_config={
@@ -31,13 +31,13 @@ def test_portfolio_for_planner_reports_dict_positions_schema(monkeypatch) -> Non
     assert portfolio["positions"] == {"000001.SZ": 0.1}
 
 
-def test_portfolio_for_planner_keeps_legacy_float_as_observable_share_count(monkeypatch) -> None:
+def test_portfolio_snapshot_keeps_legacy_float_as_observable_share_count(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
     monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
-    portfolio, shares_by_symbol, diag = m._build_portfolio_for_planner(
+    portfolio, shares_by_symbol, diag = m._build_portfolio_snapshot(
         cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
         as_of_date="2026-01-08",
         account_config={
@@ -56,13 +56,13 @@ def test_portfolio_for_planner_keeps_legacy_float_as_observable_share_count(monk
     assert portfolio["positions"] == {"000001.SZ": 0.1}
 
 
-def test_portfolio_for_planner_reports_mixed_positions_schema(monkeypatch) -> None:
+def test_portfolio_snapshot_reports_mixed_positions_schema(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
     monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
-    _portfolio, shares_by_symbol, diag = m._build_portfolio_for_planner(
+    _portfolio, shares_by_symbol, diag = m._build_portfolio_snapshot(
         cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
         as_of_date="2026-01-08",
         account_config={

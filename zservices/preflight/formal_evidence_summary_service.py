@@ -3045,6 +3045,43 @@ def build_responsibility_layer_2_completion_summary(
             "team_gate_formal_weight",
             "rl_mainline_feedback",
         ],
+        "held_mainline_io_boundary_review": {
+            "status": "h2_assist_only_rl_held_mainline_outputs_retained",
+            "h2_evidence_only_fields": [
+                "held_action_same_direction_assist",
+                "held_action_score",
+                "held_reasoning_snapshot",
+            ],
+            "rl_mainline_outputs_retained_now": [
+                "trader_intended_target_position",
+                "urgency",
+                "action_hint",
+                "seat_action_mode",
+                "held_keep",
+                "held_reduce",
+                "held_exit",
+                "held_add",
+            ],
+            "future_h3_handoff_fields": [
+                "held_keep",
+                "held_reduce",
+                "held_exit",
+                "held_add",
+            ],
+            "future_h3_handoff_requires": [
+                "formal_held_main_decision_owner_contract",
+                "four_trader_shared_schema_and_consumers",
+                "allowed_behavior_delta_scope_for_action_hint_seat_action_mode_target_position",
+                "rl_inputs_outputs_removed_or_retained_written_before_apply",
+                "no_reward_observation_action_space_serving_or_training_label_feedback",
+            ],
+            "field_rename_or_stop_output_allowed_now": False,
+            "must_not_read_as": [
+                "h2_same_direction_assist_owns_held_main_decision",
+                "held_action_score_can_replace_rl_action_hint",
+                "held_keep_reduce_exit_add_can_be_removed_from_rl_outputs_now",
+            ],
+        },
         "next_allowed_action": "audit_consumers_before_downgrading_any_rl_held_input_or_output",
         "must_not_read_as": [
             "h2_assist_replaces_rl_held_mainline",
@@ -3760,6 +3797,38 @@ def build_responsibility_layer_5_completion_summary(
             "held_reasoning_snapshot",
             "held_action_same_direction_assist",
         ],
+        "held_mainline_io_boundary_review": {
+            "status": "rl_retains_held_mainline_until_h3_or_successor_formal_handoff",
+            "current_rl_owned_intent_fields": [
+                "trader_intended_target_position",
+                "urgency",
+                "trader_local_action_intent",
+            ],
+            "current_rl_owned_held_action_family": [
+                "held_keep",
+                "held_reduce",
+                "held_exit",
+                "held_add",
+            ],
+            "compat_signal_fields_not_final_decision": [
+                "target_position",
+                "action_hint",
+                "seat_action_mode",
+            ],
+            "already_downgraded_explanation_fields": [
+                "held_reasoning_snapshot",
+                "held_action_same_direction_assist",
+            ],
+            "future_degradation_path": (
+                "h3_or_successor_may_take_held_main_action_family_only_after_contract_consumer_audit_and_capital_behavior_signout"
+            ),
+            "current_output_stop_or_rename_allowed": False,
+            "must_not_read_as": [
+                "target_position_is_rl_final_capital_decision",
+                "action_hint_or_seat_action_mode_can_be_reowned_by_h2_without_h3_contract",
+                "held_action_family_can_stop_rl_output_now",
+            ],
+        },
         "forbidden_now": [
             "downgrade_urgency",
             "downgrade_trader_intended_target_position",
@@ -4454,6 +4523,26 @@ def _build_rl_responsibility_migration_progress_summary(
         if isinstance(layer5_output_contract.get("serving_default_inputs_review"), dict)
         else {}
     )
+    layer2_rl_io_audit = (
+        layer2.get("rl_io_migration_audit")
+        if isinstance(layer2.get("rl_io_migration_audit"), dict)
+        else {}
+    )
+    layer2_held_io_boundary = (
+        layer2_rl_io_audit.get("held_mainline_io_boundary_review")
+        if isinstance(layer2_rl_io_audit.get("held_mainline_io_boundary_review"), dict)
+        else {}
+    )
+    layer5_retained_boundary_review = (
+        layer5_output_contract.get("retained_rl_output_boundary_review")
+        if isinstance(layer5_output_contract.get("retained_rl_output_boundary_review"), dict)
+        else {}
+    )
+    layer5_held_io_boundary = (
+        layer5_retained_boundary_review.get("held_mainline_io_boundary_review")
+        if isinstance(layer5_retained_boundary_review.get("held_mainline_io_boundary_review"), dict)
+        else {}
+    )
     current_rl_migration_state_by_category = {
         "status": "current_phase_mainline_summary_not_formal_release",
         "transferred_responsibilities": [
@@ -4473,6 +4562,7 @@ def _build_rl_responsibility_migration_progress_summary(
         "serving_default_inputs_review_status": str(
             layer5_serving_default_inputs_review.get("status") or ""
         ),
+        "held_mainline_io_boundary_status": str(layer5_held_io_boundary.get("status") or ""),
         "h3_contract_card_status": "ready_minimal_card_complete_but_formal_apply_frozen",
         "real_rl_mainline_burden_reduction_complete": False,
         "formal_behavior_change_allowed": False,
@@ -4501,7 +4591,8 @@ def _build_rl_responsibility_migration_progress_summary(
             "claim": "style_fit_and_h2_same_direction_assist_readonly_or_same_direction_only",
             "h2_auto_apply_enabled": bool(layer2.get("h2_auto_apply_enabled")),
             "h3_independent_override_allowed": bool(layer2.get("h3_independent_override_allowed")),
-            "rl_io_audit_status": str((layer2.get("rl_io_migration_audit") or {}).get("status") or ""),
+            "rl_io_audit_status": str(layer2_rl_io_audit.get("status") or ""),
+            "held_mainline_io_boundary_status": str(layer2_held_io_boundary.get("status") or ""),
         },
         "layer_3_posterior_handoff": {
             "status": (
@@ -4547,6 +4638,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "remaining_gap_status": str(layer5_gap_summary.get("status") or ""),
             "strength_explanation_downgrade_status": str(layer5_strength_review.get("status") or ""),
             "serving_default_inputs_review": dict(layer5_serving_default_inputs_review),
+            "held_mainline_io_boundary_review": dict(layer5_held_io_boundary),
         },
         "step_c_reduction_state": {
             "selection_scores_raw": str(selection_scores_raw.get("field_status") or ""),

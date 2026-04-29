@@ -264,7 +264,7 @@
   - 当前团队席位管理器进度（2026-03-08）
     - `Phase A` 已完成：`owner_trader / seat_id / policy_scope / seat_ledger_last.json` 已进入主链并有专项测试保护。
     - `Phase B v1` 已开始：默认团队计划现会在有真实 `account_config` 时写出 facts-only 总账户聚合暴露快照 `runtime_data/team_account_exposure_last.json`（人话：先回答整个账户是不是在同票/行业/主题上太拥挤）。
-    - `account_config.positions` 长期统一契约（2026-04-27）：正式账户输入固定使用 `positions.{symbol}.shares / cost_price` 的 dict 结构，`shares` 永远表示股数；`portfolio_for_planner.positions` 只表示按最新价格和总资产换算后的持仓权重。旧的 `positions.{symbol}=float` 只允许作为 legacy 兼容输入继续被读取，并必须在计划 diagnostics 里计数为 `legacy_float_positions_count`；不得把裸 float 当成新的正式格式。人话：账户事实说“有多少股”，计划内部才说“占几成仓”，两者不能混着用。
+    - `account_config.positions` 长期统一契约（2026-04-27）：正式账户输入固定使用 `positions.{symbol}.shares / cost_price` 的 dict 结构，`shares` 永远表示股数；`portfolio_snapshot.positions` 只表示按最新价格和总资产换算后的持仓权重。旧的 `positions.{symbol}=float` 只允许作为 legacy 兼容输入继续被读取，并必须在计划 diagnostics 里计数为 `legacy_float_positions_count`；不得把裸 float 当成新的正式格式。人话：账户事实说“有多少股”，计划内部才说“占几成仓”，两者不能混着用。
     - `Phase B v1` 当前预算快照也已接上：默认团队计划会同步写出 `runtime_data/team_seat_budget_last.json`，并把暴露事实转成预算限制原因（但暂时不直接改 canonical 下单语义）。
     - `Phase B` 证据层继续补强：`team_seat_budget` 现会只读吸收 `offline_eval` 的 `5/20/60/120` 交易日表现摘要，作为团队席位预算读板证据（仍是 facts-only，不直接改 canonical 下单语义）。
     - 读板同步已完成：离线评估里的 `team_seat_budget_summary` 也会显示这层表现证据摘要，默认能看见哪些席位已有最近表现证据、覆盖了哪些窗口。
