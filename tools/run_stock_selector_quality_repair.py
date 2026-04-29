@@ -5021,26 +5021,6 @@ def _apply_selector_quality_repair_factor_matrix_update(
     report["factor_matrix_path"] = paths["factor_matrix"].as_posix()
 
 
-def _apply_selector_quality_repair_persisted_artifact_updates(
-    *,
-    report: dict[str, Any],
-    paths: dict[str, Path],
-    runtime_dir: Path,
-    hist_name: str,
-    paired_control_history_keep_runs: int,
-) -> None:
-    _apply_selector_quality_repair_paired_control_retention(
-        report=report,
-        paths=paths,
-        runtime_dir=runtime_dir,
-        paired_control_history_keep_runs=paired_control_history_keep_runs,
-    )
-    _apply_selector_quality_repair_recent_success_index(report=report, paths=paths)
-    _apply_selector_quality_repair_factor_matrix_update(report=report, paths=paths, runtime_dir=runtime_dir)
-    _safe_write_json(paths["repair_last"], report)
-    _safe_write_json(paths["repair_history"] / hist_name, report)
-
-
 def _persist_selector_quality_repair_report(
     *,
     report: dict[str, Any],
@@ -5053,13 +5033,16 @@ def _persist_selector_quality_repair_report(
     if not bool(write):
         return report
     hist_name = f"{str(as_of_date or 'unknown')}__{str(report.get('run_id') or 'unknown')}.json"
-    _apply_selector_quality_repair_persisted_artifact_updates(
+    _apply_selector_quality_repair_paired_control_retention(
         report=report,
         paths=paths,
         runtime_dir=runtime_dir,
-        hist_name=hist_name,
         paired_control_history_keep_runs=paired_control_history_keep_runs,
     )
+    _apply_selector_quality_repair_recent_success_index(report=report, paths=paths)
+    _apply_selector_quality_repair_factor_matrix_update(report=report, paths=paths, runtime_dir=runtime_dir)
+    _safe_write_json(paths["repair_last"], report)
+    _safe_write_json(paths["repair_history"] / hist_name, report)
     return report
 
 
@@ -5088,7 +5071,7 @@ def _build_selector_quality_repair_report_sections(
     profitability_gate: dict[str, Any] | None,
     weak_traders: list[dict[str, Any]],
     group_candidates: dict[str, list[dict[str, Any]]],
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     decision_context = _build_selector_quality_repair_report_decision_context(
         runtime_dir=runtime_dir,
         as_of_date=str(as_of_date),
@@ -5133,7 +5116,11 @@ def _build_selector_quality_repair_report_sections(
         retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
         retrain_context_parts=retrain_context_parts,
     )
-    return decision_context, adopt_section, report_inputs
+    return {
+        "decision_context": decision_context,
+        "adopt_section": adopt_section,
+        "report_inputs": report_inputs,
+    }
 
 
 def _build_selector_quality_repair_report(
@@ -5169,7 +5156,7 @@ def _build_selector_quality_repair_report(
     profitability_gate: dict[str, Any] | None,
 ) -> dict[str, Any]:
     retrain_context_parts = _resolve_selector_quality_repair_retrain_context_parts(retrain_context)
-    decision_context, adopt_section, report_inputs = _build_selector_quality_repair_report_sections(
+    report_sections = _build_selector_quality_repair_report_sections(
         runtime_dir=runtime_dir,
         as_of_date=str(as_of_date),
         model_dir=model_dir,
@@ -5194,6 +5181,9 @@ def _build_selector_quality_repair_report(
         weak_traders=weak_traders,
         group_candidates=group_candidates,
     )
+    decision_context = report_sections["decision_context"]
+    adopt_section = report_sections["adopt_section"]
+    report_inputs = report_sections["report_inputs"]
     return _build_selector_quality_repair_report_payload(
         run_id=run_id,
         run_retrain=bool(run_retrain),

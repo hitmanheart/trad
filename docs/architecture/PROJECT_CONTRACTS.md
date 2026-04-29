@@ -116,6 +116,40 @@
   - 禁止新模块还没有 latest/history/manifest/读板，就宣称已经接手职责。
   - 禁止为了绕过 Money Gate，把真钱行为变化伪装成解释层变化。
 
+0.0C 历史证据优先替代自然等待原则（2026-04-29，强约束）
+
+- 我们想做什么
+  - 项目研发、职责迁移、观察项收口和模型/门禁成熟度判断，默认优先使用已有历史数据、正式历史产物、生产对齐回放、reset archive、official-like history 来补证据；不得把“等未来自然时间产生样本”作为默认推进方式。
+- 为什么要做
+  - 对炒股赚钱来说，真实时间等待会拖慢修复和放权判断；如果历史里已经有同语义样本，应该先用历史样本判断职责是否接住、风险是否可控、是否值得继续，而不是空等几天或几周。
+- 做完如何判断有没有用
+  - 任一观察项或成熟度门槛若写“连续 N 个有效样本 / 足够样本 / 等证据成熟”，必须优先说明是否可从历史 official-like 数据中取样；若可取样，应直接给出历史样本窗口、样本来源、是否覆盖 4 trader、是否 governed-safe、是否污染正式 latest/history/manifest。
+
+- 适用范围
+  - `signal_homogeneity`、trader 风格分化、selector 修题观察项。
+  - `position_sizing_posterior / Bayes-Kelly` 的 governed enforce 成熟度。
+  - `held_action_score` 的 H1/H2/H3 样本补齐与 readiness。
+  - Step C / Step D 的只读能力评估、消费者边界验证、candidate lane 历史复核。
+  - promotion / profit_path / paper-equivalent release evidence 的样本缺口复核。
+
+- 固定取样优先级
+  - 第一优先：正式 official 历史产物，例如 `reports/trader_plans/*`、`runtime_data/trading_plan_offline_eval_history/*` 中 official-like / real_weekly 样本。
+  - 第二优先：reset archive 中的正式语义历史产物，例如 `runtime_data/reset_archives/**/reports__trader_plans`。
+  - 第三优先：生产对齐回放或 replay_weekly 样本；必须隔离目录、带 trace/source_lane，并明确是否 governed-safe。
+  - 第四优先：research-only sandbox；只能做诊断或研究补样本，不得写入正式 release / governed enforce 结论。
+
+- 正式/研究边界
+  - 历史数据可以替代自然时间等待，但不能替代正式发布边界。
+  - 若用于正式资金行为、仓位 enforce、Team Gate apply、H3 held override 或 RL 主线 serving/reward/observation 变更，必须区分 `official_like / governed_safe / research_only`。
+  - research-only 样本不得覆盖正式 latest/history/manifest，不得写官方账本，不得绕过 `promotion_evidence / profit_path_diagnostics / ready_for_governed_enforce`。
+  - 历史证据只能回答“能力是否有证据、是否可继续研发、是否可以进入候选评审”；是否真钱接线仍看对应发布级门禁。
+
+- 禁止事项
+  - 禁止默认写“等待后续真实时间观察”而不先检查历史样本是否足够。
+  - 禁止把 research sandbox 历史样本伪装成 official governed-safe 样本。
+  - 禁止为了补样本覆盖正式 `reports/trader_plans/*`、官方 accounting 账本、正式 latest/history/manifest。
+  - 禁止用历史证据直接绕过人工发布签出、资金行为门禁或回滚要求。
+
 0.1 `share/contracts` 当前正式治理口径（2026-04-10，强约束）
 
 - 我们想做什么

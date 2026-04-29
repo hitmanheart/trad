@@ -2,12 +2,22 @@
 文件名：fix-jiaqiang-1.md
 文件职责：在不破坏当前正式主链的前提下，固化“现有机制去重与根因前置复核 + Bayes/Kelly 扩展 + 监督学习增强 + Team Gate 证据化 + 自动调参研究辅助 + RL 减负迁移动线 + RL 职责收口评估”的统一实施方案，并把 `123RL.txt`、`123炒股思路.docx` 第 3–6 章、`112233.txt` 的有效结论收口到一份防脑裂主方案中。
 创建日期：2026-04-15
-最近修订：2026-04-28
+最近修订：2026-04-29
 状态：🟡 当前阶段只读边界收口（五层承接地基可读；真实 RL 减负仍未完成，`selection_scores_raw` 零行为 runtime 入参清理已应用，`effective_scores_rank_based` 最小正式 wiring 已补 Team/default 行为隔离护栏，`effective_scores` 已完成有界人工评审 closed_not_deletion，`ranked_symbols` 已完成只读前置复核 keep_blocked；正式资金行为、held H3 override、`effective_scores / ranked_symbols` 输入删除与 RL 主线变更仍全部冻结）
 
 # fix-jiaqiang-1：交易能力增强与职责收口统一方案
 
 ## 状态说明（当前有效）
+
+  - 当前唯一读法与推进规划（2026-04-29，北京时间）
+    - 唯一主入口：后续 RL 职责迁移先读 `responsibility_layers_completion_overview`，再读其内嵌的 `rl_responsibility_migration_progress_summary` 与 `step_c_field_matrix`；不再为同一批判断新增 H2/RL 冲突读板、Step C 新表、Step D 新表或人工清单。
+    - 四套口径的主从关系：五层矩阵回答“谁接 RL 哪块职责”；`apply_path` 回答“只读/零行为、有界迁移，还是真钱行为变化”；H0-H3 只回答第 2 层 held 线权限；Step A-D 只作为 RL 减负施工顺序；阶段 1-8 只作为历史路线和完成度背景。
+    - 阶段 1-4 定位：阶段 1 根因复核、阶段 2 分流、阶段 3A posterior/Bayes-Kelly、阶段 3B 监督学习、阶段 4 Team Gate 证据化，均是后续 RL 迁移基础；当前只读或有界承接地基已完成，但不得因此放行真钱仓位、Team Gate 正式权重、H3 held 主裁决或 RL 主线变更。
+    - 阶段 5 定位修订：不做“自动调参自动写正式配置”。若保留，只能作为 `P4-lite` 决策支持：输出参数候选、风险解释、回退建议和人工确认项；默认不写正式配置、不改训练参数、不改交易配置、不自动触发资金行为。人话：可以让系统提示“哪些参数值得人看”，不能让系统自己偷偷调。
+    - 阶段 1 观察项处置：`signal_homogeneity` 已用历史 official 样本替代自然等待，不卡 RL 职责迁移。当前 4 个有效样本为 `2026-04-28 / 18 symbols / avg_pairwise_jaccard=0.0`、`2026-04-27 / 13 symbols / 0.0`、`2026-04-23 / 13 symbols / 0.0`、`2026-04-22 / 20 symbols / 0.020833`，均未显示高同质化；本轮收口为低同质化健康观察，不再等待未来 4 个真实交易日。后续只有历史或新 official-like 样本连续显示高同质化，才回到 selector/style_fit 修题。
+    - posterior/Bayes-Kelly 冻结处置：当前 `runtime_data/position_sizing_posterior_last.json.diagnostics.ready_for_governed_enforce=false / status=insufficient_posterior_data / reason=too_few_windows_per_trader`，不建议解除正式仓位 enforce 冻结；这只阻断真钱仓位缩放，不阻断 posterior 继续承担只读可信度解释。解除条件只能是用历史 official-like / governed-safe 数据补足 posterior 自身成熟度：`ready_for_governed_enforce=true`、样本不过期、4 trader 的 5/20/60 horizon 每格满足 `min_windows_per_trader`、Docker 回归证明只改变允许的仓位缩放字段、promotion/profit_path 未把新增回撤或换手伤害归因给 posterior enforce；解除后也只允许进入 `shadow -> apply_candidate -> 小资金/小范围人工确认`，不得直接放大正式仓位。
+    - 可归档/停止扩写评估：1-8 阶段长流水、Step D 历史证据包流水、H2/RL 冲突收益临时表、阶段 5 自动调参自动执行描述，均停止继续扩写；当前不直接删除，因为 README、测试、scheduler 或正式读板仍有引用。删除必须等消费者迁移、README 入口移除、Git 追踪状态确认和 Docker 守卫通过。
+    - 后续工作项规划：第 1 层 `signal_homogeneity` 已按历史样本收口，selector 生产效果只作健康观察，不把钱效弱点拉回当前 RL 迁移硬门；第 2 层保持 H2 同方向辅助并用历史/新增 official-like 样本补稳定性，H3 只读研究不接真钱；第 3 层用历史 official-like / governed-safe 数据验证 posterior governed enforce 成熟度，不等自然时间、不用它阻塞 Step C；第 4 层 Team Gate 钱效作为后续真钱能力修复线索，不阻断职责迁移；第 5 层当前主线是守住 RL 保留边界、防最终裁决回灌、停止删除 `effective_scores/ranked_symbols`，只保留已落地的 `selection_scores_raw` runtime 入参瘦身与 `effective_scores_rank_based` 强弱解释 wiring。
 
   - 最新收口结论（2026-04-28，北京时间）
     - 固定收口结论：只读边界与 Step C 红线完成，真实 RL 主线减负未完成；Team Gate 钱效只登记为后续真钱能力修复线索，不再拉回当前主线。
@@ -29,6 +39,7 @@
   - 第 2 层 H2 稳定性与阻断归因修订（2026-04-28，北京时间）：当前 `runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 为 `status=ok / evidence_mode=formal_candidate / formal_use_allowed=false`，90 日扫描得到 `held_action_count=13 / same_direction_count=9 / formal_candidate_allowed_rate=0.692308`，说明 held 辅助链不是空证据；`runtime_data/tmp/held_action_score_report_last.json` 为 `missing_held_action_score_inputs`，原因是最新 as-of 日缺正式计划或 held 结构化证据，但模型加载正常（4 个 trader）。本轮修正 H2 gate 语义：`promotion_recommendation_blocked / profit_path_has_dominant_loss_layers / compare_new_dominant_loss_layers` 对 H2 同方向辅助只作为软提醒和归因背景，不再作为自动接线硬阻断；H2 是否接线看同方向安全护栏，即正式主链已有同方向 held 动作、H2 不覆盖主裁决、冲突只写 diagnostics、不改订单/仓位/target_position/held 主裁决、可回滚。结论：H2 可以推进正式同方向辅助接线；`stable_exit_protection_semantics_v1` 仍不得升成第 5 层 held 主裁决。H3 若要推进，不能要求每次工程改动都单独更赚钱，但必须另走 `apply_path=capital_behavior_change`，证明 held 主裁决职责接住、边界清楚、不回灌 RL、四 trader 同框或统一制度可解释、隔离 compare 无可归因明确新伤害。
   - 第 2 层 H2 正式同方向辅助接线读板验收（2026-04-28，北京时间）：已刷新 `runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json`、`runtime_data/trading_plan_brief_last.json` 与 `runtime_data/review/review_case_pack_last.json`。最新读法为 `system_review_status=passed / formal_apply_candidate_allowed=true / blocking_reason=""`，brief 与 review case pack 同步显示 `held_action_same_direction_assist_gate.status=passed / formal_apply_candidate_allowed=true`、`held_action_same_direction_assist_apply_request.auto_apply_enabled=true`。软提醒仍保留 `profitability_gate_advisory:critical / profit_path_has_dominant_loss_layers / compare_new_dominant_loss_layers`，只作赚钱健康观察和归因背景。人话：H2 已按同方向安全护栏进入正式辅助层，但仍不改订单、仓位、target_position、正式 held 主裁决、RL reward / observation / action_space / training label；H3 仍冻结。
   - 第 2 层 H2 输出边界观察（2026-04-29，北京时间）：已补 Docker 单测 `tests/unit/zservices/test_trading_plan_generation_evidence.py::test_held_action_same_direction_assist_only_adds_auxiliary_field`，直接比较同一条 held signal 接线前后字段。验收结论：H2 只新增 `held_action_same_direction_assist` 辅助字段，原 `target_position / target_pct / trader_intended_target_position / action_hint / projection / seat_action_mode / seat_budget_ok / budget_block_reason / policy_entry_score / signal_strength / held_reasoning_snapshot` 逐项保持不变；summary 继续固定 `behavior_changed=false / formal_holding_decision_override=false`。人话：H2 已经接线，但只是给原 held 动作贴同方向辅助证据，不改钱、不改仓、不改 held 主脑。
+  - 第 2 层完成卡正式同步核查（2026-04-29，北京时间）：已在 Docker 内只读核对 `formal_evidence_summary.responsibility_layer_2_completion`、`runtime_data/trading_plan_brief_last.json.responsibility_layer_2_completion`、`runtime_data/review/review_case_pack_last.json.governance_summary.responsibility_layer_2_completion` 三处一致，均为 `status=complete_h0_to_h2_readonly_assist_h3_frozen / h2_auto_apply_enabled=true / h2_gate_status=passed / h3_independent_override_allowed=false / blockers=[]`。本次不新增 H2/RL 冲突读板，冲突收益与回撤仅作为开发阶段临时抽查；样本薄不作为否定 H2 同方向辅助的证据，也不作为打开 H3 主裁决的证据。下一步继续回到五层矩阵推进真实 RL 减负剩余职责缺口，优先看第 5 层哪些 RL 输出职责可以被既有承接模块稳定接走。
   - 历史阶段锚点（供阶段 6 文档守卫识别，不代表最新状态）：状态：🟡 活跃方案（阶段 0–5 已完成；阶段 6 文档/边界/审批卡已完成但正式行为阻断；阶段 7 门槛/契约已完成但正式收口未做）
   - 历史内容清理规则：历史阶段流水、旧截图口径、已证伪 selector 标签题和临时窗口记录不再作为当前推进依据；若后续瘦身，只允许在保留当前有效入口、契约锚点和测试锚点后迁入归档，不直接大段删除当前证据链。
 
