@@ -21,6 +21,11 @@ def _stage1_status_doc() -> str:
     return (root / "docs" / "architecture" / "FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md").read_text(encoding="utf-8")
 
 
+def _project_contracts_doc() -> str:
+    root = Path(__file__).resolve().parents[2]
+    return (root / "docs" / "architecture" / "PROJECT_CONTRACTS.md").read_text(encoding="utf-8")
+
+
 def test_fix_jiaqiang_execution_cards_are_present() -> None:
     text = _doc()
 
@@ -780,6 +785,36 @@ def test_current_window_decision_card_locks_apply_path_and_no_script_rebuild() -
     )
     for marker in required_markers:
         assert marker in text
+
+
+def test_posterior_history_evidence_refresh_must_not_thin_existing_governed_samples() -> None:
+    text = _doc()
+    contracts = _project_contracts_doc()
+
+    fix_markers = (
+        "posterior/Bayes-Kelly 冻结处置",
+        "`default__5/20/60=3<12`",
+        "`stable__5=10<12`",
+        "现有 reset archive official-like history 共 18 条",
+        "未给 `default__5/20/60` 形成可提取 edge",
+        "根目录 `reports/trader_plans` 做 replay 会因同一 `window_end` 去重选择而挤掉 reset archive 厚样本",
+        "导致 `traders_ready_count` 退化为 0",
+        "只能先 dry-run / `write=False` 验证目标窗口不会降低现有样本厚度",
+        "不得写入新的 offline_eval_history",
+    )
+    for marker in fix_markers:
+        assert marker in text
+
+    contract_markers = (
+        "posterior / Bayes-Kelly 补样本附加纪律",
+        "`position_sizing_posterior` 的 governed 口径按 `window_end` 选择正式样本",
+        "同一窗口新增 replay history 可能挤掉既有 reset archive 或 official 厚样本",
+        "必须先 dry-run 或 `write=False` 核对",
+        "`candidate.total_return - equal_weight.total_return` edge",
+        "不得写入 `runtime_data/trading_plan_offline_eval_history`",
+    )
+    for marker in contract_markers:
+        assert marker in contracts
 
 
 def test_stage7_rl_closure_readiness_gate_blocks_formal_mainline_changes() -> None:

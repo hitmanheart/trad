@@ -144,6 +144,11 @@
   - research-only 样本不得覆盖正式 latest/history/manifest，不得写官方账本，不得绕过 `promotion_evidence / profit_path_diagnostics / ready_for_governed_enforce`。
   - 历史证据只能回答“能力是否有证据、是否可继续研发、是否可以进入候选评审”；是否真钱接线仍看对应发布级门禁。
 
+- posterior / Bayes-Kelly 补样本附加纪律
+  - `position_sizing_posterior` 的 governed 口径按 `window_end` 选择正式样本；同一窗口新增 replay history 可能挤掉既有 reset archive 或 official 厚样本。补样本前必须先 dry-run 或 `write=False` 核对：目标 trader/horizon 是否真的能提取 `candidate.total_return - equal_weight.total_return` edge、会不会降低现有 `n`、会不会改变 `ready_for_governed_enforce` 的原因。
+  - 若 `reports/trader_plans` 或 reset archive 重算只能生成更薄样本，或只能补 `stable__5` 但不能补 `default__5/20/60`，不得写入 `runtime_data/trading_plan_offline_eval_history`；只能记录为“历史 official-like 数据暂不足以解除 posterior enforce 冻结”。
+  - 人话：补 posterior 证据不是“多跑几条 history”就一定更好；如果新样本把旧的厚证据顶掉，反而会让仓位可信度更不成熟，增加真钱仓位误放大的风险。
+
 - 禁止事项
   - 禁止默认写“等待后续真实时间观察”而不先检查历史样本是否足够。
   - 禁止把 research sandbox 历史样本伪装成 official governed-safe 样本。

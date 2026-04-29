@@ -1313,71 +1313,41 @@ def _build_priority_repair_summary_line(recommendations: list[dict[str, Any]]) -
     summary_groups = _collect_priority_repair_summary_groups(recommendations)
     summary_parts: list[str] = []
 
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="建议先跑",
-        rows=summary_groups["ready"],
-    )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="旧方案为负需新设计",
-        rows=summary_groups["redesign"],
-    )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="标签新方案可跑",
-        rows=[
-            item
-            for item in summary_groups["redesign"]
-            if str(item.get("fallback_label_domain_experiment") or "").strip()
-        ],
-    )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="研究标签新方案可跑",
-        rows=[
-            item
-            for item in summary_groups["redesign"]
-            if str(item.get("research_label_domain_experiment") or "").strip()
-        ],
-    )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="正向待adopt复核",
-        rows=summary_groups["positive_review"],
-    )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="正向可进生产候选",
-        rows=summary_groups["production_candidate"],
-    )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="弱证据观察",
-        rows=summary_groups["weak_observe"],
-    )
+    summary_entries = [
+        ("建议先跑", summary_groups["ready"]),
+        ("旧方案为负需新设计", summary_groups["redesign"]),
+        (
+            "标签新方案可跑",
+            [
+                item
+                for item in summary_groups["redesign"]
+                if str(item.get("fallback_label_domain_experiment") or "").strip()
+            ],
+        ),
+        (
+            "研究标签新方案可跑",
+            [
+                item
+                for item in summary_groups["redesign"]
+                if str(item.get("research_label_domain_experiment") or "").strip()
+            ],
+        ),
+        ("正向待adopt复核", summary_groups["positive_review"]),
+        ("正向可进生产候选", summary_groups["production_candidate"]),
+        ("弱证据观察", summary_groups["weak_observe"]),
+    ]
     if summary_groups["insufficient"]:
-        _append_priority_repair_summary_part(
-            summary_parts,
-            label="旧证据不足",
-            rows=summary_groups["insufficient"],
-        )
+        summary_entries.append(("旧证据不足", summary_groups["insufficient"]))
     elif summary_groups["old_scope_insufficient"]:
-        _append_priority_repair_summary_part(
-            summary_parts,
-            label="旧scope证据不足",
-            rows=summary_groups["old_scope_insufficient"],
-        )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="待复核",
-        rows=summary_groups["pending_review"],
+        summary_entries.append(("旧scope证据不足", summary_groups["old_scope_insufficient"]))
+    summary_entries.extend(
+        [
+            ("待复核", summary_groups["pending_review"]),
+            ("已进生产", summary_groups["active"]),
+        ]
     )
-    _append_priority_repair_summary_part(
-        summary_parts,
-        label="已进生产",
-        rows=summary_groups["active"],
-    )
+    for label, rows in summary_entries:
+        _append_priority_repair_summary_part(summary_parts, label=label, rows=rows)
     return "；".join(summary_parts) if summary_parts else "缺少 rootcause priority 或 factor matrix，暂时无法生成正式下一轮修复计划。"
 
 

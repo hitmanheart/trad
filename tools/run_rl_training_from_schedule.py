@@ -2707,10 +2707,7 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
         "market_env_lookback_days": int(targets.get("lookback_days") or 0),
         **_build_plan_input_consistency_summary_fields(raw.get("plan_input_consistency")),
         **_build_selector_quality_quickcheck_summary_fields(raw.get("stock_selection_quality_quickcheck")),
-        "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
-        "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
-        "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
-        "ohlcv_prewarm_wall_seconds": float(ohlcv_prewarm.get("wall_seconds") or 0.0),
+        **_build_ohlcv_prewarm_summary_fields(ohlcv_prewarm),
     }
 
 
@@ -2744,6 +2741,16 @@ def _build_selector_quality_quickcheck_summary_fields(payload: Any) -> dict[str,
             len(selector_quality_quickcheck.get("warning_traders") or [])
         ),
         "selector_quality_quickcheck_summary_line": str(selector_quality_quickcheck.get("summary_line") or ""),
+    }
+
+
+def _build_ohlcv_prewarm_summary_fields(payload: Any) -> dict[str, Any]:
+    ohlcv_prewarm = payload if isinstance(payload, dict) else {}
+    return {
+        "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
+        "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
+        "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
+        "ohlcv_prewarm_wall_seconds": float(ohlcv_prewarm.get("wall_seconds") or 0.0),
     }
 
 
