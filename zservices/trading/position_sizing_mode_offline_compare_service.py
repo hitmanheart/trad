@@ -126,6 +126,22 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--mode-b", default="bayes_kelly", help="off|kelly_cap_only|bayes_kelly")
     ap.add_argument("--apply-mode", default="enforce", help="shadow|enforce")
     ap.add_argument("--overwrite-plans", action="store_true", help="overwrite existing plan files under plan roots")
+    ap.add_argument(
+        "--skip-plan-generation",
+        action="store_true",
+        help="复用既有隔离计划，只跑 offline_eval；用于单窗口 apply_candidate 成本治理",
+    )
+    ap.add_argument(
+        "--allow-long-plan-rebuild",
+        action="store_true",
+        help="允许大量重建隔离计划；未显式开启时，超过 --max-plan-build-count 会 fail-fast",
+    )
+    ap.add_argument(
+        "--max-plan-build-count",
+        type=int,
+        default=40,
+        help="未开启 --allow-long-plan-rebuild 时，最多允许新建/覆盖的隔离计划文件数量",
+    )
     ap.add_argument("--resume", action="store_true", help="批量：若已存在相同参数的 history 结果则跳过（默认 fail-fast）")
     ap.add_argument("--continue-on-error", action="store_true", help="批量：某个窗口失败时继续跑下一个（默认遇错即停）")
     ap.add_argument("--max-trade-fraction-per-day", type=float, default=0.5, help="RebalanceScheduler 每日最多推进比例（0~1）")
@@ -335,6 +351,7 @@ def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[
         "apply_mode": str(args.apply_mode),
         "max_trade_fraction_per_day": float(args.max_trade_fraction_per_day),
         "require_evidence": bool(args.require_evidence),
+        "skip_plan_generation": bool(getattr(args, "skip_plan_generation", False)),
         "apply_mode_note": "facts-only compare; ExitPolicy fixed off; RebalanceScheduler fixed static_urgency_v1(enforce)",
     }
     raw = json.dumps(fp, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -521,6 +538,59 @@ def _run_one(
                 prefer_governed_output=False,
             )
 
+    def _plan_generation_cost_for_root(*, plan_root: Path, days_to_build: list[str]) -> dict[str, Any]:
+        snapshot_days = 0
+        existing = 0
+        to_build = 0
+        missing_snapshot = 0
+        for d in days_to_build:
+            snap = _snapshot_path_for(snapshot_root, day=str(d))
+            if not snap.exists():
+                missing_snapshot += 1
+                continue
+            snapshot_days += 1
+            plan_path = _plan_path_for(plan_root, day=str(d))
+            if plan_path.exists():
+                existing += 1
+                if overwrite:
+                    to_build += 1
+            else:
+                to_build += 1
+        return {
+            "plan_root": str(plan_root).replace("\\", "/"),
+            "snapshot_days": int(snapshot_days),
+            "existing_plan_files": int(existing),
+            "missing_snapshot_days": int(missing_snapshot),
+            "planned_build_count": int(to_build),
+            "overwrite_plans": bool(overwrite),
+        }
+
+    cost_a = _plan_generation_cost_for_root(plan_root=plan_root_a, days_to_build=list(window_days))
+    cost_b = _plan_generation_cost_for_root(plan_root=plan_root_b, days_to_build=list(window_days))
+    plan_generation_cost = {
+        "a": dict(cost_a),
+        "b": dict(cost_b),
+        "total_planned_build_count": int(cost_a["planned_build_count"]) + int(cost_b["planned_build_count"]),
+        "max_plan_build_count": int(getattr(args, "max_plan_build_count", 40) or 40),
+        "allow_long_plan_rebuild": bool(getattr(args, "allow_long_plan_rebuild", False)),
+        "skip_plan_generation": bool(skip_plan_generation),
+        "guard_status": "not_checked",
+    }
+    if not bool(skip_plan_generation):
+        max_build = int(plan_generation_cost["max_plan_build_count"])
+        total_build = int(plan_generation_cost["total_planned_build_count"])
+        if total_build > max_build and not bool(plan_generation_cost["allow_long_plan_rebuild"]):
+            plan_generation_cost["guard_status"] = "blocked"
+            raise RuntimeError(
+                "position_sizing_mode_compare_plan_rebuild_too_heavy:"
+                f"planned_build_count={total_build}>max_plan_build_count={max_build}; "
+                "rerun without --overwrite-plans to reuse existing isolation plans, "
+                "or pass --allow-long-plan-rebuild after explicitly accepting the long I/O cost"
+            )
+        plan_generation_cost["guard_status"] = "passed"
+    else:
+        plan_generation_cost["guard_status"] = "skipped_plan_generation"
+
     if not bool(skip_plan_generation):
         _gen_one_root(plan_root=plan_root_a, mode=mode_a, days_to_build=list(window_days))
         _gen_one_root(plan_root=plan_root_b, mode=mode_b, days_to_build=list(window_days))
@@ -584,8 +654,10 @@ def _run_one(
             "mode_b": str(mode_b),
             "apply_mode": str(apply_mode),
             "overwrite_plans": bool(overwrite),
+            "skip_plan_generation": bool(skip_plan_generation),
             "max_trade_fraction_per_day": float(max_frac),
             "require_evidence": bool(args.require_evidence),
+            "plan_generation_cost": dict(plan_generation_cost),
         },
         "preflight": dict(pre),
         "metrics": {
@@ -607,6 +679,7 @@ def _run_one(
                 "a": effects_a,
                 "b": effects_b,
             },
+            "plan_generation_cost": dict(plan_generation_cost),
         },
         "notes": [
             "本报告为 facts-only 离线对照：不触发下单、不改写生产配置。",
@@ -674,6 +747,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
     if bool(args.overwrite_plans) and bool(args.resume):
         # Overwrite means "regen no matter what"; resume would be misleading.
         args.resume = False
+    if bool(getattr(args, "skip_plan_generation", False)) and bool(args.overwrite_plans):
+        raise RuntimeError("skip_plan_generation_conflicts_with_overwrite_plans")
 
     batch_started_at = _utc_now_iso()
     batch_t0 = _utc_now_ts()
@@ -709,8 +784,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     union.add(str(d))
         all_days = sorted(list(union))
 
-        # Prebuild plans once (respects --overwrite-plans).
-        if all_days:
+        # Prebuild plans once (respects --overwrite-plans); skip when caller explicitly reuses isolation plans.
+        if all_days and not bool(getattr(args, "skip_plan_generation", False)):
             plan_root_a = Path(str(args.plan_root_a))
             plan_root_b = Path(str(args.plan_root_b))
             overwrite = bool(args.overwrite_plans)
@@ -777,6 +852,29 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                         prefer_governed_output=False,
                     )
 
+            def _batch_plan_build_count(*, plan_root: Path) -> int:
+                n = 0
+                for d in all_days or []:
+                    snap = _snapshot_path_for(snapshot_root, day=str(d))
+                    if not snap.exists():
+                        continue
+                    plan_path = _plan_path_for(plan_root, day=str(d))
+                    if bool(overwrite) or not plan_path.exists():
+                        n += 1
+                return int(n)
+
+            planned_build_count = _batch_plan_build_count(plan_root=plan_root_a) + _batch_plan_build_count(
+                plan_root=plan_root_b
+            )
+            max_build = int(getattr(args, "max_plan_build_count", 40) or 40)
+            if planned_build_count > max_build and not bool(getattr(args, "allow_long_plan_rebuild", False)):
+                raise RuntimeError(
+                    "position_sizing_mode_compare_plan_rebuild_too_heavy:"
+                    f"planned_build_count={planned_build_count}>max_plan_build_count={max_build}; "
+                    "rerun with --resume and without --overwrite-plans to reuse existing isolation plans, "
+                    "or pass --allow-long-plan-rebuild after explicitly accepting the long I/O cost"
+                )
+
             _gen_all_days(plan_root=plan_root_a, mode=mode_a)
             _gen_all_days(plan_root=plan_root_b, mode=mode_b)
 
@@ -842,7 +940,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 plan_cfg=plan_cfg,
                 preflight=preflight,
                 window_days_override=(window_days_by_end.get(str(we)) if is_batch else None),
-                skip_plan_generation=bool(is_batch and all_days),
+                skip_plan_generation=bool(getattr(args, "skip_plan_generation", False) or (is_batch and all_days)),
                 off_eval_cache_key_a=dict(off_eval_cache_key_a),
                 off_eval_cache_key_b=dict(off_eval_cache_key_b),
             )
@@ -920,6 +1018,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 "plan_root_a": str(Path(str(args.plan_root_a))).replace("\\", "/"),
                 "plan_root_b": str(Path(str(args.plan_root_b))).replace("\\", "/"),
                 "overwrite_plans": bool(args.overwrite_plans),
+                "skip_plan_generation": bool(getattr(args, "skip_plan_generation", False)),
                 "require_evidence": bool(args.require_evidence),
                 "resume": bool(args.resume),
                 "continue_on_error": bool(args.continue_on_error),
@@ -959,6 +1058,9 @@ def generate_position_sizing_mode_offline_compare_report(
     mode_b: str = "bayes_kelly",
     apply_mode: str = "enforce",
     overwrite_plans: bool = False,
+    allow_long_plan_rebuild: bool = False,
+    max_plan_build_count: int = 40,
+    skip_plan_generation: bool = False,
     resume: bool = False,
     continue_on_error: bool = False,
     max_trade_fraction_per_day: float = 0.5,
@@ -977,6 +1079,9 @@ def generate_position_sizing_mode_offline_compare_report(
         mode_b=str(mode_b),
         apply_mode=str(apply_mode),
         overwrite_plans=bool(overwrite_plans),
+        skip_plan_generation=bool(skip_plan_generation),
+        allow_long_plan_rebuild=bool(allow_long_plan_rebuild),
+        max_plan_build_count=int(max_plan_build_count),
         resume=bool(resume),
         continue_on_error=bool(continue_on_error),
         max_trade_fraction_per_day=float(max_trade_fraction_per_day),

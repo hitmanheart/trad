@@ -780,6 +780,42 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 停止条件
   - 如果候选会改变配置默认值、字段名、环境/SSOT 优先级、交易计划生成行为、latest/history/schema 或调度入口，停止低风险治理，改走配置治理专项。
 
+### 风险 3：交易计划配置 builder 局部读取 helper 治理结果（2026-04-29，北京时间）
+
+- 我们想做什么
+  - 在 `zservices/trading/trading_plan_generation_service.py::_try_build_trading_plan_generation_config_from_ssot()` 中提取局部配置读取 helper，减少重复的 `get_config_value + getattr(default) + _coerce_*` 模式。
+- 为什么要做
+  - 对炒股赚钱来说，交易计划配置会影响候选评估窗口、最大仓位、订单数量和离线评估证据窗口；重复读取模板越多，后续新增或修改字段时越容易漏掉默认值、最小值或 bool 解析，导致正式计划和配置 SSOT 不一致。
+- 做完如何判断有没有用
+  - `config/config.json::trading_plan_generation.*` 的字段名、默认值、最小值 clamp、bool 解析和异常 fallback 保持不变；配置单测继续通过；不新增第二套配置框架。
+
+- 当前结构 → 目标结构
+  - 当前结构：每个普通字段各自手写 `get_config_value("trading_plan_generation.<field>", getattr(cfg, ...))`，再调用 `_coerce_float/_coerce_int/_coerce_bool`。
+  - 目标结构：新增 `_get_trading_plan_config_value`、`_get_trading_plan_float_config`、`_get_trading_plan_int_config`、`_get_trading_plan_bool_config`，普通字段统一复用；`market_env` 与 `rl_serving_readonly_candidate_shadow_field` 的特殊兼容分支保持原样。
+  - 迁移动线：只合并普通字段读取模板，不改字段分层、不改 B2/C 类字段、不拆 dataclass。
+
+- 影响面结论
+  - 数据源：`config/config.json::trading_plan_generation.*`；来源和 key 不变。
+  - 消费者：交易计划生成、生产对齐回放、scheduler trader plan export、stock selection 预检查、walk-forward 治理报告和配置单测。
+  - 直接影响模块：`zservices/trading/trading_plan_generation_service.py` 与本治理记录。
+  - 间接受影响模块：`tests/unit/zservices/test_trading_plan_generation_config_ssot.py`；字段和值不变，影响止于目标验证。
+  - 确认不受影响：交易计划生成逻辑、latest/history/schema、调度入口、成本模型、market_env 特殊兼容分支、RL serving shadow fallback 均不受影响。
+  - 需要同步修订：代码与本治理记录；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变交易计划结果，只减少配置读取漏改风险）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接管配置职责。
+  - 不是 `capital_behavior_change`，因为不改变订单、仓位、资金暴露或正式裁决。
+
+- 本轮验证命令
+  - `git diff --check -- zservices/trading/trading_plan_generation_service.py docs/tech_debt_governance.md`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/trading_plan_generation_service.py tests/unit/zservices/test_trading_plan_generation_config_ssot.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_trading_plan_generation_config_ssot.py"`
+  - 结果：`git diff --check` 通过；ruff 通过；pytest `6 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮配置治理引入。
+
+- 下一步建议
+  - 推荐本条小方案第一批到此停止；下一批若继续，只审计 `market_env` 或 RL shadow 特殊分支是否值得局部封装，不和普通字段同批合并。
+  - 停止条件：若候选会改变配置默认值、字段名、环境/SSOT 优先级、交易计划生成行为、latest/history/schema 或调度入口，停止低风险治理，改走配置治理专项。
+
 ### 风险 4：formal evidence compact 数值字段复制治理结果（2026-04-28，北京时间）
 
 - 我们想做什么

@@ -104,7 +104,7 @@ DESIGN.md 的约束优先级高于本文件。
 - 删除文件前必须确认 Git 追踪状态，不留下孤立文件。
 - 提交语义仅分：Backup Checkpoint、Quality Checkpoint；未被要求不得提交。
 - 新建文件必须在文件头部注明：文件路径、文件名、文件职责。
-- 项目根目录：`quant/`；核心角色目录：`agents/`；Trader 角色：`trader_trend`、`trader_aggressive`。
+- 项目根目录以当前仓库根目录为准；当前正式 Trader 角色按 README / PROJECT_CONTRACTS 口径理解为 `stable`、`trend`、`opportunistic`、`explorer`，历史 `agents/`、`trader_aggressive` 口径不得作为当前正式入口。
 
 十、禁止事项汇总
 

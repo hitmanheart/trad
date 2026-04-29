@@ -2493,6 +2493,10 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - compare 默认：周频（`cadence_weeks=1`）/ `window_ends_file=runtime_data/window_ends_position_sizing_52.txt` / `eval_horizon_trading_days=60`
         - policy 默认：`min_valid_windows=8`、`min_delta_total_return=0.001`、`max_drawdown_worsen_allowed=0.0`、`max_age_days=21`
         - 人话：以后“多久复评一次、看哪批窗口、什么情况下算合格晋级”，只允许改这一处默认契约。
+      - compare 成本治理（2026-04-29 起写死）：
+        - 单窗口 apply_candidate 验证允许显式使用 `--skip-plan-generation` 复用既有隔离计划，只跑 offline_eval 对照；报告必须留痕 `inputs.skip_plan_generation=true` 与 `plan_generation_cost.guard_status=skipped_plan_generation`。
+        - `--overwrite-plans` 仍受 `--max-plan-build-count` 护栏约束；超过默认 40 个隔离计划重建必须 fail-fast，除非显式传入 `--allow-long-plan-rebuild`。
+        - 人话：先把已有计划拿来算清楚，不要为了一个窗口反复重建几十上百份计划；这降低 I/O 成本，但不改变真钱仓位、订单或正式裁决。
       - 仓位模式自动选择策略（Gate，门禁=最低合格线；facts-only）：`runtime_data/position_sizing_mode_policy_last.json`（+ history；默认目标：扣费后净收益最大化，且平均回撤不得更差）
         - 周评审摘要：`results.position_sizing_mode_policy`
         - schema 摘要（v1；字段语义一旦发布不得改写；只允许新增字段）
