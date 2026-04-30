@@ -2396,6 +2396,44 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert boundary_summary["next_allowed_action"] == "archive_current_phase_reuse_existing_overview"
     assert "do_not_expand_current_five_layer_matrix" in boundary_summary["stop_conditions"]
     assert "full_formal_money_release_done" in boundary_summary["must_not_read_as"]
+    io_workflow = progress["rl_mainline_io_deletion_independent_workflow"]
+    assert io_workflow["status"] == "admission_complete_no_field_removed"
+    assert io_workflow["scope"] == "rl_inputs_outputs_only_no_capital_behavior_no_training_contract_change"
+    assert io_workflow["consumer_gap_risk"]["risk_exists"] is True
+    assert io_workflow["consumer_gap_risk"]["guardrail"] == (
+        "no_field_stop_rename_or_deletion_without_successor_producer_formal_consumer_and_compat_contract"
+    )
+    assert "formal_plan_generation_missing_required_signal_fields" in (
+        io_workflow["consumer_gap_risk"]["consequence"]
+    )
+    assert io_workflow["field_admission_decisions"]["selection_scores_raw"]["current_state"] == (
+        "runtime_input_removed_output_trace_preserved"
+    )
+    assert io_workflow["field_admission_decisions"]["effective_scores"][
+        "delete_or_stop_output_allowed_now"
+    ] is False
+    assert io_workflow["field_admission_decisions"]["ranked_symbols"]["reason"] == (
+        "formal_candidate_order_owner_not_handed_off"
+    )
+    assert io_workflow["field_admission_decisions"]["held_keep_reduce_exit_add"][
+        "delete_or_stop_output_allowed_now"
+    ] is False
+    assert io_workflow["field_admission_decisions"]["target_position_action_hint"]["next_action"] == (
+        "exclude_from_rl_io_deletion_until_order_position_behavior_contract_changes"
+    )
+    assert "all_formal_consumers_signed_out_or_migrated" in (
+        io_workflow["required_before_any_actual_deletion"]
+    )
+    assert "orders_positions_target_position_action_hint_unchanged" in (
+        io_workflow["required_before_any_actual_deletion"]
+    )
+    assert io_workflow["current_safe_action"] == (
+        "no_actual_field_deletion_continue_consumer_signout_review"
+    )
+    assert io_workflow["next_recommended_workstream"] == (
+        "consumer_signout_for_effective_scores_and_held_action_family_before_any_delete_or_rename"
+    )
+    assert "rl_outputs_can_stop_now" in io_workflow["must_not_read_as"]
     assert progress["layer_2_style_held_handoff"]["h3_formal_owner_handoff"]["status"] == (
         "applied_no_behavior_delta"
     )
@@ -2610,6 +2648,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "repeat_five_layer_matrix_readout_expansion" in process_review["cut_now"]
     assert final_readout["full_formal_release_boundary_summary_status"] == (
         "archive_ready_boundary_summary_complete"
+    )
+    assert final_readout["rl_mainline_io_deletion_independent_workflow_status"] == (
+        "admission_complete_no_field_removed"
     )
     assert "new_final_checklist_required" in final_readout["must_not_read_as"]
     assert "当前阶段完成并可归档" in final_readout["human_read"]

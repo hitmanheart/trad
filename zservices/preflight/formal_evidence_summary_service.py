@@ -5602,6 +5602,83 @@ def _build_rl_responsibility_migration_progress_summary(
             "但真钱行为、RL 主线 I/O 删除和训练契约变更都没有因此放行。"
         ),
     }
+    rl_mainline_io_deletion_independent_workflow = {
+        "status": "admission_complete_no_field_removed",
+        "scope": "rl_inputs_outputs_only_no_capital_behavior_no_training_contract_change",
+        "why_now": "responsibility_handoff_boundary_is_archived_so_rl_io_reduction_can_be_reviewed_without_mixing_capital_release",
+        "consumer_gap_risk": {
+            "risk_exists": True,
+            "risk_read": (
+                "if_rl_stops_output_before_successor_module_and_consumers_are_signed_out_consumers_can_miss_data"
+            ),
+            "consequence": [
+                "formal_plan_generation_missing_required_signal_fields",
+                "review_or_brief_readout_loses_trace",
+                "fallback_or_compat_path_can_be_misread_as_formal_handoff",
+            ],
+            "guardrail": "no_field_stop_rename_or_deletion_without_successor_producer_formal_consumer_and_compat_contract",
+        },
+        "field_admission_decisions": {
+            "selection_scores_raw": {
+                "current_state": "runtime_input_removed_output_trace_preserved",
+                "next_action": "keep_trace_no_more_mainline_work",
+                "delete_or_stop_output_allowed_now": False,
+                "reason": "signal_trace_still_needed_for_audit",
+            },
+            "confidence_raw_strength_effective_selection_score": {
+                "current_state": "strength_explanation_owner_downgraded_to_effective_scores_rank_based",
+                "next_action": "consumer_signout_before_any_rename",
+                "delete_or_stop_output_allowed_now": False,
+                "reason": "formal_signal_and_team_default_consumers_still_read_existing_fields",
+            },
+            "effective_scores": {
+                "current_state": "compat_keep_prepare_downgrade",
+                "next_action": "consumer_signout_required_before_runtime_input_deletion",
+                "delete_or_stop_output_allowed_now": False,
+                "reason": "formal_runtime_fallback_team_default_and_review_consumers_still_need_original_field",
+            },
+            "ranked_symbols": {
+                "current_state": "compat_keep_blocked",
+                "next_action": "do_not_delete_until_candidate_order_owner_handoff",
+                "delete_or_stop_output_allowed_now": False,
+                "reason": "formal_candidate_order_owner_not_handed_off",
+            },
+            "held_keep_reduce_exit_add": {
+                "current_state": "h3_owner_handoff_applied_but_no_behavior_delta",
+                "next_action": "keep_compat_outputs_until_h3_behavior_delta_and_consumers_signed_out",
+                "delete_or_stop_output_allowed_now": False,
+                "reason": "h3_owns_decision_owner_but_existing_consumers_still_need_held_action_family_fields",
+            },
+            "target_position_action_hint": {
+                "current_state": "stable_signal_compat_fields_not_final_capital_decision",
+                "next_action": "exclude_from_rl_io_deletion_until_order_position_behavior_contract_changes",
+                "delete_or_stop_output_allowed_now": False,
+                "reason": "shared_trading_signal_contract_not_rl_only_output",
+            },
+        },
+        "required_before_any_actual_deletion": [
+            "successor_module_producer_declared",
+            "all_formal_consumers_signed_out_or_migrated",
+            "compatibility_period_or_trace_field_declared",
+            "plan_or_fixture_diff_confirms_no_missing_required_fields",
+            "orders_positions_target_position_action_hint_unchanged",
+            "reward_observation_action_space_training_label_unchanged",
+        ],
+        "current_safe_action": "no_actual_field_deletion_continue_consumer_signout_review",
+        "next_recommended_workstream": "consumer_signout_for_effective_scores_and_held_action_family_before_any_delete_or_rename",
+        "after_this_workstream": "formal_capital_behavior_release_workstream_can_start_only_after_io_gap_risk_is_closed_or_explicitly_accepted",
+        "must_not_read_as": [
+            "rl_outputs_can_stop_now",
+            "effective_scores_can_be_deleted_now",
+            "ranked_symbols_can_be_deleted_now",
+            "h3_can_change_held_behavior_now",
+            "orders_positions_can_change_now",
+        ],
+        "human_read": (
+            "进入 RL 主线 I/O 删除独立工作流，但本轮只是准入和缺口防护；"
+            "不能先让 RL 停止输出，再让消费者去猜新字段在哪里。"
+        ),
+    }
     return {
         "status": "ready_for_next_readonly_review",
         "summary_scope": "layers_1_2_3_4_5_progress_and_next_focus_only",
@@ -5800,6 +5877,7 @@ def _build_rl_responsibility_migration_progress_summary(
         "rl_mainline_io_deletion_feasibility": dict(rl_mainline_io_deletion_feasibility),
         "full_formal_release_roadmap": dict(full_formal_release_roadmap),
         "full_formal_release_boundary_summary": dict(full_formal_release_boundary_summary),
+        "rl_mainline_io_deletion_independent_workflow": dict(rl_mainline_io_deletion_independent_workflow),
         "final_acceptance_readout": {
             "status": "reuse_existing_overview_no_new_checklist",
             "single_read_entry": "responsibility_layers_completion_overview",
@@ -5893,6 +5971,9 @@ def _build_rl_responsibility_migration_progress_summary(
             },
             "full_formal_release_boundary_summary_status": str(
                 full_formal_release_boundary_summary.get("status") or ""
+            ),
+            "rl_mainline_io_deletion_independent_workflow_status": str(
+                rl_mainline_io_deletion_independent_workflow.get("status") or ""
             ),
             "must_not_read_as": [
                 "new_final_checklist_required",
