@@ -540,8 +540,8 @@ class UnifiedDataManagerLoadFundIndexMixin:
     def load_sector_index(self) -> pd.DataFrame:
         """Load latest THS sector index snapshot (ths_index, global_versioned)."""
         from config.path_manager import PathManager
+        from share.contracts.unified_storage_layout import get_raw_subdir
         from share.types import DataType
-        from zservices.data.core.unified_storage_layout import get_raw_subdir
 
         pm = PathManager()
         raw_root = pm.get_data_dir("raw")
@@ -562,8 +562,8 @@ class UnifiedDataManagerLoadFundIndexMixin:
         date: optional YYYYMMDD or YYYY-MM-DD; selects the latest snapshot whose version <= date.
         """
         from config.path_manager import PathManager
+        from share.contracts.unified_storage_layout import get_raw_subdir
         from share.types import DataType
-        from zservices.data.core.unified_storage_layout import get_raw_subdir
 
         pm = PathManager()
         raw_root = pm.get_data_dir("raw")
@@ -582,8 +582,8 @@ class UnifiedDataManagerLoadFundIndexMixin:
     def get_sector_member_snapshot_dates(self) -> list[str]:
         """Return available local THS member snapshot dates (ascending)."""
         from config.path_manager import PathManager
+        from share.contracts.unified_storage_layout import get_raw_subdir
         from share.types import DataType
-        from zservices.data.core.unified_storage_layout import get_raw_subdir
 
         pm = PathManager()
         raw_root = pm.get_data_dir("raw")
@@ -626,8 +626,8 @@ class UnifiedDataManagerLoadFundIndexMixin:
         - If start/end omitted, returns empty DF (caller must be explicit to avoid accidental large scans).
         """
         from config.path_manager import PathManager
+        from share.contracts.unified_storage_layout import get_raw_subdir
         from share.types import DataType
-        from zservices.data.core.unified_storage_layout import get_raw_subdir
 
         s = self._normalize_yyyymmdd(start_date)
         e = self._normalize_yyyymmdd(end_date)
@@ -681,7 +681,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
         end_date: str | None = None,
     ) -> pd.DataFrame:
         from config.path_manager import PathManager
-        from zservices.data.core.unified_storage_layout import get_raw_subdir
+        from share.contracts.unified_storage_layout import get_raw_subdir
 
         s = self._normalize_yyyymmdd(start_date)
         e = self._normalize_yyyymmdd(end_date)

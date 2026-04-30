@@ -31,7 +31,17 @@ SignalEvent = Any
 class StrategyManager(UnifiedBaseManager):
     """策略管理器，负责发现、加载、管理和融合项目中的所有交易策略。
     支持冠军/挑战者模式下的灰度发布。
+
+    Legacy note: 当前正式策略/RL 主线不再使用本管理器写入 challenger registry。
+    旧写入路径会落到缺失的 `config/strategy_registry.json`，因此保留 fail-fast 护栏，
+    避免未来误启用第二套策略 registry。
     """
+
+    _LEGACY_CHALLENGER_WRITE_DISABLED_REASON = (
+        "legacy StrategyManager challenger registry writes are retired; "
+        "formal strategy registry facts use strategies.strategy_registry.StrategyRegistry "
+        "and strategies/strategy_registry.json"
+    )
 
     def _get_default_config(self) -> dict[str, Any]:
         """获取默认配置"""
@@ -299,43 +309,11 @@ class StrategyManager(UnifiedBaseManager):
         generation_report: dict[str, Any],
     ) -> None:
         """添加一个新的挑战者策略。"""
-        challenger_id = generation_report.get("best_individual", {}).get("id", name)
-
-        # 创建挑战者配置
-        base_config = self.strategies_config_dict.get(parent_strategy, {})
-        challenger_config = {
-            "id": challenger_id,
-            "name": name,
-            "class": strategy_class,
-            "type": "standard",
-            "enabled": True,
-            "parameters": parameters,
-            "parent": parent_strategy,
-            "symbols": base_config.get("symbols", []),
-        }
-
-        # 加载并注册策略实例
-        instance = self._load_single_strategy(name, challenger_config)
-        if instance:
-            self.strategies[name] = instance
-            self.challenger_configs.append(challenger_config)
-            logger.info(f"成功加载并注册新的挑战者策略: {name} (ID: {challenger_id})")
-            self._update_registry()
-        else:
-            logger.error(f"加载挑战者策略 {name} 失败。")
+        raise RuntimeError(self._LEGACY_CHALLENGER_WRITE_DISABLED_REASON)
 
     def _update_registry(self):
         """更新策略注册表文件。"""
-        try:
-            registry_data = {
-                "champion": self.champion_strategy.name if self.champion_strategy else None,
-                "challengers": self.challenger_configs,
-            }
-            with open(self.registry_path, "w", encoding="utf-8") as f:
-                json.dump(registry_data, f, indent=4)
-            logger.info(f"策略注册表已更新: {self.registry_path}")
-        except Exception as e:
-            logger.error(f"更新策略注册表失败: {e}", exc_info=True)
+        raise RuntimeError(self._LEGACY_CHALLENGER_WRITE_DISABLED_REASON)
 
     def remove_strategy(self, strategy_id: str) -> bool:
         """移除一个策略。"""

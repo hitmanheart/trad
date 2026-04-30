@@ -304,7 +304,7 @@ def test_fix_jiaqiang_allows_downgraded_progress_without_relaxing_formal_gates()
         "必须给出可推进的降级任务清单",
         "降级保留为契约 / 只读诊断 / shadow 评分",
         "降级保留为 shadow / apply_candidate",
-        "自动调参结果继续保留为研究候选，不得写入正式配置",
+        "自动调参已从本方案阶段删除",
     )
     for marker in required_markers:
         assert marker in text
@@ -337,8 +337,8 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
     text = _doc()
 
     required_markers = (
-        "状态：🟡 活跃方案（阶段 0–5 已完成；阶段 6 文档/边界/审批卡已完成但正式行为阻断；阶段 7 门槛/契约已完成但正式收口未做）",
-        "阶段 6：`文档/边界/审批卡已完成，正式行为未完成`",
+        "状态：🟡 活跃方案（阶段 0–4 已完成；阶段 5 文档/边界/审批卡已完成但正式行为阻断；阶段 6 门槛/契约已完成但正式收口未做）",
+        "阶段 5：`文档/边界/审批卡已完成，正式行为未完成`",
         "减负总顺序红线",
         "必须先证明对应职责已被非 RL 模块稳定承接",
         "再减少 RL 输入、输出或默认职责",
@@ -562,7 +562,7 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
         "`rank_based_effective_score_v1` 作为更窄强弱解释供货方",
         "`apply_path=bounded_responsibility_transfer / apply_path_status=ready_for_bounded_transfer_review`",
         "五层责任边界与迁移信息复用评估（2026-04-26，北京时间）",
-        "直接复用：`8.7.1 RL 职责迁移矩阵`",
+        "直接复用：`8.6.1 RL 职责迁移矩阵`",
         "轻量修订：只把“承接式减负”集中写进 `responsibility_layers_completion_overview.handoff_first_burden_reduction_contract`",
         "不重画第二套矩阵，不新增第二张五层读板",
         "暂不推进：不把 cloud review、`upstream_selection_loss / team_gate_loss`、第 1 层钱效修复、H2/H3 正式接线当成本阶段五层收口前置",
@@ -708,10 +708,12 @@ def test_current_phase_closure_is_readonly_step_c_not_rl_mainline_release() -> N
     text = _doc()
 
     required_markers = (
-        "固定收口结论：只读边界与 Step C 红线完成，真实 RL 主线减负未完成",
+        "固定收口结论：RL 五层职责承接当前阶段完成，H3 held 主动作职责承接 checklist 已关闭",
         "Team Gate 钱效只登记为后续真钱能力修复线索，不再拉回当前主线",
-        "`responsibility_layers_completion_overview.current_phase_closure_status=complete_readonly_boundary_step_c_guarded`",
-        "`current_phase_closure_read=all_five_layers_current_phase_complete_step_c_fields_guarded_rl_mainline_not_released`",
+        "`responsibility_layers_completion_overview.current_phase_closure_status=complete_responsibility_handoff_current_phase`",
+        "`current_phase_closure_read=all_five_layers_responsibility_handoff_current_phase_complete_formal_capital_and_rl_mainline_not_released`",
+        "`formal_capital_behavior_release=not_released`",
+        "`rl_mainline_deletion_or_serving_change=not_released`",
         "`rl_overall_burden_reduction_claim_allowed=false`",
         "`effective_scores / ranked_symbols` 仍为 `ready_for_formal_deletion=false`",
         "`selection_scores_raw` 已完成零行为 runtime 入参清理",
@@ -829,8 +831,8 @@ def test_stage7_rl_closure_readiness_gate_blocks_formal_mainline_changes() -> No
     text = _doc()
 
     required_markers = (
-        "阶段 7：`门槛/契约已完成，正式收口未完成`",
-        "阶段 7 不具备进入正式缩责、reward 调整、observation 调整、serving 默认输入变更的条件",
+        "阶段 6：`门槛/契约已完成，正式收口未完成`",
+        "阶段 6 不具备进入正式缩责、reward 调整、observation 调整、serving 默认输入变更的条件",
         "`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::rl_closure_readiness.status=not_ready`",
         "`formal_mainline_change_allowed=false`",
         "`reason=upstream_or_posterior_or_behavior_evidence_not_ready`",

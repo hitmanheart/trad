@@ -28,6 +28,7 @@ _DELETED_PATHS = (
     "docs/howto/rl_opportunistic_algo_compare.md",
     "tools/run_rl_opportunistic_algo_compare.py",
     "strategies/rl_strategy_adapter.py",
+    "strategies/ai_traders/reinforcement_learning.py",
 )
 _ACTIVE_DOCS = (
     "README.md",
@@ -81,6 +82,7 @@ def test_deleted_d2_history_files_are_not_referenced_in_active_docs() -> None:
         "run_rl_opportunistic_algo_compare.py",
         "rl_opportunistic_algo_compare.md",
         "rl_strategy_adapter.py",
+        "reinforcement_learning.py",
     )
     for doc in _ACTIVE_DOCS:
         text = _read_text(doc)
@@ -229,6 +231,8 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "trader_stable_legacy_env.py" in contracts
     assert "不再导出 `EvolutionManager`" in readme
     assert "停止导出 `EvolutionManager`" in contracts
+    assert "历史随机演化训练壳已物理删除" in readme
+    assert "历史随机演化训练壳当前已物理删除" in contracts
     assert "不靠 4 个 trader 共同继承 `BaseEnvTrader`" in readme
     assert "BaseEnvTrader` 仅允许继续充当 `legacy_compatibility_base`" in contracts
     assert "formal_runtime_surface=signal_and_learning_fields_only" in contracts

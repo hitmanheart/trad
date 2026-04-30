@@ -109,7 +109,7 @@
   - 回测：`backtest/engine/real_daily_backtest.py`（逐日回测，T+1 开盘成交，强防 lookahead）；
   - 评估：`zcore/evaluation/*`（RewardFactory、TraderEvaluator、ModelComparator 等）。
 - **边界提醒**：
-  - `TrainingManager / UnifiedTrainingCoordinator / role_training / TrainingOrchestrator / TrainingService / ModelSelector` 已退役，不代表正式 `RL` 夜跑入口。
+  - 正式 `RL` 夜跑入口以本节列出的 runtime / schedule runner 为准。
 - **主要职责**：
   - 提供统一的训练/回测/评估流水线，把不同 Trader/策略接入同一套评估框架；
   - 产生用于指标计算和自进化决策的“唯一事实源”——回测/实盘执行结果；

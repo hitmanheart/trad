@@ -251,8 +251,8 @@ class UnifiedDataManagerLoadStockMixin:
     ) -> pd.DataFrame:
         """加载单票筹码表现（cyq_perf，symbol_based，本地 SSOT only）。"""
         from config.path_manager import PathManager
+        from share.contracts.unified_storage_layout import get_raw_subdir
         from share.types import DataType
-        from zservices.data.core.unified_storage_layout import get_raw_subdir
 
         sym = str(symbol or "").strip()
         if not sym:

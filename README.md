@@ -216,7 +216,7 @@
     - `RL` 旧适配器入口已退役：历史 adapter 文件已物理删除，`strategies/strategy_manager.py` 中历史 `strategy_type=rl` 分支也只会显式拒绝，不再加载第二套 RL 策略主脑。人话：以后不要再从旧 adapter 或策略管理器里找正式 RL 入口，真钱主链只认 trader runtime 和 `rl_training_runtime.py`。
     - `RL` 当前正式调度护栏：凡是 `training_schedule.json` 驱动的正式训练任务，runtime 会硬拒绝 `single_symbol_episode_v1` 这类 legacy 单票环境，只允许走 `seat_portfolio_v1`。人话：以后正式调度就算有人手滑把 env 改回旧单票环境，系统也会直接拦下，不会偷偷练偏。
     - `BaseEnvTrader` 当前边界：不承担正式训练协调职责，状态摘要统一只保留 `get_status()`。人话：以后不要再从基类里找“统一训练入口”或第二套状态口径，真正赚钱夜跑还是只认 runtime。
-    - `strategies/ai_traders/reinforcement_learning.py` 当前已退役为 tombstone 占位；`strategies.__init__` 也不再导出 `EvolutionManager`。人话：这条历史随机演化训练壳现在只剩“退役告示牌”，不能再被误当成项目里还有另一套正式 RL 入口。
+    - 历史随机演化训练壳已物理删除；`strategies.__init__` 也不再导出 `EvolutionManager`。人话：这条旧壳不再作为仓内占位或治理锚点存在，不能再被误当成项目里还有另一套正式 RL 入口。
     - `4 trader` 当前统一边界：正式生产职责只认 `generate_signals(...) + generate_learning_fields(...)`；基类 `BaseEnvTrader.predict(...)` 也优先消费 `generate_signals(...)`。自 `2026-04-02` 起，`StableTrader` 也已删除 `generate_trading_signals(...)` 旧别名；当前 4 个 trader 都不再暴露第二套正式信号方法名。人话：以后看 trader 是否对齐正式主链，就看它有没有 `generate_signals + generate_learning_fields`，不要再找旧名字。
     - `4 trader` 当前正式统一中心：统一靠 `strategies/ai_traders/trader_runtime_contracts.py`、`strategies/ai_traders/trader_runtime_support.py` 与 `zservices/training/rl_training_runtime.py`，不靠 4 个 trader 共同继承 `BaseEnvTrader`。自 `2026-04-02` 起，`StableTrader` 也已从 `BaseEnvTrader` 脱钩；现在 `stable / trend / opportunistic / explorer` 都只复用同一套轻量 runtime 基座留痕，`BaseEnvTrader` 不再服务 4 个正式 trader。人话：以后判断某个 trader 算不算正式主链成员，要看它有没有对齐正式 contract，不要只看它有没有继承旧基类。
     - `4 trader` 当前命名与厚度治理：主类名统一按 `角色名 + Trader`，因此趋势类当前以 `TrendTrader` 作为正式类名，`TraderTrend` 只保留历史别名；同时共用的 runtime 身份字段、状态摘要、seat 仓位比例 helper 已统一收口。人话：这样以后看代码会更省心，少掉“名字像两套、状态像两套、重复逻辑改漏一半”的亏钱风险。

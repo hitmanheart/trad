@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from importlib.util import find_spec
 
 
 def test_trading_plan_generation_does_not_import_experimental_modules() -> None:
@@ -32,3 +33,7 @@ def test_trading_plan_generation_does_not_import_experimental_modules() -> None:
         text=True,
     )
     assert proc.stdout.strip() == ""
+
+
+def test_retired_reinforcement_learning_module_stays_removed() -> None:
+    assert find_spec("strategies.ai_traders.reinforcement_learning") is None

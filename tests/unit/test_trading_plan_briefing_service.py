@@ -709,9 +709,9 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert layer5["blockers"] == []
     overview = out["responsibility_layers_completion_overview"]
     assert overview["status"] == "complete_all_five_layers_current_phase_readonly_overview"
-    assert overview["current_phase_closure_status"] == "complete_readonly_boundary_step_c_guarded"
+    assert overview["current_phase_closure_status"] == "complete_responsibility_handoff_current_phase"
     assert overview["current_phase_closure_read"] == (
-        "all_five_layers_current_phase_complete_step_c_fields_guarded_rl_mainline_not_released"
+        "all_five_layers_responsibility_handoff_current_phase_complete_formal_capital_and_rl_mainline_not_released"
     )
     assert overview["script_added"] is False
     assert overview["new_latest_or_history_added"] is False

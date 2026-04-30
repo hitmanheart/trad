@@ -11,6 +11,8 @@ from pathlib import Path
 
 from zservices.preflight.held_action_h3_independent_override_readiness_service import (
     build_h3_apply_candidate_dry_run_fixture_diff,
+    build_h3_apply_candidate_real_plan_cache_diff,
+    build_h3_apply_candidate_real_plan_cache_diff_scan,
     build_h3_independent_override_readiness_summary,
     generate_held_action_h3_independent_override_readiness,
 )
@@ -123,6 +125,159 @@ def test_h3_apply_candidate_dry_run_fixture_diff_blocks_protected_signal_and_ord
     assert out["formal_apply_allowed"] is False
 
 
+def test_h3_apply_candidate_real_plan_cache_diff_annotates_existing_held_position(tmp_path: Path) -> None:
+    plan_path = tmp_path / "reports" / "trader_plans" / "2026-04-27" / "trading_plan_default.json"
+    _write_json(
+        plan_path,
+        {
+            "trading_plan": {"orders": []},
+            "positions": {"000725.SZ": {"qty": 100}},
+            "signals": [
+                {
+                    "owner_trader": "stable",
+                    "symbol": "000725.SZ",
+                    "current_position": 0.10,
+                    "target_position": 0.0,
+                    "target_pct": 0.0,
+                    "action_hint": "",
+                    "signal_action": "",
+                    "projection": {"next_action": "sell"},
+                    "seat_action_mode": "",
+                }
+            ],
+        },
+    )
+
+    out = build_h3_apply_candidate_real_plan_cache_diff(plan_path=plan_path)
+
+    assert out["status"] == "passed_h3_apply_candidate_dry_run_scope_check"
+    assert out["dry_run_scope"] == "h3_apply_candidate_real_plan_cache_diff"
+    assert out["selected_signal_index"] == 0
+    assert out["selected_h3_candidate_action"] == "held_exit"
+    assert out["fixture_source"] == "real_plan_cache_candidate_annotation_only"
+    assert out["protected_plan_deltas"] == []
+    assert out["protected_signal_deltas"] == []
+    assert out["allowed_signal_deltas"][0]["field"] == "h3_apply_candidate"
+    assert out["formal_apply_allowed"] is False
+
+
+def test_h3_apply_candidate_real_plan_cache_diff_skips_plan_without_held_position(tmp_path: Path) -> None:
+    plan_path = tmp_path / "reports" / "trader_plans" / "2026-04-27" / "trading_plan_default.json"
+    _write_json(
+        plan_path,
+        {
+            "trading_plan": {"orders": []},
+            "signals": [
+                {
+                    "owner_trader": "stable",
+                    "symbol": "000725.SZ",
+                    "current_position": 0.0,
+                    "target_position": 0.1,
+                }
+            ],
+        },
+    )
+
+    out = build_h3_apply_candidate_real_plan_cache_diff(plan_path=plan_path)
+
+    assert out["status"] == "skipped_no_held_position_signal_in_plan_cache"
+    assert out["blockers"] == ["no_held_position_signal_in_plan_cache"]
+    assert out["formal_apply_allowed"] is False
+
+
+def test_h3_apply_candidate_real_plan_cache_diff_scan_passes_three_valid_samples(tmp_path: Path) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    for day, symbol, current, target in [
+        ("2026-04-27", "000725.SZ", 0.10, 0.0),
+        ("2026-04-23", "000001.SZ", 0.20, 0.10),
+        ("2026-04-21", "000002.SZ", 0.10, 0.20),
+    ]:
+        _write_json(
+            plan_root / day / "trading_plan_default.json",
+            {
+                "trading_plan": {"orders": []},
+                "positions": {symbol: {"qty": 100}},
+                "signals": [
+                    {
+                        "owner_trader": "stable",
+                        "symbol": symbol,
+                        "current_position": current,
+                        "target_position": target,
+                        "target_pct": target,
+                        "action_hint": "",
+                        "signal_action": "",
+                        "projection": {"next_action": "hold"},
+                        "seat_action_mode": "",
+                    }
+                ],
+            },
+        )
+    _write_json(
+        plan_root / "2026-04-20" / "trading_plan_default.json",
+        {
+            "trading_plan": {"orders": []},
+            "signals": [{"owner_trader": "stable", "symbol": "000003.SZ", "current_position": 0.0}],
+        },
+    )
+
+    out = build_h3_apply_candidate_real_plan_cache_diff_scan(
+        plan_root=plan_root,
+        max_valid_samples=5,
+        min_valid_samples=3,
+        max_files_scanned=10,
+    )
+
+    assert out["status"] == "passed_h3_real_plan_cache_diff_scan_scope_check"
+    assert out["valid_sample_count"] == 3
+    assert out["selected_h3_candidate_actions"] == ["held_exit", "held_reduce", "held_add"]
+    assert out["protected_plan_delta_count"] == 0
+    assert out["protected_signal_delta_count"] == 0
+    assert out["blockers"] == []
+    assert out["formal_apply_allowed"] is False
+    assert out["profit_improvement_required"] is False
+    assert out["long_compare_required"] is False
+
+
+def test_h3_apply_candidate_real_plan_cache_diff_scan_blocks_when_valid_samples_insufficient(
+    tmp_path: Path,
+) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_json(
+        plan_root / "2026-04-27" / "trading_plan_default.json",
+        {
+            "trading_plan": {"orders": []},
+            "positions": {"000725.SZ": {"qty": 100}},
+            "signals": [
+                {
+                    "owner_trader": "stable",
+                    "symbol": "000725.SZ",
+                    "current_position": 0.10,
+                    "target_position": 0.0,
+                }
+            ],
+        },
+    )
+    _write_json(
+        plan_root / "2026-04-26" / "trading_plan_default.json",
+        {
+            "trading_plan": {"orders": []},
+            "signals": [{"owner_trader": "stable", "symbol": "000001.SZ", "current_position": 0.0}],
+        },
+    )
+
+    out = build_h3_apply_candidate_real_plan_cache_diff_scan(
+        plan_root=plan_root,
+        max_valid_samples=5,
+        min_valid_samples=3,
+        max_files_scanned=10,
+    )
+
+    assert out["status"] == "blocked_h3_real_plan_cache_diff_scan"
+    assert out["valid_sample_count"] == 1
+    assert "insufficient_valid_plan_cache_samples" in out["blockers"]
+    assert out["formal_apply_allowed"] is False
+
+
 def test_generate_h3_readiness_freezes_global_enable_and_keeps_four_traders(tmp_path: Path) -> None:
     runtime = tmp_path / "runtime_data"
     manifest_path = runtime / "held_action_shadow_supervised" / "manifest.json"
@@ -193,6 +348,32 @@ def test_generate_h3_readiness_freezes_global_enable_and_keeps_four_traders(tmp_
         },
     )
     _write_json(runtime / "profit_path_diagnostics_last.json", {"status": "ok"})
+    plan_root = tmp_path / "reports" / "trader_plans"
+    for day, symbol in [
+        ("2026-04-27", "000725.SZ"),
+        ("2026-04-23", "000001.SZ"),
+        ("2026-04-21", "000002.SZ"),
+    ]:
+        _write_json(
+            plan_root / day / "trading_plan_default.json",
+            {
+                "trading_plan": {"orders": []},
+                "positions": {symbol: {"qty": 100}},
+                "signals": [
+                    {
+                        "owner_trader": "stable",
+                        "symbol": symbol,
+                        "current_position": 0.10,
+                        "target_position": 0.0,
+                        "target_pct": 0.0,
+                        "action_hint": "",
+                        "signal_action": "",
+                        "projection": {"next_action": "sell"},
+                        "seat_action_mode": "",
+                    }
+                ],
+            },
+        )
 
     out = generate_held_action_h3_independent_override_readiness(
         input_root=runtime,
@@ -219,11 +400,68 @@ def test_generate_h3_readiness_freezes_global_enable_and_keeps_four_traders(tmp_
     assert "h3_compare_not_ready" in out["readiness_block_reason_by_trader"]["stable"]
     assert "no_held_actions_in_window" in out["readiness_block_reason_by_trader"]["opportunistic"]
     assert "promotion_recommendation_blocked" in out["global_blockers"]
+    dry_run = out["apply_candidate_dry_run_fixture_diff"]
+    assert dry_run["status"] == "passed_h3_apply_candidate_dry_run_scope_check"
+    assert dry_run["fixture_source"] == "generated_from_h3_readiness_h2_candidate"
+    assert dry_run["fixture_trader"] == "stable"
+    assert dry_run["formal_apply_allowed"] is False
+    assert dry_run["blockers"] == []
+    assert dry_run["protected_plan_deltas"] == []
+    assert dry_run["protected_signal_deltas"] == []
+    assert dry_run["profit_improvement_required"] is False
+    scan = out["apply_candidate_real_plan_cache_diff_scan"]
+    assert scan["status"] == "passed_h3_real_plan_cache_diff_scan_scope_check"
+    assert scan["valid_sample_count"] == 3
+    assert scan["protected_plan_delta_count"] == 0
+    assert scan["protected_signal_delta_count"] == 0
+    summary = build_h3_independent_override_readiness_summary(out)
+    checklist = summary["responsibility_handoff_admission_review"]["formal_apply_precheck_minimal_checklist"]
+    assert checklist["required_items"][0]["current_status"] == "closed_by_real_plan_cache_diff_scan"
+    assert checklist["required_items"][1]["current_status"] == "closed_by_project_owner_ack_scope_limited_not_formal_apply"
+    assert checklist["required_items"][2]["current_status"] == "closed_as_no_change_scope_signed_out_not_formal_apply"
+    assert checklist["required_items"][3]["current_status"] == (
+        "closed_by_user_manual_backup_responsibility_not_formal_apply"
+    )
+    assert checklist["required_items"][4]["current_status"] == (
+        "closed_no_behavior_delta_no_protected_field_delta_not_profit_gate"
+    )
+    assert checklist["closed_items"] == [
+        "h3_isolation_compare_for_declared_behavior_delta_scope",
+        "manual_capital_behavior_signout",
+        "orders_positions_target_position_action_hint_scope_signed_out",
+        "disable_or_manual_backup_restore_path_confirmed",
+        "no_h3_attributable_clear_new_damage",
+    ]
+    assert "h3_isolation_compare_for_declared_behavior_delta_scope" not in checklist["open_items"]
+    assert "manual_capital_behavior_signout" not in checklist["open_items"]
+    assert "orders_positions_target_position_action_hint_scope_signed_out" not in checklist["open_items"]
+    assert checklist["open_item_count"] == 0
+    assert checklist["all_required_items_closed"] is True
+    assert checklist["formal_apply_allowed_after_checklist"] is False
+    admission = summary["responsibility_handoff_admission_review"]
+    assert admission["formal_apply_allowed"] is False
+    assert admission["manual_capital_behavior_signout_review"]["formal_apply_allowed_after_review"] is False
+    assert admission["order_position_scope_signout_review"]["scope_signout_record"][
+        "future_field_change_requires_new_contract"
+    ] is True
+    assert admission["backup_restore_signout_review"]["manual_backup_responsibility_record"][
+        "codex_should_not_block_h3_on_backup_generation"
+    ] is True
+    assert admission["no_h3_attributable_clear_new_damage_review"]["profit_improvement_required_to_close"] is False
+    assert admission["manual_capital_behavior_signout_review"]["manual_capital_behavior_signout_record"]["ack_scope"] == (
+        "h3_future_held_keep_reduce_exit_add_responsibility_handoff_only"
+    )
     saved = json.loads(
         (runtime / "tmp" / "held_action_h3_independent_override_readiness_last.json").read_text(encoding="utf-8")
     )
     assert saved["consumer_boundaries"]["forbidden"][0] == "formal holding decision"
     assert saved["rl_feedback_policy"] == "forbid_direct_feedback_except_auxiliary_context_experiment"
+    assert saved["apply_candidate_dry_run_fixture_diff"]["status"] == (
+        "passed_h3_apply_candidate_dry_run_scope_check"
+    )
+    assert saved["apply_candidate_real_plan_cache_diff_scan"]["status"] == (
+        "passed_h3_real_plan_cache_diff_scan_scope_check"
+    )
 
 
 def test_build_h3_readiness_summary_is_compact_and_defaults_missing() -> None:

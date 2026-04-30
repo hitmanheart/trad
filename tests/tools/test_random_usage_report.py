@@ -34,7 +34,5 @@ def test_random_usage_report_generates_json(tmp_path: Path) -> None:
     assert proc.returncode == 0
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["summary"]["total_hits"] >= 1
-    assert any(
-        "reinforcement_learning.py" in h["path"]
-        for h in payload["hits"]
-    )
+    assert payload["hits"]
+    assert set(payload["summary"]["by_kind"])

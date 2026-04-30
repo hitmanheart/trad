@@ -23,6 +23,9 @@ _HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST = (
 _HELD_ACTION_SAME_DIRECTION_ASSIST_APPLY_CANDIDATE_COMPARE_LAST = (
     Path("runtime_data") / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json"
 )
+_HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST = (
+    Path("runtime_data") / "tmp" / "held_action_h3_independent_override_readiness_last.json"
+)
 _PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
 _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
 
@@ -398,6 +401,133 @@ def _attach_held_action_same_direction_assist_to_signals(
         "signal_assist_attached_count": int(attached_count),
         "signal_assist_applied_count": int(applied_count),
         "compare_status": str(compare_summary.get("status") or "missing"),
+        "source_refs": dict(runtime_summary.get("source_refs") or {}),
+    }
+    return attached_rows, summary
+
+
+def _load_held_action_h3_formal_owner_handoff_runtime_summary() -> dict[str, Any]:
+    try:
+        from zservices.preflight.held_action_h3_independent_override_readiness_service import (
+            build_h3_independent_override_readiness_summary,
+        )
+    except Exception:
+        build_h3_independent_override_readiness_summary = None
+
+    raw = _try_read_json_dict(_HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST) or {}
+    readiness = (
+        build_h3_independent_override_readiness_summary(raw)
+        if callable(build_h3_independent_override_readiness_summary)
+        else raw
+    )
+    admission = (
+        readiness.get("responsibility_handoff_admission_review")
+        if isinstance(readiness.get("responsibility_handoff_admission_review"), dict)
+        else {}
+    )
+    precheck = (
+        admission.get("formal_apply_precheck_minimal_checklist")
+        if isinstance(admission.get("formal_apply_precheck_minimal_checklist"), dict)
+        else {}
+    )
+    open_items = [str(item) for item in list(precheck.get("open_items") or []) if str(item).strip()]
+    all_required_items_closed = bool(precheck.get("all_required_items_closed"))
+    checklist_status = str(precheck.get("status") or "")
+    h3_formal_owner_handoff_allowed = bool(
+        all_required_items_closed
+        and not open_items
+        and checklist_status == "complete_h3_responsibility_handoff_checklist_formal_apply_still_frozen"
+    )
+    return {
+        "status": "ready" if h3_formal_owner_handoff_allowed else "blocked",
+        "stage": "h3_formal_owner_handoff_no_behavior_delta",
+        "mode": "formal_owner_handoff_no_change",
+        "h3_formal_owner_handoff_allowed": bool(h3_formal_owner_handoff_allowed),
+        "formal_behavior_delta_allowed": False,
+        "behavior_changed": False,
+        "formal_holding_decision_override": False,
+        "checklist_status": checklist_status,
+        "all_required_items_closed": bool(all_required_items_closed),
+        "closed_item_count": int(precheck.get("closed_item_count") or 0),
+        "open_items": open_items,
+        "manual_recovery_policy": "user_manual_project_backup_restore",
+        "source_refs": {
+            "held_action_h3_independent_override_readiness_last": _norm_path(
+                _HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST
+            ),
+        },
+    }
+
+
+def _infer_held_action_mode(row: dict[str, Any]) -> str:
+    seat_action_mode = str(row.get("seat_action_mode") or "").strip()
+    if seat_action_mode in _HELD_ACTION_SIGNAL_ACTION_MODES:
+        return seat_action_mode
+    action = str(row.get("signal_action") or row.get("action_hint") or "").strip().lower()
+    if action in {"sell", "exit"}:
+        return "held_exit"
+    if action == "reduce":
+        return "held_reduce"
+    if action in {"hold", "keep"}:
+        return "held_keep"
+    if action == "buy" and bool(row.get("has_position")):
+        return "held_add"
+    return ""
+
+
+def _attach_held_action_h3_formal_owner_handoff_to_signals(
+    *,
+    signals_list: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    runtime_summary = _load_held_action_h3_formal_owner_handoff_runtime_summary()
+    allowed = bool(runtime_summary.get("h3_formal_owner_handoff_allowed"))
+    attached_rows: list[dict[str, Any]] = []
+    held_signal_count = 0
+    applied_count = 0
+
+    for row in signals_list:
+        if not isinstance(row, dict):
+            attached_rows.append(row)
+            continue
+        if not _is_held_action_signal(row):
+            attached_rows.append(dict(row))
+            continue
+        held_signal_count += 1
+        row_out = dict(row)
+        held_action = _infer_held_action_mode(row_out)
+        if allowed:
+            row_out["held_main_decision_owner"] = "h3_independent_override"
+            row_out["held_main_decision_source"] = "h3_formal_owner_handoff_no_behavior_delta"
+            row_out["h3_held_main_decision"] = {
+                "stage": "h3_formal_owner_handoff",
+                "mode": "no_behavior_delta_owner_handoff",
+                "owner": "h3_independent_override",
+                "previous_owner": "rl_or_existing_adapter_held_mainline",
+                "held_action": held_action,
+                "formal_owner_handoff_applied": True,
+                "formal_behavior_delta_allowed": False,
+                "behavior_changed": False,
+                "manual_recovery_policy": "user_manual_project_backup_restore",
+                "source_refs": dict(runtime_summary.get("source_refs") or {}),
+            }
+            applied_count += 1
+        attached_rows.append(row_out)
+
+    summary = {
+        "status": "ready" if allowed and applied_count > 0 else str(runtime_summary.get("status") or "blocked"),
+        "stage": "h3_formal_owner_handoff",
+        "mode": "no_behavior_delta_owner_handoff",
+        "h3_formal_owner_handoff_allowed": bool(allowed),
+        "behavior_changed": False,
+        "formal_holding_decision_override": False,
+        "formal_behavior_delta_allowed": False,
+        "held_signal_count": int(held_signal_count),
+        "formal_owner_handoff_applied_count": int(applied_count),
+        "checklist_status": str(runtime_summary.get("checklist_status") or ""),
+        "all_required_items_closed": bool(runtime_summary.get("all_required_items_closed")),
+        "closed_item_count": int(runtime_summary.get("closed_item_count") or 0),
+        "open_items": list(runtime_summary.get("open_items") or []),
+        "manual_recovery_policy": "user_manual_project_backup_restore",
         "source_refs": dict(runtime_summary.get("source_refs") or {}),
     }
     return attached_rows, summary
@@ -2401,8 +2531,14 @@ def generate_trading_plan_for_date(
             signals_list=list(signals_list),
             trader_type=str(tr_type) if tr_type else "default",
         )
+        signals_list, held_action_h3_formal_owner_handoff_summary = (
+            _attach_held_action_h3_formal_owner_handoff_to_signals(signals_list=list(signals_list))
+        )
         if isinstance(plan_diagnostics, dict):
             plan_diagnostics["held_action_same_direction_assist"] = dict(held_action_same_direction_assist_summary)
+            plan_diagnostics["held_action_h3_formal_owner_handoff"] = dict(
+                held_action_h3_formal_owner_handoff_summary
+            )
         if isinstance(plan_diagnostics, dict) and "seat_ownership_summary" not in plan_diagnostics:
             seat_summary = _plan_inputs().build_seat_ownership_summary_from_signals_list(signals_list)
             if isinstance(seat_summary, dict) and seat_summary:
@@ -3007,8 +3143,14 @@ def generate_trading_plan_for_date(
                 signals_list=list(gov_signals_list),
                 trader_type=str(tr_type) if tr_type else "default",
             )
+            gov_signals_list, gov_held_action_h3_formal_owner_handoff_summary = (
+                _attach_held_action_h3_formal_owner_handoff_to_signals(signals_list=list(gov_signals_list))
+            )
             gov_plan_diagnostics["held_action_same_direction_assist"] = dict(
                 gov_held_action_same_direction_assist_summary
+            )
+            gov_plan_diagnostics["held_action_h3_formal_owner_handoff"] = dict(
+                gov_held_action_h3_formal_owner_handoff_summary
             )
             if "seat_ownership_summary" not in gov_plan_diagnostics:
                 gov_seat_summary = _plan_inputs().build_seat_ownership_summary_from_signals_list(gov_signals_list)

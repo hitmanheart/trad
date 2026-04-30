@@ -690,6 +690,60 @@ def _write_held_action_same_direction_assist_runtime_inputs(
     )
 
 
+def _write_h3_formal_owner_handoff_runtime_inputs(*, runtime_root: Path, ready: bool = True) -> None:
+    (runtime_root / "tmp").mkdir(parents=True, exist_ok=True)
+    (runtime_root / "tmp" / "held_action_h3_independent_override_readiness_last.json").write_text(
+        json.dumps(
+            {
+                "status": "research_scaffold_ready",
+                "current_stage": "h3_independent_override",
+                "apply_path": "capital_behavior_change",
+                "formal_apply_allowed": False,
+                "global_h3_enable_allowed": False,
+                "team_gate_formal_weight_allowed": False,
+                "rl_mainline_feedback_allowed": False,
+                "behavior_changed": False,
+                "formal_holding_decision_override": False,
+                "forbidden_override_scope": [
+                    "orders",
+                    "positions",
+                    "target_position",
+                    "action_hint",
+                    "rl_reward",
+                    "rl_observation",
+                    "rl_action_space",
+                    "rl_training_label",
+                ],
+                "forbidden_rl_feedback_surfaces": [
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "training_label",
+                ],
+                "consumer_boundaries": {
+                    "allowed": ["h3_candidate_diagnostics"],
+                    "forbidden": ["orders", "positions", "target_position", "action_hint"],
+                },
+                "apply_candidate_real_plan_cache_diff_scan": {
+                    "status": (
+                        "passed_h3_real_plan_cache_diff_scan_scope_check"
+                        if ready
+                        else "blocked_h3_real_plan_cache_diff_scan"
+                    ),
+                    "valid_sample_count": 4 if ready else 0,
+                    "min_valid_samples": 3,
+                    "protected_plan_delta_count": 0,
+                    "protected_signal_delta_count": 0,
+                    "blockers": [] if ready else ["insufficient_valid_plan_cache_samples"],
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+
 def _patch_static_ohlcv_data_manager(
     monkeypatch,
     close: list[float],
@@ -1624,6 +1678,82 @@ def test_held_action_same_direction_assist_only_adds_auxiliary_field(tmp_path, m
     assert row_after == original_row
     assert bool(summary.get("behavior_changed")) is False
     assert bool(summary.get("formal_holding_decision_override")) is False
+
+
+def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_path, monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    original_row = {
+        "symbol": "000001.SZ",
+        "signal_action": "sell",
+        "target_position": 0.0,
+        "target_pct": 0.0,
+        "trader_intended_target_position": 0.0,
+        "action_hint": "sell",
+        "projection": {"next_action": "sell"},
+        "seat_action_mode": "held_exit",
+        "seat_budget_ok": True,
+        "budget_block_reason": "",
+        "policy_entry_score": 0.42,
+        "signal_strength": 0.7,
+        "held_reasoning_snapshot": {"reasoning_key": "held_exit_minimal"},
+    }
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(original_row)]
+    )
+
+    assert len(rows) == 1
+    row_after = dict(rows[0])
+    h3_decision = row_after.pop("h3_held_main_decision", None)
+    owner = row_after.pop("held_main_decision_owner", None)
+    source = row_after.pop("held_main_decision_source", None)
+    assert owner == "h3_independent_override"
+    assert source == "h3_formal_owner_handoff_no_behavior_delta"
+    assert isinstance(h3_decision, dict)
+    assert h3_decision["held_action"] == "held_exit"
+    assert h3_decision["formal_owner_handoff_applied"] is True
+    assert h3_decision["behavior_changed"] is False
+    assert h3_decision["manual_recovery_policy"] == "user_manual_project_backup_restore"
+    assert row_after == original_row
+    assert summary["status"] == "ready"
+    assert summary["formal_owner_handoff_applied_count"] == 1
+    assert summary["h3_formal_owner_handoff_allowed"] is True
+    assert summary["behavior_changed"] is False
+    assert summary["formal_holding_decision_override"] is False
+    assert summary["formal_behavior_delta_allowed"] is False
+    assert summary["manual_recovery_policy"] == "user_manual_project_backup_restore"
+
+
+def test_h3_formal_owner_handoff_blocks_when_checklist_not_closed(tmp_path, monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=False)
+    original_row = {
+        "symbol": "000001.SZ",
+        "signal_action": "sell",
+        "target_position": 0.0,
+        "action_hint": "sell",
+        "seat_action_mode": "held_exit",
+        "held_reasoning_snapshot": {"reasoning_key": "held_exit_minimal"},
+    }
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(original_row)]
+    )
+
+    assert rows == [original_row]
+    assert summary["status"] == "blocked"
+    assert summary["h3_formal_owner_handoff_allowed"] is False
+    assert summary["formal_owner_handoff_applied_count"] == 0
+    assert "insufficient_valid_plan_cache_samples" in summary["open_items"] or summary["open_items"]
 
 
 def test_held_action_same_direction_assist_ignores_legacy_profitability_block_when_compare_passed(tmp_path, monkeypatch) -> None:
