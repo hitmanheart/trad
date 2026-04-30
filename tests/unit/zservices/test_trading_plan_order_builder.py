@@ -149,8 +149,12 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     assert int(orders[0]["quantity"]) > 0
     assert int(orders[0]["quantity"]) > int(baseline_orders[0]["quantity"])
     assert float(orders[0]["value"]) > float(baseline_orders[0]["value"])
+    assert int(orders[0]["quantity"]) - int(baseline_orders[0]["quantity"]) == 100
+    assert abs(float(orders[0]["value"]) - float(baseline_orders[0]["value"]) - 1000.0) < 1e-9
     baseline_planned_shares = float(current_shares_by_symbol["000001.SZ"]) + float(baseline_orders[0]["quantity"])
     sized_planned_shares = float(current_shares_by_symbol["000001.SZ"]) + float(orders[0]["quantity"])
+    assert baseline_planned_shares == 2000.0
+    assert sized_planned_shares == 2100.0
     assert sized_planned_shares > baseline_planned_shares > float(current_shares_by_symbol["000001.SZ"])
 
 

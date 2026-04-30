@@ -58,6 +58,20 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _write_compare_report_snapshot(
+    *,
+    history_key: str,
+    run_id: str,
+    payload: dict[str, Any],
+    log_write: bool = False,
+) -> None:
+    hist_path = OUT_HIST_DIR / f"{history_key}_{run_id}_trade_gate_offline_compare.json"
+    _safe_write_json(OUT_LAST, payload)
+    _safe_write_json(hist_path, payload)
+    if log_write:
+        logger.info("Wrote trade gate offline compare: %s", str(OUT_LAST))
+
+
 def _parse_history_filename(filename: str, *, suffix: str) -> tuple[str, str] | None:
     if not filename.endswith(f"_{suffix}.json"):
         return None
@@ -530,9 +544,11 @@ def generate_trade_gate_offline_compare_report(
             "recommendation": {"status": "insufficient_evidence"},
         }
         if write:
-            hist_path = OUT_HIST_DIR / f"{date.today().isoformat()}_{out['run_id']}_trade_gate_offline_compare.json"
-            _safe_write_json(OUT_LAST, out)
-            _safe_write_json(hist_path, out)
+            _write_compare_report_snapshot(
+                history_key=date.today().isoformat(),
+                run_id=str(out["run_id"]),
+                payload=out,
+            )
         return out
 
     # 成本口径：优先显式参数，其次回退到统一配置 SSOT（config.backtest）。
@@ -611,9 +627,7 @@ def generate_trade_gate_offline_compare_report(
             "recommendation": {"status": "insufficient_evidence"},
         }
         if write:
-            hist_path = OUT_HIST_DIR / f"{window_end}_{out['run_id']}_trade_gate_offline_compare.json"
-            _safe_write_json(OUT_LAST, out)
-            _safe_write_json(hist_path, out)
+            _write_compare_report_snapshot(history_key=str(window_end), run_id=str(out["run_id"]), payload=out)
         return out
 
     # Re-assign days to the chosen set (deterministic, bounded).
@@ -672,9 +686,7 @@ def generate_trade_gate_offline_compare_report(
             "recommendation": {"status": "insufficient_evidence"},
         }
         if write:
-            hist_path = OUT_HIST_DIR / f"{window_end}_{out['run_id']}_trade_gate_offline_compare.json"
-            _safe_write_json(OUT_LAST, out)
-            _safe_write_json(hist_path, out)
+            _write_compare_report_snapshot(history_key=str(window_end), run_id=str(out["run_id"]), payload=out)
         return out
 
     eval_start, eval_end, eval_window_meta = _expand_eval_window_if_too_short(
@@ -779,9 +791,7 @@ def generate_trade_gate_offline_compare_report(
         out["summary"] = f"error: unified_backtest_failed: {exc}"
         out["error"] = {"stage": "run_backtest", "message": str(exc)}
         if write:
-            hist_path = OUT_HIST_DIR / f"{window_end}_{run_id}_trade_gate_offline_compare.json"
-            _safe_write_json(OUT_LAST, out)
-            _safe_write_json(hist_path, out)
+            _write_compare_report_snapshot(history_key=str(window_end), run_id=str(run_id), payload=out)
         return out
 
     def _raw_fields(res: Any) -> dict[str, Any]:
@@ -874,11 +884,12 @@ def generate_trade_gate_offline_compare_report(
         out["summary"] = "回测结果不足以生成指标(请检查市场数据/交易日历/信号文件)。"
 
     if write:
-        OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-        hist_path = OUT_HIST_DIR / f"{window_end}_{run_id}_trade_gate_offline_compare.json"
-        _safe_write_json(OUT_LAST, out)
-        _safe_write_json(hist_path, out)
-        logger.info("Wrote trade gate offline compare: %s", str(OUT_LAST))
+        _write_compare_report_snapshot(
+            history_key=str(window_end),
+            run_id=str(run_id),
+            payload=out,
+            log_write=True,
+        )
     return out
 
 

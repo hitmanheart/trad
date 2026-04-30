@@ -166,7 +166,7 @@ share/
   - 当前口径：只保留运行态服务注册表接口 + 数据验证最小接口
 - `zinfra.interfaces`
   - 用途：基础设施层当前正式底层接口
-  - 当前口径：目录、下载、完整性、数据管理、数据操作为正式接口；`i_cache_manager.py` 只是兼容 shim
+  - 当前口径：目录、下载、完整性、数据管理、数据操作为正式接口；`zinfra/interfaces/i_cache_manager.py` 已退役删除，缓存契约统一从 `share.interfaces.i_cache_manager` 导入
 - `zcore.interfaces`
   - 用途：核心层少量历史兼容接口入口
   - 当前口径：策略接口仍保留；`i_indicator_calculator.py` 只是转发到 `zcore.kernel.interfaces.indicator_calculator` 的 shim

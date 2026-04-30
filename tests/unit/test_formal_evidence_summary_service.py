@@ -2175,6 +2175,39 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "posterior_scale" in layer3_boundary["downstream_only_fields"]
     assert "posterior_scale" in layer3_boundary["forbidden_feedback_to_rl"]
     assert layer3_boundary["formal_behavior_change_allowed"] is False
+    layer3_order_acceptance = progress["layer_3_posterior_handoff"][
+        "small_scope_order_position_pre_release_acceptance"
+    ]
+    assert layer3_order_acceptance["status"] == (
+        "passed_unit_level_nonfuture_order_position_acceptance_not_full_money_release"
+    )
+    assert layer3_order_acceptance["owner_module"] == "position_sizing"
+    assert layer3_order_acceptance["consumer_module"] == "order_builder"
+    assert layer3_order_acceptance["nonfuture_evidence_required"] is True
+    assert layer3_order_acceptance["expected_mode_effective"] == "bayes_kelly"
+    assert "target_position" in layer3_order_acceptance["accepted_deltas"]
+    assert "buy_order_quantity" in layer3_order_acceptance["accepted_deltas"]
+    manual_precheck = layer3_order_acceptance["manual_execution_precheck"]
+    assert manual_precheck["status"] == "ready_for_user_manual_small_scope_confirmation"
+    assert manual_precheck["max_symbols"] == 1
+    assert manual_precheck["auto_submit_orders"] is False
+    assert manual_precheck["baseline_target_position"] == 0.20
+    assert manual_precheck["bayes_kelly_target_position"] == 0.21
+    assert manual_precheck["incremental_target_position_delta"] == 0.01
+    assert manual_precheck["incremental_buy_quantity_delta"] == 100
+    assert manual_precheck["incremental_buy_value_delta"] == 1000.0
+    assert "confirm_incremental_buy_value_delta_is_acceptable" in (
+        manual_precheck["required_human_confirmation_before_money_action"]
+    )
+    assert "reward" in layer3_order_acceptance["protected_rl_surfaces_unchanged"]
+    assert "training_label" in layer3_order_acceptance["protected_rl_surfaces_unchanged"]
+    assert layer3_order_acceptance["release_allowed_by_this_acceptance"] == (
+        "small_scope_manual_layer3_position_sizing_only"
+    )
+    assert "full_money_order_release" in layer3_order_acceptance["does_not_release"]
+    assert "effective_scores_or_ranked_symbols_deletion" in (
+        layer3_order_acceptance["does_not_release"]
+    )
     assert current_state["h3_contract_card_status"] == "h3_formal_owner_handoff_applied_no_behavior_delta"
     assert current_state["h3_formal_owner_handoff_status"] == "applied_no_behavior_delta"
     assert current_state["held_main_decision_owner"] == "h3_independent_override"

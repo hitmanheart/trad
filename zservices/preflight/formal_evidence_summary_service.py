@@ -7207,6 +7207,68 @@ def _build_rl_responsibility_migration_progress_summary(
                     "ready_for_governed_enforce_means_unbounded_position_sizing_release",
                 ],
             },
+            "small_scope_order_position_pre_release_acceptance": {
+                "status": "passed_unit_level_nonfuture_order_position_acceptance_not_full_money_release",
+                "scope": "single_symbol_position_sizing_to_order_builder_path",
+                "owner_module": "position_sizing",
+                "consumer_module": "order_builder",
+                "evidence_type": "unit_regression_with_nonfuture_policy_calibration_posterior",
+                "verification_test": (
+                    "tests/unit/zservices/test_trading_plan_order_builder.py::"
+                    "test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence"
+                ),
+                "nonfuture_evidence_required": True,
+                "as_of_date": "2026-03-02",
+                "expected_mode_effective": "bayes_kelly",
+                "expected_apply_mode_effective": "enforce",
+                "accepted_deltas": [
+                    "target_position",
+                    "buy_order_quantity",
+                    "buy_order_value",
+                    "planned_position_shares",
+                ],
+                "manual_execution_precheck": {
+                    "status": "ready_for_user_manual_small_scope_confirmation",
+                    "max_symbols": 1,
+                    "auto_submit_orders": False,
+                    "baseline_target_position": 0.20,
+                    "bayes_kelly_target_position": 0.21,
+                    "incremental_target_position_delta": 0.01,
+                    "baseline_planned_shares": 2000.0,
+                    "bayes_kelly_planned_shares": 2100.0,
+                    "incremental_buy_quantity_delta": 100,
+                    "incremental_buy_value_delta": 1000.0,
+                    "required_human_confirmation_before_money_action": [
+                        "confirm_symbol_scope_single_symbol",
+                        "confirm_incremental_buy_value_delta_is_acceptable",
+                        "confirm_manual_backup_restore_available",
+                        "confirm_no_team_gate_h3_or_rl_training_contract_change",
+                    ],
+                    "human_read": (
+                        "本验收只把 Bayes-Kelly 相比 baseline 多买 100 股、约 1000 元名义金额的差异说清楚；"
+                        "是否真的执行仍需用户手工确认。"
+                    ),
+                },
+                "protected_rl_surfaces_unchanged": [
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "training_label",
+                ],
+                "release_allowed_by_this_acceptance": "small_scope_manual_layer3_position_sizing_only",
+                "does_not_release": [
+                    "full_money_order_release",
+                    "team_gate_weight_or_seat_behavior_change",
+                    "h3_full_behavior_apply",
+                    "rl_reward_observation_action_space_training_label_change",
+                    "effective_scores_or_ranked_symbols_deletion",
+                ],
+                "manual_recovery_policy": "user_manual_project_backup_restore",
+                "human_read": (
+                    "第 3 层已经有小样本证明：非未来证据下 Bayes-Kelly 能把 target_position 调整传给真实订单构建器，"
+                    "并让订单数量、金额和计划后持仓出现可解释差异；这只支持小范围人工放权，不是全量真钱发布。"
+                ),
+            },
             "claim": (
                 "posterior_already_covers_trader_credibility_regime_credibility_rebalance_thresholds_readonly"
                 if layer3_complete
