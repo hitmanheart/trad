@@ -29,6 +29,7 @@ _DELETED_PATHS = (
     "tools/run_rl_opportunistic_algo_compare.py",
     "strategies/rl_strategy_adapter.py",
     "strategies/ai_traders/reinforcement_learning.py",
+    "strategies/ai_traders/trader_stable_legacy_env.py",
 )
 _ACTIVE_DOCS = (
     "README.md",

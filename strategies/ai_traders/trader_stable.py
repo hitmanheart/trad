@@ -3,7 +3,6 @@ from typing import Any
 
 import pandas as pd
 
-from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 from strategies.ai_traders.trader_stable_observation import (
     D1_CYQ_FEATURE_NAMES,
     D1_MARKET_ENV_FEATURE_NAMES,
@@ -31,13 +30,12 @@ class StableTrader(TraderRuntimeBase):
     - 当前正式 trader 主脑以 `RL incumbent serving` 为准；
     - 本类保留的本地 `generate_signals(...)` 只用于历史兼容、局部诊断与最小本地闭环，
       不进入 stable 今日正式生产决策路径。
-    - 当前兼容职责：不再保留额外历史推理入口，只保留显式 legacy 单标的 Env 壳。
+    - 当前兼容职责：不再保留额外历史推理入口，只保留本地确定性信号壳与 observation helper 门面。
     - 运行风格：保持偏保守的风险控制语义，避免把历史兼容基类误读成正式训练入口。
 
     边界说明：
     - 当前正式训练入口固定为 `zservices/training/rl_training_runtime.py`；
     - 本类已删除 `prepare_data / create_environment / train_model` 这组旧训练壳；
-    - 当前 `TradingEnv` re-export 仅用于历史兼容测试/局部诊断，不属于正式 runtime 接入口；
     - 本类不再保留额外历史推理壳，不得再从 trader 类身上寻找第二套推理入口。
     """
 

@@ -1789,6 +1789,12 @@ def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_rea
     assert serving_review["already_slimmed_runtime_inputs"][1]["allowed_runtime_keys"] == [
         "seat_state_snapshot"
     ]
+    assert "policy_entry_final_target_or_scheduled_target_fields" in (
+        serving_review["already_slimmed_runtime_inputs"][1]["blocked_feedback"]
+    )
+    assert "reward_observation_action_space_training_label_or_serving_default_inputs" in (
+        serving_review["already_slimmed_runtime_inputs"][1]["blocked_feedback"]
+    )
     assert serving_review["candidate_inputs_for_removal"] == []
     assert serving_review["formal_serving_default_change_allowed"] is False
     assert serving_review["orders_positions_or_target_position_change_allowed"] is False
@@ -2622,6 +2628,26 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert io_matrix_rows["orders_positions_reward_observation_action_space_training_label"][
         "behavior_change_allowed"
     ] is False
+    io_closure = io_workflow["mainline_io_reduction_closure"]
+    assert io_closure["status"] == (
+        "closed_current_round_one_runtime_input_slimmed_no_output_stop_released"
+    )
+    assert "selection_scores_raw_removed_from_rl_runtime_input_signal_trace_preserved" in (
+        io_closure["already_landed_reductions"]
+    )
+    assert "portfolio_context_guard_blocks_downstream_terminal_like_feedback" in (
+        io_closure["already_landed_reductions"]
+    )
+    assert io_closure["current_delete_or_stop_release"]["completed_output_stops_or_deletions"] == []
+    assert io_closure["current_delete_or_stop_release"]["approved_next_delete_or_stop_candidates"] == []
+    assert "effective_scores" in io_closure["stop_rechecking_field_groups_until_new_contract_is_requested"]
+    assert "ranked_symbols" in io_closure["stop_rechecking_field_groups_until_new_contract_is_requested"]
+    assert "orders" in io_closure["must_not_feed_back_to_rl"]
+    assert "reward" in io_closure["must_not_feed_back_to_rl"]
+    assert "new_replacement_candidate_context_contract_for_effective_scores" in (
+        io_closure["next_valid_work"]
+    )
+    assert "rl_outputs_can_stop_now" in io_closure["must_not_read_as"]
     core_retained = io_workflow["core_rl_retained_output_review"]
     assert core_retained["status"] == "rl_retains_output_current_phase"
     assert core_retained["decision"] == "rl_retains_output"
@@ -2885,6 +2911,22 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "replacement_candidate_context_contract_named" in (
         effective_context_review["required_before_any_runtime_input_deletion"]
     )
+    effective_context_plan = effective_context_review["consumer_migration_plan"]
+    assert effective_context_plan["trader_rl_serving_runtime_input"]["required_replacement_read"] == (
+        "replacement_candidate_context_scores"
+    )
+    assert "effective_scores_rank_based_strength_fields_only" in (
+        effective_context_plan["trader_rl_serving_runtime_input"]["must_not_read_from"]
+    )
+    assert effective_context_plan["runtime_candidate_score_fallback"]["required_replacement_read"] == (
+        "replacement_candidate_context_scores_with_same_symbol_coverage"
+    )
+    assert "confidence" in effective_context_plan["runtime_candidate_score_fallback"]["must_not_read_from"]
+    assert "formal_team_weight" in effective_context_plan["team_default_behavior_backing"]["must_not_read_from"]
+    assert "strength_explanation_owner_metadata_only" in (
+        effective_context_plan["step_c_system_review"]["must_not_read_from"]
+    )
+    assert "orders" in effective_context_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
     assert effective_context_review["next_action"] == (
         "keep_effective_scores_shared_contract_no_more_deletion_review_until_replacement_candidate_context_is_requested"
     )
@@ -2928,6 +2970,26 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "replacement_trace_fallback_contract_named" in (
         ranked_trace_review["required_before_any_field_deletion"]
     )
+    ranked_trace_plan = ranked_trace_review["consumer_migration_plan"]
+    assert ranked_trace_plan["trader_rl_serving_runtime_input"]["required_replacement_read"] == (
+        "replacement_ranked_symbols_trace_context"
+    )
+    assert "deterministic_candidate_order_successor_only" in (
+        ranked_trace_plan["trader_rl_serving_runtime_input"]["must_not_read_from"]
+    )
+    assert ranked_trace_plan["candidate_order_fallback_and_empty_pool_guard"][
+        "required_replacement_read"
+    ] == "replacement_ranked_symbols_fallback_context_with_empty_pool_guard"
+    assert "shadow_ranked_symbols_sample" in (
+        ranked_trace_plan["candidate_order_fallback_and_empty_pool_guard"]["must_not_read_from"]
+    )
+    assert ranked_trace_plan["trace_and_original_runtime_input_count"][
+        "required_replacement_read"
+    ] == "replacement_ranked_symbols_trace_count_and_original_input_audit"
+    assert "candidate_order_owner_metadata_only" in (
+        ranked_trace_plan["step_c_system_review"]["must_not_read_from"]
+    )
+    assert "orders" in ranked_trace_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
     assert ranked_trace_review["next_action"] == (
         "keep_ranked_symbols_shared_contract_no_more_deletion_review_until_replacement_trace_fallback_contract_is_requested"
     )

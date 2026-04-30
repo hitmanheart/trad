@@ -166,8 +166,16 @@ def build_portfolio_context_guard_summary(
                     "order",
                     "position",
                     "target",
+                    "desired_delta",
+                    "final",
+                    "policy_entry",
                     "schedule",
                     "execution",
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "training_label",
+                    "serving_default",
                 )
             )
         ],

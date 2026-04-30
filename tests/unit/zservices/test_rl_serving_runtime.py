@@ -104,8 +104,16 @@ def test_live_seat_runtime_state_ignores_terminal_fields_in_owned_positions() ->
                 "posterior_scale": 1.05,
                 "posterior_shrink": 0.9,
                 "position_sizing": {"mode_effective": "bayes_kelly"},
+                "policy_entry_score": 0.7,
+                "final_target_position": 0.12,
+                "desired_delta_position": 0.07,
                 "orders": [{"symbol": "AAA.SZ", "action": "sell"}],
                 "scheduled_target_today": 0.0,
+                "reward": 1.0,
+                "observation": {"leak": True},
+                "action_space": ["hold", "sell"],
+                "training_label": "leaked_label",
+                "serving_default_inputs": {"schema": "leaked"},
             }
         },
         portfolio_context={
@@ -771,28 +779,52 @@ def test_portfolio_context_guard_marks_posterior_and_order_outputs_as_terminal_l
             "posterior_scale": 1.05,
             "posterior_shrink": 0.9,
             "position_sizing": {"mode_effective": "bayes_kelly"},
+            "policy_entry_score": 0.7,
+            "final_target_position": 0.12,
+            "desired_delta_position": 0.07,
             "scheduled_target_today": 0.03,
             "orders": [{"symbol": "AAA.SZ", "action": "buy"}],
             "positions": {"AAA.SZ": {"shares": 100}},
+            "reward": 1.0,
+            "observation": {"leak": True},
+            "action_space": ["hold", "buy"],
+            "training_label": "leaked_label",
+            "serving_default_inputs": {"schema": "leaked"},
         }
     )
 
     assert guard["kept_keys"] == ["seat_state_snapshot"]
     assert guard["dropped_keys"] == [
+        "action_space",
+        "desired_delta_position",
+        "final_target_position",
+        "observation",
         "orders",
+        "policy_entry_score",
         "position_sizing",
         "positions",
         "posterior_scale",
         "posterior_shrink",
+        "reward",
         "scheduled_target_today",
+        "serving_default_inputs",
+        "training_label",
     ]
     assert guard["dropped_terminal_like_keys"] == [
+        "action_space",
+        "desired_delta_position",
+        "final_target_position",
+        "observation",
         "orders",
+        "policy_entry_score",
         "position_sizing",
         "positions",
         "posterior_scale",
         "posterior_shrink",
+        "reward",
         "scheduled_target_today",
+        "serving_default_inputs",
+        "training_label",
     ]
 
 

@@ -33,8 +33,8 @@ except ImportError:
     HAS_SB3_SUPPORT = False
     logger.warning("stable_baselines3未安装，部分RL功能将受限")
 
-# 延迟导入TradingEnv以避免循环依赖
-HAS_TRADING_ENV = True  # 假设可用，在实际使用时再检查
+# 旧单票 TradingEnv 已从正式/评估创建路径退役；真实训练入口见 rl_training_runtime.py。
+HAS_TRADING_ENV = False
 
 
 class RLEnvironmentFactory:
@@ -141,45 +141,11 @@ class RLEnvironmentFactory:
             self.logger.warning("市场数据为空，创建模拟环境（allow_mock_data=true）")
             return self._create_mock_trading_env(config)
 
-        # 尝试使用实际的TradingEnv
-        if HAS_TRADING_ENV:
-            try:
-                # 延迟导入TradingEnv以避免循环依赖
-                from strategies.ai_traders.trader_stable import TradingEnv
-
-                # 准备市场数据
-                market_data = self._prepare_market_data(config)
-
-                # 创建实际的交易环境
-                env = TradingEnv(
-                    data=market_data,
-                    window_size=config.lookback_window,
-                    initial_balance=config.initial_capital,
-                    trader_id=f"rl_trader_{id(config)}",
-                    risk_manager=None,  # 可以后续扩展
-                    enable_fundamental=False,  # 暂时禁用基本面分析
-                    fundamental_analyzer=None,
-                    fundamental_weight=0.0,
-                    enable_valuation_deviation=False,
-                )
-
-                self.logger.info("成功创建实际TradingEnv环境")
-                return env
-
-            except Exception as e:
-                # Mock env must be explicit opt-in; otherwise fail-fast so the issue is fixed at the source.
-                if not self._allow_mock_data(config):
-                    raise
-                self.logger.warning(
-                    f"创建实际TradingEnv失败: {e}，使用模拟环境（allow_mock_data=true）"
-                )
-                return self._create_mock_trading_env(config)
-        else:
-            # No TradingEnv implementation available. Fail-fast by default to avoid silent fake capability.
-            if not self._allow_mock_data(config):
-                raise RuntimeError("HAS_TRADING_ENV=false (mock env disabled)")
-            self.logger.info("使用模拟交易环境（allow_mock_data=true）")
-            return self._create_mock_trading_env(config)
+        # 旧 TradingEnv 真实创建路径已退役；默认 fail-fast，避免伪装成当前可用 RL 主链。
+        if not self._allow_mock_data(config):
+            raise RuntimeError("legacy_trading_env_retired:single_symbol_episode_v1")
+        self.logger.info("旧TradingEnv已退役，使用模拟交易环境（allow_mock_data=true）")
+        return self._create_mock_trading_env(config)
 
     def _prepare_market_data(self, config: RLEnvironmentConfig) -> pd.DataFrame:
         """准备市场数据

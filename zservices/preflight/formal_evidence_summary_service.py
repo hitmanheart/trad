@@ -4114,6 +4114,8 @@ def build_responsibility_layer_5_completion_summary(
                     "terminal_order_or_position_like_fields",
                     "team_gate_final_decision",
                     "posterior_final_capital_scale_hint",
+                    "policy_entry_final_target_or_scheduled_target_fields",
+                    "reward_observation_action_space_training_label_or_serving_default_inputs",
                 ],
             },
         ],
@@ -6038,6 +6040,58 @@ def _build_rl_responsibility_migration_progress_summary(
                 "避免把“RL 不再负责”误读成“字段可以消失”。"
             ),
         },
+        "mainline_io_reduction_closure": {
+            "status": "closed_current_round_one_runtime_input_slimmed_no_output_stop_released",
+            "already_landed_reductions": [
+                "selection_scores_raw_removed_from_rl_runtime_input_signal_trace_preserved",
+                "portfolio_context_guard_blocks_downstream_terminal_like_feedback",
+                "owned_symbol_positions_live_state_keeps_position_basics_only",
+                "effective_scores_rank_based_takes_strength_explanation_owner",
+                "ranked_symbols_candidate_order_owner_handoff_zero_behavior_guarded",
+                "h3_takes_held_main_decision_owner_no_behavior_delta",
+            ],
+            "current_delete_or_stop_release": {
+                "completed_output_stops_or_deletions": [],
+                "approved_next_delete_or_stop_candidates": [],
+                "reason": "formal_consumers_and_successor_contracts_are_not_complete_for_any_additional_output_stop",
+            },
+            "stop_rechecking_field_groups_until_new_contract_is_requested": [
+                "effective_scores",
+                "ranked_symbols",
+                "confidence_raw_strength_effective_selection_score",
+                "target_position_action_hint_signal_action",
+                "trader_intended_target_position_urgency_trader_local_action_intent",
+                "held_keep_reduce_exit_add",
+            ],
+            "must_not_feed_back_to_rl": [
+                "posterior_or_position_sizing_final_outputs",
+                "team_gate_final_decisions",
+                "orders",
+                "positions",
+                "reward",
+                "observation",
+                "action_space",
+                "training_label",
+                "serving_default_inputs",
+            ],
+            "next_valid_work": [
+                "new_replacement_candidate_context_contract_for_effective_scores",
+                "new_replacement_trace_fallback_contract_for_ranked_symbols",
+                "module_specific_learning_intent_successor_contract_for_rl_local_intent",
+                "separate_money_behavior_acceptance_if_user_wants_capital_release",
+            ],
+            "must_not_read_as": [
+                "rl_mainline_io_deletion_done",
+                "rl_outputs_can_stop_now",
+                "profit_gate_blocked_responsibility_transfer",
+                "h3_or_ranked_symbols_or_strength_owner_handoff_allows_field_deletion",
+            ],
+            "human_read": (
+                "本轮已经让 RL 少吃一项输入，并把强弱解释、候选顺序、held 主裁决等职责 owner "
+                "接出去；但输出侧没有字段获得删除或停输许可。后续除非先建立新接班契约并同轮迁移消费者，"
+                "否则停止反复审同一批字段。"
+            ),
+        },
         "core_rl_retained_output_review": {
             "status": "rl_retains_output_current_phase",
             "fields": [
@@ -6558,6 +6612,69 @@ def _build_rl_responsibility_migration_progress_summary(
                         "fallback_team_default_step_c_brief_review_consumers_migrated_in_same_change",
                         "orders_positions_target_position_action_hint_reward_observation_action_space_training_label_unchanged_or_separately_signed_out",
                     ],
+                    "consumer_migration_plan": {
+                        "trader_rl_serving_runtime_input": {
+                            "current_read": "effective_scores",
+                            "required_replacement_read": "replacement_candidate_context_scores",
+                            "must_not_read_from": [
+                                "effective_scores_rank_based_strength_fields_only",
+                                "team_behavior_confidence",
+                                "team_behavior_strength",
+                            ],
+                            "migration_action_before_deletion": (
+                                "replace_candidate_context_input_only_keep_order_position_behavior_unchanged"
+                            ),
+                        },
+                        "runtime_candidate_score_fallback": {
+                            "current_read": "effective_scores",
+                            "required_replacement_read": "replacement_candidate_context_scores_with_same_symbol_coverage",
+                            "must_not_read_from": [
+                                "confidence",
+                                "raw_strength",
+                                "effective_selection_score",
+                            ],
+                            "migration_action_before_deletion": "prove_fallback_symbol_coverage_before_stopping_old_field",
+                        },
+                        "team_default_behavior_backing": {
+                            "current_read": "effective_scores_and_team_behavior_confidence_strength",
+                            "required_replacement_read": (
+                                "team_behavior_confidence_strength_for_behavior_backing_and_replacement_context_for_candidate_scores"
+                            ),
+                            "must_not_read_from": [
+                                "rank_based_strength_explanation_only",
+                                "formal_team_weight",
+                            ],
+                            "migration_action_before_deletion": (
+                                "keep_team_behavior_backing_separate_from_candidate_context_replacement"
+                            ),
+                        },
+                        "step_c_system_review": {
+                            "current_read": "effective_scores_original_field_decision",
+                            "required_replacement_read": (
+                                "replacement_candidate_context_decision_plus_closed_not_deletion_history"
+                            ),
+                            "must_not_read_from": [
+                                "strength_explanation_owner_metadata_only",
+                            ],
+                            "migration_action_before_deletion": (
+                                "preserve_audit_history_while_switching_current_candidate_context_read"
+                            ),
+                        },
+                        "trading_plan_brief_and_review_case_pack": {
+                            "current_read": "effective_scores_trace_and_retirement_status",
+                            "required_replacement_read": (
+                                "replacement_candidate_context_trace_and_old_field_retirement_status"
+                            ),
+                            "must_not_read_from": [
+                                "orders",
+                                "positions",
+                                "policy_entry_score",
+                            ],
+                            "migration_action_before_deletion": (
+                                "update_review_trace_same_change_without_using_downstream_final_decisions"
+                            ),
+                        },
+                    },
                     "next_action": "keep_effective_scores_shared_contract_no_more_deletion_review_until_replacement_candidate_context_is_requested",
                 },
                 "migrated_consumers": [
@@ -6617,6 +6734,70 @@ def _build_rl_responsibility_migration_progress_summary(
                         "fallback_empty_pool_guard_step_c_brief_review_consumers_migrated_in_same_change",
                         "orders_positions_target_position_action_hint_reward_observation_action_space_training_label_unchanged_or_separately_signed_out",
                     ],
+                    "consumer_migration_plan": {
+                        "trader_rl_serving_runtime_input": {
+                            "current_read": "ranked_symbols",
+                            "required_replacement_read": "replacement_ranked_symbols_trace_context",
+                            "must_not_read_from": [
+                                "deterministic_candidate_order_successor_only",
+                                "effective_scores",
+                                "selection_scores_raw",
+                            ],
+                            "migration_action_before_deletion": (
+                                "replace_trace_input_only_keep_candidate_order_behavior_unchanged_or_separately_signed_out"
+                            ),
+                        },
+                        "candidate_order_fallback_and_empty_pool_guard": {
+                            "current_read": "ranked_symbols",
+                            "required_replacement_read": "replacement_ranked_symbols_fallback_context_with_empty_pool_guard",
+                            "must_not_read_from": [
+                                "shadow_ranked_symbols_sample",
+                                "effective_scores_then_selection_scores_raw_then_symbol_preview_only",
+                            ],
+                            "migration_action_before_deletion": (
+                                "prove_fallback_and_empty_pool_guard_coverage_before_stopping_old_field"
+                            ),
+                        },
+                        "trace_and_original_runtime_input_count": {
+                            "current_read": "ranked_symbols_original_runtime_input_symbol_count",
+                            "required_replacement_read": (
+                                "replacement_ranked_symbols_trace_count_and_original_input_audit"
+                            ),
+                            "must_not_read_from": [
+                                "ranked_symbols_runtime_input_symbol_count_after_replacement_only",
+                            ],
+                            "migration_action_before_deletion": (
+                                "preserve_original_input_count_audit_until_old_field_retirement_is_complete"
+                            ),
+                        },
+                        "step_c_system_review": {
+                            "current_read": "ranked_symbols_original_field_and_owner_handoff_decision",
+                            "required_replacement_read": (
+                                "replacement_ranked_symbols_trace_fallback_decision_plus_owner_handoff_history"
+                            ),
+                            "must_not_read_from": [
+                                "candidate_order_owner_metadata_only",
+                            ],
+                            "migration_action_before_deletion": (
+                                "preserve_step_c_audit_history_while_switching_current_trace_read"
+                            ),
+                        },
+                        "trading_plan_brief_and_review_case_pack": {
+                            "current_read": "ranked_symbols_trace_fallback_and_retirement_status",
+                            "required_replacement_read": (
+                                "replacement_ranked_symbols_trace_fallback_and_old_field_retirement_status"
+                            ),
+                            "must_not_read_from": [
+                                "orders",
+                                "positions",
+                                "target_position",
+                                "policy_entry_score",
+                            ],
+                            "migration_action_before_deletion": (
+                                "update_review_trace_same_change_without_using_downstream_final_decisions"
+                            ),
+                        },
+                    },
                     "next_action": "keep_ranked_symbols_shared_contract_no_more_deletion_review_until_replacement_trace_fallback_contract_is_requested",
                 },
                 "formal_consumers_still_to_migrate": [
