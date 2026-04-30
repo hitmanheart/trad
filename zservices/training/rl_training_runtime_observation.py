@@ -142,7 +142,7 @@ _OBSERVATION_PROFILE_ALIASES = {
     "d1_legacy": "d1_observation_v1",
 }
 _ENV_FAMILY_ALIASES = {
-    "default": _LEGACY_ENV_FAMILY_ID,
+    "default": _SEAT_ENV_FAMILY_ID,
     "legacy": _LEGACY_ENV_FAMILY_ID,
     "single": _LEGACY_ENV_FAMILY_ID,
     "single_symbol": _LEGACY_ENV_FAMILY_ID,
@@ -195,10 +195,13 @@ def _normalize_observation_profile_id(raw: Any) -> str:
 def _normalize_env_family_id(raw: Any) -> str:
     s = str(raw or "").strip().lower()
     if not s:
-        return _LEGACY_ENV_FAMILY_ID
+        return _SEAT_ENV_FAMILY_ID
     if s in (_LEGACY_ENV_FAMILY_ID, _SEAT_ENV_FAMILY_ID):
         return s
-    return str(_ENV_FAMILY_ALIASES.get(s) or _LEGACY_ENV_FAMILY_ID)
+    family = _ENV_FAMILY_ALIASES.get(s)
+    if family:
+        return str(family)
+    raise ValueError(f"unsupported_env_family:{s}")
 
 
 def _normalize_action_space_family_id(

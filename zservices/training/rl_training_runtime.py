@@ -2488,22 +2488,7 @@ def _build_learning_fields_shadow_artifact(
                 state_standardization_mode=str(state_standardization_mode or "window"),
             )
         else:
-            obs, risk_meta = _build_latest_shadow_observation(
-                df=df,
-                window_size=int(window_size),
-                initial_balance=float(initial_balance),
-                trader_id=f"{str(trader_type)}_rl_shadow_reader",
-                risk_params_override=dict(risk_params_override or {}),
-                disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-                enable_fundamental=bool(enable_fundamental),
-                enable_sector_features=bool(enable_sector_features),
-                enable_cyq_features=bool(enable_cyq_features),
-                enable_market_env_features=bool(enable_market_env_features),
-                enable_market_env_probe_features=bool(enable_market_env_probe_features),
-                enable_stock_behavior_features=bool(enable_stock_behavior_features),
-                fundamental_analyzer=fundamental_analyzer,
-                state_standardization_mode=str(state_standardization_mode or "window"),
-            )
+            raise ValueError(f"legacy_learning_fields_shadow_env_family_retired:{env_family_effective}")
         if obs is None:
             continue
         _assert_observation_vector_matches_contract(
@@ -5058,7 +5043,7 @@ def _instantiate_training_env_from_factory_config(factory_config: dict[str, Any]
     kwargs = dict((factory_config or {}).get("kwargs") or {})
     if family == _SEAT_ENV_FAMILY_ID:
         return _SeatPortfolioEnv(**kwargs)
-    return _MultiSymbolTradingEnv(**kwargs)
+    raise ValueError(f"legacy_training_env_family_retired:{family}")
 
 
 def _build_training_env_factory_config(
@@ -5174,192 +5159,6 @@ def _build_learning_env(
     if backend == "subproc":
         return SubprocVecEnv(env_fns)
     return DummyVecEnv(env_fns)
-
-
-class _MultiSymbolTradingEnv(gym.Env):
-    """Episode-level symbol sampling wrapper around TradingEnv."""
-
-    metadata = {"render_modes": ["human"]}
-
-    def __init__(
-        self,
-        *,
-        symbol_to_df: dict[str, pd.DataFrame],
-        window_size: int,
-        initial_balance: float,
-        trader_id: str,
-        seed: int,
-        risk_params_override: dict[str, Any] | None = None,
-        # Training-only: freeze dynamic risk scaling to avoid early "no-trade collapse".
-        # Default False keeps legacy semantics unchanged; caller can explicitly disable it.
-        disable_dynamic_risk_scaling: bool = False,
-        risk_manager: Any | None = None,
-        enable_fundamental: bool = False,
-        enable_sector_features: bool = False,
-        enable_sector_weak_moneyflow_features: bool = False,
-        enable_cyq_features: bool = False,
-        enable_market_env_features: bool = False,
-        enable_market_env_probe_features: bool = False,
-        enable_stock_behavior_features: bool = False,
-        fundamental_analyzer: Any | None = None,
-        fundamental_config: dict[str, Any] | None = None,
-        # Reward shaping knobs (training-domain only; see RL_REWARD_EVOLUTION_ARCHIVE).
-        reward_mode: str = RL_REWARD_MODE_FORMAL,
-        turnover_penalty_coef: float = 0.0,
-        invalid_action_penalty: float = 0.0,
-        risk_pressure_reward_scale: float = 0.0,
-        target_position_buckets: list[float] | tuple[float, ...] | None = None,
-        state_standardization_mode: str = "window",
-    ) -> None:
-        super().__init__()
-        if not symbol_to_df:
-            raise ValueError("symbol_to_df is empty")
-        self._symbols = sorted(symbol_to_df.keys())
-        self._symbol_to_df = symbol_to_df
-        self._window_size = int(window_size)
-        self._initial_balance = float(initial_balance)
-        self._trader_id = str(trader_id)
-        self._rng = np.random.default_rng(int(seed))
-        self._risk_params_override = dict(risk_params_override or {})
-        self._episode_count = 0
-        self._risk_manager = risk_manager
-        self._disable_dynamic_risk_scaling = bool(disable_dynamic_risk_scaling)
-        self._reward_mode = _normalize_reward_mode(reward_mode)
-        self._turnover_penalty_coef = float(turnover_penalty_coef or 0.0)
-        self._invalid_action_penalty = float(invalid_action_penalty or 0.0)
-        self._risk_pressure_reward_scale = float(max(0.0, float(risk_pressure_reward_scale or 0.0)))
-        self._state_standardization_mode = str(state_standardization_mode or "window").strip() or "window"
-
-        # Fundamental feature flag (训练域可选): 默认关闭以保持最小可用；由上游 job/schedule 显式启用。
-        self._enable_fundamental = bool(enable_fundamental)
-        self._enable_sector_features = bool(enable_sector_features)
-        self._enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features)
-        self._enable_cyq_features = bool(enable_cyq_features)
-        self._enable_market_env_features = bool(enable_market_env_features)
-        self._enable_market_env_probe_features = bool(enable_market_env_probe_features)
-        self._enable_stock_behavior_features = bool(enable_stock_behavior_features)
-        (
-            self._enable_fundamental,
-            self._fundamental_analyzer,
-            _disabled_reason,
-            _resolution_mode,
-        ) = _resolve_optional_fundamental_analyzer(
-            enable_requested=bool(self._enable_fundamental),
-            fundamental_analyzer=fundamental_analyzer,
-            fundamental_config=fundamental_config,
-        )
-
-        from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
-        from strategies.risk.risk_manager import RiskManager
-        self._risk_manager = self._risk_manager or RiskManager()
-        self._trading_env_cls = TradingEnv
-        self._env_cache: dict[str, Any] = {}
-
-        sample_symbol = next(iter(self._symbols))
-        env = self._get_or_create_symbol_env(sample_symbol)
-        self._env = env
-        self.observation_space = env.observation_space
-        self.action_space = env.action_space
-        self._current_symbol = self._symbols[0]
-
-    def _refresh_symbol_env_runtime_state(self, env: Any) -> Any:
-        env.risk_manager = self._risk_manager
-        current_risk_params = dict(getattr(env, "risk_params", {}) or {})
-        latest_risk_params, runtime_diag = self._resolve_runtime_risk_params(fallback=current_risk_params)
-        env.risk_params = dict(latest_risk_params)
-        env.risk_params.update(self._risk_params_override)
-        env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
-        env.risk_manager_runtime_state_error = runtime_diag.get("error")
-        return env
-
-    def _resolve_runtime_risk_params(
-        self,
-        *,
-        fallback: dict[str, Any],
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        getter = getattr(self._risk_manager, "get_trader_risk_params", None)
-        if not callable(getter):
-            return dict(fallback), {
-                "status": "error",
-                "error": "missing_get_trader_risk_params",
-            }
-        try:
-            latest_risk_params = getter(self._trader_id)
-        except Exception as exc:
-            return dict(fallback), {
-                "status": "error",
-                "error": str(exc),
-            }
-        if not isinstance(latest_risk_params, dict):
-            return dict(fallback), {
-                "status": "error",
-                "error": "invalid_risk_params_payload",
-            }
-        return dict(latest_risk_params), {"status": "updated", "error": None}
-
-    def _build_symbol_env(self, symbol: str) -> Any:
-        df = self._symbol_to_df[str(symbol)]
-        env = _instantiate_with_supported_kwargs(
-            self._trading_env_cls,
-            data=df,
-            window_size=self._window_size,
-            initial_balance=self._initial_balance,
-            trader_id=self._trader_id,
-            risk_manager=self._risk_manager,
-            enable_dynamic_risk_scaling=not self._disable_dynamic_risk_scaling,
-            enable_fundamental=bool(self._enable_fundamental),
-            enable_sector_features=bool(self._enable_sector_features),
-            enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
-            enable_cyq_features=bool(self._enable_cyq_features),
-            enable_market_env_features=bool(self._enable_market_env_features),
-            enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
-            enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
-            fundamental_analyzer=self._fundamental_analyzer if self._enable_fundamental else None,
-            reward_mode=self._reward_mode,
-            turnover_penalty_coef=float(self._turnover_penalty_coef),
-            invalid_action_penalty=float(self._invalid_action_penalty),
-            state_standardization_mode=self._state_standardization_mode,
-        )
-        return self._refresh_symbol_env_runtime_state(env)
-
-    def _get_or_create_symbol_env(self, symbol: str) -> Any:
-        sym = str(symbol)
-        env = self._env_cache.get(sym)
-        if env is None:
-            env = self._build_symbol_env(sym)
-            self._env_cache[sym] = env
-        return self._refresh_symbol_env_runtime_state(env)
-
-    def reset(self, seed: int | None = None, options: dict[str, Any] | None = None):
-        _ = options
-        self._episode_count += 1
-        if seed is not None:
-            idx = int(np.random.default_rng(int(seed)).integers(0, len(self._symbols)))
-        else:
-            idx = int(self._rng.integers(0, len(self._symbols)))
-        sym = self._symbols[idx]
-        self._current_symbol = sym
-        env = self._get_or_create_symbol_env(sym)
-        self._env = env
-        obs, info = env.reset(seed=seed)
-        info = dict(info or {})
-        info["symbol"] = sym
-        info["episode"] = int(self._episode_count)
-        return obs, info
-
-    def step(self, action):
-        obs, reward, terminated, truncated, info = self._env.step(action)
-        info = dict(info or {})
-        info["symbol"] = self._current_symbol
-        if bool(terminated) or bool(truncated):
-            try:
-                info["episode_metrics"] = dict(self._env.get_performance_metrics())
-            except Exception as exc:
-                info["episode_metrics"] = {
-                    "status": "error",
-                    "error": str(exc),
-                }
-        return obs, reward, terminated, truncated, info
 
 
 def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[type[BaseAlgorithm], dict[str, Any]]:
@@ -5650,11 +5449,11 @@ def _initialize_training_runtime_contract_metadata(
     meta["observation_selector_source"] = str(observation_profile_diag.get("selector_source") or "observation_profile")
     meta["observation_profile_alias_status"] = str(observation_profile_diag.get("profile_alias_status") or "exact")
     meta["observation_profile_expected_switches"] = dict(observation_profile_diag.get("expected_switches") or {})
-    meta["env_family"] = str(env_family_diag.get("env_family") or _LEGACY_ENV_FAMILY_ID)
+    meta["env_family"] = str(env_family_diag.get("env_family") or _SEAT_ENV_FAMILY_ID)
     meta["seat_symbol_count"] = int(env_family_diag.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
     action_space_family_diag = _resolve_action_space_family(
         meta,
-        env_family=str(meta.get("env_family") or _LEGACY_ENV_FAMILY_ID),
+        env_family=str(meta.get("env_family") or _SEAT_ENV_FAMILY_ID),
     )
     meta["action_space_family"] = str(
         action_space_family_diag.get("action_space_family") or _LEGACY_ACTION_SPACE_FAMILY_ID
@@ -7070,7 +6869,7 @@ def run_scheduled_trader_rl_training_job(
     device = str(basic_params["device"])
     meta.setdefault("schedule_mode", "formal")
     meta.setdefault("mode", str(meta.get("schedule_mode") or "formal"))
-    env_family = str(meta.get("env_family") or _LEGACY_ENV_FAMILY_ID)
+    env_family = str(meta.get("env_family") or _SEAT_ENV_FAMILY_ID)
     seat_symbol_count = _safe_int(meta.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
     action_space_family = str(
         _normalize_action_space_family_id(meta.get("action_space_family"), env_family=env_family)

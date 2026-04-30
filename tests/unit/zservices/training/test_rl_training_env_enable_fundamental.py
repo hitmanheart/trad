@@ -10,8 +10,8 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
-    RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
 )
+
 
 def _make_ohlcv_df(n: int = 120) -> pd.DataFrame:
     idx = pd.date_range("2026-01-01", periods=int(n), freq="D")
@@ -111,132 +111,6 @@ def test_build_fundamental_runtime_metadata_marks_runtime_auto_init_disabled_sou
     assert out["compatibility_boundary"] == "historical_optional_only"
 
 
-def test_multi_symbol_env_fundamental_flag_changes_observation_dim() -> None:
-    from zservices.training.rl_training_runtime import _MultiSymbolTradingEnv
-
-    df = _make_ohlcv_df()
-    sym_map = {"000001": df}
-
-    env0 = _MultiSymbolTradingEnv(
-        symbol_to_df=sym_map,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        enable_fundamental=False,
-    )
-
-    env1 = _MultiSymbolTradingEnv(
-        symbol_to_df=sym_map,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        enable_fundamental=True,
-        fundamental_analyzer=_DummyFundamentalAnalyzer(),
-    )
-
-    assert int(env1.observation_space.shape[0]) > int(env0.observation_space.shape[0])
-
-
-def test_multi_symbol_env_cyq_flag_changes_observation_dim() -> None:
-    from zservices.training.rl_training_runtime import _MultiSymbolTradingEnv
-
-    df = _make_ohlcv_df()
-    df["cyq_winner_rate"] = 0.6
-    df["cyq_cost_50pct"] = 101.0
-    df["cyq_cost_band_width"] = 5.0
-    df["cyq_price_to_cost50"] = 0.01
-    sym_map = {"000001": df}
-
-    env0 = _MultiSymbolTradingEnv(
-        symbol_to_df=sym_map,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        enable_cyq_features=False,
-    )
-
-    env1 = _MultiSymbolTradingEnv(
-        symbol_to_df=sym_map,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        enable_cyq_features=True,
-    )
-
-    assert int(env1.observation_space.shape[0]) > int(env0.observation_space.shape[0])
-
-
-def test_multi_symbol_env_sector_flag_changes_observation_dim() -> None:
-    from zservices.training.rl_training_runtime import _MultiSymbolTradingEnv
-
-    df = _make_ohlcv_df()
-    df["sector_pct_change"] = 0.01
-    df["sector_turnover_rate"] = 1.2
-    df["sector_count"] = 3.0
-    df["industry_net_amount"] = 1.0e8
-    df["industry_net_amount_rate"] = 0.08
-    df["concept_net_amount"] = 8.0e7
-    df["concept_net_amount_rate"] = 0.06
-    sym_map = {"000001": df}
-
-    env0 = _MultiSymbolTradingEnv(
-        symbol_to_df=sym_map,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        enable_sector_features=False,
-    )
-
-    env1 = _MultiSymbolTradingEnv(
-        symbol_to_df=sym_map,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        enable_sector_features=True,
-    )
-
-    assert int(env1.observation_space.shape[0]) > int(env0.observation_space.shape[0])
-
-
-def test_multi_symbol_env_market_env_flag_changes_observation_dim() -> None:
-    from zservices.training.rl_training_runtime import _MultiSymbolTradingEnv
-
-    df = _make_ohlcv_df()
-    df["market_environment_code"] = np.linspace(-1.0, 1.0, len(df), dtype=float)
-    df["market_env_confidence"] = np.linspace(0.4, 0.9, len(df), dtype=float)
-    df["market_risk_level_code"] = np.linspace(-1.0, 1.0, len(df), dtype=float)
-    df["market_trend_direction_code"] = np.linspace(-1.0, 1.0, len(df), dtype=float)
-    df["market_trend_strength"] = np.linspace(-0.6, 0.8, len(df), dtype=float)
-    df["market_volatility_state_code"] = np.linspace(-1.0, 1.0, len(df), dtype=float)
-    sym_map = {"000001": df}
-
-    env0 = _MultiSymbolTradingEnv(
-        symbol_to_df=sym_map,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        enable_market_env_features=False,
-    )
-
-    env1 = _MultiSymbolTradingEnv(
-        symbol_to_df=sym_map,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        enable_market_env_features=True,
-    )
-
-    assert int(env1.observation_space.shape[0]) > int(env0.observation_space.shape[0])
-
-
 def test_trading_env_sector_feature_names_exclude_weak_moneyflow_dims_in_formal_mainline() -> None:
     from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
@@ -274,10 +148,10 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         D1_SECTOR_FEATURE_NAMES,
         FUNDAMENTAL_FEATURE_NAMES,
         PORTFOLIO_FEATURE_NAMES,
-        TRADING_ENV_OBSERVATION_SCHEMA_VERSION,
         TECHNICAL_FEATURE_NAMES,
-        build_trading_env_feature_set_id,
+        TRADING_ENV_OBSERVATION_SCHEMA_VERSION,
         build_trading_env_feature_names,
+        build_trading_env_feature_set_id,
         build_trading_env_observation_contract,
     )
     from strategies.ai_traders.trader_stable_legacy_env import TradingEnv

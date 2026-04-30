@@ -97,37 +97,60 @@ def test_strategies_package_no_longer_exports_evolution_manager() -> None:
     assert "EvolutionManager" not in getattr(strategies, "__all__", [])
 
 
-def test_rl_runtime_imports_legacy_single_symbol_env_via_explicit_legacy_module() -> None:
-    tree = ast.parse(_read_text("zservices/training/rl_training_runtime.py"))
+def test_deleted_ai_evolutionary_framework_stays_out_of_public_surfaces() -> None:
+    import strategies
 
-    import_from_hits: list[tuple[str, tuple[str, ...]]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            module = str(node.module or "")
-            names = tuple(str(alias.name or "") for alias in (node.names or []))
-            import_from_hits.append((module, names))
+    assert not Path("strategies/ai_traders/ai_evolutionary_framework.py").exists()
+    assert not hasattr(strategies, "AIEvolutionaryFramework")
+    assert "AIEvolutionaryFramework" not in getattr(strategies, "__all__", [])
 
-    assert (
-        "strategies.ai_traders.trader_stable_legacy_env",
-        ("TradingEnv",),
-    ) in import_from_hits
-    assert (
-        "strategies.ai_traders.trader_stable",
-        ("TradingEnv",),
-    ) not in import_from_hits
+    introspector_src = _read_text("zcore/introspection/system_introspector.py")
+    assert "AIEvolutionaryFramework" not in introspector_src
 
 
-def test_tests_prefer_explicit_legacy_env_module_for_trading_env() -> None:
-    for path in Path("tests").rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ImportFrom):
-                continue
-            module = str(node.module or "")
-            names = {str(alias.name or "") for alias in (node.names or [])}
-            assert not (
-                module == "strategies.ai_traders.trader_stable" and "TradingEnv" in names
-            ), f"tests should use explicit legacy env module: {path}"
+def test_legacy_training_performance_helpers_stay_out_of_public_surfaces() -> None:
+    inactive_paths = (
+        "strategies/ai_traders/training_data_cache.py",
+        "strategies/ai_traders/safe_parallel_feature_calculator.py",
+        "config/training_performance_config.json",
+    )
+
+    for rel in inactive_paths:
+        assert not Path(rel).exists()
+
+    config_inventory = _read_text("docs/architecture/CONFIG_INVENTORY.md")
+    for marker in (
+        "training_performance_config.json",
+        "training_data_cache.py",
+        "safe_parallel_feature_calculator.py",
+        "TrainingDataCache",
+        "SafeParallelFeatureCalculator",
+    ):
+        assert marker not in config_inventory
+
+
+def test_rl_runtime_factory_no_longer_constructs_legacy_single_symbol_env() -> None:
+    runtime_src = _read_text("zservices/training/rl_training_runtime.py")
+    fn_src = _read_function_source(
+        "zservices/training/rl_training_runtime.py",
+        "_instantiate_training_env_from_factory_config",
+    )
+
+    assert "class _MultiSymbolTradingEnv" not in runtime_src
+    assert "_SeatPortfolioEnv(**kwargs)" in fn_src
+    assert "_MultiSymbolTradingEnv(**kwargs)" not in fn_src
+    assert "legacy_training_env_family_retired" in fn_src
+
+
+def test_rl_runtime_env_family_default_is_seat_and_unknown_is_fail_fast() -> None:
+    fn_src = _read_function_source(
+        "zservices/training/rl_training_runtime_observation.py",
+        "_normalize_env_family_id",
+    )
+
+    assert "return _SEAT_ENV_FAMILY_ID" in fn_src
+    assert "unsupported_env_family" in fn_src
+    assert "or _LEGACY_ENV_FAMILY_ID" not in fn_src
 
 
 def test_production_code_no_longer_calls_stable_predict_action() -> None:

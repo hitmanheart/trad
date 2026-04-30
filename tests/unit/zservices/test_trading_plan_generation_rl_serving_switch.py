@@ -845,6 +845,19 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     assert float(signals["AAA.SZ"]["team_behavior_confidence"]) == 0.7
     assert float(signals["AAA.SZ"]["team_behavior_strength"]) == 0.2
     assert signals["AAA.SZ"]["effective_selection_score_source"] == "rank_based_effective_score_v1"
+    assert signals["AAA.SZ"]["effective_scores_strength_consumer_source"] == (
+        "effective_scores_rank_based_strength_fields_only"
+    )
+    assert signals["AAA.SZ"]["effective_scores_strength_consumer_status"] == (
+        "rank_based_strength_fields_applied"
+    )
+    assert signals["AAA.SZ"]["strength_explanation_owner"] == (
+        "effective_scores_rank_based_strength_supplier"
+    )
+    assert signals["AAA.SZ"]["strength_explanation_owner_status"] == (
+        "successor_takes_output_fields_retained"
+    )
+    assert signals["AAA.SZ"]["strength_explanation_source"] == "rank_based_effective_score_v1"
     assert "rl_step_c_shadow_summary" in diag
     preview_payload = (
         diag.get("rl_rank_based_effective_scores_preview")
@@ -872,6 +885,21 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
         "team_behavior_confidence",
         "team_behavior_strength",
     ]
+    assert preview_payload["formal_wiring_apply_result"]["consumer_read_fields"] == [
+        "effective_scores_strength_consumer_source",
+        "effective_scores_strength_consumer_status",
+    ]
+    assert preview_payload["formal_wiring_apply_result"]["owner_read_fields"] == [
+        "strength_explanation_owner",
+        "strength_explanation_owner_status",
+        "strength_explanation_source",
+    ]
+    assert preview_payload["formal_wiring_apply_result"]["consumer_migration_scope"] == (
+        "strength_explanation_fields_only"
+    )
+    assert preview_payload["formal_wiring_apply_result"]["field_owner_migration"] == (
+        "confidence_raw_strength_effective_selection_score_successor_takes_output_fields_retained"
+    )
     pollution_check = (
         diag.get("candidate_payload_signal_pollution_check")
         if isinstance(diag.get("candidate_payload_signal_pollution_check"), dict)
@@ -895,6 +923,14 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     assert "policy_entry_score" in formal_wiring["kept_unchanged"]
     assert "team_behavior_confidence" in formal_wiring["behavior_backing_fields"]
     assert "team_behavior_strength" in formal_wiring["behavior_backing_fields"]
+    shared_contract = diag["rl_serving_summary"]["target_position_action_hint_shared_signal_contract"]
+    assert shared_contract["status"] == "shared_signal_contract_not_rl_only_output"
+    assert shared_contract["target_position_role"] == "compat_signal_field_pre_sizing_not_final_capital_decision"
+    assert shared_contract["action_hint_runtime_role"] == (
+        "runtime_row_hint_for_signal_action_mapping_not_final_order_decision"
+    )
+    assert shared_contract["signal_action_role"] == "stable_signal_action_mapped_from_runtime_action_hint"
+    assert shared_contract["delete_or_rename_allowed_now"] is False
     assert float(signals["AAA.SZ"]["target_position"]) == 0.05
     assert signals["AAA.SZ"]["target_position_semantic"] == "stable_signal_field_from_rl_intent_pre_position_sizing"
     assert signals["AAA.SZ"]["target_position_role"] == "compat_signal_field_pre_sizing_not_final_capital_decision"
@@ -1004,7 +1040,7 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
         owned_symbol_positions={},
     )
 
-    assert captured["formal_ranked_symbols"] == ["ZZZ.SZ", "AAA.SZ"]
+    assert captured["formal_ranked_symbols"] == ["AAA.SZ", "ZZZ.SZ"]
     assert captured["shadow_builder_ranked_symbols"] == ["ZZZ.SZ", "AAA.SZ"]
     baseline_rows = list(dict(captured["shadow_builder_baseline"]).get("rows") or [])
     assert [str(row.get("symbol") or "") for row in baseline_rows] == ["AAA.SZ"]
@@ -1014,6 +1050,130 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
     assert top_level.get("local_shadow_passed") is True
     assert str(top_level.get("shadow_ranked_symbols_source") or "") == "effective_scores_then_selection_scores_raw_then_symbol"
     assert str(nested.get("field_under_test") or "") == "ranked_symbols"
+    rl_summary = diag.get("rl_serving_summary") if isinstance(diag.get("rl_serving_summary"), dict) else {}
+    assert rl_summary["ranked_symbols_candidate_order_owner"] == "deterministic_candidate_order_successor"
+    assert rl_summary["ranked_symbols_candidate_order_owner_status"] == (
+        "formal_owner_handoff_applied_zero_behavior_guarded"
+    )
+    assert rl_summary["ranked_symbols_formal_owner_handoff_applied"] is True
+    assert rl_summary["ranked_symbols_successor_order_source"] == (
+        "effective_scores_then_selection_scores_raw_then_symbol"
+    )
+    assert rl_summary["ranked_symbols_original_runtime_input_symbol_count"] == 2
+    assert rl_summary["ranked_symbols_runtime_input_symbol_count"] == 2
+
+
+def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    captured_ranked_orders: list[list[str]] = []
+
+    def _predict(**kwargs):
+        captured_ranked_orders.append(list(kwargs.get("ranked_symbols") or []))
+        return {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "raw_strength": 0.3,
+                    "confidence": 0.7,
+                    "effective_selection_score": 0.8,
+                    "selection_score_raw": 0.2,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.6,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "demo",
+                    "training_run_id": "rl_demo_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "training_run_id": "rl_demo_001",
+                "manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "rl_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "artifact_id": "artifact-demo-001",
+                "rl_artifact_id": "artifact-demo-001",
+                "signature_summary": {},
+                "rl_signature_summary": {},
+            },
+        }
+
+    def _shadow_summary(**_kwargs):
+        return {
+            "status": "ready",
+            "field_under_test": "ranked_symbols",
+            "local_shadow_passed": True,
+            "shadow_ranked_symbols_source": "effective_scores_then_selection_scores_raw_then_symbol",
+        }
+
+    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _predict)
+    monkeypatch.setattr(rl_mod, "build_ranked_symbols_shadow_summary", _shadow_summary)
+
+    class _CfgOff:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+        rl_serving_readonly_candidate_shadow_field = "off"
+
+    class _CfgRanked:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+        rl_serving_readonly_candidate_shadow_field = "ranked_symbols"
+
+    common_kwargs = {
+        "trader_type": "explorer",
+        "as_of_date": "2026-04-03",
+        "ranked_symbols": ["ZZZ.SZ", "AAA.SZ"],
+        "selection_scores_raw": {"AAA.SZ": 0.2, "ZZZ.SZ": 0.1},
+        "effective_scores": {"AAA.SZ": 0.8, "ZZZ.SZ": 0.3},
+        "symbol_to_df": {"AAA.SZ": _build_df(), "ZZZ.SZ": _build_df()},
+        "portfolio_context": {"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        "owned_symbol_positions": {},
+    }
+    baseline_signals, baseline_diag = rl_mod.build_trader_signals_from_rl_serving(
+        cfg=_CfgOff(),
+        **common_kwargs,
+    )
+    candidate_signals, candidate_diag = rl_mod.build_trader_signals_from_rl_serving(
+        cfg=_CfgRanked(),
+        **common_kwargs,
+    )
+
+    assert captured_ranked_orders[0] == ["ZZZ.SZ", "AAA.SZ"]
+    assert captured_ranked_orders[1] == ["AAA.SZ", "ZZZ.SZ"]
+    protected_fields = [
+        "target_position",
+        "action_hint",
+        "signal_action",
+        "seat_action_mode",
+        "policy_entry_score",
+        "signal_strength",
+    ]
+    for field in protected_fields:
+        assert candidate_signals["AAA.SZ"].get(field) == baseline_signals["AAA.SZ"].get(field)
+    baseline_summary = baseline_diag["rl_serving_summary"]
+    candidate_summary = candidate_diag["rl_serving_summary"]
+    assert baseline_summary["ranked_symbols_formal_owner_handoff_applied"] is False
+    assert candidate_summary["ranked_symbols_formal_owner_handoff_applied"] is True
+    assert candidate_summary["ranked_symbols_candidate_order_owner"] == (
+        "deterministic_candidate_order_successor"
+    )
+    assert candidate_summary["ranked_symbols_original_runtime_input_symbol_count"] == 2
 
 
 def test_generate_trading_plan_explicit_default_target_uses_team_semantics(tmp_path, monkeypatch) -> None:

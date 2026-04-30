@@ -121,12 +121,6 @@ class SystemIntrospector:
         return {
             "frameworks": [
                 {
-                    "name": "AIEvolutionaryFramework",
-                    "type": "genetic_algorithm",
-                    "status": "available",
-                    "capabilities": ["参数进化", "策略优化", "适应度评估"],
-                },
-                {
                     "name": "ReinforcementLearning",
                     "type": "rl_training",
                     "status": "available",

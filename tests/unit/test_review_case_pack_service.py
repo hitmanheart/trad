@@ -367,9 +367,9 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
             "hard_blockers": ["rl_closure_readiness_not_ready"],
             "soft_warnings": ["ranked_symbols_is_heavier_than_selection_scores_raw"],
             "ranked_symbols_blocking_review": {
-                "status": "blocked_readonly_shadow_only",
+                "status": "formal_owner_handoff_applied_keep_field_for_trace",
                 "deletion_allowed": False,
-                "bounded_transfer_review_allowed": False,
+                "bounded_transfer_review_allowed": True,
                 "formal_behavior_apply_allowed": False,
                 "required_preconditions_before_next_review": [
                     "selection_scores_raw_zero_behavior_cleanup_completed",
@@ -390,10 +390,10 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
                     "no_active_symbols_for_rl_serving_status": "not_observed_worse",
                     "forbidden_actions_complete": True,
                     "deletion_allowed_after_evidence_complete": False,
-                    "bounded_transfer_review_allowed_after_evidence_complete": False,
+                    "bounded_transfer_review_allowed_after_evidence_complete": True,
                 },
                 "final_safety_contract": {
-                    "status": "closed_readonly_blocking_contract",
+                    "status": "closed_owner_handoff_keep_field_contract",
                     "scope": "ranked_symbols_candidate_order_projection_only",
                     "stop_conditions": [
                         "projection_unstable_under_deterministic_shadow_order",
@@ -401,7 +401,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
                         "attempt_to_delete_ranked_symbols_runtime_input",
                     ],
                     "deletion_allowed": False,
-                    "bounded_transfer_review_allowed": False,
+                    "bounded_transfer_review_allowed": True,
                     "formal_behavior_apply_allowed": False,
                     "evidence_complete_does_not_unlock_deletion": True,
                 },
@@ -760,7 +760,9 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
         "runtime_input_removed_output_trace_preserved"
     )
     assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_strength_supplier_formal_wiring_landed_not_deletion"
-    assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == "blocked_readonly_shadow_only"
+    assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == (
+        "formal_owner_handoff_applied_keep_field_for_trace"
+    )
     assert step_c_matrix["final_status_summary"]["selection_scores_raw"]["final_read"] == (
         "runtime_input_removed_output_trace_preserved"
     )
@@ -768,7 +770,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
         "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
     assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
-        "blocked_readonly_shadow_only"
+        "formal_owner_handoff_applied_keep_field_for_trace"
     )
     assert "selection_scores_raw_cleanup_is_not_rl_mainline_release" in step_c_matrix["misread_guardrails"]
     assert str(out["input_sources"]["held_action_formal_candidate_evidence_last"]).endswith(
@@ -860,7 +862,9 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert ranked_review["field"] == "ranked_symbols"
     assert ranked_review["system_review_status"] == "blocked"
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
-    assert ranked_review["ranked_symbols_blocking_review"]["status"] == "blocked_readonly_shadow_only"
+    assert ranked_review["ranked_symbols_blocking_review"]["status"] == (
+        "formal_owner_handoff_applied_keep_field_for_trace"
+    )
     assert ranked_review["ranked_symbols_blocking_review"]["deletion_allowed"] is False
     assert "effective_scores_bounded_transfer_review_closed_not_deletion" in ranked_review[
         "ranked_symbols_blocking_review"
@@ -882,7 +886,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     ranked_top_level_review = out["governance_summary"]["rl_step_c_ranked_symbols_system_review"]
     assert ranked_top_level_review["field"] == "ranked_symbols"
     assert ranked_top_level_review["system_review_status"] == "blocked"
-    assert ranked_top_level_review["ranked_symbols_blocking_review"]["bounded_transfer_review_allowed"] is False
+    assert ranked_top_level_review["ranked_symbols_blocking_review"]["bounded_transfer_review_allowed"] is True
     assert str(out["input_sources"]["rl_step_c_ranked_symbols_system_review_last"]).endswith(
         "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json"
     )

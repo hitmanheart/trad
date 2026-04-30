@@ -1712,16 +1712,32 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     h3_decision = row_after.pop("h3_held_main_decision", None)
     owner = row_after.pop("held_main_decision_owner", None)
     source = row_after.pop("held_main_decision_source", None)
+    consumer_source = row_after.pop("held_action_family_consumer_source", None)
+    consumer_action = row_after.pop("held_action_family_consumer_action", None)
+    output_decision = row_after.pop("held_action_family_output_decision", None)
+    field_retention = row_after.pop("held_action_family_field_retention", None)
     assert owner == "h3_independent_override"
     assert source == "h3_formal_owner_handoff_no_behavior_delta"
+    assert consumer_source == "h3_held_main_decision"
+    assert consumer_action == "held_exit"
+    assert output_decision == "successor_takes_output_fields_retained"
+    assert field_retention == "shared_contract_keep_no_behavior_delta"
     assert isinstance(h3_decision, dict)
     assert h3_decision["held_action"] == "held_exit"
     assert h3_decision["formal_owner_handoff_applied"] is True
     assert h3_decision["behavior_changed"] is False
+    assert h3_decision["output_decision"] == "successor_takes_output"
+    assert h3_decision["field_retention"] == "shared_contract_keep_no_behavior_delta"
     assert h3_decision["manual_recovery_policy"] == "user_manual_project_backup_restore"
     assert row_after == original_row
     assert summary["status"] == "ready"
     assert summary["formal_owner_handoff_applied_count"] == 1
+    assert summary["consumer_migration_source"] == "h3_held_main_decision"
+    assert summary["consumer_migration_applied"] is True
+    assert summary["held_action_family_output_decision"] == "successor_takes_output_fields_retained"
+    assert summary["held_action_family_field_retention"] == "shared_contract_keep_no_behavior_delta"
+    assert summary["delete_or_stop_output_allowed"] is False
+    assert summary["rename_allowed"] is False
     assert summary["h3_formal_owner_handoff_allowed"] is True
     assert summary["behavior_changed"] is False
     assert summary["formal_holding_decision_override"] is False
@@ -1753,6 +1769,7 @@ def test_h3_formal_owner_handoff_blocks_when_checklist_not_closed(tmp_path, monk
     assert summary["status"] == "blocked"
     assert summary["h3_formal_owner_handoff_allowed"] is False
     assert summary["formal_owner_handoff_applied_count"] == 0
+    assert summary["consumer_migration_applied"] is False
     assert "insufficient_valid_plan_cache_samples" in summary["open_items"] or summary["open_items"]
 
 

@@ -983,9 +983,9 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert out["ready_for_formal_deletion"] is False
     assert "ranked_symbols_is_heavier_than_selection_scores_raw" in out["soft_warnings"]
     blocking_review = out["ranked_symbols_blocking_review"]
-    assert blocking_review["status"] == "blocked_readonly_shadow_only"
+    assert blocking_review["status"] == "formal_owner_handoff_applied_keep_field_for_trace"
     assert blocking_review["deletion_allowed"] is False
-    assert blocking_review["bounded_transfer_review_allowed"] is False
+    assert blocking_review["bounded_transfer_review_allowed"] is True
     assert blocking_review["formal_behavior_apply_allowed"] is False
     assert "selection_scores_raw_zero_behavior_cleanup_completed" in blocking_review[
         "required_preconditions_before_next_review"
@@ -1004,25 +1004,29 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     recheck = blocking_review["readonly_precondition_recheck"]
     assert recheck["status"] == "checked"
     assert recheck["effective_scores_closure_visible"] is False
-    assert recheck["precondition_recheck_result"] == "pending_or_missing_keep_blocked"
-    assert recheck["ranked_symbols_status_after_recheck"] == "blocked_readonly_shadow_only"
+    assert recheck["precondition_recheck_result"] == "pending_or_missing_keep_field"
+    assert recheck["ranked_symbols_status_after_recheck"] == (
+        "formal_owner_handoff_applied_keep_field_for_trace"
+    )
     assert recheck["effective_scores_review_closure"]["manual_review_acknowledged"] is False
     assert recheck["deletion_allowed_after_precondition_recheck"] is False
-    assert recheck["next_required_action"] == "keep_ranked_symbols_readonly_blocked"
+    assert recheck["next_required_action"] == "cleanup_remaining_ranked_symbols_consumers_before_field_deletion"
     closure_readout = blocking_review["readonly_closure_readout"]
     assert closure_readout["status"] == "pending_readonly_closure_keep_blocked"
     assert closure_readout["effective_scores_closure_visible"] is False
     assert closure_readout["candidate_order_integrity_complete"] is True
     assert closure_readout["readonly_evidence_complete"] is True
-    assert closure_readout["ranked_symbols_final_status"] == "blocked_readonly_shadow_only"
+    assert closure_readout["ranked_symbols_final_status"] == (
+        "formal_owner_handoff_applied_keep_field_for_trace"
+    )
     assert closure_readout["deletion_allowed_after_readonly_closure"] is False
-    assert closure_readout["bounded_transfer_review_allowed_after_readonly_closure"] is False
+    assert closure_readout["bounded_transfer_review_allowed_after_readonly_closure"] is True
     assert closure_readout["formal_behavior_apply_allowed_after_readonly_closure"] is False
     assert closure_readout["rl_mainline_burden_reduction_done"] is False
-    assert closure_readout["next_allowed_work"] == "keep_ranked_symbols_readonly_precondition_recheck"
+    assert closure_readout["next_allowed_work"] == "keep_ranked_symbols_field_retained_until_consumer_cleanup"
     assert "ranked_symbols_deletion_allowed" in closure_readout["must_not_read_as"]
     integrity = blocking_review["candidate_order_integrity_review"]
-    assert integrity["status"] == "complete_readonly_integrity_not_deletion"
+    assert integrity["status"] == "complete_owner_handoff_integrity_not_deletion"
     assert integrity["scope"] == "ranked_symbols_candidate_order_only"
     assert integrity["expected_replacement_order"] == "effective_scores_then_selection_scores_raw_then_symbol"
     assert integrity["replacement_order_matched_count"] == integrity["traders_with_summary"]
@@ -1035,9 +1039,9 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert integrity["candidate_pool_empty_guard_present"] is True
     assert integrity["no_active_symbols_for_rl_serving_status"] == "not_observed_worse"
     assert integrity["deletion_allowed_after_integrity_complete"] is False
-    assert integrity["bounded_transfer_review_allowed_after_integrity_complete"] is False
+    assert integrity["bounded_transfer_review_allowed_after_integrity_complete"] is True
     assert integrity["formal_behavior_apply_allowed_after_integrity_complete"] is False
-    assert integrity["next_required_action"] == "keep_ranked_symbols_readonly_blocked"
+    assert integrity["next_required_action"] == "cleanup_remaining_ranked_symbols_consumers_before_field_deletion"
     completeness = blocking_review["readonly_evidence_completeness_review"]
     assert completeness["status"] == "complete_readonly_blocking_evidence"
     assert completeness["effective_scores_review_closure_status"] == (
@@ -1048,7 +1052,7 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert completeness["forbidden_actions_complete"] is True
     assert completeness["deletion_allowed_after_evidence_complete"] is False
     safety = blocking_review["final_safety_contract"]
-    assert safety["status"] == "closed_readonly_blocking_contract"
+    assert safety["status"] == "closed_owner_handoff_keep_field_contract"
     assert safety["evidence_complete_does_not_unlock_deletion"] is True
     assert safety["deletion_allowed"] is False
     assert "projection_unstable_under_deterministic_shadow_order" in safety["stop_conditions"]
@@ -1140,31 +1144,35 @@ def test_generate_rl_step_c_system_review_reads_effective_scores_ack_for_ranked_
     assert closure_precondition["deletion_allowed_after_closure"] is False
     recheck = blocking_review["readonly_precondition_recheck"]
     assert recheck["effective_scores_closure_visible"] is True
-    assert recheck["precondition_recheck_result"] == "closed_not_deletion_keep_blocked"
-    assert recheck["ranked_symbols_status_after_recheck"] == "blocked_readonly_shadow_only"
+    assert recheck["precondition_recheck_result"] == "closed_not_deletion_owner_handoff_applied_keep_field"
+    assert recheck["ranked_symbols_status_after_recheck"] == (
+        "formal_owner_handoff_applied_keep_field_for_trace"
+    )
     assert recheck["effective_scores_review_closure"]["status"] == "closed_not_deletion"
     assert recheck["effective_scores_review_closure"]["manual_review_acknowledged"] is True
     assert recheck["deletion_allowed_after_precondition_recheck"] is False
-    assert recheck["bounded_transfer_review_allowed_after_precondition_recheck"] is False
+    assert recheck["bounded_transfer_review_allowed_after_precondition_recheck"] is True
     assert recheck["formal_behavior_apply_allowed_after_precondition_recheck"] is False
-    assert recheck["next_required_action"] == "keep_ranked_symbols_readonly_blocked"
-    assert "仍只允许只读前置复核" in recheck["headline"]
+    assert recheck["next_required_action"] == "cleanup_remaining_ranked_symbols_consumers_before_field_deletion"
+    assert "字段仍不可删除" in recheck["headline"]
     closure_readout = blocking_review["readonly_closure_readout"]
     assert closure_readout["status"] == "complete_readonly_closure_keep_blocked"
     assert closure_readout["effective_scores_closure_visible"] is True
     assert closure_readout["candidate_order_integrity_complete"] is True
     assert closure_readout["readonly_evidence_complete"] is True
-    assert closure_readout["ranked_symbols_final_status"] == "blocked_readonly_shadow_only"
+    assert closure_readout["ranked_symbols_final_status"] == (
+        "formal_owner_handoff_applied_keep_field_for_trace"
+    )
     assert closure_readout["deletion_allowed_after_readonly_closure"] is False
-    assert closure_readout["bounded_transfer_review_allowed_after_readonly_closure"] is False
+    assert closure_readout["bounded_transfer_review_allowed_after_readonly_closure"] is True
     assert closure_readout["formal_behavior_apply_allowed_after_readonly_closure"] is False
     assert closure_readout["rl_mainline_burden_reduction_done"] is False
-    assert closure_readout["next_allowed_work"] == "stop_current_readonly_closure_no_deletion"
+    assert closure_readout["next_allowed_work"] == "remaining_consumer_cleanup_before_ranked_symbols_field_deletion"
     assert "rl_mainline_released" in closure_readout["must_not_read_as"]
     completeness = blocking_review["readonly_evidence_completeness_review"]
     assert completeness["effective_scores_review_closure_status"] == "closed_not_deletion"
     assert blocking_review["deletion_allowed"] is False
-    assert blocking_review["bounded_transfer_review_allowed"] is False
+    assert blocking_review["bounded_transfer_review_allowed"] is True
     assert blocking_review["formal_behavior_apply_allowed"] is False
     assert out["ready_for_formal_deletion"] is False
     assert out["formal_behavior_apply_allowed"] is False

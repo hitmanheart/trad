@@ -19,6 +19,7 @@ from zservices.training.rl_serving_runtime import (
     build_ranked_symbols_shadow_summary,
     build_selection_scores_raw_shadow_summary,
     derive_effective_scores_rank_based_candidate_scores,
+    derive_ranked_symbols_candidate_order,
     sanitize_portfolio_context_for_rl,
 )
 
@@ -35,6 +36,7 @@ _TARGET_POSITION_SIGNAL_SEMANTIC = "stable_signal_field_from_rl_intent_pre_posit
 _TARGET_POSITION_SIGNAL_ROLE = "compat_signal_field_pre_sizing_not_final_capital_decision"
 _TRADER_INTENDED_TARGET_POSITION_SEMANTIC = "rl_raw_intent"
 _TRADER_INTENDED_TARGET_POSITION_ROLE = "rl_raw_intent_for_position_sizing"
+_ACTION_HINT_RUNTIME_ROLE = "runtime_row_hint_for_signal_action_mapping_not_final_order_decision"
 
 
 def _build_empty_learned_fields_summary() -> dict[str, Any]:
@@ -116,6 +118,11 @@ def _apply_effective_scores_rank_based_formal_wiring(
         row["raw_strength"] = float(score)
         row["effective_selection_score"] = float(score)
         row["effective_selection_score_source"] = "rank_based_effective_score_v1"
+        row["effective_scores_strength_consumer_source"] = "effective_scores_rank_based_strength_fields_only"
+        row["effective_scores_strength_consumer_status"] = "rank_based_strength_fields_applied"
+        row["strength_explanation_owner"] = "effective_scores_rank_based_strength_supplier"
+        row["strength_explanation_owner_status"] = "successor_takes_output_fields_retained"
+        row["strength_explanation_source"] = "rank_based_effective_score_v1"
         applied_symbols.append(str(symbol))
     return {
         "status": "applied_formal_wiring" if applied_symbols else "no_matching_formal_signals",
@@ -129,6 +136,17 @@ def _apply_effective_scores_rank_based_formal_wiring(
             "team_behavior_confidence",
             "team_behavior_strength",
         ],
+        "consumer_read_fields": [
+            "effective_scores_strength_consumer_source",
+            "effective_scores_strength_consumer_status",
+        ],
+        "owner_read_fields": [
+            "strength_explanation_owner",
+            "strength_explanation_owner_status",
+            "strength_explanation_source",
+        ],
+        "consumer_migration_scope": "strength_explanation_fields_only",
+        "field_owner_migration": "confidence_raw_strength_effective_selection_score_successor_takes_output_fields_retained",
         "applied_symbols": list(applied_symbols),
         "applied_symbol_count": int(len(applied_symbols)),
         "kept_unchanged": [
@@ -168,11 +186,23 @@ def build_trader_signals_from_rl_serving(
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
     original_selection_scores_raw = dict(selection_scores_raw or {})
+    original_ranked_symbols = list(ranked_symbols or [])
+    shadow_field = _resolve_readonly_candidate_shadow_field(cfg)
+    ranked_symbols_candidate_order = (
+        derive_ranked_symbols_candidate_order(
+            effective_scores=dict(effective_scores or {}),
+            selection_scores_raw=dict(original_selection_scores_raw),
+            symbol_to_df=dict(symbol_to_df or {}),
+        )
+        if shadow_field == "ranked_symbols"
+        else list(original_ranked_symbols)
+    )
+    ranked_symbols_formal_owner_handoff_applied = bool(shadow_field == "ranked_symbols")
     runtime_selection_scores_raw: dict[str, float] = {}
     result = predict_trader_rl_target_rows(
         trader_type=str(trader_type),
         as_of_date=str(as_of_date),
-        ranked_symbols=list(ranked_symbols or []),
+        ranked_symbols=list(ranked_symbols_candidate_order),
         effective_scores=dict(effective_scores or {}),
         selection_scores_raw=dict(runtime_selection_scores_raw),
         symbol_to_df=dict(symbol_to_df or {}),
@@ -180,7 +210,6 @@ def build_trader_signals_from_rl_serving(
         owned_symbol_positions=dict(owned_symbol_positions or {}),
         registry_path=str(getattr(cfg, "trader_rl_serving_registry_path", "runtime_data/trader_rl_incumbent_registry.json")),
     )
-    shadow_field = _resolve_readonly_candidate_shadow_field(cfg)
     rows = list(result.get("rows") or [])
     diag = dict(result.get("diagnostics") or {})
     training_run_id = str(diag.get("training_run_id") or "").strip()
@@ -304,6 +333,35 @@ def build_trader_signals_from_rl_serving(
             "zero_behavior_cleaned_input_fields": ["selection_scores_raw"],
             "selection_scores_raw_runtime_input_symbol_count": int(len(runtime_selection_scores_raw)),
             "selection_scores_raw_output_preserved_symbol_count": int(len(original_selection_scores_raw)),
+            "ranked_symbols_candidate_order_owner": (
+                "deterministic_candidate_order_successor"
+                if ranked_symbols_formal_owner_handoff_applied
+                else "rl_serving_formal_runtime_input"
+            ),
+            "ranked_symbols_candidate_order_owner_status": (
+                "formal_owner_handoff_applied_zero_behavior_guarded"
+                if ranked_symbols_formal_owner_handoff_applied
+                else "formal_runtime_input_retained_shadow_only_not_owner_handoff"
+            ),
+            "ranked_symbols_formal_owner_handoff_applied": bool(ranked_symbols_formal_owner_handoff_applied),
+            "ranked_symbols_successor_order_source": (
+                "effective_scores_then_selection_scores_raw_then_symbol"
+                if ranked_symbols_formal_owner_handoff_applied
+                else ""
+            ),
+            "ranked_symbols_original_runtime_input_symbol_count": int(len(original_ranked_symbols)),
+            "ranked_symbols_runtime_input_symbol_count": int(len(list(ranked_symbols_candidate_order))),
+            "target_position_action_hint_shared_signal_contract": {
+                "status": "shared_signal_contract_not_rl_only_output",
+                "target_position_semantic": _TARGET_POSITION_SIGNAL_SEMANTIC,
+                "target_position_role": _TARGET_POSITION_SIGNAL_ROLE,
+                "trader_intended_target_position_semantic": _TRADER_INTENDED_TARGET_POSITION_SEMANTIC,
+                "trader_intended_target_position_role": _TRADER_INTENDED_TARGET_POSITION_ROLE,
+                "action_hint_runtime_role": _ACTION_HINT_RUNTIME_ROLE,
+                "signal_action_role": "stable_signal_action_mapped_from_runtime_action_hint",
+                "delete_or_rename_allowed_now": False,
+                "formal_behavior_change_allowed": False,
+            },
         }
     )
     shadow_summary: dict[str, Any] | None = None
@@ -320,7 +378,7 @@ def build_trader_signals_from_rl_serving(
         shadow_summary = shadow_builder(
             trader_type=str(trader_type),
             as_of_date=str(as_of_date),
-            ranked_symbols=list(ranked_symbols or []),
+            ranked_symbols=list(original_ranked_symbols),
             effective_scores=dict(effective_scores or {}),
             selection_scores_raw=dict(runtime_selection_scores_raw),
             symbol_to_df=dict(symbol_to_df or {}),

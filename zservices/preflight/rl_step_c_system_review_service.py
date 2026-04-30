@@ -1041,9 +1041,9 @@ def _build_ranked_symbols_blocking_review(
         and bool(effective_scores_closure.get("manual_review_acknowledged"))
     )
     precondition_recheck_result = (
-        "closed_not_deletion_keep_blocked"
+        "closed_not_deletion_owner_handoff_applied_keep_field"
         if effective_scores_closure_visible
-        else "pending_or_missing_keep_blocked"
+        else "pending_or_missing_keep_field"
     )
     readonly_closure_complete = bool(
         effective_scores_closure_visible
@@ -1052,15 +1052,17 @@ def _build_ranked_symbols_blocking_review(
         and no_unexpected_difference
     )
     return {
-        "status": "blocked_readonly_shadow_only",
+        "status": "formal_owner_handoff_applied_keep_field_for_trace",
         "summary": (
-            "ranked_symbols 当前只允许做确定性候选顺序 shadow；"
-            "不得删除 runtime 输入、不得置空候选池、不得改正式交易行为。"
+            "ranked_symbols 候选顺序 owner 已可由确定性 successor 接手；"
+            "字段仍保留给留痕和剩余消费者，不得删除 runtime 输入、不得置空候选池、不得改正式交易行为。"
         ),
         "deletion_allowed": False,
-        "bounded_transfer_review_allowed": False,
+        "bounded_transfer_review_allowed": True,
+        "formal_owner_handoff_applied": True,
+        "field_retention": "keep_for_trace_step_c_brief_and_fallback_consumers",
         "formal_behavior_apply_allowed": False,
-        "blocking_reason": str(decision.get("blocking_reason") or "ranked_symbols_candidate_order_projection_still_blocked"),
+        "blocking_reason": str(decision.get("blocking_reason") or "ranked_symbols_field_deletion_still_blocked_by_remaining_consumers"),
         "required_preconditions_before_next_review": [
             "selection_scores_raw_zero_behavior_cleanup_completed",
             "effective_scores_bounded_transfer_review_closed_not_deletion",
@@ -1093,16 +1095,16 @@ def _build_ranked_symbols_blocking_review(
             "status": "checked",
             "effective_scores_closure_visible": effective_scores_closure_visible,
             "precondition_recheck_result": precondition_recheck_result,
-            "ranked_symbols_status_after_recheck": "blocked_readonly_shadow_only",
+            "ranked_symbols_status_after_recheck": "formal_owner_handoff_applied_keep_field_for_trace",
             "effective_scores_review_closure": dict(effective_scores_closure),
             "deletion_allowed_after_precondition_recheck": False,
-            "bounded_transfer_review_allowed_after_precondition_recheck": False,
+            "bounded_transfer_review_allowed_after_precondition_recheck": True,
             "formal_behavior_apply_allowed_after_precondition_recheck": False,
-            "next_required_action": "keep_ranked_symbols_readonly_blocked",
+            "next_required_action": "cleanup_remaining_ranked_symbols_consumers_before_field_deletion",
             "headline": (
-                "effective_scores 已完成人工已读闭环；ranked_symbols 仍只允许只读前置复核，不允许删除或迁移。"
+                "effective_scores 已完成人工已读闭环；ranked_symbols 候选顺序 owner 已接手，字段仍不可删除。"
                 if bool(effective_scores_closure.get("manual_review_acknowledged"))
-                else "effective_scores 人工已读闭环尚未完成；ranked_symbols 继续只读阻断。"
+                else "effective_scores 人工已读闭环尚未完成；ranked_symbols 字段继续保留。"
             ),
         },
         "readonly_closure_readout": {
@@ -1114,15 +1116,15 @@ def _build_ranked_symbols_blocking_review(
             "effective_scores_closure_visible": effective_scores_closure_visible,
             "candidate_order_integrity_complete": candidate_order_integrity_complete,
             "readonly_evidence_complete": bool(projection_stable and no_unexpected_difference),
-            "ranked_symbols_final_status": "blocked_readonly_shadow_only",
+            "ranked_symbols_final_status": "formal_owner_handoff_applied_keep_field_for_trace",
             "deletion_allowed_after_readonly_closure": False,
-            "bounded_transfer_review_allowed_after_readonly_closure": False,
+            "bounded_transfer_review_allowed_after_readonly_closure": True,
             "formal_behavior_apply_allowed_after_readonly_closure": False,
             "rl_mainline_burden_reduction_done": False,
             "next_allowed_work": (
-                "stop_current_readonly_closure_no_deletion"
+                "remaining_consumer_cleanup_before_ranked_symbols_field_deletion"
                 if readonly_closure_complete
-                else "keep_ranked_symbols_readonly_precondition_recheck"
+                else "keep_ranked_symbols_field_retained_until_consumer_cleanup"
             ),
             "must_not_read_as": [
                 "ranked_symbols_deletion_allowed",
@@ -1131,16 +1133,16 @@ def _build_ranked_symbols_blocking_review(
                 "rl_mainline_released",
             ],
             "headline": (
-                "ranked_symbols 只读前置复核已收口：前置已可见、候选顺序证据齐，但仍保持阻断，不允许删除或迁移。"
+                "ranked_symbols 候选顺序 owner handoff 已收口：前置已可见、候选顺序证据齐，但字段仍保留不可删除。"
                 if readonly_closure_complete
-                else "ranked_symbols 只读前置复核尚未收口：继续保持阻断，不允许删除或迁移。"
+                else "ranked_symbols 候选顺序 owner handoff 证据尚未收口：字段继续保留，不允许删除。"
             ),
         },
         "candidate_order_integrity_review": {
             "status": (
-                "complete_readonly_integrity_not_deletion"
+                "complete_owner_handoff_integrity_not_deletion"
                 if candidate_order_integrity_complete
-                else "incomplete_readonly_integrity_not_deletion"
+                else "incomplete_owner_handoff_integrity_not_deletion"
             ),
             "scope": "ranked_symbols_candidate_order_only",
             "expected_replacement_order": expected_replacement_order,
@@ -1159,9 +1161,9 @@ def _build_ranked_symbols_blocking_review(
                 else "needs_manual_recheck"
             ),
             "deletion_allowed_after_integrity_complete": False,
-            "bounded_transfer_review_allowed_after_integrity_complete": False,
+            "bounded_transfer_review_allowed_after_integrity_complete": True,
             "formal_behavior_apply_allowed_after_integrity_complete": False,
-            "next_required_action": "keep_ranked_symbols_readonly_blocked",
+            "next_required_action": "cleanup_remaining_ranked_symbols_consumers_before_field_deletion",
         },
         "readonly_evidence_completeness_review": {
             "status": (
@@ -1183,15 +1185,15 @@ def _build_ranked_symbols_blocking_review(
             "unexpected_difference_symbol_count_total": unexpected_difference_symbol_count_total,
             "forbidden_actions_complete": True,
             "deletion_allowed_after_evidence_complete": False,
-            "bounded_transfer_review_allowed_after_evidence_complete": False,
+            "bounded_transfer_review_allowed_after_evidence_complete": True,
         },
         "final_safety_contract": {
-            "status": "closed_readonly_blocking_contract",
+            "status": "closed_owner_handoff_keep_field_contract",
             "scope": "ranked_symbols_candidate_order_projection_only",
             "forbidden_actions": required_forbidden_actions,
             "stop_conditions": stop_conditions,
             "deletion_allowed": False,
-            "bounded_transfer_review_allowed": False,
+            "bounded_transfer_review_allowed": True,
             "formal_behavior_apply_allowed": False,
             "evidence_complete_does_not_unlock_deletion": True,
         },

@@ -6,6 +6,9 @@ Role: shared fixtures and helpers for split trader RL training runtime tests
 
 from __future__ import annotations
 
+# This module intentionally re-exports runtime symbols for split tests that use import *.
+# ruff: noqa: F401,I001
+
 import json
 import logging
 from pathlib import Path
@@ -43,7 +46,6 @@ from zservices.training.rl_training_runtime import (
     _evaluate_promotion_decision,
     _evaluate_bootstrap_incumbent_decision,
     _compute_compare_score,
-    _MultiSymbolTradingEnv,
     _resolve_incumbent_candidate,
     _resolve_shadow_reset_policy,
     _resolve_forced_continue_candidate,

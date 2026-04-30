@@ -498,6 +498,8 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
         if allowed:
             row_out["held_main_decision_owner"] = "h3_independent_override"
             row_out["held_main_decision_source"] = "h3_formal_owner_handoff_no_behavior_delta"
+            row_out["held_action_family_output_decision"] = "successor_takes_output_fields_retained"
+            row_out["held_action_family_field_retention"] = "shared_contract_keep_no_behavior_delta"
             row_out["h3_held_main_decision"] = {
                 "stage": "h3_formal_owner_handoff",
                 "mode": "no_behavior_delta_owner_handoff",
@@ -507,9 +509,13 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 "formal_owner_handoff_applied": True,
                 "formal_behavior_delta_allowed": False,
                 "behavior_changed": False,
+                "output_decision": "successor_takes_output",
+                "field_retention": "shared_contract_keep_no_behavior_delta",
                 "manual_recovery_policy": "user_manual_project_backup_restore",
                 "source_refs": dict(runtime_summary.get("source_refs") or {}),
             }
+            row_out["held_action_family_consumer_source"] = "h3_held_main_decision"
+            row_out["held_action_family_consumer_action"] = held_action
             applied_count += 1
         attached_rows.append(row_out)
 
@@ -523,6 +529,16 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
         "formal_behavior_delta_allowed": False,
         "held_signal_count": int(held_signal_count),
         "formal_owner_handoff_applied_count": int(applied_count),
+        "consumer_migration_source": "h3_held_main_decision" if allowed and applied_count > 0 else "",
+        "consumer_migration_applied": bool(allowed and applied_count > 0),
+        "held_action_family_output_decision": (
+            "successor_takes_output_fields_retained" if allowed and applied_count > 0 else "not_applied"
+        ),
+        "held_action_family_field_retention": (
+            "shared_contract_keep_no_behavior_delta" if allowed and applied_count > 0 else "not_applied"
+        ),
+        "delete_or_stop_output_allowed": False,
+        "rename_allowed": False,
         "checklist_status": str(runtime_summary.get("checklist_status") or ""),
         "all_required_items_closed": bool(runtime_summary.get("all_required_items_closed")),
         "closed_item_count": int(runtime_summary.get("closed_item_count") or 0),

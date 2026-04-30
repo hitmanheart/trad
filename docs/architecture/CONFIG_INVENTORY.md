@@ -13,7 +13,7 @@
 ## 1）盘点范围与方法
 
 - 本次盘点对象：
-  - `config/` 下当前共 `37` 个源码/配置文件
+- `config/` 下当前共 `36` 个源码/配置文件
   - 不包含 `__pycache__/` 下 `24` 个 `.pyc` 缓存文件
 - 本次证据来源：
   - 代码检索：`config.unified_config_v2`、`training_schedule.json`、`trading_policy_config.json`、`path_manager.py`、`data_download_config.py` 等关键词
@@ -48,7 +48,7 @@
 | `config/unified_config_v2.py` | 统一配置正式入口 | 全项目大量 import，当前配置主链核心 | 强保留；未来只做内部拆责，不改外部入口 |
 | `config/system/trading_policy_config.json` | 交易政策正式配置 | `trading_policy_service`、计划生成、UI/审计服务使用 | 强保留；影响交易计划读板与风险约束 |
 
-## 4）B 类：正式专项配置 / 系统活跃支线（21）
+## 4）B 类：正式专项配置 / 系统活跃支线（20）
 
 | 路径 | 当前角色 | 主要消费者证据 | 治理动作 |
 |---|---|---|---|
@@ -68,7 +68,6 @@
 | `config/prompts/cloud_review_reasoning_v1.json` | 云审查 prompt 配置 | `cloud_review_payload_service` 与对应工具/测试使用 | 保留；属于外部 AI 支线正式配置 |
 | `config/time_window_config.json` | 时间窗口 JSON 配置 | `time_window_config.py` 默认从该路径读写，`calculate_date_range/get_lookback_years` 当前仍有消费者 | 保留；它不是孤立文件，而是时间窗口管理器的默认载体 |
 | `config/time_window_config.py` | 时间窗口代码配置 | `fund_behavior_analyzer`、`unified_data_manager` 等使用 | 保留；未来若收口，优先保留模块名不变 |
-| `config/training_performance_config.json` | 训练性能专项配置 | `safe_parallel_feature_calculator.py`、`training_data_cache.py` 使用 | 保留；归入训练专项配置 |
 | `config/system/evolution_enhancement_config.yaml` | 进化增强专项配置 | 被 `unified_config_v2` merge，并有 typed getter/validator | 保留；后续不单独散落默认值 |
 | `config/system/paper_auto_evolution_config.json` | paper 自动演进配置 | `paper_auto_evolution_service.py` 使用 | 保留；属于 paper 支线正式配置 |
 | `config/system/paper_feedback_gate_config.json` | paper 反馈门禁配置 | `paper_trading_feedback_service.py` 使用 | 保留；属于 paper 支线正式配置 |

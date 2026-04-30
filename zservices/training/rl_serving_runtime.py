@@ -216,6 +216,19 @@ def _derive_ranked_symbols_shadow_order(
     return [str(sym) for *_prefix, sym in decorated]
 
 
+def derive_ranked_symbols_candidate_order(
+    *,
+    effective_scores: dict[str, float] | None,
+    selection_scores_raw: dict[str, float] | None,
+    symbol_to_df: dict[str, Any] | None,
+) -> list[str]:
+    return _derive_ranked_symbols_shadow_order(
+        effective_scores=dict(effective_scores or {}),
+        selection_scores_raw=dict(selection_scores_raw or {}),
+        symbol_to_df=dict(symbol_to_df or {}),
+    )
+
+
 def _derive_rank_based_effective_scores(*, ranked_symbols: list[str] | None) -> dict[str, float]:
     unique_symbols: list[str] = []
     seen: set[str] = set()

@@ -7,6 +7,11 @@ from __future__ import annotations
 
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
+from zservices.training.rl_training_runtime import (
+    _SEAT_ENV_FAMILY_ID,
+    _instantiate_training_env_from_factory_config,
+)
+from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
 
 
 def test_normalize_reward_mode_defaults_to_formal_and_rejects_unknown() -> None:
@@ -31,6 +36,26 @@ def test_resolve_vector_env_runtime_config_defaults_to_disabled() -> None:
     assert cfg["backend_effective"] == "disabled"
     assert cfg["num_envs_effective"] == 1
     assert cfg["mode"] == "disabled"
+
+
+def test_normalize_env_family_defaults_to_seat_and_rejects_unknown() -> None:
+    assert _normalize_env_family_id("") == _SEAT_ENV_FAMILY_ID
+    assert _normalize_env_family_id(None) == _SEAT_ENV_FAMILY_ID
+    assert _normalize_env_family_id("default") == _SEAT_ENV_FAMILY_ID
+    assert _normalize_env_family_id("seat") == _SEAT_ENV_FAMILY_ID
+    assert _normalize_env_family_id("single_symbol_episode_v1") == "single_symbol_episode_v1"
+    with pytest.raises(ValueError, match="unsupported_env_family"):
+        _normalize_env_family_id("mystery_env")
+
+
+def test_training_env_factory_retires_legacy_single_symbol_env_family() -> None:
+    with pytest.raises(ValueError, match="legacy_training_env_family_retired:single_symbol_episode_v1"):
+        _instantiate_training_env_from_factory_config(
+            {
+                "env_family": "single_symbol_episode_v1",
+                "kwargs": {},
+            }
+        )
 
 
 def test_resolve_vector_env_runtime_config_enables_dummy_for_seat_env() -> None:
@@ -175,7 +200,7 @@ def test_build_market_env_preflight_summary_reads_formal_daily_facts(monkeypatch
     }
 
     monkeypatch.setattr(
-        "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
+        "zservices.training.rl_training_runtime_market_env.resolve_active_market_env_model_context",
         lambda: {
             "status": "ready",
             "model_version_id": "market_env_v_test",
@@ -184,7 +209,7 @@ def test_build_market_env_preflight_summary_reads_formal_daily_facts(monkeypatch
         },
     )
     monkeypatch.setattr(
-        "zservices.market_env.daily_facts_runtime.load_market_env_daily_facts_frame",
+        "zservices.training.rl_training_runtime_market_env.load_market_env_daily_facts_frame",
         lambda **kwargs: (
             pd.DataFrame({"x": [1.0]}),
             {
@@ -315,8 +340,8 @@ def test_build_eval_compare_summary_marks_degraded_when_cost_or_action_diagnosti
     assert "turnover_cost_ratio_missing_from_cost_diagnostics" in list(out.get("errors") or [])
     assert "cost_diagnostics_status=degraded" in list(out.get("notes") or [])
     diag = out.get("diagnostics_state") if isinstance(out.get("diagnostics_state"), dict) else {}
-    assert str(((diag.get("cost_diagnostics") or {}).get("status") or "")) == "degraded"
-    assert str(((diag.get("action_diagnostics") or {}).get("status") or "")) == "degraded"
+    assert str((diag.get("cost_diagnostics") or {}).get("status") or "") == "degraded"
+    assert str((diag.get("action_diagnostics") or {}).get("status") or "") == "degraded"
 
 
 def test_evaluate_promotion_decision_blocks_initial_promotion_when_compare_summary_not_ready() -> None:
