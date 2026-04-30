@@ -250,8 +250,8 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "人工研究入口" in readme
     assert "硬拒绝 `single_symbol_episode_v1`" in readme
     assert "legacy_env_family_not_allowed_for_formal_schedule" in contracts
-    assert "trader_stable_legacy_env.py" in readme
-    assert "trader_stable_legacy_env.py" in contracts
+    assert "正式 runtime 当前不再引用旧单标的 Env" in readme
+    assert "正式 runtime 当前不再引用旧单标的 Env" in contracts
     assert "不再导出 `EvolutionManager`" in readme
     assert "停止导出 `EvolutionManager`" in contracts
     assert "历史随机演化训练壳已物理删除" in readme

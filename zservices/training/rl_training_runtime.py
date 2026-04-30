@@ -69,6 +69,9 @@ from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dic
 from share.utils.tradability_checks import check_tradability_from_snapshot
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from strategies.ai_traders.trader_stable_observation import (
+    FUNDAMENTAL_FEATURE_NAMES,
+    PORTFOLIO_FEATURE_NAMES,
+    build_portfolio_observation_features,
     build_symbol_market_observation_view,
     build_symbol_price_date_fast_view,
 )
@@ -2319,59 +2322,6 @@ def _try_predict_action_probs_for_slot(
     return _try_predict_action_probs(model=model, obs=obs)
 
 
-def _build_latest_shadow_observation(
-    *,
-    df: pd.DataFrame,
-    window_size: int,
-    initial_balance: float,
-    trader_id: str,
-    risk_params_override: dict[str, Any] | None,
-    disable_dynamic_risk_scaling: bool,
-    enable_fundamental: bool,
-    enable_sector_features: bool,
-    enable_sector_weak_moneyflow_features: bool = False,
-    enable_cyq_features: bool,
-    enable_market_env_features: bool,
-    enable_market_env_probe_features: bool,
-    enable_stock_behavior_features: bool,
-    fundamental_analyzer: Any | None,
-    state_standardization_mode: str,
-) -> tuple[np.ndarray | None, dict[str, float]]:
-    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
-
-    env = _instantiate_with_supported_kwargs(
-        TradingEnv,
-        data=df,
-        window_size=int(window_size),
-        initial_balance=float(initial_balance),
-        trader_id=str(trader_id),
-        risk_manager=None,
-        enable_dynamic_risk_scaling=not bool(disable_dynamic_risk_scaling),
-        enable_fundamental=bool(enable_fundamental),
-        enable_sector_features=bool(enable_sector_features),
-        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-        enable_cyq_features=bool(enable_cyq_features),
-        enable_market_env_features=bool(enable_market_env_features),
-        enable_market_env_probe_features=bool(enable_market_env_probe_features),
-        enable_stock_behavior_features=bool(enable_stock_behavior_features),
-        fundamental_analyzer=fundamental_analyzer if bool(enable_fundamental) else None,
-        state_standardization_mode=str(state_standardization_mode or "window"),
-    )
-    if isinstance(risk_params_override, dict) and risk_params_override:
-        try:
-            env.risk_params.update(dict(risk_params_override))
-        except Exception:
-            pass
-    env.reset(seed=0)
-    try:
-        latest_start = max(0, int(len(env.data)) - int(env.window_size))
-        env.current_step = int(latest_start)
-        obs = np.asarray(env._get_state(), dtype=np.float32)
-    except Exception:
-        return None, {}
-    return obs, dict(_extract_runtime_risk_meta_from_env(env))
-
-
 def _build_latest_seat_shadow_observation(
     *,
     symbol_to_df: dict[str, pd.DataFrame],
@@ -2654,6 +2604,111 @@ def _build_learning_fields_shadow_artifact(
     }
 
 
+class _SeatSymbolRuntimeView:
+    """Seat-native per-symbol view used by _SeatPortfolioEnv."""
+
+    def __init__(
+        self,
+        *,
+        symbol: str,
+        data: pd.DataFrame,
+        window_size: int,
+        enable_fundamental: bool,
+        fundamental_analyzer: Any | None,
+    ) -> None:
+        self.symbol = str(symbol)
+        self.data = data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame()
+        self.window_size = int(window_size)
+        self.enable_fundamental = bool(enable_fundamental)
+        self.fundamental_analyzer = fundamental_analyzer
+        self.fundamental_features = (
+            list(FUNDAMENTAL_FEATURE_NAMES)
+            if self.enable_fundamental and self.fundamental_analyzer is not None
+            else []
+        )
+        self.risk_manager = None
+        self.risk_params: dict[str, Any] = {}
+        self.risk_manager_runtime_state_status = "unknown"
+        self.risk_manager_runtime_state_error = None
+        self._fundamental_cache: dict[str, tuple[np.ndarray, float]] = {}
+
+    def _get_cached_trade_date(self, row_idx: int) -> pd.Timestamp:
+        data = self.data
+        if "date" in getattr(data, "columns", []):
+            try:
+                idx = max(0, min(int(row_idx), int(len(data.index)) - 1))
+                return pd.Timestamp(data.iloc[idx]["date"])
+            except Exception:
+                return pd.Timestamp.min
+        try:
+            idx = max(0, min(int(row_idx), int(len(data.index)) - 1))
+            return pd.Timestamp(data.index[idx])
+        except Exception:
+            return pd.Timestamp.min
+
+    def _get_fundamental_analysis_for_trade_date(
+        self,
+        trade_date: Any | None = None,
+    ) -> dict[str, Any] | None:
+        if not self.enable_fundamental or self.fundamental_analyzer is None:
+            return None
+        try:
+            if trade_date is not None:
+                return self.fundamental_analyzer.comprehensive_analysis(
+                    self.symbol,
+                    pd.Timestamp(trade_date).strftime("%Y-%m-%d"),
+                )
+            return self.fundamental_analyzer.comprehensive_analysis(self.symbol)
+        except Exception as exc:
+            logger.warning("Seat symbol fundamental analyzer read failed: %s", exc)
+            return None
+
+    def _get_fundamental_features_for_trade_date(
+        self,
+        trade_date: Any | None = None,
+    ) -> np.ndarray:
+        if not self.enable_fundamental:
+            return np.zeros(len(self.fundamental_features), dtype=float)
+        cache_date = "latest"
+        if trade_date is not None:
+            try:
+                cache_date = pd.Timestamp(trade_date).strftime("%Y%m%d")
+            except Exception:
+                cache_date = "latest"
+        cache_key = f"fundamental_{self.symbol}_{cache_date}"
+        now = time.time()
+        cached = self._fundamental_cache.get(cache_key)
+        if cached is not None and now - float(cached[1]) < 300:
+            return np.asarray(cached[0], dtype=float)
+
+        analysis = self._get_fundamental_analysis_for_trade_date(trade_date)
+        if analysis and isinstance(analysis, dict):
+            raw_daily_basic = (
+                analysis.get("raw_daily_basic")
+                if isinstance(analysis.get("raw_daily_basic"), dict)
+                else {}
+            )
+            features = np.asarray(
+                [
+                    float(raw_daily_basic.get("pe") or 0.0),
+                    float(raw_daily_basic.get("pb") or 0.0),
+                    float(raw_daily_basic.get("ps") or 0.0),
+                    float(
+                        analysis.get(
+                            "comprehensive_score",
+                            analysis.get("overall_score", 0.0),
+                        )
+                        or 0.0
+                    ),
+                ],
+                dtype=float,
+            )
+        else:
+            features = np.zeros(len(self.fundamental_features), dtype=float)
+        self._fundamental_cache[cache_key] = (features, now)
+        return features
+
+
 class _SeatPortfolioEnv(gym.Env):
     """席位级多资产训练环境（D1-1 最小版）。"""
 
@@ -2695,11 +2750,6 @@ class _SeatPortfolioEnv(gym.Env):
         if not symbol_to_df:
             raise ValueError("symbol_to_df is empty")
 
-        from strategies.ai_traders.trader_stable import (
-            PORTFOLIO_FEATURE_NAMES,
-            TradingEnv,
-            build_portfolio_observation_features,
-        )
         from strategies.risk.risk_manager import RiskManager
 
         self._portfolio_feature_count = int(len(PORTFOLIO_FEATURE_NAMES))
@@ -2751,7 +2801,6 @@ class _SeatPortfolioEnv(gym.Env):
             fundamental_config=fundamental_config,
         )
 
-        self._trading_env_cls = TradingEnv
         self._env_cache: dict[str, Any] = {}
         self._active_symbols: list[str] = []
         self._balance = float(self._initial_balance)
@@ -3460,26 +3509,12 @@ class _SeatPortfolioEnv(gym.Env):
         stats[ratio_count_key] = int(stats.get(ratio_count_key) or 0) + 1
 
     def _build_symbol_env(self, symbol: str) -> Any:
-        env = _instantiate_with_supported_kwargs(
-            self._trading_env_cls,
+        env = _SeatSymbolRuntimeView(
+            symbol=str(symbol),
             data=self._symbol_to_df[str(symbol)],
             window_size=self._window_size,
-            initial_balance=self._initial_balance,
-            trader_id=self._trader_id,
-            risk_manager=self._risk_manager,
-            enable_dynamic_risk_scaling=not self._disable_dynamic_risk_scaling,
             enable_fundamental=bool(self._enable_fundamental),
-            enable_sector_features=bool(self._enable_sector_features),
-            enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
-            enable_cyq_features=bool(self._enable_cyq_features),
-            enable_market_env_features=bool(self._enable_market_env_features),
-            enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
-            enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
             fundamental_analyzer=self._fundamental_analyzer if self._enable_fundamental else None,
-            reward_mode=self._reward_mode,
-            turnover_penalty_coef=float(self._turnover_penalty_coef),
-            invalid_action_penalty=float(self._invalid_action_penalty),
-            state_standardization_mode=self._state_standardization_mode,
         )
         env = self._refresh_symbol_env_runtime_state(env)
         return self._prepare_symbol_env_fast_views(env)
@@ -9164,7 +9199,7 @@ def run_scheduled_trader_rl_training_job(
                     }
 
                 # Estimate fee impact on profitability (facts-only):
-                # - profitability_mean is per-episode (TradingEnv profitability=(final/initial - 1))
+                # - profitability_mean is per-episode (final/initial - 1)
                 # - fees are aggregated across all episodes; use avg per episode for a comparable scale.
                 # This is an approximation because RL env uses fractional shares; use it as a warning signal.
                 n_ep = max(1, int(eval_episodes))

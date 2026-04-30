@@ -351,12 +351,7 @@ def test_seat_portfolio_env_symbol_block_keeps_legacy_market_state_boundary() ->
     )
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
     symbol_env = env._get_or_create_symbol_env("000001.SZ")
-    symbol_env.current_step = 0
-    symbol_env.balance = float(env._initial_balance)
-    symbol_env.shares_held = 0.0
 
-    legacy_state = np.asarray(symbol_env._get_state(), dtype=np.float32)
-    legacy_market_state = legacy_state[:-env._portfolio_feature_count]
     helper_view = build_symbol_market_observation_view(
         data=df,
         current_step=0,
@@ -373,16 +368,11 @@ def test_seat_portfolio_env_symbol_block_keeps_legacy_market_state_boundary() ->
         cash=float(env._initial_balance),
         total_portfolio_value=float(env._initial_balance),
     )
+    helper_market_state = np.asarray(helper_view["market_state"], dtype=np.float32)
 
     np.testing.assert_allclose(
-        block[: len(legacy_market_state)],
-        legacy_market_state,
-        rtol=1e-6,
-        atol=1e-6,
-    )
-    np.testing.assert_allclose(
-        np.asarray(helper_view["market_state"], dtype=np.float32),
-        legacy_market_state,
+        block[: len(helper_market_state)],
+        helper_market_state,
         rtol=1e-6,
         atol=1e-6,
     )
@@ -448,12 +438,7 @@ def test_symbol_market_observation_view_matches_legacy_probe_and_missing_columns
     )
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
     symbol_env = env._get_or_create_symbol_env("000001.SZ")
-    symbol_env.current_step = 3
-    symbol_env.balance = float(env._initial_balance)
-    symbol_env.shares_held = 0.0
 
-    legacy_state = np.asarray(symbol_env._get_state(), dtype=np.float32)
-    legacy_market_state = legacy_state[:-env._portfolio_feature_count]
     helper_view = build_symbol_market_observation_view(
         data=df,
         current_step=3,
@@ -462,14 +447,22 @@ def test_symbol_market_observation_view_matches_legacy_probe_and_missing_columns
         enable_stock_behavior_features=True,
         state_standardization_mode="window",
     )
+    block = env._build_symbol_block(
+        symbol="000001.SZ",
+        env=symbol_env,
+        current_step=3,
+        cash=float(env._initial_balance),
+        total_portfolio_value=float(env._initial_balance),
+    )
+    helper_market_state = np.asarray(helper_view["market_state"], dtype=np.float32)
 
     np.testing.assert_allclose(
-        np.asarray(helper_view["market_state"], dtype=np.float32),
-        legacy_market_state,
+        block[: len(helper_market_state)],
+        helper_market_state,
         rtol=1e-6,
         atol=1e-6,
     )
-    assert len(helper_view["feature_names"]) == len(legacy_market_state)
+    assert len(helper_view["feature_names"]) == len(helper_market_state)
 
 
 def test_seat_portfolio_build_state_matches_legacy_market_state_full_vector(monkeypatch) -> None:

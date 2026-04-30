@@ -87,6 +87,59 @@ def test_rl_serving_formal_entry_signature_excludes_final_decision_fields() -> N
     assert serving_params.isdisjoint(disallowed_post_processed_fields)
 
 
+def test_live_seat_runtime_state_ignores_terminal_fields_in_owned_positions() -> None:
+    from zservices.training.rl_serving_runtime_observation import build_live_seat_runtime_state
+
+    out = build_live_seat_runtime_state(
+        trader_type="stable",
+        as_of_date="2026-04-03",
+        symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80)},
+        ranked_symbols=["AAA.SZ"],
+        owned_symbol_positions={
+            "AAA.SZ": {
+                "shares_total": 100.0,
+                "sellable_shares": 80.0,
+                "locked_shares_today": 20.0,
+                "avg_cost": 9.0,
+                "posterior_scale": 1.05,
+                "posterior_shrink": 0.9,
+                "position_sizing": {"mode_effective": "bayes_kelly"},
+                "orders": [{"symbol": "AAA.SZ", "action": "sell"}],
+                "scheduled_target_today": 0.0,
+            }
+        },
+        portfolio_context={
+            "seat_state_snapshot": {
+                "seats": {
+                    "stable": {
+                        "deployable_cash": 9000.0,
+                        "reserved_cash": 0.0,
+                        "approved_buying_power": 9000.0,
+                        "committed_capital": 1000.0,
+                    }
+                }
+            }
+        },
+        seat_symbol_count=1,
+    )
+
+    assert out["status"] == "ready"
+    row = out["position_rows"]["AAA.SZ"]
+    assert row == {
+        "symbol": "AAA.SZ",
+        "shares_total": 100.0,
+        "sellable_shares": 80.0,
+        "locked_shares_today": 20.0,
+        "avg_cost": 9.0,
+        "last_price": 10.0,
+        "market_value": 1000.0,
+        "current_position_ratio": 0.1,
+        "has_position": True,
+    }
+    assert out["positions"] == {"AAA.SZ": 100.0}
+    assert out["avg_costs"] == {"AAA.SZ": 9.0}
+
+
 def test_rl_serving_runtime_fail_closed_when_held_symbols_exceed_seat_capacity(monkeypatch) -> None:
     from zservices.training import rl_serving_runtime as mod
 
@@ -707,6 +760,40 @@ def test_rl_serving_runtime_emits_portfolio_context_guard_summary(monkeypatch) -
     assert guard.get("input_keys") == ["market_env_bias", "promotion_evidence", "seat_state_snapshot", "team_gate"]
     assert guard.get("dropped_keys") == ["market_env_bias", "promotion_evidence", "team_gate"]
     assert guard.get("dropped_terminal_like_keys") == ["market_env_bias", "promotion_evidence", "team_gate"]
+
+
+def test_portfolio_context_guard_marks_posterior_and_order_outputs_as_terminal_like() -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    guard = mod.build_portfolio_context_guard_summary(
+        {
+            "seat_state_snapshot": {"seats": {"stable": {}}},
+            "posterior_scale": 1.05,
+            "posterior_shrink": 0.9,
+            "position_sizing": {"mode_effective": "bayes_kelly"},
+            "scheduled_target_today": 0.03,
+            "orders": [{"symbol": "AAA.SZ", "action": "buy"}],
+            "positions": {"AAA.SZ": {"shares": 100}},
+        }
+    )
+
+    assert guard["kept_keys"] == ["seat_state_snapshot"]
+    assert guard["dropped_keys"] == [
+        "orders",
+        "position_sizing",
+        "positions",
+        "posterior_scale",
+        "posterior_shrink",
+        "scheduled_target_today",
+    ]
+    assert guard["dropped_terminal_like_keys"] == [
+        "orders",
+        "position_sizing",
+        "positions",
+        "posterior_scale",
+        "posterior_shrink",
+        "scheduled_target_today",
+    ]
 
 
 def test_selection_scores_raw_shadow_summary_stays_stable_when_predictor_mutates_local_frames(monkeypatch) -> None:

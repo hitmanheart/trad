@@ -9,6 +9,124 @@
 from __future__ import annotations
 
 
+def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+
+    cfg = m.TradingPlanGenerationConfig(
+        total_value_default=10_000.0,
+        max_position_size=0.4,
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    signals = {
+        "000001.SZ": {
+            "target_position": 0.10,
+            "policy_entry_score": 0.9,
+            "confidence": 0.9,
+            "trader_weights": {"trend": 1.0},
+            "owner_trader": "trend",
+            "seat_id": "trend",
+            "reward": 1.23,
+            "observation": {"kept": True},
+            "action_space": ["hold", "buy"],
+            "training_label": "rl_label_kept",
+        }
+    }
+    policy = {
+        "status": "ok",
+        "inputs": {"max_age_days": 21},
+        "evidence": {"window_end_max": "2026-03-02"},
+        "diagnostics": {"ready_for_governed_enforce": True},
+        "decision": {"mode_selected": "bayes_kelly", "reason": "manual_authorized_small_scope"},
+    }
+    calibration = {
+        "inputs": {
+            "bucket_edges": [0.0, 1.0],
+            "window_end_latest": "2026-03-02",
+            "max_age_days": 21,
+        },
+        "results": {
+            "default": {
+                "60": {
+                    "buckets": [
+                        {
+                            "bucket_id": "[0.00,1.00]",
+                            "n_samples": 999,
+                            "expected_net_return_mean": 0.05,
+                            "expected_net_return_p10": 0.03,
+                            "expected_net_return_p90": 0.20,
+                        }
+                    ]
+                }
+            }
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+    posterior = {
+        "inputs": {"max_age_days": 21},
+        "governed": {
+            "window_end_latest": "2026-03-02",
+            "posteriors": {"trend": {"60": {"edge": {"lcb": 0.06}}}},
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+
+    sized_signals, sizing_diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence={"status": "success", "annualized_volatility_by_symbol": {"000001.SZ": 0.3}},
+        mode_requested="auto",
+        apply_mode_requested="enforce",
+        calibration_evidence=calibration,
+        posterior_evidence=posterior,
+        mode_policy_evidence=policy,
+    )
+    assert sizing_diag["mode_effective"] == "bayes_kelly"
+    assert sizing_diag["apply_mode_effective"] == "enforce"
+    assert sizing_diag["inputs"]["mode_policy_age_days_vs_as_of"] == 0
+    assert sizing_diag["inputs"]["posterior_age_days_vs_as_of"] == 0
+    assert sizing_diag["inputs"]["calibration_age_days_vs_as_of"] == 0
+    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.105) < 1e-9
+    assert sized_signals["000001.SZ"]["reward"] == signals["000001.SZ"]["reward"]
+    assert sized_signals["000001.SZ"]["observation"] == signals["000001.SZ"]["observation"]
+    assert sized_signals["000001.SZ"]["action_space"] == signals["000001.SZ"]["action_space"]
+    assert sized_signals["000001.SZ"]["training_label"] == signals["000001.SZ"]["training_label"]
+
+    orders, order_diag = m._build_executable_orders_from_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        portfolio={"cash": 10_000.0, "total_value": 10_000.0},
+        shares_by_symbol={},
+        signals=sized_signals,
+        seat_state_snapshot={
+            "seats": {
+                "trend": {
+                    "owner_trader": "trend",
+                    "status": "active",
+                    "approved_buying_power": 10_000.0,
+                    "deployable_cash": 10_000.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        enable_rebalance=False,
+    )
+
+    assert order_diag["status"] == "success"
+    assert order_diag["order_count"] == 1
+    assert order_diag["summary"]["reason_code"] == "buy_only"
+    assert orders[0]["symbol"] == "000001.SZ"
+    assert orders[0]["action"] == "buy"
+    assert int(orders[0]["quantity"]) > 0
+
+
 def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 

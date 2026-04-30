@@ -395,6 +395,16 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert summary["zero_behavior_cleaned_input_fields"] == ["selection_scores_raw"]
     assert summary["selection_scores_raw_runtime_input_symbol_count"] == 0
     assert summary["selection_scores_raw_output_preserved_symbol_count"] == 2
+    effective_contract = summary["effective_scores_runtime_input_contract"]
+    assert effective_contract["status"] == "shared_contract_keep_for_runtime_candidate_context"
+    assert effective_contract["runtime_input_symbol_count"] == 2
+    assert effective_contract["responsibility_owner_for_strength_explanation"] == (
+        "effective_scores_rank_based_strength_supplier"
+    )
+    assert effective_contract["runtime_input_role"] == "candidate_context_and_fallback_not_rl_strength_owner"
+    assert effective_contract["delete_or_stop_allowed_now"] is False
+    assert effective_contract["formal_behavior_change_allowed"] is False
+    assert effective_contract["must_not_read_as"] == "rl_retains_strength_explanation_owner"
 
 
 def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatch) -> None:
@@ -1062,6 +1072,20 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
     )
     assert rl_summary["ranked_symbols_original_runtime_input_symbol_count"] == 2
     assert rl_summary["ranked_symbols_runtime_input_symbol_count"] == 2
+    ranked_contract = rl_summary["ranked_symbols_runtime_input_contract"]
+    assert ranked_contract["status"] == "shared_contract_keep_for_candidate_order_context"
+    assert ranked_contract["runtime_input_symbol_count"] == 2
+    assert ranked_contract["original_input_symbol_count"] == 2
+    assert ranked_contract["responsibility_owner_for_candidate_order"] == (
+        "deterministic_candidate_order_successor"
+    )
+    assert ranked_contract["responsibility_owner_status"] == (
+        "formal_owner_handoff_applied_zero_behavior_guarded"
+    )
+    assert ranked_contract["runtime_input_role"] == "candidate_order_context_and_trace_not_deletable_field"
+    assert ranked_contract["delete_or_stop_allowed_now"] is False
+    assert ranked_contract["formal_behavior_change_allowed"] is False
+    assert ranked_contract["must_not_read_as"] == "field_can_be_deleted_or_blank"
 
 
 def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields(monkeypatch) -> None:

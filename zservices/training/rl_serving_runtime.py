@@ -153,7 +153,23 @@ def build_portfolio_context_guard_summary(
         "dropped_terminal_like_keys": [
             str(key)
             for key in dropped_keys
-            if any(token in str(key).lower() for token in ("team", "promotion", "capital", "gate", "market_env"))
+            if any(
+                token in str(key).lower()
+                for token in (
+                    "team",
+                    "promotion",
+                    "capital",
+                    "gate",
+                    "market_env",
+                    "posterior",
+                    "sizing",
+                    "order",
+                    "position",
+                    "target",
+                    "schedule",
+                    "execution",
+                )
+            )
         ],
     }
 

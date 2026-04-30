@@ -2182,7 +2182,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - fail-closed：hook 缺失、异常、或返回非法结构时，必须退化为“不提供学习字段”，不得改变原有 `action/position/confidence`
         - 若训练侧提供 shadow 学习建议文件，默认路径为 `runtime_data/training_runs/<run_id>/learning_fields_shadow.json`
           - 最小稳定字段：`schema_version`、`mode=shadow`、`trader_type`、`run_id`、`symbols.{symbol}.trader_intended_target_position`、`symbols.{symbol}.urgency`
-          - 当前 facts-only 口径（必须讲清，防误读）：该 artifact 目前是训练结束后对每个 symbol 只取一次 `latest snapshot`，并由 `TradingEnv.reset()` 后的空仓视角生成；因此它适合验证“最新时点的目标仓位意图读取是否打通”，不等价于“已有仓位时完整卖出决策的逐步回放”。
+          - 当前 facts-only 口径（必须讲清，防误读）：该 artifact 目前是训练结束后对每个 symbol 只取一次 `latest snapshot`，并由 `seat_portfolio_v1` 的最新窗口生成；因此它适合验证“最新时点的目标仓位意图读取是否打通”，不等价于“已有仓位时完整卖出决策的逐步回放”。
           - 强约束：只有对应 run 的 `manifest.json` 已 `completed` 且 `quality_gate/evidence_gate` 均通过，hook 才允许读取；否则必须忽略该文件
           - 验收解释边界（必须统一口径）：若 `eval` 已观察到 sell execution、但 `shadow_action_name` 仍未出现 `sell`，当前最多只能说明“latest flat snapshot 未观察到卖出分布”；不得单独据此宣称 RL 完全不会卖，必须结合 eval 证据一起解释。
   - diagnostics: 必须包含 arbitration weights/evidence reason, 以及 gate facts(参见 TradeGate 章节)
@@ -2303,10 +2303,8 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
             - 训练结果可以用于评估“某个 observation 值不值得保留”；
             - 训练结果不得反向决定 observation 版本规则、freeze 纪律或 schema 升级规则。人话：效果好不好可以复盘，但版本规则不能靠事后拍脑袋改。
         - 自 `2026-03-15` 起，训练入口还必须显式声明 `env_family`；当前正式允许值为：
-          - `single_symbol_episode_v1`：旧单票 episode 抽样环境，只作为兼容/回归护栏。
-          - `seat_portfolio_v1`：D1-1 第一版正式席位级多资产环境。
+          - `seat_portfolio_v1`：正式席位级多资产环境。
           - 人话：以后说“这次 RL 训练升级了没有”，不能只看 observation，还要看是不是已经切到真钱语境更强的环境家族。
-        - `single_symbol_episode_v1` 的当前实现边界也写死：runtime 内部是 `_MultiSymbolTradingEnv` 按 episode 抽样 symbol，再经 `strategies/ai_traders/trader_stable_legacy_env.py` 这个显式 legacy 模块复用 `TradingEnv`；其动作空间仍是 `Discrete(3)`（`hold/buy/sell`）。这条线只允许继续承担兼容/回归/旧研究职责，不得再被误读成当前正式默认训练主路。人话：仓里确实还留着“老三按钮训练环境”，但 runtime 现在会明确把它当历史遗留来引用，不再伪装成 stable trader 正式核心职责。
         - `seat_portfolio_v1` 当前正式最小语义（`2026-03-15` 起写死）：
           - 同一 observation 同时看到固定 `seat_symbol_count` 个候选槽位；
           - 每个槽位沿用同一套 D1 observation 特征块；
@@ -2329,7 +2327,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - `seat_portfolio_v1` 当前还必须把目标仓位桶使用情况以 facts-only 方式留在 `info.bucket_action_summary / episode_metrics.bucket_action_summary / metrics.eval.action_diagnostics.bucket_action_usage`：至少包含 `configured_bucket_count / configured_target_position_buckets / bucket_action_counts / bucket_action_rates / zero_bucket_rate / top_bucket_rate / edge_bucket_rate / non_edge_bucket_rate / distinct_bucket_count / avg_target_bucket_id / avg_target_position_ratio / bucket_saturation_suspected`。该字段当前只允许在 `metadata.action_space_family=bucketed_target_position` 时产出；若动作空间已切到 `continuous_target_position`，这里必须留空，避免把连续目标仓位误包装成“桶位也正常工作”。当前 `bucket_saturation_suspected` 只允许作为“5 桶可能过粗”的保守提醒，不得直接触发训练语义切换或动作空间自动升级。人话：先看模型是不是已经经常撞在桶边界上，再决定要不要把动作做细，不能一边训练一边偷偷换赛道；一旦已经换成连续动作，也不能继续拿旧桶位摘要冒充证据。
         - `D2-action` 开工后，训练 `manifest` 当前还必须稳定留痕：`metadata.action_space_family / metadata.action_space_version / metadata.action_space_projection_mode`。当前正式支持的 `action_space_family` 取值只有：`bucketed_target_position`（固定几档目标仓位桶）与 `continuous_target_position`（每槽位直接输出 `0.00~1.00` 连续目标仓位比例）。最小语义分别是“当前内部动作属于哪一类表达”“当前动作方案是哪一版”“环境如何把内部动作投影回统一 `target_position_ratio` 主链”。人话：以后如果训练结果变了，必须先知道到底是桶位动作还是更接近连续动作，不然会把“工具换了”误看成“模型突然更会赚钱了”。
         - 自 `2026-03-16` 起，`config/training_schedule.json` 中 `stable / trend / opportunistic / explorer` 的默认训练入口统一使用 `continuous_target_position`；`bucketed_target_position` 仅保留为历史对照、实验回退与兼容旧 run 的辅助入口。人话：默认训练主路已经切到连续动作，但桶位实现短期仍保留做对照和兜底，不等于彻底删除旧代码。
-        - 因此，`TradingEnv(Discrete(3))` 当前不会覆盖正式默认训练、正式回测结论或正式信号生产语义：正式默认训练看 `seat_portfolio_v1 + continuous_target_position`，正式生产信号看 trader 的 `generate_signals(...)`，而不是看这个历史 Env 的动作枚举。该 Env 真身现已收口在 `strategies/ai_traders/trader_stable_legacy_env.py`。人话：现在赚钱主链不会因为 `TradingEnv` 还在，就偷偷退回“只会买卖持有”。
+        - 因此，正式默认训练、正式回测结论和正式信号生产语义都按 `seat_portfolio_v1 + continuous_target_position` 理解；正式生产信号看 trader 的 `generate_signals(...)`，不得按单票动作枚举解释当前赚钱主链。人话：现在赚钱主链按多资产席位和目标仓位调度，不按“只会买卖持有”的三按钮语境解释。
         - 自 `2026-03-18` 起，正式训练主链的默认优化状态也写死为：`baseline`。若某个 `algo_tune / reward_candidate` 没有经过正式 `offline_eval + promotion_evidence` 留下晋升证据，不得替换 `config/training_schedule.json` 的默认训练配置。人话：研究入口可以存在，但没有正式赚钱证据前，不能悄悄变成默认方案。
         - 自 `2026-03-18` 起，`stable/explorer` 的 D2 tuning 入口被明确降级为“人工研究入口”，不自动触发、不属于正式 scheduler 默认任务；历史 `stable probe` 与一次性 D2 夜跑脚本已删除，不再属于允许入口。人话：当前正式系统只有一条默认训练主路，剩余 tuning 只是人工研究工具，不是系统自己会周期性执行的能力。
         - `D2-action` 开工后，`metrics.eval.action_diagnostics` 还必须允许只读补 `action_space_summary`：建议至少回答“动作输出主要落在哪些目标仓位区间、是否频繁贴边、平均调整幅度大概多少”。其中：
@@ -2699,7 +2697,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - `scheduler_stock_selection.py` 当前不再写独立 `stock_selection_moe_shadow_history` / `stock_selection_moe_shadow_snapshot_path` 留痕；默认关闭的 `moe_shadow` 只允许继续作为历史归档事实理解，不得再把它恢复成默认调度证据链、正式 compare 输入或晋级门禁。人话：`moe_shadow` 现在既不决定赚钱，也不该再占一个正式调度快照位置。
       - `strategies/stock_selector_moe.py` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链，类内不再走 `MoE` 选股分支，也不再暴露 `use_moe` 这类配置/状态开关；不得再恢复成默认选股调度、Team Gate 长窗研究或 compare 主链入口。人话：`StockSelector` 现在负责正式选股，不再额外藏一条 `MoE` 选股路，也不给人“还能打开 MoE”的错觉。
       - `StockSelector` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链；`MoE` expert/factory 这一层既不参与默认选股，也不保留兼容占位专家。人话：正式选股不再靠“多放几个旧专家名字”来制造能力错觉。
-      - `StableTrader` 类内不提供训练入口；正式 runtime 若仍需引用旧单标的 `TradingEnv`，统一只能通过 `strategies/ai_traders/trader_stable_legacy_env.py` 这个显式 legacy 模块名导入。
+      - `StableTrader` 类内不提供训练入口；正式 runtime 当前不再引用旧单标的 Env。
       - 人话：以后正式训练只认 runtime；trader 类里不保留第二条“还能自己训练”的入口。
       - 自 `2026-04-01` 起，凡是 `training_schedule.json` 驱动的正式训练任务，runtime 必须硬拒绝 `single_symbol_episode_v1` 这类 legacy 单票环境；若调度 metadata 仍把 `env_family` 写成 legacy，训练入口必须直接报错 `legacy_env_family_not_allowed_for_formal_schedule`。人话：正式调度以后不能再静默掉回老单票环境，必须当场拦下。
       - 自 `2026-04-03` 起，RL 训练允许显式声明可选向量环境实验参数：`vector_env_enabled / vector_env_backend / vector_env_num_envs / vector_env_mode`；其边界固定为“只服务 RL learn 阶段”，默认关闭，不得因为接入向量环境就扩成回测 / 纸面交易 / 统一评估器的通用加速层。人话：这次只是在训练时尝试多开几个环境加速学习，不等于全项目都开始并行仿真。
@@ -2825,7 +2823,6 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 当前正式语义：`metadata.bootstrap_incumbent_decision` 只能说明“为什么没走旧旁路”，不能再决定下一轮续训来源。
         - trader 类兼容推理边界：
           - `StableTrader` 当前不再保留 `predict_action(...)` 兼容壳；它不承担任何 trader 类内训练或旧推理职责，也不得恢复“双候选比较/最佳模型选择/冠军登记”语义。人话：现在 trader 类里没有第二套旧推理入口了。
-          - 旧单标的训练环境若仍需被正式 runtime 引用，只允许经由 `trader_stable_legacy_env.py` 显式导入。
           - 禁止把 trader 类训练方法重新接回正式调度任务、正式 CLI、或冠军登记主链；若未来确需恢复，必须先更新 README / 契约文档，再补 Docker 验证。
         - shadow reset（影子重置，正式低频机制）：
           - 人话：当模型连续多轮没有进步、明显退化，或当前候选池和旧冠军当年的候选池差太多时，允许低频派一个“从零训练的新挑战者”出来试试

@@ -333,6 +333,15 @@ def build_trader_signals_from_rl_serving(
             "zero_behavior_cleaned_input_fields": ["selection_scores_raw"],
             "selection_scores_raw_runtime_input_symbol_count": int(len(runtime_selection_scores_raw)),
             "selection_scores_raw_output_preserved_symbol_count": int(len(original_selection_scores_raw)),
+            "effective_scores_runtime_input_contract": {
+                "status": "shared_contract_keep_for_runtime_candidate_context",
+                "runtime_input_symbol_count": int(len(dict(effective_scores or {}))),
+                "responsibility_owner_for_strength_explanation": "effective_scores_rank_based_strength_supplier",
+                "runtime_input_role": "candidate_context_and_fallback_not_rl_strength_owner",
+                "delete_or_stop_allowed_now": False,
+                "formal_behavior_change_allowed": False,
+                "must_not_read_as": "rl_retains_strength_explanation_owner",
+            },
             "ranked_symbols_candidate_order_owner": (
                 "deterministic_candidate_order_successor"
                 if ranked_symbols_formal_owner_handoff_applied
@@ -351,6 +360,25 @@ def build_trader_signals_from_rl_serving(
             ),
             "ranked_symbols_original_runtime_input_symbol_count": int(len(original_ranked_symbols)),
             "ranked_symbols_runtime_input_symbol_count": int(len(list(ranked_symbols_candidate_order))),
+            "ranked_symbols_runtime_input_contract": {
+                "status": "shared_contract_keep_for_candidate_order_context",
+                "runtime_input_symbol_count": int(len(list(ranked_symbols_candidate_order))),
+                "original_input_symbol_count": int(len(original_ranked_symbols)),
+                "responsibility_owner_for_candidate_order": (
+                    "deterministic_candidate_order_successor"
+                    if ranked_symbols_formal_owner_handoff_applied
+                    else "rl_serving_formal_runtime_input"
+                ),
+                "responsibility_owner_status": (
+                    "formal_owner_handoff_applied_zero_behavior_guarded"
+                    if ranked_symbols_formal_owner_handoff_applied
+                    else "formal_runtime_input_retained_shadow_only_not_owner_handoff"
+                ),
+                "runtime_input_role": "candidate_order_context_and_trace_not_deletable_field",
+                "delete_or_stop_allowed_now": False,
+                "formal_behavior_change_allowed": False,
+                "must_not_read_as": "field_can_be_deleted_or_blank",
+            },
             "target_position_action_hint_shared_signal_contract": {
                 "status": "shared_signal_contract_not_rl_only_output",
                 "target_position_semantic": _TARGET_POSITION_SIGNAL_SEMANTIC,
