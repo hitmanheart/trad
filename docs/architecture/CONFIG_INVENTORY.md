@@ -231,7 +231,8 @@
 |---|---|---|---|
 | `news/config/signal_caps.json` | 新闻信号融合专项活跃配置 | `news/signal_fuser.py` 默认路径；`tests/news/test_news_smoke_imports.py` 显式读取；Docker 只读探针确认 `SignalFuser(config_path="news/config/signal_caps.json")` 可加载 `news/policy/nda/nbs/default_cap_pct` | 保留；归入新闻专项配置，不迁到主 `config/`；若要改权重或 cap，按新闻信号融合默认值影响面审计 |
 | `news/config/news_source_weights.json` | 新闻旧权重配置 / 历史文档残留候选 | 当前代码未见直接消费者；`docs/news/*` 仍有历史说明；本文件第 8 节记录 `config/news_source_weights.json` 已删除且新闻正式读取转为局部 yaml / 运行时权重 | 保留并标记 `historical_news_config_candidate`；不作为正式默认入口；后续若要清理需先核对新闻链是否仍有人工复盘价值 |
-| `news/config/news_topics.json` | 新闻主题词库 / 历史支线候选 | 当前代码未见直接消费者；`news/analyzers/news_policy_analyzer.py` 从自身目录下 `news_analyzer_config.yaml` 读取 `news_topics`，不是直接读本 JSON；`docs/news/*` 有历史说明 | 保留并标记 `historical_news_lexicon_candidate`；先按历史/研究词库理解，不直接删除 tracked 文件 |
+| `news/analyzers/news_analyzer_config.yaml` | 新闻分析器专项配置 | `news/analyzers/news_policy_analyzer.py` 默认从自身目录读取；用于 `NewsPolicyAnalyzer` 的 `news_topics/source_weights/decay` 等只读分析参数；`NewsFeatureProvider` 通过 analyzer 间接消费 | 保留；这是新闻分析器当前专项配置入口，不是主 `config/` 配置；不得把它理解成正式训练默认接线 |
+| `news/config/news_topics.json` | 新闻主题词库 / 历史支线候选 | 当前代码未见直接消费者；`news/analyzers/news_policy_analyzer.py` 从自身目录下 `news_analyzer_config.yaml` 读取 `news_topics`，不是直接读本 JSON；`docs/news/*` 有历史说明 | 保留并标记 `historical_news_lexicon_candidate`；先按历史/研究词库和人工复盘参考理解，不直接删除 tracked 文件 |
 | `news/config/news_entity_mapping.json` | 新闻实体映射历史候选 | 当前代码未见直接消费者；正式实体关系提取默认读 `config/news/entity_relation_config.yaml`；Docker 只读探针确认 `EntityRelationExtractor.config_path=config/news/entity_relation_config.yaml`；文件仍 Git tracked | 保留并标记 `historical_entity_mapping_candidate`；不得在未确认人工映射价值前删除 tracked 配置 |
 | `models/registry/versions.json`、`models/registry/evaluations.json`、`models/registry/models/*.pkl` | MarketEnv / KMeansTransformer 正式模型 registry 与产物根 | `zservices/market_env/model_management.py` 默认读写 `versions.json/evaluations.json`；`daily_facts_runtime.py`、`training_runtime.py`、`rl_training_runtime_market_env.py` 使用 `ModelRegistry("models/registry")`；备份工具也点名 | 强保留；这是模型 registry，不是普通配置文件；任何迁移/清理必须升级为模型治理影响面审计 |
 | `strategies/strategy_registry.json` | 策略注册表本地运行期文件；当前事实 SSOT 为 `strategies/strategy_registry.json`；旧 `StrategyManager` challenger 写入缺失 `config/strategy_registry.json` 的路径已 fail-fast 退役 | `strategies/strategy_registry.py` 默认读写 `strategies/strategy_registry.json`；`zservices/training/rl_training_runtime.py` 通过 `get_registry()` 只读采集 active/pending 策略快照；Docker 只读探针确认 `StrategyRegistry.default_path=/app/strategies/strategy_registry.json`、`total_strategies=1095`；`strategies/strategy_manager.py` 的 `add_challenger_strategy/_update_registry` 已改为直接 `RuntimeError`，并由 `tests/strategies/test_strategy_manager_retired_rl_guard.py` 保护不写 registry；文件当前被 `*.json` 忽略、未 tracked | 已完成单对象审计与最小退役护栏；标记 `strategy_registry_path_mismatch_candidate / formal_snapshot_read_consumer_exists / legacy_manager_write_path_retired`；保留，不迁移、不删除、不改 `StrategyRegistry` 加载默认路径；若要改 registry SSOT，必须升级为完整影响面审计 |
@@ -242,10 +243,12 @@
 - 当前治理结论
   - `models/registry` 与 `trad_data/unified/index.json` 是高影响正式 / 准正式入口，不能按配置清理对象处理。
   - `news/config` 已完成四个文件只读审计：`signal_caps.json` 是活跃新闻信号融合配置；`news_source_weights.json / news_topics.json / news_entity_mapping.json` 当前未见直接代码消费者，更接近历史文档残留、研究词库或人工映射候选。
+  - `news/analyzers/news_analyzer_config.yaml` 是 `NewsPolicyAnalyzer` 的专项配置入口；它只修复新闻分析器自身配置缺失，不代表新闻/政策训练已重新接入正式训练后端。
+  - 新闻/政策模块当前冻结为研究 / 历史 / 可选桥接口径：不得接入正式训练、选股、计划生成、资金、订单或仓位链路；若未来要正式接入，必须另开完整影响面审计，覆盖训练输入字段、`feature_set_id`、schema、latest/history/manifest、回退和收益证据。
   - `strategies/strategy_registry.json` 已完成单对象审计：当前事实 SSOT 是 `strategies/strategy_registry.json`，并且 `rl_training_runtime.py` 存在正式训练 runtime 的只读快照消费者；`config/strategy_registry.json` 当前不存在，旧 `StrategyManager` challenger 写入路径已改为 fail-fast 退役，避免未来误生成第二份 registry。
   - `trad_data/unified/field_mapper.py` 与 `field_mapping.json` 是 tracked 旧映射入口，当前消费者弱，但不能直接删除。
 
 - 下一步建议
-  - 推荐方案：DS-006 当前配置样入口先到此阶段性停止；后续若继续，优先只做 `news/config` 三个历史候选的人工价值确认。
+  - 推荐方案：DS-006 当前配置样入口阶段性收口；新闻/政策模块暂不接入项目，后续只允许做历史/研究口径维护和文档事实收口。
   - 备选方案：若用户要继续收口策略 registry，先做 `StrategyRegistry` 测试隔离或 registry SSOT 完整影响面审计；不得直接把 `config/strategy_registry.json` 补成新入口。
-  - 停止条件：只要涉及模型 registry、数据索引、正式策略加载、新闻信号融合默认值、策略 registry SSOT、挑战者写入路径或 tracked 新闻配置删除，就不得直接迁移或删除。
+  - 停止条件：只要涉及模型 registry、数据索引、正式策略加载、新闻/政策正式接入、新闻信号融合默认值、策略 registry SSOT、挑战者写入路径或 tracked 新闻配置删除，就不得直接迁移或删除。

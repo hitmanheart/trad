@@ -734,6 +734,20 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert overview["h3_formal_override_frozen"] is True
     assert overview["formal_behavior_change_allowed"] is False
     assert overview["rl_overall_burden_reduction_claim_allowed"] is False
+    readonly_precheck = (
+        overview["rl_responsibility_migration_progress_summary"]
+        ["rl_mainline_io_deletion_independent_workflow"]
+        ["core_rl_retained_output_review"]
+        ["learning_intent_successor_contract_review"]
+        ["feasibility_pre_review"]
+        ["readonly_candidate_sample_precheck"]
+    )
+    assert "trading_plan_brief_and_review_case_pack" in readonly_precheck["readonly_consumers_attached"]
+    assert readonly_precheck["release_allowed_now"] is False
+    readonly_closure = readonly_precheck["readonly_consumer_attachment_closure"]
+    assert readonly_closure["current_scope_complete"] is True
+    assert readonly_closure["successor_released"] is False
+    assert readonly_closure["behavior_change_allowed"] is False
     burden_contract = overview["handoff_first_burden_reduction_contract"]
     assert burden_contract["sequence"] == [
         "non_rl_responsibility_handoff_first",

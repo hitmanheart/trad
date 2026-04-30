@@ -2742,6 +2742,39 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "replace_context_source_only_reward_observation_action_space_training_label_unchanged"
     )
     assert "orders_or_positions" in consumer_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
+    sample_precheck = feasibility_pre_review["readonly_candidate_sample_precheck"]
+    assert sample_precheck["status"] == "formal_signal_and_diagnostics_readonly_trace_attached_not_released"
+    assert sample_precheck["builder"] == (
+        "build_rebalance_scheduler_intent_adapter_candidate_readonly_sample"
+    )
+    assert sample_precheck["formal_signal_trace_field"] == (
+        "learning_intent_successor_candidate_readonly_sample"
+    )
+    assert sample_precheck["diagnostics_trace_field"] == (
+        "learning_intent_successor_candidate_readonly_trace"
+    )
+    assert sample_precheck["readonly_consumers_attached"] == [
+        "position_sizing",
+        "rebalance_scheduler",
+        "held_action_shadow_training_samples",
+        "trading_plan_brief_and_review_case_pack",
+    ]
+    closure = sample_precheck["readonly_consumer_attachment_closure"]
+    assert closure["status"] == "current_scope_readonly_consumers_attached_not_released"
+    assert closure["attached_consumer_count"] == 4
+    assert closure["current_scope_complete"] is True
+    assert closure["successor_released"] is False
+    assert closure["old_rl_intent_fields_still_required"] is True
+    assert closure["behavior_change_allowed"] is False
+    assert closure["reward_observation_action_space_training_label_changed"] is False
+    assert "local_intended_target_position_before_position_sizing" in (
+        sample_precheck["candidate_outputs"]
+    )
+    assert "trader_intended_target_position" in sample_precheck["allowed_source_fields"]
+    assert "policy_entry_score" in sample_precheck["forbidden_sources"]
+    assert "orders_or_positions" in sample_precheck["forbidden_sources"]
+    assert sample_precheck["release_allowed_now"] is False
+    assert sample_precheck["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
     assert feasibility_pre_review["safe_action_now"] == "do_not_delete_or_rename;record_stop_condition_only"
     assert "learning_intent_successor_owner_named" in (
         learning_intent_review["required_before_any_output_stop_or_rename"]

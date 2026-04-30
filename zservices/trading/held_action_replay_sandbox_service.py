@@ -44,6 +44,28 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _is_path_equal_or_under(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_held_action_replay_sandbox_root(sandbox_root: Path) -> None:
+    resolved = sandbox_root.resolve()
+    protected_roots = {
+        "formal_trading_plan_root": Path("reports/trader_plans").resolve(),
+        "formal_accounting_root": Path("runtime_data/accounting").resolve(),
+    }
+    for name, root in protected_roots.items():
+        if _is_path_equal_or_under(resolved, root):
+            raise ValueError(
+                "held_action_replay_sandbox_root_points_to_formal_root:"
+                f"{name}:{resolved.as_posix()}"
+            )
+
+
 def _normalize_trader_types(trader_types: list[str] | None) -> list[str]:
     rows = [str(item).strip() for item in (trader_types or DEFAULT_TRADER_TYPES) if str(item).strip()]
     out: list[str] = []
@@ -287,6 +309,7 @@ def run_held_action_replay_sandbox(
     round1_replay_mode_resolved = _normalize_round1_replay_mode(round1_replay_mode)
     runtime_input_root_path = Path(runtime_input_root)
     sandbox_root = Path(sandbox_root_base) / normalized_trace_id
+    _validate_held_action_replay_sandbox_root(sandbox_root)
     sandbox_root.mkdir(parents=True, exist_ok=True)
 
     round1_dir = sandbox_root / "round1"

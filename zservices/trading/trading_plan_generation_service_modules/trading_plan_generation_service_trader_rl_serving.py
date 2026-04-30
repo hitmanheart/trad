@@ -22,6 +22,9 @@ from zservices.training.rl_serving_runtime import (
     derive_ranked_symbols_candidate_order,
     sanitize_portfolio_context_for_rl,
 )
+from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+    build_rebalance_scheduler_intent_adapter_candidate_readonly_sample,
+)
 
 _CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS = {
     "candidate_effective_scores",
@@ -258,6 +261,7 @@ def build_trader_signals_from_rl_serving(
     selected_rows = list(sells) + list(held_buys) + list(new_buys)
 
     signals: dict[str, dict[str, Any]] = {}
+    learning_intent_candidate_samples: dict[str, dict[str, Any]] = {}
     for row in selected_rows:
         sym = str(row.get("symbol") or "").strip()
         if not sym:
@@ -318,6 +322,17 @@ def build_trader_signals_from_rl_serving(
             "rl_manifest_path": str(row.get("rl_manifest_path") or rl_manifest_path or ""),
             "rl_artifact_id": str(row.get("rl_artifact_id") or rl_artifact_id or ""),
         }
+        learning_intent_sample = build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
+            signal={
+                "trader_intended_target_position": float(rl_intended_target_position),
+                "urgency": float(row.get("urgency") or 0.0),
+                "action_hint": str(action_hint),
+                "target_position": float(rl_intended_target_position),
+                "policy_entry_score": float(policy_entry_score),
+            }
+        )
+        signals[sym]["learning_intent_successor_candidate_readonly_sample"] = dict(learning_intent_sample)
+        learning_intent_candidate_samples[str(sym)] = dict(learning_intent_sample)
         if row.get("target_position_ratio_raw") is not None:
             signals[sym]["rl_target_position_ratio_raw"] = float(row.get("target_position_ratio_raw") or 0.0)
         if row.get("target_bucket_id") is not None:
@@ -414,6 +429,31 @@ def build_trader_signals_from_rl_serving(
                 "delete_or_stop_allowed_now": False,
                 "stop_condition": _RL_LEARNING_INTENT_STOP_CONDITION,
                 "must_not_read_as": "downstream_final_decision_can_replace_rl_local_learning_intent",
+            },
+            "learning_intent_successor_candidate_readonly_trace": {
+                "status": "readonly_samples_attached_not_released",
+                "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+                "sample_count": int(len(learning_intent_candidate_samples)),
+                "complete_sample_count": int(
+                    sum(
+                        1
+                        for sample in learning_intent_candidate_samples.values()
+                        if bool(sample.get("candidate_sample_complete"))
+                    )
+                ),
+                "release_allowed_now": False,
+                "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+                "protected_fields_unchanged": [
+                    "target_position",
+                    "action_hint",
+                    "signal_action",
+                    "orders",
+                    "positions",
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "training_label",
+                ],
             },
         }
     )

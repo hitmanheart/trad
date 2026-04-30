@@ -70,6 +70,62 @@ def test_position_sizer_kelly_cap_only_caps_high_vol_when_enforce() -> None:
     assert "BBB" in diag["per_symbol"]
 
 
+def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics_only() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.2)
+    signals = {
+        "AAA": {
+            "target_position": 0.10,
+            "trader_intended_target_position": 0.20,
+            "urgency": 0.8,
+            "trader_local_action_intent": "increase",
+            "learning_intent_successor_candidate_readonly_sample": {
+                "status": "readonly_candidate_sample_not_released",
+                "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+                "release_allowed_now": False,
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.20,
+                    "local_urgency_before_rebalance_scheduler": 0.8,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+            "reward": 1.23,
+            "observation": {"kept": True},
+            "action_space": ["hold", "buy"],
+            "training_label": "rl_label_kept",
+        },
+    }
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence={"status": "success", "annualized_volatility_by_symbol": {"AAA": 0.3}},
+        mode_requested="kelly_cap_only",
+        apply_mode_requested="enforce",
+    )
+
+    assert abs(float(out["AAA"]["target_position"]) - 0.10) < 1e-9
+    assert out["AAA"]["trader_intended_target_position"] == signals["AAA"]["trader_intended_target_position"]
+    assert out["AAA"]["urgency"] == signals["AAA"]["urgency"]
+    assert out["AAA"]["trader_local_action_intent"] == signals["AAA"]["trader_local_action_intent"]
+    assert out["AAA"]["reward"] == signals["AAA"]["reward"]
+    assert out["AAA"]["observation"] == signals["AAA"]["observation"]
+    assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
+    assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
+    trace = diag["per_symbol"]["AAA"]["learning_intent_successor_candidate_readonly_trace"]
+    assert trace["status"] == "readable_not_released"
+    assert trace["consumer"] == "position_sizing"
+    assert trace["candidate_sample_complete"] is True
+    assert trace["candidate_local_intended_target_position_before_position_sizing"] == 0.20
+    assert trace["used_for_behavior"] is False
+    assert trace["release_allowed_now"] is False
+    assert abs(float(diag["per_symbol"]["AAA"]["final_target_position"]) - 0.10) < 1e-9
+
+
 def test_position_sizer_shadow_does_not_change_targets_but_emits_diagnostics() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
@@ -727,6 +783,17 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
             "urgency": 0.8,
             "policy_entry_score": 0.1,
             "team_score": 1.0,
+            "learning_intent_successor_candidate_readonly_sample": {
+                "status": "readonly_candidate_sample_not_released",
+                "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+                "release_allowed_now": False,
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.20,
+                    "local_urgency_before_rebalance_scheduler": 0.8,
+                    "local_action_intent_before_h3_team_gate_orders": "buy",
+                },
+            },
         },
     }
     out, diag = apply_rebalance_scheduler(
@@ -742,6 +809,13 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
     assert diag["apply_mode_effective"] == "enforce"
     assert diag["per_symbol"]["AAA"]["target_position_source"] == "learned_trader_intent"
     assert diag["per_symbol"]["AAA"]["urgency_source"] == "learned_urgency_v1"
+    candidate_trace = diag["per_symbol"]["AAA"]["learning_intent_successor_candidate_readonly_trace"]
+    assert candidate_trace["status"] == "readable_not_released"
+    assert candidate_trace["consumer"] == "rebalance_scheduler"
+    assert candidate_trace["candidate_sample_complete"] is True
+    assert candidate_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.20
+    assert candidate_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.8
+    assert candidate_trace["used_for_behavior"] is False
     assert abs(diag["per_symbol"]["AAA"]["desired_delta_position"] - 0.10) < 1e-9
     assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.20) < 1e-9
     assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9
@@ -750,6 +824,7 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
 def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         build_rebalance_scheduler_intent_adapter_candidate_contract,
+        build_rebalance_scheduler_intent_adapter_candidate_readonly_sample,
     )
 
     contract = build_rebalance_scheduler_intent_adapter_candidate_contract()
@@ -783,6 +858,35 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
     )
     assert "orders_or_positions" in plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
     assert contract["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
+
+    sample = build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
+        signal={
+            "trader_intended_target_position": 0.18,
+            "urgency": 0.72,
+            "trader_local_action_intent": "increase",
+            "target_position": 0.21,
+            "policy_entry_score": 0.91,
+            "scheduled_target_today": 0.20,
+            "desired_delta_position": 0.04,
+            "reward": 1.0,
+            "observation": {"kept": True},
+            "action_space": ["hold", "buy"],
+            "training_label": "kept",
+        }
+    )
+    assert sample["status"] == "readonly_candidate_sample_not_released"
+    assert sample["release_allowed_now"] is False
+    assert sample["candidate_sample_complete"] is True
+    outputs = sample["candidate_outputs"]
+    assert outputs["local_intended_target_position_before_position_sizing"] == 0.18
+    assert outputs["local_urgency_before_rebalance_scheduler"] == 0.72
+    assert outputs["local_action_intent_before_h3_team_gate_orders"] == "increase"
+    assert "trader_intended_target_position" in sample["source_fields_used"]
+    assert "urgency" in sample["source_fields_used"]
+    assert "policy_entry_score" in sample["forbidden_sources_not_used"]
+    assert "scheduled_target_today" in sample["forbidden_sources_not_used"]
+    assert "reward" in sample["protected_fields_unchanged"]
+    assert sample["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
 
 
 def test_rebalance_scheduler_not_team_plan_is_disabled() -> None:

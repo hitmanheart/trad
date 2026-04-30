@@ -52,6 +52,37 @@ def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str,
     }
 
 
+def _learning_intent_candidate_readonly_trace_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+    sample = sig.get("learning_intent_successor_candidate_readonly_sample")
+    if not isinstance(sample, dict):
+        return {
+            "status": "missing_readonly_candidate_sample",
+            "consumer": "rebalance_scheduler",
+            "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+            "release_allowed_now": False,
+            "used_for_behavior": False,
+        }
+    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    return {
+        "status": "readable_not_released",
+        "consumer": "rebalance_scheduler",
+        "contract_id": str(sample.get("contract_id") or "rebalance_scheduler_intent_adapter_candidate_v1"),
+        "candidate_sample_complete": bool(sample.get("candidate_sample_complete")),
+        "candidate_local_intended_target_position_before_position_sizing": outputs.get(
+            "local_intended_target_position_before_position_sizing"
+        ),
+        "candidate_local_urgency_before_rebalance_scheduler": outputs.get(
+            "local_urgency_before_rebalance_scheduler"
+        ),
+        "candidate_local_action_intent_before_h3_team_gate_orders": outputs.get(
+            "local_action_intent_before_h3_team_gate_orders"
+        ),
+        "release_allowed_now": False,
+        "used_for_behavior": False,
+        "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+    }
+
+
 def _is_team_plan_signals(signals: dict[str, dict[str, Any]]) -> bool:
     """Best-effort scope guard: only enforce scheduling on team/default fused signals."""
     for row in (signals or {}).values():
@@ -197,6 +228,9 @@ def _build_scheduled_output(
                 desired_delta=float(desired_delta_position),
             ),
             "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
+            "learning_intent_successor_candidate_readonly_trace": (
+                _learning_intent_candidate_readonly_trace_from_signal(sig)
+            ),
             "desired_delta_position": float(desired_delta_position),
             "desired_delta": float(desired_delta_position),
             "scheduled_delta_today": float(scheduled_delta),
@@ -518,9 +552,78 @@ def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, A
     }
 
 
+def build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
+    *,
+    signal: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build a readonly sample for the candidate learning-intent adapter."""
+    row = signal if isinstance(signal, dict) else {}
+    local_target = _try_float(row.get("trader_intended_target_position"))
+    local_urgency = _try_float(row.get("urgency"))
+    local_action_intent = row.get("trader_local_action_intent")
+    if local_action_intent is None:
+        local_action_intent = row.get("action_hint")
+    sample = {
+        "status": "readonly_candidate_sample_not_released",
+        "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+        "release_allowed_now": False,
+        "current_owner_remains": "rl_incumbent_basket_serving_learning_layer",
+        "candidate_outputs": {
+            "local_intended_target_position_before_position_sizing": (
+                float(local_target) if local_target is not None else None
+            ),
+            "local_urgency_before_rebalance_scheduler": (
+                float(local_urgency) if local_urgency is not None else None
+            ),
+            "local_action_intent_before_h3_team_gate_orders": (
+                str(local_action_intent) if local_action_intent is not None else None
+            ),
+        },
+        "source_fields_used": [
+            key
+            for key in [
+                "trader_intended_target_position",
+                "urgency",
+                "trader_local_action_intent" if row.get("trader_local_action_intent") is not None else "action_hint",
+            ]
+            if key in row
+        ],
+        "forbidden_sources_not_used": [
+            "position_sizing_final_target_position",
+            "policy_entry_score",
+            "h3_final_held_decision",
+            "team_gate_final_weight_or_seat_budget",
+            "orders_or_positions",
+            "scheduled_target_today",
+            "desired_delta_position",
+        ],
+        "protected_fields_unchanged": [
+            "target_position",
+            "action_hint",
+            "signal_action",
+            "orders",
+            "positions",
+            "reward",
+            "observation",
+            "action_space",
+            "training_label",
+        ],
+        "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+    }
+    missing = [
+        name
+        for name, value in sample["candidate_outputs"].items()
+        if value is None
+    ]
+    sample["missing_candidate_output_fields"] = list(missing)
+    sample["candidate_sample_complete"] = not missing
+    return sample
+
+
 __all__ = [
     "apply_rebalance_scheduler",
     "_apply_rebalance_scheduler_static_urgency_v1",
     "_apply_rebalance_scheduler_learned_urgency_v1",
     "build_rebalance_scheduler_intent_adapter_candidate_contract",
+    "build_rebalance_scheduler_intent_adapter_candidate_readonly_sample",
 ]

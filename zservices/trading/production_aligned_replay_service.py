@@ -59,6 +59,7 @@ SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS = {
 }
 DEFAULT_RUNTIME_CHANNEL = "official"
 FORMAL_TRADING_PLAN_ROOT = Path("reports/trader_plans")
+FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")
 
 
 def _utc_now_iso() -> str:
@@ -82,14 +83,34 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _is_formal_trading_plan_root(path: str | Path) -> bool:
+def _match_protected_generated_plan_root(path: str | Path) -> dict[str, str] | None:
     try:
         candidate = Path(str(path)).resolve()
-        formal_root = FORMAL_TRADING_PLAN_ROOT.resolve()
-        candidate.relative_to(formal_root)
-        return True
     except Exception:
-        return False
+        return None
+    protected_roots = (
+        (
+            "formal_trading_plan_root",
+            "generated_plan_root_base_points_to_formal_trading_plan_root",
+            FORMAL_TRADING_PLAN_ROOT.resolve(),
+        ),
+        (
+            "formal_accounting_root",
+            "generated_plan_root_base_points_to_formal_accounting_root",
+            FORMAL_ACCOUNTING_ROOT.resolve(),
+        ),
+    )
+    for root_kind, reason, formal_root in protected_roots:
+        try:
+            candidate.relative_to(formal_root)
+        except Exception:
+            continue
+        return {
+            "root_kind": root_kind,
+            "reason": reason,
+            "formal_root": str(formal_root).replace("\\", "/"),
+        }
+    return None
 
 
 def _normalize_trader_types(trader_types: list[str] | None) -> list[str]:
@@ -799,17 +820,26 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         raise ValueError(f"unsupported_replay_mode:{replay_mode}")
     if window_sampling not in SUPPORTED_WINDOW_SAMPLING:
         raise ValueError(f"unsupported_window_sampling:{window_sampling}")
-    if replay_mode == "rebuild_all_with_current_incumbents" and _is_formal_trading_plan_root(
-        request.generated_plan_root_base
-    ):
+    protected_root = (
+        _match_protected_generated_plan_root(request.generated_plan_root_base)
+        if replay_mode == "rebuild_all_with_current_incumbents"
+        else None
+    )
+    if protected_root is not None:
         out["status"] = "error"
-        out["reason"] = "generated_plan_root_base_points_to_formal_trading_plan_root"
-        out["results"]["generated_plan_root_guard"] = {
+        out["reason"] = protected_root["reason"]
+        guard_payload = {
             "status": "blocked",
             "generated_plan_root_base": str(request.generated_plan_root_base).replace("\\", "/"),
-            "formal_plan_root": str(FORMAL_TRADING_PLAN_ROOT).replace("\\", "/"),
+            "formal_root_kind": protected_root["root_kind"],
+            "formal_root": protected_root["formal_root"],
             "facts_only": True,
         }
+        if protected_root["root_kind"] == "formal_trading_plan_root":
+            guard_payload["formal_plan_root"] = protected_root["formal_root"]
+        elif protected_root["root_kind"] == "formal_accounting_root":
+            guard_payload["formal_accounting_root"] = protected_root["formal_root"]
+        out["results"]["generated_plan_root_guard"] = guard_payload
         _write_report_artifacts(report=out, request=request)
         return out
 

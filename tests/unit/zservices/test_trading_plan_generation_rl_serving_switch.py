@@ -384,6 +384,16 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert signal["rl_learning_intent_stop_condition"] == (
         "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_same_change"
     )
+    candidate_sample = signal["learning_intent_successor_candidate_readonly_sample"]
+    assert candidate_sample["status"] == "readonly_candidate_sample_not_released"
+    assert candidate_sample["contract_id"] == "rebalance_scheduler_intent_adapter_candidate_v1"
+    assert candidate_sample["release_allowed_now"] is False
+    assert candidate_sample["candidate_sample_complete"] is True
+    assert candidate_sample["candidate_outputs"]["local_intended_target_position_before_position_sizing"] == 0.05
+    assert candidate_sample["candidate_outputs"]["local_urgency_before_rebalance_scheduler"] == 0.6
+    assert candidate_sample["candidate_outputs"]["local_action_intent_before_h3_team_gate_orders"] == "buy"
+    assert "policy_entry_score" in candidate_sample["forbidden_sources_not_used"]
+    assert "orders" in candidate_sample["protected_fields_unchanged"]
     assert str(signal["signal_action"]) == "buy"
     assert float(signal["delta_target_position"]) == 0.05
     assert float(signal["selection_score_raw"]) == 0.2
@@ -421,6 +431,12 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert learning_intent_contract["stop_condition"] == (
         "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_same_change"
     )
+    candidate_trace = summary["learning_intent_successor_candidate_readonly_trace"]
+    assert candidate_trace["status"] == "readonly_samples_attached_not_released"
+    assert candidate_trace["sample_count"] == 1
+    assert candidate_trace["complete_sample_count"] == 1
+    assert candidate_trace["release_allowed_now"] is False
+    assert candidate_trace["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
 
 
 def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatch) -> None:

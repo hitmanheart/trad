@@ -74,6 +74,31 @@ def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str,
     }
 
 
+def _learning_intent_candidate_readonly_trace_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+    sample = sig.get("learning_intent_successor_candidate_readonly_sample")
+    if not isinstance(sample, dict):
+        return {
+            "status": "missing_readonly_candidate_sample",
+            "consumer": "position_sizing",
+            "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+            "release_allowed_now": False,
+            "used_for_behavior": False,
+        }
+    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    return {
+        "status": "readable_not_released",
+        "consumer": "position_sizing",
+        "contract_id": str(sample.get("contract_id") or "rebalance_scheduler_intent_adapter_candidate_v1"),
+        "candidate_sample_complete": bool(sample.get("candidate_sample_complete")),
+        "candidate_local_intended_target_position_before_position_sizing": outputs.get(
+            "local_intended_target_position_before_position_sizing"
+        ),
+        "release_allowed_now": False,
+        "used_for_behavior": False,
+        "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+    }
+
+
 def _clamp01(x: float) -> float:
     return float(max(0.0, min(1.0, float(x))))
 
@@ -446,6 +471,9 @@ def _apply_position_sizing_to_signals(
                 "cap_multiplier": None,
                 "posterior_shrink": None,
                 "reasons": ["insufficient_vol_evidence"],
+                "learning_intent_successor_candidate_readonly_trace": (
+                    _learning_intent_candidate_readonly_trace_from_signal(sig or {})
+                ),
             }
         diag["per_symbol"] = per_symbol
         return dict(signals), diag
@@ -634,6 +662,9 @@ def _apply_position_sizing_to_signals(
                 "bucket_shrink": float(bucket_shrink) if bucket_shrink is not None else None,
                 "reasons": list(reasons),
                 "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
+                "learning_intent_successor_candidate_readonly_trace": (
+                    _learning_intent_candidate_readonly_trace_from_signal(sig)
+                ),
             }
 
         row = dict(sig)

@@ -50,6 +50,18 @@ def _fake_report(as_of_date: str, trader_type: str, symbol: str, action_hint: st
                             "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
                             "legacy_strength_values_retained": True,
                         },
+                        "learning_intent_successor_candidate_readonly_trace": {
+                            "status": "readable_not_released",
+                            "consumer": "held_action_shadow_training_samples",
+                            "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+                            "candidate_sample_complete": True,
+                            "candidate_local_intended_target_position_before_position_sizing": 0.18,
+                            "candidate_local_urgency_before_rebalance_scheduler": 0.72,
+                            "candidate_local_action_intent_before_h3_team_gate_orders": action_hint,
+                            "release_allowed_now": False,
+                            "used_for_behavior": False,
+                            "feature_cols_or_labels_changed": False,
+                        },
                         "signal_metrics": {"raw_strength": 0.7},
                         "snapshot_metrics": {
                             "current_position_ratio": 0.15,
@@ -134,6 +146,18 @@ def test_train_held_action_shadow_supervised_trains_models_and_writes_manifest(t
     assert readiness["feature_cols_or_labels_changed"] is False
     assert artifact_payload["sample_stats"]["strength_explanation_contract_readiness"]["status"] == (
         "owner_source_contract_read_ready"
+    )
+    intent_readiness = result["sample_stats"]["learning_intent_successor_candidate_readiness"]
+    assert intent_readiness["status"] == "readonly_candidate_read_ready"
+    assert intent_readiness["consumer"] == "held_action_shadow_training_samples"
+    assert intent_readiness["readonly_candidate_readable_count"] == intent_readiness["sample_count"]
+    assert intent_readiness["used_for_behavior_count"] == 0
+    assert intent_readiness["release_allowed_now"] is False
+    assert intent_readiness["old_rl_intent_fields_still_required"] is True
+    assert intent_readiness["feature_cols_or_labels_changed"] is False
+    assert intent_readiness["reward_observation_action_space_training_label_changed"] is False
+    assert artifact_payload["sample_stats"]["learning_intent_successor_candidate_readiness"]["status"] == (
+        "readonly_candidate_read_ready"
     )
     assert any(item["trader_type"] == "trend" and item["success"] for item in result["models"])
     assert any(item["trader_type"] == "explorer" and item["success"] for item in result["models"])

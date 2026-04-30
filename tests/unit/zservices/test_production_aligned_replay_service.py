@@ -356,6 +356,27 @@ def test_production_aligned_replay_rebuild_all_rejects_formal_generated_plan_roo
     assert report["status"] == "error"
     assert report["reason"] == "generated_plan_root_base_points_to_formal_trading_plan_root"
     assert report["results"]["generated_plan_root_guard"]["status"] == "blocked"
+    assert report["results"]["generated_plan_root_guard"]["formal_root_kind"] == "formal_trading_plan_root"
+
+
+def test_production_aligned_replay_rebuild_all_rejects_formal_accounting_generated_plan_root() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-07",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        generated_plan_root_base="runtime_data/accounting/replay_generated_plans",
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "generated_plan_root_base_points_to_formal_accounting_root"
+    guard = report["results"]["generated_plan_root_guard"]
+    assert guard["status"] == "blocked"
+    assert guard["formal_root_kind"] == "formal_accounting_root"
 
 
 def test_production_aligned_replay_prepare_only_stops_after_plan_artifacts(

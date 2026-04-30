@@ -553,6 +553,35 @@ def _build_action_row(
         ],
         "legacy_strength_values_retained": True,
     }
+    learning_intent_sample = (
+        signal.get("learning_intent_successor_candidate_readonly_sample")
+        if isinstance(signal.get("learning_intent_successor_candidate_readonly_sample"), dict)
+        else {}
+    )
+    learning_intent_outputs = (
+        learning_intent_sample.get("candidate_outputs")
+        if isinstance(learning_intent_sample.get("candidate_outputs"), dict)
+        else {}
+    )
+    learning_intent_trace = {
+        "status": "readable_not_released" if learning_intent_sample else "missing_readonly_candidate_sample",
+        "consumer": "held_action_shadow_training_samples",
+        "contract_id": str(learning_intent_sample.get("contract_id") or "rebalance_scheduler_intent_adapter_candidate_v1"),
+        "candidate_sample_complete": bool(learning_intent_sample.get("candidate_sample_complete")) if learning_intent_sample else False,
+        "candidate_local_intended_target_position_before_position_sizing": learning_intent_outputs.get(
+            "local_intended_target_position_before_position_sizing"
+        ),
+        "candidate_local_urgency_before_rebalance_scheduler": learning_intent_outputs.get(
+            "local_urgency_before_rebalance_scheduler"
+        ),
+        "candidate_local_action_intent_before_h3_team_gate_orders": learning_intent_outputs.get(
+            "local_action_intent_before_h3_team_gate_orders"
+        ),
+        "release_allowed_now": False,
+        "used_for_behavior": False,
+        "feature_cols_or_labels_changed": False,
+        "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+    }
     return {
         "symbol": str(signal.get("symbol") or ""),
         "trader_type": str(trader_type),
@@ -578,6 +607,7 @@ def _build_action_row(
             "effective_scores_strength_consumer_status"
         ],
         "strength_explanation_contract": strength_explanation_contract,
+        "learning_intent_successor_candidate_readonly_trace": learning_intent_trace,
         "snapshot_metrics": _extract_snapshot_metrics(snapshot, signal=signal),
         "signal_metrics": {
             "signal_action": str(signal.get("signal_action") or ""),

@@ -68,13 +68,19 @@ class NewsPolicyAnalyzer:
             logger.error(f"Error loading config file: {e}")
             return {}
 
+    def _coerce_date(self, value: date | str | pd.Timestamp) -> date:
+        """把 provider / CLI 传入的日期值收敛到 date。"""
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return value
+        return pd.to_datetime(value).date()
+
     def _init_tfidf_vectorizer(self) -> tuple[TfidfVectorizer, list[str]]:
         """初始化新闻TF-IDF向量化器。"""
         try:
             vectorizer = TfidfVectorizer(
                 max_features=self.config.get("max_features", 5000),
                 stop_words=self.config.get("stop_words", []),
-                ngram_range=self.config.get("ngram_range", (1, 2)),
+                ngram_range=tuple(self.config.get("ngram_range", (1, 2))),
             )
             # 在这里可以预先训练一个词汇表, 但目前我们动态处理
             # feature_names = vectorizer.get_feature_names_out().tolist()
@@ -90,7 +96,7 @@ class NewsPolicyAnalyzer:
             policy_vectorizer = TfidfVectorizer(
                 max_features=self.config.get("policy_max_features", 2000),
                 stop_words=self.config.get("policy_stop_words", []),
-                ngram_range=self.config.get("policy_ngram_range", (1, 1)),
+                ngram_range=tuple(self.config.get("policy_ngram_range", (1, 1))),
             )
             # feature_names = policy_vectorizer.get_feature_names_out().tolist()
             logger.info("TF-IDF vectorizer for policy initialized successfully.")
@@ -353,6 +359,7 @@ class NewsPolicyAnalyzer:
 
     def get_impact_on_date(self, target_date: date) -> list[dict[str, Any]]:
         """获取特定日期的综合影响。"""
+        target_date = self._coerce_date(target_date)
         relevant_impacts = []
 
         # 处理新闻
@@ -376,6 +383,22 @@ class NewsPolicyAnalyzer:
                 relevant_impacts.append(impact)
 
         return relevant_impacts
+
+    def get_daily_news_impact(self, target_date: date | str | pd.Timestamp) -> list[dict[str, Any]]:
+        """获取某日新闻类影响，供 INewsFeatureProvider 适配层消费。"""
+        day = self._coerce_date(target_date)
+        return [item for item in self.get_impact_on_date(day) if item.get("type") == "news"]
+
+    def get_policy_impact(self, target_date: date | str | pd.Timestamp) -> float:
+        """获取某日政策类影响汇总，供 INewsFeatureProvider 适配层消费。"""
+        day = self._coerce_date(target_date)
+        return float(
+            sum(
+                item.get("decayed_impact_score", item.get("impact_score", 0.0))
+                for item in self.get_impact_on_date(day)
+                if item.get("type") == "policy"
+            )
+        )
 
     def calculate_composite_signal(self, target_date: date) -> float:
         """计算复合新闻与政策信号。"""

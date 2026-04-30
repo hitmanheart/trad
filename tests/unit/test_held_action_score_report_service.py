@@ -45,6 +45,19 @@ def test_generate_held_action_score_report_reads_held_snapshots_and_writes_histo
                     "confidence": 0.72,
                     "urgency": 0.63,
                     "target_position": 0.08,
+                    "trader_intended_target_position": 0.08,
+                    "trader_local_action_intent": "increase",
+                    "learning_intent_successor_candidate_readonly_sample": {
+                        "status": "readonly_candidate_sample_not_released",
+                        "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+                        "release_allowed_now": False,
+                        "candidate_sample_complete": True,
+                        "candidate_outputs": {
+                            "local_intended_target_position_before_position_sizing": 0.08,
+                            "local_urgency_before_rebalance_scheduler": 0.63,
+                            "local_action_intent_before_h3_team_gate_orders": "increase",
+                        },
+                    },
                     "reasoning": "held_add_minimal(trend_ok=True)",
                     "held_reasoning_snapshot": {
                         "reasoning_key": "held_add_minimal",
@@ -118,6 +131,14 @@ def test_generate_held_action_score_report_reads_held_snapshots_and_writes_histo
     assert stable_action["action_hint"] == "add_candidate"
     assert stable_action["formal_use_allowed"] is False
     assert stable_action["rl_visibility"] == "readonly_candidate"
+    intent_trace = stable_action["learning_intent_successor_candidate_readonly_trace"]
+    assert intent_trace["status"] == "readable_not_released"
+    assert intent_trace["consumer"] == "held_action_shadow_training_samples"
+    assert intent_trace["candidate_sample_complete"] is True
+    assert intent_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.08
+    assert intent_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.63
+    assert intent_trace["used_for_behavior"] is False
+    assert intent_trace["feature_cols_or_labels_changed"] is False
     assert stable_action["snapshot_metrics"]["current_position_ratio"] == 0.02
     assert "target_position" not in stable_action["snapshot_metrics"]
     trend_action = out["per_trader"]["trend"]["actions"][0]

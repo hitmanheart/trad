@@ -161,6 +161,7 @@ def _collect_training_rows(
         "by_trader_counts": by_trader_counts,
         "by_reports_root_counts": by_root_counts,
         "strength_explanation_contract_readiness": _summarise_strength_explanation_contract_readiness(rows),
+        "learning_intent_successor_candidate_readiness": _summarise_learning_intent_successor_candidate_readiness(rows),
     }
 
 
@@ -214,6 +215,52 @@ def _summarise_strength_explanation_contract_readiness(rows: list[dict[str, Any]
         "old_strength_values_still_required": True,
         "feature_cols_or_labels_changed": False,
         "behavior_change_allowed": False,
+    }
+
+
+def _summarise_learning_intent_successor_candidate_readiness(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    sample_count = 0
+    readable_count = 0
+    complete_count = 0
+    used_for_behavior_count = 0
+    by_trader_readable: dict[str, int] = {}
+    by_trader_total: dict[str, int] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        action_row = row.get("action_row") if isinstance(row.get("action_row"), dict) else {}
+        trader_type = str(row.get("trader_type") or action_row.get("trader_type") or "").strip().lower()
+        sample_count += 1
+        if trader_type:
+            by_trader_total[trader_type] = int(by_trader_total.get(trader_type) or 0) + 1
+        trace = (
+            action_row.get("learning_intent_successor_candidate_readonly_trace")
+            if isinstance(action_row.get("learning_intent_successor_candidate_readonly_trace"), dict)
+            else {}
+        )
+        if str(trace.get("status") or "") == "readable_not_released":
+            readable_count += 1
+            if trader_type:
+                by_trader_readable[trader_type] = int(by_trader_readable.get(trader_type) or 0) + 1
+        if bool(trace.get("candidate_sample_complete")):
+            complete_count += 1
+        if bool(trace.get("used_for_behavior")):
+            used_for_behavior_count += 1
+    return {
+        "status": "readonly_candidate_read_ready" if sample_count > 0 and readable_count == sample_count else "partial_or_missing_readonly_candidate",
+        "sample_count": int(sample_count),
+        "readonly_candidate_readable_count": int(readable_count),
+        "candidate_sample_complete_count": int(complete_count),
+        "used_for_behavior_count": int(used_for_behavior_count),
+        "consumer": "held_action_shadow_training_samples",
+        "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+        "release_allowed_now": False,
+        "old_rl_intent_fields_still_required": True,
+        "feature_cols_or_labels_changed": False,
+        "reward_observation_action_space_training_label_changed": False,
+        "behavior_change_allowed": False,
+        "by_trader_readable_count": by_trader_readable,
+        "by_trader_sample_count": by_trader_total,
     }
 
 

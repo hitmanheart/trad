@@ -1,0 +1,91 @@
+# 文件路径：news/analyzers/news_analyzer_config.yaml
+# 文件名：news_analyzer_config.yaml
+# 文件职责：提供 NewsPolicyAnalyzer 的本地专项配置，避免新闻分析器默认空配置运行。
+
+max_features: 5000
+policy_max_features: 2000
+stop_words: []
+policy_stop_words: []
+ngram_range: [1, 2]
+policy_ngram_range: [1, 1]
+sentiment_threshold: 0.1
+news_max_duration: 3
+policy_max_duration: 7
+decay_rate: 0.5
+
+source_weights:
+  default_weight: 0.5
+  sources:
+    央视: 1.0
+    新华社: 1.0
+    人民日报: 1.0
+    证券时报: 0.9
+    上海证券报: 0.9
+    中国证券报: 0.9
+    21世纪经济报道: 0.8
+    财新: 0.8
+    第一财经: 0.8
+    华尔街见闻: 0.7
+    财联社: 0.7
+    同花顺: 0.6
+    东方财富: 0.6
+    雪球: 0.5
+    新浪财经: 0.5
+    腾讯财经: 0.5
+    网易财经: 0.5
+    自媒体: 0.3
+    其他: 0.3
+    国家数据局: 1.5
+    国家统计局: 1.3
+    发改委: 1.4
+    央行: 1.5
+    财政部: 1.4
+
+news_topics:
+  sectors:
+    白酒: [白酒, 酱香, 次高端, 茅台, 五粮液, 泸州老窖]
+    券商: [券商, 投行, 两融, 经纪业务, 中信证券, 华泰证券]
+    半导体: [芯片, 晶圆, 代工, 封测, EDA, 中芯国际, 韦尔股份]
+    新能源: [新能源, 光伏, 风电, 储能, 宁德时代, 比亚迪]
+    医药: [医药, 创新药, 疫苗, 恒瑞医药, 药明康德]
+    银行: [银行, 信贷, 理财, 招商银行, 工商银行]
+    地产: [地产, 房地产, 万科, 保利发展]
+    消费: [消费, 零售, 食品, 伊利股份, 海天味业]
+    军工: [军工, 国防, 军舰, 中航沈飞, 航发动力]
+    基建: [基建, 工程, 中国建筑, 中国交建]
+  events:
+    回购: [回购, 股份回购, 增持]
+    减持: [减持, 清仓, 股东减持]
+    补贴: [补贴, 财政补助, 税收优惠, 减税]
+    并购: [并购, 重组, 吸收合并, 收购]
+    产能扩张: [扩产, 增产, 新建产线, 投资建设]
+    业绩预告: [业绩预增, 业绩预亏, 净利润]
+    股权激励: [股权激励, 员工持股, 限制性股票]
+    重大合同: [中标, 大订单, 合同金额]
+    产品发布: [新品发布, 新产品, 技术突破]
+    监管处罚: [处罚, 监管函, 违规]
+  macro:
+    货币政策: [降准, 降息, MLF, 公开市场操作, 流动性]
+    财政政策: [基建投资, 消费刺激, 财政支出]
+    产业政策: [政策解读, 征求意见, 实施意见, 发展规划]
+    国际贸易: [关税, 贸易摩擦, 出口退税]
+    经济数据: [GDP, CPI, PMI, 社融]
+  aliases:
+    贵州茅台: [茅台, Kweichow Moutai]
+    五粮液: [Yiliangye]
+    中信证券: [Citic Securities]
+    华泰证券: [Huatai Securities]
+    中芯国际: [SMIC]
+    韦尔股份: [Will Semiconductor]
+    宁德时代: [CATL]
+    比亚迪: [BYD]
+    恒瑞医药: [Hengrui Medicine]
+    药明康德: [WuXi AppTec]
+    招商银行: [CMB]
+    工商银行: [ICBC]
+    万科: [Vanke]
+    保利发展: [Poly Development]
+    伊利股份: [Yili]
+    海天味业: [Haitian Flavouring]
+    中航沈飞: [AVIC Shenyang Aircraft]
+    航发动力: [AECC Aviation Engine]

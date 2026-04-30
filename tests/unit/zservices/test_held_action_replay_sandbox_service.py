@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 
 def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_and_last(tmp_path: Path) -> None:
     from zservices.trading.held_action_replay_sandbox_service import (
@@ -171,3 +173,36 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
     assert (tmp_path / "sandbox" / "trace_demo" / "paper" / "paper_trading_last.json").exists()
     assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json").exists()
     assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "seat_ledger_history" / "2026-01-06_seat_ledger.json").exists()
+
+
+@pytest.mark.parametrize(
+    "sandbox_root_base, trace_id, protected_root",
+    [
+        ("reports/trader_plans", "demo_trace", "formal_trading_plan_root"),
+        ("runtime_data", "accounting", "formal_accounting_root"),
+    ],
+)
+def test_run_held_action_replay_sandbox_rejects_formal_sandbox_root(
+    sandbox_root_base: str,
+    trace_id: str,
+    protected_root: str,
+    monkeypatch,
+) -> None:
+    import zservices.trading.held_action_replay_sandbox_service as svc
+
+    def _unexpected_replay(**kwargs):
+        raise AssertionError(f"replay should not be called: {kwargs}")
+
+    monkeypatch.setattr(svc, "generate_production_aligned_replay_report", _unexpected_replay)
+
+    with pytest.raises(ValueError) as excinfo:
+        svc.run_held_action_replay_sandbox(
+            start_date="2026-01-05",
+            end_date="2026-01-06",
+            sandbox_root_base=sandbox_root_base,
+            trace_id=trace_id,
+        )
+
+    message = str(excinfo.value)
+    assert "held_action_replay_sandbox_root_points_to_formal_root" in message
+    assert protected_root in message
