@@ -104,10 +104,9 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 | 9 | market_env_judge_service.py | 1,136 | zservices/market_env | ⚠️ 中 |
 | 10 | service_orchestrator.py | 1,081 | zservices/governance | ⚠️ 中 |
 | 11 | data_operation_service.py | 1,078 | zservices/data | ⚠️ 中 |
-| 12 | fund_data_training_engine.py | 1,044 | strategies/ai_traders | ⚠️ 中 |
-| 13 | alert_center_page_v2.py | 1,036 | zui/pages | ⚠️ 中 |
-| 14 | news_data_downloader.py（已删除） | — | zservices/data | ✅ 已清零 |
-| 15 | unified_data_status_service.py | 1,002 | zservices/data | ⚠️ 中 |
+| 12 | alert_center_page_v2.py | 1,036 | zui/pages | ⚠️ 中 |
+| 13 | news_data_downloader.py（已删除） | — | zservices/data | ✅ 已清零 |
+| 14 | unified_data_status_service.py | 1,002 | zservices/data | ⚠️ 中 |
 
 #### 架构风险评估
 
@@ -121,7 +120,7 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 - **重构成本**: 随时间推移成本指数增长
 
 ##### 中风险文件（1000-1500 行）
-共 9 个文件，总计 10,159 行代码
+共 8 个文件，总计 9,115 行代码
 
 **风险分析**：
 - **技术债务**: 正在向高风险演化

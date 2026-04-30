@@ -2082,6 +2082,18 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "team_seat_budget_coordination" in layer4_boundary["transferred_responsibilities"]
     assert "team_seat_budget" in layer4_boundary["downstream_coordination_fields"]
     assert "formal_team_weight" in layer4_boundary["forbidden_feedback_to_rl"]
+    ws4_layer4 = layer4_boundary["ws4_formal_weight_and_seat_behavior_boundary_review"]
+    assert ws4_layer4["status"] == "completed_boundary_review_no_formal_behavior_release"
+    assert ws4_layer4["formal_team_weight_change_allowed"] is False
+    assert ws4_layer4["formal_seat_budget_behavior_change_allowed"] is False
+    assert ws4_layer4["formal_risk_hard_limits_behavior_change_allowed"] is False
+    assert "team_gate_loss_attribution" in ws4_layer4["downstream_coordination_only_fields"]
+    assert "training_label" in ws4_layer4["protected_rl_surfaces"]
+    assert "target_position" in ws4_layer4["protected_trading_surfaces"]
+    assert ws4_layer4["long_window_compare_required_before_behavior_release"] is True
+    assert ws4_layer4["decision"] == (
+        "team_gate_boundary_review_complete_keep_formal_weight_and_seat_behavior_frozen"
+    )
     assert progress["layer_2_style_held_handoff"]["held_mainline_io_boundary_status"] == (
         "h3_owner_handoff_applied_h2_assist_still_no_behavior_delta"
     )
@@ -2161,7 +2173,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     io_feasibility = progress["rl_mainline_io_deletion_feasibility"]
     assert io_feasibility["status"] == "review_complete_no_behavior_change"
     assert io_feasibility["scope"] == "already_handed_off_owner_fields_only"
-    assert io_feasibility["reward_observation_action_space_reviewed"] is False
+    assert io_feasibility["reward_observation_action_space_reviewed"] is True
     assert io_feasibility["formal_mainline_change_allowed"] is False
     ws1_audit = io_feasibility["ws1_consumer_audit"]
     assert ws1_audit["status"] == "completed_keep_fields_no_behavior_change"
@@ -2231,6 +2243,70 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "h3_owner_handoff_validated_but_held_behavior_delta_not_released"
     )
     assert "profit_improvement_required_for_owner_handoff" in ws3_h3_diff["must_not_read_as"]
+    ws4_team_gate = io_feasibility["ws4_team_gate_formal_weight_and_seat_behavior_boundary_review"]
+    assert ws4_team_gate["status"] == "completed_boundary_review_no_formal_behavior_release"
+    assert ws4_team_gate["formal_team_weight_change_allowed"] is False
+    assert ws4_team_gate["formal_seat_budget_behavior_change_allowed"] is False
+    assert ws4_team_gate["formal_risk_hard_limits_behavior_change_allowed"] is False
+    assert ws4_team_gate["team_gate_loss_feedback_to_rl_allowed"] is False
+    assert ws4_team_gate["rl_training_label_feedback_allowed"] is False
+    assert ws4_team_gate["protected_field_differences"]["orders"] == 0
+    assert ws4_team_gate["protected_field_differences"]["training_label"] == 0
+    assert "team_seat_budget" in ws4_team_gate["downstream_only_fields"]
+    assert ws4_team_gate["long_window_compare_required_before_behavior_release"] is True
+    assert ws4_team_gate["decision"] == (
+        "team_gate_boundary_review_complete_keep_formal_weight_and_seat_behavior_frozen"
+    )
+    assert "profit_improvement_required_for_layer_4_handoff" in ws4_team_gate["must_not_read_as"]
+    ws5_release = io_feasibility["ws5_orders_positions_target_position_wider_release_scope_review"]
+    assert ws5_release["status"] == "completed_scope_review_no_wider_release"
+    assert ws5_release["current_release_allowed"] is False
+    assert ws5_release["module_owner_scope_required"] is True
+    assert ws5_release["module_owner_scope_declared_now"] is False
+    assert ws5_release["manual_backup_restore_policy"] == "user_manual_project_backup_restore"
+    assert ws5_release["current_protected_field_differences"]["orders"] == 0
+    assert ws5_release["current_protected_field_differences"]["target_position"] == 0
+    assert ws5_release["stable_contract_fields"]["target_position"] == (
+        "compat_signal_field_pre_sizing_not_final_capital_decision"
+    )
+    assert ws5_release["stable_contract_fields"]["trader_intended_target_position"] == (
+        "rl_raw_intent_for_position_sizing"
+    )
+    assert "position_sizing" in ws5_release["potential_owner_modules_for_future_release"]
+    assert "single_module_owner_declared" in ws5_release["future_release_requires"]
+    assert "no_reward_observation_action_space_training_label_change" in (
+        ws5_release["future_release_requires"]
+    )
+    assert ws5_release["decision"] == (
+        "wider_orders_positions_target_position_release_scope_review_complete_keep_frozen"
+    )
+    assert "orders_positions_target_position_can_change_now" in ws5_release["must_not_read_as"]
+    ws6_contract = io_feasibility["ws6_reward_observation_action_space_contract_review"]
+    assert io_feasibility["reward_observation_action_space_reviewed"] is True
+    assert ws6_contract["status"] == "completed_contract_review_keep_frozen"
+    assert ws6_contract["current_change_allowed"] is False
+    assert ws6_contract["model_training_or_manifest_change"] is False
+    assert ws6_contract["new_model_artifact_produced"] is False
+    assert ws6_contract["latest_history_manifest_overwritten"] is False
+    assert ws6_contract["reward_decision"] == "keep_current_contract_no_downstream_feedback"
+    assert ws6_contract["observation_decision"] == "keep_current_schema_no_downstream_feedback"
+    assert ws6_contract["action_space_decision"] == "keep_current_identity_no_projection_change"
+    assert ws6_contract["training_label_decision"] == (
+        "keep_current_contract_no_downstream_feedback"
+    )
+    assert "team_gate_final_decision" in ws6_contract["forbidden_feedback_sources"]
+    assert "h3_held_owner_decision" in ws6_contract["forbidden_feedback_sources"]
+    assert "model_learning_objective_declared" in (
+        ws6_contract["future_model_contract_first_release_requires"]
+    )
+    assert "training_serving_consistency_tests" in (
+        ws6_contract["future_model_contract_first_release_requires"]
+    )
+    assert ws6_contract["decision"] == (
+        "reward_observation_action_space_contract_review_complete_keep_rl_training_contract_frozen"
+    )
+    assert ws6_contract["next_allowed_action"] == "full_formal_release_boundary_summary_or_archive"
+    assert "action_space_can_change_now" in ws6_contract["must_not_read_as"]
     io_fields = io_feasibility["field_decisions"]
     assert io_fields["selection_scores_raw"]["decision"] == "downgrade_to_readonly_trace"
     assert io_fields["selection_scores_raw"]["runtime_input_action"] == (
@@ -2247,9 +2323,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert io_feasibility["decision_counts"]["compat_keep_no_behavior_delta"] == 4
     assert "reward_observation_action_space_can_change" in io_feasibility["must_not_read_as"]
     release_roadmap = progress["full_formal_release_roadmap"]
-    assert release_roadmap["status"] == "in_progress_ws3_protected_field_diff_complete"
+    assert release_roadmap["status"] == "completed_all_workstream_boundary_reviews_no_full_release"
     assert release_roadmap["next_minimal_action"] == (
-        "ws4_team_gate_formal_weight_and_seat_behavior_boundary_review"
+        "full_formal_release_boundary_summary_or_archive"
     )
     assert release_roadmap["ordered_workstreams"][0]["current_status"] == (
         "strength_only_fixture_diff_passed_keep_fields_compat"
@@ -2269,6 +2345,24 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert release_roadmap["ordered_workstreams"][2]["next_allowed_action"] == (
         "keep_h3_owner_handoff_no_behavior_delta_until_new_behavior_contract"
     )
+    assert release_roadmap["ordered_workstreams"][3]["current_status"] == (
+        "boundary_review_complete_formal_behavior_not_released"
+    )
+    assert release_roadmap["ordered_workstreams"][3]["next_allowed_action"] == (
+        "keep_team_gate_formal_weight_and_seat_behavior_frozen_until_long_window_compare"
+    )
+    assert release_roadmap["ordered_workstreams"][4]["current_status"] == (
+        "scope_review_complete_wider_release_not_released"
+    )
+    assert release_roadmap["ordered_workstreams"][4]["next_allowed_action"] == (
+        "keep_orders_positions_target_position_wider_release_frozen_until_module_specific_signout"
+    )
+    assert release_roadmap["ordered_workstreams"][5]["current_status"] == (
+        "contract_review_complete_change_not_released"
+    )
+    assert release_roadmap["ordered_workstreams"][5]["next_allowed_action"] == (
+        "keep_reward_observation_action_space_frozen_until_model_contract_first_workflow"
+    )
     assert [row["id"] for row in release_roadmap["ordered_workstreams"]] == [
         "ws1_effective_scores_ranked_symbols_downgrade",
         "ws2_rl_serving_io_mainline_change",
@@ -2278,6 +2372,30 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "ws6_reward_observation_action_space_change",
     ]
     assert "profit_must_improve_for_every_responsibility_handoff" in release_roadmap["must_not_read_as"]
+    boundary_summary = progress["full_formal_release_boundary_summary"]
+    assert boundary_summary["status"] == "archive_ready_boundary_summary_complete"
+    assert boundary_summary["roadmap_status"] == (
+        "completed_all_workstream_boundary_reviews_no_full_release"
+    )
+    assert boundary_summary["all_six_workstream_boundary_reviews_complete"] is True
+    assert boundary_summary["full_formal_release_allowed"] is False
+    assert boundary_summary["current_phase_archive_allowed"] is True
+    assert "effective_scores_rank_based_strength_wiring_landed_keep_original_effective_scores" in (
+        boundary_summary["current_phase_completed_work"]
+    )
+    assert "reward_observation_action_space_training_contract_review_complete_keep_frozen" in (
+        boundary_summary["current_phase_completed_work"]
+    )
+    assert "h3_held_behavior_delta" in boundary_summary["not_released_surfaces"]
+    assert boundary_summary["future_workstream_policy"]["responsibility_handoff"] == (
+        "archive_current_phase_without_new_checklist"
+    )
+    assert boundary_summary["future_workstream_policy"]["model_contract_change"] == (
+        "model_contract_first_workflow_required_before_reward_observation_action_space_change"
+    )
+    assert boundary_summary["next_allowed_action"] == "archive_current_phase_reuse_existing_overview"
+    assert "do_not_expand_current_five_layer_matrix" in boundary_summary["stop_conditions"]
+    assert "full_formal_money_release_done" in boundary_summary["must_not_read_as"]
     assert progress["layer_2_style_held_handoff"]["h3_formal_owner_handoff"]["status"] == (
         "applied_no_behavior_delta"
     )
@@ -2490,11 +2608,15 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert process_review["new_long_replay_required"] is False
     assert "repeat_posterior_mainline_review" in process_review["cut_now"]
     assert "repeat_five_layer_matrix_readout_expansion" in process_review["cut_now"]
+    assert final_readout["full_formal_release_boundary_summary_status"] == (
+        "archive_ready_boundary_summary_complete"
+    )
     assert "new_final_checklist_required" in final_readout["must_not_read_as"]
     assert "当前阶段完成并可归档" in final_readout["human_read"]
     assert progress["recommended_next_focus"] == (
-        "do_not_reopen_layer_3_posterior_mainline_use_existing_readonly_handoff_to_continue_step_c_effective_scores_and_ranked_symbols_reviews"
+        "archive_current_phase_reuse_existing_overview_only_open_separate_workstream_if_behavior_or_rl_mainline_change_requested"
     )
+    assert "当前矩阵可归档" in progress["headline"]
     assert progress["formal_behavior_change_allowed"] is False
     assert progress["rl_overall_burden_reduction_done"] is False
     assert "posterior_enforce_allowed" in progress["must_not_read_as"]

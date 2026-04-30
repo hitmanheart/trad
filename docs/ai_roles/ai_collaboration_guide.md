@@ -65,10 +65,10 @@
   - 不直接决定最终仓位和下单，只负责“候选池 + 选股打分”层面的决策；
   - 不拉取原始数据（数据应从 `trad_data`/`unified_data_manager` 而来）。
 
-### 2.3 AI Traders（稳健/趋势/机会/探索/遗传等）
+### 2.3 AI Traders（稳健/趋势/机会/探索）
 
 - **代表模块**：
-  - RL/AI Trader：`strategies/ai_traders/*`（`trader_stable` / `trader_trend` / `trader_opportunistic` / `trader_explorer` / `genetic_trader` 等）；
+  - RL/AI Trader：`strategies/ai_traders/*`（`trader_stable` / `trader_trend` / `trader_opportunistic` / `trader_explorer` 等）；
   - Trader 管理：`traders/trader_manager.py::TraderManager`（本身更偏系统组件，但管理的对象是核心 AI 角色）。
 - **主要职责**：
   - 将候选股（StockSelector）、环境标签（MarketEnv）与风险证据综合成**具体交易动作**（买入/卖出/持仓调整）；

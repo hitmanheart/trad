@@ -1,8 +1,8 @@
 """增强训练契约测试 - Phase 3 Step 3.1 契约测试增强
 
 验证扩展后的训练接口契约正确实现，确保参数统一化和向后兼容性。基于现有测试基础设施，扩展契约测试覆盖范围。
-测试覆盖：1. BaseEnvTrader 新增方法的契约验证 2. UnifiedTrainingEvaluator 增强方法的契约验证
-3. 训练引擎真实实现的契约验证 4. 统一训练配置的验证契约 5. 参数转换工具的契约验证 6. 向后兼容性验证
+测试覆盖：1. BaseEnvTrader 边界契约验证 2. UnifiedTrainingEvaluator 增强方法的契约验证
+3. 统一训练配置的验证契约 4. 参数转换工具的契约验证 5. 向后兼容性验证
 """
 
 import inspect
@@ -21,9 +21,6 @@ from share.contracts.training_contracts import (
     TrainingResult,
 )
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader
-from strategies.ai_traders.unified_training_engine import (
-    UnifiedTrainingEngine,
-)
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from tests.base.base_test_case import BaseTestCase
 
@@ -58,16 +55,14 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         )
 
     def test_base_env_trader_enhanced_methods(self):
-        """测试 BaseEnvTrader 新增方法的契约"""
-        # 验证抽象基类结构
-        assert inspect.isabstract(BaseEnvTrader), "BaseEnvTrader 应该是抽象基类"
+        """测试 BaseEnvTrader 历史兼容边界契约"""
+        # BaseEnvTrader 仅作为 legacy compatibility base，不再承载旧训练抽象壳。
+        assert not inspect.isabstract(BaseEnvTrader), "BaseEnvTrader 不应再作为正式训练抽象基类"
 
-        # 验证必需的抽象方法存在
         abstract_methods = BaseEnvTrader.__abstractmethods__
-        expected_methods = {"train_model"}  # 核心抽象方法
-
-        assert expected_methods.issubset(abstract_methods), (
-            f"BaseEnvTrader 缺少必需的抽象方法: {expected_methods - abstract_methods}"
+        assert "train_model" not in abstract_methods
+        assert not hasattr(BaseEnvTrader, "train_model"), (
+            "BaseEnvTrader 不应再暴露 train_model 历史训练壳"
         )
 
         # 验证历史 coordinate_training 协调壳已退役，避免被误接回正式主链
@@ -101,39 +96,6 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert isinstance(supported_modes, (list, set, tuple)), (
             "get_supported_modes 应该返回可迭代的模式集合"
         )
-
-    def test_training_engine_real_implementation(self):
-        """测试训练引擎真实实现的契约"""
-        # 验证 UnifiedTrainingEngine 抽象基类
-        assert inspect.isabstract(UnifiedTrainingEngine), "UnifiedTrainingEngine 应该是抽象基类"
-
-        # 验证抽象方法（基于实际代码结构）
-        abstract_methods = UnifiedTrainingEngine.__abstractmethods__
-        expected_abstract = {"prepare_training_data", "create_model", "_create_rl_environment"}
-
-        assert expected_abstract.issubset(abstract_methods), (
-            f"UnifiedTrainingEngine 缺少抽象方法: {expected_abstract - abstract_methods}"
-        )
-
-        # 验证具体方法存在
-        concrete_methods = ["train", "create_environment"]
-        for method_name in concrete_methods:
-            assert hasattr(UnifiedTrainingEngine, method_name), (
-                f"UnifiedTrainingEngine 缺少具体方法: {method_name}"
-            )
-            assert callable(getattr(UnifiedTrainingEngine, method_name)), (
-                f"方法 {method_name} 应该可调用"
-            )
-
-        # 验证方法签名的一致性
-        for method_name in expected_abstract:
-            method = getattr(UnifiedTrainingEngine, method_name)
-            sig = inspect.signature(method)
-            params = list(sig.parameters.keys())
-
-            assert "self" in params, f"方法 {method_name} 缺少 self 参数"
-            # 训练方法应该支持灵活的参数传递
-            assert len(params) >= 1, f"方法 {method_name} 应该有基本参数结构"
 
     def test_training_config_validation(self):
         """测试统一训练配置的验证契约"""
@@ -418,7 +380,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
 
         # 验证 BaseEnvTrader 的基本结构没有被破坏
         assert hasattr(BaseEnvTrader, "__abstractmethods__")
-        assert "train_model" in BaseEnvTrader.__abstractmethods__
+        assert "train_model" not in BaseEnvTrader.__abstractmethods__
 
         # 验证已退役的 coordinate_training 没有以抽象方法形式残留
         assert "coordinate_training" not in BaseEnvTrader.__abstractmethods__

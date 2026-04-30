@@ -11,12 +11,9 @@
 
 Stage 1 执行清单（批次 #1）
 - 文件集：
-  1) strategies/ai_traders/unified_training_engine.py（已完成 union-attr/索引赋值与注解缺失修复；mypy 严格模式通过）
-  2) strategies/ai_traders/unified_training_evaluator.py（基线：mypy 严格模式报错 26 处；计划修复参数类型、返回类型、泛型补注、移除无效 ignore）
-  3) share/contracts/training_contracts.py（或等效契约文件；补 TypeAlias、Pydantic BaseModel 字段类型、枚举严格化）
+  1) strategies/ai_traders/unified_training_evaluator.py（基线：mypy 严格模式报错 26 处；计划修复参数类型、返回类型、泛型补注、移除无效 ignore）
+  2) share/contracts/training_contracts.py（或等效契约文件；补 TypeAlias、Pydantic BaseModel 字段类型、枚举严格化）
 - 检查命令（容器内）：
-  - docker compose exec app sh -lc "ruff check --select E,F,B,I,UP strategies/ai_traders/unified_training_engine.py"
-  - docker compose exec app sh -lc "mypy --strict strategies/ai_traders/unified_training_engine.py"
   - docker compose exec app sh -lc "mypy --strict strategies/ai_traders/unified_training_evaluator.py"
   - docker compose exec app sh -lc "mypy --strict share/contracts/training_contracts.py"
   - docker compose exec app sh -lc "pytest -q --cov=. --cov-branch"
@@ -32,8 +29,8 @@ Stage 1 执行清单（批次 #1）
 - 回滚：逐文件回滚；仅类型与风格变更，不更改运行行为；必要时回到 Anti-Split 调研。
 
 验收标准
-- 3 文件均通过 ruff/mypy/pytest；覆盖率 ≥85%、分支 ≥70%、变异 ≥60%。
-- 统一训练引擎与评估器的契约与类型一致，调用方与实现方同步。
+- 本批文件均通过 ruff/mypy/pytest；覆盖率 ≥85%、分支 ≥70%、变异 ≥60%。
+- 评估器与训练契约的类型一致，调用方与实现方同步。
 
 审计与追踪
 - trace_id: TYPE_GOV_STAGE1_20251108_BATCH1

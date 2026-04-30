@@ -356,19 +356,6 @@ class AIRoleRegistry:
                     ml_enabled=True,
                     tags=["修复探索", "结构修复", "自适应"],
                 ),
-                # 优化器角色
-                AIRoleMetadata(
-                    name="GeneticOptimizer",
-                    role_type=AIRoleType.OPTIMIZER,
-                    description="遗传算法优化器，通过基因交叉和变异优化交易策略",
-                    implementation_file="strategies/ai_traders/genetic_trader.py",
-                    class_name="GeneticOptimizer",
-                    capabilities=["遗传算法", "策略优化", "参数进化"],
-                    data_requirements=["历史数据", "策略参数"],
-                    evolution_support=True,
-                    ml_enabled=True,
-                    tags=["遗传算法", "优化", "进化"],
-                ),
                 # 选择器角色
                 AIRoleMetadata(
                     name="StockSelector",
