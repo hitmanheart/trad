@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import importlib
 import pickle
 from datetime import timedelta
 from pathlib import Path
@@ -21,6 +22,7 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
     SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
 )
+
 _V3_MARKER_FEATURES = {
     "pe_ttm",
     "pb",
@@ -90,23 +92,118 @@ from share.utils.stock_selection_features_v2 import (
 )
 from share.utils.stock_selection_supervised_features import parse_date_ymd
 
-
 DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.10
 MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.25
 STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION = "lgbm_ranker_style_fit_formal_blend_v1"
 
 
-def _load_current_supervised_style_fit_shadow(*, runtime_dir: Path | None = None) -> dict[str, Any]:
-    try:
-        from zservices.preflight.style_fit_shadow_report_service import _load_supervised_shadow_models
-        from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+class _ZServicesStyleFitShadowAdapter:
+    def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
+        service_module = importlib.import_module("zservices.preflight.style_fit_shadow_report_service")
+        registry_module = importlib.import_module("zservices.trading.stock_selector_config_registry")
+        load_supervised_shadow_models = service_module._load_supervised_shadow_models
+        registry_cls = registry_module.StockSelectorConfigRegistry
 
         input_root = Path(runtime_dir or "runtime_data")
-        registry = StockSelectorConfigRegistry(base_dir=str(input_root))
+        registry = registry_cls(base_dir=str(input_root))
         registry.ensure_bootstrap_defaults(env_tag="global")
         current = registry.get_current("global") or {}
         metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-        return _load_supervised_shadow_models(input_root=input_root, registry_meta=dict(metadata))
+        return load_supervised_shadow_models(input_root=input_root, registry_meta=dict(metadata))
+
+    def predict(
+        self,
+        *,
+        shadow_models: dict[str, Any],
+        trader_type: str,
+        symbol: str,
+        as_of_date: str,
+    ) -> dict[str, Any] | None:
+        service_module = importlib.import_module("zservices.preflight.style_fit_shadow_report_service")
+        predict_supervised_style_fit_score = service_module._predict_supervised_style_fit_score
+        return predict_supervised_style_fit_score(
+            shadow_models=shadow_models,
+            trader_type=trader_type,
+            symbol=symbol,
+            as_of_date=as_of_date,
+        )
+
+
+def _get_style_fit_shadow_adapter() -> Any:
+    return _ZServicesStyleFitShadowAdapter()
+
+
+class _ZServicesSectorFeatureAdapter:
+    def create_provider(self) -> Any | None:
+        udm_module = importlib.import_module("zinfra.persistence.unified_data_manager")
+        sector_module = importlib.import_module("zservices.sector.sector_feature_provider")
+        get_local_unified_data_manager = udm_module.get_local_unified_data_manager
+        provider_cls = sector_module.SectorFeatureProvider
+        return provider_cls(get_local_unified_data_manager())
+
+    def warmup_day(self, *, provider: Any, as_of_date: str) -> None:
+        provider.warmup_day(as_of_date)
+
+    def build_summary_row(self, *, provider: Any, as_of_yyyymmdd: str) -> dict[str, Any]:
+        summary = provider.build_global_sector_summary_feature_frame(
+            start_date=as_of_yyyymmdd,
+            end_date=as_of_yyyymmdd,
+            member_date=as_of_yyyymmdd,
+        )
+        if isinstance(summary, pd.DataFrame) and not summary.empty:
+            return summary.tail(1).iloc[0].to_dict()
+        return {}
+
+    def get_stock_sector_features(self, *, provider: Any, symbol: str, as_of_date: str) -> Any | None:
+        return provider.get_stock_sector_features(con_code=str(symbol), trade_date=as_of_date)
+
+
+def _get_sector_feature_adapter() -> Any:
+    return _ZServicesSectorFeatureAdapter()
+
+
+class _ZServicesMarketEnvDailyFactsAdapter:
+    def load_active(
+        self,
+        *,
+        as_of_date: str,
+        index_symbol: str,
+        lookback_days: int,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        runtime_module = importlib.import_module("zservices.market_env.daily_facts_runtime")
+        load_active_market_env_daily_fact = runtime_module.load_active_market_env_daily_fact
+        return load_active_market_env_daily_fact(
+            as_of_date=str(as_of_date),
+            index_symbol=str(index_symbol),
+            lookback_days=int(lookback_days),
+        )
+
+
+def _get_market_env_daily_facts_adapter() -> Any:
+    return _ZServicesMarketEnvDailyFactsAdapter()
+
+
+class _ZServicesStockBehaviorAdapter:
+    def create_provider(self) -> Any | None:
+        provider_module = importlib.import_module("zservices.providers.stock_behavior_provider")
+        provider_cls = provider_module.StockBehaviorProvider
+        return provider_cls()
+
+    def get_stock_behavior_row(self, *, provider: Any, symbol: str, as_of_date: str) -> dict[str, Any]:
+        features = provider.get_stock_behavior_features(
+            symbol=str(symbol),
+            trade_date=as_of_date,
+        )
+        return dict(features.__dict__)
+
+
+def _get_stock_behavior_adapter() -> Any:
+    return _ZServicesStockBehaviorAdapter()
+
+
+def _load_current_supervised_style_fit_shadow(*, runtime_dir: Path | None = None) -> dict[str, Any]:
+    try:
+        return _get_style_fit_shadow_adapter().load_current(runtime_dir=runtime_dir)
     except Exception as exc:
         return {"status": f"style_fit_supervised_shadow_load_failed:{exc}", "models": {}, "errors": {}}
 
@@ -119,9 +216,7 @@ def _predict_current_supervised_style_fit(
     as_of_date: str,
 ) -> dict[str, Any] | None:
     try:
-        from zservices.preflight.style_fit_shadow_report_service import _predict_supervised_style_fit_score
-
-        return _predict_supervised_style_fit_score(
+        return _get_style_fit_shadow_adapter().predict(
             shadow_models=shadow_models,
             trader_type=trader_type,
             symbol=symbol,
@@ -311,6 +406,7 @@ def score_candidates_with_lgbm_ranker(
     sector_summary_row: dict[str, Any] = {}
     stock_behavior_provider = None
     # A5: sector（同花顺板块；默认启用 best-effort，不依赖“开关”被记住）
+    sector_feature_adapter = _get_sector_feature_adapter()
     sector_provider = None
     sector_diag = {"sector_count_nonzero": 0, "sector_pct_nonnull": 0, "sector_turnover_nonnull": 0}
     if feature_set_version in {
@@ -320,20 +416,13 @@ def score_candidates_with_lgbm_ranker(
         "stock_selection_features_v6_sector_top3",
     }:
         try:
-            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-            from zservices.sector.sector_feature_provider import SectorFeatureProvider
-
-            udm = get_local_unified_data_manager()
-            sector_provider = SectorFeatureProvider(udm)
-            sector_provider.warmup_day(as_of_date)
+            sector_provider = sector_feature_adapter.create_provider()
+            sector_feature_adapter.warmup_day(provider=sector_provider, as_of_date=as_of_date)
             if feature_set_version in {"stock_selection_features_v5", "stock_selection_features_v6_sector_top3"}:
-                summary = sector_provider.build_global_sector_summary_feature_frame(
-                    start_date=as_of_yyyymmdd,
-                    end_date=as_of_yyyymmdd,
-                    member_date=as_of_yyyymmdd,
+                sector_summary_row = sector_feature_adapter.build_summary_row(
+                    provider=sector_provider,
+                    as_of_yyyymmdd=as_of_yyyymmdd,
                 )
-                if isinstance(summary, pd.DataFrame) and not summary.empty:
-                    sector_summary_row = summary.tail(1).iloc[0].to_dict()
         except Exception:
             sector_provider = None
 
@@ -443,9 +532,7 @@ def score_candidates_with_lgbm_ranker(
 
     if feature_set_version in {"stock_selection_features_v5", "stock_selection_features_v6_sector_top3"}:
         try:
-            from zservices.market_env.daily_facts_runtime import load_active_market_env_daily_fact
-
-            market_env_row, market_env_diag = load_active_market_env_daily_fact(
+            market_env_row, market_env_diag = _get_market_env_daily_facts_adapter().load_active(
                 as_of_date=str(as_of_date),
                 index_symbol=str(payload.get("market_env_index_symbol") or "000001.SH"),
                 lookback_days=int(payload.get("market_env_lookback_days") or 120),
@@ -454,10 +541,9 @@ def score_candidates_with_lgbm_ranker(
         except Exception as exc:
             diag["market_env_daily_facts"] = {"status": "load_failed", "reason": str(exc)}
             market_env_row = {}
+        stock_behavior_adapter = _get_stock_behavior_adapter()
         try:
-            from zservices.providers.stock_behavior_provider import StockBehaviorProvider
-
-            stock_behavior_provider = StockBehaviorProvider()
+            stock_behavior_provider = stock_behavior_adapter.create_provider()
         except Exception as exc:
             diag["stock_behavior"] = {"status": "provider_init_failed", "reason": str(exc)}
             stock_behavior_provider = None
@@ -488,7 +574,11 @@ def score_candidates_with_lgbm_ranker(
             sf = None
             if sector_provider is not None:
                 try:
-                    sf = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_date)
+                    sf = sector_feature_adapter.get_stock_sector_features(
+                        provider=sector_provider,
+                        symbol=str(sym),
+                        as_of_date=as_of_date,
+                    )
                 except Exception:
                     sf = None
             if sf is not None:
@@ -501,10 +591,11 @@ def score_candidates_with_lgbm_ranker(
             stock_behavior_row = {}
             if stock_behavior_provider is not None:
                 try:
-                    stock_behavior_row = stock_behavior_provider.get_stock_behavior_features(
+                    stock_behavior_row = stock_behavior_adapter.get_stock_behavior_row(
+                        provider=stock_behavior_provider,
                         symbol=str(sym),
-                        trade_date=as_of_date,
-                    ).__dict__
+                        as_of_date=as_of_date,
+                    )
                 except Exception:
                     stock_behavior_row = {}
 
@@ -545,7 +636,11 @@ def score_candidates_with_lgbm_ranker(
             sf = None
             if sector_provider is not None:
                 try:
-                    sf = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_date)
+                    sf = sector_feature_adapter.get_stock_sector_features(
+                        provider=sector_provider,
+                        symbol=str(sym),
+                        as_of_date=as_of_date,
+                    )
                 except Exception:
                     sf = None
             if sf is not None:
@@ -558,10 +653,11 @@ def score_candidates_with_lgbm_ranker(
             stock_behavior_row = {}
             if stock_behavior_provider is not None:
                 try:
-                    stock_behavior_row = stock_behavior_provider.get_stock_behavior_features(
+                    stock_behavior_row = stock_behavior_adapter.get_stock_behavior_row(
+                        provider=stock_behavior_provider,
                         symbol=str(sym),
-                        trade_date=as_of_date,
-                    ).__dict__
+                        as_of_date=as_of_date,
+                    )
                 except Exception:
                     stock_behavior_row = {}
 
@@ -604,7 +700,11 @@ def score_candidates_with_lgbm_ranker(
             sf = None
             if sector_provider is not None:
                 try:
-                    sf = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_date)
+                    sf = sector_feature_adapter.get_stock_sector_features(
+                        provider=sector_provider,
+                        symbol=str(sym),
+                        as_of_date=as_of_date,
+                    )
                 except Exception:
                     sf = None
             if sf is not None:
@@ -642,7 +742,11 @@ def score_candidates_with_lgbm_ranker(
             sf = None
             if sector_provider is not None:
                 try:
-                    sf = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_date)
+                    sf = sector_feature_adapter.get_stock_sector_features(
+                        provider=sector_provider,
+                        symbol=str(sym),
+                        as_of_date=as_of_date,
+                    )
                 except Exception:
                     sf = None
             if sf is not None:

@@ -100,6 +100,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": "bad",
         "trading_plan_generation.trader_rl_serving_registry_path": "",
         "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": "weird",
+        "trading_plan_generation.h3_formal_apply_mode": "all_traders",
         "trading_plan_generation.market_env_weight_policy_mode": "weird",
         "trading_plan_generation.market_env_weight_policy_clip": "2.0",
     }
@@ -135,8 +136,28 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
     )
     assert str(cfg.trader_rl_serving_registry_path) == str(default_cfg.trader_rl_serving_registry_path)
     assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "off"
+    assert str(cfg.h3_formal_apply_mode) == "off"
     assert str(cfg.market_env_weight_policy_mode) == "shadow"
     assert float(cfg.market_env_weight_policy_clip) == 1.0
+
+
+def test_trading_plan_generation_config_accepts_only_controlled_manual_h3_mode(monkeypatch) -> None:
+    values = {
+        "trading_plan_generation.h3_formal_apply_mode": "single_stable_signal",
+    }
+
+    monkeypatch.setattr(
+        "config.unified_config_v2.get_config_value",
+        lambda path, default=None: values.get(path, default),
+    )
+
+    from zservices.trading.trading_plan_generation_service import (
+        _try_build_trading_plan_generation_config_from_ssot,
+    )
+
+    cfg = _try_build_trading_plan_generation_config_from_ssot()
+
+    assert str(cfg.h3_formal_apply_mode) == "single_stable_signal"
 
 
 def test_trading_plan_generation_config_override_helper_inherits_ssot_base(monkeypatch) -> None:

@@ -56,7 +56,7 @@ class TradingPlanGenerationConfig:
     # summary for "remove readonly_candidate_for_rl field visibility" when explicitly enabled.
     rl_serving_readonly_candidate_shadow_field: str = "off"  # off|selection_scores_raw|effective_scores|effective_scores_rank_based|ranked_symbols
     # H3 held behavior formal apply is off by default. The only non-off mode currently allowed is
-    # single_stable_signal for controlled tests / explicitly signed-out small-scope probes.
+    # single_stable_signal for explicitly signed-out controlled manual small-scope probes.
     h3_formal_apply_mode: str = "off"  # off|single_stable_signal
     # Local-only data preflight (long-term default): prevent "short history" or missing-market-data symbols
     # from silently entering the plan generation chain.

@@ -14,6 +14,8 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
     build_h3_apply_candidate_real_plan_cache_diff,
     build_h3_apply_candidate_real_plan_cache_diff_scan,
     build_h3_independent_override_readiness_summary,
+    build_h3_single_signal_formal_apply_real_plan_cache_probe,
+    build_h3_single_signal_formal_apply_real_plan_cache_probe_scan,
     build_h3_small_scope_formal_apply_fixture_contract,
     generate_held_action_h3_independent_override_readiness,
 )
@@ -384,6 +386,130 @@ def test_h3_apply_candidate_real_plan_cache_diff_skips_plan_without_held_positio
     assert out["formal_apply_allowed"] is False
 
 
+def test_h3_single_signal_formal_apply_real_plan_cache_probe_explains_one_stable_delta(
+    tmp_path: Path,
+) -> None:
+    plan_path = tmp_path / "reports" / "trader_plans" / "2026-04-27" / "trading_plan_default.json"
+    _write_json(
+        plan_path,
+        {
+            "trading_plan": {"orders": []},
+            "positions": {"000725.SZ": {"qty": 100}},
+            "signals": [
+                {
+                    "owner_trader": "stable",
+                    "symbol": "000725.SZ",
+                    "current_position": 0.10,
+                    "target_position": 0.0,
+                    "target_pct": 0.0,
+                    "action_hint": "sell",
+                    "signal_action": "sell",
+                    "projection": {"next_action": "sell"},
+                    "seat_action_mode": "held_exit",
+                    "reward": 0.0,
+                    "observation": {"x": 1},
+                    "action_space": "incumbent",
+                    "training_label": "exit",
+                    "serving_default_inputs": {"schema": "unchanged"},
+                },
+                {
+                    "owner_trader": "stable",
+                    "symbol": "000001.SZ",
+                    "current_position": 0.20,
+                    "target_position": 0.10,
+                    "target_pct": 0.10,
+                    "action_hint": "reduce",
+                    "signal_action": "reduce",
+                    "projection": {"next_action": "reduce"},
+                    "seat_action_mode": "held_reduce",
+                },
+            ],
+        },
+    )
+
+    out = build_h3_single_signal_formal_apply_real_plan_cache_probe(plan_path=plan_path)
+
+    assert out["status"] == "passed_h3_small_scope_formal_apply_fixture_contract"
+    assert out["probe_scope"] == "h3_single_signal_formal_apply_real_plan_cache_probe"
+    assert out["selected_signal_index"] == 0
+    assert out["selected_current_held_action"] == "held_exit"
+    assert out["selected_h3_candidate_action"] == "held_reduce"
+    assert out["changed_signal_count"] == 1
+    assert out["blockers"] == []
+    assert out["forbidden_deltas"] == []
+    assert out["unexplained_behavior_deltas"] == []
+    changed_fields = {str(row.get("field") or "") for row in out["explained_behavior_deltas"]}
+    assert {"seat_action_mode", "signal_action", "action_hint", "target_position", "target_pct", "projection"} <= changed_fields
+    assert out["runtime_apply_enabled"] is False
+    assert out["formal_apply_allowed"] is False
+    assert out["profit_improvement_required"] is False
+    assert "default_h3_formal_apply_enabled" in out["must_not_read_as"]
+
+
+def test_h3_single_signal_formal_apply_real_plan_cache_probe_scan_passes_three_valid_samples(
+    tmp_path: Path,
+) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    for day, symbol, current, target, action, mode in [
+        ("2026-04-27", "000725.SZ", 0.10, 0.0, "sell", "held_exit"),
+        ("2026-04-23", "000001.SZ", 0.20, 0.10, "reduce", "held_reduce"),
+        ("2026-04-21", "000002.SZ", 0.10, 0.20, "buy", "held_add"),
+    ]:
+        _write_json(
+            plan_root / day / "trading_plan_default.json",
+            {
+                "trading_plan": {"orders": []},
+                "positions": {symbol: {"qty": 100}},
+                "signals": [
+                    {
+                        "owner_trader": "stable",
+                        "symbol": symbol,
+                        "current_position": current,
+                        "target_position": target,
+                        "target_pct": target,
+                        "action_hint": action,
+                        "signal_action": action,
+                        "projection": {"next_action": action},
+                        "seat_action_mode": mode,
+                        "reward": 0.0,
+                        "observation": {"x": 1},
+                        "action_space": "incumbent",
+                        "training_label": mode,
+                        "serving_default_inputs": {"schema": "unchanged"},
+                    }
+                ],
+            },
+        )
+    _write_json(
+        plan_root / "2026-04-20" / "trading_plan_default.json",
+        {
+            "trading_plan": {"orders": []},
+            "signals": [{"owner_trader": "stable", "symbol": "000003.SZ", "current_position": 0.0}],
+        },
+    )
+
+    out = build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
+        plan_root=plan_root,
+        max_valid_samples=5,
+        min_valid_samples=3,
+        max_files_scanned=10,
+    )
+
+    assert out["status"] == "passed_h3_real_plan_cache_formal_apply_probe_scan"
+    assert out["valid_sample_count"] == 3
+    assert out["changed_signal_count"] == 3
+    assert out["forbidden_delta_count"] == 0
+    assert out["unexplained_behavior_delta_count"] == 0
+    assert out["multi_signal_change_count"] == 0
+    assert out["selected_current_held_actions"] == ["held_exit", "held_reduce", "held_add"]
+    assert out["selected_h3_candidate_actions"] == ["held_reduce", "held_exit", "held_keep"]
+    assert out["blockers"] == []
+    assert out["runtime_apply_enabled"] is False
+    assert out["formal_apply_allowed"] is False
+    assert out["profit_improvement_required"] is False
+    assert "default_h3_formal_apply_enabled" in out["must_not_read_as"]
+
+
 def test_h3_apply_candidate_real_plan_cache_diff_scan_passes_three_valid_samples(tmp_path: Path) -> None:
     plan_root = tmp_path / "reports" / "trader_plans"
     for day, symbol, current, target in [
@@ -613,7 +739,41 @@ def test_generate_h3_readiness_freezes_global_enable_and_keeps_four_traders(tmp_
     assert scan["valid_sample_count"] == 3
     assert scan["protected_plan_delta_count"] == 0
     assert scan["protected_signal_delta_count"] == 0
+    probe = out["single_signal_formal_apply_real_plan_cache_probe"]
+    assert probe["status"] == "passed_h3_small_scope_formal_apply_fixture_contract"
+    assert probe["probe_scope"] == "h3_single_signal_formal_apply_real_plan_cache_probe"
+    assert probe["changed_signal_count"] == 1
+    assert probe["runtime_apply_enabled"] is False
+    assert probe["formal_apply_allowed"] is False
+    assert probe["profit_improvement_required"] is False
+    assert probe["forbidden_deltas"] == []
+    assert "default_h3_formal_apply_enabled" in probe["must_not_read_as"]
+    probe_scan = out["single_signal_formal_apply_real_plan_cache_probe_scan"]
+    assert probe_scan["status"] == "passed_h3_real_plan_cache_formal_apply_probe_scan"
+    assert probe_scan["valid_sample_count"] == 3
+    assert probe_scan["changed_signal_count"] == 3
+    assert probe_scan["forbidden_delta_count"] == 0
+    assert probe_scan["unexplained_behavior_delta_count"] == 0
+    assert probe_scan["multi_signal_change_count"] == 0
+    assert probe_scan["formal_apply_allowed"] is False
+    release_decision = out["manual_release_decision"]
+    assert release_decision["status"] == "ready_for_controlled_manual_single_stable_signal_mode"
+    assert release_decision["decision"] == "allow_manual_controlled_single_stable_signal_mode"
+    assert release_decision["runtime_default"] == "off"
+    assert release_decision["allowed_manual_mode"] == "single_stable_signal"
+    assert release_decision["profit_improvement_required"] is False
+    assert release_decision["blockers"] == []
+    assert "default_h3_formal_apply_enabled" in release_decision["must_not_read_as"]
     summary = build_h3_independent_override_readiness_summary(out)
+    summary_probe = summary["single_signal_formal_apply_real_plan_cache_probe"]
+    assert summary_probe["status"] == "passed_h3_small_scope_formal_apply_fixture_contract"
+    assert summary_probe["formal_apply_allowed"] is False
+    summary_probe_scan = summary["single_signal_formal_apply_real_plan_cache_probe_scan"]
+    assert summary_probe_scan["status"] == "passed_h3_real_plan_cache_formal_apply_probe_scan"
+    assert summary_probe_scan["formal_apply_allowed"] is False
+    summary_release_decision = summary["manual_release_decision"]
+    assert summary_release_decision["decision"] == "allow_manual_controlled_single_stable_signal_mode"
+    assert summary_release_decision["runtime_default"] == "off"
     checklist = summary["responsibility_handoff_admission_review"]["formal_apply_precheck_minimal_checklist"]
     assert checklist["required_items"][0]["current_status"] == "closed_by_real_plan_cache_diff_scan"
     assert checklist["required_items"][1]["current_status"] == "closed_by_project_owner_ack_scope_limited_not_formal_apply"

@@ -2301,10 +2301,11 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert h3_formal_fixture["profit_improvement_required"] is False
     assert "runtime_h3_formal_apply_enabled" in h3_formal_fixture["must_not_read_as"]
     h3_runtime_entry = h3_small_apply["runtime_small_scope_apply_entry_review"]
-    assert h3_runtime_entry["status"] == "implemented_default_off_test_mode_only"
+    assert h3_runtime_entry["status"] == "implemented_default_off_controlled_manual_mode_ready"
     assert h3_runtime_entry["config_field"] == "TradingPlanGenerationConfig.h3_formal_apply_mode"
     assert h3_runtime_entry["default_value"] == "off"
     assert h3_runtime_entry["only_non_off_mode"] == "single_stable_signal"
+    assert h3_runtime_entry["manual_mode_scope"] == "single_stable_signal_with_h3_candidate_target_position"
     assert h3_runtime_entry["runtime_apply_allowed_by_default"] is False
     assert h3_runtime_entry["max_changed_signal_count"] == 1
     assert h3_runtime_entry["allowed_traders"] == ["stable"]

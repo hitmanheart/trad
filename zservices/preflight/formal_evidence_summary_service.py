@@ -5338,12 +5338,12 @@ def _build_rl_responsibility_migration_progress_summary(
                         ],
                     },
                     "runtime_small_scope_apply_entry_review": {
-                        "status": "implemented_default_off_test_mode_only",
+                        "status": "implemented_default_off_controlled_manual_mode_ready",
                         "config_field": "TradingPlanGenerationConfig.h3_formal_apply_mode",
                         "default_value": "off",
                         "only_non_off_mode": "single_stable_signal",
                         "runtime_apply_allowed_by_default": False,
-                        "test_mode_scope": "single_stable_signal_with_h3_candidate_target_position",
+                        "manual_mode_scope": "single_stable_signal_with_h3_candidate_target_position",
                         "max_changed_signal_count": 1,
                         "allowed_traders": [
                             "stable",

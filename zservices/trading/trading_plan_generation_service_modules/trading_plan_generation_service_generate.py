@@ -633,10 +633,38 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 "h3_formal_apply_contract": dict(formal_apply_contract),
                 "source_refs": dict(runtime_summary.get("source_refs") or {}),
             }
+            allowed_formal_apply_fields = [
+                "seat_action_mode",
+                "signal_action",
+                "target_position",
+                "target_pct",
+                "action_hint",
+                "projection",
+            ]
+            protected_fields_unchanged = [
+                "reward",
+                "observation",
+                "action_space",
+                "training_label",
+                "serving_default_inputs",
+            ]
+            if not formal_apply_applied:
+                protected_fields_unchanged = [
+                    "orders",
+                    "positions",
+                    "target_position",
+                    "action_hint",
+                    "seat_action_mode",
+                    *protected_fields_unchanged,
+                ]
             row_out["h3_held_behavior_delta_dry_run"] = {
-                "status": "candidate_detected_formal_behavior_delta_still_frozen"
-                if h3_behavior_delta_candidate_detected
-                else "no_candidate_behavior_delta",
+                "status": (
+                    "candidate_detected_formal_behavior_delta_applied_single_stable_signal"
+                    if formal_apply_applied
+                    else "candidate_detected_formal_behavior_delta_still_frozen"
+                    if h3_behavior_delta_candidate_detected
+                    else "no_candidate_behavior_delta"
+                ),
                 "stage": "h3_behavior_delta_dry_run",
                 "current_held_action": held_action,
                 "candidate_held_action": h3_candidate_held_action,
@@ -645,17 +673,8 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 "behavior_changed": bool(formal_apply_applied),
                 "runtime_apply_mode": str(apply_mode),
                 "runtime_apply_applied": bool(formal_apply_applied),
-                "protected_behavior_fields_unchanged": [
-                    "orders",
-                    "positions",
-                    "target_position",
-                    "action_hint",
-                    "seat_action_mode",
-                    "reward",
-                    "observation",
-                    "action_space",
-                    "training_label",
-                ],
+                "allowed_formal_apply_fields": list(allowed_formal_apply_fields) if formal_apply_applied else [],
+                "protected_behavior_fields_unchanged": list(protected_fields_unchanged),
                 "next_required_before_apply": [
                     "formal_h3_behavior_delta_contract_signed_out",
                     "plan_or_fixture_diff_explains_target_position_action_hint_orders_positions_delta",
@@ -700,16 +719,33 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 "held_exit",
                 "held_add",
             ],
-            "protected_behavior_fields": [
-                "orders",
-                "positions",
-                "target_position",
-                "action_hint",
+            "allowed_formal_apply_fields": [
                 "seat_action_mode",
+                "signal_action",
+                "target_position",
+                "target_pct",
+                "action_hint",
+                "projection",
+            ]
+            if formal_apply_count > 0
+            else [],
+            "protected_behavior_fields": [
+                *(
+                    []
+                    if formal_apply_count > 0
+                    else [
+                        "orders",
+                        "positions",
+                        "target_position",
+                        "action_hint",
+                        "seat_action_mode",
+                    ]
+                ),
                 "reward",
                 "observation",
                 "action_space",
                 "training_label",
+                "serving_default_inputs",
             ],
             "next_required_before_apply": [
                 "formal_h3_behavior_delta_contract_signed_out",

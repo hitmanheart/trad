@@ -1871,12 +1871,252 @@ def test_h3_single_stable_signal_formal_apply_mode_applies_one_candidate_with_co
     assert h3_decision["formal_behavior_delta_allowed"] is True
     assert h3_decision["behavior_changed"] is True
     dry_run = row["h3_held_behavior_delta_dry_run"]
+    assert dry_run["status"] == "candidate_detected_formal_behavior_delta_applied_single_stable_signal"
     assert dry_run["runtime_apply_mode"] == "single_stable_signal"
     assert dry_run["runtime_apply_applied"] is True
+    assert "target_position" in dry_run["allowed_formal_apply_fields"]
+    assert "target_position" not in dry_run["protected_behavior_fields_unchanged"]
+    assert "reward" in dry_run["protected_behavior_fields_unchanged"]
     assert summary["h3_formal_apply_mode"] == "single_stable_signal"
     assert summary["h3_formal_apply_applied_count"] == 1
+    assert "target_position" in summary["h3_behavior_delta_dry_run"]["allowed_formal_apply_fields"]
+    assert "target_position" not in summary["h3_behavior_delta_dry_run"]["protected_behavior_fields"]
+    assert "reward" in summary["h3_behavior_delta_dry_run"]["protected_behavior_fields"]
     assert summary["formal_behavior_delta_allowed"] is True
     assert summary["behavior_changed"] is True
+
+
+@pytest.mark.parametrize(
+    ("current_action", "candidate_action", "candidate_target", "expected_signal_action"),
+    [
+        ("held_reduce", "held_keep", 0.5, "hold"),
+        ("held_keep", "held_reduce", 0.3, "reduce"),
+        ("held_keep", "held_exit", 0.0, "sell"),
+        ("held_keep", "held_add", 0.7, "buy"),
+    ],
+)
+def test_h3_single_stable_signal_formal_apply_mode_maps_all_held_action_family_candidates(
+    tmp_path,
+    monkeypatch,
+    current_action: str,
+    candidate_action: str,
+    candidate_target: float,
+    expected_signal_action: str,
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    original_row = {
+        "trader_type": "stable",
+        "symbol": "000001.SZ",
+        "signal_action": "reduce" if current_action == "held_reduce" else "hold",
+        "target_position": 0.4,
+        "target_pct": 0.4,
+        "action_hint": "reduce" if current_action == "held_reduce" else "hold",
+        "projection": {"next_action": "reduce" if current_action == "held_reduce" else "hold"},
+        "seat_action_mode": current_action,
+        "reward": 0.0,
+        "observation": {"x": 1},
+        "action_space": "incumbent",
+        "training_label": "current",
+        "serving_default_inputs": {"schema": "unchanged"},
+        "h3_candidate_held_action": candidate_action,
+        "h3_candidate_target_position": candidate_target,
+    }
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(original_row)],
+        h3_formal_apply_mode="single_stable_signal",
+    )
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["seat_action_mode"] == candidate_action
+    assert row["signal_action"] == expected_signal_action
+    assert row["action_hint"] == expected_signal_action
+    assert row["target_position"] == candidate_target
+    assert row["target_pct"] == candidate_target
+    assert row["projection"]["next_action"] == expected_signal_action
+    for field in ("reward", "observation", "action_space", "training_label", "serving_default_inputs"):
+        assert row[field] == original_row[field]
+    assert row["h3_formal_apply_contract"]["current_held_action"] == current_action
+    assert row["h3_formal_apply_contract"]["candidate_held_action"] == candidate_action
+    assert row["h3_held_behavior_delta_dry_run"]["runtime_apply_applied"] is True
+    assert summary["h3_formal_apply_applied_count"] == 1
+
+
+def test_h3_single_stable_signal_formal_apply_mode_keeps_scope_to_one_candidate(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    first_row = {
+        "trader_type": "stable",
+        "symbol": "000001.SZ",
+        "signal_action": "hold",
+        "target_position": 0.5,
+        "target_pct": 0.5,
+        "action_hint": "hold",
+        "projection": {"next_action": "hold"},
+        "seat_action_mode": "held_keep",
+        "h3_candidate_held_action": "held_reduce",
+        "h3_candidate_target_position": 0.3,
+    }
+    second_row = {
+        "trader_type": "stable",
+        "symbol": "000002.SZ",
+        "signal_action": "hold",
+        "target_position": 0.4,
+        "target_pct": 0.4,
+        "action_hint": "hold",
+        "projection": {"next_action": "hold"},
+        "seat_action_mode": "held_keep",
+        "h3_candidate_held_action": "held_exit",
+        "h3_candidate_target_position": 0.0,
+    }
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(first_row), dict(second_row)],
+        h3_formal_apply_mode="single_stable_signal",
+    )
+
+    assert rows[0]["seat_action_mode"] == "held_reduce"
+    assert rows[0]["target_position"] == 0.3
+    assert rows[0]["h3_held_behavior_delta_dry_run"]["runtime_apply_applied"] is True
+    assert rows[1]["seat_action_mode"] == "held_keep"
+    assert rows[1]["target_position"] == 0.4
+    assert "h3_formal_apply_contract" not in rows[1]
+    assert rows[1]["h3_held_behavior_delta_dry_run"]["runtime_apply_applied"] is False
+    assert summary["h3_formal_apply_applied_count"] == 1
+    assert "max_one_signal_already_applied" in summary["h3_formal_apply_blockers"]
+
+
+def test_h3_single_stable_signal_formal_apply_plan_smoke_changes_order_with_contract(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+    _patch_static_ohlcv_data_manager(monkeypatch, [12.48 for _ in range(40)])
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    snapshot_path = tmp_path / "snapshot_h3_apply_smoke.json"
+    _write_stock_selection_snapshot(snapshot_path, trader_type="stable", symbols=["000001.SZ"])
+    seat_ledger_path = tmp_path / "seat_ledger_last.json"
+    _write_seat_ledger(
+        seat_ledger_path,
+        trader_type="stable",
+        symbol="000001.SZ",
+        shares_total=300.0,
+        avg_cost=12.48,
+    )
+    plan_inputs = _single_seat_plan_inputs(
+        snapshot_path=snapshot_path,
+        trader_type="stable",
+        deployable_cash=0.0,
+        approved_buying_power=0.0,
+        committed_capital=7488.0,
+    )
+    account_config = _single_position_account_config(
+        seat_ledger_path=seat_ledger_path,
+        symbol="000001.SZ",
+        shares=300.0,
+        cost_price=12.48,
+        available_cash=0.0,
+    )
+    account_config["total_value"] = 7488.0
+
+    def _stable_held_keep_candidate_builder(
+        snapshot: dict,
+        *,
+        trader_type: str,
+        as_of_date: str,
+        cfg,
+        data_manager,
+        history_cache: dict,
+        plan_inputs: dict | None = None,
+        account_config: dict | None = None,
+    ):
+        _ = (snapshot, as_of_date, cfg, data_manager, history_cache)
+        position = _test_load_seat_positions(account_config, str(trader_type)).get("000001.SZ", {})
+        seat = _test_seat_state(plan_inputs, str(trader_type))
+        row = _test_signal_row(
+            symbol="000001.SZ",
+            trader_type=str(trader_type),
+            signal_action="hold",
+            seat_action_mode="held_keep",
+            target_position=0.5,
+            current_position=0.5,
+            raw_score=1.0,
+            effective_score=1.0,
+            reasoning_key="held_keep_minimal",
+            seat_state=seat,
+            position=position,
+        )
+        row["h3_candidate_held_action"] = "held_reduce"
+        row["h3_candidate_target_position"] = 0.3
+        return {"000001.SZ": row}, {
+            "reason": "h3_plan_smoke_fake_builder",
+            "candidate_count": 1,
+            "seat_state_action_summary": _test_summary({"000001.SZ": row}),
+        }
+
+    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _stable_held_keep_candidate_builder)
+
+    off_dir = tmp_path / "plans_off"
+    on_dir = tmp_path / "plans_on"
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-01-08",
+        trader_types=["stable"],
+        account_config=account_config,
+        output_dir=str(off_dir),
+        plan_inputs=plan_inputs,
+        config=_basic_trading_plan_config(m, total_value_default=7488.0, h3_formal_apply_mode="off"),
+        prefer_governed_output=False,
+    )
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-01-08",
+        trader_types=["stable"],
+        account_config=account_config,
+        output_dir=str(on_dir),
+        plan_inputs=plan_inputs,
+        config=_basic_trading_plan_config(
+            m,
+            total_value_default=7488.0,
+            h3_formal_apply_mode="single_stable_signal",
+        ),
+        prefer_governed_output=False,
+    )
+
+    off_payload = json.loads((off_dir / "trading_plan_stable.json").read_text(encoding="utf-8"))
+    on_payload = json.loads((on_dir / "trading_plan_stable.json").read_text(encoding="utf-8"))
+    off_signal = (off_payload.get("signals") or [])[0]
+    on_signal = (on_payload.get("signals") or [])[0]
+    assert off_signal["seat_action_mode"] == "held_keep"
+    assert off_signal["target_position"] == 0.5
+    assert "h3_formal_apply_contract" not in off_signal
+    assert on_signal["seat_action_mode"] == "held_reduce"
+    assert on_signal["action_hint"] == "reduce"
+    assert on_signal["target_position"] == 0.3
+    assert on_signal["h3_formal_apply_contract"]["status"] == "applied_single_stable_signal"
+    for field in ("reward", "observation", "action_space", "training_label"):
+        assert on_signal.get(field) == off_signal.get(field)
+    off_orders = (off_payload.get("trading_plan") or {}).get("orders") or []
+    on_orders = (on_payload.get("trading_plan") or {}).get("orders") or []
+    assert on_signal["target_position"] < off_signal["target_position"]
+    assert len(on_orders) == 1
+    assert str(on_orders[0].get("action") or "") == "sell"
+    diag = on_payload.get("diagnostics") if isinstance(on_payload.get("diagnostics"), dict) else {}
+    h3_diag = diag.get("held_action_h3_formal_owner_handoff") if isinstance(diag.get("held_action_h3_formal_owner_handoff"), dict) else {}
+    assert h3_diag["h3_formal_apply_mode"] == "single_stable_signal"
+    assert h3_diag["h3_formal_apply_applied_count"] == 1
+    assert h3_diag["formal_behavior_delta_allowed"] is True
 
 
 def test_h3_formal_owner_handoff_blocks_when_checklist_not_closed(tmp_path, monkeypatch) -> None:

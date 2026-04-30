@@ -175,6 +175,29 @@ def _infer_held_action_from_positions(row: dict[str, Any]) -> str:
     return "held_keep"
 
 
+def _h3_probe_candidate_for_current_action(*, current_action: str, current_position: float) -> tuple[str, float]:
+    current = max(0.0, float(current_position or 0.0))
+    if current_action == "held_exit":
+        return "held_reduce", max(0.001, current * 0.5)
+    if current_action == "held_reduce":
+        return "held_exit", 0.0
+    if current_action == "held_add":
+        return "held_keep", current
+    return "held_reduce", max(0.001, current * 0.5)
+
+
+def _h3_action_hint_for_candidate(candidate_action: str) -> str:
+    if candidate_action == "held_exit":
+        return "sell"
+    if candidate_action == "held_reduce":
+        return "reduce"
+    if candidate_action == "held_add":
+        return "buy"
+    if candidate_action == "held_keep":
+        return "hold"
+    return ""
+
+
 def build_h3_apply_candidate_dry_run_fixture_diff(
     *,
     baseline_plan: dict[str, Any],
@@ -579,6 +602,275 @@ def build_h3_apply_candidate_real_plan_cache_diff(
         "selected_signal_index": selected_index,
         "selected_h3_candidate_action": selected_action,
         "fixture_source": "real_plan_cache_candidate_annotation_only",
+    }
+
+
+def build_h3_single_signal_formal_apply_real_plan_cache_probe(
+    *,
+    plan_path: str | Path,
+) -> dict[str, Any]:
+    """Probe one cached real-plan signal with H3 single-signal formal-apply semantics in memory."""
+    path = Path(plan_path)
+    baseline_plan = _try_read_json(path)
+    if not isinstance(baseline_plan, dict):
+        return {
+            "status": "skipped_plan_cache_missing_or_invalid",
+            "apply_path": "capital_behavior_change",
+            "probe_scope": "h3_single_signal_formal_apply_real_plan_cache_probe",
+            "plan_path": path.as_posix(),
+            "runtime_apply_enabled": False,
+            "formal_apply_allowed": False,
+            "behavior_changed": False,
+            "blockers": ["plan_cache_missing_or_invalid"],
+            "profit_improvement_required": False,
+            "long_compare_required": False,
+            "new_readboard_required": False,
+        }
+
+    candidate_plan = json.loads(json.dumps(baseline_plan, ensure_ascii=False, default=str))
+    candidate_signals = _extract_plan_signals(candidate_plan)
+    selected_index = -1
+    current_action = ""
+    candidate_action = ""
+    candidate_target = 0.0
+    for idx, row in enumerate(candidate_signals):
+        trader = str(row.get("trader_type") or row.get("trader") or row.get("owner_trader") or "").strip()
+        if trader != "stable":
+            continue
+        inferred_current_action = _infer_held_action_from_positions(row)
+        if not inferred_current_action:
+            continue
+        current_position = float(row.get("current_position") or 0.0)
+        next_action, next_target = _h3_probe_candidate_for_current_action(
+            current_action=inferred_current_action,
+            current_position=current_position,
+        )
+        action_hint = _h3_action_hint_for_candidate(next_action)
+        before = {
+            "seat_action_mode": row.get("seat_action_mode"),
+            "signal_action": row.get("signal_action"),
+            "action_hint": row.get("action_hint"),
+            "target_position": row.get("target_position"),
+            "target_pct": row.get("target_pct"),
+            "projection": row.get("projection"),
+        }
+        row["seat_action_mode"] = next_action
+        row["signal_action"] = action_hint
+        row["action_hint"] = action_hint
+        row["target_position"] = float(next_target)
+        row["target_pct"] = float(next_target)
+        row["projection"] = {
+            **(row.get("projection") if isinstance(row.get("projection"), dict) else {}),
+            "next_action": action_hint,
+        }
+        row["h3_formal_apply_contract"] = {
+            "status": "applied_single_stable_signal_real_plan_cache_probe",
+            "owner": "h3_independent_override",
+            "mode": "single_stable_signal",
+            "current_held_action": inferred_current_action,
+            "candidate_held_action": next_action,
+            "explained_signal_fields": list(H3_SMALL_SCOPE_FORMAL_APPLY_SIGNAL_FIELDS),
+            "before": before,
+            "after": {
+                "seat_action_mode": row.get("seat_action_mode"),
+                "signal_action": row.get("signal_action"),
+                "action_hint": row.get("action_hint"),
+                "target_position": row.get("target_position"),
+                "target_pct": row.get("target_pct"),
+                "projection": row.get("projection"),
+            },
+            "forbidden_fields_unchanged": list(H3_SMALL_SCOPE_FORMAL_APPLY_FORBIDDEN_FIELDS),
+        }
+        selected_index = idx
+        current_action = inferred_current_action
+        candidate_action = next_action
+        candidate_target = float(next_target)
+        break
+
+    if selected_index < 0:
+        return {
+            "status": "skipped_no_stable_held_position_signal_in_plan_cache",
+            "apply_path": "capital_behavior_change",
+            "probe_scope": "h3_single_signal_formal_apply_real_plan_cache_probe",
+            "plan_path": path.as_posix(),
+            "runtime_apply_enabled": False,
+            "formal_apply_allowed": False,
+            "behavior_changed": False,
+            "baseline_signal_count": len(_extract_plan_signals(baseline_plan)),
+            "blockers": ["no_stable_held_position_signal_in_plan_cache"],
+            "profit_improvement_required": False,
+            "long_compare_required": False,
+            "new_readboard_required": False,
+        }
+
+    out = build_h3_small_scope_formal_apply_fixture_contract(
+        baseline_plan=baseline_plan,
+        candidate_plan=candidate_plan,
+    )
+    return {
+        **out,
+        "probe_scope": "h3_single_signal_formal_apply_real_plan_cache_probe",
+        "plan_path": path.as_posix(),
+        "selected_signal_index": selected_index,
+        "selected_current_held_action": current_action,
+        "selected_h3_candidate_action": candidate_action,
+        "selected_h3_candidate_target_position": candidate_target,
+        "fixture_source": "real_plan_cache_single_signal_formal_apply_probe",
+        "must_not_read_as": [
+            *list(out.get("must_not_read_as") or []),
+            "default_h3_formal_apply_enabled",
+            "all_real_plan_cache_samples_released",
+        ],
+    }
+
+
+def build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
+    *,
+    plan_root: str | Path = Path("reports") / "trader_plans",
+    max_valid_samples: int = 5,
+    min_valid_samples: int = 3,
+    max_files_scanned: int = 40,
+) -> dict[str, Any]:
+    """Scan existing official plan caches with the in-memory H3 single-signal apply probe."""
+    root = Path(plan_root)
+    paths = sorted(root.glob("*/trading_plan_default.json"), reverse=True)
+    selected_results: list[dict[str, Any]] = []
+    skipped_results: list[dict[str, Any]] = []
+    scanned_file_count = 0
+
+    for path in paths[: max(0, int(max_files_scanned))]:
+        scanned_file_count += 1
+        result = build_h3_single_signal_formal_apply_real_plan_cache_probe(plan_path=path)
+        status = str(result.get("status") or "")
+        if status == "skipped_no_stable_held_position_signal_in_plan_cache":
+            skipped_results.append(
+                {
+                    "plan_path": result.get("plan_path", path.as_posix()),
+                    "status": status,
+                    "blockers": list(result.get("blockers") or []),
+                    "baseline_signal_count": result.get("baseline_signal_count", 0),
+                }
+            )
+            continue
+        selected_results.append(result)
+        if len(selected_results) >= max(0, int(max_valid_samples)):
+            break
+
+    valid_count = len(selected_results)
+    blocked_results = [
+        row for row in selected_results if row.get("status") != "passed_h3_small_scope_formal_apply_fixture_contract"
+    ]
+    changed_signal_count = sum(int(row.get("changed_signal_count") or 0) for row in selected_results)
+    forbidden_delta_count = sum(len(row.get("forbidden_deltas") or []) for row in selected_results)
+    unexplained_delta_count = sum(len(row.get("unexplained_behavior_deltas") or []) for row in selected_results)
+    multi_signal_change_count = sum(1 for row in selected_results if int(row.get("changed_signal_count") or 0) > 1)
+
+    blockers: list[str] = []
+    if valid_count < max(0, int(min_valid_samples)):
+        blockers.append("insufficient_valid_plan_cache_apply_probe_samples")
+    if blocked_results:
+        blockers.append("one_or_more_plan_cache_apply_probes_blocked")
+    if forbidden_delta_count:
+        blockers.append("forbidden_reward_observation_action_space_training_or_serving_delta")
+    if unexplained_delta_count:
+        blockers.append("unexplained_behavior_deltas")
+    if multi_signal_change_count:
+        blockers.append("more_than_one_signal_changed")
+
+    status = (
+        "passed_h3_real_plan_cache_formal_apply_probe_scan"
+        if not blockers
+        else "blocked_h3_real_plan_cache_formal_apply_probe_scan"
+    )
+    return {
+        "status": status,
+        "apply_path": "capital_behavior_change",
+        "probe_scope": "h3_single_signal_formal_apply_real_plan_cache_probe_scan",
+        "plan_root": root.as_posix(),
+        "runtime_apply_enabled": False,
+        "formal_apply_allowed": False,
+        "behavior_changed": False,
+        "formal_holding_decision_override": False,
+        "profit_improvement_required": False,
+        "long_compare_required": False,
+        "new_readboard_required": False,
+        "max_valid_samples": max_valid_samples,
+        "min_valid_samples": min_valid_samples,
+        "max_files_scanned": max_files_scanned,
+        "available_plan_file_count": len(paths),
+        "scanned_file_count": scanned_file_count,
+        "valid_sample_count": valid_count,
+        "skipped_no_stable_held_position_count": len(skipped_results),
+        "changed_signal_count": changed_signal_count,
+        "forbidden_delta_count": forbidden_delta_count,
+        "unexplained_behavior_delta_count": unexplained_delta_count,
+        "multi_signal_change_count": multi_signal_change_count,
+        "selected_plan_paths": [str(row.get("plan_path") or "") for row in selected_results],
+        "selected_h3_candidate_actions": [str(row.get("selected_h3_candidate_action") or "") for row in selected_results],
+        "selected_current_held_actions": [str(row.get("selected_current_held_action") or "") for row in selected_results],
+        "sample_results": selected_results,
+        "skipped_samples_preview": skipped_results[:5],
+        "blockers": blockers,
+        "must_not_read_as": [
+            "default_h3_formal_apply_enabled",
+            "h3_formal_apply_allowed",
+            "all_real_plan_cache_samples_released",
+            "profit_improvement_gate",
+            "long_compare_completed",
+        ],
+    }
+
+
+def _build_h3_manual_release_decision(
+    *,
+    probe_scan: dict[str, Any],
+) -> dict[str, Any]:
+    scan_passed = str(probe_scan.get("status") or "") == "passed_h3_real_plan_cache_formal_apply_probe_scan"
+    valid_samples = int(probe_scan.get("valid_sample_count") or 0)
+    min_samples = int(probe_scan.get("min_valid_samples") or 3)
+    no_forbidden = int(probe_scan.get("forbidden_delta_count") or 0) == 0
+    no_unexplained = int(probe_scan.get("unexplained_behavior_delta_count") or 0) == 0
+    no_multi_signal = int(probe_scan.get("multi_signal_change_count") or 0) == 0
+    ready = bool(scan_passed and valid_samples >= min_samples and no_forbidden and no_unexplained and no_multi_signal)
+    blockers: list[str] = []
+    if not scan_passed:
+        blockers.append("real_plan_cache_apply_probe_scan_not_passed")
+    if valid_samples < min_samples:
+        blockers.append("insufficient_valid_plan_cache_apply_probe_samples")
+    if not no_forbidden:
+        blockers.append("forbidden_reward_observation_action_space_training_or_serving_delta")
+    if not no_unexplained:
+        blockers.append("unexplained_behavior_deltas")
+    if not no_multi_signal:
+        blockers.append("more_than_one_signal_changed")
+    return {
+        "status": "ready_for_controlled_manual_single_stable_signal_mode" if ready else "not_ready_for_manual_release",
+        "decision": "allow_manual_controlled_single_stable_signal_mode" if ready else "keep_default_off",
+        "runtime_default": "off",
+        "allowed_manual_mode": "single_stable_signal" if ready else "",
+        "scope": {
+            "max_changed_signal_count": 1,
+            "allowed_traders": ["stable"],
+            "allowed_candidate_actions": list(HELD_ACTION_FAMILY),
+            "allowed_signal_fields": list(H3_SMALL_SCOPE_FORMAL_APPLY_SIGNAL_FIELDS),
+            "forbidden_fields": list(H3_SMALL_SCOPE_FORMAL_APPLY_FORBIDDEN_FIELDS),
+        },
+        "evidence": {
+            "probe_scan_status": str(probe_scan.get("status") or ""),
+            "valid_sample_count": valid_samples,
+            "min_valid_samples": min_samples,
+            "forbidden_delta_count": int(probe_scan.get("forbidden_delta_count") or 0),
+            "unexplained_behavior_delta_count": int(probe_scan.get("unexplained_behavior_delta_count") or 0),
+            "multi_signal_change_count": int(probe_scan.get("multi_signal_change_count") or 0),
+        },
+        "blockers": blockers,
+        "profit_improvement_required": False,
+        "must_not_read_as": [
+            "default_h3_formal_apply_enabled",
+            "all_traders_or_multi_signal_release",
+            "reward_observation_action_space_training_label_can_change",
+            "profit_gate_release_requirement",
+        ],
     }
 
 
@@ -1524,6 +1816,21 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
             if isinstance(payload.get("apply_candidate_real_plan_cache_diff_scan"), dict)
             else {}
         ),
+        "single_signal_formal_apply_real_plan_cache_probe": (
+            dict(payload.get("single_signal_formal_apply_real_plan_cache_probe"))
+            if isinstance(payload.get("single_signal_formal_apply_real_plan_cache_probe"), dict)
+            else {}
+        ),
+        "single_signal_formal_apply_real_plan_cache_probe_scan": (
+            dict(payload.get("single_signal_formal_apply_real_plan_cache_probe_scan"))
+            if isinstance(payload.get("single_signal_formal_apply_real_plan_cache_probe_scan"), dict)
+            else {}
+        ),
+        "manual_release_decision": (
+            dict(payload.get("manual_release_decision"))
+            if isinstance(payload.get("manual_release_decision"), dict)
+            else {}
+        ),
         "minimal_responsibility_handoff_static_contract": dict(static_contract),
         "minimal_responsibility_handoff_card_gap_audit": dict(gap_audit),
         "responsibility_handoff_admission_review": _build_responsibility_handoff_admission_review(
@@ -1605,6 +1912,39 @@ def generate_held_action_h3_independent_override_readiness(
         if item not in deduped_global_blockers:
             deduped_global_blockers.append(item)
     rl_feedback_contract = get_held_action_rl_feedback_policy_contract()
+    plan_cache_root = input_root.parent / "reports" / "trader_plans"
+    real_plan_cache_scan = build_h3_apply_candidate_real_plan_cache_diff_scan(
+        plan_root=plan_cache_root,
+        max_valid_samples=5,
+        min_valid_samples=3,
+        max_files_scanned=40,
+    )
+    real_plan_apply_probe_scan = build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
+        plan_root=plan_cache_root,
+        max_valid_samples=5,
+        min_valid_samples=3,
+        max_files_scanned=40,
+    )
+    manual_release_decision = _build_h3_manual_release_decision(probe_scan=real_plan_apply_probe_scan)
+    selected_plan_paths = [
+        str(item) for item in list(real_plan_cache_scan.get("selected_plan_paths") or []) if str(item).strip()
+    ]
+    real_plan_apply_probe = (
+        build_h3_single_signal_formal_apply_real_plan_cache_probe(plan_path=selected_plan_paths[0])
+        if selected_plan_paths
+        else {
+            "status": "skipped_no_real_plan_cache_diff_scan_selection",
+            "apply_path": "capital_behavior_change",
+            "probe_scope": "h3_single_signal_formal_apply_real_plan_cache_probe",
+            "runtime_apply_enabled": False,
+            "formal_apply_allowed": False,
+            "behavior_changed": False,
+            "blockers": ["no_real_plan_cache_diff_scan_selection"],
+            "profit_improvement_required": False,
+            "long_compare_required": False,
+            "new_readboard_required": False,
+        }
+    )
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -1656,12 +1996,10 @@ def generate_held_action_h3_independent_override_readiness(
         "apply_candidate_dry_run_fixture_diff": _build_minimal_h3_apply_candidate_dry_run_from_readiness(
             h2_candidate_by_trader=h2_candidate_by_trader
         ),
-        "apply_candidate_real_plan_cache_diff_scan": build_h3_apply_candidate_real_plan_cache_diff_scan(
-            plan_root=input_root.parent / "reports" / "trader_plans",
-            max_valid_samples=5,
-            min_valid_samples=3,
-            max_files_scanned=40,
-        ),
+        "apply_candidate_real_plan_cache_diff_scan": real_plan_cache_scan,
+        "single_signal_formal_apply_real_plan_cache_probe": real_plan_apply_probe,
+        "single_signal_formal_apply_real_plan_cache_probe_scan": real_plan_apply_probe_scan,
+        "manual_release_decision": manual_release_decision,
         "shared_feature_cols": shared_feature_cols,
         "feature_cols_by_trader": feature_cols_by_trader,
         "independent_feature_cols_by_trader": independent_feature_cols_by_trader,
@@ -1722,6 +2060,8 @@ __all__ = [
     "build_h3_small_scope_formal_apply_fixture_contract",
     "build_h3_apply_candidate_real_plan_cache_diff",
     "build_h3_apply_candidate_real_plan_cache_diff_scan",
+    "build_h3_single_signal_formal_apply_real_plan_cache_probe",
+    "build_h3_single_signal_formal_apply_real_plan_cache_probe_scan",
     "build_h3_independent_override_readiness_summary",
     "generate_held_action_h3_independent_override_readiness",
 ]
