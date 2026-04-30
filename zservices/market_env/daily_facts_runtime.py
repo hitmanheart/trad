@@ -21,8 +21,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE
-from zservices.market_env.model_feature_contract import get_market_env_model_feature_names
+from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE, get_market_env_model_feature_names
 
 MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION = "market_env_daily_facts_v1"
 MARKET_ENV_DAILY_FACTS_DIR = Path("runtime_data") / "market_env_daily_facts"
@@ -143,7 +142,7 @@ def _load_index_daily_csv(symbol: str, *, as_of_date: str | None = None) -> pd.D
 
 
 def _build_market_env_default_feature_row() -> dict[str, float]:
-    from strategies.ai_traders.trader_stable import (
+    from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_FEATURE_NAMES,
         build_market_env_observation_features,
     )
@@ -186,9 +185,9 @@ def _predict_market_env_daily_fact_row(
     index_window: pd.DataFrame,
     timestamp: datetime,
 ) -> dict[str, Any]:
-    from share.contracts.market_env_contracts import MarketEnvJudgeOutputContract
-    from strategies.ai_traders.trader_stable import (
+    from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_FEATURE_NAMES,
+        MarketEnvJudgeOutputContract,
         build_market_env_observation_features,
     )
 

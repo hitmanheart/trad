@@ -5802,7 +5802,7 @@ def _initialize_market_env_feature_runtime(
     market_env_probe_feature_names: list[str] = []
     if enable_market_env_probe_features:
         try:
-            from zservices.market_env.model_feature_contract import get_market_env_probe_feature_names
+            from share.contracts.market_env_contracts import get_market_env_probe_feature_names
 
             market_env_probe_feature_names = [
                 str(x) for x in get_market_env_probe_feature_names() if str(x).strip()

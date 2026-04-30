@@ -194,6 +194,90 @@ def test_position_sizer_auto_policy_not_ready_fail_closed_to_kelly() -> None:
     assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
 
 
+def test_position_sizer_auto_policy_ready_applies_bayes_kelly_without_touching_rl_fields() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.4)
+    signals = {
+        "AAA": {
+            "target_position": 0.10,
+            "policy_entry_score": 0.9,
+            "confidence": 0.9,
+            "trader_weights": {"trend": 1.0},
+            "reward": 1.23,
+            "observation": {"kept": True},
+            "action_space": ["hold", "buy"],
+            "training_label": "rl_label_kept",
+        }
+    }
+    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"AAA": 0.3}}
+    policy = {
+        "status": "ok",
+        "inputs": {"max_age_days": 21},
+        "evidence": {"window_end_max": "2026-03-02"},
+        "diagnostics": {"ready_for_governed_enforce": True},
+        "decision": {"mode_selected": "bayes_kelly", "reason": "manual_authorized_small_scope"},
+    }
+    calibration = {
+        "inputs": {
+            "bucket_edges": [0.0, 1.0],
+            "window_end_latest": "2026-03-02",
+            "max_age_days": 21,
+        },
+        "results": {
+            "default": {
+                "60": {
+                    "buckets": [
+                        {
+                            "bucket_id": "[0.00,1.00]",
+                            "n_samples": 999,
+                            "expected_net_return_mean": 0.05,
+                            "expected_net_return_p10": 0.03,
+                            "expected_net_return_p90": 0.20,
+                        }
+                    ]
+                }
+            }
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+    posterior = {
+        "inputs": {"max_age_days": 21},
+        "governed": {
+            "window_end_latest": "2026-03-02",
+            "posteriors": {"trend": {"60": {"edge": {"lcb": 0.06}}}},
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=vol_evidence,
+        mode_requested="auto",
+        apply_mode_requested="enforce",
+        calibration_evidence=calibration,
+        posterior_evidence=posterior,
+        mode_policy_evidence=policy,
+    )
+
+    assert diag["mode_requested"] == "auto"
+    assert diag["mode_effective"] == "bayes_kelly"
+    assert diag["apply_mode_effective"] == "enforce"
+    auto_res = diag.get("auto_mode_resolution") or {}
+    assert auto_res.get("status") == "success"
+    assert auto_res.get("selected_mode_by_policy") == "bayes_kelly"
+    assert auto_res.get("selected_mode_applied") == "bayes_kelly"
+    assert abs(float(out["AAA"]["target_position"]) - 0.105) < 1e-9
+    assert out["AAA"]["reward"] == signals["AAA"]["reward"]
+    assert out["AAA"]["observation"] == signals["AAA"]["observation"]
+    assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
+    assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
+
+
 def test_position_sizer_bayes_gate_exposes_calibration_shortage_reason() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,

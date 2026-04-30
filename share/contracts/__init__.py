@@ -28,8 +28,12 @@ from .evaluation_contracts import (
 from .evaluation_enums import EvaluationMode, EvaluatorType, MetricType
 from .evolution_monitoring_contracts import EvolutionSummaryStats, EvolutionTimeRange
 from .market_env_contracts import (
+    D1_MARKET_ENV_FEATURE_NAMES,
+    MARKET_ENV_PROBE_FEATURE_NAMES,
     IndexDataContract,
     MarketEnvJudgeOutputContract,
+    build_market_env_observation_features,
+    get_market_env_probe_feature_names,
 )
 from .model_version_contracts import (
     HELD_ACTION_RL_ALLOWED_RESEARCH_MODE,
@@ -112,8 +116,12 @@ from .unified_evaluator_schema import IEvaluator, PerformanceMetrics
 
 __all__ = [
     # 数据契约
+    "D1_MARKET_ENV_FEATURE_NAMES",
     "IndexDataContract",
     "MarketEnvJudgeOutputContract",
+    "MARKET_ENV_PROBE_FEATURE_NAMES",
+    "build_market_env_observation_features",
+    "get_market_env_probe_feature_names",
     "STOCK_SELECTION_LGBM_DESIGN_VERSION",
     "STOCK_SELECTION_LGBM_FEATURE_SET_VERSION",
     "STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION",

@@ -7,14 +7,116 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from share.types.market_environment_types import (
-    MarketEnvTraderStyle,
     MarketEnvironment,
+    MarketEnvTraderStyle,
     TrendDirection,
     VolatilityState,
 )
+
+D1_MARKET_ENV_FEATURE_NAMES: tuple[str, ...] = (
+    "market_environment_code",
+    "market_env_confidence",
+    "market_risk_level_code",
+    "market_trend_direction_code",
+    "market_trend_strength",
+    "market_volatility_state_code",
+)
+
+MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
+    "volume_ratio",
+    "volatility_percentile",
+    "volatility_trend",
+    "volume_trend",
+)
+
+_MARKET_ENVIRONMENT_CODE_MAP: dict[str, float] = {
+    "unknown": 0.0,
+    "neutral": 0.1,
+    "low_volatility": 0.2,
+    "calm_sideways": 0.3,
+    "range_bound": 0.4,
+    "volatile_sideways": 0.5,
+    "high_volatility": 0.6,
+    "trend_up": 0.75,
+    "bull_market": 1.0,
+    "trend_down": -0.75,
+    "bear_market": -1.0,
+}
+_MARKET_RISK_LEVEL_CODE_MAP: dict[str, float] = {
+    "low": -1.0,
+    "medium": 0.0,
+    "high": 1.0,
+}
+_MARKET_TREND_DIRECTION_CODE_MAP: dict[str, float] = {
+    "downward": -1.0,
+    "sideways": 0.0,
+    "upward": 1.0,
+}
+_MARKET_VOLATILITY_STATE_CODE_MAP: dict[str, float] = {
+    "low": -1.0,
+    "medium": 0.0,
+    "high": 1.0,
+    "extreme": 2.0,
+}
+
+
+def build_market_env_observation_features(
+    *,
+    market_environment: str | None,
+    market_env_confidence: float | None,
+    market_risk_level: str | None,
+    market_trend_direction: str | None,
+    market_trend_strength: float | None,
+    market_volatility_state: str | None,
+) -> np.ndarray:
+    env_code = float(
+        _MARKET_ENVIRONMENT_CODE_MAP.get(str(market_environment or "").strip().lower(), 0.0)
+    )
+    risk_code = float(
+        _MARKET_RISK_LEVEL_CODE_MAP.get(str(market_risk_level or "").strip().lower(), 0.0)
+    )
+    trend_code = float(
+        _MARKET_TREND_DIRECTION_CODE_MAP.get(
+            str(market_trend_direction or "").strip().lower(),
+            0.0,
+        )
+    )
+    vol_code = float(
+        _MARKET_VOLATILITY_STATE_CODE_MAP.get(
+            str(market_volatility_state or "").strip().lower(),
+            0.0,
+        )
+    )
+    try:
+        confidence = float(market_env_confidence or 0.0)
+    except Exception:
+        confidence = 0.0
+    try:
+        trend_strength = float(market_trend_strength or 0.0)
+    except Exception:
+        trend_strength = 0.0
+    confidence = float(max(0.0, min(1.0, confidence)))
+    trend_strength = float(max(-1.0, min(1.0, trend_strength)))
+    return np.asarray(
+        [
+            env_code,
+            confidence,
+            risk_code,
+            trend_code,
+            trend_strength,
+            vol_code,
+        ],
+        dtype=float,
+    )
+
+
+def get_market_env_probe_feature_names(*, profile: str | None = None) -> tuple[str, ...]:
+    _ = profile
+    return tuple(MARKET_ENV_PROBE_FEATURE_NAMES)
 
 
 @dataclass

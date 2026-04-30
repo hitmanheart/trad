@@ -501,7 +501,7 @@ def _calc_features_from_state_v4(
 
 
 def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> dict[str, float]:
-    from strategies.ai_traders.trader_stable_observation import (
+    from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_FEATURE_NAMES,
         build_market_env_observation_features,
     )

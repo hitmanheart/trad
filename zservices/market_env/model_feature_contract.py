@@ -8,6 +8,10 @@ from typing import Any
 
 import numpy as np
 
+from share.contracts.market_env_contracts import (
+    MARKET_ENV_PROBE_FEATURE_NAMES,
+    get_market_env_probe_feature_names,
+)
 from share.types.market_environment_types import MarketStateFeatures
 
 MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2 = "index_core_v2"
@@ -56,13 +60,6 @@ MARKET_ENV_MODEL_FEATURE_NAMES_V5: tuple[str, ...] = (
 
 MARKET_ENV_MODEL_FEATURE_NAMES = MARKET_ENV_MODEL_FEATURE_NAMES_V5
 
-MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
-    "volume_ratio",
-    "volatility_percentile",
-    "volatility_trend",
-    "volume_trend",
-)
-
 _FEATURE_NAMES_BY_PROFILE: dict[str, tuple[str, ...]] = {
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2: MARKET_ENV_MODEL_FEATURE_NAMES_V2,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V3: MARKET_ENV_MODEL_FEATURE_NAMES_V3,
@@ -81,11 +78,6 @@ def normalize_market_env_feature_profile(raw: Any) -> str:
 def get_market_env_model_feature_names(*, profile: str | None = None) -> tuple[str, ...]:
     normalized = normalize_market_env_feature_profile(profile)
     return tuple(_FEATURE_NAMES_BY_PROFILE.get(normalized, MARKET_ENV_MODEL_FEATURE_NAMES))
-
-
-def get_market_env_probe_feature_names(*, profile: str | None = None) -> tuple[str, ...]:
-    _ = profile
-    return tuple(MARKET_ENV_PROBE_FEATURE_NAMES)
 
 
 def infer_market_env_feature_profile(

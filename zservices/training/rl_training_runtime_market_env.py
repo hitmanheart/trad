@@ -36,7 +36,7 @@ def _coerce_trade_date_series(df: pd.DataFrame) -> pd.Series:
 
 
 def _build_market_env_default_feature_row() -> dict[str, float]:
-    from strategies.ai_traders.trader_stable import (
+    from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_FEATURE_NAMES,
         build_market_env_observation_features,
     )
@@ -222,9 +222,9 @@ def _predict_market_env_feature_row(
     index_window: pd.DataFrame,
     timestamp: datetime,
 ) -> dict[str, float]:
-    from share.contracts.market_env_contracts import MarketEnvJudgeOutputContract
-    from strategies.ai_traders.trader_stable import (
+    from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_FEATURE_NAMES,
+        MarketEnvJudgeOutputContract,
         build_market_env_observation_features,
     )
 
@@ -355,7 +355,7 @@ def _attach_market_env_feature_frame_to_symbol_map(
     market_env_frame: pd.DataFrame,
     probe_feature_names: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
-    from strategies.ai_traders.trader_stable import D1_MARKET_ENV_FEATURE_NAMES
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_FEATURE_NAMES
 
     out_map: dict[str, pd.DataFrame] = {}
     total_rows = 0
