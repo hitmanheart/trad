@@ -1434,9 +1434,9 @@ def test_predict_live_target_position_ratios_uses_runtime_max_position_size(monk
     assert abs(float(row["target_position"]) - (0.35 * 0.4)) < 1e-6
 
 
-def test_build_runtime_env_observation_matches_legacy_market_state_full_vector(monkeypatch) -> None:
-    from strategies.ai_traders.trader_stable import TradingEnv
-    from zservices.training import rl_serving_runtime as mod, rl_training_runtime as training_mod
+def test_build_runtime_env_observation_uses_seat_native_market_state_full_vector() -> None:
+    from strategies.ai_traders.trader_stable_observation import build_symbol_market_observation_view
+    from zservices.training import rl_serving_runtime as mod
 
     close = np.asarray([10.0 + i * 0.1 for i in range(80)], dtype=float)
     symbol_to_df = {
@@ -1490,38 +1490,6 @@ def test_build_runtime_env_observation_matches_legacy_market_state_full_vector(m
         "model": object(),
     }
 
-    def _legacy_market_view(**kwargs):
-        legacy_env = TradingEnv(
-            data=kwargs["data"],
-            window_size=int(kwargs["window_size"]),
-            initial_balance=100_000.0,
-            trader_id="stable_rl_serving",
-            enable_dynamic_risk_scaling=False,
-            enable_fundamental=False,
-            enable_sector_features=bool(kwargs.get("enable_sector_features")),
-            enable_sector_weak_moneyflow_features=bool(kwargs.get("enable_sector_weak_moneyflow_features")),
-            enable_cyq_features=bool(kwargs.get("enable_cyq_features")),
-            enable_market_env_features=bool(kwargs.get("enable_market_env_features")),
-            enable_market_env_probe_features=bool(kwargs.get("enable_market_env_probe_features")),
-            enable_stock_behavior_features=bool(kwargs.get("enable_stock_behavior_features")),
-            state_standardization_mode=str(kwargs.get("state_standardization_mode") or "window"),
-        )
-        legacy_env.current_step = int(kwargs["current_step"])
-        legacy_env.balance = float(legacy_env.initial_balance)
-        legacy_env.shares_held = 0.0
-        legacy_state = np.asarray(legacy_env._get_state(), dtype=np.float32)
-        return {"market_state": legacy_state[:-len(legacy_env.portfolio_features)]}
-
-    with monkeypatch.context() as patch_ctx:
-        patch_ctx.setattr(training_mod, "build_symbol_market_observation_view", _legacy_market_view)
-        legacy_env = mod._build_runtime_env(
-            bundle=dict(bundle),
-            active_symbols=["AAA.SZ"],
-            symbol_to_df=dict(symbol_to_df),
-            initial_balance=100_000.0,
-        )
-        legacy_obs = legacy_env._build_state()
-
     helper_env = mod._build_runtime_env(
         bundle=dict(bundle),
         active_symbols=["AAA.SZ"],
@@ -1529,6 +1497,19 @@ def test_build_runtime_env_observation_matches_legacy_market_state_full_vector(m
         initial_balance=100_000.0,
     )
     helper_obs = helper_env._build_state()
+    helper_view = build_symbol_market_observation_view(
+        data=symbol_to_df["AAA.SZ"],
+        current_step=0,
+        window_size=20,
+        enable_sector_features=False,
+        enable_sector_weak_moneyflow_features=False,
+        enable_cyq_features=False,
+        enable_market_env_features=False,
+        enable_market_env_probe_features=False,
+        enable_stock_behavior_features=False,
+        state_standardization_mode="window",
+    )
+    helper_market_state = np.asarray(helper_view["market_state"], dtype=np.float32)
     mod._assert_observation_vector_matches_contract(
         stage="rl_serving:test",
         observation_contract=dict(contract),
@@ -1536,8 +1517,8 @@ def test_build_runtime_env_observation_matches_legacy_market_state_full_vector(m
         source="seat_portfolio_env_live_state",
     )
 
-    assert helper_obs.shape == legacy_obs.shape
-    np.testing.assert_allclose(helper_obs, legacy_obs, rtol=1e-6, atol=1e-6)
+    assert helper_obs.shape == tuple(helper_env.observation_space.shape)
+    np.testing.assert_allclose(helper_obs[: len(helper_market_state)], helper_market_state, rtol=1e-6, atol=1e-6)
 
 
 def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None:

@@ -112,33 +112,16 @@ def test_build_fundamental_runtime_metadata_marks_runtime_auto_init_disabled_sou
 
 
 def test_trading_env_sector_feature_names_exclude_weak_moneyflow_dims_in_formal_mainline() -> None:
-    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
+    from strategies.ai_traders.trader_stable import build_trading_env_feature_names
 
-    df = _make_ohlcv_df()
-    df["sector_pct_change"] = 0.01
-    df["sector_turnover_rate"] = 1.2
-    df["sector_count"] = 3.0
-    df["industry_net_amount"] = 1.0e8
-    df["industry_net_amount_rate"] = 0.08
-    df["concept_net_amount"] = 8.0e7
-    df["concept_net_amount_rate"] = 0.06
+    feature_names = build_trading_env_feature_names(enable_sector_features=True)
 
-    env = TradingEnv(
-        data=df,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        enable_sector_features=True,
-        enable_fundamental=False,
-        state_standardization_mode="window",
-    )
-
-    assert "industry_net_amount" in env.feature_names
-    assert "concept_net_amount" in env.feature_names
-    assert "industry_net_amount_rate" not in env.feature_names
-    assert "concept_net_amount_rate" not in env.feature_names
-    assert "industry_moneyflow_strength" not in env.feature_names
-    assert "concept_moneyflow_strength" not in env.feature_names
+    assert "industry_net_amount" in feature_names
+    assert "concept_net_amount" in feature_names
+    assert "industry_net_amount_rate" not in feature_names
+    assert "concept_net_amount_rate" not in feature_names
+    assert "industry_moneyflow_strength" not in feature_names
+    assert "concept_moneyflow_strength" not in feature_names
 
 
 def test_trading_env_d1_observation_contract_is_frozen() -> None:
@@ -153,38 +136,6 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         build_trading_env_feature_names,
         build_trading_env_feature_set_id,
         build_trading_env_observation_contract,
-    )
-    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
-
-    df = _make_ohlcv_df()
-    df["sector_pct_change"] = 0.01
-    df["sector_turnover_rate"] = 1.2
-    df["sector_count"] = 3.0
-    df["industry_net_amount"] = 1.0e8
-    df["industry_net_amount_rate"] = 0.08
-    df["concept_net_amount"] = 8.0e7
-    df["concept_net_amount_rate"] = 0.06
-    df["cyq_winner_rate"] = 0.6
-    df["cyq_cost_50pct"] = 101.0
-    df["cyq_cost_band_width"] = 5.0
-    df["cyq_price_to_cost50"] = 0.01
-    df["market_environment_code"] = 1.0
-    df["market_env_confidence"] = 0.9
-    df["market_risk_level_code"] = -1.0
-    df["market_trend_direction_code"] = 1.0
-    df["market_trend_strength"] = 0.8
-    df["market_volatility_state_code"] = -1.0
-
-    env = TradingEnv(
-        data=df,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        enable_sector_features=True,
-        enable_cyq_features=True,
-        enable_market_env_features=True,
-        enable_fundamental=False,
-        state_standardization_mode="window",
     )
 
     expected_feature_names = build_trading_env_feature_names(
@@ -252,8 +203,6 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         "max_position_size",
         "position_room_ratio",
     )
-    assert env.feature_names == expected_feature_names
-    assert int(env.observation_space.shape[0]) == len(expected_feature_names)
     assert str(TRADING_ENV_OBSERVATION_SCHEMA_VERSION) == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert FUNDAMENTAL_FEATURE_NAMES == (
         "pe_ratio",

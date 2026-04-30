@@ -138,7 +138,7 @@
   - `set_asset_specific_risk` / `set_expected_return`：取消 `LOG_AND_CONTINUE`，配置写入失败必须显式暴露
 - `2026-04-04` 第六轮外围边界治理：
   - 正式交易计划生成：移除对 `RiskManager.get_hard_risk_limits / size_positions` 的局部吞错，改由计划生成顶层统一兜底为 `status=error`
-  - `TradingEnv.step(...)` 的动态风控更新：保留外层保护，但不再只写 debug；改为把失败事实写入 `info.risk_manager_update_status/error`
+  - 训练 runtime 的风控状态刷新：保留外层保护，但必须把失败事实写入显式状态字段，避免训练链路看起来正常、实际风控状态已失真
 - `2026-04-04` 第七轮 runtime 风控边界治理：
   - `_SeatPortfolioEnv / _MultiSymbolTradingEnv` 的 `_refresh_symbol_env_runtime_state(...)`：保留训练保护，但显式写入 `risk_manager_runtime_state_status/error`
   - `risk_pressure_summary` 构建链路：移除对 `check_stop_loss_take_profit` 的重复包裹式吞错，统一改为显式参数解析与单一事实来源
@@ -165,7 +165,7 @@
   - 取消的不是“所有错误都抛异常到最外层”，而是取消“装饰器把异常偷偷变成固定默认值”；正式链路改为显式失败、显式原因，更利于保业务质量
   - 对 `optimize_risk_params / check_stop_loss_take_profit / size_positions`，当前更合适的做法是“去掉外层隐式 fallback，保留函数内部显式降级”，因为这些函数仍承担计划/训练辅助职责；这样既不伪装结果，也不粗暴掐断主链
   - 对剩余 `LOG_AND_CONTINUE`，当前更合适的做法是“把隐式吞错移到更靠外、已经有上下文的调用方”，不要在风控更新函数内部悄悄失败
-  - 对外围调用方也要分层：正式计划入口不应在局部悄悄跳过风险步骤；`TradingEnv.step` 这种训练主链，可以保留最外层保护，但必须把失败事实显式暴露出来
+  - 对外围调用方也要分层：正式计划入口不应在局部悄悄跳过风险步骤；训练 runtime 可以保留最外层保护，但必须把失败事实显式暴露出来
   - 对 runtime 内部辅助链路，当前更合适的做法是“保留一层训练保护，但把失败事实挂到 env/info 上”，避免训练数据看起来正常、实际风控状态已经失真
 - 后续若继续治理，优先顺序建议：
   - 第一优先：复核 `check_stop_loss_take_profit` 的降级语义是否要从 `hold` 改成更保守的可解释口径

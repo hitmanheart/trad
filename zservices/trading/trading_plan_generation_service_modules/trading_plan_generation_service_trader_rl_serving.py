@@ -37,6 +37,12 @@ _TARGET_POSITION_SIGNAL_ROLE = "compat_signal_field_pre_sizing_not_final_capital
 _TRADER_INTENDED_TARGET_POSITION_SEMANTIC = "rl_raw_intent"
 _TRADER_INTENDED_TARGET_POSITION_ROLE = "rl_raw_intent_for_position_sizing"
 _ACTION_HINT_RUNTIME_ROLE = "runtime_row_hint_for_signal_action_mapping_not_final_order_decision"
+_SHARED_SIGNAL_STOP_CONDITION = (
+    "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
+)
+_RL_LEARNING_INTENT_STOP_CONDITION = (
+    "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_same_change"
+)
 
 
 def _build_empty_learned_fields_summary() -> dict[str, Any]:
@@ -271,6 +277,8 @@ def build_trader_signals_from_rl_serving(
             "target_position": float(rl_intended_target_position),
             "target_position_semantic": _TARGET_POSITION_SIGNAL_SEMANTIC,
             "target_position_role": _TARGET_POSITION_SIGNAL_ROLE,
+            "target_position_action_hint_delete_or_stop_allowed": False,
+            "target_position_action_hint_stop_condition": _SHARED_SIGNAL_STOP_CONDITION,
             "signal_strength": float(max(0.0, float(row.get("raw_strength") or 0.0))),
             "confidence": float(max(0.0, min(1.0, float(row.get("confidence") or 0.0)))),
             "policy_entry_score": float(policy_entry_score),
@@ -303,6 +311,8 @@ def build_trader_signals_from_rl_serving(
             "trader_intended_target_position_role": _TRADER_INTENDED_TARGET_POSITION_ROLE,
             "urgency": float(row.get("urgency") or 0.0),
             "urgency_source": str(row.get("urgency_source") or "") or "rl_target_gap_v1",
+            "rl_learning_intent_delete_or_stop_allowed": False,
+            "rl_learning_intent_stop_condition": _RL_LEARNING_INTENT_STOP_CONDITION,
             "training_run_id": str(row.get("training_run_id") or training_run_id or ""),
             "training_manifest_path": str(row.get("training_manifest_path") or training_manifest_path or ""),
             "rl_manifest_path": str(row.get("rl_manifest_path") or rl_manifest_path or ""),
@@ -387,8 +397,23 @@ def build_trader_signals_from_rl_serving(
                 "trader_intended_target_position_role": _TRADER_INTENDED_TARGET_POSITION_ROLE,
                 "action_hint_runtime_role": _ACTION_HINT_RUNTIME_ROLE,
                 "signal_action_role": "stable_signal_action_mapped_from_runtime_action_hint",
+                "delete_or_stop_allowed_now": False,
+                "stop_condition": _SHARED_SIGNAL_STOP_CONDITION,
                 "delete_or_rename_allowed_now": False,
                 "formal_behavior_change_allowed": False,
+            },
+            "rl_learning_intent_output_contract": {
+                "status": "rl_retains_output_current_phase",
+                "fields": [
+                    "trader_intended_target_position",
+                    "urgency",
+                    "trader_local_action_intent",
+                ],
+                "owner_now": "rl_incumbent_basket_serving_learning_layer",
+                "successor_contract_available_now": False,
+                "delete_or_stop_allowed_now": False,
+                "stop_condition": _RL_LEARNING_INTENT_STOP_CONDITION,
+                "must_not_read_as": "downstream_final_decision_can_replace_rl_local_learning_intent",
             },
         }
     )

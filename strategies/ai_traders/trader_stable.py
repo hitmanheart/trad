@@ -37,7 +37,7 @@ class StableTrader(TraderRuntimeBase):
     边界说明：
     - 当前正式训练入口固定为 `zservices/training/rl_training_runtime.py`；
     - 本类已删除 `prepare_data / create_environment / train_model` 这组旧训练壳；
-    - 当前单标的 legacy Env 若仍需被正式 runtime 显式引用，统一经由 `trader_stable_legacy_env.py`；
+    - 当前 `TradingEnv` re-export 仅用于历史兼容测试/局部诊断，不属于正式 runtime 接入口；
     - 本类不再保留额外历史推理壳，不得再从 trader 类身上寻找第二套推理入口。
     """
 

@@ -371,11 +371,19 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert float(signal["target_position"]) == 0.05
     assert signal["target_position_semantic"] == "stable_signal_field_from_rl_intent_pre_position_sizing"
     assert signal["target_position_role"] == "compat_signal_field_pre_sizing_not_final_capital_decision"
+    assert signal["target_position_action_hint_delete_or_stop_allowed"] is False
+    assert signal["target_position_action_hint_stop_condition"] == (
+        "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
+    )
     assert float(signal["trader_intended_target_position"]) == 0.05
     assert signal["trader_intended_target_position_semantic"] == "rl_raw_intent"
     assert signal["trader_intended_target_position_role"] == "rl_raw_intent_for_position_sizing"
     assert float(signal["urgency"]) == 0.6
     assert str(signal["urgency_source"]) == "rl_target_gap_v1"
+    assert signal["rl_learning_intent_delete_or_stop_allowed"] is False
+    assert signal["rl_learning_intent_stop_condition"] == (
+        "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_same_change"
+    )
     assert str(signal["signal_action"]) == "buy"
     assert float(signal["delta_target_position"]) == 0.05
     assert float(signal["selection_score_raw"]) == 0.2
@@ -405,6 +413,14 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert effective_contract["delete_or_stop_allowed_now"] is False
     assert effective_contract["formal_behavior_change_allowed"] is False
     assert effective_contract["must_not_read_as"] == "rl_retains_strength_explanation_owner"
+    learning_intent_contract = summary["rl_learning_intent_output_contract"]
+    assert learning_intent_contract["status"] == "rl_retains_output_current_phase"
+    assert learning_intent_contract["owner_now"] == "rl_incumbent_basket_serving_learning_layer"
+    assert learning_intent_contract["successor_contract_available_now"] is False
+    assert learning_intent_contract["delete_or_stop_allowed_now"] is False
+    assert learning_intent_contract["stop_condition"] == (
+        "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_same_change"
+    )
 
 
 def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatch) -> None:
@@ -940,12 +956,24 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
         "runtime_row_hint_for_signal_action_mapping_not_final_order_decision"
     )
     assert shared_contract["signal_action_role"] == "stable_signal_action_mapped_from_runtime_action_hint"
+    assert shared_contract["delete_or_stop_allowed_now"] is False
+    assert shared_contract["stop_condition"] == (
+        "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
+    )
     assert shared_contract["delete_or_rename_allowed_now"] is False
     assert float(signals["AAA.SZ"]["target_position"]) == 0.05
     assert signals["AAA.SZ"]["target_position_semantic"] == "stable_signal_field_from_rl_intent_pre_position_sizing"
     assert signals["AAA.SZ"]["target_position_role"] == "compat_signal_field_pre_sizing_not_final_capital_decision"
+    assert signals["AAA.SZ"]["target_position_action_hint_delete_or_stop_allowed"] is False
+    assert signals["AAA.SZ"]["target_position_action_hint_stop_condition"] == (
+        "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
+    )
     assert signals["AAA.SZ"]["trader_intended_target_position_semantic"] == "rl_raw_intent"
     assert signals["AAA.SZ"]["trader_intended_target_position_role"] == "rl_raw_intent_for_position_sizing"
+    assert signals["AAA.SZ"]["rl_learning_intent_delete_or_stop_allowed"] is False
+    assert signals["AAA.SZ"]["rl_learning_intent_stop_condition"] == (
+        "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_same_change"
+    )
     assert float(signals["AAA.SZ"]["policy_entry_score"]) != float(signals["AAA.SZ"]["confidence"])
     assert float(signals["AAA.SZ"]["signal_strength"]) == 0.2
     assert signals["AAA.SZ"]["signal_action"] == "buy"

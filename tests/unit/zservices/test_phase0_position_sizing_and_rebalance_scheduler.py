@@ -746,6 +746,45 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
     assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.20) < 1e-9
     assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9
 
+
+def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        build_rebalance_scheduler_intent_adapter_candidate_contract,
+    )
+
+    contract = build_rebalance_scheduler_intent_adapter_candidate_contract()
+
+    assert contract["contract_id"] == "rebalance_scheduler_intent_adapter_candidate_v1"
+    assert contract["status"] == "candidate_contract_not_released"
+    assert contract["release_allowed_now"] is False
+    assert contract["current_owner_remains"] == "rl_incumbent_basket_serving_learning_layer"
+    assert "trader_intended_target_position" in contract["candidate_may_consume_current_fields"]
+    assert "trader_intended_target_position" in contract["candidate_must_not_replace_fields_now"]
+    assert "position_sizing_final_target_position" in contract["forbidden_replacement_sources"]
+    assert "scheduled_target_today" in contract["forbidden_replacement_sources"]
+    assert "reward" in contract["protected_fields_unchanged_until_separate_signout"]
+    assert "observation" in contract["protected_fields_unchanged_until_separate_signout"]
+    assert "position_sizing" in contract["required_same_change_consumer_migration"]
+    assert "learned_fields_team_summary" in contract["required_same_change_consumer_migration"]
+    plan = contract["consumer_migration_plan"]
+    assert plan["position_sizing"]["release_required_read"] == (
+        "candidate_local_intended_target_position_before_position_sizing"
+    )
+    assert "position_sizing_final_target_position" in plan["position_sizing"]["must_not_read_from"]
+    assert plan["rebalance_scheduler"]["release_required_read"] == (
+        "candidate_local_intended_target_position_and_local_urgency_before_scheduler"
+    )
+    assert "scheduled_target_today" in plan["rebalance_scheduler"]["must_not_read_from"]
+    assert "policy_entry_score" in plan["policy_entry_context"]["must_not_read_from"]
+    assert "h3_final_held_decision" in plan["held_action_evidence"]["must_not_read_from"]
+    assert "formal_team_weight" in plan["learned_fields_team_summary"]["must_not_read_from"]
+    assert plan["held_action_shadow_training_samples"]["migration_action_before_release"] == (
+        "replace_context_source_only_reward_observation_action_space_training_label_unchanged"
+    )
+    assert "orders_or_positions" in plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
+    assert contract["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
+
+
 def test_rebalance_scheduler_not_team_plan_is_disabled() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         _apply_rebalance_scheduler_static_urgency_v1,

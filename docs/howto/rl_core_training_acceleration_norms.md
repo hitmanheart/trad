@@ -121,7 +121,7 @@
 - 首选项
   - `prepared cache` 走 `/tmp` 快路径 + 慢盘自动跳过 `OHLCV` 预热
   - `_write_rl_training_prepared_cache_pickle(...)` 的 prune（缓存裁剪）改为节流执行，避免每次写都全目录扫描
-  - `_get_state()` 中 `market_env / market_env_probe / portfolio` 的剩余切片减负
+  - seat env 状态构建中 `market_env / market_env_probe / portfolio` 的剩余切片减负
 
 - 人话
   - 这次排障后，最值钱的不是再堆更多“预热”，而是先确保预热和 prepared cache 不会掉进 9p 慢盘。
@@ -130,8 +130,8 @@
 
 - 验收方式
   - 至少同时看：
-    - `_get_state()` 语义单测不变
-    - `TradingEnv.step()` 行为单测不变
+    - seat env observation 语义单测不变
+    - seat env step 行为单测不变
     - Docker 下关键测试通过
     - micro-benchmark（微基准，人话：只测热点小片段的耗时）有稳定下降
   - 还要补看：

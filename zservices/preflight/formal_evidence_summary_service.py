@@ -6081,6 +6081,98 @@ def _build_rl_responsibility_migration_progress_summary(
                 "why_no_new_field_now": (
                     "no_successor_owner_or_learning_intent_contract_exists;new_field_would_add_schema_without_reducing_rl_responsibility"
                 ),
+                "feasibility_pre_review": {
+                    "status": "completed_no_successor_contract_release",
+                    "decision": "keep_rl_outputs_until_module_specific_learning_intent_successor_exists",
+                    "candidate_contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+                    "candidate_contract_status": "candidate_contract_not_released",
+                    "recommended_minimal_candidate_owner": "rebalance_scheduler_intent_adapter_candidate_only",
+                    "why_this_candidate_is_minimal": (
+                        "rebalance_scheduler_already_consumes_trader_intended_target_position_and_urgency_but_currently_does_not_produce_rl_local_intent"
+                    ),
+                    "not_valid_successors_now": [
+                        "position_sizing_final_target_position",
+                        "policy_entry_score",
+                        "h3_final_held_decision",
+                        "team_gate_final_weight_or_seat_budget",
+                        "orders_or_positions",
+                    ],
+                    "minimum_contract_before_release": [
+                        "producer_emits_pre_downstream_local_intent_fields",
+                        "field_semantics_match_trader_intended_target_position_urgency_trader_local_action_intent",
+                        "position_sizing_rebalance_scheduler_policy_entry_held_training_review_consumers_migrated_same_change",
+                        "fixture_or_plan_diff_keeps_orders_positions_target_position_action_hint_unchanged_unless_separately_signed_out",
+                        "reward_observation_action_space_training_label_unchanged",
+                    ],
+                    "consumer_migration_plan": {
+                        "position_sizing": {
+                            "release_required_read": "candidate_local_intended_target_position_before_position_sizing",
+                            "must_not_read_from": [
+                                "position_sizing_final_target_position",
+                                "scheduled_target_today",
+                                "orders_or_positions",
+                            ],
+                            "migration_action_before_release": "replace_raw_intent_source_only_keep_final_target_behavior_separately_signed_out",
+                        },
+                        "rebalance_scheduler": {
+                            "release_required_read": "candidate_local_intended_target_position_and_local_urgency_before_scheduler",
+                            "must_not_read_from": [
+                                "scheduled_target_today",
+                                "desired_delta_position",
+                                "orders_or_positions",
+                            ],
+                            "migration_action_before_release": "replace_learning_intent_source_only_keep_scheduled_target_behavior_separately_signed_out",
+                        },
+                        "policy_entry_context": {
+                            "release_required_read": "candidate_local_action_intent_before_policy_entry_context",
+                            "must_not_read_from": [
+                                "policy_entry_score",
+                                "team_gate_final_weight_or_seat_budget",
+                            ],
+                            "migration_action_before_release": "record_candidate_intent_context_without_using_policy_score_as_replacement",
+                        },
+                        "held_action_evidence": {
+                            "release_required_read": "candidate_local_action_intent_before_h3_final_held_decision",
+                            "must_not_read_from": [
+                                "h3_final_held_decision",
+                                "team_gate_final_weight_or_seat_budget",
+                            ],
+                            "migration_action_before_release": "replace_held_context_source_only_keep_h3_final_decision_downstream",
+                        },
+                        "learned_fields_team_summary": {
+                            "release_required_read": "counts_candidate_learning_intent_fields_without_changing_team_weights",
+                            "must_not_read_from": [
+                                "formal_team_weight",
+                                "orders_or_positions",
+                            ],
+                            "migration_action_before_release": "update_readonly_counts_only_no_team_gate_weight_change",
+                        },
+                        "held_action_shadow_training_samples": {
+                            "release_required_read": "candidate_learning_intent_fields_as_context_with_same_labels",
+                            "must_not_read_from": [
+                                "h3_final_held_decision",
+                                "orders_or_positions",
+                                "scheduled_target_today",
+                            ],
+                            "migration_action_before_release": (
+                                "replace_context_source_only_reward_observation_action_space_training_label_unchanged"
+                            ),
+                        },
+                        "trading_plan_brief_and_review_case_pack": {
+                            "release_required_read": "candidate_intent_vs_downstream_final_decisions_for_review",
+                            "must_not_read_from": [
+                                "orders_or_positions",
+                                "position_sizing_final_target_position",
+                                "team_gate_final_weight_or_seat_budget",
+                            ],
+                            "migration_action_before_release": "rename_review_source_only_keep_old_fields_until_all_formal_consumers_migrated",
+                        },
+                    },
+                    "safe_action_now": "do_not_delete_or_rename;record_stop_condition_only",
+                    "stop_re_review_condition": (
+                        "no_more_deletion_review_until_a_named_successor_contract_and_same_change_consumer_migration_patch_is_requested"
+                    ),
+                },
                 "required_before_any_output_stop_or_rename": [
                     "learning_intent_successor_owner_named",
                     "producer_outputs_rl_local_intent_replacement_before_downstream_final_decision",

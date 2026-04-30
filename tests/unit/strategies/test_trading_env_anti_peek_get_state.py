@@ -3,6 +3,15 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from share.contracts.market_env_contracts import D1_MARKET_ENV_FEATURE_NAMES
+from strategies.ai_traders.trader_stable_observation import (
+    D1_CYQ_FEATURE_NAMES,
+    D1_MARKET_ENV_PROBE_FEATURE_NAMES,
+    TECHNICAL_FEATURE_NAMES,
+    build_symbol_market_observation_view,
+    resolve_d1_sector_feature_names,
+)
+
 
 def _make_ohlcv_df(n: int = 240) -> pd.DataFrame:
     idx = pd.date_range("2026-01-01", periods=int(n), freq="D")
@@ -21,15 +30,50 @@ def _make_ohlcv_df(n: int = 240) -> pd.DataFrame:
     return df
 
 
-def test_trading_env_get_state_is_not_affected_by_future_data_window_mode() -> None:
-    """Anti-peek（防偷窥，人话：不能偷看未来数据作弊）：
+def _coerce_numeric_feature_frame(
+    data: pd.DataFrame,
+    cols: list[str] | tuple[str, ...],
+) -> pd.DataFrame:
+    frame = data.copy()
+    for col in cols:
+        if col not in frame.columns:
+            frame[col] = float("nan")
+    return frame[list(cols)].replace([np.inf, -np.inf], np.nan).astype(float)
 
-    只修改“未来部分”的 OHLCV，不应影响同一 current_step 下的 _get_state() 输出。
 
-    失败后果（贴近赚钱）：训练会“回测看起来很赚钱”，但因为用到了未来信息，实盘必然失效。
-    """
+def _manual_window_state(
+    data: pd.DataFrame,
+    cols: list[str] | tuple[str, ...],
+    *,
+    current_step: int,
+    window_size: int,
+) -> np.ndarray:
+    row_idx = int(current_step) + int(window_size) - 1
+    frame = _coerce_numeric_feature_frame(data, cols)
+    rolling_mean = frame.rolling(window=int(window_size), min_periods=1).mean()
+    rolling_std = frame.rolling(window=int(window_size), min_periods=1).std(ddof=0)
+    normalized = (frame - rolling_mean) / (rolling_std + 1e-6)
+    idx = max(0, min(int(row_idx), int(len(normalized.index)) - 1))
+    row = np.asarray(normalized.iloc[idx], dtype=float)
+    return np.nan_to_num(row, nan=0.0, posinf=0.0, neginf=0.0)
 
-    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
+
+def _manual_raw_state(
+    data: pd.DataFrame,
+    cols: list[str] | tuple[str, ...],
+    *,
+    current_step: int,
+    window_size: int,
+) -> np.ndarray:
+    row_idx = int(current_step) + int(window_size) - 1
+    frame = _coerce_numeric_feature_frame(data, cols).fillna(0.0)
+    idx = max(0, min(int(row_idx), int(len(frame.index)) - 1))
+    row = np.asarray(frame.iloc[idx], dtype=float)
+    return np.nan_to_num(row, nan=0.0, posinf=0.0, neginf=0.0)
+
+
+def test_symbol_market_observation_view_is_not_affected_by_future_data_window_mode() -> None:
+    """Anti-peek（防偷窥，人话：不能偷看未来数据作弊）。"""
 
     df1 = _make_ohlcv_df(n=260)
     df2 = df1.copy(deep=True)
@@ -38,52 +82,36 @@ def test_trading_env_get_state_is_not_affected_by_future_data_window_mode() -> N
     current_step = 60
     future_start = int(current_step + window_size + 5)
 
-    # Drastically change only the "future" tail.
+    # Drastically change only the future tail outside the active observation window.
     df2.iloc[future_start:, df2.columns.get_loc("close")] = df2["close"].iloc[future_start:] * 10.0
     df2.iloc[future_start:, df2.columns.get_loc("open")] = df2["open"].iloc[future_start:] * 10.0
     df2.iloc[future_start:, df2.columns.get_loc("high")] = df2["high"].iloc[future_start:] * 10.0
     df2.iloc[future_start:, df2.columns.get_loc("low")] = df2["low"].iloc[future_start:] * 10.0
     df2.iloc[future_start:, df2.columns.get_loc("volume")] = df2["volume"].iloc[future_start:] * 0.1
 
-    env1 = TradingEnv(
+    view1 = build_symbol_market_observation_view(
         data=df1,
+        current_step=current_step,
         window_size=window_size,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        enable_fundamental=False,
-        fundamental_analyzer=None,
         state_standardization_mode="window",
     )
-    env2 = TradingEnv(
+    view2 = build_symbol_market_observation_view(
         data=df2,
+        current_step=current_step,
         window_size=window_size,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        enable_fundamental=False,
-        fundamental_analyzer=None,
         state_standardization_mode="window",
     )
 
-    _obs, _info = env1.reset(seed=42)
-    _obs, _info = env2.reset(seed=42)
-
-    env1.current_step = int(current_step)
-    env2.current_step = int(current_step)
-
-    s1 = np.asarray(env1._get_state(), dtype=float)
-    s2 = np.asarray(env2._get_state(), dtype=float)
+    s1 = np.asarray(view1["market_state"], dtype=float)
+    s2 = np.asarray(view2["market_state"], dtype=float)
+    assert view1["feature_names"] == view2["feature_names"]
+    assert view1["row_idx"] == view2["row_idx"] == current_step + window_size - 1
     assert s1.shape == s2.shape
     assert np.allclose(s1, s2, atol=1e-10, rtol=0.0)
 
 
-def test_trading_env_get_state_window_cache_keeps_same_observation_semantics() -> None:
-    """窗口缓存加速不能改变 observation 语义。
-
-    人话：我们只是让训练更快，不能把模型“看到的盘面信息”偷偷改掉；
-    否则虽然跑得快了，但训练结果可能变味，影响后面判断谁更会赚钱。
-    """
-
-    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
+def test_symbol_market_observation_view_keeps_window_feature_semantics() -> None:
+    """窗口特征加速不能改变 observation 语义。"""
 
     df = _make_ohlcv_df(n=260)
     df["sector_pct_change"] = np.linspace(-0.03, 0.05, len(df), dtype=float)
@@ -104,112 +132,89 @@ def test_trading_env_get_state_window_cache_keeps_same_observation_semantics() -
     df["market_trend_strength"] = np.linspace(-0.5, 0.8, len(df), dtype=float)
     df["market_volatility_state_code"] = np.linspace(-1.0, 1.0, len(df), dtype=float)
 
-    env = TradingEnv(
+    current_step = 40
+    window_size = 30
+    view = build_symbol_market_observation_view(
         data=df,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        enable_fundamental=False,
+        current_step=current_step,
+        window_size=window_size,
         enable_sector_features=True,
         enable_cyq_features=True,
         enable_market_env_features=True,
-        fundamental_analyzer=None,
         state_standardization_mode="window",
     )
-
-    _obs, _info = env.reset(seed=7)
-    env.current_step = 40
-
-    start = env.current_step
-    end = start + env.window_size
-    window_data = env.data.iloc[start:end]
-
-    technical_cols = env.technical_features
-    technical_state = window_data[technical_cols].iloc[-1].values.astype(float)
-    tech_mean = window_data[technical_cols].astype(float).mean(axis=0).values.astype(float)
-    tech_std = window_data[technical_cols].astype(float).std(axis=0, ddof=0).values.astype(float)
-    technical_state = (technical_state - tech_mean) / (tech_std + 1e-6)
-
-    sector_cols = env.sector_features
-    sector_state = window_data[sector_cols].iloc[-1].values.astype(float)
-    sector_mean = window_data[sector_cols].astype(float).mean(axis=0).values.astype(float)
-    sector_std = window_data[sector_cols].astype(float).std(axis=0, ddof=0).values.astype(float)
-    sector_state = (sector_state - sector_mean) / (sector_std + 1e-6)
-
-    cyq_cols = env.cyq_features
-    cyq_state = window_data[cyq_cols].iloc[-1].values.astype(float)
-    cyq_mean = window_data[cyq_cols].astype(float).mean(axis=0).values.astype(float)
-    cyq_std = window_data[cyq_cols].astype(float).std(axis=0, ddof=0).values.astype(float)
-    cyq_state = (cyq_state - cyq_mean) / (cyq_std + 1e-6)
-
-    market_env_cols = env.market_env_features
-    market_env_state = window_data[market_env_cols].iloc[-1].values.astype(float)
-
-    fundamental_state = env._get_fundamental_features()
-    portfolio_state = env._get_portfolio_features(window_data=window_data)
     expected = np.concatenate(
         [
-            technical_state,
-            fundamental_state,
-            sector_state,
-            cyq_state,
-            market_env_state,
-            portfolio_state,
+            _manual_window_state(
+                df,
+                TECHNICAL_FEATURE_NAMES,
+                current_step=current_step,
+                window_size=window_size,
+            ),
+            _manual_window_state(
+                df,
+                resolve_d1_sector_feature_names(),
+                current_step=current_step,
+                window_size=window_size,
+            ),
+            _manual_window_state(
+                df,
+                D1_CYQ_FEATURE_NAMES,
+                current_step=current_step,
+                window_size=window_size,
+            ),
+            _manual_raw_state(
+                df,
+                D1_MARKET_ENV_FEATURE_NAMES,
+                current_step=current_step,
+                window_size=window_size,
+            ),
         ]
     )
     expected = np.nan_to_num(expected, nan=0.0, posinf=0.0, neginf=0.0)
 
-    actual = np.asarray(env._get_state(), dtype=float)
+    actual = np.asarray(view["market_state"], dtype=float)
+    assert len(view["feature_names"]) == len(actual)
     assert actual.shape == expected.shape
     assert np.allclose(actual, expected, atol=1e-8, rtol=0.0)
 
 
-def test_trading_env_get_state_keeps_market_env_probe_semantics() -> None:
-    """market12 probe 加速不能改 observation 语义。
-
-    人话：哪怕我们把 market_env 的读取从 DataFrame 切片改成缓存数组，
-    模型看到的 4 个 probe 因子也必须和旧口径完全一致。
-    """
-
-    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
-    from strategies.ai_traders.trader_stable_observation import D1_MARKET_ENV_PROBE_FEATURE_NAMES
+def test_symbol_market_observation_view_keeps_market_env_probe_semantics() -> None:
+    """market12 probe 加速不能改 observation 语义。"""
 
     df = _make_ohlcv_df(n=260)
     for idx, col in enumerate(D1_MARKET_ENV_PROBE_FEATURE_NAMES):
         df[col] = np.linspace(-0.2 + idx * 0.1, 0.3 + idx * 0.1, len(df), dtype=float)
 
-    env = TradingEnv(
+    current_step = 35
+    window_size = 30
+    view = build_symbol_market_observation_view(
         data=df,
-        window_size=30,
-        initial_balance=100000.0,
-        trader_id="stable_rl_trainer",
-        enable_fundamental=False,
+        current_step=current_step,
+        window_size=window_size,
         enable_market_env_probe_features=True,
-        fundamental_analyzer=None,
         state_standardization_mode="window",
     )
 
-    _obs, _info = env.reset(seed=11)
-    env.current_step = 35
-
-    start = env.current_step
-    end = start + env.window_size
-    window_data = env.data.iloc[start:end]
-
-    technical_cols = env.technical_features
-    technical_state = window_data[technical_cols].iloc[-1].values.astype(float)
-    tech_mean = window_data[technical_cols].astype(float).mean(axis=0).values.astype(float)
-    tech_std = window_data[technical_cols].astype(float).std(axis=0, ddof=0).values.astype(float)
-    technical_state = (technical_state - tech_mean) / (tech_std + 1e-6)
-
-    probe_cols = env.market_env_probe_features
-    probe_state = window_data[probe_cols].iloc[-1].values.astype(float)
-
-    fundamental_state = env._get_fundamental_features()
-    portfolio_state = env._get_portfolio_features(window_data=window_data)
-    expected = np.concatenate([technical_state, fundamental_state, probe_state, portfolio_state])
+    expected = np.concatenate(
+        [
+            _manual_window_state(
+                df,
+                TECHNICAL_FEATURE_NAMES,
+                current_step=current_step,
+                window_size=window_size,
+            ),
+            _manual_raw_state(
+                df,
+                D1_MARKET_ENV_PROBE_FEATURE_NAMES,
+                current_step=current_step,
+                window_size=window_size,
+            ),
+        ]
+    )
     expected = np.nan_to_num(expected, nan=0.0, posinf=0.0, neginf=0.0)
 
-    actual = np.asarray(env._get_state(), dtype=float)
+    actual = np.asarray(view["market_state"], dtype=float)
+    assert len(view["feature_names"]) == len(actual)
     assert actual.shape == expected.shape
     assert np.allclose(actual, expected, atol=1e-8, rtol=0.0)

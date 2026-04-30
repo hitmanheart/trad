@@ -1716,6 +1716,8 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     consumer_action = row_after.pop("held_action_family_consumer_action", None)
     output_decision = row_after.pop("held_action_family_output_decision", None)
     field_retention = row_after.pop("held_action_family_field_retention", None)
+    delete_or_stop_allowed = row_after.pop("held_action_family_delete_or_stop_allowed", None)
+    stop_condition = row_after.pop("held_action_family_stop_condition", None)
     dry_run = row_after.pop("h3_held_behavior_delta_dry_run", None)
     assert owner == "h3_independent_override"
     assert source == "h3_formal_owner_handoff_no_behavior_delta"
@@ -1723,6 +1725,10 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     assert consumer_action == "held_exit"
     assert output_decision == "successor_takes_output_fields_retained"
     assert field_retention == "shared_contract_keep_no_behavior_delta"
+    assert delete_or_stop_allowed is False
+    assert stop_condition == (
+        "new_held_contract_or_h3_behavior_delta_then_migrate_all_formal_consumers_same_change"
+    )
     assert isinstance(h3_decision, dict)
     assert h3_decision["held_action"] == "held_exit"
     assert h3_decision["h3_candidate_held_action"] == ""
@@ -1730,6 +1736,10 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     assert h3_decision["behavior_changed"] is False
     assert h3_decision["output_decision"] == "successor_takes_output"
     assert h3_decision["field_retention"] == "shared_contract_keep_no_behavior_delta"
+    assert h3_decision["delete_or_stop_allowed"] is False
+    assert h3_decision["stop_condition"] == (
+        "new_held_contract_or_h3_behavior_delta_then_migrate_all_formal_consumers_same_change"
+    )
     assert h3_decision["manual_recovery_policy"] == "user_manual_project_backup_restore"
     assert isinstance(dry_run, dict)
     assert dry_run["status"] == "no_candidate_behavior_delta"
@@ -1746,6 +1756,9 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     assert summary["held_action_family_output_decision"] == "successor_takes_output_fields_retained"
     assert summary["held_action_family_field_retention"] == "shared_contract_keep_no_behavior_delta"
     assert summary["delete_or_stop_output_allowed"] is False
+    assert summary["held_action_family_stop_condition"] == (
+        "new_held_contract_or_h3_behavior_delta_then_migrate_all_formal_consumers_same_change"
+    )
     assert summary["rename_allowed"] is False
     assert summary["h3_formal_owner_handoff_allowed"] is True
     assert summary["behavior_changed"] is False
@@ -1794,6 +1807,10 @@ def test_h3_behavior_delta_dry_run_records_candidate_without_formal_behavior_del
     row_after.pop("held_action_family_consumer_action", None)
     row_after.pop("held_action_family_output_decision", None)
     row_after.pop("held_action_family_field_retention", None)
+    assert row_after.pop("held_action_family_delete_or_stop_allowed", None) is False
+    assert row_after.pop("held_action_family_stop_condition", None) == (
+        "new_held_contract_or_h3_behavior_delta_then_migrate_all_formal_consumers_same_change"
+    )
 
     assert isinstance(h3_decision, dict)
     assert h3_decision["held_action"] == "held_keep"

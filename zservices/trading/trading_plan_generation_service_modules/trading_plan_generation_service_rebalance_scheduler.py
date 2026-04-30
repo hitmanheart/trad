@@ -392,8 +392,135 @@ def apply_rebalance_scheduler(
     )
 
 
+def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, Any]:
+    """Return the candidate-only contract for a future learning-intent successor."""
+    return {
+        "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+        "status": "candidate_contract_not_released",
+        "owner_candidate": "rebalance_scheduler_intent_adapter",
+        "candidate_role": "pre_downstream_local_intent_adapter_candidate_only",
+        "release_allowed_now": False,
+        "current_owner_remains": "rl_incumbent_basket_serving_learning_layer",
+        "candidate_may_consume_current_fields": [
+            "trader_intended_target_position",
+            "urgency",
+            "trader_local_action_intent",
+        ],
+        "candidate_must_not_replace_fields_now": [
+            "trader_intended_target_position",
+            "urgency",
+            "trader_local_action_intent",
+        ],
+        "allowed_future_output_scope": [
+            "local_intended_target_position_before_position_sizing",
+            "local_urgency_before_rebalance_scheduler",
+            "local_action_intent_before_h3_team_gate_orders",
+        ],
+        "forbidden_replacement_sources": [
+            "position_sizing_final_target_position",
+            "policy_entry_score",
+            "h3_final_held_decision",
+            "team_gate_final_weight_or_seat_budget",
+            "orders_or_positions",
+            "scheduled_target_today",
+            "desired_delta_position",
+        ],
+        "protected_fields_unchanged_until_separate_signout": [
+            "target_position",
+            "action_hint",
+            "signal_action",
+            "orders",
+            "positions",
+            "reward",
+            "observation",
+            "action_space",
+            "training_label",
+        ],
+        "required_same_change_consumer_migration": [
+            "position_sizing",
+            "rebalance_scheduler",
+            "policy_entry_context",
+            "held_action_evidence",
+            "learned_fields_team_summary",
+            "held_action_shadow_training_samples",
+            "trading_plan_brief_and_review_case_pack",
+        ],
+        "consumer_migration_plan": {
+            "position_sizing": {
+                "current_read": "trader_intended_target_position_as_rl_raw_intent_before_final_target",
+                "release_required_read": "candidate_local_intended_target_position_before_position_sizing",
+                "must_not_read_from": [
+                    "position_sizing_final_target_position",
+                    "scheduled_target_today",
+                    "orders_or_positions",
+                ],
+                "migration_action_before_release": "replace_raw_intent_source_only_keep_final_target_behavior_separately_signed_out",
+            },
+            "rebalance_scheduler": {
+                "current_read": "trader_intended_target_position_and_urgency_as_upstream_learning_intent",
+                "release_required_read": "candidate_local_intended_target_position_and_local_urgency_before_scheduler",
+                "must_not_read_from": [
+                    "scheduled_target_today",
+                    "desired_delta_position",
+                    "orders_or_positions",
+                ],
+                "migration_action_before_release": "replace_learning_intent_source_only_keep_scheduled_target_behavior_separately_signed_out",
+            },
+            "policy_entry_context": {
+                "current_read": "policy_entry_score_is_entry_context_not_learning_intent_successor",
+                "release_required_read": "candidate_local_action_intent_before_policy_entry_context",
+                "must_not_read_from": [
+                    "policy_entry_score",
+                    "team_gate_final_weight_or_seat_budget",
+                ],
+                "migration_action_before_release": "record_candidate_intent_context_without_using_policy_score_as_replacement",
+            },
+            "held_action_evidence": {
+                "current_read": "trader_local_action_intent_and_intended_target_as_held_context",
+                "release_required_read": "candidate_local_action_intent_before_h3_final_held_decision",
+                "must_not_read_from": [
+                    "h3_final_held_decision",
+                    "team_gate_final_weight_or_seat_budget",
+                ],
+                "migration_action_before_release": "replace_held_context_source_only_keep_h3_final_decision_downstream",
+            },
+            "learned_fields_team_summary": {
+                "current_read": "counts_learning_fields_emitted_by_rl_signal_rows",
+                "release_required_read": "counts_candidate_learning_intent_fields_without_changing_team_weights",
+                "must_not_read_from": [
+                    "formal_team_weight",
+                    "orders_or_positions",
+                ],
+                "migration_action_before_release": "update_readonly_counts_only_no_team_gate_weight_change",
+            },
+            "held_action_shadow_training_samples": {
+                "current_read": "rl_learning_intent_fields_as_training_context_not_label_rewrite",
+                "release_required_read": "candidate_learning_intent_fields_as_context_with_same_labels",
+                "must_not_read_from": [
+                    "h3_final_held_decision",
+                    "orders_or_positions",
+                    "scheduled_target_today",
+                ],
+                "migration_action_before_release": "replace_context_source_only_reward_observation_action_space_training_label_unchanged",
+            },
+            "trading_plan_brief_and_review_case_pack": {
+                "current_read": "shows_rl_intent_vs_downstream_final_decisions_for_review",
+                "release_required_read": "shows_candidate_intent_vs_downstream_final_decisions_for_review",
+                "must_not_read_from": [
+                    "orders_or_positions",
+                    "position_sizing_final_target_position",
+                    "team_gate_final_weight_or_seat_budget",
+                ],
+                "migration_action_before_release": "rename_review_source_only_keep_old_fields_until_all_formal_consumers_migrated",
+            },
+        },
+        "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+    }
+
+
 __all__ = [
     "apply_rebalance_scheduler",
     "_apply_rebalance_scheduler_static_urgency_v1",
     "_apply_rebalance_scheduler_learned_urgency_v1",
+    "build_rebalance_scheduler_intent_adapter_candidate_contract",
 ]

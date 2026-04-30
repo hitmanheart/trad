@@ -2653,6 +2653,37 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert learning_intent_review["delete_or_stop_allowed_now"] is False
     assert learning_intent_review["rename_allowed_now"] is False
     assert learning_intent_review["new_field_added"] is False
+    feasibility_pre_review = learning_intent_review["feasibility_pre_review"]
+    assert feasibility_pre_review["status"] == "completed_no_successor_contract_release"
+    assert feasibility_pre_review["decision"] == (
+        "keep_rl_outputs_until_module_specific_learning_intent_successor_exists"
+    )
+    assert feasibility_pre_review["candidate_contract_id"] == "rebalance_scheduler_intent_adapter_candidate_v1"
+    assert feasibility_pre_review["candidate_contract_status"] == "candidate_contract_not_released"
+    assert feasibility_pre_review["recommended_minimal_candidate_owner"] == (
+        "rebalance_scheduler_intent_adapter_candidate_only"
+    )
+    assert "position_sizing_final_target_position" in feasibility_pre_review["not_valid_successors_now"]
+    assert "reward_observation_action_space_training_label_unchanged" in (
+        feasibility_pre_review["minimum_contract_before_release"]
+    )
+    consumer_plan = feasibility_pre_review["consumer_migration_plan"]
+    assert consumer_plan["position_sizing"]["release_required_read"] == (
+        "candidate_local_intended_target_position_before_position_sizing"
+    )
+    assert "position_sizing_final_target_position" in consumer_plan["position_sizing"]["must_not_read_from"]
+    assert consumer_plan["rebalance_scheduler"]["release_required_read"] == (
+        "candidate_local_intended_target_position_and_local_urgency_before_scheduler"
+    )
+    assert "desired_delta_position" in consumer_plan["rebalance_scheduler"]["must_not_read_from"]
+    assert "policy_entry_score" in consumer_plan["policy_entry_context"]["must_not_read_from"]
+    assert "h3_final_held_decision" in consumer_plan["held_action_evidence"]["must_not_read_from"]
+    assert "formal_team_weight" in consumer_plan["learned_fields_team_summary"]["must_not_read_from"]
+    assert consumer_plan["held_action_shadow_training_samples"]["migration_action_before_release"] == (
+        "replace_context_source_only_reward_observation_action_space_training_label_unchanged"
+    )
+    assert "orders_or_positions" in consumer_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
+    assert feasibility_pre_review["safe_action_now"] == "do_not_delete_or_rename;record_stop_condition_only"
     assert "learning_intent_successor_owner_named" in (
         learning_intent_review["required_before_any_output_stop_or_rename"]
     )

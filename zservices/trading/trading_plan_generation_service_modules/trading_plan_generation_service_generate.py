@@ -540,6 +540,10 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
             row_out["held_main_decision_source"] = "h3_formal_owner_handoff_no_behavior_delta"
             row_out["held_action_family_output_decision"] = "successor_takes_output_fields_retained"
             row_out["held_action_family_field_retention"] = "shared_contract_keep_no_behavior_delta"
+            row_out["held_action_family_delete_or_stop_allowed"] = False
+            row_out["held_action_family_stop_condition"] = (
+                "new_held_contract_or_h3_behavior_delta_then_migrate_all_formal_consumers_same_change"
+            )
             h3_candidate_held_action = _infer_h3_candidate_held_action(row_out)
             h3_behavior_delta_candidate_detected = bool(
                 h3_candidate_held_action and h3_candidate_held_action != held_action
@@ -629,6 +633,10 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 "behavior_changed": bool(formal_apply_applied),
                 "output_decision": "successor_takes_output",
                 "field_retention": "shared_contract_keep_no_behavior_delta",
+                "delete_or_stop_allowed": False,
+                "stop_condition": (
+                    "new_held_contract_or_h3_behavior_delta_then_migrate_all_formal_consumers_same_change"
+                ),
                 "manual_recovery_policy": "user_manual_project_backup_restore",
                 "h3_formal_apply_contract": dict(formal_apply_contract),
                 "source_refs": dict(runtime_summary.get("source_refs") or {}),
@@ -763,6 +771,9 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
             "shared_contract_keep_no_behavior_delta" if allowed and applied_count > 0 else "not_applied"
         ),
         "delete_or_stop_output_allowed": False,
+        "held_action_family_stop_condition": (
+            "new_held_contract_or_h3_behavior_delta_then_migrate_all_formal_consumers_same_change"
+        ),
         "rename_allowed": False,
         "checklist_status": str(runtime_summary.get("checklist_status") or ""),
         "all_required_items_closed": bool(runtime_summary.get("all_required_items_closed")),

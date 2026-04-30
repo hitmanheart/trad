@@ -19,14 +19,14 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
 
     cfg = m.TradingPlanGenerationConfig(
-        total_value_default=10_000.0,
+        total_value_default=100_000.0,
         max_position_size=0.4,
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
     )
     signals = {
         "000001.SZ": {
-            "target_position": 0.10,
+            "target_position": 0.20,
             "policy_entry_score": 0.9,
             "confidence": 0.9,
             "trader_weights": {"trend": 1.0},
@@ -38,6 +38,26 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
             "training_label": "rl_label_kept",
         }
     }
+    current_shares_by_symbol = {"000001.SZ": 1000.0}
+    baseline_orders, baseline_order_diag = m._build_executable_orders_from_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        portfolio={"cash": 100_000.0, "total_value": 100_000.0},
+        shares_by_symbol=current_shares_by_symbol,
+        signals=signals,
+        seat_state_snapshot={
+            "seats": {
+                "trend": {
+                    "owner_trader": "trend",
+                    "status": "active",
+                    "approved_buying_power": 100_000.0,
+                    "deployable_cash": 100_000.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        enable_rebalance=False,
+    )
     policy = {
         "status": "ok",
         "inputs": {"max_age_days": 21},
@@ -93,7 +113,7 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     assert sizing_diag["inputs"]["mode_policy_age_days_vs_as_of"] == 0
     assert sizing_diag["inputs"]["posterior_age_days_vs_as_of"] == 0
     assert sizing_diag["inputs"]["calibration_age_days_vs_as_of"] == 0
-    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.105) < 1e-9
+    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.21) < 1e-9
     assert sized_signals["000001.SZ"]["reward"] == signals["000001.SZ"]["reward"]
     assert sized_signals["000001.SZ"]["observation"] == signals["000001.SZ"]["observation"]
     assert sized_signals["000001.SZ"]["action_space"] == signals["000001.SZ"]["action_space"]
@@ -102,16 +122,16 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     orders, order_diag = m._build_executable_orders_from_signals(
         as_of_date="2026-03-02",
         cfg=cfg,
-        portfolio={"cash": 10_000.0, "total_value": 10_000.0},
-        shares_by_symbol={},
+        portfolio={"cash": 100_000.0, "total_value": 100_000.0},
+        shares_by_symbol=current_shares_by_symbol,
         signals=sized_signals,
         seat_state_snapshot={
             "seats": {
                 "trend": {
                     "owner_trader": "trend",
                     "status": "active",
-                    "approved_buying_power": 10_000.0,
-                    "deployable_cash": 10_000.0,
+                    "approved_buying_power": 100_000.0,
+                    "deployable_cash": 100_000.0,
                     "reserved_cash": 0.0,
                 }
             }
@@ -122,9 +142,16 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     assert order_diag["status"] == "success"
     assert order_diag["order_count"] == 1
     assert order_diag["summary"]["reason_code"] == "buy_only"
+    assert baseline_order_diag["status"] == "success"
+    assert baseline_order_diag["order_count"] == 1
     assert orders[0]["symbol"] == "000001.SZ"
     assert orders[0]["action"] == "buy"
     assert int(orders[0]["quantity"]) > 0
+    assert int(orders[0]["quantity"]) > int(baseline_orders[0]["quantity"])
+    assert float(orders[0]["value"]) > float(baseline_orders[0]["value"])
+    baseline_planned_shares = float(current_shares_by_symbol["000001.SZ"]) + float(baseline_orders[0]["quantity"])
+    sized_planned_shares = float(current_shares_by_symbol["000001.SZ"]) + float(orders[0]["quantity"])
+    assert sized_planned_shares > baseline_planned_shares > float(current_shares_by_symbol["000001.SZ"])
 
 
 def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
