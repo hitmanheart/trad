@@ -14,6 +14,7 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
     build_h3_apply_candidate_real_plan_cache_diff,
     build_h3_apply_candidate_real_plan_cache_diff_scan,
     build_h3_independent_override_readiness_summary,
+    build_h3_small_scope_formal_apply_fixture_contract,
     generate_held_action_h3_independent_override_readiness,
 )
 
@@ -79,6 +80,68 @@ def test_h3_apply_candidate_dry_run_fixture_diff_passes_when_only_h3_candidate_c
     assert out["long_compare_required"] is False
 
 
+def test_h3_behavior_delta_dry_run_fixture_diff_passes_without_protected_behavior_delta() -> None:
+    baseline = {
+        "orders": [],
+        "positions": {"000001.SZ": {"qty": 100}},
+        "signals": [
+            {
+                "trader_type": "stable",
+                "symbol": "000001.SZ",
+                "seat_action_mode": "held_keep",
+                "signal_action": "hold",
+                "target_position": 0.5,
+                "target_pct": 0.5,
+                "action_hint": "hold",
+                "projection": {"next_action": "hold"},
+            }
+        ],
+    }
+    candidate = {
+        "orders": [],
+        "positions": {"000001.SZ": {"qty": 100}},
+        "signals": [
+            {
+                "trader_type": "stable",
+                "symbol": "000001.SZ",
+                "seat_action_mode": "held_keep",
+                "signal_action": "hold",
+                "target_position": 0.5,
+                "target_pct": 0.5,
+                "action_hint": "hold",
+                "projection": {"next_action": "hold"},
+                "h3_candidate_held_action": "held_reduce",
+                "h3_held_behavior_delta_dry_run": {
+                    "status": "candidate_detected_formal_behavior_delta_still_frozen",
+                    "current_held_action": "held_keep",
+                    "candidate_held_action": "held_reduce",
+                    "behavior_delta_candidate_detected": True,
+                    "formal_behavior_delta_allowed": False,
+                    "behavior_changed": False,
+                },
+            }
+        ],
+    }
+
+    out = build_h3_apply_candidate_dry_run_fixture_diff(
+        baseline_plan=baseline,
+        candidate_plan=candidate,
+    )
+
+    assert out["status"] == "passed_h3_apply_candidate_dry_run_scope_check"
+    assert out["formal_apply_allowed"] is False
+    assert out["behavior_changed"] is False
+    assert out["h3_candidate_row_count"] == 1
+    assert out["blockers"] == []
+    assert out["protected_plan_deltas"] == []
+    assert out["protected_signal_deltas"] == []
+    assert {row["field"] for row in out["allowed_signal_deltas"]} == {
+        "h3_candidate_held_action",
+        "h3_held_behavior_delta_dry_run",
+    }
+    assert "h3_held_behavior_delta_dry_run" in out["allowed_signal_fields"]
+
+
 def test_h3_apply_candidate_dry_run_fixture_diff_blocks_protected_signal_and_order_changes() -> None:
     baseline = {
         "orders": [],
@@ -123,6 +186,142 @@ def test_h3_apply_candidate_dry_run_fixture_diff_blocks_protected_signal_and_ord
     assert out["protected_signal_deltas"][0]["field"] == "target_position"
     assert out["candidate_scope_violations"][0]["value"] == "buy"
     assert out["formal_apply_allowed"] is False
+
+
+def test_h3_small_scope_formal_apply_fixture_contract_explains_single_signal_delta() -> None:
+    baseline = {
+        "orders": [],
+        "positions": {"000001.SZ": {"qty": 100, "target_position": 0.5}},
+        "signals": [
+            {
+                "trader_type": "stable",
+                "symbol": "000001.SZ",
+                "seat_action_mode": "held_keep",
+                "signal_action": "hold",
+                "target_position": 0.5,
+                "target_pct": 0.5,
+                "action_hint": "hold",
+                "projection": {"next_action": "hold"},
+                "reward": 0.0,
+                "observation": {"x": 1},
+                "action_space": "incumbent",
+                "training_label": "keep",
+            }
+        ],
+        "reward": 0.0,
+        "observation": {"x": 1},
+        "action_space": "incumbent",
+        "training_label": "keep",
+    }
+    candidate = {
+        "orders": [{"symbol": "000001.SZ", "side": "sell", "target_position": 0.3}],
+        "positions": {"000001.SZ": {"qty": 100, "target_position": 0.3}},
+        "h3_small_scope_formal_apply_contract": {
+            "owner": "h3_independent_override",
+            "explained_plan_fields": ["orders", "positions"],
+        },
+        "signals": [
+            {
+                "trader_type": "stable",
+                "symbol": "000001.SZ",
+                "seat_action_mode": "held_reduce",
+                "signal_action": "sell",
+                "target_position": 0.3,
+                "target_pct": 0.3,
+                "action_hint": "reduce",
+                "projection": {"next_action": "reduce"},
+                "reward": 0.0,
+                "observation": {"x": 1},
+                "action_space": "incumbent",
+                "training_label": "keep",
+                "h3_formal_apply_contract": {
+                    "owner": "h3_independent_override",
+                    "current_held_action": "held_keep",
+                    "candidate_held_action": "held_reduce",
+                    "explained_signal_fields": [
+                        "seat_action_mode",
+                        "signal_action",
+                        "target_position",
+                        "target_pct",
+                        "action_hint",
+                        "projection",
+                    ],
+                },
+            }
+        ],
+        "reward": 0.0,
+        "observation": {"x": 1},
+        "action_space": "incumbent",
+        "training_label": "keep",
+    }
+
+    out = build_h3_small_scope_formal_apply_fixture_contract(
+        baseline_plan=baseline,
+        candidate_plan=candidate,
+    )
+
+    assert out["status"] == "passed_h3_small_scope_formal_apply_fixture_contract"
+    assert out["runtime_apply_enabled"] is False
+    assert out["formal_apply_allowed"] is False
+    assert out["formal_behavior_delta_allowed"] is False
+    assert out["behavior_changed"] is False
+    assert out["changed_signal_count"] == 1
+    assert out["blockers"] == []
+    assert out["unexplained_behavior_deltas"] == []
+    assert out["forbidden_deltas"] == []
+    assert {row["field"] for row in out["explained_behavior_deltas"]} >= {
+        "orders",
+        "positions",
+        "target_position",
+        "action_hint",
+    }
+    assert "training_label" in out["forbidden_fields"]
+    assert out["profit_improvement_required"] is False
+    assert "h3_formal_apply_allowed" in out["must_not_read_as"]
+
+
+def test_h3_small_scope_formal_apply_fixture_contract_blocks_unexplained_or_training_delta() -> None:
+    baseline = {
+        "orders": [],
+        "positions": {},
+        "signals": [
+            {
+                "trader_type": "stable",
+                "symbol": "000001.SZ",
+                "seat_action_mode": "held_keep",
+                "target_position": 0.5,
+                "action_hint": "hold",
+                "training_label": "keep",
+            }
+        ],
+        "training_label": "keep",
+    }
+    candidate = {
+        "orders": [],
+        "positions": {},
+        "signals": [
+            {
+                "trader_type": "stable",
+                "symbol": "000001.SZ",
+                "seat_action_mode": "held_reduce",
+                "target_position": 0.3,
+                "action_hint": "reduce",
+                "training_label": "reduce",
+            }
+        ],
+        "training_label": "reduce",
+    }
+
+    out = build_h3_small_scope_formal_apply_fixture_contract(
+        baseline_plan=baseline,
+        candidate_plan=candidate,
+    )
+
+    assert out["status"] == "blocked_h3_small_scope_formal_apply_fixture_contract"
+    assert "unexplained_behavior_deltas" in out["blockers"]
+    assert "forbidden_reward_observation_action_space_training_or_serving_delta" in out["blockers"]
+    assert out["formal_apply_allowed"] is False
+    assert out["forbidden_deltas"][0]["field"] == "training_label"
 
 
 def test_h3_apply_candidate_real_plan_cache_diff_annotates_existing_held_position(tmp_path: Path) -> None:

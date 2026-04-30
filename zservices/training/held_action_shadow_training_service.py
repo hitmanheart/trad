@@ -160,6 +160,60 @@ def _collect_training_rows(
         "row_count": int(len(rows)),
         "by_trader_counts": by_trader_counts,
         "by_reports_root_counts": by_root_counts,
+        "strength_explanation_contract_readiness": _summarise_strength_explanation_contract_readiness(rows),
+    }
+
+
+def _summarise_strength_explanation_contract_readiness(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    required_fields = [
+        "strength_explanation_owner",
+        "strength_explanation_owner_status",
+        "strength_explanation_source",
+        "effective_scores_strength_consumer_source",
+        "effective_scores_strength_consumer_status",
+    ]
+    sample_count = 0
+    ready_count = 0
+    legacy_value_count = 0
+    missing_by_field = {field: 0 for field in required_fields}
+    by_trader_ready: dict[str, int] = {}
+    by_trader_total: dict[str, int] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        action_row = row.get("action_row") if isinstance(row.get("action_row"), dict) else {}
+        trader_type = str(row.get("trader_type") or action_row.get("trader_type") or "").strip().lower()
+        sample_count += 1
+        if trader_type:
+            by_trader_total[trader_type] = int(by_trader_total.get(trader_type) or 0) + 1
+        contract = action_row.get("strength_explanation_contract") if isinstance(action_row.get("strength_explanation_contract"), dict) else {}
+        field_values = {
+            field: str(action_row.get(field) or contract.get(field) or "").strip()
+            for field in required_fields
+        }
+        for field, value in field_values.items():
+            if not value:
+                missing_by_field[field] = int(missing_by_field.get(field) or 0) + 1
+        row_ready = all(field_values.values())
+        if row_ready:
+            ready_count += 1
+            if trader_type:
+                by_trader_ready[trader_type] = int(by_trader_ready.get(trader_type) or 0) + 1
+        signal_metrics = action_row.get("signal_metrics") if isinstance(action_row.get("signal_metrics"), dict) else {}
+        if action_row.get("confidence_0_1") is not None or signal_metrics.get("raw_strength") is not None:
+            legacy_value_count += 1
+    return {
+        "status": "owner_source_contract_read_ready" if sample_count > 0 and ready_count == sample_count else "partial_or_missing_owner_source_contract",
+        "sample_count": int(sample_count),
+        "owner_source_ready_count": int(ready_count),
+        "legacy_strength_value_count": int(legacy_value_count),
+        "required_owner_source_fields": required_fields,
+        "missing_by_field": missing_by_field,
+        "by_trader_ready_count": by_trader_ready,
+        "by_trader_sample_count": by_trader_total,
+        "old_strength_values_still_required": True,
+        "feature_cols_or_labels_changed": False,
+        "behavior_change_allowed": False,
     }
 
 
@@ -477,6 +531,7 @@ def train_held_action_shadow_supervised(
         "feature_set_version": HELD_ACTION_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
         "label_version": HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION,
         "sample_window_months": int(sample_window_months),
+        "sample_stats": sample_stats,
         "sample_sources": [path.as_posix() for path in reports_roots],
         "sample_count_by_trader": dict(sample_stats.get("by_trader_counts") or {}),
         "models": trained_models,

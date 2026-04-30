@@ -259,6 +259,11 @@ def test_generate_held_action_score_report_falls_back_to_signal_level_held_metri
                     "deployable_cash": 0.0,
                     "signal_action": "sell",
                     "target_position": 0.0,
+                    "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
+                    "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+                    "strength_explanation_source": "effective_scores_rank_based",
+                    "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
+                    "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
                     "reasoning": "rl_incumbent_target(slot=0,delta=-0.0885)",
                 }
             ]
@@ -281,6 +286,15 @@ def test_generate_held_action_score_report_falls_back_to_signal_level_held_metri
     assert trend_action["signal_metrics"]["signal_action"] == "sell"
     assert trend_action["signal_metrics"]["seat_action_mode"] == "held_exit"
     assert trend_action["signal_metrics"]["target_position"] == 0.0
+    assert trend_action["strength_explanation_owner"] == "effective_scores_rank_based_strength_supplier"
+    assert trend_action["strength_explanation_contract"]["consumer_read_order"][:5] == [
+        "strength_explanation_owner",
+        "strength_explanation_owner_status",
+        "strength_explanation_source",
+        "effective_scores_strength_consumer_source",
+        "effective_scores_strength_consumer_status",
+    ]
+    assert trend_action["strength_explanation_contract"]["legacy_strength_values_retained"] is True
     assert trend_action["formal_action_semantics"]["direction"] == "exit"
     assert trend_action["formal_action_semantics"]["strong_semantics"] is True
     assert out["per_trader"]["trend"]["formal_action_semantics_summary"]["strong_semantics_count"] == 1

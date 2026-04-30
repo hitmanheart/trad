@@ -75,8 +75,12 @@ def test_bayes_kelly_degrades_when_posterior_stale_vs_as_of_date() -> None:
         "AAA.SZ": {
             "symbol": "AAA.SZ",
             "target_position": 0.3,
-            "policy_entry_score": 0.9,
             "confidence": 0.9,
+            "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
+            "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+            "strength_explanation_source": "effective_scores_rank_based",
+            "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
+            "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
             "trader_weights": {"trend": 1.0},
         }
     }
@@ -155,8 +159,12 @@ def test_bayes_kelly_bucket_p10_can_shrink_without_claiming_low_posterior() -> N
         "AAA.SZ": {
             "symbol": "AAA.SZ",
             "target_position": 0.3,
-            "policy_entry_score": 0.9,
             "confidence": 0.9,
+            "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
+            "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+            "strength_explanation_source": "effective_scores_rank_based",
+            "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
+            "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
             "trader_weights": {"trend": 1.0},
         }
     }
@@ -178,6 +186,11 @@ def test_bayes_kelly_bucket_p10_can_shrink_without_claiming_low_posterior() -> N
     ps = (diag.get("per_symbol") or {}).get("AAA.SZ") or {}
     assert abs(float(ps.get("posterior_shrink") or 0.0) - 1.0) < 1e-9
     assert abs(float(ps.get("bucket_shrink") or 0.0) - 0.70) < 1e-9
+    contract = ps["strength_explanation_contract"]
+    assert contract["consumer"] == "position_sizing_confidence_fallback"
+    assert contract["status"] == "owner_source_contract_read_ready"
+    assert ps["bayes_edge"]["score_source"] == "confidence"
+    assert ps["bayes_edge"]["score_source_strength_contract_status"] == "owner_source_contract_read_ready"
     assert "shrink_by_low_bucket_p10" in (ps.get("reasons") or [])
     assert "shrink_by_low_posterior" not in (ps.get("reasons") or [])
 

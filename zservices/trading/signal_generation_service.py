@@ -120,6 +120,15 @@ def export_signals_dataframe_from_trading_plan(
                     "position_size": float(max(0.0, pos)),
                     "signal_strength": float(max(0.0, strength)),
                     "confidence": float(min(1.0, max(0.0, conf))),
+                    "strength_explanation_owner": item.get("strength_explanation_owner"),
+                    "strength_explanation_owner_status": item.get("strength_explanation_owner_status"),
+                    "strength_explanation_source": item.get("strength_explanation_source"),
+                    "effective_scores_strength_consumer_source": item.get(
+                        "effective_scores_strength_consumer_source"
+                    ),
+                    "effective_scores_strength_consumer_status": item.get(
+                        "effective_scores_strength_consumer_status"
+                    ),
                     "analysis_date": str(analysis_date),
                     "source_traders": item.get("source_traders"),
                     "owner_trader": item.get("owner_trader"),
@@ -136,6 +145,11 @@ def export_signals_dataframe_from_trading_plan(
             "position_size",
             "signal_strength",
             "confidence",
+            "strength_explanation_owner",
+            "strength_explanation_owner_status",
+            "strength_explanation_source",
+            "effective_scores_strength_consumer_source",
+            "effective_scores_strength_consumer_status",
             "analysis_date",
             "source_traders",
             "owner_trader",

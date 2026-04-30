@@ -250,7 +250,16 @@ def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> Non
 
     # Use team keys to pass scope guard.
     signals = {
-        "AAA": {"target_position": 0.10, "policy_entry_score": 1.0, "team_score": 1.0},
+        "AAA": {
+            "target_position": 0.10,
+            "confidence": 0.8,
+            "team_score": 1.0,
+            "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
+            "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+            "strength_explanation_source": "effective_scores_rank_based",
+            "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
+            "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
+        },
         "BBB": {"target_position": 0.00, "team_score": 1.0},
     }
     current = {"AAA": 0.00, "BBB": 0.10}
@@ -262,14 +271,21 @@ def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> Non
         apply_mode_requested="enforce",
         max_trade_fraction_per_day=0.5,
     )
-    # AAA: buy/increase, urgency=1.0, move=0.5 -> 0.05
-    assert abs(out["AAA"]["target_position"] - 0.05) < 1e-9
+    # AAA: buy/increase, urgency=0.8 from confidence fallback, move=0.4 -> 0.04
+    assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9
     # BBB: sell/decrease, urgency=0.5, move=0.25 -> 0.075
     assert abs(out["BBB"]["target_position"] - 0.075) < 1e-9
     assert diag["status"] == "success"
     assert diag["apply_mode_effective"] == "enforce"
     assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
     assert diag["per_symbol"]["AAA"]["urgency_source"] == "static_urgency_v1_fallback"
+    assert diag["per_symbol"]["AAA"]["policy_entry_fallback_read_source"] == "confidence"
+    assert diag["per_symbol"]["AAA"]["strength_explanation_contract"]["consumer"] == (
+        "rebalance_scheduler_policy_entry_fallback"
+    )
+    assert diag["per_symbol"]["AAA"]["strength_explanation_contract"]["status"] == (
+        "owner_source_contract_read_ready"
+    )
     assert abs(diag["per_symbol"]["AAA"]["desired_delta_position"] - 0.10) < 1e-9
     assert abs(diag["per_symbol"]["AAA"]["desired_delta"] - diag["per_symbol"]["AAA"]["desired_delta_position"]) < 1e-9
 

@@ -55,6 +55,9 @@ class TradingPlanGenerationConfig:
     # Phase 6 / Step C minimal shadow: keep formal RL mainline unchanged; only attach a local compare
     # summary for "remove readonly_candidate_for_rl field visibility" when explicitly enabled.
     rl_serving_readonly_candidate_shadow_field: str = "off"  # off|selection_scores_raw|effective_scores|effective_scores_rank_based|ranked_symbols
+    # H3 held behavior formal apply is off by default. The only non-off mode currently allowed is
+    # single_stable_signal for controlled tests / explicitly signed-out small-scope probes.
+    h3_formal_apply_mode: str = "off"  # off|single_stable_signal
     # Local-only data preflight (long-term default): prevent "short history" or missing-market-data symbols
     # from silently entering the plan generation chain.
     enable_local_market_data_preflight: bool = True
@@ -271,6 +274,13 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
         rl_shadow_field = str(raw_rl_shadow_field or "").strip().lower() or "off"
         if rl_shadow_field not in {"off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"}:
             rl_shadow_field = "off"
+        raw_h3_apply_mode = get_config_value(
+            "trading_plan_generation.h3_formal_apply_mode",
+            getattr(cfg, "h3_formal_apply_mode", "off"),
+        )
+        h3_apply_mode = str(raw_h3_apply_mode or "").strip().lower() or "off"
+        if h3_apply_mode not in {"off", "single_stable_signal"}:
+            h3_apply_mode = "off"
 
         overrides = {
             "max_position_size": _get_trading_plan_float_config(
@@ -376,6 +386,7 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             "market_env_weight_policy_max_window_end_lag_days": int(me_lag),
             "trader_rl_serving_registry_path": str(trader_rl_registry_path),
             "rl_serving_readonly_candidate_shadow_field": str(rl_shadow_field),
+            "h3_formal_apply_mode": str(h3_apply_mode),
         }
         return replace(cfg, **overrides)
     except Exception:

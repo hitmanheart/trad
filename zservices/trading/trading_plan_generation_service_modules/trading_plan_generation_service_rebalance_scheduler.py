@@ -33,6 +33,25 @@ def _try_float(v: Any) -> float | None:
         return None
 
 
+def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+    required_fields = [
+        "strength_explanation_owner",
+        "strength_explanation_owner_status",
+        "strength_explanation_source",
+        "effective_scores_strength_consumer_source",
+        "effective_scores_strength_consumer_status",
+    ]
+    values = {field: str(sig.get(field) or "").strip() for field in required_fields}
+    return {
+        **values,
+        "status": "owner_source_contract_read_ready" if all(values.values()) else "missing_owner_source_contract",
+        "required_owner_source_fields": required_fields,
+        "legacy_strength_values_retained": True,
+        "consumer": "rebalance_scheduler_policy_entry_fallback",
+        "behavior_change_allowed": False,
+    }
+
+
 def _is_team_plan_signals(signals: dict[str, dict[str, Any]]) -> bool:
     """Best-effort scope guard: only enforce scheduling on team/default fused signals."""
     for row in (signals or {}).values():
@@ -58,6 +77,15 @@ def _static_urgency_from_signal(sig: dict[str, Any], *, desired_delta: float) ->
             base = 1.0
         return float(max(0.2, min(1.0, float(base)))), "static_urgency_v1_fallback"
     return 0.5, "static_urgency_v1_fallback"
+
+
+def _policy_entry_fallback_read_source(sig: dict[str, Any], *, desired_delta: float) -> str:
+    if float(desired_delta) <= 0.0:
+        return "not_used_for_reduce_or_sell"
+    for key in ("policy_entry_score", "confidence", "signal_strength"):
+        if key in sig:
+            return str(key)
+    return "default_full_urgency"
 
 
 def _base_diag(
@@ -164,6 +192,11 @@ def _build_scheduled_output(
             "intended_delta_position": float(intended_delta_position) if intended_delta_position is not None else None,
             "urgency": float(urgency),
             "urgency_source": str(urgency_source),
+            "policy_entry_fallback_read_source": _policy_entry_fallback_read_source(
+                sig,
+                desired_delta=float(desired_delta_position),
+            ),
+            "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
             "desired_delta_position": float(desired_delta_position),
             "desired_delta": float(desired_delta_position),
             "scheduled_delta_today": float(scheduled_delta),

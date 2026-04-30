@@ -957,6 +957,7 @@ def test_rank_based_effective_scores_shadow_uses_existing_shadow_config_without_
     assert not (attrs & forbidden_attrs)
     assert cfg.rl_serving_readonly_candidate_shadow_field == "off"
     assert hasattr(cfg, "rl_serving_readonly_candidate_shadow_field")
+    assert cfg.h3_formal_apply_mode == "off"
 
 
 def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monkeypatch) -> None:

@@ -55,6 +55,25 @@ def _try_float(v: Any) -> float | None:
         return None
 
 
+def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+    required_fields = [
+        "strength_explanation_owner",
+        "strength_explanation_owner_status",
+        "strength_explanation_source",
+        "effective_scores_strength_consumer_source",
+        "effective_scores_strength_consumer_status",
+    ]
+    values = {field: str(sig.get(field) or "").strip() for field in required_fields}
+    return {
+        **values,
+        "status": "owner_source_contract_read_ready" if all(values.values()) else "missing_owner_source_contract",
+        "required_owner_source_fields": required_fields,
+        "legacy_strength_values_retained": True,
+        "consumer": "position_sizing_confidence_fallback",
+        "behavior_change_allowed": False,
+    }
+
+
 def _clamp01(x: float) -> float:
     return float(max(0.0, min(1.0, float(x))))
 
@@ -523,6 +542,7 @@ def _apply_position_sizing_to_signals(
             if score is None:
                 score = _try_float(sig.get("confidence"))
                 score_src = "confidence"
+            strength_contract = _strength_explanation_contract_from_signal(sig)
             if score is not None and calib_edges:
                 binfo = _find_bucket(score=float(score), edges=list(calib_edges))
                 if binfo is not None:
@@ -533,6 +553,8 @@ def _apply_position_sizing_to_signals(
                         "horizon_days": int(DEFAULT_EDGE_HORIZON_DAYS),
                         "score": float(_clamp01(float(score))),
                         "score_source": str(score_src),
+                        "score_source_strength_contract_status": str(strength_contract.get("status") or ""),
+                        "score_source_strength_owner": str(strength_contract.get("strength_explanation_owner") or ""),
                         "bucket_id": str(bid),
                         "bucket_score_min": float(lo),
                         "bucket_score_max": float(hi),
@@ -611,6 +633,7 @@ def _apply_position_sizing_to_signals(
                 "posterior_shrink": float(posterior_shrink) if posterior_shrink is not None else None,
                 "bucket_shrink": float(bucket_shrink) if bucket_shrink is not None else None,
                 "reasons": list(reasons),
+                "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
             }
 
         row = dict(sig)

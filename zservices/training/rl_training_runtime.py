@@ -68,6 +68,10 @@ from share.types.core.base_enums import AuditLevel
 from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_int, safe_str
 from share.utils.tradability_checks import check_tradability_from_snapshot
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+from strategies.ai_traders.trader_stable_observation import (
+    build_symbol_market_observation_view,
+    build_symbol_price_date_fast_view,
+)
 from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model
@@ -372,15 +376,34 @@ def _safe_str(v: Any) -> str:
     return str(safe_str(v))
 
 
-def _extract_runtime_risk_meta_from_env(env: Any) -> dict[str, Any]:
-    risk_params = getattr(env, "risk_params", {})
+def _build_runtime_risk_metadata_view(
+    *,
+    risk_params: dict[str, Any] | None,
+    runtime_state_status: Any = None,
+    runtime_state_error: Any = None,
+) -> dict[str, Any]:
     risk_params = risk_params if isinstance(risk_params, dict) else {}
     return {
         "max_position_size": _clamp_unit_float(risk_params.get("max_position_size"), 0.8),
         "buy_step_ratio": _clamp_unit_float(risk_params.get("buy_step_ratio"), 0.1),
-        "runtime_state_status": str(getattr(env, "risk_manager_runtime_state_status", "") or "unknown"),
-        "runtime_state_error": getattr(env, "risk_manager_runtime_state_error", None),
+        "runtime_state_status": str(runtime_state_status or "unknown"),
+        "runtime_state_error": runtime_state_error,
     }
+
+
+def _extract_runtime_risk_meta_from_env(env: Any) -> dict[str, Any]:
+    cached = getattr(env, "_seat_runtime_risk_meta", None)
+    if isinstance(cached, dict):
+        return _build_runtime_risk_metadata_view(
+            risk_params=dict(cached),
+            runtime_state_status=cached.get("runtime_state_status"),
+            runtime_state_error=cached.get("runtime_state_error"),
+        )
+    return _build_runtime_risk_metadata_view(
+        risk_params=getattr(env, "risk_params", {}),
+        runtime_state_status=getattr(env, "risk_manager_runtime_state_status", ""),
+        runtime_state_error=getattr(env, "risk_manager_runtime_state_error", None),
+    )
 
 
 def _normalize_trader_type(raw: Any, default: str = "stable") -> str:
@@ -2851,6 +2874,11 @@ class _SeatPortfolioEnv(gym.Env):
         env.risk_params.update(self._risk_params_override)
         env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
         env.risk_manager_runtime_state_error = runtime_diag.get("error")
+        env._seat_runtime_risk_meta = _build_runtime_risk_metadata_view(
+            risk_params=dict(env.risk_params),
+            runtime_state_status=env.risk_manager_runtime_state_status,
+            runtime_state_error=env.risk_manager_runtime_state_error,
+        )
         return env
 
     def _resolve_runtime_risk_params(
@@ -3469,24 +3497,9 @@ class _SeatPortfolioEnv(gym.Env):
         if bool(getattr(env, "_seat_fast_views_ready", False)):
             return env
         data = getattr(env, "data", None)
-        close_values = None
-        date_values = None
-        try:
-            if data is not None and "close" in getattr(data, "columns", []):
-                close_values = np.asarray(data["close"], dtype=np.float32).reshape(-1)
-        except Exception:
-            close_values = None
-        try:
-            if data is not None and "date" in getattr(data, "columns", []):
-                raw_dates = pd.to_datetime(data["date"], errors="coerce")
-            else:
-                raw_dates = pd.to_datetime(getattr(data, "index", []), errors="coerce")
-            date_values = [
-                (pd.Timestamp(item) if not pd.isna(item) else None)
-                for item in list(raw_dates)
-            ]
-        except Exception:
-            date_values = None
+        fast_view = build_symbol_price_date_fast_view(data=data)
+        close_values = fast_view.get("close_values")
+        date_values = fast_view.get("date_values")
         try:
             env._seat_cached_close_values = close_values
             env._seat_cached_date_values = date_values
@@ -3585,15 +3598,37 @@ class _SeatPortfolioEnv(gym.Env):
         market_state = self._market_state_cache.get(cache_key)
         if market_state is None:
             try:
-                env.current_step = int(max(0, current_step))
-                env.balance = float(self._initial_balance)
-                env.shares_held = 0.0
-                state = np.asarray(env._get_state(), dtype=np.float32)
+                row_idx = int(max(0, current_step)) + int(self._window_size) - 1
+                fundamental_values = (
+                    env._get_fundamental_features_for_trade_date(env._get_cached_trade_date(row_idx))
+                    if bool(getattr(env, "enable_fundamental", False))
+                    else None
+                )
+                market_view = build_symbol_market_observation_view(
+                    data=getattr(env, "data", self._symbol_to_df.get(str(symbol), pd.DataFrame())),
+                    current_step=int(max(0, current_step)),
+                    window_size=int(self._window_size),
+                    fundamental_features=list(getattr(env, "fundamental_features", []) or []),
+                    fundamental_values=fundamental_values,
+                    enable_sector_features=bool(self._enable_sector_features),
+                    enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
+                    enable_cyq_features=bool(self._enable_cyq_features),
+                    enable_market_env_features=bool(self._enable_market_env_features),
+                    enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
+                    enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
+                    state_standardization_mode=str(self._state_standardization_mode),
+                )
+                market_state = np.asarray(market_view.get("market_state"), dtype=np.float32)
             except Exception:
-                state = np.zeros(int(self._per_symbol_obs_dim or 0), dtype=np.float32)
-            market_state = (
-                state[:-self._portfolio_feature_count] if state.size >= self._portfolio_feature_count else state
-            ).astype(np.float32, copy=False)
+                fallback_len = int(
+                    max(
+                        0,
+                        int(getattr(self, "_per_symbol_obs_dim", 0) or 0)
+                        - int(self._portfolio_feature_count)
+                        - len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES),
+                    )
+                )
+                market_state = np.zeros(fallback_len, dtype=np.float32)
             self._market_state_cache[cache_key] = market_state.copy()
         view = dict(symbol_view or {})
         close0 = float(view.get("current_price") or 0.0) if view else self._get_step_price(env=env, current_step=current_step, for_trade=False)

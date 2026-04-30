@@ -12,6 +12,8 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import pandas as pd
+
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_BASE,
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
@@ -309,6 +311,203 @@ def build_trading_env_observation_contract(
     if enable_market_env_probe_features:
         contract["enable_market_env_probe_features"] = True
     return contract
+
+
+def _coerce_numeric_feature_frame(
+    data: pd.DataFrame,
+    cols: list[str] | tuple[str, ...],
+) -> pd.DataFrame:
+    if not cols:
+        return pd.DataFrame(index=data.index)
+    frame = data.copy()
+    for col in cols:
+        if col not in frame.columns:
+            frame[col] = float("nan")
+    return frame[list(cols)].replace([np.inf, -np.inf], np.nan).astype(float)
+
+
+def _build_window_feature_state(
+    data: pd.DataFrame,
+    cols: list[str] | tuple[str, ...],
+    *,
+    row_idx: int,
+    window_size: int,
+    state_standardization_mode: str,
+) -> np.ndarray:
+    if not cols:
+        return np.zeros(0, dtype=float)
+    frame = _coerce_numeric_feature_frame(data, cols)
+    mode = str(state_standardization_mode or "window").strip().lower()
+    if mode in ("window", "rolling", "per_window"):
+        try:
+            rolling_mean = frame.rolling(window=int(window_size), min_periods=1).mean()
+            rolling_std = frame.rolling(window=int(window_size), min_periods=1).std(ddof=0)
+            frame = (frame - rolling_mean) / (rolling_std + 1e-6)
+        except Exception:
+            pass
+    idx = max(0, min(int(row_idx), int(len(frame.index)) - 1))
+    row = np.asarray(frame.iloc[idx], dtype=float)
+    return np.nan_to_num(row, nan=0.0, posinf=0.0, neginf=0.0)
+
+
+def _build_raw_feature_state(
+    data: pd.DataFrame,
+    cols: list[str] | tuple[str, ...],
+    *,
+    row_idx: int,
+) -> np.ndarray:
+    if not cols:
+        return np.zeros(0, dtype=float)
+    frame = _coerce_numeric_feature_frame(data, cols).fillna(0.0)
+    idx = max(0, min(int(row_idx), int(len(frame.index)) - 1))
+    row = np.asarray(frame.iloc[idx], dtype=float)
+    return np.nan_to_num(row, nan=0.0, posinf=0.0, neginf=0.0)
+
+
+def build_symbol_price_date_fast_view(*, data: pd.DataFrame) -> dict[str, Any]:
+    """Build seat-native close/date arrays for price and trade-date lookup."""
+    frame = data if isinstance(data, pd.DataFrame) else pd.DataFrame()
+    close_values = None
+    date_values = None
+    try:
+        if "close" in getattr(frame, "columns", []):
+            close_values = np.asarray(frame["close"], dtype=np.float32).reshape(-1)
+    except Exception:
+        close_values = None
+    try:
+        if "date" in getattr(frame, "columns", []):
+            raw_dates = pd.to_datetime(frame["date"], errors="coerce")
+        else:
+            raw_dates = pd.to_datetime(getattr(frame, "index", []), errors="coerce")
+        date_values = [
+            (pd.Timestamp(item) if not pd.isna(item) else None)
+            for item in list(raw_dates)
+        ]
+    except Exception:
+        date_values = None
+    return {
+        "close_values": close_values,
+        "date_values": date_values,
+    }
+
+
+def build_symbol_market_observation_view(
+    *,
+    data: pd.DataFrame,
+    current_step: int,
+    window_size: int,
+    fundamental_features: list[str] | tuple[str, ...] | None = None,
+    fundamental_values: list[float] | tuple[float, ...] | np.ndarray | None = None,
+    enable_sector_features: bool = False,
+    enable_sector_weak_moneyflow_features: bool = False,
+    enable_cyq_features: bool = False,
+    enable_market_env_features: bool = False,
+    enable_market_env_probe_features: bool = False,
+    enable_stock_behavior_features: bool = False,
+    state_standardization_mode: str = "window",
+) -> dict[str, Any]:
+    """Build the per-symbol market-state prefix used by the seat env.
+
+    This excludes portfolio features, reward, trade info, and action-space behavior.
+    """
+    frame = data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame()
+    end = int(current_step) + int(window_size)
+    row_idx = int(end) - 1
+    sector_features = (
+        list(
+            resolve_d1_sector_feature_names(
+                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features)
+            )
+        )
+        if bool(enable_sector_features)
+        else []
+    )
+    cyq_features = list(D1_CYQ_FEATURE_NAMES) if bool(enable_cyq_features) else []
+    market_env_features = list(D1_MARKET_ENV_FEATURE_NAMES) if bool(enable_market_env_features) else []
+    market_env_probe_features = (
+        list(D1_MARKET_ENV_PROBE_FEATURE_NAMES) if bool(enable_market_env_probe_features) else []
+    )
+    stock_behavior_features = (
+        list(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if bool(enable_stock_behavior_features) else []
+    )
+    fundamental_names = list(fundamental_features or [])
+
+    parts: list[np.ndarray] = [
+        _build_window_feature_state(
+            frame,
+            list(TECHNICAL_FEATURE_NAMES),
+            row_idx=row_idx,
+            window_size=int(window_size),
+            state_standardization_mode=state_standardization_mode,
+        )
+    ]
+    if fundamental_names:
+        if fundamental_values is None:
+            raw_fundamental = np.zeros(len(fundamental_names), dtype=float)
+        else:
+            raw_fundamental = np.asarray(list(fundamental_values), dtype=float).reshape(-1)
+        if raw_fundamental.size < len(fundamental_names):
+            raw_fundamental = np.concatenate(
+                [raw_fundamental, np.zeros(len(fundamental_names) - int(raw_fundamental.size), dtype=float)]
+            )
+        parts.append(np.nan_to_num(raw_fundamental[: len(fundamental_names)], nan=0.0, posinf=0.0, neginf=0.0))
+    if sector_features:
+        parts.append(
+            _build_window_feature_state(
+                frame,
+                sector_features,
+                row_idx=row_idx,
+                window_size=int(window_size),
+                state_standardization_mode=state_standardization_mode,
+            )
+        )
+    if cyq_features:
+        parts.append(
+            _build_window_feature_state(
+                frame,
+                cyq_features,
+                row_idx=row_idx,
+                window_size=int(window_size),
+                state_standardization_mode=state_standardization_mode,
+            )
+        )
+    if market_env_features:
+        parts.append(_build_raw_feature_state(frame, market_env_features, row_idx=row_idx))
+    if market_env_probe_features:
+        parts.append(_build_raw_feature_state(frame, market_env_probe_features, row_idx=row_idx))
+    if stock_behavior_features:
+        parts.append(
+            _build_window_feature_state(
+                frame,
+                stock_behavior_features,
+                row_idx=row_idx,
+                window_size=int(window_size),
+                state_standardization_mode=state_standardization_mode,
+            )
+        )
+    feature_names = build_trading_env_feature_names(
+        fundamental_features=fundamental_names,
+        enable_sector_features=bool(enable_sector_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+        enable_cyq_features=bool(enable_cyq_features),
+        enable_market_env_features=bool(enable_market_env_features),
+        enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_stock_behavior_features=bool(enable_stock_behavior_features),
+    )
+    market_feature_names = feature_names[: -len(PORTFOLIO_FEATURE_NAMES)]
+    market_state = np.concatenate(parts) if len(parts) > 1 else parts[0]
+    if len(market_state) < len(market_feature_names):
+        market_state = np.concatenate(
+            [market_state, np.zeros(len(market_feature_names) - len(market_state), dtype=float)]
+        )
+    elif len(market_state) > len(market_feature_names):
+        market_state = market_state[: len(market_feature_names)]
+    row_idx_clamped = int(max(0, min(int(row_idx), int(len(frame.index)) - 1))) if len(frame.index) else 0
+    return {
+        "market_state": np.nan_to_num(market_state, nan=0.0, posinf=0.0, neginf=0.0).astype(float),
+        "feature_names": list(market_feature_names),
+        "row_idx": row_idx_clamped,
+    }
 
 
 def build_market_env_observation_features(

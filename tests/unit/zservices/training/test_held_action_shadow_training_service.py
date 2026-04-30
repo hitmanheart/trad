@@ -37,6 +37,20 @@ def _fake_report(as_of_date: str, trader_type: str, symbol: str, action_hint: st
                         "action_hint": action_hint,
                         "confidence_0_1": 0.7,
                         "urgency_0_1": 0.4,
+                        "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
+                        "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+                        "strength_explanation_source": "effective_scores_rank_based",
+                        "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
+                        "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
+                        "strength_explanation_contract": {
+                            "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
+                            "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+                            "strength_explanation_source": "effective_scores_rank_based",
+                            "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
+                            "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
+                            "legacy_strength_values_retained": True,
+                        },
+                        "signal_metrics": {"raw_strength": 0.7},
                         "snapshot_metrics": {
                             "current_position_ratio": 0.15,
                             "avg_cost": 10.0,
@@ -113,6 +127,14 @@ def test_train_held_action_shadow_supervised_trains_models_and_writes_manifest(t
     assert artifact_path.exists()
     artifact_payload = json.loads(artifact_path.read_text(encoding="utf-8"))
     assert artifact_payload["label_version"] == "held_action_shadow_label_hold_quality_v3"
+    readiness = result["sample_stats"]["strength_explanation_contract_readiness"]
+    assert readiness["status"] == "owner_source_contract_read_ready"
+    assert readiness["owner_source_ready_count"] == readiness["sample_count"]
+    assert readiness["old_strength_values_still_required"] is True
+    assert readiness["feature_cols_or_labels_changed"] is False
+    assert artifact_payload["sample_stats"]["strength_explanation_contract_readiness"]["status"] == (
+        "owner_source_contract_read_ready"
+    )
     assert any(item["trader_type"] == "trend" and item["success"] for item in result["models"])
     assert any(item["trader_type"] == "explorer" and item["success"] for item in result["models"])
     assert (runtime_dir / "tmp" / "held_action_shadow_training_last.json").exists()

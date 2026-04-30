@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -1290,6 +1291,166 @@ def test_build_runtime_env_applies_schema_profile_switches_without_explicit_enab
     assert captured["enable_market_env_features"] is True
     assert captured["enable_market_env_probe_features"] is False
     assert captured["enable_stock_behavior_features"] is True
+
+
+def test_predict_live_target_position_ratios_uses_runtime_max_position_size(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    class _FixedTargetModel:
+        def predict(self, _obs, deterministic: bool = True):
+            return np.asarray([0.4], dtype=np.float32), None
+
+    monkeypatch.setattr(
+        mod,
+        "_extract_runtime_risk_meta_from_env",
+        lambda _env: {
+            "max_position_size": 0.35,
+            "buy_step_ratio": 0.2,
+            "runtime_state_status": "updated",
+            "runtime_state_error": None,
+        },
+    )
+    meta = {
+        "window_size": 20,
+        "seed": 42,
+        "state_standardization_mode": "window",
+    }
+    signature = {
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 1,
+    }
+    contract = mod._resolve_observation_contract(meta=dict(meta), signature=dict(signature))
+    bundle = {
+        "entry": {"trader_type": "stable", "artifact_id": "artifact-risk-meta-test"},
+        "meta": dict(meta),
+        "signature": dict(signature),
+        "observation_contract": dict(contract),
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 1,
+        "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+        "model": _FixedTargetModel(),
+    }
+
+    out = mod._predict_live_target_position_ratios(
+        bundle=dict(bundle),
+        active_symbols=["AAA.SZ"],
+        live_state={"total_capital_estimate": 100_000.0},
+        symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80)},
+    )
+
+    row = out["slot_rows"][0]
+    assert row["symbol"] == "AAA.SZ"
+    assert abs(float(row["target_position_ratio_raw"]) - 0.4) < 1e-6
+    assert abs(float(row["runtime_max_position_size"]) - 0.35) < 1e-6
+    assert abs(float(row["target_position"]) - (0.35 * 0.4)) < 1e-6
+
+
+def test_build_runtime_env_observation_matches_legacy_market_state_full_vector(monkeypatch) -> None:
+    from strategies.ai_traders.trader_stable import TradingEnv
+    from zservices.training import rl_serving_runtime as mod, rl_training_runtime as training_mod
+
+    close = np.asarray([10.0 + i * 0.1 for i in range(80)], dtype=float)
+    symbol_to_df = {
+        "AAA.SZ": pd.DataFrame(
+            {
+                "date": pd.date_range("2026-01-01", periods=len(close), freq="B"),
+                "open": close,
+                "high": close + 0.2,
+                "low": close - 0.2,
+                "close": close,
+                "volume": np.full(len(close), 1_000_000.0),
+                "ma5": close,
+                "ma10": close,
+                "ma20": close,
+                "ma60": close,
+                "macd": np.linspace(-0.1, 0.1, len(close)),
+                "macdsignal": np.zeros(len(close)),
+                "macdhist": np.zeros(len(close)),
+                "rsi14": np.full(len(close), 50.0),
+                "slowk": np.full(len(close), 50.0),
+                "slowd": np.full(len(close), 50.0),
+                "fastj": np.full(len(close), 50.0),
+                "upperband": close + 1.0,
+                "middleband": close,
+                "lowerband": close - 1.0,
+                "volume_ma5": np.full(len(close), 1_000_000.0),
+                "volume_ma10": np.full(len(close), 1_000_000.0),
+            }
+        )
+    }
+    meta = {
+        "window_size": 20,
+        "seed": 42,
+        "state_standardization_mode": "window",
+    }
+    signature = {
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "target_position_bucket",
+        "seat_symbol_count": 1,
+    }
+    contract = mod._resolve_observation_contract(meta=dict(meta), signature=dict(signature))
+    bundle = {
+        "entry": {"trader_type": "stable", "artifact_id": "artifact-demo"},
+        "meta": dict(meta),
+        "signature": dict(signature),
+        "observation_contract": dict(contract),
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "target_position_bucket",
+        "seat_symbol_count": 1,
+        "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+        "model": object(),
+    }
+
+    def _legacy_market_view(**kwargs):
+        legacy_env = TradingEnv(
+            data=kwargs["data"],
+            window_size=int(kwargs["window_size"]),
+            initial_balance=100_000.0,
+            trader_id="stable_rl_serving",
+            enable_dynamic_risk_scaling=False,
+            enable_fundamental=False,
+            enable_sector_features=bool(kwargs.get("enable_sector_features")),
+            enable_sector_weak_moneyflow_features=bool(kwargs.get("enable_sector_weak_moneyflow_features")),
+            enable_cyq_features=bool(kwargs.get("enable_cyq_features")),
+            enable_market_env_features=bool(kwargs.get("enable_market_env_features")),
+            enable_market_env_probe_features=bool(kwargs.get("enable_market_env_probe_features")),
+            enable_stock_behavior_features=bool(kwargs.get("enable_stock_behavior_features")),
+            state_standardization_mode=str(kwargs.get("state_standardization_mode") or "window"),
+        )
+        legacy_env.current_step = int(kwargs["current_step"])
+        legacy_env.balance = float(legacy_env.initial_balance)
+        legacy_env.shares_held = 0.0
+        legacy_state = np.asarray(legacy_env._get_state(), dtype=np.float32)
+        return {"market_state": legacy_state[:-len(legacy_env.portfolio_features)]}
+
+    with monkeypatch.context() as patch_ctx:
+        patch_ctx.setattr(training_mod, "build_symbol_market_observation_view", _legacy_market_view)
+        legacy_env = mod._build_runtime_env(
+            bundle=dict(bundle),
+            active_symbols=["AAA.SZ"],
+            symbol_to_df=dict(symbol_to_df),
+            initial_balance=100_000.0,
+        )
+        legacy_obs = legacy_env._build_state()
+
+    helper_env = mod._build_runtime_env(
+        bundle=dict(bundle),
+        active_symbols=["AAA.SZ"],
+        symbol_to_df=dict(symbol_to_df),
+        initial_balance=100_000.0,
+    )
+    helper_obs = helper_env._build_state()
+    mod._assert_observation_vector_matches_contract(
+        stage="rl_serving:test",
+        observation_contract=dict(contract),
+        observation=helper_obs,
+        source="seat_portfolio_env_live_state",
+    )
+
+    assert helper_obs.shape == legacy_obs.shape
+    np.testing.assert_allclose(helper_obs, legacy_obs, rtol=1e-6, atol=1e-6)
 
 
 def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None:

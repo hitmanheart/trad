@@ -21,6 +21,11 @@ def test_export_signals_dataframe_from_trading_plan_has_stable_contract() -> Non
                 "target_position": 0.2,
                 "signal_strength": 0.7,
                 "confidence": 0.9,
+                "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
+                "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+                "strength_explanation_source": "rank_based_effective_score_v1",
+                "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
+                "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
                 "source_traders": ["stable", "trend"],
                 "owner_trader": "stable",
                 "seat_id": "stable",
@@ -37,6 +42,11 @@ def test_export_signals_dataframe_from_trading_plan_has_stable_contract() -> Non
         "position_size",
         "signal_strength",
         "confidence",
+        "strength_explanation_owner",
+        "strength_explanation_owner_status",
+        "strength_explanation_source",
+        "effective_scores_strength_consumer_source",
+        "effective_scores_strength_consumer_status",
         "analysis_date",
         "owner_trader",
         "seat_id",
@@ -49,13 +59,24 @@ def test_export_signals_dataframe_from_trading_plan_has_stable_contract() -> Non
     assert row["seat_id"] == "stable"
     assert row["supporting_traders"] == ["trend"]
     assert row["source_traders"] == ["stable", "trend"]
+    assert row["strength_explanation_owner"] == "effective_scores_rank_based_strength_supplier"
+    assert row["strength_explanation_owner_status"] == "successor_takes_output_fields_retained"
+    assert row["strength_explanation_source"] == "rank_based_effective_score_v1"
+    assert row["effective_scores_strength_consumer_source"] == "effective_scores_rank_based_strength_fields_only"
+    assert row["effective_scores_strength_consumer_status"] == "rank_based_strength_fields_applied"
 
 
 def test_export_signals_dataframe_from_trading_plan_keeps_empty_seat_columns() -> None:
     plan = {"signals": [{"symbol": "000002.SZ", "target_position": 0.15, "signal_strength": 0.8, "confidence": 0.6}]}
     df = export_signals_dataframe_from_trading_plan(full_plan=plan, analysis_date="2026-01-08")
 
-    assert set(df.columns) >= {"owner_trader", "seat_id", "supporting_traders"}
+    assert set(df.columns) >= {
+        "owner_trader",
+        "seat_id",
+        "supporting_traders",
+        "strength_explanation_owner",
+        "effective_scores_strength_consumer_source",
+    }
     row = df.iloc[0].to_dict()
     assert row["owner_trader"] is None
     assert row["seat_id"] is None

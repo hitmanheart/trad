@@ -536,6 +536,23 @@ def _build_action_row(
         reason_codes.append(f"reasoning_key_{reasoning_key}")
     if seat_action_mode:
         reason_codes.append(f"seat_action_mode_{seat_action_mode}")
+    strength_explanation_contract = {
+        "strength_explanation_owner": str(signal.get("strength_explanation_owner") or ""),
+        "strength_explanation_owner_status": str(signal.get("strength_explanation_owner_status") or ""),
+        "strength_explanation_source": str(signal.get("strength_explanation_source") or ""),
+        "effective_scores_strength_consumer_source": str(signal.get("effective_scores_strength_consumer_source") or ""),
+        "effective_scores_strength_consumer_status": str(signal.get("effective_scores_strength_consumer_status") or ""),
+        "consumer_read_order": [
+            "strength_explanation_owner",
+            "strength_explanation_owner_status",
+            "strength_explanation_source",
+            "effective_scores_strength_consumer_source",
+            "effective_scores_strength_consumer_status",
+            "confidence_0_1",
+            "signal_metrics.raw_strength",
+        ],
+        "legacy_strength_values_retained": True,
+    }
     return {
         "symbol": str(signal.get("symbol") or ""),
         "trader_type": str(trader_type),
@@ -551,6 +568,16 @@ def _build_action_row(
             "signal_ref": f"{plan_display_path}::signals[{row_index}]",
             "held_reasoning_snapshot_ref": f"{plan_display_path}::signals[{row_index}].held_reasoning_snapshot",
         },
+        "strength_explanation_owner": strength_explanation_contract["strength_explanation_owner"],
+        "strength_explanation_owner_status": strength_explanation_contract["strength_explanation_owner_status"],
+        "strength_explanation_source": strength_explanation_contract["strength_explanation_source"],
+        "effective_scores_strength_consumer_source": strength_explanation_contract[
+            "effective_scores_strength_consumer_source"
+        ],
+        "effective_scores_strength_consumer_status": strength_explanation_contract[
+            "effective_scores_strength_consumer_status"
+        ],
+        "strength_explanation_contract": strength_explanation_contract,
         "snapshot_metrics": _extract_snapshot_metrics(snapshot, signal=signal),
         "signal_metrics": {
             "signal_action": str(signal.get("signal_action") or ""),

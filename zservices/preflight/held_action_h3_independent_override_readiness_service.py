@@ -28,6 +28,7 @@ H3_DRY_RUN_ALLOWED_SIGNAL_FIELDS: tuple[str, ...] = (
     "h3_candidate_held_action",
     "h3_candidate_owner",
     "h3_candidate_diagnostics",
+    "h3_held_behavior_delta_dry_run",
 )
 H3_DRY_RUN_PROTECTED_SIGNAL_FIELDS: tuple[str, ...] = (
     "target_position",
@@ -38,6 +39,22 @@ H3_DRY_RUN_PROTECTED_SIGNAL_FIELDS: tuple[str, ...] = (
     "seat_action_mode",
 )
 H3_DRY_RUN_PROTECTED_PLAN_FIELDS: tuple[str, ...] = ("orders", "positions")
+H3_SMALL_SCOPE_FORMAL_APPLY_SIGNAL_FIELDS: tuple[str, ...] = (
+    "seat_action_mode",
+    "signal_action",
+    "action_hint",
+    "target_position",
+    "target_pct",
+    "projection",
+)
+H3_SMALL_SCOPE_FORMAL_APPLY_PLAN_FIELDS: tuple[str, ...] = ("orders", "positions")
+H3_SMALL_SCOPE_FORMAL_APPLY_FORBIDDEN_FIELDS: tuple[str, ...] = (
+    "reward",
+    "observation",
+    "action_space",
+    "training_label",
+    "serving_default_inputs",
+)
 
 
 def _utc_now_iso() -> str:
@@ -271,6 +288,162 @@ def build_h3_apply_candidate_dry_run_fixture_diff(
             "orders_positions_target_position_action_hint_signed_out",
             "profit_improvement_gate",
             "long_compare_completed",
+        ],
+    }
+
+
+def build_h3_small_scope_formal_apply_fixture_contract(
+    *,
+    baseline_plan: dict[str, Any],
+    candidate_plan: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate a single-signal H3 formal-apply fixture without enabling runtime apply."""
+    baseline = baseline_plan if isinstance(baseline_plan, dict) else {}
+    candidate = candidate_plan if isinstance(candidate_plan, dict) else {}
+    baseline_signals = _extract_plan_signals(baseline)
+    candidate_signals = _extract_plan_signals(candidate)
+    baseline_by_key = {_signal_key(row, idx): row for idx, row in enumerate(baseline_signals)}
+    candidate_by_key = {_signal_key(row, idx): row for idx, row in enumerate(candidate_signals)}
+
+    explained_behavior_deltas: list[dict[str, Any]] = []
+    unexplained_behavior_deltas: list[dict[str, Any]] = []
+    forbidden_deltas: list[dict[str, Any]] = []
+    missing_or_extra_rows: list[dict[str, Any]] = []
+    changed_signal_keys: set[str] = set()
+    candidate_scope_violations: list[dict[str, Any]] = []
+
+    for field in H3_SMALL_SCOPE_FORMAL_APPLY_PLAN_FIELDS:
+        before = _extract_plan_field(baseline, field)
+        after = _extract_plan_field(candidate, field)
+        if _json_equal(before, after):
+            continue
+        contract = candidate.get("h3_small_scope_formal_apply_contract")
+        if isinstance(contract, dict) and field in list(contract.get("explained_plan_fields") or []):
+            explained_behavior_deltas.append({"scope": "plan", "field": field, "before": before, "after": after})
+        else:
+            unexplained_behavior_deltas.append({"scope": "plan", "field": field, "before": before, "after": after})
+
+    for field in H3_SMALL_SCOPE_FORMAL_APPLY_FORBIDDEN_FIELDS:
+        before = _extract_plan_field(baseline, field)
+        after = _extract_plan_field(candidate, field)
+        if not _json_equal(before, after):
+            forbidden_deltas.append({"scope": "plan", "field": field, "before": before, "after": after})
+
+    all_keys = sorted(set(baseline_by_key) | set(candidate_by_key))
+    for key in all_keys:
+        before = baseline_by_key.get(key)
+        after = candidate_by_key.get(key)
+        if before is None or after is None:
+            missing_or_extra_rows.append(
+                {
+                    "signal_key": key,
+                    "status": "missing_baseline" if before is None else "missing_candidate",
+                }
+            )
+            continue
+
+        apply_contract = (
+            after.get("h3_formal_apply_contract")
+            if isinstance(after.get("h3_formal_apply_contract"), dict)
+            else {}
+        )
+        explained_fields = set(str(item) for item in list(apply_contract.get("explained_signal_fields") or []))
+        candidate_action = str(
+            apply_contract.get("candidate_held_action") or _extract_h3_candidate_action(after)
+        ).strip()
+        current_action = str(apply_contract.get("current_held_action") or before.get("seat_action_mode") or "").strip()
+        if candidate_action and candidate_action not in HELD_ACTION_FAMILY:
+            candidate_scope_violations.append(
+                {
+                    "signal_key": key,
+                    "field": "candidate_held_action",
+                    "value": candidate_action,
+                    "allowed_values": list(HELD_ACTION_FAMILY),
+                }
+            )
+
+        signal_changed = False
+        for field in H3_SMALL_SCOPE_FORMAL_APPLY_SIGNAL_FIELDS:
+            if _json_equal(before.get(field), after.get(field)):
+                continue
+            signal_changed = True
+            delta = {
+                "signal_key": key,
+                "field": field,
+                "before": before.get(field),
+                "after": after.get(field),
+            }
+            if (
+                apply_contract.get("owner") == "h3_independent_override"
+                and current_action in HELD_ACTION_FAMILY
+                and candidate_action in HELD_ACTION_FAMILY
+                and field in explained_fields
+            ):
+                explained_behavior_deltas.append(delta)
+            else:
+                unexplained_behavior_deltas.append(delta)
+
+        for field in H3_SMALL_SCOPE_FORMAL_APPLY_FORBIDDEN_FIELDS:
+            if not _json_equal(before.get(field), after.get(field)):
+                forbidden_deltas.append(
+                    {
+                        "scope": "signal",
+                        "signal_key": key,
+                        "field": field,
+                        "before": before.get(field),
+                        "after": after.get(field),
+                    }
+                )
+
+        if signal_changed:
+            changed_signal_keys.add(key)
+
+    blockers: list[str] = []
+    if missing_or_extra_rows:
+        blockers.append("signal_row_set_changed")
+    if len(changed_signal_keys) <= 0:
+        blockers.append("no_h3_formal_apply_behavior_delta")
+    if len(changed_signal_keys) > 1:
+        blockers.append("more_than_one_signal_changed")
+    if candidate_scope_violations:
+        blockers.append("h3_candidate_outside_held_action_family")
+    if unexplained_behavior_deltas:
+        blockers.append("unexplained_behavior_deltas")
+    if forbidden_deltas:
+        blockers.append("forbidden_reward_observation_action_space_training_or_serving_delta")
+
+    status = (
+        "passed_h3_small_scope_formal_apply_fixture_contract"
+        if not blockers
+        else "blocked_h3_small_scope_formal_apply_fixture_contract"
+    )
+    return {
+        "status": status,
+        "apply_path": "capital_behavior_change",
+        "contract_scope": "single_signal_h3_formal_apply_fixture_only",
+        "runtime_apply_enabled": False,
+        "formal_apply_allowed": False,
+        "formal_behavior_delta_allowed": False,
+        "behavior_changed": False,
+        "changed_signal_count": len(changed_signal_keys),
+        "changed_signal_keys": sorted(changed_signal_keys),
+        "max_changed_signal_count": 1,
+        "allowed_signal_behavior_fields": list(H3_SMALL_SCOPE_FORMAL_APPLY_SIGNAL_FIELDS),
+        "allowed_plan_behavior_fields": list(H3_SMALL_SCOPE_FORMAL_APPLY_PLAN_FIELDS),
+        "forbidden_fields": list(H3_SMALL_SCOPE_FORMAL_APPLY_FORBIDDEN_FIELDS),
+        "explained_behavior_deltas": explained_behavior_deltas,
+        "unexplained_behavior_deltas": unexplained_behavior_deltas,
+        "forbidden_deltas": forbidden_deltas,
+        "candidate_scope_violations": candidate_scope_violations,
+        "missing_or_extra_rows": missing_or_extra_rows,
+        "blockers": blockers,
+        "profit_improvement_required": False,
+        "hard_stop_rule": "clear_h3_attributable_new_execution_cost_turnover_drawdown_or_loss_damage_only",
+        "must_not_read_as": [
+            "runtime_h3_formal_apply_enabled",
+            "h3_formal_apply_allowed",
+            "reward_observation_action_space_training_label_can_change",
+            "all_h3_behavior_delta_released",
         ],
     }
 
@@ -1546,6 +1719,7 @@ __all__ = [
     "DEFAULT_OUTPUT_ROOT",
     "SCHEMA_VERSION",
     "build_h3_apply_candidate_dry_run_fixture_diff",
+    "build_h3_small_scope_formal_apply_fixture_contract",
     "build_h3_apply_candidate_real_plan_cache_diff",
     "build_h3_apply_candidate_real_plan_cache_diff_scan",
     "build_h3_independent_override_readiness_summary",

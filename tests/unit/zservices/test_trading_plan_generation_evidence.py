@@ -1716,6 +1716,7 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     consumer_action = row_after.pop("held_action_family_consumer_action", None)
     output_decision = row_after.pop("held_action_family_output_decision", None)
     field_retention = row_after.pop("held_action_family_field_retention", None)
+    dry_run = row_after.pop("h3_held_behavior_delta_dry_run", None)
     assert owner == "h3_independent_override"
     assert source == "h3_formal_owner_handoff_no_behavior_delta"
     assert consumer_source == "h3_held_main_decision"
@@ -1724,14 +1725,22 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     assert field_retention == "shared_contract_keep_no_behavior_delta"
     assert isinstance(h3_decision, dict)
     assert h3_decision["held_action"] == "held_exit"
+    assert h3_decision["h3_candidate_held_action"] == ""
     assert h3_decision["formal_owner_handoff_applied"] is True
     assert h3_decision["behavior_changed"] is False
     assert h3_decision["output_decision"] == "successor_takes_output"
     assert h3_decision["field_retention"] == "shared_contract_keep_no_behavior_delta"
     assert h3_decision["manual_recovery_policy"] == "user_manual_project_backup_restore"
+    assert isinstance(dry_run, dict)
+    assert dry_run["status"] == "no_candidate_behavior_delta"
+    assert dry_run["behavior_delta_candidate_detected"] is False
+    assert dry_run["formal_behavior_delta_allowed"] is False
     assert row_after == original_row
     assert summary["status"] == "ready"
     assert summary["formal_owner_handoff_applied_count"] == 1
+    assert summary["h3_behavior_delta_dry_run"]["status"] == "no_candidate_dry_run_inputs"
+    assert summary["h3_behavior_delta_dry_run"]["candidate_count"] == 0
+    assert summary["h3_behavior_delta_dry_run"]["changed_candidate_count"] == 0
     assert summary["consumer_migration_source"] == "h3_held_main_decision"
     assert summary["consumer_migration_applied"] is True
     assert summary["held_action_family_output_decision"] == "successor_takes_output_fields_retained"
@@ -1743,6 +1752,131 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     assert summary["formal_holding_decision_override"] is False
     assert summary["formal_behavior_delta_allowed"] is False
     assert summary["manual_recovery_policy"] == "user_manual_project_backup_restore"
+
+
+def test_h3_behavior_delta_dry_run_records_candidate_without_formal_behavior_delta(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    original_row = {
+        "symbol": "000001.SZ",
+        "signal_action": "hold",
+        "target_position": 0.5,
+        "target_pct": 0.5,
+        "trader_intended_target_position": 0.5,
+        "action_hint": "hold",
+        "projection": {"next_action": "hold"},
+        "seat_action_mode": "held_keep",
+        "seat_budget_ok": True,
+        "budget_block_reason": "",
+        "policy_entry_score": 0.42,
+        "signal_strength": 0.7,
+        "held_reasoning_snapshot": {"reasoning_key": "held_keep_minimal"},
+        "h3_candidate_held_action": "held_reduce",
+    }
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(original_row)]
+    )
+
+    assert len(rows) == 1
+    row_after = dict(rows[0])
+    h3_decision = row_after.pop("h3_held_main_decision", None)
+    dry_run = row_after.pop("h3_held_behavior_delta_dry_run", None)
+    row_after.pop("held_main_decision_owner", None)
+    row_after.pop("held_main_decision_source", None)
+    row_after.pop("held_action_family_consumer_source", None)
+    row_after.pop("held_action_family_consumer_action", None)
+    row_after.pop("held_action_family_output_decision", None)
+    row_after.pop("held_action_family_field_retention", None)
+
+    assert isinstance(h3_decision, dict)
+    assert h3_decision["held_action"] == "held_keep"
+    assert h3_decision["h3_candidate_held_action"] == "held_reduce"
+    assert h3_decision["formal_behavior_delta_allowed"] is False
+    assert h3_decision["behavior_changed"] is False
+    assert isinstance(dry_run, dict)
+    assert dry_run["status"] == "candidate_detected_formal_behavior_delta_still_frozen"
+    assert dry_run["current_held_action"] == "held_keep"
+    assert dry_run["candidate_held_action"] == "held_reduce"
+    assert dry_run["behavior_delta_candidate_detected"] is True
+    assert dry_run["formal_behavior_delta_allowed"] is False
+    assert dry_run["behavior_changed"] is False
+    assert "target_position" in dry_run["protected_behavior_fields_unchanged"]
+    assert "formal_h3_behavior_delta_contract_signed_out" in dry_run["next_required_before_apply"]
+    assert row_after == original_row
+    assert summary["behavior_changed"] is False
+    assert summary["formal_behavior_delta_allowed"] is False
+    assert summary["h3_behavior_delta_dry_run"]["candidate_count"] == 1
+    assert summary["h3_behavior_delta_dry_run"]["changed_candidate_count"] == 1
+    assert summary["h3_behavior_delta_dry_run"]["current_apply_decision"] == (
+        "dry_run_only_do_not_apply_to_formal_actions"
+    )
+
+
+def test_h3_single_stable_signal_formal_apply_mode_applies_one_candidate_with_contract(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    original_row = {
+        "trader_type": "stable",
+        "symbol": "000001.SZ",
+        "signal_action": "hold",
+        "target_position": 0.5,
+        "target_pct": 0.5,
+        "trader_intended_target_position": 0.5,
+        "action_hint": "hold",
+        "projection": {"next_action": "hold"},
+        "seat_action_mode": "held_keep",
+        "reward": 0.0,
+        "observation": {"x": 1},
+        "action_space": "incumbent",
+        "training_label": "keep",
+        "h3_candidate_held_action": "held_reduce",
+        "h3_candidate_target_position": 0.3,
+    }
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(original_row)],
+        h3_formal_apply_mode="single_stable_signal",
+    )
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["seat_action_mode"] == "held_reduce"
+    assert row["signal_action"] == "reduce"
+    assert row["action_hint"] == "reduce"
+    assert row["target_position"] == 0.3
+    assert row["target_pct"] == 0.3
+    assert row["reward"] == original_row["reward"]
+    assert row["observation"] == original_row["observation"]
+    assert row["action_space"] == original_row["action_space"]
+    assert row["training_label"] == original_row["training_label"]
+    contract = row["h3_formal_apply_contract"]
+    assert contract["status"] == "applied_single_stable_signal"
+    assert contract["current_held_action"] == "held_keep"
+    assert contract["candidate_held_action"] == "held_reduce"
+    assert "target_position" in contract["explained_signal_fields"]
+    h3_decision = row["h3_held_main_decision"]
+    assert h3_decision["formal_behavior_delta_allowed"] is True
+    assert h3_decision["behavior_changed"] is True
+    dry_run = row["h3_held_behavior_delta_dry_run"]
+    assert dry_run["runtime_apply_mode"] == "single_stable_signal"
+    assert dry_run["runtime_apply_applied"] is True
+    assert summary["h3_formal_apply_mode"] == "single_stable_signal"
+    assert summary["h3_formal_apply_applied_count"] == 1
+    assert summary["formal_behavior_delta_allowed"] is True
+    assert summary["behavior_changed"] is True
 
 
 def test_h3_formal_owner_handoff_blocks_when_checklist_not_closed(tmp_path, monkeypatch) -> None:

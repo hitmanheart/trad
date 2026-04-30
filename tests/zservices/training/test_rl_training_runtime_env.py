@@ -6,6 +6,8 @@ Role: environment, action-space, and execution-summary coverage for trader RL tr
 
 from __future__ import annotations
 
+import json
+
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
 
@@ -137,8 +139,6 @@ def test_seat_portfolio_env_applies_light_holding_count_penalty_and_records_summ
 def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypatch) -> None:
     import numpy as np
 
-    from strategies.ai_traders import trader_stable as trader_stable_mod
-
     dates = pd.date_range("2025-01-01", periods=80, freq="D")
     close = np.full(len(dates), 10.0)
     df = pd.DataFrame(
@@ -170,13 +170,17 @@ def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypat
     )
 
     call_counter = {"count": 0}
-    original_get_state = trader_stable_mod.TradingEnv._get_state
+    original_build_symbol_market_observation_view = rl_runtime.build_symbol_market_observation_view
 
-    def _wrapped_get_state(self, *args, **kwargs):
+    def _wrapped_build_symbol_market_observation_view(*args, **kwargs):
         call_counter["count"] += 1
-        return original_get_state(self, *args, **kwargs)
+        return original_build_symbol_market_observation_view(*args, **kwargs)
 
-    monkeypatch.setattr(trader_stable_mod.TradingEnv, "_get_state", _wrapped_get_state)
+    monkeypatch.setattr(
+        rl_runtime,
+        "build_symbol_market_observation_view",
+        _wrapped_build_symbol_market_observation_view,
+    )
 
     env = _SeatPortfolioEnv(
         symbol_to_df={"000001.SZ": df},
@@ -202,6 +206,387 @@ def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypat
     env._current_step = 1
     env._build_state()
     assert call_counter["count"] == 2
+
+
+def test_seat_portfolio_env_price_date_fast_view_preserves_offsets_and_cache() -> None:
+    import numpy as np
+
+    from strategies.ai_traders.trader_stable_observation import build_symbol_price_date_fast_view
+
+    dates = pd.date_range("2025-01-01", periods=12, freq="D")
+    close = np.asarray([10.0 + i for i in range(len(dates))], dtype=float)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+    fast_view = build_symbol_price_date_fast_view(data=df)
+    np.testing.assert_allclose(fast_view["close_values"], close.astype(np.float32))
+    assert pd.Timestamp(fast_view["date_values"][4]) == pd.Timestamp(dates[4])
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=3,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+
+    observed_price = env._get_step_price(env=symbol_env, current_step=2, for_trade=False)
+    trade_price = env._get_step_price(env=symbol_env, current_step=2, for_trade=True)
+    observed_date = env._get_step_date(env=symbol_env, current_step=2, for_trade=False)
+    trade_date = env._get_step_date(env=symbol_env, current_step=2, for_trade=True)
+
+    assert observed_price == float(close[4])
+    assert trade_price == float(close[5])
+    assert pd.Timestamp(observed_date) == pd.Timestamp(dates[4])
+    assert pd.Timestamp(trade_date) == pd.Timestamp(dates[5])
+
+    symbol_env._seat_cached_close_values[4] = 999.0
+    symbol_env._seat_cached_date_values[4] = pd.Timestamp("2099-01-01")
+    assert env._get_step_price(env=symbol_env, current_step=2, for_trade=False) == float(close[4])
+    assert pd.Timestamp(env._get_step_date(env=symbol_env, current_step=2, for_trade=False)) == pd.Timestamp(dates[4])
+
+
+def test_seat_portfolio_env_symbol_block_keeps_legacy_market_state_boundary() -> None:
+    import numpy as np
+
+    from strategies.ai_traders.trader_stable_observation import build_symbol_market_observation_view
+
+    dates = pd.date_range("2025-01-01", periods=80, freq="D")
+    close = np.linspace(10.0, 12.0, len(dates))
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close + 0.2,
+            "low": close - 0.2,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.linspace(-0.1, 0.1, len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close + 1.0,
+            "middleband": close,
+            "lowerband": close - 1.0,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+            "sector_pct_change": np.linspace(-0.02, 0.02, len(dates)),
+            "sector_turnover_rate": np.full(len(dates), 1.2),
+            "sector_count": np.full(len(dates), 3.0),
+            "industry_net_amount": np.full(len(dates), 1.0e8),
+            "concept_net_amount": np.full(len(dates), 8.0e7),
+            "industry_flow_balance_ratio": np.full(len(dates), 0.1),
+            "concept_flow_balance_ratio": np.full(len(dates), 0.08),
+            "industry_net_amount_per_company": np.full(len(dates), 2.0e6),
+            "sector_heat_level_code": np.full(len(dates), 1.0),
+            "sector_heat_strength": np.full(len(dates), 0.5),
+            "sector_heat_persistence": np.full(len(dates), 0.4),
+            "sector_breadth_ratio": np.full(len(dates), 0.6),
+            "sector_concentration_hhi": np.full(len(dates), 0.2),
+            "cyq_winner_rate": np.full(len(dates), 0.55),
+            "cyq_cost_50pct": np.full(len(dates), 10.5),
+            "cyq_cost_band_width": np.full(len(dates), 1.1),
+            "cyq_price_to_cost50": np.full(len(dates), 0.03),
+            "market_environment_code": np.full(len(dates), 1.0),
+            "market_env_confidence": np.full(len(dates), 0.9),
+            "market_risk_level_code": np.full(len(dates), -1.0),
+            "market_trend_direction_code": np.full(len(dates), 1.0),
+            "market_trend_strength": np.full(len(dates), 0.7),
+            "market_volatility_state_code": np.full(len(dates), -1.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.6, "buy_step_ratio": 0.2},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    symbol_env.current_step = 0
+    symbol_env.balance = float(env._initial_balance)
+    symbol_env.shares_held = 0.0
+
+    legacy_state = np.asarray(symbol_env._get_state(), dtype=np.float32)
+    legacy_market_state = legacy_state[:-env._portfolio_feature_count]
+    helper_view = build_symbol_market_observation_view(
+        data=df,
+        current_step=0,
+        window_size=20,
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        state_standardization_mode="window",
+    )
+    block = env._build_symbol_block(
+        symbol="000001.SZ",
+        env=symbol_env,
+        current_step=0,
+        cash=float(env._initial_balance),
+        total_portfolio_value=float(env._initial_balance),
+    )
+
+    np.testing.assert_allclose(
+        block[: len(legacy_market_state)],
+        legacy_market_state,
+        rtol=1e-6,
+        atol=1e-6,
+    )
+    np.testing.assert_allclose(
+        np.asarray(helper_view["market_state"], dtype=np.float32),
+        legacy_market_state,
+        rtol=1e-6,
+        atol=1e-6,
+    )
+    runtime_meta = rl_runtime._extract_runtime_risk_meta_from_env(symbol_env)
+    assert runtime_meta["max_position_size"] == 0.6
+    assert runtime_meta["buy_step_ratio"] == 0.2
+
+
+def test_symbol_market_observation_view_matches_legacy_probe_and_missing_columns() -> None:
+    import numpy as np
+
+    from strategies.ai_traders.trader_stable_observation import (
+        D1_MARKET_ENV_PROBE_FEATURE_NAMES,
+        D1_STOCK_BEHAVIOR_FEATURE_NAMES,
+        build_symbol_market_observation_view,
+    )
+
+    dates = pd.date_range("2025-01-01", periods=80, freq="D")
+    close = np.linspace(10.0, 11.0, len(dates))
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close + 0.1,
+            "low": close - 0.1,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.linspace(-0.05, 0.05, len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close + 1.0,
+            "middleband": close,
+            "lowerband": close - 1.0,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+    if D1_MARKET_ENV_PROBE_FEATURE_NAMES:
+        df[D1_MARKET_ENV_PROBE_FEATURE_NAMES[0]] = np.linspace(0.0, 1.0, len(dates))
+    if D1_STOCK_BEHAVIOR_FEATURE_NAMES:
+        df[D1_STOCK_BEHAVIOR_FEATURE_NAMES[0]] = np.linspace(-1.0, 1.0, len(dates))
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_market_env_probe_features=True,
+        enable_stock_behavior_features=True,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    symbol_env.current_step = 3
+    symbol_env.balance = float(env._initial_balance)
+    symbol_env.shares_held = 0.0
+
+    legacy_state = np.asarray(symbol_env._get_state(), dtype=np.float32)
+    legacy_market_state = legacy_state[:-env._portfolio_feature_count]
+    helper_view = build_symbol_market_observation_view(
+        data=df,
+        current_step=3,
+        window_size=20,
+        enable_market_env_probe_features=True,
+        enable_stock_behavior_features=True,
+        state_standardization_mode="window",
+    )
+
+    np.testing.assert_allclose(
+        np.asarray(helper_view["market_state"], dtype=np.float32),
+        legacy_market_state,
+        rtol=1e-6,
+        atol=1e-6,
+    )
+    assert len(helper_view["feature_names"]) == len(legacy_market_state)
+
+
+def test_seat_portfolio_build_state_matches_legacy_market_state_full_vector(monkeypatch) -> None:
+    import numpy as np
+
+    from strategies.ai_traders.trader_stable import TradingEnv
+
+    dates = pd.date_range("2025-01-01", periods=80, freq="D")
+    close = np.linspace(10.0, 12.0, len(dates))
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close + 0.2,
+            "low": close - 0.2,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.linspace(-0.1, 0.1, len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close + 1.0,
+            "middleband": close,
+            "lowerband": close - 1.0,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+            "sector_pct_change": np.linspace(-0.02, 0.02, len(dates)),
+            "sector_turnover_rate": np.full(len(dates), 1.2),
+            "sector_count": np.full(len(dates), 3.0),
+            "industry_net_amount": np.full(len(dates), 1.0e8),
+            "concept_net_amount": np.full(len(dates), 8.0e7),
+            "industry_flow_balance_ratio": np.full(len(dates), 0.1),
+            "concept_flow_balance_ratio": np.full(len(dates), 0.08),
+            "industry_net_amount_per_company": np.full(len(dates), 2.0e6),
+            "sector_heat_level_code": np.full(len(dates), 1.0),
+            "sector_heat_strength": np.full(len(dates), 0.5),
+            "sector_heat_persistence": np.full(len(dates), 0.4),
+            "sector_breadth_ratio": np.full(len(dates), 0.6),
+            "sector_concentration_hhi": np.full(len(dates), 0.2),
+            "cyq_winner_rate": np.full(len(dates), 0.55),
+            "cyq_cost_50pct": np.full(len(dates), 10.5),
+            "cyq_cost_band_width": np.full(len(dates), 1.1),
+            "cyq_price_to_cost50": np.full(len(dates), 0.03),
+            "market_environment_code": np.full(len(dates), 1.0),
+            "market_env_confidence": np.full(len(dates), 0.9),
+            "market_risk_level_code": np.full(len(dates), -1.0),
+            "market_trend_direction_code": np.full(len(dates), 1.0),
+            "market_trend_strength": np.full(len(dates), 0.7),
+            "market_volatility_state_code": np.full(len(dates), -1.0),
+        }
+    )
+
+    def _legacy_market_view(**kwargs):
+        legacy_env = TradingEnv(
+            data=kwargs["data"],
+            window_size=int(kwargs["window_size"]),
+            initial_balance=10_000.0,
+            trader_id="stable_rl_trainer",
+            enable_dynamic_risk_scaling=False,
+            enable_fundamental=False,
+            enable_sector_features=True,
+            enable_cyq_features=True,
+            enable_market_env_features=True,
+            state_standardization_mode=str(kwargs.get("state_standardization_mode") or "window"),
+        )
+        legacy_env.current_step = int(kwargs["current_step"])
+        legacy_env.balance = float(legacy_env.initial_balance)
+        legacy_env.shares_held = 0.0
+        legacy_state = np.asarray(legacy_env._get_state(), dtype=np.float32)
+        return {"market_state": legacy_state[:-len(legacy_env.portfolio_features)]}
+
+    with monkeypatch.context() as patch_ctx:
+        patch_ctx.setattr(rl_runtime, "build_symbol_market_observation_view", _legacy_market_view)
+        legacy_env = _SeatPortfolioEnv(
+            symbol_to_df={"000001.SZ": df},
+            window_size=20,
+            initial_balance=10_000.0,
+            trader_id="stable_rl_trainer",
+            seed=42,
+            seat_symbol_count=1,
+            risk_params_override={"max_position_size": 0.6, "buy_step_ratio": 0.2},
+            disable_dynamic_risk_scaling=True,
+            enable_fundamental=False,
+            enable_sector_features=True,
+            enable_cyq_features=True,
+            enable_market_env_features=True,
+        )
+        legacy_env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+        legacy_obs = legacy_env._build_state()
+
+    helper_env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.6, "buy_step_ratio": 0.2},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+    )
+    helper_env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    helper_obs = helper_env._build_state()
+
+    assert helper_obs.shape == legacy_obs.shape
+    np.testing.assert_allclose(helper_obs, legacy_obs, rtol=1e-6, atol=1e-6)
 
 
 def test_seat_portfolio_env_build_state_reuses_symbol_runtime_view_within_single_call(monkeypatch) -> None:
@@ -613,6 +998,217 @@ def test_build_latest_seat_shadow_observation_returns_runtime_risk_status() -> N
     assert obs is not None
     assert active_symbols == ["000001.SZ"]
     assert str(risk_meta.get("runtime_state_status") or "") == "updated"
+
+
+def test_seat_portfolio_env_runtime_risk_meta_preserves_override_and_error_trace() -> None:
+    import numpy as np
+
+    class _FailingRiskManager:
+        def __init__(self) -> None:
+            self.call_count = 0
+
+        def get_trader_risk_params(self, _trader_id: str) -> dict:
+            self.call_count += 1
+            if self.call_count == 1:
+                return {"max_position_size": 0.8, "buy_step_ratio": 0.1}
+            raise RuntimeError("risk_params_unavailable")
+
+        def check_stop_loss_take_profit(self, *_args, **_kwargs):
+            return "hold", None
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.37, "buy_step_ratio": 0.23},
+        risk_manager=_FailingRiskManager(),
+        disable_dynamic_risk_scaling=False,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    runtime_meta = rl_runtime._extract_runtime_risk_meta_from_env(symbol_env)
+    assert runtime_meta["max_position_size"] == 0.37
+    assert runtime_meta["buy_step_ratio"] == 0.23
+    assert runtime_meta["runtime_state_status"] == "error"
+    assert "risk_params_unavailable" in str(runtime_meta["runtime_state_error"])
+
+    summary = env._build_runtime_risk_manager_state_summary()
+    assert bool(summary["has_error"]) is True
+    assert summary["per_symbol"]["000001.SZ"]["status"] == "error"
+    assert "risk_params_unavailable" in str(summary["per_symbol"]["000001.SZ"]["error"])
+
+
+def test_seat_portfolio_env_continuous_target_ratio_uses_runtime_max_position_size() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        action_space_family="continuous_target_position",
+        risk_params_override={"max_position_size": 0.37, "buy_step_ratio": 0.23},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+
+    _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0.6], dtype=np.float32))
+    raw_ratios = list(info.get("slot_target_position_ratio_raws") or [])
+    target_ratios = list(info.get("slot_target_position_ratios") or [])
+    assert len(raw_ratios) == 1
+    assert len(target_ratios) == 1
+    assert abs(float(raw_ratios[0]) - 0.6) < 1e-6
+    assert abs(float(target_ratios[0]) - (0.37 * 0.6)) < 1e-6
+
+
+def test_learning_fields_shadow_intended_target_uses_runtime_risk_metadata(tmp_path) -> None:
+    import numpy as np
+
+    class _TargetBucketModel:
+        def predict(self, _obs, deterministic: bool = True):
+            return np.asarray([2], dtype=int), None
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+    out_path = tmp_path / "learning_fields_shadow.json"
+
+    summary = rl_runtime._build_learning_fields_shadow_artifact(
+        model=_TargetBucketModel(),
+        symbol_to_df={"000001.SZ": df},
+        trader_type="stable",
+        run_id="risk-meta-test",
+        as_of_date="2025-03-01",
+        manifest_path=tmp_path / "manifest.json",
+        out_path=out_path,
+        artifact_id="artifact-risk-meta-test",
+        initial_balance=10_000.0,
+        window_size=20,
+        risk_params_override={"max_position_size": 0.37, "buy_step_ratio": 0.23},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        enable_market_env_features=False,
+        enable_market_env_probe_features=False,
+        enable_stock_behavior_features=False,
+        fundamental_analyzer=None,
+        fundamental_config=None,
+        state_standardization_mode="window",
+        ready_for_learned_fields=True,
+        blocked_reasons=[],
+        env_family="seat_portfolio_v1",
+        seat_symbol_count=1,
+        action_space_family="bucketed_target_position",
+        seat_target_position_buckets=[0.0, 0.5, 1.0],
+    )
+
+    payload = json.loads(out_path.read_text(encoding="utf-8"))
+    row = payload["symbols"]["000001.SZ"]
+    assert summary["status"] == "success"
+    assert row["target_bucket_id"] == 2
+    assert row["target_bucket_ratio"] == 1.0
+    assert abs(float(row["trader_intended_target_position"]) - 0.37) < 1e-6
+    assert row["max_position_size"] == 0.37
+    assert row["buy_step_ratio"] == 0.23
 
 
 def test_seat_portfolio_env_summarizes_sellable_and_locked_position_ratios() -> None:

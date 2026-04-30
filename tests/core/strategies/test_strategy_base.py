@@ -5,7 +5,6 @@
 
 from datetime import datetime
 from typing import Any
-from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -99,9 +98,9 @@ class TestStrategyRegistry:
     """测试策略注册表功能"""
 
     @pytest.fixture
-    def registry(self):
+    def registry(self, tmp_path):
         """创建策略注册表实例"""
-        return StrategyRegistry()
+        return StrategyRegistry(str(tmp_path / "strategy_registry.json"))
 
     def test_strategy_registration(self, registry):
         """测试策略注册功能"""
