@@ -141,7 +141,12 @@
     "offline_eval_carry_forward_max_staleness_trading_days": 30,
     "market_env_weight_policy_mode": "apply",
     "position_sizing": {
-      "mode_requested": "auto"
+      "mode_requested": "learning_intent_successor_v1",
+      "apply_mode_requested": "enforce"
+    },
+    "rebalance_scheduler": {
+      "mode_requested": "learning_intent_successor_v1",
+      "apply_mode_requested": "enforce"
     },
     "trade_executability_snapshot_gate": {
       "required_keys": [

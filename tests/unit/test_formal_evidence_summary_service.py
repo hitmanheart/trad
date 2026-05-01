@@ -2801,10 +2801,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert io_matrix_rows["ranked_symbols"]["field_deletion_required_for_current_phase"] is False
     assert io_matrix_rows["trader_intended_target_position_urgency_trader_local_action_intent"][
         "decision"
-    ] == "rl_retains_output"
+    ] == "successor_takes_output"
     assert io_matrix_rows["trader_intended_target_position_urgency_trader_local_action_intent"][
         "field_retention"
-    ] == "rl_learning_layer_local_intent_contract_retained_behavior_source"
+    ] == "legacy_field_names_retained_after_learning_intent_successor_behavior_source_release"
     assert io_matrix_rows["target_position_action_hint_signal_action"]["decision"] == (
         "shared_contract_keep"
     )
@@ -2839,27 +2839,23 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert "rl_outputs_can_stop_now" in io_closure["must_not_read_as"]
     core_retained = io_workflow["core_rl_retained_output_review"]
-    assert core_retained["status"] == "rl_retains_output_current_phase"
-    assert core_retained["decision"] == "rl_retains_output"
+    assert core_retained["status"] == "successor_takes_behavior_source_legacy_fields_retained"
+    assert core_retained["decision"] == "successor_takes_behavior_source_keep_legacy_field_names"
     assert core_retained["fields"] == [
         "trader_intended_target_position",
         "urgency",
         "trader_local_action_intent",
     ]
-    assert core_retained["successor_owner_available_now"] is False
-    assert core_retained["successor_owner"] == "none_current_phase"
-    assert core_retained["owner_now"] == "rl_incumbent_basket_serving_learning_layer"
+    assert core_retained["successor_owner_available_now"] is True
+    assert core_retained["successor_owner"] == "learning_intent_independent_producer_shadow_v1"
+    assert core_retained["owner_now"] == "learning_intent_successor_for_behavior_source_rl_fields_retained_for_compatibility"
     learning_intent_review = core_retained["learning_intent_successor_contract_review"]
-    assert learning_intent_review["status"] == (
-        "review_complete_no_learning_intent_successor_contract_ready_keep_rl_outputs"
-    )
+    assert learning_intent_review["status"] == "released_behavior_source_successor_keep_legacy_outputs"
     assert learning_intent_review["field_group"] == (
         "trader_intended_target_position_urgency_trader_local_action_intent"
     )
-    assert learning_intent_review["current_owner"] == (
-        "rl_incumbent_basket_serving_learning_layer"
-    )
-    assert learning_intent_review["successor_contract_available_now"] is False
+    assert learning_intent_review["current_owner"] == "learning_intent_independent_producer_shadow_v1"
+    assert learning_intent_review["successor_contract_available_now"] is True
     assert "position_sizing_final_target_position" in (
         learning_intent_review["candidate_successors_rejected_as_replacements"]
     )
@@ -2870,9 +2866,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert learning_intent_review["rename_allowed_now"] is False
     assert learning_intent_review["new_field_added"] is False
     feasibility_pre_review = learning_intent_review["feasibility_pre_review"]
-    assert feasibility_pre_review["status"] == "completed_no_successor_contract_release"
+    assert feasibility_pre_review["status"] == "successor_contract_released_for_behavior_source"
     assert feasibility_pre_review["decision"] == (
-        "keep_rl_outputs_until_module_specific_learning_intent_successor_exists"
+        "use_learning_intent_successor_for_position_sizing_and_rebalance_scheduler_behavior_source"
     )
     assert feasibility_pre_review["candidate_contract_id"] == "rebalance_scheduler_intent_adapter_candidate_v1"
     assert feasibility_pre_review["candidate_contract_status"] == "candidate_contract_not_released"
@@ -2933,24 +2929,22 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert sample_precheck["release_allowed_now"] is False
     assert sample_precheck["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
     named_release_review = feasibility_pre_review["named_successor_release_review"]
-    assert named_release_review["status"] == (
-        "released_diagnostics_successor_behavior_not_released_old_fields_retained"
-    )
+    assert named_release_review["status"] == "released_behavior_source_successor_old_fields_retained"
     assert named_release_review["named_candidate_owner"] == (
         "learning_intent_independent_producer_shadow_v1"
     )
     independent_gap = named_release_review["independent_producer_gap_review"]
-    assert independent_gap["status"] == "diagnostics_independent_producer_available_behavior_release_still_blocked"
+    assert independent_gap["status"] == "independent_producer_available_behavior_source_released"
     assert independent_gap["candidate_is_independent_producer"] is True
     assert independent_gap["current_candidate_source"] == "pre_rl_prediction_context_without_current_rl_intent_fields"
     assert independent_gap["release_decision"] == (
-        "release_diagnostics_successor_keep_behavior_on_old_rl_fields"
+        "release_behavior_source_for_position_sizing_and_rebalance_scheduler_keep_old_field_names"
     )
-    assert "behavior_release_fixture_diff_for_position_sizing_and_rebalance_scheduler" in (
-        independent_gap["minimum_to_unblock"]
+    assert "position_sizing.learning_intent_successor_v1" in (
+        independent_gap["released_consumers"]
     )
     source_plan = named_release_review["minimal_independent_producer_source_plan"]
-    assert source_plan["status"] == "diagnostics_successor_released_behavior_not_released"
+    assert source_plan["status"] == "behavior_source_successor_released_for_position_sizing_and_rebalance_scheduler"
     assert source_plan["recommended_source"] == (
         "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only"
     )
@@ -2975,14 +2969,16 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert independent_closure["attached_consumer_count"] == 6
     assert independent_closure["current_scope_complete"] is True
-    assert independent_closure["used_for_behavior"] is False
+    assert independent_closure["used_for_behavior"] is True
     assert independent_closure["successor_released"] is True
-    assert independent_closure["release_scope"] == "diagnostics_owner_only_not_behavior_source"
-    assert independent_closure["old_rl_intent_fields_still_required"] is True
+    assert independent_closure["release_scope"] == (
+        "behavior_source_for_position_sizing_and_rebalance_scheduler_old_field_names_retained"
+    )
+    assert independent_closure["old_rl_intent_fields_still_required"] is False
     shadow_eval = named_release_review["shadow_zero_behavior_evaluation"]
-    assert shadow_eval["status"] == "passed_target_and_scheduler_behavior_unchanged_in_unit_scope"
+    assert shadow_eval["status"] == "superseded_by_explicit_behavior_source_release_unit_scope"
     assert shadow_eval["successor_release_decision_after_shadow"] == (
-        "release_diagnostics_successor_keep_behavior_on_old_rl_fields"
+        "release_behavior_source_for_position_sizing_and_rebalance_scheduler"
     )
     assert "position_sizing" in shadow_eval["consumers_checked"]
     assert "rebalance_scheduler" in shadow_eval["consumers_checked"]
@@ -2990,39 +2986,36 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "policy_entry_context_summary_only" in shadow_eval["consumers_checked"]
     assert "trading_plan_brief_and_review_case_pack" in shadow_eval["consumers_checked"]
     assert "target_position" in shadow_eval["protected_behavior_fields"]
-    assert "old_rl_intent_fields_still_drive_formal_behavior" in shadow_eval["why_not_released"]
+    assert shadow_eval["why_not_released"] == []
     behavior_precheck = named_release_review["behavior_release_admission_review"]
-    assert behavior_precheck["status"] == "precheck_complete_behavior_release_not_allowed_yet"
+    assert behavior_precheck["status"] == "behavior_source_release_allowed_and_unit_signed_out"
     assert behavior_precheck["producer_requirement_status"] == (
         "met_by_learning_intent_independent_producer_shadow_v1"
     )
-    assert behavior_precheck["behavior_source_can_switch_now"] is False
-    assert behavior_precheck["old_rl_intent_fields_still_formal_behavior_source"] is True
+    assert behavior_precheck["behavior_source_can_switch_now"] is True
+    assert behavior_precheck["old_rl_intent_fields_still_formal_behavior_source"] is False
     assert behavior_precheck["fixture_diff_status"] == (
-        "blocked_shadow_diff_detected_in_position_sizing_and_rebalance_scheduler_unit_scope"
+        "explicit_unit_diff_signed_out_position_sizing_and_rebalance_scheduler"
     )
-    assert "same_change_behavior_consumer_migration_not_released_for_position_sizing_rebalance_scheduler_training_and_review" in (
-        behavior_precheck["remaining_blockers"]
-    )
-    assert "behavior_release_fixture_or_plan_diff_not_signed_out" in behavior_precheck["remaining_blockers"]
+    assert behavior_precheck["remaining_blockers"] == []
     assert "reward" in behavior_precheck["must_stay_unchanged"]
     assert "training_label" in behavior_precheck["must_stay_unchanged"]
     assert "position_sizing_final_target_position" in behavior_precheck["must_not_read_from"]
     assert "orders" in behavior_precheck["must_not_read_from"]
     assert behavior_precheck["release_decision"] == (
-        "keep_diagnostics_successor_released_do_not_switch_behavior_source"
+        "switch_behavior_source_for_position_sizing_and_rebalance_scheduler_keep_legacy_field_names"
     )
     assert named_release_review["release_decision"] == (
-        "release_diagnostics_successor_keep_behavior_on_old_rl_fields"
+        "release_behavior_source_successor_keep_legacy_field_names"
     )
     assert named_release_review["successor_released"] is True
-    assert named_release_review["successor_release_scope"] == "diagnostics_owner_only_not_behavior_source"
-    assert named_release_review["old_rl_intent_fields_still_required"] is True
-    assert named_release_review["behavior_change_allowed"] is False
-    assert named_release_review["reward_observation_action_space_training_label_changed"] is False
-    assert "same_change_consumer_migration_not_released_for_behavior" in (
-        named_release_review["specific_blockers"]
+    assert named_release_review["successor_release_scope"] == (
+        "behavior_source_for_position_sizing_and_rebalance_scheduler_old_field_names_retained"
     )
+    assert named_release_review["old_rl_intent_fields_still_required"] is False
+    assert named_release_review["behavior_change_allowed"] is True
+    assert named_release_review["reward_observation_action_space_training_label_changed"] is False
+    assert named_release_review["specific_blockers"] == []
     assert "candidate_does_not_yet_produce_pre_downstream_local_intent_without_rl_old_fields" not in (
         named_release_review["specific_blockers"]
     )
@@ -3034,7 +3027,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         learning_intent_review["required_before_any_output_stop_or_rename"]
     )
     assert learning_intent_review["next_action"] == (
-        "keep_core_rl_intent_outputs_no_more_deletion_review_until_learning_intent_successor_contract_is_requested"
+        "keep_legacy_field_names_no_delete_or_rename_after_behavior_source_release"
     )
     assert core_retained["field_retention_decision"] == "rl_retains_output"
     assert core_retained["delete_or_stop_output_allowed_now"] is False
@@ -3739,7 +3732,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "complete_default_weight_apply_released_with_fail_safe_seat_and_risk_frozen"
     )
     assert final_matrix["five_layer_matrix"]["layer_5_rl_retained_boundary"] == (
-        "complete_diagnostics_successor_released_behavior_blocked_by_shadow_diff_rl_outputs_retained"
+        "complete_learning_intent_successor_behavior_source_released_legacy_fields_retained"
     )
     assert final_matrix["h1_h3_matrix"]["h2_same_direction_assist"] == (
         "complete_auxiliary_same_direction_only_not_held_main_decision"
@@ -3754,7 +3747,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "complete_reuse_existing_overview_stop_expanding_current_matrix"
     )
     assert "effective_scores_field_deletion" in final_matrix["not_required_for_current_completion"]
-    assert "learning_intent_successor_release" in final_matrix["must_complete_later_only_if_requested"]
+    assert "legacy_learning_intent_field_deletion_after_behavior_source_release" in (
+        final_matrix["must_complete_later_only_if_requested"]
+    )
     assert "h3_full_behavior_delta_release" in final_matrix["must_complete_later_only_if_requested"]
     assert "no_auto_order_submit" in final_matrix["default_safe_behavior"]
     archive_confirmation = final_matrix["current_phase_archive_confirmation"]
@@ -3765,12 +3760,12 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "default_market_env_weight_apply_released_with_fail_safe"
     )
     assert archive_confirmation["learning_intent_successor_review"] == (
-        "diagnostics_successor_released_behavior_blocked_by_shadow_diff_old_fields_retained"
+        "behavior_source_successor_released_old_field_names_retained"
     )
-    assert archive_confirmation["learning_intent_behavior_release_blocker"] == (
-        "blocked_shadow_diff_detected_in_position_sizing_and_rebalance_scheduler_unit_scope"
+    assert archive_confirmation["learning_intent_behavior_release_blocker"] is None
+    assert archive_confirmation["behavior_release"] == (
+        "default_governed_behavior_source_for_position_sizing_and_rebalance_scheduler"
     )
-    assert archive_confirmation["behavior_release"] == "not_released"
     assert archive_confirmation["new_readboard_added"] is False
     assert archive_confirmation["next_change_requires_separate_request"] is True
     assert final_matrix["next_action"] == "stop_current_mainline_expansion_archive_current_phase"

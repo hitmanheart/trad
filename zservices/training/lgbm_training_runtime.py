@@ -51,7 +51,11 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
-from share.utils.stock_selection_features_v2 import build_stock_selection_features_v2
+from share.utils.stock_selection_features_v2 import (
+    SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
+    STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
+    build_stock_selection_features_v2,
+)
 from share.utils.stock_selection_supervised_features import (
     build_open_to_open_return_label,
     build_ranker_label_from_multi_horizon_outcomes,
@@ -68,6 +72,7 @@ logger = logging.getLogger(__name__)
 _PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
 _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {
     "shared_time_decay_half_life_42_delta",
+    "shared_feature_set_delta",
 }
 _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
 _STYLE_FIT_SHADOW_PENDING_STATUS = "supervised_shadow_pending_refresh"
@@ -148,6 +153,39 @@ def _default_lgbm_ranker_feature_cols() -> list[str]:
         "return_skew_20d",
         "crash_tail_ratio_20d",
     ]
+
+
+def _resolve_lgbm_ranker_feature_contract(
+    *,
+    requested_feature_set_version: str | None = None,
+    requested_feature_cols: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    base_feature_cols = _default_lgbm_ranker_feature_cols()
+    feature_set_version = str(requested_feature_set_version or STOCK_SELECTION_LGBM_FEATURE_SET_VERSION).strip()
+    if not feature_set_version:
+        feature_set_version = STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
+    if requested_feature_cols is not None:
+        feature_cols = [str(item) for item in list(requested_feature_cols or []) if str(item).strip()]
+        if not feature_cols:
+            raise ValueError("feature_cols_override_empty")
+        return {
+            "feature_set_version": feature_set_version,
+            "feature_cols": feature_cols,
+            "feature_contract_source": "explicit_override",
+        }
+    if feature_set_version == STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE:
+        return {
+            "feature_set_version": feature_set_version,
+            "feature_cols": [*base_feature_cols, *list(SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES)],
+            "feature_contract_source": "candidate_v7_sector_resonance_preset",
+        }
+    if feature_set_version != STOCK_SELECTION_LGBM_FEATURE_SET_VERSION:
+        raise ValueError(f"unsupported_lgbm_feature_set_version:{feature_set_version}")
+    return {
+        "feature_set_version": STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+        "feature_cols": base_feature_cols,
+        "feature_contract_source": "formal_default",
+    }
 
 
 def _base_v2_lgbm_ranker_feature_cols() -> tuple[str, ...]:
@@ -1959,15 +1997,16 @@ def _resolve_lgbm_cost_assumptions() -> tuple[float, float, str]:
 
 
 def _build_lgbm_ranker_formal_context() -> dict[str, Any]:
-    feature_cols = _default_lgbm_ranker_feature_cols()
+    feature_contract = _resolve_lgbm_ranker_feature_contract()
     return {
         "entry_delay_days": 1,
         "trader_horizon_days": _default_lgbm_trader_horizon_days(),
         "target_encoding": "per_group_quantile_0_4",
         "design_version": STOCK_SELECTION_LGBM_DESIGN_VERSION,
-        "feature_set_version": STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+        "feature_set_version": str(feature_contract["feature_set_version"]),
         "label_family_version": STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
-        "feature_cols": feature_cols,
+        "feature_cols": list(feature_contract["feature_cols"]),
+        "feature_contract_source": str(feature_contract["feature_contract_source"]),
         "base_v2_feature_cols": _base_v2_lgbm_ranker_feature_cols(),
         "min_new_feature_non_nan_ratio": 0.50,
     }
@@ -2000,6 +2039,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     new_feature_coverage_gate_mode: str = "strict",
     allow_experimental_research_label_families: bool = False,
     max_date_yyyymmdd_override: str | None = None,
+    feature_set_version_override: str | None = None,
+    feature_cols_override: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
@@ -2042,9 +2083,17 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     TRADER_HORIZON = dict(formal_context["trader_horizon_days"])
     target_encoding = str(formal_context["target_encoding"])
     design_version = str(formal_context["design_version"])
-    feature_set_version = str(formal_context["feature_set_version"])
+    try:
+        feature_contract = _resolve_lgbm_ranker_feature_contract(
+            requested_feature_set_version=feature_set_version_override,
+            requested_feature_cols=feature_cols_override,
+        )
+    except Exception as exc:
+        return {"success": False, "error": f"invalid_feature_contract:{exc}", "models": []}
+    feature_set_version = str(feature_contract["feature_set_version"])
     label_family_version = str(formal_context["label_family_version"])
-    feature_cols = list(formal_context["feature_cols"])
+    feature_cols = list(feature_contract["feature_cols"])
+    feature_contract_source = str(feature_contract["feature_contract_source"])
     _BASE_V2_FEATURE_COLS = tuple(formal_context["base_v2_feature_cols"])
     _MIN_NEW_FEATURE_NON_NAN_RATIO = float(formal_context["min_new_feature_non_nan_ratio"])
 
@@ -2116,6 +2165,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         excluded_features=excluded_features,
         feature_scope_tracking=feature_scope_tracking,
     )
+    training_parameter_snapshot["feature_set_version"] = str(feature_set_version)
+    training_parameter_snapshot["feature_contract_source"] = str(feature_contract_source)
+    training_parameter_snapshot["feature_cols"] = list(feature_cols)
 
     out_dir = model_dir / "stock_selection_lgbm_ranker"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2865,6 +2917,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "group_key": "as_of_date",
                 "design_version": design_version,
                 "feature_set_version": feature_set_version,
+                "feature_contract_source": str(feature_contract_source),
                 "label_family_version": label_family_version,
                 "training_profile_id": str(resolved_training_profile_id),
                 "training_profile_source": str(training_profile_source),
@@ -3147,6 +3200,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "manifest_path": str(manifest_path.as_posix()),
         "design_version": design_version,
         "feature_set_version": feature_set_version,
+        "feature_contract_source": str(feature_contract_source),
+        "feature_cols": list(manifest_feature_cols),
         "label_family_version": label_family_version,
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),

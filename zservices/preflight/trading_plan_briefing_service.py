@@ -14,20 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.held_action_formal_candidate_evidence_service import (
-    build_same_direction_assist_consumer_summary,
-)
-from zservices.preflight.held_action_h3_independent_override_readiness_service import (
-    build_h3_independent_override_readiness_summary,
-)
-from zservices.preflight.held_quality_for_team_gate_shadow_service import (
-    build_held_quality_for_team_gate_shadow_summary,
-)
 from zservices.preflight.formal_evidence_summary_service import (
-    build_held_action_same_direction_assist_gate_summary,
+    build_held_action_h3_stage_completion_summary,
     build_held_action_same_direction_assist_apply_candidate_compare_summary,
     build_held_action_same_direction_assist_apply_request_summary,
-    build_held_action_h3_stage_completion_summary,
+    build_held_action_same_direction_assist_gate_summary,
     build_responsibility_layer_1_capability_handoff_summary,
     build_responsibility_layer_1_completion_summary,
     build_responsibility_layer_2_completion_summary,
@@ -38,11 +29,20 @@ from zservices.preflight.formal_evidence_summary_service import (
     build_rl_step_c_next_apply_candidate_summary,
     build_team_gate_context_summary,
 )
+from zservices.preflight.held_action_formal_candidate_evidence_service import (
+    build_same_direction_assist_consumer_summary,
+)
+from zservices.preflight.held_action_h3_independent_override_readiness_service import (
+    build_h3_independent_override_readiness_summary,
+)
+from zservices.preflight.held_quality_for_team_gate_shadow_service import (
+    build_held_quality_for_team_gate_shadow_summary,
+)
 from zservices.preflight.review_case_pack_service import (
     resolve_cognitive_evidence_mode,
     resolve_cognitive_issue_contract,
 )
-
+from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
 
 SCHEMA_VERSION = "trading_plan_brief_v1"
 _RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
@@ -275,7 +275,10 @@ def _load_runtime_artifact_snapshot(
     if as_of_date:
         for root in candidate_roots:
             hist_dir = root / history_dir_name
-            history_files = sorted(hist_dir.glob(f"{str(as_of_date)}__*.json")) if hist_dir.exists() else []
+            history_files: list[Path] = []
+            if hist_dir.exists():
+                for pattern in (f"{str(as_of_date)}__*.json", f"{str(as_of_date)}_*.json"):
+                    history_files.extend(sorted(hist_dir.glob(pattern)))
             if history_files:
                 chosen = history_files[-1]
                 payload = _try_read_json(chosen)
@@ -301,6 +304,56 @@ def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> dict
         if isinstance(payload, dict):
             return payload
     return None
+
+
+def _build_market_breadth_crosscheck_brief(
+    market_breadth: dict[str, Any] | None,
+    *,
+    source_path: str | None,
+) -> dict[str, Any]:
+    if not isinstance(market_breadth, dict):
+        return {
+            "status": "missing",
+            "reason": "market_breadth_daily_missing",
+            "source_path": None,
+            "no_behavior_change": True,
+            "usage_boundary": "trading_plan_brief_readonly_display_only",
+        }
+
+    crosscheck = (
+        market_breadth.get("market_state_crosscheck")
+        if isinstance(market_breadth.get("market_state_crosscheck"), dict)
+        else {}
+    )
+    return {
+        "status": str(crosscheck.get("status") or market_breadth.get("status") or ""),
+        "reason": str(market_breadth.get("reason") or ""),
+        "as_of_date": str(market_breadth.get("as_of_date") or ""),
+        "source_trade_date": str(market_breadth.get("source_trade_date") or ""),
+        "source_path": str(source_path or ""),
+        "breadth": market_breadth.get("breadth"),
+        "down_breadth": market_breadth.get("down_breadth"),
+        "net_breadth": market_breadth.get("net_breadth"),
+        "health_state": str(market_breadth.get("health_state") or ""),
+        "crosscheck_signal": str(crosscheck.get("signal") or ""),
+        "risk_note": str(crosscheck.get("risk_note") or ""),
+        "index_direction": str(crosscheck.get("index_direction") or ""),
+        "sector_direction": str(crosscheck.get("sector_direction") or ""),
+        "stock_direction": str(crosscheck.get("stock_direction") or ""),
+        "stock_breadth": crosscheck.get("stock_breadth"),
+        "sector_breadth_ratio": crosscheck.get("sector_breadth_ratio"),
+        "no_behavior_change": bool(market_breadth.get("no_behavior_change", True))
+        and bool(crosscheck.get("no_behavior_change", True)),
+        "usage_boundary": "trading_plan_brief_readonly_display_only",
+        "forbidden_uses": [
+            "orders",
+            "positions",
+            "cap_factor",
+            "arbitration_weights",
+            "selector_registry",
+            "rl_reward_observation_action_label_serving",
+        ],
+    }
 
 
 def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
@@ -566,6 +619,18 @@ def generate_trading_plan_briefing_report(
         as_of_date=resolved_as_of,
         preferred_root=out_root,
     )
+    market_breadth, market_breadth_path = _load_runtime_artifact_snapshot(
+        relative_last_path=Path("market_breadth_daily_last.json"),
+        history_dir_name="market_breadth_daily_history",
+        as_of_date=resolved_as_of,
+        preferred_root=out_root,
+    )
+    sector_env_validation, sector_env_validation_path = _load_runtime_artifact_snapshot(
+        relative_last_path=Path("sector_env_validation_last.json"),
+        history_dir_name="sector_env_validation_history",
+        as_of_date=resolved_as_of,
+        preferred_root=out_root,
+    )
     review_memory, review_memory_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("review") / "review_memory_last.json",
         history_dir_name=str(Path("review") / "review_memory_history"),
@@ -758,6 +823,21 @@ def generate_trading_plan_briefing_report(
         held_action_h3_stage_completion=held_action_h3_stage_completion,
         rl_step_c_system_reviews=rl_step_c_system_reviews,
     )
+    market_breadth_crosscheck = _build_market_breadth_crosscheck_brief(
+        market_breadth,
+        source_path=market_breadth_path,
+    )
+    stable_env_shadow_summary = build_stable_env_shadow_summary(
+        market_breadth_crosscheck=market_breadth_crosscheck,
+        sector_resonance_shadow=(
+            sector_env_validation.get("resonance_shadow_summary")
+            if isinstance(sector_env_validation, dict)
+            and isinstance(sector_env_validation.get("resonance_shadow_summary"), dict)
+            else {}
+        ),
+        market_breadth_source_path=market_breadth_path,
+        sector_resonance_source_path=sector_env_validation_path,
+    )
 
     out = {
         "schema_version": SCHEMA_VERSION,
@@ -775,6 +855,16 @@ def generate_trading_plan_briefing_report(
             "market_env_regime_similarity": (
                 str(regime_hint_path or "")
                 if regime_hint is not None
+                else None
+            ),
+            "market_breadth_daily": (
+                str(market_breadth_path or "")
+                if market_breadth is not None
+                else None
+            ),
+            "sector_env_validation": (
+                str(sector_env_validation_path or "")
+                if sector_env_validation is not None
                 else None
             ),
             "review_memory_last": (
@@ -886,6 +976,8 @@ def generate_trading_plan_briefing_report(
             if isinstance(regime_hint, dict)
             else {"status": "missing"}
         ),
+        "market_breadth_crosscheck": market_breadth_crosscheck,
+        "stable_env_shadow_summary": stable_env_shadow_summary,
         "active_experience_warnings": _build_active_experience_warnings(review_memory),
         "posterior_evidence": _build_position_sizing_posterior_brief(posterior_evidence),
         "team_gate_context": team_gate_context if isinstance(team_gate_context, dict) else {"status": "missing"},

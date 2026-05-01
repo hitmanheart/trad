@@ -74,6 +74,79 @@ def _future_mean(series: pd.Series, horizon: int) -> pd.Series:
     return frame.mean(axis=1)
 
 
+def _threshold_state(series: pd.Series, *, high_thr: float, low_thr: float) -> pd.Series:
+    values = pd.to_numeric(series, errors="coerce").fillna(0.0)
+    out = pd.Series(0.0, index=values.index, dtype=float)
+    out.loc[values >= float(high_thr)] = 1.0
+    out.loc[values <= float(low_thr)] = -1.0
+    return out
+
+
+def _switch_count(series: pd.Series) -> int:
+    values = pd.to_numeric(series, errors="coerce").dropna()
+    if values.empty:
+        return 0
+    return int((values != values.shift(1)).sum() - 1)
+
+
+def _build_resonance_shadow_summary(
+    *,
+    frame: pd.DataFrame,
+    calibration_snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    if frame.empty or "sector_heat_resonance_level_code" not in frame.columns:
+        return {
+            "status": "missing_shadow_fields",
+            "schema_version": "sector_heat_resonance_shadow_v1",
+            "no_behavior_change": True,
+        }
+    calibration = calibration_snapshot.get("calibration") if isinstance(calibration_snapshot.get("calibration"), dict) else {}
+    high_thr = float(calibration.get("heat_strength_high", 0.2) or 0.2)
+    low_thr = float(calibration.get("heat_strength_low", -0.2) or -0.2)
+    raw_state = pd.to_numeric(frame.get("sector_heat_level_code"), errors="coerce").fillna(0.0)
+    persistence_state = _threshold_state(
+        pd.to_numeric(frame.get("sector_heat_persistence"), errors="coerce"),
+        high_thr=high_thr,
+        low_thr=low_thr,
+    )
+    resonance_state = pd.to_numeric(frame.get("sector_heat_resonance_level_code"), errors="coerce").fillna(0.0)
+    latest = frame.iloc[-1].to_dict() if len(frame) else {}
+    return {
+        "status": "ready",
+        "schema_version": "sector_heat_resonance_shadow_v1",
+        "sample_count": int(len(frame)),
+        "thresholds": {
+            "heat_strength_high": high_thr,
+            "heat_strength_low": low_thr,
+            "resonance_high": 0.40,
+            "resonance_low": -0.40,
+        },
+        "switch_counts": {
+            "sector_heat_level_code": _switch_count(raw_state),
+            "sector_heat_persistence_state": _switch_count(persistence_state),
+            "sector_heat_resonance_level_code": _switch_count(resonance_state),
+        },
+        "latest": {
+            "sector_heat_level_code": _safe_float(latest.get("sector_heat_level_code")),
+            "sector_heat_persistence": _safe_float(latest.get("sector_heat_persistence")),
+            "sector_heat_resonance_score": _safe_float(latest.get("sector_heat_resonance_score")),
+            "sector_heat_resonance_level_code": _safe_float(latest.get("sector_heat_resonance_level_code")),
+            "sector_heat_trend_phase_code": _safe_float(latest.get("sector_heat_trend_phase_code")),
+        },
+        "no_behavior_change": True,
+        "formal_consumers_changed": False,
+        "usage_boundary": "sector_env_validation_shadow_summary_only",
+        "must_not_read_as": [
+            "sector_heat_level_code_replacement",
+            "lgbm_formal_feature",
+            "rl_observation_input",
+            "market_env_active_pointer_change",
+            "trading_plan_cap_factor",
+            "order_or_position_gate",
+        ],
+    }
+
+
 @dataclass(frozen=True)
 class SectorValidationConfig:
     quantile_low: float = 0.2
@@ -299,6 +372,10 @@ def generate_sector_env_validation_report(
         feature_name: _build_feature_check(frame=working, feature_name=feature_name, cfg=cfg)
         for feature_name in SECTOR_SUMMARY_FEATURE_NAMES
     }
+    resonance_shadow_summary = _build_resonance_shadow_summary(
+        frame=working,
+        calibration_snapshot=calibration_snapshot,
+    )
     observed_feature_count = int(
         sum(
             1
@@ -337,6 +414,7 @@ def generate_sector_env_validation_report(
     }
     report["summary"] = summary
     report["feature_checks"] = feature_checks
+    report["resonance_shadow_summary"] = resonance_shadow_summary
     report["recommendations"] = _build_recommendations(summary=summary, feature_checks=feature_checks)
     report["status"] = "ok" if ready_for_governed_reference else "research_only"
 

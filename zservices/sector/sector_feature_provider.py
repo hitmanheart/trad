@@ -166,6 +166,18 @@ SECTOR_SUMMARY_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_level_code",
     "sector_heat_strength",
     "sector_heat_persistence",
+    "sector_heat_persistence_3d",
+    "sector_heat_persistence_7d",
+    "sector_heat_persistence_10d",
+    "sector_heat_persistence_20d",
+    "sector_heat_3d_signal",
+    "sector_heat_5d_signal",
+    "sector_heat_7d_signal",
+    "sector_heat_10d_signal",
+    "sector_heat_20d_signal",
+    "sector_heat_resonance_score",
+    "sector_heat_resonance_level_code",
+    "sector_heat_trend_phase_code",
     "sector_breadth_ratio",
     "sector_concentration_hhi",
 )
@@ -181,13 +193,51 @@ def _clip_unit(value: float | None) -> float:
     return float(max(-1.0, min(1.0, v)))
 
 
+def _build_heat_signal(series: pd.Series, *, high_thr: float, low_thr: float) -> pd.Series:
+    values = pd.to_numeric(series, errors="coerce").fillna(0.0)
+    out = pd.Series(0.0, index=values.index, dtype=float)
+    out.loc[values >= high_thr] = 1.0
+    out.loc[values <= low_thr] = -1.0
+    return out
+
+
+def _build_heat_trend_phase_code(out: pd.DataFrame) -> pd.Series:
+    """S2 shadow-only phase code; no formal trading consumer may depend on it."""
+
+    index = out.index
+    phase = pd.Series(0.0, index=index, dtype=float)
+    sig3 = pd.to_numeric(out.get("sector_heat_3d_signal"), errors="coerce").fillna(0.0)
+    sig5 = pd.to_numeric(out.get("sector_heat_5d_signal"), errors="coerce").fillna(0.0)
+    sig7 = pd.to_numeric(out.get("sector_heat_7d_signal"), errors="coerce").fillna(0.0)
+    sig10 = pd.to_numeric(out.get("sector_heat_10d_signal"), errors="coerce").fillna(0.0)
+    sig20 = pd.to_numeric(out.get("sector_heat_20d_signal"), errors="coerce").fillna(0.0)
+    persist20 = pd.to_numeric(out.get("sector_heat_persistence_20d"), errors="coerce").fillna(0.0)
+    breadth = pd.to_numeric(out.get("sector_breadth_ratio"), errors="coerce").fillna(0.0)
+    breadth_ref = breadth.rolling(window=3, min_periods=1).mean()
+
+    start = (sig3 > 0.0) & (sig5 > 0.0) & (sig10 <= 0.0)
+    continuation = (sig3 > 0.0) & (sig5 > 0.0) & (sig7 > 0.0) & (sig10 > 0.0)
+    climax = continuation & (sig20 > 0.0) & (persist20 > 0.4) & (breadth < breadth_ref)
+    pullback = (sig3 <= 0.0) & (sig10 > 0.0)
+    reversal = (sig3 <= 0.0) & (sig5 <= 0.0) & (sig7 <= 0.0)
+
+    phase.loc[start] = 1.0
+    phase.loc[continuation] = 2.0
+    phase.loc[climax] = 3.0
+    phase.loc[pullback] = 4.0
+    phase.loc[reversal] = -1.0
+    return phase
+
+
 def _build_sector_summary_frame(
     *,
     daily_df: pd.DataFrame | None,
     industry_moneyflow_df: pd.DataFrame | None,
     concept_moneyflow_df: pd.DataFrame | None,
 ) -> pd.DataFrame:
-    calibration = dict((load_sector_env_calibration_snapshot().get("calibration") or {}))
+    calibration = dict(load_sector_env_calibration_snapshot().get("calibration") or {})
+    high_thr = float(calibration.get("heat_strength_high", 0.2) or 0.2)
+    low_thr = float(calibration.get("heat_strength_low", -0.2) or -0.2)
     if not isinstance(daily_df, pd.DataFrame) or daily_df.empty:
         return pd.DataFrame()
     df = daily_df.copy()
@@ -219,8 +269,6 @@ def _build_sector_summary_frame(
         else:
             weights = np.asarray(abs_pct / denom, dtype=float)
             concentration = float(np.sum(np.square(weights)))
-        high_thr = float(calibration.get("heat_strength_high", 0.2) or 0.2)
-        low_thr = float(calibration.get("heat_strength_low", -0.2) or -0.2)
         heat_level = 1.0 if strength >= high_thr else (-1.0 if strength <= low_thr else 0.0)
         return pd.Series(
             {
@@ -237,6 +285,36 @@ def _build_sector_summary_frame(
     out["sector_heat_persistence"] = (
         out["sector_heat_strength"].rolling(window=5, min_periods=1).mean().clip(-1.0, 1.0)
     )
+    out["sector_heat_persistence_3d"] = (
+        out["sector_heat_strength"].rolling(window=3, min_periods=1).mean().clip(-1.0, 1.0)
+    )
+    out["sector_heat_persistence_7d"] = (
+        out["sector_heat_strength"].rolling(window=7, min_periods=3).mean().clip(-1.0, 1.0).fillna(0.0)
+    )
+    out["sector_heat_persistence_10d"] = (
+        out["sector_heat_strength"].rolling(window=10, min_periods=5).mean().clip(-1.0, 1.0).fillna(0.0)
+    )
+    out["sector_heat_persistence_20d"] = (
+        out["sector_heat_strength"].rolling(window=20, min_periods=10).mean().clip(-1.0, 1.0).fillna(0.0)
+    )
+    out["sector_heat_3d_signal"] = _build_heat_signal(out["sector_heat_persistence_3d"], high_thr=high_thr, low_thr=low_thr)
+    out["sector_heat_5d_signal"] = _build_heat_signal(out["sector_heat_persistence"], high_thr=high_thr, low_thr=low_thr)
+    out["sector_heat_7d_signal"] = _build_heat_signal(out["sector_heat_persistence_7d"], high_thr=high_thr, low_thr=low_thr)
+    out["sector_heat_10d_signal"] = _build_heat_signal(out["sector_heat_persistence_10d"], high_thr=high_thr, low_thr=low_thr)
+    out["sector_heat_20d_signal"] = _build_heat_signal(out["sector_heat_persistence_20d"], high_thr=high_thr, low_thr=low_thr)
+    out["sector_heat_resonance_score"] = (
+        0.10 * out["sector_heat_3d_signal"]
+        + 0.20 * out["sector_heat_5d_signal"]
+        + 0.20 * out["sector_heat_7d_signal"]
+        + 0.25 * out["sector_heat_10d_signal"]
+        + 0.25 * out["sector_heat_20d_signal"]
+    ).clip(-1.0, 1.0)
+    out["sector_heat_resonance_level_code"] = _build_heat_signal(
+        out["sector_heat_resonance_score"],
+        high_thr=0.40,
+        low_thr=-0.40,
+    )
+    out["sector_heat_trend_phase_code"] = _build_heat_trend_phase_code(out)
 
     for col in SECTOR_SUMMARY_FEATURE_NAMES:
         if col not in out.columns:

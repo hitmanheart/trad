@@ -178,6 +178,21 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
                 "ready_for_governed_reference": False,
                 "claim_boundary": "research_only_member_snapshot_proxy",
             },
+            "resonance_shadow_summary": {
+                "status": "ready",
+                "latest": {
+                    "sector_heat_resonance_score": -0.55,
+                    "sector_heat_resonance_level_code": -1.0,
+                    "sector_heat_trend_phase_code": -1.0,
+                },
+                "switch_counts": {
+                    "sector_heat_level_code": 18,
+                    "sector_heat_persistence_state": 8,
+                    "sector_heat_resonance_level_code": 4,
+                },
+                "no_behavior_change": True,
+                "formal_consumers_changed": False,
+            },
             "recommendations": [{"priority": "P0", "title": "先补板块成员历史快照"}],
             "artifacts": {
                 "last": str(tmp_path / "sector_env_validation_last.json").replace("\\", "/"),
@@ -212,6 +227,55 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
 
     monkeypatch.setattr(tp, "generate_trading_policy_tuning_report", _fake_tp_tuning)
 
+    (tmp_path / "market_breadth_daily_last.json").write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "as_of_date": "2026-02-07",
+                "source_trade_date": "2026-02-07",
+                "breadth": 0.60,
+                "health_state": "strong",
+                "no_behavior_change": True,
+                "market_state_crosscheck": {"status": "ready", "signal": "wrong_latest", "no_behavior_change": True},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    hist_dir = tmp_path / "market_breadth_daily_history"
+    hist_dir.mkdir(parents=True, exist_ok=True)
+    (hist_dir / "2026-02-06_demo_market_breadth_daily.json").write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "as_of_date": "2026-02-06",
+                "source_trade_date": "2026-02-06",
+                "breadth": 0.42,
+                "down_breadth": 0.55,
+                "net_breadth": -0.13,
+                "health_state": "weak",
+                "no_behavior_change": True,
+                "market_state_crosscheck": {
+                    "status": "ready",
+                    "signal": "RED",
+                    "risk_note": "index_up_but_sector_and_stock_down",
+                    "index_direction": "up",
+                    "sector_direction": "down",
+                    "stock_direction": "down",
+                    "stock_breadth": 0.42,
+                    "sector_breadth_ratio": 0.38,
+                    "no_behavior_change": True,
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     out = svc.generate_weekly_governance_review_report(write=True)
     assert out.get("status") in {"ok", "partial_error"}
 
@@ -224,10 +288,23 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert "weekly_governance_review_last" in arts
     assert "weekly_governance_review_history" in arts
     assert "trading_plan_offline_eval_last" in arts
+    assert "market_breadth_daily" in arts
     assert "market_env_validation_last" in arts
     assert "sector_env_validation_last" in arts
 
     res = obj.get("results") if isinstance(obj.get("results"), dict) else {}
+    market_breadth = res.get("market_breadth_crosscheck") if isinstance(res, dict) else None
+    assert isinstance(market_breadth, dict)
+    assert market_breadth.get("status") == "ready"
+    assert market_breadth.get("crosscheck_signal") == "RED"
+    assert market_breadth.get("risk_note") == "index_up_but_sector_and_stock_down"
+    assert market_breadth.get("index_direction") == "up"
+    assert market_breadth.get("sector_direction") == "down"
+    assert market_breadth.get("stock_direction") == "down"
+    assert market_breadth.get("facts_only") is True
+    assert market_breadth.get("no_behavior_change") is True
+    assert "orders" in market_breadth.get("forbidden_uses", [])
+    assert "market_breadth_daily_history" in str(market_breadth.get("source_path") or "")
     market_env_validation = res.get("market_env_validation") if isinstance(res, dict) else None
     assert isinstance(market_env_validation, dict)
     assert market_env_validation.get("status") == "ok"
@@ -238,6 +315,12 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert sector_env_validation.get("status") == "research_only"
     assert sector_env_validation.get("facts_only") is True
     assert (sector_env_validation.get("summary") or {}).get("claim_boundary") == "research_only_member_snapshot_proxy"
+    stable_shadow = res.get("stable_env_shadow_summary") if isinstance(res, dict) else None
+    assert isinstance(stable_shadow, dict)
+    assert stable_shadow.get("schema_version") == "stable_env_shadow_summary_v1"
+    assert stable_shadow.get("stable_env_shadow_hint") == "risk_off_confirmed"
+    assert stable_shadow.get("no_behavior_change") is True
+    assert "orders" in stable_shadow.get("forbidden_uses", [])
     snap = res.get("team_arbitration_weight_policy_compare") if isinstance(res, dict) else None
     assert isinstance(snap, dict)
     assert snap.get("status") == "ok"

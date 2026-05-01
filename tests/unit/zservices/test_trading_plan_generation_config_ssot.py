@@ -288,3 +288,18 @@ def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior
     assert func("exit_policy.apply_mode_requested", "shadow") == "direct_exit_mode"
     assert func("exit_policy.horizon_days", 5) == 21
     assert func("exit_policy.unknown", "fallback") == "fallback"
+
+
+def test_trading_plan_learning_intent_successor_is_default_governed_behavior_source() -> None:
+    from config.unified_config_v2 import get_config_value
+
+    assert (
+        get_config_value("trading_plan_generation.position_sizing.mode_requested")
+        == "learning_intent_successor_v1"
+    )
+    assert get_config_value("trading_plan_generation.position_sizing.apply_mode_requested") == "enforce"
+    assert (
+        get_config_value("trading_plan_generation.rebalance_scheduler.mode_requested")
+        == "learning_intent_successor_v1"
+    )
+    assert get_config_value("trading_plan_generation.rebalance_scheduler.apply_mode_requested") == "enforce"

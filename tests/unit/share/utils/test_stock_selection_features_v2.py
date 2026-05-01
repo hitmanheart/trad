@@ -13,10 +13,12 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
 )
 from share.utils.stock_selection_features_v2 import (
+    SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     build_stock_selection_features_v2,
     build_stock_selection_features_v3,
     build_stock_selection_features_v5,
     build_stock_selection_features_v6,
+    build_stock_selection_features_v7_sector_resonance_candidate,
 )
 
 
@@ -207,3 +209,33 @@ def test_build_stock_selection_features_v6_excludes_history_only_sector_moneyflo
         assert name in out
     for name in SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES:
         assert name not in out
+
+
+def test_build_stock_selection_features_v7_sector_resonance_candidate_adds_shadow_fields() -> None:
+    df = _mk_df()
+    resonance_row = {
+        "sector_heat_resonance_score": 0.55,
+        "sector_heat_resonance_level_code": 1.0,
+        "sector_heat_trend_phase_code": 2.0,
+        "sector_heat_3d_signal": 1.0,
+        "sector_heat_10d_signal": 1.0,
+        "sector_heat_20d_signal": 0.0,
+    }
+
+    out = build_stock_selection_features_v7_sector_resonance_candidate(
+        ohlcv_df=df,
+        as_of_date="2025-03-20",
+        sector_heat_level_code=1.0,
+        sector_heat_strength=0.7,
+        sector_heat_persistence=0.6,
+        sector_breadth_ratio=0.55,
+        sector_concentration_hhi=0.2,
+        sector_resonance_row=resonance_row,
+    )
+
+    assert isinstance(out, dict)
+    assert out["sector_heat_resonance_score"] == 0.55
+    assert out["sector_heat_resonance_level_code"] == 1.0
+    assert out["sector_heat_level_code"] == 1.0
+    for name in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES:
+        assert name in out

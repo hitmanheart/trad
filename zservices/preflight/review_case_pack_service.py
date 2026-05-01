@@ -15,20 +15,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.held_action_formal_candidate_evidence_service import (
-    build_same_direction_assist_consumer_summary,
-)
-from zservices.preflight.held_action_h3_independent_override_readiness_service import (
-    build_h3_independent_override_readiness_summary,
-)
-from zservices.preflight.held_quality_for_team_gate_shadow_service import (
-    build_held_quality_for_team_gate_shadow_summary,
-)
 from zservices.preflight.formal_evidence_summary_service import (
-    build_held_action_same_direction_assist_gate_summary,
+    build_held_action_h3_stage_completion_summary,
     build_held_action_same_direction_assist_apply_candidate_compare_summary,
     build_held_action_same_direction_assist_apply_request_summary,
-    build_held_action_h3_stage_completion_summary,
+    build_held_action_same_direction_assist_gate_summary,
     build_responsibility_layer_1_capability_handoff_summary,
     build_responsibility_layer_1_completion_summary,
     build_responsibility_layer_2_completion_summary,
@@ -39,7 +30,15 @@ from zservices.preflight.formal_evidence_summary_service import (
     build_rl_step_c_next_apply_candidate_summary,
     build_team_gate_context_summary,
 )
-
+from zservices.preflight.held_action_formal_candidate_evidence_service import (
+    build_same_direction_assist_consumer_summary,
+)
+from zservices.preflight.held_action_h3_independent_override_readiness_service import (
+    build_h3_independent_override_readiness_summary,
+)
+from zservices.preflight.held_quality_for_team_gate_shadow_service import (
+    build_held_quality_for_team_gate_shadow_summary,
+)
 
 SCHEMA_VERSION = "review_case_pack_v1"
 _RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
@@ -555,6 +554,21 @@ def _build_governance_market_env_summary(
         if isinstance(market_env_validation, dict) and isinstance(market_env_validation.get("inputs"), dict)
         else {}
     )
+    market_breadth_crosscheck = (
+        weekly_results.get("market_breadth_crosscheck")
+        if isinstance(weekly_results.get("market_breadth_crosscheck"), dict)
+        else (
+            market_env_validation.get("market_breadth_confirmation")
+            if isinstance(market_env_validation, dict)
+            and isinstance(market_env_validation.get("market_breadth_confirmation"), dict)
+            else {}
+        )
+    )
+    stable_env_shadow_summary = (
+        weekly_results.get("stable_env_shadow_summary")
+        if isinstance(weekly_results.get("stable_env_shadow_summary"), dict)
+        else {}
+    )
     feature_contract = (
         validation_inputs.get("feature_contract")
         if isinstance(validation_inputs.get("feature_contract"), dict)
@@ -591,6 +605,8 @@ def _build_governance_market_env_summary(
             "confidence_underconfidence_rate_mean": validation_summary.get("confidence_underconfidence_rate_mean"),
             "multi_index_divergence_rate_mean": validation_summary.get("multi_index_divergence_rate_mean"),
         },
+        "market_breadth_crosscheck": dict(market_breadth_crosscheck),
+        "stable_env_shadow_summary": dict(stable_env_shadow_summary),
     }
 
 
@@ -689,7 +705,7 @@ def _build_hypotheses(
             continue
         constraints = [str(x) for x in list(feedback_row.get("constraints_applied") or []) if str(x)]
         evidence_status = str(
-            ((feedback_row.get("evidence_source_summary") or {}).get("risk_hard_limits_status") or "")
+            (feedback_row.get("evidence_source_summary") or {}).get("risk_hard_limits_status") or ""
         ).strip().lower()
         if "global_risk_blocked" in constraints or (evidence_status and evidence_status != "ok"):
             risk_block_evidence.append(

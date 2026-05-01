@@ -74,6 +74,8 @@ def main() -> int:
             "market_env_validation": _short(res.get("market_env_validation")),
             "walk_forward_governance_report": _short(res.get("walk_forward_governance_report")),
             "trading_policy_tuning_report": _short(res.get("trading_policy_tuning_report")),
+            "market_breadth_crosscheck": _short(res.get("market_breadth_crosscheck")),
+            "stable_env_shadow_summary": _short(res.get("stable_env_shadow_summary")),
             "team_arbitration_weight_policy_compare": _short(res.get("team_arbitration_weight_policy_compare")),
             "position_sizing_mode_offline_compare_batch": _short(res.get("position_sizing_mode_offline_compare_batch")),
             "position_sizing_mode_policy": _short(res.get("position_sizing_mode_policy")),

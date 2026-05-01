@@ -32,6 +32,7 @@ MIN_BUCKET_SAMPLES_FALLBACK = 20
 # 现阶段 offline compare / 周评审主要看 60 交易日（扣费后）表现，因此默认使用 60 日后验做 shrink。
 DEFAULT_EDGE_HORIZON_DAYS = 60
 DEFAULT_TARGET_EDGE = 0.02  # 人话：把“保守超额收益>=2%/60日”当作不缩放的参考线（可后续用数据再校准）
+LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA = 0.035
 
 
 def _median(vals: list[float]) -> float | None:
@@ -171,8 +172,58 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -
     }
 
 
+def _learning_intent_successor_outputs_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+    sample = sig.get("learning_intent_independent_producer_shadow_sample")
+    if not isinstance(sample, dict):
+        return {}
+    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    return outputs if isinstance(outputs, dict) else {}
+
+
 def _clamp01(x: float) -> float:
     return float(max(0.0, min(1.0, float(x))))
+
+
+def _learning_intent_governed_apply_guard(
+    *,
+    base_target_position: float,
+    candidate_target_position: float | None,
+    max_single_target_delta: float = LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA,
+) -> dict[str, Any]:
+    blocked_reasons: list[str] = []
+    if candidate_target_position is None:
+        blocked_reasons.append("missing_learning_intent_successor_target")
+    else:
+        try:
+            candidate = float(candidate_target_position)
+        except Exception:
+            candidate = None
+            blocked_reasons.append("invalid_learning_intent_successor_target")
+        if candidate is not None:
+            if candidate < 0.0 or candidate > 1.0:
+                blocked_reasons.append("candidate_target_out_of_range")
+            delta = float(candidate) - float(base_target_position)
+            if abs(float(delta)) > float(max_single_target_delta) + 1e-12:
+                blocked_reasons.append("single_target_delta_exceeds_guard")
+    delta_value = (
+        float(candidate_target_position) - float(base_target_position)
+        if candidate_target_position is not None
+        else None
+    )
+    return {
+        "status": "passed" if not blocked_reasons else "blocked",
+        "apply_allowed": not blocked_reasons,
+        "blocked_reasons": list(blocked_reasons),
+        "baseline_preserved_on_block": bool(blocked_reasons),
+        "baseline_target_position": float(base_target_position),
+        "candidate_target_position": (
+            float(candidate_target_position) if candidate_target_position is not None else None
+        ),
+        "target_delta": float(delta_value) if delta_value is not None else None,
+        "max_single_target_delta": float(max_single_target_delta),
+        "hard_guard_version": "learning_intent_successor_rules_v1",
+        "advanced_technology_policy": "future_diagnostics_only_not_current_hard_gate",
+    }
 
 
 def _load_json_dict(path: Path) -> dict[str, Any] | None:
@@ -410,13 +461,111 @@ def _apply_position_sizing_to_signals(
             auto_res["selected_mode_applied"] = "kelly_cap_only"
             auto_res["reason"] = "auto_policy_missing_default_kelly_cap_only"
 
-    if mode_req not in {"kelly_cap_only", "bayes_kelly"}:
+    if mode_req not in {"kelly_cap_only", "bayes_kelly", "learning_intent_successor_v1"}:
         diag["status"] = "degraded"
         diag["reason"] = f"unsupported_mode:{mode_req}"
         # Degrade to shadow: no behavior change.
         diag["mode_effective"] = "off"
         diag["apply_mode_effective"] = "shadow"
         return dict(signals), diag
+
+    if mode_req == "learning_intent_successor_v1":
+        out_signals: dict[str, dict[str, Any]] = {}
+        per_symbol_out: dict[str, Any] = {}
+        missing: list[str] = []
+        max_pos = float(max(0.0, min(1.0, float(getattr(cfg, "max_position_size", 0.0) or 0.0))))
+        for sym, sig in (signals or {}).items():
+            if not isinstance(sig, dict):
+                continue
+            s = str(sym)
+            try:
+                base_tp = float(sig.get("target_position") or 0.0)
+            except Exception:
+                base_tp = 0.0
+            outputs = _learning_intent_successor_outputs_from_signal(sig)
+            candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
+            candidate_action = str(outputs.get("local_action_intent_before_h3_team_gate_orders") or "").strip()
+            guard = _learning_intent_governed_apply_guard(
+                base_target_position=float(max(0.0, base_tp)),
+                candidate_target_position=candidate_target,
+            )
+            reasons: list[str] = []
+            if candidate_target is None:
+                missing.append(str(s))
+                final_tp = float(max(0.0, base_tp))
+                reasons.append("missing_learning_intent_successor_target")
+            elif not bool(guard.get("apply_allowed")):
+                final_tp = float(max(0.0, base_tp))
+                reasons.extend(list(guard.get("blocked_reasons") or []))
+            else:
+                final_tp = float(max(0.0, min(1.0, float(candidate_target))))
+                reasons.append("target_from_learning_intent_successor")
+            if max_pos > 0.0 and final_tp > max_pos:
+                final_tp = float(max_pos)
+                reasons.append("cap_by_max_position_size")
+
+            per_symbol_out[s] = {
+                "base_target_position": float(max(0.0, base_tp)),
+                "learning_intent_successor_target_position": (
+                    float(candidate_target) if candidate_target is not None else None
+                ),
+                "learning_intent_governed_apply_guard": dict(guard),
+                "learning_intent_successor_action_intent": str(candidate_action) or None,
+                "kelly_cap": float(max_pos),
+                "bayes_edge": None,
+                "final_target_position": float(final_tp),
+                "volatility_annualized": None,
+                "cap_multiplier": None,
+                "posterior_scale": None,
+                "posterior_shrink": None,
+                "bucket_shrink": None,
+                "reasons": list(reasons),
+                "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
+                "learning_intent_successor_candidate_readonly_trace": (
+                    _learning_intent_candidate_readonly_trace_from_signal(sig)
+                ),
+                "learning_intent_independent_producer_shadow_trace": (
+                    _learning_intent_independent_shadow_trace_from_signal(sig)
+                ),
+                "behavior_source": "learning_intent_successor_v1",
+                "protected_fields_unchanged": [
+                    "orders",
+                    "positions",
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "training_label",
+                ],
+            }
+
+            row = dict(sig)
+            row["learning_intent_governed_apply_allowed"] = bool(guard.get("apply_allowed"))
+            row["learning_intent_governed_apply_guard_status"] = str(guard.get("status") or "")
+            if apply_req == "enforce" and candidate_target is not None and bool(guard.get("apply_allowed")):
+                row["target_position"] = float(final_tp)
+                row["trader_intended_target_position"] = float(final_tp)
+                row["trader_intended_target_position_semantic"] = "learning_intent_successor_local_intent"
+                row["trader_intended_target_position_role"] = "successor_local_intent_for_position_sizing"
+                row["learning_intent_behavior_source"] = "learning_intent_successor_v1"
+                if candidate_action:
+                    row["trader_local_action_intent"] = str(candidate_action)
+                    row["trader_local_action_intent_source"] = "learning_intent_successor_v1"
+            out_signals[s] = row
+
+        diag["per_symbol"] = per_symbol_out
+        if missing:
+            diag["status"] = "degraded"
+            diag["reason"] = "missing_learning_intent_successor_target"
+            diag["mode_effective"] = "learning_intent_successor_v1"
+            diag["apply_mode_effective"] = "shadow"
+            diag["degradation_events"] = [f"missing_learning_intent_successor_target:{s}" for s in missing]
+            return dict(signals), diag
+        diag["status"] = "success"
+        diag["reason"] = "ok"
+        diag["mode_effective"] = "learning_intent_successor_v1"
+        diag["apply_mode_effective"] = str(apply_req)
+        diag["cap_method"] = "learning_intent_successor_target_v1"
+        return out_signals, diag
 
     # --- bayes_kelly readiness (may degrade to kelly_cap_only) ---
     bayes_ready = False

@@ -11,8 +11,8 @@ import json
 from pathlib import Path
 
 import pandas as pd
-import zservices.sector.sector_feature_provider as sector_feature_provider_module
 
+import zservices.sector.sector_feature_provider as sector_feature_provider_module
 from zservices.sector.sector_feature_provider import (
     SectorFeatureProvider,
     load_sector_env_calibration_snapshot,
@@ -193,6 +193,28 @@ def test_sector_feature_provider_can_attach_range_features_to_stock_df(tmp_path:
     assert float(out.loc[pd.Timestamp("2026-02-27"), "concept_net_amount"]) == 50.0
     assert float(out.loc[pd.Timestamp("2026-02-28"), "concept_flow_balance_ratio"]) == 0.5
     assert float(out.loc[pd.Timestamp("2026-02-28"), "concept_net_amount_per_company"]) == 10.0
+
+
+def test_sector_summary_adds_resonance_shadow_fields_without_mutating_legacy_heat_level() -> None:
+    rows = []
+    for i, day in enumerate(pd.date_range("2026-02-01", periods=10, freq="D"), start=1):
+        pct_change = -1.0 if i == 10 else 1.0
+        rows.append({"ts_code": "885001.TI", "trade_date": day.strftime("%Y%m%d"), "pct_change": pct_change})
+        rows.append({"ts_code": "885002.TI", "trade_date": day.strftime("%Y%m%d"), "pct_change": pct_change})
+
+    out = sector_feature_provider_module._build_sector_summary_frame(
+        daily_df=pd.DataFrame(rows),
+        industry_moneyflow_df=None,
+        concept_moneyflow_df=None,
+    )
+
+    last_day = pd.Timestamp("2026-02-10")
+    assert "sector_heat_resonance_score" in out.columns
+    assert "sector_heat_resonance_level_code" in out.columns
+    assert "sector_heat_trend_phase_code" in out.columns
+    assert float(out.loc[last_day, "sector_heat_level_code"]) == -1.0
+    assert float(out.loc[last_day, "sector_heat_resonance_level_code"]) == 1.0
+    assert float(out.loc[last_day, "sector_heat_20d_signal"]) == 1.0
 
 
 def test_sector_feature_provider_reuses_cached_summary_and_stock_frames(tmp_path: Path, monkeypatch) -> None:

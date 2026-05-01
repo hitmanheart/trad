@@ -15,6 +15,9 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
+from share.utils.stock_selection_features_v2 import (
+    STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
+)
 
 DEFAULT_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
@@ -32,6 +35,17 @@ PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS: dict[str, str] = {
 }
 PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS: dict[str, tuple[str, ...]] = {
     "stable_opportunistic_label_delta": ("stable", "opportunistic"),
+}
+PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES: set[str] = {"shared_feature_set_delta"}
+FEATURE_SET_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
+    "v7_sector_resonance_candidate": {
+        "paired_control_role": "shared_feature_set_delta",
+        "feature_set_version": STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
+        "experiment_note": (
+            "V7-S2: candidate-only sector resonance feature set; paired-control compare only, "
+            "no registry adopt or formal model promotion by itself."
+        ),
+    },
 }
 
 
@@ -84,6 +98,47 @@ def _build_shared_label_domain_experiment_preset(
         else {},
         "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
         "experiment_note": str(experiment_note),
+    }
+
+
+def _resolve_feature_set_experiment(
+    *,
+    experiment_code: str,
+    manual_feature_set_version: str = "",
+) -> dict[str, Any]:
+    code = str(experiment_code or "").strip()
+    manual_version = str(manual_feature_set_version or "").strip()
+    if code:
+        preset = FEATURE_SET_EXPERIMENT_PRESETS.get(code)
+        if not isinstance(preset, dict):
+            raise ValueError(f"unknown_feature_set_experiment:{code}")
+        preset_version = str(preset.get("feature_set_version") or "").strip()
+        if manual_version and manual_version != preset_version:
+            raise ValueError("feature_set_experiment_conflicts_with_manual_feature_set_version")
+        return {
+            "experiment_code": code,
+            "experiment_kind": "candidate_feature_set",
+            "paired_control_role": str(preset.get("paired_control_role") or ""),
+            "feature_set_version": preset_version,
+            "experiment_note": str(preset.get("experiment_note") or ""),
+            "candidate_only": True,
+        }
+    if manual_version:
+        return {
+            "experiment_code": "",
+            "experiment_kind": "manual_feature_set_version",
+            "paired_control_role": "shared_feature_set_delta",
+            "feature_set_version": manual_version,
+            "experiment_note": "Manual feature_set_version override for paired-control compare only.",
+            "candidate_only": True,
+        }
+    return {
+        "experiment_code": "",
+        "experiment_kind": "",
+        "paired_control_role": "",
+        "feature_set_version": "",
+        "experiment_note": "",
+        "candidate_only": False,
     }
 
 
@@ -435,6 +490,7 @@ def _paired_control_supported_roles() -> set[str]:
         *PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS.keys(),
         *PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS.keys(),
         *PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES,
+        *PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES,
     }
 
 

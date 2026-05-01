@@ -14,14 +14,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date, datetime
-from pathlib import Path
-from typing import Any, Callable, Iterator
-
 import math
-from collections import deque
 import time
+from collections import deque
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -48,6 +47,21 @@ _R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
 _DAILY_SNAPSHOT_READ_RETRY_SLEEP_SECONDS = 0.15
 _DAILY_SNAPSHOT_READ_FAILURE_SAMPLE_LIMIT = 12
+_V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
+_SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    "sector_heat_persistence_3d",
+    "sector_heat_persistence_7d",
+    "sector_heat_persistence_10d",
+    "sector_heat_persistence_20d",
+    "sector_heat_3d_signal",
+    "sector_heat_5d_signal",
+    "sector_heat_7d_signal",
+    "sector_heat_10d_signal",
+    "sector_heat_20d_signal",
+    "sector_heat_resonance_score",
+    "sector_heat_resonance_level_code",
+    "sector_heat_trend_phase_code",
+)
 
 
 def _yyyymmdd_to_iso(yyyymmdd: str) -> str:
@@ -652,6 +666,35 @@ def _calc_features_from_state_v6(
     return feats
 
 
+def _calc_features_from_state_v7_sector_resonance_candidate(
+    *,
+    st: _SymbolState,
+    fund_row: dict[str, Any] | None,
+    industry_code: float | None,
+    margin_row: dict[str, Any] | None,
+    fina_row: dict[str, Any] | None,
+    sector_row: dict[str, Any] | None,
+    market_env_row: dict[str, Any] | None,
+    stock_behavior_row: dict[str, Any] | None,
+) -> dict[str, float] | None:
+    feats = _calc_features_from_state_v6(
+        st=st,
+        fund_row=fund_row,
+        industry_code=industry_code,
+        margin_row=margin_row,
+        fina_row=fina_row,
+        sector_row=sector_row,
+        market_env_row=market_env_row,
+        stock_behavior_row=stock_behavior_row,
+    )
+    if feats is None:
+        return None
+    sr = dict(sector_row or {})
+    for key in _SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES:
+        feats[key] = _safe_float(sr.get(key))
+    return feats
+
+
 def _calc_open_to_open_label(
     *,
     open_entry: float,
@@ -1164,10 +1207,17 @@ def build_ssot_ranker_datasets_shared_scan(
         "stock_selection_features_v4",
         "stock_selection_features_v5",
         "stock_selection_features_v6_sector_top3",
+        _V7_SECTOR_RESONANCE_CANDIDATE,
     }
-    want_v4 = feat_ver in {"stock_selection_features_v4", "stock_selection_features_v5", "stock_selection_features_v6_sector_top3"}
+    want_v4 = feat_ver in {
+        "stock_selection_features_v4",
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+        _V7_SECTOR_RESONANCE_CANDIDATE,
+    }
     want_v5 = feat_ver == "stock_selection_features_v5"
     want_v6 = feat_ver == "stock_selection_features_v6_sector_top3"
+    want_v7 = feat_ver == _V7_SECTOR_RESONANCE_CANDIDATE
 
     states: dict[str, _SymbolState] = {}
     groups_emitted_total = 0
@@ -1221,7 +1271,7 @@ def build_ssot_ranker_datasets_shared_scan(
             fina_provider = FinaIndicatorPitProvider()
         except Exception:
             fina_provider = None
-    if want_v5 or want_v6:
+    if want_v5 or want_v6 or want_v7:
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
             from zservices.market_env.daily_facts_runtime import (
@@ -1343,7 +1393,7 @@ def build_ssot_ranker_datasets_shared_scan(
         stock_behavior_map: dict[str, dict[str, Any]] = {}
         sector_summary_row: dict[str, Any] | None = sector_summary_row_by_date.get(str(as_of_date))
         sector_feature_map: dict[str, Any] = {}
-        if want_v5 or want_v6:
+        if want_v5 or want_v6 or want_v7:
             stage_started_at = time.perf_counter()
             try:
                 if sector_provider is not None:
@@ -1368,7 +1418,7 @@ def build_ssot_ranker_datasets_shared_scan(
             universe = universe[: int(max_symbols_per_day)]
             market_snapshot = market_snapshot.loc[universe]
 
-        if (want_v5 or want_v6) and sector_provider is not None and universe:
+        if (want_v5 or want_v6 or want_v7) and sector_provider is not None and universe:
             stage_started_at = time.perf_counter()
             try:
                 batch_getter = getattr(sector_provider, "get_stock_sector_features_map", None)
@@ -1409,7 +1459,7 @@ def build_ssot_ranker_datasets_shared_scan(
         stage_started_at = time.perf_counter()
         for row in df_day.itertuples(index=False):
             try:
-                sym = str(getattr(row, "symbol"))
+                sym = str(row.symbol)
             except Exception:
                 continue
             if not sym:
@@ -1426,15 +1476,15 @@ def build_ssot_ranker_datasets_shared_scan(
                 st.margin_buy_hist.append(float(mbuy) if math.isfinite(mbuy) else float("nan"))
 
             try:
-                o = float(getattr(row, "open"))
-                h = float(getattr(row, "high"))
-                l = float(getattr(row, "low"))
-                c = float(getattr(row, "close"))
-                v = float(getattr(row, "volume"))
+                o = float(row.open)
+                h = float(row.high)
+                lo = float(row.low)
+                c = float(row.close)
+                v = float(row.volume)
             except Exception:
                 o = float("nan")
                 h = float("nan")
-                l = float("nan")
+                lo = float("nan")
                 c = float("nan")
                 v = float("nan")
 
@@ -1447,7 +1497,7 @@ def build_ssot_ranker_datasets_shared_scan(
             except Exception:
                 st.high_hist.append(float("nan"))
             try:
-                st.low_hist.append(float(l))
+                st.low_hist.append(float(lo))
             except Exception:
                 st.low_hist.append(float("nan"))
 
@@ -1544,9 +1594,9 @@ def build_ssot_ranker_datasets_shared_scan(
                         current_sum=st.ret_sum_20,
                         current_sq_sum=st.ret_sq_sum_20,
                     )
-                    if math.isfinite(h) and math.isfinite(l):
+                    if math.isfinite(h) and math.isfinite(lo):
                         prev = float(st.prev_close)
-                        tr = max(abs(float(h - l)), abs(float(h - prev)), abs(float(l - prev)))
+                        tr = max(abs(float(h - lo)), abs(float(h - prev)), abs(float(lo - prev)))
                         if math.isfinite(tr):
                             st.tr_sum_20 = _append_roll_sum(st.tr_hist, x=float(tr), current_sum=st.tr_sum_20)
                 st.prev_close = float(c)
@@ -1555,14 +1605,47 @@ def build_ssot_ranker_datasets_shared_scan(
                     st.open_feature_hist.append(float(o))
                 if math.isfinite(h):
                     st.high_feature_hist.append(float(h))
-                if math.isfinite(l):
-                    st.low_feature_hist.append(float(l))
+                if math.isfinite(lo):
+                    st.low_feature_hist.append(float(lo))
             if math.isfinite(v):
                 st.vol_sum_60 = _append_roll_sum(st.vol_hist, x=float(v), current_sum=st.vol_sum_60)
                 if math.isfinite(c) and c > 0.0:
                     st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
 
-            if want_v6:
+            if want_v7:
+                fund_row = fund_map.get(sym)
+                industry = normalize_industry_name(industry_by_symbol.get(sym))
+                ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                margin_row = margin_map.get(sym)
+                fina_row = fina_map.get(sym)
+                sf = sector_feature_map.get(sym)
+                sector_row = {}
+                if sf is not None:
+                    sector_row.update(
+                        {
+                            "sector_pct_change": sf.sector_pct_change,
+                            "sector_turnover_rate": sf.sector_turnover_rate,
+                            "sector_count": sf.sector_count,
+                            "industry_net_amount": sf.industry_net_amount,
+                            "industry_flow_balance_ratio": sf.industry_flow_balance_ratio,
+                            "industry_net_amount_per_company": sf.industry_net_amount_per_company,
+                            "concept_net_amount": sf.concept_net_amount,
+                            "concept_flow_balance_ratio": sf.concept_flow_balance_ratio,
+                        }
+                    )
+                if isinstance(sector_summary_row, dict) and sector_summary_row:
+                    sector_row.update(sector_summary_row)
+                feats_today = _calc_features_from_state_v7_sector_resonance_candidate(
+                    st=st,
+                    fund_row=fund_row,
+                    industry_code=ind_code,
+                    margin_row=margin_row,
+                    fina_row=fina_row,
+                    sector_row=sector_row,
+                    market_env_row=market_env_row,
+                    stock_behavior_row=stock_behavior_map.get(sym),
+                )
+            elif want_v6:
                 fund_row = fund_map.get(sym)
                 industry = normalize_industry_name(industry_by_symbol.get(sym))
                 ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
@@ -1866,10 +1949,17 @@ def iter_ssot_cross_section_ranker_groups(
         "stock_selection_features_v4",
         "stock_selection_features_v5",
         "stock_selection_features_v6_sector_top3",
+        _V7_SECTOR_RESONANCE_CANDIDATE,
     }
-    want_v4 = feat_ver in {"stock_selection_features_v4", "stock_selection_features_v5", "stock_selection_features_v6_sector_top3"}
+    want_v4 = feat_ver in {
+        "stock_selection_features_v4",
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+        _V7_SECTOR_RESONANCE_CANDIDATE,
+    }
     want_v5 = feat_ver == "stock_selection_features_v5"
     want_v6 = feat_ver == "stock_selection_features_v6_sector_top3"
+    want_v7 = feat_ver == _V7_SECTOR_RESONANCE_CANDIDATE
 
     def _iter() -> Iterator[dict[str, Any]]:
         states: dict[str, _SymbolState] = {}
@@ -1921,7 +2011,7 @@ def iter_ssot_cross_section_ranker_groups(
                 fina_provider = FinaIndicatorPitProvider()
             except Exception:
                 fina_provider = None
-        if want_v5 or want_v6:
+        if want_v5 or want_v6 or want_v7:
             try:
                 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
                 from zservices.market_env.daily_facts_runtime import (
@@ -2029,7 +2119,7 @@ def iter_ssot_cross_section_ranker_groups(
 
             stock_behavior_map: dict[str, dict[str, Any]] = {}
             sector_summary_row: dict[str, Any] | None = None
-            if want_v5 or want_v6:
+            if want_v5 or want_v6 or want_v7:
                 try:
                     if sector_provider is not None:
                         sector_provider.warmup_day(as_of_yyyymmdd)
@@ -2082,7 +2172,7 @@ def iter_ssot_cross_section_ranker_groups(
             # Iterate symbols in this day snapshot (facts-only; no external calls).
             for row in df_day.itertuples(index=False):
                 try:
-                    sym = str(getattr(row, "symbol"))
+                    sym = str(row.symbol)
                 except Exception:
                     continue
                 if not sym:
@@ -2100,15 +2190,15 @@ def iter_ssot_cross_section_ranker_groups(
 
                 # Extract OHLCV. If schema drifts, treat as missing (facts-only).
                 try:
-                    o = float(getattr(row, "open"))
-                    h = float(getattr(row, "high"))
-                    l = float(getattr(row, "low"))
-                    c = float(getattr(row, "close"))
-                    v = float(getattr(row, "volume"))
+                    o = float(row.open)
+                    h = float(row.high)
+                    lo = float(row.low)
+                    c = float(row.close)
+                    v = float(row.volume)
                 except Exception:
                     o = float("nan")
                     h = float("nan")
-                    l = float("nan")
+                    lo = float("nan")
                     c = float("nan")
                     v = float("nan")
 
@@ -2124,7 +2214,7 @@ def iter_ssot_cross_section_ranker_groups(
                 except Exception:
                     st.high_hist.append(float("nan"))
                 try:
-                    st.low_hist.append(float(l))
+                    st.low_hist.append(float(lo))
                 except Exception:
                     st.low_hist.append(float("nan"))
 
@@ -2220,9 +2310,9 @@ def iter_ssot_cross_section_ranker_groups(
                             current_sum=st.ret_sum_20,
                             current_sq_sum=st.ret_sq_sum_20,
                         )
-                        if math.isfinite(h) and math.isfinite(l):
+                        if math.isfinite(h) and math.isfinite(lo):
                             prev = float(st.prev_close)
-                            tr = max(abs(float(h - l)), abs(float(h - prev)), abs(float(l - prev)))
+                            tr = max(abs(float(h - lo)), abs(float(h - prev)), abs(float(lo - prev)))
                             if math.isfinite(tr):
                                 st.tr_sum_20 = _append_roll_sum(st.tr_hist, x=float(tr), current_sum=st.tr_sum_20)
                     st.prev_close = float(c)
@@ -2231,15 +2321,48 @@ def iter_ssot_cross_section_ranker_groups(
                         st.open_feature_hist.append(float(o))
                     if math.isfinite(h):
                         st.high_feature_hist.append(float(h))
-                    if math.isfinite(l):
-                        st.low_feature_hist.append(float(l))
+                    if math.isfinite(lo):
+                        st.low_feature_hist.append(float(lo))
                 # volume can be 0 for suspended; keep it (features require 60d average, and we prefer facts-only).
                 if math.isfinite(v):
                     st.vol_sum_60 = _append_roll_sum(st.vol_hist, x=float(v), current_sum=st.vol_sum_60)
                     if math.isfinite(c) and c > 0.0:
                         st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
 
-                if want_v6:
+                if want_v7:
+                    fund_row = fund_map.get(sym)
+                    industry = normalize_industry_name(industry_by_symbol.get(sym))
+                    ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                    margin_row = margin_map.get(sym)
+                    fina_row = fina_map.get(sym)
+                    sf = sector_feature_map.get(sym)
+                    sector_row = {}
+                    if sf is not None:
+                        sector_row.update(
+                            {
+                                "sector_pct_change": sf.sector_pct_change,
+                                "sector_turnover_rate": sf.sector_turnover_rate,
+                                "sector_count": sf.sector_count,
+                                "industry_net_amount": sf.industry_net_amount,
+                                "industry_flow_balance_ratio": sf.industry_flow_balance_ratio,
+                                "industry_net_amount_per_company": sf.industry_net_amount_per_company,
+                                "concept_net_amount": sf.concept_net_amount,
+                                "concept_flow_balance_ratio": sf.concept_flow_balance_ratio,
+                            }
+                        )
+                    if isinstance(sector_summary_row, dict) and sector_summary_row:
+                        sector_row.update(sector_summary_row)
+                    feats_today = _calc_features_from_state_v7_sector_resonance_candidate(
+                        st=st,
+                        fund_row=fund_row,
+                        industry_code=ind_code,
+                        margin_row=margin_row,
+                        fina_row=fina_row,
+                        sector_row=sector_row,
+                        market_env_row=market_env_row,
+                        stock_behavior_row=stock_behavior_map.get(sym),
+                    )
+                elif want_v6:
                     fund_row = fund_map.get(sym)
                     industry = normalize_industry_name(industry_by_symbol.get(sym))
                     ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))

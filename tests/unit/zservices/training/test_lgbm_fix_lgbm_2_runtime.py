@@ -1480,6 +1480,121 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
     assert manifest["feature_scope_details_by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
 
 
+def test_train_lgbm_runtime_supports_explicit_v7_sector_resonance_candidate_feature_set(tmp_path, monkeypatch) -> None:
+    import zservices.data.stock_behavior_runtime as stock_behavior_runtime
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    monkeypatch.setattr(
+        runtime_mod,
+        "get_default_lgbm_ranker_label_spec",
+        lambda **kwargs: {
+            "label_version": "label_v7_stable",
+            "label_family": "quality_guard_v2",
+            "label_epsilon": 0.005,
+            "tail_risk_threshold": 0.08,
+            "industry_neutral_label": True,
+        },
+    )
+    monkeypatch.setattr(
+        stock_behavior_runtime,
+        "ensure_stock_behavior_range_ready",
+        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
+    )
+    monkeypatch.setattr(
+        dataset_service,
+        "evaluate_new_feature_coverage_gate",
+        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
+    )
+    build_calls: list[dict[str, object]] = []
+
+    def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
+        requests = list(kwargs["requests"])
+        cfg = requests[0].cfg
+        feature_cols = list(cfg.feature_cols)
+        build_calls.append(
+            {
+                "feature_set_version": str(cfg.feature_set_version),
+                "feature_cols": feature_cols,
+            }
+        )
+
+        def _group() -> np.ndarray:
+            arr = np.zeros((2, len(feature_cols)), dtype=float)
+            if "sector_heat_resonance_score" in feature_cols:
+                arr[:, feature_cols.index("sector_heat_resonance_score")] = [0.8, 0.2]
+            return arr
+
+        shared_parts = {
+            "stable": {
+                "parts_X": {"train": [_group(), _group()], "val": [_group()], "test": [_group()]},
+                "parts_y": {
+                    "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
+                    "val": [np.asarray([4, 1], dtype=int)],
+                    "test": [np.asarray([4, 1], dtype=int)],
+                },
+                "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+                "group_as_of_dates": {
+                    "train": ["2026-02-03", "2025-02-03"],
+                    "val": ["2026-03-03"],
+                    "test": ["2026-03-10"],
+                },
+                "future_return_parts": {
+                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": [], "60d": []},
+                    "val": {"5d": [np.asarray([0.10, 0.02])], "10d": [], "20d": [], "60d": []},
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": []},
+                },
+            }
+        }
+        shared_stats = {
+            "stable": {
+                "success": True,
+                "industry_code_map": {},
+                "config": {},
+                "future_return_diagnostics": {
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
+                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                },
+            }
+        }
+        return shared_parts, shared_stats
+
+    monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
+
+    res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_v7_sector_resonance_candidate",
+        trader_types=["stable"],
+        feature_set_version_override="stock_selection_features_v7_sector_resonance_candidate",
+    )
+
+    assert res["success"] is True
+    assert build_calls[0]["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
+    assert "sector_heat_resonance_score" in build_calls[0]["feature_cols"]
+    assert "sector_heat_trend_phase_code" in build_calls[0]["feature_cols"]
+    assert res["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
+    assert res["feature_contract_source"] == "candidate_v7_sector_resonance_preset"
+    manifest = json.loads(Path(str(res["manifest_path"])).read_text(encoding="utf-8"))
+    assert manifest["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
+    assert manifest["training_parameter_snapshot"]["feature_contract_source"] == "candidate_v7_sector_resonance_preset"
+    assert "sector_heat_resonance_score" in manifest["feature_cols"]
+
+
 def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_batch(tmp_path, monkeypatch) -> None:
     import zservices.data.stock_behavior_runtime as stock_behavior_runtime
     import zservices.training.lgbm_training_runtime as runtime_mod
@@ -1659,8 +1774,8 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
 def test_paired_control_shared_dataset_cache_reencodes_multi_horizon_label_without_rebuild(tmp_path, monkeypatch) -> None:
     import zservices.training.lgbm_training_runtime as runtime_mod
     from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
-        SSOTRankerDatasetConfig,
         SharedTraderDatasetRequest,
+        SSOTRankerDatasetConfig,
     )
 
     runtime_dir = tmp_path / "runtime_data"

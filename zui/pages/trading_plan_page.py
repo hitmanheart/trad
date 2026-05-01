@@ -247,6 +247,66 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
     return _impl(market_env=market_env)
 
 
+def _format_ratio_metric(value: Any) -> str:
+    try:
+        if value is None:
+            return "N/A"
+        return f"{float(value):.1%}"
+    except Exception:
+        return "N/A"
+
+
+def _load_market_breadth_crosscheck_for_display() -> dict[str, Any]:
+    for path in (
+        Path("runtime_data") / "trading_plan_brief_last.json",
+        Path("runtime_data") / "market_breadth_daily_last.json",
+    ):
+        payload = _try_read_json_dict(path)
+        if not isinstance(payload, dict):
+            continue
+        if path.name == "trading_plan_brief_last.json":
+            crosscheck = payload.get("market_breadth_crosscheck")
+            if isinstance(crosscheck, dict):
+                return dict(crosscheck)
+        raw_crosscheck = payload.get("market_state_crosscheck")
+        if isinstance(raw_crosscheck, dict):
+            return {
+                "status": str(raw_crosscheck.get("status") or payload.get("status") or ""),
+                "as_of_date": str(payload.get("as_of_date") or ""),
+                "breadth": payload.get("breadth"),
+                "health_state": str(payload.get("health_state") or ""),
+                "crosscheck_signal": str(raw_crosscheck.get("signal") or ""),
+                "risk_note": str(raw_crosscheck.get("risk_note") or ""),
+                "index_direction": str(raw_crosscheck.get("index_direction") or ""),
+                "sector_direction": str(raw_crosscheck.get("sector_direction") or ""),
+                "stock_direction": str(raw_crosscheck.get("stock_direction") or ""),
+                "no_behavior_change": bool(payload.get("no_behavior_change", True))
+                and bool(raw_crosscheck.get("no_behavior_change", True)),
+                "source_path": path.as_posix(),
+            }
+    return {}
+
+
+def _load_stable_env_shadow_summary_for_display() -> dict[str, Any]:
+    for path in (
+        Path("runtime_data") / "trading_plan_brief_last.json",
+        Path("runtime_data") / "weekly_governance_review_last.json",
+    ):
+        payload = _try_read_json_dict(path)
+        if not isinstance(payload, dict):
+            continue
+        if path.name == "trading_plan_brief_last.json":
+            summary = payload.get("stable_env_shadow_summary")
+        else:
+            results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+            summary = results.get("stable_env_shadow_summary")
+        if isinstance(summary, dict):
+            out = dict(summary)
+            out.setdefault("source_path", path.as_posix())
+            return out
+    return {}
+
+
 def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
     from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
         _trading_policy_display_from_diagnostics as _impl,
@@ -1334,6 +1394,46 @@ class TradingPlanPage(ZBasePage):
 
         if isinstance(market_env, dict) and market_env:
             _render_market_env_interpretation(market_env=market_env)
+
+        market_breadth_crosscheck = _load_market_breadth_crosscheck_for_display()
+        if market_breadth_crosscheck:
+            st.markdown("#### 市场广度三源确认（只读）")
+            b1, b2, b3 = st.columns(3)
+            with b1:
+                st.metric("三源信号", str(market_breadth_crosscheck.get("crosscheck_signal") or "N/A"))
+            with b2:
+                st.metric("个股上涨占比", _format_ratio_metric(market_breadth_crosscheck.get("breadth")))
+            with b3:
+                st.metric(
+                    "方向(index/sector/stock)",
+                    "/".join(
+                        [
+                            str(market_breadth_crosscheck.get("index_direction") or "-"),
+                            str(market_breadth_crosscheck.get("sector_direction") or "-"),
+                            str(market_breadth_crosscheck.get("stock_direction") or "-"),
+                        ]
+                    ),
+                )
+            risk_note = str(market_breadth_crosscheck.get("risk_note") or "").strip()
+            if risk_note:
+                st.caption(f"市场广度提醒：{risk_note}；只读展示，不改变订单、仓位、权重或 RL 输入。")
+
+        stable_env_shadow = _load_stable_env_shadow_summary_for_display()
+        if stable_env_shadow:
+            st.markdown("#### S3 稳定环境影子摘要（只读）")
+            s1, s2, s3 = st.columns(3)
+            sector_resonance = (
+                stable_env_shadow.get("sector_resonance")
+                if isinstance(stable_env_shadow.get("sector_resonance"), dict)
+                else {}
+            )
+            with s1:
+                st.metric("影子状态", str(stable_env_shadow.get("stable_env_shadow_hint") or "N/A"))
+            with s2:
+                st.metric("resonance", str(sector_resonance.get("sector_heat_resonance_level_code") or "N/A"))
+            with s3:
+                st.metric("no_behavior_change", str(stable_env_shadow.get("no_behavior_change", True)))
+            st.caption("说明：S3 只合并市场广度和板块共振给人工复盘看，不改变订单、仓位、权重、selector 或 RL 输入。")
 
         # 本地行情覆盖预检（用于解释“缺数据/短股/落后导致 fail-fast”）
         local_pf = full_plan.get("local_market_data_preflight", {})

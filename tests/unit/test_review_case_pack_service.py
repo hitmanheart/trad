@@ -129,6 +129,25 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
                         "multi_index_divergence_rate_mean": 0.13,
                     }
                 },
+                "market_breadth_crosscheck": {
+                    "status": "ready",
+                    "crosscheck_signal": "YELLOW",
+                    "risk_note": "two_sources_agree_one_source_diverges",
+                    "index_direction": "up",
+                    "sector_direction": "up",
+                    "stock_direction": "flat",
+                    "breadth": 0.527,
+                    "facts_only": True,
+                    "no_behavior_change": True,
+                },
+                "stable_env_shadow_summary": {
+                    "schema_version": "stable_env_shadow_summary_v1",
+                    "status": "ready",
+                    "stable_env_shadow_hint": "mixed_or_divergent",
+                    "facts_only": True,
+                    "no_behavior_change": True,
+                    "formal_consumers_changed": False,
+                },
             }
         },
     )
@@ -590,6 +609,13 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert current_market_env_governance["model_feature_count"] == 16
     assert current_market_env_governance["model_version_id"] == "market_env_demo_v5"
     assert current_market_env_governance["metrics"]["semantic_agreement_rate_mean"] == 0.31
+    market_breadth = current_market_env_governance["market_breadth_crosscheck"]
+    assert market_breadth["crosscheck_signal"] == "YELLOW"
+    assert market_breadth["stock_direction"] == "flat"
+    assert market_breadth["no_behavior_change"] is True
+    stable_shadow = current_market_env_governance["stable_env_shadow_summary"]
+    assert stable_shadow["schema_version"] == "stable_env_shadow_summary_v1"
+    assert stable_shadow["stable_env_shadow_hint"] == "mixed_or_divergent"
     held_assist = out["governance_summary"]["held_action_same_direction_assist"]
     assert held_assist["current_stage"] == "h1_formal_candidate"
     assert held_assist["eligible_traders"] == ["stable"]

@@ -2448,6 +2448,51 @@ class SystemOverviewPage(ZBasePage):
                 st.metric("window_end", window_end or "N/A")
             with p3:
                 st.metric("generated_at(UTC)", str(wgr.get("generated_at") or "N/A"))
+            wgr_results = wgr.get("results") if isinstance(wgr.get("results"), dict) else {}
+            market_breadth = (
+                wgr_results.get("market_breadth_crosscheck")
+                if isinstance(wgr_results.get("market_breadth_crosscheck"), dict)
+                else {}
+            )
+            if market_breadth:
+                b1, b2, b3 = st.columns(3)
+                with b1:
+                    st.metric("市场广度三源", str(market_breadth.get("crosscheck_signal") or "N/A"))
+                with b2:
+                    st.metric("个股上涨占比", _format_metric_float(market_breadth.get("breadth")))
+                with b3:
+                    st.metric(
+                        "方向(index/sector/stock)",
+                        "/".join(
+                            [
+                                str(market_breadth.get("index_direction") or "-"),
+                                str(market_breadth.get("sector_direction") or "-"),
+                                str(market_breadth.get("stock_direction") or "-"),
+                            ]
+                        ),
+                    )
+                risk_note = str(market_breadth.get("risk_note") or "").strip()
+                if risk_note:
+                    st.caption(f"市场广度提醒：{risk_note}；仅作周治理只读展示，不改变交易行为。")
+            stable_env_shadow = (
+                wgr_results.get("stable_env_shadow_summary")
+                if isinstance(wgr_results.get("stable_env_shadow_summary"), dict)
+                else {}
+            )
+            if stable_env_shadow:
+                sector_resonance = (
+                    stable_env_shadow.get("sector_resonance")
+                    if isinstance(stable_env_shadow.get("sector_resonance"), dict)
+                    else {}
+                )
+                s1, s2, s3 = st.columns(3)
+                with s1:
+                    st.metric("S3环境影子", str(stable_env_shadow.get("stable_env_shadow_hint") or "N/A"))
+                with s2:
+                    st.metric("板块resonance", str(sector_resonance.get("sector_heat_resonance_level_code") or "N/A"))
+                with s3:
+                    st.metric("行为改变", "否" if stable_env_shadow.get("no_behavior_change", True) else "需复核")
+                st.caption("S3 摘要仅合并市场广度与板块共振作为只读复盘线索，不改变交易行为。")
             arts = wgr.get("artifacts") if isinstance(wgr.get("artifacts"), dict) else {}
             if arts:
                 # Keep it compact: show a few key pointers.

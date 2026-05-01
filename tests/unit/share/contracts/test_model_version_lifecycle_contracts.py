@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from share.contracts.model_version_contracts import (
     get_held_action_rl_feedback_policy_contract,
-    get_style_fit_shadow_supervised_version_contract,
     get_rl_observation_schema_lifecycle,
     get_stock_selection_feature_set_lifecycle,
+    get_style_fit_shadow_supervised_version_contract,
     validate_held_action_rl_feedback_request,
 )
 
@@ -20,13 +20,22 @@ def test_stock_selection_feature_set_lifecycle_marks_v5_history_only_and_v6_form
         "feature_set_version": "stock_selection_features_v5",
         "lifecycle": "history_only",
         "history_only": True,
+        "is_candidate": False,
         "is_formal": False,
     }
     assert get_stock_selection_feature_set_lifecycle("stock_selection_features_v6_sector_top3") == {
         "feature_set_version": "stock_selection_features_v6_sector_top3",
         "lifecycle": "formal",
         "history_only": False,
+        "is_candidate": False,
         "is_formal": True,
+    }
+    assert get_stock_selection_feature_set_lifecycle("stock_selection_features_v7_sector_resonance_candidate") == {
+        "feature_set_version": "stock_selection_features_v7_sector_resonance_candidate",
+        "lifecycle": "candidate",
+        "history_only": False,
+        "is_candidate": True,
+        "is_formal": False,
     }
 
 

@@ -9,9 +9,13 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Literal
 
+from share.utils.stock_selection_features_v2 import (
+    SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
+    STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
+)
 
 SupplyMode = Literal["derived", "shared_scan", "on_the_fly"]
 OwnerLayer = Literal["range-level", "day-level", "symbol-level"]
@@ -40,6 +44,7 @@ class StockSelectionFeatureSupplySpec:
 
 
 _V6: str = "stock_selection_features_v6_sector_top3"
+_V7: str = STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE
 
 
 def _spec(
@@ -59,10 +64,11 @@ def _spec(
     deprecation_note: str = "",
     business_purpose: str = "",
     notes: tuple[str, ...] = (),
+    feature_set_version: str = _V6,
 ) -> StockSelectionFeatureSupplySpec:
     return StockSelectionFeatureSupplySpec(
         feature_name=feature_name,
-        feature_set_version=_V6,
+        feature_set_version=feature_set_version,
         supply_mode=supply_mode,
         owner_layer=owner_layer,
         source_provider=source_provider,
@@ -950,11 +956,36 @@ _LGBM_V6_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
     ),
 )
 
+_LGBM_V7_SECTOR_RESONANCE_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = tuple(
+    _spec(
+        feature_name=str(feature_name),
+        feature_set_version=_V7,
+        supply_mode="shared_scan",
+        owner_layer="range-level",
+        source_provider="sector_resonance_candidate_frame",
+        readiness_status="partial",
+        status="candidate",
+        enabled_by_default=False,
+        coverage_gate_required=False,
+        refresh_requirement="sector_resonance_shadow_summary_refresh_required",
+        consumers=("lgbm", "research"),
+        local_source_hint="zservices/sector/sector_feature_provider.py::build_global_sector_summary_feature_frame",
+        business_purpose="候选 S2 板块共振特征，用于 paired-control 验证是否减少指数热但个股不参与的误选。",
+        notes=("candidate_only", "no_formal_registry_adopt_without_paired_control"),
+    )
+    for feature_name in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES
+)
+
 
 def get_stock_selection_feature_supply_specs(
     *,
     feature_set_version: str = _V6,
 ) -> list[StockSelectionFeatureSupplySpec]:
+    if str(feature_set_version) == _V7:
+        return [
+            replace(spec, feature_set_version=_V7)
+            for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
+        ] + list(_LGBM_V7_SECTOR_RESONANCE_CANDIDATE_FEATURE_SUPPLY_SPECS)
     if str(feature_set_version) != _V6:
         return []
     return list(_LGBM_V6_FEATURE_SUPPLY_SPECS)

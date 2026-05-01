@@ -30,8 +30,10 @@ from tools.stock_selector_quality_repair_presets import (
     _TRADER_RESEARCH_LABEL_DOMAIN_PRIORITY_PRESETS,
     DEFAULT_TRADERS,
     FEATURE_SCOPE_EXPERIMENT_PRESETS,
+    FEATURE_SET_EXPERIMENT_PRESETS,
     PAIRED_CONTROL_BASELINE_ROLE,
     PAIRED_CONTROL_DELTA_ROLE_TARGETS,
+    PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES,
     PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS,
     PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS,
     PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES,
@@ -46,6 +48,7 @@ from tools.stock_selector_quality_repair_presets import (
     _paired_control_supported_roles,
     _paired_control_target_traders_for_role,
     _resolve_feature_scope_experiment,
+    _resolve_feature_set_experiment,
     _resolve_research_trader_label_domain_experiment,
     _resolve_shared_label_domain_experiment,
     _resolve_trader_label_domain_experiment,
@@ -164,6 +167,9 @@ def _build_experiment_accounting_change_items(
     effective_scope_delta_traders: list[str],
     feature_scope_experiment_code: str,
     feature_scope_experiment_note: str,
+    feature_set_experiment_code: str,
+    feature_set_version: str,
+    feature_set_experiment_note: str,
 ) -> list[dict[str, Any]]:
     change_items: list[dict[str, Any]] = []
     if label_experiment_code:
@@ -215,6 +221,15 @@ def _build_experiment_accounting_change_items(
                 "change_note": feature_scope_experiment_note,
             }
         )
+    if feature_set_version:
+        change_items.append(
+            {
+                "change_kind": "candidate_feature_set_experiment",
+                "change_code": feature_set_experiment_code or "manual_feature_set_version",
+                "feature_set_version": feature_set_version,
+                "change_note": feature_set_experiment_note,
+            }
+        )
     return change_items
 
 
@@ -222,6 +237,7 @@ def _build_experiment_accounting(
     *,
     resolved_label_domain: dict[str, Any],
     resolved_feature_scope_experiment: dict[str, Any],
+    resolved_feature_set_experiment: dict[str, Any],
     retrain_exclude_feature_groups: list[str] | None,
     retrain_exclude_features: list[str] | None,
     merged_feature_scope_spec: dict[str, Any] | None,
@@ -236,6 +252,10 @@ def _build_experiment_accounting(
     feature_scope_experiment_payload = dict(resolved_feature_scope_experiment or {})
     feature_scope_experiment_code = str(feature_scope_experiment_payload.get("experiment_code") or "").strip()
     feature_scope_experiment_note = str(feature_scope_experiment_payload.get("experiment_note") or "").strip()
+    feature_set_payload = dict(resolved_feature_set_experiment or {})
+    feature_set_experiment_code = str(feature_set_payload.get("experiment_code") or "").strip()
+    feature_set_version = str(feature_set_payload.get("feature_set_version") or "").strip()
+    feature_set_experiment_note = str(feature_set_payload.get("experiment_note") or "").strip()
 
     feature_groups = [str(x) for x in list(retrain_exclude_feature_groups or []) if str(x).strip()]
     feature_names = [str(x) for x in list(retrain_exclude_features or []) if str(x).strip()]
@@ -273,10 +293,13 @@ def _build_experiment_accounting(
         effective_scope_delta_traders=list(effective_scope_delta_traders),
         feature_scope_experiment_code=feature_scope_experiment_code,
         feature_scope_experiment_note=feature_scope_experiment_note,
+        feature_set_experiment_code=feature_set_experiment_code,
+        feature_set_version=feature_set_version,
+        feature_set_experiment_note=feature_set_experiment_note,
     )
 
     has_label_domain_delta = bool(label_experiment_code or label_overrides or sample_half_life is not None)
-    has_factor_domain_delta = bool(feature_groups or feature_names or effective_scope_delta_traders)
+    has_factor_domain_delta = bool(feature_groups or feature_names or effective_scope_delta_traders or feature_set_version)
     experiment_domain, accounting_note = _build_experiment_accounting_domain_note(
         has_label_domain_delta=has_label_domain_delta,
         has_factor_domain_delta=has_factor_domain_delta,
@@ -296,6 +319,9 @@ def _build_experiment_accounting(
         ),
         "evidence_strength": "research_only" if label_experiment_kind == "research_only_trader_label_domain" else "",
         "feature_scope_experiment": feature_scope_experiment_code,
+        "feature_set_experiment": feature_set_experiment_code,
+        "feature_set_version": feature_set_version,
+        "feature_set_experiment_note": feature_set_experiment_note,
         "sample_time_decay_half_life_days": int(sample_half_life) if sample_half_life is not None else None,
         "label_override_traders": sorted(label_overrides.keys()),
         "feature_delta_summary": {
@@ -390,7 +416,11 @@ def _resolve_paired_control_effective_scope_by_trader(
     normalized_traders: list[str],
     raw_by_trader: dict[str, dict[str, Any]],
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    if role == PAIRED_CONTROL_BASELINE_ROLE or role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES:
+    if (
+        role == PAIRED_CONTROL_BASELINE_ROLE
+        or role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES
+        or role in PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES
+    ):
         return _build_shared_scope_by_trader(normalized_traders), sorted(raw_by_trader.keys())
 
     if role in PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS or role in PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS:
@@ -1861,6 +1891,8 @@ def _factor_matrix_record_has_factor_or_label_delta(
     return any(
         [
             bool(str(experiment_accounting.get("feature_scope_experiment") or "").strip()),
+            bool(str(experiment_accounting.get("feature_set_experiment") or "").strip()),
+            bool(str(experiment_accounting.get("feature_set_version") or "").strip()),
             bool(str(experiment_accounting.get("label_domain_experiment") or "").strip()),
             bool(str(experiment_accounting.get("shared_label_domain_experiment") or "").strip()),
             bool(list(feature_delta_summary.get("effective_scope_delta_traders") or [])),
@@ -4185,6 +4217,7 @@ def _run_lgbm_retrain(
     label_spec_overrides_by_trader: dict[str, Any] | None = None,
     sample_time_decay_half_life_days: int | None = None,
     allow_experimental_research_label_families: bool = False,
+    feature_set_version: str = "",
     max_date_yyyymmdd_override: str | None = None,
 ) -> dict[str, Any]:
     from zservices.training.lgbm_training_runtime import (
@@ -4211,12 +4244,15 @@ def _run_lgbm_retrain(
             if int(sample_time_decay_half_life_days or 0) > 0
             else 84
         ),
+        feature_set_version_override=(str(feature_set_version or "").strip() or None),
     )
     return {
         "success": bool(out.get("success")),
         "error": str(out.get("error") or ""),
         "job_id": job_id,
         "manifest_path": str(out.get("manifest_path") or ""),
+        "feature_set_version": str(out.get("feature_set_version") or ""),
+        "feature_cols": list(out.get("feature_cols") or []),
         "training_profile_id": str(out.get("training_profile_id") or ""),
         "training_parameter_snapshot": dict(out.get("training_parameter_snapshot") or {}),
         "allow_experimental_research_label_families": bool(
@@ -4402,6 +4438,8 @@ def _resolve_selector_quality_repair_retrain_context(
     auto_adopt: bool,
     retrain_feature_scope_spec_by_trader: dict[str, Any] | None,
     retrain_feature_scope_experiment: str,
+    retrain_feature_set_experiment: str,
+    retrain_feature_set_version: str,
     retrain_label_spec_overrides_by_trader: dict[str, Any] | None,
     retrain_shared_label_domain_experiment: str,
     retrain_trader_label_domain_experiment: str,
@@ -4439,6 +4477,17 @@ def _resolve_selector_quality_repair_retrain_context(
             research_trader_label_domain_experiment=str(retrain_research_trader_label_domain_experiment or ""),
         )
     )
+    resolved_feature_set_experiment = _resolve_feature_set_experiment(
+        experiment_code=str(retrain_feature_set_experiment or ""),
+        manual_feature_set_version=str(retrain_feature_set_version or ""),
+    )
+    if str(resolved_feature_set_experiment.get("feature_set_version") or "").strip() and (
+        str(retrain_feature_scope_experiment or "").strip()
+        or shared_label_domain
+        or trader_label_domain
+        or research_trader_label_domain
+    ):
+        raise ValueError("feature_set_experiment_conflicts_with_feature_scope_or_label_experiment")
     resolved_label_domain = (
         resolved_research_trader_label_domain
         if research_trader_label_domain
@@ -4454,6 +4503,7 @@ def _resolve_selector_quality_repair_retrain_context(
     )
     resolved_paired_control_role = str(
         resolved_label_domain.get("paired_control_role")
+        or resolved_feature_set_experiment.get("paired_control_role")
         or resolved_feature_scope_experiment.get("paired_control_role")
         or retrain_paired_control_role
         or ""
@@ -4473,6 +4523,7 @@ def _resolve_selector_quality_repair_retrain_context(
     )
     return {
         "resolved_label_domain": resolved_label_domain,
+        "resolved_feature_set_experiment": resolved_feature_set_experiment,
         "resolved_feature_scope_experiment": resolved_feature_scope_experiment,
         "resolved_paired_control_role": resolved_paired_control_role,
         "merged_feature_scope_spec": merged_feature_scope_spec,
@@ -4499,6 +4550,7 @@ def _run_selector_quality_repair_execution(
     retrain_context: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
+    resolved_feature_set_experiment = dict(retrain_context.get("resolved_feature_set_experiment") or {})
     effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
     paired_control_plan = (
         dict(retrain_context.get("paired_control_plan") or {})
@@ -4516,6 +4568,7 @@ def _run_selector_quality_repair_execution(
         retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
         retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
         resolved_label_domain=resolved_label_domain,
+        resolved_feature_set_experiment=resolved_feature_set_experiment,
         effective_feature_scope_spec=effective_feature_scope_spec,
     )
     adopt_result = _run_selector_quality_repair_adopt_step(
@@ -4541,6 +4594,7 @@ def _run_selector_quality_repair_retrain_step(
     retrain_new_feature_coverage_gate_mode: str,
     retrain_max_date_yyyymmdd: str,
     resolved_label_domain: dict[str, Any],
+    resolved_feature_set_experiment: dict[str, Any],
     effective_feature_scope_spec: dict[str, Any],
 ) -> dict[str, Any] | None:
     if not bool(run_retrain):
@@ -4559,6 +4613,7 @@ def _run_selector_quality_repair_retrain_step(
         allow_experimental_research_label_families=bool(
             resolved_label_domain.get("allow_experimental_research_label_families", False)
         ),
+        feature_set_version=str((resolved_feature_set_experiment or {}).get("feature_set_version") or "").strip(),
         max_date_yyyymmdd_override=str(retrain_max_date_yyyymmdd or "").strip(),
     )
 
@@ -4635,6 +4690,7 @@ def _build_selector_quality_repair_report_inputs(
     retrain_context_parts: dict[str, Any],
 ) -> dict[str, Any]:
     resolved_label_domain = retrain_context_parts["resolved_label_domain"]
+    resolved_feature_set_experiment = retrain_context_parts["resolved_feature_set_experiment"]
     resolved_feature_scope_experiment = retrain_context_parts["resolved_feature_scope_experiment"]
     merged_feature_scope_spec = retrain_context_parts["merged_feature_scope_spec"]
     effective_feature_scope_spec = retrain_context_parts["effective_feature_scope_spec"]
@@ -4653,6 +4709,9 @@ def _build_selector_quality_repair_report_inputs(
         "retrain_feature_scope_spec_by_trader": dict(merged_feature_scope_spec or {}),
         "retrain_feature_scope_experiment": str(resolved_feature_scope_experiment.get("experiment_code") or ""),
         "retrain_feature_scope_experiment_note": str(resolved_feature_scope_experiment.get("experiment_note") or ""),
+        "retrain_feature_set_experiment": str(resolved_feature_set_experiment.get("experiment_code") or ""),
+        "retrain_feature_set_version": str(resolved_feature_set_experiment.get("feature_set_version") or ""),
+        "retrain_feature_set_experiment_note": str(resolved_feature_set_experiment.get("experiment_note") or ""),
         "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
         **_build_selector_report_label_domain_input_fields(resolved_label_domain=resolved_label_domain),
         "retrain_paired_control_run_id": str(retrain_paired_control_run_id or ""),
@@ -4668,6 +4727,9 @@ def _resolve_selector_quality_repair_retrain_context_parts(
 ) -> dict[str, Any]:
     return {
         "resolved_label_domain": dict(retrain_context.get("resolved_label_domain") or {}),
+        "resolved_feature_set_experiment": dict(
+            retrain_context.get("resolved_feature_set_experiment") or {}
+        ),
         "resolved_feature_scope_experiment": dict(
             retrain_context.get("resolved_feature_scope_experiment") or {}
         ),
@@ -4735,6 +4797,7 @@ def _build_selector_quality_repair_report_decision_context(
     group_candidates: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
     resolved_label_domain = retrain_context_parts["resolved_label_domain"]
+    resolved_feature_set_experiment = retrain_context_parts["resolved_feature_set_experiment"]
     resolved_feature_scope_experiment = retrain_context_parts["resolved_feature_scope_experiment"]
     resolved_paired_control_role = str(retrain_context_parts["resolved_paired_control_role"])
     merged_feature_scope_spec = retrain_context_parts["merged_feature_scope_spec"]
@@ -4767,6 +4830,7 @@ def _build_selector_quality_repair_report_decision_context(
         "experiment_accounting": _build_experiment_accounting(
             resolved_label_domain=dict(resolved_label_domain or {}),
             resolved_feature_scope_experiment=dict(resolved_feature_scope_experiment or {}),
+            resolved_feature_set_experiment=dict(resolved_feature_set_experiment or {}),
             retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
             retrain_exclude_features=list(retrain_exclude_features or []),
             merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
@@ -5282,6 +5346,8 @@ def run_stock_selector_quality_repair(
     retrain_exclude_features: list[str] | None = None,
     retrain_feature_scope_spec_by_trader: dict[str, Any] | None = None,
     retrain_feature_scope_experiment: str = "",
+    retrain_feature_set_experiment: str = "",
+    retrain_feature_set_version: str = "",
     retrain_label_spec_overrides_by_trader: dict[str, Any] | None = None,
     retrain_shared_label_domain_experiment: str = "",
     retrain_trader_label_domain_experiment: str = "",
@@ -5311,6 +5377,8 @@ def run_stock_selector_quality_repair(
         auto_adopt=bool(auto_adopt),
         retrain_feature_scope_spec_by_trader=retrain_feature_scope_spec_by_trader,
         retrain_feature_scope_experiment=str(retrain_feature_scope_experiment or ""),
+        retrain_feature_set_experiment=str(retrain_feature_set_experiment or ""),
+        retrain_feature_set_version=str(retrain_feature_set_version or ""),
         retrain_label_spec_overrides_by_trader=retrain_label_spec_overrides_by_trader,
         retrain_shared_label_domain_experiment=str(retrain_shared_label_domain_experiment or ""),
         retrain_trader_label_domain_experiment=str(retrain_trader_label_domain_experiment or ""),
@@ -5404,6 +5472,19 @@ def _build_parser() -> argparse.ArgumentParser:
         "--retrain-feature-scope-experiment",
         default="",
         help="可选：per-trader scope 正式实验预设，支持 fscope_s / fscope_t / fscope_o / fscope_e",
+    )
+    parser.add_argument(
+        "--retrain-feature-set-experiment",
+        default="",
+        help=(
+            "可选：候选特征集配对实验预设，当前支持 "
+            + " / ".join(sorted(FEATURE_SET_EXPERIMENT_PRESETS.keys()))
+        ),
+    )
+    parser.add_argument(
+        "--retrain-feature-set-version",
+        default="",
+        help="可选：手工指定候选 feature_set_version；仅用于 paired-control compare，不改正式默认。",
     )
     parser.add_argument(
         "--retrain-label-spec-overrides-by-trader-json",
@@ -5517,6 +5598,8 @@ def main() -> int:
         retrain_exclude_features=_split_csv(args.retrain_exclude_features, default=()),
         retrain_feature_scope_spec_by_trader=_load_json_text_or_path(args.retrain_feature_scope_by_trader_json),
         retrain_feature_scope_experiment=str(args.retrain_feature_scope_experiment or ""),
+        retrain_feature_set_experiment=str(args.retrain_feature_set_experiment or ""),
+        retrain_feature_set_version=str(args.retrain_feature_set_version or ""),
         retrain_label_spec_overrides_by_trader=_load_json_text_or_path(args.retrain_label_spec_overrides_by_trader_json),
         retrain_shared_label_domain_experiment=str(args.retrain_shared_label_domain_experiment or ""),
         retrain_trader_label_domain_experiment=str(args.retrain_trader_label_domain_experiment or ""),

@@ -128,6 +128,47 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
         },
     )
     _write_json(
+        tmp_path / "runtime_data" / "test" / "market_breadth_daily_last.json",
+        {
+            "status": "ready",
+            "as_of_date": as_of,
+            "source_trade_date": as_of,
+            "breadth": 0.527,
+            "down_breadth": 0.451,
+            "net_breadth": 0.076,
+            "health_state": "neutral",
+            "no_behavior_change": True,
+            "market_state_crosscheck": {
+                "status": "ready",
+                "signal": "YELLOW",
+                "risk_note": "two_sources_agree_one_source_diverges",
+                "index_direction": "up",
+                "sector_direction": "up",
+                "stock_direction": "flat",
+                "stock_breadth": 0.527,
+                "sector_breadth_ratio": 0.606,
+                "no_behavior_change": True,
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "test" / "sector_env_validation_last.json",
+        {
+            "status": "research_only",
+            "resonance_shadow_summary": {
+                "status": "ready",
+                "latest": {
+                    "sector_heat_resonance_score": 0.6,
+                    "sector_heat_resonance_level_code": 1.0,
+                    "sector_heat_trend_phase_code": 2.0,
+                },
+                "switch_counts": {"sector_heat_resonance_level_code": 3},
+                "no_behavior_change": True,
+                "formal_consumers_changed": False,
+            },
+        },
+    )
+    _write_json(
         tmp_path / "runtime_data" / "test" / "review" / "review_memory_last.json",
         {
             "status": "ok",
@@ -570,6 +611,21 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert out["posterior_evidence"]["trader_credibility_summary"]["by_trader"]["stable"]["credibility_bucket"] == "credible_positive"
     assert out["posterior_evidence"]["regime_conditional_credibility"]["regime_count"] == 1
     assert out["posterior_evidence"]["rebalance_evidence_thresholds"]["threshold_source"] == "edge_lcb_positive_v0"
+    market_crosscheck = out["market_breadth_crosscheck"]
+    assert market_crosscheck["status"] == "ready"
+    assert market_crosscheck["crosscheck_signal"] == "YELLOW"
+    assert market_crosscheck["index_direction"] == "up"
+    assert market_crosscheck["sector_direction"] == "up"
+    assert market_crosscheck["stock_direction"] == "flat"
+    assert market_crosscheck["no_behavior_change"] is True
+    assert "orders" in market_crosscheck["forbidden_uses"]
+    assert str(out["input_sources"]["market_breadth_daily"]).endswith("runtime_data/test/market_breadth_daily_last.json")
+    stable_shadow = out["stable_env_shadow_summary"]
+    assert stable_shadow["schema_version"] == "stable_env_shadow_summary_v1"
+    assert stable_shadow["stable_env_shadow_hint"] == "mixed_or_divergent"
+    assert stable_shadow["no_behavior_change"] is True
+    assert "orders" in stable_shadow["forbidden_uses"]
+    assert str(out["input_sources"]["sector_env_validation"]).endswith("runtime_data/test/sector_env_validation_last.json")
     repair_priority = out["upstream_selection_repair_priority_summary"]
     assert repair_priority["status"] == "ready"
     assert repair_priority["priority_rows"][0]["trader_type"] == "trend"
@@ -927,6 +983,51 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
         },
     )
     _write_json(
+        tmp_path / "runtime_data" / "test" / "market_breadth_daily_last.json",
+        {
+            "status": "ready",
+            "as_of_date": "2026-03-05",
+            "market_state_crosscheck": {"signal": "wrong_latest"},
+            "no_behavior_change": True,
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "test" / "market_breadth_daily_history" / f"{as_of}_demo_market_breadth_daily.json",
+        {
+            "status": "ready",
+            "as_of_date": as_of,
+            "source_trade_date": as_of,
+            "breadth": 0.41,
+            "health_state": "weak",
+            "no_behavior_change": True,
+            "market_state_crosscheck": {
+                "status": "ready",
+                "signal": "RED",
+                "risk_note": "index_up_but_sector_and_stock_down",
+                "index_direction": "up",
+                "sector_direction": "down",
+                "stock_direction": "down",
+                "no_behavior_change": True,
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "test" / "sector_env_validation_history" / f"{as_of}_demo_sector_env_validation.json",
+        {
+            "status": "research_only",
+            "resonance_shadow_summary": {
+                "status": "ready",
+                "latest": {
+                    "sector_heat_resonance_score": -0.7,
+                    "sector_heat_resonance_level_code": -1.0,
+                    "sector_heat_trend_phase_code": -1.0,
+                },
+                "switch_counts": {"sector_heat_resonance_level_code": 2},
+                "no_behavior_change": True,
+            },
+        },
+    )
+    _write_json(
         tmp_path / "runtime_data" / "test" / "review" / "review_memory_last.json",
         {
             "status": "ok",
@@ -953,9 +1054,13 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
 
     assert out["regime_similarity_hint"]["top_similar_days"][0]["market_environment"] == "history_match"
+    assert out["market_breadth_crosscheck"]["crosscheck_signal"] == "RED"
+    assert out["market_breadth_crosscheck"]["health_state"] == "weak"
+    assert out["stable_env_shadow_summary"]["stable_env_shadow_hint"] == "risk_off_confirmed"
     assert out["active_experience_warnings"][0]["code"] == "history_match"
     assert out["active_experience_warnings"][0]["responsibility_layer"] == "cognitive_review"
     assert "market_env_regime_similarity_history" in str(out["input_sources"]["market_env_regime_similarity"])
+    assert "market_breadth_daily_history" in str(out["input_sources"]["market_breadth_daily"])
     assert "review_memory_history" in str(out["input_sources"]["review_memory_last"])
 
 

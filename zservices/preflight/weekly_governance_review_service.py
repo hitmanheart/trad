@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.governance.alerting.alert_ssot import write_alert_fact
+from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
 from zservices.trading.position_sizing_mode_governance_contract import (
     get_position_sizing_mode_governance_contract,
 )
@@ -52,6 +53,78 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except Exception:
         return None
+
+
+def _load_market_breadth_daily_snapshot(*, window_end: str) -> tuple[dict[str, Any] | None, str | None]:
+    if str(window_end or "").strip():
+        hist_dir = RUNTIME_DIR / "market_breadth_daily_history"
+        if hist_dir.exists():
+            history_files: list[Path] = []
+            for pattern in (f"{str(window_end)}__*.json", f"{str(window_end)}_*.json"):
+                history_files.extend(sorted(hist_dir.glob(pattern)))
+            if history_files:
+                chosen = sorted(history_files)[-1]
+                payload = _try_read_json(chosen)
+                if isinstance(payload, dict):
+                    return payload, str(chosen).replace("\\", "/")
+
+    latest = RUNTIME_DIR / "market_breadth_daily_last.json"
+    payload = _try_read_json(latest)
+    if isinstance(payload, dict):
+        return payload, str(latest).replace("\\", "/")
+    return None, None
+
+
+def _build_market_breadth_crosscheck_summary(
+    *,
+    market_breadth: dict[str, Any] | None,
+    source_path: str | None,
+) -> dict[str, Any]:
+    if not isinstance(market_breadth, dict):
+        return {
+            "status": "missing",
+            "reason": "market_breadth_daily_missing",
+            "source_path": None,
+            "facts_only": True,
+            "no_behavior_change": True,
+            "usage_boundary": "weekly_governance_review_readonly_display_only",
+        }
+
+    crosscheck = (
+        market_breadth.get("market_state_crosscheck")
+        if isinstance(market_breadth.get("market_state_crosscheck"), dict)
+        else {}
+    )
+    return {
+        "status": str(crosscheck.get("status") or market_breadth.get("status") or ""),
+        "reason": str(market_breadth.get("reason") or ""),
+        "as_of_date": str(market_breadth.get("as_of_date") or ""),
+        "source_trade_date": str(market_breadth.get("source_trade_date") or ""),
+        "source_path": str(source_path or ""),
+        "breadth": market_breadth.get("breadth"),
+        "down_breadth": market_breadth.get("down_breadth"),
+        "net_breadth": market_breadth.get("net_breadth"),
+        "health_state": str(market_breadth.get("health_state") or ""),
+        "crosscheck_signal": str(crosscheck.get("signal") or ""),
+        "risk_note": str(crosscheck.get("risk_note") or ""),
+        "index_direction": str(crosscheck.get("index_direction") or ""),
+        "sector_direction": str(crosscheck.get("sector_direction") or ""),
+        "stock_direction": str(crosscheck.get("stock_direction") or ""),
+        "stock_breadth": crosscheck.get("stock_breadth"),
+        "sector_breadth_ratio": crosscheck.get("sector_breadth_ratio"),
+        "facts_only": True,
+        "no_behavior_change": bool(market_breadth.get("no_behavior_change", True))
+        and bool(crosscheck.get("no_behavior_change", True)),
+        "usage_boundary": "weekly_governance_review_readonly_display_only",
+        "forbidden_uses": [
+            "orders",
+            "positions",
+            "cap_factor",
+            "arbitration_weights",
+            "selector_registry",
+            "rl_reward_observation_action_label_serving",
+        ],
+    }
 
 
 def _safe_mean(xs: list[float]) -> float | None:
@@ -698,6 +771,7 @@ def generate_weekly_governance_review_report(
         out["results"]["sector_env_validation"] = {
             "status": str(sector_env_validation.get("status") or ""),
             "summary": dict(sector_env_validation.get("summary") or {}),
+            "resonance_shadow_summary": dict(sector_env_validation.get("resonance_shadow_summary") or {}),
             "recommendations": list(sector_env_validation.get("recommendations") or [])[:3],
             "facts_only": True,
         }
@@ -764,6 +838,42 @@ def generate_weekly_governance_review_report(
     except Exception as exc:
         out["status"] = "partial_error"
         out["results"]["trading_policy_tuning_report"] = {"status": "error", "error": str(exc)}
+
+    # 4.1) 市场广度三源交叉摘要（facts-only；只读展示，不参与门禁/调仓）
+    try:
+        market_breadth, market_breadth_path = _load_market_breadth_daily_snapshot(window_end=window_end)
+        out["results"]["market_breadth_crosscheck"] = _build_market_breadth_crosscheck_summary(
+            market_breadth=market_breadth,
+            source_path=market_breadth_path,
+        )
+        if market_breadth_path:
+            out["artifacts"]["market_breadth_daily"] = str(market_breadth_path).replace("\\", "/")
+        sector_env = out["results"].get("sector_env_validation")
+        sector_resonance = (
+            sector_env.get("resonance_shadow_summary")
+            if isinstance(sector_env, dict) and isinstance(sector_env.get("resonance_shadow_summary"), dict)
+            else {}
+        )
+        out["results"]["stable_env_shadow_summary"] = build_stable_env_shadow_summary(
+            market_breadth_crosscheck=out["results"].get("market_breadth_crosscheck"),
+            sector_resonance_shadow=sector_resonance,
+            market_breadth_source_path=market_breadth_path,
+            sector_resonance_source_path=out["artifacts"].get("sector_env_validation_last"),
+        )
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["market_breadth_crosscheck"] = {
+            "status": "error",
+            "error": str(exc),
+            "facts_only": True,
+            "no_behavior_change": True,
+        }
+        out["results"]["stable_env_shadow_summary"] = {
+            "status": "error",
+            "error": str(exc),
+            "facts_only": True,
+            "no_behavior_change": True,
+        }
 
     # 5) Team/default 权重策略对照摘要（A4；facts-only）
     #

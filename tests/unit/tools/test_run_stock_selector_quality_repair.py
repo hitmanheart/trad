@@ -2768,6 +2768,53 @@ def test_run_stock_selector_quality_repair_applies_feature_scope_experiment_pres
     assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
 
 
+def test_run_stock_selector_quality_repair_applies_feature_set_experiment_preset(tmp_path: Path, monkeypatch) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+    _write_paired_control_baseline_record(runtime_dir, paired_control_run_id="pair_demo_v7_s2_001")
+
+    captured: dict[str, object] = {}
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__v7_s2",
+            paired_control_run_id="pair_demo_v7_s2_001",
+            paired_control_role="shared_feature_set_delta",
+            feature_set_version="stock_selection_features_v7_sector_resonance_candidate",
+            feature_cols=["return_5d", "sector_heat_resonance_score"],
+        )
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-15",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_feature_set_experiment="v7_sector_resonance_candidate",
+        retrain_paired_control_run_id="pair_demo_v7_s2_001",
+    )
+
+    assert captured["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
+    assert captured["feature_scope_spec_by_trader"]["paired_control_role"] == "shared_feature_set_delta"
+    assert out["inputs"]["retrain_feature_set_experiment"] == "v7_sector_resonance_candidate"
+    assert out["inputs"]["retrain_feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
+    assert out["inputs"]["retrain_paired_control_role"] == "shared_feature_set_delta"
+    assert out["experiment_accounting"]["experiment_domain"] == "factor_domain"
+    assert out["experiment_accounting"]["feature_set_experiment"] == "v7_sector_resonance_candidate"
+    assert out["experiment_accounting"]["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
+    assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
+
+
 def test_run_stock_selector_quality_repair_blocks_mixing_feature_scope_and_label_presets(tmp_path: Path) -> None:
     import pytest
 

@@ -30,11 +30,34 @@ class _FakeProviderProxyWindow:
         concentration = pd.Series([0.15 + (i % 5) * 0.04 for i in range(len(index))], index=index)
         money_ind = pd.Series([(-0.3 + (i % 9) * 0.08) for i in range(len(index))], index=index)
         money_cnt = pd.Series([(-0.25 + (i % 10) * 0.07) for i in range(len(index))], index=index)
+        persistence_3d = strength.rolling(3, min_periods=1).mean()
+        persistence_5d = strength.rolling(5, min_periods=1).mean()
+        persistence_7d = strength.rolling(7, min_periods=3).mean().fillna(0.0)
+        persistence_10d = strength.rolling(10, min_periods=5).mean().fillna(0.0)
+        persistence_20d = strength.rolling(20, min_periods=10).mean().fillna(0.0)
+        signal_3d = persistence_3d.map(lambda x: 1.0 if x >= 0.2 else (-1.0 if x <= -0.2 else 0.0))
+        signal_5d = persistence_5d.map(lambda x: 1.0 if x >= 0.2 else (-1.0 if x <= -0.2 else 0.0))
+        signal_7d = persistence_7d.map(lambda x: 1.0 if x >= 0.2 else (-1.0 if x <= -0.2 else 0.0))
+        signal_10d = persistence_10d.map(lambda x: 1.0 if x >= 0.2 else (-1.0 if x <= -0.2 else 0.0))
+        signal_20d = persistence_20d.map(lambda x: 1.0 if x >= 0.2 else (-1.0 if x <= -0.2 else 0.0))
+        resonance_score = 0.10 * signal_3d + 0.20 * signal_5d + 0.20 * signal_7d + 0.25 * signal_10d + 0.25 * signal_20d
         return pd.DataFrame(
             {
                 "sector_heat_level_code": strength.map(lambda x: 1.0 if x > 0.15 else (-1.0 if x < -0.15 else 0.0)),
                 "sector_heat_strength": strength,
-                "sector_heat_persistence": strength.rolling(5, min_periods=1).mean(),
+                "sector_heat_persistence": persistence_5d,
+                "sector_heat_persistence_3d": persistence_3d,
+                "sector_heat_persistence_7d": persistence_7d,
+                "sector_heat_persistence_10d": persistence_10d,
+                "sector_heat_persistence_20d": persistence_20d,
+                "sector_heat_3d_signal": signal_3d,
+                "sector_heat_5d_signal": signal_5d,
+                "sector_heat_7d_signal": signal_7d,
+                "sector_heat_10d_signal": signal_10d,
+                "sector_heat_20d_signal": signal_20d,
+                "sector_heat_resonance_score": resonance_score,
+                "sector_heat_resonance_level_code": resonance_score.map(lambda x: 1.0 if x >= 0.4 else (-1.0 if x <= -0.4 else 0.0)),
+                "sector_heat_trend_phase_code": pd.Series([0.0] * len(index), index=index),
                 "sector_breadth_ratio": breadth.clip(0.0, 1.0),
                 "sector_concentration_hhi": concentration.clip(0.0, 1.0),
                 "industry_moneyflow_strength": money_ind.clip(-1.0, 1.0),
@@ -87,6 +110,10 @@ def test_sector_env_validation_marks_proxy_window_as_research_only(monkeypatch) 
     assert summary.get("claim_boundary") == "research_only_member_snapshot_proxy"
     assert isinstance(out.get("feature_checks"), dict)
     assert "sector_heat_strength" in out["feature_checks"]
+    resonance = out.get("resonance_shadow_summary") or {}
+    assert resonance.get("status") == "ready"
+    assert resonance.get("no_behavior_change") is True
+    assert "rl_observation_input" in resonance.get("must_not_read_as")
 
 
 def test_sector_env_validation_can_mark_ready_when_boundary_is_clean(monkeypatch) -> None:
@@ -116,3 +143,6 @@ def test_sector_env_validation_can_mark_ready_when_boundary_is_clean(monkeypatch
     assert summary.get("governed_reference_candidate_rows") >= 100
     assert summary.get("ready_for_governed_reference") is True
     assert summary.get("claim_boundary") == "governed_reference_ready"
+    resonance = out.get("resonance_shadow_summary") or {}
+    assert resonance.get("formal_consumers_changed") is False
+    assert "sector_heat_resonance_level_code" in resonance.get("switch_counts")

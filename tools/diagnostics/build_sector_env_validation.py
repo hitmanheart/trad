@@ -23,6 +23,9 @@ from zservices.sector.sector_validation_service import (
 def _short(payload: dict[str, Any]) -> dict[str, Any]:
     summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
     feature_checks = payload.get("feature_checks") if isinstance(payload.get("feature_checks"), dict) else {}
+    resonance_shadow_summary = (
+        payload.get("resonance_shadow_summary") if isinstance(payload.get("resonance_shadow_summary"), dict) else {}
+    )
     top_features = []
     for name, item in feature_checks.items():
         if not isinstance(item, dict):
@@ -54,6 +57,13 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
             "governed_reference_candidate_rows": summary.get("governed_reference_candidate_rows"),
             "historical_member_backfill_feasible": summary.get("historical_member_backfill_feasible"),
             "observed_feature_count": summary.get("observed_feature_count"),
+        },
+        "resonance_shadow_summary": {
+            "status": resonance_shadow_summary.get("status"),
+            "switch_counts": resonance_shadow_summary.get("switch_counts"),
+            "latest": resonance_shadow_summary.get("latest"),
+            "no_behavior_change": resonance_shadow_summary.get("no_behavior_change"),
+            "formal_consumers_changed": resonance_shadow_summary.get("formal_consumers_changed"),
         },
         "top_feature_checks": top_features[:3],
         "recommendations": payload.get("recommendations"),

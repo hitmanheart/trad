@@ -870,6 +870,190 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
     assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9
 
 
+def test_position_sizing_learning_intent_successor_enforce_uses_candidate_target_and_keeps_legacy_fields() -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.20,
+            "trader_intended_target_position": 0.20,
+            "trader_local_action_intent": "increase",
+            "team_score": 1.0,
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "release_allowed_now": False,
+                "used_for_behavior": False,
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.17,
+                    "local_urgency_before_rebalance_scheduler": 0.64,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        },
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+    )
+
+    assert diag["status"] == "success"
+    assert diag["mode_effective"] == "learning_intent_successor_v1"
+    assert diag["apply_mode_effective"] == "enforce"
+    assert abs(out["AAA"]["target_position"] - 0.17) < 1e-9
+    assert abs(out["AAA"]["trader_intended_target_position"] - 0.17) < 1e-9
+    assert out["AAA"]["trader_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
+    assert out["AAA"]["trader_local_action_intent_source"] == "learning_intent_successor_v1"
+    row = diag["per_symbol"]["AAA"]
+    assert row["behavior_source"] == "learning_intent_successor_v1"
+    assert row["learning_intent_successor_target_position"] == 0.17
+    assert row["learning_intent_governed_apply_guard"]["status"] == "passed"
+    assert row["learning_intent_governed_apply_guard"]["max_single_target_delta"] == 0.035
+    assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
+    assert "reward" in row["protected_fields_unchanged"]
+
+
+def test_position_sizing_learning_intent_successor_guard_blocks_large_target_delta() -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.20,
+            "trader_intended_target_position": 0.20,
+            "team_score": 1.0,
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.31,
+                    "local_urgency_before_rebalance_scheduler": 0.90,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        },
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.40),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+    )
+
+    row = diag["per_symbol"]["AAA"]
+    guard = row["learning_intent_governed_apply_guard"]
+    assert guard["status"] == "blocked"
+    assert guard["apply_allowed"] is False
+    assert "single_target_delta_exceeds_guard" in guard["blocked_reasons"]
+    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
+    assert out["AAA"]["learning_intent_governed_apply_allowed"] is False
+    assert out["AAA"]["learning_intent_governed_apply_guard_status"] == "blocked"
+    assert "learning_intent_behavior_source" not in out["AAA"]
+
+
+def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_urgency() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        apply_rebalance_scheduler,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.16,
+            "trader_intended_target_position": 0.16,
+            "urgency": 0.8,
+            "policy_entry_score": 0.1,
+            "team_score": 1.0,
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "release_allowed_now": False,
+                "used_for_behavior": False,
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.16,
+                    "local_urgency_before_rebalance_scheduler": 0.64,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        },
+    }
+    out, diag = apply_rebalance_scheduler(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+
+    assert diag["status"] == "success"
+    assert diag["mode_effective"] == "learning_intent_successor_v1"
+    assert diag["apply_mode_effective"] == "enforce"
+    assert diag["per_symbol"]["AAA"]["urgency_source"] == "learning_intent_successor_v1"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "learning_intent_successor_v1"
+    assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.16) < 1e-9
+    assert abs(out["AAA"]["target_position"] - 0.0512) < 1e-9
+    assert abs(out["AAA"]["urgency"] - 0.64) < 1e-9
+    assert out["AAA"]["urgency_source"] == "learning_intent_successor_v1"
+    assert out["AAA"]["trader_local_action_intent_source"] == "learning_intent_successor_v1"
+
+
+def test_rebalance_scheduler_learning_intent_successor_respects_position_sizing_guard_block() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        apply_rebalance_scheduler,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.20,
+            "trader_intended_target_position": 0.20,
+            "urgency": 0.8,
+            "team_score": 1.0,
+            "learning_intent_governed_apply_allowed": False,
+            "learning_intent_governed_apply_guard_status": "blocked",
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.31,
+                    "local_urgency_before_rebalance_scheduler": 0.90,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        },
+    }
+
+    out, diag = apply_rebalance_scheduler(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+
+    assert diag["status"] == "degraded"
+    assert diag["reason"] == "learning_intent_governed_apply_guard_blocked"
+    assert diag["apply_mode_effective"] == "shadow"
+    assert out == signals
+
+
 def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         build_learning_intent_independent_producer_shadow_sample,

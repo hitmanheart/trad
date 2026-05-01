@@ -34,6 +34,8 @@ MARKET_ENV_DAILY_FACTS_LAST_PATH = RUNTIME_DIR / "market_env_daily_facts_last.js
 MARKET_ENV_VALIDATION_LAST_PATH = RUNTIME_DIR / "market_env_validation_last.json"
 MARKET_ENV_VALIDATION_HISTORY_DIR = RUNTIME_DIR / "market_env_validation_history"
 MARKET_ENV_VALIDATION_SCHEMA_VERSION = "market_env_validation_v1"
+MARKET_BREADTH_DAILY_LAST_PATH = RUNTIME_DIR / "market_breadth_daily_last.json"
+MARKET_BREADTH_DAILY_HISTORY_DIR = RUNTIME_DIR / "market_breadth_daily_history"
 FEATURE_SOURCE_VERSION = "market_env_daily_facts_model_features_v1"
 
 _UP_ENVS = {"bull_market", "trend_up"}
@@ -126,6 +128,72 @@ def _normalize_trend_sign(env_label: str, trend_direction: Any) -> int:
 def _load_pointer_payload(pointer_path: Path = MARKET_ENV_DAILY_FACTS_LAST_PATH) -> dict[str, Any]:
     payload = _load_json(pointer_path)
     return payload if isinstance(payload, dict) else {}
+
+
+def _load_market_breadth_daily_snapshot(*, as_of_date: str) -> tuple[dict[str, Any] | None, str | None]:
+    day = str(as_of_date or "").strip()
+    if day and MARKET_BREADTH_DAILY_HISTORY_DIR.exists():
+        history_files: list[Path] = []
+        for pattern in (f"{day}__*.json", f"{day}_*.json"):
+            history_files.extend(sorted(MARKET_BREADTH_DAILY_HISTORY_DIR.glob(pattern)))
+        if history_files:
+            chosen = sorted(history_files)[-1]
+            payload = _load_json(chosen)
+            if isinstance(payload, dict):
+                return payload, str(chosen).replace("\\", "/")
+
+    payload = _load_json(MARKET_BREADTH_DAILY_LAST_PATH)
+    if isinstance(payload, dict):
+        return payload, str(MARKET_BREADTH_DAILY_LAST_PATH).replace("\\", "/")
+    return None, None
+
+
+def _build_market_breadth_confirmation(
+    *,
+    market_breadth: dict[str, Any] | None,
+    source_path: str | None,
+) -> dict[str, Any]:
+    if not isinstance(market_breadth, dict):
+        return {
+            "status": "missing",
+            "reason": "market_breadth_daily_missing",
+            "facts_only": True,
+            "no_behavior_change": True,
+            "usage_boundary": "market_env_validation_readonly_confirmation_only",
+        }
+    crosscheck = (
+        market_breadth.get("market_state_crosscheck")
+        if isinstance(market_breadth.get("market_state_crosscheck"), dict)
+        else {}
+    )
+    signal = str(crosscheck.get("signal") or "")
+    risk_note = str(crosscheck.get("risk_note") or "")
+    return {
+        "status": str(crosscheck.get("status") or market_breadth.get("status") or ""),
+        "as_of_date": str(market_breadth.get("as_of_date") or ""),
+        "source_trade_date": str(market_breadth.get("source_trade_date") or ""),
+        "source_path": str(source_path or ""),
+        "breadth": market_breadth.get("breadth"),
+        "health_state": str(market_breadth.get("health_state") or ""),
+        "crosscheck_signal": signal,
+        "risk_note": risk_note,
+        "index_direction": str(crosscheck.get("index_direction") or ""),
+        "sector_direction": str(crosscheck.get("sector_direction") or ""),
+        "stock_direction": str(crosscheck.get("stock_direction") or ""),
+        "market_env_direction_confirmed": signal in {"GREEN", "DOWN"},
+        "market_env_direction_warning": signal in {"YELLOW", "RED", "DIVERGENT"},
+        "facts_only": True,
+        "no_behavior_change": bool(market_breadth.get("no_behavior_change", True))
+        and bool(crosscheck.get("no_behavior_change", True)),
+        "usage_boundary": "market_env_validation_readonly_confirmation_only",
+        "must_not_read_as": [
+            "market_env_model_feature",
+            "market_env_active_pointer_change",
+            "rl_observation_input",
+            "trading_plan_cap_factor",
+            "order_or_position_gate",
+        ],
+    }
 
 
 def _resolve_scaler_source(model_version_id: str) -> str:
@@ -1069,6 +1137,19 @@ def generate_market_env_validation_report(
         "multi_index_divergence_rate_mean": _safe_float(multi_index_divergence.get("daily_divergence_rate_mean")),
         "error_count": int(len(errors)),
     }
+    market_breadth, market_breadth_path = _load_market_breadth_daily_snapshot(
+        as_of_date=str(report["summary"].get("as_of_date_max") or "")
+    )
+    market_breadth_confirmation = _build_market_breadth_confirmation(
+        market_breadth=market_breadth,
+        source_path=market_breadth_path,
+    )
+    report["market_breadth_confirmation"] = market_breadth_confirmation
+    report["summary"]["market_breadth_crosscheck_signal"] = market_breadth_confirmation.get("crosscheck_signal")
+    report["summary"]["market_breadth_health_state"] = market_breadth_confirmation.get("health_state")
+    report["summary"]["market_breadth_direction_warning"] = market_breadth_confirmation.get(
+        "market_env_direction_warning"
+    )
     report["recommendations"] = _build_recommendations(by_index_symbol, multi_index_divergence, cfg)
     if errors:
         report["errors"] = errors
