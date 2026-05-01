@@ -56,6 +56,240 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 推荐清理优先级：dual_entry > silent_fallback > compat_shim > docs_only > unknown。
 - 任何删除必须先做证据闭环：引用点扫描 + 最小验证命令 + 明确移除窗口（未闭环则先保持 monitoring-only）。
 
+## `123mimo` 四条轻量治理建议采纳记录（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 采纳“入口收敛、治理分级、技术债清理、依赖用途标注”四条方向，但全部落到现有 README / PROJECT_CONTRACTS / 本文件，不新增第二套流程。
+- 为什么要做
+  - 对炒股赚钱来说，治理的直接价值是减少误读正式证据、误删正式护栏、误接训练/回放/资金主链；不是把流程做得更复杂。
+- 做完如何判断有没有用
+  - 新 AI 只看 README 顶部入口和 `2.0.1` 就能找到当前事实；低风险治理先按 `apply_path` 分类；兼容层和依赖只在消费者、替代入口、验证命令说清后才处理。
+
+| 建议 | 当前采纳方式 | 推荐动作 | 停止条件 |
+| --- | --- | --- | --- |
+| 建议 1：简化文档入口 | 不新建 `QUICKSTART.md`；README 顶部快速入口 + `2.0.1` 作为唯一上手入口 | 后续发现 README 顶部入口过期时，只修入口和指向，不扩写阶段流水 | 如果需要写最新数字、一次性实验结果、阶段流水，迁到专题账本或 runtime 读板，不写进上手入口 |
+| 建议 2：技术债清理 | 继续使用本文件作为治理 SSOT，每次 1 个对象或小批次 | 从 `runtime_data/compat_surface_inventory_last.json`、keyword scan、人工审计中挑对象，先查生产/测试/文档消费者 | 只凭 legacy/shim/compat/adapter 关键词、无法说明替代入口、或 Docker 验证命令不清楚时，不删除 |
+| 建议 3：治理分级 | 复用 `PROJECT_CONTRACTS.md` 的 `apply_path`，不新增快速审批通道 | 每次治理先判定 `readonly_or_zero_behavior / bounded_responsibility_transfer / capital_behavior_change` | 若会改变订单、仓位、正式裁决、模型产物或 latest/history/manifest，停止轻量治理，转完整模型/资金治理 |
+| 建议 4：依赖治理 | 先标注用途，不先删包 | 对疑似重依赖只做“正式训练 / 研究 / 开发 / 历史兼容 / 未确认”分类；确认无消费者后再提删除 | 若依赖服务 RL/LGBM/回放/正式读板，或无法确认间接 import，不进入删除 |
+
+- 最小执行模板
+  - 对象：写清文件、依赖包或文档入口。
+  - 分类：写清 `apply_path` 或依赖用途。
+  - 证据：至少包含生产引用、测试引用、文档引用、替代入口。
+  - 验证：给出最小 Docker 命令；纯文档入口调整可用 `git diff --check` + 文本命中核对。
+  - 结论：只能是 `delete_ready / freeze_keep / candidate_observing / docs_only_update` 之一。
+
+### `PROJECT_CONTRACTS.md` 第一批瘦身与 compat 候选复核（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 先清理 `PROJECT_CONTRACTS.md` 中已被归档文档承接的历史流水，同时按新模板复核 1 个 compat 候选，不扩大到代码删除。
+- 为什么要做
+  - 对炒股赚钱来说，项目契约应该回答“今天规则是什么”，不应让新 AI 在历史 AutoGen 流水里误以为旧 warm-start / champions 仍是正式训练证据。
+- 做完如何判断有没有用
+  - `PROJECT_CONTRACTS.md` 只保留 AutoGen 已退出正式主链的结论和归档入口；历史运行期文件细节转看 `docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md`；`BaseEnvTrader` 仍按冻结保留处理。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::14.2 历史 AutoGen champions/evidence lane` | `docs_only_update` | README 与 `docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md` 已有历史退役入口；本文件内容边界要求只保留稳定规则和入口 | 压缩为当前结论 + 归档指针，不保留历史运行期流水 | 后续继续按小批次找“已有归档承接 + 对当前新 AI 无执行价值”的段落 |
+| `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader` | `freeze_keep` | 仍有 `strategies.__init__` 公开导出、契约测试、runtime 边界测试、README 与 PROJECT_CONTRACTS 边界引用 | 不删除、不编码；保持历史兼容基类 / 边界护栏 | 若未来要删除，先迁移公开导出和测试，再补 Docker 边界验证 |
+
+### `PROJECT_CONTRACTS.md` 第二批瘦身：held_action 动态研究结果压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 `held_action_score` 段落里“当前最新 artifact / 某次 research 数字 / 阶段性修法细节”这类动态流水，只保留稳定入口、边界和验证命令。
+- 为什么要做
+  - 对炒股赚钱来说，新 AI 需要知道 held shadow 不能直接变成正式卖出主脑；但不需要在长期契约里记住某次 research 的样本数，否则容易把旧窗口数字当当前放权证据。
+- 做完如何判断有没有用
+  - `PROJECT_CONTRACTS.md` 仍能说明入口、禁止事项和 Docker 验证；最新 artifact、readiness、research compare 结果改由 `fix-jiaqiang-1.md`、runtime 读板和 research 输出承接。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::held_action_score 当前代码已落地的最小实现` | `docs_only_update` | README、`fix-jiaqiang-1.md` 和 runtime 读板已有 held_action 动态状态入口；本文件内容边界禁止固化运行时 latest 数字和单次结果 | 保留工具/服务入口、research-only 边界和 Docker 命令；删除具体 artifact 文件名与单次 research 数字 | 继续只处理动态流水，不碰 held_action 正式边界和 H2/H3 禁止事项 |
+
+### `PROJECT_CONTRACTS.md` 第三批瘦身：重复命令样例压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 `PROJECT_CONTRACTS.md` 中重复出现的页面认知层长 pytest 命令，把完整命令交给 README 的固定交接清单维护。
+- 为什么要做
+  - 对炒股赚钱来说，契约文档需要保留“测试不得覆盖正式 latest、页面读板不能变第二套评估器”的硬规则；长命令重复出现会增加维护成本，一处改漏会让新 AI 跑错验证口径。
+- 做完如何判断有没有用
+  - `PROJECT_CONTRACTS.md` 仍保留适用范围、测试隔离红线和全量质量闸门说明；完整命令只从 README `2.0.1` 读取。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::页面认知层推荐样例` | `docs_only_update` | README `2.0.1` 已维护同一组页面认知层测试命令；本文件已有测试隔离强约束 | 压缩为 README 指针，保留适用范围和不得覆盖正式 latest 的规则 | 后续继续找“长命令重复 + README/howto 已承接”的段落 |
+
+### `PROJECT_CONTRACTS.md` 第四批瘦身：RL bootstrap / shadow reset 动态读法压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 把 `PROJECT_CONTRACTS.md` 中 RL bootstrap incumbent 与训练模式的动态读法压缩成稳定规则 + howto 指针。
+- 为什么要做
+  - 对炒股赚钱来说，契约文档必须保留“旧 bootstrap registry 不得参与正式续训、shadow reset 只能低频观察”的规则；但具体怎么判读 `scratch / self_bootstrap_continue / shadow_reset_candidate` 已有专门 howto 承接，不应在契约里重复扩写。
+- 做完如何判断有没有用
+  - 新 AI 仍能在契约里看到正式续训来源和禁止事项；需要详细诊断时转读 `docs/howto/rl_self_bootstrap_shadow_reset.md`。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::bootstrap incumbent / training_budget_effective` | `docs_only_update` | README 和 `docs/howto/rl_self_bootstrap_shadow_reset.md` 已承接 shadow reset 与 self-bootstrap 详细读法 | 压缩“当前状态/本轮到底是”表述，保留旧 registry 不参与正式续训与训练模式字段要求 | 后续继续找已有 howto 承接的动态解释段，避免重复维护 |
+
+### `PROJECT_CONTRACTS.md` 第五批瘦身：回滚命令与结果样例压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 把 `PROJECT_CONTRACTS.md` 中一次性“本轮回滚命令”与偏样例化的 `results / posteriors` 描述压成稳定字段族和 howto 指针。
+- 为什么要做
+  - 对炒股赚钱来说，契约要保留“什么字段必须有、什么证据不能污染正式 enforce”；具体备份命令和某种写法样例应由 howto 或工具说明维护，避免长期契约变成操作流水。
+- 做完如何判断有没有用
+  - `PROJECT_CONTRACTS.md` 仍保留 TradingPolicy tuning、Score→Return calibration、PositionSizing posterior 的结果字段族；回滚命令转读 `docs/howto/project_backup_key_models.md`。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::position_sizing 回滚策略` | `docs_only_update` | `docs/howto/project_backup_key_models.md` 已承接 `tools/create_backup_v2.py` 用法 | 压缩为人工授权小范围放权可复用备份，复杂 rollback drill 只在无人值守/SLA 场景需要 | 后续不在契约里固化一次性命令参数 |
+| `PROJECT_CONTRACTS.md::results/posteriors 输出样例` | `docs_only_update` | 字段语义仍是正式契约，但原表述偏样例化 | 压缩为字段族，保留 `expected_net_return / uncertainty / n_samples / edge / p_win` 等关键字段 | 后续继续压缩“样例解释”，不删除字段语义 |
+
+### `PROJECT_CONTRACTS.md` 第六批瘦身：阶段事实与实现流水压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 连续压缩几处“本轮已收口事实 / 当前默认数字 / Current implementation”式段落，让长期契约只保留规则、入口和禁止恢复旧口径。
+- 为什么要做
+  - 对炒股赚钱来说，新 AI 需要知道哪些入口是正式、哪些旧口径不得恢复；不需要在长期契约里记住某次收口时列出的所有旧类型、旧配额数字或实现下沉流水。
+- 做完如何判断有没有用
+  - `PROJECT_CONTRACTS.md` 仍保留 share types 顶层扩张纪律、选股配额语义、Evolution monitor 只读边界和交易计划 canonical 入口；阶段流水压缩为稳定规则。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::share/types 本轮已收口事实` | `docs_only_update` | 当前段落列举历史 contract 类型，规则价值是“不得重新扩张顶层入口” | 压缩为顶层只暴露正式常用类型，历史 contract 不得回流 | 后续不在契约里维护旧类型清单，除非它是禁止恢复入口 |
+| `PROJECT_CONTRACTS.md::选股配额当前默认数字` | `docs_only_update` | 配额数字应以运行配置/正式读板为准；契约价值是 `top_k` 语义和禁止恢复旧 explorer 超宽口径 | 压缩为运行配置为准 + 禁止恢复旧超宽探索口径 | 若需改默认数字，改配置/读板和对应测试，不在长期契约固化过期快照 |
+| `PROJECT_CONTRACTS.md::Evolution monitor / TeamDecisionCoordinator implementation` | `docs_only_update` | 原段含英文目标与实现位置流水；稳定价值是 UI-only、SSOT-only、canonical 入口不变 | 压缩为中文稳定口径和入口规则 | 继续压缩 implementation 流水，不改 canonical 入口 |
+
+### `PROJECT_CONTRACTS.md` 第七批瘦身：历史版本与研究入口旧口径压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 `index_core_v2/v3/v4`、历史 observation 版本、D2 tuning 人工研究入口、warm_start 字段这类旧口径段落。
+- 为什么要做
+  - 对炒股赚钱来说，长期契约需要防止旧版本和旧研究入口被恢复为正式主链；具体旧版本细节已经由 README、`MODEL_VERSION_REGISTRY.md` 和 archive 承接，不应在主契约里重复维护。
+- 做完如何判断有没有用
+  - 新 AI 仍能看到“历史版本只用于复盘、D2 tuning 只是人工研究、warm_start 不再读取 AutoGen”的强规则；细节追溯转到 registry/archive。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::index_core_v2/v3/v4 当前口径` | `docs_only_update` | README、`MODEL_VERSION_REGISTRY.md`、MARKET_SECTOR_ENV archive 已承接 profile 细节 | 压缩为历史复盘入口，正式 active 以 registry/pointer 为准 | 后续不在主契约重复旧 profile 细节 |
+| `PROJECT_CONTRACTS.md::d1_observation_v3/v6/v7 历史说明` | `docs_only_update` | `MODEL_VERSION_REGISTRY.md`、RL_MARKET_ENV_PROBE_ARCHIVE、FUNDAMENTAL_BOUNDARY_ARCHIVE 已承接版本来路 | 压缩为历史兼容/历史实验语义，不得恢复默认正式 | 仅保留禁止恢复旧默认的稳定规则 |
+| `PROJECT_CONTRACTS.md::D2 tuning 人工研究入口` | `docs_only_update` | README/howto 已说明正式训练主路和研究入口边界 | 压缩为人工研究入口，不自动触发、不属于 scheduler 默认任务 | 后续发现旧夜跑脚本细节，迁 archive 或删除 |
+| `PROJECT_CONTRACTS.md::warm_start 字段` | `docs_only_update` | README 与 AutoGen archive 已承接退役边界 | 压缩为字段只留痕未启用，不读取 AutoGen、不生成 warm-start 数据集 | 后续不在主契约列具体 disabled 字段值，除非消费者要求 |
+
+### `PROJECT_CONTRACTS.md` 第八批瘦身：基本面与 MoE 退役流水压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩基本面旧分析链路和 MoE 旧运行入口的逐文件退役流水，只保留“当前不得恢复为正式主链”的稳定规则与归档指针。
+- 为什么要做
+  - 对炒股赚钱来说，新 AI 必须清楚当前正式选股 / RL / 交易计划不再从旧 FundamentalAnalyzer 或 MoE 路径取主决策；但不需要在主契约里逐项背诵已删除文件清单，否则容易把历史路径误当可恢复入口。
+- 做完如何判断有没有用
+  - `PROJECT_CONTRACTS.md` 仍能回答哪些旧入口禁止恢复、恢复前要补 README/契约/Docker；历史细节转到 archive / registry，主契约行数下降且不改代码行为。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::基本面旧分析链路` | `docs_only_update` | README 与 `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md` 已承接退役背景；当前契约价值是禁止旧 analyzer 回到正式前置门 | 压缩为 tombstone/noop、不得 import/instantiate、显式输入、不得注册现役角色 | 后续不在主契约维护 FundamentalAnalyzer 逐文件历史，除非恢复正式主链 |
+| `PROJECT_CONTRACTS.md::MoE 旧运行入口` | `docs_only_update` | `MODEL_VERSION_REGISTRY.md`、README 与测试 fixture 已承接 MoE 历史边界；当前契约价值是禁止恢复 `strategies.moe`、config/scheduler/StockSelector 开关 | 压缩为 MoE 已退出正式代码面，StockSelector 正式只认规则/监督/LGBMRanker | 若未来恢复 MoE，必须先补 README/契约/Docker，不得从历史路径静默接回 |
+
+### `PROJECT_CONTRACTS.md` 第九批瘦身：历史迁移入口与 MoE 门禁旧口径压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 把主门禁段落里的 MoE 旧 compare / 旧枚举 / 旧调度条目，以及信号生成、交易计划生成的历史 shim commit 细节压缩成稳定禁令。
+- 为什么要做
+  - 对炒股赚钱来说，契约需要防止旧 MoE 门禁、旧信号脚本、旧交易计划脚本回到正式主链；具体当年在哪个提交清零，对新 AI 判断当前入口没有直接收益。
+- 做完如何判断有没有用
+  - 新 AI 仍能明确 canonical 入口和不得恢复的旧入口；主契约少维护旧 hash / 旧枚举流水，不改变任何代码或验证命令。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::主门禁 MoE 旧口径` | `docs_only_update` | 第八批已在 RL 训练闭环压缩 MoE 正式退出规则；此处只需保留晋级门禁不得恢复 | 合并 weekly compare、training/canary、MoESelector 为同一条历史退役规则 | 若恢复 MoE，统一走 README/契约/Docker，不在多个段落分别开口 |
+| `PROJECT_CONTRACTS.md::Signals / Trading Plan 历史 shim` | `docs_only_update` | canonical 入口仍在同段；commit hash 对当前入口判断无必要 | 保留旧路径已退役删除与不得恢复第二入口 | 后续类似 hash-only 历史流水可继续压缩，但不得删 canonical 和输出契约 |
+
+### `PROJECT_CONTRACTS.md` 第十批瘦身：RL 训练调度历史 shim 压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 RL 训练调度段落中“migration shim 已清零删除 + 具体提交号”的历史流水。
+- 为什么要做
+  - 对炒股赚钱来说，当前训练计划唯一来源和恢复旧导入面的限制才是新 AI 需要执行的规则；旧 shim 清零提交号不帮助判断模型训练是否走对入口。
+- 做完如何判断有没有用
+  - 主契约仍保留 `config/training_schedule.json` 唯一计划来源，以及旧 shim 若恢复只能纯委托的限制；删除 hash 级历史细节，不改变训练入口。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::RL training scheduler migration shim` | `docs_only_update` | 同段仍保留训练计划唯一来源与 manifest 透传规则 | 压缩为旧 shim 已退役删除 + 恢复只能纯委托 | 后续类似“已清零删除 + hash”历史流水可继续压缩；不动 active 训练计划字段 |
+
+### `PROJECT_CONTRACTS.md` 第十一批瘦身：旧脚本与旧训练壳退役表述压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 Team Gate 旧脚本、历史 UI 指标工具、RL adapter、随机演化训练壳的逐文件退役表述。
+- 为什么要做
+  - 对炒股赚钱来说，主契约要防止旧脚本/旧 adapter/旧训练壳回到正式门禁、发布结论或 RL 主线；具体哪个文件“当前已物理删除”不是新 AI 判断当前入口的必要信息。
+- 做完如何判断有没有用
+  - 新 AI 仍能看到当前 canonical 入口和禁止恢复旧入口；主契约少维护历史删除状态，不改变代码或调度。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::Team Gate 旧脚本` | `docs_only_update` | 同段已写明正式长窗入口是 `TEAM_GATE_LONG_WINDOW_COMPARE + team_gate_long_window_compare` | 合并为历史脚本不得恢复第二入口 | 不压缩正式模式参数和门禁语义 |
+| `PROJECT_CONTRACTS.md::历史 UI 指标工具` | `docs_only_update` | 同段已写明正式业务评估字段口径 | 压缩为历史 UI 指标工具不参与发布级结论 | 不删除正式 offline_eval 指标字段 |
+| `PROJECT_CONTRACTS.md::RL adapter / EvolutionManager 旧壳` | `docs_only_update` | RL 正式入口仍是 trader runtime 与 `rl_training_runtime.py` | 压缩为旧壳退出正式代码面，禁止恢复为训练或策略主脑入口 | 不动 RL serving 字段、runtime 入口和 manifest 契约 |
+
+### `PROJECT_CONTRACTS.md` 第十二批瘦身：H3 plan cache diff 运行期样本压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 H3 真实 plan cache diff 段落中的具体样本日期、扫描计数和单次结果流水。
+- 为什么要做
+  - 对炒股赚钱来说，主契约必须保留“diff 不写正式产物、保护订单/仓位/target/action_hint、不代表 formal apply”的边界；某次样本日期和计数属于运行期证据，不应长期占用项目契约。
+- 做完如何判断有没有用
+  - 新 AI 仍能知道 H3 diff 的通过条件、禁止解释和未关闭事项；具体样本结果回看 runtime / H3 readiness / fix 文档，不在主契约固化。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::H3 真实 plan cache diff 固定读法` | `docs_only_update` | 同段已保留函数职责、只读/不写产物、保护字段与非 formal apply 语义 | 删除具体样本日期和单次结果；保留差异不越界的验收边界 | 不压缩 H3 正式 apply 禁止项、消费者范围和订单/仓位保护字段 |
+| `PROJECT_CONTRACTS.md::H3 多真实 plan cache diff 扫描固定读法` | `docs_only_update` | 当前契约价值是最小样本数、扫描只读和未关闭项 | 删除具体扫描日期、计数、动作和 blockers 流水 | 若后续要查当次扫描证据，看 runtime/H3 readiness，不写进长期契约 |
+
+### `PROJECT_CONTRACTS.md` 第十三批瘦身：RL 职责迁移总览状态清单压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 RL 职责迁移总览里完整状态键、验收值和流程读法的字段清单式流水。
+- 为什么要做
+  - 对炒股赚钱来说，新 AI 需要知道这张总览只读、不新增流程、不放权真钱、不允许删 RL 主线字段；不需要在主契约里背完整状态枚举值。
+- 做完如何判断有没有用
+  - `PROJECT_CONTRACTS.md` 仍保留职责迁移总览的入口、禁止解释、停止扩表和不放权边界；具体状态值以 runtime/readboard 当前输出为准。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::current_rl_migration_state_by_category` | `docs_only_update` | 同段已说明总览只服务状态判断，不新增读板/流程 | 压缩完整分类字段清单，保留 H3 不等于正式接线 | 不压缩订单/仓位/RL 主线禁止项 |
+| `PROJECT_CONTRACTS.md::final_acceptance_readout / process_simplification_review` | `docs_only_update` | 稳定价值是停止扩表、不新增流程、不放权真钱 | 压缩具体状态值清单，保留“可归档但未放权”口径 | 具体状态值交给 runtime/readboard 输出 |
+| `PROJECT_CONTRACTS.md::readonly_acceptance_sources` | `docs_only_update` | 稳定价值是只读验收来源不得变成审批或放权按钮 | 压缩具体来源枚举和值枚举 | 若要新增验收来源，先说明是否新增流程 |
+
+### `PROJECT_CONTRACTS.md` 第十四批瘦身：H3 owner handoff 与 RL 剩余缺口读法压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 H3 owner handoff 正式证据摘要和 RL 剩余缺口读法中的具体状态字段和值清单。
+- 为什么要做
+  - 对炒股赚钱来说，关键是不能把 H3 已接 owner 误读成真钱行为放权，也不能把部分减负误读成 RL 主线整体减负完成；具体 runtime 字段和值可由读板输出承接。
+- 做完如何判断有没有用
+  - 主契约仍保留 no-behavior-delta、保护字段不变、RL reward/observation/action_space/training_label 不可删改、RL 主线减负未完成这些强边界。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::H3 owner handoff 正式证据摘要读法` | `docs_only_update` | 正式读板仍是 `formal_evidence_summary` 与 `responsibility_layers_completion_overview` | 压缩具体字段值，保留 H3 已接 owner 但无行为差异 | 不压缩保护字段清单 |
+| `PROJECT_CONTRACTS.md::remaining_rl_burden_gap_summary` | `docs_only_update` | 稳定价值是区分已接职责、保留字段和未来候选 | 压缩字段族枚举，保留不得宣称 RL 主线整体减负完成 | 具体字段族和值以 runtime/readboard 为准 |
+
+### `PROJECT_CONTRACTS.md` 第十五批瘦身：H3 手动恢复与可归因新伤害状态值压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 H3 手动备份/恢复、可归因新伤害读法中的长状态值和运行期保护字段计数。
+- 为什么要做
+  - 对炒股赚钱来说，关键是“手工恢复负责、不代表自动回滚或正式 apply”“no-change 范围内没有 H3 可归因新伤害、不是赚钱证明”；长状态值会增加主契约阅读负担。
+- 做完如何判断有没有用
+  - 新 AI 仍能看到 H3 不允许覆盖 latest/history/manifest、不允许扩大字段变化、不要求每次职责迁移更赚钱。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::H3 手动备份/恢复固定读法` | `docs_only_update` | 同段仍保留恢复责任和禁止解释 | 压缩具体 status 值，保留非自动回滚/非 formal apply | 若未来无人值守切换，另立恢复契约 |
+| `PROJECT_CONTRACTS.md::H3 可归因新伤害固定读法` | `docs_only_update` | 稳定价值是 no-change 范围和非赚钱证明 | 压缩保护字段计数，保留不得扩大变化范围 | 不压缩保护字段名称 |
+
 ## 架构治理风险候选池（2026-04-27，北京时间）
 
 - 我们想做什么

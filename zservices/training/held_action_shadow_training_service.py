@@ -162,6 +162,9 @@ def _collect_training_rows(
         "by_reports_root_counts": by_root_counts,
         "strength_explanation_contract_readiness": _summarise_strength_explanation_contract_readiness(rows),
         "learning_intent_successor_candidate_readiness": _summarise_learning_intent_successor_candidate_readiness(rows),
+        "learning_intent_independent_producer_shadow_readiness": (
+            _summarise_learning_intent_independent_producer_shadow_readiness(rows)
+        ),
     }
 
 
@@ -254,6 +257,60 @@ def _summarise_learning_intent_successor_candidate_readiness(rows: list[dict[str
         "used_for_behavior_count": int(used_for_behavior_count),
         "consumer": "held_action_shadow_training_samples",
         "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
+        "release_allowed_now": False,
+        "old_rl_intent_fields_still_required": True,
+        "feature_cols_or_labels_changed": False,
+        "reward_observation_action_space_training_label_changed": False,
+        "behavior_change_allowed": False,
+        "by_trader_readable_count": by_trader_readable,
+        "by_trader_sample_count": by_trader_total,
+    }
+
+
+def _summarise_learning_intent_independent_producer_shadow_readiness(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    sample_count = 0
+    readable_count = 0
+    complete_count = 0
+    used_for_behavior_count = 0
+    forbidden_source_present_count = 0
+    by_trader_readable: dict[str, int] = {}
+    by_trader_total: dict[str, int] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        action_row = row.get("action_row") if isinstance(row.get("action_row"), dict) else {}
+        trader_type = str(row.get("trader_type") or action_row.get("trader_type") or "").strip().lower()
+        sample_count += 1
+        if trader_type:
+            by_trader_total[trader_type] = int(by_trader_total.get(trader_type) or 0) + 1
+        trace = (
+            action_row.get("learning_intent_independent_producer_shadow_trace")
+            if isinstance(action_row.get("learning_intent_independent_producer_shadow_trace"), dict)
+            else {}
+        )
+        if str(trace.get("status") or "") == "independent_producer_shadow_readable_not_released":
+            readable_count += 1
+            if trader_type:
+                by_trader_readable[trader_type] = int(by_trader_readable.get(trader_type) or 0) + 1
+        if bool(trace.get("candidate_sample_complete")):
+            complete_count += 1
+        if bool(trace.get("used_for_behavior")):
+            used_for_behavior_count += 1
+        if bool(trace.get("forbidden_sources_present")) or bool(trace.get("forbidden_sources_used")):
+            forbidden_source_present_count += 1
+    return {
+        "status": (
+            "independent_shadow_read_ready"
+            if sample_count > 0 and readable_count == sample_count
+            else "partial_or_missing_independent_shadow"
+        ),
+        "sample_count": int(sample_count),
+        "independent_shadow_readable_count": int(readable_count),
+        "candidate_sample_complete_count": int(complete_count),
+        "used_for_behavior_count": int(used_for_behavior_count),
+        "forbidden_source_present_count": int(forbidden_source_present_count),
+        "consumer": "held_action_shadow_training_samples",
+        "contract_id": "learning_intent_independent_producer_shadow_v1",
         "release_allowed_now": False,
         "old_rl_intent_fields_still_required": True,
         "feature_cols_or_labels_changed": False,

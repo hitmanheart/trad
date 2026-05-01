@@ -58,6 +58,18 @@ def test_generate_held_action_score_report_reads_held_snapshots_and_writes_histo
                             "local_action_intent_before_h3_team_gate_orders": "increase",
                         },
                     },
+                    "learning_intent_independent_producer_shadow_sample": {
+                        "status": "independent_producer_shadow_sample_not_released",
+                        "contract_id": "learning_intent_independent_producer_shadow_v1",
+                        "release_allowed_now": False,
+                        "used_for_behavior": False,
+                        "candidate_sample_complete": True,
+                        "candidate_outputs": {
+                            "local_intended_target_position_before_position_sizing": 0.07,
+                            "local_urgency_before_rebalance_scheduler": 0.58,
+                            "local_action_intent_before_h3_team_gate_orders": "increase",
+                        },
+                    },
                     "reasoning": "held_add_minimal(trend_ok=True)",
                     "held_reasoning_snapshot": {
                         "reasoning_key": "held_add_minimal",
@@ -139,6 +151,14 @@ def test_generate_held_action_score_report_reads_held_snapshots_and_writes_histo
     assert intent_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.63
     assert intent_trace["used_for_behavior"] is False
     assert intent_trace["feature_cols_or_labels_changed"] is False
+    independent_trace = stable_action["learning_intent_independent_producer_shadow_trace"]
+    assert independent_trace["status"] == "independent_producer_shadow_readable_not_released"
+    assert independent_trace["consumer"] == "held_action_shadow_training_samples"
+    assert independent_trace["candidate_sample_complete"] is True
+    assert independent_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.07
+    assert independent_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.58
+    assert independent_trace["used_for_behavior"] is False
+    assert independent_trace["reward_observation_action_space_training_label_changed"] is False
     assert stable_action["snapshot_metrics"]["current_position_ratio"] == 0.02
     assert "target_position" not in stable_action["snapshot_metrics"]
     trend_action = out["per_trader"]["trend"]["actions"][0]

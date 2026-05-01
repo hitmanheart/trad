@@ -23,6 +23,7 @@ from zservices.training.rl_serving_runtime import (
     sanitize_portfolio_context_for_rl,
 )
 from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+    build_learning_intent_independent_producer_shadow_sample,
     build_rebalance_scheduler_intent_adapter_candidate_readonly_sample,
 )
 
@@ -262,6 +263,7 @@ def build_trader_signals_from_rl_serving(
 
     signals: dict[str, dict[str, Any]] = {}
     learning_intent_candidate_samples: dict[str, dict[str, Any]] = {}
+    learning_intent_independent_shadow_samples: dict[str, dict[str, Any]] = {}
     for row in selected_rows:
         sym = str(row.get("symbol") or "").strip()
         if not sym:
@@ -333,6 +335,29 @@ def build_trader_signals_from_rl_serving(
         )
         signals[sym]["learning_intent_successor_candidate_readonly_sample"] = dict(learning_intent_sample)
         learning_intent_candidate_samples[str(sym)] = dict(learning_intent_sample)
+        independent_shadow_sample = build_learning_intent_independent_producer_shadow_sample(
+            source={
+                "training_manifest_path": str(row.get("training_manifest_path") or training_manifest_path or ""),
+                "training_run_id": str(row.get("training_run_id") or training_run_id or ""),
+                "technical_feature_snapshot": dict(row.get("technical_feature_snapshot") or {})
+                if isinstance(row.get("technical_feature_snapshot"), dict)
+                else {},
+                "sector_feature_snapshot": dict(row.get("sector_feature_snapshot") or {})
+                if isinstance(row.get("sector_feature_snapshot"), dict)
+                else {},
+                "portfolio_context_seat_state_snapshot_readonly": {
+                    "current_position": float(row.get("current_position") or 0.0),
+                },
+                "pre_rl_prediction_context": {
+                    "model_target_position": float(
+                        min(0.20, 0.05 + 0.15 * _clamp01(row.get("effective_selection_score")))
+                    ),
+                    "urgency_candidate": float(_clamp01(row.get("confidence"))),
+                },
+            }
+        )
+        signals[sym]["learning_intent_independent_producer_shadow_sample"] = dict(independent_shadow_sample)
+        learning_intent_independent_shadow_samples[str(sym)] = dict(independent_shadow_sample)
         if row.get("target_position_ratio_raw") is not None:
             signals[sym]["rl_target_position_ratio_raw"] = float(row.get("target_position_ratio_raw") or 0.0)
         if row.get("target_bucket_id") is not None:
@@ -454,6 +479,21 @@ def build_trader_signals_from_rl_serving(
                     "action_space",
                     "training_label",
                 ],
+            },
+            "learning_intent_independent_producer_shadow_trace": {
+                "status": "shadow_samples_attached_diagnostics_only_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "sample_count": int(len(learning_intent_independent_shadow_samples)),
+                "complete_sample_count": int(
+                    sum(
+                        1
+                        for sample in learning_intent_independent_shadow_samples.values()
+                        if bool(sample.get("candidate_sample_complete"))
+                    )
+                ),
+                "release_allowed_now": False,
+                "used_for_behavior": False,
+                "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
             },
         }
     )

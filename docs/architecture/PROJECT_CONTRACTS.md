@@ -189,6 +189,27 @@
   - 禁止为了补样本覆盖正式 `reports/trader_plans/*`、官方 accounting 账本、正式 latest/history/manifest。
   - 禁止用历史证据直接绕过人工发布签出、资金行为门禁或回滚要求。
 
+0.0E 轻量治理分级落地口径（2026-05-01，强约束）
+
+- 我们想做什么
+  - 把“文档、兼容层、依赖、低风险代码整理”统一落到现有 `apply_path` 分级，不新增快速审批通道、research/hotfix 目录或第二套流程。
+- 为什么要做
+  - 对炒股赚钱来说，低风险治理应该减少误读和维护成本；如果为了治理再造一套流程，反而会让新人或新 AI 更难判断哪些规则会影响真钱订单、仓位和模型接线。
+- 做完如何判断有没有用
+  - 任一治理建议先写清属于哪一类：`readonly_or_zero_behavior`、`bounded_responsibility_transfer`、`capital_behavior_change`；能用现有测试、读板、日志、契约和人工确认证明的，不新增流程或门禁。
+
+- 固定分类
+  - 文档入口收敛、README 顶部入口维护、历史说明迁移、只读治理记录：默认归为 `readonly_or_zero_behavior`。
+  - 兼容层 / shim / legacy / adapter / 依赖瘦身：只有在不改变正式信号、订单、仓位、模型产物、latest/history/manifest、调度入口时，才可归为 `readonly_or_zero_behavior`。
+  - 新模块接手 selector、posterior、Team Gate、RL 或 held 的部分职责：归为 `bounded_responsibility_transfer`，必须说明生产者、消费者、版本/产物、回滚。
+  - 会改变资金、订单、仓位、正式裁决、reward、observation、action、label、target 或模型 serving 默认行为：归为 `capital_behavior_change`，不得用轻量治理名义推进。
+
+- 禁止事项
+  - 禁止为了“小变更提速”绕过模型治理、资金门禁、产物留痕或 Docker 验证。
+  - 禁止把关键词命中（legacy / shim / compat / adapter）直接等同于可删除。
+  - 禁止把一次性研究目录、临时文档或手工通道包装成长期流程；若需要保留，只能先进入 `docs/tech_debt_governance.md` 的候选观察。
+  - 禁止修改 `DESIGN.md` 或 `AGENTS.md` 来承载项目特定治理细节；除非用户另行逐条审核并明确同意。
+
 0.1 `share/contracts` 当前正式治理口径（2026-04-10，强约束）
 
 - 我们想做什么
@@ -284,12 +305,8 @@
   - 人话：
     - `business_types.py` 现在已经瘦成“仍在正式业务里直接使用的少量高层枚举”，不是历史大杂烩了；`system_types.py` 仍更像兼容壳，不是以后新增类型的首选位置。
 
-- 本轮已收口事实
-  - `share.types` 顶层已不再暴露以下几类几乎无正式消费者的 contract 类型：
-    - `DataContract`
-    - `EntityContract`
-    - `FieldContract`
-  - 这些类型文件当前保留在 `share/types/contracts/`，但不再作为顶层正式推荐入口。
+- 当前收口规则
+  - `share.types` 顶层只暴露当前正式主链常用类型；历史 contract 类型即使保留在 `share/types/contracts/`，也不得重新扩张为顶层正式推荐入口。
 
 - 后续新增纪律（强约束）
   - 新增共享类型前，先判断它属于：
@@ -520,8 +537,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 默认窗口：最近 `60` 个交易日；默认 trader：`default/stable/trend/opportunistic/explorer`
       - 人话：周度离线评估前，系统允许先把“当天已有选股快照、但漏导出的计划文件”补齐，避免把流程缺口误判成策略没赚钱
   - 研究入口（正式口径）
-    - 长窗 Team Gate 研究已统一纳入 `DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE` + `team_gate_long_window_compare`，禁止恢复第二套脚本入口。
-    - 旧脚本 `tools/diagnostics/run_team_gate_apply_compare_18m.py` 已删除；后续禁止恢复第二套脚本入口。
+    - 长窗 Team Gate 研究已统一纳入 `DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE` + `team_gate_long_window_compare`；历史脚本不得恢复为第二套研究或门禁入口。
     - 同一正式入口允许模式参数（强约束：不新增第二入口）：
       - `payload.mode`：`full_research | decision_fast | summary_only`
       - `payload.resume`：bool
@@ -686,33 +702,28 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - formal_candidate 历史证据服务：`zservices/preflight/held_action_formal_candidate_evidence_service.py`
       - 共享特征/标签/标定：`zservices/training/held_action_shadow_shared.py`
       - 读板服务：`zservices/preflight/held_action_score_report_service.py`
-      - 当前状态：4 个 trader 已进入统一监督学习外壳；当前最新训练指针为 `runtime_data/tmp/held_action_shadow_training_last.json`，最新 artifact 为 `runtime_data/held_action_shadow_supervised/2026-04-21_held_action_shadow_manifest__held_shadow_all4_replay_patch4_20260421.json`，当前 readiness 为 `stable / trend / opportunistic / explorer=trained`。正式 latest 仍默认只聚合 `official + reset_archive`，研究 replay 只在手工研究入口显式纳入。
-      - 自 `2026-04-24` 起，代码研究版 held shadow 已升级到 `held_action_shadow_features_v2 + held_action_shadow_label_hold_quality_v3`：
-        - `trend` 继续保留 `held_action_shadow_label_hold_quality_v2` 那条“`3d / 5d / 10d / 20d` 前排回撤 + 短期走弱”修法；
-        - `stable` 新增 `stable_exit_protection_semantics_v1`，会把 `5d / 10d / 20d` 中期复利质量与回撤破坏一起纳入，并在 `formal_plan_action_hint in {reduce, exit}` 且未来中期路径确实走弱时，有限下调 `hold_quality` 目标并提高样本权重；
-        - 截至 `2026-04-24` 最新隔离 research，`stable_exit_protection_semantics_v1` 已拿到研究正向：`stable=held_action_count 67 / same_direction_count 21 / formal_candidate_allowed_count 21`；但 research compare 首页阻断原因已明确为 `promotion_recommendation_blocked`，且仍伴随 `profit_path_has_dominant_loss_layers / compare_new_dominant_loss_layers`，因此当前状态固定为 `research_positive / evidence_chain_blocked_upstream / research_only`，不得 adopt、不得切正式 latest。
-        - 上述能力当前都只属于第 2 层 `research-only` 训练/读板能力，禁止直接包装成正式 latest、正式 bridge 或第 5 层 held 主裁决迁移。
-      - 人话：趋势票继续学“前面几天已经转弱就别硬扛”，稳定票开始学“中期复利已经坏了就别再高分继续拿着”；但这两条都还只是研究修法，不是新的正式卖出主脑。
+      - 当前动态状态、最新 artifact、某次 research 数字和 `stable_exit_protection_semantics_v1` 细节以 `fix-jiaqiang-1.md`、正式 runtime 读板和对应 research 输出为准；本文件只保留稳定入口与边界。
+      - 研究版 held shadow 特征/标签修法只属于第 2 层 `research-only` 训练/读板能力；禁止直接包装成正式 latest、正式 bridge 或第 5 层 held 主裁决迁移。
+      - 人话：这条线已经不是“只有文档设计”，但它仍只是解释层和同方向辅助层；具体哪版 artifact 最新、某次研究跑出多少样本，不在长期契约里固化。
       - 当前最小验证命令必须走 Docker：
         - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_held_action_score_report_service.py"`
         - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/training/test_held_action_shadow_training_service.py"`
-      - 人话：现在这条线已经不是“只有文档设计”，而是代码和测试都已经接通；但它仍只是解释层和同方向辅助层，不是正式交易主脑。
+      - 人话：用 Docker 证明读板和训练服务没坏；不得把测试通过解释成正式交易主脑已放权。
 
 - 主门禁
   - 正式自动晋级主门禁优先看最近 `8` 周上下文。
-  - 旧 `stock_selection_moe_weekly_compare` 服务已退役并删除；禁止再把 `12` 个月 compare 恢复成正式自动晋级主门禁或研究入口。
-  - 旧 `DataUpdateTaskType.MOE_TRAINING / MOE_CANARY_GOVERNANCE` 枚举已从共享任务类型退役；`config/training_schedule.json` 当前不再保留 `MoESelector` 条目。`scheduler_workflow_factory.py` 只保留对历史临时配置中 `MoESelector` 的跳过保护，不得解释成正式训练入口仍存在。人话：现在正式周训只认 4 个 trader 的 RL/LGBM 主链，不再给 MoE 留一个“关着但还像能打开”的按钮。
+  - MoE weekly compare、MoE training/canary 枚举与 `MoESelector` 调度条目均只按历史退役事实理解；禁止恢复为 `12` 个月正式晋级门禁、默认研究入口或训练入口。人话：现在正式周训只认 4 个 trader 的 RL/LGBM 主链，不再给 MoE 留一个“关着但还像能打开”的按钮。
 
 
 - 信号生成（Signals）
   - canonical：`zservices/trading/signal_generation_service.py`
-  - 历史迁移 shim：`strategies/opponent_signal_generator.py`（已清零删除：`8491e7fc9`）
+  - 历史迁移 shim：`strategies/opponent_signal_generator.py` 已退役删除，不得恢复为第二套信号入口。
   - 输出契约（最小稳定口径）：CSV/DF 至少包含 `symbol` 与 `position_size`（供治理与下游
     兼容使用），其余字段可扩展但不得破坏既有字段含义。
 
 - 交易计划生成（Trading Plan）
   - canonical：`zservices/trading/trading_plan_generation_service.py`
-  - 历史迁移 shim：`scripts/ai/generate_trading_plan_from_trader.py`（已清零删除：`6ee0ae6e1`）
+  - 历史迁移 shim：`scripts/ai/generate_trading_plan_from_trader.py` 已退役删除，不得恢复为第二套计划生成入口。
   - 禁止：`zservices/*` 反向依赖 `scripts/*`（若存在，必须迁移为 canonical 入口）
   - 输出契约（最小稳定口径）：在 `output_dir` 内生成 `trading_plan_{trader_type}.json`
     或 `trading_plan_default.json`，并保证 `trading_plan.status` 取值受控（例如 `ok` /
@@ -896,7 +907,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - Long-only constraint (A股规则): generated signals MUST NOT contain negative `target_position`.
     - 离线评估证据（强约束，A+B 基线）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
       - 正式业务评估字段口径固定为：`offline_eval.candidate.metrics.total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor` + `execution_diagnostics.cost.turnover`；缺失字段允许为 `None`，但禁止在 UI/证据层私自再重算第二套。
-      - 历史 UI 指标工具 `zui/utils/advanced_metrics_calculator.py`、`zui/utils/model_specific_metrics_calculator.py` 已删除；任何发布级结论不得再依赖这类辅助脚本产物。
+      - 历史 UI 指标工具已退出现役发布口径；任何发布级结论不得再依赖这类辅助脚本产物。
     - governed artifacts（版本演进规则，强约束）
       - `gate_v1_governed_artifacts` 阶段允许“默认消费者”发布级切换到 governed 口径，但不得通过运行时开关切换（必须代码发布级 + 可回滚）。
       - 输出文件口径（无歧义，供默认消费者使用）：
@@ -993,9 +1004,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 验证口径改进后仍显示有增益：语义一致率/低置信度/转折点捕获至少一项明确改善
       - 训练语义改动：若未来 `label_mapping`、聚类骨架或验证代理规则发生版本升级，可重新纳入 challenger 对照
     - 强约束：正式 latest pointer 必须与 `index_core_v5` 对齐；若未来再试新候选实验，必须写独立 daily facts pointer，并优先用 `market_env_validation --pointer-path ... --no-write` 做只读验证；禁止候选覆盖正式 latest pointer / validation last
-    - `index_core_v2 / v3 / v4` 的当前口径：
-      - 允许保留历史 artifact / 历史验证 / 旧计划复盘，不允许再作为正式 active 主链。
-      - 人话：这些版本可以“查旧账”，但不能再默认指导今天的真钱决策。
+    - `index_core_v2 / v3 / v4` 只允许作为历史 artifact / 历史验证 / 旧计划复盘入口；正式 active 版本以 `docs/architecture/MODEL_VERSION_REGISTRY.md` 与当前 active pointer 为准。
     - 未来正式 profile 自动退出主链机制（强约束）：
       - 正式主链只认 active pointer，不认“代码里还有常量/模型文件所以也算正式”。
       - 当未来 `index_core_v6` 或更高版本转正时，退出旧主链的动作是“切 active pointer + 文档更新 + 验证留痕”，不是物理删除旧 profile 常量或历史文件。
@@ -1169,15 +1178,15 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - H3 最小缺口关闭来源固定读法（2026-04-29 更新）：`formal_apply_precheck_minimal_checklist.closure_source_plan.status=source_paths_declared_no_new_readboard_or_long_compare` 表示 5 个未闭项只复用现有 H3 readiness、Team Gate held shadow、plan 级 fixture 或 cached isolation compare、人工资金行为签出、用户手工项目备份恢复、既有 profit path / promotion evidence advisory。该计划不得被读成新增读板、长 compare、自动赚钱硬门或 H3 行为差异授权；关闭标准是“行为范围清楚、消费者范围签出、可恢复、无 H3 可归因明确新伤害”，不是“每次职责迁移都更赚钱”。
     - H3 隔离对比口径固定读法（2026-04-29 更新）：`responsibility_handoff_admission_review.h3_isolation_compare_scope_review.status=closed_by_real_plan_cache_diff_scan_not_formal_apply` 表示 H3 已用小批量真实 plan cache diff scan 证明当前候选差异只落在声明范围；这不是长 compare，也不授权真钱 apply。验收只看 `held_keep / held_reduce / held_exit / held_add` owner/诊断差异是否在声明范围内，`orders / positions / target_position / action_hint` 是否保持不变或另行签出，RL feedback 是否仍禁止，compare review 是否不新增 latest/history/manifest。该字段不得读成 H3 长 compare 已完成、必须每次更赚钱或 H3 已允许正式 apply。
     - H3 apply-candidate dry-run / fixture diff 固定读法（2026-04-29 更新）：`build_h3_apply_candidate_dry_run_fixture_diff()` 是 H3 从材料说明推进到可执行差异验证的最小函数，只比较传入的 baseline/candidate fixture，不写 runtime_data、不新增 latest/history、不改变正式计划。通过条件是候选差异只落在 `h3_apply_candidate / h3_candidate_held_action / h3_candidate_owner / h3_candidate_diagnostics` 等诊断字段，且候选动作属于 `held_keep / held_reduce / held_exit / held_add`；`orders / positions / target_position / target_pct / action_hint / signal_action / projection / seat_action_mode` 任何未签出的变化都必须 blocked。该函数通过不代表 H3 正式 apply，只代表候选职责接管差异没有越界；赚钱提升不是验收条件。`generate_held_action_h3_independent_override_readiness()` 现已在同一张 H3 readiness 卡中输出 `apply_candidate_dry_run_fixture_diff` 最小样例结果，仍复用既有 latest/history，不新增读板。
-    - H3 真实 plan cache diff 固定读法（2026-04-29 更新）：`build_h3_apply_candidate_real_plan_cache_diff()` 只读取既有 `trading_plan_default.json`，在内存中的 candidate 副本给第一条真实持仓 signal 添加 H3 候选诊断，再复用 dry-run diff 检查保护字段；不写 runtime_data、不新增 latest/history、不改正式计划。本轮已用 `reports/trader_plans/2026-04-27/trading_plan_default.json` 验证，结果为 `passed_h3_apply_candidate_dry_run_scope_check`，候选动作为 `held_exit`，只新增 `h3_apply_candidate`，`orders / positions / target_position / action_hint` 无差异，`formal_apply_allowed=false`。该结果只说明真实 plan cache 样本上的 H3 候选差异不越界，不代表正式 H3 apply。
-    - H3 多真实 plan cache diff 扫描固定读法（2026-04-29 更新）：`build_h3_apply_candidate_real_plan_cache_diff_scan()` 只扫描既有 `reports/trader_plans/*/trading_plan_default.json`，聚合上述单样本 diff，不写 runtime_data、不新增 latest/history/manifest、不改正式计划；默认最多取 5 个有效持仓样本、最少 3 个有效样本才可读成范围检查通过。当前真实生成链扫描 `max_files_scanned=40`，有效样本为 `2026-04-29 / 2026-04-27 / 2026-04-23 / 2026-04-21` 共 4 个，候选动作均为 `held_exit`，`protected_plan_delta_count=0 / protected_signal_delta_count=0 / blockers=[] / formal_apply_allowed=false / profit_improvement_required=false / long_compare_required=false`。该结果关闭“小批量真实 plan cache 候选差异不越界”证据，但不关闭人工资金行为签出、订单/仓位字段范围签出、备份路径签出或正式 apply。
+    - H3 真实 plan cache diff 固定读法（2026-04-29 更新）：`build_h3_apply_candidate_real_plan_cache_diff()` 只读取既有 `trading_plan_default.json`，在内存中的 candidate 副本给真实持仓 signal 添加 H3 候选诊断，再复用 dry-run diff 检查保护字段；不写 runtime_data、不新增 latest/history、不改正式计划。通过只说明真实 plan cache 样本上的 H3 候选差异不越界，不代表正式 H3 apply。
+    - H3 多真实 plan cache diff 扫描固定读法（2026-04-29 更新）：`build_h3_apply_candidate_real_plan_cache_diff_scan()` 只扫描既有 `reports/trader_plans/*/trading_plan_default.json`，聚合上述单样本 diff，不写 runtime_data、不新增 latest/history/manifest、不改正式计划；默认最多取 5 个有效持仓样本、最少 3 个有效样本才可读成范围检查通过。结果只允许关闭“小批量真实 plan cache 候选差异不越界”证据，不关闭人工资金行为签出、订单/仓位字段范围签出、备份路径签出或正式 apply。
     - H3 人工资金行为签出固定读法（2026-04-29 更新）：`responsibility_handoff_admission_review.manual_capital_behavior_signout_review.status=closed_by_project_owner_ack_scope_limited_not_formal_apply` 表示项目负责人已确认 H3 未来职责承接范围只限 `held_keep / held_reduce / held_exit / held_add` 主动作职责，RL reward / observation / action_space / training label / serving 默认输入不变，Money Gate 只作 advisory 和 H3 可归因明确新伤害检查。该确认不授权 H3 正式 apply，不签出 `orders / positions / target_position / action_hint` 字段变化，不确认备份/禁用路径，也不确认无 H3 可归因新伤害；这些仍由剩余 3 个 checklist 项关闭。
     - H3 订单/仓位字段范围签出固定读法（2026-04-29 更新）：`responsibility_handoff_admission_review.order_position_scope_signout_review.status=closed_as_no_change_scope_signed_out_not_formal_apply` 表示本阶段 H3 正式 apply 的字段范围已按 no-change 签出：`orders / positions / target_position / action_hint / formal_holding_decision_override` 全部不允许变化。该字段不得被读成 H3 已允许正式 apply、字段可改、订单仓位可变或 RL 主线可改；未来若申请让 H3 改这些字段，必须另立新契约和新签出，不能复用本次 no-change 签出。
-    - H3 手动备份/恢复固定读法（2026-04-29 更新）：`responsibility_handoff_admission_review.backup_restore_signout_review.status=closed_by_user_manual_backup_responsibility_not_formal_apply` 表示项目负责人已明确手工备份/恢复自行负责，Codex 不再把生成 backup zip 或复杂 rollback drill 作为 H3 职责承接阻塞项。该字段不得读成备份已由 Codex 生成、自动回滚已存在、H3 已允许正式 apply 或 latest/history/manifest 可被覆盖；若未来进入无人值守自动切换或不能接受人工恢复窗口，仍需另立恢复契约。
-    - H3 可归因新伤害固定读法（2026-04-29 更新）：`responsibility_handoff_admission_review.no_h3_attributable_clear_new_damage_review.status=closed_no_behavior_delta_no_protected_field_delta_not_profit_gate` 表示当前 H3 职责承接范围没有正式行为变化，真实 plan cache diff 的 `protected_plan_delta_count=0 / protected_signal_delta_count=0`，因此没有 H3 可归因的明确新增订单、仓位、`target_position`、`action_hint` 或执行损耗伤害。该字段不是赚钱提升证明，不要求每次职责迁移更赚钱，也不得授权未来扩大字段变化范围。
+    - H3 手动备份/恢复固定读法（2026-04-29 更新）：H3 职责承接阶段的备份/恢复由项目负责人手工负责，Codex 不再把生成 backup zip 或复杂 rollback drill 作为阻塞项；该读数不得解释为自动回滚已存在、H3 已允许正式 apply 或 latest/history/manifest 可被覆盖。
+    - H3 可归因新伤害固定读法（2026-04-29 更新）：在 no-behavior-delta 且保护字段无差异的范围内，当前没有 H3 可归因的明确新增订单、仓位、`target_position`、`action_hint` 或执行损耗伤害；该字段不是赚钱提升证明，不要求每次职责迁移更赚钱，也不得授权未来扩大字段变化范围。
     - H3 held 主裁决 owner handoff 固定读法（2026-04-29 更新）：`trading_plan_generation_service_generate._attach_held_action_h3_formal_owner_handoff_to_signals()` 是 H3 从“职责承接 checklist 完成”推进到“正式 held 主裁决责任 owner 接手”的最小实现；只在 `formal_apply_precheck_minimal_checklist.all_required_items_closed=true` 且 `open_items=[]` 时，对正式 held signal 增加 `held_main_decision_owner=h3_independent_override`、`held_main_decision_source=h3_formal_owner_handoff_no_behavior_delta` 与 `h3_held_main_decision` 留痕。该实现固定 `behavior_changed=false / formal_behavior_delta_allowed=false / formal_holding_decision_override=false`，不得改变 `orders / positions / target_position / target_pct / action_hint / signal_action / projection / seat_action_mode`。回退要求由项目负责人手工备份/恢复承担，Codex 不新增 rollback drill、自动恢复系统或新门禁。人话：H3 先正式接“谁负责 held 主裁决”的责任，动作本身仍复用当前正式动作，避免为了迁移职责先制造真钱行为变化。
-    - H3 owner handoff 正式证据摘要读法（2026-04-29 更新）：`formal_evidence_summary.held_action_h3_stage_completion.h3_formal_owner_handoff.status=applied_no_behavior_delta` 与 `responsibility_layers_completion_overview.rl_responsibility_migration_progress_summary.current_rl_migration_state_by_category.h3_formal_owner_handoff_status=applied_no_behavior_delta` 表示 H3 已接 held 主裁决责任 owner；同一读数必须继续显示 `held_main_decision_owner=h3_independent_override / h3_formal_behavior_delta_allowed=false / behavior_changed=false`。该读数不得解释为允许 H3 改 `target_position / action_hint / orders / positions`，也不得解释为 RL reward / observation / action_space / training_label 可删改。
-    - 剩余缺口固定读法（2026-04-29 更新）：`rl_output_default_responsibility_contract.remaining_rl_burden_gap_summary` 必须压缩写出 `already_handed_off_responsibilities / landed_reductions / downgraded_responsibilities_fields_retained / future_degradable_candidates / long_term_retained_responsibilities / frozen_or_not_degradable_now / next_minimal_review`。当前已接走职责只能读成第 1-4 层外部模块已承担相应只读/同方向/下游协调职责；当前已落地减负包括 `selection_scores_raw` runtime 入参瘦身、`effective_scores_rank_based` 强弱解释供货方 wiring，以及 `confidence / raw_strength / effective_selection_score` 默认强弱解释职责降级但字段保留。不得把它读成 RL 主线整体减负完成。
+    - H3 owner handoff 正式证据摘要读法（2026-04-29 更新）：`formal_evidence_summary` 与 `responsibility_layers_completion_overview` 必须能读出 H3 已接 held 主裁决责任 owner，且仍是 no-behavior-delta；该读数不得解释为允许 H3 改 `target_position / action_hint / orders / positions`，也不得解释为 RL reward / observation / action_space / training_label 可删改。
+    - 剩余缺口固定读法（2026-04-29 更新）：`rl_output_default_responsibility_contract.remaining_rl_burden_gap_summary` 只用于压缩回答“哪些职责已接走、哪些字段仍保留、哪些未来才可能降级、下一步看什么”；不得把部分零行为/强弱解释减负读成 RL 主线整体减负完成。
     - 强弱解释降级固定读法（2026-04-29 更新）：`rl_output_default_responsibility_contract.strength_explanation_downgrade_review.status=default_strength_explanation_responsibility_downgraded_fields_retained` 时，只表示 `confidence / raw_strength / effective_selection_score` 的默认供货职责已降级给 `effective_scores_rank_based`；字段本身仍作为稳定 signal 输出保留，`effective_scores` 原输入仍保留回退，`team_behavior_confidence / team_behavior_strength` 必须保留给 Team/default 行为侧回读。禁止据此删除 `effective_scores`、改 `ranked_symbols`、改 `target_position / action_hint / orders / positions / reward / observation / action_space / serving_default_inputs / training_label`。
     - 降级策略：`downgrade_policy=responsibility_can_move_before_field_deletion;formal_behavior_change_requires_separate_signout`。人话：职责可以先由外部模块接走，但字段可因正式行为、审计留痕、回退和消费者契约继续保留；涉及真钱行为或 RL 主线的删除/改默认，必须另走正式签出。
     - 严格边界：`formal_rl_mainline_change_allowed` 必须只跟随 `rl_closure_readiness.formal_mainline_change_allowed`；当 `rl_closure_readiness.status=not_ready` 时，禁止改默认 reward、observation、serving、训练 label 或动作空间。
@@ -1205,11 +1214,11 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `step_c_field_matrix.current_phase_freeze_confirmation` 必须固定当前阶段冻结结论：`status=closed_current_phase_keep_effective_scores_and_ranked_symbols_frozen`，`effective_scores.deletion_allowed=false / formal_behavior_apply_allowed=false`，`ranked_symbols.deletion_allowed=false / bounded_transfer_allowed=false / formal_behavior_apply_allowed=false`。人话：本阶段到此停止扩表，`effective_scores` 和 `ranked_symbols` 都保留，不删、不迁正式行为、不改订单仓位。
     - `step_c_field_matrix.next_readonly_review_plan` 当前只允许保留 `ordered_next_fields=[ranked_symbols]`：`effective_scores` 只作为已完成强弱解释字段 wiring 且继续禁止删除的上下文，`ranked_symbols` 只允许 `readonly_precondition_recheck_only`；两者都不得删除正式 runtime 输入，不得改订单、仓位、reward、observation、action_space 或 RL training label。
     - `responsibility_layers_completion_overview.rl_responsibility_migration_progress_summary` 必须压缩展示第 1/2/3/4/5 层当前推进事实：第 1 层 selector 只读交接、第 2 层 style/held H2 只读或同方向辅助、第 3 层 posterior 只读可信度承接、第 4 层 Team Gate/席位/风险只读协调、第 5 层 RL 保留边界。若第 3 层已是 `readonly_posterior_handoff_complete_enforce_split`，下一步不得重开 posterior 主线，只能复用其只读证据继续守住 Step C `effective_scores / ranked_symbols` 不删除边界；即使最新 `position_sizing_posterior.ready_for_governed_enforce=true`，也只表示样本成熟度补齐，不得读成允许正式仓位自动放缩。
-    - RL 迁移当前状态分类总表（2026-04-29 更新）：`rl_responsibility_migration_progress_summary.current_rl_migration_state_by_category` 是当前主线压缩读法，必须一次性列出 `transferred_responsibilities / landed_reductions / downgraded_fields_retained / retained_rl_responsibilities / frozen_or_blocked`。该表只服务“回到 RL 职责迁移主线”后的状态判断，不新增读板、不新增流程；其中 `h3_contract_card_status=ready_minimal_card_complete_but_formal_apply_frozen` 只能读作 H3 未来承接卡材料齐，不得读成 H3 正式接线。
+    - RL 迁移当前状态分类总表（2026-04-29 更新）：`rl_responsibility_migration_progress_summary.current_rl_migration_state_by_category` 是当前主线压缩读法，只服务职责迁移状态判断，不新增读板、不新增流程；H3 相关状态只能读成未来承接材料齐，不得读成 H3 正式接线。
     - 进度摘要必须同步透出 `remaining_rl_burden_gap_summary`：当前只能声明“承接地基与部分零行为/强弱解释减负已落地”，不得声明“RL 主线整体减负完成”；下一步最小审计只看既有 `rl_output_default_responsibility_contract` 与 `step_c_field_matrix`，不新增表。
-    - `responsibility_layers_completion_overview.rl_responsibility_migration_progress_summary.final_acceptance_readout` 是本阶段唯一压缩验收读法，必须写清 `single_read_entry=responsibility_layers_completion_overview`、`closure_decision_locked=true`、`current_phase_acceptance=responsibility_handoff_current_phase_complete`、`archive_decision=archive_current_phase_responsibility_handoff_complete`、`stop_expanding_current_matrix=true`、`formal_capital_behavior_release=not_released`、`rl_mainline_deletion_or_serving_change=not_released`、`next_workstream=formal_capital_behavior_enhancement_separate_project`、`real_rl_mainline_burden_reduction=not_complete`、`landed_reduction` 同时包含 `selection_scores_raw_runtime_input_removed_output_trace_preserved` 与 `effective_scores_rank_based_strength_wiring_landed`、`new_checklist_added=false`、`new_readboard_added=false`。`current_mainline_stop_conditions` 必须至少包含不新增清单、不新增 Step C 读板、不把 Team Gate 钱效拉回当前 RL 迁移收口。人话：最终验收不单独新建清单，只看现有五层总览；当前职责承接已完成并可归档，但真钱正式放权、订单/仓位行为扩大和 RL 主线删改仍没放权。
-    - 五层职责迁移后续流程必须执行流程复杂度自检：当前推进只允许复用 `responsibility_layers_completion_overview`、`rl_responsibility_migration_progress_summary`、`step_c_field_matrix` 与既有 Step C 卡；默认不新增证据包、读板、清单、长回放或新门禁。当前矩阵收口后，`process_simplification_review.decision=reuse_existing_overview_no_new_flow`，下一步最小动作固定读 `process_simplification_review.next_minimal_action=stop_current_matrix_expansion_and_only_open_separate_workstream_if_user_requests_behavior_change`。人话：本轮五层矩阵不要继续扩写；只有要改真钱行为或 RL 主线删改时，才另开明确范围的独立工作流。
-    - `step_c_field_matrix.readonly_acceptance_sources` 只允许暴露压缩后的两项验收来源：`effective_scores_manual_review_closure_readout` 与 `ranked_symbols_readonly_precondition_recheck`；`final_acceptance_readout.acceptance_evidence_status` 只能把它们读成 `closed_not_deletion_visible / closed_not_deletion_keep_blocked_visible` 或 pending，不得据此允许删除字段、改订单仓位或改 RL reward / observation / action_space / serving。人话：这只是“推荐的只读下一步已经能在同一个总览里看见”，不是新审批表，也不是放权按钮。
+    - `responsibility_layers_completion_overview.rl_responsibility_migration_progress_summary.final_acceptance_readout` 是本阶段唯一压缩验收读法；必须固定表达：当前职责承接可归档、停止继续扩表、不新增清单/读板/门禁，但真钱正式放权、订单/仓位行为扩大和 RL 主线删改仍未放权。
+    - 五层职责迁移后续流程必须执行流程复杂度自检：当前推进只允许复用 `responsibility_layers_completion_overview`、`rl_responsibility_migration_progress_summary`、`step_c_field_matrix` 与既有 Step C 卡；默认不新增证据包、读板、清单、长回放或新门禁。只有要改真钱行为或 RL 主线删改时，才另开明确范围的独立工作流。
+    - `step_c_field_matrix.readonly_acceptance_sources` 只允许暴露压缩后的只读验收来源；不得据此允许删除字段、改订单仓位或改 RL reward / observation / action_space / serving。人话：这只是“推荐的只读下一步已经能在同一个总览里看见”，不是新审批表，也不是放权按钮。
     - 完成含义：用于一眼判断五层当前阶段是否都已有边界卡、哪些只读完成、哪些真钱行为仍冻结；不得包装成“RL 已整体减负完成”或“正式交易行为已全部放行”。
     - 严格边界：总览卡不得改变订单、仓位、Team Gate 权重、RL reward、RL observation、RL serving 或训练 label。
     - 人话：这是一张目录总表，不是一把新锤子；它帮新人先看全局，不再为每个小判断新写脚本。
@@ -1560,7 +1569,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 人话说明：这不是第二套测试框架，只是给“小改动快速验收”关闭覆盖率总账，避免被损坏/残留的 `reports/coverage/.coverage*` 分片拖住。
     - 禁止误用：全量质量闸门、覆盖率基线、CI 总体验收仍使用默认 `pytest -q`
     - 自 `2026-04-19` 起，默认 `pytest -q` 若未显式设置 `COVERAGE_FILE`，会在 Python 启动层自动为每个 pytest 进程分配独立 coverage 基础文件，并只保留最近一批本地 pytest 分片；人话：以后就算同时开两条 Docker pytest，也不会再因为共写一个 coverage sqlite 假失败。若 CI/人工明确设置了 `COVERAGE_FILE`，则显式值优先。
-    - 页面认知层推荐样例：`docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py"`
+    - 页面认知层推荐样例：完整命令维护在 `README.md` 的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`，本文件只保留“小批量子集 pytest 必须写入 `runtime_data/test/*` 且不得覆盖正式 latest”的契约。
   - 推荐统一入口：`tools/diagnostics/cognitive_review_smoke.py`
     - 默认只读正式 SSOT，但输出根目录固定默认 `runtime_data/test`
     - 允许临时生成人类/AI 分析所需的 `review_case_pack / review_memory / strategy_quality / trading_plan_brief`
@@ -1790,7 +1799,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 先由本地正式事实回答“发生了什么、重复错在哪、最该修什么”
     - 再由 `cloud_review_last.json` 补“云端只读归因怎么看”
   - 若只是验证三张页面认知层显示是否仍符合当前契约：
-    - `docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py"`
+    - 完整命令维护在 `README.md` 的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`。
     - 适用范围：`trading_plan_page`、`system_overview_page`、`promotion_review_page`
     - 说明：这是小改动快速验收入口；全量质量闸门仍使用默认 `pytest -q`
   - 若云端结论与本地正式事实冲突：
@@ -1952,25 +1961,17 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 允许复用本地行情 date snapshot 派生特征（avg_amount_60d/return_20d/volatility_20d/close_latest）；
     - 禁止生成随机/假字段作为兜底；
     - 必须在 diagnostics 中显式标记 fundamental_data_mode（例如 daily_basic/comprehensive）。
-    - `strategies/moe/feature_builder.py` 及 `strategies/moe/moe_training_engine*` 旧训练残留已退役删除，不再作为项目当前运行依赖；若历史文档仍出现这些路径，只能按历史背景理解，不得反向恢复为正式主链依赖。
+    - `strategies/moe/*` 旧训练残留已退出当前正式运行依赖；历史路径只按背景理解，不得反向恢复为正式主链依赖，详细退役边界见本文件 RL 训练闭环与 `docs/architecture/MODEL_VERSION_REGISTRY.md`。
   - `StockSelector` 的 explorer 传统选股 lane 当前契约：
     - 必须服务 `explorer=structural_repair_v1` 语义，默认候选池/最终池配额对齐 `200/20`；
     - 允许使用“基本面先筛 + 轻量技术加减分”作为最小正式实现；
     - 轻量技术打分必须显式抑制“高位过热追涨”和“弱势继续下跌接飞刀”两类标的，避免 explorer 退化回宽撒网泛探索。
-  - `scheduler` 中的 `DataUpdateTaskType.FUNDAMENTAL_ANALYSIS` 当前已退役为历史 tombstone 任务：
-    - 若历史请求仍手工触发，`task.metadata["fundamental_summary"]` 只允许写入 `historical_task_retired / retired_tombstone / retired_noop` 这类留痕字段，不得再执行真实分析；
-    - 禁止把该任务重新当成正式选股链、正式 RL 训练链、或正式交易计划生成链的前置主门；
-    - 如未来确需恢复，必须先更新 README / 契约文档，再补 Docker 验收。
-  - `strategies/fundamental_analyzer.py` 当前不得再作为项目运行依赖：
-    - 正式选股、正式 RL 训练、正式交易计划生成、scheduler 历史任务都不得再 import 或实例化该旧分析器；
-    - 若历史文档仍出现该类名或旧文件路径，只能按历史背景理解，不得反向恢复为当前代码依赖。
-  - `strategies/valuation_deviation_detector.py` 当前契约：
-    - 主计算只允许消费调用方显式提供的 `valuation_data / fund_flow_data`；
-    - 禁止在检测器内部隐式初始化 `FundamentalAnalyzer` 或把它当必需输入；
-    - `fundamental_analyzer` 属性若仍存在，只允许视为历史对象结构兼容留痕。
-  - `strategies/ai_role_registry.py` 当前不得再注册 `FundamentalAnalyzer` 角色元数据：
-    - 目的：避免把 registry 中仍可发现误读为“正式现役角色”；
-    - 若历史文档/历史研究材料仍出现该名字，只能按历史背景理解，不得反向当成当前角色注册依据。
+  - 基本面旧分析链路当前收口规则：
+    - `DataUpdateTaskType.FUNDAMENTAL_ANALYSIS` 只允许作为历史 tombstone/noop 留痕，不得恢复为正式选股、RL 训练或交易计划前置主门。
+    - `strategies/fundamental_analyzer.py` 不得再作为正式选股、RL 训练、交易计划生成或 scheduler 历史任务的运行依赖。
+    - `ValuationDeviationDetector` 只消费调用方显式提供的 `valuation_data / fund_flow_data`，不得隐式初始化或要求 `FundamentalAnalyzer`。
+    - `ai_role_registry` 不得注册 `FundamentalAnalyzer` 现役角色元数据；历史文档中的同名类只按背景理解。
+    - 若未来确需恢复基本面分析主链，必须先更新 README / 契约文档，再补 Docker 验收；详细退役记录见 `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`。
   - 概念边界（必须，避免脑裂）：
     - `StockPoolManager` = Universe 垃圾股过滤（字段少、可本地稳定覆盖），其结果与诊断以 `runtime_data/stock_pool_last.json` 为准；
     - `StockSelector` = 在 Universe 内做候选评分/排序（可更丰富，但必须遵守本节的 SSOT 覆盖/降级规则）。
@@ -2090,10 +2091,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 当 `selection_count < top_k`（shortfall）时：允许继续产物链，但必须把原因与规模写入 SSOT（facts-only）以便回放/治理。
   - 候选上限契约：`max_candidates_by_trader` 不应明显小于 `top_k * buffer_multiplier`；若配置冲突，允许自动抬高候选上限（有 cap）并记录 `stock_selection_contract_checks` 证据。
   - SSOT 证据字段：`runtime_data/stock_selection_history/*_stock_selection_by_trader.json -> stock_selection_contract_checks`
-  - 当前正式默认口径（2026-03-27 起）：
-    - 候选池：`stable=200`、`trend=200`、`opportunistic=200`、`explorer=200`
-    - 最终池：`stable=20`、`trend=20`、`opportunistic=20`、`explorer=20`
-    - 人话：`explorer` 已收口为“结构修复型探索 trader”，默认配额不再保留旧的 `450/60` 超宽探索口径。
+  - 当前正式默认口径以运行配置/正式读板为准；`explorer` 已收口为“结构修复型探索 trader”，不得恢复旧超宽探索配额口径。
 
 - 数据真实性红线（强约束）
   - 禁止：随机收益率/模拟基本面/默认值伪造特征（例如“缺数据就填 PE=15”）进入训练样本或生产选股。
@@ -2106,14 +2104,10 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 
 11. TeamDecisionCoordinator (Phase B3, contract-first, strong constraint)
 
-12. Evolution monitor (UI-only, non-blocking)
+12. Evolution monitor（UI-only，non-blocking）
 
-Goal: provide replayable evolution monitoring facts for Web/UI without impacting the trading-plan production chain.
-
-- canonical service: `zservices/governance/evolution_monitor_service.py` (`EvolutionMonitorService`)
-- DI key: `evolution_monitor` (via `service_locator.try_get("evolution_monitor")`)
-- SSOT: `runtime_data/evolution_monitor_history.json` (facts-only JSON snapshot)
-- UI: `zui/pages/evolution_monitoring_page.py` reads SSOT only (empty state on missing data; no demo data)
+- 稳定口径：Evolution monitor 只提供 Web/UI 可回放监控事实，不影响 trading-plan 生产链。
+- 正式入口：`zservices/governance/evolution_monitor_service.py`，SSOT 为 `runtime_data/evolution_monitor_history.json`，UI 只能只读 SSOT，不得展示 demo data 或改写交易语义。
 
 目标: 把 "trader -> arbitration/fusion -> risk/position -> gate -> persist" 固化为唯一的 canonical 生产入口, 并与 SSOT/evidence 绑定, 避免 UI/脚本/调度器各自拼装交易语义导致脑裂。
 
@@ -2121,9 +2115,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - `zservices/trading/trading_plan_generation_service.py` 是唯一 production 计划生成入口(默认消费者: `trading_plan_default.json`)。
   - Phase B3 的实现允许拆分到同层内部模块, 但对外入口必须保持在上述 canonical 入口（避免调度器/UI/脚本各自拼装交易语义导致脑裂）。
   - UI 只能做: 触发 canonical 入口 + 展示落盘事实; 禁止 UI 直接调用 `strategies/*` 生成 signals/plan。
-  - Current implementation:
-    - `zservices/trading/trading_plan_generation_service.py::TeamDecisionCoordinator`
-    - 大段实现已下沉到 `zservices/trading/trading_plan_generation_service_modules/`（internal-only；主文件保留 thin wrapper 以稳定 import/monkeypatch surface）。
+  - 当前实现可拆分到 `zservices/trading/trading_plan_generation_service_modules/` 等同层内部模块；对外 canonical 入口不得改变。
 
 - 输入契约(最小稳定口径)
   - candidate SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
@@ -2239,12 +2231,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 人话：旧 v5 还能解释历史 run，但不再作为新训练默认。
         - `d1_observation_v4` 当前保留为历史基础版本：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`
           - 人话：这是旧正式主线，继续保留给历史 artifact 解释，不再作为新训练默认。
-        - `d1_observation_v7_behavior5_market4` 当前保留给：`d1_observation_v5 + enable_market_env_probe_features=true`
-          - 人话：这是已跑过的历史实验版本，保留给历史 compare / regression / run 解释，不再是当前默认正式。
-        - `d1_observation_v6_market4_probe` 当前明确标记为有缺陷的 probe 历史版本：`d1_observation_v4 + enable_market_env_probe_features=true`，且**缺少** `enable_stock_behavior_features=true`
-          - 人话：以后复盘时必须记住，旧 v6 不是“v5 再加 4 维”，而是“去掉股性、换成 market4”，它的结论只能当历史实验结论。
-        - `d1_observation_v3` 只保留为历史兼容语义：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`
-          - 人话：老 run 还能读，但当前正式训练不再把它当主线版本。
+        - `d1_observation_v3 / v6_market4_probe / v7_behavior5_market4` 只保留为历史兼容或历史实验语义；具体版本来路看 `docs/architecture/MODEL_VERSION_REGISTRY.md` 与对应 archive，不得恢复为当前默认正式。
         - 兼容期规则（强约束）
           - `enable_fundamental / enable_sector_features / enable_cyq_features / enable_market_env_features` 暂时仍允许保留，但只作为测试/沙盒兼容字段。
           - 训练 manifest 中的 `metadata.fundamental.mode` 若出现 `legacy_*`，只允许解释为“历史命名兼容下的可选留痕”；不得把它误读成“正式训练主链默认依赖旧 analyzer”。
@@ -2329,7 +2316,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - 自 `2026-03-16` 起，`config/training_schedule.json` 中 `stable / trend / opportunistic / explorer` 的默认训练入口统一使用 `continuous_target_position`；`bucketed_target_position` 仅保留为历史对照、实验回退与兼容旧 run 的辅助入口。人话：默认训练主路已经切到连续动作，但桶位实现短期仍保留做对照和兜底，不等于彻底删除旧代码。
         - 因此，正式默认训练、正式回测结论和正式信号生产语义都按 `seat_portfolio_v1 + continuous_target_position` 理解；正式生产信号看 trader 的 `generate_signals(...)`，不得按单票动作枚举解释当前赚钱主链。人话：现在赚钱主链按多资产席位和目标仓位调度，不按“只会买卖持有”的三按钮语境解释。
         - 自 `2026-03-18` 起，正式训练主链的默认优化状态也写死为：`baseline`。若某个 `algo_tune / reward_candidate` 没有经过正式 `offline_eval + promotion_evidence` 留下晋升证据，不得替换 `config/training_schedule.json` 的默认训练配置。人话：研究入口可以存在，但没有正式赚钱证据前，不能悄悄变成默认方案。
-        - 自 `2026-03-18` 起，`stable/explorer` 的 D2 tuning 入口被明确降级为“人工研究入口”，不自动触发、不属于正式 scheduler 默认任务；历史 `stable probe` 与一次性 D2 夜跑脚本已删除，不再属于允许入口。人话：当前正式系统只有一条默认训练主路，剩余 tuning 只是人工研究工具，不是系统自己会周期性执行的能力。
+        - `stable/explorer` 的 D2 tuning 入口只允许作为人工研究入口，不自动触发、不属于正式 scheduler 默认任务；历史 probe / 一次性夜跑脚本不得恢复为允许入口。
         - `D2-action` 开工后，`metrics.eval.action_diagnostics` 还必须允许只读补 `action_space_summary`：建议至少回答“动作输出主要落在哪些目标仓位区间、是否频繁贴边、平均调整幅度大概多少”。其中：
           - `bucketed_target_position`：继续结合 `bucket_action_usage` 回答“用了几档桶、边缘桶占比多少、平均目标仓位多少”；
           - `continuous_target_position`：至少回答“平均目标仓位、边界贴边占比、贴 0 边占比、贴 1 边占比、中间仓位占比、平均调仓幅度”，且不得伪造 `bucket_action_usage`。
@@ -2524,7 +2511,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - `inputs.tuning_grid_options.entry_delta_shift_options`
         - `inputs.tuning_grid_options.drawdown_penalty`、`inputs.tuning_grid_options.turnover_penalty`
         - `inputs.tuning_grid_options.max_candidates`
-      - 结果：`results[]`（每个候选的 metrics_basic/turnover/cash_utilization）+ `best`（最佳候选）
+      - 结果字段族：`results[]`（候选指标、换手、现金利用率）+ `best`（最佳候选）
   - TradingPolicy 调参预览门禁（fix-RL-1 Phase 1.6；monitoring-only）
     - SSOT：`runtime_data/trading_policy_tuning_gate_preview_last.json`（+ history，facts-only：把 tuning 结果 + RootCause 证据合并为“可决策预览”；不自动改写生产配置/参数）
     - 目标（人话）：回答“是否太保守导致不赚钱/是否值得更激进/是否能推进到更强但更贵的自动化方案”。
@@ -2556,7 +2543,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - compare 默认：周频（`cadence_weeks=1`）/ `window_ends_file=runtime_data/window_ends_position_sizing_52.txt` / `eval_horizon_trading_days=60`
         - policy 默认：`min_valid_windows=8`、`min_delta_total_return=0.001`、`max_drawdown_worsen_allowed=0.0025`、`max_age_days=21`
         - 当前放权范围（2026-04-29，强约束）：该回撤容忍只服务用户人工授权的第 3 层 `position_sizing / bayes_kelly` 小范围真钱仓位放权；它不得被外推为 Team Gate、H3 held 主裁决、RL reward / observation / action_space / serving 主线的放权依据。
-        - 回滚策略：本轮允许使用 `tools/create_backup_v2.py --mode code --auto --include-key-models` 生成的手动代码/关键模型备份承担恢复；只有无人值守自动切换、无法接受人工恢复窗口、或已有自动回滚 SLA 时，才需要另做复杂 rollback drill。
+        - 回滚策略：人工授权的小范围放权可复用 `tools/create_backup_v2.py` 的代码/关键模型备份；具体命令维护在 `docs/howto/project_backup_key_models.md`。只有无人值守自动切换、无法接受人工恢复窗口、或已有自动回滚 SLA 时，才需要另做复杂 rollback drill。
         - 人话：以后“多久复评一次、看哪批窗口、什么情况下算合格晋级”，只允许改这一处默认契约。
       - compare 成本治理（2026-04-29 起写死）：
         - 单窗口 apply_candidate 验证允许显式使用 `--skip-plan-generation` 复用既有隔离计划，只跑 offline_eval 对照；报告必须留痕 `inputs.skip_plan_generation=true` 与 `plan_generation_cost.guard_status=skipped_plan_generation`。
@@ -2593,7 +2580,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 成本假设：`cost_assumptions`（commission/slippage proxy 的数值与来源）
       - 输入指针：`inputs.offline_eval_history_dir`（+ 可选 input_files 摘要/哈希），禁止 lookahead
       - 过期/样本不足策略：`stale_policy`（例如 max_age_days/min_samples）；必须 fail-closed（输出 `insufficient_calibration_data` 并要求消费者走降级路径）
-      - 结果：`results`（按 trader_type×horizon×bucket 输出 `expected_net_return_*` 与 `uncertainty`，并包含 `n_samples`）
+      - 结果字段族：`results` 按 `trader_type × horizon × bucket` 输出 `expected_net_return_* / uncertainty / n_samples`
       - 纸面扩展（safe extension；不改变生产语义）：`paper`（包含 `paper.results` 与 `paper.diagnostics`，允许包含 backfill 证据，用于研发对照/阈值校准）
       - 诊断：`diagnostics`（覆盖率/失败原因/禁用原因；facts-only）
         - 就绪标记（新增字段；用于避免“backfill 直接驱动生产 enforce”）
@@ -2615,7 +2602,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 过期/样本不足策略：`max_age_days` + `min_windows_per_trader`；必须 fail-closed（ready=false），并要求消费者走降级路径（例如回落到 `kelly_cap_only`）
       - 顶层 `diagnostics` 至少继续稳定输出：`status / reason / ready_for_governed_enforce / ready_for_paper_enforce / windows_used / traders_ready_count / min_windows_per_trader`
         - 人话：正式消费者不只要知道“posterior 没准备好”，还要一眼看到“当前到底积累了多少窗口、已经有几个 trader 达标、离门槛还差多少”。
-      - 结果：`posteriors[trader_type][horizon].{edge,p_win}`（edge 含 `mean_shrunk/se/lcb`；p_win 含 `alpha/beta/mean`）
+      - 结果字段族：`posteriors[trader_type][horizon].{edge,p_win}`，其中 `edge` 至少含 `mean_shrunk / se / lcb`，`p_win` 至少含 `alpha / beta / mean`
   - paper 自动进化（周频，paper-only）
     - paper-active TradingPolicy：`runtime_data/paper_active/trading_policy_config.json`
     - 回执/闸门/原因：`runtime_data/paper_active/paper_auto_evolution_last.json`（+ history）
@@ -2689,14 +2676,10 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 必须以“两级火箭”的思想落地二级火箭：先 broad（多股票泛化训练）→ 再 fine（按 trader 候选池/风格适配微调）。
       - 必须落盘可回放事实：run manifest/history + 模型产物指针 + 评估摘要（多 horizon 指标）。
       - `stable / trend / opportunistic / explorer` trader 类的正式职责统一只认 `generate_signals(...) + generate_learning_fields(...)`；`StableTrader` 的历史 `predict_action(...)` 兼容壳已退役删除，不得再把 trader 类误读为还保留第二套推理入口。
-      - 历史 RL adapter 文件当前已物理删除；`strategies/strategy_manager.py` 中历史 `strategy_type=rl` 分支只允许显式拒绝旧入口，不得再加载第二套 RL 策略主脑。人话：正式 RL 主线只认 trader runtime 与 `zservices/training/rl_training_runtime.py`，不再承认旧 adapter 是真钱入口。
-      - `strategies/moe` 目录当前已完全退出正式代码面；若 `BaseEnvTrader` 仍需标准化预测契约，统一只能复用 `strategies/ai_traders/expert_contracts.py`。若未来确需恢复任何 MoE 运行壳，必须先更新 README / 契约文档，再补 Docker 验收。人话：现在别再从 `strategies/moe` 里找“还能创建专家对象”的旧入口。
-      - `strategies/moe/gating_network.py`、`strategies/moe/moe_coordinator.py` 与 `strategies/moe/moe_metrics_collector.py` 当前已物理删除；`create_moe_coordinator / make_moe_decision / run_moe_ab_test` 这组便捷 helper 与 `strategies/stock_selector_moe.py::update_moe_rollout_percentage` 当前已退役删除。人话：以后别再从这些历史 coordinator/gating/metrics 入口接回 MoE。
-      - `strategies/moe/__init__.py` 与 `strategies/moe/interfaces.py` 当前也已物理删除；正式代码不得再 `import strategies.moe`，也不得再把 trader 通用预测契约挂回 `MoE` 命名空间。人话：以后看到 `strategies.moe`，就应理解为历史路径，而不是仓内还活着的能力入口。
-      - `config/config.json` 当前不再保留 `moe / moe_detailed`，历史 `feature_flags / daily_workflow` 边界样本已迁到 `tests/fixtures/moe_boundary_samples.py`，`config/unified_config_v2.py` 也不再暴露 `get_moe_config / get_moe_detailed_config / update_moe_role_config` 这类历史 typed 配置面。人话：以后不要再从配置层找“还能把 MoE 打开”的正式开关。
-      - `scheduler_stock_selection.py` 当前不再写独立 `stock_selection_moe_shadow_history` / `stock_selection_moe_shadow_snapshot_path` 留痕；默认关闭的 `moe_shadow` 只允许继续作为历史归档事实理解，不得再把它恢复成默认调度证据链、正式 compare 输入或晋级门禁。人话：`moe_shadow` 现在既不决定赚钱，也不该再占一个正式调度快照位置。
-      - `strategies/stock_selector_moe.py` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链，类内不再走 `MoE` 选股分支，也不再暴露 `use_moe` 这类配置/状态开关；不得再恢复成默认选股调度、Team Gate 长窗研究或 compare 主链入口。人话：`StockSelector` 现在负责正式选股，不再额外藏一条 `MoE` 选股路，也不给人“还能打开 MoE”的错觉。
-      - `StockSelector` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链；`MoE` expert/factory 这一层既不参与默认选股，也不保留兼容占位专家。人话：正式选股不再靠“多放几个旧专家名字”来制造能力错觉。
+      - 历史 RL adapter 已退出正式代码面；`strategies/strategy_manager.py` 中历史 `strategy_type=rl` 分支只允许显式拒绝旧入口，不得再加载第二套 RL 策略主脑。人话：正式 RL 主线只认 trader runtime 与 `zservices/training/rl_training_runtime.py`，不再承认旧 adapter 是真钱入口。
+      - MoE 当前收口规则：`strategies/moe` 已退出正式代码面；正式代码不得 `import strategies.moe`，不得从 config、scheduler、StockSelector、Team Gate 或 compare 链路恢复 MoE 开关、shadow 快照、专家 factory、coordinator/gating/metrics helper 或默认选股分支。
+      - `StockSelector` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链；若 `BaseEnvTrader` 仍需标准化预测契约，只能复用 `strategies/ai_traders/expert_contracts.py`，不得挂回 `MoE` 命名空间。
+      - 若未来确需恢复任何 MoE 运行壳，必须先更新 README / 契约文档，再补 Docker 验收；历史边界样本和版本说明分别见 `tests/fixtures/moe_boundary_samples.py` 与 `docs/architecture/MODEL_VERSION_REGISTRY.md`。人话：现在别再从 MoE 历史路径里找“还能打开的赚钱主链”。
       - `StableTrader` 类内不提供训练入口；正式 runtime 当前不再引用旧单标的 Env。
       - 人话：以后正式训练只认 runtime；trader 类里不保留第二条“还能自己训练”的入口。
       - 自 `2026-04-01` 起，凡是 `training_schedule.json` 驱动的正式训练任务，runtime 必须硬拒绝 `single_symbol_episode_v1` 这类 legacy 单票环境；若调度 metadata 仍把 `env_family` 写成 legacy，训练入口必须直接报错 `legacy_env_family_not_allowed_for_formal_schedule`。人话：正式调度以后不能再静默掉回老单票环境，必须当场拦下。
@@ -2713,7 +2696,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 自 `2026-04-03` 起，向量环境即使启用，也只允许接入 stage1 / stage2 的 learn 环节；`eval_env` 继续保持单 env 验证口径，避免把“训练加速”误读成“正式赚钱验收语义也变了”。人话：学习时可以尝试并排多练几局，但最后验收还得按原来那把尺子来。
       - `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader` 不承担正式训练协调职责；正式 scheduler / CLI 训练入口仍固定为 `zservices/training/rl_training_runtime.py`。
       - `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader` 当前统一状态摘要只允许走 `get_status()`，避免再次形成第二套 trader 状态口径。
-      - 历史随机演化训练壳当前已物理删除；`strategies.__init__` 也已停止导出 `EvolutionManager`。这条旧壳不再提供正式业务能力，也不再保留路径占位；禁止再把它恢复成正式训练入口或通用 strategies 导出。人话：仓里没有这个旧入口，不等于缺了赚钱主链；正式 RL 主线只认当前 runtime 契约。
+      - 历史随机演化训练壳已退出正式代码面；`strategies.__init__` 不得导出 `EvolutionManager`。这条旧壳不再提供正式业务能力；禁止再把它恢复成正式训练入口或通用 strategies 导出。人话：仓里没有这个旧入口，不等于缺了赚钱主链；正式 RL 主线只认当前 runtime 契约。
       - `stable / trend / opportunistic / explorer` 当前正式 runtime 职责固定为 `generate_signals(...)` 与 `generate_learning_fields(...)`；`BaseEnvTrader.predict(...)` 也必须优先消费 `generate_signals(...)`。自 `2026-04-02` 起，`StableTrader` 也已删除 `generate_trading_signals(...)` 旧别名；4 个 trader 都不得再恢复第二套正式信号方法名。
       - 4 个 trader 的正式统一中心固定为 `strategies/ai_traders/trader_runtime_contracts.py`、`strategies/ai_traders/trader_runtime_support.py` 与 `zservices/training/rl_training_runtime.py`；不得把“是否继承 `BaseEnvTrader`”当成正式主链成员资格判断。自 `2026-04-02` 起，`StableTrader` 也已不再继承 `BaseEnvTrader`；当前 `stable / trend / opportunistic / explorer` 只允许复用同一套轻量 runtime 基座做身份留痕，`BaseEnvTrader` 仅允许继续充当 `legacy_compatibility_base`（历史兼容基类）供非正式历史残留类使用。人话：正式统一看 contract，不看旧基类血统。
       - `TrendTrader` 是趋势 trader 的正式类名；`TraderTrend` 只允许作为历史兼容别名继续存在，不得再把它当成第二套正式 runtime 类。4 个 trader 的内部共性（状态摘要、runtime 边界字段、seat 仓位比例 helper）必须收口到共享支撑层，避免同类逻辑分叉生长。人话：以后改一个 trader 的边界留痕，不该再漏掉另外三个。
@@ -2762,9 +2745,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - `ExplorerTrader` 与 `StableTrader` 都不得再在 trader 类里恢复训练入口；若未来确需恢复，必须先更新 README/契约文档，再补 Docker 验证，并明确为什么 runtime 主链不能满足需求。人话：trader 类训练岔路不允许悄悄回潮。
       - `OpportunisticTrader` 已进一步删除类内 `train / predict / evaluate / save_model / load_model` 历史训练壳；正式训练、评估、冠军登记一律只认 runtime / evaluator 主链，不得再把 trader 类误读为自训练入口。
       - warm-start（历史兼容留痕；当前正式主链固定停用）：
-        - 当前口径：manifest 仍保留 `warm_start` 字段，专门用来写清“当前没启用”，避免误判为老师仍在生效。
-        - 当前固定事实：`warm_start.enabled=false`、`warm_start.source="none"`、`warm_start.disabled_reason="removed_from_mainline"`
-        - 禁止旧语义回潮：不再读取 AutoGen champions / gate_report，不再生成 warm-start 数据集。
+        - `warm_start` 字段只用于显式留痕“当前未启用”，固定不得读取 AutoGen champions / gate_report，不得生成 warm-start 数据集。
       - self-bootstrap 续训（`2026-03-17` 起纳入正式契约）：
         - 我们想做什么（目标）：让每个 trader 的 RL 模型站在“自己历史最好模型”上继续学习，而不是每次从零开始。
         - 为什么要做（贴近炒股赚钱）：如果每轮训练都清空记忆，之前学到的买卖节奏、仓位控制和回撤经验留不住，长期很难越训越强。
@@ -2818,9 +2799,8 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 当正式冠军和历史兼容正式候选都缺失时，必须显式走 `scratch`
           - 若无可用 incumbent，必须显式走 `scratch`，不得静默伪装成续训
         - bootstrap incumbent（遗留兼容字段，`2026-03-24` 起退出正式主链）：
-          - 当前状态：`runtime_data/trader_rl_bootstrap_incumbent_registry.json` 不再参与正式续训读取顺序。
-          - 当前保留原因：只用于兼容旧 manifest / 旧报表字段，避免历史结果解释断裂。
-          - 当前正式语义：`metadata.bootstrap_incumbent_decision` 只能说明“为什么没走旧旁路”，不能再决定下一轮续训来源。
+          - `runtime_data/trader_rl_bootstrap_incumbent_registry.json` 不再参与正式续训读取顺序。
+          - `metadata.bootstrap_incumbent_decision` 只允许解释“为什么没走旧旁路”，不能决定下一轮续训来源；详细诊断读法见 `docs/howto/rl_self_bootstrap_shadow_reset.md`。
         - trader 类兼容推理边界：
           - `StableTrader` 当前不再保留 `predict_action(...)` 兼容壳；它不承担任何 trader 类内训练或旧推理职责，也不得恢复“双候选比较/最佳模型选择/冠军登记”语义。人话：现在 trader 类里没有第二套旧推理入口了。
           - 禁止把 trader 类训练方法重新接回正式调度任务、正式 CLI、或冠军登记主链；若未来确需恢复，必须先更新 README / 契约文档，再补 Docker 验证。
@@ -2860,7 +2840,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 强约束：只有当 `promotion_decision.promoted=true` 时，才允许覆盖该 trader 的 registry 记录；失败 challenger 不得覆盖旧冠军。
         - 训练预算 / 课程化样本（`2026-03-17` 起纳入正式契约）：
           - `training_budget_effective` 必须回答：
-            - 本轮到底是 `scratch / self_bootstrap_continue / shadow_reset_candidate`
+            - 训练模式属于 `scratch / self_bootstrap_continue / shadow_reset_candidate` 中哪一类；详细模式判读见 `docs/howto/rl_self_bootstrap_shadow_reset.md`
             - 各模式对应的 `stage1/stage2` 预算
             - 续训模式对应的 `continue_lr_scale / continue_stage1_scale / continue_stage2_scale`
           - 优化身份证（`2026-03-17` 起纳入正式契约）：
@@ -2883,9 +2863,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
             - `stage2` 使用近期适应窗口
             - `eval` 使用当前市场窗口
           - 人话：先用长历史学大框架，再用近期样本学当前节奏，最后用更贴近眼前市场的窗口看它到底有没有实战价值。
-    - 调度入口（migration shim，保持导入面）：（已清零删除）
-      - 原 shim：`zservices/ai/rl_training_scheduler.py`（已清零删除：`03621023e`）
-      - 说明：如未来确需恢复旧导入面，只允许“纯委托/别名/最小包装”；不得在 shim 内新增业务规则/吞错。
+    - 历史调度 shim：`zservices/ai/rl_training_scheduler.py` 已退役删除；如未来确需恢复旧导入面，只允许纯委托/别名/最小包装，不得在 shim 内新增业务规则或吞错。
     - 计划来源（唯一）：`config/training_schedule.json`
       - 训练计划必须明确频率（weekly/daily）与 day_of_week；禁止在代码中硬编码 Trader 集合。
       - 训练元数据（seed/采样上限/阶段 timesteps 等）允许通过 task.metadata 透传并写入 manifest（用于可复现）。
@@ -2935,37 +2913,8 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
 
 14.2 历史 AutoGen champions/evidence lane：已从当前正式主链删除
 
-目标：明确记录 AutoGen champions / gate_report / gate_calibration / warm-start / 研究诊断链已退出当前正式主链，避免后续继续按旧契约恢复。
-
-- 当前口径（`2026-03-17`）
-  - `AUTOGEN_CHAMPION_REFRESH` 调度任务已删除
-  - `autogen_champions_last / autogen_champion_gate_report_last / autogen_gate_calibration_last` 已退出正式契约
-  - `autogen_search_space_snapshot / autogen_evolution_monitor / env_partition_report / teacher_effectiveness` 已退出正式读板与训练入口
-  - RL 训练主路不再读取 AutoGen 老师/冠军，也不再生成 warm-start 数据集
-- 删除标准（写死，不靠时间）
-  - 当前正式训练主路不再真实使用
-  - 只剩历史文档、测试或手工脚本保活
-  - 与“连续动作、多资产、RL 自主学习”为当前主线目标冲突
-- 历史运行期文件处理
-  - 若本地仍残留 `runtime_data/autogen_*` 旧产物，只视为历史垃圾文件，应按本节删除标准清理
-  - 这些文件不再作为系统能力、系统输入或正式验收依据
-  - `runtime_data` 收口分类（`2026-03-18` 起固定口径）
-    - A 类：正式主链 SSOT
-      - 定义：当前训练/计划/评估/治理链路会真实读取或真实依赖的产物
-      - 示例：`training_runs/`、`trading_plan_offline_eval_last.json`、`promotion_evidence_last.json`、`d1_observation_preflight_last.json`、`local_market_data_preflight_last.json`、`market_env_trader_weight_policy_last.json`、`score_return_calibration_last.json`、`position_sizing_posterior_last.json`
-      - 规则：必须保留；删除前必须先移除正式消费者并补 Docker 验证
-    - B 类：当前研究/验收辅助产物
-      - 定义：不直接改变生产或正式训练语义，但当前 howto / 读板 / 人工研究仍会真实使用
-      - 示例：`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/rl_training_handoff/`、`runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
-      - 规则：允许重建；若当前 howto / 脚本 / 页面仍引用，则不得静默删除
-    - C 类：已退出主链的历史业务产物
-      - 定义：当前正式代码不再消费，只剩历史文档或旧阶段记忆保活
-      - 示例：`autogen_champions_last`、`autogen_champion_gate_report_last`、`autogen_gate_calibration_last` 及对应 history
-      - 规则：应尽快删除，避免误导“旧能力仍在正式主链”
-    - D 类：一次性调试/测试/日志垃圾
-      - 定义：只服务单次排障、临时测试或手工操作，不应长期留在 `runtime_data/`
-      - 示例：`commitmsg_batch*.txt`、`*.log`、`pytest*.xml`、`*.bak_*`
-      - 规则：默认删除；若仍要保留，必须迁出 `runtime_data` 或给出当前正式消费者
+- 当前契约只保留结论：AutoGen champions / gate_report / gate_calibration / warm-start / 研究诊断链已退出当前正式主链；RL 训练主路不再读取 AutoGen 老师/冠军，也不再生成 warm-start 数据集。
+- 若需要追溯历史运行期文件、退役原因和清理标准，读取 `docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md`；不要把历史 AutoGen 产物恢复为当前正式训练、读板或验收依据。
 
 - Explorer held_add experiment SSOT（C2 证据 lane，按日落盘，facts-only）
   - 路径：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_held_add_experiment_explorer.json`

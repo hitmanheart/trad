@@ -33,6 +33,51 @@ def _try_float(v: Any) -> float | None:
         return None
 
 
+def _lookup_nested_float(data: dict[str, Any], paths: list[tuple[str, ...]]) -> float | None:
+    for path in paths:
+        cur: Any = data
+        for key in path:
+            if not isinstance(cur, dict):
+                cur = None
+                break
+            cur = cur.get(key)
+        value = _try_float(cur)
+        if value is not None:
+            return float(value)
+    return None
+
+
+def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any], *, consumer: str) -> dict[str, Any]:
+    sample = sig.get("learning_intent_independent_producer_shadow_sample")
+    if not isinstance(sample, dict):
+        return {
+            "status": "missing_independent_producer_shadow_sample",
+            "consumer": str(consumer),
+            "contract_id": "learning_intent_independent_producer_shadow_v1",
+            "release_allowed_now": False,
+            "used_for_behavior": False,
+        }
+    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    return {
+        "status": "readable_shadow_not_released",
+        "consumer": str(consumer),
+        "contract_id": str(sample.get("contract_id") or "learning_intent_independent_producer_shadow_v1"),
+        "candidate_sample_complete": bool(sample.get("candidate_sample_complete")),
+        "candidate_local_intended_target_position_before_position_sizing": outputs.get(
+            "local_intended_target_position_before_position_sizing"
+        ),
+        "candidate_local_urgency_before_rebalance_scheduler": outputs.get(
+            "local_urgency_before_rebalance_scheduler"
+        ),
+        "candidate_local_action_intent_before_h3_team_gate_orders": outputs.get(
+            "local_action_intent_before_h3_team_gate_orders"
+        ),
+        "release_allowed_now": False,
+        "used_for_behavior": False,
+        "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+    }
+
+
 def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
     required_fields = [
         "strength_explanation_owner",
@@ -230,6 +275,9 @@ def _build_scheduled_output(
             "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
             "learning_intent_successor_candidate_readonly_trace": (
                 _learning_intent_candidate_readonly_trace_from_signal(sig)
+            ),
+            "learning_intent_independent_producer_shadow_trace": (
+                _learning_intent_independent_shadow_trace_from_signal(sig, consumer="rebalance_scheduler")
             ),
             "desired_delta_position": float(desired_delta_position),
             "desired_delta": float(desired_delta_position),
@@ -435,6 +483,56 @@ def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, A
         "candidate_role": "pre_downstream_local_intent_adapter_candidate_only",
         "release_allowed_now": False,
         "current_owner_remains": "rl_incumbent_basket_serving_learning_layer",
+        "independent_producer_gap_review": {
+            "status": "blocked_no_independent_non_rl_producer",
+            "candidate_is_independent_producer": False,
+            "current_candidate_source": "derived_from_rl_current_intent_fields",
+            "release_decision": "do_not_release_successor_until_non_rl_pre_downstream_intent_producer_exists",
+            "minimum_to_unblock": [
+                "produce_local_intended_target_position_without_trader_intended_target_position",
+                "produce_local_urgency_without_urgency",
+                "produce_local_action_intent_without_trader_local_action_intent_or_action_hint",
+                "same_change_consumer_migration_for_position_sizing_rebalance_scheduler_training_and_review",
+                "reward_observation_action_space_training_label_unchanged",
+            ],
+        },
+        "minimal_independent_producer_source_plan": {
+            "status": "shadow_sample_implemented_diagnostics_only_not_released",
+            "recommended_source": "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only",
+            "source_role": "pre_downstream_local_intent_producer_before_position_sizing_rebalance_h3_team_gate_orders",
+            "why_this_source": (
+                "reuse_existing_learning_fields_hook_and_training_manifest_path_without_reading_downstream_final_decisions"
+            ),
+            "allowed_inputs": [
+                "training_manifest_path",
+                "training_run_id",
+                "technical_feature_snapshot",
+                "sector_feature_snapshot",
+                "portfolio_context_seat_state_snapshot_readonly",
+                "pre_rl_prediction_context",
+            ],
+            "forbidden_inputs": [
+                "trader_intended_target_position",
+                "urgency",
+                "trader_local_action_intent",
+                "position_sizing_final_target_position",
+                "policy_entry_score",
+                "scheduled_target_today",
+                "desired_delta_position",
+                "orders",
+                "positions",
+                "h3_final_held_decision",
+                "team_gate_final_weight_or_seat_budget",
+            ],
+            "candidate_outputs": [
+                "local_intended_target_position_before_position_sizing",
+                "local_urgency_before_rebalance_scheduler",
+                "local_action_intent_before_h3_team_gate_orders",
+            ],
+            "first_consumer_scope": "diagnostics_only_position_sizing_and_rebalance_scheduler_before_any_behavior_use",
+            "shadow_sample_builder": "build_learning_intent_independent_producer_shadow_sample",
+            "release_allowed_now": False,
+        },
         "candidate_may_consume_current_fields": [
             "trader_intended_target_position",
             "urgency",
@@ -473,6 +571,7 @@ def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, A
         "required_same_change_consumer_migration": [
             "position_sizing",
             "rebalance_scheduler",
+            "independent_producer_shadow_diagnostics_for_position_sizing_and_rebalance_scheduler",
             "policy_entry_context",
             "held_action_evidence",
             "learned_fields_team_summary",
@@ -620,10 +719,125 @@ def build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
     return sample
 
 
+def build_learning_intent_independent_producer_shadow_sample(
+    *,
+    source: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build a shadow-only local-intent sample without reading current RL intent fields."""
+    src = source if isinstance(source, dict) else {}
+    forbidden_present = [
+        key
+        for key in [
+            "trader_intended_target_position",
+            "urgency",
+            "trader_local_action_intent",
+            "position_sizing_final_target_position",
+            "policy_entry_score",
+            "scheduled_target_today",
+            "desired_delta_position",
+            "orders",
+            "positions",
+            "h3_final_held_decision",
+            "team_gate_final_weight_or_seat_budget",
+        ]
+        if key in src
+    ]
+    local_target = _lookup_nested_float(
+        src,
+        [
+            ("pre_rl_prediction_context", "local_intended_target_position_before_position_sizing"),
+            ("pre_rl_prediction_context", "model_target_position"),
+            ("pre_rl_prediction_context", "target_position_candidate"),
+        ],
+    )
+    local_urgency = _lookup_nested_float(
+        src,
+        [
+            ("pre_rl_prediction_context", "local_urgency_before_rebalance_scheduler"),
+            ("pre_rl_prediction_context", "urgency_candidate"),
+            ("technical_feature_snapshot", "trend_strength_0_1"),
+        ],
+    )
+    current_position = _lookup_nested_float(
+        src,
+        [
+            ("portfolio_context_seat_state_snapshot_readonly", "current_position"),
+            ("portfolio_context_seat_state_snapshot_readonly", "current_position_ratio"),
+        ],
+    )
+    if local_target is not None and current_position is not None:
+        if float(local_target) <= 0.0 and float(current_position) > 0.0:
+            local_action_intent = "exit"
+        elif float(local_target) > float(current_position) + 1e-9:
+            local_action_intent = "increase"
+        elif float(local_target) < float(current_position) - 1e-9:
+            local_action_intent = "reduce"
+        else:
+            local_action_intent = "keep"
+    else:
+        local_action_intent = str(
+            ((src.get("pre_rl_prediction_context") or {}).get("local_action_intent_before_h3_team_gate_orders"))
+            or ""
+        ).strip() or None
+
+    allowed_sources_used = [
+        key
+        for key in [
+            "training_manifest_path",
+            "training_run_id",
+            "technical_feature_snapshot",
+            "sector_feature_snapshot",
+            "portfolio_context_seat_state_snapshot_readonly",
+            "pre_rl_prediction_context",
+        ]
+        if key in src
+    ]
+    sample = {
+        "status": "independent_producer_shadow_sample_not_released",
+        "contract_id": "learning_intent_independent_producer_shadow_v1",
+        "producer_candidate": "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only",
+        "release_allowed_now": False,
+        "used_for_behavior": False,
+        "candidate_outputs": {
+            "local_intended_target_position_before_position_sizing": (
+                float(max(0.0, min(1.0, local_target))) if local_target is not None else None
+            ),
+            "local_urgency_before_rebalance_scheduler": (
+                float(max(0.0, min(1.0, local_urgency))) if local_urgency is not None else None
+            ),
+            "local_action_intent_before_h3_team_gate_orders": local_action_intent,
+        },
+        "allowed_sources_used": allowed_sources_used,
+        "forbidden_sources_present": forbidden_present,
+        "forbidden_sources_used": [],
+        "protected_fields_unchanged": [
+            "target_position",
+            "action_hint",
+            "signal_action",
+            "orders",
+            "positions",
+            "reward",
+            "observation",
+            "action_space",
+            "training_label",
+        ],
+        "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+    }
+    missing = [
+        name
+        for name, value in sample["candidate_outputs"].items()
+        if value is None
+    ]
+    sample["missing_candidate_output_fields"] = list(missing)
+    sample["candidate_sample_complete"] = not missing and not forbidden_present
+    return sample
+
+
 __all__ = [
     "apply_rebalance_scheduler",
     "_apply_rebalance_scheduler_static_urgency_v1",
     "_apply_rebalance_scheduler_learned_urgency_v1",
     "build_rebalance_scheduler_intent_adapter_candidate_contract",
     "build_rebalance_scheduler_intent_adapter_candidate_readonly_sample",
+    "build_learning_intent_independent_producer_shadow_sample",
 ]

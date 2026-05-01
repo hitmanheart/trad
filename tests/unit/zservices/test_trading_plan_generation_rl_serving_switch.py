@@ -394,6 +394,19 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert candidate_sample["candidate_outputs"]["local_action_intent_before_h3_team_gate_orders"] == "buy"
     assert "policy_entry_score" in candidate_sample["forbidden_sources_not_used"]
     assert "orders" in candidate_sample["protected_fields_unchanged"]
+    independent_sample = signal["learning_intent_independent_producer_shadow_sample"]
+    assert independent_sample["status"] == "independent_producer_shadow_sample_not_released"
+    assert independent_sample["contract_id"] == "learning_intent_independent_producer_shadow_v1"
+    assert independent_sample["release_allowed_now"] is False
+    assert independent_sample["used_for_behavior"] is False
+    assert independent_sample["candidate_sample_complete"] is True
+    assert abs(
+        independent_sample["candidate_outputs"]["local_intended_target_position_before_position_sizing"] - 0.17
+    ) < 1e-9
+    assert abs(independent_sample["candidate_outputs"]["local_urgency_before_rebalance_scheduler"] - 0.7) < 1e-9
+    assert independent_sample["candidate_outputs"]["local_action_intent_before_h3_team_gate_orders"] == "increase"
+    assert "trader_intended_target_position" not in independent_sample["allowed_sources_used"]
+    assert independent_sample["forbidden_sources_used"] == []
     assert str(signal["signal_action"]) == "buy"
     assert float(signal["delta_target_position"]) == 0.05
     assert float(signal["selection_score_raw"]) == 0.2
@@ -437,6 +450,12 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert candidate_trace["complete_sample_count"] == 1
     assert candidate_trace["release_allowed_now"] is False
     assert candidate_trace["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
+    independent_trace = summary["learning_intent_independent_producer_shadow_trace"]
+    assert independent_trace["status"] == "shadow_samples_attached_diagnostics_only_not_released"
+    assert independent_trace["sample_count"] == 1
+    assert independent_trace["complete_sample_count"] == 1
+    assert independent_trace["release_allowed_now"] is False
+    assert independent_trace["used_for_behavior"] is False
 
 
 def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatch) -> None:

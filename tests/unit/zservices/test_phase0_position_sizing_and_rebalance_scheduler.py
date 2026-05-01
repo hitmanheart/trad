@@ -93,6 +93,18 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
                     "local_action_intent_before_h3_team_gate_orders": "increase",
                 },
             },
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "release_allowed_now": False,
+                "used_for_behavior": False,
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.16,
+                    "local_urgency_before_rebalance_scheduler": 0.64,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
             "reward": 1.23,
             "observation": {"kept": True},
             "action_space": ["hold", "buy"],
@@ -123,6 +135,12 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
     assert trace["candidate_local_intended_target_position_before_position_sizing"] == 0.20
     assert trace["used_for_behavior"] is False
     assert trace["release_allowed_now"] is False
+    shadow_trace = diag["per_symbol"]["AAA"]["learning_intent_independent_producer_shadow_trace"]
+    assert shadow_trace["status"] == "readable_shadow_not_released"
+    assert shadow_trace["consumer"] == "position_sizing"
+    assert shadow_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.16
+    assert shadow_trace["used_for_behavior"] is False
+    assert shadow_trace["release_allowed_now"] is False
     assert abs(float(diag["per_symbol"]["AAA"]["final_target_position"]) - 0.10) < 1e-9
 
 
@@ -794,6 +812,18 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
                     "local_action_intent_before_h3_team_gate_orders": "buy",
                 },
             },
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "release_allowed_now": False,
+                "used_for_behavior": False,
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.16,
+                    "local_urgency_before_rebalance_scheduler": 0.64,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
         },
     }
     out, diag = apply_rebalance_scheduler(
@@ -816,6 +846,13 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
     assert candidate_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.20
     assert candidate_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.8
     assert candidate_trace["used_for_behavior"] is False
+    shadow_trace = diag["per_symbol"]["AAA"]["learning_intent_independent_producer_shadow_trace"]
+    assert shadow_trace["status"] == "readable_shadow_not_released"
+    assert shadow_trace["consumer"] == "rebalance_scheduler"
+    assert shadow_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.16
+    assert shadow_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.64
+    assert shadow_trace["used_for_behavior"] is False
+    assert shadow_trace["release_allowed_now"] is False
     assert abs(diag["per_symbol"]["AAA"]["desired_delta_position"] - 0.10) < 1e-9
     assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.20) < 1e-9
     assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9
@@ -823,6 +860,7 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
 
 def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        build_learning_intent_independent_producer_shadow_sample,
         build_rebalance_scheduler_intent_adapter_candidate_contract,
         build_rebalance_scheduler_intent_adapter_candidate_readonly_sample,
     )
@@ -833,6 +871,23 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
     assert contract["status"] == "candidate_contract_not_released"
     assert contract["release_allowed_now"] is False
     assert contract["current_owner_remains"] == "rl_incumbent_basket_serving_learning_layer"
+    independent_gap = contract["independent_producer_gap_review"]
+    assert independent_gap["status"] == "blocked_no_independent_non_rl_producer"
+    assert independent_gap["candidate_is_independent_producer"] is False
+    assert independent_gap["current_candidate_source"] == "derived_from_rl_current_intent_fields"
+    assert independent_gap["release_decision"] == (
+        "do_not_release_successor_until_non_rl_pre_downstream_intent_producer_exists"
+    )
+    source_plan = contract["minimal_independent_producer_source_plan"]
+    assert source_plan["status"] == "shadow_sample_implemented_diagnostics_only_not_released"
+    assert source_plan["recommended_source"] == (
+        "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only"
+    )
+    assert source_plan["shadow_sample_builder"] == "build_learning_intent_independent_producer_shadow_sample"
+    assert "training_manifest_path" in source_plan["allowed_inputs"]
+    assert "trader_intended_target_position" in source_plan["forbidden_inputs"]
+    assert "orders" in source_plan["forbidden_inputs"]
+    assert source_plan["release_allowed_now"] is False
     assert "trader_intended_target_position" in contract["candidate_may_consume_current_fields"]
     assert "trader_intended_target_position" in contract["candidate_must_not_replace_fields_now"]
     assert "position_sizing_final_target_position" in contract["forbidden_replacement_sources"]
@@ -887,6 +942,27 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
     assert "scheduled_target_today" in sample["forbidden_sources_not_used"]
     assert "reward" in sample["protected_fields_unchanged"]
     assert sample["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
+
+    independent_sample = build_learning_intent_independent_producer_shadow_sample(
+        source={
+            "training_manifest_path": "runtime_data/training_runs/demo/manifest.json",
+            "training_run_id": "demo",
+            "technical_feature_snapshot": {"trend_strength_0_1": 0.64},
+            "portfolio_context_seat_state_snapshot_readonly": {"current_position": 0.10},
+            "pre_rl_prediction_context": {"model_target_position": 0.16},
+        }
+    )
+    assert independent_sample["status"] == "independent_producer_shadow_sample_not_released"
+    assert independent_sample["candidate_sample_complete"] is True
+    assert independent_sample["release_allowed_now"] is False
+    assert independent_sample["used_for_behavior"] is False
+    independent_outputs = independent_sample["candidate_outputs"]
+    assert independent_outputs["local_intended_target_position_before_position_sizing"] == 0.16
+    assert independent_outputs["local_urgency_before_rebalance_scheduler"] == 0.64
+    assert independent_outputs["local_action_intent_before_h3_team_gate_orders"] == "increase"
+    assert "training_manifest_path" in independent_sample["allowed_sources_used"]
+    assert independent_sample["forbidden_sources_used"] == []
+    assert independent_sample["forbidden_sources_present"] == []
 
 
 def test_rebalance_scheduler_not_team_plan_is_disabled() -> None:

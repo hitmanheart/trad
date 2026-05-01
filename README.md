@@ -83,6 +83,7 @@
     - `zinfra.interfaces`：只保留正式底层接口；`i_cache_manager.py` 兼容 shim 已退役，缓存契约统一从 `share.interfaces.i_cache_manager` 导入
     - `zcore.interfaces`：主要保留策略接口 + 指标 shim；真正指标标准在 `zcore.kernel.interfaces`
   - 5 分钟固定交接清单：`README.md` 中的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`
+  - 轻量治理入口（2026-05-01 收口）：不新建第二套 `QUICKSTART.md` / `docs/governance` / `docs/history` 入口；新人上手继续只认本段快速入口与 `2.0.1`，具体技术债、兼容层、依赖瘦身记录统一写入 `docs/tech_debt_governance.md`。人话：入口越多越容易看错，先把现有入口维护准。
 
 - 结论小结
   - 本仓库的目标不是“预测”，而是把“能否交易/为何交易/证据是什么”固化为可回放事实（SSOT），并通过离线对照/回测驱动可验证的迭代。
@@ -720,6 +721,7 @@
   - 如果一开始看错文件、跑错命令、把临时结果当正式事实，就会浪费大量时间，甚至把“该修哪里”的判断带偏，直接拖慢赚钱能力提升。
 - 做完如何判断有没有用（验收）
   - 新人只按下面顺序操作，就能在 5 分钟内说清：这次为什么没赚钱、重复错误是什么、云端只读归因怎么看、下一步先改哪里。
+  - 文档治理验收（2026-05-01）：若只是为了降低上手成本，不新增第二套快速上手文档；只维护 README 顶部快速入口、本清单、`docs/architecture/PROJECT_CONTRACTS.md` 和 `docs/tech_debt_governance.md` 的分工。人话：少一份入口，就少一次把旧说明当正式事实的风险。
 
 - 固定先读（不要跳步）
   - 第 1 个：`README.md`

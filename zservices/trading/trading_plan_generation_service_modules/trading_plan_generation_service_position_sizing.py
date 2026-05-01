@@ -99,6 +99,37 @@ def _learning_intent_candidate_readonly_trace_from_signal(sig: dict[str, Any]) -
     }
 
 
+def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+    sample = sig.get("learning_intent_independent_producer_shadow_sample")
+    if not isinstance(sample, dict):
+        return {
+            "status": "missing_independent_producer_shadow_sample",
+            "consumer": "position_sizing",
+            "contract_id": "learning_intent_independent_producer_shadow_v1",
+            "release_allowed_now": False,
+            "used_for_behavior": False,
+        }
+    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    return {
+        "status": "readable_shadow_not_released",
+        "consumer": "position_sizing",
+        "contract_id": str(sample.get("contract_id") or "learning_intent_independent_producer_shadow_v1"),
+        "candidate_sample_complete": bool(sample.get("candidate_sample_complete")),
+        "candidate_local_intended_target_position_before_position_sizing": outputs.get(
+            "local_intended_target_position_before_position_sizing"
+        ),
+        "candidate_local_urgency_before_rebalance_scheduler": outputs.get(
+            "local_urgency_before_rebalance_scheduler"
+        ),
+        "candidate_local_action_intent_before_h3_team_gate_orders": outputs.get(
+            "local_action_intent_before_h3_team_gate_orders"
+        ),
+        "release_allowed_now": False,
+        "used_for_behavior": False,
+        "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+    }
+
+
 def _clamp01(x: float) -> float:
     return float(max(0.0, min(1.0, float(x))))
 
@@ -474,6 +505,9 @@ def _apply_position_sizing_to_signals(
                 "learning_intent_successor_candidate_readonly_trace": (
                     _learning_intent_candidate_readonly_trace_from_signal(sig or {})
                 ),
+                "learning_intent_independent_producer_shadow_trace": (
+                    _learning_intent_independent_shadow_trace_from_signal(sig or {})
+                ),
             }
         diag["per_symbol"] = per_symbol
         return dict(signals), diag
@@ -664,6 +698,9 @@ def _apply_position_sizing_to_signals(
                 "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
                 "learning_intent_successor_candidate_readonly_trace": (
                     _learning_intent_candidate_readonly_trace_from_signal(sig)
+                ),
+                "learning_intent_independent_producer_shadow_trace": (
+                    _learning_intent_independent_shadow_trace_from_signal(sig)
                 ),
             }
 
