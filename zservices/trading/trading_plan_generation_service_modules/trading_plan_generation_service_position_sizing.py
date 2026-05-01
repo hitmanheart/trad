@@ -32,7 +32,7 @@ MIN_BUCKET_SAMPLES_FALLBACK = 20
 # 现阶段 offline compare / 周评审主要看 60 交易日（扣费后）表现，因此默认使用 60 日后验做 shrink。
 DEFAULT_EDGE_HORIZON_DAYS = 60
 DEFAULT_TARGET_EDGE = 0.02  # 人话：把“保守超额收益>=2%/60日”当作不缩放的参考线（可后续用数据再校准）
-LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA = 0.035
+LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA = 0.05
 
 
 def _median(vals: list[float]) -> float | None:

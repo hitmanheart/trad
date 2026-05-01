@@ -779,6 +779,18 @@ def _humanize_budget_block_reason_minimal(reason: Any) -> str:
     return "；".join(parts) if parts else raw
 
 
+def _learning_intent_source_label_minimal(row: dict[str, Any] | None) -> str:
+    payload = row if isinstance(row, dict) else {}
+    source = (
+        payload.get("learning_intent_behavior_source")
+        or payload.get("legacy_learning_intent_fields_source")
+        or payload.get("trader_intended_target_position_source")
+        or payload.get("target_position_source")
+        or payload.get("urgency_source")
+    )
+    return str(source or "未知").strip() or "未知"
+
+
 def _pick_representative_signal_row(plan_payload: dict[str, Any] | None) -> dict[str, Any] | None:
     payload = plan_payload if isinstance(plan_payload, dict) else {}
     rows = payload.get("signals") if isinstance(payload.get("signals"), list) else []
@@ -909,7 +921,8 @@ def _build_production_replay_compare_payload(
                 "交易次数": int(metrics.get("trade_count") or 0) if metrics.get("success") is True else 0,
                 "样本标的": str((representative or {}).get("symbol") or "无样本"),
                 "当前仓位": _fmt_pct_text_or_unknown((representative or {}).get("current_position")),
-                "模型目标仓位": _fmt_pct_text_or_unknown(target_position),
+                "意图目标仓位": _fmt_pct_text_or_unknown(target_position),
+                "意图来源": _learning_intent_source_label_minimal(representative),
                 "目标缺口": _fmt_pct_text_or_unknown((representative or {}).get("delta_target_position")),
                 "推进速度": (
                     f"{_fmt_pct_text_or_unknown((representative or {}).get('urgency'))}｜{str((representative or {}).get('urgency_source') or '未知')}"

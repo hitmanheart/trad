@@ -37,6 +37,13 @@ def test_stock_selection_feature_set_lifecycle_marks_v5_history_only_and_v6_form
         "is_candidate": True,
         "is_formal": False,
     }
+    assert get_stock_selection_feature_set_lifecycle("stock_selection_features_v8_large_order_flow_candidate") == {
+        "feature_set_version": "stock_selection_features_v8_large_order_flow_candidate",
+        "lifecycle": "candidate",
+        "history_only": False,
+        "is_candidate": True,
+        "is_formal": False,
+    }
 
 
 def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v9_formal() -> None:

@@ -34,3 +34,22 @@ def test_sector_moneyflow_registry_marks_deprecated_and_candidate_features() -> 
     assert concept_per_company["source_provider"] == "sector_feature_provider_research"
     assert tuple(concept_per_company["consumers"]) == ("research",)
     assert "candidate_family=net_amount_per_company" in tuple(concept_per_company["notes"])
+
+
+def test_large_order_flow_candidate_registry_is_candidate_only() -> None:
+    registry = get_stock_selection_feature_supply_registry(
+        feature_set_version="stock_selection_features_v8_large_order_flow_candidate",
+    )
+
+    for name in (
+        "large_order_buy_ratio",
+        "large_order_net_buy_ratio",
+        "large_order_net_buy_amount",
+    ):
+        spec = registry[name]
+        assert spec["feature_set_version"] == "stock_selection_features_v8_large_order_flow_candidate"
+        assert spec["source_provider"] == "fund_flow_snapshot"
+        assert spec["status"] == "candidate"
+        assert spec["enabled_by_default"] is False
+        assert tuple(spec["consumers"]) == ("lgbm", "research")
+        assert "candidate_only" in tuple(spec["notes"])

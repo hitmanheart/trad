@@ -481,6 +481,8 @@ def _build_top_picks(*, selection_snapshot: dict[str, Any] | None, orders: list[
                     "signal_strength": 0.0,
                     "target_position": None,
                     "trader_intended_target_position": None,
+                    "target_position_source": "order_target_snapshot",
+                    "trader_intended_target_position_source": "compat_order_target_snapshot",
                     "training_evidence_ready": None,
                 },
             )
@@ -491,6 +493,8 @@ def _build_top_picks(*, selection_snapshot: dict[str, Any] | None, orders: list[
             if item.get("target_position") is None and target_info.get("target_position") is not None:
                 item["target_position"] = target_info.get("target_position")
                 item["trader_intended_target_position"] = target_info.get("target_position")
+                item["target_position_source"] = "order_target_snapshot"
+                item["trader_intended_target_position_source"] = "compat_order_target_snapshot"
     ranked = sorted(
         aggregated.values(),
         key=lambda item: (-float(item.get("team_score") or 0.0), str(item.get("symbol") or "")),

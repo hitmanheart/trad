@@ -329,6 +329,18 @@ def _is_rl_mainline_signal_row(row: dict[str, Any] | None) -> bool:
     return isinstance(payload.get("rl_signature_summary"), dict)
 
 
+def _learning_intent_source_label(row: dict[str, Any] | None) -> str:
+    payload = row if isinstance(row, dict) else {}
+    source = (
+        payload.get("learning_intent_behavior_source")
+        or payload.get("legacy_learning_intent_fields_source")
+        or payload.get("trader_intended_target_position_source")
+        or payload.get("target_position_source")
+        or payload.get("urgency_source")
+    )
+    return str(source or "未知").strip() or "未知"
+
+
 def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[list[dict[str, Any]], str]:
     payload = full_plan if isinstance(full_plan, dict) else {}
     signal_rows = payload.get("signals") if isinstance(payload.get("signals"), list) else []
@@ -351,7 +363,8 @@ def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[li
                 "标的": str(row.get("symbol") or ""),
                 "席位": _label_trader(row.get("owner_trader") or row.get("seat_id")),
                 "当前仓位": _fmt_pct_text(row.get("current_position")),
-                "模型目标仓位": _fmt_pct_text(target_value),
+                "意图目标仓位": _fmt_pct_text(target_value),
+                "意图来源": _learning_intent_source_label(row),
                 "目标缺口": _fmt_pct_text(row.get("delta_target_position")),
                 "推进速度": f"{_fmt_pct_text(row.get('urgency'))}｜{str(row.get('urgency_source') or '未知')}",
                 "预算状态": (
@@ -371,7 +384,7 @@ def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[li
     rows.sort(key=lambda item: (0 if str(item.get("预算状态") or "").startswith("受阻") else 1, str(item.get("标的") or "")))
     summary = ""
     if rows:
-        summary = f"RL主链信号={len(rows)} 条"
+        summary = f"学习意图信号={len(rows)} 条"
         if blocked_count > 0:
             summary += f"｜预算受阻={blocked_count} 条"
     return rows, summary
@@ -1596,6 +1609,9 @@ def _build_signal_top_line(row: dict[str, Any] | None) -> str:
         bits.append(str(trader))
     bits.append(str(action_label))
     bits.append(f"目标={target_position * 100.0:.1f}%")
+    source_label = _learning_intent_source_label(payload)
+    if source_label != "未知":
+        bits.append(f"来源={source_label}")
     reason_human = _humanize_signal_reasoning(payload)
     if reason_human:
         bits.append(f"原因={reason_human}")
@@ -1770,6 +1786,9 @@ def _build_reduce_readout(
             target_position = None
         if target_position is not None:
             row_readout["目标仓位"] = f"{target_position * 100:.1f}%"
+            target_source = _learning_intent_source_label(row)
+            if target_source != "未知":
+                row_readout["目标来源"] = target_source
         if not executed:
             missing_reason = _humanize_reduce_row_missing_reason(
                 reason_code=exec_summary.get("reason_code"),

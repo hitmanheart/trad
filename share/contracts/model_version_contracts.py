@@ -77,6 +77,7 @@ _STOCK_SELECTION_FEATURE_SET_LIFECYCLE: dict[str, str] = {
     "stock_selection_features_v5": "history_only",
     STOCK_SELECTION_LGBM_FEATURE_SET_VERSION: "formal",
     "stock_selection_features_v7_sector_resonance_candidate": "candidate",
+    "stock_selection_features_v8_large_order_flow_candidate": "candidate",
 }
 
 _RL_OBSERVATION_SCHEMA_LIFECYCLE: dict[str, str] = {

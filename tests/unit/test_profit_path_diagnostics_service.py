@@ -182,6 +182,16 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
                     "current_position": 0.02,
                     "target_position": 0.10,
                     "trader_intended_target_position": 0.12,
+                    "legacy_learning_intent_fields_source": "learning_intent_independent_producer_shadow_v1",
+                    "learning_intent_behavior_source": "learning_intent_successor_v1",
+                    "learning_intent_independent_producer_shadow_sample": {
+                        "candidate_sample_complete": True,
+                        "candidate_outputs": {
+                            "local_intended_target_position_before_position_sizing": 0.12,
+                            "local_urgency_before_rebalance_scheduler": 0.62,
+                            "local_action_intent_before_h3_team_gate_orders": "increase",
+                        },
+                    },
                 }
             ],
             "diagnostics": {
@@ -237,9 +247,19 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     assert payload["results"]["trader_style_authenticity"]["aggregate"]["avg_overlap_ratio"] == 0.0
     assert payload["results"]["trader_style_authenticity"]["rows"][0]["style_fit_bucket"] == "fit"
     assert payload["results"]["trader_style_authenticity"]["rows"][0]["feature_scope_by_trader_ref"] == "trend_minus_legacy_noise_keep_core_v1"
+    assert payload["results"]["trader_style_authenticity"]["rows"][0]["trader_intent_source_counts"] == {
+        "learning_intent_successor_candidate_outputs": 1
+    }
+    assert payload["results"]["trader_style_authenticity"]["rows"][0]["learning_intent_successor_source_count"] == 1
     assert payload["results"]["trader_style_authenticity"]["aggregate"]["style_fit_fit_trader_count"] == 1
     assert payload["results"]["buy_path_dilution"]["rows"][0]["execution_gap"] == "missing_execution_fact"
     assert payload["results"]["buy_path_dilution"]["rows"][0]["scheduled_target_today"] == 0.07
+    assert payload["results"]["buy_path_dilution"]["rows"][0]["trader_intended_target_position_source"] == (
+        "learning_intent_successor_candidate_outputs"
+    )
+    assert payload["results"]["buy_path_dilution"]["rows"][0]["learning_intent_behavior_source"] == (
+        "learning_intent_successor_v1"
+    )
     assert payload["results"]["buy_path_dilution"]["aggregate"]["team_or_upstream_gap_abs_sum"] == 0.02
     assert payload["results"]["buy_path_dilution"]["by_trader"]["stable"]["symbol_count"] == 1
     assert payload["results"]["seat_capacity_pressure"]["rows"][0]["locked_symbol_count"] == 1

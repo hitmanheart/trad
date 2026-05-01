@@ -19,6 +19,7 @@ from share.contracts.sector_moneyflow_feature_contracts import SECTOR_MONEYFLOW_
 from share.utils.stock_selection_supervised_features import normalise_ohlcv_df
 
 STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
+STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE = "stock_selection_features_v8_large_order_flow_candidate"
 SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_persistence_3d",
     "sector_heat_persistence_7d",
@@ -32,6 +33,11 @@ SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_resonance_score",
     "sector_heat_resonance_level_code",
     "sector_heat_trend_phase_code",
+)
+LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    "large_order_buy_ratio",
+    "large_order_net_buy_ratio",
+    "large_order_net_buy_amount",
 )
 
 
@@ -571,13 +577,110 @@ def build_stock_selection_features_v7_sector_resonance_candidate(
     return feats
 
 
+def _resolve_large_order_flow_features(fund_flow_row: dict[str, Any] | None) -> dict[str, float]:
+    row = dict(fund_flow_row or {})
+    buy_lg = _safe_float(row.get("buy_lg_amount"))
+    buy_elg = _safe_float(row.get("buy_elg_amount"))
+    sell_lg = _safe_float(row.get("sell_lg_amount"))
+    sell_elg = _safe_float(row.get("sell_elg_amount"))
+    amount_cols = (
+        "buy_sm_amount",
+        "sell_sm_amount",
+        "buy_md_amount",
+        "sell_md_amount",
+        "buy_lg_amount",
+        "sell_lg_amount",
+        "buy_elg_amount",
+        "sell_elg_amount",
+    )
+    total_amount = sum(
+        float(v)
+        for v in (_safe_float(row.get(col)) for col in amount_cols)
+        if np.isfinite(v) and v > 0.0
+    )
+    large_buy = sum(float(v) for v in (buy_lg, buy_elg) if np.isfinite(v) and v > 0.0)
+    large_sell = sum(float(v) for v in (sell_lg, sell_elg) if np.isfinite(v) and v > 0.0)
+    net_buy = float(large_buy - large_sell)
+    denom = float(total_amount)
+    return {
+        "large_order_buy_ratio": float(large_buy / denom) if denom > 0.0 else float("nan"),
+        "large_order_net_buy_ratio": float(net_buy / denom) if denom > 0.0 else float("nan"),
+        "large_order_net_buy_amount": float(net_buy) if np.isfinite(net_buy) else float("nan"),
+    }
+
+
+def build_stock_selection_features_v8_large_order_flow_candidate(
+    *,
+    ohlcv_df: pd.DataFrame,
+    as_of_date: str,
+    fundamental_row: dict[str, Any] | None = None,
+    industry_code: int | float | None = None,
+    margin_balance: float | None = None,
+    circ_mv: float | None = None,
+    margin_buy_hist: list[float] | None = None,
+    sector_code: int | float | None = None,
+    sector_pct_change: float | None = None,
+    sector_turnover_rate: float | None = None,
+    sector_count: int | float | None = None,
+    fina_indicator_row: dict[str, Any] | None = None,
+    industry_net_amount: float | None = None,
+    industry_flow_balance_ratio: float | None = None,
+    industry_net_amount_per_company: float | None = None,
+    concept_net_amount: float | None = None,
+    concept_flow_balance_ratio: float | None = None,
+    sector_heat_level_code: float | None = None,
+    sector_heat_strength: float | None = None,
+    sector_heat_persistence: float | None = None,
+    sector_breadth_ratio: float | None = None,
+    sector_concentration_hhi: float | None = None,
+    fund_flow_row: dict[str, Any] | None = None,
+    market_env_row: dict[str, Any] | None = None,
+    stock_behavior_row: dict[str, Any] | None = None,
+) -> dict[str, float] | None:
+    """v8 candidate = v6 formal base + S4 large-order fund-flow fields."""
+
+    feats = build_stock_selection_features_v6(
+        ohlcv_df=ohlcv_df,
+        as_of_date=as_of_date,
+        fundamental_row=fundamental_row,
+        industry_code=industry_code,
+        margin_balance=margin_balance,
+        circ_mv=circ_mv,
+        margin_buy_hist=margin_buy_hist,
+        sector_code=sector_code,
+        sector_pct_change=sector_pct_change,
+        sector_turnover_rate=sector_turnover_rate,
+        sector_count=sector_count,
+        fina_indicator_row=fina_indicator_row,
+        industry_net_amount=industry_net_amount,
+        industry_flow_balance_ratio=industry_flow_balance_ratio,
+        industry_net_amount_per_company=industry_net_amount_per_company,
+        concept_net_amount=concept_net_amount,
+        concept_flow_balance_ratio=concept_flow_balance_ratio,
+        sector_heat_level_code=sector_heat_level_code,
+        sector_heat_strength=sector_heat_strength,
+        sector_heat_persistence=sector_heat_persistence,
+        sector_breadth_ratio=sector_breadth_ratio,
+        sector_concentration_hhi=sector_concentration_hhi,
+        market_env_row=market_env_row,
+        stock_behavior_row=stock_behavior_row,
+    )
+    if feats is None:
+        return None
+    feats.update(_resolve_large_order_flow_features(fund_flow_row))
+    return feats
+
+
 __all__ = [
+    "LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES",
     "SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES",
     "STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE",
+    "STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE",
     "build_stock_selection_features_v2",
     "build_stock_selection_features_v3",
     "build_stock_selection_features_v4",
     "build_stock_selection_features_v5",
     "build_stock_selection_features_v6",
     "build_stock_selection_features_v7_sector_resonance_candidate",
+    "build_stock_selection_features_v8_large_order_flow_candidate",
 ]

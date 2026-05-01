@@ -45,7 +45,7 @@ _SHARED_SIGNAL_STOP_CONDITION = (
     "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
 )
 _RL_LEARNING_INTENT_STOP_CONDITION = (
-    "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_same_change"
+    "legacy_field_names_retained_until_all_formal_consumers_migrated_to_successor_contract"
 )
 
 
@@ -472,20 +472,22 @@ def build_trader_signals_from_rl_serving(
                 "formal_behavior_change_allowed": False,
             },
             "rl_learning_intent_output_contract": {
-                "status": "rl_retains_output_current_phase",
+                "status": "successor_released_legacy_fields_retained",
                 "fields": [
                     "trader_intended_target_position",
                     "urgency",
                     "trader_local_action_intent",
                 ],
-                "owner_now": "rl_incumbent_basket_serving_learning_layer",
-                "successor_contract_available_now": False,
+                "owner_now": "learning_intent_successor_v1",
+                "legacy_field_names_retained_for_consumers": True,
+                "rl_source_stop_allowed_now": True,
+                "successor_contract_available_now": True,
                 "delete_or_stop_allowed_now": False,
                 "stop_condition": _RL_LEARNING_INTENT_STOP_CONDITION,
-                "must_not_read_as": "downstream_final_decision_can_replace_rl_local_learning_intent",
+                "must_not_read_as": "legacy_field_name_means_rl_still_owns_learning_intent",
             },
             "learning_intent_successor_candidate_readonly_trace": {
-                "status": "readonly_samples_attached_not_released",
+                "status": "legacy_adapter_readonly_successor_behavior_released_via_independent_producer",
                 "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
                 "sample_count": int(len(learning_intent_candidate_samples)),
                 "complete_sample_count": int(
@@ -496,7 +498,9 @@ def build_trader_signals_from_rl_serving(
                     )
                 ),
                 "release_allowed_now": False,
-                "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+                "used_for_behavior": False,
+                "superseded_by": "learning_intent_independent_producer_shadow_v1",
+                "safe_action_now": "keep_legacy_field_names_do_not_delete_or_rename",
                 "protected_fields_unchanged": [
                     "target_position",
                     "action_hint",
@@ -510,7 +514,7 @@ def build_trader_signals_from_rl_serving(
                 ],
             },
             "learning_intent_independent_producer_shadow_trace": {
-                "status": "shadow_samples_attached_diagnostics_only_not_released",
+                "status": "successor_released_governed_behavior_source",
                 "contract_id": "learning_intent_independent_producer_shadow_v1",
                 "sample_count": int(len(learning_intent_independent_shadow_samples)),
                 "complete_sample_count": int(
@@ -520,9 +524,12 @@ def build_trader_signals_from_rl_serving(
                         if bool(sample.get("candidate_sample_complete"))
                     )
                 ),
-                "release_allowed_now": False,
-                "used_for_behavior": False,
-                "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+                "release_allowed_now": True,
+                "used_for_behavior": True,
+                "release_scope": "legacy_learning_intent_fields_for_position_sizing_rebalance_scheduler_h3_candidates",
+                "legacy_field_names_retained_for_consumers": True,
+                "rl_source_stop_allowed_now": True,
+                "safe_action_now": "keep_legacy_field_names_do_not_delete_or_rename",
             },
         }
     )

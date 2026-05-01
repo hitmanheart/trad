@@ -599,6 +599,8 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert out["orders_summary"]["symbols_preview"] == ["600001.SH"]
     assert out["governance_applied"]["status"] == "missing"
     assert out["top_picks"][0]["symbol"] == "600001.SH"
+    assert out["top_picks"][0]["target_position_source"] == "order_target_snapshot"
+    assert out["top_picks"][0]["trader_intended_target_position_source"] == "compat_order_target_snapshot"
     stable_weight_source = out["team_weights"]["stable"]["weight_source_summary"]
     assert stable_weight_source["scope"] == "default_team_only"
     assert stable_weight_source["weights_source_mode"] == "offline_eval_applied_market_env_policy"

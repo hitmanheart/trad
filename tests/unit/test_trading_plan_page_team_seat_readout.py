@@ -356,7 +356,9 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_p
                     "current_position": 0.02,
                     "delta_target_position": 0.10,
                     "urgency": 0.88,
-                    "urgency_source": "rl_target_gap_v1",
+                    "urgency_source": "learning_intent_successor_v1",
+                    "learning_intent_behavior_source": "learning_intent_successor_v1",
+                    "legacy_learning_intent_fields_source": "learning_intent_independent_producer_shadow_v1",
                     "seat_budget_ok": False,
                     "budget_block_reason": "approved_buying_power_exhausted+deployable_cash_exhausted",
                     "seat_action_mode": "blocked",
@@ -375,15 +377,16 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_p
         }
     )
 
-    assert str(out.get("rl_signal_summary_line") or "") == "RL主链信号=1 条｜预算受阻=1 条"
+    assert str(out.get("rl_signal_summary_line") or "") == "学习意图信号=1 条｜预算受阻=1 条"
     rows = out.get("rl_signal_rows") if isinstance(out.get("rl_signal_rows"), list) else []
     assert len(rows) == 1
     assert rows[0]["标的"] == "AAA.SZ"
     assert rows[0]["席位"] == "稳健席位"
     assert rows[0]["当前仓位"] == "2.00%"
-    assert rows[0]["模型目标仓位"] == "12.00%"
+    assert rows[0]["意图目标仓位"] == "12.00%"
+    assert rows[0]["意图来源"] == "learning_intent_successor_v1"
     assert rows[0]["目标缺口"] == "10.00%"
-    assert rows[0]["推进速度"] == "88.00%｜rl_target_gap_v1"
+    assert rows[0]["推进速度"] == "88.00%｜learning_intent_successor_v1"
     assert rows[0]["预算状态"] == "受阻｜席位可买资金已耗尽；可动用现金已耗尽"
     assert rows[0]["模型工件"] == "artifact-stable-001"
     assert rows[0]["分数来源"] == "trader_rl_serving_composite_v1"
@@ -1450,6 +1453,7 @@ def test_build_reduce_readout_prefers_trader_intended_target_position_over_final
             "signal_action": "reduce",
             "target_position": 0.05,
             "trader_intended_target_position": 0.03,
+            "legacy_learning_intent_fields_source": "learning_intent_independent_producer_shadow_v1",
             "owner_trader": "trend",
             "seat_id": "trend",
             "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
@@ -1476,6 +1480,7 @@ def test_build_reduce_readout_prefers_trader_intended_target_position_over_final
     assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；目标=000007.SZ→3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
     assert rows[0]["目标仓位"] == "3.0%"
+    assert rows[0]["目标来源"] == "learning_intent_independent_producer_shadow_v1"
 
 
 def test_build_signal_top_line_marks_held_add_not_new_buy() -> None:
@@ -1492,6 +1497,26 @@ def test_build_signal_top_line_marks_held_add_not_new_buy() -> None:
         }
     )
     assert out == "000001.SZ：稳健席位｜已持仓后保守加仓｜目标=5.0%｜原因=已有持仓且趋势继续稳健，先保守加仓"
+
+
+def test_build_signal_top_line_surfaces_learning_intent_successor_source() -> None:
+    out = _build_signal_top_line(
+        {
+            "symbol": "000001.SZ",
+            "target_position": 0.05,
+            "trader_intended_target_position": 0.06,
+            "learning_intent_behavior_source": "learning_intent_successor_v1",
+            "owner_trader": "stable",
+            "seat_id": "stable",
+            "seat_action_mode": "active_buy",
+            "has_position": True,
+            "reasoning": "held_add_minimal(trend_ok=True,low_vol=True)",
+        }
+    )
+    assert out == (
+        "000001.SZ：稳健席位｜已持仓后保守加仓｜目标=6.0%"
+        "｜来源=learning_intent_successor_v1｜原因=已有持仓且趋势继续稳健，先保守加仓"
+    )
 
 
 def test_build_signal_top_line_appends_structured_held_snapshot_brief() -> None:

@@ -48,6 +48,7 @@ _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
 _DAILY_SNAPSHOT_READ_RETRY_SLEEP_SECONDS = 0.15
 _DAILY_SNAPSHOT_READ_FAILURE_SAMPLE_LIMIT = 12
 _V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
+_V8_LARGE_ORDER_FLOW_CANDIDATE = "stock_selection_features_v8_large_order_flow_candidate"
 _SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_persistence_3d",
     "sector_heat_persistence_7d",
@@ -61,6 +62,11 @@ _SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_resonance_score",
     "sector_heat_resonance_level_code",
     "sector_heat_trend_phase_code",
+)
+_LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    "large_order_buy_ratio",
+    "large_order_net_buy_ratio",
+    "large_order_net_buy_amount",
 )
 
 
@@ -173,6 +179,12 @@ def _resolve_margin_daily_snapshot_dir() -> Path:
     pm = PathManager()
     raw_root = pm.get_data_dir("raw")
     return raw_root / "stock" / "margin" / "daily"
+
+
+def _resolve_fund_flow_snapshot_dir() -> Path:
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    return raw_root / "fund" / "flow"
 
 
 def _resolve_stock_basic_dir() -> Path:
@@ -695,6 +707,64 @@ def _calc_features_from_state_v7_sector_resonance_candidate(
     return feats
 
 
+def _resolve_large_order_flow_features(fund_flow_row: dict[str, Any] | None) -> dict[str, float]:
+    row = dict(fund_flow_row or {})
+    buy_lg = _safe_float(row.get("buy_lg_amount"))
+    buy_elg = _safe_float(row.get("buy_elg_amount"))
+    sell_lg = _safe_float(row.get("sell_lg_amount"))
+    sell_elg = _safe_float(row.get("sell_elg_amount"))
+    total_amount = 0.0
+    for col in (
+        "buy_sm_amount",
+        "sell_sm_amount",
+        "buy_md_amount",
+        "sell_md_amount",
+        "buy_lg_amount",
+        "sell_lg_amount",
+        "buy_elg_amount",
+        "sell_elg_amount",
+    ):
+        value = _safe_float(row.get(col))
+        if math.isfinite(value) and value > 0.0:
+            total_amount += float(value)
+    large_buy = sum(float(v) for v in (buy_lg, buy_elg) if math.isfinite(v) and v > 0.0)
+    large_sell = sum(float(v) for v in (sell_lg, sell_elg) if math.isfinite(v) and v > 0.0)
+    net_buy = float(large_buy - large_sell)
+    return {
+        "large_order_buy_ratio": float(large_buy / total_amount) if total_amount > 0.0 else float("nan"),
+        "large_order_net_buy_ratio": float(net_buy / total_amount) if total_amount > 0.0 else float("nan"),
+        "large_order_net_buy_amount": float(net_buy) if math.isfinite(net_buy) else float("nan"),
+    }
+
+
+def _calc_features_from_state_v8_large_order_flow_candidate(
+    *,
+    st: _SymbolState,
+    fund_row: dict[str, Any] | None,
+    industry_code: float | None,
+    margin_row: dict[str, Any] | None,
+    fina_row: dict[str, Any] | None,
+    sector_row: dict[str, Any] | None,
+    market_env_row: dict[str, Any] | None,
+    stock_behavior_row: dict[str, Any] | None,
+    fund_flow_row: dict[str, Any] | None,
+) -> dict[str, float] | None:
+    feats = _calc_features_from_state_v6(
+        st=st,
+        fund_row=fund_row,
+        industry_code=industry_code,
+        margin_row=margin_row,
+        fina_row=fina_row,
+        sector_row=sector_row,
+        market_env_row=market_env_row,
+        stock_behavior_row=stock_behavior_row,
+    )
+    if feats is None:
+        return None
+    feats.update(_resolve_large_order_flow_features(fund_flow_row))
+    return feats
+
+
 def _calc_open_to_open_label(
     *,
     open_entry: float,
@@ -1106,6 +1176,7 @@ def build_ssot_ranker_datasets_shared_scan(
 
     fundamental_dir = _resolve_fundamental_daily_snapshot_dir()
     margin_dir = _resolve_margin_daily_snapshot_dir()
+    fund_flow_dir = _resolve_fund_flow_snapshot_dir()
     paths = _iter_stock_daily_snapshot_paths(
         daily_dir=daily_dir,
         start_yyyymmdd=start_ref,
@@ -1208,16 +1279,19 @@ def build_ssot_ranker_datasets_shared_scan(
         "stock_selection_features_v5",
         "stock_selection_features_v6_sector_top3",
         _V7_SECTOR_RESONANCE_CANDIDATE,
+        _V8_LARGE_ORDER_FLOW_CANDIDATE,
     }
     want_v4 = feat_ver in {
         "stock_selection_features_v4",
         "stock_selection_features_v5",
         "stock_selection_features_v6_sector_top3",
         _V7_SECTOR_RESONANCE_CANDIDATE,
+        _V8_LARGE_ORDER_FLOW_CANDIDATE,
     }
     want_v5 = feat_ver == "stock_selection_features_v5"
     want_v6 = feat_ver == "stock_selection_features_v6_sector_top3"
     want_v7 = feat_ver == _V7_SECTOR_RESONANCE_CANDIDATE
+    want_v8 = feat_ver == _V8_LARGE_ORDER_FLOW_CANDIDATE
 
     states: dict[str, _SymbolState] = {}
     groups_emitted_total = 0
@@ -1271,7 +1345,7 @@ def build_ssot_ranker_datasets_shared_scan(
             fina_provider = FinaIndicatorPitProvider()
         except Exception:
             fina_provider = None
-    if want_v5 or want_v6 or want_v7:
+    if want_v5 or want_v6 or want_v7 or want_v8:
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
             from zservices.market_env.daily_facts_runtime import (
@@ -1372,6 +1446,21 @@ def build_ssot_ranker_datasets_shared_scan(
                 margin_map = {}
             _add_build_profile_elapsed(build_profile, "margin_snapshot_load", time.perf_counter() - stage_started_at)
 
+        fund_flow_map: dict[str, dict[str, Any]] = {}
+        if want_v8:
+            stage_started_at = time.perf_counter()
+            try:
+                ffp = fund_flow_dir / f"fund_flow_{as_of_yyyymmdd}.csv"
+                if ffp.exists():
+                    df_ff = pd.read_csv(ffp)
+                    if df_ff is not None and not df_ff.empty and "ts_code" in df_ff.columns:
+                        df_ff = df_ff.copy()
+                        df_ff["ts_code"] = df_ff["ts_code"].astype(str)
+                        fund_flow_map = df_ff.set_index("ts_code", drop=True).to_dict(orient="index")
+            except Exception:
+                fund_flow_map = {}
+            _add_build_profile_elapsed(build_profile, "fund_flow_snapshot_load", time.perf_counter() - stage_started_at)
+
         fina_map: dict[str, dict[str, Any]] = {}
         if want_v4:
             stage_started_at = time.perf_counter()
@@ -1393,7 +1482,7 @@ def build_ssot_ranker_datasets_shared_scan(
         stock_behavior_map: dict[str, dict[str, Any]] = {}
         sector_summary_row: dict[str, Any] | None = sector_summary_row_by_date.get(str(as_of_date))
         sector_feature_map: dict[str, Any] = {}
-        if want_v5 or want_v6 or want_v7:
+        if want_v5 or want_v6 or want_v7 or want_v8:
             stage_started_at = time.perf_counter()
             try:
                 if sector_provider is not None:
@@ -1418,7 +1507,7 @@ def build_ssot_ranker_datasets_shared_scan(
             universe = universe[: int(max_symbols_per_day)]
             market_snapshot = market_snapshot.loc[universe]
 
-        if (want_v5 or want_v6 or want_v7) and sector_provider is not None and universe:
+        if (want_v5 or want_v6 or want_v7 or want_v8) and sector_provider is not None and universe:
             stage_started_at = time.perf_counter()
             try:
                 batch_getter = getattr(sector_provider, "get_stock_sector_features_map", None)
@@ -1612,7 +1701,42 @@ def build_ssot_ranker_datasets_shared_scan(
                 if math.isfinite(c) and c > 0.0:
                     st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
 
-            if want_v7:
+            if want_v8:
+                fund_row = fund_map.get(sym)
+                industry = normalize_industry_name(industry_by_symbol.get(sym))
+                ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                margin_row = margin_map.get(sym)
+                fina_row = fina_map.get(sym)
+                sector_row: dict[str, Any] | None = None
+                if sector_provider is not None:
+                    try:
+                        sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
+                        sector_row = {
+                            "sector_pct_change": sector_feature.sector_pct_change,
+                            "sector_turnover_rate": sector_feature.sector_turnover_rate,
+                            "sector_count": sector_feature.sector_count,
+                            "industry_net_amount": sector_feature.industry_net_amount,
+                            "industry_flow_balance_ratio": sector_feature.industry_flow_balance_ratio,
+                            "industry_net_amount_per_company": sector_feature.industry_net_amount_per_company,
+                            "concept_net_amount": sector_feature.concept_net_amount,
+                            "concept_flow_balance_ratio": sector_feature.concept_flow_balance_ratio,
+                        }
+                        if isinstance(sector_summary_row, dict) and sector_summary_row:
+                            sector_row.update(sector_summary_row)
+                    except Exception:
+                        sector_row = None
+                feats_today = _calc_features_from_state_v8_large_order_flow_candidate(
+                    st=st,
+                    fund_row=fund_row,
+                    industry_code=ind_code,
+                    margin_row=margin_row,
+                    fina_row=fina_row,
+                    sector_row=sector_row,
+                    market_env_row=market_env_row,
+                    stock_behavior_row=stock_behavior_map.get(sym),
+                    fund_flow_row=fund_flow_map.get(sym),
+                )
+            elif want_v7:
                 fund_row = fund_map.get(sym)
                 industry = normalize_industry_name(industry_by_symbol.get(sym))
                 ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
@@ -1892,6 +2016,7 @@ def iter_ssot_cross_section_ranker_groups(
     daily_dir = _resolve_stock_daily_daily_snapshot_dir()
     fundamental_dir = _resolve_fundamental_daily_snapshot_dir()
     margin_dir = _resolve_margin_daily_snapshot_dir()
+    fund_flow_dir = _resolve_fund_flow_snapshot_dir()
     paths = _iter_stock_daily_snapshot_paths(
         daily_dir=daily_dir,
         start_yyyymmdd=str(cfg.start_yyyymmdd),
@@ -1950,16 +2075,19 @@ def iter_ssot_cross_section_ranker_groups(
         "stock_selection_features_v5",
         "stock_selection_features_v6_sector_top3",
         _V7_SECTOR_RESONANCE_CANDIDATE,
+        _V8_LARGE_ORDER_FLOW_CANDIDATE,
     }
     want_v4 = feat_ver in {
         "stock_selection_features_v4",
         "stock_selection_features_v5",
         "stock_selection_features_v6_sector_top3",
         _V7_SECTOR_RESONANCE_CANDIDATE,
+        _V8_LARGE_ORDER_FLOW_CANDIDATE,
     }
     want_v5 = feat_ver == "stock_selection_features_v5"
     want_v6 = feat_ver == "stock_selection_features_v6_sector_top3"
     want_v7 = feat_ver == _V7_SECTOR_RESONANCE_CANDIDATE
+    want_v8 = feat_ver == _V8_LARGE_ORDER_FLOW_CANDIDATE
 
     def _iter() -> Iterator[dict[str, Any]]:
         states: dict[str, _SymbolState] = {}
@@ -2011,7 +2139,7 @@ def iter_ssot_cross_section_ranker_groups(
                 fina_provider = FinaIndicatorPitProvider()
             except Exception:
                 fina_provider = None
-        if want_v5 or want_v6 or want_v7:
+        if want_v5 or want_v6 or want_v7 or want_v8:
             try:
                 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
                 from zservices.market_env.daily_facts_runtime import (
@@ -2101,6 +2229,19 @@ def iter_ssot_cross_section_ranker_groups(
                 except Exception:
                     margin_map = {}
 
+            fund_flow_map: dict[str, dict[str, Any]] = {}
+            if want_v8:
+                try:
+                    ffp = fund_flow_dir / f"fund_flow_{as_of_yyyymmdd}.csv"
+                    if ffp.exists():
+                        df_ff = pd.read_csv(ffp)
+                        if df_ff is not None and not df_ff.empty and "ts_code" in df_ff.columns:
+                            df_ff = df_ff.copy()
+                            df_ff["ts_code"] = df_ff["ts_code"].astype(str)
+                            fund_flow_map = df_ff.set_index("ts_code", drop=True).to_dict(orient="index")
+                except Exception:
+                    fund_flow_map = {}
+
             fina_map: dict[str, dict[str, Any]] = {}
             if want_v4:
                 try:
@@ -2119,7 +2260,7 @@ def iter_ssot_cross_section_ranker_groups(
 
             stock_behavior_map: dict[str, dict[str, Any]] = {}
             sector_summary_row: dict[str, Any] | None = None
-            if want_v5 or want_v6 or want_v7:
+            if want_v5 or want_v6 or want_v7 or want_v8:
                 try:
                     if sector_provider is not None:
                         sector_provider.warmup_day(as_of_yyyymmdd)
@@ -2329,7 +2470,41 @@ def iter_ssot_cross_section_ranker_groups(
                     if math.isfinite(c) and c > 0.0:
                         st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
 
-                if want_v7:
+                if want_v8:
+                    fund_row = fund_map.get(sym)
+                    industry = normalize_industry_name(industry_by_symbol.get(sym))
+                    ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                    margin_row = margin_map.get(sym)
+                    fina_row = fina_map.get(sym)
+                    sf = sector_feature_map.get(sym)
+                    sector_row = {}
+                    if sf is not None:
+                        sector_row.update(
+                            {
+                                "sector_pct_change": sf.sector_pct_change,
+                                "sector_turnover_rate": sf.sector_turnover_rate,
+                                "sector_count": sf.sector_count,
+                                "industry_net_amount": sf.industry_net_amount,
+                                "industry_flow_balance_ratio": sf.industry_flow_balance_ratio,
+                                "industry_net_amount_per_company": sf.industry_net_amount_per_company,
+                                "concept_net_amount": sf.concept_net_amount,
+                                "concept_flow_balance_ratio": sf.concept_flow_balance_ratio,
+                            }
+                        )
+                    if isinstance(sector_summary_row, dict) and sector_summary_row:
+                        sector_row.update(sector_summary_row)
+                    feats_today = _calc_features_from_state_v8_large_order_flow_candidate(
+                        st=st,
+                        fund_row=fund_row,
+                        industry_code=ind_code,
+                        margin_row=margin_row,
+                        fina_row=fina_row,
+                        sector_row=sector_row,
+                        market_env_row=market_env_row,
+                        stock_behavior_row=stock_behavior_map.get(sym),
+                        fund_flow_row=fund_flow_map.get(sym),
+                    )
+                elif want_v7:
                     fund_row = fund_map.get(sym)
                     industry = normalize_industry_name(industry_by_symbol.get(sym))
                     ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))

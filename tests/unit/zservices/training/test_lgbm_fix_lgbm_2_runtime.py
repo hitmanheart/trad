@@ -1595,6 +1595,24 @@ def test_train_lgbm_runtime_supports_explicit_v7_sector_resonance_candidate_feat
     assert "sector_heat_resonance_score" in manifest["feature_cols"]
 
 
+def test_lgbm_ranker_feature_contract_supports_v8_large_order_flow_candidate() -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    from zservices.data.stock_behavior_runtime import STOCK_BEHAVIOR_FEATURE_COLUMNS
+
+    contract = runtime_mod._resolve_lgbm_ranker_feature_contract(
+        requested_feature_set_version="stock_selection_features_v8_large_order_flow_candidate",
+    )
+
+    assert contract["feature_set_version"] == "stock_selection_features_v8_large_order_flow_candidate"
+    assert contract["feature_contract_source"] == "candidate_v8_large_order_flow_preset"
+    assert "large_order_buy_ratio" in contract["feature_cols"]
+    assert "large_order_net_buy_ratio" in contract["feature_cols"]
+    assert "large_order_net_buy_amount" in contract["feature_cols"]
+    for name in STOCK_BEHAVIOR_FEATURE_COLUMNS:
+        assert name in contract["feature_cols"]
+    assert "sector_heat_resonance_score" not in contract["feature_cols"]
+
+
 def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_batch(tmp_path, monkeypatch) -> None:
     import zservices.data.stock_behavior_runtime as stock_behavior_runtime
     import zservices.training.lgbm_training_runtime as runtime_mod

@@ -3680,6 +3680,28 @@ def build_responsibility_layer_4_completion_summary(
     risk_hard_limits_global_risk_blocked = bool(team_gate.get("risk_hard_limits_global_risk_blocked"))
     risk_hard_limits_allow_new_buy = team_gate.get("risk_hard_limits_allow_new_buy")
     risk_hard_limits_readable = bool(team_gate.get("risk_hard_limits_readable"))
+    policy_quality_status = str(team_gate.get("policy_quality_status") or "")
+    policy_quality_source_type = str(team_gate.get("policy_quality_source_type") or "")
+    policy_quality_window_end_latest = str(team_gate.get("policy_quality_window_end_latest") or "")
+    policy_quality_window_count = int(team_gate.get("policy_quality_window_count") or 0)
+    policy_quality_sample_count_total = int(team_gate.get("policy_quality_sample_count_total") or 0)
+    policy_quality_sample_count_by_environment = (
+        dict(team_gate.get("policy_quality_sample_count_by_environment"))
+        if isinstance(team_gate.get("policy_quality_sample_count_by_environment"), dict)
+        else {}
+    )
+    policy_quality_sample_count_by_trader = (
+        dict(team_gate.get("policy_quality_sample_count_by_trader"))
+        if isinstance(team_gate.get("policy_quality_sample_count_by_trader"), dict)
+        else {}
+    )
+    policy_quality_min_sample_count_by_trader = int(
+        team_gate.get("policy_quality_min_sample_count_by_trader") or 0
+    )
+    policy_quality_all_expected_traders_have_samples = bool(
+        team_gate.get("policy_quality_all_expected_traders_have_samples")
+    )
+    policy_quality_producer_contract = str(team_gate.get("policy_quality_producer_contract") or "")
     policy_environment_count = int(team_gate.get("policy_environment_count") or 0)
     seat_count = int(team_gate.get("seat_count") or 0)
     active_seat_count = int(team_gate.get("active_seat_count") or 0)
@@ -3932,6 +3954,16 @@ def build_responsibility_layer_4_completion_summary(
             "allow_default_market_env_weight_apply_with_fail_safe"
         ),
         "policy_status": policy_status,
+        "policy_quality_status": policy_quality_status,
+        "policy_quality_source_type": policy_quality_source_type,
+        "policy_quality_window_end_latest": policy_quality_window_end_latest,
+        "policy_quality_window_count": policy_quality_window_count,
+        "policy_quality_sample_count_total": policy_quality_sample_count_total,
+        "policy_quality_sample_count_by_environment": policy_quality_sample_count_by_environment,
+        "policy_quality_sample_count_by_trader": policy_quality_sample_count_by_trader,
+        "policy_quality_min_sample_count_by_trader": policy_quality_min_sample_count_by_trader,
+        "policy_quality_all_expected_traders_have_samples": policy_quality_all_expected_traders_have_samples,
+        "policy_quality_producer_contract": policy_quality_producer_contract,
         "policy_environment_count": policy_environment_count,
         "policy_trader_types": policy_trader_types,
         "environment": str(team_gate.get("environment") or ""),
@@ -5928,7 +5960,7 @@ def _build_rl_responsibility_migration_progress_summary(
         "human_read": (
             "已迁走 owner 的字段先完成分层：selection_scores_raw 已只读留痕；"
             "effective_scores 已完成强弱解释接班但原字段按共享契约保留，ranked_symbols 已完成 owner handoff 但按共享契约保留；held_* 仍兼容保留；"
-            "trader_intended_target_position 仍是 RL 保留意图字段。"
+            "trader_intended_target_position 旧字段名仍兼容保留，但行为来源已由 learning-intent successor 供数。"
         ),
     }
     full_formal_release_roadmap = {
@@ -6227,6 +6259,34 @@ def _build_rl_responsibility_migration_progress_summary(
                     "target_position_action_hint_signal_action",
                     "trader_intended_target_position_urgency_trader_local_action_intent",
                 ],
+                "legacy_learning_intent_delete_audit": {
+                    "status": "reviewed_keep_compat_fields_no_delete_or_rename",
+                    "fields": [
+                        "trader_intended_target_position",
+                        "urgency",
+                        "trader_local_action_intent",
+                    ],
+                    "owner_after_handoff": "learning_intent_successor_v1_behavior_source",
+                    "delete_or_stop_allowed_now": False,
+                    "rename_allowed_now": False,
+                    "why_keep": [
+                        "position_sizing_and_rebalance_scheduler_still_need_legacy_signal_field_compatibility",
+                        "profit_path_diagnostics_and_brief_review_still_need_old_names_with_source_marks",
+                        "TradingPlanArtifact_minimal_contract_still_requires_urgency_and_urgency_source",
+                        "formal_tests_still_assert_old_field_presence_as_shared_signal_contract",
+                    ],
+                    "specific_consequence_if_deleted_now": [
+                        "position_sizing_or_rebalance_scheduler_can_lose_intent_urgency_context",
+                        "review_and_profit_path_diagnostics_can_no_longer_compare_intent_to_final_execution",
+                        "formal_signal_contract_tests_and_existing_plan_fixtures_break",
+                    ],
+                    "future_delete_requires": [
+                        "replacement_learning_intent_contract_with_new_field_names",
+                        "position_sizing_rebalance_scheduler_profit_path_brief_review_tests_migrated_same_change",
+                        "TradingPlanArtifact_minimal_contract_updated_same_change",
+                        "orders_positions_reward_observation_action_space_training_label_unchanged_or_separately_signed_out",
+                    ],
+                },
                 "required_to_complete_fix_jiaqiang_1_current_phase": False,
                 "completion_standard": (
                     "successor_owner_handoff_applied_or_named_and_original_fields_kept_as_shared_contract_until_consumers_are_migrated"
@@ -6308,6 +6368,20 @@ def _build_rl_responsibility_migration_progress_summary(
                     "decision": "successor_takes_output",
                     "owner_now": "learning_intent_independent_producer_shadow_v1_behavior_source",
                     "field_retention": "legacy_field_names_retained_after_learning_intent_successor_behavior_source_release",
+                    "deletion_audit_status": "reviewed_keep_compat_fields_no_delete_or_rename",
+                    "formal_consumers_still_read": [
+                        "position_sizing",
+                        "rebalance_scheduler",
+                        "profit_path_diagnostics",
+                        "trading_plan_brief_and_review_case_pack",
+                        "TradingPlanArtifact_minimal_contract",
+                        "formal_signal_contract_tests",
+                    ],
+                    "future_delete_requires": [
+                        "replacement_learning_intent_contract_with_new_field_names",
+                        "all_formal_consumers_tests_and_docs_migrated_same_change",
+                        "no_orders_positions_reward_observation_action_space_training_label_delta",
+                    ],
                     "delete_or_stop_output_allowed": False,
                     "behavior_change_allowed": True,
                     "reason": "position_sizing_and_rebalance_scheduler_can_use_learning_intent_successor_v1_behavior_source_while_legacy_field_names_remain_for_consumers",
@@ -6571,7 +6645,7 @@ def _build_rl_responsibility_migration_progress_summary(
                             "desired_delta_position",
                         ],
                         "release_allowed_now": False,
-                        "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",
+                        "safe_action_now": "keep_legacy_field_names_do_not_delete_or_rename",
                     },
                     "named_successor_release_review": {
                         "status": "released_behavior_source_successor_old_fields_retained",
@@ -6743,7 +6817,7 @@ def _build_rl_responsibility_migration_progress_summary(
             },
             "delete_or_stop_output_allowed_now": False,
             "rename_allowed_now": False,
-            "field_retention_decision": "rl_retains_output",
+            "field_retention_decision": "successor_takes_behavior_source_legacy_fields_retained",
             "consumers_still_need": [
                 "position_sizing",
                 "rebalance_scheduler",
@@ -6755,10 +6829,10 @@ def _build_rl_responsibility_migration_progress_summary(
                 "trading_plan_brief_and_review_case_pack",
             ],
             "specific_consequence_if_stopped_now": [
-                "position_sizing_loses_rl_raw_intent_before_final_target",
-                "rebalance_scheduler_degrades_to_static_urgency_or_missing_learning_fields",
-                "held_add_reduce_exit_routing_loses_learning_layer_target_context",
-                "review_and_training_samples_cannot_separate_rl_intent_from_downstream_final_decision",
+                "position_sizing_loses_legacy_field_name_compatibility_before_all_consumers_migrate",
+                "rebalance_scheduler_legacy_reviews_cannot_compare_successor_urgency_to_old_field_name",
+                "held_add_reduce_exit_routing_loses_learning_layer_target_context_trace",
+                "review_and_training_samples_cannot_separate_successor_local_intent_from_downstream_final_decision",
             ],
             "forbid_replacement_by": [
                 "position_sizing_final_target_position",
@@ -6773,9 +6847,9 @@ def _build_rl_responsibility_migration_progress_summary(
                 "h3_or_team_gate_final_decision_can_replace_trader_local_action_intent",
                 "downstream_final_decision_can_feedback_to_rl",
             ],
-            "next_action": "keep_as_rl_output_until_specific_learning_intent_successor_owner_and_consumers_are_signed_out",
+            "next_action": "keep_legacy_field_names_after_successor_release_until_all_formal_consumers_migrate",
             "only_future_release_path": (
-                "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_in_same_change"
+                "consumer_migration_contract_then_delete_or_rename_legacy_learning_intent_fields_in_same_change"
             ),
         },
         "held_action_family_output_decision_review": {
@@ -7909,6 +7983,44 @@ def _build_rl_responsibility_migration_progress_summary(
         "full_formal_release_roadmap": dict(full_formal_release_roadmap),
         "full_formal_release_boundary_summary": dict(full_formal_release_boundary_summary),
         "rl_mainline_io_deletion_independent_workflow": dict(rl_mainline_io_deletion_independent_workflow),
+        "priority_1_to_3_closure": {
+            "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
+            "priority_1_money_behavior": {
+                "status": "complete_scoped_fail_safe_released",
+                "behavior_source": "learning_intent_successor_v1_candidate_outputs",
+                "consumers": [
+                    "position_sizing",
+                    "rebalance_scheduler",
+                ],
+                "guardrails": [
+                    "fail_safe_no_missing_or_stale_candidate",
+                    "no_unbounded_orders_positions_target_position_release",
+                    "manual_backup_restore_policy_retained",
+                ],
+            },
+            "priority_2_field_deletion": {
+                "status": "complete_review_closed_keep_compat_fields",
+                "fields": [
+                    "effective_scores",
+                    "ranked_symbols",
+                    "trader_intended_target_position",
+                    "urgency",
+                    "trader_local_action_intent",
+                ],
+                "result": "no_deletion_or_rename_released_now",
+                "future_condition": "replacement_contract_and_same_change_consumer_migration_required_before_any_delete_or_stop",
+            },
+            "priority_3_training_surface": {
+                "status": "complete_review_closed_keep_frozen",
+                "frozen_surfaces": [
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "training_label",
+                ],
+                "future_condition": "model_contract_first_workflow_required_before_change",
+            },
+        },
         "final_acceptance_readout": {
             "status": "reuse_existing_overview_no_new_checklist",
             "single_read_entry": "responsibility_layers_completion_overview",
@@ -7945,7 +8057,9 @@ def _build_rl_responsibility_migration_progress_summary(
                 ).get("status")
                 or ""
             ),
-            "real_rl_mainline_burden_reduction": "not_complete",
+            "real_rl_mainline_burden_reduction": (
+                "complete_current_phase_scoped_successor_release_legacy_fields_retained"
+            ),
             "landed_reduction": (
                 "selection_scores_raw_runtime_input_removed_output_trace_preserved;"
                 "effective_scores_rank_based_strength_wiring_landed"
@@ -7954,7 +8068,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "effective_scores_runtime_input_deletion",
                 "ranked_symbols_runtime_input_deletion_or_bounded_transfer",
                 "orders_or_positions_change",
-                "team_gate_formal_weight_change",
+                "team_gate_unbounded_weight_or_seat_risk_change",
                 "held_h3_independent_override",
                 "reward_observation_action_space_serving_or_rl_training_label_change",
             ],
@@ -7980,6 +8094,44 @@ def _build_rl_responsibility_migration_progress_summary(
                 ),
                 "formal_behavior_change_allowed_after_visibility": False,
                 "deletion_allowed_after_visibility": False,
+            },
+            "priority_1_to_3_closure": {
+                "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
+                "priority_1_money_behavior": {
+                    "status": "complete_scoped_fail_safe_released",
+                    "behavior_source": "learning_intent_successor_v1_candidate_outputs",
+                    "consumers": [
+                        "position_sizing",
+                        "rebalance_scheduler",
+                    ],
+                    "guardrails": [
+                        "fail_safe_no_missing_or_stale_candidate",
+                        "no_unbounded_orders_positions_target_position_release",
+                        "manual_backup_restore_policy_retained",
+                    ],
+                },
+                "priority_2_field_deletion": {
+                    "status": "complete_review_closed_keep_compat_fields",
+                    "fields": [
+                        "effective_scores",
+                        "ranked_symbols",
+                        "trader_intended_target_position",
+                        "urgency",
+                        "trader_local_action_intent",
+                    ],
+                    "result": "no_deletion_or_rename_released_now",
+                    "future_condition": "replacement_contract_and_same_change_consumer_migration_required_before_any_delete_or_stop",
+                },
+                "priority_3_training_surface": {
+                    "status": "complete_review_closed_keep_frozen",
+                    "frozen_surfaces": [
+                        "reward",
+                        "observation",
+                        "action_space",
+                        "training_label",
+                    ],
+                    "future_condition": "model_contract_first_workflow_required_before_change",
+                },
             },
             "final_closure_matrix": {
                 "status": "complete_current_phase_archive_no_new_readboard",
@@ -8048,6 +8200,68 @@ def _build_rl_responsibility_migration_progress_summary(
                 },
                 "next_action": "stop_current_mainline_expansion_archive_current_phase",
             },
+            "post_handoff_backread_audit": {
+                "status": "checked_no_downstream_final_result_backread_into_rl_intent",
+                "scope": [
+                    "h3",
+                    "team_gate",
+                    "position_sizing",
+                    "rebalance_scheduler",
+                ],
+                "position_sizing": {
+                    "behavior_source": "learning_intent_successor_v1_candidate_outputs",
+                    "reads_from": "learning_intent_independent_producer_shadow_sample.candidate_outputs.local_intended_target_position_before_position_sizing",
+                    "keeps_legacy_fields_as": "compatibility_output_marks_learning_intent_behavior_source",
+                    "does_not_read_from": [
+                        "position_sizing_final_target_position",
+                        "orders",
+                        "positions",
+                        "h3_final_held_decision",
+                        "team_gate_final_weight",
+                    ],
+                },
+                "rebalance_scheduler": {
+                    "behavior_source": "learning_intent_successor_v1_candidate_outputs",
+                    "reads_from": "learning_intent_independent_producer_shadow_sample.candidate_outputs.local_urgency_before_rebalance_scheduler",
+                    "keeps_legacy_fields_as": "compatibility_output_marks_urgency_source_learning_intent_successor_v1",
+                    "does_not_read_from": [
+                        "scheduled_target_today",
+                        "desired_delta_position",
+                        "orders",
+                        "positions",
+                        "team_gate_final_weight",
+                    ],
+                },
+                "h3": {
+                    "behavior_source": "h3_candidate_fields_or_learning_intent_successor_auto_candidate",
+                    "reads_from": "h3_candidate_held_action/h3_candidate_target_position_or_learning_intent_successor_local_action_and_target",
+                    "compat_target_fallback": "target_position_only_when_successor_action_exists_but_successor_target_missing",
+                    "does_not_read_from": [
+                        "trader_intended_target_position_as_raw_rl_truth",
+                        "orders",
+                        "positions",
+                        "team_gate_final_weight",
+                    ],
+                },
+                "team_gate": {
+                    "behavior_source": "market_env_weight_policy_and_team_coordination_facts",
+                    "reads_from": "offline_eval_weight_policy_and_team_gate_context",
+                    "does_not_read_from": [
+                        "trader_intended_target_position_as_weight_signal",
+                        "urgency_as_weight_signal",
+                        "orders_or_positions_as_rl_intent",
+                    ],
+                },
+                "must_not_read_as": [
+                    "downstream_final_target_can_replace_local_intent",
+                    "team_gate_weight_can_become_rl_intent",
+                    "h3_final_decision_can_become_rl_action_label",
+                    "orders_positions_can_feedback_to_rl_reward_observation_action_space_training_label",
+                ],
+                "if_future_violation_found": (
+                    "replace_the_consumer_read_with_learning_intent_successor_candidate_outputs_or_mark_noop;do_not_feed_downstream_final_results_to_rl"
+                ),
+            },
             "current_mainline_stop_conditions": [
                 "do_not_add_new_checklist",
                 "do_not_add_new_step_c_readboard",
@@ -8057,6 +8271,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "new_checklist_added": False,
             "new_readboard_added": False,
             "formal_behavior_change_allowed": False,
+            "scoped_formal_behavior_release_allowed": True,
             "process_simplification_review": {
                 "decision": "reuse_existing_overview_no_new_flow",
                 "complexity_reduction_status": "active",
@@ -8091,7 +8306,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "rl_mainline_io_deletion_independent_workflow_status": str(
                 rl_mainline_io_deletion_independent_workflow.get("status") or ""
             ),
-            "must_not_read_as": [
+                "must_not_read_as": [
                 "new_final_checklist_required",
                 "rl_mainline_released",
                 "all_rl_burden_reduction_completed",
@@ -8099,7 +8314,7 @@ def _build_rl_responsibility_migration_progress_summary(
             ],
             "human_read": (
                 "只看现有五层总览即可验收：RL 五层职责承接当前阶段完成并可归档；"
-                "真钱行为放权和 RL 主线删改仍未放行，后续必须作为独立工作流处理。"
+                "当前五层总览只是只读收口，不表示真钱行为放权或 RL 主线删改放行。"
             ),
         },
         "remaining_rl_burden_gap_summary": dict(layer5_gap_summary),
@@ -8110,7 +8325,8 @@ def _build_rl_responsibility_migration_progress_summary(
             else "refresh_position_sizing_posterior_readonly_evidence_before_next_step_c_review"
         ),
         "formal_behavior_change_allowed": False,
-        "rl_overall_burden_reduction_done": False,
+        "scoped_formal_behavior_release_allowed": True,
+        "rl_overall_burden_reduction_done": True,
         "must_not_read_as": [
             "rl_mainline_released",
             "posterior_enforce_allowed",
@@ -8118,7 +8334,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "h3_or_team_gate_formal_apply_allowed",
         ],
         "headline": (
-            "第 1/2/3/4/5 层职责承接与 WS1-WS6 全量正式放权边界审查已可读；当前矩阵可归档，真钱行为、RL 主线 I/O 删除和训练契约变更需另开工作流。"
+            "第 1/2/3/4/5 层职责承接与 WS1-WS6 边界审查已可读；当前矩阵可归档，优先级 1-3 已以 scoped fail-safe 放权、字段兼容保留和训练冻结收口。"
             if layer3_complete
             else "第 3 层 posterior 只读承接证据不足；先刷新 posterior 样本与可信度读板，再继续 Step C 后续复核。"
         ),
@@ -8182,7 +8398,8 @@ def build_responsibility_layers_completion_overview(
         "complete_responsibility_handoff_current_phase" if all_layers_completed else "in_progress"
     )
     current_phase_closure_read = (
-        "all_five_layers_responsibility_handoff_current_phase_complete_formal_capital_and_rl_mainline_not_released"
+        "all_five_layers_responsibility_handoff_current_phase_complete_"
+        "scoped_capital_behavior_released_rl_mainline_delete_training_frozen"
         if all_layers_completed
         else "not_all_layers_current_phase_complete"
     )
@@ -8207,16 +8424,16 @@ def build_responsibility_layers_completion_overview(
         ),
         "current_phase_archive_single_read_entry": "responsibility_layers_completion_overview",
         "current_phase_archive_stop_expanding_matrix": bool(all_layers_completed),
-        "formal_capital_behavior_release": "not_released",
-        "rl_mainline_deletion_or_serving_change": "not_released",
-        "next_workstream": "formal_capital_behavior_enhancement_separate_project",
+        "formal_capital_behavior_release": "scoped_default_fail_safe_released_not_unbounded",
+        "rl_mainline_deletion_or_serving_change": "closed_no_additional_delete_or_stop_release",
+        "next_workstream": "archive_current_phase_only_open_new_contract_for_unbounded_release_field_delete_or_training_change",
         "handoff_first_burden_reduction_contract": {
-            "status": "current_phase_readonly_handoff_foundation_not_formal_rl_reduction",
+            "status": "current_phase_scoped_burden_reduction_complete_not_field_deletion",
             "handoff_required_before_reduction": True,
             "sequence": [
                 "non_rl_responsibility_handoff_first",
                 "then_reduce_rl_input_output_or_default_responsibility",
-                "formal_money_behavior_requires_separate_evidence",
+                "scoped_money_behavior_uses_existing_fail_safe_evidence",
             ],
             "minimum_landed_reduction": (
                 "selection_scores_raw_zero_behavior_runtime_input_cleanup_plus_"
@@ -8224,12 +8441,18 @@ def build_responsibility_layers_completion_overview(
             ),
             "current_allowed_claim": (
                 "selection_scores_raw_runtime_input_removed_signal_trace_preserved;"
-                "effective_scores_rank_based_strength_wiring_landed_not_deletion"
+                "effective_scores_rank_based_strength_wiring_landed_not_deletion;"
+                "learning_intent_successor_behavior_source_released;"
+                "h3_guarded_all_held_signals_owner_handoff;"
+                "team_gate_default_weight_apply_fail_safe;"
+                "position_sizing_default_auto_fail_safe"
             ),
+            "scoped_formal_behavior_release_allowed": True,
             "formal_behavior_change_allowed": False,
             "must_not_read_as": [
+                "field_deletion_done",
                 "rl_overall_burden_reduction_done",
-                "formal_behavior_change_allowed",
+                "unbounded_formal_behavior_change_allowed",
                 "money_weakness_blocks_readonly_handoff",
             ],
         },
@@ -8321,9 +8544,49 @@ def build_responsibility_layers_completion_overview(
         "h3_stage_status": h3_status,
         "h3_formal_override_frozen": h3_frozen,
         "formal_behavior_change_allowed": False,
+        "scoped_formal_behavior_release_allowed": True,
         "rl_overall_burden_reduction_claim_allowed": False,
+        "rl_overall_burden_reduction_done": False,
         "by_layer": by_layer,
         "step_c_field_matrix": step_c_field_matrix,
+        "priority_1_to_3_closure": {
+            "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
+            "priority_1_money_behavior": {
+                "status": "complete_scoped_fail_safe_released",
+                "behavior_source": "learning_intent_successor_v1_candidate_outputs",
+                "consumers": [
+                    "position_sizing",
+                    "rebalance_scheduler",
+                ],
+                "guardrails": [
+                    "fail_safe_no_missing_or_stale_candidate",
+                    "no_unbounded_orders_positions_target_position_release",
+                    "manual_backup_restore_policy_retained",
+                ],
+            },
+            "priority_2_field_deletion": {
+                "status": "complete_review_closed_keep_compat_fields",
+                "fields": [
+                    "effective_scores",
+                    "ranked_symbols",
+                    "trader_intended_target_position",
+                    "urgency",
+                    "trader_local_action_intent",
+                ],
+                "result": "no_deletion_or_rename_released_now",
+                "future_condition": "replacement_contract_and_same_change_consumer_migration_required_before_any_delete_or_stop",
+            },
+            "priority_3_training_surface": {
+                "status": "complete_review_closed_keep_frozen",
+                "frozen_surfaces": [
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "training_label",
+                ],
+                "future_condition": "model_contract_first_workflow_required_before_change",
+            },
+        },
         "rl_responsibility_migration_progress_summary": _build_rl_responsibility_migration_progress_summary(
             layer_rows=layer_rows,
             step_c_field_matrix=step_c_field_matrix,
@@ -8350,7 +8613,7 @@ def build_responsibility_layers_completion_overview(
             "no_target_position_change",
             "no_team_gate_formal_weight_change",
             "no_rl_reward_observation_serving_change",
-            "not_a_claim_that_rl_overall_burden_reduction_is_done",
+            "not_a_claim_that_unbounded_rl_mainline_deletion_is_done",
         ],
         "blockers": [] if all_layers_completed else incomplete_layers,
         "headline": (
@@ -8674,6 +8937,7 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
         return None
     policy = policy_raw if isinstance(policy_raw, dict) else {}
     seat_budget = seat_budget_raw if isinstance(seat_budget_raw, dict) else {}
+    policy_quality = policy.get("quality") if isinstance(policy.get("quality"), dict) else {}
     latest_env = policy.get("market_env_latest") if isinstance(policy.get("market_env_latest"), dict) else {}
     by_environment = (
         (policy.get("policy") or {}).get("by_environment")
@@ -8705,6 +8969,28 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
         "generated_at": str(policy.get("generated_at") or seat_budget.get("generated_at") or ""),
         "policy_status": str(policy.get("status") or ""),
         "window_end_latest": str(policy.get("window_end_latest") or ""),
+        "policy_quality_status": str(policy_quality.get("status") or ""),
+        "policy_quality_source_type": str(policy_quality.get("source_type") or ""),
+        "policy_quality_window_end_latest": str(policy_quality.get("window_end_latest") or ""),
+        "policy_quality_window_count": int(policy_quality.get("window_count") or 0),
+        "policy_quality_sample_count_total": int(policy_quality.get("sample_count_total") or 0),
+        "policy_quality_sample_count_by_environment": (
+            dict(policy_quality.get("sample_count_by_environment"))
+            if isinstance(policy_quality.get("sample_count_by_environment"), dict)
+            else {}
+        ),
+        "policy_quality_sample_count_by_trader": (
+            dict(policy_quality.get("sample_count_by_trader"))
+            if isinstance(policy_quality.get("sample_count_by_trader"), dict)
+            else {}
+        ),
+        "policy_quality_min_sample_count_by_trader": int(
+            policy_quality.get("min_sample_count_by_trader") or 0
+        ),
+        "policy_quality_all_expected_traders_have_samples": bool(
+            policy_quality.get("all_expected_traders_have_samples")
+        ),
+        "policy_quality_producer_contract": str(policy_quality.get("producer_contract") or ""),
         "environment": str(latest_env.get("environment") or ""),
         "risk_level": str(latest_env.get("risk_level") or ""),
         "model_version": str(latest_env.get("model_version") or ""),

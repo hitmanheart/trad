@@ -2057,6 +2057,47 @@ def test_h3_stable_held_signals_auto_generates_candidate_from_learning_intent(
     assert summary["h3_formal_apply_applied_count"] == 1
 
 
+def test_h3_auto_candidate_does_not_fallback_to_legacy_learning_intent_field(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    row = {
+        "trader_type": "stable",
+        "symbol": "000001.SZ",
+        "signal_action": "hold",
+        "target_position": 0.5,
+        "target_pct": 0.5,
+        "trader_intended_target_position": 0.2,
+        "action_hint": "hold",
+        "projection": {"next_action": "hold"},
+        "seat_action_mode": "held_keep",
+        "confidence": 0.8,
+        "learning_intent_independent_producer_shadow_sample": {
+            "candidate_sample_complete": True,
+            "candidate_outputs": {
+                "local_action_intent_before_h3_team_gate_orders": "reduce",
+            },
+        },
+    }
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(row)],
+        h3_formal_apply_mode="stable_held_signals",
+    )
+
+    assert rows[0]["h3_candidate_source"] == "learning_intent_successor_v1"
+    assert rows[0]["h3_candidate_held_action"] == "held_reduce"
+    assert rows[0]["h3_candidate_target_position"] == 0.5
+    assert rows[0]["h3_candidate_target_position"] != 0.2
+    assert rows[0]["h3_held_main_decision"]["auto_candidate"]["generated"] is True
+    assert summary["h3_auto_candidate_generated_count"] == 1
+
+
 def test_h3_all_held_signals_formal_apply_mode_applies_all_formal_traders(
     tmp_path, monkeypatch
 ) -> None:

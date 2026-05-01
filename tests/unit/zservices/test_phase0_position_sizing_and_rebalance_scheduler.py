@@ -917,9 +917,56 @@ def test_position_sizing_learning_intent_successor_enforce_uses_candidate_target
     assert row["behavior_source"] == "learning_intent_successor_v1"
     assert row["learning_intent_successor_target_position"] == 0.17
     assert row["learning_intent_governed_apply_guard"]["status"] == "passed"
-    assert row["learning_intent_governed_apply_guard"]["max_single_target_delta"] == 0.035
+    assert row["learning_intent_governed_apply_guard"]["max_single_target_delta"] == 0.05
     assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
     assert "reward" in row["protected_fields_unchanged"]
+
+
+def test_position_sizing_learning_intent_successor_allows_five_pct_target_delta() -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.20,
+            "trader_intended_target_position": 0.20,
+            "reward": {"kept": True},
+            "observation": {"kept": True},
+            "action_space": ["hold", "buy"],
+            "training_label": "kept",
+            "learning_intent_independent_producer_shadow_sample": {
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.24,
+                    "local_urgency_before_rebalance_scheduler": 0.70,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        }
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.40),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+    )
+
+    row = diag["per_symbol"]["AAA"]
+    guard = row["learning_intent_governed_apply_guard"]
+    assert guard["status"] == "passed"
+    assert guard["max_single_target_delta"] == 0.05
+    assert abs(float(out["AAA"]["target_position"]) - 0.24) < 1e-9
+    assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
+    assert out["AAA"]["reward"] == signals["AAA"]["reward"]
+    assert out["AAA"]["observation"] == signals["AAA"]["observation"]
+    assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
+    assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
 
 
 def test_position_sizing_learning_intent_successor_can_chain_bayes_kelly_overlay() -> None:

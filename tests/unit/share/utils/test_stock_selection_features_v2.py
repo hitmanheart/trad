@@ -13,12 +13,14 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
 )
 from share.utils.stock_selection_features_v2 import (
+    LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     build_stock_selection_features_v2,
     build_stock_selection_features_v3,
     build_stock_selection_features_v5,
     build_stock_selection_features_v6,
     build_stock_selection_features_v7_sector_resonance_candidate,
+    build_stock_selection_features_v8_large_order_flow_candidate,
 )
 
 
@@ -238,4 +240,30 @@ def test_build_stock_selection_features_v7_sector_resonance_candidate_adds_shado
     assert out["sector_heat_resonance_level_code"] == 1.0
     assert out["sector_heat_level_code"] == 1.0
     for name in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES:
+        assert name in out
+
+
+def test_build_stock_selection_features_v8_large_order_flow_candidate_adds_s4_fields() -> None:
+    df = _mk_df()
+
+    out = build_stock_selection_features_v8_large_order_flow_candidate(
+        ohlcv_df=df,
+        as_of_date="2025-03-20",
+        fund_flow_row={
+            "buy_sm_amount": 10.0,
+            "sell_sm_amount": 10.0,
+            "buy_md_amount": 20.0,
+            "sell_md_amount": 20.0,
+            "buy_lg_amount": 30.0,
+            "sell_lg_amount": 10.0,
+            "buy_elg_amount": 20.0,
+            "sell_elg_amount": 5.0,
+        },
+    )
+
+    assert isinstance(out, dict)
+    assert out["large_order_buy_ratio"] == 50.0 / 125.0
+    assert out["large_order_net_buy_ratio"] == 35.0 / 125.0
+    assert out["large_order_net_buy_amount"] == 35.0
+    for name in LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES:
         assert name in out

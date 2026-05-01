@@ -82,6 +82,61 @@ def _sum_abs(values: list[float | None]) -> float | None:
     return round(sum(nums), 6)
 
 
+def _count_strings(values: list[str]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for value in values:
+        text = str(value or "").strip()
+        if not text:
+            continue
+        out[text] = int(out.get(text, 0)) + 1
+    return out
+
+
+def _learning_intent_successor_outputs(signal: dict[str, Any]) -> dict[str, Any]:
+    sample = signal.get("learning_intent_independent_producer_shadow_sample")
+    if not isinstance(sample, dict):
+        return {}
+    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    return outputs if isinstance(outputs, dict) else {}
+
+
+def _resolve_intended_target_for_diagnostics(signal: dict[str, Any]) -> tuple[float | None, str]:
+    outputs = _learning_intent_successor_outputs(signal)
+    candidate = _f(outputs.get("local_intended_target_position_before_position_sizing"))
+    if candidate is not None:
+        return candidate, "learning_intent_successor_candidate_outputs"
+    legacy = _f(signal.get("trader_intended_target_position"))
+    if legacy is not None:
+        source = str(
+            signal.get("trader_intended_target_position_source")
+            or signal.get("legacy_learning_intent_fields_source")
+            or signal.get("learning_intent_behavior_source")
+            or "legacy_trader_intended_target_position_compat"
+        ).strip()
+        return legacy, source
+    target = _f(signal.get("target_position"))
+    if target is not None:
+        return target, "target_position_fallback"
+    return None, "missing"
+
+
+def _resolve_urgency_for_diagnostics(signal: dict[str, Any]) -> tuple[float | None, str]:
+    outputs = _learning_intent_successor_outputs(signal)
+    candidate = _f(outputs.get("local_urgency_before_rebalance_scheduler"))
+    if candidate is not None:
+        return candidate, "learning_intent_successor_candidate_outputs"
+    urgency = _f(signal.get("urgency"))
+    if urgency is not None:
+        source = str(
+            signal.get("urgency_source")
+            or signal.get("legacy_learning_intent_fields_source")
+            or signal.get("learning_intent_behavior_source")
+            or "legacy_urgency_compat"
+        ).strip()
+        return urgency, source
+    return None, "missing"
+
+
 def _extract_cost_metrics(candidate: dict[str, Any]) -> dict[str, Any]:
     execution = candidate.get("execution_diagnostics") if isinstance(candidate.get("execution_diagnostics"), dict) else {}
     cost = execution.get("cost") if isinstance(execution.get("cost"), dict) else {}
@@ -440,14 +495,20 @@ def _build_style_authenticity(
         action_counts = summary.get("action_counts") if isinstance(summary.get("action_counts"), dict) else {}
         mode_counts = summary.get("seat_action_mode_counts") if isinstance(summary.get("seat_action_mode_counts"), dict) else {}
         dominant_mode = max(mode_counts.items(), key=lambda item: int(item[1] or 0))[0] if mode_counts else ""
-        target_values = [
-            _f(item.get("trader_intended_target_position"))
-            if _f(item.get("trader_intended_target_position")) is not None
-            else _f(item.get("target_position"))
+        target_pairs = [
+            _resolve_intended_target_for_diagnostics(item)
             for item in signals
             if isinstance(item, dict)
         ]
-        urgency_values = [_f(item.get("urgency")) for item in signals if isinstance(item, dict)]
+        urgency_pairs = [
+            _resolve_urgency_for_diagnostics(item)
+            for item in signals
+            if isinstance(item, dict)
+        ]
+        target_values = [value for value, _source in target_pairs]
+        urgency_values = [value for value, _source in urgency_pairs]
+        intent_source_counts = _count_strings([source for value, source in target_pairs if value is not None])
+        urgency_source_counts = _count_strings([source for value, source in urgency_pairs if value is not None])
         raw_strength_values = [_f(item.get("raw_strength")) for item in signals if isinstance(item, dict)]
         symbols = {
             str(item.get("symbol") or "")
@@ -471,6 +532,13 @@ def _build_style_authenticity(
                 "cash_reserve_ratio_max": _f(summary.get("cash_reserve_ratio_max")),
                 "avg_target_position": _mean(target_values),
                 "avg_urgency": _mean(urgency_values),
+                "trader_intent_source_counts": dict(intent_source_counts),
+                "urgency_source_counts": dict(urgency_source_counts),
+                "learning_intent_successor_source_count": int(
+                    intent_source_counts.get("learning_intent_successor_candidate_outputs", 0)
+                    + intent_source_counts.get("learning_intent_successor_v1", 0)
+                    + intent_source_counts.get("learning_intent_independent_producer_shadow_v1", 0)
+                ),
                 "avg_raw_strength": _mean(raw_strength_values),
                 "active_symbol_count": int(len(symbols)),
                 "total_action_count": total_actions,
@@ -651,7 +719,7 @@ def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, A
             continue
         symbol = str(item.get("symbol") or "").strip()
         diag = per_symbol.get(symbol) if isinstance(per_symbol.get(symbol), dict) else {}
-        intended = _f(item.get("trader_intended_target_position"))
+        intended, intended_source = _resolve_intended_target_for_diagnostics(item)
         final_target = _f(item.get("final_target_position"))
         if final_target is None:
             final_target = _f(item.get("target_position"))
@@ -669,6 +737,9 @@ def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, A
                 "seat_action_mode": str(item.get("seat_action_mode") or ""),
                 "current_position": current_position,
                 "trader_intended_target_position": intended,
+                "trader_intended_target_position_source": str(intended_source),
+                "learning_intent_behavior_source": str(item.get("learning_intent_behavior_source") or ""),
+                "legacy_learning_intent_fields_source": str(item.get("legacy_learning_intent_fields_source") or ""),
                 "final_target_position": final_target,
                 "desired_delta_position": desired_delta,
                 "scheduled_target_today": scheduled_today,

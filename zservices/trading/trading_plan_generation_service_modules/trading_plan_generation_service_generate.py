@@ -547,13 +547,11 @@ def _ensure_h3_candidate_fields(row: dict[str, Any], *, held_action: str) -> tup
         generated["reason"] = "missing_learning_intent_local_action_intent"
         return row_out, generated
     if local_target is None:
-        local_target = _try_float01(row_out.get("trader_intended_target_position"))
-    if local_target is None:
         local_target = _try_float01(row_out.get("target_position"))
     if local_action == "held_exit":
         local_target = 0.0
     if local_target is None:
-        generated["reason"] = "missing_learning_intent_or_legacy_target_position"
+        generated["reason"] = "missing_learning_intent_or_target_position"
         return row_out, generated
 
     if not existing_action:

@@ -52,8 +52,10 @@ from share.contracts.model_version_contracts import (
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
 from share.utils.stock_selection_features_v2 import (
+    LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE,
     build_stock_selection_features_v2,
 )
 from share.utils.stock_selection_supervised_features import (
@@ -178,6 +180,12 @@ def _resolve_lgbm_ranker_feature_contract(
             "feature_set_version": feature_set_version,
             "feature_cols": [*base_feature_cols, *list(SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES)],
             "feature_contract_source": "candidate_v7_sector_resonance_preset",
+        }
+    if feature_set_version == STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE:
+        return {
+            "feature_set_version": feature_set_version,
+            "feature_cols": [*base_feature_cols, *list(LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES)],
+            "feature_contract_source": "candidate_v8_large_order_flow_preset",
         }
     if feature_set_version != STOCK_SELECTION_LGBM_FEATURE_SET_VERSION:
         raise ValueError(f"unsupported_lgbm_feature_set_version:{feature_set_version}")

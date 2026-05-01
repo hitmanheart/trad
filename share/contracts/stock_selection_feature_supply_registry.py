@@ -13,8 +13,10 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any, Literal
 
 from share.utils.stock_selection_features_v2 import (
+    LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE,
 )
 
 SupplyMode = Literal["derived", "shared_scan", "on_the_fly"]
@@ -45,6 +47,7 @@ class StockSelectionFeatureSupplySpec:
 
 _V6: str = "stock_selection_features_v6_sector_top3"
 _V7: str = STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE
+_V8: str = STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE
 
 
 def _spec(
@@ -976,6 +979,26 @@ _LGBM_V7_SECTOR_RESONANCE_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFe
     for feature_name in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES
 )
 
+_LGBM_V8_LARGE_ORDER_FLOW_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = tuple(
+    _spec(
+        feature_name=str(feature_name),
+        feature_set_version=_V8,
+        supply_mode="shared_scan",
+        owner_layer="day-level",
+        source_provider="fund_flow_snapshot",
+        readiness_status="ready",
+        status="candidate",
+        enabled_by_default=False,
+        coverage_gate_required=False,
+        refresh_requirement="fund_flow_snapshot_ready",
+        consumers=("lgbm", "research"),
+        local_source_hint="trad_data/unified/raw/fund/flow/fund_flow_YYYYMMDD.csv",
+        business_purpose="候选 S4 大单资金流特征，用于 paired-control 验证是否减少无大资金承接的虚涨误选。",
+        notes=("candidate_only", "no_formal_registry_adopt_without_paired_control"),
+    )
+    for feature_name in LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES
+)
+
 
 def get_stock_selection_feature_supply_specs(
     *,
@@ -986,6 +1009,11 @@ def get_stock_selection_feature_supply_specs(
             replace(spec, feature_set_version=_V7)
             for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
         ] + list(_LGBM_V7_SECTOR_RESONANCE_CANDIDATE_FEATURE_SUPPLY_SPECS)
+    if str(feature_set_version) == _V8:
+        return [
+            replace(spec, feature_set_version=_V8)
+            for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
+        ] + list(_LGBM_V8_LARGE_ORDER_FLOW_CANDIDATE_FEATURE_SUPPLY_SPECS)
     if str(feature_set_version) != _V6:
         return []
     return list(_LGBM_V6_FEATURE_SUPPLY_SPECS)
