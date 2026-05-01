@@ -290,6 +290,194 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 | `PROJECT_CONTRACTS.md::H3 手动备份/恢复固定读法` | `docs_only_update` | 同段仍保留恢复责任和禁止解释 | 压缩具体 status 值，保留非自动回滚/非 formal apply | 若未来无人值守切换，另立恢复契约 |
 | `PROJECT_CONTRACTS.md::H3 可归因新伤害固定读法` | `docs_only_update` | 稳定价值是 no-change 范围和非赚钱证明 | 压缩保护字段计数，保留不得扩大变化范围 | 不压缩保护字段名称 |
 
+### `PROJECT_CONTRACTS.md` 第十六批瘦身：H3 职责承接准入与缺口状态压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 H3 最小职责承接卡缺口审计、职责承接准入、formal apply 前最小缺口、缺口关闭来源中的状态值和字段清单。
+- 为什么要做
+  - 对炒股赚钱来说，关键是材料齐不等于真钱行为可改、formal apply 仍冻结、Money Gate 只 advisory、订单/仓位保护不变；长状态值不应占用长期契约。
+- 做完如何判断有没有用
+  - 新 AI 仍能知道 H3 apply 前必须完成隔离 compare、人工资金签出、订单/仓位/target/action_hint 范围签出和恢复确认；也能知道关闭来源不得变成新读板或自动赚钱硬门。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::H3 minimal responsibility handoff gap audit` | `docs_only_update` | 稳定价值是材料齐不等于真钱行为可改 | 压缩状态字段清单，保留不得新增 latest/history 和 Money Gate advisory 边界 | 不压缩 H3 最小字段清单定义 |
+| `PROJECT_CONTRACTS.md::H3 responsibility handoff admission / precheck` | `docs_only_update` | 稳定价值是可评审但未 formal apply | 压缩 checklist 状态值，保留正式 apply 前必须完成项 | 若未来正式 apply，另走资金行为治理 |
+
+### `PROJECT_CONTRACTS.md` 第十七批瘦身：H3 隔离对比与字段签出状态压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 H3 隔离对比、人工资金行为签出、订单/仓位字段范围签出的长状态值和重复否定解释。
+- 为什么要做
+  - 对炒股赚钱来说，关键是小批量 diff 不等于 long compare 或 formal apply，人工签出不授权订单/仓位/target/action_hint 变化，字段变化未来必须另立契约。
+- 做完如何判断有没有用
+  - 主契约仍保留 H3 的 protected field 边界、RL feedback 禁止和 latest/history/manifest 不新增要求；删除状态值流水后更容易判断是否能继续推进。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::H3 isolation compare scope review` | `docs_only_update` | 稳定价值是小批量 diff 只证明差异不越界 | 压缩 status 值，保留非 long compare / 非 formal apply | 若未来需要长 compare，另列资金行为治理 |
+| `PROJECT_CONTRACTS.md::manual capital signout / order position scope signout` | `docs_only_update` | 稳定价值是人工签出范围与保护字段不变 | 压缩重复否定解释，保留未来改字段需新契约 | 不压缩保护字段名称 |
+
+### `PROJECT_CONTRACTS.md` 第十八批瘦身：RL serving 输入与 held 输出边界状态压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 serving 默认输入瘦身、RL 保留输出、held 主动作 I/O、held 消费者审计中的 status 值和消费者枚举流水。
+- 为什么要做
+  - 对炒股赚钱来说，关键是已审计不等于改 serving、H3 接 owner 不等于停产字段、字段仍被消费者读取、变化前必须补 fixture 和资金行为签出；具体 status 值和消费者长清单交给 runtime/读板承接。
+- 做完如何判断有没有用
+  - 新 AI 仍能知道 `target_position / action_hint / seat_action_mode / held_keep/reduce/exit/add` 不得现在删除、停产或改名，且 RL reward/observation/action_space/training_label 不在当前候选中。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::serving_default_inputs_review` | `docs_only_update` | 稳定价值是输入瘦身审计不授权 serving 默认变更 | 压缩 status 值，保留白名单与禁止回灌 | 不压缩 reward/observation/action_space/training_label 禁止项 |
+| `PROJECT_CONTRACTS.md::retained RL output / held I/O boundary` | `docs_only_update` | 稳定价值是字段保留、H3 no-change、未来变化需签出 | 压缩消费者枚举和状态值，保留保护字段名称 | 若未来删字段，先做消费者审计和资金行为签出 |
+
+### `PROJECT_CONTRACTS.md` 第十九批瘦身：H3 后续行为差异条件压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 H3 后续 held 行为差异条件中的长 status 值和 no-change 阶段说明。
+- 为什么要做
+  - 对炒股赚钱来说，长期契约只需要保留未来若让 H3 改 held 动作，必须重新签出字段、消费者、回滚和禁止回灌 RL；不需要保留阶段性 status 值。
+- 做完如何判断有没有用
+  - 新 AI 仍能知道 H3 未来行为差异的硬停止条件：无边界资金放权、缺 owner/scope、缺消费者契约、行为越界、无法恢复或出现 H3 可归因明确新伤害。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::H3 future handoff readiness policy` | `docs_only_update` | 稳定价值是未来行为差异签出条件 | 压缩 status 值，保留停止条件 | 不压缩硬停止条件 |
+
+### `PROJECT_CONTRACTS.md` 第二十批瘦身：共享接口与 held shadow 成熟度流水压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 `share/interfaces` 退役对象的物理删除细节，以及 held shadow “当前成熟度”的阶段流水。
+- 为什么要做
+  - 对炒股赚钱来说，新 AI 需要知道哪些接口不得回流、4 个 trader 不能拆成两套训练/回退轨道；不需要记住某个文件当时怎么物理删除、某一版 shadow 当时成熟到哪一步。
+- 做完如何判断有没有用
+  - `PROJECT_CONTRACTS.md` 仍保留 `IUnifiedServiceRegistry` 当前正式注册表入口、held shadow 样本不足回退字段和禁止分叉训练轨道；删除的是历史实现细节。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::share/interfaces retired exports` | `docs_only_update` | 稳定价值是顶层接口不得回流和当前正式注册表入口 | 压缩物理删除细节，保留禁止回流与正式入口 | 不压缩仍有消费者的接口清单 |
+| `PROJECT_CONTRACTS.md::held_action_shadow maturity` | `docs_only_update` | 稳定价值是 4 trader 共用训练/manifest/读板/回退协议 | 压缩阶段成熟度流水，保留样本不足回退字段 | 不压缩训练 artifact 字段和正式禁用边界 |
+
+### `PROJECT_CONTRACTS.md` 第二十一批瘦身：H3 工作项完成状态压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 H3 independent override 工作项中的历史完成状态值，把长期契约改成固定读板入口和稳定读法。
+- 为什么要做
+  - 对炒股赚钱来说，H3 的关键不是记住某个 status 字符串，而是知道研究卡、shadow、禁止回灌和职责 checklist 齐了也不代表真钱 held 主裁决放权。
+- 做完如何判断有没有用
+  - 新 AI 仍能按固定读板判断 H3 当前只完成研究/职责承接闭环，且 `formal_apply_allowed=false` 等硬禁线保持不变。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::held_action_h3_stage_completion` | `docs_only_update` | 稳定价值是固定读板和 H3 不放权边界 | 压缩历史 status 值，保留固定读板和硬禁线 | 不压缩 H3 fixed outputs/history/CLI/consumer |
+
+### `PROJECT_CONTRACTS.md` 第二十二批瘦身：第 2 层完成卡状态值压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 `responsibility_layer_2_completion` 的固定状态字符串，保留第 2 层完成范围和 H3 冻结边界。
+- 为什么要做
+  - 对炒股赚钱来说，第 2 层完成卡服务于判断非 RL 层是否已接住一块解释/同方向辅助职责；状态字符串本身不是交易逻辑，也不是 H3 放权凭证。
+- 做完如何判断有没有用
+  - 新 AI 仍能判断 style_fit、held shadow、formal_candidate、H2 读板齐备时第 2 层当前阶段完成；未来 H3 打开仍必须另走 `capital_behavior_change`。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::responsibility_layer_2_completion` | `docs_only_update` | 稳定价值是完成范围、读板入口和 H3 冻结 | 压缩具体 status 值，保留完成读法 | 不压缩 H2 soft gate、订单/仓位禁线 |
+
+### `PROJECT_CONTRACTS.md` 第二十三批瘦身：五层完成卡状态值压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩第 1/3/4/5 层完成卡和第 1 层能力交接卡中的长状态值。
+- 为什么要做
+  - 对炒股赚钱来说，长期契约要告诉新 AI 每层接住了什么职责、哪些真钱行为仍不能动；不需要把 runtime status 字符串固化在契约正文里。
+- 做完如何判断有没有用
+  - 五层读板入口、`apply_path=bounded_responsibility_transfer`、正式模型/仓位/Team Gate/RL 主线禁线仍保留；被压缩的是状态值流水。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::responsibility_layer_{1,3,4,5}_completion` | `docs_only_update` | 稳定价值是每层职责和禁线 | 压缩 status 值，保留固定读法 | 不压缩字段禁改和真钱门禁 |
+| `PROJECT_CONTRACTS.md::responsibility_layer_1_capability_handoff` | `docs_only_update` | 稳定价值是 selector 修题只读交接 | 压缩 status 值，保留不得放行 registry/真钱 | 不压缩 selector adopt 材料性规则 |
+
+### `PROJECT_CONTRACTS.md` 第二十四批瘦身：五层总览收口状态压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩五层职责迁移总览中的当前阶段完成状态、收口状态、承接式减负状态和 RL I/O 复核状态。
+- 为什么要做
+  - 对炒股赚钱来说，稳定价值是“先有人接班，再让 RL 少干活；真钱和 RL 主线删改仍未放权”，不是一串状态字段名。
+- 做完如何判断有没有用
+  - 总览仍要求五层边界卡齐备、正式资金行为未放权、RL 主线删改未放权、字段保留不等于职责没迁走、职责迁走不等于字段可删。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::responsibility_layers_completion_overview` | `docs_only_update` | 稳定价值是总览读法和未放权边界 | 压缩状态字段串，保留收口规则 | 不压缩 Step C 三字段硬禁线 |
+
+### `PROJECT_CONTRACTS.md` 第二十五批瘦身：target_position 语义状态压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 `target_position` 语义契约中的状态字段名，保留人能读懂的稳定语义。
+- 为什么要做
+  - 对炒股赚钱来说，关键是别把 `target_position` 误读成 RL 最终资金裁决，也别把 `trader_intended_target_position` 和兼容 signal 混为一谈。
+- 做完如何判断有没有用
+  - 文档仍明确未来改名、删除或拆分前必须先完成消费者审计；删除的只是长字段状态值。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::target_position_semantic_contract` | `docs_only_update` | 稳定价值是兼容 signal 与 RL 原始意图区分 | 压缩状态字段名，保留消费者审计要求 | 不压缩订单/仓位禁改项 |
+
+### `PROJECT_CONTRACTS.md` 第二十六批瘦身：Step D 材料化流程压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 把 Step D 中 release review、formal gate design、signout gap、promotion release、consumer wiring、rollback、AI development preparation 等长材料说明收敛为同一证据包和四步执行纪律。
+- 为什么要做
+  - 对炒股赚钱来说，Step D 的价值是证明候选强弱分供货方不会带坏主链，并且在没有正式签出前不上真钱；继续扩写多张材料、多个门禁和多个开关会拖慢开发且容易误读。
+- 做完如何判断有没有用
+  - 文档仍保留 `rl_step_d_candidate_lane_evidence_last.json`、`formal_behavior_apply_allowed=false`、禁止改订单/仓位/RL 训练语义、profitability soft advisory、无新增正式开关、Docker 只作 AI 自检等关键边界。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::Step D review materials` | `docs_only_update` | 稳定价值是同一证据包和只读准备边界 | 压缩多材料、多门禁、多表说明 | 不压缩正式行为禁止项 |
+| `PROJECT_CONTRACTS.md::effective_scores_rank_based minimal cut` | `docs_only_update` | 稳定价值是直接候选分转换函数优先 | 保留最小开发切口，删除材料化冗余 | 不新增正式接线开关 |
+
+### `PROJECT_CONTRACTS.md` 第二十七批瘦身：ranked_symbols 只读阻断卡压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 `ranked_symbols_blocking_review` 下只读收口、顺序完整性、证据完整性、安全契约和 forbidden actions 的重复说明。
+- 为什么要做
+  - 对炒股赚钱来说，关键是候选顺序字段不能删、不能迁移、不能改真钱行为；不需要把同一个“只读证据齐也不放权”的结论拆成多张小卡。
+- 做完如何判断有没有用
+  - 文档仍保留 `ranked_symbols` 不可删除、不可有界迁移、不可改正式行为，以及候选池、投影、订单/仓位/RL 训练语义的停止条件。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::ranked_symbols_blocking_review` | `docs_only_update` | 稳定价值是只读阻断和停止条件 | 合并重复小卡，保留禁止项 | 不压缩候选顺序来源 |
+
+### `PROJECT_CONTRACTS.md` 第二十八批瘦身：板块 observation 成熟度流水压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 压缩 D1 observation 中板块特征成熟度分层的逐字段流水。
+- 为什么要做
+  - 对炒股赚钱来说，关键是这些板块资金流字段哪些不能当成熟因子、哪些只能当结构事实；不需要保留每个字段的历史窗口细节。
+- 做完如何判断有没有用
+  - 文档仍明确 `industry_net_amount_rate / concept_net_amount_rate / industry_moneyflow_strength / concept_moneyflow_strength` 不得宣称成熟，依赖 `ths_member` 历史映射的字段必须受 claim boundary 约束。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::sector observation maturity` | `docs_only_update` | 稳定价值是哪些板块字段不得当成熟因子 | 压缩逐字段历史流水 | 不压缩 observation freeze 规则 |
+
+### `PROJECT_CONTRACTS.md` 第二十九批瘦身：held_action_score 落地入口清单压缩（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 将 held_action_score 已落地最小实现的多行路径清单压缩为稳定入口摘要。
+- 为什么要做
+  - 对炒股赚钱来说，新 AI 要知道训练、证据、服务和读板入口在哪里；不需要把入口清单读成一段阶段进度流水。
+- 做完如何判断有没有用
+  - 六个稳定入口路径仍保留，Docker 最小验证命令仍保留；删除的是多行清单噪声。
+
+| 对象 | 分类 | 证据 | 结论 | 下一步 |
+| --- | --- | --- | --- | --- |
+| `PROJECT_CONTRACTS.md::held_action_score landed implementation` | `docs_only_update` | 稳定价值是入口路径和验证命令 | 压缩多行路径清单 | 不压缩 Docker 验证命令 |
+
 ## 架构治理风险候选池（2026-04-27，北京时间）
 
 - 我们想做什么

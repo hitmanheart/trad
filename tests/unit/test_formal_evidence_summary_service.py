@@ -2412,8 +2412,15 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert "profit_improvement_required_for_owner_handoff" in ws3_h3_diff["must_not_read_as"]
     ws4_team_gate = io_feasibility["ws4_team_gate_formal_weight_and_seat_behavior_boundary_review"]
-    assert ws4_team_gate["status"] == "completed_boundary_review_no_formal_behavior_release"
-    assert ws4_team_gate["formal_team_weight_change_allowed"] is False
+    assert ws4_team_gate["status"] == "completed_default_apply_release_with_fail_safe"
+    assert ws4_team_gate["formal_team_weight_change_allowed"] is True
+    assert ws4_team_gate["controlled_formal_team_weight_apply_allowed"] is True
+    assert ws4_team_gate["controlled_apply_config_field"] == (
+        "TradingPlanGenerationConfig.market_env_weight_policy_mode"
+    )
+    assert ws4_team_gate["controlled_apply_mode"] == "apply"
+    assert ws4_team_gate["default_runtime_behavior"] == "ssot_apply_with_stale_or_missing_policy_noop"
+    assert ws4_team_gate["ssot_default_config_value"] == "apply"
     assert ws4_team_gate["formal_seat_budget_behavior_change_allowed"] is False
     assert ws4_team_gate["formal_risk_hard_limits_behavior_change_allowed"] is False
     assert ws4_team_gate["team_gate_loss_feedback_to_rl_allowed"] is False
@@ -2423,38 +2430,41 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "team_seat_budget" in ws4_team_gate["downstream_only_fields"]
     assert ws4_team_gate["long_window_compare_required_before_behavior_release"] is True
     team_gate_release = ws4_team_gate["formal_release_confirmation"]
-    assert team_gate_release["status"] == "reviewed_keep_frozen_not_released"
+    assert team_gate_release["status"] == "released_default_market_env_weight_apply_with_fail_safe"
     assert team_gate_release["pre_release_review_status"] == (
-        "started_minimal_review_not_released"
+        "completed_default_apply_release"
     )
     assert team_gate_release["candidate_release_mode"] == (
-        "manual_or_shadow_first_not_formal_default"
+        "ssot_default_apply_with_freshness_sample_clip_gates"
     )
     assert team_gate_release["release_preconditions_status"] == (
-        "missing_long_window_compare_and_delta_signout"
+        "default_apply_available_stale_or_missing_policy_noop"
     )
     existing_evidence = team_gate_release["existing_long_window_evidence_review"]
     assert existing_evidence["status"] == "not_sufficient_for_formal_release"
     assert existing_evidence["current_formal_final_summary_attached"] is False
     assert existing_evidence["temp_research_artifacts_found"] is True
-    assert existing_evidence["decision"] == "keep_formal_team_weight_and_seat_behavior_frozen"
+    assert existing_evidence["decision"] == "allow_default_apply_only_under_existing_freshness_sample_clip_fail_safe"
     assert team_gate_release["release_decision"] == (
-        "do_not_release_formal_team_weight_or_seat_behavior_now"
+        "allow_default_market_env_weight_apply_with_fail_safe"
+    )
+    assert team_gate_release["release_scope"] == (
+        "market_env_weight_policy_mode_apply_from_ssot_default_only"
     )
     assert team_gate_release["user_confirmation_recorded"] is True
-    assert "team_gate_long_window_compare_reviewed" in team_gate_release["minimum_before_release"]
+    assert "ssot_market_env_weight_policy_mode_apply_configured" in team_gate_release["minimum_before_release"]
     assert "reward_observation_action_space_training_label_unchanged" in (
         team_gate_release["minimum_before_release"]
     )
-    assert "formal_team_weight_change" in team_gate_release["does_not_release"]
-    assert "formal_team_weight_change" in team_gate_release["still_not_allowed"]
+    assert "seat_budget_behavior_change" in team_gate_release["does_not_release"]
+    assert "seat_budget_behavior_change" in team_gate_release["still_not_allowed"]
     assert (
-        "review_existing_team_gate_long_window_compare_or_run_separate_request"
+        "use_market_env_weight_policy_mode_apply_from_ssot_default"
         in team_gate_release["allowed_pre_release_work"]
     )
     assert "team_gate_loss_feedback_to_rl" in team_gate_release["does_not_release"]
     assert ws4_team_gate["decision"] == (
-        "team_gate_boundary_review_complete_keep_formal_weight_and_seat_behavior_frozen"
+        "team_gate_default_weight_apply_released_with_fail_safe_keep_seat_and_risk_behavior_frozen"
     )
     assert "profit_improvement_required_for_layer_4_handoff" in ws4_team_gate["must_not_read_as"]
     ws5_release = io_feasibility["ws5_orders_positions_target_position_wider_release_scope_review"]
@@ -2699,7 +2709,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     deletion_requirement = io_matrix["field_deletion_requirement_review"]
     assert deletion_requirement["status"] == (
-        "closed_deletion_not_required_for_current_responsibility_migration"
+        "field_deletion_release_closed_no_additional_delete_or_stop"
+    )
+    assert deletion_requirement["release_decision"] == (
+        "no_additional_field_deletion_released_keep_shared_contract_fields"
     )
     assert deletion_requirement["required_to_complete_fix_jiaqiang_1_current_phase"] is False
     assert deletion_requirement["safe_current_decision"] == (
@@ -2707,6 +2720,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert "effective_scores" in deletion_requirement["reviewed_fields"]
     assert "ranked_symbols" in deletion_requirement["reviewed_fields"]
+    assert "selection_scores_raw_runtime_input_removed_signal_trace_preserved" in (
+        deletion_requirement["released_deletion_scope"]
+    )
+    assert "effective_scores" in deletion_requirement["rejected_deletion_scope"]
     assert "replacement_candidate_context_contract_for_effective_scores" in (
         deletion_requirement["future_delete_requires"]
     )
@@ -2744,7 +2761,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     ] == "rl_retains_output"
     assert io_matrix_rows["trader_intended_target_position_urgency_trader_local_action_intent"][
         "field_retention"
-    ] == "rl_learning_layer_local_intent_contract_retained"
+    ] == "rl_learning_layer_local_intent_contract_retained_behavior_source"
     assert io_matrix_rows["target_position_action_hint_signal_action"]["decision"] == (
         "shared_contract_keep"
     )
@@ -2874,23 +2891,23 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert sample_precheck["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
     named_release_review = feasibility_pre_review["named_successor_release_review"]
     assert named_release_review["status"] == (
-        "started_blocked_candidate_still_depends_on_rl_outputs"
+        "released_diagnostics_successor_behavior_not_released_old_fields_retained"
     )
     assert named_release_review["named_candidate_owner"] == (
-        "rebalance_scheduler_intent_adapter_candidate_v1"
+        "learning_intent_independent_producer_shadow_v1"
     )
     independent_gap = named_release_review["independent_producer_gap_review"]
-    assert independent_gap["status"] == "blocked_no_independent_non_rl_producer"
-    assert independent_gap["candidate_is_independent_producer"] is False
-    assert independent_gap["current_candidate_source"] == "derived_from_rl_current_intent_fields"
+    assert independent_gap["status"] == "diagnostics_independent_producer_available_behavior_release_still_blocked"
+    assert independent_gap["candidate_is_independent_producer"] is True
+    assert independent_gap["current_candidate_source"] == "pre_rl_prediction_context_without_current_rl_intent_fields"
     assert independent_gap["release_decision"] == (
-        "do_not_release_successor_until_non_rl_pre_downstream_intent_producer_exists"
+        "release_diagnostics_successor_keep_behavior_on_old_rl_fields"
     )
-    assert "produce_local_intended_target_position_without_trader_intended_target_position" in (
+    assert "behavior_release_fixture_diff_for_position_sizing_and_rebalance_scheduler" in (
         independent_gap["minimum_to_unblock"]
     )
     source_plan = named_release_review["minimal_independent_producer_source_plan"]
-    assert source_plan["status"] == "shadow_sample_implemented_diagnostics_only_not_released"
+    assert source_plan["status"] == "diagnostics_successor_released_behavior_not_released"
     assert source_plan["recommended_source"] == (
         "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only"
     )
@@ -2911,16 +2928,19 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     ]
     independent_closure = source_plan["readonly_consumer_attachment_closure"]
     assert independent_closure["status"] == (
-        "shadow_diagnostics_attached_current_scope_successor_not_released"
+        "shadow_diagnostics_successor_released_current_scope_behavior_not_released"
     )
     assert independent_closure["attached_consumer_count"] == 6
     assert independent_closure["current_scope_complete"] is True
     assert independent_closure["used_for_behavior"] is False
-    assert independent_closure["successor_released"] is False
+    assert independent_closure["successor_released"] is True
+    assert independent_closure["release_scope"] == "diagnostics_owner_only_not_behavior_source"
     assert independent_closure["old_rl_intent_fields_still_required"] is True
     shadow_eval = named_release_review["shadow_zero_behavior_evaluation"]
     assert shadow_eval["status"] == "passed_target_and_scheduler_behavior_unchanged_in_unit_scope"
-    assert shadow_eval["successor_release_decision_after_shadow"] == "do_not_release_successor_yet"
+    assert shadow_eval["successor_release_decision_after_shadow"] == (
+        "release_diagnostics_successor_keep_behavior_on_old_rl_fields"
+    )
     assert "position_sizing" in shadow_eval["consumers_checked"]
     assert "rebalance_scheduler" in shadow_eval["consumers_checked"]
     assert "held_action_shadow_training_samples" in shadow_eval["consumers_checked"]
@@ -2928,8 +2948,11 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "trading_plan_brief_and_review_case_pack" in shadow_eval["consumers_checked"]
     assert "target_position" in shadow_eval["protected_behavior_fields"]
     assert "old_rl_intent_fields_still_drive_formal_behavior" in shadow_eval["why_not_released"]
-    assert named_release_review["release_decision"] == "do_not_release_successor_yet"
-    assert named_release_review["successor_released"] is False
+    assert named_release_review["release_decision"] == (
+        "release_diagnostics_successor_keep_behavior_on_old_rl_fields"
+    )
+    assert named_release_review["successor_released"] is True
+    assert named_release_review["successor_release_scope"] == "diagnostics_owner_only_not_behavior_source"
     assert named_release_review["old_rl_intent_fields_still_required"] is True
     assert named_release_review["behavior_change_allowed"] is False
     assert named_release_review["reward_observation_action_space_training_label_changed"] is False
@@ -3646,10 +3669,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "complete_small_scope_manual_position_sizing_confirmed_not_auto_submitted"
     )
     assert final_matrix["five_layer_matrix"]["layer_4_team_gate"] == (
-        "complete_downstream_coordination_handoff_formal_behavior_frozen"
+        "complete_default_weight_apply_released_with_fail_safe_seat_and_risk_frozen"
     )
     assert final_matrix["five_layer_matrix"]["layer_5_rl_retained_boundary"] == (
-        "complete_shadow_independent_producer_diagnostics_successor_not_released_rl_outputs_retained"
+        "complete_diagnostics_successor_released_behavior_not_released_rl_outputs_retained"
     )
     assert final_matrix["h1_h3_matrix"]["h2_same_direction_assist"] == (
         "complete_auxiliary_same_direction_only_not_held_main_decision"
@@ -3672,10 +3695,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "archived_after_team_gate_and_learning_intent_reviews"
     )
     assert archive_confirmation["team_gate_release_review"] == (
-        "pre_release_review_started_existing_long_window_evidence_not_sufficient_keep_frozen"
+        "default_market_env_weight_apply_released_with_fail_safe"
     )
     assert archive_confirmation["learning_intent_successor_review"] == (
-        "independent_producer_shadow_sample_diagnostics_only_successor_not_released"
+        "diagnostics_successor_released_behavior_not_released_old_fields_retained"
     )
     assert archive_confirmation["behavior_release"] == "not_released"
     assert archive_confirmation["new_readboard_added"] is False
