@@ -141,6 +141,12 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
     assert shadow_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.16
     assert shadow_trace["used_for_behavior"] is False
     assert shadow_trace["release_allowed_now"] is False
+    shadow_precheck = shadow_trace["behavior_release_precheck"]
+    assert shadow_precheck["status"] == "blocked_shadow_diff_detected"
+    assert shadow_precheck["behavior_source_switch_allowed_now"] is False
+    assert abs(shadow_precheck["target_position_delta_vs_current_formal_intent"] + 0.04) < 1e-9
+    assert abs(shadow_precheck["urgency_delta_vs_current_formal_intent"] + 0.16) < 1e-9
+    assert "reward" in shadow_precheck["must_not_change"]
     assert abs(float(diag["per_symbol"]["AAA"]["final_target_position"]) - 0.10) < 1e-9
 
 
@@ -853,6 +859,12 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
     assert shadow_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.64
     assert shadow_trace["used_for_behavior"] is False
     assert shadow_trace["release_allowed_now"] is False
+    shadow_precheck = shadow_trace["behavior_release_precheck"]
+    assert shadow_precheck["status"] == "blocked_shadow_diff_detected"
+    assert shadow_precheck["behavior_source_switch_allowed_now"] is False
+    assert abs(shadow_precheck["target_position_delta_vs_current_formal_intent"] + 0.04) < 1e-9
+    assert abs(shadow_precheck["urgency_delta_vs_current_formal_intent"] + 0.16) < 1e-9
+    assert "training_label" in shadow_precheck["must_not_change"]
     assert abs(diag["per_symbol"]["AAA"]["desired_delta_position"] - 0.10) < 1e-9
     assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.20) < 1e-9
     assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9

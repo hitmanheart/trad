@@ -58,6 +58,24 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any], *
             "used_for_behavior": False,
         }
     outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
+    candidate_urgency = _try_float(outputs.get("local_urgency_before_rebalance_scheduler"))
+    current_target = _try_float(sig.get("trader_intended_target_position"))
+    current_urgency = _try_float(sig.get("urgency"))
+    target_delta = (
+        float(candidate_target) - float(current_target)
+        if candidate_target is not None and current_target is not None
+        else None
+    )
+    urgency_delta = (
+        float(candidate_urgency) - float(current_urgency)
+        if candidate_urgency is not None and current_urgency is not None
+        else None
+    )
+    delta_detected = (
+        (target_delta is not None and abs(float(target_delta)) > 1e-12)
+        or (urgency_delta is not None and abs(float(urgency_delta)) > 1e-12)
+    )
     return {
         "status": "readable_shadow_not_released",
         "consumer": str(consumer),
@@ -72,6 +90,29 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any], *
         "candidate_local_action_intent_before_h3_team_gate_orders": outputs.get(
             "local_action_intent_before_h3_team_gate_orders"
         ),
+        "current_formal_trader_intended_target_position": (
+            float(current_target) if current_target is not None else None
+        ),
+        "current_formal_urgency": float(current_urgency) if current_urgency is not None else None,
+        "behavior_release_precheck": {
+            "status": "blocked_shadow_diff_detected" if delta_detected else "passed_shadow_matches_current_behavior_source",
+            "behavior_source_switch_allowed_now": False,
+            "target_position_delta_vs_current_formal_intent": (
+                float(target_delta) if target_delta is not None else None
+            ),
+            "urgency_delta_vs_current_formal_intent": (
+                float(urgency_delta) if urgency_delta is not None else None
+            ),
+            "must_not_change": [
+                "target_position",
+                "orders",
+                "positions",
+                "reward",
+                "observation",
+                "action_space",
+                "training_label",
+            ],
+        },
         "release_allowed_now": False,
         "used_for_behavior": False,
         "safe_action_now": "keep_rl_outputs_do_not_delete_or_rename",

@@ -2998,10 +2998,13 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert behavior_precheck["behavior_source_can_switch_now"] is False
     assert behavior_precheck["old_rl_intent_fields_still_formal_behavior_source"] is True
+    assert behavior_precheck["fixture_diff_status"] == (
+        "blocked_shadow_diff_detected_in_position_sizing_and_rebalance_scheduler_unit_scope"
+    )
     assert "same_change_behavior_consumer_migration_not_released_for_position_sizing_rebalance_scheduler_training_and_review" in (
         behavior_precheck["remaining_blockers"]
     )
-    assert "behavior_release_fixture_or_plan_diff_not_run" in behavior_precheck["remaining_blockers"]
+    assert "behavior_release_fixture_or_plan_diff_not_signed_out" in behavior_precheck["remaining_blockers"]
     assert "reward" in behavior_precheck["must_stay_unchanged"]
     assert "training_label" in behavior_precheck["must_stay_unchanged"]
     assert "position_sizing_final_target_position" in behavior_precheck["must_not_read_from"]
@@ -3736,7 +3739,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "complete_default_weight_apply_released_with_fail_safe_seat_and_risk_frozen"
     )
     assert final_matrix["five_layer_matrix"]["layer_5_rl_retained_boundary"] == (
-        "complete_diagnostics_successor_released_behavior_not_released_rl_outputs_retained"
+        "complete_diagnostics_successor_released_behavior_blocked_by_shadow_diff_rl_outputs_retained"
     )
     assert final_matrix["h1_h3_matrix"]["h2_same_direction_assist"] == (
         "complete_auxiliary_same_direction_only_not_held_main_decision"
@@ -3762,7 +3765,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "default_market_env_weight_apply_released_with_fail_safe"
     )
     assert archive_confirmation["learning_intent_successor_review"] == (
-        "diagnostics_successor_released_behavior_not_released_old_fields_retained"
+        "diagnostics_successor_released_behavior_blocked_by_shadow_diff_old_fields_retained"
+    )
+    assert archive_confirmation["learning_intent_behavior_release_blocker"] == (
+        "blocked_shadow_diff_detected_in_position_sizing_and_rebalance_scheduler_unit_scope"
     )
     assert archive_confirmation["behavior_release"] == "not_released"
     assert archive_confirmation["new_readboard_added"] is False
