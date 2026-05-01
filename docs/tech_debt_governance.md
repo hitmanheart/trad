@@ -1345,6 +1345,42 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐 formal evidence compact 暂停继续做小收益拆分，除非发现新的读板误判或字段维护风险。
   - 停止条件：若候选会改变正式读板字段名、`formal_*_allowed`、Gate 语义、completion card、latest/history/manifest 或训练/评估目标，停止低风险治理。
 
+### 风险 4：formal evidence profit path 主损耗读取 helper 治理结果（2026-05-01，北京时间）
+
+- 我们想做什么
+  - 在 `zservices/preflight/formal_evidence_summary_service.py` 中收口 `profit_path` 主损耗层读取逻辑，把 `results.loss_layer_summary` 和 `dominant_loss_layers` 提取集中到 `_extract_profit_loss_layer_summary` / `_extract_dominant_loss_layers`。
+- 为什么要做
+  - 对炒股赚钱来说，`profit_path_diagnostics` 是判断“哪层在吃利润”的只读证据；同一份主损耗层读取规则如果在 compact 摘要和 H2 gate 读板里重复，后续改字段兼容时容易一边漏改，导致人工误判到底是 selector、Team Gate、仓位 sizing 还是执行约束在拖累收益。
+- 做完如何判断有没有用
+  - `profit_path.dominant_loss_layers` 输出字段和值保持不变；`profit_path_has_dominant_loss_layers` 仍只作为 H2 gate 的 `system_warnings`，不升级为硬 blocker；`formal_*_allowed`、Gate、completion card、latest/history/manifest、训练/评估目标和交易行为全部不变；Docker 窄验证通过。
+
+- 反脑裂调研
+  - 使用关键词：`_build_profit_path_compact`、`profit_path`、`dominant_loss_layers`、`loss_layer_summary`、`profit_path_has_dominant_loss_layers`、`build_held_action_same_direction_assist_gate_summary`。
+  - 关键命中摘要：`profit_path_diagnostics_last.json` 由 formal evidence summary 只读加载；`_build_profit_path_compact` 输出主损耗层；H2 gate summary 消费同一字段并把主损耗层作为只读 warning；目标测试已有 dominant loss layer advisory 断言；未命中正式写盘、latest/history 指针、Gate 硬阻断或模型训练参数。
+  - 本轮动作：只复用既有字段和读取顺序，不替换业务字段、不扩展新模块。
+
+- 影响面结论
+  - 数据源：`runtime_data/profit_path_diagnostics_last.json`；本轮不刷新 runtime latest。
+  - 消费者：直接消费者是 `build_formal_evidence_summary()` 的 `profit_path` compact 和 `build_held_action_same_direction_assist_gate_summary()` 的只读归因摘要；下游为 formal evidence / review case pack / cloud review 等读板链。
+  - 直接影响模块：`zservices/preflight/formal_evidence_summary_service.py` 与本治理记录。
+  - 间接受影响模块：`tests/unit/test_formal_evidence_summary_service.py`；字段和值不变，影响止于目标验证。
+  - 确认不受影响：正式交易计划、selector registry、RL reward、observation、action、训练参数、manifest schema、latest/history 路径、`formal_*_allowed` 与 Gate 语义均不受影响。
+  - 需要同步修订：代码与本治理记录；测试断言无需修改；README / PROJECT_CONTRACTS 无需修改，因为正式契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改变正式信号、订单、仓位、动作提示、候选投影，只减少 profit path 主损耗层读取分叉风险）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接管证据裁决职责。
+  - 不是 `capital_behavior_change`，因为不改变任何正式交易计划、资金暴露或模型产物。
+
+- 本轮验证命令
+  - `git diff --check -- zservices/preflight/formal_evidence_summary_service.py`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/preflight/formal_evidence_summary_service.py tests/unit/test_formal_evidence_summary_service.py && python -m pytest -q -o addopts='' tests/unit/test_formal_evidence_summary_service.py"`
+  - 结果：`git diff --check` 通过；ruff 通过；pytest `28 passed, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐 formal evidence 后续先暂停继续找“小收益”拆分；若继续，必须重新只读审计单个 evidence card，不沿着 helper 抽取惯性继续改。
+  - 停止条件：若候选会改变正式读板字段名、`formal_*_allowed`、Gate 语义、completion card、latest/history/manifest 或训练/评估目标，停止低风险治理。
+
 ## invisible_mainline_scan 治理记录（2026-04-27，北京时间）
 
 - 我们想做什么

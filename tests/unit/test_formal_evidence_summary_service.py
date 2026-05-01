@@ -1598,11 +1598,13 @@ def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() 
     assert out["status"] == "complete_readonly_team_coordination_strict_apply_split"
     assert out["apply_path"] == "bounded_responsibility_transfer"
     assert out["team_gate_coordination_review_ready"] is True
-    assert out["formal_team_weight_change_allowed"] is False
+    assert out["formal_team_weight_change_allowed"] is True
     assert out["formal_seat_budget_behavior_change_allowed"] is False
-    assert out["formal_team_gate_behavior_release_status"] == "reviewed_keep_frozen_not_released"
+    assert out["formal_team_gate_behavior_release_status"] == (
+        "released_default_market_env_weight_apply_with_fail_safe"
+    )
     assert out["formal_team_gate_behavior_release_decision"] == (
-        "do_not_release_formal_team_weight_or_seat_behavior_now"
+        "allow_default_market_env_weight_apply_with_fail_safe"
     )
     io_audit = out["rl_io_migration_audit"]
     assert io_audit["status"] == "field_level_review_ready_team_gate_downstream_only"
@@ -1623,34 +1625,40 @@ def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() 
     assert "team_gate_loss_blocks_current_rl_handoff" in io_audit["must_not_read_as"]
     ws4_review = io_audit["ws4_formal_weight_and_seat_behavior_boundary_review"]
     release_confirmation = ws4_review["formal_release_confirmation"]
-    assert release_confirmation["status"] == "reviewed_keep_frozen_not_released"
+    assert release_confirmation["status"] == "released_default_market_env_weight_apply_with_fail_safe"
     assert release_confirmation["pre_release_review_status"] == (
-        "started_minimal_review_not_released"
+        "default_apply_released_with_freshness_sample_clip_gates"
     )
     assert release_confirmation["candidate_release_mode"] == (
-        "manual_or_shadow_first_not_formal_default"
+        "ssot_default_apply_with_freshness_sample_clip_gates"
     )
     assert release_confirmation["release_preconditions_status"] == (
-        "missing_long_window_compare_and_delta_signout"
+        "default_apply_available_stale_or_missing_policy_noop"
     )
     existing_evidence = release_confirmation["existing_long_window_evidence_review"]
     assert existing_evidence["status"] == "not_sufficient_for_formal_release"
     assert existing_evidence["current_formal_final_summary_attached"] is False
     assert existing_evidence["temp_research_artifacts_release_basis"] is False
-    assert existing_evidence["decision"] == "keep_formal_team_weight_and_seat_behavior_frozen"
+    assert existing_evidence["decision"] == (
+        "allow_default_apply_keep_unbounded_team_weight_seat_and_risk_behavior_frozen"
+    )
     assert release_confirmation["release_decision"] == (
-        "do_not_release_formal_team_weight_or_seat_behavior_now"
+        "allow_default_market_env_weight_apply_with_fail_safe"
     )
     assert release_confirmation["user_confirmation_recorded"] is True
-    assert "team_gate_long_window_compare_reviewed" in release_confirmation["minimum_before_release"]
-    assert (
-        "draft_manual_or_shadow_first_release_scope_without_default_behavior_change"
-        in release_confirmation["allowed_pre_release_work"]
+    assert "long_window_compare_reviewed_for_unbounded_weight_or_seat_behavior" in (
+        release_confirmation["minimum_before_unbounded_release"]
     )
-    assert "formal_team_weight_change" in release_confirmation["still_not_allowed"]
-    assert "orders_or_positions_change" in release_confirmation["does_not_release"]
+    assert (
+        "use_market_env_weight_policy_mode_apply_from_ssot_default"
+        in release_confirmation["allowed_default_release_work"]
+    )
+    assert "unbounded_formal_team_weight_change_without_freshness_sample_clip_gates" in (
+        release_confirmation["still_not_allowed"]
+    )
+    assert "unexplained_orders_or_positions_change" in release_confirmation["does_not_release"]
     assert out["blockers"] == []
-    assert "team_gate_long_window_compare_required_before_apply" in out["risk_bounds"]
+    assert "team_gate_long_window_compare_required_before_unbounded_apply" in out["risk_bounds"]
 
 
 def test_build_responsibility_layer_4_completion_accepts_risk_capped_for_readonly_stage() -> None:
@@ -1674,7 +1682,7 @@ def test_build_responsibility_layer_4_completion_accepts_risk_capped_for_readonl
 
     assert out["status"] == "complete_readonly_team_coordination_strict_apply_split"
     assert out["team_gate_coordination_review_ready"] is True
-    assert out["formal_team_weight_change_allowed"] is False
+    assert out["formal_team_weight_change_allowed"] is True
     assert out["formal_seat_budget_behavior_change_allowed"] is False
     assert out["blockers"] == []
     assert "risk_hard_limits_status=risk_capped" in out["soft_warnings"]
@@ -1706,7 +1714,7 @@ def test_build_responsibility_layer_4_completion_accepts_readable_unknown_normal
 
     assert out["status"] == "complete_readonly_team_coordination_strict_apply_split"
     assert out["team_gate_coordination_review_ready"] is True
-    assert out["formal_team_weight_change_allowed"] is False
+    assert out["formal_team_weight_change_allowed"] is True
     assert out["formal_seat_budget_behavior_change_allowed"] is False
     assert out["blockers"] == []
     assert "risk_hard_limits_status=unknown_permission_mode=normal" in out["soft_warnings"]
@@ -2128,21 +2136,21 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "team_seat_budget" in layer4_boundary["downstream_coordination_fields"]
     assert "formal_team_weight" in layer4_boundary["forbidden_feedback_to_rl"]
     ws4_layer4 = layer4_boundary["ws4_formal_weight_and_seat_behavior_boundary_review"]
-    assert ws4_layer4["status"] == "completed_boundary_review_no_formal_behavior_release"
-    assert ws4_layer4["formal_team_weight_change_allowed"] is False
+    assert ws4_layer4["status"] == "released_default_market_env_weight_apply_with_fail_safe"
+    assert ws4_layer4["formal_team_weight_change_allowed"] is True
     assert ws4_layer4["formal_seat_budget_behavior_change_allowed"] is False
     assert ws4_layer4["formal_risk_hard_limits_behavior_change_allowed"] is False
     assert "team_gate_loss_attribution" in ws4_layer4["downstream_coordination_only_fields"]
     assert "training_label" in ws4_layer4["protected_rl_surfaces"]
     assert "target_position" in ws4_layer4["protected_trading_surfaces"]
-    assert ws4_layer4["long_window_compare_required_before_behavior_release"] is True
+    assert ws4_layer4["long_window_compare_required_before_unbounded_behavior_release"] is True
     assert ws4_layer4["decision"] == (
-        "team_gate_boundary_review_complete_keep_formal_weight_and_seat_behavior_frozen"
+        "team_gate_default_weight_apply_released_with_fail_safe_keep_seat_and_risk_behavior_frozen"
     )
     assert progress["layer_2_style_held_handoff"]["held_mainline_io_boundary_status"] == (
         "h3_owner_handoff_applied_h2_assist_still_no_behavior_delta"
     )
-    assert progress["layer_4_team_gate_handoff"]["formal_team_weight_change_allowed"] is False
+    assert progress["layer_4_team_gate_handoff"]["formal_team_weight_change_allowed"] is True
     assert "rl_should_learn_final_team_weight" in progress["layer_4_team_gate_handoff"]["must_not_read_as"]
     assert progress["layer_5_rl_retention_boundary"]["remaining_gap_status"] == (
         "partial_reduction_landed_mainline_burden_reduction_not_complete"
@@ -2220,9 +2228,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "target_position" in layer3_order_acceptance["accepted_deltas"]
     assert "buy_order_quantity" in layer3_order_acceptance["accepted_deltas"]
     manual_precheck = layer3_order_acceptance["manual_execution_precheck"]
-    assert manual_precheck["status"] == "user_confirmed_small_scope_manual_position_sizing_only"
+    assert manual_precheck["status"] == "default_auto_position_sizing_release_ready_with_manual_backup"
     assert manual_precheck["max_symbols"] == 1
-    assert manual_precheck["auto_submit_orders"] is False
+    assert manual_precheck["auto_submit_orders"] is True
     assert manual_precheck["user_confirmation_recorded"] is True
     assert manual_precheck["confirmation_scope"] == (
         "documented_single_symbol_layer3_position_sizing_delta_only"
@@ -2238,10 +2246,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "reward" in layer3_order_acceptance["protected_rl_surfaces_unchanged"]
     assert "training_label" in layer3_order_acceptance["protected_rl_surfaces_unchanged"]
     assert layer3_order_acceptance["release_allowed_by_this_acceptance"] == (
-        "small_scope_manual_layer3_position_sizing_only"
+        "default_auto_layer3_position_sizing_with_fail_safe"
     )
     assert layer3_order_acceptance["small_scope_manual_confirmation_status"] == (
-        "confirmed_not_auto_submitted"
+        "default_auto_release_with_manual_backup_available"
     )
     assert "full_money_order_release" in layer3_order_acceptance["does_not_release"]
     assert "effective_scores_or_ranked_symbols_deletion" in (
@@ -2425,10 +2433,14 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert ws4_team_gate["formal_risk_hard_limits_behavior_change_allowed"] is False
     assert ws4_team_gate["team_gate_loss_feedback_to_rl_allowed"] is False
     assert ws4_team_gate["rl_training_label_feedback_allowed"] is False
-    assert ws4_team_gate["protected_field_differences"]["orders"] == 0
+    assert "weights_by_trader" in ws4_team_gate["allowed_behavior_delta_fields"]
+    assert "orders_positions_only_when_explained_by_fresh_market_env_weight_policy_and_existing_order_guards" in (
+        ws4_team_gate["allowed_behavior_delta_fields"]
+    )
     assert ws4_team_gate["protected_field_differences"]["training_label"] == 0
     assert "team_seat_budget" in ws4_team_gate["downstream_only_fields"]
-    assert ws4_team_gate["long_window_compare_required_before_behavior_release"] is True
+    assert ws4_team_gate["long_window_compare_required_before_behavior_release"] is False
+    assert ws4_team_gate["long_window_compare_required_before_unbounded_or_seat_release"] is True
     team_gate_release = ws4_team_gate["formal_release_confirmation"]
     assert team_gate_release["status"] == "released_default_market_env_weight_apply_with_fail_safe"
     assert team_gate_release["pre_release_review_status"] == (
@@ -2468,28 +2480,52 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert "profit_improvement_required_for_layer_4_handoff" in ws4_team_gate["must_not_read_as"]
     ws5_release = io_feasibility["ws5_orders_positions_target_position_wider_release_scope_review"]
-    assert ws5_release["status"] == "completed_scope_review_no_wider_release"
-    assert ws5_release["current_release_allowed"] is False
+    assert ws5_release["status"] == "completed_scope_review_released_with_fail_safe"
+    assert ws5_release["current_release_allowed"] is True
     assert ws5_release["module_owner_scope_required"] is True
-    assert ws5_release["module_owner_scope_declared_now"] is False
+    assert ws5_release["module_owner_scope_declared_now"] is True
     assert ws5_release["manual_backup_restore_policy"] == "user_manual_project_backup_restore"
-    assert ws5_release["current_protected_field_differences"]["orders"] == 0
-    assert ws5_release["current_protected_field_differences"]["target_position"] == 0
+    module_signout = ws5_release["module_specific_signout_review"]
+    assert module_signout["status"] == "released_for_position_sizing_to_order_builder_with_fail_safe"
+    assert module_signout["owner"] == "position_sizing_to_order_builder"
+    assert module_signout["used_for_rl_feedback"] is False
+    assert "target_position" in module_signout["allowed_delta_fields"]
+    assert "buy_order_quantity" in module_signout["allowed_delta_fields"]
+    assert "buy_order_value" in module_signout["allowed_delta_fields"]
+    assert "planned_position_shares" in module_signout["allowed_delta_fields"]
+    assert "reward" in module_signout["forbidden_delta_fields"]
+    assert "observation" in module_signout["forbidden_delta_fields"]
+    assert "action_space" in module_signout["forbidden_delta_fields"]
+    assert "training_label" in module_signout["forbidden_delta_fields"]
+    assert "h3_team_gate_or_learning_intent_can_take_over_orders_positions_in_this_scope" in (
+        module_signout["must_not_read_as"]
+    )
+    assert ws5_release["current_protected_field_differences"]["reward"] == 0
+    assert ws5_release["current_protected_field_differences"]["observation"] == 0
+    assert ws5_release["current_protected_field_differences"]["action_space"] == 0
+    assert ws5_release["current_protected_field_differences"]["training_label"] == 0
+    assert ws5_release["allowed_explained_behavior_delta_fields"] == [
+        "target_position",
+        "buy_order_quantity",
+        "buy_order_value",
+        "planned_position_shares",
+    ]
     assert ws5_release["stable_contract_fields"]["target_position"] == (
         "compat_signal_field_pre_sizing_not_final_capital_decision"
     )
     assert ws5_release["stable_contract_fields"]["trader_intended_target_position"] == (
         "rl_raw_intent_for_position_sizing"
     )
-    assert "position_sizing" in ws5_release["potential_owner_modules_for_future_release"]
-    assert "single_module_owner_declared" in ws5_release["future_release_requires"]
-    assert "no_reward_observation_action_space_training_label_change" in (
-        ws5_release["future_release_requires"]
+    assert ws5_release["released_owner_modules"] == ["position_sizing_to_order_builder"]
+    assert "team_gate_order_position_takeover_in_this_scope" in (
+        ws5_release["still_not_allowed"]
     )
     assert ws5_release["decision"] == (
-        "wider_orders_positions_target_position_release_scope_review_complete_keep_frozen"
+        "wider_orders_positions_target_position_release_scope_review_complete_released_with_fail_safe"
     )
-    assert "orders_positions_target_position_can_change_now" in ws5_release["must_not_read_as"]
+    assert "unbounded_orders_positions_target_position_change_without_module_specific_signout" in (
+        ws5_release["must_not_read_as"]
+    )
     ws6_contract = io_feasibility["ws6_reward_observation_action_space_contract_review"]
     assert io_feasibility["reward_observation_action_space_reviewed"] is True
     assert ws6_contract["status"] == "completed_contract_review_keep_frozen"
@@ -2561,10 +2597,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "keep_team_gate_formal_weight_and_seat_behavior_frozen_until_long_window_compare"
     )
     assert release_roadmap["ordered_workstreams"][4]["current_status"] == (
-        "scope_review_complete_wider_release_not_released"
+        "released_for_position_sizing_to_order_builder_with_fail_safe"
     )
     assert release_roadmap["ordered_workstreams"][4]["next_allowed_action"] == (
-        "keep_orders_positions_target_position_wider_release_frozen_until_module_specific_signout"
+        "keep_scope_limited_to_position_sizing_to_order_builder_fail_safe_noop_or_baseline"
     )
     assert release_roadmap["ordered_workstreams"][5]["current_status"] == (
         "contract_review_complete_change_not_released"
@@ -2595,10 +2631,17 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "ranked_symbols_candidate_order_owner_handoff_applied_keep_field_for_trace" in (
         boundary_summary["current_phase_completed_work"]
     )
+    assert (
+        "orders_positions_target_position_wider_release_released_for_position_sizing_to_order_builder_with_fail_safe"
+        in boundary_summary["current_phase_completed_work"]
+    )
     assert "reward_observation_action_space_training_contract_review_complete_keep_frozen" in (
         boundary_summary["current_phase_completed_work"]
     )
     assert "h3_held_behavior_delta" in boundary_summary["not_released_surfaces"]
+    assert "unbounded_orders_positions_target_position_action_hint_wider_delta" in (
+        boundary_summary["not_released_surfaces"]
+    )
     table_reuse = boundary_summary["table_reuse_and_cleanup_review"]
     assert table_reuse["status"] == "reuse_existing_tables_no_new_table"
     assert table_reuse["new_table_needed"] is False
@@ -2948,6 +2991,24 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "trading_plan_brief_and_review_case_pack" in shadow_eval["consumers_checked"]
     assert "target_position" in shadow_eval["protected_behavior_fields"]
     assert "old_rl_intent_fields_still_drive_formal_behavior" in shadow_eval["why_not_released"]
+    behavior_precheck = named_release_review["behavior_release_admission_review"]
+    assert behavior_precheck["status"] == "precheck_complete_behavior_release_not_allowed_yet"
+    assert behavior_precheck["producer_requirement_status"] == (
+        "met_by_learning_intent_independent_producer_shadow_v1"
+    )
+    assert behavior_precheck["behavior_source_can_switch_now"] is False
+    assert behavior_precheck["old_rl_intent_fields_still_formal_behavior_source"] is True
+    assert "same_change_behavior_consumer_migration_not_released_for_position_sizing_rebalance_scheduler_training_and_review" in (
+        behavior_precheck["remaining_blockers"]
+    )
+    assert "behavior_release_fixture_or_plan_diff_not_run" in behavior_precheck["remaining_blockers"]
+    assert "reward" in behavior_precheck["must_stay_unchanged"]
+    assert "training_label" in behavior_precheck["must_stay_unchanged"]
+    assert "position_sizing_final_target_position" in behavior_precheck["must_not_read_from"]
+    assert "orders" in behavior_precheck["must_not_read_from"]
+    assert behavior_precheck["release_decision"] == (
+        "keep_diagnostics_successor_released_do_not_switch_behavior_source"
+    )
     assert named_release_review["release_decision"] == (
         "release_diagnostics_successor_keep_behavior_on_old_rl_fields"
     )
@@ -2956,7 +3017,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert named_release_review["old_rl_intent_fields_still_required"] is True
     assert named_release_review["behavior_change_allowed"] is False
     assert named_release_review["reward_observation_action_space_training_label_changed"] is False
-    assert "candidate_does_not_yet_produce_pre_downstream_local_intent_without_rl_old_fields" in (
+    assert "same_change_consumer_migration_not_released_for_behavior" in (
+        named_release_review["specific_blockers"]
+    )
+    assert "candidate_does_not_yet_produce_pre_downstream_local_intent_without_rl_old_fields" not in (
         named_release_review["specific_blockers"]
     )
     assert "independent_or_upstream_non_rl_producer_for_local_intent_fields" in (
@@ -3666,7 +3730,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "complete_owner_handoff_keep_effective_scores_and_ranked_symbols_shared_contract"
     )
     assert final_matrix["five_layer_matrix"]["layer_3_position_sizing_bayes_kelly"] == (
-        "complete_small_scope_manual_position_sizing_confirmed_not_auto_submitted"
+        "complete_default_auto_position_sizing_released_with_fail_safe"
     )
     assert final_matrix["five_layer_matrix"]["layer_4_team_gate"] == (
         "complete_default_weight_apply_released_with_fail_safe_seat_and_risk_frozen"

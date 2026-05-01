@@ -206,6 +206,16 @@ def test_trading_plan_generation_config_no_longer_exposes_trader_rl_mode_switch(
     assert "trader_rl_serving_mode" not in trading_plan_cfg
 
 
+def test_trading_plan_generation_config_ssot_defaults_market_env_weight_policy_to_apply() -> None:
+    import json
+    from pathlib import Path
+
+    config_obj = json.loads(Path("config/config.json").read_text(encoding="utf-8"))
+    trading_plan_cfg = config_obj.get("trading_plan_generation") if isinstance(config_obj.get("trading_plan_generation"), dict) else {}
+
+    assert str(trading_plan_cfg.get("market_env_weight_policy_mode") or "") == "apply"
+
+
 def test_trading_plan_generation_config_reads_legacy_step_c_shadow_key_as_compat(monkeypatch) -> None:
     values = {
         "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": None,

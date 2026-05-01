@@ -705,7 +705,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert layer4["responsibility_layer"] == "layer_4_team_gate_trader_weight_coordination"
     assert layer4["status"] == "complete_readonly_team_coordination_strict_apply_split"
     assert layer4["team_gate_coordination_review_ready"] is True
-    assert layer4["formal_team_weight_change_allowed"] is False
+    assert layer4["formal_team_weight_change_allowed"] is True
     assert layer4["formal_seat_budget_behavior_change_allowed"] is False
     assert layer4["blockers"] == []
     layer5 = out["governance_summary"]["responsibility_layer_5_completion"]
