@@ -47,6 +47,56 @@ def _lookup_nested_float(data: dict[str, Any], paths: list[tuple[str, ...]]) -> 
     return None
 
 
+_LEARNING_INTENT_TRADER_STYLE_PROFILES: dict[str, dict[str, float]] = {
+    "stable": {"target_scale": 0.90, "urgency_scale": 0.85, "target_cap": 0.18},
+    "trend": {"target_scale": 1.05, "urgency_scale": 1.05, "target_cap": 0.22},
+    "opportunistic": {"target_scale": 1.15, "urgency_scale": 1.10, "target_cap": 0.24},
+    "explorer": {"target_scale": 0.80, "urgency_scale": 0.90, "target_cap": 0.14},
+}
+
+
+def _resolve_learning_intent_trader_style(source: dict[str, Any]) -> tuple[str | None, str | None, dict[str, float] | None]:
+    candidates: list[tuple[str, Any]] = [
+        ("owner_trader", source.get("owner_trader")),
+        ("seat_id", source.get("seat_id")),
+        ("trader_type", source.get("trader_type")),
+    ]
+    pre_rl_context = source.get("pre_rl_prediction_context")
+    if isinstance(pre_rl_context, dict):
+        candidates.extend(
+            [
+                ("pre_rl_prediction_context.owner_trader", pre_rl_context.get("owner_trader")),
+                ("pre_rl_prediction_context.seat_id", pre_rl_context.get("seat_id")),
+                ("pre_rl_prediction_context.trader_type", pre_rl_context.get("trader_type")),
+            ]
+        )
+    for field_name, value in candidates:
+        trader = str(value or "").strip().lower()
+        if trader in _LEARNING_INTENT_TRADER_STYLE_PROFILES:
+            return trader, field_name, dict(_LEARNING_INTENT_TRADER_STYLE_PROFILES[trader])
+    return None, None, None
+
+
+def _apply_learning_intent_trader_style(
+    *,
+    local_target: float | None,
+    local_urgency: float | None,
+    profile: dict[str, float] | None,
+) -> tuple[float | None, float | None]:
+    if not profile:
+        return local_target, local_urgency
+    styled_target = None
+    if local_target is not None:
+        target_cap = float(profile.get("target_cap", 1.0))
+        target_scale = float(profile.get("target_scale", 1.0))
+        styled_target = float(round(max(0.0, min(1.0, target_cap, float(local_target) * target_scale)), 12))
+    styled_urgency = None
+    if local_urgency is not None:
+        urgency_scale = float(profile.get("urgency_scale", 1.0))
+        styled_urgency = float(round(max(0.0, min(1.0, float(local_urgency) * urgency_scale)), 12))
+    return styled_target, styled_urgency
+
+
 def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any], *, consumer: str) -> dict[str, Any]:
     sample = sig.get("learning_intent_independent_producer_shadow_sample")
     if not isinstance(sample, dict):
@@ -953,12 +1003,18 @@ def build_learning_intent_independent_producer_shadow_sample(
             ("portfolio_context_seat_state_snapshot_readonly", "current_position_ratio"),
         ],
     )
-    if local_target is not None and current_position is not None:
-        if float(local_target) <= 0.0 and float(current_position) > 0.0:
+    trader_style, trader_style_source, trader_style_profile = _resolve_learning_intent_trader_style(src)
+    styled_local_target, styled_local_urgency = _apply_learning_intent_trader_style(
+        local_target=local_target,
+        local_urgency=local_urgency,
+        profile=trader_style_profile,
+    )
+    if styled_local_target is not None and current_position is not None:
+        if float(styled_local_target) <= 0.0 and float(current_position) > 0.0:
             local_action_intent = "exit"
-        elif float(local_target) > float(current_position) + 1e-9:
+        elif float(styled_local_target) > float(current_position) + 1e-9:
             local_action_intent = "increase"
-        elif float(local_target) < float(current_position) - 1e-9:
+        elif float(styled_local_target) < float(current_position) - 1e-9:
             local_action_intent = "reduce"
         else:
             local_action_intent = "keep"
@@ -977,6 +1033,9 @@ def build_learning_intent_independent_producer_shadow_sample(
             "sector_feature_snapshot",
             "portfolio_context_seat_state_snapshot_readonly",
             "pre_rl_prediction_context",
+            "owner_trader",
+            "seat_id",
+            "trader_type",
         ]
         if key in src
     ]
@@ -988,13 +1047,25 @@ def build_learning_intent_independent_producer_shadow_sample(
         "used_for_behavior": False,
         "candidate_outputs": {
             "local_intended_target_position_before_position_sizing": (
-                float(max(0.0, min(1.0, local_target))) if local_target is not None else None
+                float(max(0.0, min(1.0, styled_local_target))) if styled_local_target is not None else None
             ),
             "local_urgency_before_rebalance_scheduler": (
-                float(max(0.0, min(1.0, local_urgency))) if local_urgency is not None else None
+                float(max(0.0, min(1.0, styled_local_urgency))) if styled_local_urgency is not None else None
             ),
             "local_action_intent_before_h3_team_gate_orders": local_action_intent,
         },
+        "trader_style_profile": (
+            {
+                "trader_type": trader_style,
+                "target_scale": float(trader_style_profile.get("target_scale", 1.0)),
+                "urgency_scale": float(trader_style_profile.get("urgency_scale", 1.0)),
+                "target_cap": float(trader_style_profile.get("target_cap", 1.0)),
+            }
+            if trader_style_profile
+            else None
+        ),
+        "trader_style_profile_source": trader_style_source,
+        "trader_style_profile_applied": bool(trader_style_profile),
         "allowed_sources_used": allowed_sources_used,
         "forbidden_sources_present": forbidden_present,
         "forbidden_sources_used": [],

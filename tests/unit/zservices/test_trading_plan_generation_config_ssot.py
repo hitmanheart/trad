@@ -141,9 +141,9 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
     assert float(cfg.market_env_weight_policy_clip) == 1.0
 
 
-def test_trading_plan_generation_config_accepts_only_controlled_manual_h3_mode(monkeypatch) -> None:
+def test_trading_plan_generation_config_accepts_guarded_h3_modes(monkeypatch) -> None:
     values = {
-        "trading_plan_generation.h3_formal_apply_mode": "single_stable_signal",
+        "trading_plan_generation.h3_formal_apply_mode": "all_held_signals",
     }
 
     monkeypatch.setattr(
@@ -157,7 +157,7 @@ def test_trading_plan_generation_config_accepts_only_controlled_manual_h3_mode(m
 
     cfg = _try_build_trading_plan_generation_config_from_ssot()
 
-    assert str(cfg.h3_formal_apply_mode) == "single_stable_signal"
+    assert str(cfg.h3_formal_apply_mode) == "all_held_signals"
 
 
 def test_trading_plan_generation_config_override_helper_inherits_ssot_base(monkeypatch) -> None:
@@ -303,3 +303,4 @@ def test_trading_plan_learning_intent_successor_is_default_governed_behavior_sou
         == "learning_intent_successor_v1"
     )
     assert get_config_value("trading_plan_generation.rebalance_scheduler.apply_mode_requested") == "enforce"
+    assert get_config_value("trading_plan_generation.h3_formal_apply_mode") == "all_held_signals"

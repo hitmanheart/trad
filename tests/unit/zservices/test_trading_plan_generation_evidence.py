@@ -1965,7 +1965,7 @@ def test_h3_single_stable_signal_formal_apply_mode_maps_all_held_action_family_c
     assert summary["h3_formal_apply_applied_count"] == 1
 
 
-def test_h3_single_stable_signal_formal_apply_mode_keeps_scope_to_one_candidate(
+def test_h3_stable_held_signals_formal_apply_mode_applies_all_stable_candidates(
     tmp_path, monkeypatch
 ) -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
@@ -2001,18 +2001,171 @@ def test_h3_single_stable_signal_formal_apply_mode_keeps_scope_to_one_candidate(
 
     rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
         signals_list=[dict(first_row), dict(second_row)],
-        h3_formal_apply_mode="single_stable_signal",
+        h3_formal_apply_mode="stable_held_signals",
     )
 
     assert rows[0]["seat_action_mode"] == "held_reduce"
     assert rows[0]["target_position"] == 0.3
     assert rows[0]["h3_held_behavior_delta_dry_run"]["runtime_apply_applied"] is True
-    assert rows[1]["seat_action_mode"] == "held_keep"
-    assert rows[1]["target_position"] == 0.4
-    assert "h3_formal_apply_contract" not in rows[1]
-    assert rows[1]["h3_held_behavior_delta_dry_run"]["runtime_apply_applied"] is False
+    assert rows[1]["seat_action_mode"] == "held_exit"
+    assert rows[1]["target_position"] == 0.0
+    assert rows[1]["h3_formal_apply_contract"]["status"] == "applied_single_stable_signal"
+    assert rows[1]["h3_held_behavior_delta_dry_run"]["runtime_apply_applied"] is True
+    assert summary["h3_formal_apply_applied_count"] == 2
+    assert "max_one_signal_already_applied" not in summary["h3_formal_apply_blockers"]
+
+
+def test_h3_stable_held_signals_auto_generates_candidate_from_learning_intent(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    row = {
+        "trader_type": "stable",
+        "symbol": "000001.SZ",
+        "signal_action": "hold",
+        "target_position": 0.5,
+        "target_pct": 0.5,
+        "action_hint": "hold",
+        "projection": {"next_action": "hold"},
+        "seat_action_mode": "held_keep",
+        "confidence": 0.8,
+        "learning_intent_independent_producer_shadow_sample": {
+            "candidate_sample_complete": True,
+            "candidate_outputs": {
+                "local_intended_target_position_before_position_sizing": 0.3,
+                "local_action_intent_before_h3_team_gate_orders": "reduce",
+            },
+        },
+    }
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(row)],
+        h3_formal_apply_mode="stable_held_signals",
+    )
+
+    assert rows[0]["h3_candidate_source"] == "learning_intent_successor_v1"
+    assert rows[0]["h3_candidate_held_action"] == "held_reduce"
+    assert rows[0]["h3_candidate_target_position"] == 0.3
+    assert rows[0]["seat_action_mode"] == "held_reduce"
+    assert rows[0]["h3_held_main_decision"]["auto_candidate"]["generated"] is True
+    assert summary["h3_auto_candidate_generated_count"] == 1
     assert summary["h3_formal_apply_applied_count"] == 1
-    assert "max_one_signal_already_applied" in summary["h3_formal_apply_blockers"]
+
+
+def test_h3_all_held_signals_formal_apply_mode_applies_all_formal_traders(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    rows_in = [
+        {
+            "trader_type": trader,
+            "symbol": f"00000{idx}.SZ",
+            "signal_action": "hold",
+            "target_position": 0.4,
+            "target_pct": 0.4,
+            "action_hint": "hold",
+            "projection": {"next_action": "hold"},
+            "seat_action_mode": "held_keep",
+            "h3_candidate_held_action": "held_reduce",
+            "h3_candidate_target_position": 0.2,
+        }
+        for idx, trader in enumerate(["stable", "trend", "opportunistic", "explorer"], start=1)
+    ]
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(row) for row in rows_in],
+        h3_formal_apply_mode="all_held_signals",
+    )
+
+    assert [row["trader_type"] for row in rows] == ["stable", "trend", "opportunistic", "explorer"]
+    assert all(row["seat_action_mode"] == "held_reduce" for row in rows)
+    assert all(row["target_position"] == 0.2 for row in rows)
+    assert all(
+        row["h3_formal_apply_contract"]["status"] == "applied_held_signal_all_traders"
+        for row in rows
+    )
+    assert all(row["h3_formal_apply_contract"]["mode"] == "all_held_signals" for row in rows)
+    assert summary["h3_formal_apply_mode"] == "all_held_signals"
+    assert summary["h3_formal_apply_applied_count"] == 4
+    assert "candidate_not_stable_trader" not in summary["h3_formal_apply_blockers"]
+
+
+def test_h3_all_held_signals_auto_candidates_use_learning_intent_for_all_traders(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    _write_h3_formal_owner_handoff_runtime_inputs(runtime_root=tmp_path / "runtime_data", ready=True)
+    trader_targets = {
+        "stable": 0.18,
+        "trend": 0.24,
+        "opportunistic": 0.32,
+        "explorer": 0.4,
+    }
+    rows_in = [
+        {
+            "owner_trader": trader,
+            "seat_id": trader,
+            "symbol": f"00000{idx}.SZ",
+            "signal_action": "hold",
+            "target_position": 0.5,
+            "target_pct": 0.5,
+            "action_hint": "hold",
+            "projection": {"next_action": "hold"},
+            "seat_action_mode": "held_keep",
+            "reward": {"unchanged": True},
+            "learning_intent_independent_producer_shadow_sample": {
+                "candidate_sample_complete": True,
+                "trader_style_profile_applied": True,
+                "trader_style_profile": {"trader_type": trader},
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": target,
+                    "local_action_intent_before_h3_team_gate_orders": "reduce",
+                },
+            },
+        }
+        for idx, (trader, target) in enumerate(trader_targets.items(), start=1)
+    ]
+
+    rows, summary = gen._attach_held_action_h3_formal_owner_handoff_to_signals(
+        signals_list=[dict(row) for row in rows_in],
+        h3_formal_apply_mode="all_held_signals",
+    )
+
+    assert summary["h3_formal_apply_mode"] == "all_held_signals"
+    assert summary["h3_auto_candidate_generated_count"] == 4
+    assert summary["h3_formal_apply_applied_count"] == 4
+    assert summary["h3_behavior_delta_dry_run"]["current_apply_decision"] == "all_held_signals_applied"
+    for row in rows:
+        trader = row["owner_trader"]
+        assert row["h3_candidate_source"] == "learning_intent_successor_v1"
+        assert row["h3_candidate_held_action"] == "held_reduce"
+        assert row["seat_action_mode"] == "held_reduce"
+        assert row["signal_action"] == "reduce"
+        assert row["action_hint"] == "reduce"
+        assert row["target_position"] == trader_targets[trader]
+        assert row["h3_formal_apply_contract"]["trader"] == trader
+        assert row["h3_formal_apply_contract"]["mode"] == "all_held_signals"
+        assert row["h3_held_main_decision"]["mode"] == "all_held_signals_formal_apply"
+        assert row["h3_held_main_decision"]["auto_candidate"]["source"] == "learning_intent_successor_v1"
+        assert row["h3_held_behavior_delta_dry_run"]["status"] == (
+            "candidate_detected_formal_behavior_delta_applied_all_held_signals"
+        )
+        assert row["learning_intent_independent_producer_shadow_sample"]["trader_style_profile"]["trader_type"] == trader
+        assert row["reward"] == {"unchanged": True}
 
 
 def test_h3_single_stable_signal_formal_apply_plan_smoke_changes_order_with_contract(

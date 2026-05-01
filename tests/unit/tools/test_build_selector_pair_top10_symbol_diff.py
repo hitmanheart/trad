@@ -28,6 +28,16 @@ class _FakeModel:
         return np.asarray(self._scores, dtype=float)
 
 
+class _ShapeCheckingModel(_FakeModel):
+    def __init__(self, scores: list[float], *, expected_feature_count: int) -> None:
+        super().__init__(scores)
+        self._expected_feature_count = int(expected_feature_count)
+
+    def predict(self, feature_matrix: np.ndarray) -> np.ndarray:
+        assert feature_matrix.shape[1] == self._expected_feature_count
+        return super().predict(feature_matrix)
+
+
 def test_build_selector_pair_topk_symbol_diff_outputs_symbols_and_readonly_contract(
     tmp_path: Path,
     monkeypatch,
@@ -260,3 +270,80 @@ def test_build_selector_pair_topk_symbol_diff_reuses_shared_dataset_cache(
     assert payload["dataset_stats"]["requires_ssot_rebuild"] is False
     assert payload["candidate_added_rows"][0]["symbol"] == "000003.SZ"
     assert payload["baseline_removed_rows"][0]["symbol"] == "000001.SZ"
+
+
+def test_build_selector_pair_topk_symbol_diff_projects_candidate_feature_superset(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.diagnostics.build_selector_pair_top10_symbol_diff as diff_tool
+
+    baseline_manifest_path = tmp_path / "runtime_data" / "baseline_manifest.json"
+    candidate_manifest_path = tmp_path / "runtime_data" / "candidate_manifest.json"
+    baseline_model_path = tmp_path / "models" / "baseline.pkl"
+    candidate_model_path = tmp_path / "models" / "candidate.pkl"
+    baseline_model_path.parent.mkdir(parents=True, exist_ok=True)
+    baseline_model_path.write_bytes(b"baseline")
+    candidate_model_path.write_bytes(b"candidate")
+    _write_json(baseline_manifest_path, {"version_id": "baseline_v1"})
+    _write_json(candidate_manifest_path, {"version_id": "candidate_v7"})
+
+    def _fake_build_request_from_manifest(*, manifest, trader_type: str, split: str):
+        if manifest.get("version_id") == "baseline_v1":
+            model_path = baseline_model_path
+            feature_cols = ["return_5d", "total_mv_log"]
+        else:
+            model_path = candidate_model_path
+            feature_cols = ["return_5d", "total_mv_log", "sector_heat_resonance_score"]
+        return (
+            SimpleNamespace(cfg=SimpleNamespace(), encode_relevance=lambda values: [0 for _ in values], include_splits=(split,)),
+            feature_cols,
+            {"model_path": str(model_path)},
+        )
+
+    def _fake_load_model(model_path: Path):
+        if Path(model_path) == baseline_model_path:
+            return _ShapeCheckingModel([0.90, 0.80, 0.10], expected_feature_count=2)
+        if Path(model_path) == candidate_model_path:
+            return _ShapeCheckingModel([0.20, 0.70, 0.95], expected_feature_count=3)
+        raise AssertionError(f"unexpected_model_path:{model_path}")
+
+    def _fake_iter_ranker_groups(*, request, split: str, max_groups, max_symbols_per_day):
+        assert split == "val"
+        group = {
+            "as_of_date": "2026-04-23",
+            "split": "val",
+            "X": np.asarray(
+                [
+                    [0.11, 10.0, 0.51],
+                    [0.22, 20.0, 0.52],
+                    [0.33, 30.0, 0.53],
+                ],
+                dtype=float,
+            ),
+            "symbols": ["000001.SZ", "000002.SZ", "000003.SZ"],
+            "future_returns_by_horizon": {
+                "5d": np.asarray([0.01, 0.02, -0.03], dtype=float),
+            },
+            "future_max_drawdowns_by_horizon": {},
+        }
+        return iter([group]), {"success": True, "source": "fake"}
+
+    monkeypatch.setattr(diff_tool, "_build_request_from_manifest", _fake_build_request_from_manifest)
+    monkeypatch.setattr(diff_tool, "_load_model", _fake_load_model)
+    monkeypatch.setattr(diff_tool, "_iter_ranker_groups", _fake_iter_ranker_groups)
+
+    payload = diff_tool.build_selector_pair_topk_symbol_diff(
+        baseline_manifest_path=baseline_manifest_path,
+        candidate_manifest_path=candidate_manifest_path,
+        trader_type="stable",
+        split="val",
+        top_k=2,
+        profile_feature_cols=("return_5d", "sector_heat_resonance_score"),
+    )
+
+    assert payload["metadata"]["feature_matrix_source"] == "candidate_feature_superset"
+    assert payload["metadata"]["baseline_feature_count"] == 2
+    assert payload["metadata"]["candidate_feature_count"] == 3
+    assert payload["candidate_added_rows"][0]["symbol"] == "000003.SZ"
+    assert payload["candidate_added_rows"][0]["profile_features"]["sector_heat_resonance_score"] == 0.53

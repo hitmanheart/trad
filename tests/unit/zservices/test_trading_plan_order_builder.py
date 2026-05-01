@@ -344,3 +344,99 @@ def test_order_builder_allows_signal_budget_fallback_when_snapshot_is_limited(mo
     assert int(diag.get("seat_budget_signal_fallback_count") or 0) >= 1
     preview = diag.get("seat_budget_signal_fallback_preview")
     assert isinstance(preview, list) and preview
+
+
+def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+
+    cfg = m.TradingPlanGenerationConfig(
+        total_value_default=100_000.0,
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    h3_contract = {
+        "status": "applied_held_signal_all_traders",
+        "owner": "h3_independent_override",
+        "mode": "all_held_signals",
+        "trader": "trend",
+        "current_held_action": "held_keep",
+        "candidate_held_action": "held_reduce",
+        "explained_signal_fields": [
+            "seat_action_mode",
+            "signal_action",
+            "target_position",
+            "target_pct",
+            "action_hint",
+            "projection",
+        ],
+        "before": {"target_position": 0.5, "action_hint": "hold"},
+        "after": {"target_position": 0.2, "action_hint": "reduce"},
+        "forbidden_fields_unchanged": [
+            "reward",
+            "observation",
+            "action_space",
+            "training_label",
+            "serving_default_inputs",
+        ],
+    }
+    h3_decision = {
+        "stage": "h3_formal_owner_handoff",
+        "mode": "all_held_signals_formal_apply",
+        "owner": "h3_independent_override",
+        "previous_owner": "rl_or_existing_adapter_held_mainline",
+        "formal_behavior_delta_allowed": True,
+        "behavior_changed": True,
+    }
+
+    orders, diag = m._build_executable_orders_from_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        portfolio={"cash": 100_000.0, "total_value": 100_000.0},
+        shares_by_symbol={"000001.SZ": 1000.0},
+        signals={
+            "000001.SZ": {
+                "target_position": 0.2,
+                "target_pct": 0.2,
+                "signal_action": "reduce",
+                "action_hint": "reduce",
+                "seat_action_mode": "held_reduce",
+                "owner_trader": "trend",
+                "seat_id": "trend",
+                "h3_formal_apply_contract": dict(h3_contract),
+                "h3_held_main_decision": dict(h3_decision),
+                "reward": {"kept": True},
+                "observation": {"kept": True},
+                "action_space": ["hold", "reduce"],
+                "training_label": "kept",
+            },
+        },
+        seat_state_snapshot={
+            "seats": {
+                "trend": {
+                    "owner_trader": "trend",
+                    "status": "active",
+                    "approved_buying_power": 100_000.0,
+                    "deployable_cash": 100_000.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        enable_rebalance=False,
+    )
+
+    assert diag["status"] == "success"
+    assert diag["h3_formal_apply_contract_order_count"] == 1
+    assert len(orders) == 1
+    order = orders[0]
+    assert order["symbol"] == "000001.SZ"
+    assert order["action"] == "buy"
+    assert order["owner_trader"] == "trend"
+    assert order["h3_formal_apply_contract"] == h3_contract
+    assert order["h3_formal_apply_contract_status"] == "applied_held_signal_all_traders"
+    assert order["h3_formal_apply_contract_mode"] == "all_held_signals"
+    assert order["h3_formal_apply_contract_owner"] == "h3_independent_override"
+    assert order["h3_held_main_decision"] == h3_decision
+    assert order["h3_held_main_decision_mode"] == "all_held_signals_formal_apply"

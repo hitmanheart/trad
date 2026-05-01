@@ -421,10 +421,143 @@ def _shrink_executable_orders(v: Any) -> dict[str, Any] | None:
         "buy_value_total",
         "sell_value_total",
         "transaction_cost_estimate_total",
+        "h3_formal_apply_contract_order_count",
     ):
         if k in v:
             out[k] = v.get(k)
     return out if out else None
+
+
+def _shrink_position_sizing_preview(v: Any) -> dict[str, Any] | None:
+    """Reduce position_sizing_preview diagnostics to a compact facts-only payload."""
+    if not isinstance(v, dict) or not v:
+        return None
+    out: dict[str, Any] = {}
+    for k in (
+        "status",
+        "reason",
+        "as_of_date",
+        "lookback_days",
+        "min_return_obs",
+        "symbol_count",
+        "start_date",
+        "end_date",
+        "missing_count",
+        "insufficient_count",
+        "covered_count",
+    ):
+        if k in v:
+            out[k] = v.get(k)
+    annualization = v.get("annualization")
+    if isinstance(annualization, dict) and annualization:
+        ann_out: dict[str, Any] = {}
+        for k in ("status", "count", "source", "fallback_trading_days_per_year", "reason"):
+            if k in annualization:
+                ann_out[k] = annualization.get(k)
+        if ann_out:
+            out["annualization"] = ann_out
+    return out if out else None
+
+
+def _shrink_trade_gate_fact(v: Any) -> dict[str, Any] | None:
+    """Reduce trade_gate facts to a compact replayable payload."""
+    if not isinstance(v, dict) or not v:
+        return None
+    out: dict[str, Any] = {}
+    for k in ("trade_enabled", "decision", "reason", "gate_version_id"):
+        if k in v:
+            out[k] = v.get(k)
+    evidence = v.get("evidence")
+    if isinstance(evidence, dict) and evidence:
+        ev_out: dict[str, Any] = {}
+        for k in ("as_of_date", "trader_type", "selected_count", "trace_id", "workflow_id"):
+            if k in evidence:
+                ev_out[k] = evidence.get(k)
+        recommendation = evidence.get("recommendation")
+        if isinstance(recommendation, dict) and recommendation:
+            ev_out["recommendation"] = dict(recommendation)
+        if ev_out:
+            out["evidence"] = ev_out
+    return out if out else None
+
+
+def _build_h3_order_attribution_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    obj = payload if isinstance(payload, dict) else {}
+    signals = obj.get("signals") if isinstance(obj.get("signals"), list) else []
+    plan = obj.get("trading_plan") if isinstance(obj.get("trading_plan"), dict) else {}
+    orders = plan.get("orders") if isinstance(plan.get("orders"), list) else []
+    if not signals and not orders:
+        return None
+
+    h3_signal_by_symbol: dict[str, dict[str, Any]] = {}
+    for row in signals:
+        if not isinstance(row, dict):
+            continue
+        contract = row.get("h3_formal_apply_contract")
+        if not isinstance(contract, dict) or not contract:
+            continue
+        sym = str(row.get("symbol") or "").strip()
+        if sym:
+            h3_signal_by_symbol[sym] = contract
+
+    attributed_orders: list[dict[str, Any]] = []
+    for row in orders:
+        if not isinstance(row, dict):
+            continue
+        sym = str(row.get("symbol") or "").strip()
+        if not sym:
+            continue
+        order_contract = row.get("h3_formal_apply_contract")
+        signal_contract = h3_signal_by_symbol.get(sym)
+        if not isinstance(order_contract, dict) and not isinstance(signal_contract, dict):
+            continue
+        contract = order_contract if isinstance(order_contract, dict) else signal_contract
+        attributed_orders.append(
+            {
+                "symbol": sym,
+                "action": str(row.get("action") or row.get("action_type") or ""),
+                "contract_status": str(contract.get("status") or ""),
+                "contract_mode": str(contract.get("mode") or ""),
+                "contract_owner": str(contract.get("owner") or ""),
+            }
+        )
+
+    if not h3_signal_by_symbol and not attributed_orders:
+        return None
+    return {
+        "facts_only": True,
+        "h3_signal_contract_count": int(len(h3_signal_by_symbol)),
+        "h3_order_attributed_count": int(len(attributed_orders)),
+        "h3_order_attributed_symbols_preview": [
+            str(row.get("symbol") or "") for row in attributed_orders[:5] if str(row.get("symbol") or "")
+        ],
+        "h3_order_attribution_preview": list(attributed_orders[:5]),
+        "source": "orders_with_h3_contract_or_order_symbol_matches_h3_signal_contract",
+    }
+
+
+def _build_order_change_attribution_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    obj = payload if isinstance(payload, dict) else {}
+    diag = obj.get("diagnostics") if isinstance(obj.get("diagnostics"), dict) else {}
+    h3_summary = _build_h3_order_attribution_summary_from_plan_payload(payload)
+    position_sizing_preview = _shrink_position_sizing_preview(diag.get("position_sizing_preview"))
+    team_seat_budget_summary = _shrink_team_seat_budget(diag.get("team_seat_budget"))
+    trade_gate_summary = _shrink_trade_gate_fact(obj.get("trade_gate"))
+    if not any((h3_summary, position_sizing_preview, team_seat_budget_summary, trade_gate_summary)):
+        return None
+    out: dict[str, Any] = {
+        "facts_only": True,
+        "source": "orders_and_diagnostics_facts_only",
+    }
+    if h3_summary is not None:
+        out["h3_order_attribution_summary"] = h3_summary
+    if position_sizing_preview is not None:
+        out["position_sizing_preview_summary"] = position_sizing_preview
+    if team_seat_budget_summary is not None:
+        out["team_seat_budget_summary"] = team_seat_budget_summary
+    if trade_gate_summary is not None:
+        out["trade_gate_summary"] = trade_gate_summary
+    return out
 
 
 def _shrink_seat_state_action_summary(payload: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -706,6 +839,16 @@ def _build_window_end_plan_diagnostics_snapshot(
         eo = _shrink_executable_orders(diag.get("executable_orders"))
         if eo is not None:
             kept_diag["executable_orders"] = eo
+        h3_order_attribution_summary = _build_h3_order_attribution_summary_from_plan_payload(payload)
+        if h3_order_attribution_summary is not None:
+            kept_diag["h3_order_attribution_summary"] = h3_order_attribution_summary
+            if isinstance(kept_diag.get("executable_orders"), dict) and "h3_formal_apply_contract_order_count" not in kept_diag["executable_orders"]:
+                kept_diag["executable_orders"]["h3_formal_apply_contract_order_count"] = int(
+                    h3_order_attribution_summary.get("h3_order_attributed_count") or 0
+                )
+        order_change_attribution_summary = _build_order_change_attribution_summary_from_plan_payload(payload)
+        if order_change_attribution_summary is not None:
+            kept_diag["order_change_attribution_summary"] = order_change_attribution_summary
         explicit_sell_summary = _build_explicit_sell_summary_from_plan_payload(payload)
         if explicit_sell_summary is not None:
             kept_diag["explicit_sell_summary"] = explicit_sell_summary

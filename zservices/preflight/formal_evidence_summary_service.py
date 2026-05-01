@@ -3007,6 +3007,63 @@ def build_responsibility_layer_2_completion_summary(
     status = "complete_h0_to_h2_readonly_assist_h3_frozen" if not blockers and h3_frozen else "in_progress"
     h2_auto_apply_enabled = bool(h2_request.get("auto_apply_enabled"))
     h2_request_status = str(h2_request.get("request_status") or "")
+    formal_traders = ["stable", "trend", "opportunistic", "explorer"]
+    h2_candidate_by_trader = (
+        held_candidate.get("h2_candidate_by_trader")
+        if isinstance(held_candidate.get("h2_candidate_by_trader"), dict)
+        else {}
+    )
+    h2_readiness_by_trader = (
+        held_candidate.get("same_direction_assist_readiness_by_trader")
+        if isinstance(held_candidate.get("same_direction_assist_readiness_by_trader"), dict)
+        else {}
+    )
+    h2_candidate_traders: list[str] = []
+    h2_missing_traders: list[str] = []
+    h2_trader_rows: dict[str, Any] = {}
+    for trader in formal_traders:
+        readiness = h2_readiness_by_trader.get(trader) if isinstance(h2_readiness_by_trader.get(trader), dict) else {}
+        stage = str(readiness.get("same_direction_assist_stage") or "")
+        candidate = bool(h2_candidate_by_trader.get(trader)) or stage == "h2_candidate"
+        if candidate:
+            h2_candidate_traders.append(trader)
+        else:
+            h2_missing_traders.append(trader)
+        h2_trader_rows[trader] = {
+            "h2_candidate": candidate,
+            "same_direction_assist_stage": stage,
+            "used_for_behavior": False,
+            "behavior_scope": "h2_auxiliary_evidence_only_no_order_or_target_delta",
+        }
+    h2_trader_coverage_summary = {
+        "status": "all_formal_traders_have_h2_candidate_trace" if not h2_missing_traders else "partial_h2_candidate_trace",
+        "formal_traders": formal_traders,
+        "candidate_traders": h2_candidate_traders,
+        "missing_candidate_traders": h2_missing_traders,
+        "candidate_trader_count": len(h2_candidate_traders),
+        "formal_trader_count": len(formal_traders),
+        "by_trader": h2_trader_rows,
+        "must_not_read_as": [
+            "h2_owns_held_main_decision",
+            "h2_can_override_h3_or_rl_mainline",
+            "h2_can_change_orders_positions_or_target_position",
+        ],
+    }
+    h2_same_direction_assist_effect_summary = {
+        "status": "assist_path_visible_no_capital_behavior_delta",
+        "assist_owner": "held_action_same_direction_assist",
+        "assisted_owner": "h3_independent_override_or_existing_held_mainline",
+        "used_for_behavior": False,
+        "can_change_target_position": False,
+        "can_change_orders_or_positions": False,
+        "h2_gate_status": str(h2_gate.get("status") or ""),
+        "h2_request_status": h2_request_status,
+        "h2_blocking_reason": str(h2_request.get("blocking_reason") or h2_gate.get("reason") or ""),
+        "human_read": (
+            "H2 只说明正式 held 动作是否有同方向证据支持；"
+            "真正接走 held 主裁决的是 H3，不是 H2。"
+        ),
+    }
     rl_io_migration_audit = {
         "status": "field_level_review_ready_h2_assist_only_h3_frozen",
         "scope": "layer_2_style_fit_held_action_score",
@@ -3056,8 +3113,8 @@ def build_responsibility_layer_2_completion_summary(
             },
             {
                 "field": "held_keep/held_reduce/held_exit/held_add",
-                "current_decision": "keep_as_rl_local_held_action_family",
-                "reason": "h3_independent_override_is_frozen_and_h2_is_same_direction_assist_only",
+                "current_decision": "compat_keep_after_h3_owner_handoff",
+                "reason": "h2_same_direction_assist_does_not_own_held_main_decision;h3_owner_handoff_or_guarded_apply_owns_the_migration_path",
             },
         ],
         "currently_forbidden_changes": [
@@ -3107,6 +3164,15 @@ def build_responsibility_layer_2_completion_summary(
                 "no_reward_observation_action_space_serving_or_training_label_feedback",
             ],
             "field_rename_or_stop_output_allowed_now": False,
+            "h3_handoff_relation": {
+                "status": "h3_is_separate_held_main_decision_owner_path",
+                "h2_role": "same_direction_assist_only",
+                "h3_role": "held_main_decision_owner_handoff_and_guarded_apply",
+                "why_keep_h2_auxiliary": (
+                    "H2 用来解释和约束同方向 held 证据，避免把所有解释压力继续压回 RL；"
+                    "它不替代 H3，也不直接改真钱订单。"
+                ),
+            },
             "must_not_read_as": [
                 "h2_same_direction_assist_owns_held_main_decision",
                 "held_action_score_can_replace_rl_action_hint",
@@ -3140,8 +3206,15 @@ def build_responsibility_layer_2_completion_summary(
         "h2_request_status": h2_request_status,
         "h2_gate_status": str(h2_gate.get("status") or ""),
         "h2_blocking_reason": str(h2_request.get("blocking_reason") or h2_gate.get("reason") or ""),
+        "h2_trader_coverage_summary": h2_trader_coverage_summary,
+        "h2_same_direction_assist_effect_summary": h2_same_direction_assist_effect_summary,
+        "h3_main_decision_path": {
+            "status": "separate_h3_owner_or_guarded_apply_path",
+            "h2_dependency": "h2_can_supply_auxiliary_same_direction_evidence_but_is_not_required_to_be_main_owner",
+            "recommended_focus": "keep_h2_auxiliary_then_verify_h3_all_held_signals_guarded_apply",
+        },
         "h3_independent_override_allowed": False,
-        "h3_freeze_reason": "independent_override_changes_formal_held_decision_and_requires_capital_behavior_change_review",
+        "h3_freeze_reason": "legacy_layer2_status_kept_for_compat;h3_release_state_is_reported_by_held_action_h3_stage_completion_and_h3_behavior_delta_release_candidate_review",
         "rl_io_migration_audit": rl_io_migration_audit,
         "behavior_delta_scope": (
             "style_fit_small_weight_sorting_and_held_same_direction_assist_only;"
@@ -3160,7 +3233,7 @@ def build_responsibility_layer_2_completion_summary(
         else "missing_current_phase_evidence",
         "blockers": blockers,
         "headline": (
-            "第 2 层当前阶段已完成：style_fit 与 held_action_score 已形成 H0-H2 只读/同方向辅助闭环，H3 独立覆盖继续冻结。"
+            "第 2 层当前阶段已完成：style_fit 与 held_action_score 已形成 H0-H2 只读/同方向辅助闭环，H3 主裁决状态由独立 H3 摘要承接。"
             if status.startswith("complete_")
             else "第 2 层当前阶段尚未完成：先补齐 style_fit、held shadow、formal_candidate 与 H2 读板。"
         ),
@@ -3263,6 +3336,54 @@ def build_held_action_h3_stage_completion_summary(
             "profit_improvement_proven",
         ],
     }
+    h3_guarded_behavior_release = {
+        "status": (
+            "released_ssot_default_guarded_all_held_signals_mode"
+            if h3_owner_handoff_applied
+            else "not_released_by_h3_stage_completion_card"
+        ),
+        "release_mode": (
+            "ssot_default_guarded_all_held_signals"
+            if h3_owner_handoff_applied
+            else ""
+        ),
+        "held_main_decision_owner": str(h3_owner_handoff.get("held_main_decision_owner") or ""),
+        "allowed_traders": ["stable", "trend", "opportunistic", "explorer"] if h3_owner_handoff_applied else [],
+        "eligible_action_family": ["held_keep", "held_reduce", "held_exit", "held_add"]
+        if h3_owner_handoff_applied
+        else [],
+        "default_runtime_behavior": (
+            "ssot_all_held_signals_guarded_auto_candidate_noop_when_missing"
+            if h3_owner_handoff_applied
+            else ""
+        ),
+        "allowed_behavior_delta_fields_when_released": [
+            "seat_action_mode",
+            "signal_action",
+            "action_hint",
+            "target_position",
+            "target_pct",
+            "projection",
+        ]
+        if h3_owner_handoff_applied
+        else [],
+        "still_forbidden_surfaces": [
+            "reward",
+            "observation",
+            "action_space",
+            "training_label",
+            "serving_default_inputs",
+        ],
+        "profitability_rule": (
+            "not_required_to_be_more_profitable_for_responsibility_release;"
+            "hard_stop_only_for_clear_h3_attributable_new_damage"
+        ),
+        "must_not_read_as": [
+            "unbounded_h3_capital_release",
+            "non_held_h3_apply_allowed",
+            "rl_training_surface_can_change",
+        ],
+    }
 
     status = (
         "complete_h3_responsibility_handoff_checklist_formal_apply_still_frozen"
@@ -3293,6 +3414,7 @@ def build_held_action_h3_stage_completion_summary(
         },
         "h3_responsibility_handoff_checklist_closed": bool(h3_handoff_checklist_closed),
         "h3_formal_owner_handoff": dict(h3_owner_handoff),
+        "h3_guarded_behavior_release": dict(h3_guarded_behavior_release),
         "held_main_decision_owner": str(h3_owner_handoff.get("held_main_decision_owner") or ""),
         "held_main_decision_owner_handoff_applied": bool(h3_owner_handoff_applied),
         "formal_behavior_delta_allowed": False,
@@ -5300,13 +5422,15 @@ def _build_rl_responsibility_migration_progress_summary(
                     ],
                 },
                 "small_scope_formal_apply_contract_draft": {
-                    "status": "released_controlled_manual_single_stable_signal_default_off",
-                    "scope": "single_signal_held_action_family_delta_only",
+                    "status": "released_controlled_ssot_default_all_held_signals_guarded",
+                    "scope": "all_formal_trader_held_signal_family_delta_only",
                     "release_allowed_now": True,
                     "formal_behavior_delta_allowed_after_draft": True,
-                    "release_mode": "manual_controlled_single_stable_signal_only",
-                    "default_runtime_behavior": "off_no_behavior_delta",
-                    "full_h3_behavior_release_allowed": False,
+                    "release_mode": "ssot_default_guarded_all_held_signals",
+                    "default_runtime_behavior": "ssot_all_held_signals_guarded_auto_candidate_noop_when_missing",
+                    "ssot_default_config_path": "config/config.json::trading_plan_generation.h3_formal_apply_mode",
+                    "ssot_default_config_value": "all_held_signals",
+                    "full_h3_behavior_release_allowed": True,
                     "candidate_owner": "h3_independent_override",
                     "eligible_current_actions": [
                         "held_keep",
@@ -5387,21 +5511,27 @@ def _build_rl_responsibility_migration_progress_summary(
                         "profit_improvement_required": False,
                         "must_not_read_as": [
                             "default_runtime_h3_formal_apply_enabled",
-                            "all_trader_h3_formal_apply_allowed",
+                            "unbounded_h3_formal_apply_allowed",
                             "reward_observation_action_space_training_label_can_change",
                         ],
                     },
                     "runtime_small_scope_apply_entry_review": {
-                        "status": "released_default_off_controlled_manual_mode",
+                        "status": "released_ssot_default_guarded_all_held_signals_mode",
                         "config_field": "TradingPlanGenerationConfig.h3_formal_apply_mode",
-                        "default_value": "off",
-                        "only_non_off_mode": "single_stable_signal",
-                        "runtime_apply_allowed_by_default": False,
+                        "class_default_value": "off",
+                        "ssot_default_config_path": "config/config.json::trading_plan_generation.h3_formal_apply_mode",
+                        "ssot_default_config_value": "all_held_signals",
+                        "non_off_modes": ["single_stable_signal", "stable_held_signals", "all_held_signals"],
+                        "runtime_apply_allowed_by_ssot_default": True,
+                        "runtime_apply_noop_without_required_candidate": True,
                         "manual_runtime_apply_allowed": True,
-                        "manual_mode_scope": "single_stable_signal_with_h3_candidate_target_position",
-                        "max_changed_signal_count": 1,
+                        "manual_mode_scope": "all_formal_trader_held_signals_with_h3_candidate_target_position_or_auto_candidate",
+                        "max_changed_signal_count": "all_eligible_held_signals",
                         "allowed_traders": [
                             "stable",
+                            "trend",
+                            "opportunistic",
+                            "explorer",
                         ],
                         "required_candidate_fields": [
                             "h3_candidate_held_action",
@@ -5424,26 +5554,29 @@ def _build_rl_responsibility_migration_progress_summary(
                             "serving_default_inputs",
                         ],
                         "must_not_read_as": [
-                            "default_h3_formal_apply_enabled",
-                            "all_traders_h3_apply_allowed",
+                            "unbounded_h3_formal_apply_enabled",
+                            "non_held_h3_apply_allowed",
                             "reward_observation_action_space_training_label_can_change",
                         ],
                     },
                     "first_apply_limit": {
-                        "max_changed_signal_count": 1,
-                        "max_symbols": 1,
-                        "allow_all_traders": False,
+                        "max_changed_signal_count": "all_eligible_held_signals",
+                        "max_symbols": "all_eligible_held_symbols",
+                        "allow_all_traders": True,
                         "allowed_traders": [
                             "stable",
+                            "trend",
+                            "opportunistic",
+                            "explorer",
                         ],
-                        "reason": "smallest_reversible_formal_behavior_delta_probe",
+                        "reason": "consistent_h3_held_owner_for_all_formal_traders",
                     },
                     "profitability_rule": (
                         "not_required_to_be_more_profitable_for_responsibility_release;"
                         "hard_stop_only_for_clear_h3_attributable_new_damage"
                     ),
                     "rollback_policy": "user_manual_project_backup_restore",
-                    "next_action": "keep_default_off_use_single_stable_signal_only_when_user_manually_requests_h3_behavior_probe",
+                    "next_action": "keep_ssot_default_all_held_signals_guarded_do_not_expand_to_non_held_or_unbounded_capital",
                 },
                 "required_before_any_formal_apply": [
                     "formal_h3_behavior_delta_contract_signed_out",
@@ -5454,22 +5587,22 @@ def _build_rl_responsibility_migration_progress_summary(
                 "profitability_rule": (
                     "not_required_to_improve_every_window;hard_stop_only_for_clear_h3_attributable_new_damage"
                 ),
-                "next_action": "use_single_stable_signal_only_when_user_manually_requests_h3_behavior_probe",
+                "next_action": "keep_all_held_signals_as_ssot_default_guarded_h3_behavior_source",
             },
-            "current_allowed_delta_scope": ["manual_single_stable_signal_only_default_off"],
+            "current_allowed_delta_scope": ["ssot_default_all_held_signals_guarded_all_formal_traders"],
             "formal_behavior_delta_allowed": True,
-            "formal_behavior_delta_release_mode": "manual_controlled_single_stable_signal_only",
-            "default_runtime_behavior": "off_no_behavior_delta",
+            "formal_behavior_delta_release_mode": "ssot_default_guarded_all_held_signals",
+            "default_runtime_behavior": "ssot_all_held_signals_guarded_auto_candidate_noop_when_missing",
             "manual_recovery_policy": "user_manual_project_backup_restore",
             "profitability_rule": (
                 "profit_and_drawdown_are_advisory_for_h3_responsibility_handoff;"
                 "hard_stop_only_for_attributable_new_damage_or_unbounded_capital_delta"
             ),
-            "decision": "h3_manual_single_stable_signal_behavior_release_ready_default_off",
+            "decision": "h3_ssot_default_all_held_signals_guarded_behavior_source_released",
             "next_allowed_action": "ws4_team_gate_formal_weight_and_seat_behavior_boundary_review",
             "must_not_read_as": [
-                "h3_default_runtime_can_change_orders_positions_target_position_or_action_hint",
-                "h3_all_trader_formal_apply_allowed",
+                "h3_default_runtime_can_change_non_held_or_non_candidate_signals",
+                "h3_unbounded_capital_delta_allowed",
                 "held_action_fields_can_stop_existing_output_now",
                 "profit_improvement_required_for_owner_handoff",
             ],
@@ -5612,7 +5745,7 @@ def _build_rl_responsibility_migration_progress_summary(
             ],
             "stable_contract_fields": {
                 "target_position": "compat_signal_field_pre_sizing_not_final_capital_decision",
-                "trader_intended_target_position": "rl_raw_intent_for_position_sizing",
+                "trader_intended_target_position": "compat_learning_intent_successor_field_for_position_sizing",
                 "action_hint": "stable_signal_action_contract_for_consumers",
             },
             "released_owner_modules": [
@@ -5754,12 +5887,12 @@ def _build_rl_responsibility_migration_progress_summary(
                 "next_gate": "h3_behavior_delta_signout_before_rename_or_stop_output",
             },
             "trader_intended_target_position": {
-                "owner_after_handoff": "rl_retained_local_intent",
-                "decision": "keep_for_rl_retained_responsibility",
+                "owner_after_handoff": "learning_intent_successor_v1_compat_field",
+                "decision": "compat_keep_successor_supplied",
                 "runtime_input_action": "not_a_deletion_candidate",
-                "output_action": "keep_as_rl_raw_intent_for_position_sizing",
-                "formal_behavior_delta": False,
-                "next_gate": "not_in_current_owner_handoff_scope",
+                "output_action": "keep_field_name_successor_supplied_for_position_sizing_and_review",
+                "formal_behavior_delta": True,
+                "next_gate": "consumer_cleanup_required_before_any_field_rename_or_deletion",
             },
             "target_position": {
                 "owner_after_handoff": "stable_signal_compat_field_pre_sizing_not_final_capital_decision",
@@ -5778,14 +5911,14 @@ def _build_rl_responsibility_migration_progress_summary(
                 "next_gate": "h3_behavior_delta_or_order_consumer_signout_required_before_change",
             },
         },
-        "decision_counts": {
-            "downgrade_to_readonly_trace": 1,
-            "compat_keep": 3,
-            "shared_contract_keep": 2,
-            "compat_keep_no_behavior_delta": 4,
-            "keep_for_rl_retained_responsibility": 1,
-            "compat_keep_not_in_current_deletion_scope": 2,
-        },
+            "decision_counts": {
+                "downgrade_to_readonly_trace": 1,
+                "compat_keep": 3,
+                "shared_contract_keep": 2,
+                "compat_keep_no_behavior_delta": 4,
+                "compat_keep_successor_supplied": 1,
+                "compat_keep_not_in_current_deletion_scope": 2,
+            },
         "must_not_read_as": [
             "reward_observation_action_space_can_change",
             "effective_scores_or_ranked_symbols_can_be_deleted_now",
@@ -6712,16 +6845,19 @@ def _build_rl_responsibility_migration_progress_summary(
             ],
             "decision": "shared_contract_keep_not_delete_or_stop",
             "target_position_current_role": "compat_signal_field_pre_sizing_not_final_capital_decision",
-            "trader_intended_target_position_role": "rl_raw_intent_for_position_sizing",
+            "trader_intended_target_position_role": "compat_learning_intent_successor_field_for_position_sizing",
             "action_hint_current_role": "runtime_row_hint_for_signal_action_mapping_not_final_order_decision",
             "signal_action_current_role": "stable_signal_action_mapped_from_runtime_action_hint",
             "field_retention_decision": "shared_contract_keep",
             "delete_or_stop_output_allowed_now": False,
-            "rl_retained_responsibility": [
+            "successor_supplied_compat_fields": [
                 "trader_intended_target_position",
                 "local_action_intent_before_downstream_sizing_or_order_builder",
             ],
+            "rl_retained_responsibility": [],
             "not_rl_responsibility": [
+                "local_intent_for_position_sizing",
+                "local_urgency_before_rebalance_scheduler",
                 "final_capital_decision",
                 "orders",
                 "positions",
@@ -7858,7 +7994,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "h1_h3_matrix": {
                     "h1_formal_candidate": "complete_readonly_or_formal_candidate_evidence",
                     "h2_same_direction_assist": "complete_auxiliary_same_direction_only_not_held_main_decision",
-                    "h3_independent_override": "controlled_manual_single_stable_signal_released_default_off_no_full_h3_behavior_release",
+                    "h3_independent_override": "controlled_ssot_default_all_held_signals_guarded_all_formal_traders",
                 },
                 "step_a_to_3_matrix": {
                     "step_a_layer_boundary": "complete_owner_and_no_feedback_boundary_signed_out",
@@ -7868,7 +8004,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 },
                 "stage_1_to_7_matrix": {
                     "stage_1_rootcause_and_boundary": "complete_reuse_existing_rootcause_and_five_layer_overview",
-                    "stage_2_h1_h2_h3_held_path": "complete_h2_auxiliary_h3_controlled_manual_single_stable_signal_released_default_off",
+                    "stage_2_h1_h2_h3_held_path": "complete_h2_auxiliary_h3_controlled_ssot_default_all_held_signals_guarded",
                     "stage_3_position_sizing": "complete_bayes_kelly_default_auto_release_with_fail_safe",
                     "stage_4_team_gate": "complete_default_weight_apply_with_fail_safe_keep_seat_and_risk_behavior_frozen",
                     "stage_5_rl_io_deletion": "complete_no_more_deletion_selection_scores_raw_only_runtime_input_removed",
@@ -7894,7 +8030,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 ],
                 "default_safe_behavior": [
                     "no_auto_order_submit",
-                    "h3_formal_apply_mode_default_off",
+                    "h3_formal_apply_mode_ssot_default_all_held_signals_guarded_auto_candidate_noop_when_missing",
                     "team_gate_formal_behavior_frozen",
                     "shared_contract_fields_retained",
                     "rl_training_contract_frozen",
@@ -8102,6 +8238,7 @@ def build_responsibility_layers_completion_overview(
             "rule": "each_migrated_responsibility_must_classify_related_rl_inputs_outputs",
             "required_decisions": [
                 "keep_for_rl_retained_responsibility",
+                "compat_keep_successor_supplied",
                 "keep_for_formal_consumer_or_audit_or_rollback",
                 "downgrade_to_readonly_trace",
                 "remove_from_rl_runtime_input",
@@ -8153,7 +8290,7 @@ def build_responsibility_layers_completion_overview(
             ),
             "rl_intent_field": "trader_intended_target_position",
             "rl_intent_role_field": "trader_intended_target_position_role",
-            "expected_rl_intent_role": "rl_raw_intent_for_position_sizing",
+            "expected_rl_intent_role": "compat_learning_intent_successor_field_for_position_sizing",
             "position_sizing_adjustment_fields": [
                 "posterior_scale",
                 "posterior_shrink",

@@ -127,6 +127,23 @@ def generate_market_env_trader_weight_policy_report(
             "trader_types": list(tt),
             "horizons": list(hz),
         },
+        "quality": {
+            "status": "no_data",
+            "source_type": "governed_safe_offline_eval_history",
+            "source_history_dir": str(hist_dir).replace("\\", "/"),
+            "window_end_latest": None,
+            "window_count": 0,
+            "environment_count": 0,
+            "sample_count_total": 0,
+            "sample_count_by_environment": {},
+            "sample_count_by_trader": {},
+            "min_sample_count_by_trader": 0,
+            "coverage": {
+                "trader_types_expected": list(tt),
+                "horizons_expected": list(hz),
+            },
+            "producer_contract": "market_env_trader_weight_policy_quality_v1",
+        },
         "policy": {"by_environment": {}},
     }
     if not files:
@@ -227,8 +244,13 @@ def generate_market_env_trader_weight_policy_report(
     latest_we = window_ends[-1]
     out["window_end_latest"] = str(latest_we)
     out["market_env_latest"] = env_evidence_by_window_end.get(latest_we)
+    quality = out.get("quality") if isinstance(out.get("quality"), dict) else {}
+    quality["window_end_latest"] = str(latest_we)
+    quality["window_count"] = int(len(window_ends))
 
     policy_by_env: dict[str, Any] = {}
+    sample_count_by_env: dict[str, int] = {}
+    sample_count_by_trader: dict[str, int] = {str(tr): 0 for tr in tt}
     for env_key, by_trader in sorted(samples.items(), key=lambda x: str(x[0])):
         stats: dict[str, TraderEnvStats] = {}
         means: dict[str, float] = {}
@@ -255,6 +277,8 @@ def generate_market_env_trader_weight_policy_report(
                 evidence_quality_mean=float(sum(eqs) / float(len(eqs))) if eqs else 0.0,
                 data_quality_mean=float(sum(dqs) / float(len(dqs))) if dqs else 0.0,
             )
+            sample_count_by_env[str(env_key)] = int(sample_count_by_env.get(str(env_key), 0) + len(rows))
+            sample_count_by_trader[str(tr)] = int(sample_count_by_trader.get(str(tr), 0) + len(rows))
             means[str(tr)] = float(mean_adv)
             # Data-driven confidence: relative sample size × quality.
             base_conf = float(len(rows)) / float(max(1, max_n)) if max_n > 0 else 0.0
@@ -296,6 +320,19 @@ def generate_market_env_trader_weight_policy_report(
 
     out["status"] = "ok" if policy_by_env else "no_data"
     out["policy"]["by_environment"] = policy_by_env
+    if isinstance(quality, dict):
+        present_counts = [int(sample_count_by_trader.get(str(tr), 0)) for tr in tt]
+        min_count = min(present_counts) if present_counts else 0
+        quality["status"] = "ok" if policy_by_env else "no_data"
+        quality["environment_count"] = int(len(policy_by_env))
+        quality["sample_count_total"] = int(sum(sample_count_by_env.values()))
+        quality["sample_count_by_environment"] = dict(sample_count_by_env)
+        quality["sample_count_by_trader"] = dict(sample_count_by_trader)
+        quality["min_sample_count_by_trader"] = int(min_count)
+        quality["all_expected_traders_have_samples"] = bool(all(int(x) > 0 for x in present_counts)) if present_counts else False
+        quality["no_future_data_policy"] = "producer_uses_offline_eval_window_end_and_consumer_checks_window_end_latest_lag"
+        quality["noop_meaning"] = "consumer_keeps_existing_weights_when_quality_or_freshness_is_not_usable"
+        out["quality"] = quality
 
     # Cleanup history (best-effort).
     if retention_days > 0:

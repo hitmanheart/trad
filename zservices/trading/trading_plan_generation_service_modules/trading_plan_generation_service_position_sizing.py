@@ -473,6 +473,7 @@ def _apply_position_sizing_to_signals(
         out_signals: dict[str, dict[str, Any]] = {}
         per_symbol_out: dict[str, Any] = {}
         missing: list[str] = []
+        guard_blocked = False
         max_pos = float(max(0.0, min(1.0, float(getattr(cfg, "max_position_size", 0.0) or 0.0))))
         for sym, sig in (signals or {}).items():
             if not isinstance(sig, dict):
@@ -495,6 +496,7 @@ def _apply_position_sizing_to_signals(
                 final_tp = float(max(0.0, base_tp))
                 reasons.append("missing_learning_intent_successor_target")
             elif not bool(guard.get("apply_allowed")):
+                guard_blocked = True
                 final_tp = float(max(0.0, base_tp))
                 reasons.extend(list(guard.get("blocked_reasons") or []))
             else:
@@ -546,6 +548,7 @@ def _apply_position_sizing_to_signals(
                 row["trader_intended_target_position"] = float(final_tp)
                 row["trader_intended_target_position_semantic"] = "learning_intent_successor_local_intent"
                 row["trader_intended_target_position_role"] = "successor_local_intent_for_position_sizing"
+                row["learning_intent_pre_bayes_target_position"] = float(final_tp)
                 row["learning_intent_behavior_source"] = "learning_intent_successor_v1"
                 if candidate_action:
                     row["trader_local_action_intent"] = str(candidate_action)
@@ -560,12 +563,69 @@ def _apply_position_sizing_to_signals(
             diag["apply_mode_effective"] = "shadow"
             diag["degradation_events"] = [f"missing_learning_intent_successor_target:{s}" for s in missing]
             return dict(signals), diag
+        if guard_blocked:
+            diag["status"] = "degraded"
+            diag["reason"] = "learning_intent_governed_apply_guard_blocked"
+            diag["mode_effective"] = "learning_intent_successor_v1"
+            diag["apply_mode_effective"] = "shadow"
+            diag["degradation_events"] = ["learning_intent_governed_apply_guard_blocked"]
+            diag["cap_method"] = "learning_intent_successor_target_v1"
+            return out_signals, diag
+
+        bayes_out, bayes_diag = _apply_position_sizing_to_signals(
+            as_of_date=str(as_of_date),
+            cfg=cfg,
+            signals=dict(out_signals or {}),
+            vol_evidence=vol_evidence,
+            mode_requested="bayes_kelly",
+            apply_mode_requested=str(apply_req),
+            calibration_evidence=calibration_evidence,
+            posterior_evidence=posterior_evidence,
+            mode_policy_evidence=mode_policy_evidence,
+        )
+        bayes_per_symbol = (
+            bayes_diag.get("per_symbol") if isinstance(bayes_diag.get("per_symbol"), dict) else {}
+        )
+        for s, row in per_symbol_out.items():
+            overlay = bayes_per_symbol.get(str(s)) if isinstance(bayes_per_symbol, dict) else None
+            if isinstance(overlay, dict):
+                row["bayes_kelly_overlay"] = {
+                    "status": str(bayes_diag.get("status") or ""),
+                    "mode_effective": str(bayes_diag.get("mode_effective") or ""),
+                    "apply_mode_effective": str(bayes_diag.get("apply_mode_effective") or ""),
+                    "reason": str(bayes_diag.get("reason") or ""),
+                    "final_target_position": overlay.get("final_target_position"),
+                    "posterior_scale": overlay.get("posterior_scale"),
+                    "posterior_shrink": overlay.get("posterior_shrink"),
+                    "bucket_shrink": overlay.get("bucket_shrink"),
+                    "bayes_edge": overlay.get("bayes_edge"),
+                    "reasons": list(overlay.get("reasons") or []),
+                }
+        for s, row in (bayes_out or {}).items():
+            if not isinstance(row, dict):
+                continue
+            row["learning_intent_behavior_source"] = "learning_intent_successor_v1"
+            row["position_sizing_behavior_chain"] = "learning_intent_successor_v1_then_bayes_kelly_optional"
+            bayes_row = bayes_per_symbol.get(str(s)) if isinstance(bayes_per_symbol, dict) else None
+            if isinstance(bayes_row, dict):
+                row["bayes_kelly_overlay_status"] = str(bayes_diag.get("status") or "")
+                row["bayes_kelly_overlay_mode_effective"] = str(bayes_diag.get("mode_effective") or "")
+                row["bayes_kelly_overlay_reason"] = str(bayes_diag.get("reason") or "")
+                row["bayes_kelly_overlay_final_target_position"] = bayes_row.get("final_target_position")
         diag["status"] = "success"
         diag["reason"] = "ok"
         diag["mode_effective"] = "learning_intent_successor_v1"
         diag["apply_mode_effective"] = str(apply_req)
-        diag["cap_method"] = "learning_intent_successor_target_v1"
-        return out_signals, diag
+        diag["cap_method"] = "learning_intent_successor_target_v1+bayes_kelly_optional"
+        diag["bayes_kelly_overlay"] = {
+            "status": str(bayes_diag.get("status") or ""),
+            "mode_effective": str(bayes_diag.get("mode_effective") or ""),
+            "apply_mode_effective": str(bayes_diag.get("apply_mode_effective") or ""),
+            "reason": str(bayes_diag.get("reason") or ""),
+            "cap_method": bayes_diag.get("cap_method"),
+            "bayes_gate": dict(bayes_diag.get("bayes_gate") or {}),
+        }
+        return bayes_out, diag
 
     # --- bayes_kelly readiness (may degrade to kelly_cap_only) ---
     bayes_ready = False

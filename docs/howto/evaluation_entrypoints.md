@@ -545,14 +545,17 @@
 - 稳定入口：
   - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`
   - 周治理聚合：`tools/diagnostics/weekly_governance_review.py`
+  - S1/S3 临时诊断探针：`tools/diagnostics/build_weekly_s1_s3_readonly_probe.py`（暂停推进；仅排查 brief 与 weekly 是否对齐）
   - Walk-forward 摘要：`tools/diagnostics/walk_forward_governance_report.py`
 - 产物（示例；以服务内常量/README 为准）：
   - `runtime_data/governance/walk_forward_governance_report_last.json`（+ history）
   - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
+  - `runtime_data/tmp/weekly_s1_s3_readonly_probe_last.json`（+ history；临时诊断，不替代 `trading_plan_brief_last.json` 或 weekly 正式 latest）
 - 口径边界：
   - “off vs shadow/apply”的对照应从 SSOT 报告读取，而不是手工截图/口头结论
   - team gate 的 diagnostics：`trading_plan_default.json.diagnostics.team_gate`（见 `docs/howto/team_gate_replay.md`）
   - 正式赚钱结论只认：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
+  - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查“brief 已新但 weekly 仍旧”时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / avg_monthly_return_20d / profitable_month_ratio_20d`，允许把它们作为“更贴真钱的人话补充指标”；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
   - 自 `2026-03-21` 起，训练后统一读板还会补充 P1 facts-only 结论：
     - `baseline_delta`（相对业务基线 / incumbent 的差值）

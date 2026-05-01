@@ -495,6 +495,89 @@ def _infer_h3_candidate_target_position(row: dict[str, Any]) -> float | None:
     return max(0.0, min(1.0, value))
 
 
+def _learning_intent_successor_outputs_for_h3(row: dict[str, Any]) -> dict[str, Any]:
+    sample = row.get("learning_intent_independent_producer_shadow_sample")
+    if not isinstance(sample, dict):
+        return {}
+    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    return outputs if isinstance(outputs, dict) else {}
+
+
+def _candidate_held_action_from_local_intent(intent: str) -> str:
+    raw = str(intent or "").strip().lower()
+    if raw in {"sell", "exit", "held_exit"}:
+        return "held_exit"
+    if raw in {"reduce", "decrease", "trim", "held_reduce"}:
+        return "held_reduce"
+    if raw in {"buy", "increase", "add", "held_add"}:
+        return "held_add"
+    if raw in {"hold", "keep", "held_keep"}:
+        return "held_keep"
+    return ""
+
+
+def _try_float01(value: Any) -> float | None:
+    try:
+        return max(0.0, min(1.0, float(value)))
+    except Exception:
+        return None
+
+
+def _ensure_h3_candidate_fields(row: dict[str, Any], *, held_action: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    row_out = dict(row)
+    existing_action = _infer_h3_candidate_held_action(row_out)
+    existing_target = _infer_h3_candidate_target_position(row_out)
+    generated: dict[str, Any] = {
+        "generated": False,
+        "source": "",
+        "reason": "",
+        "candidate_held_action": existing_action,
+        "candidate_target_position": existing_target,
+    }
+    if existing_action and existing_target is not None:
+        generated["source"] = "explicit_h3_candidate_fields"
+        return row_out, generated
+
+    outputs = _learning_intent_successor_outputs_for_h3(row_out)
+    local_action = _candidate_held_action_from_local_intent(
+        str(outputs.get("local_action_intent_before_h3_team_gate_orders") or "")
+    )
+    local_target = _try_float01(outputs.get("local_intended_target_position_before_position_sizing"))
+    if not local_action:
+        generated["reason"] = "missing_learning_intent_local_action_intent"
+        return row_out, generated
+    if local_target is None:
+        local_target = _try_float01(row_out.get("trader_intended_target_position"))
+    if local_target is None:
+        local_target = _try_float01(row_out.get("target_position"))
+    if local_action == "held_exit":
+        local_target = 0.0
+    if local_target is None:
+        generated["reason"] = "missing_learning_intent_or_legacy_target_position"
+        return row_out, generated
+
+    if not existing_action:
+        row_out["h3_candidate_held_action"] = str(local_action)
+    if existing_target is None:
+        row_out["h3_candidate_target_position"] = float(local_target)
+    row_out["h3_candidate_source"] = "learning_intent_successor_v1"
+    row_out["h3_candidate_reason"] = "auto_generated_from_learning_intent_successor"
+    row_out["h3_candidate_confidence"] = float(
+        max(0.0, min(1.0, float(row_out.get("confidence") or row_out.get("policy_entry_score") or 0.0)))
+    )
+    generated.update(
+        {
+            "generated": True,
+            "source": "learning_intent_successor_v1",
+            "reason": "auto_generated_from_learning_intent_successor",
+            "candidate_held_action": _infer_h3_candidate_held_action(row_out),
+            "candidate_target_position": _infer_h3_candidate_target_position(row_out),
+            "current_held_action": str(held_action),
+        }
+    )
+    return row_out, generated
+
+
 def _action_hint_for_h3_candidate(candidate_held_action: str) -> str:
     if candidate_held_action == "held_exit":
         return "sell"
@@ -515,7 +598,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
     runtime_summary = _load_held_action_h3_formal_owner_handoff_runtime_summary()
     allowed = bool(runtime_summary.get("h3_formal_owner_handoff_allowed"))
     apply_mode = str(h3_formal_apply_mode or "off").strip().lower()
-    if apply_mode not in {"off", "single_stable_signal"}:
+    if apply_mode not in {"off", "single_stable_signal", "stable_held_signals", "all_held_signals"}:
         apply_mode = "off"
     attached_rows: list[dict[str, Any]] = []
     held_signal_count = 0
@@ -524,6 +607,8 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
     dry_run_changed_candidate_count = 0
     formal_apply_count = 0
     formal_apply_blockers: list[str] = []
+    auto_candidate_generated_count = 0
+    auto_candidate_missing_reasons: list[str] = []
 
     for row in signals_list:
         if not isinstance(row, dict):
@@ -544,6 +629,11 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
             row_out["held_action_family_stop_condition"] = (
                 "new_held_contract_or_h3_behavior_delta_then_migrate_all_formal_consumers_same_change"
             )
+            row_out, auto_candidate = _ensure_h3_candidate_fields(row_out, held_action=held_action)
+            if bool(auto_candidate.get("generated")):
+                auto_candidate_generated_count += 1
+            elif str(auto_candidate.get("reason") or ""):
+                auto_candidate_missing_reasons.append(str(auto_candidate.get("reason") or ""))
             h3_candidate_held_action = _infer_h3_candidate_held_action(row_out)
             h3_behavior_delta_candidate_detected = bool(
                 h3_candidate_held_action and h3_candidate_held_action != held_action
@@ -554,7 +644,11 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 dry_run_changed_candidate_count += 1
             formal_apply_applied = False
             formal_apply_contract: dict[str, Any] = {}
-            if h3_behavior_delta_candidate_detected and apply_mode == "single_stable_signal":
+            if h3_behavior_delta_candidate_detected and apply_mode in {
+                "single_stable_signal",
+                "stable_held_signals",
+                "all_held_signals",
+            }:
                 trader = str(
                     row_out.get("trader_type")
                     or row_out.get("trader")
@@ -562,9 +656,9 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                     or ""
                 ).strip()
                 candidate_target_position = _infer_h3_candidate_target_position(row_out)
-                if formal_apply_count >= 1:
+                if apply_mode == "single_stable_signal" and formal_apply_count >= 1:
                     formal_apply_blockers.append("max_one_signal_already_applied")
-                elif trader != "stable":
+                elif apply_mode != "all_held_signals" and trader != "stable":
                     formal_apply_blockers.append("candidate_not_stable_trader")
                 elif candidate_target_position is None:
                     formal_apply_blockers.append("missing_h3_candidate_target_position")
@@ -587,10 +681,16 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                         **(row_out.get("projection") if isinstance(row_out.get("projection"), dict) else {}),
                         "next_action": candidate_action_hint,
                     }
+                    formal_apply_status = (
+                        "applied_held_signal_all_traders"
+                        if apply_mode == "all_held_signals"
+                        else "applied_single_stable_signal"
+                    )
                     formal_apply_contract = {
-                        "status": "applied_single_stable_signal",
+                        "status": formal_apply_status,
                         "owner": "h3_independent_override",
-                        "mode": "single_stable_signal",
+                        "mode": str(apply_mode),
+                        "trader": trader,
                         "current_held_action": held_action,
                         "candidate_held_action": h3_candidate_held_action,
                         "explained_signal_fields": [
@@ -623,7 +723,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                     formal_apply_applied = True
             row_out["h3_held_main_decision"] = {
                 "stage": "h3_formal_owner_handoff",
-                "mode": "single_stable_signal_formal_apply" if formal_apply_applied else "no_behavior_delta_owner_handoff",
+                "mode": f"{apply_mode}_formal_apply" if formal_apply_applied else "no_behavior_delta_owner_handoff",
                 "owner": "h3_independent_override",
                 "previous_owner": "rl_or_existing_adapter_held_mainline",
                 "held_action": held_action,
@@ -639,6 +739,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 ),
                 "manual_recovery_policy": "user_manual_project_backup_restore",
                 "h3_formal_apply_contract": dict(formal_apply_contract),
+                "auto_candidate": dict(auto_candidate),
                 "source_refs": dict(runtime_summary.get("source_refs") or {}),
             }
             allowed_formal_apply_fields = [
@@ -667,7 +768,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 ]
             row_out["h3_held_behavior_delta_dry_run"] = {
                 "status": (
-                    "candidate_detected_formal_behavior_delta_applied_single_stable_signal"
+                    f"candidate_detected_formal_behavior_delta_applied_{apply_mode}"
                     if formal_apply_applied
                     else "candidate_detected_formal_behavior_delta_still_frozen"
                     if h3_behavior_delta_candidate_detected
@@ -681,6 +782,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 "behavior_changed": bool(formal_apply_applied),
                 "runtime_apply_mode": str(apply_mode),
                 "runtime_apply_applied": bool(formal_apply_applied),
+                "auto_candidate": dict(auto_candidate),
                 "allowed_formal_apply_fields": list(allowed_formal_apply_fields) if formal_apply_applied else [],
                 "protected_behavior_fields_unchanged": list(protected_fields_unchanged),
                 "next_required_before_apply": [
@@ -706,6 +808,8 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
         "formal_behavior_delta_allowed": bool(formal_apply_count > 0),
         "h3_formal_apply_applied_count": int(formal_apply_count),
         "h3_formal_apply_blockers": list(dict.fromkeys(formal_apply_blockers)),
+        "h3_auto_candidate_generated_count": int(auto_candidate_generated_count),
+        "h3_auto_candidate_missing_reasons": list(dict.fromkeys(auto_candidate_missing_reasons)),
         "held_signal_count": int(held_signal_count),
         "formal_owner_handoff_applied_count": int(applied_count),
         "h3_behavior_delta_dry_run": {
@@ -719,7 +823,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
             "formal_behavior_delta_allowed": bool(formal_apply_count > 0),
             "behavior_changed": bool(formal_apply_count > 0),
             "current_apply_decision": (
-                "single_stable_signal_applied" if formal_apply_count > 0 else "dry_run_only_do_not_apply_to_formal_actions"
+                f"{apply_mode}_applied" if formal_apply_count > 0 else "dry_run_only_do_not_apply_to_formal_actions"
             ),
             "allowed_future_delta_scope_requires_signout": [
                 "held_keep",

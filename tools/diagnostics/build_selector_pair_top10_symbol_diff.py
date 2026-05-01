@@ -20,7 +20,6 @@ from typing import Any
 
 import numpy as np
 
-
 _DIAGNOSTIC_VERSION = "selector_pair_top10_symbol_diff_v1"
 _DEFAULT_PROFILE_FEATURES = (
     "avg_amount_60d",
@@ -284,6 +283,14 @@ def _try_iter_ranker_groups_from_shared_dataset_cache(
     return None
 
 
+def _projection_indices(*, source_feature_cols: list[str], target_feature_cols: list[str], label: str) -> list[int]:
+    position_by_feature = {str(feature_name): index for index, feature_name in enumerate(source_feature_cols)}
+    missing = [str(feature_name) for feature_name in target_feature_cols if str(feature_name) not in position_by_feature]
+    if missing:
+        raise ValueError(f"{label}_feature_cols_not_projectable:{','.join(missing[:8])}")
+    return [int(position_by_feature[str(feature_name)]) for feature_name in target_feature_cols]
+
+
 def _feature_snapshot(
     *,
     feature_matrix: np.ndarray,
@@ -445,8 +452,33 @@ def build_selector_pair_topk_symbol_diff(
         trader_type=trader_type,
         split=split,
     )
-    if baseline_feature_cols != candidate_feature_cols:
+    if baseline_feature_cols == candidate_feature_cols:
+        source_request = baseline_request
+        source_feature_cols = list(baseline_feature_cols)
+        feature_matrix_source = "shared_feature_cols"
+    elif set(baseline_feature_cols).issubset(set(candidate_feature_cols)):
+        source_request, source_feature_cols = _build_request_from_manifest(
+            manifest=candidate_manifest,
+            trader_type=trader_type,
+            split=split,
+        )[:2]
+        feature_matrix_source = "candidate_feature_superset"
+    elif set(candidate_feature_cols).issubset(set(baseline_feature_cols)):
+        source_request = baseline_request
+        source_feature_cols = list(baseline_feature_cols)
+        feature_matrix_source = "baseline_feature_superset"
+    else:
         raise ValueError("manifest_feature_cols_mismatch_for_symbol_diff")
+    baseline_projection = _projection_indices(
+        source_feature_cols=source_feature_cols,
+        target_feature_cols=baseline_feature_cols,
+        label="baseline",
+    )
+    candidate_projection = _projection_indices(
+        source_feature_cols=source_feature_cols,
+        target_feature_cols=candidate_feature_cols,
+        label="candidate",
+    )
 
     baseline_model_path = _resolve_model_path(str(baseline_model_entry.get("model_path") or ""), manifest_path=Path(baseline_manifest_path))
     candidate_model_path = _resolve_model_path(str(candidate_model_entry.get("model_path") or ""), manifest_path=Path(candidate_manifest_path))
@@ -458,7 +490,7 @@ def build_selector_pair_topk_symbol_diff(
         candidate_manifest=candidate_manifest,
         trader_type=trader_type,
         split=split,
-        feature_cols=baseline_feature_cols,
+        feature_cols=source_feature_cols,
         max_groups=max_groups,
         max_symbols_per_day=max_symbols_per_day,
     )
@@ -466,7 +498,7 @@ def build_selector_pair_topk_symbol_diff(
         group_iterator, dataset_stats = cached_groups
     else:
         group_iterator, dataset_stats = _iter_ranker_groups(
-            request=baseline_request,
+            request=source_request,
             split=split,
             max_groups=max_groups,
             max_symbols_per_day=max_symbols_per_day,
@@ -487,8 +519,8 @@ def build_selector_pair_topk_symbol_diff(
         symbols = [str(item) for item in list(group.get("symbols") or [])]
         if feature_matrix.ndim != 2 or feature_matrix.shape[0] != len(symbols):
             raise ValueError(f"group_shape_symbol_mismatch:{group.get('as_of_date')}")
-        baseline_scores = np.asarray(baseline_model.predict(feature_matrix), dtype=float)
-        candidate_scores = np.asarray(candidate_model.predict(feature_matrix), dtype=float)
+        baseline_scores = np.asarray(baseline_model.predict(feature_matrix[:, baseline_projection]), dtype=float)
+        candidate_scores = np.asarray(candidate_model.predict(feature_matrix[:, candidate_projection]), dtype=float)
         if baseline_scores.shape[0] != len(symbols) or candidate_scores.shape[0] != len(symbols):
             raise ValueError(f"model_score_symbol_mismatch:{group.get('as_of_date')}")
 
@@ -507,7 +539,7 @@ def build_selector_pair_topk_symbol_diff(
             "future_returns_by_horizon": group.get("future_returns_by_horizon") if isinstance(group.get("future_returns_by_horizon"), dict) else {},
             "future_max_drawdowns_by_horizon": group.get("future_max_drawdowns_by_horizon") if isinstance(group.get("future_max_drawdowns_by_horizon"), dict) else {},
             "feature_matrix": feature_matrix,
-            "feature_cols": baseline_feature_cols,
+            "feature_cols": source_feature_cols,
             "profile_feature_cols": profile_feature_cols,
         }
         for row_index in candidate_added_indices:
@@ -562,6 +594,9 @@ def build_selector_pair_topk_symbol_diff(
             "baseline_version_id": str(baseline_manifest.get("version_id") or ""),
             "candidate_version_id": str(candidate_manifest.get("version_id") or ""),
             "profile_feature_cols": list(profile_feature_cols),
+            "baseline_feature_count": int(len(baseline_feature_cols)),
+            "candidate_feature_count": int(len(candidate_feature_cols)),
+            "feature_matrix_source": feature_matrix_source,
         },
         "contract": {
             "data_sources": [

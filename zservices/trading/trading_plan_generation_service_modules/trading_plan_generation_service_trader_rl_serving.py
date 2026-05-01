@@ -337,6 +337,9 @@ def build_trader_signals_from_rl_serving(
         learning_intent_candidate_samples[str(sym)] = dict(learning_intent_sample)
         independent_shadow_sample = build_learning_intent_independent_producer_shadow_sample(
             source={
+                "owner_trader": str(trader_type),
+                "seat_id": str(trader_type),
+                "trader_type": str(trader_type),
                 "training_manifest_path": str(row.get("training_manifest_path") or training_manifest_path or ""),
                 "training_run_id": str(row.get("training_run_id") or training_run_id or ""),
                 "technical_feature_snapshot": dict(row.get("technical_feature_snapshot") or {})
@@ -349,6 +352,9 @@ def build_trader_signals_from_rl_serving(
                     "current_position": float(row.get("current_position") or 0.0),
                 },
                 "pre_rl_prediction_context": {
+                    "owner_trader": str(trader_type),
+                    "seat_id": str(trader_type),
+                    "trader_type": str(trader_type),
                     "model_target_position": float(
                         min(0.20, 0.05 + 0.15 * _clamp01(row.get("effective_selection_score")))
                     ),
@@ -358,6 +364,29 @@ def build_trader_signals_from_rl_serving(
         )
         signals[sym]["learning_intent_independent_producer_shadow_sample"] = dict(independent_shadow_sample)
         learning_intent_independent_shadow_samples[str(sym)] = dict(independent_shadow_sample)
+        independent_outputs = (
+            independent_shadow_sample.get("candidate_outputs")
+            if isinstance(independent_shadow_sample.get("candidate_outputs"), dict)
+            else {}
+        )
+        successor_target = independent_outputs.get("local_intended_target_position_before_position_sizing")
+        successor_urgency = independent_outputs.get("local_urgency_before_rebalance_scheduler")
+        successor_action_intent = str(
+            independent_outputs.get("local_action_intent_before_h3_team_gate_orders") or ""
+        ).strip()
+        if independent_shadow_sample.get("candidate_sample_complete") is True:
+            if successor_target is not None:
+                signals[sym]["trader_intended_target_position"] = float(_clamp01(successor_target))
+                signals[sym]["trader_intended_target_position_semantic"] = "learning_intent_successor_local_intent"
+                signals[sym]["trader_intended_target_position_role"] = "successor_local_intent_for_position_sizing"
+            if successor_urgency is not None:
+                signals[sym]["urgency"] = float(_clamp01(successor_urgency))
+                signals[sym]["urgency_source"] = "learning_intent_successor_v1"
+            if successor_action_intent:
+                signals[sym]["trader_local_action_intent"] = str(successor_action_intent)
+                signals[sym]["trader_local_action_intent_source"] = "learning_intent_successor_v1"
+            signals[sym]["legacy_learning_intent_fields_source"] = "learning_intent_independent_producer_shadow_v1"
+            signals[sym]["learning_intent_behavior_source"] = "learning_intent_successor_v1"
         if row.get("target_position_ratio_raw") is not None:
             signals[sym]["rl_target_position_ratio_raw"] = float(row.get("target_position_ratio_raw") or 0.0)
         if row.get("target_bucket_id") is not None:

@@ -375,11 +375,13 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert signal["target_position_action_hint_stop_condition"] == (
         "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
     )
-    assert float(signal["trader_intended_target_position"]) == 0.05
-    assert signal["trader_intended_target_position_semantic"] == "rl_raw_intent"
-    assert signal["trader_intended_target_position_role"] == "rl_raw_intent_for_position_sizing"
-    assert float(signal["urgency"]) == 0.6
-    assert str(signal["urgency_source"]) == "rl_target_gap_v1"
+    assert abs(float(signal["trader_intended_target_position"]) - 0.136) < 1e-9
+    assert signal["trader_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
+    assert signal["trader_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
+    assert abs(float(signal["urgency"]) - 0.63) < 1e-9
+    assert str(signal["urgency_source"]) == "learning_intent_successor_v1"
+    assert str(signal["trader_local_action_intent_source"]) == "learning_intent_successor_v1"
+    assert str(signal["legacy_learning_intent_fields_source"]) == "learning_intent_independent_producer_shadow_v1"
     assert signal["rl_learning_intent_delete_or_stop_allowed"] is False
     assert signal["rl_learning_intent_stop_condition"] == (
         "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_same_change"
@@ -401,10 +403,13 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert independent_sample["used_for_behavior"] is False
     assert independent_sample["candidate_sample_complete"] is True
     assert abs(
-        independent_sample["candidate_outputs"]["local_intended_target_position_before_position_sizing"] - 0.17
+        independent_sample["candidate_outputs"]["local_intended_target_position_before_position_sizing"] - 0.136
     ) < 1e-9
-    assert abs(independent_sample["candidate_outputs"]["local_urgency_before_rebalance_scheduler"] - 0.7) < 1e-9
+    assert abs(independent_sample["candidate_outputs"]["local_urgency_before_rebalance_scheduler"] - 0.63) < 1e-9
     assert independent_sample["candidate_outputs"]["local_action_intent_before_h3_team_gate_orders"] == "increase"
+    assert independent_sample["trader_style_profile_applied"] is True
+    assert independent_sample["trader_style_profile"]["trader_type"] == "explorer"
+    assert independent_sample["trader_style_profile_source"] == "owner_trader"
     assert "trader_intended_target_position" not in independent_sample["allowed_sources_used"]
     assert independent_sample["forbidden_sources_used"] == []
     assert str(signal["signal_action"]) == "buy"
@@ -1003,8 +1008,9 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     assert signals["AAA.SZ"]["target_position_action_hint_stop_condition"] == (
         "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
     )
-    assert signals["AAA.SZ"]["trader_intended_target_position_semantic"] == "rl_raw_intent"
-    assert signals["AAA.SZ"]["trader_intended_target_position_role"] == "rl_raw_intent_for_position_sizing"
+    assert signals["AAA.SZ"]["trader_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
+    assert signals["AAA.SZ"]["trader_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
+    assert signals["AAA.SZ"]["legacy_learning_intent_fields_source"] == "learning_intent_independent_producer_shadow_v1"
     assert signals["AAA.SZ"]["rl_learning_intent_delete_or_stop_allowed"] is False
     assert signals["AAA.SZ"]["rl_learning_intent_stop_condition"] == (
         "new_learning_intent_successor_contract_then_update_position_sizing_rebalance_scheduler_training_and_review_consumers_same_change"

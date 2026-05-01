@@ -102,6 +102,262 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     assert eq["total_return"] == pytest.approx(0.1)
 
 
+def test_trading_plan_offline_eval_keeps_h3_order_attribution_snapshot(monkeypatch, tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+
+    def _fake_run_backtest_via_unified(*_a, config, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.01),
+            portfolio_history=[{"portfolio_value": 100_000.0}, {"portfolio_value": 101_000.0}],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [0.01], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_trend.json",
+            {
+                "signals": [
+                    {
+                        "symbol": "000001.SZ",
+                        "target_position": 0.2,
+                        "h3_formal_apply_contract": {
+                            "status": "applied_held_signal_all_traders",
+                            "mode": "all_held_signals",
+                            "owner": "h3_independent_override",
+                        },
+                    }
+                ],
+                "trading_plan": {
+                    "orders": [
+                        {
+                        "symbol": "000001.SZ",
+                        "action": "buy",
+                        "h3_formal_apply_contract_status": "applied_held_signal_all_traders",
+                    }
+                ]
+            },
+            "diagnostics": {
+                "executable_orders": {
+                    "summary": {"reason_code": "buy_only", "order_count": 1},
+                    "buy_order_count": 1,
+                    "sell_order_count": 0,
+                    "h3_formal_apply_contract_order_count": 1,
+                }
+            },
+        },
+    )
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["trend"],
+        horizons=[1],
+        write=False,
+        index_symbol=None,
+    )
+
+    diag = report["inputs"]["plan_diagnostics_window_end"]["by_trader"]["trend"]["diagnostics"]
+    executable = diag["executable_orders"]
+    assert executable["summary"]["order_count"] == 1
+    assert executable["h3_formal_apply_contract_order_count"] == 1
+    h3_summary = diag["h3_order_attribution_summary"]
+    assert h3_summary["facts_only"] is True
+    assert h3_summary["h3_signal_contract_count"] == 1
+    assert h3_summary["h3_order_attributed_count"] == 1
+    assert h3_summary["h3_order_attributed_symbols_preview"] == ["000001.SZ"]
+
+
+def test_trading_plan_offline_eval_derives_h3_order_attribution_from_signal_contract(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+
+    def _fake_run_backtest_via_unified(*_a, config, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.0),
+            portfolio_history=[{"portfolio_value": 100_000.0}],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [0.0], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_default.json",
+        {
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "target_position": 0.2,
+                    "h3_formal_apply_contract": {
+                        "status": "applied_held_signal_all_traders",
+                        "mode": "all_held_signals",
+                        "owner": "h3_independent_override",
+                    },
+                }
+            ],
+            "trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy"}]},
+            "diagnostics": {
+                "executable_orders": {
+                    "summary": {"reason_code": "buy_only", "order_count": 1},
+                    "buy_order_count": 1,
+                    "sell_order_count": 0,
+                }
+            },
+        },
+    )
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["default"],
+        horizons=[1],
+        write=False,
+        index_symbol=None,
+    )
+
+    diag = report["inputs"]["plan_diagnostics_window_end"]["by_trader"]["default"]["diagnostics"]
+    assert diag["executable_orders"]["h3_formal_apply_contract_order_count"] == 1
+    assert diag["h3_order_attribution_summary"]["h3_order_attributed_count"] == 1
+
+
+def test_trading_plan_offline_eval_keeps_order_change_attribution_summary(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+
+    def _fake_run_backtest_via_unified(*_a, config, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.0),
+            portfolio_history=[{"portfolio_value": 100_000.0}],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [0.0], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_trend.json",
+        {
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "target_position": 0.2,
+                    "h3_formal_apply_contract": {
+                        "status": "applied_held_signal_all_traders",
+                        "mode": "all_held_signals",
+                        "owner": "h3_independent_override",
+                    },
+                }
+            ],
+            "trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy"}]},
+            "trade_gate": {
+                "trade_enabled": True,
+                "decision": "PASS",
+                "reason": "gate_v0 emits decision facts only (no behavior change)",
+                "gate_version_id": "gate_v0",
+                "evidence": {
+                    "as_of_date": "2026-01-02",
+                    "trader_type": "trend",
+                    "selected_count": 1,
+                },
+            },
+            "diagnostics": {
+                "executable_orders": {
+                    "summary": {"reason_code": "buy_only", "order_count": 1},
+                    "buy_order_count": 1,
+                    "sell_order_count": 0,
+                },
+                "position_sizing_preview": {
+                    "status": "success",
+                    "reason": None,
+                    "as_of_date": "2026-01-02",
+                    "lookback_days": 30,
+                    "min_return_obs": 20,
+                    "symbol_count": 1,
+                    "start_date": "2026-01-01",
+                    "end_date": "2026-01-02",
+                    "missing_count": 0,
+                    "insufficient_count": 0,
+                    "covered_count": 1,
+                    "annualization": {"status": "success", "count": 252, "source": "calendar"},
+                },
+                "team_seat_budget": {
+                    "status": "ok",
+                    "reason": None,
+                    "budget_version": "team_seat_budget_v1",
+                    "mode": "preview",
+                    "apply_mode_effective": "shadow",
+                    "seats": {
+                        "trend": {
+                            "status": "active",
+                            "constraints_applied": [],
+                            "performance_evidence": {"status": "ok", "available_horizons": [20, 60], "horizons": {}},
+                        }
+                    },
+                    "global_budget": {},
+                    "performance_evidence": {"status": "ok", "window_end": "2026-01-02", "by_trader": {"trend": {"status": "ok"}}},
+                    "evidence_source_summary": {},
+                    "change_reason_summary": {},
+                },
+            },
+        },
+    )
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["trend"],
+        horizons=[1],
+        write=False,
+        index_symbol=None,
+    )
+
+    diag = report["inputs"]["plan_diagnostics_window_end"]["by_trader"]["trend"]["diagnostics"]
+    summary = diag["order_change_attribution_summary"]
+    assert summary["facts_only"] is True
+    assert summary["source"] == "orders_and_diagnostics_facts_only"
+    assert summary["h3_order_attribution_summary"]["h3_order_attributed_count"] == 1
+    assert summary["position_sizing_preview_summary"]["status"] == "success"
+    assert summary["trade_gate_summary"]["gate_version_id"] == "gate_v0"
+    assert summary["team_seat_budget_summary"]["status"] == "ok"
+
+
 def test_trading_plan_offline_eval_defaults_include_default_team(monkeypatch, tmp_path: Path) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 

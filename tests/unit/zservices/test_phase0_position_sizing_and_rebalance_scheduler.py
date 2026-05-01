@@ -922,6 +922,92 @@ def test_position_sizing_learning_intent_successor_enforce_uses_candidate_target
     assert "reward" in row["protected_fields_unchanged"]
 
 
+def test_position_sizing_learning_intent_successor_can_chain_bayes_kelly_overlay() -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.15,
+            "trader_intended_target_position": 0.15,
+            "policy_entry_score": 0.9,
+            "confidence": 0.9,
+            "trader_weights": {"trend": 1.0},
+            "reward": 1.23,
+            "observation": {"kept": True},
+            "action_space": ["hold", "buy"],
+            "training_label": "rl_label_kept",
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.17,
+                    "local_urgency_before_rebalance_scheduler": 0.64,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        }
+    }
+    calibration = {
+        "inputs": {
+            "bucket_edges": [0.0, 1.0],
+            "window_end_latest": "2026-03-02",
+            "max_age_days": 21,
+        },
+        "results": {
+            "default": {
+                "60": {
+                    "buckets": [
+                        {
+                            "bucket_id": "[0.00,1.00]",
+                            "n_samples": 999,
+                            "expected_net_return_mean": 0.05,
+                            "expected_net_return_p10": 0.03,
+                            "expected_net_return_p90": 0.20,
+                        }
+                    ]
+                }
+            }
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+    posterior = {
+        "inputs": {"max_age_days": 21},
+        "governed": {
+            "window_end_latest": "2026-03-02",
+            "posteriors": {"trend": {"60": {"edge": {"lcb": 0.06}}}},
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.40),
+        signals=signals,
+        vol_evidence={"status": "success", "annualized_volatility_by_symbol": {"AAA": 0.30}},
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+        calibration_evidence=calibration,
+        posterior_evidence=posterior,
+    )
+
+    assert diag["mode_effective"] == "learning_intent_successor_v1"
+    assert diag["cap_method"] == "learning_intent_successor_target_v1+bayes_kelly_optional"
+    assert diag["bayes_kelly_overlay"]["mode_effective"] == "bayes_kelly"
+    assert abs(out["AAA"]["learning_intent_pre_bayes_target_position"] - 0.17) < 1e-9
+    assert abs(out["AAA"]["target_position"] - 0.1785) < 1e-9
+    assert out["AAA"]["position_sizing_behavior_chain"] == "learning_intent_successor_v1_then_bayes_kelly_optional"
+    assert out["AAA"]["reward"] == signals["AAA"]["reward"]
+    assert out["AAA"]["observation"] == signals["AAA"]["observation"]
+    assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
+    assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
+    row = diag["per_symbol"]["AAA"]
+    assert row["bayes_kelly_overlay"]["posterior_scale"] == 1.05
+
+
 def test_position_sizing_learning_intent_successor_guard_blocks_large_target_delta() -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
@@ -1159,6 +1245,45 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
     assert "training_manifest_path" in independent_sample["allowed_sources_used"]
     assert independent_sample["forbidden_sources_used"] == []
     assert independent_sample["forbidden_sources_present"] == []
+    assert independent_sample["trader_style_profile_applied"] is False
+
+
+def test_learning_intent_independent_producer_applies_trader_style_profile() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        build_learning_intent_independent_producer_shadow_sample,
+    )
+
+    outputs_by_trader = {}
+    for trader_type in ["stable", "trend", "opportunistic", "explorer"]:
+        sample = build_learning_intent_independent_producer_shadow_sample(
+            source={
+                "owner_trader": trader_type,
+                "seat_id": trader_type,
+                "trader_type": trader_type,
+                "technical_feature_snapshot": {"trend_strength_0_1": 0.64},
+                "portfolio_context_seat_state_snapshot_readonly": {"current_position": 0.10},
+                "pre_rl_prediction_context": {"model_target_position": 0.16},
+            }
+        )
+        assert sample["candidate_sample_complete"] is True
+        assert sample["trader_style_profile_applied"] is True
+        assert sample["trader_style_profile"]["trader_type"] == trader_type
+        assert sample["trader_style_profile_source"] == "owner_trader"
+        assert sample["forbidden_sources_used"] == []
+        outputs_by_trader[trader_type] = sample["candidate_outputs"]
+
+    assert outputs_by_trader["stable"]["local_intended_target_position_before_position_sizing"] == 0.144
+    assert outputs_by_trader["stable"]["local_urgency_before_rebalance_scheduler"] == 0.544
+    assert outputs_by_trader["trend"]["local_intended_target_position_before_position_sizing"] == 0.168
+    assert outputs_by_trader["trend"]["local_urgency_before_rebalance_scheduler"] == 0.672
+    assert outputs_by_trader["opportunistic"]["local_intended_target_position_before_position_sizing"] == 0.184
+    assert outputs_by_trader["opportunistic"]["local_urgency_before_rebalance_scheduler"] == 0.704
+    assert outputs_by_trader["explorer"]["local_intended_target_position_before_position_sizing"] == 0.128
+    assert outputs_by_trader["explorer"]["local_urgency_before_rebalance_scheduler"] == 0.576
+    assert all(
+        outputs["local_action_intent_before_h3_team_gate_orders"] == "increase"
+        for outputs in outputs_by_trader.values()
+    )
 
 
 def test_rebalance_scheduler_not_team_plan_is_disabled() -> None:

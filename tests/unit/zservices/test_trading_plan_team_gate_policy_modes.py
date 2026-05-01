@@ -538,3 +538,47 @@ def test_market_env_weight_policy_apply_noops_when_policy_is_stale(tmp_path, mon
     assert str(me.get("mode") or "") == "apply"
     assert str(me.get("status") or "") in {"skipped", "ok"}
     assert bool(me.get("freshness_ok") is False)
+
+
+def test_market_env_weight_policy_producer_writes_quality_metadata(tmp_path, monkeypatch) -> None:
+    from zservices.trading import market_env_trader_weight_calibration_service as svc
+
+    hist = tmp_path / "hist"
+    payload = _make_offline_eval_payload(
+        window_end="2026-02-14",
+        results={
+            "stable__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.10, max_drawdown=-0.05)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.05)}},
+                "universe_drop_ratio": 0.0,
+            },
+            "trend__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.02, max_drawdown=-0.05)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.05)}},
+                "universe_drop_ratio": 0.0,
+            },
+        },
+    )
+    _write_json(hist / "2026-02-14_unit_trading_plan_offline_eval.json", payload)
+    monkeypatch.setattr(
+        svc,
+        "_get_market_env_key_for_date",
+        lambda as_of_date: ("TREND_UP", {"status": "success", "environment": "TREND_UP"}),
+    )
+
+    out = svc.generate_market_env_trader_weight_policy_report(
+        offline_eval_history_dir=str(hist),
+        trader_types=["stable", "trend"],
+        horizons=[60],
+        write=False,
+    )
+
+    quality = out["quality"]
+    assert quality["status"] == "ok"
+    assert quality["source_type"] == "governed_safe_offline_eval_history"
+    assert quality["window_end_latest"] == "2026-02-14"
+    assert quality["sample_count_total"] == 2
+    assert quality["sample_count_by_environment"] == {"TREND_UP": 2}
+    assert quality["sample_count_by_trader"] == {"stable": 1, "trend": 1}
+    assert quality["all_expected_traders_have_samples"] is True
+    assert quality["producer_contract"] == "market_env_trader_weight_policy_quality_v1"

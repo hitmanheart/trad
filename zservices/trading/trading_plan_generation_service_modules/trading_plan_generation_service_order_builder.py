@@ -930,6 +930,16 @@ def _build_executable_orders_from_signals(
             seat_id = str(signal_meta.get("seat_id") or "").strip()
             policy_scope = str(signal_meta.get("policy_scope") or "").strip()
             override_reason = str(signal_meta.get("override_reason") or "").strip()
+            h3_formal_apply_contract = (
+                signal_meta.get("h3_formal_apply_contract")
+                if isinstance(signal_meta.get("h3_formal_apply_contract"), dict)
+                else {}
+            )
+            h3_held_main_decision = (
+                signal_meta.get("h3_held_main_decision")
+                if isinstance(signal_meta.get("h3_held_main_decision"), dict)
+                else {}
+            )
             order_row = {
                 "symbol": sym,
                 "action": action,
@@ -949,6 +959,25 @@ def _build_executable_orders_from_signals(
                 order_row["policy_scope"] = str(policy_scope or "seat")
             if override_reason:
                 order_row["override_reason"] = str(override_reason)
+            if h3_formal_apply_contract:
+                order_row["h3_formal_apply_contract"] = dict(h3_formal_apply_contract)
+                order_row["h3_formal_apply_contract_status"] = str(
+                    h3_formal_apply_contract.get("status") or ""
+                )
+                order_row["h3_formal_apply_contract_mode"] = str(
+                    h3_formal_apply_contract.get("mode") or ""
+                )
+                order_row["h3_formal_apply_contract_owner"] = str(
+                    h3_formal_apply_contract.get("owner") or ""
+                )
+            if h3_held_main_decision:
+                order_row["h3_held_main_decision"] = dict(h3_held_main_decision)
+                order_row["h3_held_main_decision_owner"] = str(
+                    h3_held_main_decision.get("owner") or ""
+                )
+                order_row["h3_held_main_decision_mode"] = str(
+                    h3_held_main_decision.get("mode") or ""
+                )
             orders.append(order_row)
         except Exception:
             continue
@@ -968,6 +997,9 @@ def _build_executable_orders_from_signals(
         diag["gross_turnover_value_total"] = float(buy_value_total + sell_value_total)
         diag["transaction_cost_estimate_total"] = float(tc_total)
         diag["net_cash_flow_estimate"] = float(sell_value_total - buy_value_total - tc_total)
+        diag["h3_formal_apply_contract_order_count"] = int(
+            sum(1 for o in orders if isinstance(o, dict) and isinstance(o.get("h3_formal_apply_contract"), dict))
+        )
     except Exception:
         pass
     if seat_budget_diag:
