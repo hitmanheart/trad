@@ -138,7 +138,8 @@ def test_phaseC_signal_contract_accepts_formal_seat_action_modes() -> None:
                         "has_position": True,
                     },
                     "reasoning": "held_keep_minimal",
-                    "trader_intended_target_position": 0.08,
+                    "local_intended_target_position_before_position_sizing": 0.08,
+                    "local_intended_target_position_before_position_sizing": 0.08,
                     "training_run_id": "rl_explorer_shadow_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_explorer_shadow_001/manifest.json",
                 },
@@ -259,7 +260,7 @@ def test_phaseC_signal_contract_rejects_missing_formal_seat_mode_payload_fields(
                         "has_position": True,
                     },
                     "reasoning": "held_keep_minimal",
-                    "trader_intended_target_position": 0.05,
+                    "local_intended_target_position_before_position_sizing": 0.05,
                     "training_run_id": "rl_stable_shadow_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_001/manifest.json",
                 },
@@ -281,7 +282,7 @@ def test_phaseC_signal_contract_rejects_missing_formal_seat_mode_payload_fields(
                         "has_position": True,
                     },
                     "reasoning": "held_reduce_minimal",
-                    "trader_intended_target_position": 0.03,
+                    "local_intended_target_position_before_position_sizing": 0.03,
                     "training_run_id": "rl_stable_shadow_002",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_002/manifest.json",
                 },
@@ -303,7 +304,7 @@ def test_phaseC_signal_contract_rejects_missing_formal_seat_mode_payload_fields(
                         "has_position": True,
                     },
                     "reasoning": "held_exit_minimal",
-                    "trader_intended_target_position": 0.0,
+                    "local_intended_target_position_before_position_sizing": 0.0,
                     "training_run_id": "rl_stable_shadow_003",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_003/manifest.json",
                 },
@@ -325,7 +326,7 @@ def test_phaseC_signal_contract_rejects_missing_formal_seat_mode_payload_fields(
                         "has_position": False,
                     },
                     "reasoning": "held_keep_minimal",
-                    "trader_intended_target_position": 0.04,
+                    "local_intended_target_position_before_position_sizing": 0.04,
                     "training_run_id": "rl_stable_shadow_004",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_004/manifest.json",
                 },
@@ -347,7 +348,7 @@ def test_phaseC_signal_contract_rejects_missing_formal_seat_mode_payload_fields(
                         "has_position": True,
                     },
                     "reasoning": "held_keep_minimal",
-                    "trader_intended_target_position": 0.02,
+                    "local_intended_target_position_before_position_sizing": 0.02,
                     "training_run_id": "rl_stable_shadow_005",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_005/manifest.json",
                 },
@@ -360,14 +361,11 @@ def test_phaseC_signal_contract_rejects_missing_formal_seat_mode_payload_fields(
     assert "signals_missing:approved_buying_power:1" in issues
     assert "signals_missing:current_symbol_position:2" in issues
     assert "signals_missing:local_intended_target_position_before_position_sizing:2" in issues
-    assert "signals_missing:trader_intended_target_position:2" in issues
     assert "signals_invalid:current_symbol_position:3" in issues
     assert "signals_missing:reasoning:3" in issues
     assert "signals_missing:local_intended_target_position_before_position_sizing:3" in issues
-    assert "signals_missing:trader_intended_target_position:3" in issues
     assert "signals_missing:reasoning:4" in issues
     assert "signals_missing:local_intended_target_position_before_position_sizing:4" in issues
-    assert "signals_missing:trader_intended_target_position:4" in issues
     assert "signals_current_symbol_position_missing:seat_id:4" in issues
     assert "signals_current_symbol_position_missing:shares_total:4" in issues
     assert "signals_current_symbol_position_missing:sellable_shares:4" in issues
@@ -410,7 +408,7 @@ def test_phaseC_signal_contract_rejects_invalid_current_symbol_position_numeric_
                         "has_position": True,
                     },
                     "reasoning": "held_keep_minimal",
-                    "trader_intended_target_position": 0.02,
+                    "local_intended_target_position_before_position_sizing": 0.02,
                     "training_run_id": "rl_stable_shadow_006",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_006/manifest.json",
                 },
@@ -432,7 +430,7 @@ def test_phaseC_signal_contract_rejects_invalid_current_symbol_position_numeric_
                         "has_position": True,
                     },
                     "reasoning": "held_keep_minimal",
-                    "trader_intended_target_position": 0.02,
+                    "local_intended_target_position_before_position_sizing": 0.02,
                     "training_run_id": "rl_stable_shadow_007",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_007/manifest.json",
                 },
@@ -454,7 +452,7 @@ def test_phaseC_signal_contract_rejects_invalid_current_symbol_position_numeric_
                         "has_position": "yes",
                     },
                     "reasoning": "held_keep_minimal",
-                    "trader_intended_target_position": 0.02,
+                    "local_intended_target_position_before_position_sizing": 0.02,
                     "training_run_id": "rl_stable_shadow_008",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_008/manifest.json",
                 },
@@ -497,8 +495,8 @@ def test_phaseA_rl_signal_contract_accepts_complete_incumbent_fields() -> None:
                     "seat_budget_ok": True,
                     "current_position": 0.02,
                     "delta_target_position": 0.08,
-                    "urgency": 0.86,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.86,
+                    "local_urgency_source": "learning_intent_successor_v1",
                     "decision_source": "trader_rl_incumbent_serving",
                     "training_run_id": "rl_stable_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
@@ -549,7 +547,6 @@ def test_phaseA_rl_signal_contract_accepts_learning_intent_successor_replacement
                     "local_urgency_before_rebalance_scheduler": 0.86,
                     "local_action_intent_before_h3_team_gate_orders": "increase",
                     "learning_intent_behavior_source": "learning_intent_successor_v1",
-                    "legacy_learning_intent_fields_source": "learning_intent_independent_producer_shadow_v1",
                     "decision_source": "trader_rl_incumbent_serving",
                     "training_run_id": "rl_stable_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
@@ -601,8 +598,7 @@ def test_phaseA_rl_signal_contract_rejects_missing_minimal_incumbent_fields() ->
     assert "signals_missing:policy_entry_score_source:0" in issues
     assert "signals_missing:current_position:0" in issues
     assert "signals_missing:local_urgency_before_rebalance_scheduler:0" in issues
-    assert "signals_missing:urgency:0" in issues
-    assert "signals_missing:urgency_source:0" in issues
+    assert "signals_missing:local_urgency_source:0" in issues
     assert "signals_missing:rl_manifest_path:0" in issues
     assert "signals_invalid:rl_signature_summary:0" in issues
     assert "signals_missing:budget_block_reason:0" in issues
@@ -636,7 +632,7 @@ def test_phaseC_signal_contract_rejects_current_symbol_position_symbol_mismatch(
                         "has_position": True,
                     },
                     "reasoning": "held_keep_minimal",
-                    "trader_intended_target_position": 0.05,
+                    "local_intended_target_position_before_position_sizing": 0.05,
                     "training_run_id": "rl_stable_shadow_009",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_009/manifest.json",
                 }

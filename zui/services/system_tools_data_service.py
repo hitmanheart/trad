@@ -783,10 +783,8 @@ def _learning_intent_source_label_minimal(row: dict[str, Any] | None) -> str:
     payload = row if isinstance(row, dict) else {}
     source = (
         payload.get("learning_intent_behavior_source")
-        or payload.get("legacy_learning_intent_fields_source")
-        or payload.get("trader_intended_target_position_source")
-        or payload.get("target_position_source")
-        or payload.get("urgency_source")
+        or payload.get("local_intended_target_position_source")
+        or payload.get("local_urgency_source")
     )
     return str(source or "未知").strip() or "未知"
 
@@ -904,11 +902,24 @@ def _build_production_replay_compare_payload(
             else "未知"
         )
         target_position = (
-            representative.get("trader_intended_target_position")
-            if isinstance(representative, dict) and representative.get("trader_intended_target_position") is not None
-            else representative.get("target_position")
+            representative.get("local_intended_target_position_before_position_sizing")
+            if isinstance(representative, dict)
+            and representative.get("local_intended_target_position_before_position_sizing") is not None
+            else None
+        )
+        urgency_value = (
+            representative.get("local_urgency_before_rebalance_scheduler")
             if isinstance(representative, dict)
             else None
+        )
+        urgency_source = (
+            str(
+                representative.get("local_urgency_source")
+                or representative.get("learning_intent_behavior_source")
+                or ""
+            ).strip()
+            if isinstance(representative, dict)
+            else ""
         )
         exec_diag = candidate.get("execution_diagnostics") if isinstance(candidate.get("execution_diagnostics"), dict) else {}
         cash_utilization = exec_diag.get("cash_utilization") if isinstance(exec_diag.get("cash_utilization"), dict) else {}
@@ -925,7 +936,7 @@ def _build_production_replay_compare_payload(
                 "意图来源": _learning_intent_source_label_minimal(representative),
                 "目标缺口": _fmt_pct_text_or_unknown((representative or {}).get("delta_target_position")),
                 "推进速度": (
-                    f"{_fmt_pct_text_or_unknown((representative or {}).get('urgency'))}｜{str((representative or {}).get('urgency_source') or '未知')}"
+                    f"{_fmt_pct_text_or_unknown(urgency_value)}｜{urgency_source or '未知'}"
                     if isinstance(representative, dict)
                     else "未知"
                 ),

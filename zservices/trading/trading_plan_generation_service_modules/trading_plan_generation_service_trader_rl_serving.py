@@ -53,8 +53,8 @@ def _build_empty_learned_fields_summary() -> dict[str, Any]:
     return {
         "hook_present": False,
         "learning_fields_emitted_symbol_count": 0,
-        "trader_intended_target_position_count": 0,
-        "urgency_count": 0,
+        "local_intended_target_position_before_position_sizing_count": 0,
+        "local_urgency_before_rebalance_scheduler_count": 0,
         "training_reference_count": 0,
         "training_evidence_ready_count": 0,
         "shadow_symbol_count": 0,
@@ -70,7 +70,7 @@ def _clamp01(value: Any) -> float:
 
 def _compute_policy_entry_score(row: dict[str, Any]) -> float:
     confidence = float(_clamp01(row.get("confidence")))
-    urgency = float(_clamp01(row.get("local_urgency_before_rebalance_scheduler", row.get("urgency"))))
+    urgency = float(_clamp01(row.get("local_urgency_before_rebalance_scheduler")))
     action_hint = str(row.get("action_hint") or "").strip().lower()
     selection_component = (
         float(_clamp01(row.get("effective_selection_score")))
@@ -316,8 +316,10 @@ def build_trader_signals_from_rl_serving(
             "local_intended_target_position_source": "rl_incumbent_local_intent_v1",
             "local_intended_target_position_semantic": _LOCAL_INTENT_SEMANTIC,
             "local_intended_target_position_role": _LOCAL_INTENT_ROLE,
-            "local_urgency_before_rebalance_scheduler": float(row.get("urgency") or 0.0),
-            "local_urgency_source": str(row.get("urgency_source") or "") or "rl_target_gap_v1",
+            "local_urgency_before_rebalance_scheduler": float(
+                row.get("local_urgency_before_rebalance_scheduler") or 0.0
+            ),
+            "local_urgency_source": str(row.get("local_urgency_source") or "") or "rl_target_gap_v1",
             "local_action_intent_before_h3_team_gate_orders": str(action_hint),
             "local_action_intent_source": "rl_incumbent_action_hint_v1",
             "learning_intent_behavior_source": "rl_incumbent_local_intent_v1",
@@ -332,7 +334,9 @@ def build_trader_signals_from_rl_serving(
         learning_intent_sample = build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
             signal={
                 "local_intended_target_position_before_position_sizing": float(rl_intended_target_position),
-                "local_urgency_before_rebalance_scheduler": float(row.get("urgency") or 0.0),
+                "local_urgency_before_rebalance_scheduler": float(
+                    row.get("local_urgency_before_rebalance_scheduler") or 0.0
+                ),
                 "local_action_intent_before_h3_team_gate_orders": str(action_hint),
                 "action_hint": str(action_hint),
                 "target_position": float(rl_intended_target_position),
@@ -392,7 +396,6 @@ def build_trader_signals_from_rl_serving(
             if successor_action_intent:
                 signals[sym]["local_action_intent_before_h3_team_gate_orders"] = str(successor_action_intent)
                 signals[sym]["local_action_intent_source"] = "learning_intent_successor_v1"
-            signals[sym]["legacy_learning_intent_fields_source"] = "learning_intent_independent_producer_shadow_v1"
             signals[sym]["learning_intent_behavior_source"] = "learning_intent_successor_v1"
         if row.get("target_position_ratio_raw") is not None:
             signals[sym]["rl_target_position_ratio_raw"] = float(row.get("target_position_ratio_raw") or 0.0)
@@ -507,7 +510,7 @@ def build_trader_signals_from_rl_serving(
                 "release_allowed_now": False,
                 "used_for_behavior": False,
                 "superseded_by": "learning_intent_independent_producer_shadow_v1",
-                "safe_action_now": "use_local_learning_intent_fields_keep_historical_fallback_only",
+                "safe_action_now": "use_local_learning_intent_fields_mark_legacy_readout_unsupported",
                 "protected_fields_unchanged": [
                     "target_position",
                     "action_hint",
@@ -536,7 +539,7 @@ def build_trader_signals_from_rl_serving(
                 "release_scope": "local_learning_intent_fields_for_position_sizing_rebalance_scheduler_h3_candidates",
                 "legacy_field_names_retained_for_consumers": False,
                 "rl_source_stop_allowed_now": True,
-                "safe_action_now": "use_local_learning_intent_fields_keep_historical_fallback_only",
+                "safe_action_now": "use_local_learning_intent_fields_mark_legacy_readout_unsupported",
             },
         }
     )

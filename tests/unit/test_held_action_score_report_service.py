@@ -43,10 +43,10 @@ def test_generate_held_action_score_report_reads_held_snapshots_and_writes_histo
                     "owner_trader": "stable",
                     "seat_action_mode": "active_buy",
                     "confidence": 0.72,
-                    "urgency": 0.63,
+                    "local_urgency_before_rebalance_scheduler": 0.63,
                     "target_position": 0.08,
-                    "trader_intended_target_position": 0.08,
-                    "trader_local_action_intent": "increase",
+                    "local_intended_target_position_before_position_sizing": 0.08,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
                     "learning_intent_successor_candidate_readonly_sample": {
                         "status": "readonly_candidate_sample_not_released",
                         "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
@@ -291,7 +291,7 @@ def test_generate_held_action_score_report_falls_back_to_signal_level_held_metri
                     "owner_trader": "trend",
                     "seat_action_mode": "held_exit",
                     "confidence": 0.42,
-                    "urgency": 0.49,
+                    "local_urgency_before_rebalance_scheduler": 0.49,
                     "current_position": 0.0885,
                     "sellable_shares": 100.0,
                     "locked_shares_today": 0.0,
@@ -516,7 +516,7 @@ def test_generate_held_action_score_report_marks_strong_formal_exit_semantic_con
                     "owner_trader": "trend",
                     "seat_action_mode": "held_exit",
                     "confidence": 0.42,
-                    "urgency": 0.49,
+                    "local_urgency_before_rebalance_scheduler": 0.49,
                     "current_position": 0.0885,
                     "sellable_shares": 100.0,
                     "locked_shares_today": 0.0,
@@ -526,7 +526,7 @@ def test_generate_held_action_score_report_marks_strong_formal_exit_semantic_con
                     "signal_action": "sell",
                     "target_position": 0.0,
                     "delta_target_position": -0.0885,
-                    "trader_intended_target_position": 0.0,
+                    "local_intended_target_position_before_position_sizing": 0.0,
                     "reasoning": "rl_incumbent_target(slot=0,delta=-0.0885)",
                 }
             ]
@@ -609,7 +609,7 @@ def test_generate_held_action_score_report_bridges_explorer_strong_reduce_to_red
                     "owner_trader": "explorer",
                     "seat_action_mode": "held_reduce",
                     "confidence": 0.41,
-                    "urgency": 0.35,
+                    "local_urgency_before_rebalance_scheduler": 0.35,
                     "current_position": 0.54,
                     "sellable_shares": 200.0,
                     "locked_shares_today": 0.0,
@@ -618,7 +618,7 @@ def test_generate_held_action_score_report_bridges_explorer_strong_reduce_to_red
                     "deployable_cash": 1000.0,
                     "signal_action": "reduce",
                     "target_position": 0.32,
-                    "trader_intended_target_position": 0.32,
+                    "local_intended_target_position_before_position_sizing": 0.32,
                     "reasoning": "rl_incumbent_target(slot=1,delta=-0.2200)",
                 }
             ]

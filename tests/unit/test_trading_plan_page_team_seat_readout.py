@@ -352,13 +352,12 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_p
                     "owner_trader": "stable",
                     "seat_id": "stable",
                     "target_position": 0.10,
-                    "trader_intended_target_position": 0.12,
+                    "local_intended_target_position_before_position_sizing": 0.12,
                     "current_position": 0.02,
                     "delta_target_position": 0.10,
-                    "urgency": 0.88,
-                    "urgency_source": "learning_intent_successor_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.88,
+                    "local_urgency_source": "learning_intent_successor_v1",
                     "learning_intent_behavior_source": "learning_intent_successor_v1",
-                    "legacy_learning_intent_fields_source": "learning_intent_independent_producer_shadow_v1",
                     "seat_budget_ok": False,
                     "budget_block_reason": "approved_buying_power_exhausted+deployable_cash_exhausted",
                     "seat_action_mode": "blocked",
@@ -885,7 +884,7 @@ def test_build_explicit_sell_readout_summarizes_owner_reason_and_execution() -> 
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000001.SZ": {
-                        "urgency_source": "explicit_sell_bypass",
+                        "local_urgency_source": "explicit_sell_bypass",
                     }
                 }
             },
@@ -936,7 +935,7 @@ def test_build_explicit_sell_readout_marks_missing_order_with_human_reason() -> 
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000002.SZ": {
-                        "urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_fallback",
                     }
                 }
             },
@@ -974,7 +973,7 @@ def test_build_explicit_sell_readout_marks_missing_price_with_human_reason() -> 
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000003.SZ": {
-                        "urgency_source": "explicit_sell_bypass",
+                        "local_urgency_source": "explicit_sell_bypass",
                     }
                 }
             },
@@ -1010,7 +1009,7 @@ def test_build_explicit_sell_readout_marks_locked_position_with_human_reason() -
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000004.SZ": {
-                        "urgency_source": "explicit_sell_bypass",
+                        "local_urgency_source": "explicit_sell_bypass",
                     }
                 }
             },
@@ -1032,6 +1031,7 @@ def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
             "symbol": "000005.SZ",
             "signal_action": "reduce",
             "target_position": 0.03,
+            "local_intended_target_position_before_position_sizing": 0.03,
             "owner_trader": "stable",
             "seat_id": "stable",
             "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
@@ -1049,7 +1049,7 @@ def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000005.SZ": {
-                        "urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_fallback",
                         "current_position": 0.08,
                         "final_target_position": 0.03,
                         "scheduled_target_today": 0.05,
@@ -1092,6 +1092,7 @@ def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
             "symbol": "000006.SZ",
             "signal_action": "reduce",
             "target_position": 0.03,
+            "local_intended_target_position_before_position_sizing": 0.03,
             "owner_trader": "trend",
             "seat_id": "trend",
             "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
@@ -1108,7 +1109,7 @@ def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000006.SZ": {
-                        "urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_fallback",
                         "current_position": 0.08,
                         "final_target_position": 0.03,
                         "scheduled_target_today": 0.05,
@@ -1446,14 +1447,14 @@ def test_build_single_trader_seat_state_action_readout_surfaces_active_buy() -> 
     assert "保留现金均值=10.0%" in str(out.get("summary_line") or "")
 
 
-def test_build_reduce_readout_prefers_trader_intended_target_position_over_final_target() -> None:
+def test_build_reduce_readout_prefers_local_intended_target_position_over_legacy_and_final_target() -> None:
     signals = [
         {
             "symbol": "000007.SZ",
             "signal_action": "reduce",
             "target_position": 0.05,
-            "trader_intended_target_position": 0.03,
-            "legacy_learning_intent_fields_source": "learning_intent_independent_producer_shadow_v1",
+            "local_intended_target_position_before_position_sizing": 0.03,
+            "local_intended_target_position_source": "learning_intent_successor_v1",
             "owner_trader": "trend",
             "seat_id": "trend",
             "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
@@ -1465,7 +1466,7 @@ def test_build_reduce_readout_prefers_trader_intended_target_position_over_final
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000007.SZ": {
-                        "urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_fallback",
                         "current_position": 0.08,
                         "final_target_position": 0.05,
                         "scheduled_target_today": 0.06,
@@ -1480,7 +1481,33 @@ def test_build_reduce_readout_prefers_trader_intended_target_position_over_final
     assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；目标=000007.SZ→3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
     assert rows[0]["目标仓位"] == "3.0%"
-    assert rows[0]["目标来源"] == "learning_intent_independent_producer_shadow_v1"
+    assert rows[0]["目标来源"] == "learning_intent_successor_v1"
+
+
+def test_build_reduce_readout_does_not_fallback_to_legacy_learning_intent() -> None:
+    signals = [
+        {
+            "symbol": "000007.SZ",
+            "signal_action": "reduce",
+            "target_position": 0.05,
+            "owner_trader": "trend",
+            "seat_id": "trend",
+            "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "sell_only"},
+            "rebalance_scheduler": {"per_symbol": {"000007.SZ": {}}},
+        }
+    }
+
+    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    assert isinstance(out, dict)
+    assert "目标=000007.SZ" not in str(out.get("summary_line") or "")
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert "目标仓位" not in rows[0]
+    assert "目标来源" not in rows[0]
 
 
 def test_build_signal_top_line_marks_held_add_not_new_buy() -> None:
@@ -1488,7 +1515,7 @@ def test_build_signal_top_line_marks_held_add_not_new_buy() -> None:
         {
             "symbol": "000001.SZ",
             "target_position": 0.05,
-            "trader_intended_target_position": 0.05,
+            "local_intended_target_position_before_position_sizing": 0.05,
             "owner_trader": "stable",
             "seat_id": "stable",
             "seat_action_mode": "active_buy",
@@ -1504,7 +1531,8 @@ def test_build_signal_top_line_surfaces_learning_intent_successor_source() -> No
         {
             "symbol": "000001.SZ",
             "target_position": 0.05,
-            "trader_intended_target_position": 0.06,
+            "local_intended_target_position_before_position_sizing": 0.06,
+            "local_intended_target_position_source": "learning_intent_successor_v1",
             "learning_intent_behavior_source": "learning_intent_successor_v1",
             "owner_trader": "stable",
             "seat_id": "stable",
@@ -1524,7 +1552,7 @@ def test_build_signal_top_line_appends_structured_held_snapshot_brief() -> None:
         {
             "symbol": "000001.SZ",
             "target_position": 0.05,
-            "trader_intended_target_position": 0.05,
+            "local_intended_target_position_before_position_sizing": 0.05,
             "owner_trader": "stable",
             "seat_id": "stable",
             "seat_action_mode": "active_buy",
@@ -1705,7 +1733,7 @@ def test_build_explicit_sell_readout_supports_explorer_owner_and_execution_reado
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000009.SZ": {
-                        "urgency_source": "explicit_sell_bypass",
+                        "local_urgency_source": "explicit_sell_bypass",
                     }
                 }
             },
@@ -1737,6 +1765,7 @@ def test_build_reduce_readout_supports_explorer_owner_and_missing_execution_read
             "symbol": "000010.SZ",
             "signal_action": "reduce",
             "target_position": 0.02,
+            "local_intended_target_position_before_position_sizing": 0.02,
             "owner_trader": "explorer",
             "seat_id": "explorer",
             "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
@@ -1749,7 +1778,7 @@ def test_build_reduce_readout_supports_explorer_owner_and_missing_execution_read
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000010.SZ": {
-                        "urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_fallback",
                         "current_position": 0.08,
                         "final_target_position": 0.02,
                         "scheduled_target_today": 0.05,

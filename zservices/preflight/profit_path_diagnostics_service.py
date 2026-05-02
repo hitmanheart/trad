@@ -116,15 +116,6 @@ def _resolve_intended_target_for_diagnostics(signal: dict[str, Any]) -> tuple[fl
             or "learning_intent_successor_candidate_outputs"
         ).strip()
         return candidate, source
-    legacy = _f(signal.get("trader_intended_target_position"))
-    if legacy is not None:
-        source = str(
-            signal.get("trader_intended_target_position_source")
-            or signal.get("legacy_learning_intent_fields_source")
-            or signal.get("learning_intent_behavior_source")
-            or "legacy_trader_intended_target_position_compat"
-        ).strip()
-        return legacy, source
     target = _f(signal.get("target_position"))
     if target is not None:
         return target, "target_position_fallback"
@@ -141,15 +132,6 @@ def _resolve_urgency_for_diagnostics(signal: dict[str, Any]) -> tuple[float | No
             or "learning_intent_successor_candidate_outputs"
         ).strip()
         return candidate, source
-    urgency = _f(signal.get("urgency"))
-    if urgency is not None:
-        source = str(
-            signal.get("urgency_source")
-            or signal.get("legacy_learning_intent_fields_source")
-            or signal.get("learning_intent_behavior_source")
-            or "legacy_urgency_compat"
-        ).strip()
-        return urgency, source
     return None, "missing"
 
 
@@ -524,7 +506,7 @@ def _build_style_authenticity(
         target_values = [value for value, _source in target_pairs]
         urgency_values = [value for value, _source in urgency_pairs]
         intent_source_counts = _count_strings([source for value, source in target_pairs if value is not None])
-        urgency_source_counts = _count_strings([source for value, source in urgency_pairs if value is not None])
+        local_urgency_source_counts = _count_strings([source for value, source in urgency_pairs if value is not None])
         raw_strength_values = [_f(item.get("raw_strength")) for item in signals if isinstance(item, dict)]
         symbols = {
             str(item.get("symbol") or "")
@@ -549,7 +531,7 @@ def _build_style_authenticity(
                 "avg_target_position": _mean(target_values),
                 "avg_urgency": _mean(urgency_values),
                 "trader_intent_source_counts": dict(intent_source_counts),
-                "urgency_source_counts": dict(urgency_source_counts),
+                "local_urgency_source_counts": dict(local_urgency_source_counts),
                 "learning_intent_successor_source_count": int(
                     intent_source_counts.get("learning_intent_successor_candidate_outputs", 0)
                     + intent_source_counts.get("learning_intent_successor_v1", 0)
@@ -757,9 +739,8 @@ def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, A
                 "current_position": current_position,
                 "local_intended_target_position_before_position_sizing": intended,
                 "local_intended_target_position_source": str(intended_source),
-                "legacy_learning_intent_fallback_policy": "local_fields_primary_legacy_fields_history_fallback",
+                "legacy_learning_intent_fallback_policy": "local_fields_required_legacy_fields_unsupported",
                 "learning_intent_behavior_source": str(item.get("learning_intent_behavior_source") or ""),
-                "legacy_learning_intent_fields_source": str(item.get("legacy_learning_intent_fields_source") or ""),
                 "final_target_position": final_target,
                 "desired_delta_position": desired_delta,
                 "scheduled_target_today": scheduled_today,
@@ -771,7 +752,7 @@ def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, A
                 else None,
                 "execution_gap": "missing_execution_fact",
                 "target_position_source": str(diag.get("target_position_source") or ""),
-                "urgency_source": str(diag.get("urgency_source") or ""),
+                "local_urgency_source": str(diag.get("local_urgency_source") or ""),
             }
         )
     by_trader: dict[str, dict[str, Any]] = {}

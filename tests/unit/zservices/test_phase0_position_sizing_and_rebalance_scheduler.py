@@ -79,9 +79,9 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
     signals = {
         "AAA": {
             "target_position": 0.10,
-            "trader_intended_target_position": 0.20,
-            "urgency": 0.8,
-            "trader_local_action_intent": "increase",
+            "local_intended_target_position_before_position_sizing": 0.20,
+            "local_urgency_before_rebalance_scheduler": 0.8,
+            "local_action_intent_before_h3_team_gate_orders": "increase",
             "learning_intent_successor_candidate_readonly_sample": {
                 "status": "readonly_candidate_sample_not_released",
                 "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
@@ -121,9 +121,12 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
     )
 
     assert abs(float(out["AAA"]["target_position"]) - 0.10) < 1e-9
-    assert out["AAA"]["trader_intended_target_position"] == signals["AAA"]["trader_intended_target_position"]
-    assert out["AAA"]["urgency"] == signals["AAA"]["urgency"]
-    assert out["AAA"]["trader_local_action_intent"] == signals["AAA"]["trader_local_action_intent"]
+    assert out["AAA"]["local_intended_target_position_before_position_sizing"] == signals["AAA"]["local_intended_target_position_before_position_sizing"]
+    assert out["AAA"]["local_urgency_before_rebalance_scheduler"] == signals["AAA"]["local_urgency_before_rebalance_scheduler"]
+    assert out["AAA"]["local_action_intent_before_h3_team_gate_orders"] == signals["AAA"]["local_action_intent_before_h3_team_gate_orders"]
+    assert "trader_intended_target_position" not in out["AAA"]
+    assert "urgency" not in out["AAA"]
+    assert "trader_local_action_intent" not in out["AAA"]
     assert out["AAA"]["reward"] == signals["AAA"]["reward"]
     assert out["AAA"]["observation"] == signals["AAA"]["observation"]
     assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
@@ -446,7 +449,7 @@ def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> Non
     assert diag["status"] == "success"
     assert diag["apply_mode_effective"] == "enforce"
     assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
-    assert diag["per_symbol"]["AAA"]["urgency_source"] == "static_urgency_v1_fallback"
+    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "static_urgency_v1_fallback"
     assert diag["per_symbol"]["AAA"]["policy_entry_fallback_read_source"] == "confidence"
     assert diag["per_symbol"]["AAA"]["strength_explanation_contract"]["consumer"] == (
         "rebalance_scheduler_policy_entry_fallback"
@@ -480,7 +483,7 @@ def test_rebalance_scheduler_enforce_bypasses_fraction_for_explicit_sell() -> No
     assert abs(out["BBB"]["target_position"] - 0.0) < 1e-12
     assert diag["status"] == "success"
     assert diag["apply_mode_effective"] == "enforce"
-    assert str(diag["per_symbol"]["BBB"]["urgency_source"] or "") == "explicit_sell_bypass"
+    assert str(diag["per_symbol"]["BBB"]["local_urgency_source"] or "") == "explicit_sell_bypass"
     assert abs(float(diag["per_symbol"]["BBB"]["scheduled_target_today"]) - 0.0) < 1e-12
 
 
@@ -533,8 +536,8 @@ def test_trading_plan_contract_requires_training_reference_when_learning_fields_
                 {
                     "symbol": "AAA",
                     "target_position": 0.10,
-                    "trader_intended_target_position": 0.20,
-                    "urgency": 0.8,
+                    "local_intended_target_position_before_position_sizing": 0.20,
+                    "local_urgency_before_rebalance_scheduler": 0.8,
                 }
             ],
         }
@@ -559,8 +562,8 @@ def test_trading_plan_contract_accepts_learning_fields_with_training_evidence() 
                 {
                     "symbol": "AAA",
                     "target_position": 0.10,
-                    "trader_intended_target_position": 0.20,
-                    "urgency": 0.8,
+                    "local_intended_target_position_before_position_sizing": 0.20,
+                    "local_urgency_before_rebalance_scheduler": 0.8,
                     "training_run_id": "rl_stable_shadow_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_001/manifest.json",
                     "training_evidence": {
@@ -597,8 +600,8 @@ def test_trading_plan_contract_accepts_phase25_and_learned_fields_team_summaries
                         "stable": {
                             "hook_present": True,
                             "learning_fields_emitted_symbol_count": 1,
-                            "trader_intended_target_position_count": 1,
-                            "urgency_count": 1,
+                            "local_intended_target_position_before_position_sizing_count": 1,
+                            "local_urgency_before_rebalance_scheduler_count": 1,
                             "training_reference_count": 1,
                             "training_evidence_ready_count": 1,
                             "shadow_symbol_count": 1,
@@ -795,8 +798,8 @@ def test_rebalance_scheduler_dispatcher_learned_mode_fails_closed_without_fields
     assert diag["status"] == "degraded"
     assert diag["mode_effective"] == "static_urgency_v1"
     assert diag["apply_mode_effective"] == "shadow"
-    assert "missing_trader_intended_target_position" in diag["degradation_events"]
-    assert "missing_learned_urgency" in diag["degradation_events"]
+    assert "missing_local_intended_target_position_before_position_sizing" in diag["degradation_events"]
+    assert "missing_local_urgency_before_rebalance_scheduler" in diag["degradation_events"]
 
 
 def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_ready() -> None:
@@ -807,8 +810,9 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
     signals = {
         "AAA": {
             "target_position": 0.10,
-            "trader_intended_target_position": 0.20,
-            "urgency": 0.8,
+            "local_intended_target_position_before_position_sizing": 0.20,
+            "local_urgency_before_rebalance_scheduler": 0.8,
+            "local_action_intent_before_h3_team_gate_orders": "buy",
             "policy_entry_score": 0.1,
             "team_score": 1.0,
             "learning_intent_successor_candidate_readonly_sample": {
@@ -847,8 +851,8 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
     assert diag["status"] == "success"
     assert diag["mode_effective"] == "learned_urgency_v1"
     assert diag["apply_mode_effective"] == "enforce"
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "legacy_learned_trader_intent_fallback"
-    assert diag["per_symbol"]["AAA"]["urgency_source"] == "learned_urgency_v1"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "local_intended_target_position_before_position_sizing"
+    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "local_urgency_before_rebalance_scheduler"
     candidate_trace = diag["per_symbol"]["AAA"]["learning_intent_successor_candidate_readonly_trace"]
     assert candidate_trace["status"] == "readable_not_released"
     assert candidate_trace["consumer"] == "rebalance_scheduler"
@@ -887,8 +891,9 @@ def test_position_sizing_learning_intent_successor_enforce_uses_candidate_target
     signals = {
         "AAA": {
             "target_position": 0.20,
-            "trader_intended_target_position": 0.20,
-            "trader_local_action_intent": "increase",
+            "local_intended_target_position_before_position_sizing": 0.20,
+            "local_urgency_before_rebalance_scheduler": 0.8,
+            "local_action_intent_before_h3_team_gate_orders": "increase",
             "team_score": 1.0,
             "learning_intent_independent_producer_shadow_sample": {
                 "status": "independent_producer_shadow_sample_not_released",
@@ -940,7 +945,7 @@ def test_position_sizing_learning_intent_successor_allows_five_pct_target_delta(
     signals = {
         "AAA": {
             "target_position": 0.20,
-            "trader_intended_target_position": 0.20,
+            "local_intended_target_position_before_position_sizing": 0.20,
             "reward": {"kept": True},
             "observation": {"kept": True},
             "action_space": ["hold", "buy"],
@@ -987,7 +992,7 @@ def test_position_sizing_learning_intent_successor_can_chain_bayes_kelly_overlay
     signals = {
         "AAA": {
             "target_position": 0.15,
-            "trader_intended_target_position": 0.15,
+            "local_intended_target_position_before_position_sizing": 0.15,
             "policy_entry_score": 0.9,
             "confidence": 0.9,
             "trader_weights": {"trend": 1.0},
@@ -1073,7 +1078,7 @@ def test_position_sizing_learning_intent_successor_guard_blocks_large_target_del
     signals = {
         "AAA": {
             "target_position": 0.20,
-            "trader_intended_target_position": 0.20,
+            "local_intended_target_position_before_position_sizing": 0.20,
             "team_score": 1.0,
             "learning_intent_independent_producer_shadow_sample": {
                 "status": "independent_producer_shadow_sample_not_released",
@@ -1116,8 +1121,8 @@ def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_ur
     signals = {
         "AAA": {
             "target_position": 0.16,
-            "trader_intended_target_position": 0.16,
-            "urgency": 0.8,
+            "local_intended_target_position_before_position_sizing": 0.16,
+            "local_urgency_before_rebalance_scheduler": 0.8,
             "policy_entry_score": 0.1,
             "team_score": 1.0,
             "learning_intent_independent_producer_shadow_sample": {
@@ -1146,7 +1151,7 @@ def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_ur
     assert diag["status"] == "success"
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "enforce"
-    assert diag["per_symbol"]["AAA"]["urgency_source"] == "learning_intent_successor_v1"
+    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
     assert diag["per_symbol"]["AAA"]["target_position_source"] == "learning_intent_successor_v1"
     assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.16) < 1e-9
     assert abs(out["AAA"]["target_position"] - 0.0512) < 1e-9
@@ -1165,8 +1170,8 @@ def test_rebalance_scheduler_learning_intent_successor_respects_position_sizing_
     signals = {
         "AAA": {
             "target_position": 0.20,
-            "trader_intended_target_position": 0.20,
-            "urgency": 0.8,
+            "local_intended_target_position_before_position_sizing": 0.20,
+            "local_urgency_before_rebalance_scheduler": 0.8,
             "team_score": 1.0,
             "learning_intent_governed_apply_allowed": False,
             "learning_intent_governed_apply_guard_status": "blocked",
@@ -1208,18 +1213,18 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
     contract = build_rebalance_scheduler_intent_adapter_candidate_contract()
 
     assert contract["contract_id"] == "rebalance_scheduler_intent_adapter_candidate_v1"
-    assert contract["status"] == "candidate_contract_not_released"
-    assert contract["release_allowed_now"] is False
-    assert contract["current_owner_remains"] == "rl_incumbent_basket_serving_learning_layer"
+    assert contract["status"] == "superseded_by_learning_intent_independent_producer_shadow_v1"
+    assert contract["release_allowed_now"] is True
+    assert contract["current_owner_remains"] == "learning_intent_independent_producer_shadow_v1"
     independent_gap = contract["independent_producer_gap_review"]
-    assert independent_gap["status"] == "blocked_no_independent_non_rl_producer"
-    assert independent_gap["candidate_is_independent_producer"] is False
-    assert independent_gap["current_candidate_source"] == "derived_from_rl_current_intent_fields"
+    assert independent_gap["status"] == "independent_producer_available_behavior_source_released"
+    assert independent_gap["candidate_is_independent_producer"] is True
+    assert independent_gap["current_candidate_source"] == "pre_rl_prediction_context_without_current_rl_intent_fields"
     assert independent_gap["release_decision"] == (
-        "do_not_release_successor_until_non_rl_pre_downstream_intent_producer_exists"
+        "release_behavior_source_for_position_sizing_and_rebalance_scheduler_use_local_fields_stop_legacy_fallback"
     )
     source_plan = contract["minimal_independent_producer_source_plan"]
-    assert source_plan["status"] == "shadow_sample_implemented_diagnostics_only_not_released"
+    assert source_plan["status"] == "behavior_source_successor_released_for_position_sizing_and_rebalance_scheduler"
     assert source_plan["recommended_source"] == (
         "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only"
     )
@@ -1227,9 +1232,9 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
     assert "training_manifest_path" in source_plan["allowed_inputs"]
     assert "trader_intended_target_position" in source_plan["forbidden_inputs"]
     assert "orders" in source_plan["forbidden_inputs"]
-    assert source_plan["release_allowed_now"] is False
-    assert "trader_intended_target_position" in contract["candidate_may_consume_current_fields"]
-    assert "trader_intended_target_position" in contract["candidate_must_not_replace_fields_now"]
+    assert source_plan["release_allowed_now"] is True
+    assert "local_intended_target_position_before_position_sizing" in contract["candidate_may_consume_current_fields"]
+    assert "trader_intended_target_position" in contract["legacy_fields_unsupported_for_formal_readout"]
     assert "position_sizing_final_target_position" in contract["forbidden_replacement_sources"]
     assert "scheduled_target_today" in contract["forbidden_replacement_sources"]
     assert "reward" in contract["protected_fields_unchanged_until_separate_signout"]
@@ -1256,9 +1261,9 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
 
     sample = build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
         signal={
-            "trader_intended_target_position": 0.18,
-            "urgency": 0.72,
-            "trader_local_action_intent": "increase",
+            "local_intended_target_position_before_position_sizing": 0.18,
+            "local_urgency_before_rebalance_scheduler": 0.72,
+            "local_action_intent_before_h3_team_gate_orders": "increase",
             "target_position": 0.21,
             "policy_entry_score": 0.91,
             "scheduled_target_today": 0.20,
@@ -1269,15 +1274,17 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
             "training_label": "kept",
         }
     )
-    assert sample["status"] == "readonly_candidate_sample_not_released"
-    assert sample["release_allowed_now"] is False
+    assert sample["status"] == "local_learning_intent_sample_readout"
+    assert sample["release_allowed_now"] is True
     assert sample["candidate_sample_complete"] is True
     outputs = sample["candidate_outputs"]
     assert outputs["local_intended_target_position_before_position_sizing"] == 0.18
     assert outputs["local_urgency_before_rebalance_scheduler"] == 0.72
     assert outputs["local_action_intent_before_h3_team_gate_orders"] == "increase"
-    assert "trader_intended_target_position" in sample["source_fields_used"]
-    assert "urgency" in sample["source_fields_used"]
+    assert "local_intended_target_position_before_position_sizing" in sample["source_fields_used"]
+    assert "local_urgency_before_rebalance_scheduler" in sample["source_fields_used"]
+    assert "trader_intended_target_position" not in sample["source_fields_used"]
+    assert "urgency" not in sample["source_fields_used"]
     assert "policy_entry_score" in sample["forbidden_sources_not_used"]
     assert "scheduled_target_today" in sample["forbidden_sources_not_used"]
     assert "reward" in sample["protected_fields_unchanged"]
@@ -1364,7 +1371,7 @@ def test_rebalance_scheduler_not_team_plan_is_disabled() -> None:
     assert diag["reason"] == "not_team_plan_signals"
 
 
-def test_rebalance_scheduler_learned_mode_reduce_signal_with_intended_target_only_keeps_intent_diagnostic() -> None:
+def test_rebalance_scheduler_learned_mode_reduce_signal_without_local_intent_degrades() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         apply_rebalance_scheduler,
     )
@@ -1372,7 +1379,6 @@ def test_rebalance_scheduler_learned_mode_reduce_signal_with_intended_target_onl
     signals = {
         "AAA": {
             "target_position": 0.03,
-            "trader_intended_target_position": 0.03,
             "signal_action": "reduce",
             "policy_entry_score": 0.6,
             "team_score": 1.0,
@@ -1391,14 +1397,14 @@ def test_rebalance_scheduler_learned_mode_reduce_signal_with_intended_target_onl
     assert diag["status"] == "degraded"
     assert diag["mode_effective"] == "static_urgency_v1"
     assert diag["apply_mode_effective"] == "shadow"
-    assert "missing_learned_urgency" in diag["degradation_events"]
-    assert "missing_trader_intended_target_position" not in diag["degradation_events"]
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "legacy_learned_trader_intent_fallback"
-    assert abs(float(diag["per_symbol"]["AAA"].get("legacy_trader_intended_target_position") or 0.0) - 0.03) < 1e-9
-    assert abs(float(diag["per_symbol"]["AAA"]["intended_delta_position"] or 0.0) + 0.07) < 1e-9
+    assert "missing_local_urgency_before_rebalance_scheduler" in diag["degradation_events"]
+    assert "missing_local_intended_target_position_before_position_sizing" in diag["degradation_events"]
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
+    assert "legacy_trader_intended_target_position" not in diag["per_symbol"]["AAA"]
+    assert diag["per_symbol"]["AAA"]["intended_delta_position"] is None
 
 
-def test_rebalance_scheduler_learned_mode_sell_to_zero_with_intended_target_only_keeps_intent_diagnostic() -> None:
+def test_rebalance_scheduler_learned_mode_sell_to_zero_without_local_intent_degrades() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         apply_rebalance_scheduler,
     )
@@ -1406,7 +1412,6 @@ def test_rebalance_scheduler_learned_mode_sell_to_zero_with_intended_target_only
     signals = {
         "AAA": {
             "target_position": 0.0,
-            "trader_intended_target_position": 0.0,
             "signal_action": "sell",
             "policy_entry_score": 0.9,
             "team_score": 1.0,
@@ -1425,8 +1430,8 @@ def test_rebalance_scheduler_learned_mode_sell_to_zero_with_intended_target_only
     assert diag["status"] == "degraded"
     assert diag["mode_effective"] == "static_urgency_v1"
     assert diag["apply_mode_effective"] == "shadow"
-    assert "missing_learned_urgency" in diag["degradation_events"]
-    assert "missing_trader_intended_target_position" not in diag["degradation_events"]
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "legacy_learned_trader_intent_fallback"
-    assert float(diag["per_symbol"]["AAA"].get("legacy_trader_intended_target_position") or 0.0) == 0.0
-    assert abs(float(diag["per_symbol"]["AAA"]["intended_delta_position"] or 0.0) + 0.10) < 1e-9
+    assert "missing_local_urgency_before_rebalance_scheduler" in diag["degradation_events"]
+    assert "missing_local_intended_target_position_before_position_sizing" in diag["degradation_events"]
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
+    assert "legacy_trader_intended_target_position" not in diag["per_symbol"]["AAA"]
+    assert diag["per_symbol"]["AAA"]["intended_delta_position"] is None

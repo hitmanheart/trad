@@ -80,8 +80,8 @@ def test_team_plan_uses_paper_active_trading_policy_override(tmp_path: Path, mon
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.8,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.8,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "rl_incumbent_target(slot=0,delta=0.0500)",
                 }
             ],

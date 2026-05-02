@@ -49,7 +49,7 @@ def test_generate_learning_fields_reads_latest_ready_explorer_shadow(tmp_path, m
             "mode": "shadow",
             "trader_type": "explorer",
             "run_id": "rl_explorer_old",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.22, "urgency": 0.31}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.22, "local_urgency_before_rebalance_scheduler": 0.31}},
         },
     )
 
@@ -72,7 +72,7 @@ def test_generate_learning_fields_reads_latest_ready_explorer_shadow(tmp_path, m
             "mode": "shadow",
             "trader_type": "explorer",
             "run_id": "rl_explorer_new",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.37, "urgency": 0.58}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.37, "local_urgency_before_rebalance_scheduler": 0.58}},
         },
     )
 
@@ -112,7 +112,7 @@ def test_generate_learning_fields_skips_blocked_or_mismatched_explorer_runs(tmp_
             "mode": "shadow",
             "trader_type": "explorer",
             "run_id": "rl_explorer_blocked",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.88, "urgency": 0.99}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.88, "local_urgency_before_rebalance_scheduler": 0.99}},
         },
     )
     _write_json(
@@ -132,7 +132,7 @@ def test_generate_learning_fields_skips_blocked_or_mismatched_explorer_runs(tmp_
             "mode": "shadow",
             "trader_type": "trend",
             "run_id": "rl_explorer_mismatch",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.66, "urgency": 0.77}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.66, "local_urgency_before_rebalance_scheduler": 0.77}},
         },
     )
 

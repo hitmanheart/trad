@@ -314,7 +314,7 @@ def test_held_position_traders_emit_shared_core_contract(
     assert str(pos.get("seat_id") or "") == str(expected_pos.get("seat_id") or "")
     assert bool(pos.get("has_position")) is True
 
-    intended = out.get("trader_intended_target_position")
+    intended = out.get("local_intended_target_position_before_position_sizing")
     assert intended is not None
     intended_value = float(intended)
     if expected_action == "buy":

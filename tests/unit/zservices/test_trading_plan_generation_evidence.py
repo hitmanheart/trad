@@ -336,8 +336,9 @@ def _test_signal_row(
         "has_position": bool(position),
         "reasoning": reasoning,
         "decision_source": "test_fake_rl_serving",
-        "trader_intended_target_position": float(target_position),
-        "urgency": 0.7,
+        "local_intended_target_position_before_position_sizing": float(target_position),
+        "local_urgency_before_rebalance_scheduler": 0.7,
+        "local_action_intent_before_h3_team_gate_orders": str(signal_action),
         "training_run_id": "test_fake_rl_serving_run",
         "training_manifest_path": "runtime_data/test_fake_rl_serving_manifest.json",
         "held_reasoning_snapshot": held_snapshot,
@@ -875,7 +876,8 @@ def _install_held_add_flag_fake_builder(
         return {
             str(symbol): {
                 "target_position": target_position,
-                "trader_intended_target_position": target_position,
+                "local_intended_target_position_before_position_sizing": target_position,
+                "local_action_intent_before_h3_team_gate_orders": action,
                 "action": action,
                 "signal_action": action,
                 "seat_action_mode": seat_action_mode,
@@ -1290,8 +1292,8 @@ def test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative(tmp_pa
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.8,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.8,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "rl_incumbent_target(slot=0,delta=0.0600)",
                 }
             ],
@@ -1654,7 +1656,8 @@ def test_held_action_same_direction_assist_only_adds_auxiliary_field(tmp_path, m
         "signal_action": "sell",
         "target_position": 0.0,
         "target_pct": 0.0,
-        "trader_intended_target_position": 0.0,
+        "local_intended_target_position_before_position_sizing": 0.0,
+        "local_action_intent_before_h3_team_gate_orders": "exit",
         "action_hint": "sell",
         "projection": {"next_action": "sell"},
         "seat_action_mode": "held_exit",
@@ -1692,7 +1695,8 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
         "signal_action": "sell",
         "target_position": 0.0,
         "target_pct": 0.0,
-        "trader_intended_target_position": 0.0,
+        "local_intended_target_position_before_position_sizing": 0.0,
+        "local_action_intent_before_h3_team_gate_orders": "exit",
         "action_hint": "sell",
         "projection": {"next_action": "sell"},
         "seat_action_mode": "held_exit",
@@ -1781,7 +1785,8 @@ def test_h3_behavior_delta_dry_run_records_candidate_without_formal_behavior_del
         "signal_action": "hold",
         "target_position": 0.5,
         "target_pct": 0.5,
-        "trader_intended_target_position": 0.5,
+        "local_intended_target_position_before_position_sizing": 0.5,
+        "local_action_intent_before_h3_team_gate_orders": "hold",
         "action_hint": "hold",
         "projection": {"next_action": "hold"},
         "seat_action_mode": "held_keep",
@@ -1851,7 +1856,8 @@ def test_h3_single_stable_signal_formal_apply_mode_applies_one_candidate_with_co
         "signal_action": "hold",
         "target_position": 0.5,
         "target_pct": 0.5,
-        "trader_intended_target_position": 0.5,
+        "local_intended_target_position_before_position_sizing": 0.5,
+        "local_action_intent_before_h3_team_gate_orders": "hold",
         "action_hint": "hold",
         "projection": {"next_action": "hold"},
         "seat_action_mode": "held_keep",
@@ -2072,7 +2078,7 @@ def test_h3_auto_candidate_does_not_fallback_to_legacy_learning_intent_field(
         "signal_action": "hold",
         "target_position": 0.5,
         "target_pct": 0.5,
-        "trader_intended_target_position": 0.2,
+        "local_intended_target_position_before_position_sizing": 0.2,
         "action_hint": "hold",
         "projection": {"next_action": "hold"},
         "seat_action_mode": "held_keep",
@@ -2535,7 +2541,8 @@ def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp
     row = reduce_rows[0]
     assert str(row.get("symbol") or "") == "000001.SZ"
     assert 0.0 < float(row.get("target_position") or 0.0) < float((200.0 * 11.22) / 10000.0)
-    assert float(row.get("trader_intended_target_position") or 0.0) == float(row.get("target_position") or 0.0)
+    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) == float(row.get("target_position") or 0.0)
+    assert "trader_intended_target_position" not in row
     assert "held_reduce_minimal" in str(row.get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
@@ -2595,7 +2602,8 @@ def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tm
     assert buy_rows
     row = buy_rows[0]
     assert float(row.get("target_position") or 0.0) > 0.0
-    assert float(row.get("trader_intended_target_position") or 0.0) > 0.0
+    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) > 0.0
+    assert "trader_intended_target_position" not in row
     assert str(row.get("seat_action_mode") or "") == "active_buy"
     assert "held_add_minimal" in str(row.get("reasoning") or "")
     signal_snapshot = row.get("held_reasoning_snapshot") if isinstance(row.get("held_reasoning_snapshot"), dict) else {}
@@ -2694,7 +2702,8 @@ def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_
     row = reduce_rows[0]
     assert str(row.get("symbol") or "") == "000001.SZ"
     assert 0.0 < float(row.get("target_position") or 0.0) < float((600.0 * 11.00) / 100000.0)
-    assert abs(float(row.get("trader_intended_target_position") or 0.0) - float(row.get("target_position") or 0.0)) < 1e-9
+    assert abs(float(row.get("local_intended_target_position_before_position_sizing") or 0.0) - float(row.get("target_position") or 0.0)) < 1e-9
+    assert "trader_intended_target_position" not in row
     assert "held_reduce_minimal" in str(row.get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
@@ -2734,7 +2743,8 @@ def test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard(tm
     sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
     assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 1.0) == 0.0
-    assert float(sell_rows[0].get("trader_intended_target_position") if sell_rows[0].get("trader_intended_target_position") is not None else 1.0) == 0.0
+    assert float(sell_rows[0].get("local_intended_target_position_before_position_sizing") if sell_rows[0].get("local_intended_target_position_before_position_sizing") is not None else 1.0) == 0.0
+    assert "trader_intended_target_position" not in sell_rows[0]
     assert "held_exit_minimal" in str(sell_rows[0].get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
@@ -2774,7 +2784,8 @@ def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp
     assert buy_rows
     row = buy_rows[0]
     assert float(row.get("target_position") or 0.0) > 0.0
-    assert float(row.get("trader_intended_target_position") or 0.0) > 0.0
+    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) > 0.0
+    assert "trader_intended_target_position" not in row
     assert str(row.get("seat_action_mode") or "") == "active_buy"
     assert "held_add_minimal" in str(row.get("reasoning") or "")
 
@@ -2851,7 +2862,8 @@ def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term
     row = reduce_rows[0]
     assert str(row.get("symbol") or "") == "000001.SZ"
     assert 0.0 < float(row.get("target_position") or 0.0) < float((600.0 * 11.49) / 100000.0)
-    assert abs(float(row.get("trader_intended_target_position") or 0.0) - float(row.get("target_position") or 0.0)) < 1e-9
+    assert abs(float(row.get("local_intended_target_position_before_position_sizing") or 0.0) - float(row.get("target_position") or 0.0)) < 1e-9
+    assert "trader_intended_target_position" not in row
     assert "held_reduce_minimal" in str(row.get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
@@ -2891,7 +2903,8 @@ def test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_b
     sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
     assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 1.0) == 0.0
-    assert float(sell_rows[0].get("trader_intended_target_position") if sell_rows[0].get("trader_intended_target_position") is not None else 1.0) == 0.0
+    assert float(sell_rows[0].get("local_intended_target_position_before_position_sizing") if sell_rows[0].get("local_intended_target_position_before_position_sizing") is not None else 1.0) == 0.0
+    assert "trader_intended_target_position" not in sell_rows[0]
     assert "held_exit_minimal" in str(sell_rows[0].get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
@@ -2962,7 +2975,8 @@ def test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades(t
     sell_rows = _signal_rows(payload, "reduce")
     assert sell_rows
     assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 0.0) > 0.0
-    assert float(sell_rows[0].get("trader_intended_target_position") if sell_rows[0].get("trader_intended_target_position") is not None else 0.0) > 0.0
+    assert float(sell_rows[0].get("local_intended_target_position_before_position_sizing") if sell_rows[0].get("local_intended_target_position_before_position_sizing") is not None else 0.0) > 0.0
+    assert "trader_intended_target_position" not in sell_rows[0]
     assert "held_reduce_minimal" in str(sell_rows[0].get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")
@@ -2998,7 +3012,8 @@ def test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_do
     sell_rows = _signal_rows(payload, "sell")
     assert sell_rows
     assert float(sell_rows[0].get("target_position") if sell_rows[0].get("target_position") is not None else 1.0) == 0.0
-    assert float(sell_rows[0].get("trader_intended_target_position") if sell_rows[0].get("trader_intended_target_position") is not None else 1.0) == 0.0
+    assert float(sell_rows[0].get("local_intended_target_position_before_position_sizing") if sell_rows[0].get("local_intended_target_position_before_position_sizing") is not None else 1.0) == 0.0
+    assert "trader_intended_target_position" not in sell_rows[0]
     assert "held_exit_minimal" in str(sell_rows[0].get("reasoning") or "")
 
     assert _plan_orders(payload, "sell")

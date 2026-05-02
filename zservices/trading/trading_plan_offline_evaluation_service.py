@@ -291,10 +291,8 @@ def _build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> d
         owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
         target_position = None
         try:
-            if row.get("trader_intended_target_position") is not None:
-                target_position = float(row.get("trader_intended_target_position"))
-            else:
-                target_position = float(row.get("target_position") or 0.0)
+            if row.get("local_intended_target_position_before_position_sizing") is not None:
+                target_position = float(row.get("local_intended_target_position_before_position_sizing"))
         except Exception:
             target_position = None
         if sym:
@@ -362,7 +360,7 @@ def _build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | Non
         if sym:
             sell_signal_symbols.append(sym)
             sched_row = sched_per_symbol.get(sym) if isinstance(sched_per_symbol.get(sym), dict) else {}
-            if str(sched_row.get("urgency_source") or "").strip() == "explicit_sell_bypass":
+            if str(sched_row.get("local_urgency_source") or "").strip() == "explicit_sell_bypass":
                 explicit_sell_bypass_count += 1
         if owner:
             owner_preview.append(owner)

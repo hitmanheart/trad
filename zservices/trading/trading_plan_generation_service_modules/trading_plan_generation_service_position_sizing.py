@@ -113,10 +113,8 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -
     outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
     candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
     candidate_urgency = _try_float(outputs.get("local_urgency_before_rebalance_scheduler"))
-    current_target = _try_float(
-        sig.get("local_intended_target_position_before_position_sizing", sig.get("trader_intended_target_position"))
-    )
-    current_urgency = _try_float(sig.get("local_urgency_before_rebalance_scheduler", sig.get("urgency")))
+    current_target = _try_float(sig.get("local_intended_target_position_before_position_sizing"))
+    current_urgency = _try_float(sig.get("local_urgency_before_rebalance_scheduler"))
     target_delta = (
         float(candidate_target) - float(current_target)
         if candidate_target is not None and current_target is not None

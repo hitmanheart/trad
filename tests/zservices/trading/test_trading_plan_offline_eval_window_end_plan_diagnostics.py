@@ -125,7 +125,13 @@ def test_explicit_sell_summary_does_not_count_reduce_sell_orders() -> None:
     payload = {
         "signals": [
             {"symbol": "000001.SZ", "signal_action": "sell", "target_position": 0.0, "owner_trader": "stable"},
-            {"symbol": "000002.SZ", "signal_action": "reduce", "target_position": 0.03, "owner_trader": "trend"},
+                {
+                    "symbol": "000002.SZ",
+                    "signal_action": "reduce",
+                    "target_position": 0.03,
+                    "local_intended_target_position_before_position_sizing": 0.03,
+                    "owner_trader": "trend",
+                },
         ],
         "trading_plan": {
             "orders": [
@@ -172,10 +178,11 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_reduce_summary(tmp_pat
         "plan_metadata": {"as_of_date": day.isoformat(), "trader_type": "default", "generator_id": "g1"},
         "signals": [
             {
-                "symbol": "000001.SZ",
-                "signal_action": "reduce",
-                "target_position": 0.03,
-                "owner_trader": "stable",
+                    "symbol": "000001.SZ",
+                    "signal_action": "reduce",
+                    "target_position": 0.03,
+                    "local_intended_target_position_before_position_sizing": 0.03,
+                    "owner_trader": "stable",
             }
         ],
         "trading_plan": {
@@ -192,7 +199,7 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_reduce_summary(tmp_pat
                             "current_position": 0.08,
                             "final_target_position": 0.03,
                             "scheduled_target_today": 0.05,
-                            "urgency_source": "static_urgency_v1_fallback",
+                            "local_urgency_source": "static_urgency_v1_fallback",
                         }
                     }
                 },
@@ -259,7 +266,7 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_order_policy_scope_sum
     assert int(((summary.get("override_reason_counts") or {}).get("industry_crowding") or 0)) == 1
 
 
-def test_build_reduce_summary_prefers_trader_intended_target_position_over_final_target() -> None:
+def test_build_reduce_summary_prefers_local_intended_target_position_over_legacy_and_final_target() -> None:
     from zservices.trading.trading_plan_offline_evaluation_service import (
         _build_reduce_summary_from_plan_payload,
     )
@@ -270,7 +277,7 @@ def test_build_reduce_summary_prefers_trader_intended_target_position_over_final
                 "symbol": "000003.SZ",
                 "signal_action": "reduce",
                 "target_position": 0.05,
-                "trader_intended_target_position": 0.03,
+                "local_intended_target_position_before_position_sizing": 0.04,
                 "owner_trader": "stable",
             }
         ],
@@ -289,4 +296,32 @@ def test_build_reduce_summary_prefers_trader_intended_target_position_over_final
 
     reduce_summary = _build_reduce_summary_from_plan_payload(payload)
     assert reduce_summary is not None
-    assert reduce_summary.get("target_positions_preview") == [{"symbol": "000003.SZ", "target_position": 0.03}]
+    assert reduce_summary.get("target_positions_preview") == [{"symbol": "000003.SZ", "target_position": 0.04}]
+
+
+def test_build_reduce_summary_does_not_fallback_to_legacy_learning_intent() -> None:
+    from zservices.trading.trading_plan_offline_evaluation_service import (
+        _build_reduce_summary_from_plan_payload,
+    )
+
+    payload = {
+        "signals": [
+            {
+                "symbol": "000003.SZ",
+                "signal_action": "reduce",
+                "target_position": 0.05,
+                "owner_trader": "stable",
+            }
+        ],
+        "trading_plan": {"orders": []},
+        "diagnostics": {
+            "executable_orders": {
+                "summary": {"reason_code": "sell_only"},
+                "rebalance_scheduler": {"per_symbol": {}},
+            }
+        },
+    }
+
+    reduce_summary = _build_reduce_summary_from_plan_payload(payload)
+    assert reduce_summary is not None
+    assert reduce_summary.get("target_positions_preview") == []

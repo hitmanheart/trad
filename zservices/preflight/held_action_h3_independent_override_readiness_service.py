@@ -1059,11 +1059,15 @@ def _build_minimal_responsibility_handoff_static_contract(payload: dict[str, Any
             "do_not_override_rl_or_existing_adapter_held_mainline"
         ),
         "rl_inputs_removed_or_retained": {
-            "removed_now": [],
-            "retained_now": [
+            "removed_now": [
                 "trader_intended_target_position",
                 "urgency",
                 "trader_local_action_intent",
+            ],
+            "retained_now": [
+                "local_intended_target_position_before_position_sizing",
+                "local_urgency_before_rebalance_scheduler",
+                "local_action_intent_before_h3_team_gate_orders",
                 "held_keep",
                 "held_reduce",
                 "held_exit",
@@ -1071,11 +1075,15 @@ def _build_minimal_responsibility_handoff_static_contract(payload: dict[str, Any
             ],
         },
         "rl_outputs_removed_or_retained": {
-            "removed_now": [],
-            "retained_now": [
+            "removed_now": [
                 "trader_intended_target_position",
                 "urgency",
                 "trader_local_action_intent",
+            ],
+            "retained_now": [
+                "local_intended_target_position_before_position_sizing",
+                "local_urgency_before_rebalance_scheduler",
+                "local_action_intent_before_h3_team_gate_orders",
                 "held_keep",
                 "held_reduce",
                 "held_exit",

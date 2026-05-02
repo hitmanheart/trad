@@ -291,8 +291,10 @@ def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
     assert abs(float(by_symbol["AAA.SZ"]["delta_target_position"]) - 0.03) < 1e-9
     assert bool(by_symbol["AAA.SZ"]["seat_budget_ok"]) is True
     assert str(by_symbol["AAA.SZ"]["seat_action_mode"]) == "active_buy"
-    assert abs(float(by_symbol["AAA.SZ"]["urgency"]) - 0.655) < 1e-9
-    assert str(by_symbol["AAA.SZ"]["urgency_source"]) == "rl_target_gap_v1"
+    assert abs(float(by_symbol["AAA.SZ"]["local_urgency_before_rebalance_scheduler"]) - 0.655) < 1e-9
+    assert str(by_symbol["AAA.SZ"]["local_urgency_source"]) == "rl_target_gap_v1"
+    assert "urgency" not in by_symbol["AAA.SZ"]
+    assert "urgency_source" not in by_symbol["AAA.SZ"]
     assert by_symbol["AAA.SZ"]["budget_block_reason"] is None
     assert by_symbol["BBB.SZ"]["action_hint"] == "buy"
     assert float(by_symbol["BBB.SZ"]["target_position"]) == 0.03
@@ -442,7 +444,7 @@ def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
     assert bool(row["seat_budget_ok"]) is False
     assert str(row["seat_action_mode"]) == "blocked"
     assert str(row["budget_block_reason"]) == "approved_buying_power_exhausted+deployable_cash_exhausted"
-    assert float(row["urgency"]) <= 0.15
+    assert float(row["local_urgency_before_rebalance_scheduler"]) <= 0.15
 
 
 def test_selection_scores_raw_shadow_summary_stays_local_and_attributable(monkeypatch) -> None:
@@ -1030,7 +1032,7 @@ def test_effective_scores_shadow_summary_allows_only_post_processing_differences
         "seat_action_mode",
         "target_position",
         "target_position_ratio_raw",
-        "urgency",
+        "local_urgency_before_rebalance_scheduler",
     }
     for field in stable_fields:
         assert diff_example["baseline"][field] == diff_example["shadow"][field]
@@ -1064,8 +1066,8 @@ def test_effective_scores_rank_based_shadow_summary_uses_ranked_order(monkeypatc
                     "approved_buying_power": 90000.0,
                     "deployable_cash": 90000.0,
                     "confidence": float(effective_scores.get(str(symbol), 0.0)),
-                    "urgency": 0.75,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.75,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "raw_strength": float(effective_scores.get(str(symbol), 0.0)),
                     "effective_selection_score": float(effective_scores.get(str(symbol), 0.0)),
                     "has_position": False,
@@ -1119,8 +1121,8 @@ def test_effective_scores_rank_based_shadow_summary_uses_ranked_order(monkeypatc
                 "approved_buying_power": 90000.0,
                 "deployable_cash": 90000.0,
                 "confidence": 0.6,
-                "urgency": 0.75,
-                "urgency_source": "rl_target_gap_v1",
+                "local_urgency_before_rebalance_scheduler": 0.75,
+                "local_urgency_source": "rl_target_gap_v1",
                 "raw_strength": 0.6,
                 "effective_selection_score": 0.6,
                 "has_position": False,
@@ -1145,8 +1147,8 @@ def test_effective_scores_rank_based_shadow_summary_uses_ranked_order(monkeypatc
                 "approved_buying_power": 90000.0,
                 "deployable_cash": 90000.0,
                 "confidence": 0.4,
-                "urgency": 0.75,
-                "urgency_source": "rl_target_gap_v1",
+                "local_urgency_before_rebalance_scheduler": 0.75,
+                "local_urgency_source": "rl_target_gap_v1",
                 "raw_strength": 0.4,
                 "effective_selection_score": 0.4,
                 "has_position": False,
@@ -1248,8 +1250,8 @@ def test_ranked_symbols_shadow_summary_uses_deterministic_shadow_order(monkeypat
                     "approved_buying_power": 90000.0,
                     "deployable_cash": 90000.0,
                     "confidence": 0.85,
-                    "urgency": 0.75,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.75,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "raw_strength": 0.85,
                     "effective_selection_score": 0.9,
                     "has_position": False,
@@ -1300,8 +1302,8 @@ def test_ranked_symbols_shadow_summary_uses_deterministic_shadow_order(monkeypat
                 "approved_buying_power": 90000.0,
                 "deployable_cash": 90000.0,
                 "confidence": 0.85,
-                "urgency": 0.75,
-                "urgency_source": "rl_target_gap_v1",
+                "local_urgency_before_rebalance_scheduler": 0.75,
+                "local_urgency_source": "rl_target_gap_v1",
                 "raw_strength": 0.85,
                 "effective_selection_score": 0.9,
                 "has_position": False,

@@ -110,10 +110,8 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any], *
     outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
     candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
     candidate_urgency = _try_float(outputs.get("local_urgency_before_rebalance_scheduler"))
-    current_target = _try_float(
-        sig.get("local_intended_target_position_before_position_sizing", sig.get("trader_intended_target_position"))
-    )
-    current_urgency = _try_float(sig.get("local_urgency_before_rebalance_scheduler", sig.get("urgency")))
+    current_target = _try_float(sig.get("local_intended_target_position_before_position_sizing"))
+    current_urgency = _try_float(sig.get("local_urgency_before_rebalance_scheduler"))
     target_delta = (
         float(candidate_target) - float(current_target)
         if candidate_target is not None and current_target is not None
@@ -347,7 +345,7 @@ def _build_scheduled_output(
         current_pos = float(max(0.0, current_pos))
 
         desired_delta_position = float(final_target) - float(current_pos)
-        urgency, urgency_source, extra = urgency_resolver(s=s, sig=dict(sig), current_pos=float(current_pos), final_target=float(final_target))
+        urgency, local_urgency_source, extra = urgency_resolver(s=s, sig=dict(sig), current_pos=float(current_pos), final_target=float(final_target))
         if isinstance(extra, list) and extra:
             degradation_events.extend([str(x) for x in extra if str(x)])
 
@@ -357,7 +355,7 @@ def _build_scheduled_output(
         if explicit_sell_bypass:
             move_frac = 1.0
             urgency = 1.0
-            urgency_source = "explicit_sell_bypass"
+            local_urgency_source = "explicit_sell_bypass"
         scheduled_target = float(current_pos) + float(move_frac) * (float(final_target) - float(current_pos))
 
         if final_target >= current_pos:
@@ -370,9 +368,11 @@ def _build_scheduled_output(
         successor_behavior_enabled = str(sig.get("learning_intent_behavior_source") or "").strip() == "learning_intent_successor_v1"
         successor_outputs = _learning_intent_successor_outputs_from_signal(sig) if successor_behavior_enabled else {}
         successor_target = _try_float(successor_outputs.get("local_intended_target_position_before_position_sizing"))
-        legacy_trader_intended_target_position = _try_float(sig.get("trader_intended_target_position"))
+        local_target = _try_float(sig.get("local_intended_target_position_before_position_sizing"))
         intended_target_for_diag = (
-            float(successor_target) if successor_target is not None else legacy_trader_intended_target_position
+            float(successor_target)
+            if successor_target is not None
+            else (float(local_target) if local_target is not None else None)
         )
         intended_delta_position = (
             float(intended_target_for_diag) - float(current_pos)
@@ -382,22 +382,23 @@ def _build_scheduled_output(
         target_position_source = (
             "learning_intent_successor_v1"
             if successor_target is not None
-            else ("legacy_learned_trader_intent_fallback" if legacy_trader_intended_target_position is not None else "upstream_final_target_position_fallback")
+            else (
+                "local_intended_target_position_before_position_sizing"
+                if local_target is not None
+                else "upstream_final_target_position_fallback"
+            )
         )
 
         per_symbol[s] = {
             "current_position": float(current_pos),
-            "legacy_trader_intended_target_position": float(legacy_trader_intended_target_position)
-            if legacy_trader_intended_target_position is not None
-            else None,
             "learning_intent_successor_target_position": (
                 float(successor_target) if successor_target is not None else None
             ),
             "target_position_source": str(target_position_source),
             "final_target_position": float(final_target),
             "intended_delta_position": float(intended_delta_position) if intended_delta_position is not None else None,
-            "urgency": float(urgency),
-            "urgency_source": str(urgency_source),
+            "local_urgency_before_rebalance_scheduler": float(urgency),
+            "local_urgency_source": str(local_urgency_source),
             "policy_entry_fallback_read_source": _policy_entry_fallback_read_source(
                 sig,
                 desired_delta=float(desired_delta_position),
@@ -414,7 +415,7 @@ def _build_scheduled_output(
             "scheduled_delta_today": float(scheduled_delta),
             "scheduled_target_today": float(scheduled_target),
             "blocked_reasons": [],
-            "notes": str(urgency_source),
+            "notes": str(local_urgency_source),
         }
 
         row = dict(sig)
@@ -538,17 +539,17 @@ def _apply_rebalance_scheduler_learned_urgency_v1(
         nonlocal missing_any
         sig = kw["sig"]
         extra: list[str] = []
-        urgency_raw = _try_float(sig.get("urgency"))
-        intended_raw = _try_float(sig.get("trader_intended_target_position"))
+        urgency_raw = _try_float(sig.get("local_urgency_before_rebalance_scheduler"))
+        intended_raw = _try_float(sig.get("local_intended_target_position_before_position_sizing"))
         if intended_raw is None:
             missing_any = True
-            extra.append("missing_trader_intended_target_position")
+            extra.append("missing_local_intended_target_position_before_position_sizing")
         if urgency_raw is None:
             missing_any = True
-            extra.append("missing_learned_urgency")
+            extra.append("missing_local_urgency_before_rebalance_scheduler")
             u2, src2 = _static_urgency_from_signal(sig, desired_delta=float(kw["final_target"]) - float(kw["current_pos"]))
             return u2, src2, extra
-        return _clip01(float(urgency_raw)), "learned_urgency_v1", extra
+        return _clip01(float(urgency_raw)), "local_urgency_before_rebalance_scheduler", extra
 
     out_signals, extra = _build_scheduled_output(
         signals=dict(signals or {}),
@@ -686,7 +687,6 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
                 row["local_action_intent_source"] = "learning_intent_successor_v1"
             for legacy_field in (
                 "urgency",
-                "urgency_source",
                 "trader_local_action_intent",
                 "trader_local_action_intent_source",
             ):
@@ -743,26 +743,21 @@ def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, A
     """Return the candidate-only contract for a future learning-intent successor."""
     return {
         "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
-        "status": "candidate_contract_not_released",
-        "owner_candidate": "rebalance_scheduler_intent_adapter",
-        "candidate_role": "pre_downstream_local_intent_adapter_candidate_only",
-        "release_allowed_now": False,
-        "current_owner_remains": "rl_incumbent_basket_serving_learning_layer",
+        "status": "superseded_by_learning_intent_independent_producer_shadow_v1",
+        "owner_candidate": "learning_intent_independent_producer_shadow_v1",
+        "candidate_role": "released_pre_downstream_local_intent_producer",
+        "release_allowed_now": True,
+        "current_owner_remains": "learning_intent_independent_producer_shadow_v1",
         "independent_producer_gap_review": {
-            "status": "blocked_no_independent_non_rl_producer",
-            "candidate_is_independent_producer": False,
-            "current_candidate_source": "derived_from_rl_current_intent_fields",
-            "release_decision": "do_not_release_successor_until_non_rl_pre_downstream_intent_producer_exists",
+            "status": "independent_producer_available_behavior_source_released",
+            "candidate_is_independent_producer": True,
+            "current_candidate_source": "pre_rl_prediction_context_without_current_rl_intent_fields",
+            "release_decision": "release_behavior_source_for_position_sizing_and_rebalance_scheduler_use_local_fields_stop_legacy_fallback",
             "minimum_to_unblock": [
-                "produce_local_intended_target_position_without_trader_intended_target_position",
-                "produce_local_urgency_without_urgency",
-                "produce_local_action_intent_without_trader_local_action_intent_or_action_hint",
-                "same_change_consumer_migration_for_position_sizing_rebalance_scheduler_training_and_review",
-                "reward_observation_action_space_training_label_unchanged",
             ],
         },
         "minimal_independent_producer_source_plan": {
-            "status": "shadow_sample_implemented_diagnostics_only_not_released",
+            "status": "behavior_source_successor_released_for_position_sizing_and_rebalance_scheduler",
             "recommended_source": "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only",
             "source_role": "pre_downstream_local_intent_producer_before_position_sizing_rebalance_h3_team_gate_orders",
             "why_this_source": (
@@ -794,16 +789,16 @@ def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, A
                 "local_urgency_before_rebalance_scheduler",
                 "local_action_intent_before_h3_team_gate_orders",
             ],
-            "first_consumer_scope": "diagnostics_only_position_sizing_and_rebalance_scheduler_before_any_behavior_use",
+            "first_consumer_scope": "governed_behavior_position_sizing_and_rebalance_scheduler",
             "shadow_sample_builder": "build_learning_intent_independent_producer_shadow_sample",
-            "release_allowed_now": False,
+            "release_allowed_now": True,
         },
         "candidate_may_consume_current_fields": [
-            "trader_intended_target_position",
-            "urgency",
-            "trader_local_action_intent",
+            "local_intended_target_position_before_position_sizing",
+            "local_urgency_before_rebalance_scheduler",
+            "local_action_intent_before_h3_team_gate_orders",
         ],
-        "candidate_must_not_replace_fields_now": [
+        "legacy_fields_unsupported_for_formal_readout": [
             "trader_intended_target_position",
             "urgency",
             "trader_local_action_intent",
@@ -922,18 +917,16 @@ def build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
 ) -> dict[str, Any]:
     """Build a readonly sample for the candidate learning-intent adapter."""
     row = signal if isinstance(signal, dict) else {}
-    local_target = _try_float(
-        row.get("local_intended_target_position_before_position_sizing", row.get("trader_intended_target_position"))
-    )
-    local_urgency = _try_float(row.get("local_urgency_before_rebalance_scheduler", row.get("urgency")))
-    local_action_intent = row.get("local_action_intent_before_h3_team_gate_orders", row.get("trader_local_action_intent"))
+    local_target = _try_float(row.get("local_intended_target_position_before_position_sizing"))
+    local_urgency = _try_float(row.get("local_urgency_before_rebalance_scheduler"))
+    local_action_intent = row.get("local_action_intent_before_h3_team_gate_orders")
     if local_action_intent is None:
         local_action_intent = row.get("action_hint")
     sample = {
-        "status": "readonly_candidate_sample_not_released",
+        "status": "local_learning_intent_sample_readout",
         "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
-        "release_allowed_now": False,
-        "current_owner_remains": "rl_incumbent_basket_serving_learning_layer",
+        "release_allowed_now": True,
+        "current_owner_remains": "learning_intent_independent_producer_shadow_v1",
         "candidate_outputs": {
             "local_intended_target_position_before_position_sizing": (
                 float(local_target) if local_target is not None else None
@@ -950,13 +943,13 @@ def build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
             for key in [
                 "local_intended_target_position_before_position_sizing"
                 if row.get("local_intended_target_position_before_position_sizing") is not None
-                else "trader_intended_target_position",
+                else "",
                 "local_urgency_before_rebalance_scheduler"
                 if row.get("local_urgency_before_rebalance_scheduler") is not None
-                else "urgency",
+                else "",
                 "local_action_intent_before_h3_team_gate_orders"
                 if row.get("local_action_intent_before_h3_team_gate_orders") is not None
-                else ("trader_local_action_intent" if row.get("trader_local_action_intent") is not None else "action_hint"),
+                else "action_hint",
             ]
             if key in row
         ],

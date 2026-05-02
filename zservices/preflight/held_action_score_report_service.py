@@ -142,7 +142,9 @@ def _derive_formal_action_semantics(*, action_row: dict[str, Any]) -> dict[str, 
     signal_action = str(signal_metrics.get("signal_action") or "").strip().lower()
     target_position = _safe_float(signal_metrics.get("target_position"))
     delta_target_position = _safe_float(signal_metrics.get("delta_target_position"))
-    intended_target_position = _safe_float(signal_metrics.get("trader_intended_target_position"))
+    intended_target_position = _safe_float(
+        signal_metrics.get("local_intended_target_position_before_position_sizing")
+    )
     urgency = _clamp01(action_row.get("urgency_0_1"))
     confidence = _clamp01(action_row.get("confidence_0_1"))
     evidence_codes: list[str] = []
@@ -162,7 +164,7 @@ def _derive_formal_action_semantics(*, action_row: dict[str, Any]) -> dict[str, 
             evidence_codes.append("target_position_zero")
         if intended_target_position is not None and intended_target_position <= 1e-9:
             strength += 0.10
-            evidence_codes.append("trader_intended_target_zero")
+            evidence_codes.append("local_intended_target_zero")
         if delta_target_position is not None and delta_target_position < -0.0025:
             strength += 0.10
             evidence_codes.append("delta_target_negative")
@@ -183,7 +185,7 @@ def _derive_formal_action_semantics(*, action_row: dict[str, Any]) -> dict[str, 
             evidence_codes.append("target_position_positive")
         if intended_target_position is not None and intended_target_position > 1e-9:
             strength += 0.05
-            evidence_codes.append("trader_intended_target_positive")
+            evidence_codes.append("local_intended_target_positive")
         if delta_target_position is not None and delta_target_position < -0.0025:
             strength += 0.10
             evidence_codes.append("delta_target_negative")
@@ -524,7 +526,7 @@ def _build_action_row(
         return None
     action_hint = _action_hint_for(reason_key=reasoning_key, seat_action_mode=seat_action_mode)
     confidence = _clamp01(signal.get("confidence"))
-    urgency = _clamp01(signal.get("urgency"))
+    urgency = _clamp01(signal.get("local_urgency_before_rebalance_scheduler"))
     score_base = float(_SCORE_BY_ACTION_HINT.get(action_hint, _SCORE_BY_ACTION_HINT["unknown"]))
     confidence_for_score = confidence if confidence is not None else urgency
     score = round(float(0.7 * score_base + 0.3 * float(confidence_for_score if confidence_for_score is not None else score_base)), 6)
@@ -656,7 +658,9 @@ def _build_action_row(
             "signal_strength": signal.get("signal_strength"),
             "raw_strength": signal.get("raw_strength"),
             "policy_entry_score": signal.get("policy_entry_score"),
-            "trader_intended_target_position": signal.get("trader_intended_target_position"),
+            "local_intended_target_position_before_position_sizing": signal.get(
+                "local_intended_target_position_before_position_sizing"
+            ),
         },
         "rl_visibility": "readonly_candidate",
         "formal_use_allowed": False,

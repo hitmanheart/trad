@@ -6,8 +6,8 @@
 - 主文件保留稳定入口（thin wrapper），本模块仅被主文件调用/导入。
 
 设计说明（Phase 2.5 Source/Data）：
-- 允许从 trader prediction 可选透传学习字段（`trader_intended_target_position / urgency / training_run_id / training_manifest_path`）；
-- 默认只做 facts-only 透传与训练证据摘要；自 `2026-04-07` 起，若 learning-fields 已 ready 且 symbol 当前已有持仓，允许优先用 `trader_intended_target_position` 决定 `held_add / held_reduce / held_exit` 的目标仓位；
+- 允许从 trader prediction 可选透传学习字段（`local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / training_run_id / training_manifest_path`）；
+- 默认只做 facts-only 透传与训练证据摘要；若 learning-fields 已 ready 且 symbol 当前已有持仓，允许优先用 `local_intended_target_position_before_position_sizing` 决定 `held_add / held_reduce / held_exit` 的目标仓位；
 - 训练证据只读本地 manifest，缺失时必须显式写明 blocked_reasons，避免“看起来像学习字段其实没有证据”。
 """
 
@@ -182,12 +182,12 @@ def _build_held_learning_fields_override(
         "style_metrics": {
             "current_position_ratio": float(current_ratio),
             "intended_target_position": float(intended),
-            "urgency": (float(urgency) if urgency is not None else None),
+            "local_urgency_before_rebalance_scheduler": (float(urgency) if urgency is not None else None),
         },
         "metric_sequence": [
             ("current_position_ratio", float(current_ratio), ".4f"),
             ("intended_target_position", float(intended), ".4f"),
-            ("urgency", float(urgency or 0.0), ".4f"),
+            ("local_urgency_before_rebalance_scheduler", float(urgency or 0.0), ".4f"),
         ],
         "sellable_shares": float(symbol_position.get("sellable_shares") or 0.0),
         "locked_shares_today": float(symbol_position.get("locked_shares_today") or 0.0),
@@ -1161,8 +1161,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
         return {
             "hook_present": False,
             "learning_fields_emitted_symbol_count": 0,
-            "trader_intended_target_position_count": 0,
-            "urgency_count": 0,
+            "local_intended_target_position_before_position_sizing_count": 0,
+            "local_urgency_before_rebalance_scheduler_count": 0,
             "training_reference_count": 0,
             "training_evidence_ready_count": 0,
             "shadow_symbol_count": 0,

@@ -39,7 +39,7 @@ def test_generate_learning_fields_reads_latest_ready_shadow_artifact(tmp_path, m
             "mode": "shadow",
             "trader_type": "stable",
             "run_id": "rl_stable_old",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.21, "urgency": 0.35}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.21, "local_urgency_before_rebalance_scheduler": 0.35}},
         },
     )
 
@@ -61,7 +61,7 @@ def test_generate_learning_fields_reads_latest_ready_shadow_artifact(tmp_path, m
             "mode": "shadow",
             "trader_type": "stable",
             "run_id": "rl_stable_new",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.34, "urgency": 0.62}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.34, "local_urgency_before_rebalance_scheduler": 0.62}},
         },
     )
 
@@ -104,7 +104,7 @@ def test_generate_learning_fields_skips_runs_without_gates(tmp_path, monkeypatch
             "mode": "shadow",
             "trader_type": "stable",
             "run_id": "rl_stable_blocked",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.88, "urgency": 0.99}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.88, "local_urgency_before_rebalance_scheduler": 0.99}},
         },
     )
 

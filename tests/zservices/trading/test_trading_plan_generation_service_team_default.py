@@ -278,8 +278,8 @@ def test_aggregate_team_learned_fields_summary_rolls_up_learning_counts() -> Non
                 "learned_fields_summary": {
                     "hook_present": True,
                     "learning_fields_emitted_symbol_count": 2,
-                    "trader_intended_target_position_count": 2,
-                    "urgency_count": 2,
+                    "local_intended_target_position_before_position_sizing_count": 2,
+                    "local_urgency_before_rebalance_scheduler_count": 2,
                     "training_reference_count": 2,
                     "training_evidence_ready_count": 1,
                     "shadow_symbol_count": 2,
@@ -319,8 +319,8 @@ def test_aggregate_team_learned_fields_summary_rolls_up_learning_counts() -> Non
                 "learned_fields_summary": {
                     "hook_present": True,
                     "learning_fields_emitted_symbol_count": 1,
-                    "trader_intended_target_position_count": 1,
-                    "urgency_count": 1,
+                    "local_intended_target_position_before_position_sizing_count": 1,
+                    "local_urgency_before_rebalance_scheduler_count": 1,
                     "training_reference_count": 1,
                     "training_evidence_ready_count": 1,
                     "shadow_symbol_count": 1,
@@ -362,8 +362,8 @@ def test_aggregate_team_learned_fields_summary_rolls_up_learning_counts() -> Non
     assert int(out.get("traders_total") or 0) == 2
     assert int(out.get("traders_with_hook") or 0) == 2
     assert int(out.get("traders_with_learning_fields_emitted") or 0) == 2
-    assert int(out.get("trader_intended_target_position_count_total") or 0) == 3
-    assert int(out.get("urgency_count_total") or 0) == 3
+    assert int(out.get("local_intended_target_position_before_position_sizing_count_total") or 0) == 3
+    assert int(out.get("local_urgency_before_rebalance_scheduler_count_total") or 0) == 3
     assert int(out.get("training_reference_count_total") or 0) == 3
     assert int(out.get("training_evidence_ready_count_total") or 0) == 2
     assert int(out.get("shadow_symbol_count_total") or 0) == 3
@@ -388,8 +388,8 @@ def test_aggregate_team_learned_fields_summary_rolls_up_learning_counts() -> Non
     assert str(out.get("dominant_compare_baseline_run_id") or "") == "rl_stable_baseline_001"
 
     by_trader = out.get("by_trader") if isinstance(out.get("by_trader"), dict) else {}
-    assert int(((by_trader.get("stable") or {}).get("trader_intended_target_position_count") or 0)) == 2
-    assert int(((by_trader.get("trend") or {}).get("urgency_count") or 0)) == 1
+    assert int(((by_trader.get("stable") or {}).get("local_intended_target_position_before_position_sizing_count") or 0)) == 2
+    assert int(((by_trader.get("trend") or {}).get("local_urgency_before_rebalance_scheduler_count") or 0)) == 1
     assert int(((by_trader.get("stable") or {}).get("technical_feature_snapshot_count") or 0)) == 2
     assert int(((by_trader.get("stable") or {}).get("sector_feature_snapshot_count") or 0)) == 1
     assert int(((by_trader.get("stable") or {}).get("sector_feature_snapshot_missing_count") or 0)) == 1
@@ -438,8 +438,8 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
             "deployable_cash": 90000.0,
             "current_position": 0.02,
             "delta_target_position": 0.08,
-            "urgency": 0.88,
-            "urgency_source": "rl_target_gap_v1",
+            "local_urgency_before_rebalance_scheduler": 0.88,
+            "local_urgency_source": "rl_target_gap_v1",
             "decision_source": "trader_rl_incumbent_serving",
             "training_run_id": "rl_stable_001",
             "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
@@ -468,8 +468,8 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
             "deployable_cash": 60000.0,
             "current_position": 0.00,
             "delta_target_position": 0.08,
-            "urgency": 0.84,
-            "urgency_source": "rl_target_gap_v1",
+            "local_urgency_before_rebalance_scheduler": 0.84,
+            "local_urgency_source": "rl_target_gap_v1",
             "decision_source": "trader_rl_incumbent_serving",
             "training_run_id": "rl_trend_001",
             "training_manifest_path": "runtime_data/training_runs/rl_trend_001/manifest.json",
@@ -544,7 +544,7 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
     assert str(signals["AAA.SZ"].get("rl_manifest_path") or "") == "runtime_data/training_runs/rl_stable_001/manifest.json"
     assert str(signals["AAA.SZ"].get("seat_action_mode") or "") == "active_buy"
     assert bool(signals["AAA.SZ"].get("seat_budget_ok")) is True
-    assert abs(float(signals["AAA.SZ"].get("urgency") or 0.0) - 0.88) < 1e-9
+    assert abs(float(signals["AAA.SZ"].get("local_urgency_before_rebalance_scheduler") or 0.0) - 0.88) < 1e-9
     assert abs(float(signals["AAA.SZ"].get("current_position") or 0.0) - 0.02) < 1e-9
     assert abs(float(signals["AAA.SZ"].get("delta_target_position") or 0.0) - 0.08) < 1e-9
     assert str(((signals["AAA.SZ"].get("rl_signature_summary") or {}).get("feature_set_id")) or "") == "d1_feature_v9"
@@ -752,10 +752,10 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
                         "deployable_cash": 80000.0,
                         "current_position": 0.0,
                         "delta_target_position": 0.10,
-                        "urgency": 0.90,
-                        "urgency_source": "rl_target_gap_v1",
+                        "local_urgency_before_rebalance_scheduler": 0.90,
+                        "local_urgency_source": "rl_target_gap_v1",
                         "decision_source": "trader_rl_incumbent_serving",
-                        "trader_intended_target_position": 0.10,
+                        "local_intended_target_position_before_position_sizing": 0.10,
                         "training_run_id": "rl_stable_001",
                         "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
                         "rl_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
@@ -772,8 +772,8 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
                     "learned_fields_summary": {
                         "hook_present": False,
                         "learning_fields_emitted_symbol_count": 0,
-                        "trader_intended_target_position_count": 0,
-                        "urgency_count": 0,
+                        "local_intended_target_position_before_position_sizing_count": 0,
+                        "local_urgency_before_rebalance_scheduler_count": 0,
                         "training_reference_count": 0,
                         "training_evidence_ready_count": 0,
                         "shadow_symbol_count": 0,
@@ -809,10 +809,10 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
                     "deployable_cash": 90000.0,
                     "current_position": 0.0,
                     "delta_target_position": 0.08,
-                    "urgency": 0.86,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.86,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "decision_source": "trader_rl_incumbent_serving",
-                    "trader_intended_target_position": 0.08,
+                    "local_intended_target_position_before_position_sizing": 0.08,
                     "training_run_id": "rl_trend_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_trend_001/manifest.json",
                     "rl_manifest_path": "runtime_data/training_runs/rl_trend_001/manifest.json",
@@ -829,8 +829,8 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
                 "learned_fields_summary": {
                     "hook_present": False,
                     "learning_fields_emitted_symbol_count": 0,
-                    "trader_intended_target_position_count": 0,
-                    "urgency_count": 0,
+                    "local_intended_target_position_before_position_sizing_count": 0,
+                    "local_urgency_before_rebalance_scheduler_count": 0,
                     "training_reference_count": 0,
                     "training_evidence_ready_count": 0,
                     "shadow_symbol_count": 0,
@@ -894,7 +894,7 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     first_signal = dict(signals[0])
     assert str(first_signal.get("seat_action_mode") or "") == "active_buy"
     assert bool(first_signal.get("seat_budget_ok")) is True
-    assert float(first_signal.get("urgency") or 0.0) > 0.0
+    assert float(first_signal.get("local_urgency_before_rebalance_scheduler") or 0.0) > 0.0
     assert str(first_signal.get("rl_manifest_path") or "").endswith("manifest.json")
 
     pt = diag.get("per_trader") if isinstance(diag.get("per_trader"), dict) else {}
@@ -907,8 +907,8 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     assert int((lft or {}).get("traders_total") or 0) == 2
     assert int((lft or {}).get("traders_with_hook") or 0) == 0
     assert int((lft or {}).get("traders_with_learning_fields_emitted") or 0) == 0
-    assert int((lft or {}).get("trader_intended_target_position_count_total") or 0) == 0
-    assert int((lft or {}).get("urgency_count_total") or 0) == 0
+    assert int((lft or {}).get("local_intended_target_position_before_position_sizing_count_total") or 0) == 0
+    assert int((lft or {}).get("local_urgency_before_rebalance_scheduler_count_total") or 0) == 0
     assert int((lft or {}).get("training_reference_count_total") or 0) == 0
     assert int((lft or {}).get("training_evidence_ready_count_total") or 0) == 0
     assert int((lft or {}).get("shadow_symbol_count_total") or 0) == 0

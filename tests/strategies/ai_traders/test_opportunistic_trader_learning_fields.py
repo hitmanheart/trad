@@ -48,7 +48,7 @@ def test_generate_learning_fields_reads_latest_ready_opportunistic_shadow(tmp_pa
             "mode": "shadow",
             "trader_type": "stable",
             "run_id": "rl_stable_new",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.91, "urgency": 0.95}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.91, "local_urgency_before_rebalance_scheduler": 0.95}},
         },
     )
 
@@ -70,7 +70,7 @@ def test_generate_learning_fields_reads_latest_ready_opportunistic_shadow(tmp_pa
             "mode": "shadow",
             "trader_type": "opportunistic",
             "run_id": "rl_opportunistic_old",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.22, "urgency": 0.31}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.22, "local_urgency_before_rebalance_scheduler": 0.31}},
         },
     )
 
@@ -93,7 +93,7 @@ def test_generate_learning_fields_reads_latest_ready_opportunistic_shadow(tmp_pa
             "mode": "shadow",
             "trader_type": "opportunistic",
             "run_id": "rl_opportunistic_new",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.37, "urgency": 0.58}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.37, "local_urgency_before_rebalance_scheduler": 0.58}},
         },
     )
 
@@ -133,7 +133,7 @@ def test_generate_learning_fields_skips_blocked_or_mismatched_opportunistic_runs
             "mode": "shadow",
             "trader_type": "opportunistic",
             "run_id": "rl_opportunistic_blocked",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.88, "urgency": 0.99}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.88, "local_urgency_before_rebalance_scheduler": 0.99}},
         },
     )
     _write_json(
@@ -153,7 +153,7 @@ def test_generate_learning_fields_skips_blocked_or_mismatched_opportunistic_runs
             "mode": "shadow",
             "trader_type": "trend",
             "run_id": "rl_opportunistic_mismatch",
-            "symbols": {"000001.SZ": {"trader_intended_target_position": 0.66, "urgency": 0.77}},
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.66, "local_urgency_before_rebalance_scheduler": 0.77}},
         },
     )
 

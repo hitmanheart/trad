@@ -316,6 +316,18 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "不得新增独立 latest/history" in contracts
     assert "formal_rl_mainline_change_allowed" in contracts
     assert "trader_intended_target_position / urgency" in contracts
+    assert "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders" in readme
+    assert "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders" in contracts
+    assert "旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback" in readme
+    assert "旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback" in contracts
+    assert "历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口" in readme
+    assert "历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口" in contracts
+    assert "local_fields_primary_legacy_fields_history_fallback" not in readme
+    assert "local_fields_primary_legacy_fields_history_fallback" not in contracts
+    assert "keep_historical_fallback_only" not in readme
+    assert "keep_historical_fallback_only" not in contracts
+    assert "只作为历史计划、缓存计划、外部/手工读者 fallback" not in readme
+    assert "只作为历史计划、缓存计划、外部/手工读者 fallback" not in contracts
     assert "`H3 independent_override` 实施工作项" in contracts
     assert "held_action_h3_independent_override_readiness" in contracts
     assert "held_quality_for_team_gate_shadow" in contracts

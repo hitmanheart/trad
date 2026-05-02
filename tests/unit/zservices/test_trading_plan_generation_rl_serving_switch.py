@@ -104,8 +104,8 @@ def test_trader_rl_serving_incumbent_failure_blocks_rule_fallback(monkeypatch) -
                 "learned_fields_summary": {
                     "hook_present": False,
                     "learning_fields_emitted_symbol_count": 0,
-                    "trader_intended_target_position_count": 0,
-                    "urgency_count": 0,
+                    "local_intended_target_position_before_position_sizing_count": 0,
+                    "local_urgency_before_rebalance_scheduler_count": 0,
                     "training_reference_count": 0,
                     "training_evidence_ready_count": 0,
                     "shadow_symbol_count": 0,
@@ -161,8 +161,8 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.6,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
                     "training_run_id": "rl_demo_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
@@ -241,8 +241,8 @@ def test_trader_rl_serving_drops_selection_scores_raw_before_runtime_but_preserv
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.6,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
                 }
             ],
@@ -313,8 +313,8 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.6,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
                     "policy_entry_score": 0.99,
                     "final_target_position": 0.12,
@@ -383,15 +383,15 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert "urgency" not in signal
     assert str(signal["local_urgency_source"]) == "learning_intent_successor_v1"
     assert str(signal["local_action_intent_source"]) == "learning_intent_successor_v1"
-    assert str(signal["legacy_learning_intent_fields_source"]) == "learning_intent_independent_producer_shadow_v1"
+    assert "legacy_learning_intent_fields_source" not in signal
     assert signal["rl_learning_intent_delete_or_stop_allowed"] is True
     assert signal["rl_learning_intent_stop_condition"] == (
         "runtime_outputs_migrated_to_local_learning_intent_fields"
     )
     candidate_sample = signal["learning_intent_successor_candidate_readonly_sample"]
-    assert candidate_sample["status"] == "readonly_candidate_sample_not_released"
+    assert candidate_sample["status"] == "local_learning_intent_sample_readout"
     assert candidate_sample["contract_id"] == "rebalance_scheduler_intent_adapter_candidate_v1"
-    assert candidate_sample["release_allowed_now"] is False
+    assert candidate_sample["release_allowed_now"] is True
     assert candidate_sample["candidate_sample_complete"] is True
     assert candidate_sample["candidate_outputs"]["local_intended_target_position_before_position_sizing"] == 0.05
     assert candidate_sample["candidate_outputs"]["local_urgency_before_rebalance_scheduler"] == 0.6
@@ -460,7 +460,7 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert candidate_trace["release_allowed_now"] is False
     assert candidate_trace["used_for_behavior"] is False
     assert candidate_trace["superseded_by"] == "learning_intent_independent_producer_shadow_v1"
-    assert candidate_trace["safe_action_now"] == "use_local_learning_intent_fields_keep_historical_fallback_only"
+    assert candidate_trace["safe_action_now"] == "use_local_learning_intent_fields_mark_legacy_readout_unsupported"
     independent_trace = summary["learning_intent_independent_producer_shadow_trace"]
     assert independent_trace["status"] == "successor_released_governed_behavior_source"
     assert independent_trace["sample_count"] == 1
@@ -602,8 +602,8 @@ def test_trader_rl_serving_can_attach_selection_scores_raw_step_c_shadow_summary
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.6,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
                     "training_run_id": "rl_demo_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
@@ -686,8 +686,8 @@ def test_trader_rl_serving_can_attach_effective_scores_step_c_shadow_summary(mon
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.6,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
                     "training_run_id": "rl_demo_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
@@ -774,8 +774,8 @@ def test_trader_rl_serving_can_attach_rank_based_effective_scores_shadow_summary
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.6,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
                     "training_run_id": "rl_demo_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
@@ -861,8 +861,8 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.6,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
                     "training_run_id": "rl_demo_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
@@ -1021,7 +1021,7 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     )
     assert signals["AAA.SZ"]["local_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
     assert signals["AAA.SZ"]["local_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
-    assert signals["AAA.SZ"]["legacy_learning_intent_fields_source"] == "learning_intent_independent_producer_shadow_v1"
+    assert "legacy_learning_intent_fields_source" not in signals["AAA.SZ"]
     assert signals["AAA.SZ"]["rl_learning_intent_delete_or_stop_allowed"] is True
     assert signals["AAA.SZ"]["rl_learning_intent_stop_condition"] == (
         "runtime_outputs_migrated_to_local_learning_intent_fields"
@@ -1081,8 +1081,8 @@ def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monke
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.6,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
                     "training_run_id": "rl_demo_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
@@ -1199,8 +1199,8 @@ def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields
                     "locked_shares_today": 0.0,
                     "avg_cost": 0.0,
                     "has_position": False,
-                    "urgency": 0.6,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": "demo",
                     "training_run_id": "rl_demo_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",

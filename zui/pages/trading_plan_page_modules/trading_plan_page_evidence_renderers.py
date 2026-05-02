@@ -333,10 +333,8 @@ def _learning_intent_source_label(row: dict[str, Any] | None) -> str:
     payload = row if isinstance(row, dict) else {}
     source = (
         payload.get("learning_intent_behavior_source")
-        or payload.get("legacy_learning_intent_fields_source")
-        or payload.get("trader_intended_target_position_source")
-        or payload.get("target_position_source")
-        or payload.get("urgency_source")
+        or payload.get("local_intended_target_position_source")
+        or payload.get("local_urgency_source")
     )
     return str(source or "未知").strip() or "未知"
 
@@ -353,10 +351,12 @@ def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[li
         if seat_budget_ok is False:
             blocked_count += 1
         target_value = (
-            row.get("trader_intended_target_position")
-            if row.get("trader_intended_target_position") is not None
-            else row.get("target_position")
+            row.get("local_intended_target_position_before_position_sizing")
+            if row.get("local_intended_target_position_before_position_sizing") is not None
+            else None
         )
+        urgency_value = row.get("local_urgency_before_rebalance_scheduler")
+        urgency_source = str(row.get("local_urgency_source") or row.get("learning_intent_behavior_source") or "").strip()
         rl_manifest_path = str(row.get("rl_manifest_path") or "").strip()
         rows.append(
             {
@@ -366,7 +366,7 @@ def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[li
                 "意图目标仓位": _fmt_pct_text(target_value),
                 "意图来源": _learning_intent_source_label(row),
                 "目标缺口": _fmt_pct_text(row.get("delta_target_position")),
-                "推进速度": f"{_fmt_pct_text(row.get('urgency'))}｜{str(row.get('urgency_source') or '未知')}",
+                "推进速度": f"{_fmt_pct_text(urgency_value)}｜{urgency_source or '未知'}",
                 "预算状态": (
                     "通过"
                     if seat_budget_ok is True
@@ -1354,7 +1354,7 @@ def _humanize_explicit_sell_row_missing_reason(*, reason_code: str | None, sched
     code = str(reason_code or "").strip().lower()
     sched = sched_row if isinstance(sched_row, dict) else {}
     signal = signal_row if isinstance(signal_row, dict) else {}
-    urgency_source = str(sched.get("urgency_source") or "").strip().lower()
+    urgency_source = str(sched.get("local_urgency_source") or "").strip().lower()
 
     def _as_float(value: Any) -> float | None:
         try:
@@ -1588,8 +1588,8 @@ def _build_signal_top_line(row: dict[str, Any] | None) -> str:
     has_position = bool(payload.get("has_position"))
     try:
         target_position = float(
-            payload.get("trader_intended_target_position")
-            if payload.get("trader_intended_target_position") is not None
+            payload.get("local_intended_target_position_before_position_sizing")
+            if payload.get("local_intended_target_position_before_position_sizing") is not None
             else payload.get("target_position") or 0.0
         )
     except Exception:
@@ -1671,7 +1671,7 @@ def _build_explicit_sell_readout(
         if not symbol:
             continue
         sched_row = sched_per_symbol.get(symbol) if isinstance(sched_per_symbol.get(symbol), dict) else {}
-        urgency_source = str(sched_row.get("urgency_source") or "").strip()
+        urgency_source = str(sched_row.get("local_urgency_source") or "").strip()
         executed = symbol in sell_order_symbols
         if executed:
             with_order_count += 1
@@ -1763,7 +1763,7 @@ def _build_reduce_readout(
         if not symbol:
             continue
         sched_row = sched_per_symbol.get(symbol) if isinstance(sched_per_symbol.get(symbol), dict) else {}
-        urgency_source = str(sched_row.get("urgency_source") or "").strip()
+        urgency_source = str(sched_row.get("local_urgency_source") or "").strip()
         executed = symbol in sell_order_symbols
         if executed:
             with_order_count += 1
@@ -1777,10 +1777,10 @@ def _build_reduce_readout(
             "scheduler": scheduler_text,
         }
         try:
-            target_position = float(
-                row.get("trader_intended_target_position")
-                if row.get("trader_intended_target_position") is not None
-                else row.get("target_position") or 0.0
+            target_position = (
+                float(row.get("local_intended_target_position_before_position_sizing"))
+                if row.get("local_intended_target_position_before_position_sizing") is not None
+                else None
             )
         except Exception:
             target_position = None

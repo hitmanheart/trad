@@ -77,8 +77,8 @@ def _patch_rl_serving_row(
                     "locked_shares_today": 0.0,
                     "avg_cost": 10.0,
                     "has_position": bool(has_position),
-                    "urgency": 0.8,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.8,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": f"rl_incumbent_target(slot=0,delta={float(target_position - current_position):.4f})",
                     "training_run_id": training_run_id,
                     "training_manifest_path": training_manifest_path,
@@ -280,7 +280,8 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
 
     row = sigs["000001.SZ"]
     assert 0.0 < float(row["target_position"])
-    assert abs(float(row.get("trader_intended_target_position") or 0.0) - float(row["target_position"])) < 1e-9
+    assert row.get("local_intended_target_position_before_position_sizing") is not None
+    assert "trader_intended_target_position" not in row
     assert str(row.get("signal_action") or "") == "reduce"
     assert str(row.get("owner_trader") or "") == trader_type
     assert str(row.get("seat_id") or "") == trader_type
@@ -289,7 +290,7 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
     assert str(diag.get("reason") or "") == "ok"
     lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
     assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 0
-    assert int((lfs or {}).get("trader_intended_target_position_count") or 0) == 0
+    assert int((lfs or {}).get("local_intended_target_position_before_position_sizing_count") or 0) == 0
 
 
 def _write_ready_learning_fields_manifest(tmp_path: Path, *, run_id: str, symbol: str) -> Path:

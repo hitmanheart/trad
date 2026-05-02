@@ -155,8 +155,8 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
     traders_with_learning_fields_emitted = 0
     traders_with_ready_training_evidence = 0
     traders_with_shadow_symbol = 0
-    trader_intended_target_position_count_total = 0
-    urgency_count_total = 0
+    local_intended_target_position_before_position_sizing_count_total = 0
+    local_urgency_before_rebalance_scheduler_count_total = 0
     training_reference_count_total = 0
     training_evidence_ready_count_total = 0
     shadow_symbol_count_total = 0
@@ -194,8 +194,8 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
         lfs = item.get("learned_fields_summary") if isinstance(item.get("learned_fields_summary"), dict) else {}
         hook_present = bool(lfs.get("hook_present"))
         emitted = int(lfs.get("learning_fields_emitted_symbol_count") or 0)
-        learned_tp = int(lfs.get("trader_intended_target_position_count") or 0)
-        urgency = int(lfs.get("urgency_count") or 0)
+        learned_tp = int(lfs.get("local_intended_target_position_before_position_sizing_count") or 0)
+        urgency = int(lfs.get("local_urgency_before_rebalance_scheduler_count") or 0)
         training_ref = int(lfs.get("training_reference_count") or 0)
         ready = int(lfs.get("training_evidence_ready_count") or 0)
         shadow = int(lfs.get("shadow_symbol_count") or 0)
@@ -239,8 +239,8 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
         by_trader[tt] = {
             "hook_present": bool(hook_present),
             "learning_fields_emitted_symbol_count": int(emitted),
-            "trader_intended_target_position_count": int(learned_tp),
-            "urgency_count": int(urgency),
+            "local_intended_target_position_before_position_sizing_count": int(learned_tp),
+            "local_urgency_before_rebalance_scheduler_count": int(urgency),
             "training_reference_count": int(training_ref),
             "training_evidence_ready_count": int(ready),
             "shadow_symbol_count": int(shadow),
@@ -284,8 +284,8 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
             "reason": str(item.get("reason") or "") or None,
         }
         traders_total += 1
-        trader_intended_target_position_count_total += int(learned_tp)
-        urgency_count_total += int(urgency)
+        local_intended_target_position_before_position_sizing_count_total += int(learned_tp)
+        local_urgency_before_rebalance_scheduler_count_total += int(urgency)
         training_reference_count_total += int(training_ref)
         training_evidence_ready_count_total += int(ready)
         shadow_symbol_count_total += int(shadow)
@@ -359,8 +359,8 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
         "traders_with_learning_fields_emitted": int(traders_with_learning_fields_emitted),
         "traders_with_ready_training_evidence": int(traders_with_ready_training_evidence),
         "traders_with_shadow_symbol": int(traders_with_shadow_symbol),
-        "trader_intended_target_position_count_total": int(trader_intended_target_position_count_total),
-        "urgency_count_total": int(urgency_count_total),
+        "local_intended_target_position_before_position_sizing_count_total": int(local_intended_target_position_before_position_sizing_count_total),
+        "local_urgency_before_rebalance_scheduler_count_total": int(local_urgency_before_rebalance_scheduler_count_total),
         "training_reference_count_total": int(training_reference_count_total),
         "training_evidence_ready_count_total": int(training_evidence_ready_count_total),
         "shadow_symbol_count_total": int(shadow_symbol_count_total),
@@ -1215,10 +1215,6 @@ def _copy_rl_owner_metadata(*, target: dict[str, Any], source: dict[str, Any] | 
         target["current_symbol_position"] = dict(src.get("current_symbol_position") or {})
     if src.get("delta_target_position") is not None:
         target["delta_target_position"] = float(src.get("delta_target_position") or 0.0)
-    if src.get("urgency") is not None:
-        target["urgency"] = float(src.get("urgency") or 0.0)
-    if str(src.get("urgency_source") or "").strip():
-        target["urgency_source"] = str(src.get("urgency_source") or "").strip()
     if src.get("local_intended_target_position_before_position_sizing") is not None:
         target["local_intended_target_position_before_position_sizing"] = float(
             src.get("local_intended_target_position_before_position_sizing") or 0.0
@@ -1235,6 +1231,24 @@ def _copy_rl_owner_metadata(*, target: dict[str, Any], source: dict[str, Any] | 
         ).strip()
     if str(src.get("local_action_intent_source") or "").strip():
         target["local_action_intent_source"] = str(src.get("local_action_intent_source") or "").strip()
+
+
+def _ensure_team_local_intent_for_owner_action(
+    *,
+    target: dict[str, Any],
+    action: str,
+    target_position: float,
+) -> None:
+    action_name = str(action or "").strip().lower()
+    if action_name not in {"sell", "reduce"}:
+        return
+    source = f"team_{action_name}_owner_signal_compat_v1"
+    if target.get("local_intended_target_position_before_position_sizing") is None:
+        target["local_intended_target_position_before_position_sizing"] = float(target_position)
+        target["local_intended_target_position_source"] = source
+    if not str(target.get("local_action_intent_before_h3_team_gate_orders") or "").strip():
+        target["local_action_intent_before_h3_team_gate_orders"] = "exit" if action_name == "sell" else "reduce"
+        target["local_action_intent_source"] = source
 
 
 def _extract_trader_rl_serving_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
@@ -1496,7 +1510,6 @@ def _build_team_signals_from_trader_models(
             "trader_weights": trader_weights_used,
             "rank_reason": "team_force_sell(owner_sell_signal_preserved)",
             "signal_action": "sell",
-            "trader_intended_target_position": 0.0,
             "sellable_shares": float((first_meta or {}).get("sellable_shares") or 0.0),
             "locked_shares_today": float((first_meta or {}).get("locked_shares_today") or 0.0),
             "avg_cost": float((first_meta or {}).get("avg_cost") or 0.0),
@@ -1504,6 +1517,11 @@ def _build_team_signals_from_trader_models(
             "reasoning": str((first_meta or {}).get("reasoning") or "") or None,
         }
         _copy_rl_owner_metadata(target=signals[str(sym)], source=first_meta)
+        _ensure_team_local_intent_for_owner_action(
+            target=signals[str(sym)],
+            action="sell",
+            target_position=0.0,
+        )
 
     for sym in sorted(reduce_symbols):
         items = reduce_contribs.get(str(sym)) or []
@@ -1549,7 +1567,6 @@ def _build_team_signals_from_trader_models(
             "trader_weights": trader_weights_used,
             "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
             "signal_action": "reduce",
-            "trader_intended_target_position": float(min(reduce_targets)),
             "sellable_shares": float((first_meta or {}).get("sellable_shares") or 0.0),
             "locked_shares_today": float((first_meta or {}).get("locked_shares_today") or 0.0),
             "avg_cost": float((first_meta or {}).get("avg_cost") or 0.0),
@@ -1557,6 +1574,11 @@ def _build_team_signals_from_trader_models(
             "reasoning": str((first_meta or {}).get("reasoning") or "") or None,
         }
         _copy_rl_owner_metadata(target=signals[str(sym)], source=first_meta)
+        _ensure_team_local_intent_for_owner_action(
+            target=signals[str(sym)],
+            action="reduce",
+            target_position=float(min(reduce_targets)),
+        )
 
     for sym in chosen:
         w = float(weights_by_symbol.get(str(sym), 0.0))

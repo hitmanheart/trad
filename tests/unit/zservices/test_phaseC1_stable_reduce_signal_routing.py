@@ -52,8 +52,8 @@ def _patch_rl_serving_row(
                     "locked_shares_today": 0.0,
                     "avg_cost": 10.0,
                     "has_position": True,
-                    "urgency": 0.8,
-                    "urgency_source": "rl_target_gap_v1",
+                    "local_urgency_before_rebalance_scheduler": 0.8,
+                    "local_urgency_source": "rl_target_gap_v1",
                     "reasoning": f"rl_incumbent_target(slot=0,delta={float(target_position - current_position):.4f})",
                 }
             ],
@@ -123,13 +123,14 @@ def test_build_trader_signals_snapshot_preserves_reduce_target(monkeypatch, tmp_
 
     row = sigs["000001.SZ"]
     assert float(row["target_position"]) == 0.03
-    assert float(row.get("trader_intended_target_position") or 0.0) == 0.03
+    assert row.get("local_intended_target_position_before_position_sizing") is not None
+    assert "trader_intended_target_position" not in row
     assert str(row.get("signal_action") or "") == "reduce"
     assert str(row.get("rank_reason") or "") == "rl_incumbent_target_position"
     assert str(diag.get("reason") or "") == "ok"
     lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
     assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 0
-    assert int((lfs or {}).get("trader_intended_target_position_count") or 0) == 0
+    assert int((lfs or {}).get("local_intended_target_position_before_position_sizing_count") or 0) == 0
 
 
 def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatch) -> None:
@@ -150,7 +151,8 @@ def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatc
                     "raw_strength": 0.8,
                     "selection_score": 1.0,
                     "signal_action": "reduce",
-                    "trader_intended_target_position": 0.03,
+                    "local_intended_target_position_before_position_sizing": 0.03,
+                    "local_action_intent_before_h3_team_gate_orders": "reduce",
                     "sellable_shares": 100.0,
                     "locked_shares_today": 0.0,
                     "avg_cost": 10.0,
@@ -177,7 +179,9 @@ def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatc
 
     row = signals["000001.SZ"]
     assert float(row["target_position"]) == 0.03
-    assert float(row.get("trader_intended_target_position") or 0.0) == 0.03
+    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) == 0.03
+    assert str(row.get("local_action_intent_before_h3_team_gate_orders") or "") == "reduce"
+    assert "trader_intended_target_position" not in row
     assert str(row.get("signal_action") or "") == "reduce"
     assert str(row.get("owner_trader") or "") == "stable"
     assert "team_reduce" in str(row.get("rank_reason") or "")
@@ -241,7 +245,8 @@ def test_build_trader_signals_snapshot_preserves_held_add_evidence(monkeypatch, 
     )
 
     row = sigs["000001.SZ"]
-    assert float(row.get("trader_intended_target_position") or 0.0) == 0.05
+    assert row.get("local_intended_target_position_before_position_sizing") is not None
+    assert "trader_intended_target_position" not in row
     assert bool(row.get("has_position")) is True
     assert float(row.get("sellable_shares") or 0.0) == 1000.0
     assert str(row.get("seat_action_mode") or "") == "active_buy"
@@ -266,7 +271,8 @@ def test_build_team_signals_preserves_held_add_evidence_from_owner_signal(monkey
                     "source_traders": ["stable"],
                     "raw_strength": 0.8,
                     "selection_score": 1.0,
-                    "trader_intended_target_position": 0.05,
+                    "local_intended_target_position_before_position_sizing": 0.05,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
                     "sellable_shares": 100.0,
                     "locked_shares_today": 0.0,
                     "avg_cost": 10.0,

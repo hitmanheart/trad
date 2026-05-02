@@ -162,7 +162,7 @@ def test_stable_and_explorer_experiment_share_same_held_add_core_fields() -> Non
         assert bool(out.get("seat_state_applied")) is True
         assert str(out.get("seat_action_mode") or "") in {"active_buy", "limited_buy"}
         assert float(out.get("position") or 0.0) > 0.0
-        assert float(out.get("trader_intended_target_position") or 0.0) >= float(out.get("position") or 0.0)
+        assert float(out.get("local_intended_target_position_before_position_sizing") or 0.0) >= float(out.get("position") or 0.0)
         assert "held_add_minimal" in str(out.get("reasoning") or "")
 
         pos = out.get("current_symbol_position") if isinstance(out.get("current_symbol_position"), dict) else {}

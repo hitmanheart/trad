@@ -3092,13 +3092,13 @@ def build_responsibility_layer_2_completion_summary(
         ],
         "rl_outputs_to_keep_for_held_mainline": [
             {
-                "field": "trader_intended_target_position",
-                "current_decision": "keep_as_rl_held_intent",
+                "field": "local_intended_target_position_before_position_sizing",
+                "current_decision": "keep_as_learning_intent_successor_local_held_intent",
                 "reason": "h2_assist_does_not_own_base_held_target_or_exit_reduce_add_size",
             },
             {
-                "field": "urgency",
-                "current_decision": "keep_as_rl_local_action_intensity",
+                "field": "local_urgency_before_rebalance_scheduler",
+                "current_decision": "keep_as_learning_intent_successor_local_action_intensity",
                 "reason": "h2_assist_does_not_set_execution_urgency",
             },
             {
@@ -3141,8 +3141,9 @@ def build_responsibility_layer_2_completion_summary(
                 "held_reasoning_snapshot",
             ],
             "rl_mainline_outputs_retained_now": [
-                "trader_intended_target_position",
-                "urgency",
+                "local_intended_target_position_before_position_sizing",
+                "local_urgency_before_rebalance_scheduler",
+                "local_action_intent_before_h3_team_gate_orders",
                 "action_hint",
                 "seat_action_mode",
                 "held_keep",
@@ -3794,18 +3795,18 @@ def build_responsibility_layer_4_completion_summary(
         ],
         "rl_outputs_to_keep_for_local_trader_intent": [
             {
-                "field": "trader_intended_target_position",
-                "current_decision": "keep_as_rl_local_intent",
+                "field": "local_intended_target_position_before_position_sizing",
+                "current_decision": "keep_as_learning_intent_successor_local_intent",
                 "reason": "team_gate_consumes_or_coordinates_intent_but_does_not_own_base_trader_intent",
             },
             {
-                "field": "urgency",
-                "current_decision": "keep_as_rl_local_action_intensity",
+                "field": "local_urgency_before_rebalance_scheduler",
+                "current_decision": "keep_as_learning_intent_successor_local_action_intensity",
                 "reason": "team_gate_may_constrain_execution_but_must_not_relabel_rl_urgency",
             },
             {
-                "field": "trader_local_action_intent",
-                "current_decision": "keep_as_rl_retained_responsibility",
+                "field": "local_action_intent_before_h3_team_gate_orders",
+                "current_decision": "keep_as_learning_intent_successor_local_action_intent",
                 "reason": "final_team_fusion_does_not_replace_trader_local_action_reasoning",
             },
             {
@@ -3867,9 +3868,9 @@ def build_responsibility_layer_4_completion_summary(
                 "action_space",
                 "serving_default_inputs",
                 "training_label",
-                "trader_intended_target_position",
-                "urgency",
-                "trader_local_action_intent",
+                "local_intended_target_position_before_position_sizing",
+                "local_urgency_before_rebalance_scheduler",
+                "local_action_intent_before_h3_team_gate_orders",
             ],
             "protected_trading_surfaces": [
                 "orders",
@@ -4026,35 +4027,45 @@ def build_responsibility_layer_5_completion_summary(
 
     boundary_review_ready = not blockers
     status = "complete_rl_retention_boundary_readonly" if boundary_review_ready else "in_progress"
-    long_term_retained_outputs = [
+    local_learning_intent_outputs = [
+        "local_intended_target_position_before_position_sizing",
+        "local_urgency_before_rebalance_scheduler",
+        "local_action_intent_before_h3_team_gate_orders",
+    ]
+    legacy_learning_intent_unsupported_fields = [
         "trader_intended_target_position",
         "urgency",
         "trader_local_action_intent",
+    ]
+    long_term_retained_outputs = [
+        *local_learning_intent_outputs,
         "held_keep",
         "held_reduce",
         "held_exit",
         "held_add",
     ]
     retained_rl_output_boundary_review = {
-        "status": "current_phase_all_retained_no_mainline_downgrade",
-        "scope": "trader_intent_urgency_and_held_action_family",
+        "status": "current_phase_local_learning_intent_primary_legacy_readout_unsupported",
+        "scope": "local_learning_intent_fields_and_held_action_family",
         "must_keep_as_rl_local_intent_now": [
             {
-                "field": "trader_intended_target_position",
-                "reason": "rl_raw_position_intent_required_by_position_sizing_and_signal_compat_contract",
+                "field": "local_intended_target_position_before_position_sizing",
+                "reason": "learning_intent_successor_primary_position_intent_before_position_sizing",
                 "future_downgrade_allowed": False,
             },
             {
-                "field": "urgency",
-                "reason": "rl_local_pacing_intent_used_for_gap_and_policy_entry_context",
+                "field": "local_urgency_before_rebalance_scheduler",
+                "reason": "learning_intent_successor_primary_local_pacing_before_rebalance_scheduler",
                 "future_downgrade_allowed": False,
             },
             {
-                "field": "trader_local_action_intent",
-                "reason": "semantic_holder_for_trader_local_action_before_downstream_team_or_execution_decisions",
+                "field": "local_action_intent_before_h3_team_gate_orders",
+                "reason": "learning_intent_successor_primary_action_intent_before_h3_team_gate_orders",
                 "future_downgrade_allowed": False,
             },
         ],
+        "legacy_learning_intent_unsupported_fields": list(legacy_learning_intent_unsupported_fields),
+        "legacy_learning_intent_fallback_policy": "legacy_fields_unsupported_for_formal_readouts_not_rl_behavior_owner",
         "held_action_family_keep_as_rl_mainline_now": [
             "held_keep",
             "held_reduce",
@@ -4158,11 +4169,9 @@ def build_responsibility_layer_5_completion_summary(
         "held_mainline_io_boundary_review": {
             "status": "rl_retains_held_mainline_until_h3_or_successor_formal_handoff",
             "consumer_audit_status": "formal_consumers_found_keep_fields_until_h3_handoff_plan",
-            "current_rl_owned_intent_fields": [
-                "trader_intended_target_position",
-                "urgency",
-                "trader_local_action_intent",
-            ],
+            "current_rl_owned_intent_fields": [],
+            "current_local_learning_intent_fields_primary": list(local_learning_intent_outputs),
+            "legacy_learning_intent_unsupported_fields": list(legacy_learning_intent_unsupported_fields),
             "current_rl_owned_held_action_family": [
                 "held_keep",
                 "held_reduce",
@@ -4548,6 +4557,7 @@ def build_responsibility_layer_5_completion_summary(
             "status": "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion",
             "retained_rl_outputs": list(long_term_retained_outputs),
             "long_term_retained_outputs": list(long_term_retained_outputs),
+            "legacy_learning_intent_unsupported_fields": list(legacy_learning_intent_unsupported_fields),
             "retained_rl_output_boundary_review": dict(retained_rl_output_boundary_review),
             "future_degradable_outputs": list(future_degradable_outputs),
             "downgraded_outputs_fields_retained": list(downgraded_outputs_fields_retained),
@@ -4898,6 +4908,16 @@ def _build_rl_responsibility_migration_progress_summary(
     layer3 = layer_rows.get("layer_3_posterior_position_confidence") or {}
     layer4 = layer_rows.get("layer_4_team_gate_trader_weight_coordination") or {}
     layer5 = layer_rows.get("layer_5_rl_retained_local_action_and_held_adjustment") or {}
+    local_learning_intent_outputs = [
+        "local_intended_target_position_before_position_sizing",
+        "local_urgency_before_rebalance_scheduler",
+        "local_action_intent_before_h3_team_gate_orders",
+    ]
+    legacy_learning_intent_unsupported_fields = [
+        "trader_intended_target_position",
+        "urgency",
+        "trader_local_action_intent",
+    ]
     step_c_by_field = (
         step_c_field_matrix.get("by_field")
         if isinstance(step_c_field_matrix.get("by_field"), dict)
@@ -5777,7 +5797,7 @@ def _build_rl_responsibility_migration_progress_summary(
             ],
             "stable_contract_fields": {
                 "target_position": "compat_signal_field_pre_sizing_not_final_capital_decision",
-                "trader_intended_target_position": "compat_learning_intent_successor_field_for_position_sizing",
+                "local_intended_target_position_before_position_sizing": "primary_learning_intent_successor_field_for_position_sizing",
                 "action_hint": "stable_signal_action_contract_for_consumers",
             },
             "released_owner_modules": [
@@ -5918,13 +5938,13 @@ def _build_rl_responsibility_migration_progress_summary(
                 "formal_behavior_delta": False,
                 "next_gate": "h3_behavior_delta_signout_before_rename_or_stop_output",
             },
-            "trader_intended_target_position": {
-                "owner_after_handoff": "learning_intent_successor_v1_compat_field",
-                "decision": "compat_keep_successor_supplied",
-                "runtime_input_action": "not_a_deletion_candidate",
-                "output_action": "keep_field_name_successor_supplied_for_position_sizing_and_review",
+            "local_intended_target_position_before_position_sizing": {
+                "owner_after_handoff": "learning_intent_successor_v1_primary_local_field",
+                "decision": "primary_local_field_keep",
+                "runtime_input_action": "primary_learning_intent_input",
+                "output_action": "keep_local_field_for_position_sizing_and_review",
                 "formal_behavior_delta": True,
-                "next_gate": "consumer_cleanup_required_before_any_field_rename_or_deletion",
+                "next_gate": "separate_behavior_contract_required_before_semantic_change",
             },
             "target_position": {
                 "owner_after_handoff": "stable_signal_compat_field_pre_sizing_not_final_capital_decision",
@@ -5948,7 +5968,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "compat_keep": 3,
                 "shared_contract_keep": 2,
                 "compat_keep_no_behavior_delta": 4,
-                "compat_keep_successor_supplied": 1,
+                "primary_local_field_keep": 1,
                 "compat_keep_not_in_current_deletion_scope": 2,
             },
         "must_not_read_as": [
@@ -5960,7 +5980,7 @@ def _build_rl_responsibility_migration_progress_summary(
         "human_read": (
             "已迁走 owner 的字段先完成分层：selection_scores_raw 已只读留痕；"
             "effective_scores 已完成强弱解释接班但原字段按共享契约保留，ranked_symbols 已完成 owner handoff 但按共享契约保留；held_* 仍兼容保留；"
-            "trader_intended_target_position 旧字段名仍兼容保留，但行为来源已由 learning-intent successor 供数。"
+            "local_* 是当前 learning-intent 主读口，旧 learning-intent 字段只作为历史事实留痕且正式读板不再兜底。"
         ),
     }
     full_formal_release_roadmap = {
@@ -6260,7 +6280,7 @@ def _build_rl_responsibility_migration_progress_summary(
                     "trader_intended_target_position_urgency_trader_local_action_intent",
                 ],
                 "legacy_learning_intent_delete_audit": {
-                    "status": "runtime_output_stop_completed_keep_historical_fallback_only",
+                    "status": "runtime_output_stop_completed_history_readout_support_stopped",
                     "fields": [
                         "trader_intended_target_position",
                         "urgency",
@@ -6272,12 +6292,12 @@ def _build_rl_responsibility_migration_progress_summary(
                     "runtime_output_stop_allowed_now": True,
                     "physical_delete_or_rename_allowed_now": False,
                     "legacy_field_handling_decision": (
-                        "runtime_outputs_stopped_keep_history_fixture_external_reader_fallback_only"
+                        "runtime_outputs_stopped_history_fixture_external_reader_readout_unsupported"
                     ),
                     "why_keep": [
                         "runtime_outputs_now_use_local_learning_intent_fields",
                         "user_approved_full_legacy_learning_intent_stop_workflow",
-                        "downstream_consumers_keep_history_fallback_but_new_runtime_uses_local_fields",
+                        "downstream_readouts_stop_legacy_fallback_and_require_local_fields",
                         "delete_or_rename_allowed_after_card_true",
                         "physical_delete_or_rename_deferred_for_history_fixture_and_external_readers",
                     ],
@@ -6295,11 +6315,11 @@ def _build_rl_responsibility_migration_progress_summary(
                             "TradingPlanArtifact_minimal_contract",
                             "formal_signal_contract_tests",
                         ],
-                        "legacy_fallback_only": [
-                            "historical_plan_files",
-                            "cached_plan_snapshots",
-                            "older_fixtures",
-                            "external_or_manual_readers",
+                        "legacy_readout_unsupported": [
+                            "historical_plan_files_without_local_learning_intent_fields",
+                            "cached_plan_snapshots_without_local_learning_intent_fields",
+                            "older_fixtures_without_local_learning_intent_fields",
+                            "external_or_manual_readers_must_migrate_to_local_fields",
                         ],
                     },
                     "specific_consequence_if_deleted_now": [
@@ -6317,15 +6337,17 @@ def _build_rl_responsibility_migration_progress_summary(
                         "status": "runtime_output_stop_completed_after_contract_checkpoint",
                         "replacement_contract_owner": "learning_intent_independent_producer_shadow_v1",
                         "replacement_contract_status": "behavior_consumers_apply_local_fields_legacy_runtime_outputs_stopped",
-                        "replacement_fields": {
-                            "trader_intended_target_position": (
-                                "local_intended_target_position_before_position_sizing"
-                            ),
-                            "urgency": "local_urgency_before_rebalance_scheduler",
-                            "trader_local_action_intent": (
-                                "local_action_intent_before_h3_team_gate_orders"
-                            ),
-                        },
+                        "replacement_fields": [
+                            "local_intended_target_position_before_position_sizing",
+                            "local_urgency_before_rebalance_scheduler",
+                            "local_action_intent_before_h3_team_gate_orders",
+                        ],
+                        "legacy_fields": [
+                            "trader_intended_target_position",
+                            "urgency",
+                            "trader_local_action_intent",
+                        ],
+                        "legacy_readout_status": "legacy_history_only_unsupported_for_formal_readout",
                         "consumer_migration_inventory": [
                             "position_sizing",
                             "rebalance_scheduler",
@@ -6352,14 +6374,14 @@ def _build_rl_responsibility_migration_progress_summary(
                             {
                                 "consumer": "profit_path_diagnostics",
                                 "current_read": "learning_intent_successor_source_marks_with_legacy_names_retained",
-                                "target_read": "learning_intent_successor_local_fields_with_historical_fallback",
+                                "target_read": "learning_intent_successor_local_fields_no_legacy_fallback",
                                 "migration_status": "completed_source_marks_without_rl_truth_read",
                                 "blocker": "",
                             },
                             {
                                 "consumer": "trading_plan_brief_and_review_case_pack",
                                 "current_read": "learning_intent_source_or_compat_order_target_snapshot_marks",
-                                "target_read": "learning_intent_successor_local_fields_with_historical_fallback",
+                                "target_read": "learning_intent_successor_local_fields_no_legacy_fallback",
                                 "migration_status": "completed_source_marks_without_rl_truth_read",
                                 "blocker": "",
                             },
@@ -6461,7 +6483,7 @@ def _build_rl_responsibility_migration_progress_summary(
                             },
                         ],
                         "milestone_acceptance_card": {
-                            "status": "runtime_output_stop_passed_keep_history_fallback",
+                            "status": "runtime_output_stop_passed_history_readout_support_stopped",
                             "behavior_checkpoint_pass": (
                                 "position_sizing_and_rebalance_scheduler_read_replacement_fields_without_orders_positions_or_training_surface_delta"
                             ),
@@ -6489,7 +6511,7 @@ def _build_rl_responsibility_migration_progress_summary(
                             "remaining_external_history_only_readers_keep_fallback_no_runtime_output_required",
                         ],
                         "current_safe_action": (
-                            "use_local_learning_intent_fields_keep_historical_fallback_only"
+                            "use_local_learning_intent_fields_mark_legacy_readout_unsupported"
                         ),
                     },
                 },
@@ -6575,7 +6597,7 @@ def _build_rl_responsibility_migration_progress_summary(
                     "decision": "successor_takes_output",
                     "owner_now": "learning_intent_independent_producer_shadow_v1_behavior_source",
                     "field_retention": "local_learning_intent_fields_primary_legacy_runtime_outputs_stopped",
-                    "deletion_audit_status": "runtime_output_stop_completed_keep_historical_fallback_only",
+                    "deletion_audit_status": "runtime_output_stop_completed_history_readout_support_stopped",
                     "formal_consumers_primary_read": [
                         "position_sizing",
                         "rebalance_scheduler",
@@ -6591,7 +6613,7 @@ def _build_rl_responsibility_migration_progress_summary(
                     ],
                     "delete_or_stop_output_allowed": True,
                     "behavior_change_allowed": True,
-                    "reason": "position_sizing_and_rebalance_scheduler_use_local_learning_intent_fields_while_history_fallback_remains_for_old_plans",
+                    "reason": "position_sizing_and_rebalance_scheduler_use_local_learning_intent_fields_while_legacy_readout_support_is_stopped",
                 },
                 {
                     "field_group": "target_position_action_hint_signal_action",
@@ -6680,22 +6702,22 @@ def _build_rl_responsibility_migration_progress_summary(
             ),
         },
         "core_rl_retained_output_review": {
-            "status": "successor_takes_behavior_source_legacy_runtime_outputs_stopped",
-            "fields": [
-                "trader_intended_target_position",
-                "urgency",
-                "trader_local_action_intent",
-            ],
-            "decision": "successor_takes_behavior_source_keep_legacy_field_names",
+            "status": "successor_takes_behavior_source_local_fields_primary_legacy_readout_unsupported",
+            "fields": list(local_learning_intent_outputs),
+            "legacy_fields": list(legacy_learning_intent_unsupported_fields),
+            "decision": "successor_takes_behavior_source_use_local_fields_stop_legacy_fallback",
             "reason": "learning_intent_successor_now_supplies_position_sizing_target_rebalance_urgency_and_local_action_intent_behavior_source",
             "successor_owner_available_now": True,
             "successor_owner": "learning_intent_independent_producer_shadow_v1",
-            "owner_now": "learning_intent_successor_for_behavior_source_rl_fields_retained_for_compatibility",
+            "owner_now": "learning_intent_successor_for_behavior_source_local_fields_primary",
+            "legacy_field_policy": "history_fixture_external_reader_readout_unsupported_not_rl_behavior_owner",
             "learning_intent_successor_contract_review": {
-                "status": "released_behavior_source_successor_keep_legacy_outputs",
+                "status": "released_behavior_source_successor_local_fields_primary_legacy_readout_unsupported",
                 "field_group": "trader_intended_target_position_urgency_trader_local_action_intent",
                 "current_owner": "learning_intent_independent_producer_shadow_v1",
-                "current_field_role": "trader_local_learning_intent_before_downstream_final_decision",
+                "current_field_role": "local_learning_intent_before_downstream_final_decision",
+                "primary_fields": list(local_learning_intent_outputs),
+                "legacy_fields": list(legacy_learning_intent_unsupported_fields),
                 "successor_contract_available_now": True,
                 "candidate_successors_rejected_as_replacements": [
                     "position_sizing_final_target_position",
@@ -6707,7 +6729,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "why_rejected": (
                     "downstream_final_decisions_are_execution_or_coordination_outputs_not_rl_local_learning_intent"
                 ),
-                "formal_consumers_requiring_current_fields": [
+                "formal_consumers_requiring_local_fields": [
                     "position_sizing",
                     "rebalance_scheduler",
                     "policy_entry_context",
@@ -6716,11 +6738,17 @@ def _build_rl_responsibility_migration_progress_summary(
                     "held_action_shadow_training_samples",
                     "trading_plan_brief_and_review_case_pack",
                 ],
+                "legacy_field_consumers_readout_unsupported": [
+                    "historical_plan_files_without_local_learning_intent_fields",
+                    "cached_plan_snapshots_without_local_learning_intent_fields",
+                    "older_fixtures_without_local_learning_intent_fields",
+                    "external_or_manual_readers_must_migrate_to_local_fields",
+                ],
                 "delete_or_stop_allowed_now": False,
                 "rename_allowed_now": False,
-                "new_field_added": False,
+                "new_field_added": True,
                 "why_no_new_field_now": (
-                    "successor_reuses_existing_legacy_field_names_for_compatibility_and_marks_behavior_source"
+                    "not_applicable_local_learning_intent_fields_are_current_primary_contract"
                 ),
                 "feasibility_pre_review": {
                     "status": "successor_contract_released_for_behavior_source",
@@ -6729,7 +6757,7 @@ def _build_rl_responsibility_migration_progress_summary(
                     "candidate_contract_status": "candidate_contract_not_released",
                     "recommended_minimal_candidate_owner": "rebalance_scheduler_intent_adapter_candidate_only",
                     "why_this_candidate_is_minimal": (
-                        "rebalance_scheduler_already_consumes_trader_intended_target_position_and_urgency_but_currently_does_not_produce_rl_local_intent"
+                        "rebalance_scheduler_now_consumes_local_urgency_and_legacy_readouts_are_unsupported"
                     ),
                     "not_valid_successors_now": [
                         "position_sizing_final_target_position",
@@ -6740,14 +6768,14 @@ def _build_rl_responsibility_migration_progress_summary(
                     ],
                     "minimum_contract_before_release": [
                         "producer_emits_pre_downstream_local_intent_fields",
-                        "field_semantics_match_trader_intended_target_position_urgency_trader_local_action_intent",
+                        "field_semantics_match_local_learning_intent_before_downstream_final_decisions",
                         "position_sizing_rebalance_scheduler_policy_entry_held_training_review_consumers_migrated_same_change",
                         "fixture_or_plan_diff_keeps_orders_positions_target_position_action_hint_unchanged_unless_separately_signed_out",
                         "reward_observation_action_space_training_label_unchanged",
                     ],
                     "consumer_migration_plan": {
                         "position_sizing": {
-                            "release_required_read": "candidate_local_intended_target_position_before_position_sizing",
+                            "release_required_read": "local_intended_target_position_before_position_sizing",
                             "must_not_read_from": [
                                 "position_sizing_final_target_position",
                                 "scheduled_target_today",
@@ -6756,7 +6784,7 @@ def _build_rl_responsibility_migration_progress_summary(
                             "migration_action_before_release": "replace_raw_intent_source_only_keep_final_target_behavior_separately_signed_out",
                         },
                         "rebalance_scheduler": {
-                            "release_required_read": "candidate_local_intended_target_position_and_local_urgency_before_scheduler",
+                            "release_required_read": "local_intended_target_position_and_local_urgency_before_scheduler",
                             "must_not_read_from": [
                                 "scheduled_target_today",
                                 "desired_delta_position",
@@ -6765,7 +6793,7 @@ def _build_rl_responsibility_migration_progress_summary(
                             "migration_action_before_release": "replace_learning_intent_source_only_keep_scheduled_target_behavior_separately_signed_out",
                         },
                         "policy_entry_context": {
-                            "release_required_read": "candidate_local_action_intent_before_policy_entry_context",
+                            "release_required_read": "local_action_intent_before_policy_entry_context",
                             "must_not_read_from": [
                                 "policy_entry_score",
                                 "team_gate_final_weight_or_seat_budget",
@@ -6773,7 +6801,7 @@ def _build_rl_responsibility_migration_progress_summary(
                             "migration_action_before_release": "record_candidate_intent_context_without_using_policy_score_as_replacement",
                         },
                         "held_action_evidence": {
-                            "release_required_read": "candidate_local_action_intent_before_h3_final_held_decision",
+                            "release_required_read": "local_action_intent_before_h3_final_held_decision",
                             "must_not_read_from": [
                                 "h3_final_held_decision",
                                 "team_gate_final_weight_or_seat_budget",
@@ -6800,7 +6828,7 @@ def _build_rl_responsibility_migration_progress_summary(
                             ),
                         },
                         "trading_plan_brief_and_review_case_pack": {
-                            "release_required_read": "candidate_intent_vs_downstream_final_decisions_for_review",
+                            "release_required_read": "local_intent_vs_downstream_final_decisions_for_review",
                             "must_not_read_from": [
                                 "orders_or_positions",
                                 "position_sizing_final_target_position",
@@ -6826,7 +6854,7 @@ def _build_rl_responsibility_migration_progress_summary(
                             "attached_consumer_count": 4,
                             "current_scope_complete": True,
                             "successor_released": False,
-                            "old_rl_intent_fields_still_required": True,
+                            "old_rl_intent_fields_still_required": False,
                             "behavior_change_allowed": False,
                             "reward_observation_action_space_training_label_changed": False,
                             "next_action": "stop_expanding_readonly_consumers_then_review_named_successor_release_separately_if_requested",
@@ -6837,9 +6865,9 @@ def _build_rl_responsibility_migration_progress_summary(
                             "local_action_intent_before_h3_team_gate_orders",
                         ],
                         "allowed_source_fields": [
-                            "trader_intended_target_position",
-                            "urgency",
-                            "trader_local_action_intent",
+                            "local_intended_target_position_before_position_sizing",
+                            "local_urgency_before_rebalance_scheduler",
+                            "local_action_intent_before_h3_team_gate_orders",
                             "action_hint",
                         ],
                         "forbidden_sources": [
@@ -6852,17 +6880,17 @@ def _build_rl_responsibility_migration_progress_summary(
                             "desired_delta_position",
                         ],
                         "release_allowed_now": False,
-                        "safe_action_now": "keep_legacy_field_names_do_not_delete_or_rename",
+                        "safe_action_now": "use_local_learning_intent_fields_mark_legacy_readout_unsupported",
                     },
                     "named_successor_release_review": {
-                        "status": "released_behavior_source_successor_old_fields_retained",
+                        "status": "released_behavior_source_successor_local_fields_primary_legacy_fields_unsupported",
                         "named_candidate_owner": "learning_intent_independent_producer_shadow_v1",
                         "candidate_owner_type": "independent_producer_behavior_source_successor",
                         "independent_producer_gap_review": {
                             "status": "independent_producer_available_behavior_source_released",
                             "candidate_is_independent_producer": True,
                             "current_candidate_source": "pre_rl_prediction_context_without_current_rl_intent_fields",
-                            "release_decision": "release_behavior_source_for_position_sizing_and_rebalance_scheduler_keep_old_field_names",
+                            "release_decision": "release_behavior_source_for_position_sizing_and_rebalance_scheduler_use_local_fields_stop_legacy_fallback",
                             "minimum_to_unblock": [],
                             "released_consumers": [
                                 "position_sizing.learning_intent_successor_v1",
@@ -7122,17 +7150,17 @@ def _build_rl_responsibility_migration_progress_summary(
                 "target_position",
                 "action_hint",
                 "signal_action",
-                "trader_intended_target_position",
+                "local_intended_target_position_before_position_sizing",
             ],
             "decision": "shared_contract_keep_not_delete_or_stop",
             "target_position_current_role": "compat_signal_field_pre_sizing_not_final_capital_decision",
-            "trader_intended_target_position_role": "compat_learning_intent_successor_field_for_position_sizing",
+            "local_intended_target_position_role": "primary_learning_intent_successor_field_for_position_sizing",
             "action_hint_current_role": "runtime_row_hint_for_signal_action_mapping_not_final_order_decision",
             "signal_action_current_role": "stable_signal_action_mapped_from_runtime_action_hint",
             "field_retention_decision": "shared_contract_keep",
             "delete_or_stop_output_allowed_now": False,
-            "successor_supplied_compat_fields": [
-                "trader_intended_target_position",
+            "successor_supplied_local_fields": [
+                "local_intended_target_position_before_position_sizing",
                 "local_action_intent_before_downstream_sizing_or_order_builder",
             ],
             "rl_retained_responsibility": [],
@@ -8206,7 +8234,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 ],
             },
             "priority_2_field_deletion": {
-                "status": "complete_legacy_learning_intent_runtime_stop_keep_history_fallback",
+                "status": "complete_legacy_learning_intent_runtime_stop_history_readout_unsupported",
                 "shared_contract_fields_kept": [
                     "effective_scores",
                     "ranked_symbols",
@@ -8216,13 +8244,13 @@ def _build_rl_responsibility_migration_progress_summary(
                     "urgency",
                     "trader_local_action_intent",
                 ],
-                "history_fallback_fields_kept": [
+                "legacy_readout_unsupported_fields": [
                     "trader_intended_target_position",
                     "urgency",
                     "trader_local_action_intent",
                 ],
-                "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_not_done",
-                "future_condition": "explicit_history_fixture_external_reader_delete_or_rename_workflow_required_before_physical_removal",
+                "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_completed",
+                "future_condition": "no_additional_shared_field_deletion_without_replacement_contract",
             },
             "priority_3_training_surface": {
                 "status": "complete_review_closed_keep_frozen",
@@ -8325,7 +8353,7 @@ def _build_rl_responsibility_migration_progress_summary(
                     ],
                 },
                 "priority_2_field_deletion": {
-                    "status": "complete_legacy_learning_intent_runtime_stop_keep_history_fallback",
+                    "status": "complete_legacy_learning_intent_runtime_stop_history_readout_unsupported",
                     "shared_contract_fields_kept": [
                         "effective_scores",
                         "ranked_symbols",
@@ -8335,13 +8363,13 @@ def _build_rl_responsibility_migration_progress_summary(
                         "urgency",
                         "trader_local_action_intent",
                     ],
-                    "history_fallback_fields_kept": [
+                    "legacy_readout_unsupported_fields": [
                         "trader_intended_target_position",
                         "urgency",
                         "trader_local_action_intent",
                     ],
-                    "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_not_done",
-                    "future_condition": "explicit_history_fixture_external_reader_delete_or_rename_workflow_required_before_physical_removal",
+                    "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_completed",
+                    "future_condition": "no_additional_shared_field_deletion_without_replacement_contract",
                 },
                 "priority_3_training_surface": {
                     "status": "complete_review_closed_keep_frozen",
@@ -8412,9 +8440,9 @@ def _build_rl_responsibility_migration_progress_summary(
                 "current_phase_archive_confirmation": {
                     "status": "archived_after_team_gate_and_learning_intent_reviews",
                     "team_gate_release_review": "default_market_env_weight_apply_released_with_fail_safe",
-                    "learning_intent_successor_review": "behavior_source_successor_released_old_field_names_retained",
+                    "learning_intent_successor_review": "behavior_source_successor_released_local_fields_primary",
                     "learning_intent_behavior_release_blocker": None,
-                    "old_rl_intent_fields": "trader_intended_target_position_urgency_trader_local_action_intent_retained_as_compatibility_fields",
+                    "old_rl_intent_fields": "trader_intended_target_position_urgency_trader_local_action_intent_legacy_history_only_unsupported_for_formal_readout",
                     "behavior_release": "default_governed_behavior_source_for_position_sizing_and_rebalance_scheduler",
                     "new_readboard_added": False,
                     "next_change_requires_separate_request": True,
@@ -8444,7 +8472,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "rebalance_scheduler": {
                     "behavior_source": "learning_intent_successor_v1_candidate_outputs",
                     "reads_from": "learning_intent_independent_producer_shadow_sample.candidate_outputs.local_urgency_before_rebalance_scheduler",
-                    "keeps_legacy_fields_as": "compatibility_output_marks_urgency_source_learning_intent_successor_v1",
+                    "keeps_legacy_fields_as": "compatibility_output_marks_local_urgency_source_learning_intent_successor_v1",
                     "does_not_read_from": [
                         "scheduled_target_today",
                         "desired_delta_position",
@@ -8765,9 +8793,9 @@ def build_responsibility_layers_completion_overview(
                 "target_position 是正式 signal 的稳定仓位字段，可能承载 RL 原始意图和下游 sizing 调整后的结果；"
                 "不得把它简单读成 RL 最终仓位裁决。"
             ),
-            "rl_intent_field": "trader_intended_target_position",
-            "rl_intent_role_field": "trader_intended_target_position_role",
-            "expected_rl_intent_role": "compat_learning_intent_successor_field_for_position_sizing",
+            "rl_intent_field": "local_intended_target_position_before_position_sizing",
+            "rl_intent_role_field": "local_intended_target_position_role",
+            "expected_rl_intent_role": "primary_learning_intent_successor_field_for_position_sizing",
             "position_sizing_adjustment_fields": [
                 "posterior_scale",
                 "posterior_shrink",
@@ -8819,7 +8847,7 @@ def build_responsibility_layers_completion_overview(
                 ],
             },
             "priority_2_field_deletion": {
-                "status": "complete_legacy_learning_intent_runtime_stop_keep_history_fallback",
+                "status": "complete_legacy_learning_intent_runtime_stop_history_readout_unsupported",
                 "shared_contract_fields_kept": [
                     "effective_scores",
                     "ranked_symbols",
@@ -8829,13 +8857,13 @@ def build_responsibility_layers_completion_overview(
                     "urgency",
                     "trader_local_action_intent",
                 ],
-                "history_fallback_fields_kept": [
+                "legacy_readout_unsupported_fields": [
                     "trader_intended_target_position",
                     "urgency",
                     "trader_local_action_intent",
                 ],
-                "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_not_done",
-                "future_condition": "explicit_history_fixture_external_reader_delete_or_rename_workflow_required_before_physical_removal",
+                "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_completed",
+                "future_condition": "no_additional_shared_field_deletion_without_replacement_contract",
             },
             "priority_3_training_surface": {
                 "status": "complete_review_closed_keep_frozen",

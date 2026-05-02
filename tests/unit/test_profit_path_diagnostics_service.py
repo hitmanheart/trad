@@ -181,8 +181,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
                     "seat_action_mode": "active_buy",
                     "current_position": 0.02,
                     "target_position": 0.10,
-                    "trader_intended_target_position": 0.12,
-                    "legacy_learning_intent_fields_source": "learning_intent_independent_producer_shadow_v1",
+                    "local_intended_target_position_before_position_sizing": 0.12,
                     "learning_intent_behavior_source": "learning_intent_successor_v1",
                     "learning_intent_independent_producer_shadow_sample": {
                         "candidate_sample_complete": True,
@@ -219,7 +218,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
                             "desired_delta_position": 0.08,
                             "scheduled_target_today": 0.07,
                             "target_position_source": "learned_trader_intent",
-                            "urgency_source": "learned_urgency_v1",
+                            "local_urgency_source": "learned_urgency_v1",
                         }
                     }
                 }
@@ -260,7 +259,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     assert "trader_intended_target_position" not in payload["results"]["buy_path_dilution"]["rows"][0]
     assert "trader_intended_target_position_source" not in payload["results"]["buy_path_dilution"]["rows"][0]
     assert payload["results"]["buy_path_dilution"]["rows"][0]["legacy_learning_intent_fallback_policy"] == (
-        "local_fields_primary_legacy_fields_history_fallback"
+        "local_fields_required_legacy_fields_unsupported"
     )
     assert payload["results"]["buy_path_dilution"]["rows"][0]["learning_intent_behavior_source"] == (
         "learning_intent_successor_v1"
@@ -412,7 +411,7 @@ def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_project
                         "000001.SZ": {
                             "scheduled_target_today": 0.05,
                             "target_position_source": "upstream_final_target_position_fallback",
-                            "urgency_source": "static_urgency_v1_fallback",
+                            "local_urgency_source": "static_urgency_v1_fallback",
                         }
                     }
                 },
@@ -538,9 +537,9 @@ def test_generate_profit_path_diagnostics_replay_scene_prefers_replay_plan_root_
                     "symbol": "000001.SZ",
                     "owner_trader": "stable",
                     "target_position": 0.10,
-                    "trader_intended_target_position": 0.12,
+                    "local_intended_target_position_before_position_sizing": 0.12,
                     "raw_strength": 0.5,
-                    "urgency": 0.6,
+                    "local_urgency_before_rebalance_scheduler": 0.6,
                 }
             ],
             "trader_evidence": {
