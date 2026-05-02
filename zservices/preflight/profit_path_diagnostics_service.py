@@ -410,6 +410,40 @@ def _load_held_action_score_report(input_root: Path) -> dict[str, Any] | None:
     return _try_read_json(input_root / "tmp" / "held_action_score_report_last.json")
 
 
+def _trade_symbol(trade: dict[str, Any]) -> str:
+    return str(trade.get("symbol") or trade.get("asset_id") or "").strip()
+
+
+def _trade_date(trade: dict[str, Any]) -> str:
+    raw = str(trade.get("execution_time") or trade.get("timestamp") or trade.get("date") or "").strip()
+    return raw[:10]
+
+
+def _load_paper_execution_facts(input_root: Path, window_end: str) -> dict[str, list[dict[str, Any]]]:
+    paper = _try_read_json(input_root / "paper_trading_last.json")
+    result = paper.get("result") if isinstance(paper, dict) and isinstance(paper.get("result"), dict) else {}
+    trades = result.get("trade_history") if isinstance(result.get("trade_history"), list) else []
+    by_symbol: dict[str, list[dict[str, Any]]] = {}
+    if not window_end:
+        return by_symbol
+    for trade in trades:
+        if not isinstance(trade, dict) or _trade_date(trade) != window_end:
+            continue
+        symbol = _trade_symbol(trade)
+        if not symbol:
+            continue
+        fact = {
+            "source": "paper_trading_last.trade_history",
+            "execution_time": str(trade.get("execution_time") or trade.get("timestamp") or ""),
+            "side": str(trade.get("action") or trade.get("side") or ""),
+            "quantity": _f(trade.get("executed_quantity") or trade.get("quantity")),
+            "price": _f(trade.get("executed_price") or trade.get("price")),
+            "order_id": str(trade.get("order_id") or ""),
+        }
+        by_symbol.setdefault(symbol, []).append(fact)
+    return by_symbol
+
+
 def _build_held_action_shadow_watch(held_action_score_report: dict[str, Any] | None) -> dict[str, Any]:
     raw = held_action_score_report if isinstance(held_action_score_report, dict) else {}
     summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
@@ -705,7 +739,11 @@ def _build_seat_capacity_pressure(
     }
 
 
-def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, Any]:
+def _build_buy_path_dilution(
+    plan_payload: dict[str, Any] | None,
+    *,
+    execution_facts_by_symbol: dict[str, list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
     payload = plan_payload if isinstance(plan_payload, dict) else {}
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
@@ -731,6 +769,10 @@ def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, A
         if scheduled_today is None:
             scheduled_today = _f(diag.get("scheduled_target_today"))
         current_position = _f(item.get("current_position"))
+        execution_facts = []
+        if isinstance(execution_facts_by_symbol, dict):
+            execution_facts = execution_facts_by_symbol.get(symbol) or []
+        execution_gap = "execution_fact_found" if execution_facts else "missing_execution_fact"
         rows.append(
             {
                 "symbol": symbol,
@@ -750,7 +792,10 @@ def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, A
                 "schedule_dilution": round(float(scheduled_today) - float(final_target), 6)
                 if _is_number(scheduled_today) and _is_number(final_target)
                 else None,
-                "execution_gap": "missing_execution_fact",
+                "execution_gap": execution_gap,
+                "execution_fact_count": int(len(execution_facts)),
+                "execution_fact_source": "paper_trading_last.trade_history" if execution_facts else "",
+                "execution_fact_sample": execution_facts[:3],
                 "target_position_source": str(diag.get("target_position_source") or ""),
                 "local_urgency_source": str(diag.get("local_urgency_source") or ""),
             }
@@ -779,6 +824,7 @@ def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, A
         "team_or_upstream_gap_abs_sum": _sum_abs([row.get("team_dilution") for row in rows]),
         "sizing_gap_abs_sum": _sum_abs([row.get("schedule_dilution") for row in rows]),
         "execution_missing_count": sum(1 for row in rows if str(row.get("execution_gap") or "") == "missing_execution_fact"),
+        "execution_fact_found_count": sum(1 for row in rows if str(row.get("execution_gap") or "") == "execution_fact_found"),
     }
     return {
         "status": "ready" if rows else "missing",
@@ -1244,6 +1290,7 @@ def generate_profit_path_diagnostics(
         window_end=window_end,
         default_plan=plan,
     )
+    execution_facts_by_symbol = _load_paper_execution_facts(input_root, window_end)
     style_fit_shadow_report = _load_style_fit_shadow_report(input_root)
     held_action_score_report = _load_held_action_score_report(input_root)
 
@@ -1262,7 +1309,10 @@ def generate_profit_path_diagnostics(
         default_diagnostics=default_diag,
         trader_plan_payloads=trader_plan_payloads,
     )
-    buy_path_dilution = _build_buy_path_dilution(plan)
+    buy_path_dilution = _build_buy_path_dilution(
+        plan,
+        execution_facts_by_symbol=execution_facts_by_symbol,
+    )
     behavior_quality_watch = _build_behavior_quality_watch(promotion)
     held_action_shadow_watch = _build_held_action_shadow_watch(held_action_score_report)
     loss_layer_summary = _build_loss_layer_summary(
@@ -1313,6 +1363,9 @@ def generate_profit_path_diagnostics(
             else None,
             "held_action_score_report": (input_root / "tmp" / "held_action_score_report_last.json").as_posix()
             if isinstance(held_action_score_report, dict)
+            else None,
+            "paper_trading_last": (input_root / "paper_trading_last.json").as_posix()
+            if execution_facts_by_symbol
             else None,
             "trading_plan_default": (plan_root / window_end / "trading_plan_default.json").as_posix()
             if plan and window_end and isinstance(plan_root, Path)

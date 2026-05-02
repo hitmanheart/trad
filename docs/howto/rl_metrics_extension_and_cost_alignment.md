@@ -2,22 +2,17 @@
 
 > 本文是“工程/调度优化 + facts-only 证据链”的 SSOT 说明文档：目的是让未来新增指标（训练/评估/诊断/门禁）时，不会出现“各窗口各写一套”的脑裂。
 
-## 1) 我们想做什么 / 为什么 / 怎么验收
+## 1) 当前正式语义
 
-- 我们想做什么（目标）
-  - 把 RL 训练的评估指标做成“可扩展、可复核、可交接”的稳定结构。
-  - 把成本相关口径（训练 proxy 成本 vs 更真实费用模型）显式落盘，避免把“看起来赚钱”误当成可上线能力。
-- 为什么要做（贴近炒股赚钱）
-  - 成本/滑点/撮合口径不一致时，历史回测很容易虚高；实盘一扣手续费就不赚钱，甚至回撤更大。
-  - 没有稳定的指标扩展方法，新人/新窗口会就地加逻辑，导致“同一策略、不同地方算出来的指标不一样”，最终决策失真。
-- 做完如何判断有没有用（可执行验收）
-  - 仅凭 `README.md` 提供的入口命令，能定位最新 formal batch，并读到：
-    - 4-trader 的成交诊断（action/trade_execution）
-    - 真实费用对照（cost_diagnostics）
-    - 同质化摘要（homogeneity summary）
-    - 交接模板（handoff md）
-  - 若要判断“4 个 trader 是否真的在赚不同来源的钱”，统一回看：`docs/howto/rl_role_contracts_and_style_divergence.md`
-  - 若要判断“RL 指标该不该扩成全项目通用事实”，统一回看：`fix-jiaqiang-1.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`
+- RL 训练指标必须保持可扩展、可复核、可交接。
+- 成本相关口径必须显式落盘，区分训练 proxy 成本和更真实费用模型，避免把“看起来赚钱”误当成可上线能力。
+- 固定读板入口：
+  - 4-trader 成交诊断：action / trade_execution
+  - 真实费用对照：`cost_diagnostics`
+  - 同质化摘要：homogeneity summary
+  - 交接模板：handoff md
+- 判断 4 个 trader 是否真的在赚不同来源的钱，统一回看 `docs/howto/rl_role_contracts_and_style_divergence.md`。
+- 判断 RL 指标该不该扩成全项目通用事实，统一回看 `fix-jiaqiang-1.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
 
 ## 1.1) 与 `fix-jiaqiang-1.md` 的边界
 
@@ -101,16 +96,11 @@
 
 ### 3.3 P0（2026-03-21 起推荐优先落地）的 4 个“真钱判断优先”指标
 
-- 我们想做什么（目标）
-  - 把当前最能帮助 AI 和人工判断“这轮训练到底值不值”的 4 个指标，收口到统一评估主链可读范围。
-- 为什么要做（贴近炒股赚钱）
-  - 只看 `total_return / sharpe_ratio` 很容易把“高换手刷收益”误读成真实进步；也很难回答“平均每个月到底赚不赚钱”。
-- 做完如何判断有没有用（可执行验收）
-  - 统一评估结果里至少能稳定看到：
-    - `profitability_after_fee`（扣费后收益）
-    - `turnover_cost_ratio`（换手成本占比）
-    - `avg_monthly_return_20d`（近似月平均收益）
-    - `profitable_month_ratio_20d`（盈利月份占比）
+- 统一评估结果里应稳定看到：
+  - `profitability_after_fee`（扣费后收益）
+  - `turnover_cost_ratio`（换手成本占比）
+  - `avg_monthly_return_20d`（近似月平均收益）
+  - `profitable_month_ratio_20d`（盈利月份占比）
 
 - 推荐落点
   - `share/contracts/unified_evaluator_schema.py::PerformanceMetrics`

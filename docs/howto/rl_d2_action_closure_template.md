@@ -6,14 +6,11 @@
 
 # D2-action 正式收口模板
 
-## 结论小结
+## 当前定位
 
-- 我们想做什么（目标）
-  - 给 D2 action（动作空间，人话：RL 能表达哪些调仓动作）研究保留一套长期复用的统一收口模板。
-- 为什么要做（贴近炒股赚钱）
-  - 如果每次 pair-run（成对对照实验，人话：控制组 vs 调优组）都各写各的总结，很容易把训练好看、正式赚钱证据一般、或只是别层变了这几件事混在一起。
-- 做完如何判断有没有用（验收）
-  - 看 `closure_report.md` 是否能帮助你先做研究判断，但最终仍要回到 `offline_eval / promotion_evidence / profit_path_diagnostics` 做正式赚钱确认。
+- 本文只说明 D2 action pair-run 的研究收口模板。
+- 模板服务人工研究入口，不是生产主链报告，也不能替代 `offline_eval / promotion_evidence / profit_path_diagnostics`。
+- 若 pair-run 研究入口被删除，本模板也应同步删除或改造成新的正式研究模板。
 
 ## 它是干什么的
 
@@ -37,12 +34,6 @@
   - 再看 Team Gate 与 `profit_path_diagnostics`
   - 最后才看 `closure_report.md`
   - 人话：研究模板是辅助判断，不是项目级真相。
-
-## 为什么需要它
-
-- 我们想做什么：把 `formal training + plan export + offline_eval + promotion_evidence` 的关键结论统一收成一份报告。
-- 为什么做：如果每次都靠人工翻很多 JSON，很容易把“训练指标”“正式赚钱结果”“动作空间身份证”混在一起，最后误判这轮优化是不是真的更有助于炒股赚钱。
-- 做完如何判断有没有用：明天只要看 `closure_report.md`，就能先看到控制组 vs 调优组的关键数字，再决定要不要深挖原始 JSON。
 
 ## 产物结构
 

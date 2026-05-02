@@ -306,6 +306,105 @@ def test_profit_path_diagnostics_can_write_scene_without_global_last(tmp_path: P
     ).exists()
 
 
+def test_profit_path_diagnostics_reads_paper_execution_facts_for_buy_path(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    window_end = "2026-04-24"
+
+    _write_json(
+        input_root / "trading_plan_offline_eval_last.json",
+        {
+            "window_end": window_end,
+            "results": {
+                "default__20": {
+                    "horizon": 20,
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": -0.01, "trade_count": 2},
+                        "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.4}},
+                    },
+                    "baselines": {"equal_weight": {"metrics": {"total_return": 0.0}}},
+                }
+            },
+        },
+    )
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
+    _write_json(
+        reports_root / window_end / "trading_plan_default.json",
+        {
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "owner_trader": "stable",
+                    "seat_action_mode": "held_exit",
+                    "current_position": 0.08,
+                    "target_position": 0.0,
+                    "final_target_position": 0.0,
+                },
+                {
+                    "symbol": "000002.SZ",
+                    "owner_trader": "trend",
+                    "seat_action_mode": "active_buy",
+                    "current_position": 0.0,
+                    "target_position": 0.02,
+                    "final_target_position": 0.02,
+                },
+            ],
+            "diagnostics": {
+                "rebalance_scheduler": {
+                    "per_symbol": {
+                        "000001.SZ": {"scheduled_target_today": 0.0},
+                        "000002.SZ": {"scheduled_target_today": 0.01},
+                    }
+                }
+            },
+        },
+    )
+    _write_json(
+        input_root / "paper_trading_last.json",
+        {
+            "window_end": "2026-04-30",
+            "inputs": {"plan_root": "reports/trader_plans", "trader_type": "default"},
+            "result": {
+                "trade_history": [
+                    {
+                        "asset_id": "000001.SZ",
+                        "action": "sell",
+                        "executed_quantity": 100.0,
+                        "executed_price": 10.2,
+                        "execution_time": f"{window_end}T09:30:00",
+                        "order_id": "order-1",
+                    },
+                    {
+                        "asset_id": "000002.SZ",
+                        "action": "buy",
+                        "executed_quantity": 100.0,
+                        "executed_price": 11.0,
+                        "execution_time": "2026-04-25T09:30:00",
+                        "order_id": "order-2",
+                    },
+                ]
+            },
+        },
+    )
+
+    payload = generate_profit_path_diagnostics(
+        input_root=input_root,
+        output_root=input_root,
+        reports_root=reports_root,
+        write=False,
+    )
+
+    rows = {row["symbol"]: row for row in payload["results"]["buy_path_dilution"]["rows"]}
+    assert rows["000001.SZ"]["execution_gap"] == "execution_fact_found"
+    assert rows["000001.SZ"]["execution_fact_count"] == 1
+    assert rows["000001.SZ"]["execution_fact_sample"][0]["side"] == "sell"
+    assert rows["000002.SZ"]["execution_gap"] == "missing_execution_fact"
+    assert payload["results"]["buy_path_dilution"]["aggregate"]["execution_fact_found_count"] == 1
+    assert payload["results"]["buy_path_dilution"]["aggregate"]["execution_missing_count"] == 1
+    assert payload["aggregate"]["posterior_sizing_loss"]["all_execution_facts_missing"] is False
+    assert payload["source_refs"]["paper_trading_last"].endswith("runtime_data/paper_trading_last.json")
+
+
 def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_projection_watch(
     tmp_path: Path,
 ) -> None:

@@ -149,10 +149,10 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -
         "current_local_urgency_before_rebalance_scheduler": (
             float(current_urgency) if current_urgency is not None else None
         ),
-        "current_formal_trader_intended_target_position": (
+        "current_formal_local_intended_target_position_before_position_sizing": (
             float(current_target) if current_target is not None else None
         ),
-        "current_formal_urgency": float(current_urgency) if current_urgency is not None else None,
+        "current_formal_local_urgency_before_rebalance_scheduler": float(current_urgency) if current_urgency is not None else None,
         "behavior_release_precheck": {
             "status": "blocked_shadow_diff_detected" if delta_detected else "passed_shadow_matches_current_behavior_source",
             "behavior_source_switch_allowed_now": False,

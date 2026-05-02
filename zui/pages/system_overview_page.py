@@ -2474,6 +2474,12 @@ class SystemOverviewPage(ZBasePage):
                 risk_note = str(market_breadth.get("risk_note") or "").strip()
                 if risk_note:
                     st.caption(f"市场广度提醒：{risk_note}；仅作周治理只读展示，不改变交易行为。")
+                st.caption(
+                    "S1来源="
+                    f"{market_breadth.get('source_trade_date') or market_breadth.get('as_of_date') or window_end or 'N/A'}；"
+                    f"no_behavior_change={market_breadth.get('no_behavior_change', True)}；"
+                    f"weekly_generated_at={wgr.get('generated_at') or 'N/A'}"
+                )
             stable_env_shadow = (
                 wgr_results.get("stable_env_shadow_summary")
                 if isinstance(wgr_results.get("stable_env_shadow_summary"), dict)
@@ -2493,6 +2499,12 @@ class SystemOverviewPage(ZBasePage):
                 with s3:
                     st.metric("行为改变", "否" if stable_env_shadow.get("no_behavior_change", True) else "需复核")
                 st.caption("S3 摘要仅合并市场广度与板块共振作为只读复盘线索，不改变交易行为。")
+                st.caption(
+                    "S3来源="
+                    f"{stable_env_shadow.get('as_of_date') or stable_env_shadow.get('window_end') or window_end or 'N/A'}；"
+                    f"no_behavior_change={stable_env_shadow.get('no_behavior_change', True)}；"
+                    f"weekly_generated_at={wgr.get('generated_at') or 'N/A'}"
+                )
             arts = wgr.get("artifacts") if isinstance(wgr.get("artifacts"), dict) else {}
             if arts:
                 # Keep it compact: show a few key pointers.

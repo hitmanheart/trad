@@ -118,8 +118,8 @@ def test_build_shadow_report_selects_latest_ready_run_and_cross_trader(tmp_path,
             'trader_type': 'stable',
             'ready_for_learned_fields': True,
             'symbols': {
-                '000001.SZ': {'trader_intended_target_position': 0.30, 'urgency': 0.75, 'action_name': 'buy'},
-                '000002.SZ': {'trader_intended_target_position': 0.20, 'urgency': 0.50, 'action_name': 'buy'},
+                '000001.SZ': {'local_intended_target_position_before_position_sizing': 0.30, 'local_urgency_before_rebalance_scheduler': 0.75, 'action_name': 'buy'},
+                '000002.SZ': {'local_intended_target_position_before_position_sizing': 0.20, 'local_urgency_before_rebalance_scheduler': 0.50, 'action_name': 'buy'},
             },
         },
     )
@@ -144,8 +144,8 @@ def test_build_shadow_report_selects_latest_ready_run_and_cross_trader(tmp_path,
             'trader_type': 'trend',
             'ready_for_learned_fields': True,
             'symbols': {
-                '000001.SZ': {'trader_intended_target_position': 0.10, 'urgency': 0.20, 'action_name': 'hold'},
-                '000002.SZ': {'trader_intended_target_position': 0.00, 'urgency': 0.00, 'action_name': 'hold'},
+                '000001.SZ': {'local_intended_target_position_before_position_sizing': 0.10, 'local_urgency_before_rebalance_scheduler': 0.20, 'action_name': 'hold'},
+                '000002.SZ': {'local_intended_target_position_before_position_sizing': 0.00, 'local_urgency_before_rebalance_scheduler': 0.00, 'action_name': 'hold'},
             },
         },
     )
@@ -176,8 +176,8 @@ def test_build_shadow_report_selects_latest_ready_run_and_cross_trader(tmp_path,
             'trader_type': 'trend',
             'ready_for_learned_fields': True,
             'symbols': {
-                '000001.SZ': {'trader_intended_target_position': 0.00, 'urgency': 0.00, 'action_name': 'hold'},
-                '000002.SZ': {'trader_intended_target_position': 0.35, 'urgency': 0.88, 'action_name': 'buy'},
+                '000001.SZ': {'local_intended_target_position_before_position_sizing': 0.00, 'local_urgency_before_rebalance_scheduler': 0.00, 'action_name': 'hold'},
+                '000002.SZ': {'local_intended_target_position_before_position_sizing': 0.35, 'local_urgency_before_rebalance_scheduler': 0.88, 'action_name': 'buy'},
             },
         },
     )
@@ -256,7 +256,7 @@ def test_build_shadow_report_observation_summary_surfaces_suspend_exemption(tmp_
             'trader_type': 'stable',
             'ready_for_learned_fields': True,
             'symbols': {
-                '600673.SH': {'trader_intended_target_position': 0.0, 'urgency': 0.1, 'action_name': 'hold'},
+                '600673.SH': {'local_intended_target_position_before_position_sizing': 0.0, 'local_urgency_before_rebalance_scheduler': 0.1, 'action_name': 'hold'},
             },
         },
     )
@@ -314,7 +314,7 @@ def test_build_shadow_report_surfaces_action_space_identity_note(tmp_path, monke
             'trader_type': 'stable',
             'ready_for_learned_fields': True,
             'symbols': {
-                '000001.SZ': {'trader_intended_target_position': 0.42, 'urgency': 0.66, 'action_name': 'buy'},
+                '000001.SZ': {'local_intended_target_position_before_position_sizing': 0.42, 'local_urgency_before_rebalance_scheduler': 0.66, 'action_name': 'buy'},
             },
         },
     )
@@ -353,7 +353,7 @@ def test_build_shadow_report_skips_smoke_runs_by_default(tmp_path, monkeypatch) 
             'mode': 'shadow',
             'trader_type': 'stable',
             'ready_for_learned_fields': True,
-            'symbols': {'000001.SZ': {'trader_intended_target_position': 0.3, 'urgency': 0.7, 'action_name': 'buy'}},
+            'symbols': {'000001.SZ': {'local_intended_target_position_before_position_sizing': 0.3, 'local_urgency_before_rebalance_scheduler': 0.7, 'action_name': 'buy'}},
         },
     )
 
@@ -375,7 +375,7 @@ def test_build_shadow_report_skips_smoke_runs_by_default(tmp_path, monkeypatch) 
             'mode': 'shadow',
             'trader_type': 'stable',
             'ready_for_learned_fields': True,
-            'symbols': {'000001.SZ': {'trader_intended_target_position': 0.1, 'urgency': 0.2, 'action_name': 'hold'}},
+            'symbols': {'000001.SZ': {'local_intended_target_position_before_position_sizing': 0.1, 'local_urgency_before_rebalance_scheduler': 0.2, 'action_name': 'hold'}},
         },
     )
 
@@ -399,19 +399,19 @@ def test_build_shadow_report_exposes_previous_distinct_as_of(tmp_path, monkeypat
             'rl_stable_latest_same_day',
             '2026-03-06',
             '2026-03-07T01:56:00Z',
-            {'000001.SZ': {'trader_intended_target_position': 0.30, 'urgency': 0.70, 'action_name': 'buy'}},
+            {'000001.SZ': {'local_intended_target_position_before_position_sizing': 0.30, 'local_urgency_before_rebalance_scheduler': 0.70, 'action_name': 'buy'}},
         ),
         (
             'rl_stable_prev_same_day',
             '2026-03-06',
             '2026-03-07T00:56:00Z',
-            {'000001.SZ': {'trader_intended_target_position': 0.30, 'urgency': 0.70, 'action_name': 'buy'}},
+            {'000001.SZ': {'local_intended_target_position_before_position_sizing': 0.30, 'local_urgency_before_rebalance_scheduler': 0.70, 'action_name': 'buy'}},
         ),
         (
             'rl_stable_prev_window',
             '2026-02-27',
             '2026-03-07T00:20:00Z',
-            {'000001.SZ': {'trader_intended_target_position': 0.10, 'urgency': 0.20, 'action_name': 'hold'}},
+            {'000001.SZ': {'local_intended_target_position_before_position_sizing': 0.10, 'local_urgency_before_rebalance_scheduler': 0.20, 'action_name': 'hold'}},
         ),
     ]
     for run_id, as_of_date, finished_at_utc, symbols in payloads:
@@ -503,7 +503,7 @@ def test_build_shadow_report_exposes_same_input_and_design_flags(tmp_path, monke
                 'mode': 'shadow',
                 'trader_type': 'stable',
                 'ready_for_learned_fields': True,
-                'symbols': {'000001.SZ': {'trader_intended_target_position': 0.3, 'urgency': 0.7, 'action_name': 'buy'}},
+                'symbols': {'000001.SZ': {'local_intended_target_position_before_position_sizing': 0.3, 'local_urgency_before_rebalance_scheduler': 0.7, 'action_name': 'buy'}},
             },
         )
 
@@ -582,7 +582,7 @@ def test_build_shadow_report_exposes_eval_and_warm_start_profiles(tmp_path, monk
             'mode': 'shadow',
             'trader_type': 'stable',
             'ready_for_learned_fields': True,
-            'symbols': {'000001.SZ': {'trader_intended_target_position': 0.3, 'urgency': 0.7, 'action_name': 'buy'}},
+            'symbols': {'000001.SZ': {'local_intended_target_position_before_position_sizing': 0.3, 'local_urgency_before_rebalance_scheduler': 0.7, 'action_name': 'buy'}},
         },
     )
 
@@ -610,8 +610,8 @@ def test_build_shadow_report_exposes_cross_seed_transition_and_top_movers(tmp_pa
             '2026-03-06',
             '2026-03-07T01:00:00Z',
             {
-                '000001.SZ': {'trader_intended_target_position': 0.30, 'urgency': 0.70, 'action_name': 'buy'},
-                '000002.SZ': {'trader_intended_target_position': 0.20, 'urgency': 0.60, 'action_name': 'buy'},
+                '000001.SZ': {'local_intended_target_position_before_position_sizing': 0.30, 'local_urgency_before_rebalance_scheduler': 0.70, 'action_name': 'buy'},
+                '000002.SZ': {'local_intended_target_position_before_position_sizing': 0.20, 'local_urgency_before_rebalance_scheduler': 0.60, 'action_name': 'buy'},
             },
         ),
         (
@@ -620,8 +620,8 @@ def test_build_shadow_report_exposes_cross_seed_transition_and_top_movers(tmp_pa
             '2026-03-06',
             '2026-03-07T02:00:00Z',
             {
-                '000001.SZ': {'trader_intended_target_position': 0.00, 'urgency': 0.00, 'action_name': 'hold'},
-                '000002.SZ': {'trader_intended_target_position': 0.15, 'urgency': 0.40, 'action_name': 'buy'},
+                '000001.SZ': {'local_intended_target_position_before_position_sizing': 0.00, 'local_urgency_before_rebalance_scheduler': 0.00, 'action_name': 'hold'},
+                '000002.SZ': {'local_intended_target_position_before_position_sizing': 0.15, 'local_urgency_before_rebalance_scheduler': 0.40, 'action_name': 'buy'},
             },
         ),
     ]
@@ -742,7 +742,7 @@ def test_build_shadow_report_skips_unready_or_blocked_runs(tmp_path, monkeypatch
             'mode': 'shadow',
             'trader_type': 'stable',
             'ready_for_learned_fields': True,
-            'symbols': {'000001.SZ': {'trader_intended_target_position': 0.3, 'urgency': 0.7, 'action_name': 'buy'}},
+            'symbols': {'000001.SZ': {'local_intended_target_position_before_position_sizing': 0.3, 'local_urgency_before_rebalance_scheduler': 0.7, 'action_name': 'buy'}},
         },
     )
 
@@ -842,8 +842,8 @@ def test_build_shadow_report_exposes_business_acceptance_summary_for_min_shadow_
             'trader_type': 'stable',
             'ready_for_learned_fields': True,
             'symbols': {
-                '000001.SZ': {'trader_intended_target_position': 0.30, 'urgency': 0.70, 'action_name': 'buy'},
-                '000002.SZ': {'trader_intended_target_position': 0.20, 'urgency': 0.50, 'action_name': 'buy'},
+                '000001.SZ': {'local_intended_target_position_before_position_sizing': 0.30, 'local_urgency_before_rebalance_scheduler': 0.70, 'action_name': 'buy'},
+                '000002.SZ': {'local_intended_target_position_before_position_sizing': 0.20, 'local_urgency_before_rebalance_scheduler': 0.50, 'action_name': 'buy'},
             },
         },
     )
@@ -918,8 +918,8 @@ def test_build_shadow_report_exposes_business_acceptance_summary_for_shadow_sell
             'trader_type': 'trend',
             'ready_for_learned_fields': True,
             'symbols': {
-                '000001.SZ': {'trader_intended_target_position': 0.00, 'urgency': 0.20, 'action_name': 'sell'},
-                '000002.SZ': {'trader_intended_target_position': 0.35, 'urgency': 0.88, 'action_name': 'buy'},
+                '000001.SZ': {'local_intended_target_position_before_position_sizing': 0.00, 'local_urgency_before_rebalance_scheduler': 0.20, 'action_name': 'sell'},
+                '000002.SZ': {'local_intended_target_position_before_position_sizing': 0.35, 'local_urgency_before_rebalance_scheduler': 0.88, 'action_name': 'buy'},
             },
         },
     )

@@ -14,21 +14,14 @@
     - `fix-jiaqiang-1.md` 负责“后续哪些职责逐步从 RL 身上迁走，由监督学习 / Bayes-Kelly / Team Gate 接手”
     - 人话：本文档是“今天 RL 自己内部怎么分工”，不是“全项目以后所有职责都还归 RL”
 
-## 1）我们想做什么 / 为什么 / 怎么验收
+## 1）当前正式语义
 
-- 我们想做什么（目标）
-  - 先把 4 个 trader 的“赚钱职责”写清楚，特别是把 `opportunistic` 当前该怎么赚钱、暂时不该怎么赚钱，固定成后续训练和验收的共同口径。
-  - 再把 4-trader 的最小去同质化方案写清楚，避免继续出现“上游候选池看起来不同，最后却买了同一批股票”的假分工。
-
-- 为什么要做（贴近炒股赚钱）
-  - trader 身份不清楚时，训练很容易学成“谁都想赚同一种钱”，最后收益来源看似有 4 条，实则只押 1 条路；一旦市场切换，组合会一起回撤。
-  - `opportunistic` 如果名字像“机会型”，实际却按“高波动进攻型”训练，就会让回撤控制、晋升标准、人工判断全部错位，最终拖慢真钱能力提升。
-
-- 做完如何判断有没有用（可执行验收）
-  - 至少看：
-    - `stable` 是否继续按历史冠军续训，而不是静默 `shadow reset`
-    - `opportunistic` 的晋升失败原因是否不再长期被 `max_drawdown_degraded_too_much` 占据
-    - `runtime_data/tmp/rl_training_homogeneity_last.json` 里的同质化指标是否明显下降
+- 本文固定 4 个 trader 的赚钱职责和最小去同质化口径。
+- `opportunistic` 当前定义为 `controlled_offensive_v2`，不是“随便追高的激进型”，也不是“极低频等一年几次神级机会”。
+- 固定验收读法：
+  - `stable` 应继续按历史冠军续训，不静默 `shadow reset`
+  - `opportunistic` 晋升失败原因不应长期被 `max_drawdown_degraded_too_much` 占据
+  - `runtime_data/tmp/rl_training_homogeneity_last.json` 的同质化指标应下降
 
 ## 2）当前事实（基于 2026-03-23 晚间高预算训练）
 
@@ -49,10 +42,9 @@
   - 现在的问题不只是“选股名单有点像”，而是“最后真钱动作已经非常像”。
   - 这会把多 trader 组合，退化成“一个策略换 4 个名字”。
 
-## 3）Step 1：需求理解
+## 3）需求理解
 
-- 业务目标
-  - 让 RL 训练形成“角色清晰 + 冠军续训 + 组合分工”的持续赚钱主线。
+- 业务目标：让 RL 训练形成“角色清晰 + 冠军续训 + 组合分工”的持续赚钱主线。
 
 - 影响模块
   - 上游候选池：`zservices/trading/trader_universe_policy.py`
@@ -67,7 +59,7 @@
 - 与系统长期演化的关系
   - 这次不是重写 RL 框架，而是先纠正“角色身份”和“组合分工”两件最影响长期赚钱的基础约束。
 
-## 4）Step 2：方案对比
+## 4）方案对比
 
 - 推荐方案（最省心）
   - `opportunistic` 近期先固定为“受控进攻型”（人话：可以更猛，但必须明确控制回撤），先不立刻重定义成“一年只抓几次超大机会”。
@@ -81,7 +73,7 @@
   - 现在最紧迫的问题，是先让 `opportunistic` 从“收益下降且回撤恶化”回到“进攻但可控”。
   - 若现在就把身份彻底重写，会同时动候选池、reward、晋升口径、离线对照，改动面太大，排障会变慢。
 
-## 5）Step 3：当前无需额外确认的事项
+## 5）当前无需额外确认的事项
 
 - 已固定
   - `stable` 只要有兼容历史冠军，就继续沿冠军续训。
@@ -92,7 +84,7 @@
   - 不在本轮直接上线 team-level allocator。
   - 不在本轮直接把 `opportunistic` 改成“少而准大机会型”的正式生产定义。
 
-## 6）Step 4：反脑裂调研摘要
+## 6）反脑裂调研摘要
 
 - 使用的检索关键词
   - `opportunistic`
@@ -121,17 +113,10 @@
 
 ## 7.1）4 个 trader 的赚钱风格画像卡（正式 SSOT）
 
-- 我们想做什么（目标）
-  - 把 `stable / trend / opportunistic / explorer` 各自“该赚什么钱、最怕怎么亏钱、典型持股节奏是什么”写成固定风格卡，供训练元数据、读板、handoff 共用。
-
-- 为什么要做（贴近炒股赚钱）
-  - 如果只有一句很短的 `role_identity`，后面做 reward 候选、feature_scope、读板解释时，很容易又把同一个 trader 说成两三种风格，最后训练目标飘掉。
-
-- 做完如何判断有没有用（验收）
-  - 至少同时看：
-    - 文档里能直接找到 4 张风格卡；
-    - run manifest 的 `metadata.role_profit_style_card` 能读到同一套内容；
-    - batch summary / handoff 能直接展示风格卡摘要。
+- 风格卡供训练元数据、读板、handoff 共用。
+- 固定落盘与读板入口：
+  - run manifest：`metadata.role_profit_style_card`
+  - batch summary / handoff：风格卡摘要
 
 - 先脱离项目的人话共性画像（给新 AI / 新同学的底层参考，不直接代替项目正式风格卡）
   - 稳健质量持有
@@ -177,20 +162,14 @@
 
 ## 7.1.1）`feature_scope_by_trader` 风格适配留痕（正式实验纪律）
 
-- 我们想做什么（目标）
-  - 让后续每次按 trader 改输入因子时，都能同时写清楚“为什么这组因子更适合这个 trader 去赚钱”。
-
-- 为什么要做（贴近炒股赚钱）
-  - 只写 `scope_id` 或“删了哪些因子”还不够；如果没有风格适配解释，后面很容易只知道“结果变了”，却不知道这是在帮 trader 更会赚钱，还是只是碰巧排序变了。
-
-- 做完如何判断有没有用（验收）
-  - 至少同时看：
-    - scope JSON 里每个目标 trader 是否写了：
-      - `fit_reason`
-      - `expected_money_improvement`
-      - `risk_guardrail`
-    - retrain manifest 的 `feature_scope_details_by_trader.<trader>` 是否保留同一组字段；
-    - repair 报告的 `experiment_accounting.feature_scope_hypothesis_by_trader` 是否能直接读到同一组解释。
+- 每次按 trader 改输入因子时，必须说明为什么这组因子更适合该 trader。
+- 固定字段：
+  - `fit_reason`
+  - `expected_money_improvement`
+  - `risk_guardrail`
+- 固定读板入口：
+  - retrain manifest：`feature_scope_details_by_trader.<trader>`
+  - repair 报告：`experiment_accounting.feature_scope_hypothesis_by_trader`
 
 - 字段人话解释
   - `fit_reason`：为什么这组因子 / 题目更像这个 trader 应该赚的钱。
@@ -199,17 +178,7 @@
 
 ## 7.4）分角色标签实验预算口径（研究编排固定说明）
 
-- 我们想做什么（目标）
-  - 把 `RLabel / Mix` 这类长跑实验的大致耗时固定下来，方便夜里排程，不再靠临时猜。
-
-- 为什么要做（贴近炒股赚钱）
-  - 如果连大概多久跑完都没有固定口径，就容易把多轮实验堆在一起，最后既影响夜间训练窗口，也容易让正式推进节奏变乱。
-
-- 做完如何判断有没有用（验收）
-  - 至少能明确回答：
-    - 核心 4 组要多久；
-    - 补充 `Mix` 组要多久；
-    - 这些只是实验预算，不是正式 SLA（服务时限）承诺。
+- `RLabel / Mix` 长跑实验按以下耗时口径排程；这些只是实验预算，不是正式 SLA。
 
 - 当前固定口径（`scheduler_iofast`，2026-04-15 起）
   - 核心 4 组：
@@ -237,19 +206,12 @@
 
 ## 7.5）新统一标准小烟雾预检（正式基线前置步骤）
 
-- 我们想做什么（目标）
-  - 在重开 RL 的 3 轮正式基线前，先用现有正式训练主链跑一轮“新统一标准小烟雾预检”。
-  - 它只回答：新的 trader 风格、训练元数据、读板链路、最小训练行为有没有明显装反。
-
-- 为什么要做（贴近炒股赚钱）
-  - 如果直接拿新标准去跑 3 轮正式基线，一旦结果差，很容易分不清是“新标准本身装反了”，还是“训练本身有自然波动”。
-  - 先做小烟雾，可以更快发现“explorer 又被带回纯探索”“读板口径断链”“训练出现明显病态行为”这类低级错误，减少无效长跑。
-
-- 做完如何判断有没有用（验收）
-  - 至少同时满足：
-    - 运行身份明确标记为“新标准预检”，不被误读成正式赚钱结论；
-    - `role_contract / style_card / role_source / observation_fit / execution_friction` 这些读板字段都能正常展示；
-    - 没有明显病态行为（例如空转、全乱打、候选池明显失真、角色语义又写回旧口径）。
+- 在重开 RL 的 3 轮正式基线前，先用现有正式训练主链跑一轮“新统一标准小烟雾预检”。
+- 它只回答：新的 trader 风格、训练元数据、读板链路、最小训练行为有没有明显装反。
+- 固定验收：
+  - 运行身份明确标记为“新标准预检”，不被误读成正式赚钱结论；
+  - `role_contract / style_card / role_source / observation_fit / execution_friction` 字段能正常展示；
+  - 没有明显病态行为。
 
 - 当前固定纪律
   - 统一继续复用 `tools/run_rl_training_from_schedule.py`，不新增第二套训练入口。
@@ -264,18 +226,12 @@
   - 这一步不是为了继续替旧标准背书。
   - 而是为了确认：我们准备用来当新基线的那套新标准，至少先别一上来就装反。
 
-- 我们想做什么（目标）
-  - 让 `opportunistic` 追求比 `trend` 更高的单次弹性，但不允许通过长期失控回撤来换收益。
-
-- 为什么要做（贴近炒股赚钱）
-  - 真正有用的机会型，不是天天找刺激，而是能在合适的票和合适的市场状态下，把利润拉大，同时别把前面赚到的钱一次吐回去。
-
-- 做完如何判断有没有用（验收）
-  - 相对 incumbent：
-    - `profitability_mean` 不再明显下降
-    - `risk_adjusted_return_mean` 恢复为正向提升
-    - `max_drawdown_mean` 不再长期恶化
-    - 晋升失败原因不再主要是 `max_drawdown_degraded_too_much`
+- `opportunistic` 允许追求比 `trend` 更高的单次弹性，但不允许通过长期失控回撤换收益。
+- 相对 incumbent 的固定观察：
+  - `profitability_mean` 不再明显下降
+  - `risk_adjusted_return_mean` 恢复为正向提升
+  - `max_drawdown_mean` 不再长期恶化
+  - 晋升失败原因不再主要是 `max_drawdown_degraded_too_much`
 
 - 当前允许它追求的东西
   - 更高弹性的前排标的
@@ -289,17 +245,10 @@
 
 ## 7.2）Observation 适配审计（正式读板口径）
 
-- 我们想做什么（目标）
-  - 给每个 trader 固化一条 `observation_fit_audit`（输入适配审计，人话：当前训练输入到底够不够支撑这个 trader 的定位），避免后续把 reward 问题、执行问题、输入缺口混为一谈。
-
-- 为什么要做（贴近炒股赚钱）
-  - 如果当前输入根本不支持某种赚钱方式，却还把 trader 写成那个定位，RL 会长期学不会；反过来，如果输入其实够用，却一直怪 observation，也会浪费大量训练窗口。
-
-- 做完如何判断有没有用（验收）
-  - 至少同时看：
-    - manifest 的 `metadata.role_observation_fit_audit`
-    - `python tools/show_rl_training_batch_summary.py` 里的 `research.<trader> obs_fit=...`
-    - `python tools/write_rl_training_handoff.py` 里的“Observation 适配审计”表
+- 固定读板入口：
+  - manifest：`metadata.role_observation_fit_audit`
+  - batch summary：`research.<trader> obs_fit=...`
+  - handoff：“Observation 适配审计”表
 
 - 当前正式结论
   - `stable`
@@ -314,17 +263,11 @@
 
 ## 7.3）Reward Candidate Pack（正式读板口径）
 
-- 我们想做什么（目标）
-  - 把 reward 候选实验也写成正式身份证，明确“这轮到底想试什么、主要动哪些旋钮、验收先看什么”。
-
-- 为什么要做（贴近炒股赚钱）
-  - 如果只写一个 `reward_candidate`，后面很容易不知道这轮是要修止损、修乱出手，还是修假修复试错，最后实验结论无法沉淀。
-
-- 做完如何判断有没有用（验收）
-  - 至少同时看：
-    - manifest 的 `metadata.reward_candidate_pack_summary`
-    - batch summary 的 `research.<trader> reward_pack=...`
-    - handoff 的“Reward 候选包”表
+- reward 候选实验必须写成正式身份证，明确这轮想试什么、主要动哪些旋钮、验收先看什么。
+- 固定读板入口：
+  - manifest：`metadata.reward_candidate_pack_summary`
+  - batch summary：`research.<trader> reward_pack=...`
+  - handoff：“Reward 候选包”表
 
 - 当前最小预设
   - `trend_stop_loss_decisive_v1`
@@ -381,16 +324,10 @@
 
 ## 8）方向 3：4-trader 最小去同质化方案（推荐正式口径）
 
-- 我们想做什么（目标）
-  - 让 `stable / trend / opportunistic / explorer` 最终真的在赚不同来源的钱，而不是只在理由文案上不同。
-
-- 为什么要做（贴近炒股赚钱）
-  - 多 trader 真正的价值，不是好看，而是让组合别把全部命运绑在一种市场风格上。
-
-- 做完如何判断有没有用（验收）
+- 固定验收：
   - `action_rates_cosine.avg` 要明显下降
   - `symbols_traded_jaccard.avg` 不能长期停在 `1.0`
-  - `explorer-trend` 这种过高相似度组合，要明显拉开
+  - `explorer-trend` 这种过高相似度组合要明显拉开
 
 - 当前结构 → 目标结构
   - 当前结构：
@@ -418,7 +355,7 @@
   - 团队层增加 allocator / arbitrator
   - 人话：让 4 个 trader 先各自报方案，再由上层根据已有持仓、行业拥挤、组合风险决定最终谁出手
 
-## 9）Step 5：契约优先（Contract First）
+## 9）契约优先（Contract First）
 
 - 现有正式输入（继续沿用）
   - `runtime_data/training_runs/<run_id>/manifest.json`
@@ -458,7 +395,7 @@
   - 候选池与训练运行时只负责落盘事实，不在本阶段直接改生产交易语义
   - 读板与 handoff 只做解释，不绕过晋升流程直接放行模型
 
-## 10）Step 6：集成设计
+## 10）集成设计
 
 - 优先要更新的文件
   - `README.md`
@@ -482,7 +419,7 @@
   - 不让 `stable` 重新静默混进 `shadow reset`
   - 不把 `style_fit / held_action_score / trader posterior / Team Gate` 这些后续可能接手 RL 职责的模块，误写成“仍由 RL 单独负责”
 
-## 11）Step 7：验证与提交
+## 11）验证与提交
 
 - 文档阶段最小验证清单
   - README 能找到本设计入口

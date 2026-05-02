@@ -2,13 +2,11 @@
 # 文件名：FIX_HUICE_1_ARCHIVE.md
 # 文件职责：归档“生产对齐回放外壳”治理与实施结果，保留设计来路与最终收口结论，避免根目录长期堆放实施文档。
 
-## 1. 业务目标
+## 1. 当前正式语义
 
-- 为项目补“生产对齐回放外壳”：
-  - 对指定历史区间做交易日覆盖检查；
-  - 必要时复用正式计划主链补齐缺失计划；
-  - 再复用正式 `offline_eval` 口径输出最接近生产的历史验证结果。
-- 让新人 / 新 AI 能明确区分：
+- `production_aligned_replay` 是正式的生产对齐回放外壳。
+- 它只做历史验证和证据补齐，不替代正式交易主链。
+- 读板时要区分：
   - `offline_eval`
   - `paper replay`
   - `RealDailyBacktestEngine`
@@ -17,35 +15,16 @@
 
 ## 2. 设计结论
 
-- **推荐方案已落地**：新增“生产对齐回放外壳”，而不是继续往 `RealDailyBacktestEngine` 塞更多业务编排逻辑。
-- **核心原因**：
-  - 生产主链怎么变，回放壳就怎么跟；
-  - 不复制第二份交易计划生成逻辑；
-  - 更适合做上线前“真实赚钱能力”最终验收。
-- **未采用方案**：
+- 已落地的做法是独立回放外壳，不把更多编排塞进 `RealDailyBacktestEngine`。
+- 保留边界：
   - 不合并三套引擎；
-  - 不把 `RL TradingEnv` 直接当正式赚钱结论；
+  - 不把 `RL TradingEnv` 当正式赚钱结论；
   - 不再造第二套报告体系。
 
 ## 3. 已完成落地
 
-- **正式服务入口**
-  - `zservices/trading/production_aligned_replay_service.py`
-- **正式 CLI 入口**
-  - `tools/run_production_aligned_replay.py`
-- **正式 Web 入口**
-  - `zui/pages/production_replay_page.py`
-- **入口文档收口**
-  - `README.md`
-  - `docs/howto/evaluation_entrypoints.md`
-  - `tools/readme-tools.md`
-- **测试保护**
-  - `tests/unit/zservices/test_production_aligned_replay_service.py`
-  - `tests/unit/test_production_aligned_replay_entry_docs.py`
-  - 继续复用：`tests/unit/test_no_new_direct_backtest_entrypoints.py`
-- **正式验证**
-  - Docker 内测试已通过；
-  - 真实数据 `dry-run`、`rebuild_all_with_current_incumbents` 小窗口正式回放、以及 resume 二次提速已完成烟测。
+- 服务、CLI、Web、文档和测试都已收口到正式入口。
+- Docker 内验证和小窗口烟测已完成。
 
 ## 4. 当前固定口径
 
@@ -57,26 +36,20 @@
   - `rebuild_missing_artifacts`
   - 只允许通过正式计划主链补缺口
 - **当前边界**
-  - 现已支持 `rebuild_all_with_current_incumbents` 明确模式；
-  - 该模式会把重建计划写到独立回放目录，故意不覆盖真实历史计划证据；
-  - 当前瓶颈仍主要在 `offline_eval` 本身，不在回放壳。
+  - `rebuild_all_with_current_incumbents` 会写到独立回放目录，不覆盖真实历史计划证据。
 
 ## 5. 归档原因
 
-- 根目录不适合长期保留实施文档；
-- 当前真正长期有效的正式入口已经收口到：
+- 根目录不适合长期保留实施文档。
+- 当前正式入口已收口到：
   - `README.md`
   - `docs/howto/evaluation_entrypoints.md`
   - `tools/readme-tools.md`
-- 本文档保留的价值主要是：
-  - 设计来路；
-  - 为什么选这条路线；
-  - 当前已落地到什么程度；
-  - 哪些后续增强项尚未继续展开。
+- 本文档只保留设计来路和收口边界。
 
-## 6. 本轮补齐项（已完成）
+## 6. 只读历史背景
 
 - 最新 incumbents 全链重建模式
 - 生产对齐回放 UI 页面 / 唯一进程状态
 - 回放结果历史读板与 ETA
-- 基于输入指纹的低风险 resume / 提速
+- 基于输入指纹的 resume / 提速

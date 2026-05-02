@@ -6,14 +6,14 @@
 - 读取 `runtime_data/training_runs/*/manifest.json` 与 `learning_fields_shadow.json`，生成 `stable / trend / opportunistic / explorer` 的 shadow 覆盖率/稳定性 facts-only 报告。
 
 我们想做什么（目标）：
-- 用同一份真实训练产物，直接回答“覆盖多少 symbol、动作是否单边、同 symbol 的 target_position/urgency 是否乱跳、不同 trader 是否有风格差异”。
+- 用同一份真实训练产物，直接回答“覆盖多少 symbol、动作是否单边、同 symbol 的 local target/local urgency 是否乱跳、不同 trader 是否有风格差异”。
 
 为什么要做（贴近炒股赚钱）：
 - 如果学习建议覆盖太少、或者同一只票一会儿 10% 仓一会儿 40% 仓，真实交易里就容易频繁换仓、手续费吃利润；
 - 如果不同 trader 最后给出的学习建议几乎一样，那就谈不上真正的风格互补。
 
 做完如何判断有没有用（验收）：
-- 报告必须能给出：每个 trader 最近可用 run 数、最新 run 的 symbol 覆盖、动作分布、target/urgency 摘要、与上一次可用 run 的稳定性对比；
+- 报告必须能给出：每个 trader 最近可用 run 数、最新 run 的 symbol 覆盖、动作分布、local target/local urgency 摘要、与上一次可用 run 的稳定性对比；
 - 若有多个 trader，还必须给出跨 trader 的最新 run 差异摘要。
 """
 
@@ -31,6 +31,8 @@ RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "tmp/rl_learning_fields_shadow_report_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "tmp/rl_learning_fields_shadow_report_history"
 TOP_DELTA_SYMBOL_LIMIT = 5
+LOCAL_TARGET_FIELD = "local_intended_target_position_before_position_sizing"
+LOCAL_URGENCY_FIELD = "local_urgency_before_rebalance_scheduler"
 
 
 def _utc_now_iso() -> str:
@@ -253,8 +255,8 @@ def _symbol_rows(shadow_obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
         try:
             out[str(sym)] = {
                 "action_name": str(row.get("action_name") or ""),
-                "trader_intended_target_position": float(row.get("trader_intended_target_position") or 0.0),
-                "urgency": float(row.get("urgency") or 0.0),
+                LOCAL_TARGET_FIELD: float(row.get(LOCAL_TARGET_FIELD) or 0.0),
+                LOCAL_URGENCY_FIELD: float(row.get(LOCAL_URGENCY_FIELD) or 0.0),
             }
         except Exception:
             continue
@@ -265,8 +267,8 @@ def _summarize_shadow_run(run: dict[str, Any]) -> dict[str, Any]:
     rows = run.get("rows") if isinstance(run.get("rows"), dict) else {}
     items = list(rows.items())
     action_mix = Counter(str(v.get("action_name") or "") for _, v in items)
-    targets = [float(v.get("trader_intended_target_position") or 0.0) for _, v in items]
-    urgencies = [float(v.get("urgency") or 0.0) for _, v in items]
+    targets = [float(v.get(LOCAL_TARGET_FIELD) or 0.0) for _, v in items]
+    urgencies = [float(v.get(LOCAL_URGENCY_FIELD) or 0.0) for _, v in items]
     selection = run.get("selection") if isinstance(run.get("selection"), dict) else {}
     fine_symbol_count = selection.get("fine_symbol_count")
     broad_symbol_count = selection.get("broad_symbol_count")
@@ -991,8 +993,8 @@ def _compare_runs(latest: dict[str, Any], previous: dict[str, Any]) -> dict[str,
         b = rows_b[sym]
         latest_action = str(a.get("action_name") or "")
         previous_action = str(b.get("action_name") or "")
-        delta_target = abs(float(a.get("trader_intended_target_position") or 0.0) - float(b.get("trader_intended_target_position") or 0.0))
-        delta_urgency = abs(float(a.get("urgency") or 0.0) - float(b.get("urgency") or 0.0))
+        delta_target = abs(float(a.get(LOCAL_TARGET_FIELD) or 0.0) - float(b.get(LOCAL_TARGET_FIELD) or 0.0))
+        delta_urgency = abs(float(a.get(LOCAL_URGENCY_FIELD) or 0.0) - float(b.get(LOCAL_URGENCY_FIELD) or 0.0))
         abs_target.append(delta_target)
         abs_urgency.append(delta_urgency)
         transition_mix[f"{previous_action}__{latest_action}"] += 1
@@ -1003,8 +1005,8 @@ def _compare_runs(latest: dict[str, Any], previous: dict[str, Any]) -> dict[str,
                 "symbol": str(sym),
                 "previous_action_name": previous_action,
                 "latest_action_name": latest_action,
-                "previous_target": round(float(b.get("trader_intended_target_position") or 0.0), 6),
-                "latest_target": round(float(a.get("trader_intended_target_position") or 0.0), 6),
+                "previous_target": round(float(b.get(LOCAL_TARGET_FIELD) or 0.0), 6),
+                "latest_target": round(float(a.get(LOCAL_TARGET_FIELD) or 0.0), 6),
                 "abs_delta_target": round(float(delta_target), 6),
             })
         if delta_urgency > 0.0:
@@ -1012,8 +1014,8 @@ def _compare_runs(latest: dict[str, Any], previous: dict[str, Any]) -> dict[str,
                 "symbol": str(sym),
                 "previous_action_name": previous_action,
                 "latest_action_name": latest_action,
-                "previous_urgency": round(float(b.get("urgency") or 0.0), 6),
-                "latest_urgency": round(float(a.get("urgency") or 0.0), 6),
+                "previous_urgency": round(float(b.get(LOCAL_URGENCY_FIELD) or 0.0), 6),
+                "latest_urgency": round(float(a.get(LOCAL_URGENCY_FIELD) or 0.0), 6),
                 "abs_delta_urgency": round(float(delta_urgency), 6),
             })
     top_target = sorted(top_target_candidates, key=lambda item: (-float(item.get("abs_delta_target") or 0.0), str(item.get("symbol") or "")))[:TOP_DELTA_SYMBOL_LIMIT]
@@ -1052,8 +1054,8 @@ def _compare_traders(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     for sym in overlap:
         ra = rows_a[sym]
         rb = rows_b[sym]
-        abs_target.append(abs(float(ra.get("trader_intended_target_position") or 0.0) - float(rb.get("trader_intended_target_position") or 0.0)))
-        abs_urgency.append(abs(float(ra.get("urgency") or 0.0) - float(rb.get("urgency") or 0.0)))
+        abs_target.append(abs(float(ra.get(LOCAL_TARGET_FIELD) or 0.0) - float(rb.get(LOCAL_TARGET_FIELD) or 0.0)))
+        abs_urgency.append(abs(float(ra.get(LOCAL_URGENCY_FIELD) or 0.0) - float(rb.get(LOCAL_URGENCY_FIELD) or 0.0)))
         pair_mix[f"{str(ra.get('action_name') or '')}__{str(rb.get('action_name') or '')}"] += 1
     return {
         "status": "ok",

@@ -487,15 +487,15 @@ def build_learning_fields_output(
         return out
 
     try:
-        intended = row.get("trader_intended_target_position")
+        intended = row.get("local_intended_target_position_before_position_sizing")
         if intended is not None:
-            out["trader_intended_target_position"] = float(max(0.0, float(intended)))
+            out["local_intended_target_position_before_position_sizing"] = float(max(0.0, float(intended)))
     except Exception:
         pass
     try:
-        urgency = row.get("urgency")
+        urgency = row.get("local_urgency_before_rebalance_scheduler")
         if urgency is not None:
-            out["urgency"] = float(min(1.0, max(0.0, float(urgency))))
+            out["local_urgency_before_rebalance_scheduler"] = float(min(1.0, max(0.0, float(urgency))))
     except Exception:
         pass
 

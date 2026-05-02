@@ -759,7 +759,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert layer5["responsibility_layer"] == "layer_5_rl_retained_local_action_and_held_adjustment"
     assert layer5["status"] == "complete_rl_retention_boundary_readonly"
     assert layer5["formal_rl_mainline_change_allowed"] is False
-    assert "trader_intended_target_position" in layer5["retained_responsibilities"]
+    assert "local_intended_target_position_before_position_sizing" in layer5["retained_responsibilities"]
     assert "final_team_gate_decision" in layer5["forbidden_feedback_to_rl"]
     output_contract = layer5["rl_output_default_responsibility_contract"]
     assert output_contract["status"] == "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion"

@@ -2553,8 +2553,8 @@ def _build_learning_fields_shadow_artifact(
             action_probs_payload = {"hold": float(hold_prob), "buy": float(buy_prob), "sell": float(sell_prob)}
 
         symbols_payload[str(symbol)] = {
-            "trader_intended_target_position": float(max(0.0, min(1.0, intended_target))),
-            "urgency": float(max(0.0, min(1.0, urgency))),
+            "local_intended_target_position_before_position_sizing": float(max(0.0, min(1.0, intended_target))),
+            "local_urgency_before_rebalance_scheduler": float(max(0.0, min(1.0, urgency))),
             "action_name": str(action_name),
             "max_position_size": float(max_pos),
             "buy_step_ratio": float(buy_step),

@@ -85,18 +85,16 @@
   - 测试：`tests/unit/test_no_new_direct_backtest_entrypoints.py`
   - 人话：以后谁再偷偷在业务代码里 direct import `RealDailyBacktestEngine/BacktestEngine`，测试会直接拦下。
 
-## 0.5B 回测 / 回放工具地图（新增，防拿错工具）
+## 0.5B 回测 / 回放工具地图（防拿错工具）
 
-- **我们想做什么（目标）**
-  - 把“正式证据、生产对齐回放、周度重放、纸面回放、RL 训练环境”分清，避免新人把不同工具混成同一种能力。
-- **为什么要做（贴近炒股赚钱）**
-  - 如果把训练快验、历史计划回放、正式赚钱证据混着看，最容易把“研究里看起来强”误判成“真钱里更会赚钱”。
-- **做完如何判断有没有用（可执行验收）**
-  - 新人看到本节后，应能回答：
-    - 我要看正式赚钱证据，去哪里；
-    - 我要重放某段历史生产链，去哪里；
-    - 我要按周做长期治理回放，去哪里；
-    - 我要快看 RL 策略表现，去哪里。
+- 当前正式语义：
+  - 正式证据、生产对齐回放、周度重放、纸面回放、RL 训练环境是不同工具，不得混成同一种赚钱证据。
+  - 训练快验、历史计划回放、正式赚钱证据混用，会把“研究里看起来强”误判成“真钱里更会赚钱”。
+- 固定验收：
+  - 看正式赚钱证据：进入 `trading_plan_offline_evaluation_service.py`。
+  - 重放历史生产链：进入 `production_aligned_replay_service.py` / `tools/run_production_aligned_replay.py`。
+  - 按周积累长期治理证据：进入 `tools/replay_weekly_offline_eval_history.py`。
+  - 快速观察 RL 策略表现：进入 `zservices/training/rl_training_runtime.py`。
 
 - **正式赚钱证据**
   - 入口：`zservices/trading/trading_plan_offline_evaluation_service.py`
@@ -175,16 +173,14 @@
 
 ## 0.6 新人固定入口索引（5 分钟版）
 
-- 我们想做什么（目标）
-  - 让新人或新开窗口的 AI，先用一张最小地图知道“训练看哪里、赚钱看哪里、风格看哪里、为什么会这样看哪里”，避免到处翻 JSON 和脚本。
-- 为什么要做（贴近炒股赚钱）
-  - 如果把训练收益、正式赚钱证据、风格差异、解释性报告混着看，最容易把“训练里看着不错”误当成“正式更会赚钱”，或者把一次偶发好结果误判成可晋级。
-- 做完如何判断有没有用（可执行验收）
-  - 新人只看本节，就应能在 5–10 分钟内回答 4 个问题：
-    - 这轮训练有没有变强？
-    - 当前计划相对基线是否更赚钱？
-    - 4 个 trader 有没有越来越像？
-    - `opportunistic / trend / stable / explorer` 到底为什么表现成这样？
+- 当前正式语义：
+  - 本节是最小入口地图，用于区分训练成绩、正式赚钱证据、风格差异和解释性报告。
+  - 正式业务判断必须先看赚钱证据和晋级证据，训练 episode 只能作为研究解释。
+- 固定验收：
+  - 能判断这轮训练有没有变强；
+  - 能判断当前计划相对基线是否更赚钱；
+  - 能判断 4 个 trader 有没有越来越像；
+  - 能解释 `opportunistic / trend / stable / explorer` 为什么表现成这样。
 
 - 先看顺序（强推荐）
   - **第 1 看：训练批量结论**
@@ -260,16 +256,14 @@
 
 ## 0.6B `style_fit` 正式评估口径（固定读板，不再保留专用 compare 总分）
 
-- 我们想做什么（目标）
-  - 用一套固定读板顺序，判断当前 `style_fit` 是否真的把股票分给了更适合的 trader，并且没有把正式 selector 的真钱成绩带坏。
-- 为什么要做（贴近炒股赚钱）
-  - `style_fit` 的核心问题不是“再算一套新的总分”，而是“票有没有分对人”；如果再保留 `style_fit` 专用 compare 总分，后续很容易出现第二套选股裁判，最后反而看不清哪种股票池更有赚钱能力。
-- 做完如何判断有没有用（可执行验收）
-  - 至少同时满足：
-    - `style_fit_source_mode` 在正式 registry 与最新 `style_fit_shadow_report_last.json` 里都为 `supervised`；
-    - 4 个 trader 都有可读 `style_fit_bucket / top_candidates[*].style_fit_bucket`，能看出是否“票分对人了”；
-    - 再用正式 `selector_money_first_v2` 读 `stock_selection_quality_last.json`，确认 `weighted_total_score / weighted_top10_avg_return / breadth / pool_health` 没有被明显拉坏；
-    - 若任一前置缺失，只能记为研究线索，不得申请正式晋级。
+- 当前正式语义：
+  - `style_fit` 只回答“票有没有分给更适合的 trader”，不得再保留专用 compare 总分或第二套 selector 裁判。
+  - 该读板必须同时确认风格分配有效，并且没有把正式 selector 的真钱成绩带坏。
+- 固定验收：
+  - `style_fit_source_mode` 在正式 registry 与最新 `style_fit_shadow_report_last.json` 里都为 `supervised`；
+  - 4 个 trader 都有可读 `style_fit_bucket / top_candidates[*].style_fit_bucket`；
+  - 正式 `selector_money_first_v2` 下，`stock_selection_quality_last.json` 的 `weighted_total_score / weighted_top10_avg_return / breadth / pool_health` 没有明显恶化；
+  - 任一前置缺失时，只能记为研究线索，不得申请正式晋级。
   - 人话：这套检查是在回答“票有没有分对 trader、有没有把真钱层带坏”，不是在直接回答“现在就能把它当下单主脑”。
 
 - 关键边界（强约束）
@@ -300,15 +294,11 @@
 
 ## 0.7 统一评价主链 vs 解释性资产 vs 认知层（必须区分）
 
-- 我们想做什么（目标）
-  - 把项目里“正式业务评估”“训练/研究解释数据”“复盘长期记忆”三类东西的职责边界写清楚，避免后续 AI 或新人把它们混着看。
-- 为什么要做（贴近炒股赚钱）
-  - 如果把训练里的好看数字、正式赚钱证据、长期复盘提醒混成一锅，最容易把“研究里像样”误判成“真钱里可靠”，最终会把改进方向带偏。
-- 做完如何判断有没有用（可执行验收）
-  - 对任何一份报告或 JSON，AI / 新人都能先回答：
-    - 它是在回答“更赚钱吗”
-    - 还是在回答“为什么会这样”
-    - 还是在回答“最近重复错什么”
+- 当前正式语义：
+  - 正式业务评估、训练/研究解释数据、复盘长期记忆是三类不同资产。
+  - 训练里的好看数字、正式赚钱证据、长期复盘提醒不能混用；否则会把研究表现误判成真钱可靠性。
+- 固定验收：
+  - 对任何一份报告或 JSON，先判断它是在回答“更赚钱吗”“为什么会这样”，还是“最近重复错什么”。
 
 - 第 1 层：统一评价主链（正式业务结论）
   - 作用：

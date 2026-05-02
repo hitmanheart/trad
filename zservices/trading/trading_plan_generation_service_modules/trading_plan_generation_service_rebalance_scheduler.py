@@ -146,10 +146,10 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any], *
         "current_local_urgency_before_rebalance_scheduler": (
             float(current_urgency) if current_urgency is not None else None
         ),
-        "current_formal_trader_intended_target_position": (
+        "current_formal_local_intended_target_position_before_position_sizing": (
             float(current_target) if current_target is not None else None
         ),
-        "current_formal_urgency": float(current_urgency) if current_urgency is not None else None,
+        "current_formal_local_urgency_before_rebalance_scheduler": float(current_urgency) if current_urgency is not None else None,
         "behavior_release_precheck": {
             "status": "blocked_shadow_diff_detected" if delta_detected else "passed_shadow_matches_current_behavior_source",
             "behavior_source_switch_allowed_now": False,
@@ -840,7 +840,7 @@ def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, A
         ],
         "consumer_migration_plan": {
             "position_sizing": {
-                "current_read": "trader_intended_target_position_as_rl_raw_intent_before_final_target",
+                "current_read": "local_intended_target_position_before_position_sizing_as_rl_raw_intent_before_final_target",
                 "release_required_read": "candidate_local_intended_target_position_before_position_sizing",
                 "must_not_read_from": [
                     "position_sizing_final_target_position",
@@ -850,7 +850,7 @@ def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, A
                 "migration_action_before_release": "replace_raw_intent_source_only_keep_final_target_behavior_separately_signed_out",
             },
             "rebalance_scheduler": {
-                "current_read": "trader_intended_target_position_and_urgency_as_upstream_learning_intent",
+                "current_read": "local_intended_target_position_before_position_sizing_and_local_urgency_before_rebalance_scheduler_as_upstream_learning_intent",
                 "release_required_read": "candidate_local_intended_target_position_and_local_urgency_before_scheduler",
                 "must_not_read_from": [
                     "scheduled_target_today",
@@ -869,7 +869,7 @@ def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, A
                 "migration_action_before_release": "record_candidate_intent_context_without_using_policy_score_as_replacement",
             },
             "held_action_evidence": {
-                "current_read": "trader_local_action_intent_and_intended_target_as_held_context",
+                "current_read": "local_action_intent_before_h3_team_gate_orders_and_local_intended_target_as_held_context",
                 "release_required_read": "candidate_local_action_intent_before_h3_final_held_decision",
                 "must_not_read_from": [
                     "h3_final_held_decision",

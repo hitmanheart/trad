@@ -4,11 +4,14 @@
 
 # 配置清单登记（Config Inventory）
 
-## 结论小结
+## 当前正式语义
 
-- 目标：把 `config/` 目录里“哪些必须保留、哪些只是专项支线、哪些是实验、哪些是模板、哪些只是待核候选”一次讲清楚。
-- 为什么要做：如果正式训练、交易计划、数据下载、UI 配置和历史试验文件继续混在一起，后面最容易出现“改错配置入口、误把旧实验当正式口径”，直接拖慢回测、训练和交易验证速度。
-- 做完如何判断有没有用：后续新增配置时，团队能先定位所属分层；盘点弱引用文件时，能直接回答“谁在用、是否正式、能不能动”。
+- 本文登记 `config/` 目录当前文件清单、分层分类、主要消费者证据与治理动作。
+- 固定用途：
+  - 新增配置时，先定位所属分层；
+  - 盘点弱引用文件时，先回答“谁在用、是否正式、能不能动”；
+  - 防止把旧实验、模板或历史配置误当正式训练 / 交易 / 数据下载入口。
+- 业务收益：减少改错配置入口、读错正式来源和误删配置导致的回测、训练、交易验证返工。
 
 ## 1）盘点范围与方法
 
@@ -92,34 +95,24 @@
 
 ## 7）E 类：测试专用 / 弱引用候选（0）
 
-### E1）测试锁定样本 / 测试专用
+- 当前状态：E 类为空。
+- 已确认无正式消费者的测试样本、重复来源、旧 Python 管理器和旧研究支线不再保留在 `config/` 根目录。
+- `config_version_history.json` 已迁为运行时文件：`data_cache/config_version_history.json`
 
-| 路径 | 当前角色 | 主要消费者证据 | 治理动作 |
-|---|---|---|---|
+## 8）已收口的旧配置入口
 
-- 当前已清空
-  - 第一批测试样本与无消费者测试配置已完成迁移/删除
-
-### E2）弱引用候选 / 历史遗留待核
-
-| 路径 | 当前角色判断 | 主要证据 | 治理动作 |
-|---|---|---|---|
-
-- 当前已清空
-  - 第一批旧研究支线已完成删除
-  - `config_version_history.json` 已迁为运行时文件：`data_cache/config_version_history.json`
-
-## 8）第一批建议名单
-
-- 已执行（2026-04-04）
+- 测试样本已迁出或删除：
   - `config/daily_workflow_config.json` → 已迁到 `tests/fixtures/moe_boundary_samples.py`
   - `config/feature_flags.json` → 已迁到 `tests/fixtures/moe_boundary_samples.py`
   - `config/integration_test_config.json` → 已删除（未发现真实消费者）
   - `config/test_config.json` → 已删除（未发现真实消费者）
+- 重复来源已删除，正式语义收口到现有入口：
   - `config/data_update_schedule.json` → 已删除（正式调度改由 `zservices/jobs/data_update_scheduler/defaults.py` 管理）
   - `config/cache_strategies.json` → 已删除（同类语义已收口到 `config/config.json -> redis_sizing.cache_strategies`）
   - `config/minute_data_config.json` → 已删除（同类语义已收口到 `config/config.json -> minute_data`）
   - `config/redis_sizing.py` → 已删除（同类语义已收口到 `config/config.json -> redis_sizing`）
+  - `config/config_version_history.json` → 已迁到运行时 `data_cache/config_version_history.json`
+- 旧 Python 管理器 / 旧研究支线已删除：
   - `config/data_config.py` → 已删除（未发现真实消费者，主链已由 `path_manager.py + unified_config_v2` 承担）
   - `config/environment_config.py` → 已删除（仅剩测试重置痕迹，无正式消费者）
   - `config/path_config.py` → 已删除（路径 SSOT 已收口到 `config/path_manager.py`）
@@ -130,40 +123,20 @@
   - `config/monitor_config.json` → 已删除（未发现真实消费者）
   - `config/news_source_weights.json` → 已删除（新闻正式读取已转为局部 yaml / 运行时权重文件）
   - `config/training_coordinator_config.json` → 已删除（正式训练协调配置来自统一配置键 `training_coordinator`）
-  - `config/config_version_history.json` → 已迁到运行时 `data_cache/config_version_history.json`
-
-- 第一批“可迁移到测试目录 / fixture”的项
-  - 当前这批已处理完成
-- 第一批“重复来源，优先归档”的项
-  - 当前这批已处理完成
-- 第一批“旧 Python 管理器，优先核删”的项
-  - 当前这批已处理完成
-- 第一批“旧研究支线，优先归档”的项
-  - 当前这批已处理完成
-- 第一批“特殊处理，不建议直接删”的项
-  - 当前这批已处理完成
-    - `config/config_version_history.json` 已改为运行时生成文件 `data_cache/config_version_history.json`
 
 ## 9）当前结构判断
 
-- 当前这批 E 类已清空
-  - 当前 `config/` 根目录已不再保留已确认无正式消费者的测试样本、重复来源、旧 Python 管理器和旧研究支线
-- 但也不应继续让 E 类无限留在根目录
-  - 原因：后续新增配置如果继续往根目录堆，会让正式主链和历史草稿越来越难分
-- 当前最该执行的动作不是“大删”
-  - 而是守住“新增配置准入规则”，避免旧问题再次回潮
+- 当前 `config/` 根目录已不再保留已确认无正式消费者的测试样本、重复来源、旧 Python 管理器和旧研究支线。
+- 后续重点不是继续“大删”，而是守住新增配置准入规则，避免正式主链和历史草稿再次混在一起。
 
-## 9.1）配置入口收口进展（2026-04-04）
+## 9.1）配置入口收口状态
 
-- 已完成收口：
-  - `zservices/services/background_service_manager.py`
-    - 原先问题：使用 `zinfra.config.get_config("services", {})` + 私有 `_config_cache`
-    - 真实后果：长期读不到 `config/config.json` 中的正式 `background_services` 结构，默认后台服务注册口径与正式配置脱节
-    - 当前状态：已改为优先读取 `config.unified_config_v2 -> background_services`
-    - 当前结果：Docker 下可正确注册
-      - `data_scheduler`
-      - `training_scheduler`
-      - `catalog_refresh_service`
+- `zservices/services/background_service_manager.py`
+  - 当前状态：优先读取 `config.unified_config_v2 -> background_services`
+  - Docker 下可正确注册：
+    - `data_scheduler`
+    - `training_scheduler`
+    - `catalog_refresh_service`
 - 当前继续保留为专项例外：
   - `config/time_window_config.py`
     - 原因：专用时间窗口配置管理器，带独立 JSON 载体与计算/审计语义
@@ -188,44 +161,18 @@
 
 ## 11）后续治理顺序
 
-- 任务 1：先处理测试锁定样本
-  - 已完成：
-    - `daily_workflow_config.json`
-    - `feature_flags.json`
-    - `integration_test_config.json`
-    - `test_config.json`
-- 任务 2：再处理重复来源文件
-  - 已完成：
-    - `cache_strategies.json`
-    - `minute_data_config.json`
-    - `redis_sizing.py`
-    - `data_update_schedule.json`
-- 任务 3：再处理旧 Python 管理器
-  - 已完成：
-    - `data_config.py`
-    - `environment_config.py`
-    - `path_config.py`
-    - `service_governance_config.py`
-    - `service_governance_validator.py`
-- 任务 4：最后处理研究旧支线与特殊文件
-  - 已完成：
-    - `adjustment_rules.json`
-    - `gating_rules.json`
-    - `monitor_config.json`
-    - `news_source_weights.json`
-    - `training_coordinator_config.json`
-    - `config_version_history.json`（已迁运行时）
+- 继续维护 A/B/C/D/E 分类表。
+- 新增配置先按第 10 节准入规则登记，再写代码。
+- 若再发现弱引用 / 测试专用 / 历史支线配置：
+  - 先补消费者证据；
+  - 再决定保留、迁移到测试 fixture、归档或删除；
+  - 不得把未查清消费者的配置直接升级为新默认入口。
 
-## 12）非 `config/` 配置 / 注册入口只读清单（2026-04-29）
+## 12）非 `config/` 配置 / 注册入口只读清单
 
-- 本节目标
-  - 补齐 DS-006 提到的 `news/config`、`models/registry`、`strategies/strategy_registry.json`、`trad_data/unified` 等非 `config/` 配置样入口。
-  - 当前只登记生产者 / 消费者 / 风险边界，不迁移、不删除、不改加载默认路径。
-- 为什么要做
-  - 对炒股赚钱来说，最怕“哪个配置才是正式入口”说不清，导致训练、选股、市场环境模型、新闻信号、数据索引读错来源。
-  - 先把外部入口登记清楚，可以减少后续误删 registry、误迁数据索引、误把旧策略注册表当默认正式主链的风险。
-- 做完如何判断有没有用
-  - 后续看到这些目录或文件时，能直接判断：正式入口、专项入口、历史/弱引用候选，还是需要单独审计。
+- 本节登记 `news/config`、`models/registry`、`strategies/strategy_registry.json`、`trad_data/unified` 等非 `config/` 配置样入口。
+- 当前只登记生产者 / 消费者 / 风险边界，不迁移、不删除、不改加载默认路径。
+- 固定用途：后续看到这些目录或文件时，先判断它是正式入口、专项入口、历史/弱引用候选，还是需要单独审计。
 
 | 路径 | 当前角色判断 | 主要消费者证据 | 治理动作 |
 |---|---|---|---|
@@ -235,20 +182,18 @@
 | `news/config/news_topics.json` | 新闻主题词库 / 历史支线候选 | 当前代码未见直接消费者；`news/analyzers/news_policy_analyzer.py` 从自身目录下 `news_analyzer_config.yaml` 读取 `news_topics`，不是直接读本 JSON；`docs/news/*` 有历史说明 | 保留并标记 `historical_news_lexicon_candidate`；先按历史/研究词库和人工复盘参考理解，不直接删除 tracked 文件 |
 | `news/config/news_entity_mapping.json` | 新闻实体映射历史候选 | 当前代码未见直接消费者；正式实体关系提取默认读 `config/news/entity_relation_config.yaml`；Docker 只读探针确认 `EntityRelationExtractor.config_path=config/news/entity_relation_config.yaml`；文件仍 Git tracked | 保留并标记 `historical_entity_mapping_candidate`；不得在未确认人工映射价值前删除 tracked 配置 |
 | `models/registry/versions.json`、`models/registry/evaluations.json`、`models/registry/models/*.pkl` | MarketEnv / KMeansTransformer 正式模型 registry 与产物根 | `zservices/market_env/model_management.py` 默认读写 `versions.json/evaluations.json`；`daily_facts_runtime.py`、`training_runtime.py`、`rl_training_runtime_market_env.py` 使用 `ModelRegistry("models/registry")`；备份工具也点名 | 强保留；这是模型 registry，不是普通配置文件；任何迁移/清理必须升级为模型治理影响面审计 |
-| `strategies/strategy_registry.json` | 策略注册表本地运行期文件；当前事实 SSOT 为 `strategies/strategy_registry.json`；旧 `StrategyManager` challenger 写入缺失 `config/strategy_registry.json` 的路径已 fail-fast 退役 | `strategies/strategy_registry.py` 默认读写 `strategies/strategy_registry.json`；`zservices/training/rl_training_runtime.py` 通过 `get_registry()` 只读采集 active/pending 策略快照；Docker 只读探针确认 `StrategyRegistry.default_path=/app/strategies/strategy_registry.json`、`total_strategies=1095`；`strategies/strategy_manager.py` 的 `add_challenger_strategy/_update_registry` 已改为直接 `RuntimeError`，并由 `tests/strategies/test_strategy_manager_retired_rl_guard.py` 保护不写 registry；文件当前被 `*.json` 忽略、未 tracked | 已完成单对象审计与最小退役护栏；标记 `strategy_registry_path_mismatch_candidate / formal_snapshot_read_consumer_exists / legacy_manager_write_path_retired`；保留，不迁移、不删除、不改 `StrategyRegistry` 加载默认路径；若要改 registry SSOT，必须升级为完整影响面审计 |
+| `strategies/strategy_registry.json` | 策略注册表本地运行期文件；当前事实 SSOT 为 `strategies/strategy_registry.json`；旧 `StrategyManager` challenger 写入缺失 `config/strategy_registry.json` 的路径已 fail-fast 退役 | `strategies/strategy_registry.py` 默认读写 `strategies/strategy_registry.json`；`zservices/training/rl_training_runtime.py` 通过 `get_registry()` 只读采集 active/pending 策略快照；Docker 只读探针确认 `StrategyRegistry.default_path=/app/strategies/strategy_registry.json`、`total_strategies=1095`；`strategies/strategy_manager.py` 的 `add_challenger_strategy/_update_registry` 已改为直接 `RuntimeError`，并由 `tests/strategies/test_strategy_manager_retired_rl_guard.py` 保护不写 registry；文件当前被 `*.json` 忽略、未 tracked | 标记 `strategy_registry_path_mismatch_candidate / formal_snapshot_read_consumer_exists / legacy_manager_write_path_retired`；保留，不迁移、不删除、不改 `StrategyRegistry` 加载默认路径；若要改 registry SSOT，必须升级为完整影响面审计 |
 | `trad_data/unified/field_mapper.py` | 旧字段映射工具代码 | 文件 Git tracked；当前仅见自身测试代码，未见正式消费者 | 保留并候选观察；若未来清理，需先确认 `trad_data` 旧映射链是否已退役 |
 | `trad_data/unified/field_mapping.json` | 旧字段映射配置 | 文件 Git tracked；当前未见直接消费者 | 保留并候选观察；不得在未确认旧映射链前删除 tracked 配置 |
 | `trad_data/unified/index.json` | 数据目录索引运行期文件 | `trad_data/index_manager.py` 默认路径 `/app/trad_data/unified/index.json` | 保留；这是数据索引入口，不属于可随意迁移的配置文件 |
 
 - 当前治理结论
   - `models/registry` 与 `trad_data/unified/index.json` 是高影响正式 / 准正式入口，不能按配置清理对象处理。
-  - `news/config` 已完成四个文件只读审计：`signal_caps.json` 是活跃新闻信号融合配置；`news_source_weights.json / news_topics.json / news_entity_mapping.json` 当前未见直接代码消费者，更接近历史文档残留、研究词库或人工映射候选。
+  - `news/config` 中：`signal_caps.json` 是活跃新闻信号融合配置；`news_source_weights.json / news_topics.json / news_entity_mapping.json` 当前未见直接代码消费者，更接近历史文档残留、研究词库或人工映射候选。
   - `news/analyzers/news_analyzer_config.yaml` 是 `NewsPolicyAnalyzer` 的专项配置入口；它只修复新闻分析器自身配置缺失，不代表新闻/政策训练已重新接入正式训练后端。
   - 新闻/政策模块当前冻结为研究 / 历史 / 可选桥接口径：不得接入正式训练、选股、计划生成、资金、订单或仓位链路；若未来要正式接入，必须另开完整影响面审计，覆盖训练输入字段、`feature_set_id`、schema、latest/history/manifest、回退和收益证据。
-  - `strategies/strategy_registry.json` 已完成单对象审计：当前事实 SSOT 是 `strategies/strategy_registry.json`，并且 `rl_training_runtime.py` 存在正式训练 runtime 的只读快照消费者；`config/strategy_registry.json` 当前不存在，旧 `StrategyManager` challenger 写入路径已改为 fail-fast 退役，避免未来误生成第二份 registry。
+  - `strategies/strategy_registry.json` 当前事实 SSOT 是 `strategies/strategy_registry.json`，并且 `rl_training_runtime.py` 存在正式训练 runtime 的只读快照消费者；`config/strategy_registry.json` 当前不存在，旧 `StrategyManager` challenger 写入路径已改为 fail-fast 退役，避免未来误生成第二份 registry。
   - `trad_data/unified/field_mapper.py` 与 `field_mapping.json` 是 tracked 旧映射入口，当前消费者弱，但不能直接删除。
 
-- 下一步建议
-  - 推荐方案：DS-006 当前配置样入口阶段性收口；新闻/政策模块暂不接入项目，后续只允许做历史/研究口径维护和文档事实收口。
-  - 备选方案：若用户要继续收口策略 registry，先做 `StrategyRegistry` 测试隔离或 registry SSOT 完整影响面审计；不得直接把 `config/strategy_registry.json` 补成新入口。
-  - 停止条件：只要涉及模型 registry、数据索引、正式策略加载、新闻/政策正式接入、新闻信号融合默认值、策略 registry SSOT、挑战者写入路径或 tracked 新闻配置删除，就不得直接迁移或删除。
+- 停止条件
+  - 涉及模型 registry、数据索引、正式策略加载、新闻/政策正式接入、新闻信号融合默认值、策略 registry SSOT、挑战者写入路径或 tracked 新闻配置删除时，不得直接迁移或删除。

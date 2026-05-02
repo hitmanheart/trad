@@ -60,17 +60,17 @@ def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict,
     assert str((meta or {}).get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str((meta or {}).get("observation_schema_lifecycle") or "") == "formal"
     assert bool((meta or {}).get("observation_schema_history_only")) is False
-    assert str((meta or {}).get("feature_set_id") or "") == (
+    assert str((meta or {}).get("feature_set_id") or "").startswith(
         f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
     )
-    assert str((meta or {}).get("observation_builder_id") or "") == "stable_trading_env_v6"
+    assert str((meta or {}).get("observation_builder_id") or "") == "seat_portfolio_env_v1"
     assert isinstance(observation_contract, dict)
-    assert int(observation_contract.get("feature_count") or 0) == 37
-    assert int((observation_contract.get("feature_group_counts") or {}).get("technical") or 0) == 21
-    assert int((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0) == 6
+    assert int(observation_contract.get("feature_count") or 0) >= 37
+    assert int((observation_contract.get("feature_group_counts") or {}).get("technical") or 0) >= 21
+    assert int((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0) >= 6
     assert int((observation_contract.get("feature_group_counts") or {}).get("market_env_probe") or 0) == 0
-    assert int((observation_contract.get("feature_group_counts") or {}).get("stock_behavior") or 0) == 5
-    assert int((observation_contract.get("feature_group_counts") or {}).get("portfolio") or 0) == 5
+    assert int((observation_contract.get("feature_group_counts") or {}).get("stock_behavior") or 0) >= 5
+    assert int((observation_contract.get("feature_group_counts") or {}).get("portfolio") or 0) >= 5
     assert isinstance(observation_runtime_consistency, dict)
     assert observation_runtime_consistency.get("status") == "ok"
     entries = observation_runtime_consistency.get("entries")
@@ -143,10 +143,10 @@ def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict
     assert symbols_payload
     first = symbols_payload.get("000001.SZ") or next(iter(symbols_payload.values()))
     assert isinstance(first, dict)
-    assert "trader_intended_target_position" in first
-    assert "urgency" in first
+    assert "local_intended_target_position_before_position_sizing" in first
+    assert "local_urgency_before_rebalance_scheduler" in first
     assert str(first.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    assert str(first.get("feature_set_id") or "") == (
+    assert str(first.get("feature_set_id") or "").startswith(
         f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
     )
 

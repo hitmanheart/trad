@@ -83,8 +83,8 @@ def test_generate_learning_fields_reads_latest_ready_explorer_shadow(tmp_path, m
         {"action": "buy", "position": 0.12, "confidence": 0.6},
     )
 
-    assert abs(float(out["trader_intended_target_position"]) - 0.37) < 1e-9
-    assert abs(float(out["urgency"]) - 0.58) < 1e-9
+    assert abs(float(out["local_intended_target_position_before_position_sizing"]) - 0.37) < 1e-9
+    assert abs(float(out["local_urgency_before_rebalance_scheduler"]) - 0.58) < 1e-9
     assert out["training_run_id"] == "rl_explorer_new"
     assert out["training_manifest_path"].endswith("manifest.json")
     tech = out.get("technical_feature_snapshot") if isinstance(out.get("technical_feature_snapshot"), dict) else {}

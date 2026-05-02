@@ -38,16 +38,16 @@ def test_fix_jiaqiang_doc_locks_five_layers_and_route_maps() -> None:
 
     required_markers = (
         "### 五层矩阵",
-        "第 1 层 selector owner：当前阶段完成",
-        "第 2 层 held 线：当前阶段完成",
-        "第 3 层 posterior / position sizing：当前阶段完成",
-        "第 4 层 Team Gate：当前阶段完成",
-        "第 5 层 RL 保留层：当前阶段完成",
+        "第 1 层：`selection_scores_raw` 已清零行为输入",
+        "第 2 层：H2 只做同方向辅助",
+        "第 3 层：`position_sizing / bayes_kelly` 默认 auto + fail-safe",
+        "第 4 层：Team Gate 只做团队协调、默认权重、席位和风险边界说明",
+        "`market_env_weight_policy_mode=apply`",
+        "第 5 层：`learning_intent_independent_producer_shadow_v1` 已成为",
         "### H1-H3 状态",
         "### Step A-D 状态",
         "### 阶段 1-7 状态",
-        "`h3_formal_apply_mode=all_held_signals`",
-        "`market_env_weight_policy_mode=apply`",
+        "`all_held_signals`",
         "`learning_intent_independent_producer_shadow_v1`",
     )
     for marker in required_markers:
@@ -58,13 +58,9 @@ def test_fix_jiaqiang_doc_locks_local_learning_intent_primary_fields() -> None:
     text = _doc()
 
     required_markers = (
-        "`local_intended_target_position_before_position_sizing`",
-        "`local_urgency_before_rebalance_scheduler`",
-        "`local_action_intent_before_h3_team_gate_orders`",
-        "`trader_intended_target_position`",
-        "`urgency`",
-        "`trader_local_action_intent`",
-        "旧字段只作为历史事实留痕，不再作为正式 runtime 输出、正式读板 fallback 或当前学习意图主读口",
+        "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders",
+        "trader_intended_target_position / urgency / trader_local_action_intent",
+        "旧字段 `trader_intended_target_position / urgency / trader_local_action_intent` 只做历史事实留痕",
         "历史计划若只有旧字段，必须显示为 `legacy_learning_intent_unsupported` 或等价缺口",
         "不得恢复 legacy fallback",
     )
@@ -103,8 +99,8 @@ def test_fix_jiaqiang_doc_keeps_next_work_and_stop_conditions() -> None:
         "`upstream_selection_loss / team_gate_loss`",
         "单字段组 replacement contract + 全消费者迁移 + 同轮测试和文档更新",
         "`model_contract_first_workflow`",
-        "`apply_path=capital_behavior_change`",
-        "旧流水如需追溯，以 Git 历史、runtime JSON、正式 brief/review 读板和已落盘 reports 为准",
+        "另开独立真钱工作流",
+        "旧流水追溯看 Git 历史、runtime JSON、正式 brief/review 和已落盘 reports",
         "若说不清“谁生产、谁消费、谁受影响”，停止高影响编码",
         "若只是在补说明、补清单、补读板，却不能产生代码行为、消费者迁移、输入输出调整、配置契约切换或测试验证，停止扩写材料",
         "`target_position / action_hint / orders / positions` 等无差异 fixture 通过",

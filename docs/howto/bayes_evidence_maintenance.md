@@ -1,25 +1,20 @@
 # 文件路径：docs/howto/bayes_evidence_maintenance.md
 # 文件名：bayes_evidence_maintenance.md
-# 文件职责：Bayes 仓位证据维护最小闭环说明书，统一新人与 AI 的正式入口，避免把 governed-safe 证据补齐流程做成多套口径。
+# 文件职责：Bayes 仓位证据维护最小闭环说明书，统一正式入口、产物与验收口径。
 
-## 1. 我们想做什么
+## 1. 当前正式语义
 
-- 把 Bayes 仓位证据维护收口成一条最小闭环：
-  - 严格周度重放 `offline_eval_history`
-  - 刷新 `score_return_calibration`
-  - 刷新 `position_sizing_posterior`
-  - 刷新 `position_sizing_mode_policy`
-- 让未来新人和 AI 不需要手拼多条命令，也不会遗漏“auto 模式实际读取的 policy 文件”。
-- 在 `fix-jiaqiang-1.md` 的长期目标结构下，明确 Bayes/Kelly 负责“可信度、调仓证据、仓位缩放”，不再被误当成“第二套选股器”或“第二套 RL”。
+- Bayes/Kelly 是中游证据治理层，负责可信度、调仓证据与仓位缩放。
+- Bayes/Kelly 不替代上游选股，不替代 RL 在 trader 内的局部动作决策，也不是第二套 trader 主脑。
+- 正式维护入口：`tools/refresh_bayes_evidence_closure.py`
+- 正式闭环产物：
+  - `runtime_data/weekly_evidence_progress_last.json`
+  - `runtime_data/score_return_calibration_last.json`
+  - `runtime_data/position_sizing_posterior_last.json`
+  - `runtime_data/position_sizing_mode_policy_last.json`
+- 业务收益：让仓位在有证据时可放大、证据不足时能明确降级原因，避免长期误退回 `kelly_cap_only` 或把噪声放大成真钱仓位。
 
-## 2. 为什么要做
-
-- 如果只补了一半证据，系统看起来像“Bayes 已接好”，但真实交易计划里可能仍然退回 `kelly_cap_only`，导致仓位长期偏保守。
-- 对炒股赚钱更直接的人话是：
-  - 我们不是为了“让算法看起来高级”；
-  - 而是为了让“该放大的时候能有证据放大、该保守的时候能说明白为什么保守”。
-
-## 3. 做完如何判断有没有用
+## 2. 固定验收口径
 
 - 看 `runtime_data/score_return_calibration_last.json`
   - `diagnostics.ready_for_governed_enforce == true`
@@ -35,20 +30,13 @@
   - `diagnostics.position_sizing.bayes_gate`
   - 人话：能直接看出今天为什么用了 Bayes，或者为什么没用。
 
-## 3.1 `fix-jiaqiang-1` 实施期的固定理解
+## 3. 只读历史背景
 
-- 我们想做什么
-  - 把 Bayes/Kelly 稳定地放在“中游证据治理层”，负责回答“该不该信、该不该放大、为什么保守”。
-- 为什么要做
-  - 如果把 Bayes 误用成第二套选股或第二套 trader 主脑，最容易出现“同一只票前面说能买、后面又说不该信”的重复裁决，换手变多、赚钱解释却更乱。
-- 做完如何判断有没有用
-  - 看 `stock_selection_quality`、`position_sizing_posterior`、`profit_path_diagnostics` 三层能否连起来解释：是票选错了，还是仓位放错了，还是团队调权把利润吃掉了。
-- 当前边界
-  - Bayes/Kelly 不替代上游选股。
-  - Bayes/Kelly 不替代 RL 在 trader 内的局部动作决策。
-  - Bayes/Kelly 的正式输出优先给项目直接使用；是否给 RL 做只读参考，后续必须按 `PROJECT_CONTRACTS.md` 的字段边界执行。
+- `fix-jiaqiang-1` 阶段曾重点澄清 Bayes/Kelly 的边界：它只解释“该不该信、该不该放大、为什么保守”。
+- 判断赚钱链条时，仍按 `stock_selection_quality`、`position_sizing_posterior`、`profit_path_diagnostics` 三层串起来看：先区分是票选错、仓位放错，还是团队调权把利润吃掉。
+- Bayes/Kelly 的正式输出优先给项目直接使用；如需给 RL 做只读参考，必须遵守 `docs/architecture/PROJECT_CONTRACTS.md` 的字段边界。
 
-## 4. 当前 Bayes 常见降级原因（先理解）
+## 4. 当前 Bayes 常见降级原因
 
 - **原因 1：样本被污染**
   - `default` 计划里会混入 `policy_hold_carry_forward` 这类“政策续持、但没有 score”的记录。
@@ -97,11 +85,10 @@
   - `min_delta_total_return = 0.001`
   - `max_drawdown_worsen_allowed = 0.0`
   - `max_age_days = 21`
-- **人话**
+- **固定门槛语义**
   - 只有当 Bayes 相比 `kelly_cap_only` 在统一窗口里平均多赚至少 `0.1%`，并且平均回撤没有更差，才允许自动晋级。
-- **为什么这样定**
-  - 这能避免“收益只多一点点，但回撤先变差”的假晋级，减少真钱仓位被噪声放大的风险。
-- **怎么验收**
+  - 该门槛用于避免“收益只多一点点，但回撤先变差”的假晋级，减少真钱仓位被噪声放大的风险。
+- **固定一致性检查**
   - `weekly_governance_review` 和 `refresh_bayes_evidence_closure` 产出的 `position_sizing_mode_policy_last.json`，在同一份 compare 证据下必须给出同一结论。
 
 ## 6.2 现在自动复评怎么跑

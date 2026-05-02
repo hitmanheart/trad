@@ -1284,7 +1284,7 @@ def test_learning_fields_shadow_intended_target_uses_runtime_risk_metadata(tmp_p
     assert summary["status"] == "success"
     assert row["target_bucket_id"] == 2
     assert row["target_bucket_ratio"] == 1.0
-    assert abs(float(row["trader_intended_target_position"]) - 0.37) < 1e-6
+    assert abs(float(row["local_intended_target_position_before_position_sizing"]) - 0.37) < 1e-6
     assert row["max_position_size"] == 0.37
     assert row["buy_step_ratio"] == 0.23
 

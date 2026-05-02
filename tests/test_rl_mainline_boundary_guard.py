@@ -315,7 +315,7 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "不得新增脚本" in contracts
     assert "不得新增独立 latest/history" in contracts
     assert "formal_rl_mainline_change_allowed" in contracts
-    assert "trader_intended_target_position / urgency" in contracts
+    assert "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler" in contracts
     assert "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders" in readme
     assert "local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders" in contracts
     assert "旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback" in readme

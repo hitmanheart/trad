@@ -400,7 +400,7 @@ class TraderRuntimeBase:
             "action": str(action),
             "position": float(position),
             "confidence": float(confidence),
-            "trader_intended_target_position": float(intended_target_position),
+            "local_intended_target_position_before_position_sizing": float(intended_target_position),
             "source": str(source),
             "current_symbol_position": dict(current_symbol_position or {}),
             "seat_state_applied": True,

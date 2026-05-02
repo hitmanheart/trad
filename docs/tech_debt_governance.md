@@ -417,7 +417,7 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 我们想做什么
   - 压缩 `target_position` 语义契约中的状态字段名，保留人能读懂的稳定语义。
 - 为什么要做
-  - 对炒股赚钱来说，关键是别把 `target_position` 误读成 RL 最终资金裁决，也别把 `trader_intended_target_position` 和兼容 signal 混为一谈。
+  - 对炒股赚钱来说，关键是别把 `target_position` 误读成 RL 最终资金裁决，也别把 `local_intended_target_position_before_position_sizing` 和旧历史字段混为一谈。
 - 做完如何判断有没有用
   - 文档仍明确未来改名、删除或拆分前必须先完成消费者审计；删除的只是长字段状态值。
 

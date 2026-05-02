@@ -75,8 +75,8 @@ def test_generate_learning_fields_reads_latest_ready_shadow_artifact(tmp_path, m
         {"action": "buy", "position": 0.1, "confidence": 0.7},
     )
 
-    assert abs(float(out["trader_intended_target_position"]) - 0.34) < 1e-9
-    assert abs(float(out["urgency"]) - 0.62) < 1e-9
+    assert abs(float(out["local_intended_target_position_before_position_sizing"]) - 0.34) < 1e-9
+    assert abs(float(out["local_urgency_before_rebalance_scheduler"]) - 0.62) < 1e-9
     assert out["training_run_id"] == "rl_stable_new"
     assert out["training_manifest_path"].endswith("manifest.json")
     tech = out.get("technical_feature_snapshot") if isinstance(out.get("technical_feature_snapshot"), dict) else {}
@@ -286,7 +286,7 @@ def test_generate_signals_emits_minimal_add_for_owned_position_when_trend_remain
 
     assert out["action"] == "buy"
     assert float(out["position"]) > 0.01
-    assert float(out["trader_intended_target_position"]) >= float(out["position"])
+    assert float(out["local_intended_target_position_before_position_sizing"]) >= float(out["position"])
     assert str(out.get("seat_action_mode") or "") in {"active_buy", "limited_buy"}
     assert bool(out.get("seat_state_applied")) is True
     assert "held_add_minimal" in str(out.get("reasoning") or "")

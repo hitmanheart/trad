@@ -10,7 +10,7 @@
 
 - 只回答一个问题：在“默认已经切到连续动作”的前提下，`stable / explorer` 还有没有低风险、低复杂度的第一轮可调空间。
 - 不改默认 `config/training_schedule.json`，也不引入新的算法候选主线。
-- 正式对外输出仍只认 `trader_intended_target_position + urgency`。
+- 正式对外输出只认 `local_intended_target_position_before_position_sizing + local_urgency_before_rebalance_scheduler`，旧 `trader_intended_target_position / urgency` 只保留在 legacy/unsupported 说明里。
 - 当前定位：这是“人工研究入口”，不是系统自动调优能力，也不是正式默认训练主链的硬门槛。
   - 人话：只有当我们想确认“这一刀 PPO 小调值不值”时，才手工跑它；不跑，不影响主链继续推进。
 
@@ -38,15 +38,11 @@
 ## 推荐执行顺序
 
 - 若当前主线优先级不在“验证 PPO 小调是否值得升默认”，可以直接冻结本 howto 对应动作，后续再恢复；冻结不会影响连续动作主链。
-
-- 第 1 步：先跑 `smoke`，确认 4 个入口都能正式起跑、留痕、读板不坏。
-- 第 2 步：先跑 `stable` 控制组 `formal`，记录 `run_id`。
-- 第 3 步：跑 `stable` 调优组 `formal`，并复用控制组同一份选股结果，减少“股票池变了”的干扰。
-- 第 4 步：按同样方式跑 `explorer` 控制组 / 调优组。
-- 第 5 步：每跑完一轮 `formal`，都走一次正式 `plan export -> offline_eval`，只认正式赚钱链路。
-- 第 6 步：若今晚直接执行，优先用配套脚本 `tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`，避免手工漏掉 selection reuse 或正式读板步骤。
-- 第 7 步：调优组除 `reuse selection` 外，还要显式把控制组 `run_id` 记成 `compare_baseline_run_id`。
-  - 人话：以后看结果时，不只知道“股票池一样”，还要知道“这轮正式拿谁当基线比较”，避免对照身份含糊。
+- 先跑 `smoke`，确认 4 个入口都能起跑、留痕、读板不坏。
+- 再按 `stable`、`explorer` 分别跑控制组和调优组 `formal`。
+- 调优组必须复用控制组选股结果，并写入 `compare_baseline_run_id`。
+- 每轮 `formal` 之后都走正式 `plan export -> offline_eval`，只认正式赚钱链路。
+- 若直接执行，优先用配套脚本 `tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`，避免手工漏掉 selection reuse 或正式读板步骤。
 
 ## 正式命令
 
@@ -96,8 +92,7 @@
 - 禁止因为“以后也许还会尝试别的算法”，就把今天的 PPO 连续动作优化入口跳过不做。
 - 禁止把这轮 `explorer` 纯算法调优误读成“已经证明 reward 不需要再优化”；它只是先把 reward 变量冻结，便于看清楚算法侧还有多少空间。
 
-## 人话解释
+## 当前判定
 
-- 我们想做什么：先把 `stable / explorer` 的第一轮连续动作调优入口固定下来，而且先只动算法超参，不先动 reward 目标。
-- 为什么做：这样能先看清“学法没调好”是不是当前赚钱不足的主因，避免把 reward 改动和算法改动搅在一起，最后看不懂哪一刀真的有助于炒股赚钱。
-- 做完如何判断有没有用：只看正式 `offline_eval`、手续费后收益、回撤、`phase25` 里的动作空间读板，再配合 `repeats / q_ok / e_ok / promo` 判断是不是稳定改善；如果赚钱没更好、扣费更差，或者 `2` 轮里只有 1 轮碰巧好，就不升默认。
+- 只看正式 `offline_eval`、手续费后收益、回撤、`phase25` 动作空间读板，以及 `repeats / q_ok / e_ok / promo`。
+- 如果赚钱没更好、扣费更差，或者 `2` 轮里只有 1 轮碰巧好，就不升默认。

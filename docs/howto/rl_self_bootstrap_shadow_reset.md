@@ -6,9 +6,9 @@
 
 ## 0. 先说结论
 
-- 我们想做什么（目标）：让 4 个 trader 的 RL 训练默认站在自己历史最佳模型上继续学；如果真要排查“旧冠军是不是把训练锁死了”，再显式跑一条 `shadow reset` 诊断。
-- 为什么要做（贴近炒股赚钱）：如果每轮训练都像重新招新人，前面学到的买卖节奏、仓位控制、回撤经验会留不住；如果永远只沿着旧冠军继续学，也可能卡在老习惯里出不来。
-- 做完如何判断有没有用（验收）：训练完成后看 `manifest.json` 的 `training_mode / shadow_reset_policy / training_budget_effective / curriculum_window_plan / promotion_decision`，要能一眼回答“这轮是怎么训练的、为什么这样训练、有没有替换冠军”。
+- 当前正式语义：4 个 trader 的 RL 训练默认站在自己历史最佳模型上继续学；排查“旧冠军是否锁死训练”时，才显式跑 `shadow reset` 专项诊断。
+- 业务收益：续训能保留买卖节奏、仓位控制和回撤经验；专项 reset 用于识别旧冠军卡住的少数场景，避免常规训练反复从零浪费预算。
+- 固定验收：训练完成后看 `manifest.json` 的 `training_mode / shadow_reset_policy / training_budget_effective / curriculum_window_plan / promotion_decision`，要能判断这轮训练方式、预算来源和是否替换冠军。
 - 当前补充纪律：`stable / trend / opportunistic / explorer` 的常规 formal / 高预算主线，都不再允许自动进入 `shadow_reset_candidate`；若真要做 reset，只能显式发起专项诊断工具。`stable` 还额外要求 `allow_stable_shadow_reset=true`。
 
 ## 1. 当前正式训练模式（常规正式主线只认“续训”或“scratch 等价冷启动”）
@@ -41,9 +41,9 @@
 
 ## 2. 当前正式读取顺序
 
-- 第 1 步：先读 `runtime_data/trader_rl_incumbent_registry.json`
-- 第 2 步：如果 registry 没有兼容 incumbent，再从历史 artifact 中兜底挑一个合格旧冠军
-- 第 3 步：如果历史兼容冠军也没有，就显式走 `scratch` / `scratch_no_continue`
+- 先读 `runtime_data/trader_rl_incumbent_registry.json`
+- 如果 registry 没有兼容 incumbent，再从历史 artifact 中兜底挑一个合格旧冠军
+- 如果历史兼容冠军也没有，就显式走 `scratch` / `scratch_no_continue`
 
 - 人话：
   - 先认“上轮正式冠军”；

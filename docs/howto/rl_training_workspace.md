@@ -6,19 +6,11 @@
 
 # RL训练总览页
 
-## 0）结论小结
+## 0）当前定位
 
-- 我们想做什么（目标）
-  - 在 Web 里补一页专门看 RL 的主看板，让人能顺着“当前正式冠军 -> 最近训练 -> 正式赚钱证据 -> RL归因 -> 云端训练后复盘”这条线看清楚 RL 最近到底有没有变强。
-
-- 为什么要做（贴近炒股赚钱）
-  - 现在 RL 相关事实分散在 `系统概览 / 云端归因设置 / 晋升证据审核 / 各类 runtime JSON` 里，读起来像很多抽屉。这样会拖慢判断“该继续训练，还是该先补选股/执行/治理”，直接影响持续进化速度。
-
-- 做完如何判断有没有用（验收）
-  - 只看 3 件事：
-    - 是否能一页确认“当前生产在用哪版 RL 冠军”；
-    - 是否能一页看到“最近训练结果 + 正式赚钱证据 + RL归因 + 云端训练后复盘”；
-    - 是否没有再长出第二套训练评估中心。
+- Web `RL训练总览` 页只聚合已有 RL 正式事实，不新增第二套训练评估中心。
+- 固定读法：当前正式冠军 -> 最近训练 -> 正式赚钱证据 -> 分层辅助证据 -> RL 归因 -> 云端训练后复盘。
+- 本页用于判断“最近 RL 是否更强、问题更像在哪层”，不负责触发训练、晋升冠军或重算赚钱指标。
 
 ## 0.1）与 `fix-jiaqiang-1.md` 的关系（当前必须记住）
 
@@ -29,8 +21,6 @@
 - 当前固定原则
   - 这页虽然叫 `RL训练总览`，但并不代表“所有问题先怪 RL”。
   - 当前正式读法必须沿 `fix-jiaqiang-1.md` 的分层顺序：先看选股、再看仓位可信度、再看 Team Gate 与赚钱链条，最后才回到 RL。
-- 人话
-  - 这页是 RL 的总看板，不是 RL 的免责页，也不是 RL 的总背锅页。
 
 ## 1）页面边界
 
@@ -67,7 +57,7 @@
     - 定位：研究入口；回答“某个动作空间 / 桶位实验值不值得继续观察”
   - `docs/howto/rl_d2_action_closure_template.md`
     - 定位：研究收口模板；回答“pair-run 对照怎么统一收口”
-  - 人话：这些文档能帮助做研究，但不能替代本页对正式主线的阅读顺序。
+  - 这些文档能帮助做研究，但不能替代本页对正式主线的阅读顺序。
 
 ## 3）固定事实来源（SSOT）
 
@@ -107,7 +97,7 @@
 
 - 第 4 看：分层辅助证据
   - 先补看 `stock_selection_quality / position_sizing_posterior / profit_path_diagnostics`
-  - 人话：先确认问题更像出在票池、可信度/仓位、团队调权与执行，还是 RL 自己的局部动作。
+  - 先确认问题更像出在票池、可信度/仓位、团队调权与执行，还是 RL 自己的局部动作。
 
 - 第 5 看：RL 归因
   - 它只回答“更像哪里出问题”，不替代正式赚钱结论。
@@ -115,20 +105,13 @@
 - 第 6 看：云端训练后复盘
   - 它只作为补充解释，不替代本地正式证据。
 
-## 5）2026-04-12 起新增的正式验收观察点
+## 5）固定验收观察点
 
-- 我们想做什么（目标）
-  - 把这次 RL 训练主链的 4 个关键修订，变成新人和 AI 都能直接照着检查的固定读板顺序。
-
-- 为什么要做（贴近炒股赚钱）
-  - 如果大家只看到“这轮没晋级”或“今天没下单”，却不知道是股票池抽样抖动、费后收益不够、风控硬阻断，还是训练后复盘没补出来，就会反复修错地方，浪费训练量和开发时间。
-
-- 做完如何判断有没有用（验收）
-  - 只看 4 件事：
-    - formal repeat 第 2 轮是不是已经按 `same_pool` 跑；
-    - 晋级比较是不是优先按费后收益；
-    - 手工正式训练结束后是不是自动补了 `training_post_eval`；
-    - 无订单时是不是能区分“模型没信号”和“风控/资金视图先卡住了”。
+- 固定读板只看 4 类事实：
+  - formal repeat 第 2 轮是否按 `same_pool` 跑；
+  - 晋级比较是否优先按费后收益；
+  - 手工正式训练结束后是否自动补 `training_post_eval`；
+  - 无订单时是否能区分“模型没信号”和“风控/资金视图先卡住了”。
 
 - 观察点 1：formal repeat 口径
   - 看 `config/training_schedule.json`
@@ -136,7 +119,7 @@
   - 看 `runtime_data/tmp/rl_training_batch_last.json`
     - 当前正式口径：`repeat_results[0].repeat_selection_mode = new_pool`
     - 当前正式口径：`repeat_results[1].repeat_selection_mode = same_pool`
-  - 人话：第 1 轮看泛化，第 2 轮拆模型真进步还是抽样抖动。
+  - 第 1 轮看泛化，第 2 轮拆模型真进步还是抽样抖动。
 
 - 观察点 2：晋级比较是否优先看费后收益
   - 看 `runtime_data/tmp/rl_training_batch_last.json`
@@ -145,7 +128,7 @@
   - 正式期望值
     - 优先应看到：`profitability_after_fee`
     - 只有缺失时才允许回退：`profitability_mean`
-  - 人话：训练学的是扣费后还能不能赚钱，晋级就该优先按扣费后收益看。
+  - 训练学的是扣费后还能不能赚钱，晋级就该优先按扣费后收益看。
 
 - 观察点 3：训练后复盘闭环
   - 看 `runtime_data/tmp/rl_training_batch_last.json`
@@ -156,7 +139,7 @@
     - 先看 `stock_selection_quality`
     - 再看 `position_sizing_posterior / profit_path_diagnostics`
     - 最后才看 `training_post_eval`
-  - 人话：以后手工正式长训跑完，也必须能自动接上训练后复盘，不再少一截云端反馈。
+  - 手工正式长训跑完后，必须能自动接上训练后复盘，不再少一截云端反馈。
 
 - 观察点 4：无订单根因拆分
   - 看 `runtime_data/review/review_case_pack_last.json`
@@ -165,7 +148,7 @@
   - 看计划证据
     - `reports/trader_plans/<as_of_date>/trading_plan_default.json`
     - 重点看：`diagnostics.risk_hard_limits`、`trader_evidence.team_seat_budget_feedback_by_trader`
-  - 人话：别再把“正确的风控停手”误说成“模型没用”。
+  - 不得把“正确的风控停手”误说成“模型没用”。
 
 - 观察点 5：seat 现金视图兜底只在缺位时生效
   - 看 `reports/trader_plans/<as_of_date>/trading_plan_default.json`
@@ -173,4 +156,4 @@
   - 当前只允许在 named seat 缺失 ledger 行时，回退到：
     - `team_seat_budget.deployable_cash_limit_value`
   - 不允许覆盖已有 named seat 的真实 `deployable_cash=0`
-  - 人话：这次是补“视图缺位”兜底，不是绕开真实没钱或真实风控。
+  - 这是补“视图缺位”兜底，不是绕开真实没钱或真实风控。

@@ -256,6 +256,20 @@ def _format_ratio_metric(value: Any) -> str:
         return "N/A"
 
 
+def _format_readonly_source_caption(payload: dict[str, Any], *, label: str) -> str:
+    source_date = (
+        payload.get("source_trade_date")
+        or payload.get("as_of_date")
+        or payload.get("window_end")
+        or payload.get("generated_at")
+        or payload.get("generated_at_utc")
+        or "N/A"
+    )
+    source_path = str(payload.get("source_path") or "N/A")
+    no_behavior_change = payload.get("no_behavior_change", True)
+    return f"{label}来源={source_date}；no_behavior_change={no_behavior_change}；SSOT={source_path}"
+
+
 def _load_market_breadth_crosscheck_for_display() -> dict[str, Any]:
     for path in (
         Path("runtime_data") / "trading_plan_brief_last.json",
@@ -267,12 +281,18 @@ def _load_market_breadth_crosscheck_for_display() -> dict[str, Any]:
         if path.name == "trading_plan_brief_last.json":
             crosscheck = payload.get("market_breadth_crosscheck")
             if isinstance(crosscheck, dict):
-                return dict(crosscheck)
+                out = dict(crosscheck)
+                out.setdefault("as_of_date", str(payload.get("as_of_date") or ""))
+                out.setdefault("generated_at", str(payload.get("generated_at") or ""))
+                out.setdefault("source_path", path.as_posix())
+                out.setdefault("no_behavior_change", True)
+                return out
         raw_crosscheck = payload.get("market_state_crosscheck")
         if isinstance(raw_crosscheck, dict):
             return {
                 "status": str(raw_crosscheck.get("status") or payload.get("status") or ""),
                 "as_of_date": str(payload.get("as_of_date") or ""),
+                "source_trade_date": str(payload.get("source_trade_date") or ""),
                 "breadth": payload.get("breadth"),
                 "health_state": str(payload.get("health_state") or ""),
                 "crosscheck_signal": str(raw_crosscheck.get("signal") or ""),
@@ -303,6 +323,9 @@ def _load_stable_env_shadow_summary_for_display() -> dict[str, Any]:
         if isinstance(summary, dict):
             out = dict(summary)
             out.setdefault("source_path", path.as_posix())
+            out.setdefault("as_of_date", str(payload.get("as_of_date") or ""))
+            out.setdefault("window_end", str(payload.get("window_end") or ""))
+            out.setdefault("generated_at", str(payload.get("generated_at") or ""))
             return out
     return {}
 
@@ -1417,6 +1440,7 @@ class TradingPlanPage(ZBasePage):
             risk_note = str(market_breadth_crosscheck.get("risk_note") or "").strip()
             if risk_note:
                 st.caption(f"市场广度提醒：{risk_note}；只读展示，不改变订单、仓位、权重或 RL 输入。")
+            st.caption(_format_readonly_source_caption(market_breadth_crosscheck, label="S1"))
 
         stable_env_shadow = _load_stable_env_shadow_summary_for_display()
         if stable_env_shadow:
@@ -1434,6 +1458,7 @@ class TradingPlanPage(ZBasePage):
             with s3:
                 st.metric("no_behavior_change", str(stable_env_shadow.get("no_behavior_change", True)))
             st.caption("说明：S3 只合并市场广度和板块共振给人工复盘看，不改变订单、仓位、权重、selector 或 RL 输入。")
+            st.caption(_format_readonly_source_caption(stable_env_shadow, label="S3"))
 
         # 本地行情覆盖预检（用于解释“缺数据/短股/落后导致 fail-fast”）
         local_pf = full_plan.get("local_market_data_preflight", {})

@@ -1578,7 +1578,7 @@ def test_build_responsibility_layer_3_completion_splits_readonly_review_from_str
     assert {
         row["field"] for row in io_audit["rl_outputs_to_review_before_next_reduction"]
     } == {
-        "trader_intended_target_position",
+        "local_intended_target_position_before_position_sizing",
         "target_position",
         "posterior_scale",
         "posterior_shrink",
@@ -1859,7 +1859,7 @@ def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_rea
     assert "single_window_profit_fail_blocks_role_handoff" in h3_policy["must_not_require"]
     assert "missing_owner_or_scope" in h3_policy["hard_stop_only_if"]
     assert h3_policy["formal_apply_allowed_now"] is False
-    assert "downgrade_urgency" in retained_review["forbidden_now"]
+    assert "downgrade_local_urgency_before_rebalance_scheduler" in retained_review["forbidden_now"]
     assert "held_reasoning_snapshot" in retained_review["current_degradable_explanation_only"]
     held_boundary = retained_review["held_mainline_io_boundary_review"]
     assert held_boundary["status"] == "rl_retains_held_mainline_until_h3_or_successor_formal_handoff"
@@ -2903,180 +2903,23 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         deletion_requirement["must_not_read_as"]
     )
     assert io_matrix["delete_or_stop_output_rows"] == []
-    delete_audit = io_matrix["field_deletion_requirement_review"]["legacy_learning_intent_delete_audit"]
-    assert delete_audit["status"] == "runtime_output_stop_completed_history_readout_support_stopped"
-    assert delete_audit["delete_or_stop_allowed_now"] is True
-    assert delete_audit["rename_allowed_now"] is True
-    assert delete_audit["runtime_output_stop_allowed_now"] is True
-    assert delete_audit["physical_delete_or_rename_allowed_now"] is False
-    assert delete_audit["fields"] == [
+    boundary = io_matrix["field_deletion_requirement_review"]["legacy_learning_intent_boundary"]
+    assert boundary["status"] == "unsupported_history_only_no_formal_fallback"
+    assert boundary["unsupported_fields"] == [
         "trader_intended_target_position",
         "urgency",
         "trader_local_action_intent",
     ]
-    assert "delete_or_rename_allowed_after_card_true" in (
-        delete_audit["why_keep"]
-    )
-    assert "explicit_delete_or_rename_workflow" in (
-        delete_audit["future_delete_requires"]
-    )
-    assert "historical_plan_files_without_local_learning_intent_fields" in (
-        delete_audit["legacy_field_usage_inventory"]["legacy_readout_unsupported"]
-    )
-    assert "external_or_manual_readers_must_migrate_to_local_fields" in (
-        delete_audit["legacy_field_usage_inventory"]["legacy_readout_unsupported"]
-    )
-    retirement_precheck = delete_audit["retirement_precheck"]
-    assert retirement_precheck["status"] == "runtime_output_stop_completed_after_contract_checkpoint"
-    assert retirement_precheck["replacement_contract_owner"] == (
-        "learning_intent_independent_producer_shadow_v1"
-    )
-    assert retirement_precheck["replacement_contract_status"] == (
-        "behavior_consumers_apply_local_fields_legacy_runtime_outputs_stopped"
-    )
-    assert retirement_precheck["replacement_fields"] == [
+    assert boundary["primary_fields"] == [
         "local_intended_target_position_before_position_sizing",
         "local_urgency_before_rebalance_scheduler",
         "local_action_intent_before_h3_team_gate_orders",
     ]
-    assert retirement_precheck["legacy_readout_status"] == (
-        "legacy_history_only_unsupported_for_formal_readout"
-    )
-    assert "profit_path_diagnostics" in retirement_precheck["consumer_migration_inventory"]
-    assert "TradingPlanArtifact_minimal_contract" in retirement_precheck["consumer_migration_inventory"]
-    assert "position_sizing_reads_local_intended_target_position_before_position_sizing" in (
-        retirement_precheck["completed_migration_scope"]
-    )
-    assert "rebalance_scheduler_reads_local_urgency_before_rebalance_scheduler" in (
-        retirement_precheck["completed_migration_scope"]
-    )
-    assert "profit_path_diagnostics_reads_successor_source_marks_without_rl_truth" in (
-        retirement_precheck["completed_migration_scope"]
-    )
-    assert "brief_and_review_read_source_marks_without_rl_truth" in (
-        retirement_precheck["completed_migration_scope"]
-    )
-    assert "TradingPlanArtifact_minimal_contract_accepts_replacement_fields" in (
-        retirement_precheck["completed_migration_scope"]
-    )
-    assert "formal_signal_contract_tests_accept_replacement_fields_without_legacy_runtime_outputs" in (
-        retirement_precheck["completed_migration_scope"]
-    )
-    migration_plan = {row["consumer"]: row for row in retirement_precheck["consumer_migration_plan"]}
-    assert migration_plan["position_sizing"]["current_read"] == (
-        "local_intended_target_position_before_position_sizing"
-    )
-    assert migration_plan["position_sizing"]["target_read"] == (
-        "local_intended_target_position_before_position_sizing"
-    )
-    assert migration_plan["position_sizing"]["migration_status"] == (
-        "completed_default_learning_intent_successor_v1_behavior_source"
-    )
-    assert migration_plan["rebalance_scheduler"]["current_read"] == (
-        "local_urgency_before_rebalance_scheduler"
-    )
-    assert migration_plan["rebalance_scheduler"]["target_read"] == (
-        "local_urgency_before_rebalance_scheduler"
-    )
-    assert migration_plan["rebalance_scheduler"]["migration_status"] == (
-        "completed_default_learning_intent_successor_v1_behavior_source"
-    )
-    assert migration_plan["profit_path_diagnostics"]["current_read"] == (
-        "learning_intent_successor_source_marks_with_legacy_names_retained"
-    )
-    assert migration_plan["profit_path_diagnostics"]["target_read"] == (
-        "learning_intent_successor_local_fields_no_legacy_fallback"
-    )
-    assert migration_plan["profit_path_diagnostics"]["migration_status"] == (
-        "completed_source_marks_without_rl_truth_read"
-    )
-    assert migration_plan["profit_path_diagnostics"]["blocker"] == ""
-    assert migration_plan["trading_plan_brief_and_review_case_pack"]["current_read"] == (
-        "learning_intent_source_or_compat_order_target_snapshot_marks"
-    )
-    assert migration_plan["trading_plan_brief_and_review_case_pack"]["target_read"] == (
-        "learning_intent_successor_local_fields_no_legacy_fallback"
-    )
-    assert migration_plan["trading_plan_brief_and_review_case_pack"]["migration_status"] == (
-        "completed_source_marks_without_rl_truth_read"
-    )
-    assert migration_plan["TradingPlanArtifact_minimal_contract"]["target_read"] == (
-        "replacement_learning_intent_contract_with_new_field_names"
-    )
-    assert migration_plan["TradingPlanArtifact_minimal_contract"]["current_read"] == (
-        "replacement_learning_intent_contract_with_local_fields_primary"
-    )
-    assert migration_plan["TradingPlanArtifact_minimal_contract"]["migration_status"] == (
-        "completed_accepts_replacement_fields_legacy_runtime_outputs_stopped"
-    )
-    assert migration_plan["formal_signal_contract_tests"]["current_read"] == (
-        "replacement_field_presence_assertions_with_legacy_compat"
-    )
-    assert migration_plan["formal_signal_contract_tests"]["migration_status"] == (
-        "completed_accepts_replacement_fields_legacy_runtime_outputs_stopped"
-    )
-    switch_order = retirement_precheck["switch_order"]
-    assert [row["phase"] for row in switch_order] == [
-        "behavior_consumers_first",
-        "diagnostics_and_human_readouts_second",
-        "contract_and_tests_last",
-    ]
-    assert switch_order[0]["consumers"] == ["position_sizing", "rebalance_scheduler"]
-    assert switch_order[1]["consumers"] == [
-        "profit_path_diagnostics",
-        "trading_plan_brief_and_review_case_pack",
-    ]
-    assert switch_order[2]["consumers"] == [
-        "TradingPlanArtifact_minimal_contract",
-        "formal_signal_contract_tests",
-    ]
-    milestone_checkpoints = retirement_precheck["milestone_checkpoints"]
-    assert [row["checkpoint"] for row in milestone_checkpoints] == [
-        "behavior_checkpoint",
-        "readout_checkpoint",
-        "contract_checkpoint",
-    ]
-    assert milestone_checkpoints[0]["covers"] == ["position_sizing", "rebalance_scheduler"]
-    assert milestone_checkpoints[0]["status"] == "completed"
-    assert "unit_tests_cover_successor_target_urgency_and_legacy_field_stop" in (
-        milestone_checkpoints[0]["evidence"]
-    )
-    assert milestone_checkpoints[1]["status"] == "completed"
-    assert "profit_path_diagnostics_prefers_learning_intent_successor_candidate_outputs" in (
-        milestone_checkpoints[1]["evidence"]
-    )
-    assert "brief_top_picks_uses_local_intent_fields_and_compat_order_target_snapshot_source" in (
-        milestone_checkpoints[1]["evidence"]
-    )
-    assert milestone_checkpoints[1]["pass_when"] == (
-        "diagnostics_and_brief_read_replacement_source_marks_without_treating_legacy_fields_as_rl_truth"
-    )
-    assert "formal_signal_contract_tests" in milestone_checkpoints[2]["covers"]
-    assert milestone_checkpoints[2]["status"] == "completed"
-    assert "TradingPlanArtifact_minimal_contract_accepts_local_intended_target_position_before_position_sizing" in (
-        milestone_checkpoints[2]["evidence"]
-    )
-    assert "TradingPlanArtifact_minimal_contract_accepts_local_urgency_before_rebalance_scheduler" in (
-        milestone_checkpoints[2]["evidence"]
-    )
-    acceptance_card = retirement_precheck["milestone_acceptance_card"]
-    assert acceptance_card["status"] == "runtime_output_stop_passed_history_readout_support_stopped"
-    assert acceptance_card["behavior_checkpoint_pass"] == (
-        "position_sizing_and_rebalance_scheduler_read_replacement_fields_without_orders_positions_or_training_surface_delta"
-    )
-    assert acceptance_card["behavior_checkpoint_status"] == "passed"
-    assert acceptance_card["readout_checkpoint_pass"] == (
-        "profit_path_and_brief_review_read_replacement_source_marks_without_treating_legacy_fields_as_rl_truth"
-    )
-    assert acceptance_card["readout_checkpoint_status"] == "passed"
-    assert acceptance_card["contract_checkpoint_pass"] == (
-        "artifact_contract_and_signal_tests_accept_replacement_fields_after_legacy_runtime_outputs_stopped"
-    )
-    assert acceptance_card["contract_checkpoint_status"] == "passed"
-    assert acceptance_card["delete_or_rename_allowed_after_card"] is True
-    assert retirement_precheck["current_safe_action"] == (
-        "use_local_learning_intent_fields_mark_legacy_readout_unsupported"
-    )
+    assert boundary["owner_now"] == "learning_intent_independent_producer_shadow_v1"
+    assert boundary["formal_behavior_consumers"] == ["position_sizing", "rebalance_scheduler"]
+    assert "profit_path_diagnostics" in boundary["readout_consumers"]
+    assert boundary["runtime_outputs_stopped"] is True
+    assert boundary["orders_positions_reward_observation_action_space_training_label_changed"] is False
     io_matrix_rows = {row["field_group"]: row for row in io_matrix["rows"]}
     assert io_matrix_rows["selection_scores_raw"]["decision"] == "readonly_trace_keep"
     assert io_matrix_rows["selection_scores_raw"]["field_retention"] == (
@@ -3102,17 +2945,17 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "formal_candidate_order_context_retained_zero_behavior_owner_handoff"
     )
     assert io_matrix_rows["ranked_symbols"]["field_deletion_required_for_current_phase"] is False
-    assert io_matrix_rows["trader_intended_target_position_urgency_trader_local_action_intent"][
+    assert io_matrix_rows["local_learning_intent_fields"][
         "decision"
     ] == "successor_takes_output"
-    assert io_matrix_rows["trader_intended_target_position_urgency_trader_local_action_intent"][
+    assert io_matrix_rows["local_learning_intent_fields"][
         "field_retention"
     ] == "local_learning_intent_fields_primary_legacy_runtime_outputs_stopped"
-    assert io_matrix_rows["trader_intended_target_position_urgency_trader_local_action_intent"][
+    assert io_matrix_rows["local_learning_intent_fields"][
         "deletion_audit_status"
     ] == "runtime_output_stop_completed_history_readout_support_stopped"
     assert "profit_path_diagnostics" in io_matrix_rows[
-        "trader_intended_target_position_urgency_trader_local_action_intent"
+        "local_learning_intent_fields"
     ]["formal_consumers_primary_read"]
     assert io_matrix_rows["target_position_action_hint_signal_action"]["decision"] == (
         "shared_contract_keep"
@@ -3163,12 +3006,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert core_retained["successor_owner_available_now"] is True
     assert core_retained["successor_owner"] == "learning_intent_independent_producer_shadow_v1"
     assert core_retained["owner_now"] == "learning_intent_successor_for_behavior_source_local_fields_primary"
-    assert core_retained["legacy_field_policy"] == "history_fixture_external_reader_readout_unsupported_not_rl_behavior_owner"
+    assert core_retained["legacy_field_policy"] == "unsupported_boundary_only_not_behavior_owner"
     learning_intent_review = core_retained["learning_intent_successor_contract_review"]
     assert learning_intent_review["status"] == "released_behavior_source_successor_local_fields_primary_legacy_readout_unsupported"
-    assert learning_intent_review["field_group"] == (
-        "trader_intended_target_position_urgency_trader_local_action_intent"
-    )
+    assert learning_intent_review["field_group"] == "local_learning_intent_fields"
     assert learning_intent_review["current_owner"] == "learning_intent_independent_producer_shadow_v1"
     assert learning_intent_review["primary_fields"] == [
         "local_intended_target_position_before_position_sizing",
@@ -3182,8 +3023,8 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "held_action_shadow_training_samples" in (
         learning_intent_review["formal_consumers_requiring_local_fields"]
     )
-    assert "historical_plan_files_without_local_learning_intent_fields" in (
-        learning_intent_review["legacy_field_consumers_readout_unsupported"]
+    assert learning_intent_review["legacy_readout_policy"] == (
+        "unsupported_no_formal_fallback_to_old_learning_intent_fields"
     )
     assert learning_intent_review["delete_or_stop_allowed_now"] is False
     assert learning_intent_review["rename_allowed_now"] is False
@@ -3240,7 +3081,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert closure["attached_consumer_count"] == 4
     assert closure["current_scope_complete"] is True
     assert closure["successor_released"] is False
-    assert closure["old_rl_intent_fields_still_required"] is False
+    assert closure["legacy_learning_intent_fields_still_required"] is False
     assert closure["behavior_change_allowed"] is False
     assert closure["reward_observation_action_space_training_label_changed"] is False
     assert "local_intended_target_position_before_position_sizing" in (
@@ -3295,9 +3136,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert independent_closure["used_for_behavior"] is True
     assert independent_closure["successor_released"] is True
     assert independent_closure["release_scope"] == (
-        "behavior_source_for_position_sizing_and_rebalance_scheduler_old_field_names_retained"
+        "behavior_source_for_position_sizing_and_rebalance_scheduler_local_fields_primary"
     )
-    assert independent_closure["old_rl_intent_fields_still_required"] is False
+    assert independent_closure["legacy_learning_intent_fields_still_required"] is False
     shadow_eval = named_release_review["shadow_zero_behavior_evaluation"]
     assert shadow_eval["status"] == "superseded_by_explicit_behavior_source_release_unit_scope"
     assert shadow_eval["successor_release_decision_after_shadow"] == (
@@ -3316,7 +3157,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "met_by_learning_intent_independent_producer_shadow_v1"
     )
     assert behavior_precheck["behavior_source_can_switch_now"] is True
-    assert behavior_precheck["old_rl_intent_fields_still_formal_behavior_source"] is False
+    assert behavior_precheck["legacy_learning_intent_fields_still_formal_behavior_source"] is False
     assert behavior_precheck["fixture_diff_status"] == (
         "explicit_unit_diff_signed_out_position_sizing_and_rebalance_scheduler"
     )
@@ -3326,20 +3167,20 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "position_sizing_final_target_position" in behavior_precheck["must_not_read_from"]
     assert "orders" in behavior_precheck["must_not_read_from"]
     assert behavior_precheck["release_decision"] == (
-        "switch_behavior_source_for_position_sizing_and_rebalance_scheduler_keep_legacy_field_names"
+        "switch_behavior_source_for_position_sizing_and_rebalance_scheduler_use_local_fields_primary"
     )
     assert named_release_review["release_decision"] == (
-        "release_behavior_source_successor_keep_legacy_field_names"
+        "release_behavior_source_successor_local_fields_primary"
     )
     assert named_release_review["successor_released"] is True
     assert named_release_review["successor_release_scope"] == (
-        "behavior_source_for_position_sizing_and_rebalance_scheduler_old_field_names_retained"
+        "behavior_source_for_position_sizing_and_rebalance_scheduler_local_fields_primary"
     )
-    assert named_release_review["old_rl_intent_fields_still_required"] is False
+    assert named_release_review["legacy_learning_intent_fields_still_required"] is False
     assert named_release_review["behavior_change_allowed"] is True
     assert named_release_review["reward_observation_action_space_training_label_changed"] is False
     assert named_release_review["specific_blockers"] == []
-    assert "candidate_does_not_yet_produce_pre_downstream_local_intent_without_rl_old_fields" not in (
+    assert "candidate_does_not_yet_produce_pre_downstream_local_intent_without_local_fields" not in (
         named_release_review["specific_blockers"]
     )
     assert "independent_or_upstream_non_rl_producer_for_local_intent_fields" in (
@@ -3350,17 +3191,17 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         learning_intent_review["required_before_any_output_stop_or_rename"]
     )
     assert learning_intent_review["next_action"] == (
-        "keep_legacy_field_names_no_delete_or_rename_after_behavior_source_release"
+        "keep_local_fields_primary_no_delete_or_rename_after_behavior_source_release"
     )
     assert core_retained["field_retention_decision"] == "successor_takes_behavior_source_legacy_runtime_outputs_stopped"
     assert core_retained["delete_or_stop_output_allowed_now"] is False
     assert "rebalance_scheduler" in core_retained["consumers_still_need"]
     assert "held_action_shadow_training_samples" in core_retained["consumers_still_need"]
-    assert "position_sizing_loses_legacy_field_name_compatibility_before_all_consumers_migrate" in (
+    assert "position_sizing_missing_local_learning_intent_before_all_consumers_confirm_boundary" in (
         core_retained["specific_consequence_if_stopped_now"]
     )
     assert "policy_entry_score" in core_retained["forbid_replacement_by"]
-    assert "position_sizing_final_target_can_replace_trader_intended_target_position" in (
+    assert "position_sizing_final_target_can_replace_local_learning_intent" in (
         core_retained["must_not_read_as"]
     )
     assert core_retained["only_future_release_path"] == (
@@ -3423,11 +3264,11 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "effective_selection_score",
     ]
     assert strength_owner["owner_after"] == "effective_scores_rank_based_strength_supplier"
-    assert strength_owner["old_field_names_retained"] is True
+    assert strength_owner["existing_strength_field_names_retained"] is True
     assert strength_owner["rename_or_stop_output_allowed_now"] is False
     assert strength_owner["decision"] == "successor_takes_output"
     strength_contract = strength_owner["replacement_consumer_contract"]
-    assert strength_contract["status"] == "released_owner_source_contract_old_fields_retained"
+    assert strength_contract["status"] == "released_owner_source_contract_existing_values_retained"
     assert strength_contract["contract_scope"] == (
         "confidence_raw_strength_effective_selection_score_strength_explanation_only"
     )
@@ -3446,16 +3287,16 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "team_behavior_confidence",
         "team_behavior_strength",
     ]
-    assert "held_action_shadow_training_samples" in strength_contract["old_fields_still_required_by"]
-    assert "position_sizing_confidence_fallback" in strength_contract["old_fields_still_required_by"]
-    assert "rebalance_scheduler_policy_entry_fallback" in strength_contract["old_fields_still_required_by"]
+    assert "held_action_shadow_training_samples" in strength_contract["existing_values_required_by"]
+    assert "position_sizing_confidence_fallback" in strength_contract["existing_values_required_by"]
+    assert "rebalance_scheduler_policy_entry_fallback" in strength_contract["existing_values_required_by"]
     assert strength_contract["rename_or_stop_release_allowed_now"] is False
     assert strength_contract["delete_or_stop_output_allowed_now"] is False
     assert strength_contract["next_release_requirement"] == (
-        "define_replacement_strength_value_contract_before_renaming_or_stopping_old_fields"
+        "define_replacement_strength_value_contract_before_renaming_or_stopping_existing_values"
     )
     consumer_readiness = strength_owner["consumer_readiness_review"]
-    assert consumer_readiness["status"] == "owner_source_contract_ready_old_strength_values_still_required"
+    assert consumer_readiness["status"] == "owner_source_contract_ready_existing_strength_values_required"
     assert consumer_readiness["review_scope"] == "formal_strength_explanation_consumers_only"
     assert "trader_rl_serving_signal_rows" in consumer_readiness["owner_source_contract_read_ready"]
     assert "signal_generation_export" in consumer_readiness["owner_source_contract_read_ready"]
@@ -3465,9 +3306,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "position_sizing_confidence_fallback" in consumer_readiness["owner_source_contract_read_ready"]
     assert "rebalance_scheduler_policy_entry_fallback" in consumer_readiness["owner_source_contract_read_ready"]
     training_trace = consumer_readiness["training_trace_contract_readiness"]
-    assert training_trace["status"] == "owner_source_contract_read_ready_old_strength_values_required"
+    assert training_trace["status"] == "owner_source_contract_read_ready_existing_strength_values_required"
     assert training_trace["consumer"] == "held_action_shadow_training_samples"
-    assert training_trace["old_strength_values_still_required"] is True
+    assert training_trace["existing_strength_values_required"] is True
     assert training_trace["feature_cols_or_labels_changed"] is False
     assert consumer_readiness["governance_readout_contract_ready"] == [
         "trading_plan_brief",
@@ -3477,29 +3318,29 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         consumer_readiness["behavior_backing_read_ready"]
     )
     assert "position_sizing_confidence_fallback" not in (
-        consumer_readiness["still_reads_old_strength_fields"]
+        consumer_readiness["still_reads_existing_strength_fields"]
     )
-    assert "formal_signal_contract" not in consumer_readiness["still_reads_old_strength_fields"]
+    assert "formal_signal_contract" not in consumer_readiness["still_reads_existing_strength_fields"]
     assert "held_action_shadow_training_samples" not in (
-        consumer_readiness["still_reads_old_strength_fields"]
+        consumer_readiness["still_reads_existing_strength_fields"]
     )
     assert "position_sizing_confidence_fallback" in (
-        consumer_readiness["old_strength_value_consumers_requiring_retention"]
+        consumer_readiness["existing_strength_value_consumers_requiring_retention"]
     )
     assert "rebalance_scheduler_policy_entry_fallback" in (
-        consumer_readiness["old_strength_value_consumers_requiring_retention"]
+        consumer_readiness["existing_strength_value_consumers_requiring_retention"]
     )
-    value_review = consumer_readiness["old_strength_value_replacement_contract_review"]
+    value_review = consumer_readiness["existing_strength_value_contract_review"]
     assert value_review["status"] == (
-        "review_complete_no_replacement_value_contract_ready_keep_old_fields"
+        "review_complete_existing_value_contract_retained"
     )
-    assert value_review["reviewed_old_value_fields"] == [
+    assert value_review["stable_value_fields"] == [
         "confidence",
         "raw_strength",
         "effective_selection_score",
     ]
     assert "strength_explanation_owner" in value_review["available_metadata_not_numeric_replacement"]
-    assert value_review["old_fields_retention_decision"] == "shared_stable_signal_value_keep"
+    assert value_review["stable_value_retention_decision"] == "shared_stable_signal_value_keep"
     assert value_review["delete_or_rename_allowed_now"] is False
     assert value_review["behavior_change_allowed"] is False
     assert "replacement_numeric_strength_value_contract_exists" in (
@@ -3510,17 +3351,17 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     formal_contract_readiness = consumer_readiness["formal_signal_contract_readiness"]
     assert formal_contract_readiness["status"] == (
-        "owner_source_contract_accepted_old_strength_fields_required"
+        "owner_source_contract_accepted_existing_strength_values_required"
     )
     assert formal_contract_readiness["rename_or_stop_allowed_now"] is False
-    assert formal_contract_readiness["old_field_requirement"] == (
+    assert formal_contract_readiness["stable_value_requirement"] == (
         "confidence_raw_strength_effective_selection_score_remain_stable_signal_values"
     )
     assert consumer_readiness["consumer_migration_completion"] == (
-        "owner_source_contract_ready_old_strength_values_still_required"
+        "owner_source_contract_ready_existing_strength_values_required"
     )
     assert consumer_readiness["next_smallest_action"] == (
-        "define_replacement_strength_value_contract_before_any_old_field_stop_or_rename"
+        "define_replacement_strength_value_contract_before_any_existing_value_stop_or_rename"
     )
     assert "strength_explanation_owner" in strength_owner["signal_owner_fields"]
     assert "target_position" in strength_owner["protected_fields_unchanged"]
@@ -3529,7 +3370,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         strength_owner["must_not_read_as"]
     )
     assert strength_owner["next_action"] == (
-        "keep_old_field_names_and_require_all_strength_consumers_to_read_owner_source_contract_before_any_stop_or_rename"
+        "keep_existing_strength_value_fields_until_replacement_contract_requested"
     )
     consumer_signout = io_workflow["consumer_signout_review"]
     assert consumer_signout["status"] == "effective_scores_and_ranked_symbols_shared_contract_keep_no_deletion"
@@ -3698,7 +3539,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "effective_scores_rank_based_strength_fields_only"
     )
     assert migration_plan["effective_scores"]["replacement_consumer_contract_status"] == (
-        "released_owner_source_contract_old_fields_retained"
+        "released_owner_source_contract_existing_values_retained"
     )
     assert migration_plan["effective_scores"]["replacement_consumer_contract_ref"] == (
         "rl_mainline_io_deletion_independent_workflow.strength_explanation_field_owner_review.replacement_consumer_contract"
@@ -3723,7 +3564,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert effective_consumers["trader_rl_serving_runtime_input"]["delete_after_update"] is False
     assert effective_consumers["formal_evidence_summary_and_brief_review_case_pack"][
         "target_read"
-    ] == "strength_supplier_status_and_original_field_retirement_status"
+    ] == "strength_supplier_status_and_existing_field_status"
     assert migration_plan["effective_scores"]["current_blockers"] == [
         "ranked_symbols_field_still_required_for_trace_and_remaining_consumers",
         "step_c_system_review_still_explains_original_field_decision",
@@ -3818,7 +3659,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         held_stop["specific_consequence_if_stopped_now"]
     )
     assert stop_candidate["next_action"] == (
-        "do_not_recheck_these_stop_candidates_until_replacement_consumer_contract_or_h3_behavior_delta_is_requested"
+        "pause_stop_candidates_until_new_contract_is_requested"
     )
     assert "profit_gate_blocked_responsibility_transfer" in stop_candidate["must_not_read_as"]
     assert "all_formal_consumers_signed_out_or_migrated" in (
@@ -3834,10 +3675,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         io_workflow["required_before_any_actual_deletion"]
     )
     assert io_workflow["current_safe_action"] == (
-        "no_additional_field_deletion_pick_one_replacement_contract_if_continuing"
+        "no_more_deletion_choose_replacement_contract"
     )
     assert io_workflow["next_recommended_workstream"] == (
-        "choose_one_field_group_for_replacement_consumer_contract_before_any_stop_or_rename"
+        "pick_one_field_group_for_replacement_contract"
     )
     assert "rl_outputs_can_stop_now" in io_workflow["must_not_read_as"]
     assert progress["layer_2_style_held_handoff"]["h3_formal_owner_handoff"]["status"] == (
@@ -4111,8 +3952,8 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert backread_audit["h3"]["compat_target_fallback"] == (
         "target_position_only_when_successor_action_exists_but_successor_target_missing"
     )
-    assert "trader_intended_target_position_as_raw_rl_truth" in backread_audit["h3"]["does_not_read_from"]
-    assert "trader_intended_target_position_as_weight_signal" in backread_audit["team_gate"]["does_not_read_from"]
+    assert "legacy_learning_intent_unsupported_fields_as_raw_rl_truth" in backread_audit["h3"]["does_not_read_from"]
+    assert "legacy_learning_intent_unsupported_fields_as_weight_signal" in backread_audit["team_gate"]["does_not_read_from"]
     assert "orders_positions_can_feedback_to_rl_reward_observation_action_space_training_label" in (
         backread_audit["must_not_read_as"]
     )
