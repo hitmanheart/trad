@@ -375,16 +375,18 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert signal["target_position_action_hint_stop_condition"] == (
         "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
     )
-    assert abs(float(signal["trader_intended_target_position"]) - 0.136) < 1e-9
-    assert signal["trader_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
-    assert signal["trader_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
-    assert abs(float(signal["urgency"]) - 0.63) < 1e-9
-    assert str(signal["urgency_source"]) == "learning_intent_successor_v1"
-    assert str(signal["trader_local_action_intent_source"]) == "learning_intent_successor_v1"
+    assert abs(float(signal["local_intended_target_position_before_position_sizing"]) - 0.136) < 1e-9
+    assert "trader_intended_target_position" not in signal
+    assert signal["local_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
+    assert signal["local_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
+    assert abs(float(signal["local_urgency_before_rebalance_scheduler"]) - 0.63) < 1e-9
+    assert "urgency" not in signal
+    assert str(signal["local_urgency_source"]) == "learning_intent_successor_v1"
+    assert str(signal["local_action_intent_source"]) == "learning_intent_successor_v1"
     assert str(signal["legacy_learning_intent_fields_source"]) == "learning_intent_independent_producer_shadow_v1"
-    assert signal["rl_learning_intent_delete_or_stop_allowed"] is False
+    assert signal["rl_learning_intent_delete_or_stop_allowed"] is True
     assert signal["rl_learning_intent_stop_condition"] == (
-        "legacy_field_names_retained_until_all_formal_consumers_migrated_to_successor_contract"
+        "runtime_outputs_migrated_to_local_learning_intent_fields"
     )
     candidate_sample = signal["learning_intent_successor_candidate_readonly_sample"]
     assert candidate_sample["status"] == "readonly_candidate_sample_not_released"
@@ -442,14 +444,14 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert effective_contract["formal_behavior_change_allowed"] is False
     assert effective_contract["must_not_read_as"] == "rl_retains_strength_explanation_owner"
     learning_intent_contract = summary["rl_learning_intent_output_contract"]
-    assert learning_intent_contract["status"] == "successor_released_legacy_fields_retained"
+    assert learning_intent_contract["status"] == "runtime_outputs_migrated_to_local_fields_legacy_names_stopped"
     assert learning_intent_contract["owner_now"] == "learning_intent_successor_v1"
-    assert learning_intent_contract["legacy_field_names_retained_for_consumers"] is True
+    assert learning_intent_contract["legacy_field_names_retained_for_consumers"] is False
     assert learning_intent_contract["rl_source_stop_allowed_now"] is True
     assert learning_intent_contract["successor_contract_available_now"] is True
-    assert learning_intent_contract["delete_or_stop_allowed_now"] is False
+    assert learning_intent_contract["delete_or_stop_allowed_now"] is True
     assert learning_intent_contract["stop_condition"] == (
-        "legacy_field_names_retained_until_all_formal_consumers_migrated_to_successor_contract"
+        "runtime_outputs_migrated_to_local_learning_intent_fields"
     )
     candidate_trace = summary["learning_intent_successor_candidate_readonly_trace"]
     assert candidate_trace["status"] == "legacy_adapter_readonly_successor_behavior_released_via_independent_producer"
@@ -458,7 +460,7 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert candidate_trace["release_allowed_now"] is False
     assert candidate_trace["used_for_behavior"] is False
     assert candidate_trace["superseded_by"] == "learning_intent_independent_producer_shadow_v1"
-    assert candidate_trace["safe_action_now"] == "keep_legacy_field_names_do_not_delete_or_rename"
+    assert candidate_trace["safe_action_now"] == "use_local_learning_intent_fields_keep_historical_fallback_only"
     independent_trace = summary["learning_intent_independent_producer_shadow_trace"]
     assert independent_trace["status"] == "successor_released_governed_behavior_source"
     assert independent_trace["sample_count"] == 1
@@ -466,9 +468,9 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert independent_trace["release_allowed_now"] is True
     assert independent_trace["used_for_behavior"] is True
     assert independent_trace["release_scope"] == (
-        "legacy_learning_intent_fields_for_position_sizing_rebalance_scheduler_h3_candidates"
+        "local_learning_intent_fields_for_position_sizing_rebalance_scheduler_h3_candidates"
     )
-    assert independent_trace["legacy_field_names_retained_for_consumers"] is True
+    assert independent_trace["legacy_field_names_retained_for_consumers"] is False
     assert independent_trace["rl_source_stop_allowed_now"] is True
 
 
@@ -1017,12 +1019,12 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     assert signals["AAA.SZ"]["target_position_action_hint_stop_condition"] == (
         "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
     )
-    assert signals["AAA.SZ"]["trader_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
-    assert signals["AAA.SZ"]["trader_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
+    assert signals["AAA.SZ"]["local_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
+    assert signals["AAA.SZ"]["local_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
     assert signals["AAA.SZ"]["legacy_learning_intent_fields_source"] == "learning_intent_independent_producer_shadow_v1"
-    assert signals["AAA.SZ"]["rl_learning_intent_delete_or_stop_allowed"] is False
+    assert signals["AAA.SZ"]["rl_learning_intent_delete_or_stop_allowed"] is True
     assert signals["AAA.SZ"]["rl_learning_intent_stop_condition"] == (
-        "legacy_field_names_retained_until_all_formal_consumers_migrated_to_successor_contract"
+        "runtime_outputs_migrated_to_local_learning_intent_fields"
     )
     assert float(signals["AAA.SZ"]["policy_entry_score"]) != float(signals["AAA.SZ"]["confidence"])
     assert float(signals["AAA.SZ"]["signal_strength"]) == 0.2

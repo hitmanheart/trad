@@ -359,11 +359,14 @@ def test_phaseC_signal_contract_rejects_missing_formal_seat_mode_payload_fields(
     assert "signals_missing:cash_reserve_ratio_hint:0" in issues
     assert "signals_missing:approved_buying_power:1" in issues
     assert "signals_missing:current_symbol_position:2" in issues
+    assert "signals_missing:local_intended_target_position_before_position_sizing:2" in issues
     assert "signals_missing:trader_intended_target_position:2" in issues
     assert "signals_invalid:current_symbol_position:3" in issues
     assert "signals_missing:reasoning:3" in issues
+    assert "signals_missing:local_intended_target_position_before_position_sizing:3" in issues
     assert "signals_missing:trader_intended_target_position:3" in issues
     assert "signals_missing:reasoning:4" in issues
+    assert "signals_missing:local_intended_target_position_before_position_sizing:4" in issues
     assert "signals_missing:trader_intended_target_position:4" in issues
     assert "signals_current_symbol_position_missing:seat_id:4" in issues
     assert "signals_current_symbol_position_missing:shares_total:4" in issues
@@ -513,6 +516,57 @@ def test_phaseA_rl_signal_contract_accepts_complete_incumbent_fields() -> None:
     assert artifact.validate_minimal() == []
 
 
+def test_phaseA_rl_signal_contract_accepts_learning_intent_successor_replacement_fields() -> None:
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-04-08",
+                "trader_type": "default",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [
+                {
+                    "symbol": "AAA.SZ",
+                    "target_position": 0.10,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "signal_action": "buy",
+                    "seat_state_applied": True,
+                    "seat_action_mode": "active_buy",
+                    "approved_buying_power": 80000.0,
+                    "cash_reserve_ratio_hint": 0.10,
+                    "policy_entry_score_source": "trader_rl_serving_composite_v1",
+                    "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
+                    "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+                    "strength_explanation_source": "rank_based_effective_score_v1",
+                    "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
+                    "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
+                    "seat_budget_ok": True,
+                    "current_position": 0.02,
+                    "delta_target_position": 0.08,
+                    "local_intended_target_position_before_position_sizing": 0.12,
+                    "local_urgency_before_rebalance_scheduler": 0.86,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                    "learning_intent_behavior_source": "learning_intent_successor_v1",
+                    "legacy_learning_intent_fields_source": "learning_intent_independent_producer_shadow_v1",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "training_run_id": "rl_stable_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+                    "rl_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+                    "rl_artifact_id": "artifact-stable-001",
+                    "rl_signature_summary": {
+                        "feature_set_id": "d1_feature_v9",
+                        "observation_schema_version": "d1_observation_v9_sector13",
+                    },
+                }
+            ],
+        }
+    )
+
+    assert artifact.validate_minimal() == []
+
+
 def test_phaseA_rl_signal_contract_rejects_missing_minimal_incumbent_fields() -> None:
     artifact = TradingPlanArtifact.from_dict(
         {
@@ -546,6 +600,7 @@ def test_phaseA_rl_signal_contract_rejects_missing_minimal_incumbent_fields() ->
     issues = artifact.validate_minimal()
     assert "signals_missing:policy_entry_score_source:0" in issues
     assert "signals_missing:current_position:0" in issues
+    assert "signals_missing:local_urgency_before_rebalance_scheduler:0" in issues
     assert "signals_missing:urgency:0" in issues
     assert "signals_missing:urgency_source:0" in issues
     assert "signals_missing:rl_manifest_path:0" in issues

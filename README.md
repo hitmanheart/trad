@@ -27,6 +27,7 @@
   - 旧 4 字段历史兼容与退役前置条件：`docs/architecture/SECTOR_WEAK_MONEYFLOW_HISTORY_RETIREMENT_PLAN.md`
   - MarketEnv 验证入口：`tools/diagnostics/build_market_env_validation.py`
   - SectorEnv 验证入口：`tools/diagnostics/build_sector_env_validation.py`
+  - S5 板块内部广度 dry-run 入口：`tools/diagnostics/build_s5_sector_breadth_ind_dry_run.py`（research-only；只适合最近 1-2 日样例，不写正式 latest/history，不接 selector/RL/仓位/订单）
   - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
   - 赚钱证据链新鲜度检查入口：`tools/diagnostics/build_evidence_chain_freshness.py`（只读写 `runtime_data/test/evaluation/evidence_chain_freshness_last.json`，不重算收益、不覆盖正式 latest；同时检查最新交易计划 / stock_selection 是否吃到当前 selector registry）
   - 赚钱链条诊断入口：`tools/diagnostics/build_profit_path_diagnostics.py`
@@ -189,7 +190,7 @@
     - posterior enforce 分层（2026-04-21 收口）：`position_sizing_posterior.ready_for_governed_enforce` 继续服务正式仓位主链，口径可以保持严；Step C / RL 减负评审只看 `posterior_step_c_review_ready` 这类较轻证据，避免被仓位真钱主链的细颗粒门槛误卡。人话：要动真钱仓位就严；只做职责迁移评审或字段瘦身，不该被同一道严门卡死。
     - 第 3 层当前阶段完成卡（2026-04-21 收口）：正式摘要新增 `formal_evidence_summary.responsibility_layer_3_completion`，同一完成卡同步进入 `trading_plan_brief_last.json.responsibility_layer_3_completion` 与 `review_case_pack_last.json.governance_summary.responsibility_layer_3_completion`。当前完成定义只覆盖 posterior 的只读 trader 可信度、regime 条件可信度和调仓阈值解释，固定 `apply_path=bounded_responsibility_transfer / posterior_step_c_review_ready=true`；`formal_position_sizing_enforce_allowed` 仍只跟随 `ready_for_governed_enforce`，不得因此打开正式仓位放缩。人话：第 3 层现在可以算“解释职责已接住”，但真钱仓位还是严门放行。
     - 第 4 层当前阶段完成卡（2026-04-21 收口，2026-04-26 补充）：正式摘要新增 `formal_evidence_summary.responsibility_layer_4_completion`，同一完成卡同步进入 `trading_plan_brief_last.json.responsibility_layer_4_completion` 与 `review_case_pack_last.json.governance_summary.responsibility_layer_4_completion`。当前完成定义只覆盖 Team Gate 的市场环境权重策略、席位预算和风险边界只读协调，固定 `apply_path=bounded_responsibility_transfer / team_gate_coordination_review_ready=true`；`formal_team_weight_change_allowed=false / formal_seat_budget_behavior_change_allowed=false`，正式团队权重 apply 仍需 Team Gate 长窗 compare、Money Gate 软提醒和底层安全门共同复核。若风险硬线读板为 `unknown`，只有在同时明确 `permission_mode=normal/capped_reentry*`、`allow_new_buy=true`、`global_risk_blocked=false` 时才可作为只读完成的软提醒，不得放行真钱行为。人话：第 4 层现在证明“谁更该被信、谁受席位限制”的解释责任有固定承担方，但不会偷偷改团队权重或订单。
-    - 第 5 层当前阶段完成卡（2026-04-21 收口）：正式摘要新增 `formal_evidence_summary.responsibility_layer_5_completion`，同一完成卡同步进入 `trading_plan_brief_last.json.responsibility_layer_5_completion` 与 `review_case_pack_last.json.governance_summary.responsibility_layer_5_completion`。当前完成定义只覆盖 RL 保留层边界：`RL incumbent basket serving` 短中期继续负责 `trader_intended_target_position / urgency / trader 内局部动作 / held_keep / held_reduce / held_exit / held_add`；固定 `apply_path=bounded_responsibility_transfer`，但 `formal_rl_mainline_change_allowed` 只能跟随 `rl_closure_readiness`。人话：第 5 层不是把 RL 清空，而是把“RL 还应该负责什么、不该再背什么最终裁决”说清楚。
+    - 第 5 层当前阶段完成卡（2026-04-21 收口，2026-05-02 修订）：正式摘要新增 `formal_evidence_summary.responsibility_layer_5_completion`，同一完成卡同步进入 `trading_plan_brief_last.json.responsibility_layer_5_completion` 与 `review_case_pack_last.json.governance_summary.responsibility_layer_5_completion`。当前完成定义只覆盖 RL 保留层边界：`learning_intent_independent_producer_shadow_v1` 已接走仓位意图与调仓紧迫度行为源，新运行时主字段为 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders`；旧 `trader_intended_target_position / urgency / trader_local_action_intent` 只作为历史计划、缓存计划、外部/手工读者 fallback；`held_keep / held_reduce / held_exit / held_add` 继续按 H3 owner handoff 与共享契约边界处理。固定 `apply_path=bounded_responsibility_transfer`，但 `formal_rl_mainline_change_allowed` 只能跟随 `rl_closure_readiness`。人话：第 5 层不是把 RL 清空，而是把“接班人负责什么、旧字段只给谁兜底、不该再让 RL 背什么最终裁决”说清楚。
     - 五层职责迁移总览卡（2026-04-21 收口）：正式摘要新增 `formal_evidence_summary.responsibility_layers_completion_overview`，同一总览同步进入 `trading_plan_brief_last.json.responsibility_layers_completion_overview` 与 `review_case_pack_last.json.governance_summary.responsibility_layers_completion_overview`。该总览不新增脚本、不新增 latest/history，只复用第 1-5 层完成卡和 H3 当前阶段完成卡；它只回答“五层边界现在是否清楚、哪些真钱行为还冻结”，不得包装成 RL 已整体减负完成。人话：这是总表，不是新工具；能加一列看清楚，就不再为每个判断造脚本。
     - `held_action_score` 的 `H2 same_direction_assist` 最小生产接线（2026-04-20 收口）：正式 `trading plan` 生成后，若 signal 本身已经是 `held_keep / held_reduce / held_exit / held_add` 这类 held 动作，系统允许把 `held_action_same_direction_assist` 只读辅助摘要挂到 `signals[*]`、`diagnostics.held_action_same_direction_assist` 和 `trader_evidence.held_action_same_direction_assist`；它只能复用 `formal_candidate + apply_candidate compare` 最新结论，且必须显式写 `behavior_changed=false / formal_holding_decision_override=false`。人话：这是把 H2 真正接进正式计划文件里“供人和系统读取”，但它仍不能自己改仓位、改单子、反向覆盖主链动作。
     - `held_action_score` 当前 `H2 readiness` 业务结论（2026-04-20 收口，2026-04-21 修订）：现阶段只允许“统一框架、分批补证据和展示 readiness 差异”，不允许“只为某两个 trader 新开第二套实现或单独正式启用”。正式 latest 仍按 conservative 口径只看 `official + reset_archive`，因此会显示 `stable / explorer` 先具备 `h2_candidate`，但研究 replay 已补出 `trend` 的 `held_action_count=23 / formal_candidate_allowed_count=7` 与 `opportunistic` 的 `held_action_count=10 / formal_candidate_allowed_count=4`。人话：4 条车道都已证明能跑出 held 候选，但正式入口不会偷偷把研究 replay 当真钱证据；后续只能按统一 gate 申请 H2，readiness 可以按 trader 展示，不能直接跳 H3。
@@ -812,7 +813,7 @@
   - `my/fix-RL-1.md` / `my/fix-rl-2.md`：只保留历史阶段背景、设计来路、旧阶段收口记录；不再直接承载当前待办。
 - 当前固定路线（不是临时偏好，是当前阶段共识）
   - 止损护栏优先，止盈后置；先把“别亏大钱”的底线做稳，再让 RL 逐步学会更好的仓位与分批节奏。
-  - 交易员 RL 当前推荐语义：学习层输出 `trader_intended_target_position + urgency`，执行层只负责落地，护栏只做保命。
+  - 交易员当前学习意图语义：新运行时主输出为 `local_intended_target_position_before_position_sizing + local_urgency_before_rebalance_scheduler + local_action_intent_before_h3_team_gate_orders`；旧 `trader_intended_target_position + urgency` 只读成历史兼容字段，不再是新信号必须输出的 RL 主契约。
   - 自 `2026-04-07` 起，第一阶段生产接管固定口径：当 learning-fields 证据已 ready 且当前 symbol 已有持仓时，计划主链优先按 `trader_intended_target_position` 决定 `held_add / held_reduce / held_exit` 的目标仓位；规则壳只负责在“证据不足 / 预算不允许 / 契约缺失”时兜底。人话：先让 RL 真正接管“手里这只票怎么调仓”，不要继续只做旁边的建议字段。
   - 自 `2026-04-08` 起，第二阶段正式切换也已生效：交易计划主链不再暴露 `trader_rl_serving_mode` 这类切换开关，4 个 trader 的正式建议固定由各自 `RL incumbent basket serving` 生成，再进入 `team fusion`。人话：从今天起，正式 trader 只有一个主脑，就是 RL 冠军主脑。
   - 当前生产接管目标已完成落地：保留 `trader -> team fusion -> final plan` 不变，4 个 trader 的正式主脑默认已从规则 `generate_signals(...)` 切到各自 `RL incumbent basket serving`。人话：现在正式生产默认已经是在“换 trader 的脑子”，不是还停留在方案阶段。
@@ -825,18 +826,18 @@
   - Web 的“交易开关”页是只读状态页，不是操作台；后续若发现某个模式长期不再需要，应优先通过文档+代码收口，而不是继续保留人工切换心智。
 - 当前必须记住的固定语义
   - `desired_delta_position = final_target_position - current_position` 是执行层固定口径。
-  - `trader_intended_target_position` 是学习层理想意图；`final_target_position` 是经过仓位器/护栏后的有效目标；两者不能混用。
-  - `urgency` 表示“今天推进多快”，不是“有多看好”。
+  - `local_intended_target_position_before_position_sizing` 是学习意图层在仓位器前的理想目标；`final_target_position` 是经过仓位器/护栏后的有效目标；两者不能混用。旧 `trader_intended_target_position` 只作为历史兼容别名或 fallback。
+  - `local_urgency_before_rebalance_scheduler` 表示“今天推进多快”，不是“有多看好”。旧 `urgency` 只作为历史兼容别名或 fallback。
 - 当前必须记住的禁止误用点
-  - 现有 `position` 不能直接冒充 `trader_intended_target_position`（人话：买多大，不等于最终想持到几成仓）。
-  - 现有 `confidence` 不能直接冒充 `urgency`（人话：看多有信心，不等于今天要不要快速推进）。
+  - 现有 `position` 不能直接冒充 `local_intended_target_position_before_position_sizing`（人话：买多大，不等于最终想持到几成仓）。
+  - 现有 `confidence` 不能直接冒充 `local_urgency_before_rebalance_scheduler`（人话：看多有信心，不等于今天要不要快速推进）。
   - 只要计划里出现学习字段，就必须至少能回指 `training_run_id` 或 `training_manifest_path`；否则不能宣称“这是 RL 学出来的”。
 - 当前系统已经提供的稳定支撑（供后续复用，不代表已全面上线）
   - 执行层统一走 `apply_rebalance_scheduler(...)`；缺学习字段时必须 fail-closed 回落到 `static_urgency_v1 + shadow`。
-  - 上游 prediction/signal 允许透传：`trader_intended_target_position`、`urgency`、`training_run_id`、`training_manifest_path`。
+  - 上游 prediction/signal 允许透传：`local_intended_target_position_before_position_sizing`、`local_urgency_before_rebalance_scheduler`、`local_action_intent_before_h3_team_gate_orders`、`training_run_id`、`training_manifest_path`；旧 `trader_intended_target_position / urgency / trader_local_action_intent` 仅作历史兼容 fallback。
   - 训练证据摘要来自 `runtime_data/training_runs/<run_id>/manifest.json`，只读生成 `training_evidence`（facts-only，人话：只展示证据，不直接改生产下单语义）。
   - 截至 `2026-03-16`，`training_evidence` 还会继续直接补出目标仓位桶身份与使用诊断：`bucket_experiment_label / seat_target_bucket_count_effective / seat_target_position_buckets_effective / bucket_contract_summary_line / bucket_action_usage_found / bucket_configured_count / bucket_distinct_bucket_count / bucket_edge_rate / bucket_saturation_suspected / bucket_action_usage_summary_line`。人话：以后看单票训练证据时，不用翻 manifest 也能直接知道“这轮到底跑的是几档桶、是不是某个 D1-V2 实验 profile、当前 5 桶或 6 桶是不是已经开始卡策略表达”。
-  - canonical prediction adapter 支持可选 hook `generate_learning_fields(ohlcv, prediction, portfolio_context=...)`；该 hook 当前只允许补充 `trader_intended_target_position / urgency / training_run_id / training_manifest_path / technical_feature_snapshot`，异常时必须 fail-closed，不得改原有 `action / position / confidence`。其中 `portfolio_context` 只用于读取统一的席位/市场/板块只读事实，不得私自发明第二套上下文字段。
+  - canonical prediction adapter 支持可选 hook `generate_learning_fields(ohlcv, prediction, portfolio_context=...)`；该 hook 当前只允许补充 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders / training_run_id / training_manifest_path / technical_feature_snapshot`，异常时必须 fail-closed，不得改原有 `action / position / confidence`。其中 `portfolio_context` 只用于读取统一的席位/市场/板块只读事实，不得私自发明第二套上下文字段。
   - 4 个 trader 当前统一口径：`stable / trend / opportunistic / explorer` 已接同一契约下的 learning-fields shadow 最小读取器（人话：现在 4 个 trader 都有同一条真实读取链；但“读取器已接通”仍不等于“4 个 trader 都已通过真实业务验收”）。
   - 当前正式 trader RL serving 契约：既然已经切到 `RL incumbent basket serving`，per-trader signals 就必须继续稳定输出 `target_position / signal_action / confidence / raw_strength / policy_entry_score / owner_trader / seat_id`，保证 `team fusion / position sizing / order builder` 不脑裂。人话：现在既然已经换成 RL 主脑，团队融合和下单层也必须继续吃同一套字段，不能一换脑子整条主链都改口径。
   - `StableTrader.generate_learning_fields(...)` 当前会只读最近一个通过 `quality_gate/evidence_gate` 的训练 run，并尝试读取 `runtime_data/training_runs/<run_id>/learning_fields_shadow.json`；只有训练侧明确产出该 shadow 建议文件时，才会输出 per-symbol 学习字段。

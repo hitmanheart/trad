@@ -1219,6 +1219,22 @@ def _copy_rl_owner_metadata(*, target: dict[str, Any], source: dict[str, Any] | 
         target["urgency"] = float(src.get("urgency") or 0.0)
     if str(src.get("urgency_source") or "").strip():
         target["urgency_source"] = str(src.get("urgency_source") or "").strip()
+    if src.get("local_intended_target_position_before_position_sizing") is not None:
+        target["local_intended_target_position_before_position_sizing"] = float(
+            src.get("local_intended_target_position_before_position_sizing") or 0.0
+        )
+    if str(src.get("local_intended_target_position_source") or "").strip():
+        target["local_intended_target_position_source"] = str(src.get("local_intended_target_position_source") or "").strip()
+    if src.get("local_urgency_before_rebalance_scheduler") is not None:
+        target["local_urgency_before_rebalance_scheduler"] = float(src.get("local_urgency_before_rebalance_scheduler") or 0.0)
+    if str(src.get("local_urgency_source") or "").strip():
+        target["local_urgency_source"] = str(src.get("local_urgency_source") or "").strip()
+    if str(src.get("local_action_intent_before_h3_team_gate_orders") or "").strip():
+        target["local_action_intent_before_h3_team_gate_orders"] = str(
+            src.get("local_action_intent_before_h3_team_gate_orders") or ""
+        ).strip()
+    if str(src.get("local_action_intent_source") or "").strip():
+        target["local_action_intent_source"] = str(src.get("local_action_intent_source") or "").strip()
 
 
 def _extract_trader_rl_serving_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:

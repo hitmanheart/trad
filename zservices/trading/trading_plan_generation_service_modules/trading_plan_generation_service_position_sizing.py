@@ -109,12 +109,14 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -
             "contract_id": "learning_intent_independent_producer_shadow_v1",
             "release_allowed_now": False,
             "used_for_behavior": False,
-        }
+    }
     outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
     candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
     candidate_urgency = _try_float(outputs.get("local_urgency_before_rebalance_scheduler"))
-    current_target = _try_float(sig.get("trader_intended_target_position"))
-    current_urgency = _try_float(sig.get("urgency"))
+    current_target = _try_float(
+        sig.get("local_intended_target_position_before_position_sizing", sig.get("trader_intended_target_position"))
+    )
+    current_urgency = _try_float(sig.get("local_urgency_before_rebalance_scheduler", sig.get("urgency")))
     target_delta = (
         float(candidate_target) - float(current_target)
         if candidate_target is not None and current_target is not None
@@ -143,6 +145,12 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -
         "candidate_local_action_intent_before_h3_team_gate_orders": outputs.get(
             "local_action_intent_before_h3_team_gate_orders"
         ),
+        "current_local_intended_target_position_before_position_sizing": (
+            float(current_target) if current_target is not None else None
+        ),
+        "current_local_urgency_before_rebalance_scheduler": (
+            float(current_urgency) if current_urgency is not None else None
+        ),
         "current_formal_trader_intended_target_position": (
             float(current_target) if current_target is not None else None
         ),
@@ -150,6 +158,12 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -
         "behavior_release_precheck": {
             "status": "blocked_shadow_diff_detected" if delta_detected else "passed_shadow_matches_current_behavior_source",
             "behavior_source_switch_allowed_now": False,
+            "target_position_delta_vs_current_local_intent": (
+                float(target_delta) if target_delta is not None else None
+            ),
+            "urgency_delta_vs_current_local_intent": (
+                float(urgency_delta) if urgency_delta is not None else None
+            ),
             "target_position_delta_vs_current_formal_intent": (
                 float(target_delta) if target_delta is not None else None
             ),
@@ -174,10 +188,16 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -
 
 def _learning_intent_successor_outputs_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
     sample = sig.get("learning_intent_independent_producer_shadow_sample")
-    if not isinstance(sample, dict):
-        return {}
-    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
-    return outputs if isinstance(outputs, dict) else {}
+    outputs = sample.get("candidate_outputs") if isinstance(sample, dict) and isinstance(sample.get("candidate_outputs"), dict) else {}
+    out = dict(outputs or {})
+    for field in (
+        "local_intended_target_position_before_position_sizing",
+        "local_urgency_before_rebalance_scheduler",
+        "local_action_intent_before_h3_team_gate_orders",
+    ):
+        if field not in out and field in sig:
+            out[field] = sig.get(field)
+    return out
 
 
 def _clamp01(x: float) -> float:
@@ -545,14 +565,23 @@ def _apply_position_sizing_to_signals(
             row["learning_intent_governed_apply_guard_status"] = str(guard.get("status") or "")
             if apply_req == "enforce" and candidate_target is not None and bool(guard.get("apply_allowed")):
                 row["target_position"] = float(final_tp)
-                row["trader_intended_target_position"] = float(final_tp)
-                row["trader_intended_target_position_semantic"] = "learning_intent_successor_local_intent"
-                row["trader_intended_target_position_role"] = "successor_local_intent_for_position_sizing"
+                row["local_intended_target_position_before_position_sizing"] = float(final_tp)
+                row["local_intended_target_position_semantic"] = "learning_intent_successor_local_intent"
+                row["local_intended_target_position_role"] = "successor_local_intent_for_position_sizing"
+                row["local_intended_target_position_source"] = "learning_intent_successor_v1"
                 row["learning_intent_pre_bayes_target_position"] = float(final_tp)
                 row["learning_intent_behavior_source"] = "learning_intent_successor_v1"
                 if candidate_action:
-                    row["trader_local_action_intent"] = str(candidate_action)
-                    row["trader_local_action_intent_source"] = "learning_intent_successor_v1"
+                    row["local_action_intent_before_h3_team_gate_orders"] = str(candidate_action)
+                    row["local_action_intent_source"] = "learning_intent_successor_v1"
+                for legacy_field in (
+                    "trader_intended_target_position",
+                    "trader_intended_target_position_semantic",
+                    "trader_intended_target_position_role",
+                    "trader_local_action_intent",
+                    "trader_local_action_intent_source",
+                ):
+                    row.pop(legacy_field, None)
             out_signals[s] = row
 
         diag["per_symbol"] = per_symbol_out

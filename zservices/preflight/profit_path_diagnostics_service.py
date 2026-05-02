@@ -94,17 +94,28 @@ def _count_strings(values: list[str]) -> dict[str, int]:
 
 def _learning_intent_successor_outputs(signal: dict[str, Any]) -> dict[str, Any]:
     sample = signal.get("learning_intent_independent_producer_shadow_sample")
-    if not isinstance(sample, dict):
-        return {}
-    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
-    return outputs if isinstance(outputs, dict) else {}
+    outputs = sample.get("candidate_outputs") if isinstance(sample, dict) and isinstance(sample.get("candidate_outputs"), dict) else {}
+    out = dict(outputs or {})
+    for field in (
+        "local_intended_target_position_before_position_sizing",
+        "local_urgency_before_rebalance_scheduler",
+        "local_action_intent_before_h3_team_gate_orders",
+    ):
+        if field not in out and field in signal:
+            out[field] = signal.get(field)
+    return out
 
 
 def _resolve_intended_target_for_diagnostics(signal: dict[str, Any]) -> tuple[float | None, str]:
     outputs = _learning_intent_successor_outputs(signal)
     candidate = _f(outputs.get("local_intended_target_position_before_position_sizing"))
     if candidate is not None:
-        return candidate, "learning_intent_successor_candidate_outputs"
+        source = str(
+            signal.get("local_intended_target_position_source")
+            or signal.get("learning_intent_behavior_source")
+            or "learning_intent_successor_candidate_outputs"
+        ).strip()
+        return candidate, source
     legacy = _f(signal.get("trader_intended_target_position"))
     if legacy is not None:
         source = str(
@@ -124,7 +135,12 @@ def _resolve_urgency_for_diagnostics(signal: dict[str, Any]) -> tuple[float | No
     outputs = _learning_intent_successor_outputs(signal)
     candidate = _f(outputs.get("local_urgency_before_rebalance_scheduler"))
     if candidate is not None:
-        return candidate, "learning_intent_successor_candidate_outputs"
+        source = str(
+            signal.get("local_urgency_source")
+            or signal.get("learning_intent_behavior_source")
+            or "learning_intent_successor_candidate_outputs"
+        ).strip()
+        return candidate, source
     urgency = _f(signal.get("urgency"))
     if urgency is not None:
         source = str(
@@ -640,13 +656,16 @@ def _build_seat_capacity_pressure(
         if not node and not trader_diag and not signals:
             continue
         positions = node.get("positions_summary") if isinstance(node.get("positions_summary"), dict) else {}
-        projected_symbols = {
-            str(item.get("symbol") or "")
-            for item in signals
-            if isinstance(item, dict)
-            and str(item.get("symbol") or "").strip()
-            and ((_f(item.get("target_position")) or 0.0) > 0.0 or (_f(item.get("trader_intended_target_position")) or 0.0) > 0.0)
-        }
+        projected_symbols: set[str] = set()
+        for item in signals:
+            if not isinstance(item, dict):
+                continue
+            symbol = str(item.get("symbol") or "").strip()
+            if not symbol:
+                continue
+            intended, _intended_source = _resolve_intended_target_for_diagnostics(item)
+            if (_f(item.get("target_position")) or 0.0) > 0.0 or (float(intended) if intended is not None else 0.0) > 0.0:
+                projected_symbols.add(symbol)
         held_symbol_count = int(positions.get("symbol_count") or projection.get("held_symbol_count") or 0)
         projected_symbol_count = int(len(projected_symbols) or projection.get("projected_symbol_count") or 0)
         new_candidate_slot_count = max(projected_symbol_count - held_symbol_count, 0)
@@ -736,8 +755,9 @@ def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, A
                 "owner_trader": str(item.get("owner_trader") or item.get("seat_id") or ""),
                 "seat_action_mode": str(item.get("seat_action_mode") or ""),
                 "current_position": current_position,
-                "trader_intended_target_position": intended,
-                "trader_intended_target_position_source": str(intended_source),
+                "local_intended_target_position_before_position_sizing": intended,
+                "local_intended_target_position_source": str(intended_source),
+                "legacy_learning_intent_fallback_policy": "local_fields_primary_legacy_fields_history_fallback",
                 "learning_intent_behavior_source": str(item.get("learning_intent_behavior_source") or ""),
                 "legacy_learning_intent_fields_source": str(item.get("legacy_learning_intent_fields_source") or ""),
                 "final_target_position": final_target,

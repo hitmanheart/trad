@@ -600,7 +600,10 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert out["governance_applied"]["status"] == "missing"
     assert out["top_picks"][0]["symbol"] == "600001.SH"
     assert out["top_picks"][0]["target_position_source"] == "order_target_snapshot"
-    assert out["top_picks"][0]["trader_intended_target_position_source"] == "compat_order_target_snapshot"
+    assert out["top_picks"][0]["local_intended_target_position_source"] == "order_target_snapshot"
+    assert out["top_picks"][0]["local_intended_target_position_before_position_sizing"] == 0.2
+    assert "trader_intended_target_position" not in out["top_picks"][0]
+    assert out["top_picks"][0]["compat_order_target_snapshot_source"] == "legacy_alias_order_target_snapshot"
     stable_weight_source = out["team_weights"]["stable"]["weight_source_summary"]
     assert stable_weight_source["scope"] == "default_team_only"
     assert stable_weight_source["weights_source_mode"] == "offline_eval_applied_market_env_policy"
@@ -769,7 +772,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert overview["status"] == "complete_all_five_layers_current_phase_readonly_overview"
     assert overview["current_phase_closure_status"] == "complete_responsibility_handoff_current_phase"
     assert overview["current_phase_closure_read"] == (
-        "all_five_layers_responsibility_handoff_current_phase_complete_formal_capital_and_rl_mainline_not_released"
+        "all_five_layers_responsibility_handoff_current_phase_complete_scoped_capital_behavior_released_rl_mainline_delete_training_frozen"
     )
     assert overview["script_added"] is False
     assert overview["new_latest_or_history_added"] is False
@@ -796,13 +799,13 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert burden_contract["sequence"] == [
         "non_rl_responsibility_handoff_first",
         "then_reduce_rl_input_output_or_default_responsibility",
-        "formal_money_behavior_requires_separate_evidence",
+        "scoped_money_behavior_uses_existing_fail_safe_evidence",
     ]
     assert burden_contract["minimum_landed_reduction"] == (
         "selection_scores_raw_zero_behavior_runtime_input_cleanup_plus_effective_scores_rank_based_strength_wiring"
     )
     assert burden_contract["current_allowed_claim"] == (
-        "selection_scores_raw_runtime_input_removed_signal_trace_preserved;effective_scores_rank_based_strength_wiring_landed_not_deletion"
+        "selection_scores_raw_runtime_input_removed_signal_trace_preserved;effective_scores_rank_based_strength_wiring_landed_not_deletion;learning_intent_successor_behavior_source_released;h3_guarded_all_held_signals_owner_handoff;team_gate_default_weight_apply_fail_safe;position_sizing_default_auto_fail_safe"
     )
     assert "money_weakness_blocks_readonly_handoff" in burden_contract["must_not_read_as"]
     overview_output_contract = overview["rl_output_default_responsibility_contract"]

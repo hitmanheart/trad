@@ -6250,8 +6250,8 @@ def _build_rl_responsibility_migration_progress_summary(
             "status": "complete_current_state_no_ambiguous_downgrade_wording",
             "scope": "current_rl_io_fields_only_no_capital_behavior_or_training_contract_change",
             "field_deletion_requirement_review": {
-                "status": "field_deletion_release_closed_no_additional_delete_or_stop",
-                "release_decision": "no_additional_field_deletion_released_keep_shared_contract_fields",
+                "status": "legacy_learning_intent_runtime_output_stop_completed_shared_fields_still_kept",
+                "release_decision": "legacy_learning_intent_fields_stopped_keep_effective_scores_ranked_symbols_shared_contract_fields",
                 "reviewed_fields": [
                     "selection_scores_raw",
                     "effective_scores",
@@ -6260,32 +6260,238 @@ def _build_rl_responsibility_migration_progress_summary(
                     "trader_intended_target_position_urgency_trader_local_action_intent",
                 ],
                 "legacy_learning_intent_delete_audit": {
-                    "status": "reviewed_keep_compat_fields_no_delete_or_rename",
+                    "status": "runtime_output_stop_completed_keep_historical_fallback_only",
                     "fields": [
                         "trader_intended_target_position",
                         "urgency",
                         "trader_local_action_intent",
                     ],
                     "owner_after_handoff": "learning_intent_successor_v1_behavior_source",
-                    "delete_or_stop_allowed_now": False,
-                    "rename_allowed_now": False,
+                    "delete_or_stop_allowed_now": True,
+                    "rename_allowed_now": True,
+                    "runtime_output_stop_allowed_now": True,
+                    "physical_delete_or_rename_allowed_now": False,
+                    "legacy_field_handling_decision": (
+                        "runtime_outputs_stopped_keep_history_fixture_external_reader_fallback_only"
+                    ),
                     "why_keep": [
-                        "position_sizing_and_rebalance_scheduler_still_need_legacy_signal_field_compatibility",
-                        "profit_path_diagnostics_and_brief_review_still_need_old_names_with_source_marks",
-                        "TradingPlanArtifact_minimal_contract_still_requires_urgency_and_urgency_source",
-                        "formal_tests_still_assert_old_field_presence_as_shared_signal_contract",
+                        "runtime_outputs_now_use_local_learning_intent_fields",
+                        "user_approved_full_legacy_learning_intent_stop_workflow",
+                        "downstream_consumers_keep_history_fallback_but_new_runtime_uses_local_fields",
+                        "delete_or_rename_allowed_after_card_true",
+                        "physical_delete_or_rename_deferred_for_history_fixture_and_external_readers",
                     ],
+                    "legacy_field_usage_inventory": {
+                        "runtime_behavior_primary": [],
+                        "formal_behavior_consumers_primary": [
+                            "position_sizing",
+                            "rebalance_scheduler",
+                        ],
+                        "readout_consumers_primary": [
+                            "profit_path_diagnostics",
+                            "trading_plan_brief_and_review_case_pack",
+                        ],
+                        "contract_consumers_primary": [
+                            "TradingPlanArtifact_minimal_contract",
+                            "formal_signal_contract_tests",
+                        ],
+                        "legacy_fallback_only": [
+                            "historical_plan_files",
+                            "cached_plan_snapshots",
+                            "older_fixtures",
+                            "external_or_manual_readers",
+                        ],
+                    },
                     "specific_consequence_if_deleted_now": [
-                        "position_sizing_or_rebalance_scheduler_can_lose_intent_urgency_context",
-                        "review_and_profit_path_diagnostics_can_no_longer_compare_intent_to_final_execution",
-                        "formal_signal_contract_tests_and_existing_plan_fixtures_break",
+                        "existing_plan_history_and_fixtures_with_legacy_names_can_break",
+                        "external_or_manual_readers_may_lose_backward_compatible_context",
+                        "delete_without_separate_workflow_can_be_misread_as_rl_training_or_serving_contract_change",
                     ],
                     "future_delete_requires": [
-                        "replacement_learning_intent_contract_with_new_field_names",
-                        "position_sizing_rebalance_scheduler_profit_path_brief_review_tests_migrated_same_change",
-                        "TradingPlanArtifact_minimal_contract_updated_same_change",
+                        "explicit_delete_or_rename_workflow",
+                        "fixture_and_cached_plan_compatibility_decision",
+                        "all_remaining_external_or_manual_readers_acknowledged",
                         "orders_positions_reward_observation_action_space_training_label_unchanged_or_separately_signed_out",
                     ],
+                    "retirement_precheck": {
+                        "status": "runtime_output_stop_completed_after_contract_checkpoint",
+                        "replacement_contract_owner": "learning_intent_independent_producer_shadow_v1",
+                        "replacement_contract_status": "behavior_consumers_apply_local_fields_legacy_runtime_outputs_stopped",
+                        "replacement_fields": {
+                            "trader_intended_target_position": (
+                                "local_intended_target_position_before_position_sizing"
+                            ),
+                            "urgency": "local_urgency_before_rebalance_scheduler",
+                            "trader_local_action_intent": (
+                                "local_action_intent_before_h3_team_gate_orders"
+                            ),
+                        },
+                        "consumer_migration_inventory": [
+                            "position_sizing",
+                            "rebalance_scheduler",
+                            "profit_path_diagnostics",
+                            "trading_plan_brief_and_review_case_pack",
+                            "TradingPlanArtifact_minimal_contract",
+                            "formal_signal_contract_tests",
+                        ],
+                        "consumer_migration_plan": [
+                            {
+                                "consumer": "position_sizing",
+                                "current_read": "local_intended_target_position_before_position_sizing",
+                                "target_read": "local_intended_target_position_before_position_sizing",
+                                "migration_status": "completed_default_learning_intent_successor_v1_behavior_source",
+                                "blocker": "",
+                            },
+                            {
+                                "consumer": "rebalance_scheduler",
+                                "current_read": "local_urgency_before_rebalance_scheduler",
+                                "target_read": "local_urgency_before_rebalance_scheduler",
+                                "migration_status": "completed_default_learning_intent_successor_v1_behavior_source",
+                                "blocker": "",
+                            },
+                            {
+                                "consumer": "profit_path_diagnostics",
+                                "current_read": "learning_intent_successor_source_marks_with_legacy_names_retained",
+                                "target_read": "learning_intent_successor_local_fields_with_historical_fallback",
+                                "migration_status": "completed_source_marks_without_rl_truth_read",
+                                "blocker": "",
+                            },
+                            {
+                                "consumer": "trading_plan_brief_and_review_case_pack",
+                                "current_read": "learning_intent_source_or_compat_order_target_snapshot_marks",
+                                "target_read": "learning_intent_successor_local_fields_with_historical_fallback",
+                                "migration_status": "completed_source_marks_without_rl_truth_read",
+                                "blocker": "",
+                            },
+                            {
+                                "consumer": "TradingPlanArtifact_minimal_contract",
+                                "current_read": "replacement_learning_intent_contract_with_local_fields_primary",
+                                "target_read": "replacement_learning_intent_contract_with_new_field_names",
+                                "migration_status": "completed_accepts_replacement_fields_legacy_runtime_outputs_stopped",
+                                "blocker": "",
+                            },
+                            {
+                                "consumer": "formal_signal_contract_tests",
+                                "current_read": "replacement_field_presence_assertions_with_legacy_compat",
+                                "target_read": "replacement_field_presence_assertions",
+                                "migration_status": "completed_accepts_replacement_fields_legacy_runtime_outputs_stopped",
+                                "blocker": "",
+                            },
+                        ],
+                        "switch_order": [
+                            {
+                                "phase": "behavior_consumers_first",
+                                "consumers": [
+                                    "position_sizing",
+                                    "rebalance_scheduler",
+                                ],
+                                "why_first": (
+                                    "these_consumers_turn_legacy_intent_into_behavior_source_and_can_change_money_flow"
+                                ),
+                            },
+                            {
+                                "phase": "diagnostics_and_human_readouts_second",
+                                "consumers": [
+                                    "profit_path_diagnostics",
+                                    "trading_plan_brief_and_review_case_pack",
+                                ],
+                                "why_second": (
+                                    "these_consumers_explain_compare_and_review_and_should_follow_after_behavior_readers"
+                                ),
+                            },
+                            {
+                                "phase": "contract_and_tests_last",
+                                "consumers": [
+                                    "TradingPlanArtifact_minimal_contract",
+                                    "formal_signal_contract_tests",
+                                ],
+                                "why_last": (
+                                    "these_contract_and_test_readers_should_confirm_the_same_change_after_all_behavior_and_readout_updates"
+                                ),
+                            },
+                        ],
+                        "milestone_checkpoints": [
+                            {
+                                "checkpoint": "behavior_checkpoint",
+                                "covers": [
+                                    "position_sizing",
+                                    "rebalance_scheduler",
+                                ],
+                                "pass_when": (
+                                    "behavior_consumers_read_replacement_fields_and_legacy_fields_still_retained_for_remaining_consumers"
+                                ),
+                                "status": "completed",
+                                "evidence": [
+                                    "config.trading_plan_generation.position_sizing.mode_requested=learning_intent_successor_v1",
+                                    "config.trading_plan_generation.rebalance_scheduler.mode_requested=learning_intent_successor_v1",
+                                    "unit_tests_cover_successor_target_urgency_and_legacy_field_stop",
+                                ],
+                            },
+                            {
+                                "checkpoint": "readout_checkpoint",
+                                "covers": [
+                                    "profit_path_diagnostics",
+                                    "trading_plan_brief_and_review_case_pack",
+                                ],
+                                "pass_when": (
+                                    "diagnostics_and_brief_read_replacement_source_marks_without_treating_legacy_fields_as_rl_truth"
+                                ),
+                                "status": "completed",
+                                "evidence": [
+                                    "profit_path_diagnostics_prefers_learning_intent_successor_candidate_outputs",
+                                    "brief_top_picks_uses_local_intent_fields_and_compat_order_target_snapshot_source",
+                                    "trading_plan_page_and_system_tools_show_learning_intent_behavior_source",
+                                ],
+                            },
+                            {
+                                "checkpoint": "contract_checkpoint",
+                                "covers": [
+                                    "TradingPlanArtifact_minimal_contract",
+                                    "formal_signal_contract_tests",
+                                ],
+                                "pass_when": (
+                                    "contract_and_tests_read_replacement_fields_and_old_field_presence_is_no_longer_required_for_same_change"
+                                ),
+                                "status": "completed",
+                                "evidence": [
+                                    "TradingPlanArtifact_minimal_contract_accepts_local_intended_target_position_before_position_sizing",
+                                    "TradingPlanArtifact_minimal_contract_accepts_local_urgency_before_rebalance_scheduler",
+                                    "formal_signal_contract_tests_keep_legacy_compatibility_without_requiring_old_names_for_successor_path",
+                                ],
+                            },
+                        ],
+                        "milestone_acceptance_card": {
+                            "status": "runtime_output_stop_passed_keep_history_fallback",
+                            "behavior_checkpoint_pass": (
+                                "position_sizing_and_rebalance_scheduler_read_replacement_fields_without_orders_positions_or_training_surface_delta"
+                            ),
+                            "behavior_checkpoint_status": "passed",
+                            "readout_checkpoint_pass": (
+                                "profit_path_and_brief_review_read_replacement_source_marks_without_treating_legacy_fields_as_rl_truth"
+                            ),
+                            "readout_checkpoint_status": "passed",
+                            "contract_checkpoint_pass": (
+                                "artifact_contract_and_signal_tests_accept_replacement_fields_after_legacy_runtime_outputs_stopped"
+                            ),
+                            "contract_checkpoint_status": "passed",
+                            "delete_or_rename_allowed_after_card": True,
+                        },
+                        "completed_migration_scope": [
+                            "position_sizing_reads_local_intended_target_position_before_position_sizing",
+                            "rebalance_scheduler_reads_local_urgency_before_rebalance_scheduler",
+                            "profit_path_diagnostics_reads_successor_source_marks_without_rl_truth",
+                            "brief_and_review_read_source_marks_without_rl_truth",
+                            "TradingPlanArtifact_minimal_contract_accepts_replacement_fields",
+                            "formal_signal_contract_tests_accept_replacement_fields_without_legacy_runtime_outputs",
+                            "orders_positions_reward_observation_action_space_training_label_unchanged",
+                        ],
+                        "remaining_same_change_required": [
+                            "remaining_external_history_only_readers_keep_fallback_no_runtime_output_required",
+                        ],
+                        "current_safe_action": (
+                            "use_local_learning_intent_fields_keep_historical_fallback_only"
+                        ),
+                    },
                 },
                 "required_to_complete_fix_jiaqiang_1_current_phase": False,
                 "completion_standard": (
@@ -6304,8 +6510,9 @@ def _build_rl_responsibility_migration_progress_summary(
                     "effective_scores",
                     "ranked_symbols",
                     "target_position_action_hint_signal_action",
-                    "trader_intended_target_position_urgency_trader_local_action_intent",
-                ],
+                    ],
+                "runtime_output_stop_completed_scope": [
+                    ],
                 "future_delete_requires": [
                     "replacement_candidate_context_contract_for_effective_scores",
                     "replacement_trace_fallback_contract_for_ranked_symbols",
@@ -6367,9 +6574,9 @@ def _build_rl_responsibility_migration_progress_summary(
                     "field_group": "trader_intended_target_position_urgency_trader_local_action_intent",
                     "decision": "successor_takes_output",
                     "owner_now": "learning_intent_independent_producer_shadow_v1_behavior_source",
-                    "field_retention": "legacy_field_names_retained_after_learning_intent_successor_behavior_source_release",
-                    "deletion_audit_status": "reviewed_keep_compat_fields_no_delete_or_rename",
-                    "formal_consumers_still_read": [
+                    "field_retention": "local_learning_intent_fields_primary_legacy_runtime_outputs_stopped",
+                    "deletion_audit_status": "runtime_output_stop_completed_keep_historical_fallback_only",
+                    "formal_consumers_primary_read": [
                         "position_sizing",
                         "rebalance_scheduler",
                         "profit_path_diagnostics",
@@ -6382,9 +6589,9 @@ def _build_rl_responsibility_migration_progress_summary(
                         "all_formal_consumers_tests_and_docs_migrated_same_change",
                         "no_orders_positions_reward_observation_action_space_training_label_delta",
                     ],
-                    "delete_or_stop_output_allowed": False,
+                    "delete_or_stop_output_allowed": True,
                     "behavior_change_allowed": True,
-                    "reason": "position_sizing_and_rebalance_scheduler_can_use_learning_intent_successor_v1_behavior_source_while_legacy_field_names_remain_for_consumers",
+                    "reason": "position_sizing_and_rebalance_scheduler_use_local_learning_intent_fields_while_history_fallback_remains_for_old_plans",
                 },
                 {
                     "field_group": "target_position_action_hint_signal_action",
@@ -6473,7 +6680,7 @@ def _build_rl_responsibility_migration_progress_summary(
             ),
         },
         "core_rl_retained_output_review": {
-            "status": "successor_takes_behavior_source_legacy_fields_retained",
+            "status": "successor_takes_behavior_source_legacy_runtime_outputs_stopped",
             "fields": [
                 "trader_intended_target_position",
                 "urgency",
@@ -6817,7 +7024,7 @@ def _build_rl_responsibility_migration_progress_summary(
             },
             "delete_or_stop_output_allowed_now": False,
             "rename_allowed_now": False,
-            "field_retention_decision": "successor_takes_behavior_source_legacy_fields_retained",
+            "field_retention_decision": "successor_takes_behavior_source_legacy_runtime_outputs_stopped",
             "consumers_still_need": [
                 "position_sizing",
                 "rebalance_scheduler",
@@ -7999,16 +8206,23 @@ def _build_rl_responsibility_migration_progress_summary(
                 ],
             },
             "priority_2_field_deletion": {
-                "status": "complete_review_closed_keep_compat_fields",
-                "fields": [
+                "status": "complete_legacy_learning_intent_runtime_stop_keep_history_fallback",
+                "shared_contract_fields_kept": [
                     "effective_scores",
                     "ranked_symbols",
+                ],
+                "runtime_outputs_stopped": [
                     "trader_intended_target_position",
                     "urgency",
                     "trader_local_action_intent",
                 ],
-                "result": "no_deletion_or_rename_released_now",
-                "future_condition": "replacement_contract_and_same_change_consumer_migration_required_before_any_delete_or_stop",
+                "history_fallback_fields_kept": [
+                    "trader_intended_target_position",
+                    "urgency",
+                    "trader_local_action_intent",
+                ],
+                "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_not_done",
+                "future_condition": "explicit_history_fixture_external_reader_delete_or_rename_workflow_required_before_physical_removal",
             },
             "priority_3_training_surface": {
                 "status": "complete_review_closed_keep_frozen",
@@ -8058,7 +8272,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 or ""
             ),
             "real_rl_mainline_burden_reduction": (
-                "complete_current_phase_scoped_successor_release_legacy_fields_retained"
+                "complete_current_phase_scoped_successor_release_legacy_runtime_outputs_stopped"
             ),
             "landed_reduction": (
                 "selection_scores_raw_runtime_input_removed_output_trace_preserved;"
@@ -8111,16 +8325,23 @@ def _build_rl_responsibility_migration_progress_summary(
                     ],
                 },
                 "priority_2_field_deletion": {
-                    "status": "complete_review_closed_keep_compat_fields",
-                    "fields": [
+                    "status": "complete_legacy_learning_intent_runtime_stop_keep_history_fallback",
+                    "shared_contract_fields_kept": [
                         "effective_scores",
                         "ranked_symbols",
+                    ],
+                    "runtime_outputs_stopped": [
                         "trader_intended_target_position",
                         "urgency",
                         "trader_local_action_intent",
                     ],
-                    "result": "no_deletion_or_rename_released_now",
-                    "future_condition": "replacement_contract_and_same_change_consumer_migration_required_before_any_delete_or_stop",
+                    "history_fallback_fields_kept": [
+                        "trader_intended_target_position",
+                        "urgency",
+                        "trader_local_action_intent",
+                    ],
+                    "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_not_done",
+                    "future_condition": "explicit_history_fixture_external_reader_delete_or_rename_workflow_required_before_physical_removal",
                 },
                 "priority_3_training_surface": {
                     "status": "complete_review_closed_keep_frozen",
@@ -8141,7 +8362,7 @@ def _build_rl_responsibility_migration_progress_summary(
                     "layer_2_h2_held_assist": "complete_h2_auxiliary_only_h3_owns_held_main_decision_no_behavior_delta",
                     "layer_3_position_sizing_bayes_kelly": "complete_default_auto_position_sizing_released_with_fail_safe",
                     "layer_4_team_gate": "complete_default_weight_apply_released_with_fail_safe_seat_and_risk_frozen",
-                    "layer_5_rl_retained_boundary": "complete_learning_intent_successor_behavior_source_released_legacy_fields_retained",
+                    "layer_5_rl_retained_boundary": "complete_learning_intent_successor_behavior_source_released_legacy_runtime_outputs_stopped",
                 },
                 "h1_h3_matrix": {
                     "h1_formal_candidate": "complete_readonly_or_formal_candidate_evidence",
@@ -8272,6 +8493,39 @@ def _build_rl_responsibility_migration_progress_summary(
             "new_readboard_added": False,
             "formal_behavior_change_allowed": False,
             "scoped_formal_behavior_release_allowed": True,
+            "post_archive_focus_completion": {
+                "status": "complete_three_focus_items_current_phase_no_new_readboard",
+                "consistency_light_cleanup": {
+                    "status": "complete_existing_doc_summary_test_readout_aligned",
+                    "single_read_entry": "responsibility_layers_completion_overview",
+                    "result": "current_phase_archive_readout_aligned_without_new_flow",
+                },
+                "h3_guarded_behavior_expansion": {
+                    "status": "complete_guarded_all_held_signals_scope_no_unbounded_capital",
+                    "allowed_action_family": [
+                        "held_keep",
+                        "held_reduce",
+                        "held_exit",
+                        "held_add",
+                    ],
+                    "apply_scope": "all_formal_traders_held_signals_with_fail_safe_noop_when_missing_candidate",
+                    "formal_behavior_change_allowed": False,
+                },
+                "team_gate_seat_risk_boundary_evaluation": {
+                    "status": "complete_evaluated_keep_seat_and_risk_hard_limits_frozen",
+                    "market_env_weight_policy_mode": "apply_with_fail_safe",
+                    "formal_seat_budget_behavior_change_allowed": False,
+                    "formal_risk_hard_limits_behavior_change_allowed": False,
+                    "result": "default_weight_apply_released_seat_budget_and_risk_hard_limits_not_released",
+                },
+                "next_action": "archive_current_phase_only_open_separate_workstream_if_user_requests_behavior_change",
+                "must_not_read_as": [
+                    "new_readboard_added",
+                    "unbounded_money_behavior_released",
+                    "seat_budget_or_risk_hard_limits_released",
+                    "rl_training_surface_changed",
+                ],
+            },
             "process_simplification_review": {
                 "decision": "reuse_existing_overview_no_new_flow",
                 "complexity_reduction_status": "active",
@@ -8565,16 +8819,23 @@ def build_responsibility_layers_completion_overview(
                 ],
             },
             "priority_2_field_deletion": {
-                "status": "complete_review_closed_keep_compat_fields",
-                "fields": [
+                "status": "complete_legacy_learning_intent_runtime_stop_keep_history_fallback",
+                "shared_contract_fields_kept": [
                     "effective_scores",
                     "ranked_symbols",
+                ],
+                "runtime_outputs_stopped": [
                     "trader_intended_target_position",
                     "urgency",
                     "trader_local_action_intent",
                 ],
-                "result": "no_deletion_or_rename_released_now",
-                "future_condition": "replacement_contract_and_same_change_consumer_migration_required_before_any_delete_or_stop",
+                "history_fallback_fields_kept": [
+                    "trader_intended_target_position",
+                    "urgency",
+                    "trader_local_action_intent",
+                ],
+                "result": "legacy_learning_intent_runtime_outputs_stopped_physical_delete_or_rename_not_done",
+                "future_condition": "explicit_history_fixture_external_reader_delete_or_rename_workflow_required_before_physical_removal",
             },
             "priority_3_training_surface": {
                 "status": "complete_review_closed_keep_frozen",
@@ -8586,6 +8847,46 @@ def build_responsibility_layers_completion_overview(
                 ],
                 "future_condition": "model_contract_first_workflow_required_before_change",
             },
+        },
+        "reward_duty_alignment_review": {
+            "status": "completed_keep_current_reward_contract_frozen",
+            "scope": "readonly_reward_observation_action_space_training_label_alignment_review",
+            "current_change_allowed": False,
+            "current_reward_scope": [
+                "net_return_or_fee_adjusted_env_reward",
+                "turnover_penalty",
+                "invalid_action_penalty",
+                "risk_pressure_reward_scale",
+                "holding_count_penalty_when_configured",
+            ],
+            "migrated_responsibilities_must_not_be_rewarded_or_penalized_in_rl": [
+                "selector_candidate_quality_or_style_fit",
+                "h3_held_main_owner_decision",
+                "position_sizing_final_target_or_order_size",
+                "team_gate_final_weight_seat_budget_or_risk_hard_limit",
+                "orders_or_positions_final_result",
+            ],
+            "protected_surfaces": [
+                "reward",
+                "observation",
+                "action_space",
+                "training_label",
+                "serving_default_inputs",
+            ],
+            "existing_guardrail_contracts": [
+                "get_held_action_rl_feedback_policy_contract",
+                "validate_held_action_rl_feedback_request",
+                "rl_serving_runtime_safe_context_drops_terminal_like_keys",
+                "ws6_reward_observation_action_space_contract_review",
+            ],
+            "decision": "reward_matches_current_frozen_training_contract_no_downstream_feedback",
+            "future_reward_change_requires": "model_contract_first_workflow",
+            "must_not_read_as": [
+                "reward_can_be_changed_now",
+                "rl_should_learn_h3_or_team_gate_or_position_sizing_final_outputs",
+                "downstream_profit_or_order_result_can_be_training_label",
+                "training_contract_change_is_part_of_current_archive",
+            ],
         },
         "rl_responsibility_migration_progress_summary": _build_rl_responsibility_migration_progress_summary(
             layer_rows=layer_rows,

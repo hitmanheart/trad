@@ -2174,8 +2174,21 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert out["priority_1_to_3_closure"]["status"] == "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen"
     assert out["priority_1_to_3_closure"]["priority_1_money_behavior"]["status"] == "complete_scoped_fail_safe_released"
-    assert out["priority_1_to_3_closure"]["priority_2_field_deletion"]["status"] == "complete_review_closed_keep_compat_fields"
+    assert out["priority_1_to_3_closure"]["priority_2_field_deletion"]["status"] == (
+        "complete_legacy_learning_intent_runtime_stop_keep_history_fallback"
+    )
     assert out["priority_1_to_3_closure"]["priority_3_training_surface"]["status"] == "complete_review_closed_keep_frozen"
+    reward_review = out["reward_duty_alignment_review"]
+    assert reward_review["status"] == "completed_keep_current_reward_contract_frozen"
+    assert reward_review["current_change_allowed"] is False
+    assert reward_review["decision"] == "reward_matches_current_frozen_training_contract_no_downstream_feedback"
+    assert "position_sizing_final_target_or_order_size" in (
+        reward_review["migrated_responsibilities_must_not_be_rewarded_or_penalized_in_rl"]
+    )
+    assert "serving_default_inputs" in reward_review["protected_surfaces"]
+    assert "validate_held_action_rl_feedback_request" in reward_review["existing_guardrail_contracts"]
+    assert reward_review["future_reward_change_requires"] == "model_contract_first_workflow"
+    assert "reward_can_be_changed_now" in reward_review["must_not_read_as"]
     assert out["apply_path"] == "bounded_responsibility_transfer"
     assert out["script_added"] is False
     assert out["new_latest_or_history_added"] is False
@@ -2867,10 +2880,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     deletion_requirement = io_matrix["field_deletion_requirement_review"]
     assert deletion_requirement["status"] == (
-        "field_deletion_release_closed_no_additional_delete_or_stop"
+        "legacy_learning_intent_runtime_output_stop_completed_shared_fields_still_kept"
     )
     assert deletion_requirement["release_decision"] == (
-        "no_additional_field_deletion_released_keep_shared_contract_fields"
+        "legacy_learning_intent_fields_stopped_keep_effective_scores_ranked_symbols_shared_contract_fields"
     )
     assert deletion_requirement["required_to_complete_fix_jiaqiang_1_current_phase"] is False
     assert deletion_requirement["safe_current_decision"] == (
@@ -2890,19 +2903,165 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert io_matrix["delete_or_stop_output_rows"] == []
     delete_audit = io_matrix["field_deletion_requirement_review"]["legacy_learning_intent_delete_audit"]
-    assert delete_audit["status"] == "reviewed_keep_compat_fields_no_delete_or_rename"
-    assert delete_audit["delete_or_stop_allowed_now"] is False
-    assert delete_audit["rename_allowed_now"] is False
+    assert delete_audit["status"] == "runtime_output_stop_completed_keep_historical_fallback_only"
+    assert delete_audit["delete_or_stop_allowed_now"] is True
+    assert delete_audit["rename_allowed_now"] is True
+    assert delete_audit["runtime_output_stop_allowed_now"] is True
+    assert delete_audit["physical_delete_or_rename_allowed_now"] is False
     assert delete_audit["fields"] == [
         "trader_intended_target_position",
         "urgency",
         "trader_local_action_intent",
     ]
-    assert "TradingPlanArtifact_minimal_contract_still_requires_urgency_and_urgency_source" in (
+    assert "delete_or_rename_allowed_after_card_true" in (
         delete_audit["why_keep"]
     )
-    assert "replacement_learning_intent_contract_with_new_field_names" in (
+    assert "explicit_delete_or_rename_workflow" in (
         delete_audit["future_delete_requires"]
+    )
+    assert "historical_plan_files" in delete_audit["legacy_field_usage_inventory"]["legacy_fallback_only"]
+    assert "external_or_manual_readers" in delete_audit["legacy_field_usage_inventory"]["legacy_fallback_only"]
+    retirement_precheck = delete_audit["retirement_precheck"]
+    assert retirement_precheck["status"] == "runtime_output_stop_completed_after_contract_checkpoint"
+    assert retirement_precheck["replacement_contract_owner"] == (
+        "learning_intent_independent_producer_shadow_v1"
+    )
+    assert retirement_precheck["replacement_contract_status"] == (
+        "behavior_consumers_apply_local_fields_legacy_runtime_outputs_stopped"
+    )
+    assert retirement_precheck["replacement_fields"] == {
+        "trader_intended_target_position": "local_intended_target_position_before_position_sizing",
+        "urgency": "local_urgency_before_rebalance_scheduler",
+        "trader_local_action_intent": "local_action_intent_before_h3_team_gate_orders",
+    }
+    assert "profit_path_diagnostics" in retirement_precheck["consumer_migration_inventory"]
+    assert "TradingPlanArtifact_minimal_contract" in retirement_precheck["consumer_migration_inventory"]
+    assert "position_sizing_reads_local_intended_target_position_before_position_sizing" in (
+        retirement_precheck["completed_migration_scope"]
+    )
+    assert "rebalance_scheduler_reads_local_urgency_before_rebalance_scheduler" in (
+        retirement_precheck["completed_migration_scope"]
+    )
+    assert "profit_path_diagnostics_reads_successor_source_marks_without_rl_truth" in (
+        retirement_precheck["completed_migration_scope"]
+    )
+    assert "brief_and_review_read_source_marks_without_rl_truth" in (
+        retirement_precheck["completed_migration_scope"]
+    )
+    assert "TradingPlanArtifact_minimal_contract_accepts_replacement_fields" in (
+        retirement_precheck["completed_migration_scope"]
+    )
+    assert "formal_signal_contract_tests_accept_replacement_fields_without_legacy_runtime_outputs" in (
+        retirement_precheck["completed_migration_scope"]
+    )
+    migration_plan = {row["consumer"]: row for row in retirement_precheck["consumer_migration_plan"]}
+    assert migration_plan["position_sizing"]["current_read"] == (
+        "local_intended_target_position_before_position_sizing"
+    )
+    assert migration_plan["position_sizing"]["target_read"] == (
+        "local_intended_target_position_before_position_sizing"
+    )
+    assert migration_plan["position_sizing"]["migration_status"] == (
+        "completed_default_learning_intent_successor_v1_behavior_source"
+    )
+    assert migration_plan["rebalance_scheduler"]["current_read"] == (
+        "local_urgency_before_rebalance_scheduler"
+    )
+    assert migration_plan["rebalance_scheduler"]["target_read"] == (
+        "local_urgency_before_rebalance_scheduler"
+    )
+    assert migration_plan["rebalance_scheduler"]["migration_status"] == (
+        "completed_default_learning_intent_successor_v1_behavior_source"
+    )
+    assert migration_plan["profit_path_diagnostics"]["current_read"] == (
+        "learning_intent_successor_source_marks_with_legacy_names_retained"
+    )
+    assert migration_plan["profit_path_diagnostics"]["migration_status"] == (
+        "completed_source_marks_without_rl_truth_read"
+    )
+    assert migration_plan["profit_path_diagnostics"]["blocker"] == ""
+    assert migration_plan["trading_plan_brief_and_review_case_pack"]["current_read"] == (
+        "learning_intent_source_or_compat_order_target_snapshot_marks"
+    )
+    assert migration_plan["trading_plan_brief_and_review_case_pack"]["migration_status"] == (
+        "completed_source_marks_without_rl_truth_read"
+    )
+    assert migration_plan["TradingPlanArtifact_minimal_contract"]["target_read"] == (
+        "replacement_learning_intent_contract_with_new_field_names"
+    )
+    assert migration_plan["TradingPlanArtifact_minimal_contract"]["current_read"] == (
+        "replacement_learning_intent_contract_with_local_fields_primary"
+    )
+    assert migration_plan["TradingPlanArtifact_minimal_contract"]["migration_status"] == (
+        "completed_accepts_replacement_fields_legacy_runtime_outputs_stopped"
+    )
+    assert migration_plan["formal_signal_contract_tests"]["current_read"] == (
+        "replacement_field_presence_assertions_with_legacy_compat"
+    )
+    assert migration_plan["formal_signal_contract_tests"]["migration_status"] == (
+        "completed_accepts_replacement_fields_legacy_runtime_outputs_stopped"
+    )
+    switch_order = retirement_precheck["switch_order"]
+    assert [row["phase"] for row in switch_order] == [
+        "behavior_consumers_first",
+        "diagnostics_and_human_readouts_second",
+        "contract_and_tests_last",
+    ]
+    assert switch_order[0]["consumers"] == ["position_sizing", "rebalance_scheduler"]
+    assert switch_order[1]["consumers"] == [
+        "profit_path_diagnostics",
+        "trading_plan_brief_and_review_case_pack",
+    ]
+    assert switch_order[2]["consumers"] == [
+        "TradingPlanArtifact_minimal_contract",
+        "formal_signal_contract_tests",
+    ]
+    milestone_checkpoints = retirement_precheck["milestone_checkpoints"]
+    assert [row["checkpoint"] for row in milestone_checkpoints] == [
+        "behavior_checkpoint",
+        "readout_checkpoint",
+        "contract_checkpoint",
+    ]
+    assert milestone_checkpoints[0]["covers"] == ["position_sizing", "rebalance_scheduler"]
+    assert milestone_checkpoints[0]["status"] == "completed"
+    assert "unit_tests_cover_successor_target_urgency_and_legacy_field_stop" in (
+        milestone_checkpoints[0]["evidence"]
+    )
+    assert milestone_checkpoints[1]["status"] == "completed"
+    assert "profit_path_diagnostics_prefers_learning_intent_successor_candidate_outputs" in (
+        milestone_checkpoints[1]["evidence"]
+    )
+    assert "brief_top_picks_uses_local_intent_fields_and_compat_order_target_snapshot_source" in (
+        milestone_checkpoints[1]["evidence"]
+    )
+    assert milestone_checkpoints[1]["pass_when"] == (
+        "diagnostics_and_brief_read_replacement_source_marks_without_treating_legacy_fields_as_rl_truth"
+    )
+    assert "formal_signal_contract_tests" in milestone_checkpoints[2]["covers"]
+    assert milestone_checkpoints[2]["status"] == "completed"
+    assert "TradingPlanArtifact_minimal_contract_accepts_local_intended_target_position_before_position_sizing" in (
+        milestone_checkpoints[2]["evidence"]
+    )
+    assert "TradingPlanArtifact_minimal_contract_accepts_local_urgency_before_rebalance_scheduler" in (
+        milestone_checkpoints[2]["evidence"]
+    )
+    acceptance_card = retirement_precheck["milestone_acceptance_card"]
+    assert acceptance_card["status"] == "runtime_output_stop_passed_keep_history_fallback"
+    assert acceptance_card["behavior_checkpoint_pass"] == (
+        "position_sizing_and_rebalance_scheduler_read_replacement_fields_without_orders_positions_or_training_surface_delta"
+    )
+    assert acceptance_card["behavior_checkpoint_status"] == "passed"
+    assert acceptance_card["readout_checkpoint_pass"] == (
+        "profit_path_and_brief_review_read_replacement_source_marks_without_treating_legacy_fields_as_rl_truth"
+    )
+    assert acceptance_card["readout_checkpoint_status"] == "passed"
+    assert acceptance_card["contract_checkpoint_pass"] == (
+        "artifact_contract_and_signal_tests_accept_replacement_fields_after_legacy_runtime_outputs_stopped"
+    )
+    assert acceptance_card["contract_checkpoint_status"] == "passed"
+    assert acceptance_card["delete_or_rename_allowed_after_card"] is True
+    assert retirement_precheck["current_safe_action"] == (
+        "use_local_learning_intent_fields_keep_historical_fallback_only"
     )
     io_matrix_rows = {row["field_group"]: row for row in io_matrix["rows"]}
     assert io_matrix_rows["selection_scores_raw"]["decision"] == "readonly_trace_keep"
@@ -2934,13 +3093,13 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     ] == "successor_takes_output"
     assert io_matrix_rows["trader_intended_target_position_urgency_trader_local_action_intent"][
         "field_retention"
-    ] == "legacy_field_names_retained_after_learning_intent_successor_behavior_source_release"
+    ] == "local_learning_intent_fields_primary_legacy_runtime_outputs_stopped"
     assert io_matrix_rows["trader_intended_target_position_urgency_trader_local_action_intent"][
         "deletion_audit_status"
-    ] == "reviewed_keep_compat_fields_no_delete_or_rename"
+    ] == "runtime_output_stop_completed_keep_historical_fallback_only"
     assert "profit_path_diagnostics" in io_matrix_rows[
         "trader_intended_target_position_urgency_trader_local_action_intent"
-    ]["formal_consumers_still_read"]
+    ]["formal_consumers_primary_read"]
     assert io_matrix_rows["target_position_action_hint_signal_action"]["decision"] == (
         "shared_contract_keep"
     )
@@ -2975,7 +3134,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert "rl_outputs_can_stop_now" in io_closure["must_not_read_as"]
     core_retained = io_workflow["core_rl_retained_output_review"]
-    assert core_retained["status"] == "successor_takes_behavior_source_legacy_fields_retained"
+    assert core_retained["status"] == "successor_takes_behavior_source_legacy_runtime_outputs_stopped"
     assert core_retained["decision"] == "successor_takes_behavior_source_keep_legacy_field_names"
     assert core_retained["fields"] == [
         "trader_intended_target_position",
@@ -3165,7 +3324,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert learning_intent_review["next_action"] == (
         "keep_legacy_field_names_no_delete_or_rename_after_behavior_source_release"
     )
-    assert core_retained["field_retention_decision"] == "successor_takes_behavior_source_legacy_fields_retained"
+    assert core_retained["field_retention_decision"] == "successor_takes_behavior_source_legacy_runtime_outputs_stopped"
     assert core_retained["delete_or_stop_output_allowed_now"] is False
     assert "rebalance_scheduler" in core_retained["consumers_still_need"]
     assert "held_action_shadow_training_samples" in core_retained["consumers_still_need"]
@@ -3840,7 +3999,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "closed_current_phase_keep_effective_scores_and_ranked_symbols_frozen"
     )
     assert final_readout["real_rl_mainline_burden_reduction"] == (
-        "complete_current_phase_scoped_successor_release_legacy_fields_retained"
+        "complete_current_phase_scoped_successor_release_legacy_runtime_outputs_stopped"
     )
     assert (
         final_readout["landed_reduction"]
@@ -3875,7 +4034,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "complete_default_weight_apply_released_with_fail_safe_seat_and_risk_frozen"
     )
     assert final_matrix["five_layer_matrix"]["layer_5_rl_retained_boundary"] == (
-        "complete_learning_intent_successor_behavior_source_released_legacy_fields_retained"
+        "complete_learning_intent_successor_behavior_source_released_legacy_runtime_outputs_stopped"
     )
     assert final_matrix["h1_h3_matrix"]["h2_same_direction_assist"] == (
         "complete_auxiliary_same_direction_only_not_held_main_decision"
@@ -3937,6 +4096,34 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert final_readout["new_checklist_added"] is False
     assert final_readout["new_readboard_added"] is False
     assert final_readout["formal_behavior_change_allowed"] is False
+    focus_completion = final_readout["post_archive_focus_completion"]
+    assert focus_completion["status"] == "complete_three_focus_items_current_phase_no_new_readboard"
+    assert focus_completion["consistency_light_cleanup"]["status"] == (
+        "complete_existing_doc_summary_test_readout_aligned"
+    )
+    assert focus_completion["h3_guarded_behavior_expansion"]["allowed_action_family"] == [
+        "held_keep",
+        "held_reduce",
+        "held_exit",
+        "held_add",
+    ]
+    assert focus_completion["h3_guarded_behavior_expansion"]["formal_behavior_change_allowed"] is False
+    assert focus_completion["team_gate_seat_risk_boundary_evaluation"]["status"] == (
+        "complete_evaluated_keep_seat_and_risk_hard_limits_frozen"
+    )
+    assert (
+        focus_completion["team_gate_seat_risk_boundary_evaluation"][
+            "formal_seat_budget_behavior_change_allowed"
+        ]
+        is False
+    )
+    assert (
+        focus_completion["team_gate_seat_risk_boundary_evaluation"][
+            "formal_risk_hard_limits_behavior_change_allowed"
+        ]
+        is False
+    )
+    assert "unbounded_money_behavior_released" in focus_completion["must_not_read_as"]
     process_review = final_readout["process_simplification_review"]
     assert process_review["decision"] == "reuse_existing_overview_no_new_flow"
     assert process_review["current_flow_entry"] == "responsibility_layers_completion_overview"

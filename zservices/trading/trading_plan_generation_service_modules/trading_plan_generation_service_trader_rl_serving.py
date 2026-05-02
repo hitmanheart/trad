@@ -38,14 +38,14 @@ _CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS = {
 
 _TARGET_POSITION_SIGNAL_SEMANTIC = "stable_signal_field_from_rl_intent_pre_position_sizing"
 _TARGET_POSITION_SIGNAL_ROLE = "compat_signal_field_pre_sizing_not_final_capital_decision"
-_TRADER_INTENDED_TARGET_POSITION_SEMANTIC = "rl_raw_intent"
-_TRADER_INTENDED_TARGET_POSITION_ROLE = "rl_raw_intent_for_position_sizing"
+_LOCAL_INTENT_SEMANTIC = "rl_local_intent_candidate_before_downstream_sizing"
+_LOCAL_INTENT_ROLE = "local_intent_for_position_sizing_rebalance_scheduler_h3"
 _ACTION_HINT_RUNTIME_ROLE = "runtime_row_hint_for_signal_action_mapping_not_final_order_decision"
 _SHARED_SIGNAL_STOP_CONDITION = (
     "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
 )
 _RL_LEARNING_INTENT_STOP_CONDITION = (
-    "legacy_field_names_retained_until_all_formal_consumers_migrated_to_successor_contract"
+    "runtime_outputs_migrated_to_local_learning_intent_fields"
 )
 
 
@@ -70,7 +70,7 @@ def _clamp01(value: Any) -> float:
 
 def _compute_policy_entry_score(row: dict[str, Any]) -> float:
     confidence = float(_clamp01(row.get("confidence")))
-    urgency = float(_clamp01(row.get("urgency")))
+    urgency = float(_clamp01(row.get("local_urgency_before_rebalance_scheduler", row.get("urgency"))))
     action_hint = str(row.get("action_hint") or "").strip().lower()
     selection_component = (
         float(_clamp01(row.get("effective_selection_score")))
@@ -312,13 +312,18 @@ def build_trader_signals_from_rl_serving(
             "has_position": bool(row.get("has_position")),
             "reasoning": str(row.get("reasoning") or "") or None,
             "decision_source": "trader_rl_incumbent_serving",
-            "trader_intended_target_position": float(rl_intended_target_position),
-            "trader_intended_target_position_semantic": _TRADER_INTENDED_TARGET_POSITION_SEMANTIC,
-            "trader_intended_target_position_role": _TRADER_INTENDED_TARGET_POSITION_ROLE,
-            "urgency": float(row.get("urgency") or 0.0),
-            "urgency_source": str(row.get("urgency_source") or "") or "rl_target_gap_v1",
-            "rl_learning_intent_delete_or_stop_allowed": False,
-            "rl_learning_intent_stop_condition": _RL_LEARNING_INTENT_STOP_CONDITION,
+            "local_intended_target_position_before_position_sizing": float(rl_intended_target_position),
+            "local_intended_target_position_source": "rl_incumbent_local_intent_v1",
+            "local_intended_target_position_semantic": _LOCAL_INTENT_SEMANTIC,
+            "local_intended_target_position_role": _LOCAL_INTENT_ROLE,
+            "local_urgency_before_rebalance_scheduler": float(row.get("urgency") or 0.0),
+            "local_urgency_source": str(row.get("urgency_source") or "") or "rl_target_gap_v1",
+            "local_action_intent_before_h3_team_gate_orders": str(action_hint),
+            "local_action_intent_source": "rl_incumbent_action_hint_v1",
+            "learning_intent_behavior_source": "rl_incumbent_local_intent_v1",
+            "legacy_learning_intent_fields_stopped": True,
+            "rl_learning_intent_delete_or_stop_allowed": True,
+            "rl_learning_intent_stop_condition": "runtime_outputs_migrated_to_local_learning_intent_fields",
             "training_run_id": str(row.get("training_run_id") or training_run_id or ""),
             "training_manifest_path": str(row.get("training_manifest_path") or training_manifest_path or ""),
             "rl_manifest_path": str(row.get("rl_manifest_path") or rl_manifest_path or ""),
@@ -326,8 +331,9 @@ def build_trader_signals_from_rl_serving(
         }
         learning_intent_sample = build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
             signal={
-                "trader_intended_target_position": float(rl_intended_target_position),
-                "urgency": float(row.get("urgency") or 0.0),
+                "local_intended_target_position_before_position_sizing": float(rl_intended_target_position),
+                "local_urgency_before_rebalance_scheduler": float(row.get("urgency") or 0.0),
+                "local_action_intent_before_h3_team_gate_orders": str(action_hint),
                 "action_hint": str(action_hint),
                 "target_position": float(rl_intended_target_position),
                 "policy_entry_score": float(policy_entry_score),
@@ -376,15 +382,16 @@ def build_trader_signals_from_rl_serving(
         ).strip()
         if independent_shadow_sample.get("candidate_sample_complete") is True:
             if successor_target is not None:
-                signals[sym]["trader_intended_target_position"] = float(_clamp01(successor_target))
-                signals[sym]["trader_intended_target_position_semantic"] = "learning_intent_successor_local_intent"
-                signals[sym]["trader_intended_target_position_role"] = "successor_local_intent_for_position_sizing"
+                signals[sym]["local_intended_target_position_before_position_sizing"] = float(_clamp01(successor_target))
+                signals[sym]["local_intended_target_position_source"] = "learning_intent_successor_v1"
+                signals[sym]["local_intended_target_position_semantic"] = "learning_intent_successor_local_intent"
+                signals[sym]["local_intended_target_position_role"] = "successor_local_intent_for_position_sizing"
             if successor_urgency is not None:
-                signals[sym]["urgency"] = float(_clamp01(successor_urgency))
-                signals[sym]["urgency_source"] = "learning_intent_successor_v1"
+                signals[sym]["local_urgency_before_rebalance_scheduler"] = float(_clamp01(successor_urgency))
+                signals[sym]["local_urgency_source"] = "learning_intent_successor_v1"
             if successor_action_intent:
-                signals[sym]["trader_local_action_intent"] = str(successor_action_intent)
-                signals[sym]["trader_local_action_intent_source"] = "learning_intent_successor_v1"
+                signals[sym]["local_action_intent_before_h3_team_gate_orders"] = str(successor_action_intent)
+                signals[sym]["local_action_intent_source"] = "learning_intent_successor_v1"
             signals[sym]["legacy_learning_intent_fields_source"] = "learning_intent_independent_producer_shadow_v1"
             signals[sym]["learning_intent_behavior_source"] = "learning_intent_successor_v1"
         if row.get("target_position_ratio_raw") is not None:
@@ -462,8 +469,8 @@ def build_trader_signals_from_rl_serving(
                 "status": "shared_signal_contract_not_rl_only_output",
                 "target_position_semantic": _TARGET_POSITION_SIGNAL_SEMANTIC,
                 "target_position_role": _TARGET_POSITION_SIGNAL_ROLE,
-                "trader_intended_target_position_semantic": _TRADER_INTENDED_TARGET_POSITION_SEMANTIC,
-                "trader_intended_target_position_role": _TRADER_INTENDED_TARGET_POSITION_ROLE,
+                "local_intended_target_position_semantic": _LOCAL_INTENT_SEMANTIC,
+                "local_intended_target_position_role": _LOCAL_INTENT_ROLE,
                 "action_hint_runtime_role": _ACTION_HINT_RUNTIME_ROLE,
                 "signal_action_role": "stable_signal_action_mapped_from_runtime_action_hint",
                 "delete_or_stop_allowed_now": False,
@@ -472,19 +479,19 @@ def build_trader_signals_from_rl_serving(
                 "formal_behavior_change_allowed": False,
             },
             "rl_learning_intent_output_contract": {
-                "status": "successor_released_legacy_fields_retained",
+                "status": "runtime_outputs_migrated_to_local_fields_legacy_names_stopped",
                 "fields": [
-                    "trader_intended_target_position",
-                    "urgency",
-                    "trader_local_action_intent",
+                    "local_intended_target_position_before_position_sizing",
+                    "local_urgency_before_rebalance_scheduler",
+                    "local_action_intent_before_h3_team_gate_orders",
                 ],
                 "owner_now": "learning_intent_successor_v1",
-                "legacy_field_names_retained_for_consumers": True,
+                "legacy_field_names_retained_for_consumers": False,
                 "rl_source_stop_allowed_now": True,
                 "successor_contract_available_now": True,
-                "delete_or_stop_allowed_now": False,
+                "delete_or_stop_allowed_now": True,
                 "stop_condition": _RL_LEARNING_INTENT_STOP_CONDITION,
-                "must_not_read_as": "legacy_field_name_means_rl_still_owns_learning_intent",
+                "must_not_read_as": "local_field_name_means_downstream_final_decision",
             },
             "learning_intent_successor_candidate_readonly_trace": {
                 "status": "legacy_adapter_readonly_successor_behavior_released_via_independent_producer",
@@ -500,7 +507,7 @@ def build_trader_signals_from_rl_serving(
                 "release_allowed_now": False,
                 "used_for_behavior": False,
                 "superseded_by": "learning_intent_independent_producer_shadow_v1",
-                "safe_action_now": "keep_legacy_field_names_do_not_delete_or_rename",
+                "safe_action_now": "use_local_learning_intent_fields_keep_historical_fallback_only",
                 "protected_fields_unchanged": [
                     "target_position",
                     "action_hint",
@@ -526,10 +533,10 @@ def build_trader_signals_from_rl_serving(
                 ),
                 "release_allowed_now": True,
                 "used_for_behavior": True,
-                "release_scope": "legacy_learning_intent_fields_for_position_sizing_rebalance_scheduler_h3_candidates",
-                "legacy_field_names_retained_for_consumers": True,
+                "release_scope": "local_learning_intent_fields_for_position_sizing_rebalance_scheduler_h3_candidates",
+                "legacy_field_names_retained_for_consumers": False,
                 "rl_source_stop_allowed_now": True,
-                "safe_action_now": "keep_legacy_field_names_do_not_delete_or_rename",
+                "safe_action_now": "use_local_learning_intent_fields_keep_historical_fallback_only",
             },
         }
     )

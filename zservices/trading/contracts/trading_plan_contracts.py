@@ -25,6 +25,36 @@ def _try_parse_non_negative_float(value: Any) -> tuple[float | None, bool]:
     return float(parsed), True
 
 
+def _learning_intent_successor_outputs_from_signal(row: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(row, dict):
+        return {}
+    sample = row.get("learning_intent_independent_producer_shadow_sample")
+    if not isinstance(sample, dict):
+        sample = row.get("learning_intent_successor_candidate_readonly_sample")
+    if not isinstance(sample, dict):
+        return {}
+    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
+    return outputs if isinstance(outputs, dict) else {}
+
+
+def _has_learning_intent_successor_target(row: dict[str, Any]) -> bool:
+    if not isinstance(row, dict):
+        return False
+    if "local_intended_target_position_before_position_sizing" in row:
+        return True
+    outputs = _learning_intent_successor_outputs_from_signal(row)
+    return "local_intended_target_position_before_position_sizing" in outputs
+
+
+def _has_learning_intent_successor_urgency(row: dict[str, Any]) -> bool:
+    if not isinstance(row, dict):
+        return False
+    if "local_urgency_before_rebalance_scheduler" in row:
+        return True
+    outputs = _learning_intent_successor_outputs_from_signal(row)
+    return "local_urgency_before_rebalance_scheduler" in outputs
+
+
 def _validate_signal_learning_fields_minimal(signals: list[dict[str, Any]] | None) -> list[str]:
     """校验 signals 中可选学习字段的最小稳定口径。"""
     issues: list[str] = []
@@ -39,6 +69,9 @@ def _validate_signal_learning_fields_minimal(signals: list[dict[str, Any]] | Non
             for key in (
                 "trader_intended_target_position",
                 "urgency",
+                "local_intended_target_position_before_position_sizing",
+                "local_urgency_before_rebalance_scheduler",
+                "local_action_intent_before_h3_team_gate_orders",
                 "training_run_id",
                 "training_manifest_path",
                 "training_evidence",
@@ -48,7 +81,10 @@ def _validate_signal_learning_fields_minimal(signals: list[dict[str, Any]] | Non
             continue
 
         if (
-            "trader_intended_target_position" in row or "urgency" in row
+            "trader_intended_target_position" in row
+            or "urgency" in row
+            or "local_intended_target_position_before_position_sizing" in row
+            or "local_urgency_before_rebalance_scheduler" in row
         ) and not (str(row.get("training_run_id") or "").strip() or str(row.get("training_manifest_path") or "").strip()):
             issues.append(f"signals_learning_fields_missing_training_reference:{i}")
 
@@ -158,7 +194,8 @@ def _validate_signal_seat_action_mode_minimal(signals: list[dict[str, Any]] | No
 
         if not str(row.get("reasoning") or "").strip():
             issues.append(f"signals_missing:reasoning:{i}")
-        if "trader_intended_target_position" not in row:
+        if "trader_intended_target_position" not in row and not _has_learning_intent_successor_target(row):
+            issues.append(f"signals_missing:local_intended_target_position_before_position_sizing:{i}")
             issues.append(f"signals_missing:trader_intended_target_position:{i}")
 
     return issues
@@ -215,13 +252,21 @@ def _validate_rl_signal_contract_minimal(signals: list[dict[str, Any]] | None) -
         if not isinstance(row, dict) or not _signal_is_rl_mainline_minimal(row):
             continue
 
-        for key in ("seat_budget_ok", "current_position", "delta_target_position", "urgency"):
+        for key in ("seat_budget_ok", "current_position", "delta_target_position"):
             if key not in row:
                 issues.append(f"signals_missing:{key}:{i}")
+        if "urgency" not in row and not _has_learning_intent_successor_urgency(row):
+            issues.append(f"signals_missing:local_urgency_before_rebalance_scheduler:{i}")
+            issues.append(f"signals_missing:urgency:{i}")
 
         if not str(row.get("policy_entry_score_source") or "").strip():
             issues.append(f"signals_missing:policy_entry_score_source:{i}")
-        if not str(row.get("urgency_source") or "").strip():
+        if not (
+            str(row.get("urgency_source") or "").strip()
+            or str(row.get("local_urgency_source") or "").strip()
+            or str(row.get("learning_intent_behavior_source") or "").strip()
+            or str(row.get("legacy_learning_intent_fields_source") or "").strip()
+        ):
             issues.append(f"signals_missing:urgency_source:{i}")
         if not str(row.get("rl_manifest_path") or "").strip():
             issues.append(f"signals_missing:rl_manifest_path:{i}")

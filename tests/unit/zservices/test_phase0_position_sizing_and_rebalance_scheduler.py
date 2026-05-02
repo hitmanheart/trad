@@ -139,11 +139,15 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
     assert shadow_trace["status"] == "readable_shadow_not_released"
     assert shadow_trace["consumer"] == "position_sizing"
     assert shadow_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.16
+    assert shadow_trace["current_local_intended_target_position_before_position_sizing"] == 0.20
+    assert shadow_trace["current_local_urgency_before_rebalance_scheduler"] == 0.8
     assert shadow_trace["used_for_behavior"] is False
     assert shadow_trace["release_allowed_now"] is False
     shadow_precheck = shadow_trace["behavior_release_precheck"]
     assert shadow_precheck["status"] == "blocked_shadow_diff_detected"
     assert shadow_precheck["behavior_source_switch_allowed_now"] is False
+    assert abs(shadow_precheck["target_position_delta_vs_current_local_intent"] + 0.04) < 1e-9
+    assert abs(shadow_precheck["urgency_delta_vs_current_local_intent"] + 0.16) < 1e-9
     assert abs(shadow_precheck["target_position_delta_vs_current_formal_intent"] + 0.04) < 1e-9
     assert abs(shadow_precheck["urgency_delta_vs_current_formal_intent"] + 0.16) < 1e-9
     assert "reward" in shadow_precheck["must_not_change"]
@@ -843,7 +847,7 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
     assert diag["status"] == "success"
     assert diag["mode_effective"] == "learned_urgency_v1"
     assert diag["apply_mode_effective"] == "enforce"
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "learned_trader_intent"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "legacy_learned_trader_intent_fallback"
     assert diag["per_symbol"]["AAA"]["urgency_source"] == "learned_urgency_v1"
     candidate_trace = diag["per_symbol"]["AAA"]["learning_intent_successor_candidate_readonly_trace"]
     assert candidate_trace["status"] == "readable_not_released"
@@ -857,11 +861,15 @@ def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_r
     assert shadow_trace["consumer"] == "rebalance_scheduler"
     assert shadow_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.16
     assert shadow_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.64
+    assert shadow_trace["current_local_intended_target_position_before_position_sizing"] == 0.20
+    assert shadow_trace["current_local_urgency_before_rebalance_scheduler"] == 0.8
     assert shadow_trace["used_for_behavior"] is False
     assert shadow_trace["release_allowed_now"] is False
     shadow_precheck = shadow_trace["behavior_release_precheck"]
     assert shadow_precheck["status"] == "blocked_shadow_diff_detected"
     assert shadow_precheck["behavior_source_switch_allowed_now"] is False
+    assert abs(shadow_precheck["target_position_delta_vs_current_local_intent"] + 0.04) < 1e-9
+    assert abs(shadow_precheck["urgency_delta_vs_current_local_intent"] + 0.16) < 1e-9
     assert abs(shadow_precheck["target_position_delta_vs_current_formal_intent"] + 0.04) < 1e-9
     assert abs(shadow_precheck["urgency_delta_vs_current_formal_intent"] + 0.16) < 1e-9
     assert "training_label" in shadow_precheck["must_not_change"]
@@ -910,9 +918,10 @@ def test_position_sizing_learning_intent_successor_enforce_uses_candidate_target
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "enforce"
     assert abs(out["AAA"]["target_position"] - 0.17) < 1e-9
-    assert abs(out["AAA"]["trader_intended_target_position"] - 0.17) < 1e-9
-    assert out["AAA"]["trader_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
-    assert out["AAA"]["trader_local_action_intent_source"] == "learning_intent_successor_v1"
+    assert abs(out["AAA"]["local_intended_target_position_before_position_sizing"] - 0.17) < 1e-9
+    assert "trader_intended_target_position" not in out["AAA"]
+    assert out["AAA"]["local_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
+    assert out["AAA"]["local_action_intent_source"] == "learning_intent_successor_v1"
     row = diag["per_symbol"]["AAA"]
     assert row["behavior_source"] == "learning_intent_successor_v1"
     assert row["learning_intent_successor_target_position"] == 0.17
@@ -1141,9 +1150,11 @@ def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_ur
     assert diag["per_symbol"]["AAA"]["target_position_source"] == "learning_intent_successor_v1"
     assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.16) < 1e-9
     assert abs(out["AAA"]["target_position"] - 0.0512) < 1e-9
-    assert abs(out["AAA"]["urgency"] - 0.64) < 1e-9
-    assert out["AAA"]["urgency_source"] == "learning_intent_successor_v1"
-    assert out["AAA"]["trader_local_action_intent_source"] == "learning_intent_successor_v1"
+    assert abs(out["AAA"]["local_urgency_before_rebalance_scheduler"] - 0.64) < 1e-9
+    assert out["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
+    assert out["AAA"]["local_action_intent_source"] == "learning_intent_successor_v1"
+    assert "urgency" not in out["AAA"]
+    assert "trader_local_action_intent" not in out["AAA"]
 
 
 def test_rebalance_scheduler_learning_intent_successor_respects_position_sizing_guard_block() -> None:
@@ -1382,8 +1393,8 @@ def test_rebalance_scheduler_learned_mode_reduce_signal_with_intended_target_onl
     assert diag["apply_mode_effective"] == "shadow"
     assert "missing_learned_urgency" in diag["degradation_events"]
     assert "missing_trader_intended_target_position" not in diag["degradation_events"]
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "learned_trader_intent"
-    assert abs(float(diag["per_symbol"]["AAA"]["trader_intended_target_position"] or 0.0) - 0.03) < 1e-9
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "legacy_learned_trader_intent_fallback"
+    assert abs(float(diag["per_symbol"]["AAA"].get("legacy_trader_intended_target_position") or 0.0) - 0.03) < 1e-9
     assert abs(float(diag["per_symbol"]["AAA"]["intended_delta_position"] or 0.0) + 0.07) < 1e-9
 
 
@@ -1416,6 +1427,6 @@ def test_rebalance_scheduler_learned_mode_sell_to_zero_with_intended_target_only
     assert diag["apply_mode_effective"] == "shadow"
     assert "missing_learned_urgency" in diag["degradation_events"]
     assert "missing_trader_intended_target_position" not in diag["degradation_events"]
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "learned_trader_intent"
-    assert float(diag["per_symbol"]["AAA"]["trader_intended_target_position"] or 0.0) == 0.0
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "legacy_learned_trader_intent_fallback"
+    assert float(diag["per_symbol"]["AAA"].get("legacy_trader_intended_target_position") or 0.0) == 0.0
     assert abs(float(diag["per_symbol"]["AAA"]["intended_delta_position"] or 0.0) + 0.10) < 1e-9

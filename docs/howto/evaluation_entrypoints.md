@@ -254,6 +254,7 @@
   - **统一入口地图**：若新人或 AI 容易混淆三层资产，先跑 `tools/diagnostics/build_evaluation_asset_manifest.py`；它只做索引，不重算任何指标。
   - **赚钱链条诊断**：若你已经知道“最近不够赚钱”，但还分不清是 team、仓位、执行还是 seat 挤占在吃利润，先跑 `tools/diagnostics/build_profit_path_diagnostics.py`；它只汇总正式事实，不重算第二套收益。
   - **`fix-jiaqiang-1` 阶段 1 根因复核**：若你要判断“先做监督学习增强还是先做 Bayes/Kelly 扩展”，先跑 `tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`；它只读正式证据与阶段 1 状态核对表，不重训、不 adopt。
+  - **S5 板块内部广度 dry-run**：若你只想用最近 1-2 个交易日观察“板块上涨是不是多数成分股一起涨”，先跑 `tools/diagnostics/build_s5_sector_breadth_ind_dry_run.py --dates <YYYYMMDD,YYYYMMDD> --output runtime_data/tmp/s5_sector_breadth_ind_dry_run_sample.json`；它只读 `ths_member / ths_index / ths_daily / stock_daily`，只输出 research-only 样例，不写正式 latest/history，不接 selector、RL、cap_factor、订单或仓位。人话：这是看板块内部是不是真有合力的小体检，不是新的正式选股因子。
   - **资料总目录**：若后续云端 AI 或人工需要统一收集“训练 / paper / review / 治理 / 账户 / 市场”入口，先跑 `tools/diagnostics/build_context_hub_manifest.py`；它只做统一目录与元数据汇总，不复制正文，也不负责分析。
   - **阅读顺序纪律**：看问题卡片时，先按卡片给出的“先看什么 / 再看什么 / 为什么这样看”走，先确认正式赚钱证据，再看案卷与长期记忆，最后才把训练解释附录当研究线索。
 
