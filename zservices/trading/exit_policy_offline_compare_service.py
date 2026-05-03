@@ -30,6 +30,7 @@ from typing import Any
 
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
+    TradingPlanGenerationConfig,
     _build_trading_plan_generation_config_with_overrides,
     generate_trading_plan_for_date,
 )
@@ -431,39 +432,6 @@ def _summarize_exit_effects(*, plan_off_path: Path, plan_on_path: Path) -> dict[
     }
 
 
-def _set_exit_policy_compare_env(*, mode: str, ep_hz: int) -> None:
-    # Keep compare deterministic: clear related envs first.
-    for k in [
-        "TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED",
-        "TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS",
-        "TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK",
-        "TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED",
-        "TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED",
-        "TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED",
-        "TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED",
-        "TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY",
-    ]:
-        if k in os.environ:
-            os.environ.pop(k, None)
-
-    # Fix other modules to avoid confounding in ExitPolicy compare.
-    os.environ["TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED"] = "kelly_cap_only"
-    os.environ["TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED"] = "enforce"
-    os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED"] = "static_urgency_v1"
-    os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED"] = "enforce"
-    os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY"] = "0.5"
-
-    # ExitPolicy mode.
-    if mode == "off":
-        os.environ["TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED"] = "off"
-    else:
-        os.environ["TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED"] = "enforce"
-        os.environ["TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS"] = str(int(ep_hz))
-        # For offline compare we disable ack requirement; the compare itself is the evidence.
-        os.environ["TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK"] = "0"
-        # calibration path is set per-day (as_of) inside the loop to avoid look-ahead.
-
-
 def _generate_plans_for_days(
     *,
     days: list[str],
@@ -480,7 +448,6 @@ def _generate_plans_for_days(
         local_market_data_max_behind_symbols=10
     )
     plan_root.mkdir(parents=True, exist_ok=True)
-    _set_exit_policy_compare_env(mode=mode, ep_hz=int(ep_hz))
 
     for d in days:
         out_dir = plan_root / str(d)
@@ -505,10 +472,21 @@ def _generate_plans_for_days(
                 max_age_days=21,
                 cache=calib_cache,
             )
-        if cal_path is not None:
-            os.environ["TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH"] = str(cal_path).replace("\\", "/")
-        else:
-            os.environ.pop("TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH", None)
+        cal_path_str = str(cal_path).replace("\\", "/") if cal_path is not None else None
+        cfg_for_day = TradingPlanGenerationConfig(
+            **{
+                **cfg.__dict__,
+                "position_sizing_mode_requested_override": "kelly_cap_only",
+                "position_sizing_apply_mode_requested_override": "enforce",
+                "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
+                "rebalance_scheduler_apply_mode_requested_override": "enforce",
+                "rebalance_scheduler_max_trade_fraction_per_day_override": 0.5,
+                "exit_policy_apply_mode_requested_override": "off" if mode == "off" else "enforce",
+                "exit_policy_horizon_days_override": int(ep_hz),
+                "exit_policy_require_ack_override": False,
+                "exit_policy_calibration_path_override": cal_path_str,
+            }
+        )
 
         plan_inputs = {
             "default": {
@@ -528,7 +506,7 @@ def _generate_plans_for_days(
             account_config={},
             output_dir=str(out_dir).replace("\\", "/"),
             plan_inputs=plan_inputs,
-            config=cfg,
+            config=cfg_for_day,
             prefer_governed_output=False,
         )
 

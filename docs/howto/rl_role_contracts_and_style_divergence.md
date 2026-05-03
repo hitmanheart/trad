@@ -9,9 +9,9 @@
   - 任何 README 摘要、训练报告、handoff、UI 读板都只能引用本文件，不得再各写一套 trader 身份说明。
   - 正式留痕字段 `role_source` 固定写为 `docs/howto/rl_role_contracts_and_style_divergence.md`；训练侧 / 候选池侧代码里保留的 preset 只算实现壳，不再自称“来源”。
   - 补充边界：4 个 trader 类里若仍存在 `generate_signals(...)` 兼容壳，其规则参数只允许使用类内固定 preset，不再接受外部运行时调参；这些 preset 只服务历史兼容、局部诊断、最小回放闭环，不代表正式赚钱主链。
-  - 与 `fix-jiaqiang-1.md` 的关系：
+  - 与 `RL_MAINLINE_GUIDE.md` 的关系：
     - 本文档负责“当前 RL 四个 trader 各自该怎么分工”
-    - `fix-jiaqiang-1.md` 负责“后续哪些职责逐步从 RL 身上迁走，由监督学习 / Bayes-Kelly / Team Gate 接手”
+    - `docs/architecture/RL_MAINLINE_GUIDE.md` 负责“后续哪些职责逐步从 RL 身上迁走，由监督学习 / Bayes-Kelly / Team Gate 接手”
     - 人话：本文档是“今天 RL 自己内部怎么分工”，不是“全项目以后所有职责都还归 RL”
 
 ## 1）当前正式语义
@@ -399,7 +399,7 @@
 
 - 优先要更新的文件
   - `README.md`
-  - `fix-jiaqiang-1.md`
+  - `docs/architecture/RL_MAINLINE_GUIDE.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`
   - `docs/howto/rl_high_budget_training.md`
   - `docs/howto/rl_metrics_extension_and_cost_alignment.md`

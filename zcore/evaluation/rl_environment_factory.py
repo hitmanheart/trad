@@ -5,7 +5,6 @@
 """
 
 import logging
-import os
 from typing import Any
 
 import numpy as np
@@ -64,8 +63,7 @@ class RLEnvironmentFactory:
                 return True
         except Exception:
             pass
-        v = str(os.getenv("ZCORE_ALLOW_MOCK_RL_ENV", "")).strip().lower()
-        return v in {"1", "true", "yes", "on"}
+        return False
 
     def create_trading_env(self, config: RLEnvironmentConfig) -> Any:
         """创建标准化交易环境

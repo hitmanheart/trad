@@ -52,7 +52,7 @@
 ## 4）最小执行顺序（强建议）
 
 - **第 0 步：先看职责边界**
-  - 先看：`fix-jiaqiang-1.md`
+  - 先看：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - 再看：`docs/architecture/PROJECT_CONTRACTS.md`
 - **第 1 步：先改文档**
   - 先更新：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
@@ -91,7 +91,7 @@
 ## 7）推荐用法（最省心）
 
 - **先看职责边界**
-  - `fix-jiaqiang-1.md`
+  - `docs/architecture/RL_MAINLINE_GUIDE.md`
   - 人话：先确认这是不是交易计划层该管的事，再决定要不要加参数
 - **加字段前先看**
   - `docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`

@@ -25,7 +25,7 @@
 - 本文定位
   - 这是研究模板，不是当前正式主线说明书。
 - 当前边界
-  - 它不能替代 `README.md`、`RL_MAINLINE_GUIDE.md`、`fix-jiaqiang-1.md`。
+  - 它不能替代 `README.md`、`RL_MAINLINE_GUIDE.md`、`PROJECT_CONTRACTS.md`。
   - 它不能单独作为“该不该继续给 RL 加职责”的证据。
   - 若研究结论和 `stock_selection_quality / position_sizing_posterior / Team Gate / profit_path_diagnostics` 冲突，优先先查这些正式层级证据。
 - 固定读板顺序

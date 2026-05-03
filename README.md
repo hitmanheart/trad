@@ -19,8 +19,8 @@
   - 当前模型版本总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - RL 归因与报告治理方案：`docs/architecture/RL_ATTRIBUTION_AND_REPORT_GOVERNANCE_PLAN.md`
-  - 当前交易能力增强与 RL 职责收口入口：`fix-jiaqiang-1.md`
-  - `fix-jiaqiang-1` 阶段 1 状态核对表（重要，先看能力是诊断/影子/正式哪一类）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
+  - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
+  - RL 职责迁移阶段 1 状态核对表（重要，先看能力是诊断/影子/正式哪一类）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
   - ICIR 当前实施归档：`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`
   - 板块资金流候选字段研究入口：`tools/build_sector_moneyflow_feature_research.py`（新增/替换板块资金字段，或板块 raw 补历史/修口径后必须跑一次）
@@ -31,11 +31,11 @@
   - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
   - 赚钱证据链新鲜度检查入口：`tools/diagnostics/build_evidence_chain_freshness.py`（只读写 `runtime_data/test/evaluation/evidence_chain_freshness_last.json`，不重算收益、不覆盖正式 latest；同时检查最新交易计划 / stock_selection 是否吃到当前 selector registry）
   - 赚钱链条诊断入口：`tools/diagnostics/build_profit_path_diagnostics.py`
-  - `fix-jiaqiang-1` 阶段 1 根因复核入口（重要，只读，不重算第二套收益）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
+  - RL 职责迁移阶段 1 根因复核入口（重要，只读，不重算第二套收益）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
     - 自 `2026-04-18` 晚间起，周度 `trading_plan_offline_eval` 证据链会 best-effort 自动刷新 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json`；这个工具继续保留为手动补刷入口。
-    - 生命周期约束（2026-04-21 收口）：`fix_jiaqiang_stage1_rootcause_last.json` 只在 `fix-jiaqiang-1` 施工期保留；当该专项主线收尾后，必须删除/归档这条 latest+history 入口，并同步移除 README 入口，避免它长期伪装成正式常驻主链。人话：这是施工期诊断单，不是永久正式报告。
+    - 生命周期约束（2026-05-02 收口）：`fix_jiaqiang_stage1_rootcause_last.json` 是 RL 职责迁移阶段 1 只读诊断单，不是永久正式报告；当前正式状态看 `responsibility_layers_completion_overview`。
     - 想直接看“当前先修哪条 trader 线”，优先看 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::quality_section.upstream_selection_repair_priority`；`trading_plan_brief_last.json::upstream_selection_repair_priority_summary` 与 `review_case_pack_last.json::governance_summary.upstream_selection_repair_priority_summary` 现在只读引用这同一份结论。人话：以后不是三份报告各说各话，而是 rootcause 算一次、其他正式读板只展示。
-    - 当前特别待办提醒（2026-04-19 上午，北京时间）：`opportunistic` 在恢复期 `l1` 仍可能出现“选中了高价强票，但 `5%` 单票上限 + A 股一手规则下完全买不进”的真实缺口；正式待办与边界统一收口在 `fix-jiaqiang-1.md` 阶段 1 的 `seat_budget / reentry governance` 根因复核条目中。人话：这件事已经被确认存在，但当前更像恢复期风险边界下的待评估项，不是必须立刻修掉的 bug；新人或新 AI 不要误以为“恢复期执行问题已全部收口”，也不要自己临时再加一套特批规则或放宽再入场风险。
+    - 当前特别待办提醒（2026-04-19 上午，北京时间）：`opportunistic` 在恢复期 `l1` 仍可能出现“选中了高价强票，但 `5%` 单票上限 + A 股一手规则下完全买不进”的真实缺口；正式待办与边界统一收口在 `seat_budget / reentry governance` 根因复核条目中。人话：这件事已经被确认存在，但当前更像恢复期风险边界下的待评估项，不是必须立刻修掉的 bug；新人或新 AI 不要误以为“恢复期执行问题已全部收口”，也不要自己临时再加一套特批规则或放宽再入场风险。
     - 同日起，`系统概览 -> 周期性工作` 的 `交易计划离线评估` 行，也会直接显示这轮顺手刷新的 `profit_path_diagnostics / fix_jiaqiang_stage1_rootcause / context_hub_manifest` 状态摘要。人话：以后不必翻 JSON，也能先看出“周度证据链这次到底有没有把下游读板一起刷好”。
     - 同一工作台里，`候选生成治理` 现在会直显 `action / reason`，`Trade Gate 离线对照` 会直显 `recommendation / window`。人话：以后不只知道“周任务跑过了”，还能先看出“它建议继续沿用、还是该谨慎推进”。
     - `reentry governance`（再入场治理，人话：大回撤后什么时候允许重新试仓）当前正式口径：`risk_hard_limits` 仍负责先做历史回撤刹车，但 `risk_reentry_governance` 不再允许“空仓后只能靠净值反弹才能恢复”的死锁；若账户已连续数日空仓、市场未明显继续恶化、且上游 snapshot/sector 证据可用，则允许先走 `l1` 微仓试探，而不是长期 `sell_only`。自 `2026-04-19` 起，`l1` 微仓试探的单票上限固定按“总资产 5% 且不高于 base effective_position_limit”执行，不再额外叠加第二套“可买性检查”。
@@ -191,8 +191,8 @@
     - 当前结论：`market12` 不接入 RL；`market4_probe` 与当前输入重叠较高、历史实验未转正，当前冻结，不进入 RL/选股正式主线。
   - 当前 ML/LGBM 输入与版本纪律（重要）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`、`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
   - 当前 LGBM 第二阶段收口归档（重要）：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
-  - 当前交易能力增强与 RL 职责收口入口：`fix-jiaqiang-1.md`
-  - `fix-jiaqiang-1` 阶段 1 状态核对表（重要，避免把只读诊断误当正式能力）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
+  - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
+  - RL 职责迁移阶段 1 状态核对表（重要，避免把只读诊断误当正式能力）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - 当前 RL 角色契约与去同质化设计（重要，4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
     - 当前长期目标结构（必须记住，不代表今天立刻改生产默认）：监督学习更负责找机会 / 风格适配 / 动作评分；Bayes/Kelly 更负责可信度 / 调仓证据 / 仓位缩放；Team Gate 更负责团队调权；RL 逐步收口到 trader 内局部动态决策。
     - 人话：以后不要再默认“所有不好解释的事情都让 RL 去学”，而是先看它到底属于上游选股、中游证据治理、团队调权，还是 RL 自己的局部动作。
@@ -746,7 +746,7 @@
 ## 2.1) `fix-RL-1` / `fix-rl-2` 历史归档提醒（重要）
 
 - 当前正式语义：
-  - 当前 RL 主线只按 `README.md + docs/architecture/PROJECT_CONTRACTS.md + docs/architecture/RL_MAINLINE_GUIDE.md + fix-jiaqiang-1.md` 读取。
+  - 当前 RL 主线只按 `README.md + docs/architecture/PROJECT_CONTRACTS.md + docs/architecture/RL_MAINLINE_GUIDE.md` 读取。
   - 正式学习意图主读口是 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders`。
   - unsupported 清单：旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback；历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口。
   - 交易主链仍是 `trader -> team fusion -> final plan`；4 个正式 trader 仍按 `stable / trend / opportunistic / explorer` 角色理解。
@@ -757,7 +757,7 @@
   - 若文档、测试或读板仍要求恢复旧字段 fallback、旧训练壳、旧策略入口或第二套 RL 主脑，应先按“历史口径误读”处理，不能直接恢复实现。
 - 新人接手前建议先看
   - 当前主线方案与证据路径：`docs/architecture/RL_MAINLINE_GUIDE.md`
-  - 当前增强主线入口：`fix-jiaqiang-1.md`
+  - 当前增强主线入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
   - 当前增强主线阶段 1 状态边界：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 当前 RL 角色契约与最小去同质化设计（4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
@@ -767,7 +767,8 @@
     - 再看：`profit_path_diagnostics / review_case_pack / review_memory`
     - 最后才看：RL 本身的局部动作与训练参数
   - 训练字段/契约/快照相关针对性测试（快速子集口径）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
-  - Team Gate 长窗对照正式入口（不要再找旧脚本）：统一通过 `tools/submit_team_gate_long_window_compare_request.py` 提交请求；推荐在 `scheduler_iofast` 发起长跑/长测/重 I/O，但正式 request 的统一消费者仍是常驻 `scheduler`。
+  - Team Gate 长窗对照正式入口（不要再找旧脚本）：统一通过 `tools/submit_team_gate_long_window_compare_request.py` 提交请求；新建长窗 compare / 长回测 / 重研究 request 默认标记 `execution_lane=research_iofast`，普通 `scheduler` 只保留正式下载、日常工作流和周训练，不执行这类重研究任务。
+    - 容器边界：`scheduler_iofast` 是重研究推荐执行容器；正式写盘型数据下载仍只能由 `scheduler` 消费，不能挪到只读快照容器。
     - 何时用：只有要评估 Team Gate 权重、席位/风险行为或发布级 compare 时才跑；日常阅读当前状态先看既有 `profit_path_diagnostics / promotion_evidence / review_case_pack`。
     - 验收看哪里：任务完成后看 sandbox 下 `runtime_data/experiments/team_gate_apply_18m/final_summary.json`，重点看 `results.summary_headline / results.decision / results.next_focus / results.compare_scorecard`，并同时看收益、回撤、换手、费用和平均仓位。
     - 禁止误读：长窗结果只证明对应 sandbox 的对照证据，不自动改正式权重、不直接放行订单或仓位；`decision_fast / summary_only / full_research` 只是同一入口的不同研究模式，不是三套主链。

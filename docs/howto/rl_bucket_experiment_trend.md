@@ -18,7 +18,7 @@
   - 这是研究入口，不是正式默认桶位或正式 RL 主线说明。
 - 当前边界
   - 它只负责回答 `trend` 细桶位实验有没有继续观察价值。
-  - 它不替代 `fix-jiaqiang-1.md` 的分层职责边界。
+  - 它不替代 `docs/architecture/RL_MAINLINE_GUIDE.md` 的分层职责边界。
   - 它不能因为 smoke 看起来更好，就直接越过正式赚钱验收闭环。
 - 固定读板顺序
   - 先看 `runtime_data/stock_selection_quality_last.json`

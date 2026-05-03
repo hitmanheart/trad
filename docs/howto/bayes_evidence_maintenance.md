@@ -32,7 +32,7 @@
 
 ## 3. 只读历史背景
 
-- `fix-jiaqiang-1` 阶段曾重点澄清 Bayes/Kelly 的边界：它只解释“该不该信、该不该放大、为什么保守”。
+- RL 职责迁移阶段曾重点澄清 Bayes/Kelly 的边界：它只解释“该不该信、该不该放大、为什么保守”。
 - 判断赚钱链条时，仍按 `stock_selection_quality`、`position_sizing_posterior`、`profit_path_diagnostics` 三层串起来看：先区分是票选错、仓位放错，还是团队调权把利润吃掉。
 - Bayes/Kelly 的正式输出优先给项目直接使用；如需给 RL 做只读参考，必须遵守 `docs/architecture/PROJECT_CONTRACTS.md` 的字段边界。
 

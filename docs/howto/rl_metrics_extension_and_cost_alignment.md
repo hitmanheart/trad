@@ -12,9 +12,9 @@
   - 同质化摘要：homogeneity summary
   - 交接模板：handoff md
 - 判断 4 个 trader 是否真的在赚不同来源的钱，统一回看 `docs/howto/rl_role_contracts_and_style_divergence.md`。
-- 判断 RL 指标该不该扩成全项目通用事实，统一回看 `fix-jiaqiang-1.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
+- 判断 RL 指标该不该扩成全项目通用事实，统一回看 `docs/architecture/RL_MAINLINE_GUIDE.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
 
-## 1.1) 与 `fix-jiaqiang-1.md` 的边界
+## 1.1) 与 `RL_MAINLINE_GUIDE.md` 的边界
 
 - 本文负责什么
   - 只负责 RL 训练/评估/回测指标的落盘位置、扩展规则、成本口径。
@@ -166,4 +166,4 @@
 - 最小验收
   - 训练侧：`python tools/show_rl_training_batch_summary.py --auto-mode formal`
   - 交接侧：`python tools/write_rl_training_handoff.py --auto-mode formal`
-  - 分层复核：按 `fix-jiaqiang-1.md` 与 `docs/howto/evaluation_entrypoints.md` 的顺序读板
+  - 分层复核：按 `docs/architecture/RL_MAINLINE_GUIDE.md` 与 `docs/howto/evaluation_entrypoints.md` 的顺序读板

@@ -486,30 +486,6 @@ def _build_off_eval_cache_keys(
     return out
 
 
-def _set_env_for_compare(
-    *,
-    position_sizing_mode_requested: str,
-    apply_mode: str,
-    max_trade_fraction_per_day: float,
-) -> None:
-    for k in [
-        "TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED",
-        "TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED",
-        "TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED",
-        "TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED",
-        "TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED",
-        "TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY",
-    ]:
-        if k in os.environ:
-            os.environ.pop(k, None)
-    os.environ["TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED"] = "off"
-    os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED"] = "static_urgency_v1"
-    os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED"] = "enforce"
-    os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY"] = str(max_trade_fraction_per_day)
-    os.environ["TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED"] = str(position_sizing_mode_requested)
-    os.environ["TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED"] = str(apply_mode)
-
-
 def _generate_plan_root_for_days(
     *,
     snapshot_root: Path,
@@ -517,8 +493,26 @@ def _generate_plan_root_for_days(
     days_to_build: list[str],
     cfg: TradingPlanGenerationConfig,
     overwrite: bool,
+    position_sizing_mode_requested: str,
+    apply_mode: str,
+    rebalance_scheduler_mode_requested: str,
+    rebalance_scheduler_apply_mode_requested: str,
+    rebalance_scheduler_max_trade_fraction_per_day: float,
 ) -> None:
     plan_root.mkdir(parents=True, exist_ok=True)
+    cfg_for_compare = TradingPlanGenerationConfig(
+        **{
+            **cfg.__dict__,
+            "position_sizing_mode_requested_override": str(position_sizing_mode_requested),
+            "position_sizing_apply_mode_requested_override": str(apply_mode),
+            "rebalance_scheduler_mode_requested_override": str(rebalance_scheduler_mode_requested),
+            "rebalance_scheduler_apply_mode_requested_override": str(rebalance_scheduler_apply_mode_requested),
+            "rebalance_scheduler_max_trade_fraction_per_day_override": float(
+                rebalance_scheduler_max_trade_fraction_per_day
+            ),
+            "exit_policy_apply_mode_requested_override": "off",
+        }
+    )
     for d in days_to_build:
         out_dir = plan_root / str(d)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -546,7 +540,7 @@ def _generate_plan_root_for_days(
             account_config={},
             output_dir=str(out_dir).replace("\\", "/"),
             plan_inputs=plan_inputs,
-            config=cfg,
+            config=cfg_for_compare,
             prefer_governed_output=False,
         )
 
@@ -591,12 +585,6 @@ def _run_one(
             raise RuntimeError("calendar_empty_for_window_end")
         window_days = days[-hz:] if len(days) > hz else list(days)
 
-    _set_env_for_compare(
-        position_sizing_mode_requested=position_sizing_mode_requested,
-        apply_mode=apply_mode,
-        max_trade_fraction_per_day=max_frac,
-    )
-
     if not bool(skip_plan_generation):
         for position_size in position_sizes:
             cfg = _build_trading_plan_generation_config_with_overrides(
@@ -609,6 +597,11 @@ def _run_one(
                 days_to_build=list(window_days),
                 cfg=cfg,
                 overwrite=overwrite,
+                position_sizing_mode_requested=str(position_sizing_mode_requested),
+                apply_mode=str(apply_mode),
+                rebalance_scheduler_mode_requested="static_urgency_v1",
+                rebalance_scheduler_apply_mode_requested="enforce",
+                rebalance_scheduler_max_trade_fraction_per_day=float(max_frac),
             )
 
     trader_key = f"default__{int(hz)}"
@@ -864,11 +857,6 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         all_days = sorted(list(union))
 
         if all_days:
-            _set_env_for_compare(
-                position_sizing_mode_requested=str(args.position_sizing_mode_requested).strip(),
-                apply_mode=str(args.apply_mode).strip(),
-                max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
-            )
             snapshot_root = Path(str(args.snapshot_root))
             plan_root_prefix = Path(str(args.plan_root_prefix))
             overwrite = bool(args.overwrite_plans)
@@ -883,6 +871,11 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     days_to_build=list(all_days),
                     cfg=cfg,
                     overwrite=overwrite,
+                    position_sizing_mode_requested=str(args.position_sizing_mode_requested).strip(),
+                    apply_mode=str(args.apply_mode).strip(),
+                    rebalance_scheduler_mode_requested="static_urgency_v1",
+                    rebalance_scheduler_apply_mode_requested="enforce",
+                    rebalance_scheduler_max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
                 )
 
     for idx, we in enumerate(window_ends, start=1):

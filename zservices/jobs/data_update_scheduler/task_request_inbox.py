@@ -33,7 +33,7 @@ class TaskRequestPaths:
     base_dir: Path
 
     @staticmethod
-    def default() -> "TaskRequestPaths":
+    def default() -> TaskRequestPaths:
         return TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
 
     @property
@@ -441,7 +441,11 @@ def process_task_request_inbox(
     Returns a facts-only summary dict for logging/diagnostics.
     """
 
-    from .task_defs import DataUpdateTaskType, TaskPriority
+    from .task_defs import (
+        RESEARCH_IOFAST_TASK_METADATA,
+        DataUpdateTaskType,
+        TaskPriority,
+    )
 
     p = paths or TaskRequestPaths.default()
     _ensure_dirs(p)
@@ -756,6 +760,7 @@ def process_task_request_inbox(
 
             elif rtype == "team_gate_long_window_compare":
                 md5: dict[str, Any] = {
+                    **RESEARCH_IOFAST_TASK_METADATA,
                     "sandbox_root": str(payload.get("sandbox_root") or "temp/team_gate_apply_18m"),
                     "months": int(payload.get("months", 18) or 18),
                     "update_every_trading_days": int(payload.get("update_every_trading_days", 5) or 5),
@@ -791,6 +796,7 @@ def process_task_request_inbox(
 
             elif rtype == "position_sizing_mode_offline_compare":
                 md5: dict[str, Any] = {
+                    **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                     "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
@@ -836,6 +842,7 @@ def process_task_request_inbox(
                     position_sizes = ["0.10", "0.15", "0.20", "0.25", "0.30"]
 
                 md5: dict[str, Any] = {
+                    **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                     "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
@@ -872,6 +879,7 @@ def process_task_request_inbox(
 
             elif rtype == "exit_policy_offline_compare":
                 md5: dict[str, Any] = {
+                    **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                     "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
@@ -906,6 +914,7 @@ def process_task_request_inbox(
 
             elif rtype == "phase0_offline_compare":
                 md5: dict[str, Any] = {
+                    **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                     "window_end": str(payload.get("window_end") or "").strip(),
@@ -928,6 +937,7 @@ def process_task_request_inbox(
 
             elif rtype == "trading_policy_tuning_batch":
                 md5: dict[str, Any] = {
+                    **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                     "plan_root": str(payload.get("plan_root") or "reports/position_sizing_mode_compare/plans_b"),

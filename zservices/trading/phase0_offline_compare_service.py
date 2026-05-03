@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -293,37 +292,25 @@ def generate_phase0_offline_compare_report(
         local_market_data_max_behind_symbols=10
     )
 
-    def _set_env_for_mode(*, mode: str) -> None:
-        # Avoid leaking state between roots.
-        for k in [
-            "TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED",
-            "TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED",
-            "TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED",
-            "TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED",
-            "TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY",
-            "TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED",
-        ]:
-            if k in os.environ:
-                os.environ.pop(k, None)
-
-        # Isolate Phase0: always disable ExitPolicy here (its compare uses another dedicated tool).
-        os.environ["TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED"] = "off"
-
-        if mode == "off":
-            os.environ["TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED"] = "off"
-            os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED"] = "off"
-            return
-
-        # "on": enforce behavior (but modules themselves仍可能因证据不足降级到 shadow，且必须显式留痕)
-        os.environ["TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED"] = "kelly_cap_only"
-        os.environ["TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED"] = "enforce"
-        os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED"] = "static_urgency_v1"
-        os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED"] = "enforce"
-        os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY"] = str(max_frac)
-
     def _gen_one_root(*, plan_root: Path, mode: str) -> None:
         plan_root.mkdir(parents=True, exist_ok=True)
-        _set_env_for_mode(mode=mode)
+        ps_mode = "off" if str(mode) == "off" else "kelly_cap_only"
+        ps_apply = "shadow" if str(mode) == "off" else "enforce"
+        cfg_for_mode = type(cfg)(
+            **{
+                **cfg.__dict__,
+                "position_sizing_mode_requested_override": str(ps_mode),
+                "position_sizing_apply_mode_requested_override": str(ps_apply),
+                "rebalance_scheduler_mode_requested_override": "off"
+                if str(mode) == "off"
+                else "static_urgency_v1",
+                "rebalance_scheduler_apply_mode_requested_override": "shadow"
+                if str(mode) == "off"
+                else "enforce",
+                "rebalance_scheduler_max_trade_fraction_per_day_override": float(max_frac),
+                "exit_policy_apply_mode_requested_override": "off",
+            }
+        )
 
         for d in window_days:
             out_dir = plan_root / str(d)
@@ -354,7 +341,7 @@ def generate_phase0_offline_compare_report(
                 account_config={},
                 output_dir=str(out_dir).replace("\\", "/"),
                 plan_inputs=plan_inputs,
-                config=cfg,
+                config=cfg_for_mode,
                 prefer_governed_output=False,
             )
 

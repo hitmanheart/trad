@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import uuid
 from pathlib import Path
 from typing import Any
@@ -98,19 +97,6 @@ def main() -> int:
     out_dir = out_root / as_of / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Isolate env: only touch position sizing switch; keep other modules stable.
-    for k in [
-        "TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED",
-        "TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED",
-        "TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED",
-    ]:
-        if k in os.environ:
-            os.environ.pop(k, None)
-
-    os.environ["TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED"] = "off"
-    os.environ["TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED"] = "auto"
-    os.environ["TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED"] = str(args.apply_mode).strip().lower()
-
     plan_inputs = {
         "default": {
             "as_of_date": as_of,
@@ -130,7 +116,12 @@ def main() -> int:
         account_config={},
         output_dir=str(out_dir).replace("\\", "/"),
         plan_inputs=plan_inputs,
-        config=TradingPlanGenerationConfig(local_market_data_max_behind_symbols=10),
+        config=TradingPlanGenerationConfig(
+            local_market_data_max_behind_symbols=10,
+            position_sizing_mode_requested_override="auto",
+            position_sizing_apply_mode_requested_override=str(args.apply_mode).strip().lower(),
+            exit_policy_apply_mode_requested_override="off",
+        ),
         prefer_governed_output=False,
     )
 

@@ -18,7 +18,68 @@
 ## 3）当前结构与边界
 - 现状：RL 已具备 self-bootstrap、shadow reset、incumbent/challenger 对照与晋升留痕。
 - 边界：不恢复 AutoGen 建议，不新增第二交易大脑，不把桶位动作拉回正式默认主路，不在没有正式证据时把 `algo_tune / reward_candidate` 升成默认主线。
-- 关系：本文档回答“今天正式 RL 主线是什么”，`fix-jiaqiang-1.md` 回答“后续如何减负”。
+- 关系：本文档同时回答“今天正式 RL 主线是什么”和“RL 职责如何有界减负”；根目录专项施工文档不再作为当前入口。
+
+## 3.1）RL 职责迁移当前唯一读法
+
+- 当前唯一主入口：`responsibility_layers_completion_overview`。
+- 读取时只看 `responsibility_layers_completion_overview`、其内嵌的 `rl_responsibility_migration_progress_summary` 和 `step_c_field_matrix`。
+- 不再新增 H2/RL 冲突读板、Step C 新表、Step D 新表或人工 checklist。
+- 人话：以后判断 RL 职责迁移，看一个总览入口即可。
+
+### 五层矩阵
+
+- 第 1 层：`selection_scores_raw` 已清零行为输入，`effective_scores / ranked_symbols` 仍保留。
+- 第 2 层：H2 只做同方向辅助，H3 接 held 主裁决 owner；缺候选字段时 no-op。
+- 第 3 层：`position_sizing / bayes_kelly` 默认 auto + fail-safe，证据不足退回 safe baseline/no-op。
+- 第 4 层：Team Gate 只做团队协调、默认权重、席位和风险边界说明；`market_env_weight_policy_mode=apply` 只按 fail-safe 发布，席位预算和风险硬线仍冻结。
+- 第 5 层：`learning_intent_independent_producer_shadow_v1` 已成为 `position_sizing / rebalance_scheduler` 的默认 governed 行为源。
+
+### 第 5 层学习意图主读口
+
+- 当前正式主读字段是 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders`。
+- 旧字段 `trader_intended_target_position / urgency / trader_local_action_intent` 只做历史事实留痕，不再作为正式 runtime 输出或读板 fallback。
+- 历史计划若只有旧字段，必须显示为 `legacy_learning_intent_unsupported` 或等价缺口。
+- 不得恢复 legacy fallback。
+- 人话：学习意图已经换成 `local_*`，旧字段不能再当兜底答案。
+
+### H1-H3 状态
+
+- H1：只读 / formal_candidate 证据用于准备职责接班。
+- H2：只做同方向辅助，不覆盖正式 held 主裁决，不改订单、仓位或训练面。
+- H3：已接 held 主裁决 owner，但只在有护栏范围内接管 eligible held signal。
+- H3 当前有界发布范围按 SSOT 默认 `all_held_signals` 理解，不能外推成无边界真钱放权。
+
+### Step A-D 状态
+
+- Step A：边界和职责切分完成。
+- Step B：第 1-4 层只读 / 有界承接地基完成。
+- Step C：字段矩阵收口到 `step_c_field_matrix`；`selection_scores_raw` 只允许零行为清理。
+- Step D：证据包只作历史只读评审准备，不再新增第二张读板或正式接线开关。
+
+### 阶段 1-7 状态
+
+- 阶段 1-4：根因复核、分流、posterior/Bayes-Kelly、Team Gate 证据化已成为后续地基。
+- 阶段 5-6：文档、边界、门槛、契约已完成，但不等于允许无边界真钱发布。
+- 阶段 7：当前阶段已归档；后续只允许在明确新目标下另开独立工作流。
+
+### 冻结字段和禁止误读
+
+- 不删除或停输：`effective_scores`、`ranked_symbols`、`target_position`、`action_hint`、`signal_action`、`held_keep / held_reduce / held_exit / held_add`。
+- 不改变：`orders`、`positions`、`reward`、`observation`、`action_space`、`training_label`、`serving_default_inputs`。
+- 不允许把下游最终结果回灌成 RL 局部意图：`position_sizing_final_target_position`、`scheduled_target_today`、`desired_delta_position`、`orders / positions`、H3 final decision、Team Gate final weight。
+- 人话：职责接班不等于所有旧字段都能拔，也不等于把仓位器、订单、Team Gate 的最终答案倒灌回 RL。
+
+### 后续开发入口与停止条件
+
+- 推荐方案：把当前阶段归档为完成；后续若要提升真钱能力，单独看 `upstream_selection_loss / team_gate_loss`。
+- 字段删除只能按“单字段组 replacement contract + 全消费者迁移 + 同轮测试和文档更新”推进。
+- 改 `reward / observation / action_space / training_label / serving` 必须走 `model_contract_first_workflow`。
+- H3 扩大行为和 Team Gate 席位 / 风险硬线，都只能另开独立真钱工作流。
+- 旧流水追溯看 Git 历史、runtime JSON、正式 brief/review 和已落盘 reports；本文档不保存逐轮 Docker 命令和单次窗口数字。
+- 若说不清“谁生产、谁消费、谁受影响”，停止高影响编码。
+- 若只是在补说明、补清单、补读板，却不能产生代码行为、消费者迁移、输入输出调整、配置契约切换或测试验证，停止扩写材料。
+- 若要删除共享字段，必须先证明所有正式消费者已迁移，且 `target_position / action_hint / orders / positions` 等无差异 fixture 通过。
 
 ## 4）当前正式契约（最小必记版）
 - 核心语义：`incumbent`、`challenger`、`training_mode=scratch / self_bootstrap_continue / shadow_reset_candidate`。

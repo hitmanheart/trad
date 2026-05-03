@@ -20,6 +20,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+PROTECTED_OUTPUT_ROOTS: tuple[tuple[str, Path], ...] = (
+    ("formal_trading_plan_root", Path("reports/trader_plans")),
+    ("formal_accounting_root", Path("runtime_data/accounting")),
+)
+
 
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -28,6 +33,35 @@ def _write_json(path: Path, payload: Any) -> None:
 
 def _load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _resolve_for_guard(path: Path) -> Path:
+    return path.expanduser().resolve(strict=False)
+
+
+def _path_is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def _display_path(path: Path) -> str:
+    return str(path).replace("\\", "/")
+
+
+def _reject_protected_out_root(out_root: Path) -> None:
+    resolved_out_root = _resolve_for_guard(out_root)
+    for protected_name, protected_root in PROTECTED_OUTPUT_ROOTS:
+        resolved_protected_root = _resolve_for_guard(protected_root)
+        if resolved_out_root == resolved_protected_root or _path_is_relative_to(resolved_out_root, resolved_protected_root):
+            raise SystemExit(
+                "trading_plan_risk_obs_out_root_points_to_formal_root:"
+                f"parameter=out_root:"
+                f"protected_root={protected_name}:"
+                f"out_root={_display_path(out_root)}"
+            )
 
 
 def main() -> int:
@@ -69,6 +103,7 @@ def main() -> int:
 
     as_of_date = str(args.as_of_date)
     out_root = Path(str(args.out_root))
+    _reject_protected_out_root(out_root)
     out_ok = out_root / as_of_date / "ok"
     out_loss = out_root / as_of_date / "loss"
     run_id = str(args.run_id) if args.run_id else uuid.uuid4().hex[:8]

@@ -5,7 +5,7 @@
   - 本文只说明 Team Gate 回放、长窗 compare、研究入口和正式读法，不新增第二套回测工具。
   - 固定读法：`stock_selection_quality / position_sizing_posterior / Team Gate compare / profit_path_diagnostics`，并与 `promotion_evidence` 对齐。
 
-- 与 `fix-jiaqiang-1.md` 的关系（必须记住）
+- 与 `RL_MAINLINE_GUIDE.md` 的关系（必须记住）
   - 本文负责什么
     - 只负责 Team Gate 回放、长窗 compare、研究入口和正式读法。
   - 本文不负责什么
@@ -13,7 +13,7 @@
   - 当前固定边界
     - Team Gate 更负责“团队里该多信谁、钱怎么在 trader 之间分”。
     - Team Gate 不是第二套选股器，也不是第二套 trader 主脑。
-    - Team Gate 的研究结论必须和 `fix-jiaqiang-1.md` 的分层目标结构一致，不能把其他层的问题统统回写成“Team Gate 应该更聪明”。
+    - Team Gate 的研究结论必须和 `docs/architecture/RL_MAINLINE_GUIDE.md` 的分层目标结构一致，不能把其他层的问题统统回写成“Team Gate 应该更聪明”。
 
 - 目标
   - 复用现有 SSOT（plans/offline_eval/weekly_review）跑一遍“交易团队融合（default/team）”的回放证据链
@@ -42,7 +42,7 @@
   - 周评审报告：
     - `weekly_governance_review_last.json.results.team_arbitration_weight_policy_compare`
 
-- `fix-jiaqiang-1` 实施期固定读板顺序
+- RL 职责迁移阶段固定读板顺序
   - 第 1 看：`runtime_data/stock_selection_quality_last.json`
   - 第 2 看：`runtime_data/position_sizing_posterior_last.json`
   - 第 3 看：Team Gate compare 结果与 `weights_by_trader`

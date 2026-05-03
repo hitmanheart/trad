@@ -100,11 +100,11 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 为什么要做
   - 对炒股赚钱来说，新 AI 需要知道 held shadow 不能直接变成正式卖出主脑；但不需要在长期契约里记住某次 research 的样本数，否则容易把旧窗口数字当当前放权证据。
 - 做完如何判断有没有用
-  - `PROJECT_CONTRACTS.md` 仍能说明入口、禁止事项和 Docker 验证；最新 artifact、readiness、research compare 结果改由 `fix-jiaqiang-1.md`、runtime 读板和 research 输出承接。
+  - `PROJECT_CONTRACTS.md` 仍能说明入口、禁止事项和 Docker 验证；最新 artifact、readiness、research compare 结果改由 `RL_MAINLINE_GUIDE.md`、runtime 读板和 research 输出承接。
 
 | 对象 | 分类 | 证据 | 结论 | 下一步 |
 | --- | --- | --- | --- | --- |
-| `PROJECT_CONTRACTS.md::held_action_score 当前代码已落地的最小实现` | `docs_only_update` | README、`fix-jiaqiang-1.md` 和 runtime 读板已有 held_action 动态状态入口；本文件内容边界禁止固化运行时 latest 数字和单次结果 | 保留工具/服务入口、research-only 边界和 Docker 命令；删除具体 artifact 文件名与单次 research 数字 | 继续只处理动态流水，不碰 held_action 正式边界和 H2/H3 禁止事项 |
+| `PROJECT_CONTRACTS.md::held_action_score 当前代码已落地的最小实现` | `docs_only_update` | README、`RL_MAINLINE_GUIDE.md` 和 runtime 读板已有 held_action 动态状态入口；本文件内容边界禁止固化运行时 latest 数字和单次结果 | 保留工具/服务入口、research-only 边界和 Docker 命令；删除具体 artifact 文件名与单次 research 数字 | 继续只处理动态流水，不碰 held_action 正式边界和 H2/H3 禁止事项 |
 
 ### `PROJECT_CONTRACTS.md` 第三批瘦身：重复命令样例压缩（2026-05-01，北京时间）
 
@@ -204,6 +204,37 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 | --- | --- | --- | --- | --- |
 | `PROJECT_CONTRACTS.md::主门禁 MoE 旧口径` | `docs_only_update` | 第八批已在 RL 训练闭环压缩 MoE 正式退出规则；此处只需保留晋级门禁不得恢复 | 合并 weekly compare、training/canary、MoESelector 为同一条历史退役规则 | 若恢复 MoE，统一走 README/契约/Docker，不在多个段落分别开口 |
 | `PROJECT_CONTRACTS.md::Signals / Trading Plan 历史 shim` | `docs_only_update` | canonical 入口仍在同段；commit hash 对当前入口判断无必要 | 保留旧路径已退役删除与不得恢复第二入口 | 后续类似 hash-only 历史流水可继续压缩，但不得删 canonical 和输出契约 |
+
+### `stock_selection_moe_weekly_compare_last.json` 只读归档复核（2026-05-03，北京时间）
+
+- 我们想做什么
+  - 复核 `runtime_data/stock_selection_moe_weekly_compare_last.json` 是否仍被 UI / docs / tools 当作当前选股证据。
+- 为什么要做
+  - 对炒股赚钱来说，旧 MoE weekly compare 如果被误当成当前证据，会把历史研究窗口误读成正式 LGBM 主线表现，进而误导 selector 修题、晋级或回放判断。
+- 做完如何判断有没有用
+  - 当前正式读法仍只认 `stock_selector_registry__global.json`、`stock_selection_history`、`stock_selection_quality*` / ICIR 证据；旧 MoE weekly compare 只作历史归档，不作为 current 读板、门禁或晋级证据。
+
+- 只读证据
+  - runtime latest：`generated_at=2026-03-27T02:49:54.862956`、`trace_id=p0_compare_24m`、`selection_source=history`、`mode_policy.moe_shadow.status=excluded_from_comparison`。
+  - runtime 自身说明：该口径“用于对比选股质量趋势，不会自动纳入生产”。
+  - 文档消费者：`docs/howto/evaluation_entrypoints.md` 已明确 `runtime_data/stock_selection_moe_weekly_compare*.json` 只作只读归档，不再作为正式入口、门禁或晋级证据。
+  - 测试消费者：`tests/tools/test_replay_weekly_stock_selection_history.py` 与 `tests/unit/zservices/test_team_gate_long_window_compare_service.py` 保护当前 replay / Team Gate 长窗链路不再导入退役 `stock_selection_moe_weekly_compare_service`。
+  - 未发现当前 UI / scheduler / 正式工具读取 `runtime_data/stock_selection_moe_weekly_compare_last.json`。
+
+- 当前结构 → 目标结构
+  - 当前结构：历史 runtime 文件仍保留，正式文档已把它归档；当前正式 selector 证据改看 LGBM registry、stock selection history、ICIR / quality rollup。
+  - 目标结构：保留历史文件用于追溯，但不得重新接回 current UI、晋级门禁、scheduler 或 compare 主链。
+  - 迁移动线：本轮只补治理记录；不删除 runtime 历史产物，不改 UI，不改 selector / LGBM / ICIR 代码。
+
+- 影响面结论
+  - 数据源：`runtime_data/stock_selection_moe_weekly_compare_last.json` 与 history 目录。
+  - 消费者：当前仅作为历史归档和测试边界说明；正式消费者未发现。
+  - 确认不受影响：正式选股、交易计划、offline_eval、promotion_evidence、profit_path_diagnostics、signals、orders、target_position、seat_action_mode、reward、observation、action、label、target 均不受影响。
+
+- 建议动作
+  - 结论：保留 + 历史归档 + 继续观察。
+  - 不建议删除 runtime 历史文件；删除会降低历史证据可追溯性，收益不如风险。
+  - 停止条件：若未来发现 UI / scheduler / current docs 再读取该文件作为当前证据，必须先改读法或入口文案，禁止直接把旧 compare 接回正式主链。
 
 ### `PROJECT_CONTRACTS.md` 第十批瘦身：RL 训练调度历史 shim 压缩（2026-05-01，北京时间）
 
@@ -490,7 +521,7 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 | 风险卡 | 风险类型 | 当前状态 | 已完成治理 | 推荐下一步 | 停止条件 |
 | --- | --- | --- | --- | --- | --- |
 | 交易计划生成入口“隐形主线”风险 | 证据链失真 / 调度入口治理 | `major_guards_complete_observing` | 已让 `invisible_mainline_scan` 输出完整 suspicious findings，并按治理车道分类；`ui_availability_probe_review_required` 已确认为只读可用性探测并改为不导入生成函数；`formal_gap_fill_review_required` 已收紧为 `formal_gap_fill_missing_only`；`training_orchestration_review_required` 已收口为 `formal_latest_plan_input_consistency_refresh_contract_governed`；`production_aligned_replay`、`long_window_compare_sandbox`、4 个 `offline_compare_evidence` 对象、`diagnostic_check_tool/check_position_sizing_auto_once` 均已完成正式根护栏或契约治理；见下方治理记录 | 暂停继续编码；提交前或读板对齐时复跑扫描 latest，确认无 `needs_owner_review`、旧 `*_review_required` 回潮 | 若入口会写正式计划、订单、仓位或官方账本，但说不清 scheduler 边界、回滚方式和 Docker 验证，暂停；若只剩已分类残留，不为清零继续编码 |
-| selector 修题与证据链复杂度过高 | 模型治理 / 赚钱证据链 / 大文件维护 | `in_progress_low_risk_zero_behavior` | 已开始单文件零行为治理；近期已处理 intervention_summary、report payload、adopt_readiness、priority_repair、持久化写入和主编排 report context 纯转发层；见下方风险 2 治理记录 | 继续只在 `tools/run_stock_selector_quality_repair.py` 内按同一职责带选择 1-3 个低风险对象；优先报告组装、摘要读板、持久化边界；不得改 CLI、schema、manifest、latest/history、正式 registry | 如果改动需要证明“更赚钱”，或影响 paired-control/adopt/recommendation_status/next_action/训练参数，说明已越过只读/零行为边界，必须停止并改为完整训练/评估治理任务 |
+| selector 修题与证据链复杂度过高 | 模型治理 / 赚钱证据链 / 大文件维护 | `in_progress_low_risk_zero_behavior` | 已开始单文件零行为治理；近期已处理 intervention_summary、report payload、adopt_readiness、priority_repair、recent_success_index 摘要索引、持久化写入和主编排 report context 纯转发层；见下方风险 2 治理记录 | 继续只在 `tools/run_stock_selector_quality_repair.py` 内按同一职责带选择 1-3 个低风险对象；优先报告组装、摘要读板、持久化边界；不得改 CLI、schema、manifest、latest/history、正式 registry | 如果改动需要证明“更赚钱”，或影响 paired-control/adopt/recommendation_status/next_action/训练参数，说明已越过只读/零行为边界，必须停止并改为完整训练/评估治理任务 |
 | RL 正式训练主链复杂度和产物追踪风险 | 模型治理 / latest-history-manifest / 大文件维护 | `in_progress_low_risk_zero_behavior` | 已完成第一批只读审计，并开始从 `tools/run_rl_training_from_schedule.py` 的 batch 启动上下文做低风险整理；不碰核心 runtime / reward / observation / action / manifest / registry 语义 | 继续只在外壳层选择 1 个低风险对象；优先 batch 启动、active task、batch latest/history 可读性；暂不动 `zservices/training/rl_training_runtime.py` | 如果无法回答“模型在学什么、谁生产、谁消费、失败如何回退、版本与产物如何追踪”，或候选会改变 reward/observation/action/训练参数/manifest schema/registry 写入，禁止修改训练主链 |
 
 - 风险卡 2 的边界摘要
@@ -674,6 +705,41 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 下一步建议
   - 推荐下一批先暂停对持久化链继续删 helper，避免破坏“派生字段更新后再写最终报告”的阅读边界。
   - 停止条件：若候选会改变 latest/history 路径、history 文件名格式、写盘顺序、paired-control retention 或 factor matrix update，停止零行为整理。
+
+### 风险 2：recent_success_index 摘要索引读取整理结果（2026-05-03，北京时间）
+
+- 我们想做什么
+  - 整理 `tools/run_stock_selector_quality_repair.py::_build_recent_success_index_entry` 内部的 `feature_delta_summary` 读取，把重复链式读取收敛为局部变量，并补测试断言保护输出字段。
+- 为什么要做
+  - 对炒股赚钱来说，`recent_success_index` 只应该帮助快速看“最近成功的 selector 修题实验是哪几次、属于哪个实验域、产物在哪里”；如果这段摘要字段读取散乱，后续容易误读为训练/adopt/registry 决策入口，或在维护时漏掉 feature delta 字段。
+- 做完如何判断有没有用
+  - `stock_selector_quality_repair_recent_success_last.json` 的字段名和值保持不变；新增单测断言 `excluded_feature_groups / excluded_features / effective_scope_delta_traders / paired_control_run_id / manifest_path / training_profile_id / stock_selection_quality_history_path` 仍按最新成功记录输出。
+
+- 当前结构 → 目标结构
+  - 当前结构：`_build_recent_success_index_entry` 直接在返回字典里多次读取 `(experiment_accounting.get("feature_delta_summary") or {})`。
+  - 目标结构：先解析 `feature_delta_summary` 局部变量，再写入同一组摘要字段。
+  - 迁移动线：只改 entry builder 内部表达，不改 `_update_recent_success_index` 排序、去重、`keep_count`、写盘路径或 report 注入位置。
+
+- 影响面结论
+  - 数据源：`runtime_data/stock_selector_quality_repair_history/*.json` 中的历史 report、`experiment_accounting.feature_delta_summary`、`retrain_result`、`inputs`。
+  - 消费者：直接消费者是 `runtime_data/stock_selector_quality_repair_recent_success_last.json` 与当前 report 中的 `recent_success_index`；测试消费者是 `tests/unit/tools/test_run_stock_selector_quality_repair.py`。
+  - 直接影响模块：`tools/run_stock_selector_quality_repair.py`、`tests/unit/tools/test_run_stock_selector_quality_repair.py`、本治理记录。
+  - 确认不受影响：CLI、schema、manifest、latest/history 路径、正式 selector registry、paired-control 排序和训练、adopt 条件、`recommendation_status`、`next_action`、训练参数、交易计划、订单、仓位、资金暴露均不受影响。
+  - 需要同步修订：代码、目标测试断言、本治理记录；README / PROJECT_CONTRACTS 无需修改，因为项目契约口径未变化。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式交易信号、订单、仓位，只让摘要索引字段读取更清楚）。
+  - 不是 `bounded_responsibility_transfer`，因为没有新模块接手 selector 职责。
+  - 不是 `capital_behavior_change`，因为不改变正式交易计划、资金暴露或模型产物。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/run_stock_selector_quality_repair.py tests/unit/tools/test_run_stock_selector_quality_repair.py"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/unit/tools/test_run_stock_selector_quality_repair.py -k recent_success_index"`
+  - 结果：ruff 通过；pytest `1 passed, 46 deselected, 1 warning`。warning 为 requests 依赖版本提示，不是本轮业务改动引入。
+
+- 下一步建议
+  - 推荐本批只处理这 1 个对象后停止；下一批若继续风险 2，仍先只读审计摘要读板或报告组装中的单对象。
+  - 停止条件：若候选会改变 recent success 排序、去重、keep_count、写盘路径、paired-control/adopt/训练参数或正式 registry，停止零行为整理。
 
 ### 风险 2 候选观察项：selector repair 报告字段边界与推荐状态可读性风险（2026-04-27，北京时间）
 
@@ -1423,6 +1489,13 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐暂停风险 1 编码；后续仅在新增未归类入口、旧待审分类回潮，或用户要求提交前/读板对齐时再复核。
   - 备选方案评估：暂不建议现在把训练前刷新迁到隔离目录或正式 request 边界；当前契约已把它限制为最新窗口 preflight 刷新，贸然迁移会改变训练前输入准备行为，需另开完整影响面审计。
 
+- 2026-05-03 只读复核
+  - 本轮未刷新 `runtime_data/invisible_mainline_scan_last.json`，只读取现有 latest：`total_findings=70`、`allowed_findings=34`、`suspicious_findings=36`。
+  - 当前 suspicious 分类只剩已命名治理车道：`canonical_internal_runtime_bind=15`、`diagnostic_check_tool=2`、`formal_gap_fill_missing_only=2`、`formal_latest_plan_input_consistency_refresh_contract_governed=2`、`long_window_compare_sandbox=4`、`offline_compare_evidence=9`、`production_aligned_replay=2`。
+  - 未出现 `needs_owner_review`、`ui_availability_probe_review_required`、`training_orchestration_review_required`、`formal_gap_fill_review_required`。
+  - 结论：风险 1 维持 `major_guards_complete_observing`；新增的 `canonical_internal_runtime_bind` 数量变化来自 canonical 交易计划生成模块内部绑定，不作为外部第二主线处理。
+  - 下一步：不为清零 suspicious 继续编码；只有新增未归类入口、旧待审分类回潮、或准备提交前需要对齐读板时，再复跑扫描 latest。
+
 ### `production_aligned_replay` 生成根护栏治理结果（2026-04-27，北京时间）
 
 - 我们想做什么
@@ -1457,6 +1530,41 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐继续风险 1 的下一小批：只读审计 `long_window_compare_sandbox` 的 1 个对象，确认 sandbox 根、offline_eval 写法、官方账本边界。
   - 备选方案：若继续围绕 replay，可只读复核 UI 发起生产对齐回放时是否默认要求研究类任务传独立 `runtime_channel`。
   - 停止条件：若下一对象无法证明不会污染正式计划历史、官方账本或正式 latest/history/manifest，停止编码，只输出影响面审计。
+
+### `production_aligned_replay` research runtime_channel latest 护栏治理结果（2026-05-03，北京时间）
+
+- 我们想做什么
+  - 补强 `runtime_channel != official` 时的 latest 护栏：研究回放即使误传 `write_last=True` 或 `refresh_derived=True`，也不得覆盖正式 `trading_plan_offline_eval_last.json`、`promotion_evidence_last.json` 等全局 latest。
+- 为什么要做
+  - 对炒股赚钱来说，研究回放可以帮开发补证据，但不能把研究成绩单写成正式生产证据；否则 UI、晋级建议或人工复盘可能把研究窗口误读成真钱主链表现。
+- 做完如何判断有没有用
+  - research channel 下调用 offline_eval 时 `write_last=False`；`refresh_derived` 返回 `skipped/research_runtime_channel_cannot_refresh_official_derived_reports`，不执行全局 derived 刷新；official channel 原能力不变。
+
+- 当前结构 → 目标结构
+  - 当前结构：`runtime_channel` 已隔离 replay 自己的 runtime / lock / last / history，且 research channel 的 `profit_path_diagnostics` 不写 global last；但 `write_last` 与 `refresh_derived` 仍可能透传到正式全局 latest。
+  - 目标结构：保留 official 通道的显式写 latest 能力；research 通道只写隔离 replay 产物和 scene 证据，不覆盖 official offline_eval / promotion / weekly review latest。
+  - 迁移动线：只在 `production_aligned_replay_service.py` 内加条件护栏，并补单测；不改 CLI 参数、不改 request schema、不改正式主链调度入口。
+
+- 影响面结论
+  - 数据源：请求参数 `runtime_channel/write_last/refresh_derived/write_reports`、历史计划或隔离回放计划根、正式 offline_eval / promotion 派生服务。
+  - 消费者：直接消费者是 production aligned replay CLI/UI 与回放报告；间接消费者是 UI/readboard 读取的 official latest、promotion_evidence、profit_path diagnostics 场景 latest。
+  - 直接影响模块：`zservices/trading/production_aligned_replay_service.py`、`tests/unit/zservices/test_production_aligned_replay_service.py`、本治理记录。
+  - 间接受影响模块：`tools/run_production_aligned_replay.py` 参数保持不变；`trading_plan_offline_evaluation_service` 仍按传入 `write_last` 工作；promotion/weekly review 不再被 research channel 间接触发。
+  - 确认不受影响：正式 `reports/trader_plans`、官方 `runtime_data/accounting/account_events.jsonl`、signals/orders/target_position/seat_action_mode、selector / RL 训练主链均不受影响；本轮不改交易行为字段和模型训练语义。
+
+- 本轮分类判断
+  - 属于 `readonly_or_zero_behavior`（只读或零行为治理，人话：只防研究证据污染正式 latest，不改变正式交易计划或订单）。
+  - 不是 `capital_behavior_change`，因为不改变资金、订单、仓位、正式裁决、reward、observation、action、label、target。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/production_aligned_replay_service.py tools/run_production_aligned_replay.py tests/unit/zservices/test_production_aligned_replay_service.py"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/unit/zservices/test_production_aligned_replay_service.py"`
+  - 结果：ruff 通过；`15 passed, 1 warning`。
+
+- 下一步建议
+  - 推荐将 `production_aligned_replay` 标记为“保留 + 继续观察”：核心隔离已有代码与测试支撑，本轮补齐 research channel latest 防污染护栏。
+  - 备选方案：若后续 UI/调度层仍出现 research 任务默认走 `official` 通道，再单独审计 UI 发起参数，不在服务层新增复杂流程。
+  - 停止条件：除非出现新的路径可覆盖 `reports/trader_plans`、official latest/history/manifest 或官方账本，否则不继续围绕 replay 编码。
 
 ### `long_window_compare_sandbox` sandbox_root 护栏治理结果（2026-04-27，北京时间）
 
@@ -1643,7 +1751,7 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 迁移动线：只加 `out_root` 护栏 helper 和单测，不改 CLI 参数名、不改默认输出根、不改计划生成配置、不改 runtime latest/history/manifest。
 
 - 影响面结论
-  - 数据源：命令参数 `as_of_date/selection_snapshot_path/out_root/apply_mode`、`runtime_data/stock_selection_history/<date>_stock_selection_by_trader.json`、本进程内临时环境变量 `TRADING_PLAN_POSITION_SIZING_*`。
+  - 数据源：命令参数 `as_of_date/selection_snapshot_path/out_root/apply_mode`、`runtime_data/stock_selection_history/<date>_stock_selection_by_trader.json`、显式 `TradingPlanGenerationConfig.position_sizing_*_override` 覆盖字段（已替代旧 `TRADING_PLAN_POSITION_SIZING_*` 本进程环境变量旁路）。
   - 消费者：直接消费者是人工/CI 诊断输出 `reports/verify_position_sizing_auto/...` 与 README 生效验证说明；诊断消费者是 `invisible_mainline_scan`。
   - 直接影响模块：`tools/checks/check_position_sizing_auto_once.py`、`tests/tools/test_check_position_sizing_auto_once.py`、本治理记录。
   - 间接受影响模块：`generate_trading_plan_for_date()` 合法默认调用不变；正式 scheduler、正式 `reports/trader_plans`、官方 `runtime_data/accounting/account_events.jsonl`、offline_eval、promotion_evidence、profit_path_diagnostics 均不受影响。
@@ -1661,6 +1769,80 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
   - 推荐继续只读复核剩余 `diagnostic_check_tool` 车道是否还有第二个独立对象；若没有，就回到风险 1 总复核，判断是否可以暂停风险 1 编码。
   - 备选方案：准备提交前按用户要求再刷新 `runtime_data/invisible_mainline_scan_last.json` 对齐读板；普通开发节奏不刷新 runtime latest。
   - 停止条件：若下一对象只是扫描分类残留但无法证明会污染正式计划、官方账本或正式 latest/history/manifest，停止编码，只补只读审计结论。
+
+### `diagnostic_check_tool / run_trading_plan_risk_obs` out_root 护栏治理结果（2026-05-03，北京时间）
+
+- 我们想做什么
+  - 单独治理 `tools/checks/run_trading_plan_risk_obs.py`，给 `--out-root` 增加正式根护栏。
+- 为什么要做
+  - 对炒股赚钱来说，这个工具只应该生成风险观察诊断计划；如果外部参数把输出根误传成 `reports/trader_plans` 或 `runtime_data/accounting`，后续赚钱诊断或人工清理可能把诊断计划误当成正式交易事实或官方账本附近的可信事实。
+- 做完如何判断有没有用
+  - 误传 `--out-root reports/trader_plans` 或 `--out-root runtime_data/accounting/...` 时，工具在创建目录、写账本和生成计划前退出，reason 为 `trading_plan_risk_obs_out_root_points_to_formal_root`；默认 `reports/trader_plans_risk_obs` 与 `runtime_data/test_unified` 隔离输出继续可用。
+
+- 当前结构 → 目标结构
+  - 当前结构：`run_trading_plan_risk_obs` 通过本地测试账本构造 `account_config`，调用正式 `generate_trading_plan_for_date()` 生成 OK/loss 两组诊断计划，默认写 `reports/trader_plans_risk_obs/<date>/<ok|loss>/trading_plan_default.json`。
+  - 目标结构：保留诊断工具与默认隔离输出，只在 `out_root` 指向正式交易计划根或正式账本根及其子目录时提前拒绝。
+  - 迁移动线：只加 `out_root` 护栏 helper 和单测，不改 CLI 参数名、不改默认输出根、不改计划生成配置、不改 runtime latest/history/manifest。
+
+- 影响面结论
+  - 数据源：命令参数 `as_of_date/selection_history_path/selection_latest_path/out_root/run_id/initial_cash/withdraw`、本地隔离账本 `runtime_data/test_unified/accounting_risk_obs/...`、选股快照。
+  - 消费者：直接消费者是人工/CI 诊断输出 `reports/trader_plans_risk_obs/...` 与 `risk_obs_summary*.json`；诊断消费者是 `invisible_mainline_scan`。
+  - 直接影响模块：`tools/checks/run_trading_plan_risk_obs.py`、`tests/tools/test_run_trading_plan_risk_obs.py`、本治理记录。
+  - 间接受影响模块：`generate_trading_plan_for_date()` 合法默认调用不变；正式 scheduler、正式 `reports/trader_plans`、官方 `runtime_data/accounting/account_events.jsonl`、offline_eval、promotion_evidence、profit_path_diagnostics 均不受影响。
+  - 确认不受影响：selector / RL 训练主链、reward、observation、action、label、target、signals、orders、target_position、seat_action_mode、正式 latest/history/manifest 均不受影响；本轮只拦截危险诊断输出根。
+
+- 本轮分类判断
+  - 属于 `diagnostic_check_tool` 车道内的 `readonly_or_zero_behavior`（只读或零行为清理，人话：不改正式交易信号、订单、仓位，只加误用防线）。
+  - 不是 `capital_behavior_change`（真钱行为变化，人话：会改变正式订单、仓位或资金暴露），因为合法默认验证输出语义不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check tools/checks/run_trading_plan_risk_obs.py tests/tools/test_run_trading_plan_risk_obs.py tests/tools/test_check_position_sizing_auto_once.py"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/tools/test_run_trading_plan_risk_obs.py tests/tools/test_check_position_sizing_auto_once.py"`
+  - 结果：`ruff` 通过；`5 passed, 1 warning`；warning 是 requests 依赖版本提示，不是本轮逻辑失败。
+
+- 下一步建议
+  - 推荐方案（最省心）：把 `diagnostic_check_tool` 车道判定为两项工具护栏已覆盖，进入 `generate_trading_plan_for_date direct callers` 总复核结论，不为 suspicious 清零继续编码。
+  - 备选方案（更强但更复杂）：准备提交前按用户要求再刷新 `runtime_data/invisible_mainline_scan_last.json` 对齐读板；普通开发节奏不刷新 runtime latest。
+  - 停止条件：若下一对象只是扫描分类残留但无法证明会污染正式计划、官方账本或正式 latest/history/manifest，停止编码，只补只读审计结论。
+
+### `generate_trading_plan_for_date` direct callers 总复核收口（2026-05-03，北京时间）
+
+- 我们想做什么
+  - 总复核直接调用 `generate_trading_plan_for_date()` 的对象是否都落在正式 / missing-only / replay / compare / diagnostic / test 白名单。
+- 为什么要做
+  - 对炒股赚钱来说，正式计划根、官方账本、offline_eval、promotion_evidence、profit_path_diagnostics 必须围绕同一套可审计交易事实；研究、诊断、compare 可以复用正式生成函数，但不能把产物写成正式生产结论。
+- 做完如何判断有没有用
+  - 没有 `needs_owner_review` 或旧 `*_review_required` 回潮；每个非测试 direct caller 都有明确身份、输出根边界、是否写 latest/history/manifest、以及停止条件。
+
+- 只读检索结论
+  - 正式入口：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`，允许写 `reports/trader_plans`，仍是 scheduler 正式计划导出主链。
+  - 正式最新窗口训练预检：`tools/run_rl_training_from_schedule.py`，分类为 `formal_latest_plan_input_consistency_refresh_contract_governed`，只允许最新窗口 preflight 留痕和 fail-fast，不得补历史或写官方账本。
+  - missing-only 补缺：`zservices/trading/trading_plan_backfill_service.py`，分类为 `formal_gap_fill_missing_only`，只补不存在的 trader plan，不覆盖已有历史。
+  - replay：`zservices/trading/production_aligned_replay_service.py`，已有 generated plan root 与 research latest 护栏。
+  - long-window compare：`zservices/trading/team_gate_long_window_compare_service.py`，已有 sandbox root 护栏，offline_eval `write=False/write_last=False/write_history=False`。
+  - offline compare：`phase0 / exit_policy / max_position_size / position_sizing_mode` 四类服务均已有正式计划根 / accounting 根拒绝护栏，offline_eval 不写 global latest。
+  - diagnostic：`tools/checks/check_position_sizing_auto_once.py` 与 `tools/checks/run_trading_plan_risk_obs.py` 均已有 `out_root` 正式根护栏。
+  - UI：`zui/pages/trading_plan_page.py` 只提交 `task_request_inbox` 的 `trader_plan_export` 请求，不在 UI 进程内直接调用生成函数写计划。
+  - 测试：`tests/**` 命中只作单元/契约/边界保护，不作为生产调用处理。
+
+- 当前状态
+  - 本轮未刷新 `runtime_data/invisible_mainline_scan_last.json`；现有 latest 仍为 `total_findings=70`、`allowed_findings=34`、`suspicious_findings=36`。
+  - suspicious 分类仍只剩已命名治理车道：`canonical_internal_runtime_bind=15`、`diagnostic_check_tool=2`、`formal_gap_fill_missing_only=2`、`formal_latest_plan_input_consistency_refresh_contract_governed=2`、`long_window_compare_sandbox=4`、`offline_compare_evidence=9`、`production_aligned_replay=2`。
+  - `tools/checks/run_trading_plan_risk_obs.py` 是本轮 fresh grep 发现并补护栏的诊断工具；它不会出现在未刷新 latest 的旧扫描读数里。
+
+- 影响面结论
+  - 数据源：源码 direct caller、`runtime_data/invisible_mainline_scan_last.json` 旧 latest、治理记录、相关单测。
+  - 消费者：正式 scheduler、训练 preflight、missing-only backfill、replay、compare、diagnostic 工具、UI request 边界、测试。
+  - 确认不受影响：本总复核不改交易计划生成器、不改正式 scheduler、不改 UI request、不改 runtime latest/history/manifest、不改官方账本、不改 signals/orders/target_position/seat_action_mode/reward/observation/action/label/target。
+
+- 结论
+  - 风险 1 维持 `major_guards_complete_observing`。
+  - 不为清零 suspicious 继续编码；当前剩余 suspicious 不是“未治理风险”，而是“已分类、需观察的合法复用面”。
+
+- 下一步建议
+  - 推荐方案（最省心）：暂停 `generate_trading_plan_for_date direct callers` 编码，转入下一个单对象治理；若没有新对象，准备提交前再统一刷新扫描 latest。
+  - 备选方案（更强但更复杂）：若用户明确要求读板完全同步，再用 Docker 复跑 `invisible_mainline_scan` latest，并检查是否把 `run_trading_plan_risk_obs` 纳入已护栏分类；这属于读板对齐，不是业务代码风险。
+  - 停止条件：只有新增未归类入口、旧待审分类回潮、或发现任一路径可写正式计划/官方账本/official latest-history-manifest 时，才重新编码。
 
 ### `training_orchestration_review_required` 复核结果（2026-04-27，北京时间）
 

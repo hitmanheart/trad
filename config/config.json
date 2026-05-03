@@ -167,7 +167,6 @@
   },
   "stock_pool_config_path": "config/stock_pool_config.json",
   "stock_selector": {
-    "moe_selection_score_strategy": "weighted_average",
     "lgbm_ranker_enabled": true
   },
   "risk_management": {
@@ -330,13 +329,6 @@
         "tushare",
         "akshare"
       ]
-    },
-    "feature_flags": {
-      "market_env_30min": false,
-      "opportunistic_30min": false,
-      "execution_monitoring_30min": false,
-      "technical_indicators_30min": false,
-      "legacy_15min_support": false
     },
     "fallback_strategies": {
       "market_env_judge": {

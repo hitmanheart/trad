@@ -11,7 +11,7 @@
 - GPU 没有明确提速证据前，不进入正式默认口径。
 - 若训练更快但 `stock_selection_quality / position_sizing_posterior / Team Gate / profit_path_diagnostics` 没改善，不能把“跑得更快”误判成“更会赚钱”。
 
-## 1.1）与 `fix-jiaqiang-1.md` 的边界
+## 1.1）与 `RL_MAINLINE_GUIDE.md` 的边界
 
 - 本文负责什么
   - 只负责 RL 训练外壳的工程加速规范，例如快盘、预热、缓存、报告节流。
@@ -56,7 +56,7 @@
   - 常规长跑 / 高预算 / 语义重建，都优先使用：
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && <正式命令>"`
 
-## 2.3）`fix-jiaqiang-1` 实施期固定读板顺序
+## 2.3）RL 职责迁移阶段固定读板顺序
 
 - 第 1 看
   - `runtime_data/stock_selection_quality_last.json`

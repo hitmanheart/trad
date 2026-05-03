@@ -2896,3 +2896,13 @@ def test_update_recent_success_index_keeps_latest_three_successful_runs(tmp_path
         "selector_quality_repair__demo_4",
         "selector_quality_repair__demo_3",
     ]
+    latest_row = out["rows"][0]
+    assert latest_row["experiment_domain"] == "factor_domain"
+    assert latest_row["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
+    assert latest_row["excluded_features"] == []
+    assert latest_row["effective_scope_delta_traders"] == ["stable"]
+    assert latest_row["paired_control_run_id"] == "pair_demo_5"
+    assert latest_row["paired_control_role"] == "baseline_shared"
+    assert latest_row["manifest_path"] == "runtime_data/stock_selection_lgbm_ranker/demo_5.json"
+    assert latest_row["training_profile_id"] == "profile_demo_5"
+    assert latest_row["stock_selection_quality_history_path"] == "runtime_data/stock_selection_quality_history/demo_5.json"

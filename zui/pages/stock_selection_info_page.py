@@ -218,7 +218,7 @@ class StockSelectionInfoPage(ZBasePage):
         st.caption(
             "说明：base=`config/config.json`；overlay=`runtime_data/stock_selector_registry__*.json`；本页只读展示，不触发写入。"
         )
-        cfg1, cfg2, cfg3 = st.columns(3)
+        cfg1, cfg2 = st.columns(2)
         with cfg1:
             st.metric("env_tag", str(eff_selector_cfg.get("_env_tag") or "global"))
         with cfg2:
@@ -226,12 +226,6 @@ class StockSelectionInfoPage(ZBasePage):
                 "version_id",
                 str(eff_selector_cfg.get("_version_id") or "lgbm_ranker_formal_default"),
             )
-        with cfg3:
-            st.metric(
-                "选股排序策略",
-                str(eff_selector_cfg.get("moe_selection_score_strategy") or "weighted_average"),
-            )
-
         with st.expander("查看 effective_config（JSON）", expanded=False):
             show = dict(eff_selector_cfg)
             show.pop("_env_tag", None)

@@ -430,25 +430,20 @@ def _build_executable_orders_from_signals(
     # - 默认先 shadow（只落盘 diagnostics），避免一上来就改变生产行为
     try:
         from config.unified_config_v2 import get_config_value
-        import os
 
         def _get_cfg(key_path: str, default: Any) -> Any:
-            # Env overrides (verification-friendly; does NOT persist SSOT).
-            # - TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED=off|static_urgency_v1|learned_urgency_v1
-            # - TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED=shadow|enforce
-            # - TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY=0.5
             kp = str(key_path or "").strip()
             if kp == "rebalance_scheduler.mode_requested":
-                v = os.getenv("TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED")
+                v = getattr(cfg, "rebalance_scheduler_mode_requested_override", None)
                 if v is not None and str(v).strip() != "":
                     return str(v).strip()
             if kp == "rebalance_scheduler.apply_mode_requested":
-                v = os.getenv("TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED")
+                v = getattr(cfg, "rebalance_scheduler_apply_mode_requested_override", None)
                 if v is not None and str(v).strip() != "":
                     return str(v).strip()
             if kp == "rebalance_scheduler.max_trade_fraction_per_day":
-                v = os.getenv("TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY")
-                if v is not None and str(v).strip() != "":
+                v = getattr(cfg, "rebalance_scheduler_max_trade_fraction_per_day_override", None)
+                if v is not None:
                     return float(v)
 
             v = get_config_value(key_path, None)
@@ -828,7 +823,7 @@ def _build_executable_orders_from_signals(
                     orig_qty = int(qty)
                     qty = float(max_qty)
                     try:
-                        setattr(req, "quantity", int(max_qty))
+                        req.quantity = int(max_qty)
                     except Exception:
                         pass
                     diag["buy_qty_adjusted_count"] = int(diag.get("buy_qty_adjusted_count") or 0) + 1

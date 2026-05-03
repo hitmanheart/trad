@@ -2,8 +2,8 @@
 文件路径：tests/unit/test_fix_jiaqiang_1_execution_cards.py
 文件名：test_fix_jiaqiang_1_execution_cards.py
 文件职责：
-- 回归保护：`fix-jiaqiang-1.md` 只保留当前有效状态、关键边界和后续开发入口；
-- 防止后续把已压缩的施工流水、旧 fallback 或旧阶段口径重新写回主文档。
+- 回归保护：`docs/architecture/RL_MAINLINE_GUIDE.md` 承接 RL 职责迁移当前有效状态、关键边界和后续开发入口；
+- 防止后续把已压缩的施工流水、旧 fallback 或旧阶段口径重新写回主文档或根目录专项文档。
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 
 def _doc() -> str:
     root = Path(__file__).resolve().parents[2]
-    return (root / "fix-jiaqiang-1.md").read_text(encoding="utf-8")
+    return (root / "docs" / "architecture" / "RL_MAINLINE_GUIDE.md").read_text(encoding="utf-8")
 
 
 def test_fix_jiaqiang_doc_keeps_single_current_read_entry() -> None:

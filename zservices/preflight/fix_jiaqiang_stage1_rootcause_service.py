@@ -2,7 +2,7 @@
 文件路径：zservices/preflight/fix_jiaqiang_stage1_rootcause_service.py
 文件名：fix_jiaqiang_stage1_rootcause_service.py
 文件职责：
-- 读取 fix-jiaqiang-1 阶段 1 所需的正式只读证据；
+- 读取 RL 职责迁移阶段 1 所需的正式只读证据；
 - 生成“现有机制边界 + 根因前置复核 + 阶段 2 分流建议”的统一只读报告；
 - 不重算第二套收益，不改正式 latest，不触发训练或 adopt。
 """
@@ -1335,7 +1335,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             "stock_selector_quality_repair_last": (input_root / "stock_selector_quality_repair_last.json").as_posix() if selector_repair else None,
             "latest_signal_homogeneity_plan": latest_plan_path or None,
             "status_checklist_doc": "docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md",
-            "fix_plan_doc": "fix-jiaqiang-1.md",
+            "fix_plan_doc": "docs/architecture/RL_MAINLINE_GUIDE.md",
         },
     }
 

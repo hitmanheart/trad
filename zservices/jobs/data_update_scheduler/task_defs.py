@@ -6,6 +6,12 @@ from enum import Enum
 
 from share.types.business.data_types import DataUpdateTaskType
 
+RESEARCH_IOFAST_TASK_METADATA: dict[str, str] = {
+    "execution_lane": "research_iofast",
+    "preferred_container": "scheduler_iofast",
+    "resource_class": "heavy_research",
+}
+
 
 class TaskPriority(Enum):
     """任务优先级枚举"""
@@ -124,31 +130,37 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "data_type": "governance",
         "use_full_market": False,
         "description": "Team Gate 长窗 apply/off 对照证据生成（sandbox-only, facts-only）",
+        **RESEARCH_IOFAST_TASK_METADATA,
     },
     DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE: {
         "data_type": "governance",
         "use_full_market": False,
         "description": "PositionSizing 模式离线对照证据生成（facts-only）",
+        **RESEARCH_IOFAST_TASK_METADATA,
     },
     DataUpdateTaskType.MAX_POSITION_SIZE_OFFLINE_COMPARE: {
         "data_type": "governance",
         "use_full_market": False,
         "description": "单票仓位上限多档离线对照证据生成（facts-only）",
+        **RESEARCH_IOFAST_TASK_METADATA,
     },
     DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE: {
         "data_type": "governance",
         "use_full_market": False,
         "description": "ExitPolicy 离线对照证据生成（facts-only）",
+        **RESEARCH_IOFAST_TASK_METADATA,
     },
     DataUpdateTaskType.PHASE0_OFFLINE_COMPARE: {
         "data_type": "governance",
         "use_full_market": False,
         "description": "Phase0 离线对照证据生成（facts-only）",
+        **RESEARCH_IOFAST_TASK_METADATA,
     },
     DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH: {
         "data_type": "governance",
         "use_full_market": False,
         "description": "TradingPolicy 调参批量证据生成（facts-only）",
+        **RESEARCH_IOFAST_TASK_METADATA,
     },
     # 周评审一键治理产物：汇总 MarketEnv 校准策略 + Walk-forward 治理统计 + TradingPolicy tuning（facts-only）
     DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW: {
@@ -180,6 +192,7 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
 
 __all__ = [
     "DataUpdateTaskType",
+    "RESEARCH_IOFAST_TASK_METADATA",
     "TaskPriority",
     "_DEFAULT_TASK_PARAMS",
     "_TASK_TYPE_PARAMS",

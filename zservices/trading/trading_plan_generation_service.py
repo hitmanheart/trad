@@ -103,6 +103,17 @@ class TradingPlanGenerationConfig:
     commission: float | None = None
     slippage: float | None = None
     cost_model_id: str = "cn_a_stock_v0"
+    # Explicit research/compare overrides. These are intentionally not loaded
+    # from config SSOT; callers must opt in per invocation.
+    position_sizing_mode_requested_override: str | None = None
+    position_sizing_apply_mode_requested_override: str | None = None
+    rebalance_scheduler_mode_requested_override: str | None = None
+    rebalance_scheduler_apply_mode_requested_override: str | None = None
+    rebalance_scheduler_max_trade_fraction_per_day_override: float | None = None
+    exit_policy_apply_mode_requested_override: str | None = None
+    exit_policy_horizon_days_override: int | None = None
+    exit_policy_require_ack_override: bool | None = None
+    exit_policy_calibration_path_override: str | None = None
 
     def transaction_cost_rate(self) -> float:
         """Trading-plan combined cost rate (facts only; does not change semantics)."""

@@ -245,6 +245,7 @@ def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior
     assert get_cfg2_variants == []
     assert len(unified_variants) == 1
 
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_generate
 
     def _fake_get_config_value(key_path: str, default: Any = None) -> Any:
@@ -252,6 +253,9 @@ def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior
             "position_sizing.mode_requested": "direct_position_mode",
             "trading_plan_generation.position_sizing.mode_requested": "prefixed_position_mode",
             "trading_plan_generation.position_sizing.apply_mode_requested": "prefixed_position_apply",
+            "rebalance_scheduler.mode_requested": "direct_rebalance_mode",
+            "trading_plan_generation.rebalance_scheduler.apply_mode_requested": "prefixed_rebalance_apply",
+            "trading_plan_generation.rebalance_scheduler.max_trade_fraction_per_day": 0.25,
             "exit_policy.apply_mode_requested": "direct_exit_mode",
             "trading_plan_generation.exit_policy.apply_mode_requested": "prefixed_exit_mode",
             "trading_plan_generation.exit_policy.horizon_days": 21,
@@ -261,30 +265,34 @@ def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior
     monkeypatch.setattr("config.unified_config_v2.get_config_value", _fake_get_config_value)
     func = trading_plan_generation_service_generate._get_runtime_trading_plan_generation_config
 
-    monkeypatch.setenv("TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED", "auto")
-    monkeypatch.setenv("TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED", "shadow")
-    assert func("position_sizing.mode_requested", "off") == "auto"
-    assert func("position_sizing.apply_mode_requested", "enforce") == "shadow"
+    explicit_cfg = TradingPlanGenerationConfig(
+        position_sizing_mode_requested_override="auto",
+        position_sizing_apply_mode_requested_override="shadow",
+        rebalance_scheduler_mode_requested_override="static_urgency_v1",
+        rebalance_scheduler_apply_mode_requested_override="enforce",
+        rebalance_scheduler_max_trade_fraction_per_day_override=0.4,
+        exit_policy_apply_mode_requested_override="enforce",
+        exit_policy_horizon_days_override=13,
+        exit_policy_require_ack_override=False,
+        exit_policy_calibration_path_override="runtime_data/custom_exit_policy.json",
+    )
+    assert func("position_sizing.mode_requested", "off", explicit_cfg) == "auto"
+    assert func("position_sizing.apply_mode_requested", "enforce", explicit_cfg) == "shadow"
+    assert func("rebalance_scheduler.mode_requested", "off", explicit_cfg) == "static_urgency_v1"
+    assert func("rebalance_scheduler.apply_mode_requested", "shadow", explicit_cfg) == "enforce"
+    assert func("rebalance_scheduler.max_trade_fraction_per_day", 0.5, explicit_cfg) == 0.4
+    assert func("exit_policy.apply_mode_requested", "shadow", explicit_cfg) == "enforce"
+    assert func("exit_policy.horizon_days", 5, explicit_cfg) == 13
+    assert func("exit_policy.require_ack", True, explicit_cfg) is False
+    assert func("exit_policy.calibration_path", None, explicit_cfg) == "runtime_data/custom_exit_policy.json"
 
-    monkeypatch.delenv("TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED", raising=False)
-    monkeypatch.delenv("TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED", raising=False)
     assert func("position_sizing.mode_requested", "off") == "direct_position_mode"
     assert func("position_sizing.apply_mode_requested", "enforce") == "prefixed_position_apply"
+    assert func("rebalance_scheduler.mode_requested", "off") == "direct_rebalance_mode"
+    assert func("rebalance_scheduler.apply_mode_requested", "shadow") == "prefixed_rebalance_apply"
+    assert func("rebalance_scheduler.max_trade_fraction_per_day", 0.5) == 0.25
     assert func("position_sizing.unknown", "fallback") == "fallback"
 
-    monkeypatch.setenv("TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED", "enforce")
-    monkeypatch.setenv("TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS", "13")
-    monkeypatch.setenv("TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK", "0")
-    monkeypatch.setenv("TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH", "runtime_data/custom_exit_policy.json")
-    assert func("exit_policy.apply_mode_requested", "shadow") == "enforce"
-    assert func("exit_policy.horizon_days", 5) == 13
-    assert func("exit_policy.require_ack", True) is False
-    assert func("exit_policy.calibration_path", None) == "runtime_data/custom_exit_policy.json"
-
-    monkeypatch.delenv("TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED", raising=False)
-    monkeypatch.delenv("TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS", raising=False)
-    monkeypatch.delenv("TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK", raising=False)
-    monkeypatch.delenv("TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH", raising=False)
     assert func("exit_policy.apply_mode_requested", "shadow") == "direct_exit_mode"
     assert func("exit_policy.horizon_days", 5) == 21
     assert func("exit_policy.unknown", "fallback") == "fallback"

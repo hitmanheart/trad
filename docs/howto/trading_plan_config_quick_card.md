@@ -39,7 +39,7 @@
 ## 3）固定顺序
 
 - **先看职责边界**
-  - `fix-jiaqiang-1.md`
+  - `docs/architecture/RL_MAINLINE_GUIDE.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`
 - **先改文档**
   - `docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
@@ -62,7 +62,7 @@
 - **先看总规则**
   - `docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
 - **再看职责边界**
-  - `fix-jiaqiang-1.md`
+  - `docs/architecture/RL_MAINLINE_GUIDE.md`
   - 人话：先确认这事到底该不该归交易计划层，再决定要不要加参数
 - **再看完整清单**
   - `docs/howto/trading_plan_config_change_checklist.md`

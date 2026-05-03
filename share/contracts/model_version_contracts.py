@@ -390,7 +390,7 @@ def get_model_version_registry() -> dict[str, Any]:
                 "DESIGN.md",
                 "docs/architecture/PROJECT_CONTRACTS.md",
                 "docs/architecture/MODEL_VERSION_REGISTRY.md",
-                "fix-jiaqiang-1.md",
+                "docs/architecture/RL_MAINLINE_GUIDE.md",
                 "share/contracts/model_version_contracts.py",
                 "zservices/training/held_action_shadow_shared.py",
                 "zservices/training/held_action_shadow_training_service.py",

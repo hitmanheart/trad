@@ -479,33 +479,19 @@ def _run_one(
     # Generate plan files for each day.
     cfg = plan_cfg
 
-    def _set_env_for(*, mode: str) -> None:
-        # Keep compare deterministic: clear related envs first.
-        for k in [
-            "TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED",
-            "TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED",
-            "TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED",
-            "TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED",
-            "TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED",
-            "TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY",
-        ]:
-            if k in os.environ:
-                os.environ.pop(k, None)
-
-        # Isolate: always disable ExitPolicy here (it has a dedicated compare tool).
-        os.environ["TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED"] = "off"
-
-        # Keep scheduler fixed (真实链路默认启用；不在这里把变量引入“隐藏变化”).
-        os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED"] = "static_urgency_v1"
-        os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED"] = "enforce"
-        os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY"] = str(max_frac)
-
-        os.environ["TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED"] = str(mode)
-        os.environ["TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED"] = str(apply_mode)
-
     def _gen_one_root(*, plan_root: Path, mode: str, days_to_build: list[str]) -> None:
         plan_root.mkdir(parents=True, exist_ok=True)
-        _set_env_for(mode=mode)
+        cfg_for_mode = TradingPlanGenerationConfig(
+            **{
+                **cfg.__dict__,
+                "position_sizing_mode_requested_override": str(mode),
+                "position_sizing_apply_mode_requested_override": str(apply_mode),
+                "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
+                "rebalance_scheduler_apply_mode_requested_override": "enforce",
+                "rebalance_scheduler_max_trade_fraction_per_day_override": float(max_frac),
+                "exit_policy_apply_mode_requested_override": "off",
+            }
+        )
         for d in days_to_build:
             out_dir = plan_root / str(d)
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -534,7 +520,7 @@ def _run_one(
                 account_config={},
                 output_dir=str(out_dir).replace("\\", "/"),
                 plan_inputs=plan_inputs,
-                config=cfg,
+                config=cfg_for_mode,
                 prefer_governed_output=False,
             )
 
@@ -799,28 +785,19 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 local_market_data_max_behind_symbols=10
             )
 
-            def _set_env_for(*, mode: str) -> None:
-                for k in [
-                    "TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED",
-                    "TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED",
-                    "TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED",
-                    "TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED",
-                    "TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED",
-                    "TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY",
-                ]:
-                    if k in os.environ:
-                        os.environ.pop(k, None)
-
-                os.environ["TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED"] = "off"
-                os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED"] = "static_urgency_v1"
-                os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED"] = "enforce"
-                os.environ["TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY"] = str(max_frac)
-                os.environ["TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED"] = str(mode)
-                os.environ["TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED"] = str(apply_mode)
-
             def _gen_all_days(*, plan_root: Path, mode: str) -> None:
                 plan_root.mkdir(parents=True, exist_ok=True)
-                _set_env_for(mode=mode)
+                cfg_for_mode = TradingPlanGenerationConfig(
+                    **{
+                        **cfg.__dict__,
+                        "position_sizing_mode_requested_override": str(mode),
+                        "position_sizing_apply_mode_requested_override": str(apply_mode),
+                        "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
+                        "rebalance_scheduler_apply_mode_requested_override": "enforce",
+                        "rebalance_scheduler_max_trade_fraction_per_day_override": float(max_frac),
+                        "exit_policy_apply_mode_requested_override": "off",
+                    }
+                )
                 for d in all_days or []:
                     out_dir = plan_root / str(d)
                     out_dir.mkdir(parents=True, exist_ok=True)
@@ -848,7 +825,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                         account_config={},
                         output_dir=str(out_dir).replace("\\", "/"),
                         plan_inputs=plan_inputs,
-                        config=cfg,
+                        config=cfg_for_mode,
                         prefer_governed_output=False,
                     )
 

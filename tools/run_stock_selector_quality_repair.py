@@ -723,6 +723,11 @@ def _build_recent_success_index_entry(report: dict[str, Any] | None) -> dict[str
         return None
     inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
     experiment_accounting = payload.get("experiment_accounting") if isinstance(payload.get("experiment_accounting"), dict) else {}
+    feature_delta_summary = (
+        experiment_accounting.get("feature_delta_summary")
+        if isinstance(experiment_accounting.get("feature_delta_summary"), dict)
+        else {}
+    )
     return {
         "run_id": str(payload.get("run_id") or "").strip(),
         "generated_at": str(payload.get("generated_at") or "").strip(),
@@ -734,11 +739,9 @@ def _build_recent_success_index_entry(report: dict[str, Any] | None) -> dict[str
         "shared_label_domain_experiment": str(experiment_accounting.get("shared_label_domain_experiment") or "").strip(),
         "trader_label_domain_experiment": str(experiment_accounting.get("trader_label_domain_experiment") or "").strip(),
         "feature_scope_experiment": str(experiment_accounting.get("feature_scope_experiment") or "").strip(),
-        "excluded_feature_groups": list((experiment_accounting.get("feature_delta_summary") or {}).get("excluded_feature_groups") or []),
-        "excluded_features": list((experiment_accounting.get("feature_delta_summary") or {}).get("excluded_features") or []),
-        "effective_scope_delta_traders": list(
-            (experiment_accounting.get("feature_delta_summary") or {}).get("effective_scope_delta_traders") or []
-        ),
+        "excluded_feature_groups": list(feature_delta_summary.get("excluded_feature_groups") or []),
+        "excluded_features": list(feature_delta_summary.get("excluded_features") or []),
+        "effective_scope_delta_traders": list(feature_delta_summary.get("effective_scope_delta_traders") or []),
         "paired_control_run_id": str(retrain_result.get("paired_control_run_id") or inputs.get("retrain_paired_control_run_id") or "").strip(),
         "paired_control_role": str(retrain_result.get("paired_control_role") or inputs.get("retrain_paired_control_role") or "").strip(),
         "manifest_path": str(retrain_result.get("manifest_path") or "").strip(),

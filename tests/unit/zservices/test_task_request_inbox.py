@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
 from typing import Any
 
 import pytest
@@ -550,6 +549,9 @@ def test_task_request_inbox_accepts_team_gate_long_window_compare(tmp_path: Path
     assert md.get('stop_after_stage') == 'generate_per_trader_plans'
     assert md.get('request_purpose') == 'opportunistic_held_add_c2'
     assert md.get('request_preset') == 'opportunistic_held_add_c2'
+    assert md.get('execution_lane') == 'research_iofast'
+    assert md.get('preferred_container') == 'scheduler_iofast'
+    assert md.get('resource_class') == 'heavy_research'
 
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'accepted'
@@ -592,6 +594,9 @@ def test_task_request_inbox_accepts_position_sizing_mode_offline_compare(tmp_pat
     assert md.get('mode_b') == 'bayes_kelly'
     assert md.get('resume') is True
     assert md.get('continue_on_error') is True
+    assert md.get('execution_lane') == 'research_iofast'
+    assert md.get('preferred_container') == 'scheduler_iofast'
+    assert md.get('resource_class') == 'heavy_research'
 
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'accepted'
@@ -634,6 +639,9 @@ def test_task_request_inbox_accepts_max_position_size_offline_compare(tmp_path: 
     assert md.get('position_sizing_mode_requested') == 'auto'
     assert md.get('resume') is True
     assert md.get('continue_on_error') is True
+    assert md.get('execution_lane') == 'research_iofast'
+    assert md.get('preferred_container') == 'scheduler_iofast'
+    assert md.get('resource_class') == 'heavy_research'
 
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'accepted'
@@ -802,6 +810,9 @@ def test_task_request_inbox_accepts_exit_policy_offline_compare(tmp_path: Path, 
     assert md.get('exit_policy_horizon_days') == 5
     assert md.get('resume') is True
     assert md.get('continue_on_error') is True
+    assert md.get('execution_lane') == 'research_iofast'
+    assert md.get('preferred_container') == 'scheduler_iofast'
+    assert md.get('resource_class') == 'heavy_research'
 
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'accepted'
@@ -837,6 +848,9 @@ def test_task_request_inbox_accepts_phase0_offline_compare(tmp_path: Path, monke
     assert md.get('window_end') == '2026-03-06'
     assert md.get('eval_horizon_trading_days') == 60
     assert md.get('max_trade_fraction_per_day') == 0.5
+    assert md.get('execution_lane') == 'research_iofast'
+    assert md.get('preferred_container') == 'scheduler_iofast'
+    assert md.get('resource_class') == 'heavy_research'
 
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'accepted'
@@ -874,6 +888,9 @@ def test_task_request_inbox_accepts_trading_policy_tuning_batch(tmp_path: Path, 
     assert md.get('horizon_trading_days') == 60
     assert md.get('resume') is True
     assert md.get('continue_on_error') is True
+    assert md.get('execution_lane') == 'research_iofast'
+    assert md.get('preferred_container') == 'scheduler_iofast'
+    assert md.get('resource_class') == 'heavy_research'
 
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'accepted'

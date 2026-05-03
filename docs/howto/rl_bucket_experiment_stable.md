@@ -18,7 +18,7 @@
   - 这是研究 / 对照入口，不是当前正式默认训练方案说明书。
 - 当前边界
   - 它只回答“stable 桶位实验值不值得继续做”。
-  - 它不替代 `README.md`、`RL_MAINLINE_GUIDE.md`、`fix-jiaqiang-1.md`。
+  - 它不替代 `README.md`、`RL_MAINLINE_GUIDE.md`、`PROJECT_CONTRACTS.md`。
   - 它不能单独证明“RL 这层就应该继续扩责”，更不能替代上游选股和中游仓位证据的判断。
 - 固定读板顺序
   - 先看 `runtime_data/stock_selection_quality_last.json`

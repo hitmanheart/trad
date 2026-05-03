@@ -77,7 +77,7 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
         lambda **_kwargs: {
             "_env_tag": "global",
             "_version_id": "lgbm_ranker_formal_v6",
-            "moe_selection_score_strategy": "weighted_average",
+            "lgbm_ranker_enabled": True,
         },
         raising=True,
     )
@@ -140,9 +140,8 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
     assert metric_map["风格影子版本"] == "supervised_shadow::lgbm_ranker_formal_v6"
     assert metric_map["风格影子标签版"] == "style_fit_shadow_label_trader_aligned_v1"
     assert metric_map["env_tag"] == "global"
-    assert metric_map["选股排序策略"] == "weighted_average"
     assert fake_st.dataframes
-    assert fake_st.json_payloads[0]["moe_selection_score_strategy"] == "weighted_average"
+    assert fake_st.json_payloads[0]["lgbm_ranker_enabled"] is True
     assert any("refreshed_at" in item for item in fake_st.captions)
     assert any("style_fit_shadow_report" in item for item in fake_st.captions)
     assert any("监督学习影子证据" in item for item in fake_st.captions)

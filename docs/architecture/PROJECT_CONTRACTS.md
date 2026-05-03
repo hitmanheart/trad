@@ -145,7 +145,7 @@
   - 稳定禁止事项：不得静默 adopt、不得回灌 RL、不得绕过真钱仓位/订单/Team Gate/H3 主裁决门禁。
 
 - 应迁移或压缩的内容
-  - 运行时 latest 数字、窗口数、样本数、单次 compare 收益/回撤/交易次数：迁到 `fix-jiaqiang-1.md` 当前状态、runtime JSON、正式 review/brief 读板或专门实验账本。
+  - 运行时 latest 数字、窗口数、样本数、单次 compare 收益/回撤/交易次数：迁到 runtime JSON、正式 review/brief 读板或专门实验账本；RL 职责迁移当前状态看 `docs/architecture/RL_MAINLINE_GUIDE.md` 的 `RL 职责迁移当前唯一读法`。
   - 阶段完成流水：本文件只保留长期有效完成卡读法；细节进度放到当前阶段文档。
   - 被证伪假设、完整实验结果、历史权重草案：放到对应实验账本或机器矩阵，不在本文件继续扩写。
 
@@ -154,7 +154,7 @@
   - 删除前必须能说明：谁不再生产、谁不再消费、删除后哪个正式入口仍能回答同一问题。
 
 - 人话
-  - 本文件回答“规则是什么”；`fix-jiaqiang-1.md` 和 runtime 读板回答“今天跑到哪、数字是多少”。不得把一次运行结果写成长久规则，也不得把长期规则降级成一次运行意见。
+  - 本文件回答“规则是什么”；`RL_MAINLINE_GUIDE.md` 回答“RL 主线和职责迁移当前怎么读”；runtime 读板回答“今天跑到哪、数字是多少”。不得把一次运行结果写成长久规则，也不得把长期规则降级成一次运行意见。
 
 - 正式/研究边界
   - 历史数据可以替代自然时间等待，但不能替代正式发布边界。
@@ -619,7 +619,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 边界：回放模拟历史持仓必须使用独立沙盒账户快照，禁止污染正式账户和正式交易历史。
     - 当前代码已落地的最小实现（2026-04-20，北京时间）：
       - 稳定入口：训练 CLI `tools/diagnostics/train_held_action_shadow_supervised.py`、formal_candidate 证据 CLI `tools/diagnostics/build_held_action_formal_candidate_evidence.py`、训练服务 `zservices/training/held_action_shadow_training_service.py`、formal_candidate 证据服务 `zservices/preflight/held_action_formal_candidate_evidence_service.py`、共享特征/标签/标定 `zservices/training/held_action_shadow_shared.py`、读板服务 `zservices/preflight/held_action_score_report_service.py`。
-      - 当前动态状态、最新 artifact、某次 research 数字和 `stable_exit_protection_semantics_v1` 细节以 `fix-jiaqiang-1.md`、正式 runtime 读板和对应 research 输出为准；本文件只保留稳定入口与边界。
+      - 当前动态状态、最新 artifact、某次 research 数字和 `stable_exit_protection_semantics_v1` 细节以正式 runtime 读板和对应 research 输出为准；RL 职责迁移边界以 `RL_MAINLINE_GUIDE.md` 为准；本文件只保留稳定入口与边界。
       - 研究版 held shadow 特征/标签修法只属于第 2 层 `research-only` 训练/读板能力；禁止直接包装成正式 latest、正式 bridge 或第 5 层 held 主裁决迁移。
       - 边界：该能力已落地最小实现，但仍只属于解释层和同方向辅助层；最新 artifact 与研究样本数不在长期契约中固化。
       - 当前最小验证命令必须走 Docker：
@@ -1277,7 +1277,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - Step C 与五层职责迁移的关系（防误读）：
         - Step C 只负责“RL 输入可见性 / 回灌边界 / 字段瘦身”这一条子路径，不等于完整 RL 减负。
         - `apply_path=readonly_or_zero_behavior` 只代表输入瘦身或旧解释字段退场可推进，不代表 RL 职责已经完成迁移。
-        - 真正的职责迁移必须另看 `apply_path=bounded_responsibility_transfer` 和 `fix-jiaqiang-1.md` 的五层职责矩阵。
+        - 真正的职责迁移必须另看 `apply_path=bounded_responsibility_transfer` 和 `RL_MAINLINE_GUIDE.md` 的五层职责矩阵。
         - 减负顺序必须是“职责先被非 RL 模块稳定承接，再减少 RL 输入、输出或默认职责”；禁止只清理输入字段却继续让 RL 背同一职责，再包装成真实减负。
         - 人话：少喂一个字段是清理输入；让上游候选池、`style_fit`、`held_action_score`、posterior、Team Gate 真正接走职责，才叫减轻 RL 的工作。
       - 当前固定语义：
@@ -1850,9 +1850,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 - 历史选股排序兼容参数（职责边界，强约束）
   - 历史协调组件只负责“单标的决策融合”（门控+专家→动作/置信度/收益/风险），不提供选股 API（避免脑裂）。
   - “从候选股票里选 TopK”的排序策略属于 `StockSelector`（选股层）的职责：
-    - 配置入口：`config/config.json -> stock_selector.moe_selection_score_strategy`（历史兼容键名，可被 runtime registry 覆盖）
-    - 允许值：`weighted_average`（默认）/ `max_confidence` / `majority_vote`
-    - 约束：策略仅影响“排序分数/TopK”，不得引入任何假数据字段；缺失数据必须丢弃/降级并在 diagnostics/facts-only 中显式暴露。
+    - 历史键 `config/config.json -> stock_selector.moe_selection_score_strategy` 已退役删除；不得恢复为正式配置或 UI 展示开关。
+    - 当前正式选股排序入口以 LGBM Ranker / selector registry 的有效配置为准；若未来需要新排序策略，必须先进入 selector registry 或对应模型/契约证据链，不得复用 MoE 历史键名。
+    - 约束：排序策略仅影响“排序分数/TopK”，不得引入任何假数据字段；缺失数据必须丢弃/降级并在 diagnostics/facts-only 中显式暴露。
 
 - 约束（必须）
   - StockSelector 的基本面筛选不得硬依赖“财报成长/健康”等字段，除非该口径已落盘为本地 SSOT 并可离线读取。

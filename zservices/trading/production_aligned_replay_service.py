@@ -1085,7 +1085,11 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                         horizons=list(horizons),
                         retention_days=int(request.retention_days),
                         write=bool(request.write_reports),
-                        write_last=bool(request.write_last and window_end == latest_write_day),
+                        write_last=bool(
+                            request.write_last
+                            and window_end == latest_write_day
+                            and runtime_channel == DEFAULT_RUNTIME_CHANNEL
+                        ),
                         write_history=bool(request.write_history),
                         cleanup_history=bool(request.cleanup_history),
                         evidence_mode="production_aligned_replay",
@@ -1130,7 +1134,15 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             if any(str(item.get("status") or "").lower() == "error" for item in replay_items):
                 out["status"] = "partial_error"
             if request.refresh_derived and request.write_reports:
-                out["results"]["derived_refresh"] = _refresh_derived_reports()
+                if runtime_channel == DEFAULT_RUNTIME_CHANNEL:
+                    out["results"]["derived_refresh"] = _refresh_derived_reports()
+                else:
+                    out["results"]["derived_refresh"] = {
+                        "status": "skipped",
+                        "reason": "research_runtime_channel_cannot_refresh_official_derived_reports",
+                        "runtime_channel": runtime_channel,
+                        "facts_only": True,
+                    }
 
         out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
         _write_report_artifacts(report=out, request=request)

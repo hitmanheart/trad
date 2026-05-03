@@ -2,7 +2,7 @@
 """
 文件路径：tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py
 文件名：build_fix_jiaqiang_stage1_rootcause_review.py
-文件职责：生成 fix-jiaqiang-1 阶段 1 根因前置复核只读报告。
+文件职责：生成 RL 职责迁移阶段 1 根因前置复核只读报告。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from zservices.preflight.fix_jiaqiang_stage1_rootcause_service import (
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="生成 fix-jiaqiang-1 阶段 1 根因前置复核只读报告")
+    parser = argparse.ArgumentParser(description="生成 RL 职责迁移阶段 1 根因前置复核只读报告")
     parser.add_argument("--input-root", default=str(DEFAULT_INPUT_ROOT), help="输入根目录（默认：runtime_data）")
     parser.add_argument("--output-root", default=str(DEFAULT_OUTPUT_ROOT), help="输出根目录（默认：runtime_data）")
     parser.add_argument("--reports-root", default=str(DEFAULT_REPORTS_ROOT), help="trader plans 根目录（默认：reports/trader_plans）")

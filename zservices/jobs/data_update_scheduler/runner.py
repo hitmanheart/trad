@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import datetime
+import os
 import threading
 
 from share.tasks.task_scheduler import TaskContext
 from zinfra.base.audit import generate_trace_id
-from zservices.preflight.data_update_scheduler_preflight import run_data_update_task_preflight
 from zservices.governance.alerting.alert_ssot import write_alert_fact
+from zservices.preflight.data_update_scheduler_preflight import run_data_update_task_preflight
 
 
 def get_runnable_tasks(scheduler) -> list:
@@ -17,12 +18,57 @@ def get_runnable_tasks(scheduler) -> list:
         queue = scheduler.task_queues[priority]
         while queue and len(runnable_tasks) < scheduler.config.max_concurrent_tasks:
             task = queue.popleft()
+            if _should_skip_task_for_execution_lane(scheduler, task):
+                queue.append(task)
+                break
             if _are_dependencies_met(scheduler, task):
                 runnable_tasks.append(task)
             else:
                 queue.append(task)
                 break
     return runnable_tasks
+
+
+def _current_execution_lane() -> str:
+    return str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "formal").strip() or "formal"
+
+
+def _should_skip_task_for_execution_lane(scheduler, task) -> bool:
+    metadata = getattr(task, "metadata", None) or {}
+    if not isinstance(metadata, dict):
+        return False
+
+    required_lane = str(metadata.get("execution_lane") or "").strip()
+    if not required_lane:
+        return False
+
+    current_lane = _current_execution_lane()
+    if current_lane == required_lane:
+        return False
+
+    metadata["lane_guard_status"] = "deferred"
+    metadata["lane_guard_reason"] = "execution_lane_mismatch"
+    metadata["lane_guard_required"] = required_lane
+    metadata["lane_guard_current"] = current_lane
+    metadata["lane_guard_preferred_container"] = str(
+        metadata.get("preferred_container") or ""
+    ).strip()
+    metadata["lane_guard_checked_at"] = datetime.datetime.now(
+        datetime.timezone.utc
+    ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    try:
+        scheduler._persist_task_history(task)
+    except Exception:
+        pass
+    scheduler.logger.info(
+        "任务因 execution_lane 不匹配而延后: %s (%s), required=%s current=%s preferred=%s",
+        getattr(task, "task_id", ""),
+        getattr(task, "task_type", ""),
+        required_lane,
+        current_lane,
+        metadata.get("lane_guard_preferred_container") or "",
+    )
+    return True
 
 
 def start_task_execution(scheduler, task) -> None:
@@ -189,4 +235,5 @@ __all__ = [
     "start_task_execution",
     "execute_task",
     "enqueue_task",
+    "_should_skip_task_for_execution_lane",
 ]

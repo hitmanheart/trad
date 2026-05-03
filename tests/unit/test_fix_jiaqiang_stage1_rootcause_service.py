@@ -2,7 +2,7 @@
 文件路径：tests/unit/test_fix_jiaqiang_stage1_rootcause_service.py
 文件名：test_fix_jiaqiang_stage1_rootcause_service.py
 文件职责：
-- 回归保护：fix-jiaqiang-1 阶段 1 根因复核报告必须保持只读；
+- 回归保护：RL 职责迁移阶段 1 根因复核报告必须保持只读；
 - 锁住阶段 2 分流输出、历史落盘与边界引用。
 """
 

@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from pathlib import Path
@@ -44,31 +43,47 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _get_runtime_trading_plan_generation_config(key_path: str, default: Any) -> Any:
-    # Env overrides stay verification-friendly and do not persist SSOT.
+def _get_runtime_trading_plan_generation_config(
+    key_path: str,
+    default: Any,
+    cfg: TradingPlanGenerationConfig | None = None,
+) -> Any:
+    # Explicit invocation overrides stay verification-friendly and do not persist SSOT.
     kp = str(key_path or "").strip()
     if kp == "position_sizing.mode_requested":
-        v = os.getenv("TRADING_PLAN_POSITION_SIZING_MODE_REQUESTED")
+        v = getattr(cfg, "position_sizing_mode_requested_override", None)
         if v is not None and str(v).strip() != "":
             return str(v).strip()
     if kp == "position_sizing.apply_mode_requested":
-        v = os.getenv("TRADING_PLAN_POSITION_SIZING_APPLY_MODE_REQUESTED")
+        v = getattr(cfg, "position_sizing_apply_mode_requested_override", None)
         if v is not None and str(v).strip() != "":
             return str(v).strip()
+    if kp == "rebalance_scheduler.mode_requested":
+        v = getattr(cfg, "rebalance_scheduler_mode_requested_override", None)
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+    if kp == "rebalance_scheduler.apply_mode_requested":
+        v = getattr(cfg, "rebalance_scheduler_apply_mode_requested_override", None)
+        if v is not None and str(v).strip() != "":
+            return str(v).strip()
+    if kp == "rebalance_scheduler.max_trade_fraction_per_day":
+        v = getattr(cfg, "rebalance_scheduler_max_trade_fraction_per_day_override", None)
+        if v is not None:
+            return float(v)
     if kp == "exit_policy.apply_mode_requested":
-        v = os.getenv("TRADING_PLAN_EXIT_POLICY_APPLY_MODE_REQUESTED")
+        v = getattr(cfg, "exit_policy_apply_mode_requested_override", None)
         if v is not None and str(v).strip() != "":
             return str(v).strip()
     if kp == "exit_policy.horizon_days":
-        v = os.getenv("TRADING_PLAN_EXIT_POLICY_HORIZON_DAYS")
-        if v is not None and str(v).strip() != "":
+        v = getattr(cfg, "exit_policy_horizon_days_override", None)
+        if v is not None:
             return int(v)
     if kp == "exit_policy.require_ack":
-        v = os.getenv("TRADING_PLAN_EXIT_POLICY_REQUIRE_ACK")
-        if v is not None and str(v).strip() != "":
-            return bool(int(str(v)))
+        v = getattr(cfg, "exit_policy_require_ack_override", None)
+        if v is not None:
+            return bool(v)
     if kp == "exit_policy.calibration_path":
-        v = os.getenv("TRADING_PLAN_EXIT_POLICY_CALIBRATION_PATH")
+        v = getattr(cfg, "exit_policy_calibration_path_override", None)
         if v is not None and str(v).strip() != "":
             return str(v).strip()
 
@@ -2295,13 +2310,13 @@ def generate_trading_plan_for_date(
                     try:
                         ps_mode_req = str(
                             _get_runtime_trading_plan_generation_config(
-                                "position_sizing.mode_requested", "kelly_cap_only"
+                                "position_sizing.mode_requested", "kelly_cap_only", cfg_effective
                             )
                             or ""
                         ).strip()
                         ps_apply_req = str(
                             _get_runtime_trading_plan_generation_config(
-                                "position_sizing.apply_mode_requested", "enforce"
+                                "position_sizing.apply_mode_requested", "enforce", cfg_effective
                             )
                             or ""
                         ).strip()
@@ -2368,18 +2383,23 @@ def generate_trading_plan_for_date(
                         try:
                             ep_apply_req = str(
                                 _get_runtime_trading_plan_generation_config(
-                                    "exit_policy.apply_mode_requested", "enforce"
+                                    "exit_policy.apply_mode_requested", "enforce", cfg_effective
                                 )
                                 or ""
                             ).strip()
                             ep_horizon = int(
-                                _get_runtime_trading_plan_generation_config("exit_policy.horizon_days", 5) or 5
+                                _get_runtime_trading_plan_generation_config(
+                                    "exit_policy.horizon_days", 5, cfg_effective
+                                )
+                                or 5
                             )
                             ep_require_ack = bool(
-                                _get_runtime_trading_plan_generation_config("exit_policy.require_ack", True)
+                                _get_runtime_trading_plan_generation_config(
+                                    "exit_policy.require_ack", True, cfg_effective
+                                )
                             )
                             ep_calib_path = _get_runtime_trading_plan_generation_config(
-                                "exit_policy.calibration_path", None
+                                "exit_policy.calibration_path", None, cfg_effective
                             )
                             ep_calib_path = str(ep_calib_path).strip() if ep_calib_path is not None else ""
                         except Exception:
@@ -2652,13 +2672,13 @@ def generate_trading_plan_for_date(
                         try:
                             ps_mode_req = str(
                                 _get_runtime_trading_plan_generation_config(
-                                    "position_sizing.mode_requested", "kelly_cap_only"
+                                    "position_sizing.mode_requested", "kelly_cap_only", cfg_effective
                                 )
                                 or ""
                             ).strip()
                             ps_apply_req = str(
                                 _get_runtime_trading_plan_generation_config(
-                                    "position_sizing.apply_mode_requested", "enforce"
+                                    "position_sizing.apply_mode_requested", "enforce", cfg_effective
                                 )
                                 or ""
                             ).strip()
@@ -2724,18 +2744,23 @@ def generate_trading_plan_for_date(
                             try:
                                 ep_apply_req = str(
                                     _get_runtime_trading_plan_generation_config(
-                                        "exit_policy.apply_mode_requested", "enforce"
+                                        "exit_policy.apply_mode_requested", "enforce", cfg_effective
                                     )
                                     or ""
                                 ).strip()
                                 ep_horizon = int(
-                                    _get_runtime_trading_plan_generation_config("exit_policy.horizon_days", 5) or 5
+                                    _get_runtime_trading_plan_generation_config(
+                                        "exit_policy.horizon_days", 5, cfg_effective
+                                    )
+                                    or 5
                                 )
                                 ep_require_ack = bool(
-                                    _get_runtime_trading_plan_generation_config("exit_policy.require_ack", True)
+                                    _get_runtime_trading_plan_generation_config(
+                                        "exit_policy.require_ack", True, cfg_effective
+                                    )
                                 )
                                 ep_calib_path = _get_runtime_trading_plan_generation_config(
-                                    "exit_policy.calibration_path", None
+                                    "exit_policy.calibration_path", None, cfg_effective
                                 )
                                 ep_calib_path = str(ep_calib_path).strip() if ep_calib_path is not None else ""
                             except Exception:
