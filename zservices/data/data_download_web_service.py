@@ -1042,6 +1042,10 @@ class DataDownloadWebService:
                         )
                         if getattr(getattr(snap, "status", None), "value", None) == "failed":
                             raise RuntimeError(f"index_daily snapshot failed: {getattr(snap, 'error_message', '')}")
+                        self.facade.service.core.convert_date_snapshot_to_symbol_store(
+                            DataType.INDEX_DAILY,
+                            trade_date=trade_date_yyyymmdd,
+                        )
 
                 # IMPORTANT: UnifiedDataDownloadCore returns a DownloadResult object.
                 # Do NOT mark success if the core reports FAILED (even if no exception was thrown).

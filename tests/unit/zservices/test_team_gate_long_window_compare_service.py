@@ -7,6 +7,25 @@ from types import SimpleNamespace
 import pytest
 
 
+def _write_default_plan_with_order(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "signals": [{"symbol": "000001.SZ", "score": 0.8}],
+                "trading_plan": {
+                    "status": "ok",
+                    "orders": [{"symbol": "000001.SZ", "side": "buy", "target_position": 0.1}],
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
 def test_team_gate_long_window_compare_service_no_longer_imports_moe_weekly_compare_service() -> None:
     src = Path("zservices/trading/team_gate_long_window_compare_service.py").read_text(encoding="utf-8")
     assert "stock_selection_moe_weekly_compare_service" not in src
@@ -99,11 +118,12 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
         "_generate_offline_eval_and_policy",
         lambda **kwargs: (tmp_path / "offline_eval_last.json", tmp_path / "policy_last.json"),
     )
-    monkeypatch.setattr(
-        m,
-        "_generate_default_plans_for_days",
-        lambda **kwargs: {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}},
-    )
+    def _fake_default_with_order(**kwargs):
+        plan_path = Path(kwargs["plan_root_out"]) / "2026-03-06" / "trading_plan_default.json"
+        _write_default_plan_with_order(plan_path)
+        return {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}}
+
+    monkeypatch.setattr(m, "_generate_default_plans_for_days", _fake_default_with_order)
 
     def _fake_paper(**kwargs):
         out_path = Path(kwargs["out_path"])
@@ -160,6 +180,8 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
     assert payload.get("results", {}).get("apply", {}).get("turnover") == 0.16
     assert payload.get("results", {}).get("apply", {}).get("avg_invested_ratio") == 0.78
     assert payload.get("results", {}).get("apply", {}).get("avg_sum_target_position") == 0.82
+    assert payload.get("results", {}).get("execution_diagnostics", {}).get("stage_timings", {}).get("window_loop_seconds") is not None
+    assert payload.get("results", {}).get("execution_diagnostics", {}).get("total_elapsed_seconds") is not None
     assert payload.get("results", {}).get("diff", {}).get("sharpe_ratio_delta") == pytest.approx(0.3)
     assert payload.get("results", {}).get("diff", {}).get("turnover_delta") == pytest.approx(-0.04)
     assert payload.get("results", {}).get("decision") == "prefer_apply"
@@ -175,6 +197,77 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
         .get("direction")
     ) == "higher"
     assert (((payload.get("results") or {}).get("execution_profile") or {}).get("profile_name") or "") == "publish_compare"
+
+
+def test_team_gate_long_window_compare_service_blocks_paper_replay_without_trade_evidence(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.setattr(m, "_resolve_local_stock_daily_end_date", lambda: "2026-03-06")
+    monkeypatch.setattr(
+        m,
+        "_ensure_trading_days",
+        lambda *, start_date, end_date: ["2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06"],
+    )
+    monkeypatch.setattr(m, "_migrate_snapshots_to_v2", lambda **kwargs: {"status": "ok"})
+    monkeypatch.setattr(m, "_replay_stock_selection_history_for_days", lambda **kwargs: {"status": "ok", "days": 4})
+    monkeypatch.setattr(m, "_generate_per_trader_plans", lambda **kwargs: {"status": "ok", "written_days": 4})
+    monkeypatch.setattr(
+        m,
+        "_generate_offline_eval_and_policy",
+        lambda **kwargs: (tmp_path / "offline_eval_last.json", tmp_path / "policy_last.json"),
+    )
+
+    def _fake_default(**kwargs):
+        mode = str(kwargs.get("mode") or "")
+        plan_root = Path(kwargs["plan_root_out"])
+        day = "2026-03-06"
+        out_dir = plan_root / day
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "trading_plan_default.json").write_text(
+            json.dumps(
+                {
+                    "signals": [],
+                    "trading_plan": {
+                        "status": "no_signals",
+                        "reason": "no_trader_signals",
+                        "orders": [],
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        return {"status": "ok", "mode": mode, "counts": {"written": 1}}
+
+    monkeypatch.setattr(m, "_generate_default_plans_for_days", _fake_default)
+    monkeypatch.setattr(m, "_paper_trading_replay", lambda **kwargs: (_ for _ in ()).throw(AssertionError("paper replay should be blocked")))
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root=str(tmp_path / "sandbox"),
+        months=1,
+        end_date="2026-03-06",
+        update_every_trading_days=2,
+        warmup_trading_days=1,
+        trader_types=["stable", "trend"],
+        request_id="req_no_trade_evidence",
+        request_source="cli:team_gate_long_window_compare",
+    )
+
+    final_summary_path = tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m" / "final_summary.json"
+    payload = json.loads(final_summary_path.read_text(encoding="utf-8"))
+
+    assert summary.get("status") == "insufficient_trade_evidence"
+    assert payload.get("reason") == "default_plans_have_no_signals_or_orders"
+    assert payload.get("results", {}).get("decision") == "blocked_insufficient_trade_evidence"
+    assert payload.get("results", {}).get("execution_diagnostics", {}).get("stage_timings", {}).get("plan_trade_evidence_seconds") is not None
+    evidence = payload.get("results", {}).get("plan_trade_evidence") or {}
+    assert evidence.get("apply", {}).get("days") == 1
+    assert evidence.get("apply", {}).get("total_orders") == 0
+    assert evidence.get("apply", {}).get("sample_no_signal_reasons", {}).get("no_trader_signals") == 1
+    assert payload.get("progress", {}).get("paper_trading_replay", {}).get("status") == "skipped"
+    assert not (tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m" / "runtime_data" / "paper" / "paper_apply.json").exists()
 
 
 def test_team_gate_long_window_compare_service_rejects_formal_trading_plan_sandbox_root(tmp_path, monkeypatch) -> None:
@@ -247,11 +340,14 @@ def test_team_gate_long_window_compare_service_capability_profile_runs_apply_onl
         lambda **kwargs: window_calls.append(str(kwargs.get("window_end"))) or (tmp_path / "offline_eval_last.json", tmp_path / "policy_last.json"),
     )
     default_modes: list[str] = []
-    monkeypatch.setattr(
-        m,
-        "_generate_default_plans_for_days",
-        lambda **kwargs: default_modes.append(str(kwargs.get("mode"))) or {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}},
-    )
+
+    def _fake_default_with_order(**kwargs):
+        default_modes.append(str(kwargs.get("mode")))
+        plan_path = Path(kwargs["plan_root_out"]) / "2026-03-06" / "trading_plan_default.json"
+        _write_default_plan_with_order(plan_path)
+        return {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}}
+
+    monkeypatch.setattr(m, "_generate_default_plans_for_days", _fake_default_with_order)
 
     def _fake_paper(**kwargs):
         out_path = Path(kwargs["out_path"])
@@ -619,7 +715,7 @@ def test_team_gate_long_window_compare_service_resume_reuses_completed_stage_pro
     def _fake_default(**kwargs):
         out_dir = Path(kwargs["plan_root_out"]) / "2026-03-06"
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+        _write_default_plan_with_order(out_dir / "trading_plan_default.json")
         return {"status": "ok", "counts": {"written": 1}}
 
     monkeypatch.setattr(m, "_generate_default_plans_for_days", _fake_default)

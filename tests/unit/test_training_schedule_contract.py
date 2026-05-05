@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_training_schedule_contract.py
 文件名：test_training_schedule_contract.py
-文件职责：验证正式训练 schedule 的关键业务契约，防止 `stable` 常规训练静默恢复自动 shadow reset。
+文件职责：验证正式训练 schedule 的关键业务契约，防止常规训练静默恢复自动 shadow reset。
 """
 
 from __future__ import annotations
@@ -10,33 +10,38 @@ import json
 from pathlib import Path
 
 
-def test_stable_schedule_disables_auto_shadow_reset_by_default() -> None:
+def test_regular_schedule_does_not_carry_shadow_reset_switches() -> None:
     schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
 
-    stable = schedule.get("stable") if isinstance(schedule, dict) else {}
-    assert isinstance(stable, dict)
-    assert bool(stable.get("shadow_reset_enabled")) is False
-
-
-def test_all_regular_traders_disable_auto_shadow_reset_by_default() -> None:
-    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
-
+    retired_keys = {
+        "shadow_reset_enabled",
+        "shadow_reset_min_spacing_runs",
+        "shadow_reset_trigger_no_promotion_streak",
+        "shadow_reset_trigger_regression_streak",
+        "shadow_reset_trigger_quality_fail_streak",
+        "shadow_reset_trigger_fine_symbol_overlap_min",
+        "shadow_reset_stage1_timesteps",
+        "shadow_reset_stage2_timesteps",
+    }
     for trader in ("stable", "trend", "opportunistic", "explorer"):
         node = schedule.get(trader) if isinstance(schedule, dict) else {}
         assert isinstance(node, dict)
-        assert bool(node.get("shadow_reset_enabled")) is False
+        assert retired_keys.isdisjoint(node), f"{trader} regular schedule must not carry shadow reset switches"
 
 
-def test_all_regular_traders_keep_vector_env_disabled_by_default() -> None:
+def test_regular_schedule_does_not_carry_vector_env_switches() -> None:
     schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
 
+    retired_keys = {
+        "vector_env_enabled",
+        "vector_env_backend",
+        "vector_env_num_envs",
+        "vector_env_mode",
+    }
     for trader in ("stable", "trend", "opportunistic", "explorer"):
         node = schedule.get(trader) if isinstance(schedule, dict) else {}
         assert isinstance(node, dict)
-        assert bool(node.get("vector_env_enabled")) is False
-        assert str(node.get("vector_env_backend") or "") == "dummy"
-        assert int(node.get("vector_env_num_envs") or 0) == 1
-        assert str(node.get("vector_env_mode") or "") == "disabled"
+        assert retired_keys.isdisjoint(node), f"{trader} regular schedule must not carry vector env switches"
 
 
 def test_regular_trader_turnover_penalty_defaults_keep_fee_governance_ladder() -> None:

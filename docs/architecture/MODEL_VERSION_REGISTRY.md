@@ -238,6 +238,8 @@
   - selector：`runtime_data/stock_selector_registry__global.json`
   - RL incumbent：`runtime_data/trader_rl_incumbent_registry.json`
   - serving/model snapshot：`serving_model_snapshots`、`runtime_data/model_snapshots`
+- RL 训练产物清理必须先保护 `runtime_data/trader_rl_incumbent_registry.json` 当前引用的 `runtime_data/training_runs/*`，并保护 `runtime_data/training_history.json` 仍引用的历史 run，再按最近 formal / smoke / 时间窗口判断清理候选；不得把当前 serving / 回滚锚点或训练历史断链成普通过期 run 删除。
+- RL `run_receipts` 只允许先做人工复核分类；普通训练 `rl_training_runtime__trader_rl_training__start/finish` 可用窄范围 review 单独列候选，但 `exception`、`rl_reward_regression`、`rl_training_batch` 以及命中 incumbent/history/active/high-budget/docs/stable pointer 的 receipt 不得混入第一批删除口径；本清理脚本 `--apply` 默认仍不删除 `run_receipts`。
 - 测试产物不得长期堆积在 `models/test/models` 与 `models/test/metadata`。
 - 若测试必须保留证据，应优先写入 `runtime_data/test/...`，并明确标注 `research_only` 或 `test_artifact`。
 - `models/test/stable_exit_protection_semantics_v1*` 当前按 `research_only_do_not_delete_without_archive` 理解；删除前必须确认 README、本总表、runtime_data/test 研究证据是否仍引用。

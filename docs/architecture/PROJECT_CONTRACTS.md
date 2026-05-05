@@ -2524,8 +2524,8 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - `StableTrader` 类内不提供训练入口；正式 runtime 当前不再引用旧单标的 Env。
       - 人话：以后正式训练只认 runtime；trader 类里不保留第二条“还能自己训练”的入口。
       - 自 `2026-04-01` 起，凡是 `training_schedule.json` 驱动的正式训练任务，runtime 必须硬拒绝 `single_symbol_episode_v1` 这类 legacy 单票环境；若调度 metadata 仍把 `env_family` 写成 legacy，训练入口必须直接报错 `legacy_env_family_not_allowed_for_formal_schedule`。人话：正式调度以后不能再静默掉回老单票环境，必须当场拦下。
-      - 自 `2026-04-03` 起，RL 训练允许显式声明可选向量环境实验参数：`vector_env_enabled / vector_env_backend / vector_env_num_envs / vector_env_mode`；其边界固定为“只服务 RL learn 阶段”，默认关闭，不得因为接入向量环境就扩成回测 / 纸面交易 / 统一评估器的通用加速层。人话：这次只是在训练时尝试多开几个环境加速学习，不等于全项目都开始并行仿真。
-      - 上述向量环境参数当前正式允许值：
+      - 自 `2026-04-03` 起，RL 训练允许显式声明可选向量环境实验参数：`vector_env_enabled / vector_env_backend / vector_env_num_envs / vector_env_mode`；其边界固定为“只服务 RL learn 阶段”，默认关闭，不得因为接入向量环境就扩成回测 / 纸面交易 / 统一评估器的通用加速层。自 `2026-05-03` 起，正式 `config/training_schedule.json` 不再承载这组默认关闭开关；缺省由 runtime 解析为关闭，实验/诊断只能通过临时 schedule、测试 metadata 或显式外壳注入。人话：这次只是在训练时尝试多开几个环境加速学习，不等于全项目都开始并行仿真，也不该让正式周训配置长期背着一组关闭态实验开关。
+      - 上述向量环境参数当前显式实验允许值：
         - `vector_env_enabled`：布尔；默认 `false`
         - `vector_env_backend`：`dummy` / `subproc`
         - `vector_env_num_envs`：大于等于 `1`
@@ -2590,7 +2590,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - self-bootstrap 续训（`2026-03-17` 起纳入正式契约）：`zservices/training/rl_training_runtime.py` 仍是唯一训练入口；正式读取顺序固定为 `trader_rl_incumbent_registry.json` → `find_best_incumbent_model(...)` → `scratch`。`training_mode` 只允许 `scratch / self_bootstrap_continue / shadow_reset_candidate`，且必须稳定留痕 `training_mode / parent_artifact_id / parent_trader_type / incumbent_artifact_id_before_run / incumbent_candidate_source / shadow_reset_policy / training_budget_effective / curriculum_window_plan / model_compatibility_signature / compare_summary / compare_score / promotion_decision / compare_config_effective / continue_lr_scale / continue_stage1_scale / continue_stage2_scale / stage1_timesteps_requested/effective / stage2_timesteps_requested/effective / cold_start_stage1_timesteps_effective / cold_start_stage2_timesteps_effective`。
       - `model_compatibility_signature` 必须至少包含 `trader_type / observation_schema_version / feature_set_id / observation_feature_count / env_family / seat_symbol_count / action_space_family / action_space_version / action_space_projection_mode / policy_arch / algo`；任一主语义变更都不允许硬续训。
       - incumbent 选择只允许同 trader 类型，默认要求 `quality_gate.passed=true`、`evidence_gate.passed=true`、签名兼容；registry 命中时优先用 registry，缺失时才从历史 artifact 按 compare score 选兼容候选，仍无候选时显式 `scratch`。
-      - `shadow_reset_candidate` 只做低频 challenger 与 compare，不直接覆盖 incumbent registry；触发只看 `no_promotion_streak / regression_streak / quality_fail_streak / fine_symbol_overlap_ratio`，节流由 `shadow_reset_min_spacing_runs` 控制。
+      - `shadow_reset_candidate` 只做低频 challenger 与 compare，不直接覆盖 incumbent registry；当前正式 `config/training_schedule.json` 不再承载 `shadow_reset_*` 开关族，常规 formal / 高预算主线不得从正式 schedule 自动触发 reset。若确需排查旧冠军是否锁死训练，只能通过 `tools/run_rl_shadow_reset_diagnostic.py` 显式生成诊断 schedule，并由该诊断 schedule 临时写入 `shadow_reset_enabled / shadow_reset_*` 触发参数。
       - `baseline / algo_tune / reward_candidate` 只是优化身份，`selection_reuse_run_id / selection_reuse_required / selection_reuse_summary_line` 只做 facts-only 留痕，不得直接改写交易语义或晋升逻辑。
       - `StableTrader` 不再保留 `predict_action(...)` 兼容壳；`bootstrap_incumbent` 只保留兼容留痕，不再参与正式续训顺序；`training_budget_effective` 只回答模式、预算和续训倍率，不再扩写过程故事。
             - `current_market_window_days`（当前市场微调 / 评估窗口）

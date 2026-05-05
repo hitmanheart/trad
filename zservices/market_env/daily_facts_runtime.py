@@ -106,7 +106,13 @@ def _sanitize_index_daily_ohlcv_frame(
     work = frame.copy()
     if date_column not in work.columns:
         raise ValueError(f"index daily csv missing {date_column} column")
-    work[date_column] = pd.to_datetime(work[date_column], errors="coerce").dt.normalize()
+    raw_dates = work[date_column].astype(str).str.strip()
+    parsed_dates = pd.to_datetime(raw_dates, errors="coerce")
+    if parsed_dates.isna().any():
+        parsed_dates = parsed_dates.fillna(
+            pd.to_datetime(raw_dates.str.slice(0, 10), errors="coerce")
+        )
+    work[date_column] = parsed_dates.dt.normalize()
     work = work.dropna(subset=[date_column]).drop_duplicates(subset=[date_column], keep="last")
     numeric_cols = [col for col in ("open", "high", "low", "close", "volume") if col in work.columns]
     for col in numeric_cols:
@@ -405,13 +411,27 @@ def refresh_market_env_daily_facts_for_model(
         else {}
     )
 
-    files_by_index_symbol: dict[str, Any] = {}
-    overall_ready = True
+    requested_symbols = [str(x).strip() for x in (index_symbols or []) if str(x).strip()]
+    preserve_previous_symbols = bool(pointer_ready and pointer_same_model and pointer_same_lookback)
+    files_by_index_symbol: dict[str, Any] = (
+        {
+            str(symbol): dict(payload)
+            for symbol, payload in files_by_index_symbol_prev.items()
+            if str(symbol).strip() and isinstance(payload, dict)
+        }
+        if preserve_previous_symbols
+        else {}
+    )
+    preserved_index_symbols = sorted(
+        str(symbol)
+        for symbol in files_by_index_symbol.keys()
+        if str(symbol) not in set(requested_symbols)
+    )
     refreshed_any = False
     expected_feature_names = list(
         get_market_env_model_feature_names(profile=str(model_feature_profile or MARKET_ENV_ACTIVE_FEATURE_PROFILE))
     )
-    for symbol in [str(x).strip() for x in (index_symbols or []) if str(x).strip()]:
+    for symbol in requested_symbols:
         idx_df = _load_index_daily_csv(symbol, as_of_date=as_of_date)
         target_trade_date_max = (
             str(pd.to_datetime(idx_df["date"], errors="coerce").dropna().max().date())
@@ -516,7 +536,13 @@ def refresh_market_env_daily_facts_for_model(
             "refresh_mode": str(refresh_mode),
             "target_trade_date_max": str(target_trade_date_max or ""),
         }
-        overall_ready = bool(overall_ready and coverage_ready)
+    overall_ready = bool(files_by_index_symbol) and all(
+        str(item.get("status") or "") == "ready"
+        and bool(item.get("coverage_ready"))
+        and str(item.get("path") or "").strip()
+        for item in files_by_index_symbol.values()
+        if isinstance(item, dict)
+    )
 
     last_payload = {
         "status": "ready" if overall_ready else "attention",
@@ -527,6 +553,8 @@ def refresh_market_env_daily_facts_for_model(
         "model_feature_count": int(model_feature_count),
         "lookback_days": int(lookback_days),
         "as_of_date": str(as_of_date or ""),
+        "requested_index_symbols": list(requested_symbols),
+        "preserved_index_symbols": list(preserved_index_symbols),
         "files_by_index_symbol": files_by_index_symbol,
     }
     resolved_pointer_path.write_text(
@@ -542,6 +570,8 @@ def refresh_market_env_daily_facts_for_model(
         "model_feature_profile": str(model_feature_profile),
         "model_feature_count": int(model_feature_count),
         "lookback_days": int(lookback_days),
+        "requested_index_symbols": list(requested_symbols),
+        "preserved_index_symbols": list(preserved_index_symbols),
         "files_by_index_symbol": files_by_index_symbol,
         "refreshed_any": bool(refreshed_any),
         "refresh_mode": "incremental_or_rebuild",

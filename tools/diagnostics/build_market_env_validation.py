@@ -20,9 +20,406 @@ from zservices.market_env.validation_report_service import (
 )
 
 
+def _future_risk_return_summary(future: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for env, payload in future.items():
+        if not isinstance(payload, dict):
+            continue
+        out[str(env)] = {
+            "count": payload.get("count"),
+            "future_5d_return_mean": payload.get("future_5d_return_mean"),
+            "future_5d_max_drawdown_mean": payload.get("future_5d_max_drawdown_mean"),
+            "future_5d_volatility_mean": payload.get("future_5d_volatility_mean"),
+            "future_10d_return_mean": payload.get("future_10d_return_mean"),
+            "future_10d_max_drawdown_mean": payload.get("future_10d_max_drawdown_mean"),
+            "future_10d_volatility_mean": payload.get("future_10d_volatility_mean"),
+            "future_20d_return_mean": payload.get("future_20d_return_mean"),
+            "future_20d_max_drawdown_mean": payload.get("future_20d_max_drawdown_mean"),
+            "future_20d_volatility_mean": payload.get("future_20d_volatility_mean"),
+        }
+    return out
+
+
 def _short(payload: dict[str, Any]) -> dict[str, Any]:
     summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
     divergence = payload.get("multi_index_divergence") if isinstance(payload.get("multi_index_divergence"), dict) else {}
+    primary_rows: list[dict[str, Any]] = []
+    primary_review_rows: list[dict[str, Any]] = []
+    low_vol_mapping_rows: list[dict[str, Any]] = []
+    candidate_rows: list[dict[str, Any]] = []
+    candidate_turning_delta_rows: list[dict[str, Any]] = []
+    state_axis_rows: list[dict[str, Any]] = []
+    state_axis_window_rows: list[dict[str, Any]] = []
+    state_axis_fact_profile_rows: list[dict[str, Any]] = []
+    confidence_system_rows: list[dict[str, Any]] = []
+    window_rows: list[dict[str, Any]] = []
+    by_index = payload.get("by_index_symbol") if isinstance(payload.get("by_index_symbol"), dict) else {}
+    consensus = (
+        payload.get("multi_index_axis_consensus_review")
+        if isinstance(payload.get("multi_index_axis_consensus_review"), dict)
+        else {}
+    )
+    consensus_fact_profile = (
+        consensus.get("semantic_mismatch_fact_profile")
+        if isinstance(consensus.get("semantic_mismatch_fact_profile"), dict)
+        else {}
+    )
+    for symbol, item in by_index.items():
+        if not isinstance(item, dict) or str(item.get("status") or "") != "ok":
+            continue
+        semantic_proxy = item.get("semantic_proxy") if isinstance(item.get("semantic_proxy"), dict) else {}
+        turning_points = item.get("turning_points") if isinstance(item.get("turning_points"), dict) else {}
+        low_confidence = item.get("low_confidence") if isinstance(item.get("low_confidence"), dict) else {}
+        confidence_system = (
+            item.get("confidence_system_review")
+            if isinstance(item.get("confidence_system_review"), dict)
+            else {}
+        )
+        confidence_distribution = (
+            confidence_system.get("distribution_review")
+            if isinstance(confidence_system.get("distribution_review"), dict)
+            else {}
+        )
+        confidence_calibration = (
+            confidence_system.get("calibration_review")
+            if isinstance(confidence_system.get("calibration_review"), dict)
+            else {}
+        )
+        confidence_profile = (
+            confidence_system.get("low_confidence_profile")
+            if isinstance(confidence_system.get("low_confidence_profile"), dict)
+            else {}
+        )
+        confidence_traceability = (
+            confidence_system.get("confidence_traceability_review")
+            if isinstance(confidence_system.get("confidence_traceability_review"), dict)
+            else {}
+        )
+        confidence_diagnosis = (
+            confidence_system.get("diagnosis")
+            if isinstance(confidence_system.get("diagnosis"), dict)
+            else {}
+        )
+        stability = item.get("stability") if isinstance(item.get("stability"), dict) else {}
+        primary_review = (
+            item.get("primary_judgment_review")
+            if isinstance(item.get("primary_judgment_review"), dict)
+            else {}
+        )
+        label_review = item.get("label_quality_candidate_review")
+        if not isinstance(label_review, dict):
+            continue
+        state_axis_review = (
+            item.get("market_state_axis_review")
+            if isinstance(item.get("market_state_axis_review"), dict)
+            else {}
+        )
+        historical_axis = (
+            state_axis_review.get("historical_window_stability")
+            if isinstance(state_axis_review.get("historical_window_stability"), dict)
+            else {}
+        )
+        multi_window_axis = (
+            historical_axis.get("multi_window_axis_driver_summary")
+            if isinstance(historical_axis.get("multi_window_axis_driver_summary"), dict)
+            else {}
+        )
+        semantic_mismatch_fact_profile = (
+            historical_axis.get("semantic_mismatch_fact_profile")
+            if isinstance(historical_axis.get("semantic_mismatch_fact_profile"), dict)
+            else {}
+        )
+        state_axes = (
+            state_axis_review.get("state_axes")
+            if isinstance(state_axis_review.get("state_axes"), dict)
+            else {}
+        )
+        trend_axis = (
+            state_axes.get("trend_direction_axis")
+            if isinstance(state_axes.get("trend_direction_axis"), dict)
+            else {}
+        )
+        trend_quality_axis = (
+            state_axes.get("trend_quality_axis")
+            if isinstance(state_axes.get("trend_quality_axis"), dict)
+            else {}
+        )
+        volatility_axis = (
+            state_axes.get("volatility_axis")
+            if isinstance(state_axes.get("volatility_axis"), dict)
+            else {}
+        )
+        turn_axis = (
+            state_axes.get("turn_risk_axis")
+            if isinstance(state_axes.get("turn_risk_axis"), dict)
+            else {}
+        )
+        confidence_axis = (
+            state_axes.get("confidence_axis")
+            if isinstance(state_axes.get("confidence_axis"), dict)
+            else {}
+        )
+        state_axis_rows.append(
+            {
+                "index_symbol": str(symbol),
+                "status": state_axis_review.get("status"),
+                "apply_path": state_axis_review.get("apply_path"),
+                "market_environment": trend_axis.get("market_environment"),
+                "semantic_proxy_environment": trend_axis.get("semantic_proxy_environment"),
+                "current_label_run_length_days": trend_axis.get("current_label_run_length_days"),
+                "market_trend_strength": trend_quality_axis.get("market_trend_strength"),
+                "market_env_confidence": trend_quality_axis.get("market_env_confidence"),
+                "market_volatility_state": volatility_axis.get("market_volatility_state"),
+                "turn_risk_nearby": turn_axis.get("turn_risk_nearby"),
+                "risk_reasons": turn_axis.get("risk_reasons"),
+                "is_low_confidence": confidence_axis.get("is_low_confidence"),
+                "multi_window_top_driver_axis_counts": multi_window_axis.get("top_driver_axis_counts"),
+                "multi_window_persistent_high_or_severe_axes": multi_window_axis.get(
+                    "persistent_high_or_severe_axes"
+                ),
+                "multi_window_semantic_mismatch_breakdown": multi_window_axis.get(
+                    "semantic_mismatch_breakdown_by_window"
+                ),
+                "multi_window_semantic_mismatch_window_rows": multi_window_axis.get(
+                    "semantic_mismatch_window_rows"
+                ),
+                "multi_window_semantic_mismatch_pair_summary": multi_window_axis.get(
+                    "semantic_mismatch_pair_summary"
+                ),
+                "must_not_read_as": state_axis_review.get("must_not_read_as"),
+            }
+        )
+        for window in historical_axis.get("windows") or []:
+            if not isinstance(window, dict):
+                continue
+            axis_driver = (
+                window.get("axis_driver_breakdown")
+                if isinstance(window.get("axis_driver_breakdown"), dict)
+                else {}
+            )
+            state_axis_window_rows.append(
+                {
+                    "index_symbol": str(symbol),
+                    "lookback_trade_days": window.get("lookback_trade_days"),
+                    "sample_count": window.get("sample_count"),
+                    "trade_date_min": window.get("trade_date_min"),
+                    "trade_date_max": window.get("trade_date_max"),
+                    "low_confidence_rate": window.get("low_confidence_rate"),
+                    "semantic_proxy_mismatch_rate": window.get("semantic_proxy_mismatch_rate"),
+                    "turn_context_guard_rate": window.get("turn_context_guard_rate"),
+                    "short_run_le_2d_rate": window.get("short_run_le_2d_rate"),
+                    "market_environment_distribution": window.get("market_environment_distribution"),
+                    "semantic_proxy_distribution": window.get("semantic_proxy_distribution"),
+                    "market_volatility_state_distribution": window.get(
+                        "market_volatility_state_distribution"
+                    ),
+                    "market_env_confidence_mean": window.get("market_env_confidence_mean"),
+                    "top_driver_axis": axis_driver.get("top_driver_axis"),
+                    "axis_driver_priorities": axis_driver.get("driver_priorities"),
+                    "uncertainty_reason_breakdown": axis_driver.get("uncertainty_reason_breakdown"),
+                    "semantic_mismatch_breakdown": axis_driver.get("semantic_mismatch_breakdown"),
+                    "volatility_label_conflict_review": axis_driver.get(
+                        "volatility_label_conflict_review"
+                    ),
+                    "must_not_read_as": window.get("must_not_read_as"),
+                }
+            )
+        for pair in semantic_mismatch_fact_profile.get("pairs") or []:
+            if not isinstance(pair, dict):
+                continue
+            state_axis_fact_profile_rows.append(
+                {
+                    "index_symbol": str(symbol),
+                    "predicted": pair.get("predicted"),
+                    "proxy": pair.get("proxy"),
+                    "sample_count": pair.get("sample_count"),
+                    "market_trend_strength_mean": pair.get("market_trend_strength_mean"),
+                    "market_trend_strength_median": pair.get("market_trend_strength_median"),
+                    "market_env_confidence_mean": pair.get("market_env_confidence_mean"),
+                    "market_env_confidence_median": pair.get("market_env_confidence_median"),
+                    "low_confidence_rate": pair.get("low_confidence_rate"),
+                    "market_volatility_state_distribution": pair.get(
+                        "market_volatility_state_distribution"
+                    ),
+                    "drawdown_from_60d_high_mean": pair.get("drawdown_from_60d_high_mean"),
+                    "drawdown_from_60d_high_median": pair.get("drawdown_from_60d_high_median"),
+                    "rally_from_60d_low_mean": pair.get("rally_from_60d_low_mean"),
+                    "rally_from_60d_low_median": pair.get("rally_from_60d_low_median"),
+                    "turn_context_guard_rate": pair.get("turn_context_guard_rate"),
+                    "short_run_context_rate": pair.get("short_run_context_rate"),
+                    "neutral_boundary_fact_classification": pair.get(
+                        "neutral_boundary_fact_classification"
+                    ),
+                    "must_not_read_as": semantic_mismatch_fact_profile.get("must_not_read_as"),
+                }
+            )
+        state_persistence = (
+            label_review.get("state_persistence")
+            if isinstance(label_review.get("state_persistence"), dict)
+            else {}
+        )
+        primary_rows.append(
+            {
+                "index_symbol": str(symbol),
+                "sample_count": item.get("sample_count"),
+                "trade_date_min": item.get("trade_date_min"),
+                "trade_date_max": item.get("trade_date_max"),
+                "semantic_agreement_rate": semantic_proxy.get("agreement_rate"),
+                "turn_capture_rate": turning_points.get("capture_rate"),
+                "low_confidence_rate": low_confidence.get("rate"),
+                "flip_rate": stability.get("flip_rate"),
+                "avg_run_length_days": stability.get("avg_run_length_days"),
+                "median_run_length_days": stability.get("median_run_length_days"),
+                "short_run_le_2d_rate": state_persistence.get("short_run_le_2d_rate"),
+            }
+        )
+        confidence_system_rows.append(
+            {
+                "index_symbol": str(symbol),
+                "status": confidence_system.get("status"),
+                "apply_path": confidence_system.get("apply_path"),
+                "p50": confidence_distribution.get("p50"),
+                "p90": confidence_distribution.get("p90"),
+                "lt_validation_threshold_rate": confidence_distribution.get("lt_threshold_rate"),
+                "calibrated_low_confidence_rate": confidence_calibration.get(
+                    "calibrated_low_confidence_rate"
+                ),
+                "ece_proxy": confidence_calibration.get("ece_proxy"),
+                "main_driver": confidence_diagnosis.get("main_driver"),
+                "source_traceability_status": confidence_traceability.get("status"),
+                "missing_trace_columns": confidence_traceability.get("missing_trace_columns"),
+                "low_confidence_semantic_mismatch_rate": confidence_profile.get(
+                    "semantic_mismatch_rate"
+                ),
+                "low_confidence_turn_overlap_rate": confidence_profile.get("turn_overlap_rate"),
+                "low_confidence_medium_volatility_rate": confidence_profile.get(
+                    "medium_volatility_rate"
+                ),
+                "low_confidence_high_position_rate": confidence_profile.get("high_position_rate"),
+                "isolated_low_confidence_rate": confidence_profile.get(
+                    "isolated_low_confidence_rate"
+                ),
+                "must_not_read_as": confidence_system.get("must_not_read_as"),
+            }
+        )
+        primary_review_rows.append(
+            {
+                "index_symbol": str(symbol),
+                "status": primary_review.get("status"),
+                "apply_path": primary_review.get("apply_path"),
+                "primary_role": primary_review.get("primary_role"),
+                "main_blockers": primary_review.get("main_blockers"),
+                "candidate_next_actions": primary_review.get("candidate_next_actions"),
+                "auxiliary_metrics_only": primary_review.get("auxiliary_metrics_only"),
+                "must_not_read_as": primary_review.get("must_not_read_as"),
+            }
+        )
+        mapping_review = (
+            label_review.get("low_volatility_mapping_review")
+            if isinstance(label_review.get("low_volatility_mapping_review"), dict)
+            else {}
+        )
+        low_vol_mapping_rows.append(
+            {
+                "index_symbol": str(symbol),
+                "status": mapping_review.get("status"),
+                "apply_path": mapping_review.get("apply_path"),
+                "sample_count": mapping_review.get("sample_count"),
+                "absorbed_non_low_volatility_rate": mapping_review.get(
+                    "absorbed_non_low_volatility_rate"
+                ),
+                "dominant_absorbed_proxy": mapping_review.get("dominant_absorbed_proxy"),
+                "by_semantic_proxy": mapping_review.get("by_semantic_proxy"),
+                "low_volatility_vs_neutral_boundary_review": mapping_review.get(
+                    "low_volatility_vs_neutral_boundary_review"
+                ),
+                "candidate_interpretation": mapping_review.get("candidate_interpretation"),
+                "next_action": mapping_review.get("next_action"),
+                "must_not_read_as": mapping_review.get("must_not_read_as"),
+            }
+        )
+        comparison = label_review.get("candidate_comparison")
+        if not isinstance(comparison, dict):
+            continue
+        candidate_turning_delta_rows.append(
+            {
+                "index_symbol": str(symbol),
+                "boundary_expression_trailing_3d_turning_delta_vs_boundary_expression": comparison.get(
+                    "boundary_expression_trailing_3d_turning_delta_vs_boundary_expression"
+                ),
+                "boundary_expression_turn_guarded_smoothing_delta_vs_boundary_expression": comparison.get(
+                    "boundary_expression_turn_guarded_smoothing_delta_vs_boundary_expression"
+                ),
+                "turn_guarded_smoothing_summary": comparison.get("turn_guarded_smoothing_summary"),
+            }
+        )
+        for candidate in comparison.get("candidates") or []:
+            if not isinstance(candidate, dict):
+                continue
+            run_lengths = candidate.get("run_lengths") if isinstance(candidate.get("run_lengths"), dict) else {}
+            candidate_turning = (
+                candidate.get("turning_points") if isinstance(candidate.get("turning_points"), dict) else {}
+            )
+            candidate_low_confidence = (
+                candidate.get("low_confidence_boundary_review")
+                if isinstance(candidate.get("low_confidence_boundary_review"), dict)
+                else {}
+            )
+            future = (
+                candidate.get("future_performance_by_environment")
+                if isinstance(candidate.get("future_performance_by_environment"), dict)
+                else {}
+            )
+            candidate_rows.append(
+                {
+                    "index_symbol": str(symbol),
+                    "candidate_id": candidate.get("candidate_id"),
+                    "apply_path": candidate.get("apply_path"),
+                    "facts_only": candidate.get("facts_only"),
+                    "semantic_agreement_rate": candidate.get("semantic_agreement_rate"),
+                    "flip_rate": candidate.get("flip_rate"),
+                    "low_volatility_absorption_mismatch_rate": candidate.get(
+                        "low_volatility_absorption_mismatch_rate"
+                    ),
+                    "short_run_le_2d_rate": run_lengths.get("short_run_le_2d_rate"),
+                    "turn_capture_rate": candidate_turning.get("capture_rate"),
+                    "turn_false_positive_rate": candidate_turning.get("false_positive_rate"),
+                    "turn_predicted_count": candidate_turning.get("predicted_count"),
+                    "low_confidence_rate": candidate_low_confidence.get("rate"),
+                    "low_confidence_proxy_mismatch_rate": candidate_low_confidence.get(
+                        "proxy_mismatch_rate"
+                    ),
+                    "low_confidence_harmful_rate": candidate_low_confidence.get("harmful_rate"),
+                    "candidate_expression_distribution": candidate.get("candidate_expression_distribution"),
+                    "future_risk_return_by_environment": _future_risk_return_summary(future),
+                    "must_not_read_as": candidate.get("must_not_read_as"),
+                }
+            )
+        window_comparison = label_review.get("historical_window_comparison")
+        if not isinstance(window_comparison, dict):
+            continue
+        for window in window_comparison.get("windows") or []:
+            if not isinstance(window, dict):
+                continue
+            window_rows.append(
+                {
+                    "index_symbol": str(symbol),
+                    "lookback_trade_days": window.get("lookback_trade_days"),
+                    "sample_count": window.get("sample_count"),
+                    "trade_date_min": window.get("trade_date_min"),
+                    "trade_date_max": window.get("trade_date_max"),
+                    "apply_path": window.get("apply_path"),
+                    "facts_only": window.get("facts_only"),
+                    "smoothing_delta_vs_current": window.get("smoothing_delta_vs_current"),
+                    "boundary_expression_trailing_3d_delta_vs_boundary_expression": window.get(
+                        "boundary_expression_trailing_3d_delta_vs_boundary_expression"
+                    ),
+                    "boundary_expression_turn_guarded_smoothing_delta_vs_boundary_expression": window.get(
+                        "boundary_expression_turn_guarded_smoothing_delta_vs_boundary_expression"
+                    ),
+                    "must_not_read_as": window.get("must_not_read_as"),
+                }
+            )
     return {
         "status": payload.get("status"),
         "run_id": payload.get("run_id"),
@@ -33,8 +430,38 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
             "semantic_agreement_rate_mean": summary.get("semantic_agreement_rate_mean"),
             "turn_capture_rate_mean": summary.get("turn_capture_rate_mean"),
             "low_confidence_rate_mean": summary.get("low_confidence_rate_mean"),
+            "calibrated_low_confidence_rate_mean": summary.get(
+                "calibrated_low_confidence_rate_mean"
+            ),
+            "confidence_ece_proxy_mean": summary.get("confidence_ece_proxy_mean"),
+            "label_quality_low_volatility_absorption_mismatch_rate_mean": summary.get(
+                "label_quality_low_volatility_absorption_mismatch_rate_mean"
+            ),
+            "label_quality_short_run_le_2d_rate_mean": summary.get(
+                "label_quality_short_run_le_2d_rate_mean"
+            ),
+            "label_quality_smoothing_semantic_delta_mean": summary.get(
+                "label_quality_smoothing_semantic_delta_mean"
+            ),
+            "label_quality_smoothing_flip_rate_delta_mean": summary.get(
+                "label_quality_smoothing_flip_rate_delta_mean"
+            ),
             "multi_index_divergence_rate_mean": summary.get("multi_index_divergence_rate_mean"),
         },
+        "market_env_primary_judgment_metrics": primary_rows,
+        "market_env_primary_judgment_review": primary_review_rows,
+        "confidence_system_review": payload.get("confidence_system_review"),
+        "confidence_system_review_by_index": confidence_system_rows,
+        "market_state_axis_review": state_axis_rows,
+        "market_state_axis_historical_window_stability": state_axis_window_rows,
+        "semantic_mismatch_fact_profile": state_axis_fact_profile_rows,
+        "semantic_mismatch_fact_profile_pair_summary": consensus_fact_profile.get("pair_summary"),
+        "multi_index_axis_consensus_review": payload.get("multi_index_axis_consensus_review"),
+        "market_sector_state_framework_review": payload.get("market_sector_state_framework_review"),
+        "low_volatility_mapping_review": low_vol_mapping_rows,
+        "label_quality_candidate_comparison": candidate_rows,
+        "label_quality_candidate_turning_delta": candidate_turning_delta_rows,
+        "label_quality_historical_window_comparison": window_rows,
         "multi_index_divergence": {
             "status": divergence.get("status"),
             "common_trade_dates": divergence.get("common_trade_dates"),

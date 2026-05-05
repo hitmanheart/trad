@@ -1020,7 +1020,8 @@
     - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`。
     - 周期性正式训练入口是 `tools/run_rl_training_from_schedule.py`，以 `config/training_schedule.json` 为准。
     - 人工高预算训练入口是 `tools/run_rl_high_budget_training.py`，只换预算、pass、并发和续训护栏，不另起训练方法。
-    - `tools/run_rl_shadow_reset_diagnostic.py` 只用于诊断 `shadow_reset_candidate`，不得写正式 incumbent registry，也不得直接替换真钱主线冠军。
+    - `tools/run_rl_shadow_reset_diagnostic.py` 只用于诊断 `shadow_reset_candidate`，不得写正式 incumbent registry，也不得直接替换真钱主线冠军；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族，reset 参数只允许由该诊断工具临时生成。
+    - `vector_env_*` 只属于 RL learn 阶段显式实验参数；正式 `config/training_schedule.json` 不再保留这组默认关闭开关，缺省由 runtime 解析为关闭，实验/诊断必须通过临时 schedule 或测试 metadata 显式注入。
   - 当前训练读法：
     - 默认不是每次从零训练；优先基于同 trader 的兼容 incumbent 续训，无兼容冠军才显式 `scratch`。
     - `stable` 只要存在兼容冠军，常规周训与高预算主线都不得静默切到 `shadow_reset_candidate`。

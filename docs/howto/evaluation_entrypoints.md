@@ -637,7 +637,7 @@
   - 当前正式优化身份证：`optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id`
   - 当前正式同池对照身份证：`selection_reuse_run_id / selection_reuse_required / selection_reuse_summary_line`
     - 人话：以后看正式训练结果，不只知道“这轮是续训还是冷启动”，还要知道“这轮到底属于哪组优化实验、拿谁做对照、是否与 control 复用了同一批候选股票”
-  - `shadow_reset_candidate` 只做观察 challenger，不直接覆盖 incumbent registry，且自 `2026-03-24` 起仅允许通过显式诊断工具触发
+  - `shadow_reset_candidate` 只做观察 challenger，不直接覆盖 incumbent registry，且自 `2026-03-24` 起仅允许通过显式诊断工具触发；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族
   - `stable / trend / opportunistic / explorer` 当前正式默认：只要存在兼容 incumbent，就优先按历史冠军继续训练；若要做 `shadow_reset_candidate`，必须显式使用 `tools/run_rl_shadow_reset_diagnostic.py`
   - 历史专家链加载只用于 shadow 诊断（正式选股 recommendation 不接历史专家链）
   - 运行 howto：`docs/howto/rl_self_bootstrap_shadow_reset.md`

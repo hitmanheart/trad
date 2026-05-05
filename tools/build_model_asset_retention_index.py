@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/build_model_asset_retention_index.py
+文件名：build_model_asset_retention_index.py
+文件职责：
+- 只读扫描主要模型资产、registry、manifest 与 snapshot 指针；
+- 输出模型资产保留索引，标记当前正式引用、shadow 引用、历史引用、最近候选和清理候选；
+- 不删除文件、不修改 registry、不改变训练或交易语义。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
+
+MODEL_FAMILIES: dict[str, dict[str, Any]] = {
+    "stock_selection_lgbm_ranker": {
+        "kind": "file",
+        "roots": ("models/stock_selection_lgbm_ranker",),
+        "patterns": ("*.pkl",),
+        "recent_keep": 5,
+    },
+    "style_fit_shadow_supervised": {
+        "kind": "file",
+        "roots": ("models/style_fit_shadow_supervised",),
+        "patterns": ("*.pkl",),
+        "recent_keep": 3,
+    },
+    "held_action_shadow_supervised": {
+        "kind": "file",
+        "roots": ("models/held_action_shadow_supervised",),
+        "patterns": ("*.pkl",),
+        "recent_keep": 3,
+    },
+    "market_env_registry_models": {
+        "kind": "file",
+        "roots": ("models/registry/models",),
+        "patterns": ("*.pkl",),
+        "recent_keep": 5,
+    },
+    "rl_training_runs": {
+        "kind": "directory",
+        "roots": ("runtime_data/training_runs",),
+        "patterns": ("*",),
+        "recent_keep": 3,
+    },
+    "rl_serving_snapshots": {
+        "kind": "file",
+        "roots": ("serving_model_snapshots/rl_trader", "runtime_data/model_snapshots/rl_trader"),
+        "patterns": ("*",),
+        "recent_keep": 2,
+    },
+    "market_env_training_runs": {
+        "kind": "directory",
+        "roots": ("runtime_data/market_env_training_runs",),
+        "patterns": ("*",),
+        "recent_keep": 5,
+    },
+    "sector_env_training_runs": {
+        "kind": "directory",
+        "roots": ("runtime_data/sector_env_training_runs",),
+        "patterns": ("*",),
+        "recent_keep": 5,
+    },
+}
+
+REFERENCE_JSON_ROOTS = (
+    "runtime_data/stock_selection_lgbm_ranker",
+    "runtime_data/style_fit_shadow_supervised",
+    "runtime_data/held_action_shadow_supervised",
+    "runtime_data/market_env_training_runs",
+    "runtime_data/sector_env_training_runs",
+    "models/registry",
+)
+
+CURRENT_POINTERS = (
+    "runtime_data/stock_selector_registry__global.json",
+    "runtime_data/trader_rl_incumbent_registry.json",
+    "runtime_data/sector_env_model_last.json",
+    "runtime_data/market_env_daily_facts_last.json",
+    "runtime_data/tmp/held_action_shadow_training_last.json",
+    "runtime_data/tmp/style_fit_shadow_report_last.json",
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _safe_rel(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except Exception:
+        return path.as_posix().replace("\\", "/")
+
+
+def _normalize_reference(raw: str, *, project_root: Path) -> str:
+    text = str(raw or "").strip().replace("\\", "/")
+    if not text:
+        return ""
+    if text.startswith("/app/"):
+        text = text[len("/app/") :]
+    path = Path(text)
+    if path.is_absolute():
+        try:
+            return path.resolve().relative_to(project_root.resolve()).as_posix()
+        except Exception:
+            return text.lstrip("/")
+    return text.lstrip("./")
+
+
+def _walk_strings(obj: Any) -> list[str]:
+    out: list[str] = []
+    if isinstance(obj, str):
+        out.append(obj)
+    elif isinstance(obj, dict):
+        for value in obj.values():
+            out.extend(_walk_strings(value))
+    elif isinstance(obj, list):
+        for value in obj:
+            out.extend(_walk_strings(value))
+    return out
+
+
+def _add_reference(
+    references: dict[str, list[dict[str, str]]],
+    *,
+    raw_path: str,
+    source_path: str,
+    source_type: str,
+    project_root: Path,
+) -> None:
+    rel = _normalize_reference(raw_path, project_root=project_root)
+    if not rel:
+        return
+    if not any(part in rel for part in ("models/", "runtime_data/", "serving_model_snapshots/")):
+        return
+    references[rel].append({"source_path": source_path, "source_type": source_type})
+    if rel.startswith("runtime_data/training_runs/") and rel.endswith("/manifest.json"):
+        run_dir = rel.rsplit("/", 1)[0]
+        references[run_dir].append({"source_path": source_path, "source_type": source_type})
+
+
+def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, str]]]:
+    references: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for rel_pointer in CURRENT_POINTERS:
+        pointer = project_root / rel_pointer
+        payload = _read_json(pointer)
+        if payload is None:
+            continue
+        for raw in _walk_strings(payload):
+            _add_reference(
+                references,
+                raw_path=raw,
+                source_path=rel_pointer,
+                source_type="current_pointer",
+                project_root=project_root,
+            )
+    return references
+
+
+def _collect_manifest_references(project_root: Path) -> dict[str, list[dict[str, str]]]:
+    references: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for rel_root in REFERENCE_JSON_ROOTS:
+        root = project_root / rel_root
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob("*.json")):
+            payload = _read_json(path)
+            if payload is None:
+                continue
+            source_path = _safe_rel(path, project_root)
+            for raw in _walk_strings(payload):
+                _add_reference(
+                    references,
+                    raw_path=raw,
+                    source_path=source_path,
+                    source_type="manifest_or_history",
+                    project_root=project_root,
+                )
+    return references
+
+
+def _list_family_assets(project_root: Path, family: str, spec: dict[str, Any]) -> list[Path]:
+    assets: list[Path] = []
+    for root_text in spec.get("roots", ()):
+        root = project_root / str(root_text)
+        if not root.exists():
+            continue
+        if str(spec.get("kind")) == "directory":
+            assets.extend(path for path in root.iterdir() if path.is_dir())
+        else:
+            for pattern in spec.get("patterns", ("*",)):
+                assets.extend(path for path in root.rglob(str(pattern)) if path.is_file())
+    return sorted(set(assets), key=lambda p: p.as_posix())
+
+
+def _infer_trader_type(path: Path) -> str:
+    text = path.name.lower()
+    for trader in TRADER_TYPES:
+        if text.startswith(f"{trader}__") or text.startswith(f"rl_{trader}_") or f"/{trader}/" in text:
+            return trader
+    return ""
+
+
+def _recent_assets_by_family(assets: list[Path], *, keep: int) -> set[str]:
+    grouped: dict[str, list[Path]] = defaultdict(list)
+    for path in assets:
+        grouped[_infer_trader_type(path) or "_all"].append(path)
+    selected: set[str] = set()
+    for rows in grouped.values():
+        ordered = sorted(rows, key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in ordered[: max(0, int(keep))]:
+            selected.add(path.as_posix())
+    return selected
+
+
+def _classify_asset(
+    *,
+    rel_path: str,
+    path: Path,
+    family: str,
+    current_refs: dict[str, list[dict[str, str]]],
+    manifest_refs: dict[str, list[dict[str, str]]],
+    recent_paths: set[str],
+) -> tuple[str, list[str], list[dict[str, str]]]:
+    refs: list[dict[str, str]] = []
+    reasons: list[str] = []
+    if rel_path in current_refs:
+        refs.extend(current_refs[rel_path])
+        reasons.append("current_pointer_reference")
+        if "shadow" in family:
+            return "current_shadow_reference", reasons, refs
+        return "current_formal_reference", reasons, refs
+    if rel_path in manifest_refs:
+        refs.extend(manifest_refs[rel_path])
+        reasons.append("manifest_or_history_reference")
+        return "referenced_history", reasons, refs
+    if path.as_posix() in recent_paths:
+        reasons.append("recent_keep_window")
+        return "recent_candidate", reasons, refs
+    reasons.append("no_registry_or_manifest_reference_found")
+    return "unreferenced_cleanup_candidate", reasons, refs
+
+
+def build_index(project_root: Path) -> dict[str, Any]:
+    project_root = project_root.resolve()
+    current_refs = _collect_current_references(project_root)
+    manifest_refs = _collect_manifest_references(project_root)
+    families: dict[str, Any] = {}
+    stats_by_status: dict[str, int] = defaultdict(int)
+
+    for family, spec in MODEL_FAMILIES.items():
+        assets = _list_family_assets(project_root, family, spec)
+        recent = _recent_assets_by_family(assets, keep=int(spec.get("recent_keep") or 0))
+        rows: list[dict[str, Any]] = []
+        for path in assets:
+            rel = _safe_rel(path, project_root)
+            status, reasons, refs = _classify_asset(
+                rel_path=rel,
+                path=path,
+                family=family,
+                current_refs=current_refs,
+                manifest_refs=manifest_refs,
+                recent_paths=recent,
+            )
+            stats_by_status[status] += 1
+            stat = path.stat()
+            rows.append(
+                {
+                    "path": rel,
+                    "asset_kind": str(spec.get("kind")),
+                    "trader_type": _infer_trader_type(path),
+                    "status": status,
+                    "reasons": reasons,
+                    "references": refs[:10],
+                    "size_bytes": int(stat.st_size) if path.is_file() else None,
+                    "mtime_utc": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                }
+            )
+        families[family] = {
+            "asset_count": len(rows),
+            "recent_keep_per_trader_or_family": int(spec.get("recent_keep") or 0),
+            "assets": rows,
+        }
+
+    return {
+        "schema_version": 1,
+        "generated_at_utc": _utc_now_iso(),
+        "facts_only": True,
+        "dry_run": True,
+        "project_root": project_root.as_posix(),
+        "reference_policy": {
+            "current_formal_reference": "被当前正式 registry / incumbent / last 指针引用，禁止自动删除。",
+            "current_shadow_reference": "被当前 shadow metadata 引用，禁止自动删除；只能在对应 shadow 治理中裁剪。",
+            "referenced_history": "被 manifest/history 引用，删除前必须确认历史证据不再需要。",
+            "recent_candidate": "未发现引用但位于最近保留窗口内，建议暂留。",
+            "unreferenced_cleanup_candidate": "未发现引用且不在最近保留窗口；只能进入后续 dry-run 删除候选。",
+        },
+        "stats_by_status": dict(sorted(stats_by_status.items())),
+        "families": families,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build a read-only model asset retention index.")
+    parser.add_argument("--project-root", default=".", help="项目根目录，默认当前目录。")
+    parser.add_argument("--output", default="", help="可选输出 JSON 文件；不传则只打印到 stdout。")
+    args = parser.parse_args()
+
+    payload = build_index(Path(args.project_root))
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    if str(args.output or "").strip():
+        out = Path(str(args.output))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text + "\n", encoding="utf-8")
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

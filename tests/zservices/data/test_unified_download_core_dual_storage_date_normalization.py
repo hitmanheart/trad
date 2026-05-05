@@ -99,3 +99,87 @@ def test_convert_date_snapshots_to_symbol_store_batch_overwrite_normalizes_times
     dates = out["trade_date"].astype(str).str.slice(0, 10).tolist()
     assert dates.count("2026-02-02") == 1
     assert dates.count("2026-02-03") == 1
+
+
+@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
+def test_convert_index_daily_snapshot_to_symbol_store(tmp_path: Path) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+
+    _write_csv(
+        tmp_path / "index/daily/20260430_index_daily.csv",
+        [
+            {
+                "trade_date": "2026-04-30",
+                "symbol": "000300.SH",
+                "open": 1,
+                "high": 2,
+                "low": 1,
+                "close": 2,
+                "volume": 100,
+            },
+            {
+                "trade_date": "2026-04-30",
+                "symbol": "000905.SH",
+                "open": 3,
+                "high": 4,
+                "low": 3,
+                "close": 4,
+                "volume": 200,
+            },
+        ],
+    )
+    _write_csv(
+        tmp_path / "index/daily/000300.SH_daily.csv",
+        [
+            {
+                "date": "2026-04-30 00:00:00",
+                "symbol": "000300.SH",
+                "open": 9,
+                "high": 9,
+                "low": 9,
+                "close": 9,
+                "volume": 9,
+            },
+        ],
+    )
+
+    out = core.convert_date_snapshot_to_symbol_store(DataType.INDEX_DAILY, trade_date="20260430")
+
+    assert out["status"] == "success"
+    assert out["updated_symbols"] == 2
+    csi300 = pd.read_csv(tmp_path / "index/daily/000300.SH_daily.csv")
+    assert csi300["date"].astype(str).str.slice(0, 10).tolist().count("2026-04-30") == 1
+    assert float(csi300.loc[csi300["date"].astype(str).str.slice(0, 10) == "2026-04-30", "close"].iloc[0]) == 2.0
+    assert (tmp_path / "index/daily/000905.SH_daily.csv").exists()
+
+
+@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
+def test_convert_index_daily_snapshots_to_symbol_store_batch_normalizes_date_only(tmp_path: Path) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+
+    _write_csv(
+        tmp_path / "index/daily/20260429_index_daily.csv",
+        [{"trade_date": "2026-04-29 00:00:00", "symbol": "000300.SH", "close": 1}],
+    )
+    _write_csv(
+        tmp_path / "index/daily/20260430_index_daily.csv",
+        [{"trade_date": "2026-04-30 00:00:00", "symbol": "000300.SH", "close": 2}],
+    )
+
+    out = core.convert_date_snapshots_to_symbol_store(
+        DataType.INDEX_DAILY,
+        start_date="2026-04-29",
+        end_date="2026-04-30",
+    )
+
+    assert out["status"] == "success"
+    assert out["processed_trade_dates"] == 2
+    assert out["updated_symbols"] == 1
+    csi300 = pd.read_csv(tmp_path / "index/daily/000300.SH_daily.csv")
+    assert csi300["date"].astype(str).tolist() == ["2026-04-29", "2026-04-30"]

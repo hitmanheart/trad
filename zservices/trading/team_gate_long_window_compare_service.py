@@ -1450,6 +1450,141 @@ def _build_full_research_compare_readout(*, results: dict[str, Any], compare_req
     }
 
 
+def _extract_plan_trade_lists(payload: dict[str, Any]) -> tuple[list[Any], list[Any], str | None]:
+    trading_plan = payload.get("trading_plan") if isinstance(payload.get("trading_plan"), dict) else {}
+    raw_signals = payload.get("signals")
+    if raw_signals is None:
+        raw_signals = trading_plan.get("signals") if isinstance(trading_plan, dict) else None
+    raw_orders = trading_plan.get("orders") if isinstance(trading_plan, dict) else None
+    if raw_orders is None:
+        raw_orders = payload.get("orders")
+    if raw_orders is None:
+        raw_orders = payload.get("order_recommendations")
+    reason = trading_plan.get("reason") if isinstance(trading_plan, dict) else payload.get("reason")
+    signals = list(raw_signals) if isinstance(raw_signals, list) else []
+    orders = list(raw_orders) if isinstance(raw_orders, list) else []
+    return signals, orders, str(reason) if reason is not None else None
+
+
+def _summarize_default_plan_trade_evidence(plan_root: Path) -> dict[str, Any]:
+    plan_paths = sorted(Path(plan_root).glob("*/trading_plan_default.json"))
+    days = 0
+    days_with_signals = 0
+    days_with_orders = 0
+    total_signals = 0
+    total_orders = 0
+    invalid_files = 0
+    sample_no_signal_reasons: dict[str, int] = {}
+
+    for path in plan_paths:
+        payload = _load_json(path)
+        if not isinstance(payload, dict):
+            invalid_files += 1
+            continue
+        days += 1
+        signals, orders, reason = _extract_plan_trade_lists(payload)
+        signal_count = len(signals)
+        order_count = len(orders)
+        total_signals += signal_count
+        total_orders += order_count
+        if signal_count > 0:
+            days_with_signals += 1
+        if order_count > 0:
+            days_with_orders += 1
+        if signal_count <= 0 and order_count <= 0 and reason:
+            sample_no_signal_reasons[reason] = int(sample_no_signal_reasons.get(reason, 0)) + 1
+
+    return {
+        "plan_root": str(Path(plan_root)).replace("\\", "/"),
+        "plan_file_count": int(len(plan_paths)),
+        "days": int(days),
+        "days_with_signals": int(days_with_signals),
+        "days_with_orders": int(days_with_orders),
+        "total_signals": int(total_signals),
+        "total_orders": int(total_orders),
+        "invalid_files": int(invalid_files),
+        "has_trade_evidence": bool(total_signals > 0 or total_orders > 0),
+        "sample_no_signal_reasons": dict(sorted(sample_no_signal_reasons.items(), key=lambda kv: (-kv[1], kv[0]))[:10]),
+        "facts_only": True,
+    }
+
+
+def _build_insufficient_trade_evidence_summary(
+    *,
+    final_summary_path: Path,
+    started: str,
+    trading_days: list[str],
+    inputs_payload: dict[str, Any],
+    full_research_profile: Any,
+    last_offline_last: Path | None,
+    last_policy_last: Path | None,
+    replay_res: dict[str, Any],
+    trader_plan_res: dict[str, Any],
+    off_runs: list[dict[str, Any]],
+    apply_runs: list[dict[str, Any]],
+    plan_trade_evidence: dict[str, Any],
+    window_count: int,
+    execution_diagnostics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    summary = {
+        "status": "insufficient_trade_evidence",
+        "reason": "default_plans_have_no_signals_or_orders",
+        "generated_at": _utc_now_iso(),
+        "started_at": started,
+        "window_start": str(trading_days[0]) if trading_days else None,
+        "window_end": str(trading_days[-1]) if trading_days else None,
+        "inputs": dict(inputs_payload),
+        "artifacts": {
+            "final_summary_path": str(final_summary_path).replace("\\", "/"),
+            "offline_eval_last_path": str(last_offline_last).replace("\\", "/") if last_offline_last else None,
+            "policy_last_path": str(last_policy_last).replace("\\", "/") if last_policy_last else None,
+        },
+        "results": {
+            "execution_profile": {
+                "profile_name": full_research_profile.profile_name,
+                "compare_required": bool(full_research_profile.compare_required),
+                "multi_window_compare": bool(full_research_profile.multi_window_compare),
+                "paper_off_required": bool(full_research_profile.paper_off_required),
+                "forced_trader_types": list(full_research_profile.force_trader_types),
+                "headline": full_research_profile.headline,
+                "note": full_research_profile.note,
+            },
+            "decision": "blocked_insufficient_trade_evidence",
+            "summary_headline": "default 计划没有形成信号或订单，本轮不能作为 apply/off 收益证据",
+            "summary_note": "paper replay 已跳过；需要先修复信号/订单生成覆盖率，再比较 Team Gate 权重策略。",
+            "next_focus": "优先排查 stock_selection 快照、per-trader 计划和 default/team 融合为何全部 no_signals。",
+            "plan_trade_evidence": dict(plan_trade_evidence),
+            "execution_diagnostics": dict(execution_diagnostics or {}),
+            "diff": {
+                "compare_mode": "off_apply_compare" if bool(full_research_profile.compare_required) else "apply_only",
+                "status": "blocked_insufficient_trade_evidence",
+            },
+            "compare_scorecard": {
+                "mode": "trade_evidence_guard",
+                "status": "insufficient_trade_evidence",
+            },
+        },
+        "progress": {
+            "replay_stock_selection_history": dict(replay_res or {}),
+            "generate_per_trader_plans": dict(trader_plan_res or {}),
+            "generate_default_plans_off_runs": list(off_runs),
+            "generate_default_plans_apply_runs": list(apply_runs),
+            "window_count": int(window_count),
+            "compare_required": bool(full_research_profile.compare_required),
+            "plan_trade_evidence": dict(plan_trade_evidence),
+            "paper_trading_replay": {
+                "status": "skipped",
+                "reason": "insufficient_trade_evidence",
+                "facts_only": True,
+            },
+            "facts_only": True,
+        },
+        "facts_only": True,
+    }
+    _safe_write_json(final_summary_path, summary)
+    return summary
+
+
 def generate_team_gate_long_window_compare_report(
     *,
     sandbox_root: str = "temp/team_gate_apply_18m",
@@ -1580,6 +1715,9 @@ def generate_team_gate_long_window_compare_report(
     horizon_days = int(min(max(len(trading_days), 1), 260))
 
     started = _utc_now_iso()
+    run_started_monotonic = time.perf_counter()
+    stage_timings: dict[str, float] = {}
+    stage_started_monotonic = time.perf_counter()
     replay_progress_path = progress_dir / "01_replay_stock_selection_history.json"
     replay_stage_fingerprint = _fingerprint_payload(
         {
@@ -1634,6 +1772,7 @@ def generate_team_gate_long_window_compare_report(
             if bool(missing_snapshot_days):
                 replay_res["missing_days_requested"] = int(len(missing_snapshot_days))
                 replay_res["existing_days_reused"] = int(len(trading_days) - len(missing_snapshot_days))
+    stage_timings["replay_stock_selection_history_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
     if str(stop_after_stage or "").strip() == "replay_stock_selection_history":
         return _build_summary_only_report(
             exp_root=exp_root,
@@ -1641,6 +1780,7 @@ def generate_team_gate_long_window_compare_report(
             inputs_payload=inputs_payload,
             mode="summary_only",
         )
+    stage_started_monotonic = time.perf_counter()
     migrate_progress_path = progress_dir / "02_migrate_snapshots_to_v2.json"
     migrate_stage_fingerprint = _fingerprint_payload(
         {
@@ -1686,6 +1826,7 @@ def generate_team_gate_long_window_compare_report(
             progress_path=migrate_progress_path,
             stage_input_fingerprint=migrate_stage_fingerprint,
         )
+    stage_timings["migrate_snapshots_to_v2_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
     if str(stop_after_stage or "").strip() == "migrate_snapshots_to_v2":
         return _build_summary_only_report(
             exp_root=exp_root,
@@ -1693,6 +1834,7 @@ def generate_team_gate_long_window_compare_report(
             inputs_payload=inputs_payload,
             mode="summary_only",
         )
+    stage_started_monotonic = time.perf_counter()
     trader_plan_progress_path = progress_dir / "03_generate_per_trader_plans.json"
     trader_plan_stage_fingerprint = _fingerprint_payload(
         {
@@ -1727,6 +1869,7 @@ def generate_team_gate_long_window_compare_report(
             request_preset=request_preset,
             stage_input_fingerprint=trader_plan_stage_fingerprint,
         )
+    stage_timings["generate_per_trader_plans_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
     if str(stop_after_stage or "").strip() == "generate_per_trader_plans":
         return _build_summary_only_report(
             exp_root=exp_root,
@@ -1748,6 +1891,7 @@ def generate_team_gate_long_window_compare_report(
 
     prev_idx = 0
     windows_progress_path = progress_dir / "04_window_loop_progress.json"
+    stage_started_monotonic = time.perf_counter()
     for idx_u in idxs:
         window_end = str(trading_days[int(idx_u)])
         _write_loop_progress(
@@ -1835,6 +1979,44 @@ def generate_team_gate_long_window_compare_report(
             )
         )
         prev_idx = end_exclusive
+    stage_timings["window_loop_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
+
+    stage_started_monotonic = time.perf_counter()
+    plan_trade_evidence = {
+        "off": _summarize_default_plan_trade_evidence(plan_root_off) if bool(full_research_profile.paper_off_required) else {
+            "plan_root": str(plan_root_off).replace("\\", "/"),
+            "status": "skipped_compare_not_requested",
+            "has_trade_evidence": False,
+            "facts_only": True,
+        },
+        "apply": _summarize_default_plan_trade_evidence(plan_root_apply),
+        "facts_only": True,
+    }
+    stage_timings["plan_trade_evidence_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
+    evidence_targets = [plan_trade_evidence["apply"]]
+    if bool(full_research_profile.paper_off_required):
+        evidence_targets.append(plan_trade_evidence["off"])
+    if not any(bool((item or {}).get("has_trade_evidence")) for item in evidence_targets if isinstance(item, dict)):
+        return _build_insufficient_trade_evidence_summary(
+            final_summary_path=final_summary_path,
+            started=started,
+            trading_days=list(trading_days),
+            inputs_payload=inputs_payload,
+            full_research_profile=full_research_profile,
+            last_offline_last=last_offline_last,
+            last_policy_last=last_policy_last,
+            replay_res=dict(replay_res or {}),
+            trader_plan_res=dict(trader_plan_res or {}),
+            off_runs=list(off_runs),
+            apply_runs=list(apply_runs),
+            plan_trade_evidence=plan_trade_evidence,
+            window_count=int(len(idxs)),
+            execution_diagnostics={
+                "stage_timings": dict(stage_timings),
+                "total_elapsed_seconds": round(time.perf_counter() - run_started_monotonic, 6),
+                "facts_only": True,
+            },
+        )
 
     out_off = paper_out_dir / "paper_off.json"
     out_apply = paper_out_dir / "paper_apply.json"
@@ -1857,6 +2039,7 @@ def generate_team_gate_long_window_compare_report(
             stage_input_fingerprint=paper_off_stage_fingerprint,
         )
     if not full_research_profile.paper_off_required:
+        stage_started_monotonic = time.perf_counter()
         rep_off = _build_skipped_report(status="skipped_compare_not_requested", reason="current_full_research_profile_is_apply_only")
         _write_stage_progress(
             paper_off_progress_path,
@@ -1865,9 +2048,13 @@ def generate_team_gate_long_window_compare_report(
             stage_input_fingerprint=paper_off_stage_fingerprint,
             artifact_summary={"out_path": str(out_off).replace("\\", "/")},
         )
+        stage_timings["paper_trading_replay_off_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
     elif paper_off_cached and out_off.exists():
+        stage_started_monotonic = time.perf_counter()
         rep_off = _load_json(out_off) or {"status": "error", "reason": "paper_off_cached_output_invalid"}
+        stage_timings["paper_trading_replay_off_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
     else:
+        stage_started_monotonic = time.perf_counter()
         rep_off = _paper_trading_replay(
             plan_root=plan_root_off,
             window_end=end_date_resolved,
@@ -1876,6 +2063,7 @@ def generate_team_gate_long_window_compare_report(
             progress_path=paper_off_progress_path,
             stage_input_fingerprint=paper_off_stage_fingerprint,
         )
+        stage_timings["paper_trading_replay_off_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
 
     paper_apply_progress_path = progress_dir / "07_paper_trading_replay_apply.json"
     paper_apply_stage_fingerprint = _fingerprint_payload(
@@ -1895,8 +2083,11 @@ def generate_team_gate_long_window_compare_report(
             stage_input_fingerprint=paper_apply_stage_fingerprint,
         )
     if paper_apply_cached and out_apply.exists():
+        stage_started_monotonic = time.perf_counter()
         rep_apply = _load_json(out_apply) or {"status": "error", "reason": "paper_apply_cached_output_invalid"}
+        stage_timings["paper_trading_replay_apply_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
     else:
+        stage_started_monotonic = time.perf_counter()
         rep_apply = _paper_trading_replay(
             plan_root=plan_root_apply,
             window_end=end_date_resolved,
@@ -1905,6 +2096,7 @@ def generate_team_gate_long_window_compare_report(
             progress_path=paper_apply_progress_path,
             stage_input_fingerprint=paper_apply_stage_fingerprint,
         )
+        stage_timings["paper_trading_replay_apply_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
 
     def _extract_metric(report: dict[str, Any], *path_keys: str, default: float | None = None) -> float | None:
         cur: Any = report
@@ -1983,6 +2175,11 @@ def generate_team_gate_long_window_compare_report(
             "acceptance_focus": _build_acceptance_focus(full_research_profile),
             "off": dict(off_summary),
             "apply": dict(apply_summary),
+            "execution_diagnostics": {
+                "stage_timings": dict(stage_timings),
+                "total_elapsed_seconds": round(time.perf_counter() - run_started_monotonic, 6),
+                "facts_only": True,
+            },
         },
         "progress": {
             "replay_stock_selection_history": dict(replay_res or {}),
@@ -1991,6 +2188,7 @@ def generate_team_gate_long_window_compare_report(
             "generate_default_plans_apply_runs": list(apply_runs),
             "window_count": int(len(idxs)),
             "compare_required": bool(full_research_profile.compare_required),
+            "plan_trade_evidence": dict(plan_trade_evidence),
             "facts_only": True,
         },
         "facts_only": True,

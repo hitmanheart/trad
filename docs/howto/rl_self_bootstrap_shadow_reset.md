@@ -9,7 +9,7 @@
 - 当前正式语义：4 个 trader 的 RL 训练默认站在自己历史最佳模型上继续学；排查“旧冠军是否锁死训练”时，才显式跑 `shadow reset` 专项诊断。
 - 业务收益：续训能保留买卖节奏、仓位控制和回撤经验；专项 reset 用于识别旧冠军卡住的少数场景，避免常规训练反复从零浪费预算。
 - 固定验收：训练完成后看 `manifest.json` 的 `training_mode / shadow_reset_policy / training_budget_effective / curriculum_window_plan / promotion_decision`，要能判断这轮训练方式、预算来源和是否替换冠军。
-- 当前补充纪律：`stable / trend / opportunistic / explorer` 的常规 formal / 高预算主线，都不再允许自动进入 `shadow_reset_candidate`；若真要做 reset，只能显式发起专项诊断工具。`stable` 还额外要求 `allow_stable_shadow_reset=true`。
+- 当前补充纪律：`stable / trend / opportunistic / explorer` 的常规 formal / 高预算主线，都不再允许自动进入 `shadow_reset_candidate`；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族。若真要做 reset，只能显式发起专项诊断工具，由诊断工具临时生成 reset schedule。`stable` 还额外要求 `allow_stable_shadow_reset=true`。
 
 ## 1. 当前正式训练模式（常规正式主线只认“续训”或“scratch 等价冷启动”）
 
@@ -64,15 +64,15 @@
   - `fine_symbol_overlap_ratio`：当前候选池与 incumbent 当期候选池重合度太低
 
 - 当前正式节流：
-  - 由 `shadow_reset_min_spacing_runs` 控制两次 shadow reset 至少要隔多少轮
-  - 没达到间隔，即使触发因子满足，也不会本轮进入 `shadow_reset_candidate`
+  - 常规正式 schedule 不再承载 reset 节流开关，因此常规周训不会自动进入 `shadow_reset_candidate`
+  - 诊断工具生成的临时 schedule 可以写入 `shadow_reset_min_spacing_runs` 等参数，用于一次性排查旧冠军是否锁死训练
 
 - 人话：
   - 不是随便哪轮都能从零重训；
-  - 只有“老冠军多轮没起色，或者市场样本已经明显变味”时，才低频放一个新挑战者出来试试。
+  - 只有显式发起专项诊断时，才放一个新挑战者出来试试。
 
 - 当前 `stable` 特别口径：
-  - 默认 schedule 已关闭 `stable.shadow_reset_enabled`
+  - 默认 schedule 不再保留 `stable.shadow_reset_enabled`
   - 人话：`stable` 常规训练和高预算主线，不再因为股票池重合度低就自动切到从零 challenger
   - 若要对 `stable` 做 shadow reset：
     - 必须显式使用 `tools/run_rl_shadow_reset_diagnostic.py`
@@ -92,8 +92,8 @@
   - 人话：已经学过了，重点是沿着旧经验微调，不用完全复制从零预算
 
 - `shadow_reset_candidate`
-  - 用 `shadow_reset_stage1_timesteps / shadow_reset_stage2_timesteps`
-  - 人话：它是低频新挑战者，预算通常会比普通续训更高一点，但不该每周都花
+  - 用诊断工具临时生成的 `shadow_reset_stage1_timesteps / shadow_reset_stage2_timesteps`
+  - 人话：它是显式诊断新挑战者，预算由诊断命令指定，不再摆在正式周训 schedule 里
 
 ## 5. 课程窗口怎么理解
 

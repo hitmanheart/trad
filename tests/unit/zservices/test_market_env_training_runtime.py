@@ -388,6 +388,120 @@ def test_refresh_market_env_daily_facts_can_write_custom_pointer_path(tmp_path: 
     assert not (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").exists()
 
 
+def test_refresh_market_env_daily_facts_preserves_other_indices_for_same_model(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env import daily_facts_runtime as mod
+
+    raw_dir = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "date": pd.date_range("2026-01-01", periods=25, freq="D"),
+            "open": [10.0] * 25,
+            "high": [11.0] * 25,
+            "low": [9.0] * 25,
+            "close": [10.0 + i * 0.1 for i in range(25)],
+            "volume": [1000.0] * 25,
+        }
+    ).to_csv(raw_dir / "000001.SH_daily.csv", index=False)
+
+    existing_dir = tmp_path / "runtime_data" / "market_env_daily_facts"
+    existing_dir.mkdir(parents=True, exist_ok=True)
+    existing_path = existing_dir / "market_env_daily_facts__000300.SH__demo_model.csv"
+    pd.DataFrame(
+        {
+            "trade_date": ["2026-01-24", "2026-01-25"],
+            "market_environment": ["neutral", "neutral"],
+        }
+    ).to_csv(existing_path, index=False)
+
+    pointer_path = tmp_path / "runtime_data" / "market_env_daily_facts_last.json"
+    pointer_path.write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "model_version_id": "demo_model",
+                "lookback_days": 120,
+                "files_by_index_symbol": {
+                    "000300.SH": {
+                        "status": "ready",
+                        "coverage_ready": True,
+                        "path": str(existing_path.relative_to(tmp_path)).replace("\\", "/"),
+                        "row_count": 2,
+                        "trade_date_min": "2026-01-24",
+                        "trade_date_max": "2026-01-25",
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "zservices.market_env.market_env_judge_service.MarketEnvJudgeService.load_model",
+        lambda self, model_path, version=None: True,
+    )
+
+    def _fake_build_frame(**kwargs):  # noqa: ANN003
+        del kwargs
+        return pd.DataFrame(
+            {
+                "trade_date": ["2026-01-24", "2026-01-25"],
+                "market_environment": ["low_volatility", "low_volatility"],
+                "market_env_confidence": [0.3, 0.3],
+            }
+        )
+
+    monkeypatch.setattr(mod, "build_market_env_daily_facts_frame", _fake_build_frame)
+
+    out = mod.refresh_market_env_daily_facts_for_model(
+        model_version_id="demo_model",
+        model_path="models/registry/models/demo_model.pkl",
+        index_symbols=["000001.SH"],
+        as_of_date=None,
+        lookback_days=120,
+        model_feature_profile=str(MARKET_ENV_ACTIVE_FEATURE_PROFILE),
+        model_feature_count=int(len(MARKET_ENV_MODEL_FEATURE_NAMES)),
+        pointer_path=pointer_path,
+    )
+
+    assert out["success"] is True
+    assert out["preserved_index_symbols"] == ["000300.SH"]
+    refreshed = json.loads(pointer_path.read_text(encoding="utf-8"))
+    files_by_symbol = refreshed["files_by_index_symbol"]
+    assert sorted(files_by_symbol.keys()) == ["000001.SH", "000300.SH"]
+    assert files_by_symbol["000300.SH"]["path"] == str(existing_path.relative_to(tmp_path)).replace("\\", "/")
+    assert files_by_symbol["000001.SH"]["status"] == "ready"
+
+
+def test_market_env_daily_facts_parses_mixed_timestamp_like_index_dates() -> None:
+    from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame
+
+    frame = pd.DataFrame(
+        {
+            "date": ["2026-04-17", "2026-04-29 00:00:00", "2026-04-30"],
+            "open": [1.0, 2.0, 3.0],
+            "high": [1.1, 2.1, 3.1],
+            "low": [0.9, 1.9, 2.9],
+            "close": [1.0, 2.0, 3.0],
+            "volume": [100.0, 200.0, 300.0],
+        }
+    )
+
+    out = _sanitize_index_daily_ohlcv_frame(frame, date_column="date")
+
+    assert out["date"].dt.strftime("%Y-%m-%d").tolist() == [
+        "2026-04-17",
+        "2026-04-29",
+        "2026-04-30",
+    ]
+
+
 def test_market_env_training_runtime_forwards_candidate_pointer_path(tmp_path: Path, monkeypatch) -> None:
     repo_root = Path(__file__).resolve().parents[3]
     src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"

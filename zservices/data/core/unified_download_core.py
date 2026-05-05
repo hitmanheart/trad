@@ -795,11 +795,12 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         symbol_col: str = spec["symbol_col"]
         date_col: str = spec["date_col"]
+        snapshot_date_col: str = spec.get("snapshot_date_col", date_col)
         date_value: str = spec["date_value"](trade_date_yyyymmdd)
         if symbol_col not in df.columns:
             raise ValueError(f"snapshot missing symbol column: {symbol_col}")
-        if date_col not in df.columns:
-            raise ValueError(f"snapshot missing date column: {date_col}")
+        if snapshot_date_col not in df.columns:
+            raise ValueError(f"snapshot missing date column: {snapshot_date_col}")
 
         updated = 0
         for sym, grp in df.groupby(symbol_col):
@@ -813,6 +814,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
             extra = spec.get("prepare_symbol_rows")
             if callable(extra):
                 grp = extra(grp, sym)
+            if date_col in grp.columns:
+                grp[date_col] = date_value
 
             if target_path.exists():
                 existing = pd.read_csv(target_path)
@@ -893,6 +896,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         symbol_col: str = spec["symbol_col"]
         date_col: str = spec["date_col"]
+        snapshot_date_col: str = spec.get("snapshot_date_col", date_col)
         date_value_fn = spec["date_value"]
         prepare_rows = spec.get("prepare_symbol_rows")
 
@@ -926,8 +930,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
                 if symbol_col not in df.columns:
                     raise ValueError(f"snapshot missing symbol column: {symbol_col}")
-                if date_col not in df.columns:
-                    raise ValueError(f"snapshot missing date column: {date_col}")
+                if snapshot_date_col not in df.columns:
+                    raise ValueError(f"snapshot missing date column: {snapshot_date_col}")
 
                 dfs.append(df)
                 try:
@@ -967,6 +971,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 grp = grp.copy()
                 if callable(prepare_rows):
                     grp = prepare_rows(grp, sym)
+                if date_col in grp.columns:
+                    raw_dates = grp[date_col].astype(str).str.strip()
+                    parsed_dates = pd.to_datetime(raw_dates, errors="coerce")
+                    if parsed_dates.isna().any():
+                        parsed_dates = parsed_dates.fillna(
+                            pd.to_datetime(raw_dates.str.slice(0, 10), errors="coerce")
+                        )
+                    grp[date_col] = parsed_dates.dt.strftime("%Y-%m-%d")
 
                 target_rel_path = spec["symbol_rel_path"](sym)
                 target_path = self.data_root / target_rel_path
@@ -1347,6 +1359,18 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 "date_col": "date",
                 "date_value": lambda td: td,
             }
+        if data_type == DataType.INDEX_DAILY:
+            return {
+                "snapshot_rel_path": lambda td: f"index/daily/{td}_index_daily.csv",
+                "symbol_rel_path": lambda sym: f"index/daily/{sym}_daily.csv",
+                "symbol_col": "symbol",
+                "date_col": "date",
+                "snapshot_date_col": "trade_date",
+                "date_value": lambda td: datetime.strptime(td, "%Y%m%d").strftime("%Y-%m-%d"),
+                "prepare_symbol_rows": lambda g, sym: g.rename(
+                    columns={"trade_date": "date"}
+                ).assign(symbol=sym),
+            }
         if data_type == DataType.INSTITUTIONAL_FLOW:
             return {
                 "snapshot_rel_path": lambda td: f"fund/institutional_flow/daily/{td}_institutional_flow.csv",
@@ -1393,6 +1417,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
         elif data_type == DataType.INSTITUTIONAL_FLOW:
             rel_dir = "fund/institutional_flow/daily"
             pat = re.compile(r"^(\d{8})_institutional_flow\.csv$")
+        elif data_type == DataType.INDEX_DAILY:
+            rel_dir = "index/daily"
+            pat = re.compile(r"^(\d{8})_index_daily\.csv$")
         elif data_type == DataType.ENHANCED_MONEY_FLOW:
             rel_dir = "fund/moneyflow"
             pat = re.compile(r"^(\d{8})_moneyflow\.csv$")

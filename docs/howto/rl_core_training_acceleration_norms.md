@@ -199,5 +199,5 @@
 
 - 当前规范含义
   - `vector_env` 继续只允许显式 opt-in。
-  - 当前不进入默认正式训练口径。
+  - 当前不进入默认正式训练口径，正式 `config/training_schedule.json` 不再保留 `vector_env_*` 默认关闭开关。
   - 后续若还要继续研究，必须先围绕 `stage2_learn` 做定向诊断，而不是直接扩大到更多 trader / 更大 `num_envs`。

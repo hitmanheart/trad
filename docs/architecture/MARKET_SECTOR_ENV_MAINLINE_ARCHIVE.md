@@ -36,6 +36,8 @@
 - Sector facts 提供器：`zservices/sector/sector_feature_provider.py`。
 - 周度串行工作流：scheduler 先更新 `market_env_training`，再更新 `sector_env_training`，最后创建本周 RL 训练任务。
 - 验收看三层：训练输入覆盖率、环境/板块模型质量与覆盖率、`offline_eval / promotion_evidence / phase25` 的正式赚钱证据。
+- MarketEnv 日级事实 pointer：`runtime_data/market_env_daily_facts_last.json` 的 `files_by_index_symbol` 是多指数覆盖入口；同一 `model_version_id + lookback_days` 下，单指数增量刷新不得删除 pointer 中已有的其他指数条目，只能更新本次请求指数并保留已有可追溯文件。
+- 当前正式多指数验证候选集合优先按 `000300.SH / 000905.SH / 000001.SH / 000852.SH` 读取；若未来扩展指数，只扩展 `index_universe` 与验证报告，不新增第二套 MarketEnv 主链。
 
 ## 6）历史背景
 - 本文历史阶段中的 Phase 0 / A / B / C / D / E 只保留来路说明，不再作为待执行施工清单。

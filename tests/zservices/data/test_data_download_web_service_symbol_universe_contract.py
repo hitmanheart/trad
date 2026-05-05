@@ -104,6 +104,14 @@ class _DummyCore:
         self.calls.append((data_type.value, trade_date))
         return _DummyResult()
 
+    def download_data(self, *, data_type: DataType, symbols: list[str], date_range):  # noqa: ANN003 - stub
+        self.calls.append((f"{data_type.value}_symbol", ",".join(symbols)))
+        return _DummyResult()
+
+    def convert_date_snapshot_to_symbol_store(self, data_type: DataType, *, trade_date: str):
+        self.calls.append((f"{data_type.value}_snapshot_to_symbol", trade_date))
+        return {"status": "success"}
+
 
 class _DummyService:
     def __init__(self, core: _DummyCore):
@@ -145,6 +153,42 @@ def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(m
         ("moneyflow_cnt_ths", "20260312"),
     ]
     assert all(item.get("status") == "success" for item in out["results"])
+
+
+def test_download_single_day_converts_index_daily_snapshot_to_symbol_store(monkeypatch) -> None:
+    raw_cov_mod = types.SimpleNamespace(
+        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
+        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+        },
+    )
+    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_resolve_symbols_for_data_type",
+        lambda self, current_type, *, snapshot_first_types: ["000300.SH", "000905.SH"],
+    )
+
+    core = _DummyCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _DummyStatusManager()
+    svc.facade = _DummyFacade(core)
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-04-30",
+        data_types=[DataType.INDEX_DAILY],
+        force=True,
+    )
+
+    assert out["status"] == "completed"
+    assert core.calls == [
+        ("index_daily_symbol", "000300.SH,000905.SH"),
+        ("index_daily", "20260430"),
+        ("index_daily_snapshot_to_symbol", "20260430"),
+    ]
 
 
 class _DummyCalendarForInitial:

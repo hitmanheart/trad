@@ -83,7 +83,7 @@
 - 当前要求
   - manifest 必须能回答“这一轮实际按什么奖励 / 惩罚 / 风控冻结方式训练”
   - manifest 还必须能回答“这一轮 learn 阶段是否真的启用了向量环境、开了几份、为何回退”
-  - 不允许只在 schedule 里声明，不在 manifest 里落有效值
+  - 不允许只在临时 schedule / 显式 metadata 里声明，不在 manifest 里落有效值
 
 ## 5）C 类：暂不纳入机制化治理
 
@@ -96,7 +96,7 @@
     - `stage2_timesteps`
     - `eval_episodes`
     - `formal_repeat_runs`
-    - `vector_env_num_envs`
+    - `vector_env_num_envs`（只允许显式实验 / 诊断注入，不再放进正式默认 schedule）
   - 纯运行调度参数：
     - `device`
     - `max_parallel_traders`
@@ -104,7 +104,7 @@
     - `pass_seed_stride`
 
 - 当前要求
-  - 继续在 schedule / report / manifest 中留有效值
+  - 继续在显式实验入口 / report / manifest 中留有效值
   - 但不要求现在为它们建立额外硬阻断框架
 
 ## 5.1）晋级分数门参数（当前按 B 类治理）
