@@ -13887,6 +13887,9 @@ def generate_market_env_validation_report(
     report["market_env_model_label_repair_design_review"] = (
         _build_market_env_model_label_repair_design_review(report)
     )
+    report["market_env_shadow_training_spec_review"] = (
+        _build_market_env_shadow_training_spec_review(report)
+    )
     report["low_volatility_trend_down_neutral_boundary_review"] = (
         _build_low_volatility_trend_down_neutral_boundary_review(
             frames_by_symbol=frames_by_symbol,

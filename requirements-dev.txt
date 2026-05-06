@@ -23,4 +23,5 @@ ipython>=8.10.0
 ipdb>=0.13.13
 
 # Encoding detection for cross-platform file I/O
-chardet>=5.0.0
+# Keep within requests' supported dependency range to avoid RequestsDependencyWarning in tests.
+chardet>=5.0.0,<6

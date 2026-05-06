@@ -1220,6 +1220,53 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "team_gate_or_position_sizing_signal" in (
         model_label_design.get("must_not_read_as") or []
     )
+    shadow_training_spec = out.get("market_env_shadow_training_spec_review") or {}
+    assert (
+        shadow_training_spec.get("review_version")
+        == "market_env_shadow_training_spec_review_v1"
+    )
+    assert shadow_training_spec.get("apply_path") == "readonly_or_zero_behavior"
+    assert shadow_training_spec.get("facts_only") is True
+    assert shadow_training_spec.get("formal_consumers") == []
+    assert shadow_training_spec.get("ready_for_formal_promotion") is False
+    shadow_spec = shadow_training_spec.get("shadow_training_spec") or {}
+    assert shadow_spec.get("training_run_allowed_now") is False
+    assert shadow_spec.get("trigger_policy") == "manual_explicit_approval_required"
+    candidate_versions = shadow_spec.get("candidate_versions") or {}
+    assert (
+        candidate_versions.get("candidate_label_version")
+        == "market_env_low_volatility_rebuild_candidate_v1_readonly"
+    )
+    assert (
+        candidate_versions.get("candidate_manifest_schema_version")
+        == "market_env_shadow_training_manifest_v1_readonly"
+    )
+    data_policy = shadow_training_spec.get("data_isolation_policy") or {}
+    assert data_policy.get("write_policy") == "no_write_in_spec_review"
+    assert "runtime_data/market_env_model_active_pointer.json" in (
+        data_policy.get("must_not_write_paths") or []
+    )
+    candidate_artifact = shadow_training_spec.get("candidate_artifact_contract") or {}
+    assert candidate_artifact.get("formal_latest_written") is False
+    assert candidate_artifact.get("formal_history_written") is False
+    assert candidate_artifact.get("formal_manifest_written") is False
+    assert candidate_artifact.get("candidate_artifact_written_now") is False
+    shadow_validation = shadow_training_spec.get("shadow_validation_plan") or {}
+    assert "active_pointer_unchanged" in (
+        shadow_validation.get("safety_metrics") or []
+    )
+    shadow_readiness = shadow_training_spec.get("readiness") or {}
+    assert shadow_readiness.get("ready_for_training_run") is False
+    assert shadow_readiness.get("ready_for_candidate_artifact_write") is False
+    assert "candidate_artifact_written" in (
+        shadow_training_spec.get("must_not_read_as") or []
+    )
+    assert "active_pointer_change" in (
+        shadow_training_spec.get("must_not_read_as") or []
+    )
+    assert "team_gate_or_position_sizing_signal" in (
+        shadow_training_spec.get("must_not_read_as") or []
+    )
     assert "market_env_training_target_change" in (
         medium_design.get("must_not_read_as") or []
     )
