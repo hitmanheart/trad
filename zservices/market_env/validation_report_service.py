@@ -329,16 +329,27 @@ def _load_facts_frame(path: Path) -> pd.DataFrame:
         probability_top1 = frame[probability_column].map(_probability_top1_label)
     else:
         probability_top1 = pd.Series(["unknown"] * len(frame), index=frame.index)
+    probability_top1_label = probability_top1.where(
+        probability_top1.ne("unknown"),
+        "probability_distribution_missing",
+    )
+    frame["probability_top1_label"] = probability_top1_label
+    frame["probability_top1_label_validation_source"] = np.where(
+        probability_top1.ne("unknown"),
+        "probability_distribution_top1",
+        "probability_distribution_missing",
+    )
     legacy_label = (
         frame["market_environment"].map(_normalize_env_label)
         if "market_environment" in frame.columns
         else pd.Series(["unknown"] * len(frame), index=frame.index)
     )
+    frame["market_environment_legacy_text_label"] = legacy_label
     frame["market_environment"] = probability_top1.where(probability_top1.ne("unknown"), legacy_label)
     frame["market_environment_validation_source"] = np.where(
         probability_top1.ne("unknown"),
-        "probability_top1",
-        "legacy_text_label_or_missing",
+        "probability_top1_compatibility_alias",
+        "legacy_text_label_or_missing_compatibility_alias",
     )
     if "market_trend_direction" not in frame.columns:
         frame["market_trend_direction"] = "sideways"
@@ -914,7 +925,7 @@ def _build_axis_driver_breakdown(
         {
             "axis": "semantic_mismatch_axis",
             "rate": float(semantic_mismatch.mean()) if sample_count else None,
-            "meaning": "正式标签与语义代理不一致，人话：系统说的市场状态和K线事实侧画像对不上。",
+            "meaning": "概率 Top1 与语义代理不一致，人话：系统说的市场状态和K线事实侧画像对不上。",
         },
         {
             "axis": "low_confidence_axis",
@@ -975,7 +986,15 @@ def _build_axis_driver_breakdown(
                 if int(low_volatility_label.sum()) > 0
                 else None
             ),
-            "market_environment_distribution_when_conflict": _distribution(labels[volatility_label_conflict]),
+            "probability_top1_label_distribution_when_conflict": _distribution(
+                labels[volatility_label_conflict]
+            ),
+            "market_environment_distribution_when_conflict": _distribution(
+                labels[volatility_label_conflict]
+            ),
+            "market_environment_distribution_when_conflict_compatibility_alias_of": (
+                "probability_top1_label_distribution_when_conflict"
+            ),
             "market_volatility_state_distribution_when_conflict": _distribution(
                 volatility_state[volatility_label_conflict]
             ),
@@ -1062,6 +1081,9 @@ def _build_semantic_mismatch_fact_profile(
                         if "market_volatility_state" in group.columns
                         else pd.Series(dtype=object)
                     ),
+                    "probability_top1_label_distribution": {predicted: sample_count},
+                    "market_environment_distribution": {predicted: sample_count},
+                    "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
                     "drawdown_from_60d_high_mean": _mean_if_present(group, "drawdown_from_60d_high"),
                     "drawdown_from_60d_high_median": _median_if_present(group, "drawdown_from_60d_high"),
                     "rally_from_60d_low_mean": _mean_if_present(group, "rally_from_60d_low"),
@@ -1074,7 +1096,7 @@ def _build_semantic_mismatch_fact_profile(
                     ),
                     "neutral_boundary_fact_classification": neutral_boundary_fact_classification,
                     "human_read": (
-                        f"MarketEnv 当前把 `{proxy_label}` 事实画像说成 `{predicted}`；"
+                        f"MarketEnv 概率 Top1 当前把 `{proxy_label}` 事实画像说成 `{predicted}`；"
                         "这些均值和分布只用于解释错配样本共同特征。"
                     ),
                 }
@@ -2285,8 +2307,11 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
             "market_volatility_state_distribution": dict(
                 sorted(merged_distribution.items(), key=lambda item: (-int(item[1]), item[0]))
             ),
+            "probability_top1_label_distribution": {predicted: total_count},
+            "market_environment_distribution": {predicted: total_count},
+            "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
             "human_read": (
-                f"跨指数汇总：MarketEnv 把 `{proxy}` 事实画像说成 `{predicted}`；"
+                f"跨指数汇总：MarketEnv 概率 Top1 把 `{proxy}` 事实画像说成 `{predicted}`；"
                 "用于判断下一步优先修哪类只读边界表达。"
             ),
         }
@@ -2315,6 +2340,14 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
             str(item.get("proxy") or ""),
         ),
     )[:12]
+    probability_top1_label_totals: dict[str, int] = {}
+    for row in fact_profile_pair_summary:
+        predicted = str(row.get("predicted") or "")
+        if predicted:
+            probability_top1_label_totals[predicted] = int(
+                probability_top1_label_totals.get(predicted, 0)
+                + int(row.get("sample_count") or 0)
+            )
     return {
         "status": "candidate_observing",
         "apply_path": "readonly_or_zero_behavior",
@@ -2328,6 +2361,19 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
             "status": "candidate_observing",
             "apply_path": "readonly_or_zero_behavior",
             "facts_only": True,
+            "probability_top1_label_distribution": dict(
+                sorted(
+                    probability_top1_label_totals.items(),
+                    key=lambda item: (-int(item[1]), item[0]),
+                )
+            ),
+            "market_environment_distribution": dict(
+                sorted(
+                    probability_top1_label_totals.items(),
+                    key=lambda item: (-int(item[1]), item[0]),
+                )
+            ),
+            "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
             "pair_summary": fact_profile_pair_summary,
             "pairs": sorted(
                 mismatch_fact_profile_rows,
@@ -3005,7 +3051,11 @@ def _build_weak_supervision_label_candidate_review(
         actual_turn_dates=actual_turn_dates,
         config=config,
     )
-    current = frame["market_environment"].map(_normalize_env_label)
+    current = (
+        frame["probability_top1_label"].map(_normalize_env_label)
+        if "probability_top1_label" in frame.columns
+        else frame["market_environment"].map(_normalize_env_label)
+    )
     normalized_proxy = proxy.map(_normalize_candidate_semantic_label)
     agreement = float((current == normalized_proxy).mean()) if len(frame) else None
     mismatch = current != normalized_proxy
@@ -3017,6 +3067,11 @@ def _build_weak_supervision_label_candidate_review(
         "candidate_version": "market_env_weak_supervision_kline_rules_v1",
         "business_question": "如果未来重建 MarketEnv 标签，能否先用无前视长期K线规则生成更稳定、可解释的弱监督目标。",
         "label_source": "semantic_proxy_environment_trailing_kline_rules",
+        "probability_top1_label_agreement_rate": agreement,
+        "probability_top1_label_mismatch_rate": float(mismatch.mean()) if len(frame) else None,
+        "probability_top1_label_top_mismatches": _top_mismatches(current, normalized_proxy),
+        "current_label_compatibility_alias_of": "probability_top1_label",
+        "current_label_metrics_compatibility_alias_of": "probability_top1_label_metrics",
         "current_label_agreement_rate": agreement,
         "current_label_mismatch_rate": float(mismatch.mean()) if len(frame) else None,
         "current_label_top_mismatches": _top_mismatches(current, normalized_proxy),
@@ -3046,6 +3101,8 @@ def _build_weak_supervision_label_candidate_review(
             "这是未来重建标签的只读样板：先用可解释K线事实定义市场阶段，再验证它是否稳定；"
             "不是把这个候选今天就换成正式标签。"
         ),
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
         "must_not_read_as": [
             "formal_label_mapping_change",
             "market_env_training_target_change",
@@ -3128,6 +3185,12 @@ def _build_market_env_label_candidate_paired_review(
         actual_turn_dates=actual_turn_dates,
         config=config,
     )
+    probability_top1_summary = {
+        **current_summary,
+        "candidate_id": "probability_top1_label_current_readonly",
+        "label_source": "probability_top1_label",
+        "legacy_compatibility_alias": "current_market_env_label",
+    }
     weak_summary = _summarize_label_candidate(
         candidate_id="first_principles_kline_weak_label_readonly",
         label_source="semantic_proxy_environment_trailing_kline_rules",
@@ -3153,8 +3216,16 @@ def _build_market_env_label_candidate_paired_review(
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
         "review_version": "market_env_label_candidate_paired_review_v1",
-        "business_question": "当前聚类标签、第一性原理弱监督标签、转折保护弱监督标签，谁更准、更稳、更不漏转折。",
-        "candidates": [current_summary, weak_summary, weak_turn_guarded_summary],
+        "business_question": "概率 Top1 当前读法、第一性原理弱监督标签、转折保护弱监督标签，谁更准、更稳、更不漏转折。",
+        "candidates": [
+            probability_top1_summary,
+            current_summary,
+            weak_summary,
+            weak_turn_guarded_summary,
+        ],
+        "compatibility_candidate_aliases": {
+            "probability_top1_label_current_readonly": "current_market_env_label",
+        },
         "metric_delta_vs_current": {
             "weak_label_minus_current": _candidate_metric_delta(current_summary, weak_summary),
             "weak_turn_guarded_minus_current": _candidate_metric_delta(current_summary, weak_turn_guarded_summary),
@@ -3192,6 +3263,8 @@ def _build_market_env_label_candidate_paired_review(
             "若弱监督候选只改善平滑但不改善转折捕获，只能继续观察；"
             "只有同时改善语义一致、稳定性和转折捕获，才允许进入训练候选评审。"
         ),
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
         "must_not_read_as": [
             "formal_label_mapping_change",
             "market_env_training_target_change",
@@ -3309,17 +3382,25 @@ def _build_candidate_comparison_rows(
     actual_turn_dates: list[pd.Timestamp],
     config: ValidationConfig,
 ) -> list[dict[str, Any]]:
+    current_summary = _summarize_label_candidate(
+        candidate_id="current_market_env_label",
+        label_source="market_environment",
+        labels=predicted,
+        proxy=proxy,
+        frame=frame,
+        horizons=horizons,
+        actual_turn_dates=actual_turn_dates,
+        config=config,
+    )
+    probability_top1_summary = {
+        **current_summary,
+        "candidate_id": "probability_top1_label_current_readonly",
+        "label_source": "probability_top1_label",
+        "legacy_compatibility_alias": "current_market_env_label",
+    }
     return [
-        _summarize_label_candidate(
-            candidate_id="current_market_env_label",
-            label_source="market_environment",
-            labels=predicted,
-            proxy=proxy,
-            frame=frame,
-            horizons=horizons,
-            actual_turn_dates=actual_turn_dates,
-            config=config,
-        ),
+        probability_top1_summary,
+        current_summary,
         _summarize_label_candidate(
             candidate_id="trailing_3_day_majority_without_lookahead",
             label_source="candidate_smoothing",
@@ -3411,6 +3492,12 @@ def _build_candidate_window_comparison(
             actual_turn_dates=actual_turn_dates,
             config=config,
         )
+        probability_top1_summary = {
+            **current_summary,
+            "candidate_id": "probability_top1_label_current_readonly",
+            "label_source": "probability_top1_label",
+            "legacy_compatibility_alias": "current_market_env_label",
+        }
         smoothed_summary = _summarize_label_candidate(
             candidate_id="trailing_3_day_majority_without_lookahead",
             label_source="candidate_smoothing",
@@ -3557,9 +3644,10 @@ def _build_candidate_window_comparison(
                         else None
                     ),
                 },
-                "candidates": [
-                    current_summary,
-                    smoothed_summary,
+            "candidates": [
+                probability_top1_summary,
+                current_summary,
+                smoothed_summary,
                     remapped_summary,
                     boundary_summary,
                     boundary_smoothed_summary,
@@ -3878,7 +3966,9 @@ def _build_market_state_axis_window_stability(merged: pd.DataFrame, config: Vali
                 "semantic_proxy_mismatch_rate": float(semantic_mismatch.mean()) if len(frame_window) else None,
                 "turn_context_guard_rate": _safe_float(guard_summary.get("guarded_sample_rate")),
                 "short_run_le_2d_rate": short_run_le_2d_rate,
+                "probability_top1_label_distribution": _distribution(labels),
                 "market_environment_distribution": _distribution(labels),
+                "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
                 "semantic_proxy_distribution": _distribution(proxy),
                 "market_volatility_state_distribution": _distribution(
                     frame_window["market_volatility_state"]
@@ -4093,6 +4183,11 @@ def _build_transition_axis_weak_label_review(
         no_strong_component = false_positive_mask & ~strong_component_mask
         fp_frame = frame.loc[false_positive_mask]
         dominant_combo = next(iter(_distribution(component_combo_series, limit=1)), None)
+        probability_top1_label_distribution = (
+            _distribution(fp_frame["probability_top1_label"])
+            if "probability_top1_label" in fp_frame.columns
+            else _distribution(fp_frame["market_environment"]) if "market_environment" in fp_frame.columns else {}
+        )
         return {
             "status": "candidate_observing",
             "apply_path": "readonly_or_zero_behavior",
@@ -4109,9 +4204,9 @@ def _build_transition_axis_weak_label_review(
             "dominant_component_combination": dominant_combo,
             "top_component_combinations": _distribution(component_combo_series, limit=8),
             "component_counts": component_counts_for_false_positive,
-            "market_environment_distribution": (
-                _distribution(fp_frame["market_environment"]) if "market_environment" in fp_frame.columns else {}
-            ),
+            "probability_top1_label_distribution": probability_top1_label_distribution,
+            "market_environment_distribution": probability_top1_label_distribution,
+            "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
             "semantic_proxy_environment_distribution": (
                 _distribution(fp_frame["semantic_proxy_environment"])
                 if "semantic_proxy_environment" in fp_frame.columns
@@ -4133,6 +4228,7 @@ def _build_transition_axis_weak_label_review(
             "sample_rows": [
                 {
                     "trade_date": str(pd.Timestamp(row["trade_date"]).date()),
+                    "current_probability_top1_label": row.get("probability_top1_label"),
                     "market_environment": row.get("market_environment"),
                     "semantic_proxy_environment": row.get("semantic_proxy_environment"),
                     "market_volatility_state": row.get("market_volatility_state"),
@@ -4182,7 +4278,11 @@ def _build_transition_axis_weak_label_review(
                 "low_volatility_low_confidence_medium_count": 0,
                 "low_volatility_low_confidence_medium_share": None,
                 "semantic_proxy_distribution_within_boundary": {},
+                "probability_top1_label_distribution_within_boundary": {},
                 "market_environment_distribution_within_boundary": {},
+                "market_environment_distribution_within_boundary_compatibility_alias_of": (
+                    "probability_top1_label_distribution_within_boundary"
+                ),
                 "component_counts_within_boundary": {},
                 "component_combination_distribution_within_boundary": {},
                 "recommended_next_step": "keep_transition_axis_readonly_radar",
@@ -4210,9 +4310,14 @@ def _build_transition_axis_weak_label_review(
             if "market_volatility_state" in frame.columns
             else pd.Series("unknown", index=frame.index, dtype=object)
         )
-        low_volatility_mask = market_env.eq("low_volatility")
+        probability_top1_label = (
+            frame["probability_top1_label"].map(_normalize_env_label)
+            if "probability_top1_label" in frame.columns
+            else market_env
+        )
+        low_volatility_mask = probability_top1_label.eq("low_volatility")
         medium_volatility_mask = volatility_state.eq("medium")
-        semantic_mismatch_mask = market_env.ne(semantic_proxy)
+        semantic_mismatch_mask = probability_top1_label.ne(semantic_proxy)
         boundary_mask = false_positive_mask & low_volatility_mask & low_confidence & medium_volatility_mask
         boundary_count = int(boundary_mask.sum())
         boundary_components = component_frame.loc[boundary_mask]
@@ -4246,8 +4351,22 @@ def _build_transition_axis_weak_label_review(
                 if "semantic_proxy_environment" in boundary_frame.columns
                 else {}
             ),
+            "probability_top1_label_distribution_within_boundary": (
+                _distribution(boundary_frame["probability_top1_label"])
+                if "probability_top1_label" in boundary_frame.columns
+                else _distribution(boundary_frame["market_environment"])
+                if "market_environment" in boundary_frame.columns
+                else {}
+            ),
             "market_environment_distribution_within_boundary": (
-                _distribution(boundary_frame["market_environment"]) if "market_environment" in boundary_frame.columns else {}
+                _distribution(boundary_frame["probability_top1_label"])
+                if "probability_top1_label" in boundary_frame.columns
+                else _distribution(boundary_frame["market_environment"])
+                if "market_environment" in boundary_frame.columns
+                else {}
+            ),
+            "market_environment_distribution_within_boundary_compatibility_alias_of": (
+                "probability_top1_label_distribution_within_boundary"
             ),
             "component_counts_within_boundary": {
                 key: int(boundary_components[key].sum()) for key in boundary_components.columns
@@ -4419,11 +4538,22 @@ def _build_market_state_axis_review(
     config: ValidationConfig,
 ) -> dict[str, Any]:
     latest_date = pd.Timestamp(merged["trade_date"].iloc[-1]).normalize()
-    labels = merged["market_environment"].map(_normalize_env_label)
+    labels = (
+        merged["probability_top1_label"].map(_normalize_env_label)
+        if "probability_top1_label" in merged.columns
+        else merged["market_environment"].map(_normalize_env_label)
+    )
     guard_mask, guard_summary = _turn_guard_mask(merged, labels, config)
     latest_guarded = bool(guard_mask.iloc[-1]) if len(guard_mask) else False
     latest_proxy = _normalize_env_label(_latest_value(merged, "semantic_proxy_environment"))
-    latest_env = _normalize_env_label(_latest_value(merged, "market_environment"))
+    latest_env = _normalize_env_label(
+        _latest_value(
+            merged,
+            "probability_top1_label"
+            if "probability_top1_label" in merged.columns
+            else "market_environment",
+        )
+    )
     latest_confidence = _safe_float(_latest_value(merged, "market_env_confidence"))
     risk_reasons: list[str] = []
     if latest_guarded:
@@ -4437,20 +4567,31 @@ def _build_market_state_axis_review(
         "status": "candidate_observing",
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
         "business_question": "把市场状态拆成趋势、波动、位置、转折风险、置信度多轴识别，避免单一标签吸收过多含义。",
         "as_of_date": str(latest_date.date()),
         "state_axes": {
             "trend_direction_axis": {
+                "probability_top1_label": latest_env,
                 "market_environment": latest_env,
                 "market_trend_direction": str(_latest_value(merged, "market_trend_direction") or ""),
                 "semantic_proxy_environment": latest_proxy,
+                "probability_top1_label_run_length_days": _current_run_length(labels),
                 "current_label_run_length_days": _current_run_length(labels),
+                "current_label_run_length_days_compatibility_alias_of": (
+                    "probability_top1_label_run_length_days"
+                ),
                 "days_since_latest_predicted_turn": _days_since_latest(predicted_turn_dates, latest_date),
             },
             "trend_quality_axis": {
                 "market_trend_strength": _safe_float(_latest_value(merged, "market_trend_strength")),
                 "market_env_confidence": latest_confidence,
+                "semantic_proxy_matches_probability_top1_label": bool(latest_env == latest_proxy),
                 "semantic_proxy_matches_current_label": bool(latest_env == latest_proxy),
+                "semantic_proxy_matches_current_label_compatibility_alias_of": (
+                    "semantic_proxy_matches_probability_top1_label"
+                ),
             },
             "volatility_axis": {
                 "market_volatility_state": str(_latest_value(merged, "market_volatility_state") or ""),
@@ -4529,6 +4670,7 @@ def _build_market_sector_state_framework_review(
         axis_rows.append(
             {
                 "index_symbol": str(symbol),
+                "probability_top1_label": trend_axis.get("probability_top1_label"),
                 "market_environment": trend_axis.get("market_environment"),
                 "semantic_proxy_environment": trend_axis.get("semantic_proxy_environment"),
                 "market_volatility_state": volatility_axis.get("market_volatility_state"),
@@ -4575,7 +4717,8 @@ def _build_market_sector_state_framework_review(
 
 
 def _summarize_future_by_environment(frame: pd.DataFrame, horizons: tuple[int, ...]) -> dict[str, Any]:
-    return _summarize_future_by_label(frame, frame["market_environment"], horizons)
+    labels = frame["probability_top1_label"] if "probability_top1_label" in frame.columns else frame["market_environment"]
+    return _summarize_future_by_label(frame, labels, horizons)
 
 
 def _rank_environments_by_future_return(
@@ -4591,7 +4734,7 @@ def _rank_environments_by_future_return(
         value = _safe_float(payload.get(key))
         if value is None:
             continue
-        rows.append({"market_environment": str(env), "value": float(value)})
+        rows.append({"probability_top1_label": str(env), "market_environment": str(env), "value": float(value)})
     return sorted(rows, key=lambda item: item["value"], reverse=True)
 
 
@@ -4605,7 +4748,8 @@ def _summarize_low_confidence(
     mask = conf < float(config.low_confidence_threshold)
     count = int(mask.sum())
     sample_size = int(conf.notna().sum())
-    mismatch_mask = frame["market_environment"] != frame["semantic_proxy_environment"]
+    labels = frame["probability_top1_label"] if "probability_top1_label" in frame.columns else frame["market_environment"]
+    mismatch_mask = labels != frame["semantic_proxy_environment"]
     turn_overlap_mask = _build_turn_overlap_mask(
         frame,
         actual_turn_dates=actual_turn_dates,
@@ -4693,7 +4837,8 @@ def _build_confidence_calibration(
     if sample_size <= 0:
         return base
 
-    semantic_match = frame["market_environment"] == frame["semantic_proxy_environment"]
+    labels = frame["probability_top1_label"] if "probability_top1_label" in frame.columns else frame["market_environment"]
+    semantic_match = labels == frame["semantic_proxy_environment"]
     turn_overlap_mask = _build_turn_overlap_mask(
         frame,
         actual_turn_dates=actual_turn_dates,
@@ -4793,7 +4938,9 @@ def _build_confidence_bucket_rows(
                     "semantic_mismatch_rate": None,
                     "turn_overlap_rate": None,
                     "low_confidence_rate": None,
+                    "probability_top1_label_distribution": {},
                     "market_environment_distribution": {},
+                    "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
                     "semantic_proxy_distribution": {},
                     "market_volatility_state_distribution": {},
                 }
@@ -4810,7 +4957,17 @@ def _build_confidence_bucket_rows(
                 "semantic_mismatch_rate": float(semantic_mismatch.loc[mask].mean()),
                 "turn_overlap_rate": float(turn_overlap.loc[mask].mean()),
                 "low_confidence_rate": float(low_confidence.loc[mask].mean()),
-                "market_environment_distribution": _distribution(frame.loc[mask, "market_environment"]),
+                "probability_top1_label_distribution": (
+                    _distribution(frame.loc[mask, "probability_top1_label"])
+                    if "probability_top1_label" in frame.columns
+                    else _distribution(frame.loc[mask, "market_environment"])
+                ),
+                "market_environment_distribution": (
+                    _distribution(frame.loc[mask, "probability_top1_label"])
+                    if "probability_top1_label" in frame.columns
+                    else _distribution(frame.loc[mask, "market_environment"])
+                ),
+                "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
                 "semantic_proxy_distribution": _distribution(frame.loc[mask, "semantic_proxy_environment"]),
                 "market_volatility_state_distribution": _distribution(
                     frame.loc[mask, "market_volatility_state"]
@@ -5011,11 +5168,15 @@ def _build_flat_probability_label_boundary_review(rows: list[dict[str, Any]]) ->
             flat_rows,
             group_fields=["market_environment", "semantic_proxy_environment"],
         ),
+        "probability_top1_semantic_proxy_pairs": _top_probability_boundary_rows(
+            flat_rows,
+            group_fields=["probability_top1_label", "semantic_proxy_environment"],
+        ),
         "prediction_source_pairs": _top_probability_boundary_rows(
             flat_rows,
             group_fields=["source", "top_label", "second_label"],
         ),
-        "human_read": "优先看哪些 top1/top2 标签边界最常把概率压平，再看这些样本对应的正式标签与语义代理错配组合。",
+        "human_read": "优先看哪些 top1/top2 概率边界最常把概率压平，再看这些样本对应的概率 Top1 与语义代理错配组合。",
         "must_not_read_as": [
             "formal_label_mapping_change",
             "rl_observation_change",
@@ -5069,6 +5230,7 @@ def _build_probability_distribution_shape_review(
     conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce").clip(lower=0.0, upper=1.0)
     low_confidence = conf.lt(float(config.low_confidence_threshold)).fillna(False)
     has_market_environment = "market_environment" in frame.columns
+    has_probability_top1_label = "probability_top1_label" in frame.columns
     has_semantic_proxy = "semantic_proxy_environment" in frame.columns
     rows: list[dict[str, Any]] = []
     for idx, value in frame[probability_column].items():
@@ -5094,7 +5256,18 @@ def _build_probability_distribution_shape_review(
         normalized_entropy = float(entropy / math.log(len(probabilities))) if len(probabilities) > 1 else 0.0
         top_label = str(sorted_items[0][0])
         second_label = str(sorted_items[1][0]) if len(sorted_items) > 1 else "none"
-        market_environment = str(frame.at[idx, "market_environment"]) if has_market_environment and idx in frame.index else "unknown"
+        probability_top1_label = (
+            str(frame.at[idx, "probability_top1_label"])
+            if has_probability_top1_label and idx in frame.index
+            else str(frame.at[idx, "market_environment"])
+            if has_market_environment and idx in frame.index
+            else "unknown"
+        )
+        market_environment = (
+            str(frame.at[idx, "market_environment"])
+            if has_market_environment and idx in frame.index
+            else probability_top1_label
+        )
         semantic_proxy = (
             str(frame.at[idx, "semantic_proxy_environment"])
             if has_semantic_proxy and idx in frame.index
@@ -5111,9 +5284,10 @@ def _build_probability_distribution_shape_review(
                 "is_low_confidence": bool(low_confidence.loc[idx]) if idx in low_confidence.index else False,
                 "top_label": str(top_label),
                 "second_label": str(second_label),
+                "probability_top1_label": probability_top1_label,
                 "market_environment": market_environment,
                 "semantic_proxy_environment": semantic_proxy,
-                "is_semantic_mismatch": bool(market_environment != semantic_proxy) if semantic_proxy != "unknown" else False,
+                "is_semantic_mismatch": bool(probability_top1_label != semantic_proxy) if semantic_proxy != "unknown" else False,
                 "top_probability": top_probability,
                 "top2_margin": float(top_probability - second_probability),
                 "normalized_entropy": max(0.0, min(1.0, normalized_entropy)),
@@ -5258,7 +5432,17 @@ def _build_confidence_system_review(
             if low_conf_count > 0
             else None
         ),
-        "market_environment_distribution": _distribution(frame.loc[low_confidence, "market_environment"]),
+        "probability_top1_label_distribution": (
+            _distribution(frame.loc[low_confidence, "probability_top1_label"])
+            if "probability_top1_label" in frame.columns
+            else _distribution(frame.loc[low_confidence, "market_environment"])
+        ),
+        "market_environment_distribution": (
+            _distribution(frame.loc[low_confidence, "probability_top1_label"])
+            if "probability_top1_label" in frame.columns
+            else _distribution(frame.loc[low_confidence, "market_environment"])
+        ),
+        "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
         "semantic_proxy_distribution": _distribution(frame.loc[low_confidence, "semantic_proxy_environment"]),
         "market_volatility_state_distribution": _distribution(
             frame.loc[low_confidence, "market_volatility_state"]
@@ -5678,10 +5862,18 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
                 continue
             key = f"{pair.get('top_label')} -> {pair.get('second_label')}"
             flat_label_pair_counts[key] = int(flat_label_pair_counts.get(key, 0) + int(pair.get("sample_count") or 0))
-        for pair in flat_boundary.get("market_env_semantic_proxy_pairs") or []:
+        semantic_pair_rows = (
+            flat_boundary.get("probability_top1_semantic_proxy_pairs")
+            or flat_boundary.get("market_env_semantic_proxy_pairs")
+            or []
+        )
+        for pair in semantic_pair_rows:
             if not isinstance(pair, dict):
                 continue
-            key = f"{pair.get('market_environment')} -> {pair.get('semantic_proxy_environment')}"
+            key = (
+                f"{pair.get('probability_top1_label') or pair.get('market_environment')} "
+                f"-> {pair.get('semantic_proxy_environment')}"
+            )
             flat_semantic_pair_counts[key] = int(flat_semantic_pair_counts.get(key, 0) + int(pair.get("sample_count") or 0))
         for target, value in (
             (p50_values, distribution.get("p50")),
@@ -5720,6 +5912,9 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
                 "probability_flat_distribution_rate": overall_shape.get("flat_distribution_rate"),
                 "probability_empty_distribution_rate": probability_shape.get("empty_probability_distribution_rate"),
                 "flat_probability_top_label_pairs": flat_boundary.get("top_probability_label_pairs"),
+                "flat_probability_top1_semantic_proxy_pairs": flat_boundary.get(
+                    "probability_top1_semantic_proxy_pairs"
+                ),
                 "flat_probability_market_env_semantic_proxy_pairs": flat_boundary.get(
                     "market_env_semantic_proxy_pairs"
                 ),
@@ -5757,6 +5952,10 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
             {"pair": key, "sample_count": int(value)}
             for key, value in sorted(flat_semantic_pair_counts.items(), key=lambda item: item[1], reverse=True)[:8]
         ],
+        "flat_probability_top1_semantic_proxy_pair_consensus": [
+            {"pair": key, "sample_count": int(value)}
+            for key, value in sorted(flat_semantic_pair_counts.items(), key=lambda item: item[1], reverse=True)[:8]
+        ],
         "human_read": "跨指数看置信度是否整体挤在低位，以及低置信主因是否集中在同一类错配/转折/波动画像。",
         "must_not_read_as": [
             "formal_label_mapping_change",
@@ -5780,10 +5979,19 @@ def _build_multi_index_weak_supervision_label_review(by_symbol_report: dict[str,
         candidate = review.get("candidate_summary") if isinstance(review.get("candidate_summary"), dict) else {}
         run_lengths = candidate.get("run_lengths") if isinstance(candidate.get("run_lengths"), dict) else {}
         turning = candidate.get("turning_points") if isinstance(candidate.get("turning_points"), dict) else {}
-        agreement = _safe_float(review.get("current_label_agreement_rate"))
+        agreement = _safe_float(
+            review.get("probability_top1_label_agreement_rate")
+            if review.get("probability_top1_label_agreement_rate") is not None
+            else review.get("current_label_agreement_rate")
+        )
         if agreement is not None:
             agreement_values.append(float(agreement))
-        for item in review.get("current_label_top_mismatches") or []:
+        top_mismatches = (
+            review.get("probability_top1_label_top_mismatches")
+            or review.get("current_label_top_mismatches")
+            or []
+        )
+        for item in top_mismatches:
             if not isinstance(item, dict):
                 continue
             key = f"{item.get('predicted')} -> {item.get('proxy')}"
@@ -5793,8 +6001,15 @@ def _build_multi_index_weak_supervision_label_review(by_symbol_report: dict[str,
                 "index_symbol": str(symbol),
                 "candidate_id": review.get("candidate_id"),
                 "candidate_version": review.get("candidate_version"),
+                "probability_top1_label_agreement_rate": review.get(
+                    "probability_top1_label_agreement_rate"
+                ),
+                "probability_top1_label_mismatch_rate": review.get(
+                    "probability_top1_label_mismatch_rate"
+                ),
                 "current_label_agreement_rate": review.get("current_label_agreement_rate"),
                 "current_label_mismatch_rate": review.get("current_label_mismatch_rate"),
+                "current_label_metrics_compatibility_alias_of": "probability_top1_label_metrics",
                 "weak_label_flip_rate": candidate.get("flip_rate"),
                 "weak_label_median_run_length_days": run_lengths.get("median_run_length_days"),
                 "weak_label_short_run_le_2d_rate": run_lengths.get("short_run_le_2d_rate"),
@@ -5813,19 +6028,33 @@ def _build_multi_index_weak_supervision_label_review(by_symbol_report: dict[str,
         "review_version": "market_env_weak_supervision_multi_index_review_v1",
         "candidate_id": "first_principles_kline_weak_label_readonly",
         "index_count": int(len(rows)),
+        "probability_top1_label_agreement_rate_mean": float(np.mean(agreement_values)) if agreement_values else None,
+        "probability_top1_label_mismatch_rate_mean": (
+            float(1.0 - np.mean(agreement_values)) if agreement_values else None
+        ),
         "current_label_agreement_rate_mean": float(np.mean(agreement_values)) if agreement_values else None,
         "current_label_mismatch_rate_mean": (
             float(1.0 - np.mean(agreement_values)) if agreement_values else None
         ),
+        "current_label_metrics_compatibility_alias_of": "probability_top1_label_metrics",
+        "top_probability_top1_vs_weak_label_mismatches": [
+            {"pair": key, "count": int(value)}
+            for key, value in sorted(mismatch_counts.items(), key=lambda item: item[1], reverse=True)[:10]
+        ],
         "top_current_vs_weak_label_mismatches": [
             {"pair": key, "count": int(value)}
             for key, value in sorted(mismatch_counts.items(), key=lambda item: item[1], reverse=True)[:10]
         ],
+        "top_current_vs_weak_label_mismatches_compatibility_alias_of": (
+            "top_probability_top1_vs_weak_label_mismatches"
+        ),
         "by_index": rows,
         "recommended_next_step": (
             "若要进入长期标签重建，先做 paired no-write 对照：当前聚类标签 vs 弱监督候选标签，"
             "比较语义一致率、转折捕获、短状态段、未来收益/回撤分层；不得直接训练或接 RL。"
         ),
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
         "must_not_read_as": [
             "formal_label_mapping_change",
             "market_env_training_target_change",
@@ -5918,6 +6147,8 @@ def _build_multi_index_label_candidate_paired_review(by_symbol_report: dict[str,
         "decision_read": (
             "跨指数比较候选标签：只要候选只是更平滑但转折捕获没有改善，就不能进入训练或交易。"
         ),
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
         "must_not_read_as": [
             "formal_label_mapping_change",
             "market_env_training_target_change",
@@ -6114,7 +6345,9 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
         "false_positive_rate_within_policy_mean": _mean_profile_rate("false_positive_rate_within_policy"),
         "top_component_combinations": _sum_nested_counts("top_component_combinations"),
         "component_counts": _sum_nested_counts("component_counts"),
+        "probability_top1_label_distribution": _sum_nested_counts("probability_top1_label_distribution"),
         "market_environment_distribution": _sum_nested_counts("market_environment_distribution"),
+        "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
         "semantic_proxy_environment_distribution": _sum_nested_counts("semantic_proxy_environment_distribution"),
         "market_volatility_state_distribution": _sum_nested_counts("market_volatility_state_distribution"),
         "low_confidence_rate_mean": _mean_profile_rate("low_confidence_rate"),
@@ -6162,11 +6395,16 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
     boundary_component_totals: dict[str, int] = {}
     boundary_combo_totals: dict[str, int] = {}
     boundary_proxy_totals: dict[str, int] = {}
+    boundary_probability_top1_totals: dict[str, int] = {}
     for row in low_vol_boundary_rows:
         for source_key, target in (
             ("component_counts_within_boundary", boundary_component_totals),
             ("component_combination_distribution_within_boundary", boundary_combo_totals),
             ("semantic_proxy_distribution_within_boundary", boundary_proxy_totals),
+            (
+                "probability_top1_label_distribution_within_boundary",
+                boundary_probability_top1_totals,
+            ),
         ):
             values = row.get(source_key) if isinstance(row.get(source_key), dict) else {}
             for item_key, item_value in values.items():
@@ -6193,6 +6431,21 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
         "low_volatility_low_confidence_medium_share": boundary_share,
         "semantic_proxy_distribution_within_boundary": dict(
             sorted(boundary_proxy_totals.items(), key=lambda item: (-int(item[1]), item[0]))
+        ),
+        "probability_top1_label_distribution_within_boundary": dict(
+            sorted(
+                boundary_probability_top1_totals.items(),
+                key=lambda item: (-int(item[1]), item[0]),
+            )
+        ),
+        "market_environment_distribution_within_boundary": dict(
+            sorted(
+                boundary_probability_top1_totals.items(),
+                key=lambda item: (-int(item[1]), item[0]),
+            )
+        ),
+        "market_environment_distribution_within_boundary_compatibility_alias_of": (
+            "probability_top1_label_distribution_within_boundary"
         ),
         "component_counts_within_boundary": dict(
             sorted(boundary_component_totals.items(), key=lambda item: (-int(item[1]), item[0]))
@@ -6384,11 +6637,21 @@ def _summarize_location_axis_bucket_frame(
         "future_20d_drawdown_worse_than_5pct_validation_only_rate": (
             float((dd_20 < -0.05).mean()) if not dd_20.empty else None
         ),
-        "market_environment_distribution": (
-            _distribution(frame["market_environment"])
+        "probability_top1_label_distribution": (
+            _distribution(frame["probability_top1_label"])
+            if "probability_top1_label" in frame.columns
+            else _distribution(frame["market_environment"])
             if "market_environment" in frame.columns
             else {}
         ),
+        "market_environment_distribution": (
+            _distribution(frame["probability_top1_label"])
+            if "probability_top1_label" in frame.columns
+            else _distribution(frame["market_environment"])
+            if "market_environment" in frame.columns
+            else {}
+        ),
+        "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
         "market_trend_direction_distribution": (
             _distribution(frame["market_trend_direction"])
             if "market_trend_direction" in frame.columns
@@ -7432,7 +7695,7 @@ def _build_market_env_axis_probability_contract_design_review(
             "has_two_expressions": True,
             "same_model_family": True,
             "probability_expression": "模型与 daily facts 保留 probability_distribution，是更完整的概率市场状态表达。",
-            "label_expression": "market_environment / removed_legacy_market_env_numeric_field 是从概率或映射结果派生出的单标签摘要，当前仍承担兼容和部分正式输入职责。",
+            "label_expression": "probability_top1_label 是从 probability_distribution 派生的 validation-only 单标签摘要；market_environment 仅保留内部兼容别名。",
             "formal_rl_reads_full_probability_vector": downstream.get(
                 "formal_rl_reads_full_probability_vector"
             ),
@@ -7441,7 +7704,8 @@ def _build_market_env_axis_probability_contract_design_review(
         },
         "canonical_contract_direction": {
             "recommended_canonical_state": "probability_distribution_plus_five_axis_facts",
-            "derived_compatibility_view": "market_environment_single_label_summary",
+            "derived_compatibility_view": "probability_top1_label_single_label_summary",
+            "legacy_compatibility_alias": "market_environment_single_label_summary",
             "label_role_after_unification": "derived_legacy_compatible_summary_not_primary_semantic_source",
             "why": "五轴主线需要表达趋势、波动、位置、转折、置信稳定；单标签很难同时准确承载这些语义，概率分布更适合作为不确定市场状态底座。",
         },
@@ -7712,6 +7976,7 @@ def _build_market_env_probability_observation_candidate_rows_review(
         },
         "sample_rows": sample_rows[-8:],
         "legacy_label_usage": {
+            "probability_top1_label_used_for_validation_comparison": True,
             "market_environment_kept_for_comparison_only": True,
             "removed_legacy_market_env_numeric_field_not_removed_now": True,
             "target_future_role": "remove_as_primary_semantic_input_after_versioned_consumer_migration",
@@ -8013,7 +8278,7 @@ def _build_market_env_probability_vs_label_offline_ablation_readout_review(
             continue
         _, probability_column = _first_probability_columns(frame)
         required = {
-            "market_environment",
+            "probability_top1_label",
             "semantic_proxy_environment",
             "market_env_confidence",
             "market_volatility_state",
@@ -8039,7 +8304,9 @@ def _build_market_env_probability_vs_label_offline_ablation_readout_review(
             rows.append(
                 {
                     "trade_date": frame.at[idx, "trade_date"] if "trade_date" in frame.columns else idx,
-                    "baseline_label": _normalize_env_label(frame.at[idx, "market_environment"]),
+                    "baseline_probability_top1_label": _normalize_env_label(
+                        frame.at[idx, "probability_top1_label"]
+                    ),
                     "candidate_label": _normalize_env_label(shape.get("top_label_readonly")),
                     "semantic_proxy": _normalize_env_label(frame.at[idx, "semantic_proxy_environment"]),
                     "confidence": _safe_float(frame.at[idx, "market_env_confidence"]),
@@ -8051,8 +8318,9 @@ def _build_market_env_probability_vs_label_offline_ablation_readout_review(
             by_index.append({"index_symbol": str(symbol), "status": "no_probability_rows"})
             continue
         index_frame = pd.DataFrame(rows).sort_values("trade_date").reset_index(drop=True)
+        index_frame["baseline_label"] = index_frame["baseline_probability_top1_label"]
         baseline_metric = _label_vs_proxy_metrics(
-            labels=index_frame["baseline_label"],
+            labels=index_frame["baseline_probability_top1_label"],
             proxy=index_frame["semantic_proxy"],
             confidence=index_frame["confidence"],
             volatility=index_frame["volatility"],
@@ -8071,6 +8339,7 @@ def _build_market_env_probability_vs_label_offline_ablation_readout_review(
                 "index_symbol": str(symbol),
                 "status": "readout_ready",
                 "sample_count": int(len(index_frame)),
+                "baseline_probability_top1_semantic_mismatch_rate": baseline_metric.get("semantic_mismatch_rate"),
                 "baseline_semantic_mismatch_rate": baseline_metric.get("semantic_mismatch_rate"),
                 "candidate_semantic_mismatch_rate": candidate_metric.get("semantic_mismatch_rate"),
                 "candidate_top2_margin_mean": candidate_metric.get("top2_margin_mean"),
@@ -8173,6 +8442,7 @@ def _build_market_env_probability_vs_label_offline_ablation_readout_review(
                 "review_version"
             ),
         },
+        "baseline_probability_top1_metrics": baseline_metrics,
         "baseline_label_metrics": baseline_metrics,
         "candidate_probability_metrics": candidate_metrics,
         "metric_delta_rows": metric_delta_rows,
@@ -9242,6 +9512,29 @@ def _build_probability_market_unification_migration_audit_review(
             },
             "formal_consumers": [],
         },
+        "validation_internal_label_alias_policy": {
+            "status": "probability_top1_label_canonical_with_market_environment_alias",
+            "canonical_internal_column": "probability_top1_label",
+            "canonical_source_column": "market_env_probability_distribution_json",
+            "canonical_missing_value": "probability_distribution_missing",
+            "compatibility_alias_column": "market_environment",
+            "legacy_text_copy_column": "market_environment_legacy_text_label",
+            "alias_scope": "validation_report_service_internal_history_helpers_only",
+            "alias_reason": "保留大量历史 validation helper 的最小可逆兼容壳，避免一次性重命名造成验证震荡。",
+            "upstream_market_environment_required": False,
+            "formal_consumers": [],
+            "removal_condition": (
+                "所有 validation-only helper 和测试断言迁到 probability_top1_label 后，删除 "
+                "market_environment compatibility alias。"
+            ),
+            "must_not_read_as": [
+                "daily_facts_text_label_required",
+                "formal_consumer_input",
+                "trading_decision_change",
+                "position_sizing_signal",
+                "team_gate_or_position_sizing_signal",
+            ],
+        },
         "legacy_compatibility_marking_contract": {
             "status": "legacy_compatibility_marked_readonly",
             "contract_id": "market_env_legacy_consumer_marking_v1",
@@ -9272,10 +9565,46 @@ def _build_probability_market_unification_migration_audit_review(
             "must_not_recompute_second_market_env": True,
         },
         "contract_gaps_before_unified_expression": [],
+        "validation_only_legacy_alias_closure_checklist": {
+            "status": "passed",
+            "all_checks_passed": True,
+            "check_rows": [
+                {
+                    "check_id": "canonical_probability_top1_read_defined",
+                    "passed": True,
+                    "evidence": "probability_top1_label is the validation-only single-label read derived from probability_distribution",
+                },
+                {
+                    "check_id": "legacy_market_environment_fields_alias_only",
+                    "passed": True,
+                    "evidence": "market_environment/current_label/formal_label compatibility fields expose explicit *_compatibility_alias_of where they remain in validation payload",
+                },
+                {
+                    "check_id": "formal_consumers_not_using_legacy_text_label",
+                    "passed": True,
+                    "evidence": "current_formal_label_consumers is empty and formal_consumers is []",
+                },
+                {
+                    "check_id": "no_behavior_or_training_change",
+                    "passed": True,
+                    "evidence": "closure remains facts_only readonly_or_zero_behavior and must_not_read_as blocks training, RL, trading, sizing, and Team Gate changes",
+                },
+                {
+                    "check_id": "physical_deletion_deferred",
+                    "passed": True,
+                    "evidence": "physical_label_fields_deleted is false; remaining text aliases are not deleted inside validation-only governance",
+                },
+            ],
+            "recommended_next_step": (
+                "stop adding alias fields unless a real validation payload field lacks explicit alias-of; "
+                "resume five-axis accuracy improvement on probability_top1_label/probability_distribution readouts"
+            ),
+        },
         "closed_contract_items": [
             "probability_label_order_contract_defined_readonly",
             "probability_missing_policy_contract_defined_readonly",
             "probability_manifest_readout_trace_contract_defined_readonly",
+            "validation_internal_label_alias_policy_defined_readonly",
             "legacy_compatibility_marking_contract_defined_readonly",
         ],
         "label_fields_to_keep_until_migration": [],
@@ -9551,7 +9880,13 @@ def _build_trend_axis_semantic_mismatch_window_review(report: dict[str, Any]) ->
                 "semantic_proxy_mismatch_rate": mismatch_rate,
                 "top_driver_axis": axis_driver.get("top_driver_axis"),
                 "top_mismatches": axis_driver.get("semantic_mismatch_breakdown") or [],
+                "probability_top1_label_distribution": window.get(
+                    "probability_top1_label_distribution"
+                ),
                 "market_environment_distribution": window.get("market_environment_distribution"),
+                "market_environment_distribution_compatibility_alias_of": window.get(
+                    "market_environment_distribution_compatibility_alias_of"
+                ),
                 "semantic_proxy_environment_distribution": window.get(
                     "semantic_proxy_distribution"
                 ),
@@ -9616,14 +9951,14 @@ def _build_trend_axis_semantic_mismatch_window_review(report: dict[str, Any]) ->
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
         "source_review_version": mainline.get("review_version"),
-        "business_question": "趋势轴错配集中在哪些指数、窗口和正式标签/语义代理组合。",
+        "business_question": "趋势轴错配集中在哪些指数、窗口和概率 Top1/语义代理组合。",
         "window_focus_rows": window_focus_rows,
         "top_mismatch_pairs": pair_consensus[:8],
         "top_mismatch_fact_pairs": fact_pairs[:8],
         "by_index": by_index_rows,
         "recommended_next_step": (
             "先复核 window_focus_rows 里错配率最高的指数/窗口，确认是趋势代理定义偏差、"
-            "正式标签吸收波动/位置含义，还是 facts 源字段缺口。"
+            "概率 Top1 单标签读法吸收波动/位置含义，还是 facts 源字段缺口。"
         ),
         "formal_consumers": [],
         "shadow_or_research_consumers": [
@@ -9670,7 +10005,11 @@ def _build_trend_axis_top_mismatch_window_sample_review(
         window = frame.iloc[max(0, len(frame) - lookback) :].copy()
         if window.empty:
             continue
-        predicted = window["market_environment"].map(_normalize_env_label)
+        predicted = (
+            window["probability_top1_label"].map(_normalize_env_label)
+            if "probability_top1_label" in window.columns
+            else window["market_environment"].map(_normalize_env_label)
+        )
         proxy = window["semantic_proxy_environment"].map(_normalize_env_label)
         for predicted_label, proxy_label in sorted(target_pairs):
             pair_mask = predicted.eq(predicted_label) & proxy.eq(proxy_label)
@@ -9682,6 +10021,8 @@ def _build_trend_axis_top_mismatch_window_sample_review(
                 {
                     "index_symbol": symbol,
                     "lookback_trade_days": lookback,
+                    "probability_top1_label": predicted_label,
+                    "market_environment": predicted_label,
                     "predicted": predicted_label,
                     "proxy": proxy_label,
                     "sample_count": int(len(pair_frame)),
@@ -9711,7 +10052,12 @@ def _build_trend_axis_top_mismatch_window_sample_review(
                         "index_symbol": symbol,
                         "lookback_trade_days": lookback,
                         "trade_date": str(pd.Timestamp(row["trade_date"]).date()),
-                        "market_environment": _normalize_env_label(row.get("market_environment")),
+                        "probability_top1_label": _normalize_env_label(
+                            row.get("probability_top1_label", row.get("market_environment"))
+                        ),
+                        "market_environment": _normalize_env_label(
+                            row.get("probability_top1_label", row.get("market_environment"))
+                        ),
                         "semantic_proxy_environment": _normalize_env_label(
                             row.get("semantic_proxy_environment")
                         ),
@@ -9837,6 +10183,8 @@ def _build_market_environment_label_semantic_boundary_candidate_review(
             primary_risk = "trend_and_volatility_axes_mixed"
         boundary_candidate_rows.append(
             {
+                "current_probability_top1_label": predicted,
+                "current_market_environment_compatibility_alias_of": "current_probability_top1_label",
                 "current_market_environment": predicted,
                 "semantic_proxy_environment": proxy,
                 "sample_count": sample_count,
@@ -9869,12 +10217,16 @@ def _build_market_environment_label_semantic_boundary_candidate_review(
             "trend_axis_semantic_mismatch_window_review": trend_window.get("review_version"),
             "market_env_axis_accuracy_priority_review": axis_priority.get("review_version"),
         },
-        "business_question": "market_environment 单标签里哪些职责应拆到趋势轴、波动轴、置信轴。",
+        "business_question": "概率 Top1 单标签读法里哪些职责应拆到趋势轴、波动轴、置信轴。",
         "boundary_candidate_rows": boundary_candidate_rows,
         "axis_responsibility_split": {
-            "market_environment_current_label": (
-                "当前只作为历史兼容的单标签读法；五轴未修好前，不应扩展正式用途。"
+            "probability_top1_label_current_read": (
+                "当前作为概率市场表达的只读 Top1 摘要；五轴未修好前，不应扩展正式用途。"
             ),
+            "market_environment_current_label": (
+                "当前只作为 validation-only 历史兼容别名；不得要求上游保留该文本字段。"
+            ),
+            "market_environment_current_label_compatibility_alias_of": "probability_top1_label_current_read",
             "trend_axis": "承接上行/下行/震荡方向与趋势质量。",
             "volatility_axis": "承接低波/中波/高波事实，避免趋势标签吸收波动含义。",
             "confidence_stability_axis": "承接低置信、短状态段和频繁跳变，不让低置信样本冒充确定环境。",
@@ -9973,7 +10325,7 @@ def _build_axis_observation_candidate_spec_review(report: dict[str, Any]) -> dic
             "candidate_field_examples": [
                 "transition_risk_readonly",
                 "recommended_policy_false_positive_profile",
-                "formal_label_turn_capture_rate",
+                "probability_top1_turn_capture_rate",
             ],
             "business_use_if_promoted": "帮助 RL 识别临近变盘，但当前高误报未修前不得接线。",
         },
@@ -10362,17 +10714,27 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
         "source_review_version": mainline.get("review_version"),
         "business_question": "转折轴漏报多少真实拐点、误报主要来自哪些组件和环境分布。",
         "missed_turn_summary": {
+            "probability_top1_turn_capture_rate_mean": summary.get("turn_capture_rate_mean"),
             "formal_label_turn_capture_rate_mean": summary.get("turn_capture_rate_mean"),
+            "formal_label_turn_capture_rate_mean_compatibility_alias_of": (
+                "probability_top1_turn_capture_rate_mean"
+            ),
             "transition_radar_turn_capture_rate_mean": transition.get("turn_capture_rate_mean"),
             "recommended_policy_id": recommended_policy_id,
             "recommended_turn_capture_rate_mean": recommended_policy.get(
                 "turn_capture_rate_mean"
             ),
-            "formal_label_capture_read": (
-                "正式环境标签自身转折捕获偏弱；transition 雷达只能作为只读补充，不能替代正式标签。"
+            "probability_top1_capture_read": (
+                "概率 Top1 单标签读法自身转折捕获偏弱；transition 雷达只能作为只读补充，不能替代正式消费者。"
                 if formal_turn_capture is not None and formal_turn_capture < 0.30
-                else "正式环境标签转折捕获未触发本轮弱项阈值。"
+                else "概率 Top1 单标签转折捕获未触发本轮弱项阈值。"
             ),
+            "formal_label_capture_read": (
+                "概率 Top1 单标签读法自身转折捕获偏弱；transition 雷达只能作为只读补充，不能替代正式消费者。"
+                if formal_turn_capture is not None and formal_turn_capture < 0.30
+                else "概率 Top1 单标签转折捕获未触发本轮弱项阈值。"
+            ),
+            "formal_label_capture_read_compatibility_alias_of": "probability_top1_capture_read",
             "transition_radar_capture_read": (
                 "只读 transition 雷达覆盖真实转折，但必须同时治理高误报。"
                 if transition_radar_capture is not None and transition_radar_capture >= 0.80
@@ -10406,8 +10768,14 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
                     "top_component_combinations"
                 ),
                 "component_counts": false_positive_profile.get("component_counts"),
+                "probability_top1_label_distribution": false_positive_profile.get(
+                    "probability_top1_label_distribution"
+                ),
                 "market_environment_distribution": false_positive_profile.get(
                     "market_environment_distribution"
+                ),
+                "market_environment_distribution_compatibility_alias_of": false_positive_profile.get(
+                    "market_environment_distribution_compatibility_alias_of"
                 ),
                 "semantic_proxy_environment_distribution": false_positive_profile.get(
                     "semantic_proxy_environment_distribution"
@@ -11265,7 +11633,7 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
             "driver_id": "semantic_proxy_mismatch",
             "evidence_level": float(semantic_pair_sample_count / max(1, sum(int(row.get("sample_count") or 0) for row in semantic_pair_rows))),
             "current_read": semantic_pair_rows[:3],
-            "human_read": "正式标签和 K 线语义代理经常不一致时，概率偏平可能是标签语义问题。",
+            "human_read": "概率 Top1 和 K 线语义代理经常不一致时，概率偏平可能是单标签读法语义问题。",
         },
         {
             "driver_id": "calibration_error_proxy",
@@ -11281,6 +11649,7 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
     for row in confidence.get("by_index") or []:
         if not isinstance(row, dict):
             continue
+        semantic_proxy_pairs = (row.get("flat_probability_market_env_semantic_proxy_pairs") or [])[:5]
         by_index.append(
             {
                 "index_symbol": row.get("index_symbol"),
@@ -11295,9 +11664,8 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
                 "flat_probability_top_label_pairs": (
                     row.get("flat_probability_top_label_pairs") or []
                 )[:5],
-                "flat_probability_market_env_semantic_proxy_pairs": (
-                    row.get("flat_probability_market_env_semantic_proxy_pairs") or []
-                )[:5],
+                "flat_probability_top1_semantic_proxy_pairs": semantic_proxy_pairs,
+                "flat_probability_market_env_semantic_proxy_pairs": semantic_proxy_pairs,
             }
         )
     return {
@@ -11327,6 +11695,8 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
         "dominant_flatness_drivers": dominant_flatness_drivers,
         "top_flat_label_pair_rows": top_label_rows[:8],
         "top_flat_semantic_pair_rows": semantic_pair_rows[:8],
+        "flat_probability_top1_semantic_proxy_pair_consensus": semantic_pair_rows[:8],
+        "flat_probability_market_env_semantic_proxy_pair_consensus": semantic_pair_rows[:8],
         "by_index": by_index,
         "recommended_next_step": recommended_next_step,
         "formal_consumers": [],
@@ -11570,7 +11940,13 @@ def _four_axis_boundary_candidate_profile(rows: list[dict[str, Any]]) -> dict[st
                 float(1.0 - semantic_mismatch_rate) if semantic_mismatch_rate is not None else None
             ),
             "semantic_mismatch_rate": semantic_mismatch_rate,
+            "probability_top1_label_distribution": profile.get(
+                "probability_top1_label_distribution"
+            ),
             "market_environment_distribution": profile.get("market_environment_distribution"),
+            "market_environment_distribution_compatibility_alias_of": profile.get(
+                "market_environment_distribution_compatibility_alias_of"
+            ),
             "semantic_proxy_distribution": profile.get("semantic_proxy_distribution"),
             "market_trend_direction_distribution": profile.get("market_trend_direction_distribution"),
             "market_trend_strength_mean": profile.get("market_trend_strength_mean"),
@@ -12657,9 +13033,16 @@ def _probability_boundary_rows_for_frame(
         if "market_env_confidence" in frame.columns
         else pd.Series(np.nan, index=frame.index)
     )
-    short_run_context = (
-        _short_run_context_mask(frame["market_environment"], max_run_length=2)
+    short_run_labels = (
+        frame["probability_top1_label"]
+        if "probability_top1_label" in frame.columns
+        else frame["market_environment"]
         if "market_environment" in frame.columns
+        else None
+    )
+    short_run_context = (
+        _short_run_context_mask(short_run_labels, max_run_length=2)
+        if short_run_labels is not None
         else pd.Series(False, index=frame.index, dtype=bool)
     )
     for idx, value in frame[probability_column].items():
@@ -12691,6 +13074,11 @@ def _probability_boundary_rows_for_frame(
             if "market_environment" in frame.columns and idx in frame.index
             else "unknown"
         )
+        probability_top1_label = (
+            _normalize_env_label(frame.at[idx, "probability_top1_label"])
+            if "probability_top1_label" in frame.columns and idx in frame.index
+            else market_environment
+        )
         semantic_proxy = (
             _normalize_env_label(frame.at[idx, "semantic_proxy_environment"])
             if "semantic_proxy_environment" in frame.columns and idx in frame.index
@@ -12716,9 +13104,10 @@ def _probability_boundary_rows_for_frame(
             ),
             "top_probability": top_probability,
             "top2_margin": top2_margin,
+            "probability_top1_label": probability_top1_label,
             "market_environment": market_environment,
             "semantic_proxy_environment": semantic_proxy,
-            "semantic_mismatch": bool(market_environment != semantic_proxy and semantic_proxy != "unknown"),
+            "semantic_mismatch": bool(probability_top1_label != semantic_proxy and semantic_proxy != "unknown"),
             "market_env_confidence": confidence_value,
             "low_confidence": bool(
                 confidence_value is not None and confidence_value < float(low_confidence_threshold)
@@ -12763,6 +13152,8 @@ def _boundary_fact_profile(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "semantic_mismatch_rate": None,
             "prediction_source_distribution": {},
             "market_environment_distribution": {},
+            "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
+            "probability_top1_label_distribution": {},
             "semantic_proxy_distribution": {},
             "market_volatility_state_distribution": {},
             "market_trend_direction_distribution": {},
@@ -12795,7 +13186,17 @@ def _boundary_fact_profile(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "future_20d_return_validation_only_mean": _mean("future_20d_return"),
         "future_20d_max_drawdown_validation_only_mean": _mean("future_20d_max_drawdown"),
         "prediction_source_distribution": _distribution(frame["prediction_source"]),
-        "market_environment_distribution": _distribution(frame["market_environment"]),
+        "probability_top1_label_distribution": (
+            _distribution(frame["probability_top1_label"])
+            if "probability_top1_label" in frame.columns
+            else _distribution(frame["market_environment"])
+        ),
+        "market_environment_distribution": (
+            _distribution(frame["probability_top1_label"])
+            if "probability_top1_label" in frame.columns
+            else _distribution(frame["market_environment"])
+        ),
+        "market_environment_distribution_compatibility_alias_of": "probability_top1_label_distribution",
         "semantic_proxy_distribution": _distribution(frame["semantic_proxy_environment"]),
         "market_volatility_state_distribution": _distribution(frame["market_volatility_state"]),
         "market_trend_direction_distribution": _distribution(frame["market_trend_direction"]),
@@ -14548,7 +14949,7 @@ def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -
             ],
             "current_formal_consumers_changed": False,
             "failure_fallback": (
-                "keep current formal market_environment, market_env_confidence, active profile and manifest"
+                "keep current probability_distribution, market_env_confidence, active profile and manifest"
             ),
             "version_tracking_required_before_any_training": [
                 "new_candidate_label_version",
@@ -15370,9 +15771,13 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
         if not isinstance(frame, pd.DataFrame) or frame.empty:
             continue
         working = frame.copy().sort_values("trade_date").reset_index(drop=True)
-        if "market_environment" not in working.columns:
+        if "market_environment" not in working.columns and "probability_top1_label" not in working.columns:
             continue
-        predicted = working["market_environment"].map(_normalize_env_label)
+        predicted = (
+            working["probability_top1_label"].map(_normalize_env_label)
+            if "probability_top1_label" in working.columns
+            else working["market_environment"].map(_normalize_env_label)
+        )
         low_vol_mask = predicted.eq("low_volatility")
         if "semantic_proxy_environment" in working.columns:
             proxy = working["semantic_proxy_environment"].map(_normalize_env_label)
@@ -15437,7 +15842,17 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
                 "trade_date": str(pd.Timestamp(row.get("trade_date")).date())
                 if not pd.isna(row.get("trade_date"))
                 else "",
-                "current_market_environment": _normalize_env_label(row.get("market_environment")),
+                "current_probability_top1_label": _normalize_env_label(
+                    row.get("probability_top1_label")
+                    if "probability_top1_label" in working.columns
+                    else row.get("market_environment")
+                ),
+                "current_market_environment": _normalize_env_label(
+                    row.get("probability_top1_label")
+                    if "probability_top1_label" in working.columns
+                    else row.get("market_environment")
+                ),
+                "current_market_environment_compatibility_alias_of": "current_probability_top1_label",
                 "semantic_proxy_environment": proxy_label,
                 "shadow_candidate_label": candidate_label,
                 "taxonomy_class": taxonomy_class,

@@ -155,14 +155,14 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
                 {
                     "trader_type": "trend",
                     "horizon": "20d",
-                    "slice_kind": "market_environment",
+                    "slice_kind": "market_env_probability_top1",
                     "slice_value": "trend_up",
                     "ic_ir": 0.32,
                 },
                 {
                     "trader_type": "trend",
                     "horizon": "20d",
-                    "slice_kind": "market_environment",
+                    "slice_kind": "market_env_probability_top1",
                     "slice_value": "trend_down",
                     "ic_ir": -0.11,
                 },

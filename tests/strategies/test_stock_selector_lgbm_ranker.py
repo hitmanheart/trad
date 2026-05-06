@@ -363,7 +363,6 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
         "zservices.market_env.daily_facts_runtime.load_active_market_env_daily_fact",
         lambda **kwargs: (
             {
-                "market_environment": "bull_market",
                 "market_env_probability_distribution_json": (
                     '{"high_volatility":0.05,"low_volatility":0.15,'
                     '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'

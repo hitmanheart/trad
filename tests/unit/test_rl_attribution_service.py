@@ -96,8 +96,8 @@ def test_generate_rl_attribution_builds_minimal_summary_and_writes_history(tmp_p
         {
             "as_of_date": "2026-04-03",
             "slice_rows": [
-                {"trader_type": "stable", "horizon": "20d", "slice_kind": "market_environment", "slice_value": "trend_up", "ic_ir": 0.52, "rank_ic_mean": 0.07},
-                {"trader_type": "stable", "horizon": "20d", "slice_kind": "market_environment", "slice_value": "trend_down", "ic_ir": -0.12, "rank_ic_mean": -0.01},
+                {"trader_type": "stable", "horizon": "20d", "slice_kind": "market_env_probability_top1", "slice_value": "trend_up", "ic_ir": 0.52, "rank_ic_mean": 0.07},
+                {"trader_type": "stable", "horizon": "20d", "slice_kind": "market_env_probability_top1", "slice_value": "trend_down", "ic_ir": -0.12, "rank_ic_mean": -0.01},
             ],
         },
     )

@@ -13,8 +13,8 @@ import pandas as pd
 
 from zservices.market_env.model_feature_contract import get_market_env_model_feature_names
 from zservices.market_env.regime_similarity_service import generate_market_env_regime_similarity_report
-from zservices.preflight.review_memory_service import generate_review_memory_report
 from zservices.preflight.review_case_pack_service import generate_review_case_pack_report
+from zservices.preflight.review_memory_service import generate_review_memory_report
 from zservices.preflight.strategy_quality_service import generate_strategy_quality_report
 from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
 
@@ -22,6 +22,12 @@ from zservices.preflight.trading_plan_briefing_service import generate_trading_p
 class _IdentityScaler:
     def transform(self, values):  # noqa: ANN001
         return values
+
+
+_MARKET_ENV_PROBABILITY_JSON = (
+    '{"high_volatility":0.05,"low_volatility":0.15,'
+    '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'
+)
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -35,8 +41,8 @@ def test_cognitive_services_write_only_to_runtime_data_test(tmp_path: Path, monk
     feature_names = list(get_market_env_model_feature_names())
     frame = pd.DataFrame(
         [
-            {"trade_date": "2026-03-01", "market_env_model_version_id": "demo_v1", "market_environment": "sideways", "market_risk_level": "medium", "market_trend_direction": "sideways", "market_trend_strength": 0.1, "market_volatility_state": "medium", **{name: 0.1 for name in feature_names}},
-            {"trade_date": "2026-03-03", "market_env_model_version_id": "demo_v1", "market_environment": "bull", "market_risk_level": "low", "market_trend_direction": "up", "market_trend_strength": 0.5, "market_volatility_state": "low", **{name: 0.2 for name in feature_names}},
+            {"trade_date": "2026-03-01", "market_env_model_version_id": "demo_v1", "market_env_probability_distribution_json": _MARKET_ENV_PROBABILITY_JSON, "market_risk_level": "medium", "market_trend_direction": "sideways", "market_trend_strength": 0.1, "market_volatility_state": "medium", **{name: 0.1 for name in feature_names}},
+            {"trade_date": "2026-03-03", "market_env_model_version_id": "demo_v1", "market_env_probability_distribution_json": _MARKET_ENV_PROBABILITY_JSON, "market_risk_level": "low", "market_trend_direction": "up", "market_trend_strength": 0.5, "market_volatility_state": "low", **{name: 0.2 for name in feature_names}},
         ]
     )
     csv_path = tmp_path / "runtime_data" / "market_env_daily_facts" / "demo.csv"

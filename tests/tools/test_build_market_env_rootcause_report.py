@@ -47,5 +47,5 @@ def test_build_market_env_rootcause_report_cli_passes_profiles(monkeypatch) -> N
     assert rc == 0
     assert captured["write"] is False
     config = captured["config"]
-    assert getattr(config, "left_profile") == "index_core_v2"
-    assert getattr(config, "right_profile") == "index_core_v4"
+    assert config.left_profile == "index_core_v2"
+    assert config.right_profile == "index_core_v4"

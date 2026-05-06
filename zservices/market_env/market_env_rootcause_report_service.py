@@ -279,7 +279,7 @@ def _build_future_stratification_comparison(
             value = _to_float(payload.get(key))
             if value is None:
                 continue
-            rows.append({"market_environment": str(env), "value": float(value)})
+            rows.append({"probability_top1_label": str(env), "value": float(value)})
         return sorted(rows, key=lambda item: item["value"], reverse=True)
 
     return {

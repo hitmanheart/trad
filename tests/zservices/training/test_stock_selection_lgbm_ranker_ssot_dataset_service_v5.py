@@ -14,6 +14,11 @@ import numpy as np
 import pandas as pd
 from pandas.errors import ParserError
 
+_MARKET_ENV_PROBABILITY_JSON = (
+    '{"high_volatility":0.05,"low_volatility":0.15,'
+    '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'
+)
+
 
 def test_ssot_ranker_dataset_config_default_feature_version_matches_formal_contract() -> None:
     from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
@@ -105,7 +110,7 @@ def _install_v6_aux_dependencies(monkeypatch, *, symbols: list[str]) -> tuple[ty
         idx = pd.date_range(str(required_start_date), str(required_end_date), freq="D")
         frame = pd.DataFrame(
             {
-                "market_environment": ["bull"] * len(idx),
+                "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * len(idx),
                 "market_env_confidence": [0.7] * len(idx),
                 "market_risk_level": ["medium"] * len(idx),
                 "market_trend_direction": ["up"] * len(idx),
@@ -315,7 +320,7 @@ def test_iter_ssot_cross_section_ranker_groups_v5_reuses_range_loads(monkeypatch
         idx = pd.date_range(str(required_start_date), str(required_end_date), freq="D")
         frame = pd.DataFrame(
             {
-                "market_environment": ["bull"] * len(idx),
+                "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * len(idx),
                 "market_env_confidence": [0.7] * len(idx),
                 "market_risk_level": ["medium"] * len(idx),
                 "market_trend_direction": ["up"] * len(idx),
@@ -568,7 +573,7 @@ def test_iter_ssot_cross_section_ranker_groups_v5_reports_progress_and_reuses_fi
         lambda **kwargs: (
             pd.DataFrame(
                 {
-                    "market_environment": ["bull"] * 75,
+                    "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * 75,
                     "market_env_confidence": [0.7] * 75,
                     "market_risk_level": ["medium"] * 75,
                     "market_trend_direction": ["up"] * 75,
@@ -806,7 +811,7 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
         return (
             pd.DataFrame(
                 {
-                    "market_environment": ["bull"] * len(idx),
+                    "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * len(idx),
                     "market_env_confidence": [0.7] * len(idx),
                     "market_risk_level": ["medium"] * len(idx),
                     "market_trend_direction": ["up"] * len(idx),

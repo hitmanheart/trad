@@ -156,7 +156,6 @@ def test_build_stock_selection_features_v5_emits_market_behavior_and_risk_featur
         circ_mv=100.0,
         margin_buy_hist=[20.0, 21.0, 22.0, 23.0, 24.0, 30.0],
         market_env_row={
-            "market_environment": "bull_market",
             "market_env_probability_distribution_json": (
                 '{"high_volatility":0.05,"low_volatility":0.15,'
                 '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'

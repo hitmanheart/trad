@@ -11,6 +11,11 @@ from zservices.market_env.model_feature_contract import (
     MARKET_ENV_MODEL_FEATURE_NAMES,
 )
 
+_MARKET_ENV_PROBABILITY_JSON = (
+    '{"high_volatility":0.05,"low_volatility":0.15,'
+    '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'
+)
+
 
 def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatch) -> None:
     # Arrange: run in isolated cwd so we don't pollute repo runtime_data/models
@@ -356,8 +361,8 @@ def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_
         lambda **kwargs: pd.DataFrame(
             {
                 "trade_date": ["2026-01-01", "2026-01-02"],
-                "market_environment": ["neutral", "trend_down"],
-                "confidence_score": [0.55, 0.62],
+                "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * 2,
+                "market_env_confidence": [0.55, 0.62],
             }
         ),
     )
@@ -745,7 +750,7 @@ def test_refresh_market_env_daily_facts_marks_attention_when_output_lags_target_
         lambda **kwargs: pd.DataFrame(
             {
                 "trade_date": ["2026-04-01", "2026-04-02"],
-                "market_environment": ["bull", "bull"],
+                "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * 2,
             }
         ),
     )
@@ -806,7 +811,7 @@ def test_refresh_market_env_daily_facts_can_write_custom_pointer_path(tmp_path: 
         lambda **kwargs: pd.DataFrame(
             {
                 "trade_date": ["2026-04-01", "2026-04-02"],
-                "market_environment": ["neutral", "trend_up"],
+                "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * 2,
             }
         ),
     )
@@ -856,7 +861,7 @@ def test_refresh_market_env_daily_facts_preserves_other_indices_for_same_model(
     pd.DataFrame(
         {
             "trade_date": ["2026-01-24", "2026-01-25"],
-            "market_environment": ["neutral", "neutral"],
+            "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * 2,
         }
     ).to_csv(existing_path, index=False)
 
@@ -893,7 +898,7 @@ def test_refresh_market_env_daily_facts_preserves_other_indices_for_same_model(
         return pd.DataFrame(
             {
                 "trade_date": ["2026-01-24", "2026-01-25"],
-                "market_environment": ["low_volatility", "low_volatility"],
+                "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * 2,
                 "market_env_confidence": [0.3, 0.3],
             }
         )
