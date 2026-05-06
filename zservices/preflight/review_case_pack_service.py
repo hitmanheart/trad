@@ -107,7 +107,7 @@ _COGNITIVE_ISSUE_META: dict[str, dict[str, str]] = {
         "responsibility_layer": "execution_constraints",
         "owner_module": "zservices/preflight/paper_trading_feedback_service.py",
     },
-    "similar_history_regime_high_risk": {
+    "similar_history_probability_market_high_confidence": {
         "responsibility_layer": "cognitive_review",
         "owner_module": "zservices/preflight/review_case_pack_service.py",
     },
@@ -752,12 +752,15 @@ def _build_hypotheses(
         )
     if isinstance(regime_hint, dict) and isinstance(regime_hint.get("similar_days"), list) and regime_hint.get("similar_days"):
         first = regime_hint["similar_days"][0]
-        if isinstance(first, dict) and str(first.get("market_risk_level") or "") == "high":
+        if isinstance(first, dict) and float(first.get("probability_market_top1_probability") or 0.0) >= 0.6:
             hypotheses.append(
                 {
-                    "code": "similar_history_regime_high_risk",
+                    "code": "similar_history_probability_market_high_confidence",
                     "confidence": "low",
-                    "evidence": [str(first.get("trade_date") or ""), str(first.get("market_environment") or "")],
+                    "evidence": [
+                        str(first.get("trade_date") or ""),
+                        str(first.get("probability_market_top1") or "probability_distribution_missing"),
+                    ],
                 }
             )
     held_report = held_action_score_report if isinstance(held_action_score_report, dict) else {}

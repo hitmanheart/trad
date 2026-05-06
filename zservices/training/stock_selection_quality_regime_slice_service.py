@@ -17,21 +17,17 @@ from typing import Any
 
 import pandas as pd
 
-
-SCHEMA_VERSION = "stock_selection_quality_regime_slice_v1"
+SCHEMA_VERSION = "stock_selection_quality_regime_slice_v2_probability_market"
 SLICE_KIND_ORDER = (
-    "market_environment",
-    "market_risk_level",
-    "market_volatility_state",
-    "market_trend_direction",
+    "market_env_probability_top1",
+    "market_env_probability_confidence_bucket",
 )
 SLICE_KIND_LABELS = {
-    "market_environment": "市场环境",
-    "market_risk_level": "风险等级",
-    "market_volatility_state": "波动状态",
-    "market_trend_direction": "趋势方向",
+    "market_env_probability_top1": "概率市场Top1",
+    "market_env_probability_confidence_bucket": "概率置信桶",
 }
 DEFAULT_INDEX_SYMBOL_ORDER = ("000001.SH", "000300.SH", "000905.SH", "000852.SH")
+PROBABILITY_LABEL_ORDER = ("high_volatility", "low_volatility", "trend_up", "trend_down", "neutral")
 
 
 def _utc_now_iso() -> str:
@@ -175,12 +171,56 @@ def _build_deduped_snapshots(files: list[Path]) -> tuple[list[dict[str, Any]], i
     return [item[1] for item in latest_by_key.values()], int(invalid_count)
 
 
+def _parse_probability_distribution(value: Any) -> dict[str, float]:
+    raw = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = None
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, item in raw.items():
+        try:
+            val = float(item)
+        except Exception:
+            continue
+        if pd.notna(val):
+            out[str(key)] = float(max(0.0, min(1.0, val)))
+    return out
+
+
+def _probability_top1_and_margin(row: pd.Series) -> tuple[str, float]:
+    distribution = _parse_probability_distribution(
+        row.get("market_env_probability_distribution_json")
+        or row.get("market_env_probability_distribution")
+        or row.get("probability_distribution")
+    )
+    if not distribution:
+        return "probability_distribution_missing", 0.0
+    ordered = [(label, float(distribution.get(label, 0.0) or 0.0)) for label in PROBABILITY_LABEL_ORDER]
+    ordered.sort(key=lambda item: item[1], reverse=True)
+    top1_label, top1_value = ordered[0]
+    top2_value = ordered[1][1] if len(ordered) > 1 else 0.0
+    return str(top1_label), float(max(0.0, top1_value - top2_value))
+
+
+def _confidence_bucket(margin: float) -> str:
+    if margin >= 0.30:
+        return "high_confidence"
+    if margin >= 0.10:
+        return "medium_confidence"
+    return "low_confidence"
+
+
 def _slice_values_from_env_row(row: pd.Series) -> dict[str, str]:
+    top1, margin = _probability_top1_and_margin(row)
     return {
-        "market_environment": str(row.get("market_environment") or "unknown"),
-        "market_risk_level": str(row.get("market_risk_level") or "unknown"),
-        "market_volatility_state": str(row.get("market_volatility_state") or "unknown"),
-        "market_trend_direction": str(row.get("market_trend_direction") or "unknown"),
+        "market_env_probability_top1": top1,
+        "market_env_probability_confidence_bucket": (
+            "probability_distribution_missing" if top1 == "probability_distribution_missing" else _confidence_bucket(margin)
+        ),
     }
 
 

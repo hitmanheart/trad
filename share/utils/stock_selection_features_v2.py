@@ -295,32 +295,44 @@ def _extract_hist_until_as_of(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> pd.
 
 def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> dict[str, float]:
     from share.contracts.market_env_contracts import (
-        D1_MARKET_ENV_FEATURE_NAMES,
-        build_market_env_observation_features,
+        D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
+        build_market_env_probability_observation_features,
     )
 
     payload = dict(market_env_row or {})
     direct_vals = []
-    for col in D1_MARKET_ENV_FEATURE_NAMES:
+    for col in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES:
         v = _safe_float(payload.get(col))
         direct_vals.append(v)
     if any(np.isfinite(v) for v in direct_vals):
         return {
             str(name): float(val) if np.isfinite(val) else float("nan")
-            for name, val in zip(D1_MARKET_ENV_FEATURE_NAMES, direct_vals, strict=True)
+            for name, val in zip(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES, direct_vals, strict=True)
         }
 
-    values = build_market_env_observation_features(
-        market_environment=str(payload.get("market_environment") or ""),
+    probability_distribution = payload.get("probability_distribution")
+    if not isinstance(probability_distribution, dict):
+        probability_distribution = payload.get("market_env_probability_distribution")
+    if not isinstance(probability_distribution, dict):
+        probability_distribution = payload.get("market_env_probability_distribution_json")
+        if isinstance(probability_distribution, str):
+            try:
+                import json
+
+                probability_distribution = json.loads(probability_distribution)
+            except Exception:
+                probability_distribution = None
+    values = build_market_env_probability_observation_features(
+        probability_distribution=probability_distribution if isinstance(probability_distribution, dict) else None,
         market_env_confidence=_safe_float(payload.get("market_env_confidence")),
-        market_risk_level=str(payload.get("market_risk_level") or ""),
         market_trend_direction=str(payload.get("market_trend_direction") or ""),
-        market_trend_strength=_safe_float(payload.get("market_trend_strength")),
         market_volatility_state=str(payload.get("market_volatility_state") or ""),
+        drawdown_from_60d_high=_safe_float(payload.get("drawdown_from_60d_high")),
+        rally_from_60d_low=_safe_float(payload.get("rally_from_60d_low")),
     )
     return {
         str(name): float(values[idx])
-        for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+        for idx, name in enumerate(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
     }
 
 

@@ -75,10 +75,9 @@ def test_generate_stock_selection_factor_governance_reads_feature_group_history(
         {
             "as_of_date": "2026-03-14",
             "target_regime": {
-                "market_environment": "trend_up",
-                "market_risk_level": "low",
-                "market_volatility_state": "low",
-                "market_trend_direction": "upward",
+                "probability_market_top1": "trend_up",
+                "probability_market_top1_probability": 0.72,
+                "probability_market_top2_margin": 0.42,
             },
         },
     )
@@ -88,13 +87,22 @@ def test_generate_stock_selection_factor_governance_reads_feature_group_history(
     assert payload["status"] == "ok"
     assert payload["summary"]["deduped_snapshot_count"] == 1
     assert payload["summary"]["feature_group_snapshot_count"] == 1
-    assert payload["current_market_context"]["market_environment"] == "trend_up"
+    assert payload["current_market_context"]["probability_market_top1"] == "trend_up"
+    assert payload["current_market_context"]["probability_market_top1_probability"] == 0.72
     groups = {row["group_name"]: row for row in payload["group_rollups"]}
     assert "stock_daily_state" in groups
-    assert groups["stock_daily_state"]["readonly_governance_code"] in {"keep_observe", "mixed_observe"}
+    assert groups["stock_daily_state"]["readonly_governance_code"] in {
+        "keep_observe",
+        "mixed_observe",
+        "non_default_group",
+    }
     detail_rows = {(row["group_name"], row["trader_type"], row["horizon"]): row for row in payload["detail_rows"]}
     assert detail_rows[("stock_daily_state", "stable", "5d")]["avg_rank_ic_mean"] == 0.05
-    assert detail_rows[("fundamental_snapshot", "stable", "5d")]["readonly_governance_code"] in {"degrade_watch", "mixed_observe"}
+    assert detail_rows[("fundamental_snapshot", "stable", "5d")]["readonly_governance_code"] in {
+        "degrade_watch",
+        "mixed_observe",
+        "non_default_group",
+    }
     assert (runtime_dir / "stock_selection_factor_governance_last.json").exists()
     assert list((runtime_dir / "stock_selection_factor_governance_history").glob("*.json"))
 

@@ -16,7 +16,10 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch) -> None:
         lambda **_kwargs: (
             {
                 "trade_date": "2026-03-19",
-                "market_environment": "trend_up",
+                "market_env_probability_distribution_json": (
+                    '{"high_volatility":0.05,"low_volatility":0.10,'
+                    '"trend_up":0.70,"trend_down":0.05,"neutral":0.10}'
+                ),
                 "market_env_confidence": 0.88,
                 "market_risk_level": "low",
                 "market_trend_direction": "up",
@@ -32,7 +35,9 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch) -> None:
 
     assert out["status"] == "success"
     assert out["source"] == "market_env_daily_facts"
-    assert out["environment"] == "trend_up"
+    assert out["probability_market_top1"] == "trend_up"
+    assert out["probability_distribution"]["trend_up"] == 0.70
+    assert "legacy_environment" not in out
     assert out["risk_level"] == "low"
     assert out["model_version"] == "market_env_v_active_01"
     assert out["processing_time_ms"] == 0.0

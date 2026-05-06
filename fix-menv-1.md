@@ -452,25 +452,25 @@
 
 ## MarketEnv / SectorEnv 长期统一改造路线（北京时间 2026-05-05）
 
-- 总目标：把“大盘环境 / 板块环境”从单一含混标签，升级为可解释、可回测、可稳定复用的多轴事实体系；先解决当前准确率和跳变问题，再为未来 RL 提供更高质量输入。
+- 总目标：把“大盘环境 / 板块环境”从单一含混标签，升级为“概率分布 + 五轴事实”的可解释、可回测、可稳定复用状态体系；先说清市场状态，再为未来 RL 提供更高质量输入。
 - 总边界：当前阶段只推进 `readonly_or_zero_behavior` 和评估设计；不得改正式 MarketEnv 标签、SectorEnv 正式输入、RL observation、reward、action、label、订单、仓位或 Team Gate。
-- 人话目标：不是让系统更会“猜涨跌”，而是让它更准确说清“市场现在处于什么阶段、这个判断靠不靠谱、板块是否共振、什么时候可能滞后或变盘”。
+- 人话目标：不是让系统更会“猜涨跌”，而是让它用概率表达不确定性，用五轴说清“市场趋势、波动、位置、转折风险、置信稳定和板块旁证”。
 
 ### 1）当前结构 → 目标结构 → 迁移动线
 
 - 当前结构：
-  - MarketEnv：`index_daily` → 技术/波动/成交量/位置特征 → KMeans + Transformer → 单一 `market_environment` 标签 + 趋势/波动/风险辅助字段。
+  - MarketEnv：`index_daily` → 技术/波动/成交量/位置特征 → KMeans + Transformer → `probability_distribution` + 迁移期兼容 `market_environment` 标签/趋势/波动/风险辅助字段。
   - SectorEnv：`ths_daily / ths_member / moneyflow` → 板块 heat / breadth / concentration / persistence / resonance → facts-only summary。
   - 验证：`tools/diagnostics/build_market_env_validation.py` 与 `tools/diagnostics/build_sector_env_validation.py` 已能做只读 no-write 验证。
 - 目标结构：
-  - MarketEnv 不再以单一标签作为唯一真值；目标是多轴事实：`trend_axis / volatility_axis / position_axis / breadth_or_sector_confirmation_axis / transition_risk_axis / confidence_axis / stability_axis`。
+  - MarketEnv 以 `probability_distribution` 作为目标主表达，以五轴事实作为解释层；`market_environment` 只保留迁移期兼容和历史对照语义。
   - SectorEnv 不直接给买卖建议；目标是提供板块热度、持续性、扩散度、集中度、资金共振和阶段成熟度，用于确认或反证大盘环境。
   - RL 接入单独治理；大盘/板块环境先证明自己准确、稳定、可解释，再进入 RL 输入评审。
 - 迁移动线：
-  - 第一步：只读评估升级，先把现有标签拆成多轴诊断并验证准确率、稳定性、转折捕获。
-  - 第二步：中期改造，把多轴事实稳定落入验证报告和候选 facts，不替换正式标签。
-  - 第三步：长期改造，重建弱监督 / 监督式环境标签体系，再以历史 K 线和板块共振验证。
-  - 第四步：RL 接入另开章节和任务，只在环境判断自身通过证据后评审，不与环境改造混做。
+  - 第一步：统一文档和契约口径，明确概率市场是目标主表达，标签字段是迁移期兼容。
+  - 第二步：只读评估升级，用五轴诊断验证趋势、波动、位置、转折、置信稳定。
+  - 第三步：并行设计概率 observation 契约，隔离比较完整概率向量 + 五轴事实与当前兼容六字段。
+  - 第四步：消费者按 schema 版本迁移；完成后再降级或物理删除标签字段。
 
 ### 2）推荐方案、中期方案、长期方案
 
@@ -478,8 +478,8 @@
   - 目标：升级 MarketEnv / SectorEnv 只读验证报告，让报告稳定回答“准不准、稳不稳、转折抓不抓、是否低置信、是否板块共振”。
   - 做法：复用现有 validation 服务，不新建第二套评估系统；新增或收敛多轴诊断时必须统一 `apply_path=readonly_or_zero_behavior`、`facts_only=true`、`must_not_read_as`。
   - 验收：4 指数历史 no-write 报告能输出语义一致率、转折捕获率、翻转率、短状态段比例、低置信画像、板块共振状态和状态持续性。
-- 中期方案（多轴事实体系）：
-  - 目标：把单一 `market_environment` 拆解为更稳定的多轴候选事实，但不立即替换正式标签。
+- 中期方案（概率 + 多轴事实体系）：
+  - 目标：把 MarketEnv 主表达收口到概率分布，并用更稳定的多轴候选事实解释状态；不在消费者迁移完成前删除兼容标签。
   - 建议轴：趋势方向、趋势质量、波动状态、60 日位置、转折风险、置信度、状态持续性、板块共振。
   - 验收：多轴候选必须比当前单一标签更稳定，且能解释 `low_volatility` 吸收趋势/中性/高波样本的问题。
 - 长期方案（重建标签与模型训练口径）：
@@ -2789,6 +2789,1629 @@
   - 不改变交易计划、订单、仓位或 Team Gate。
   - 不写新增正式 latest/history/manifest。
 
+## 五轴主线：概率状态与单标签状态统一方向只读契约（北京时间 2026-05-06）
+
+- 结论小结：
+  - 当前 MarketEnv 确实存在“概率状态”和“标签状态”两种表达，但不是两套完全独立系统。
+  - 概率分布来自模型输出和 daily facts 留痕；`market_environment / market_environment_code` 是单标签摘要，并仍被 RL/LGBM 等正式链路消费。
+  - 推荐统一方向不是删除其中一种，而是统一层级：`probability_distribution + five_axis_facts` 作为 canonical state，`market_environment` 作为 derived / legacy-compatible summary。
+  - 本轮新增 `market_env_axis_probability_contract_design_review`，只读设计，不改变正式训练、RL、交易、仓位或 Team Gate。
+
+- 我们想做什么：
+  - 先把“市场状态到底以概率为主还是标签为主”说清楚。
+  - 人话：以后不要让一个单标签同时承担趋势、波动、转折、置信稳定等多种含义；用概率表达不确定性，用五轴表达具体市场状态。
+
+- 为什么对炒股赚钱有用：
+  - 这一步仍不直接证明赚钱。
+  - 它降低的是上游状态表达错误：如果市场状态只有一个标签，RL、选股、仓位可能把“模型不确定”误读成“明确低波/震荡/下跌”。
+  - 概率 + 五轴更适合表达真实市场不确定性，后续模块才更容易按不同风险环境做决策。
+
+- 流程复杂度自检：
+  - 当前流程：已有 `market_env_input_probability_consistency_review` 说明概率分布存在，但正式 D1 RL 不读完整概率向量。
+  - 新增内容：只新增一个 validation-only 设计读板和契约段；不新增模块、不新增数据源、不改 schema、不写 latest/history、不改调度。
+  - 防止的真实风险：直接删 `market_environment_code` 会破坏正式消费者；直接把概率向量塞进 RL 会改变 observation schema。
+  - 更小替代：只在回复里说明统一方向；不选，因为无法被测试和 no-write 固定。
+  - 退出条件：若离线消融不能证明概率 + 五轴候选优于或不弱于单标签基线，继续保留当前正式标签消费口径。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练，只设计未来 MarketEnv 状态契约；候选方向是概率分布表达不确定性，五轴事实表达趋势、波动、位置、转折、置信稳定。
+  - 谁生产它：`generate_market_env_validation_report` 的 validation-only 层。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易不消费。
+  - 失败时如何回退：继续使用当前正式 `market_environment_code / market_env_confidence / risk / trend / volatility` 六字段契约。
+  - 版本与产物如何追踪：读板版本 `market_env_axis_probability_contract_design_review_v1`；不写新增 latest/history/manifest。
+
+- 架构设计师结论：
+  - 当前结构：模型和 facts 有概率分布；正式 D1 MarketEnv 输入仍固定 6 个标签/辅助字段。
+  - 目标结构：概率分布 + 五轴事实成为未来 canonical state，单标签降级为派生兼容视图。
+  - 迁移动线：只读契约 -> 候选五轴/概率 observation 行 -> 离线消融 -> 新 schema 版本 -> 消费者迁移 -> 单标签降级。
+
+- 技术军师结论：
+  - 支持统一语义层级，因为单标签承担多轴职责是当前低置信和语义错配的重要来源。
+  - 反对现在一刀切统一正式代码；影响 `D1_MARKET_ENV_FEATURE_NAMES`、RL observation、LGBM 特征、选股特征、交易计划读板和 gating adapter。
+  - 短期风险：把“概率为主”误解成“马上加概率向量到正式 RL”。
+  - 控制方式：读板固定 `formal_consumers=[]`、`ready_for_formal_promotion=false`、禁止 `daily_facts_schema_change / rl_observation_space_change / lgbm_feature_schema_change`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：新增 `market_env_axis_probability_contract_design_review` 契约。
+  - `zservices/market_env/validation_report_service.py`：新增 `_build_market_env_axis_probability_contract_design_review` 并挂入现有 report。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补只读边界、双表达结论、canonical 方向和高影响面断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 下一步建议：
+  - 推荐方案（最省心）：做 validation-only 候选五轴 + 概率 observation 行设计或导出，不接正式训练，用离线消融比较它相对单标签基线是否改善四个较差轴。
+  - 备选方案（更强但更复杂）：同步纳入 SectorEnv、涨跌家数、资金旁证做概率状态交叉验证；代价是影响面更大，仍必须只读。
+
+## 五轴主线：概率市场候选 observation 行只读读板（北京时间 2026-05-06）
+
+- 结论小结：
+  - 用户明确长期偏好：未来只保留概率市场作为主表达，取消标签市场主语义入口。
+  - 本轮按最小闭环新增 `market_env_probability_observation_candidate_rows_review`。
+  - 它只读展示“概率向量 + 五轴事实”候选 observation 行长什么样；`market_environment` 只作为 legacy 对照，不作为未来主输入。
+  - 不改正式 RL、LGBM、训练、交易、仓位或 Team Gate。
+
+- 我们想做什么：
+  - 把“未来概率市场替代标签市场”的第一步落成可读样本。
+  - 人话：先看到概率市场输入长什么样，再决定下一步怎么拿它和当前标签输入做离线对比。
+
+- 为什么对炒股赚钱有用：
+  - 概率市场能表达“不确定”，比单标签更接近真实市场。
+  - 如果后续 RL、选股、仓位能读到概率 + 五轴事实，就不容易把“模型没把握”误当成“明确市场状态”。
+  - 这一步仍不直接证明赚钱，只为后续更干净的环境输入准备证据。
+
+- 流程复杂度自检：
+  - 当前流程：已有只读统一方向设计，但没有候选输入样本。
+  - 新增内容：只在同一 validation report 内新增样本读板；不写文件、不新增 CLI、不新增调度、不改 schema。
+  - 防止的真实风险：直接删除标签字段会破坏正式消费者；只讨论方向又无法验证候选输入是否可用。
+  - 更小替代：继续只写文档；不选，因为不能产生可验证状态变化。
+  - 退出条件：如果概率向量覆盖率不足或五轴事实缺口过多，先修 facts 覆盖，不进入正式消费者迁移。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练，只读候选输入形态。
+  - 谁生产它：`generate_market_env_validation_report` 的 validation-only 层。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易不消费。
+  - 失败时如何回退：无概率向量则输出 `probability_distribution_missing`，不 fallback 成标签市场。
+  - 版本与产物如何追踪：读板版本 `market_env_probability_observation_candidate_rows_review_v1`；不写 latest/history/manifest。
+
+- 架构设计师结论：
+  - 当前结构：正式消费者仍读标签/辅助六字段。
+  - 目标结构：概率分布 + 五轴事实成为 MarketEnv canonical state；标签只在迁移期作为 legacy 对照。
+  - 迁移动线：候选样本读板 -> 覆盖率检查 -> 离线消融 -> 版本化 RL/LGBM schema -> 消费者迁移 -> 标签主语义退役。
+
+- 技术军师结论：
+  - 支持“未来只保留概率市场主表达”，因为它能保留不确定性，避免单标签混合趋势、波动、转折和置信职责。
+  - 反对现在物理删除标签市场字段；影响面包括 RL observation、LGBM 特征、选股特征和历史报告。
+  - 短期风险：把候选样本误读成正式训练数据。
+  - 控制方式：字段固定 `formal_consumers=[]`、`ready_for_formal_promotion=false`、`formal_schema_change=false`、`writes_candidate_artifact=false`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：新增 `market_env_probability_observation_candidate_rows_review` 契约。
+  - `zservices/market_env/validation_report_service.py`：新增只读候选行 builder 并挂入现有 report。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补概率覆盖率、样本行、五轴候选事实和 legacy 标签只作对照断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 下一步建议：
+  - 推荐方案（最省心）：no-write 抽真实读数后，做一个轻量离线消融设计读板，比较当前 6 字段标签输入 vs 概率 + 五轴候选输入对 4 个较差轴的表达改善。
+  - 备选方案（更强但更复杂）：先补 SectorEnv、涨跌家数、资金旁证，再一起做概率市场输入候选；代价是数据源更多、治理边界更重。
+
+## 五轴主线：概率市场 vs 标签市场离线消融设计读板（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `market_env_probability_vs_label_offline_ablation_design_review`。
+  - 它只定义后续如何比较“当前 6 字段标签输入”和“概率向量 + 五轴事实候选输入”。
+  - 本轮不是消融结果，不启动训练，不写候选数据，不改正式 RL/LGBM schema。
+  - 评价主线仍是趋势、波动、转折、置信稳定 4 个较差轴，不用最终赚钱结果硬卡 MarketEnv 单模块。
+
+- 我们想做什么：
+  - 给“未来只保留概率市场主表达”补一张可执行比较方案。
+  - 人话：先定清楚怎么比，后面再跑，不要直接把标签字段删掉或把概率向量塞进正式 RL。
+
+- 为什么对炒股赚钱有用：
+  - 如果概率 + 五轴输入能让市场状态更清楚，后续 RL、选股、仓位更可能在正确环境下工作。
+  - 但这一步只证明上游环境输入是否更好，不直接证明最终赚钱。
+
+- 流程复杂度自检：
+  - 当前流程：已有概率候选 observation 行，但缺少与当前标签输入的比较方案。
+  - 新增内容：只在现有 validation report 里新增一个 design review；不新增脚本、不写数据、不跑训练、不改 schema。
+  - 防止的真实风险：把概率市场迁移跳过评估，直接破坏正式消费者。
+  - 更小替代：只用口头说明怎么比；不选，因为无法被测试和 no-write 固定。
+  - 退出条件：若概率覆盖率低于 95%、五轴事实缺口明显、或消融设计必须依赖未来字段进入 observation，则停止。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练，只设计后续离线消融比较。
+  - 谁生产它：`generate_market_env_validation_report` 的 validation-only 层。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易不消费。
+  - 失败时如何回退：若候选数据不足，输出 `blocked_by_probability_candidate_data`，继续使用当前 6 字段标签输入。
+  - 版本与产物如何追踪：读板版本 `market_env_probability_vs_label_offline_ablation_design_review_v1`；不写 latest/history/manifest。
+
+- 架构设计师结论：
+  - 当前结构：正式消费者读 `current_d1_market_env_6_field_label_contract`。
+  - 目标结构：候选输入为 `probability_distribution_plus_five_axis_facts_candidate`。
+  - 迁移动线：设计消融 -> no-write/隔离消融读板 -> 按指数/年度评估 -> 版本化 schema -> 消费者迁移 -> 标签主入口退役。
+
+- 技术军师结论：
+  - 支持本轮，因为它把“未来只保留概率市场”从方向变成可验收计划。
+  - 反对现在跑训练或改正式 schema；当前只有设计和候选行，还没有消融结果。
+  - 短期风险：把 design review 误读成已经证明概率输入更好。
+  - 控制方式：字段固定 `ready_to_run_training=false`、`ready_to_change_formal_schema=false`、`candidate_dataset_written` 禁止。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：新增消融设计读板契约。
+  - `zservices/market_env/validation_report_service.py`：新增 `_build_market_env_probability_vs_label_offline_ablation_design_review` 并挂入 report。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补 baseline/candidate、四轴目标、安全底线和禁止正式接线断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 下一步建议：
+  - 推荐方案（最省心）：下一刀做 isolated/no-write 离线消融读板，不启动训练，只用现有 validation 数据计算新旧输入在 4 个较差轴上的可比指标。
+  - 备选方案（更强但更复杂）：先把 SectorEnv、涨跌家数、资金旁证纳入候选输入旁证，再做消融；代价是影响面更大。
+
+## 五轴主线：概率市场 vs 标签市场 no-write 代理消融读板（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `market_env_probability_vs_label_offline_ablation_readout_review`。
+  - 它只用现有 validation 数据做轻量代理比较：当前 `market_environment` 标签输入 vs 概率向量 top1 + 五轴事实候选输入。
+  - 它不是正式离线消融结果，不启动训练，不写候选数据，不改正式 RL/LGBM schema。
+  - 目标仍是趋势、波动、转折、置信稳定 4 个较差轴；不把最终赚钱结果作为本层硬门禁。
+
+- 我们想做什么：
+  - 在不改正式链路的前提下，先看概率市场候选是否有进入更正式隔离实验的价值。
+  - 人话：先用现有数据做一次小型对照体检，不急着改训练或正式输入。
+
+- 为什么对炒股赚钱有用：
+  - 如果概率市场候选在语义错配、波动边界、短状态段和置信表达上更好，后续 RL/选股/仓位更可能用对市场环境。
+  - 如果读板显示候选没有改善，就能及时停住，避免把不成熟输入接到正式交易链。
+
+- 流程复杂度自检：
+  - 当前流程：已有消融设计，但没有任何可比读数。
+  - 新增内容：只在现有 validation report 中新增 readout；不新增脚本、不写文件、不跑训练、不改 schema。
+  - 防止的真实风险：把“设计已就绪”误读成“概率输入已经更好”。
+  - 更小替代：只看样本行覆盖率；不选，因为覆盖率不能说明四轴表达是否改善。
+  - 退出条件：如果代理读板明显不改善或恶化，先改候选输入定义，不进入正式离线实验。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练，只做现有 validation 数据上的代理对照。
+  - 谁生产它：`generate_market_env_validation_report` 的 validation-only 层。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易不消费。
+  - 失败时如何回退：无候选样本则 `no_candidate_rows`，继续使用当前正式标签输入。
+  - 版本与产物如何追踪：读板版本 `market_env_probability_vs_label_offline_ablation_readout_review_v1`；不写 latest/history/manifest。
+
+- 架构设计师结论：
+  - 当前结构：baseline 是 `market_environment` 当前标签，candidate 是概率分布 top1 代理 + 五轴事实。
+  - 目标结构：先用代理指标判断候选是否值得进入 isolated offline experiment。
+  - 迁移动线：代理读板 -> 隔离正式消融 -> schema 版本化 -> 消费者迁移 -> 标签主入口退役。
+
+- 技术军师结论：
+  - 支持本轮，因为它产生可验证状态变化，而不是继续堆说明。
+  - 反对把本轮结果当正式消融或训练证据；它只是 no-write 代理对照。
+  - 短期风险：概率 top1 仍是标签化代理，可能低估概率分布完整向量的价值。
+  - 控制方式：字段固定 `readout_is_formal_ablation_result=false`、`formal_consumers=[]`、`candidate_dataset_written` 禁止。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：新增 no-write 代理消融读板契约。
+  - `zservices/market_env/validation_report_service.py`：新增 `_build_market_env_probability_vs_label_offline_ablation_readout_review` 并挂入 report。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补 baseline/candidate 指标、delta rows、verdict 和禁止接线断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 下一步建议：
+  - 推荐方案（最省心）：根据 no-write 真实读数决定是否进入隔离正式消融；若候选代理没有改善，先修候选输入定义，不跑训练。
+  - 备选方案（更强但更复杂）：把完整概率向量而不是 top1 标签代理用于隔离消融，这更接近“只保留概率市场”的长期目标，但需要新增隔离数据构造和更严格 schema 版本设计。
+
+## 概率市场统一表达：标签市场退役影响面审计（北京时间 2026-05-06）
+
+- 结论小结：
+  - 用户明确要求：推进五轴改善前，先把市场状态用统一方式说清楚，聚焦用概率市场表达取代标签市场表达。
+  - 本轮新增 `probability_market_unification_migration_audit_review`。
+  - 结论支持长期方向：概率市场应成为目标主表达，标签市场不应继续作为主语义。
+  - 但当前不能直接物理删除标签市场契约/字段，因为 RL、LGBM、选股、daily facts、交易计划读板和测试仍在正式消费。
+
+- 我们想做什么：
+  - 把“删除标签市场相关契约、脚本、代码、测试、文档描述”的影响面先分层。
+  - 人话：哪些能马上清，哪些必须先迁移消费者，哪些现在删会把正式链弄断。
+
+- 为什么对炒股赚钱有用：
+  - 市场状态如果有两套主表达，会让 RL、选股、仓位读到不一致环境。
+  - 先统一成概率市场，有助于表达真实不确定性，减少单标签误导。
+  - 但如果直接删正式字段，会造成训练/特征链断裂，风险大于收益。
+
+- 流程复杂度自检：
+  - 当前流程：已有概率候选、代理消融和统一方向设计，但还没有删除/迁移影响面清单。
+  - 新增内容：只在 validation report 增加 migration audit；不删除字段、不改 schema、不迁移消费者、不跑训练。
+  - 防止的真实风险：把“长期目标正确”误操作成“现在可以物理删除正式标签字段”。
+  - 更小替代：只在回复里说明不能删；不选，因为后续开发需要可测试、可追踪的迁移清单。
+  - 退出条件：如果下一步仍不能产生消费者迁移或文档清理，就停止继续扩写，改做具体 batch。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练，只审计概率市场统一表达的迁移影响面。
+  - 谁生产它：`generate_market_env_validation_report` 的 validation-only 层。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易不消费。
+  - 失败时如何回退：继续保留当前 6 字段标签契约，直到概率向量消费者迁移完成。
+  - 版本与产物如何追踪：读板版本 `probability_market_unification_migration_audit_review_v1`；不写 latest/history/manifest。
+
+- 架构设计师结论：
+  - 当前结构：`D1_MARKET_ENV_FEATURE_NAMES` 固定 6 个标签/辅助字段，daily facts 同时写标签字段和 probability distribution。
+  - 目标结构：`probability_distribution` 成为 canonical state；标签字段只在迁移期作为 formal compatibility，之后退役。
+  - 迁移动线：batch 0 文档主语义清理 -> batch 1 并行概率契约 -> batch 2 迁移 RL/LGBM/选股消费者 -> batch 3 标签字段降级 legacy -> batch 4 物理删除。
+
+- 技术军师结论：
+  - 支持长期删除标签市场主表达。
+  - 反对当前直接删 `market_environment_code / D1_MARKET_ENV_FEATURE_NAMES`，因为正式消费者仍在读。
+  - 当前可做：清理文档里把标签市场描述成正式主语义的旧口径；新增并行概率 observation 契约。
+  - 当前不可做：删除 daily facts 标签字段、删除 RL/LGBM 标签特征、删除测试锁定前未迁移消费者。
+
+- 当前正式标签消费者：
+  - `share/contracts/market_env_contracts.py::D1_MARKET_ENV_FEATURE_NAMES`。
+  - `strategies/ai_traders/trader_stable_observation.py`。
+  - `zservices/training/rl_training_runtime_market_env.py`。
+  - `zservices/training/lgbm_training_runtime.py`。
+  - `share/utils/stock_selection_features_v2.py`。
+  - `zservices/market_env/daily_facts_runtime.py`。
+  - trading plan / preflight 读板和相关测试。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：新增迁移审计契约。
+  - `zservices/market_env/validation_report_service.py`：新增 `_build_probability_market_unification_migration_audit_review` 并挂入 report。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补目标契约、正式消费者、删除 batch 和阻断断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 当前文档口径：
+  - 概率市场 `probability_distribution` 是目标主表达。
+  - `market_environment_code / market_environment` 等标签字段只作为迁移期兼容输入或历史对照。
+  - 未完成 batch 2 消费者迁移前，不得物理删除标签字段或把其继续扩展为 MarketEnv 主语义。
+
+- 下一步建议：
+  - 推荐方案（最省心）：继续清理 README / PROJECT_CONTRACTS / fix-menv-1 中同类旧口径；只改文档，不改代码行为。
+  - 备选方案（更强但更复杂）：做 batch 1 并行概率 observation 契约草案，定义未来 RL/LGBM/选股要读的完整概率向量字段；代价是会进入更大 schema 设计。
+
+## 概率市场统一表达：batch 1 并行概率 observation 契约草案（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮完成 batch 1 的最小契约草案。
+  - 候选契约 ID 固定为 `market_env_probability_distribution_plus_five_axis_facts_candidate_v1`。
+  - 它只定义未来 RL/LGBM/选股如何读取“完整概率向量 + 五轴事实”；不迁移正式消费者、不改训练、不删除当前 6 个兼容字段。
+
+- 我们想做什么：
+  - 把“未来用概率市场取代标签市场”的下一步输入边界说清楚。
+  - 人话：先规定未来该吃哪些字段、怎么留痕、什么时候升级 schema，避免后续开发各自拼一套概率输入。
+
+- 为什么对炒股赚钱有用：
+  - 市场状态用完整概率向量表达，可以保留“不确定性”，比单一标签更不容易误导 RL、选股和仓位。
+  - 五轴事实能把趋势、波动、位置、转折和置信稳定拆开，让后续模块更容易知道“这是什么盘面、这个判断靠不靠谱”。
+  - 但本轮仍不证明能赚钱，只是为后续更干净的离线对比和消费者迁移做基础。
+
+- 流程复杂度自检：
+  - 当前流程：已有概率候选行、no-write 代理消融和迁移审计，但缺少未来 observation 字段契约。
+  - 新增内容：只补 `PROJECT_CONTRACTS.md / README.md / fix-menv-1.md` 文档契约；不新增脚本、不改代码、不写产物、不跑训练。
+  - 防止的真实风险：后续直接把概率向量塞进正式 RL，或不同消费者各自定义概率字段顺序。
+  - 更小替代：只在回复里说明字段；不选，因为无法成为后续开发共同口径。
+  - 退出条件：若下一步不能进入隔离离线对比或消费者迁移设计，停止继续扩写文档。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练，只定义未来 observation 候选契约。
+  - 谁生产它：未来仍由 `market_env_daily_facts` 解引用 CSV 供给概率分布和五轴事实；本轮只写契约。
+  - 谁消费它：当前只有文档和人工评审；正式 RL、LGBM、选股、交易计划不消费。
+  - 失败时如何回退：继续使用当前 `D1_MARKET_ENV_FEATURE_NAMES` 六字段兼容输入。
+  - 版本与产物如何追踪：未来若接 RL 必须新增 `observation_schema_version`，并在 manifest 写 `market_env_probability_label_order / probability_distribution_available_rate / probability_distribution_source_column`；本轮不写 latest/history/manifest。
+
+- 架构设计师结论：
+  - 当前结构：正式 D1 observation 仍读 6 个 MarketEnv 兼容字段。
+  - 目标结构：候选 schema 读取完整概率向量 + 五轴事实，标签字段仅作 legacy 对照。
+  - 迁移动线：batch 1 契约草案 -> 隔离离线对比 -> schema 版本化 -> RL/LGBM/选股消费者迁移 -> 标签字段降级和物理删除。
+
+- 技术军师结论：
+  - 支持本轮，因为它把未来迁移的字段、顺序、留痕和禁止项先固定住。
+  - 反对当前接正式训练；还没有完整概率向量离线对比，也没有 schema 版本。
+  - 短期风险：把候选契约误读成正式可消费字段。
+  - 控制方式：文档明确 `未接线 / 不迁移消费者 / 不删除兼容字段 / 不写正式产物`。
+
+- 契约要点：
+  - 概率主字段来自 `market_env_probability_distribution_json` 解包后的完整概率向量。
+  - 未来 observation 必须固定 label 顺序，并在 manifest 留痕。
+  - 五轴事实只能使用同日或过去事实；future return / drawdown 只能 validation-only。
+  - 当前 6 个兼容字段继续保留到 batch 2 消费者迁移完成。
+  - 若进入 RL observation，必须新增 `observation_schema_version`；同候选 schema 内的小配方变化至少更新 `feature_set_id`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：新增候选契约草案。
+  - `README.md`：补 RL 段简短入口。
+  - `fix-menv-1.md`：追加本章节记录。
+  - 无代码行为修改。
+
+- 下一步建议：
+  - 推荐方案（最省心）：做隔离离线对比设计，专门比较“完整概率向量 + 五轴事实”相对当前 6 字段兼容输入是否改善 4 个较差轴。
+  - 备选方案（更强但更复杂）：先写一个只读 schema sample exporter，把候选字段展开成 tmp 样本文件；代价是会多一个临时产物，需要清理和留痕规则。
+
+## 概率市场统一表达：统一闭环审计（北京时间 2026-05-06）
+
+- 结论小结：
+  - 用户明确调整顺序：先完成市场标签方式统一为概率市场表达，再继续五轴改善，最后才考虑 RL/LGBM/选股消费。
+  - 本轮扩展 `probability_market_unification_migration_audit_review.unification_closure_audit`。
+  - 真实状态应读作：`probability_expression_not_unified_yet`，所以当前不进入五轴改善、不迁移正式消费者、不删除标签字段。
+
+- 我们想做什么：
+  - 把“概率市场统一”拆成可验收闭环，而不是直接跳到五轴或 RL。
+  - 人话：先把市场状态到底怎么用概率说清楚，包括字段顺序、缺失怎么办、谁还在读旧标签、manifest 怎么记录。
+
+- 为什么对炒股赚钱有用：
+  - 如果上游市场状态表达本身不统一，RL、选股和仓位可能读到互相矛盾的市场环境。
+  - 概率表达统一后，后续五轴和训练才是在同一种语言上改进，减少“看似优化、实际脑裂”的风险。
+
+- 流程复杂度自检：
+  - 当前流程：已有 batch 0 文档清理和 batch 1 候选契约，但缺少“统一完成了吗”的闭环判断。
+  - 新增内容：只在既有 migration audit 里补 `unification_closure_audit`；不新建模块、不新增脚本、不改正式 schema、不写产物。
+  - 防止的真实风险：在概率表达未统一时继续做五轴优化或 RL 接线。
+  - 更小替代：只在文档里写顺序；不选，因为无法被 no-write 和单测固定。
+  - 退出条件：当 label 顺序、缺失策略、manifest 留痕和消费者状态都固定后，该审计可降级为维护检查。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；只审计 MarketEnv 表达层是否统一。
+  - 谁生产它：`generate_market_env_validation_report(write=False)` 生产只读审计。
+  - 谁消费它：diagnostics、本文档和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：继续保留当前 6 个标签兼容字段，不迁移消费者。
+  - 版本与产物如何追踪：字段仍属于 `probability_market_unification_migration_audit_review_v1`；本轮不写 latest/history/manifest。
+
+- 当前闭环缺口：
+  - `probability_label_order_not_formalized`：概率向量展开前必须固定 label 顺序。
+  - `probability_missing_policy_not_formalized_for_consumers`：概率缺失时必须 fail-closed 或 explicit_missing，不能静默 fallback 成标签市场。
+  - `formal_consumers_still_read_label_fields`：RL/LGBM/选股/交易计划仍读标签字段。
+  - `manifest_probability_trace_not_required_for_consumers`：未来消费者还没有强制记录概率来源、覆盖率和 label 顺序。
+
+- 当前必须保留的兼容字段：
+  - `market_environment / market_environment_code`
+  - `market_env_confidence`
+  - `market_risk_level / market_risk_level_code`
+  - `market_trend_direction / market_trend_direction_code / market_trend_strength`
+  - `market_volatility_state / market_volatility_state_code`
+
+- 最小验收清单：
+  - `probability_distribution` 被文档和契约固定为唯一目标主表达。
+  - `market_env_probability_label_order` 固定。
+  - 所有活跃消费者要么读概率表达，要么显式标记为 `legacy_compatibility`。
+  - 概率缺失处理为 fail-closed 或 explicit_missing，不允许静默标签 fallback。
+  - manifest/readout 记录概率来源列、覆盖率和 label 顺序。
+  - 文档/测试不再把 `market_environment` 描述为 MarketEnv 主语义。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：扩展迁移审计契约。
+  - `zservices/market_env/validation_report_service.py`：新增 `unification_closure_audit` 只读字段。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补闭环状态、缺口、保留字段和延后项断言。
+  - `README.md`：同步当前推进顺序。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 下一步建议：
+  - 推荐方案（最省心）：先做概率 label 顺序和缺失策略契约，把“概率市场表达统一”的两个基础缺口补齐。
+  - 备选方案（更强但更复杂）：同时设计 manifest 留痕 schema；代价是会碰到训练/读板产物边界，影响面更大。
+
+## 概率市场统一表达：label 顺序与缺失策略只读契约（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮补齐两个基础契约：`probability_label_order_contract` 和 `probability_missing_policy_contract`。
+  - 这两个缺口已从 `contract_gaps_before_unified_expression` 移入 `closed_contract_items`。
+  - 概率表达仍未完成统一，因为正式消费者还在读标签字段，manifest 留痕也还未强制。
+
+- 我们想做什么：
+  - 固定概率向量展开顺序，避免未来 RL/LGBM/选股把概率列读错。
+  - 固定概率缺失策略，避免概率缺失时又偷偷 fallback 成 `market_environment` 标签。
+
+- 为什么对炒股赚钱有用：
+  - 概率列顺序错会让模型把“高波概率”当成“上涨概率”之类的错误输入，后果比不用还坏。
+  - 缺失时静默回标签，会让系统表面统一成概率市场，实际仍在旧标签上运行，后续训练和复盘都会误判。
+
+- 流程复杂度自检：
+  - 当前流程：已有统一闭环审计，但两个基础缺口只停在“未定义”。
+  - 新增内容：只在既有审计读板内新增两个只读契约字段；不新建脚本、不改正式 schema、不迁移消费者、不写产物。
+  - 防止的真实风险：未来各消费者各自定义概率列顺序或缺失兜底。
+  - 更小替代：只在文档写一句；不选，因为无法被 no-write 和单测固定。
+  - 退出条件：当 manifest 留痕和消费者迁移完成后，这两个契约变成长期维护约束。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；只固定未来概率表达的字段顺序和缺失策略。
+  - 谁生产它：`generate_market_env_validation_report(write=False)` 生产只读契约读板。
+  - 谁消费它：当前为 diagnostics、本文档和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：继续保留当前 6 个标签兼容字段；概率缺失不得静默 fallback 成标签市场主表达。
+  - 版本与产物如何追踪：契约 ID 为 `market_env_probability_label_order_active_model_v1` 与 `market_env_probability_missing_policy_v1`；本轮不写 latest/history/manifest。
+
+- label 顺序契约：
+  - `contract_id=market_env_probability_label_order_active_model_v1`
+  - `label_order=high_volatility / low_volatility / trend_up / trend_down / neutral`
+  - 来源：当前 active MarketEnv 训练 runtime 的 5 类 label mapping。
+  - 边界：这是当前 active 模型概率类顺序，不是 `MarketEnvironment` 枚举全量。
+  - 未来 manifest 字段：`market_env_probability_label_order`。
+
+- 缺失策略契约：
+  - `contract_id=market_env_probability_missing_policy_v1`
+  - 源字段：`market_env_probability_distribution_json`
+  - 迁移前：legacy consumers 继续读现有 6 字段兼容契约。
+  - 迁移后：消费者只能 fail-closed 或显式写 `probability_distribution_missing`。
+  - `silent_label_fallback_allowed=false`。
+  - 最小 trace 字段：`probability_distribution_source_column / probability_distribution_available_rate / market_env_probability_label_order / probability_missing_policy_id`。
+
+- 剩余闭环缺口：
+  - `formal_consumers_still_read_label_fields`
+  - `manifest_probability_trace_not_required_for_consumers`
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补 label 顺序和缺失策略契约说明。
+  - `zservices/market_env/validation_report_service.py`：新增只读契约字段。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补契约字段和剩余缺口断言。
+  - `README.md`：同步当前闭环状态。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 下一步建议：
+  - 推荐方案（最省心）：补 manifest/readout 留痕契约，只定义未来必须记录哪些概率字段，不改训练产物。
+  - 备选方案（更强但更复杂）：开始做 legacy 消费者分批迁移设计；代价是会进入 RL/LGBM/选股影响面，当前不如先补 manifest 契约稳。
+
+## 概率市场统一表达：manifest/readout 留痕只读契约（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮补齐 `probability_manifest_readout_trace_contract`。
+  - 它只定义未来 manifest/readout 必须记录哪些概率表达字段。
+  - 本轮不写正式 manifest/readout，不改训练产物，不迁移消费者。
+
+- 我们想做什么：
+  - 让未来任何消费者迁移到概率市场时，都能追踪“概率来自哪列、覆盖率多少、按什么 label 顺序展开、缺失策略是什么”。
+  - 人话：以后不能只看到一堆概率列，却不知道这些列怎么来的、顺序是什么、缺了怎么办。
+
+- 为什么对炒股赚钱有用：
+  - 训练和复盘如果缺少概率来源/顺序/覆盖率留痕，就无法判断模型到底吃了正确市场状态，还是吃了错列、缺列或旧标签 fallback。
+  - 留痕不是直接赚钱，但能避免错误输入进入 RL/LGBM/选股后难以追责。
+
+- 流程复杂度自检：
+  - 当前流程：label 顺序和缺失策略已定义，但未来 manifest/readout 最小留痕还没有固定。
+  - 新增内容：只在既有审计读板内新增 `probability_manifest_readout_trace_contract`；不写文件、不改训练、不改 schema。
+  - 防止的真实风险：消费者迁移后无法复盘概率字段来源与覆盖率。
+  - 更小替代：只依赖代码字段名；不选，因为字段名不能证明覆盖率、label 顺序和缺失策略。
+  - 退出条件：当正式消费者迁移并稳定写 manifest/readout 后，该契约转为维护项。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；只定义未来概率表达留痕。
+  - 谁生产它：`generate_market_env_validation_report(write=False)` 生产只读契约。
+  - 谁消费它：当前为 diagnostics、本文档和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：继续保留当前 6 个标签兼容字段。
+  - 版本与产物如何追踪：契约 ID 为 `market_env_probability_manifest_readout_trace_v1`；本轮不写 latest/history/manifest。
+
+- 留痕契约：
+  - `contract_id=market_env_probability_manifest_readout_trace_v1`
+  - 未来适用对象：`rl_observation_manifest / lgbm_feature_manifest / stock_selection_feature_manifest / trading_plan_market_env_readout`
+  - 必须字段：
+    - `probability_distribution_source_column`
+    - `probability_distribution_available_rate`
+    - `market_env_probability_label_order`
+    - `probability_missing_policy_id`
+  - 推荐 metadata 路径：`metadata.market_env_probability_expression`
+  - 当前写入策略：`contract_only_no_manifest_write_now`
+  - `formal_manifest_written_now=false`
+  - `formal_readout_written_now=false`
+
+- 当前剩余闭环缺口：
+  - `formal_consumers_still_read_label_fields`
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补 manifest/readout 留痕契约。
+  - `zservices/market_env/validation_report_service.py`：新增只读 trace contract 字段。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补字段和剩余缺口断言。
+  - `README.md`：同步闭环状态。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 下一步建议：
+  - 推荐方案（最省心）：做 legacy 消费者迁移清单审计，只列每个消费者当前读什么、迁移到概率表达需要什么、是否能先标记 legacy，不改代码行为。
+  - 备选方案（更强但更复杂）：直接开始第一个消费者的候选迁移设计；代价是会进入 RL/LGBM/选股影响面，建议先审计清单。
+
+## 概率市场统一表达：legacy 消费者迁移清单审计（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `legacy_consumer_migration_audit`。
+  - 它只列当前哪些消费者仍读标签字段、未来迁移需要什么、现在能否先标记 legacy。
+  - 结论：5 类消费者都可以标记为 legacy compatibility，但 `can_migrate_now=false`，不能现在迁移正式消费者。
+
+- 我们想做什么：
+  - 完成概率市场统一闭环最后一类缺口的只读拆解：正式消费者仍在读旧标签字段。
+  - 人话：先把谁还在用旧标签、为什么不能马上迁、迁之前要准备什么列清楚。
+
+- 为什么对炒股赚钱有用：
+  - 如果不知道谁还在读旧标签，直接切概率市场会造成训练、选股或交易计划读板断裂。
+
+## 概率市场统一表达：契约闭环与五轴恢复判断（北京时间 2026-05-06）
+
+- 结论小结：
+  - 概率市场表达的契约层已完成：label 顺序、缺失策略、manifest/readout 留痕和 legacy 消费者标记都已固定。
+  - 正式消费者迁移未完成：RL/LGBM/选股/交易计划仍读标签兼容字段。
+  - 因此当前状态改为 `probability_expression_contract_unified_consumer_migration_deferred`：可以恢复 MarketEnv 五轴准确性改善，但不能迁移正式消费者、不能删除标签字段。
+
+- 我们想做什么：
+  - 把“概率表达契约已统一”和“消费者已迁移”拆开。
+  - 人话：市场状态以后以概率表达为主这件事已经说清楚了；但旧字段还在被正式链路使用，所以不能马上拆。
+
+- 为什么对炒股赚钱有用：
+  - 五轴改善可以继续推进，避免因为旧消费者未迁移而卡住上游环境准确性专项。
+  - 同时保留迁移阻断，避免 RL、选股或交易计划误吃半迁移字段，造成训练和真实计划口径错乱。
+
+- 流程复杂度自检：
+  - 当前流程：已有统一审计读板，但把“消费者未迁移”误当成“五轴不能恢复”的阻塞。
+  - 新增内容：只修正既有 `unification_closure_audit` 状态和布尔读法；不新增模块、不新增脚本、不改 schema、不写产物。
+  - 可验证收益：no-write 读数应显示 `expression_contract_unified=true`、`ready_to_resume_five_axis_improvement=true`、`ready_to_migrate_formal_consumers=false`、`ready_to_delete_label_fields=false`。
+  - 停止条件：若后续要迁移 RL/LGBM/选股/交易计划消费者，必须另走消费者版本化迁移、manifest 留痕和 rollback 设计。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补充“契约统一”和“消费者迁移”分离语义。
+  - `zservices/market_env/validation_report_service.py`：修正 `unification_closure_audit` 状态和恢复五轴读法。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：锁定新状态、保留消费者迁移和字段删除阻断。
+  - `README.md`：同步当前推进顺序。
+  - `fix-menv-1.md`：记录本轮判断。
+
+- 下一步建议：
+  - 推荐方案（最省心）：回到 fix-menv-1 五轴主线，优先继续趋势、波动、转折、置信稳定 4 个较差轴的准确性改善。
+  - 备选方案（更强但更复杂）：先做第一个正式消费者的概率表达迁移设计；代价是会进入 RL/LGBM/选股影响面，当前不建议抢跑。
+
+## 概率市场统一表达：正式消费者迁移与旧标签字段删除设计（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `formal_consumer_migration_and_label_deletion_design`，只做设计，不迁移消费者，不删字段。
+  - 旧市场标签字段不能现在物理删除；它们仍被 RL observation、LGBM/选股特征、选股质量切片、交易计划读板、测试/文档锁消费。
+  - 删除路径固定为：先迁移正式消费者，再保留 rollback，最后确认无 active consumer 读取旧字段后删除。
+
+- 我们想做什么：
+  - 把“哪些消费者要迁、迁到什么契约、删字段前要过哪些验收”写进可测试读板。
+  - 人话：不是说“以后删”，而是把删之前必须搬走的电线一根根列清楚。
+
+- 为什么对炒股赚钱有用：
+  - 市场状态从单标签迁到概率表达后，RL/选股/交易计划能看到更完整的不确定性。
+  - 分批迁移能避免旧字段突然消失，导致训练或交易计划读错、断链或 silently fallback。
+
+- 流程复杂度自检：
+  - 当前流程：已有统一审计和 legacy 消费者清单，但缺少正式迁移批次和物理删除验收。
+  - 新增内容：只在既有 migration audit 内新增设计字段；不新增模块、不改 schema、不写 latest/history、不执行删除。
+  - 可验证收益：单测和 no-write 能读出 5 个迁移批次、每批 `can_execute_now=false`、删除计划仍 blocked。
+  - 不新增的后果：后续可能误把“契约统一”理解成“可以删字段”，直接破坏正式消费者。
+  - 退出条件：所有消费者完成版本化迁移、manifest 留痕、rollback 验证和 Docker 主链边界测试后，该设计进入物理删除执行清单。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；未来候选消费者读取概率分布 + 五轴事实。
+  - 谁生产它：`market_env_daily_facts` 继续生产 `market_env_probability_distribution_json`。
+  - 谁消费它：未来迁移后的 RL observation、LGBM/选股特征、选股质量切片、交易计划读板；当前仍不迁移。
+  - 失败时如何回退：回退到 `d1_observation_v9_sector13` 和当前 6 字段 legacy contract。
+  - 版本与产物如何追踪：通过新 observation schema、feature set、manifest probability trace 和 validation audit 追踪。
+
+- 迁移批次：
+  - `batch_2a_rl_observation_probability_schema`：RL observation 新版本，必须有 schema/version/manifest/rollback。
+  - `batch_2b_lgbm_stock_selection_probability_features`：LGBM/选股特征版本化，必须有 registry/schema/offline eval/manifest。
+  - `batch_2c_quality_slice_probability_bucket_readout`：选股质量切片改概率桶读法，旧 label 只能作历史上下文。
+  - `batch_2d_trading_plan_probability_summary_readout`：交易计划读板改概率摘要展示，不改变订单/仓位。
+  - `batch_2e_tests_docs_contract_switch`：测试和文档锁从旧标签主语义切到概率主语义。
+
+- 删除旧字段前硬条件：
+  - 所有迁移批次已执行并通过验收。
+  - rollback 到 `d1_observation_v9_sector13` 可用。
+  - 无 active formal consumer 导入 `D1_MARKET_ENV_FEATURE_NAMES`。
+  - 无 active formal consumer 需要 `market_environment_code`。
+  - Docker RL/LGBM/选股/交易计划/主链边界测试通过。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补正式消费者迁移和物理删除设计契约。
+  - `zservices/market_env/validation_report_service.py`：新增设计读板。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：锁定 5 批迁移和删除阻断。
+  - `README.md`：同步删除顺序。
+  - `fix-menv-1.md`：记录本轮设计。
+
+- 下一步建议：
+  - 推荐方案（最省心）：先做 `batch_2a_rl_observation_probability_schema` 的隔离设计和最小代码迁移，因为 RL observation 是旧字段最大正式消费者。
+  - 备选方案（更强但更复杂）：同时推进 LGBM/选股特征迁移；代价是影响面更大，测试范围会明显扩大。
+
+## 概率市场统一表达：batch 2a RL observation 概率 schema precheck（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `rl_observation_probability_schema_precheck`。
+  - 这只是 RL observation 概率 schema 的只读 precheck，不注册 runtime profile，不启动训练，不切正式 RL，不删除旧 6 字段。
+  - 候选 schema 暂定 `d1_observation_v10_marketprob5_axisfacts_candidate`，正式 rollback 仍是 `d1_observation_v9_sector13`。
+
+- 我们想做什么：
+  - 先把 RL 如果要读概率市场，需要哪些字段、manifest 留痕和 rollback 讲清楚。
+  - 人话：先画清楚新插头长什么样、旧插头怎么退回，再决定是否真的插上。
+
+- 为什么对炒股赚钱有用：
+  - RL 以后可以看到完整市场概率，而不是只看一个单标签摘要。
+  - 但在没有离线对比和 rollback 前不切正式训练，避免把不稳定输入直接喂给模型。
+
+- 流程复杂度自检：
+  - 当前流程：已有正式消费者迁移设计，但 batch 2a 只有批次名，缺候选 schema 细节。
+  - 新增内容：只在既有 migration audit 内新增 `rl_observation_probability_schema_precheck`；不新增模块、不改训练入口、不写产物。
+  - 可验证收益：no-write 可读到候选 schema、概率字段、manifest 必填项、rollback 和执行阻断。
+  - 不新增的后果：下一步容易直接改 `_OBSERVATION_PROFILE_REGISTRY`，造成正式训练入口提前接受新 schema。
+  - 退出条件：当 candidate feature builder、隔离离线对比、runtime profile registry、rollback test 都补齐后，才进入 batch 2a 实现。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；未来候选 RL 才可能学习概率市场 + 五轴事实输入。
+  - 谁生产它：`market_env_daily_facts` 生产 `market_env_probability_distribution_json`。
+  - 谁消费它：当前只由 validation precheck 和人工评审消费；正式 RL 不消费。
+  - 失败时如何回退：rollback 到 `d1_observation_v9_sector13` 和 `D1_MARKET_ENV_FEATURE_NAMES`。
+  - 版本与产物如何追踪：候选 schema、candidate feature_set、probability label order、missing policy 和 rollback 字段写入未来 manifest；本轮不写 manifest。
+
+- 候选字段草案：
+  - 概率字段：`market_env_prob_high_volatility / low_volatility / trend_up / trend_down / neutral`。
+  - 概率诊断：`market_env_probability_top1 / top2_margin / entropy / missing_flag`。
+  - 五轴事实草案：趋势、波动、位置、转折、置信稳定 5 个 candidate score；仍需 validation-only 证据，不得用 future 字段。
+
+- 当前阻断：
+  - candidate feature builder 未实现。
+  - isolated offline ablation 未通过。
+  - runtime profile registry 未更新。
+  - rollback test 未写。
+  - formal consumer cutover 未批准。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补 batch 2a precheck 契约。
+  - `zservices/market_env/validation_report_service.py`：新增 precheck 读板。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：锁定 schema、字段、manifest、rollback 和禁止接线。
+  - `README.md`：同步 batch 2a 当前状态。
+  - `fix-menv-1.md`：记录本轮设计。
+
+- 下一步建议：
+  - 推荐方案（最省心）：做隔离 candidate feature builder/exporter，只写 tmp 或 no-write 展开样本，不注册正式 runtime profile。
+  - 备选方案（更强但更复杂）：直接实现 runtime profile registry 候选项；代价是更接近正式训练入口，当前不建议抢跑。
+
+## 概率市场统一表达：batch 2a RL observation 概率候选 exporter（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `rl_observation_probability_candidate_export_v1`。
+  - 它只把候选 RL MarketEnv 概率字段展开成 no-write / `runtime_data/tmp` 样本。
+  - 不注册 runtime profile，不生成训练数据，不启动训练，不切正式 RL，不删除旧 6 字段。
+
+- 我们想做什么：
+  - 把 precheck 里的候选字段真正展开成样本行，用来检查字段维度、概率覆盖率和缺失策略。
+  - 人话：先把候选输入摊成一小张样表，看列是否齐、数是否能读、缺失会不会乱 fallback。
+
+- 为什么对炒股赚钱有用：
+  - RL 如果未来要吃概率市场，第一步必须确认输入字段本身稳定、可追踪、可回退。
+  - 这一步不直接提升收益，但能避免后续训练吃错列、缺列或把候选样本误当正式输入。
+
+- 流程复杂度自检：
+  - 当前流程：已有 batch 2a schema precheck，但还没有候选字段展开样本。
+  - 新增内容：复用同一次 MarketEnv validation report，新增 payload builder 和显式 CLI 写 tmp 开关；不新建训练入口、不改 runtime profile。
+  - 可验证收益：单测能验证 feature_count、feature_names、feature_rows、write_policy 和 must_not_read_as；Docker CLI 可写 tmp artifact。
+  - 更小替代：只看 precheck 字段清单；不够，因为无法发现实际 sample row 的缺失和维度问题。
+  - 退出条件：字段覆盖率、缺失策略和维度稳定后，下一刀才讨论隔离 offline ablation 或 runtime profile 候选。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；只展开候选 observation 样本。
+  - 谁生产它：`generate_market_env_validation_report(write=False)` 读取 `market_env_daily_facts` 概率列并构造样本。
+  - 谁消费它：人工评审、测试和后续隔离消融；正式 RL 不消费。
+  - 失败时如何回退：不接正式链；正式仍使用 `d1_observation_v9_sector13` 和旧 6 字段。
+  - 版本与产物如何追踪：export 版本 `rl_observation_probability_candidate_export_v1`；显式写入时只落 `runtime_data/tmp/rl_observation_probability_candidate/`。
+
+- 输出边界：
+  - CLI：`tools/diagnostics/build_market_env_validation.py --no-write --write-rl-observation-probability-candidate-export`
+  - 默认输出根目录：`runtime_data/tmp`
+  - latest：`runtime_data/tmp/rl_observation_probability_candidate/rl_observation_probability_candidate_export_last.json`
+  - history：`runtime_data/tmp/rl_observation_probability_candidate/history/`
+  - `must_not_read_as` 包含：训练数据、runtime profile、正式 RL 切换、旧字段删除、交易/仓位/Team Gate 信号。
+
+- 代码执行范围：
+  - `zservices/market_env/validation_report_service.py`：新增 export payload 和 tmp 写入函数。
+  - `tools/diagnostics/build_market_env_validation.py`：新增显式 CLI 写 tmp 开关。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：验证 payload 和 tmp 写入边界。
+  - `tests/tools/test_build_market_env_validation.py`：验证 CLI 显式开关。
+  - `docs/architecture/PROJECT_CONTRACTS.md / README.md / fix-menv-1.md`：同步契约和使用边界。
+
+- 下一步建议：
+  - 推荐方案（最省心）：跑一次 Docker CLI tmp 导出，检查真实 coverage、feature_count 和 missing_count；如果健康，再做隔离 offline ablation 设计。
+  - 备选方案（更强但更复杂）：直接做 runtime profile 候选实现；当前不建议，因为还没看真实导出样本质量。
+  - 先列清单能避免把“表达统一”误操作成“字段删除”或“正式输入偷换”。
+
+- 流程复杂度自检：
+  - 当前流程：概率 label 顺序、缺失策略、manifest/readout 留痕已定义，但消费者清单还没固定。
+  - 新增内容：只在既有审计读板内新增消费者迁移清单；不改消费者代码、不改正式 schema、不写产物。
+  - 防止的真实风险：漏掉正式消费者，导致后续迁移或删除字段时断链。
+  - 更小替代：只靠 rg 结果；不选，因为 rg 结果不能固定迁移目标、阻断原因和 legacy 标记边界。
+  - 退出条件：后续每个消费者完成迁移或明确长期 legacy 后，该清单转入维护。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；只审计消费者迁移影响面。
+  - 谁生产它：`generate_market_env_validation_report(write=False)` 生产只读审计。
+  - 谁消费它：diagnostics、本文档和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：继续保留当前标签兼容字段和现有消费者。
+  - 版本与产物如何追踪：审计版本 `market_env_probability_legacy_consumer_migration_audit_v1`；本轮不写 latest/history/manifest。
+
+- 消费者清单：
+  - `d1_rl_observation_contract`
+    - 当前读：6 个 `D1_MARKET_ENV_FEATURE_NAMES`
+    - 迁移目标：版本化 probability observation schema
+    - 阻断：需要新的 `observation_schema_version / feature_set_id / rollback`
+  - `lgbm_training_feature_columns`
+    - 当前读：6 个 code/辅助字段
+    - 迁移目标：probability feature set version
+    - 阻断：需要 feature registry、LGBM schema、paired offline eval
+  - `stock_selection_quality_regime_slice`
+    - 当前读：`market_environment / risk / trend / volatility` 文本切片
+    - 迁移目标：probability bucket readout 或 legacy slice
+    - 阻断：概率 bucket 读法未定义
+  - `trading_plan_market_env_readout`
+    - 当前读：交易计划市场环境文本摘要
+    - 迁移目标：probability summary readout + legacy context
+    - 阻断：计划读板契约和 UI 文案需更新
+  - `tests_and_docs_contract_locks`
+    - 当前锁：当前正式兼容契约
+    - 迁移目标：legacy 契约锁和新概率契约锁分开
+    - 阻断：测试必须继续保护当前正式行为
+
+- 当前审计读数：
+  - `consumer_count=5`
+  - `can_mark_legacy_count=5`
+  - `can_migrate_now_count=0`
+  - `current_action=mark_legacy_only_no_behavior_change`
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补 legacy consumer audit 契约要求。
+  - `zservices/market_env/validation_report_service.py`：新增只读消费者迁移清单。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补消费者数量、legacy 标记和禁止迁移断言。
+  - `README.md`：同步当前闭环状态。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 下一步建议：
+  - 推荐方案（最省心）：做“legacy 标记契约”小刀，只在文档/读板里把这 5 类消费者标为 legacy_compatibility，不改消费者代码。
+  - 备选方案（更强但更复杂）：选择第一个消费者做候选迁移设计；建议先从读板型消费者开始，不要先碰 RL/LGBM 正式训练。
+
+## 概率市场统一表达：legacy 标记只读契约（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `legacy_compatibility_marking_contract`。
+  - 5 类旧标签消费者已在读板中标记为 `legacy_compatibility_marked_readonly`。
+  - 该标记不改变行为、不迁移正式消费者、不允许删除字段。
+
+- 我们想做什么：
+  - 把“这些消费者还能读旧标签，但不再代表 MarketEnv 目标主表达”固定成契约。
+  - 人话：旧字段现在只是兼容读口，不是未来市场状态的正式语言。
+
+- 为什么对炒股赚钱有用：
+  - 避免后续开发继续把旧标签字段当主表达扩展，减少上游状态口径混乱。
+  - 同时保留旧消费者，避免因为过早删除字段导致训练/读板断链。
+
+- 流程复杂度自检：
+  - 当前流程：已有消费者迁移审计，但还缺“已标记 legacy”的契约状态。
+  - 新增内容：只在既有审计读板内补标记字段；不改消费者代码、不改 schema、不写产物。
+  - 防止的真实风险：清单有了，但下轮仍把旧消费者当正式主表达继续扩展。
+  - 更小替代：只在文档说 legacy；不选，因为无法被 no-write 和单测固定。
+  - 退出条件：消费者完成迁移或被正式保留为长期 legacy 后，该契约转入维护。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；只标记旧消费者语义边界。
+  - 谁生产它：`generate_market_env_validation_report(write=False)` 生产只读标记。
+  - 谁消费它：diagnostics、本文档和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：继续保留当前标签兼容字段。
+  - 版本与产物如何追踪：契约 ID 为 `market_env_legacy_consumer_marking_v1`；本轮不写 latest/history/manifest。
+
+- 标记结果：
+  - `d1_rl_observation_contract`
+  - `lgbm_training_feature_columns`
+  - `stock_selection_quality_regime_slice`
+  - `trading_plan_market_env_readout`
+  - `tests_and_docs_contract_locks`
+
+- 契约边界：
+  - `behavior_change=false`
+  - `formal_consumer_migration=false`
+  - `field_deletion_allowed=false`
+  - 旧字段含义：`compatibility_until_probability_consumer_migration`
+
+- 代码执行范围：
+  - `zservices/market_env/validation_report_service.py`：新增 legacy 标记契约字段。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补标记状态、无行为变化、禁止迁移和禁止删除断言。
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补契约边界。
+  - `README.md`：同步当前闭环状态。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 下一步建议：
+  - 推荐方案（最省心）：到这里先停止“概率表达统一闭环”的文档/读板扩写，回头做一次 no-write 总验收，确认现在是否可以恢复五轴改善。
+  - 备选方案（更强但更复杂）：选一个读板型消费者做概率摘要候选迁移设计；不建议先碰 RL/LGBM。
+
+## 五轴主线：shadow run 候选实现前置阻断（北京时间 2026-05-06）
+
+- 结论小结：
+  - 当前概率压平小候选已有只读设计、负例约束和软阈值，但还没有真实接入训练损失、采样、权重或 profile 开关。
+  - 因此不能直接运行现有 `train_market_env_shadow_dry_run.py` 并把结果解释成“概率压平惩罚候选”的效果。
+  - 本轮把 `shadow_run_preflight_readiness` 收紧为：设计前置可齐备，但候选训练实现未就绪时必须阻断开训。
+
+- 我们想做什么：
+  - 防止把旧 dry-run 复跑误当成新候选实验。
+  - 人话：如果药还没真正加进配方，不能只重新煮一锅旧药就说新药有效或无效。
+
+- 为什么对炒股赚钱有用：
+  - 这一步不直接证明赚钱。
+  - 它保护 MarketEnv 研发质量：后续每次 shadow run 必须对应真实候选变化，否则会浪费长跑时间，还可能得出错误结论，误导 RL、选股和仓位。
+
+- 流程复杂度自检：
+  - 当前流程：已有 shadow training spec 和 preflight，只检查设计证据、阈值、负例、隔离和消费者边界。
+  - 新增内容：只在现有 preflight 增加 `candidate_implementation_readiness` 和一个 check，不新增脚本、不新增调度、不训练、不写产物。
+  - 可验证收益：no-write 报告能明确输出 `blocked_no_new_candidate_implementation`，避免误跑旧候选。
+  - 更小替代：只在文档提醒；不选，因为不能被测试锁住。
+  - 删除/降级条件：当概率压平惩罚训练实现、采样/权重策略和结果归因全部落地后，此阻断可改为通过项。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；只确认“概率压平小候选”尚未成为可训练目标。
+  - 谁生产它：`generate_market_env_validation_report` 的 validation-only preflight。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易不消费。
+  - 失败时如何回退：输出 `candidate_implementation_ready=false` 和 `no_probability_flatness_penalty_training_implementation`，保持 `ready_for_training_run=false`。
+  - 版本与产物如何追踪：沿用 `market_env_shadow_run_preflight_readiness_v1`；不写候选模型、不写正式 latest/history/manifest。
+
+- 架构设计师结论：
+  - 当前结构：只读设计读板和 shadow dry-run 入口已经存在，但 dry-run 仍复用旧训练逻辑。
+  - 目标结构：preflight 明确区分“设计前置齐备”和“候选实现齐备”。
+  - 迁移动线：只读设计 -> 实现前置检查 -> 用户确认是否实现小候选训练逻辑 -> 再单独 shadow run。
+
+- 技术军师结论：
+  - 支持本轮小改，因为它阻止无效长跑，且不引入第二套训练主链。
+  - 反对现在直接开训；当前开训只能证明旧逻辑，不证明概率压平惩罚候选。
+  - 短期风险：推进速度看似变慢。
+  - 控制方式：阻断只针对新候选 shadow run，不影响正式 MarketEnv、已有 validation no-write 或 tmp 读板。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补充 preflight 必须检查候选训练实现，未实现时不得开训。
+  - `zservices/market_env/validation_report_service.py`：在 `_build_market_env_shadow_run_preflight_readiness` 增加 `candidate_implementation_readiness`。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：锁定阻断状态、缺失实现面和 `ready_for_training_run=false`。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写新增正式 latest/history/manifest。
+
+## 五轴主线：概率压平小候选 shadow-only 代理实现（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮实现 `candidate_objective=probability_flatness_penalty_v1` 的最小 shadow-only 代理。
+  - 实现方式不是修改正式 loss，而是在 `run_market_env_shadow_training_dry_run` 内对中波/趋势边界代理样本做确定性重复采样，使候选训练输入发生可追踪变化。
+  - 该实现只允许写 `runtime_data/tmp/market_env_shadow_training/`，不接正式训练、RL、交易、仓位或 Team Gate。
+
+- 我们想做什么：
+  - 让下一次 shadow run 不再只是旧 dry-run 复跑，而是有真实候选输入变化。
+  - 人话：先用最小可逆办法把“更重视边界样本”接进影子训练，再看概率压平是否改善。
+
+- 为什么对炒股赚钱有用：
+  - 这一步仍不直接证明赚钱。
+  - 它验证 MarketEnv 上游表达是否能减少“模型总是犹豫”的概率形态；如果上游市场状态更清楚，后续 RL、选股和仓位才更可能少用错环境。
+
+- 流程复杂度自检：
+  - 当前流程：已有只读设计和 preflight，但缺少候选训练实现。
+  - 新增内容：一个 shadow-only metadata 开关、一个确定性边界样本重复采样代理、manifest 留痕和测试。
+  - 不选择直接改正式 `KMeansTransformerModel` loss：影响正式训练面更大，且当前主目标是先跑最小影子闭环。
+  - 可验证收益：manifest 会记录 `candidate_implementation_ready=true / implementation_kind=shadow_only_boundary_resampling_proxy / original_sample_count / resampled_sample_count / emphasized_sample_count`。
+  - 停止条件：若 shadow validation 后 flat rate 没有超过噪音带改善，或 ECE/turn 明显恶化，应停止该候选，不继续加复杂参数。
+
+- 模型治理 5 问：
+  - 模型在学什么：影子训练让中波/趋势边界代理样本在 KMeans/Transformer 训练输入中权重更高。
+  - 谁生产它：`run_market_env_shadow_training_dry_run`，且必须显式传 `candidate_objective=probability_flatness_penalty_v1`。
+  - 谁消费它：只允许 `read_market_env_shadow_training.py`、`build_market_env_shadow_validation.py` 和人工评审；正式训练、RL、交易不消费。
+  - 失败时如何回退：候选结果留在 tmp；正式 active pointer、registry、daily facts 不变。
+  - 版本与产物如何追踪：manifest 记录 `candidate_objective`、`implementation_kind`、重采样诊断和 tmp model path。
+
+- 架构设计师结论：
+  - 当前结构：正式训练和 shadow dry-run 共享训练构件，但 shadow dry-run 有独立 tmp writer。
+  - 目标结构：只在 shadow dry-run 内打开候选代理，不修改正式训练入口默认语义。
+  - 迁移动线：只读设计 -> shadow-only 代理实现 -> 小规模 shadow run -> shadow validation no-write 对照 -> 决定停止或设计正式级方案。
+
+- 技术军师结论：
+  - 支持该小改，因为它产生可验证状态变化，并避免直接碰正式模型 loss。
+  - 风险：重采样只是代理，不等同真正概率 flatness loss。
+  - 控制方式：manifest 明确 `implementation_kind=shadow_only_boundary_resampling_proxy`，下一步只用主目标 + 安全底线评估，不把单次结果包装成正式晋级。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补充 shadow-only 代理实现边界。
+  - `zservices/market_env/training_runtime.py`：新增边界样本重复采样代理，并仅在显式候选开关下启用。
+  - `tools/diagnostics/train_market_env_shadow_dry_run.py`：新增 `--candidate-objective` 和 `--candidate-boundary-repeat`。
+  - `zservices/market_env/validation_report_service.py`：preflight 改为候选代理实现已就绪，但仍需用户显式 shadow run。
+  - `tests/unit/zservices/test_market_env_training_runtime.py`、`tests/tools/test_train_market_env_shadow_dry_run.py`、`tests/unit/zservices/market_env/test_validation_report_service.py`：补隔离、CLI 和 preflight 断言。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练默认入口，不注册正式模型，不写正式 history。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 `market_env_daily_facts_last.json` 或 active pointer。
+
+## 五轴主线：概率压平小候选 shadow run 结果（北京时间 2026-05-06）
+
+- 结论小结：
+  - 已执行一次小规模 `candidate_objective=probability_flatness_penalty_v1` shadow run，并完成 shadow validation no-write 对照。
+  - 结果：语义一致性改善，但概率压平主目标和 ECE 安全底线明显恶化。
+  - 当前候选不应继续晋级，应停止该 `shadow_only_boundary_resampling_proxy` 路线。
+
+- 运行产物：
+  - shadow model job：`market_env_shadow_20260506_040540_867687_14681`。
+  - shadow model：`runtime_data/tmp/market_env_shadow_training/models/market_env_shadow_20260506_040540_867687_14681/shadow_kmeans_transformer_20260506_120543_ebe7bff6_10a060e7.pkl`。
+  - shadow validation last：`runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_validation_last.json`。
+  - shadow validation history：`runtime_data/tmp/market_env_shadow_training/validation/history/20260506T040630Z_market_env_shadow_validation.json`。
+  - 正式副作用：`formal_latest_written=false / formal_history_written=false / active_pointer_updated=false / formal_consumers=[]`。
+
+- 候选实现读数：
+  - `candidate_objective=probability_flatness_penalty_v1`。
+  - `implementation_kind=shadow_only_boundary_resampling_proxy`。
+  - `proxy_status=applied`。
+  - `original_sample_count=404`。
+  - `resampled_sample_count=487`。
+  - `emphasized_sample_count=83`。
+
+- 指标对照：
+  - `semantic_agreement_rate_mean`：`0.2428 -> 0.3494`，改善 `+0.1066`。
+  - `turn_capture_rate_mean`：`0.0697 -> 0.0697`，持平。
+  - `probability_flat_distribution_rate_mean`：`0.7520 -> 0.8023`，恶化 `+0.0504`。
+  - `probability_top2_margin_mean`：`0.0680 -> 0.0638`，恶化 `-0.0043`。
+  - `confidence_ece_proxy_mean`：`0.0564 -> 0.1286`，明显恶化 `+0.0722`。
+  - `low_confidence_rate_mean`：`0.8579 -> 0.9188`，恶化 `+0.0609`。
+
+- 按“主目标 + 安全底线”判断：
+  - 主目标 `flat rate` 没有下降，反而上升约 5.0 个百分点，超过噪音带。
+  - 安全底线 `ECE` 恶化约 7.2 个百分点，超过停止阈值。
+  - `result_record.promotion_recommendation=stop_current_candidate`。
+  - 该候选不能正式晋级，不能接训练、RL、交易、仓位或 Team Gate。
+
+- 后续建议：
+  - 停止继续调大 `candidate_boundary_repeat`，因为当前方向已让概率更平、校准更差。
+  - 下一步应回到标签/概率校准原因分析：为什么重视这些边界样本会提高语义一致性，却让概率分布更犹豫。
+  - 若继续做候选，优先设计“边界样本分层/排除策略”或“校准后处理只读评估”，不要继续扩大重采样。
+
+## 五轴主线：shadow 候选失败根因读板（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `shadow_candidate_failure_rootcause_review`，只读解释“语义一致性改善，但 flat rate/ECE 恶化”的原因。
+  - 根因判断：`boundary_resampling_improves_label_alignment_but_compresses_probability_calibration`。
+  - 后续应停止 `shadow_only_boundary_resampling_proxy`，不要继续加大边界样本权重。
+
+- 我们想做什么：
+  - 把失败原因固定到 shadow validation 输出里，避免后续只看到语义一致性改善就误以为候选有价值。
+  - 人话：这次不是没效果，而是效果方向冲突；它让标签看起来更对，但让概率更犹豫、更不准。
+
+- 为什么对炒股赚钱有用：
+  - 交易系统需要的不只是“标签像对”，还需要“模型知道自己有多确定”。
+  - 如果 MarketEnv 概率更平、ECE 更差，后续 RL/仓位可能更难区分强弱环境，交易风险会变大。
+
+- 流程复杂度自检：
+  - 当前流程：已有 `metric_rows / confidence_split_diagnosis / result_record`，但缺少失败原因归纳。
+  - 新增内容：只在同一个 tmp shadow validation 输出中增加 `shadow_candidate_failure_rootcause_review`；不新增调度、不新增产物路径、不接正式消费者。
+  - 可验证收益：报告能明确输出 stop reasons 和下一候选方向。
+  - 停止条件：该读板已经足够解释本轮失败，不再继续扩写；下一步必须产生新的 validation-only 候选设计或停止。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练，只解释已完成 shadow 候选的失败原因。
+  - 谁生产它：`build_market_env_shadow_validation_report`。
+  - 谁消费它：tmp shadow validation、`fix-menv-1.md` 和人工评审；正式训练、RL、交易不消费。
+  - 失败时如何回退：候选结果保留在 tmp，正式 active pointer 和正式 daily facts 不变。
+  - 版本与产物如何追踪：读板版本 `market_env_shadow_candidate_failure_rootcause_review_v1`，随 `market_env_shadow_validation_last.json/history` 留痕。
+
+- 当前解释：
+  - 重采样代理强调的是低间隔、低置信、边界模糊样本。
+  - 这些样本可能帮助聚类映射更接近语义代理，所以 `semantic_agreement_rate_mean` 改善。
+  - 但它们本身就是概率难分区域，过度强调后会让 top1/top2 更接近，flat rate 上升，ECE 恶化。
+
+- stop reasons：
+  - `primary_flat_rate_worsened_beyond_noise_band`。
+  - `ece_safety_bottom_line_breached`。
+  - `raw_low_confidence_rate_worsened`。
+  - `top2_margin_weakened`。
+
+- 下一步建议：
+  - 推荐方案（最省心）：做 validation-only `boundary_exclusion_or_split_review`，判断哪些边界样本应排除或拆层，而不是加权。
+  - 备选方案（更强但更复杂）：做 `probability_calibration_postprocess_readonly`，只读评估后处理能否降低 flat rate/ECE；代价是要更谨慎区分“校准显示更准”和“交易可用更强”。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改模型、标签、采样或 loss。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 latest/history/manifest。
+
+## 五轴主线：边界样本排除/拆层只读评审（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `boundary_exclusion_or_split_review`，只读判断哪些边界样本未来应排除、拆层或仅观察。
+  - 结论：不要继续整体加权边界样本；应先拆层或排除，再做下一轮 validation-only 评估。
+  - 当前不生成训练样本、不改权重、不写候选模型、不接正式训练、RL、交易、仓位或 Team Gate。
+
+- 我们想做什么：
+  - 把上轮失败的教训转成可执行的下一步边界：哪些样本不能再加权，哪些样本可以先拆层观察。
+  - 人话：不是继续给“难分样本”加倍，而是先把难分样本分清类型，有些先不要喂给训练加权。
+
+- 为什么对炒股赚钱有用：
+  - 如果 MarketEnv 为了贴近语义标签而让概率更平、更不准，后续仓位和 RL 会更难判断环境强弱。
+  - 排除/拆层能降低“模糊样本污染训练方向”的风险，让后续环境判断更稳定。
+
+- 流程复杂度自检：
+  - 当前流程：已有四轴边界样本、最小规则回放、中波设计评审和失败 shadow 负例。
+  - 新增内容：只在 `market_env_four_axis_boundary_candidate_review` 下新增一个子读板；不新增数据源、不新增产物路径、不新增训练/调度。
+  - 可验证收益：报告明确输出 `decision_rows`、`exclude_from_resampling_sample_count`、`failed_shadow_negative_control` 和禁止接线清单。
+  - 停止条件：该读板只做下一候选方向，不继续扩写；下一步若推进必须产生新的 validation-only 候选验证或停止。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练，只设计未来哪些边界样本不应整体加权。
+  - 谁生产它：`generate_market_env_validation_report` 的只读 validation 层。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易不消费。
+  - 失败时如何回退：没有样本则 `no_data`；不得 fallback 成训练过滤能力。
+  - 版本与产物如何追踪：读板版本 `market_env_boundary_exclusion_or_split_review_v1`；不写 latest/history/manifest。
+
+- 当前只读动作：
+  - `medium_volatility_semantic_mismatch_low_confidence_boundary`：建议 `split_before_any_weighting`，并 `exclude_from_resampling=true`。
+  - `downward_trend_probability_boundary`：建议 `split_trend_down_subgroup_before_weighting`，暂不直接排除，但不能加权。
+  - `neutral_transition_watch_boundary`：建议 `observe_only_or_exclude_from_weighting`，并 `exclude_from_resampling=true`。
+
+- 下一步建议：
+  - 推荐方案（最省心）：做 `exclude_medium_low_confidence_boundary_from_resampling` 的 validation-only 设计，不训练，只模拟排除最强低置信中波边界后，flat rate/ECE 是否可能不再恶化。
+  - 备选方案（更强但更复杂）：做 `split_downward_trend_boundary_before_weighting`，先拆趋势下行边界，再决定是否值得生成下一版 shadow spec。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改样本过滤、样本权重、loss、标签或模型参数。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 latest/history/manifest。
+
+## 五轴主线：评价口径与概率状态一致性复核（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `four_weak_axis_evaluation_method_review` 和 `market_env_input_probability_consistency_review`。
+  - 目标是回到 `fix-menv-1` 主线：评价趋势、波动、转折、置信稳定 4 个较差轴，而不是继续钻局部候选。
+  - 当前结论支持“部分改造设计”，但不支持直接改正式训练或 RL observation。
+
+- 我们想做什么：
+  - 复核 4 个较差轴的评价方法是否合理。
+  - 复核 MarketEnv 输入数据、概率状态、单标签和下游消费是否前后一致。
+  - 人话：先确认尺子是不是对、数据是不是可靠，再决定怎么改模型。
+
+- 为什么对炒股赚钱有用：
+  - 市场状态判断是上游天气预报，不能直接用赚钱结果硬卡。
+  - 如果评价尺子错了，或者 RL 实际吃的不是我们以为的概率状态，后续训练会放大错误。
+
+- 当前关键结论：
+  - 原始数据：主要是本地指数历史 OHLCV，属于真实历史事实。
+  - 模型输入：不是原始 OHLCV，而是加工后的趋势、波动、成交量、位置等特征，可靠性需要按轴复核。
+  - 标签/评价：包含聚类映射、K 线语义代理、转折代理和 validation-only future 指标，不是天然真值。
+  - 概率状态：模型和 daily facts 有概率分布留痕，但正式 D1 RL observation 当前主要消费 `market_environment_code / market_env_confidence / risk / trend / volatility`，不消费完整概率向量。
+
+- 关于低置信：
+  - 低置信不一定是错误；如果市场确实在趋势/波动/转折混合边界，低置信可能是正确表达不确定。
+  - 有害低置信的标志是 flat rate 高、ECE 恶化、短状态段频繁跳变、单标签语义混合。
+  - 因此不能把目标设成“低置信越低越好”，而应区分合理不确定与有害概率压平。
+
+- 对较差 4 轴评价方法的判断：
+  - 趋势轴：语义代理和窗口错配方向合理，但代理偏弱，需要按窗口/指数复核。
+  - 波动轴：低波吸收和中波边界能发现问题，但不能当最终真值；波动轴应从单标签中独立出来。
+  - 转折轴：漏报/误报画像方向合理，但对转折定义和容忍窗口敏感。
+  - 置信稳定轴：low confidence/top2 margin/flat rate/ECE/短状态段方向合理，但必须把不确定性当成可能正确的状态表达。
+
+- 一致性缺口：
+  - `probability_state_not_formal_rl_observation`：模型内部有概率分布，正式 RL 目前不读完整概率向量。
+  - `single_label_carries_multi_axis_responsibility`：`market_environment` 单标签仍承担多轴职责。
+  - `engineered_feature_reliability_needs_axis_review`：加工特征对 4 个较差轴的表达能力需要复核。
+
+- 是否做备选方案/部分改造：
+  - 支持做“部分改造设计”，不建议直接做完整大改造。
+  - 推荐范围：`validation_only_axis_probability_contract_design`，即先设计五轴状态 + 概率向量候选契约，不接正式 RL。
+  - 备选完整改造影响面太大，会涉及 daily facts、模型产物、RL observation、LGBM、UI 和文档契约，需等只读设计明确后再决定。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改标签、模型、特征或 daily facts schema。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 latest/history/manifest。
+
+## 五轴主线：MarketEnv shadow validation no-write 对照（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `market_env_shadow_validation_no_write_v1`。
+  - 它在 `runtime_data/tmp/market_env_shadow_training/validation/` 下生成 shadow daily facts 和 shadow pointer，再复用正式 `generate_market_env_validation_report(write=false, pointer_path=<shadow_tmp_pointer>)` 做 no-write 对照。
+  - 当前只证明 shadow 模型输出可以被同一套五轴 validation 读到，并能与正式模型做指标差异表；不代表正式晋级，不接训练、RL、交易、仓位或 Team Gate。
+
+- 我们想做什么：
+  - 把前面已经完成的 shadow dry-run / readout 推进到“可看指标变化”的最小闭环。
+  - 人话：不只是知道候选模型文件存在，还要知道它生成的市场环境判断相对正式模型是变清楚了还是变差了。
+
+- 为什么对炒股赚钱有用：
+  - 这一步仍不直接证明赚钱。
+  - 它验证上游 MarketEnv 环境判断是否更可信；如果环境判断改善，后续选股、仓位、RL、Team Gate 才有可能用到更干净的市场状态。
+  - 人话：先验证天气预报有没有更准，不能把候选天气预报直接拿去下单。
+
+- 流程复杂度自检：
+  - 当前流程：已有 shadow manifest、shadow model 和 readout，但缺少对正式 validation 指标的同口径比较。
+  - 新增内容：一个 runtime no-write report、一个 CLI、一个 tmp pointer、一个 tmp daily facts 目录、两组单测和一条 PROJECT_CONTRACTS 契约。
+  - 防止的真实风险：只看训练成功或模型存在，误以为候选模型有业务价值。
+  - 更小替代：人工读取 shadow manifest；不选，因为看不到趋势、转折、置信等 validation 指标变化。
+  - 退出条件：如果 readout 未 ready、shadow model 加载失败、tmp pointer 无法被正式 validation 读取，则停止，不允许进入正式链。
+
+- 模型治理 5 问：
+  - 模型在学什么：shadow 模型仍学 MarketEnv 环境类别；本轮只验证其 daily facts 输出，不改训练目标。
+  - 谁生产它：`run_market_env_shadow_training_dry_run` 生产 tmp shadow model；`build_market_env_shadow_validation_report` 生产 no-write 对照读板。
+  - 谁消费它：仅 diagnostics CLI、`fix-menv-1.md` 和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：失败只返回 blocked/failed 状态；正式 active model、正式 daily facts pointer 和正式交易链继续使用原状态。
+  - 版本与产物如何追踪：读板版本 `market_env_shadow_validation_no_write_v1`；shadow pointer 默认 `runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_daily_facts_last.json`；输出快照 `runtime_data/tmp/market_env_shadow_training/validation_last.json`。
+
+- 架构设计师结论：
+  - 当前结构：正式 validation 已支持自定义 `pointer_path`；shadow readout 已能确认 tmp 模型和正式上下文兼容。
+  - 目标结构：shadow validation 只生成 tmp pointer，然后复用同一 validation 主链做正式/候选对照。
+  - 迁移动线：shadow dry-run -> shadow readout -> shadow validation no-write -> 人工判断是否值得做更完整 shadow validation。
+
+- 技术军师结论：
+  - 支持本轮小改，因为它产生可验证状态变化，且没有引入第二套评估主链。
+  - 反对当前正式晋级：真实读数里部分指标改善，部分指标变差，不能包装成“候选模型更好”。
+  - 短期风险：只看 `semantic_agreement_rate_mean` 改善而忽视低置信或校准指标变差。
+  - 控制方式：输出固定 `ready_for_formal_promotion=false`、`formal_consumers=[]`、`active_pointer_updated=false`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：新增 `build_market_env_shadow_validation.py` 契约，固定 tmp-only、no-write、禁止正式接线。
+  - `zservices/market_env/training_runtime.py`：新增 `build_market_env_shadow_validation_report`，复用 shadow readout、shadow model、tmp daily facts 和正式 validation。
+  - `tools/diagnostics/build_market_env_shadow_validation.py`：新增 CLI。
+  - `tests/unit/zservices/test_market_env_training_runtime.py`：补 runtime tmp pointer、正式无副作用和指标差异断言。
+  - `tests/tools/test_build_market_env_shadow_validation.py`：补 CLI 参数传递断言。
+
+- Docker 验收结果：
+  - 单测命令：`docker compose exec -T scheduler sh -lc "cd /app && python -m py_compile zservices/market_env/training_runtime.py tools/diagnostics/build_market_env_shadow_validation.py tests/unit/zservices/test_market_env_training_runtime.py tests/tools/test_build_market_env_shadow_validation.py && ruff check zservices/market_env/training_runtime.py tools/diagnostics/build_market_env_shadow_validation.py tests/unit/zservices/test_market_env_training_runtime.py tests/tools/test_build_market_env_shadow_validation.py && pytest -q -o addopts='' tests/unit/zservices/test_market_env_training_runtime.py tests/tools/test_build_market_env_shadow_validation.py -q"`。
+  - 结果：`py_compile` 通过，`ruff check` 通过，`pytest` 通过，`20 passed`；仅第三方 `requests` 依赖版本 warning。
+  - 真实 no-write 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_market_env_shadow_validation.py --index-symbols 000001.SH 000300.SH 000905.SH 000852.SH --output-path runtime_data/tmp/market_env_shadow_training/validation_last.json ..."`。
+  - 结果：约 21 秒完成，`status=shadow_validation_no_write_ready`，`formal_latest_written=false`，`formal_history_written=false`，`active_pointer_updated=false`，`formal_consumers=[]`。
+
+- no-write 对照读数：
+  - `semantic_agreement_rate_mean`：正式 `0.2428`，shadow `0.2992`，变化 `+0.0564`。
+  - `turn_capture_rate_mean`：正式 `0.0697`，shadow `0.0697`，变化 `0.0000`。
+  - `low_confidence_rate_mean`：正式 `0.8579`，shadow `0.9925`，变化 `+0.1346`，这是变差，说明 shadow 原始低置信更高。
+  - `calibrated_low_confidence_rate_mean`：正式 `0.7551`，shadow `0.2671`，变化 `-0.4880`，这是改善，说明校准后低置信显著下降。
+  - `confidence_ece_proxy_mean`：正式 `0.0564`，shadow `0.1165`，变化 `+0.0601`，这是变差，说明概率校准误差代理指标更高。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不刷新正式 `runtime_data/market_env_daily_facts_last.json`。
+  - 只写 `runtime_data/tmp/market_env_shadow_training/validation/` 下的 shadow validation 产物。
+
+- 下一步建议：
+  - 推荐方案（最省心）：不要正式晋级；先分析 shadow 指标“语义一致性改善、校准后低置信改善，但原始低置信和 ECE 变差”的原因，重点看置信稳定轴和概率校准。
+  - 备选方案（更强但更复杂）：做更完整 shadow validation，加入跨年份、跨指数、分市场阶段切片和 SectorEnv/市场广度旁证；代价是运行更重，仍必须 validation-only。
+
+## 五轴主线：Shadow 置信指标分裂原因读板（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮在 `market_env_shadow_validation_no_write_v1` 输出中新增 `confidence_split_diagnosis`。
+  - 真实诊断结论为 `raw_confidence_more_conservative_but_probability_calibration_worse`。
+  - 人话：shadow 候选不是简单变好；它更保守、更容易给低置信，同时概率分布更平，校准误差更高。
+  - 当前不建议正式晋级。
+
+- 我们想做什么：
+  - 解释上一轮 shadow validation 的指标分裂：为什么语义一致性改善、校准后低置信下降，但原始低置信和 ECE 变差。
+  - 人话：先看清“好在哪里、坏在哪里”，避免只挑好指标推进。
+
+- 为什么对炒股赚钱有用：
+  - MarketEnv 是上游环境状态层。
+  - 如果候选模型更保守但概率更平，后续仓位/RL/Team Gate 可能长期把市场读成“不确定”，导致该进攻时不敢进攻，或把仓位控制逻辑带偏。
+  - 所以这一步的收益是防止一个“看似更懂语义、实际概率不稳”的候选模型进入交易链。
+
+- 流程复杂度自检：
+  - 当前流程：shadow validation 已有正式/影子 summary 差值，但缺少原因归纳。
+  - 新增内容：只在同一输出里增加 `confidence_split_diagnosis` 字段；不新增路径、不新增调度、不新增门禁、不新增正式消费者。
+  - 防止的真实风险：只看 `semantic_agreement_rate_mean` 改善，忽视低置信和概率校准恶化。
+  - 更小替代：人工读 `metric_rows`；不选，因为真实指标有同升同降，容易误判。
+  - 退出条件：如果正式/影子报告缺 `confidence_system_review`，诊断返回 `missing_confidence_review`，不得推进正式链。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不改训练，仍只验证 shadow MarketEnv 模型输出。
+  - 谁生产它：`build_market_env_shadow_validation_report` 读取正式/影子 `confidence_system_review` 后生成诊断。
+  - 谁消费它：diagnostics CLI、`fix-menv-1.md` 和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：诊断缺失只阻止继续评审，不影响正式 active model 和正式 daily facts。
+  - 版本与产物如何追踪：字段版本 `market_env_shadow_validation_confidence_split_diagnosis_v1`；输出仍在 `runtime_data/tmp/market_env_shadow_training/validation_last.json`。
+
+- 架构设计师结论：
+  - 当前结构：shadow validation 已复用正式 `generate_market_env_validation_report`，正式/影子报告都有 `confidence_system_review`。
+  - 目标结构：在同一 no-write report 内对 raw low confidence、calibrated low confidence、ECE、top2 margin、entropy、flat rate 做差异解释。
+  - 迁移动线：summary 差值 -> confidence split diagnosis -> 决定停止、切片复核或重新设计候选训练。
+
+- 技术军师结论：
+  - 支持本轮小改，因为它直接解释真实风险，不新增正式链路。
+  - 反对当前晋级：shadow 的概率更平，`probability_flat_distribution_rate_mean` 上升约 `+0.2033`，这会放大环境不确定性。
+  - 短期风险：把校准后低置信下降误读为“置信度已修好”。
+  - 控制方式：诊断固定 `ready_for_formal_promotion=false`、`formal_consumers=[]`、`must_not_read_as` 包含 RL/交易/仓位/Team Gate 禁止项。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补充 `confidence_split_diagnosis` 只能读取同次正式/影子 `confidence_system_review`，不得新增正式指标口径。
+  - `zservices/market_env/training_runtime.py`：新增 `_build_shadow_validation_confidence_split_diagnosis`。
+  - `tests/unit/zservices/test_market_env_training_runtime.py`：补诊断版本、状态、by-index 差异和禁止正式接线断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- Docker 验收结果：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python -m py_compile zservices/market_env/training_runtime.py tools/diagnostics/build_market_env_shadow_validation.py tests/unit/zservices/test_market_env_training_runtime.py tests/tools/test_build_market_env_shadow_validation.py && ruff check zservices/market_env/training_runtime.py tools/diagnostics/build_market_env_shadow_validation.py tests/unit/zservices/test_market_env_training_runtime.py tests/tools/test_build_market_env_shadow_validation.py && pytest -q -o addopts='' tests/unit/zservices/test_market_env_training_runtime.py tests/tools/test_build_market_env_shadow_validation.py -q"`。
+  - 结果：`py_compile` 通过，`ruff check` 通过，`pytest` 通过，`20 passed`；仅第三方 `requests` 依赖版本 warning。
+  - 真实 no-write 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_market_env_shadow_validation.py --index-symbols 000001.SH 000300.SH 000905.SH 000852.SH --output-path runtime_data/tmp/market_env_shadow_training/validation_last.json ..."`。
+  - 结果：约 20 秒完成，`status=shadow_validation_no_write_ready`，`formal_latest_written=false`，`active_pointer_updated=false`，`diag_status=ready`。
+
+- 真实 no-write 诊断读数：
+  - `semantic_agreement_delta=+0.0564`：语义一致性改善。
+  - `turn_capture_delta=0.0000`：转折捕获无改善。
+  - `raw_low_confidence_delta=+0.1346`：原始低置信变差。
+  - `calibrated_low_confidence_delta=-0.4880`：校准后低置信改善。
+  - `confidence_ece_proxy_delta=+0.0601`：概率校准误差变差。
+  - `probability_top2_margin_mean`：变化 `-0.0271`，候选 top1/top2 更接近，区分度更弱。
+  - `probability_normalized_entropy_mean`：变化 `+0.0372`，候选概率更分散。
+  - `probability_flat_distribution_rate_mean`：变化 `+0.2033`，候选概率压平更严重。
+  - 正式和 shadow 的主因都还是 `compressed_low_confidence_distribution`，概率压缩主因都是 `model_probability_flat_or_ambiguous`。
+
+- 分指数重点：
+  - `000300.SH`：校准后低置信从 `1.0` 降到约 `0.0228`，但 ECE 上升约 `+0.0840`，说明校准改善很大但概率误差变差。
+  - `000905.SH`：校准后低置信从约 `0.9976` 降到约 `0.0229`，但 ECE 上升约 `+0.0972`。
+  - `000001.SH`：原始低置信上升约 `+0.1998`，校准后低置信无改善，ECE 反而下降约 `-0.0244`。
+  - `000852.SH`：原始低置信上升约 `+0.0819`，校准后低置信无改善，ECE 上升约 `+0.0837`。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不刷新正式 `runtime_data/market_env_daily_facts_last.json`。
+  - 只写 tmp shadow validation 产物。
+
+- 下一步建议：
+  - 推荐方案（最省心）：停止当前 shadow 候选晋级，回到候选训练/标签设计层，优先解决概率压平和置信校准；不要继续用这个 shadow 模型做更重回测。
+  - 备选方案（更强但更复杂）：若仍想保留该候选，先做跨年份/跨市场阶段切片，确认 000300/000905 的校准后低置信大幅改善是否稳定；代价是运行更重，但仍只能 validation-only。
+
+## 五轴主线：shadow validation 每轮结果记录（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `market_env_shadow_validation_result_record_v1`。
+  - 每次 `build_market_env_shadow_validation.py` 跑完后，会在 tmp validation 输出里记录本轮哪些指标改善、哪些指标变差、置信诊断是什么、建议停止还是继续 validation-only。
+  - 记录写入 `runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_validation_last.json` 与 `runtime_data/tmp/market_env_shadow_training/validation/history/`，不覆盖正式 `runtime_data/market_env_validation_last.json`。
+
+- 我们想做什么：
+  - 把每次 shadow 小步实验的结果固定下来，避免下一轮覆盖 `validation_last.json` 后丢失上一轮判断。
+  - 人话：一次很难找到全面改善的因子，所以每次小试都要留下“哪里进步、哪里退步、为什么停”的台账。
+
+- 为什么对炒股赚钱有用：
+  - 它不直接证明赚钱。
+  - 它让 MarketEnv 改进有连续证据，后续能避免反复试同类坏候选，也能保留小步有效的方向。
+
+- 流程复杂度自检：
+  - 当前流程：shadow validation 已有 metric_rows 和 confidence_split_diagnosis，但缺少稳定的逐轮结果台账。
+  - 新增内容：只在同一 tmp 输出内新增 `result_record`，并写 tmp last/history；不新增正式路径、不新增调度、不新增正式消费者。
+  - 防止的真实风险：每轮结果靠人工记忆，导致后续候选比较混乱。
+  - 更小替代：只写文档；不选，因为机器不可读、后续不方便自动比较。
+  - 降级条件：若未来有统一实验台账服务，应把该 tmp history 合并进去，不保留第二套长期主链。
+
+- 真实 no-write 读数：
+  - `status=shadow_validation_no_write_ready`。
+  - `formal_latest_written=false`，`active_pointer_updated=false`。
+  - `record_version=market_env_shadow_validation_result_record_v1`。
+  - `improved_metric_count=2`，`worse_metric_count=2`，`flat_metric_count=1`。
+  - `confidence_diagnosis=raw_confidence_more_conservative_but_probability_calibration_worse`。
+  - `promotion_recommendation=stop_current_candidate`。
+  - `last_has_artifacts=true`，`history_has_artifacts=true`。
+
+- 代码执行范围：
+  - `zservices/market_env/training_runtime.py`：新增每轮 `result_record` 和 tmp last/history artifact 写入；落盘文件自身也带 `artifacts`。
+  - `tests/unit/zservices/test_market_env_training_runtime.py`：补 `result_record`、last/history 存在、落盘 artifacts 自描述断言。
+  - `docs/architecture/PROJECT_CONTRACTS.md`：同步 tmp shadow validation 结果记录契约。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不刷新正式 daily facts，不覆盖正式 validation latest/history。
+
+- 下一步建议：
+  - 推荐方案（最省心）：按 `promotion_recommendation=stop_current_candidate` 停止当前 shadow 候选，回到概率压平和置信校准的候选设计层，做更小的候选修复。
+  - 备选方案（更强但更复杂）：保留当前候选作为负例，未来新候选统一用 `result_record` 做横向比较。
+
+## 五轴主线：概率压平与置信校准小候选设计（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮在 `market_env_model_label_repair_design_review` 内新增 `probability_flatness_confidence_small_repair_candidate`。
+  - 它把当前失败 shadow 候选固定为负例，不继续做重回测。
+  - 下一轮更小候选只允许围绕概率压平和置信校准设计，不允许训练、不允许改正式标签、不允许接 RL、交易、仓位或 Team Gate。
+
+- 我们想做什么：
+  - 回到候选训练/标签设计层，先设计一个更小的修复目标。
+  - 人话：当前候选语义有点进步，但概率更平、ECE 更差，所以不能继续放大；下一轮先专门修“模型没把握、概率拉不开”的问题。
+
+- 为什么对炒股赚钱有用：
+  - 它不直接证明赚钱。
+  - 但如果 MarketEnv 概率一直很平，后续仓位和 RL 会长期读到“不确定市场”，容易错过该加仓的环境，也可能在风险环境里误判。
+  - 小步修复概率表达，能让后续交易模块更可靠地理解市场状态。
+
+- 流程复杂度自检：
+  - 当前流程：已有失败 shadow 候选和 result_record，但还缺“下一轮更小候选该修什么”的明确边界。
+  - 新增内容：只在现有模型/标签设计读板内新增一个子字段；不新增脚本、不新增训练、不新增调度、不写正式 latest/history。
+  - 防止的真实风险：继续重跑当前失败候选，或者只看语义改善而忽略概率压平恶化。
+  - 更小替代：只在文档写下一步建议；不选，因为无法被 no-write 和单测固定。
+  - 降级条件：如果后续 no-write 看不到 flatness 或 boundary evidence，则该小候选退回等待证据。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；候选设计只定义未来应降低概率压平、提高 top2 margin，并控制 ECE。
+  - 谁生产它：`generate_market_env_validation_report(write=False)` 生产只读设计字段。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：继续使用当前正式 MarketEnv active model 和 daily facts；当前失败 shadow 候选只作为负例。
+  - 版本与产物如何追踪：字段版本 `market_env_probability_flatness_confidence_small_repair_candidate_v1_readonly`；不写候选模型、不写正式产物。
+
+- 架构设计师结论：
+  - 当前结构：`market_env_model_label_repair_design_review` 已汇总概率过平、四轴边界和低波标签候选。
+  - 目标结构：在同一读板内固定一个更小候选设计，只约束下一轮概率/置信修复目标。
+  - 迁移动线：失败 shadow result_record -> 小候选设计 -> 未来显式批准后再生成新 shadow spec/run。
+
+- 技术军师结论：
+  - 支持本轮只读设计，因为它把“停止当前候选”和“下一轮小修复指标”固定下来。
+  - 反对现在训练：当前只是设计字段，没有新的 candidate artifact，也没有新 shadow validation 结果。
+  - 短期风险：把小候选字段误读成训练许可。
+  - 控制方式：字段固定 `training_run_allowed_now=false`、`formal_label_change_allowed_now=false`、`feature_profile_change_allowed_now=false`、`formal_consumers=[]`。
+
+- 真实 no-write 读数：
+  - `design_status=design_review_ready`。
+  - `candidate_version=market_env_probability_flatness_confidence_small_repair_candidate_v1_readonly`。
+  - `candidate_status=small_repair_design_ready`。
+  - 当前失败 shadow 候选：`last_promotion_recommendation=stop_current_candidate`，`must_use_as_negative_control=true`。
+  - 当前正式问题读数：`flat_probability_rate_current≈0.7520`，`top2_margin_current≈0.0680`，`confidence_ece_proxy_current≈0.0564`，`calibrated_low_confidence_rate_current≈0.7551`。
+  - 边界样本：`four_axis_boundary_sample_count=1454`，上一轮规则解释比例 `shadow_explained_sample_share≈0.9085`。
+  - 下一轮验收口径已修正为“主目标 + 安全底线 + 可接受权衡”，不要求一次小改同时优化所有指标：
+    - 主目标：`probability_flat_distribution_rate_mean` 优先下降，并且要明显超过噪音。
+    - 二级确认：`probability_top2_margin_mean` 最好上升；如果没有同步上升，必须人工解释。
+    - 安全底线：`confidence_ece_proxy_mean` 和 `turn_capture_rate_mean` 不能明显恶化。
+    - 允许权衡：`semantic_agreement_rate_mean` 可以小幅波动，不能单独作为晋级理由。
+    - 硬停止：如果只改善语义一致性，却让概率更平或 ECE 明显更差，则停止。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：扩展 `market_env_model_label_repair_design_review` 契约，新增小候选字段边界。
+  - `zservices/market_env/validation_report_service.py`：新增 `_build_probability_flatness_confidence_small_repair_candidate` 并挂入模型/标签设计读板。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补版本、负例锁定、只读边界、禁止训练和禁止接线断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- Docker 验收结果：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python -m py_compile zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && ruff check zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && pytest -q -o addopts='' tests/unit/zservices/market_env/test_validation_report_service.py -q"`。
+  - 结果：`py_compile` 通过，`ruff check` 通过，`pytest` 通过，`21 passed`；仅第三方 `requests` 依赖版本 warning。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 latest/history/manifest。
+
+- 下一步建议：
+  - 推荐方案（最省心）：继续只读设计下一轮 `probability_flatness_penalty_design_readonly`，按“主目标 + 安全底线”设计，不要求所有指标同时优化。
+  - 备选方案（更强但更复杂）：同时设计 `label_boundary_sampling_weight_review_readonly`，用边界样本权重解决标签混淆；代价是更接近训练设计，必须更严格防止误接正式训练。
+
+## 五轴主线：小候选验收口径修正（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮修正 `probability_flatness_confidence_small_repair_candidate.acceptance_policy`。
+  - 原先口径要求 flat rate、top2 margin、ECE、语义一致率、转折捕获多个指标同时满足，确实过严。
+  - 新口径改为“主目标 + 安全底线 + 可接受权衡”，更符合小幅因子/参数调整的真实研发节奏。
+
+- 我们想做什么：
+  - 防止候选修复被不合理门禁卡死。
+  - 人话：小步改进很难一次全赢；只要主问题有明确改善，其他指标没有明显伤害，就值得继续观察。
+
+- 为什么对炒股赚钱有用：
+  - 过严门禁会错杀有价值的小改进，导致系统无法逐步进化。
+  - 过松门禁会把坏候选推到交易链，带来实际风险。
+  - 新口径是在两者之间取平衡：允许小步改善，但不允许明显伤害关键安全指标。
+
+- 修正后的验收口径：
+  - 主目标：`probability_flat_distribution_rate_mean` 优先下降，且要明显超过噪音。
+  - 二级确认：`probability_top2_margin_mean` 最好上升；若不同步，必须人工解释。
+  - 辅助收益：`semantic_agreement_rate_mean` 可以小幅波动，不能单独作为晋级理由。
+  - 安全底线：`confidence_ece_proxy_mean` 和 `turn_capture_rate_mean` 不能明显恶化。
+  - 硬停止：只改善语义一致性但概率更平或 ECE 明显更差，必须停止。
+
+- 真实 no-write 读数：
+  - `candidate_status=small_repair_design_ready`。
+  - `policy_version=small_repair_tradeoff_policy_v1_readonly`。
+  - `principle=小幅因子或参数调整不要求所有指标同时优化；先看主目标是否改善，再看安全底线是否被明显打破。`
+  - `ready_for_training_run=false`。
+  - `formal_consumers=[]`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补充小修复验收必须采用“主目标 + 安全底线 + 可接受权衡”。
+  - `zservices/market_env/validation_report_service.py`：将 `candidate_acceptance_metrics` 改为 `acceptance_policy`。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：改为断言主目标、安全底线、可接受权衡和停止条件。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- Docker 验收结果：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python -m py_compile zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && ruff check zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && pytest -q -o addopts='' tests/unit/zservices/market_env/test_validation_report_service.py -q"`。
+  - 结果：`py_compile` 通过，`ruff check` 通过，`pytest` 通过，`21 passed`；仅第三方 `requests` 依赖版本 warning。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 latest/history/manifest。
+
+- 下一步建议：
+  - 推荐方案（最省心）：继续只读设计 `probability_flatness_penalty_design_readonly`，只围绕 flat rate 主目标和 ECE/turn 安全底线展开。
+  - 备选方案（更强但更复杂）：同时做 label boundary sampling 权重设计，但必须保留同样的“主目标 + 安全底线”口径。
+
+## 五轴主线：概率压平惩罚只读设计（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `probability_flatness_penalty_design_readonly`。
+  - 它只设计未来候选可评估的 flatness penalty 思路，不改训练代码、不写候选模型、不改正式参数。
+  - 它吸纳前面结果：shadow replay 的 top2 margin 改善作为正向旁证，shadow validation 的 ECE 恶化作为负例。
+
+- 我们想做什么：
+  - 在“主目标 + 安全底线”口径下，明确下一轮小候选如何优先降低 `probability_flat_distribution_rate_mean`。
+  - 人话：不是马上调参数，而是先把“怎么减少模型老是犹豫”设计清楚，并防止再次出现“语义好一点但概率更糟”的候选。
+
+- 为什么对炒股赚钱有用：
+  - MarketEnv 概率长期偏平，会让后续系统总读成“不确定市场”。
+  - 这会影响仓位、RL 和交易计划对市场状态的使用。
+  - 先降低概率压平，有助于后续模块更清楚地区分环境，但仍不能直接当赚钱结论。
+
+- 吸纳前序工作：
+  - 正向旁证：`minimal_four_axis_candidate_shadow_replay_review` 中 `top2_margin_mean_delta≈+0.0282`，说明概率边界不是完全不可修。
+  - 负例约束：`market_env_shadow_validation_result_record_v1` 给出 `promotion_recommendation=stop_current_candidate`，失败模式是 `semantic_improved_but_probability_flatter_and_ece_worse`。
+  - 记录口径：后续新候选必须和当前 formal summary 以及 tmp shadow validation last 负例比较。
+
+- 流程复杂度自检：
+  - 当前流程：已有小候选范围和权衡策略，但还缺 flatness penalty 的具体只读设计。
+  - 新增内容：只在同一个小候选字段内新增子读板；不新增脚本、不训练、不写 artifact、不新增正式消费者。
+  - 防止的真实风险：下一步直接调参数，却说不清如何降低 flat rate，也说不清如何防止 ECE 变差。
+  - 更小替代：只写“降低 flat rate”；不选，因为缺少负例、基线和安全底线。
+  - 停止条件：如果不能定义噪音带、ECE/turn 大幅恶化阈值和负例比较口径，不进入 shadow run。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；只定义未来可能加入的概率压平惩罚目标。
+  - 谁生产它：`generate_market_env_validation_report(write=False)` 生产只读设计字段。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：继续使用当前正式 MarketEnv active model；当前失败 shadow 候选作为负例。
+  - 版本与产物如何追踪：字段版本 `probability_flatness_penalty_design_v1_readonly`；不写候选模型、不写正式产物。
+
+- 真实 no-write 读数：
+  - `candidate_status=small_repair_design_ready`。
+  - `design_version=probability_flatness_penalty_design_v1_readonly`。
+  - `design_status=penalty_design_ready`。
+  - 基线：`probability_flat_distribution_rate_mean≈0.7520`，`probability_top2_margin_mean≈0.0680`，`confidence_ece_proxy_mean≈0.0564`，`calibrated_low_confidence_rate_mean≈0.7551`。
+  - 候选惩罚项：
+    - `flat_distribution_penalty`：目标是降低 flat rate。
+    - `top2_margin_floor_reward`：软目标是提高 top2 margin，但不强迫所有样本高置信。
+    - `ece_safety_penalty`：防止错误高置信和 ECE 大幅恶化。
+  - 明确不要求：`all_metrics_improve_in_same_run`、`semantic_agreement_rate_must_improve`、`top2_margin_must_improve_if_flat_rate_clear_improves`。
+  - `ready_for_training_run=false`，`ready_for_formal_promotion=false`，`formal_consumers=[]`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补充 `probability_flatness_penalty_design_readonly` 只能做只读设计，不得改训练代码或正式参数。
+  - `zservices/market_env/validation_report_service.py`：新增 `_build_probability_flatness_penalty_design_readonly` 并挂入小候选字段。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补设计版本、吸纳前序结果、禁止训练和权衡策略断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- Docker 验收结果：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python -m py_compile zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && ruff check zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && pytest -q -o addopts='' tests/unit/zservices/market_env/test_validation_report_service.py -q"`。
+  - 结果：`py_compile` 通过，`ruff check` 通过，`pytest` 通过，`21 passed`；仅第三方 `requests` 依赖版本 warning。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 latest/history/manifest。
+
+- 下一步建议：
+  - 推荐方案（最省心）：继续只读定义 `noise_band_for_flat_rate_delta` 和 `large_worsening_threshold_for_ece_and_turn_capture`，这是未来允许 shadow run 前必须补齐的两个阈值。
+  - 备选方案（更强但更复杂）：同步设计 label boundary sampling 权重，但仍不建议现在进入训练。
+
+## 五轴主线：概率压平小候选软阈值设计（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `threshold_policy_readonly`。
+  - 它定义 `noise_band_for_flat_rate_delta` 和 `large_worsening_threshold_for_ece_and_turn_capture`。
+  - 这些阈值是未来 shadow run 前的软设计参考，不是正式晋级门禁，不改训练、不接正式消费者。
+
+- 我们想做什么：
+  - 把“主目标 + 安全底线”落成可读阈值。
+  - 人话：下一轮如果 flat rate 只降一点点，不能吹成进步；如果 ECE 或转折捕获明显变差，也不能因为主目标改善就放行。
+
+- 为什么对炒股赚钱有用：
+  - 没有噪音带，系统容易把随机小波动当成真实进步。
+  - 没有安全底线，系统可能为了一个指标改善牺牲更关键的市场判断能力。
+  - 这一步的收益是让小步迭代更稳，不把坏候选推进后续交易链。
+
+- 阈值设计：
+  - `probability_flat_distribution_rate_mean`：
+    - `noise_band_abs=0.01`：1 个百分点以内先视为噪音。
+    - `weak_improvement_delta_lte=-0.01`：下降 1 个百分点以上算弱改善。
+    - `clear_improvement_delta_lte=-0.02`：下降 2 个百分点以上算清晰小步改善。
+  - `confidence_ece_proxy_mean`：
+    - `review_required_delta_gte=0.01`：上升 1 个百分点以上需要人工复核。
+    - `large_worsening_delta_gte=0.02`：上升 2 个百分点以上视为明显恶化。
+  - `turn_capture_rate_mean`：
+    - `review_required_delta_lte=-0.01`：下降 1 个百分点以上需要人工复核。
+    - `large_worsening_delta_lte=-0.02`：下降 2 个百分点以上视为明显伤害。
+
+- 决策例子：
+  - 继续观察：`flat_rate_delta <= -0.02` 且 `ece_delta < 0.01` 且 `turn_capture_delta > -0.01`。
+  - 人工复核：flat rate 清晰改善，但 ECE 或 turn capture 轻微触碰复核区。
+  - 停止候选：flat rate 没有弱改善，或 ECE 上升 `>=0.02`，或 turn capture 下降 `<=-0.02`。
+
+- 真实 no-write 读数：
+  - `design_status=penalty_design_ready`。
+  - `policy_version=probability_flatness_threshold_policy_v1_readonly`。
+  - `thresholds_are=soft_design_thresholds_not_formal_promotion_gates`。
+  - baseline：`probability_flat_distribution_rate_mean≈0.7520`，`confidence_ece_proxy_mean≈0.0564`，`turn_capture_rate_mean≈0.0697`。
+  - `ready_for_shadow_run=false`。
+  - `formal_consumers=[]`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：同步阈值只能作为 shadow run 前软设计参考。
+  - `zservices/market_env/validation_report_service.py`：新增 `threshold_policy_readonly`。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补软阈值、非正式门禁、禁止 shadow run 断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- Docker 验收结果：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python -m py_compile zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && ruff check zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && pytest -q -o addopts='' tests/unit/zservices/market_env/test_validation_report_service.py -q"`。
+  - 结果：`py_compile` 通过，`ruff check` 通过，`pytest` 通过，`21 passed`；仅第三方 `requests` 依赖版本 warning。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 latest/history/manifest。
+
+- 下一步建议：
+  - 推荐方案（最省心）：到此先停止继续扩写概率压平材料；下一步若继续推进，应进入“新候选 shadow run 前准备检查”，确认是否已有足够设计进入一次小规模 shadow run。
+  - 备选方案（更强但更复杂）：设计 label boundary sampling 权重，但这会更接近训练策略，当前不是优先项。
+
+## 五轴主线：新候选 shadow run 前准备检查（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `shadow_run_preflight_readiness`。
+  - 真实读数显示 `status=manual_shadow_run_approval_prereqs_ready`，说明设计前置条件齐了。
+  - 但它仍是只读检查：`ready_for_training_run=false`，不得自动开训，必须用户显式批准，并且只能走 tmp 隔离。
+
+- 我们想做什么：
+  - 判断是否已经具备一次小规模 shadow run 的前置设计条件。
+  - 人话：不是现在开跑，而是先检查“设计、阈值、负例、隔离、记录”是不是齐了。
+
+- 为什么对炒股赚钱有用：
+  - 如果没有 preflight，容易因为前面材料看起来完整就直接训练，污染正式链或重复失败候选。
+  - preflight 能确保下一次实验真正围绕“概率压平主目标 + ECE/turn 安全底线”，并且结果可追踪。
+
+- 流程复杂度自检：
+  - 当前流程：已有 shadow spec、tmp writer、dry-run、readout、validation result_record 和 soft threshold，但还缺一个统一 preflight 读板。
+  - 新增内容：只在 `market_env_shadow_training_spec_review` 内新增 `shadow_run_preflight_readiness`；不新增脚本、不训练、不写 artifact。
+  - 防止的真实风险：把设计字段误读成开训许可。
+  - 更小替代：人工看各字段；不选，因为容易漏掉负例和隔离检查。
+  - 退出条件：如果任一 preflight check 失败，则停在设计层，不申请 shadow run。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；只检查未来 shadow run 前置条件。
+  - 谁生产它：`generate_market_env_validation_report(write=False)` 生产只读 preflight。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工评审；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：继续停在设计层，正式 MarketEnv 不变。
+  - 版本与产物如何追踪：字段版本 `market_env_shadow_run_preflight_readiness_v1`；不写候选模型、不写正式产物。
+
+- 真实 no-write 读数：
+  - `review_version=market_env_shadow_run_preflight_readiness_v1`。
+  - `status=manual_shadow_run_approval_prereqs_ready`。
+  - `design_ready_for_manual_shadow_run_approval=true`。
+  - checks 全部通过：
+    - `model_label_design_ready=true`。
+    - `small_repair_design_ready=true`。
+    - `flatness_penalty_design_ready=true`。
+    - `soft_threshold_policy_defined=true`。
+    - `failed_shadow_negative_control_locked=true`。
+    - `formal_consumers_empty=true`。
+    - `training_still_blocked=true`。
+  - `ready_for_training_run=false`。
+  - `ready_for_candidate_artifact_write=false`。
+  - `formal_consumers=[]`。
+
+- 若未来真的申请 shadow run，必须满足：
+  - 用户显式批准：`user_explicit_approval`。
+  - 输出根必须隔离在 tmp：`isolated_tmp_output_root`。
+  - 必须和当前失败 shadow validation last 比较：`negative_control_compare_against_current_failed_shadow_validation_last`。
+  - 必须启用 `result_record` history。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补 `shadow_run_preflight_readiness` 契约。
+  - `zservices/market_env/validation_report_service.py`：新增 `_build_market_env_shadow_run_preflight_readiness` 并挂入 shadow spec。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补 preflight 版本、checks、禁止训练和用户显式批准断言。
+  - `fix-menv-1.md`：追加本章节记录。
+
+- Docker 验收结果：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python -m py_compile zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && ruff check zservices/market_env/validation_report_service.py tests/unit/zservices/market_env/test_validation_report_service.py && pytest -q -o addopts='' tests/unit/zservices/market_env/test_validation_report_service.py -q"`。
+  - 结果：`py_compile` 通过，`ruff check` 通过，`pytest` 通过，`21 passed`；仅第三方 `requests` 依赖版本 warning。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 latest/history/manifest。
+
+- 下一步建议：
+  - 推荐方案（最省心）：如果继续推进，可以申请一次小规模 shadow run，但必须明确 run scope：只跑 tmp、只比较 flat rate 主目标和 ECE/turn 安全底线、保留 result_record。
+  - 备选方案（更稳但慢）：先不跑，人工再审一遍阈值和负例口径。
+
 ## 五轴主线：模型/标签层修复只读设计（北京时间 2026-05-06）
 
 - 结论小结：
@@ -2831,6 +4454,195 @@
   - Docker py_compile / ruff / pytest 通过。
   - no-write 能读出 `market_env_model_label_repair_design_review.status`、当前正式 model/profile/manifest、候选 label/confidence 草案和 `formal_consumers=[]`。
   - 确认不写正式 latest/history/manifest。
+
+## 五轴主线：MarketEnv 影子训练规格只读评审（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `market_env_shadow_training_spec_review`。
+  - 它只定义下一步若要开影子训练时的训练窗口、候选版本、产物隔离、验证指标和回退边界。
+  - 本轮不启动训练、不写 candidate artifact、不改正式 active pointer、不接 RL、交易、仓位或 Team Gate。
+
+- 我们想做什么：
+  - 把上一轮模型/标签修复设计推进到“可执行前规格”，但仍停在只读层。
+  - 人话：先把将来怎么试训、试训产物放哪里、怎么证明没污染正式链路写清楚，再决定是否真的开训。
+
+- 为什么对炒股赚钱有用：
+  - 它不直接证明赚钱。
+  - 它降低的是试训污染风险：候选模型如果没有隔离和回退，容易误伤正式环境判断，进而影响后续 RL、选股、仓位。
+
+- 流程复杂度自检：
+  - 当前流程：已有模型/标签修复设计，但还没有影子训练前的产物隔离和验证规格。
+  - 新增内容：只新增一个 validation-only 读板字段；不新增训练脚本、不新增调度、不写文件。
+  - 防止的真实风险：后续直接调用正式训练入口，误写 latest/history/active pointer。
+  - 更小替代：只在文档写一句“注意隔离”；不选，因为无法被 no-write 和单测固定。
+  - 退出条件：若下一步没有显式 shadow run 命令和隔离 writer，就停止继续扩写规格。
+
+- 模型治理 5 问：
+  - 模型在学什么：候选只允许学习 axis-aware environment 和 confidence calibration，不允许学习交易收益、RL reward/action 或 Team Gate 权重。
+  - 谁生产它：本轮只由 `generate_market_env_validation_report` 生产只读规格；未来若用户明确批准，才允许单独实现 shadow run。
+  - 谁消费它：diagnostics no-write 和本文档；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：不写正式产物；未来 shadow run 失败也必须保留当前 active pointer。
+  - 版本与产物如何追踪：规格版本 `market_env_shadow_training_spec_review_v1`；候选 manifest 草案 `market_env_shadow_training_manifest_v1_readonly`。
+
+- 当前 no-write 读数：
+  - `status=shadow_training_spec_ready`。
+  - `training_run_allowed_now=false`。
+  - `candidate_label_version=market_env_low_volatility_rebuild_candidate_v1_readonly`。
+  - `candidate_feature_profile=market_env_axis_repair_profile_v1_readonly`。
+  - `candidate_manifest_schema_version=market_env_shadow_training_manifest_v1_readonly`。
+  - `write_policy=no_write_in_spec_review`。
+  - `candidate_artifact_written_now=false`。
+  - `ready_for_training_run=false`。
+  - `ready_for_candidate_artifact_write=false`。
+  - `ready_for_formal_promotion=false`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：新增 `market_env_shadow_training_spec_review` 契约。
+  - `docs/architecture/MODEL_VERSION_REGISTRY.md`：补影子训练规格不得改 active pointer 的红线。
+  - `zservices/market_env/validation_report_service.py`：新增 `_build_market_env_shadow_training_spec_review` 并挂到报告。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：补训练不允许、产物不写、active pointer 不变、禁止接线断言。
+  - `requirements-dev.txt`：将 `chardet` 约束为 `>=5.0.0,<6`，避免未来重装依赖时触发 requests 依赖 warning。
+
+- 验收口径：
+  - Docker py_compile / ruff / pytest 通过。
+  - no-write 能读出 shadow spec 且确认 `formal_consumers=[]`、`training_run_allowed_now=false`、`formal_latest_written=false`。
+  - 当前容器仍可能出现 requests warning，因为已安装的是 `chardet 7.3.0`；仓库约束已修，需重装 dev 依赖后才会消失。
+
+## 五轴主线：MarketEnv 影子训练 manifest 隔离 writer（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增显式 CLI 开关 `--write-market-env-shadow-training-manifest`。
+  - 它只写 `runtime_data/tmp/market_env_shadow_training/` 下的 manifest 快照，不启动训练，不写模型文件，不改正式 latest/history/active pointer。
+  - 这是影子训练前的隔离产物闭环，不是 shadow training run。
+
+- 我们想做什么：
+  - 把上一轮 `market_env_shadow_training_spec_review` 从只读规格，推进到可落盘、可复盘的隔离 manifest。
+  - 人话：先留下一份“将来如果开训，应该按什么规格开训”的文件，且保证它放在 tmp 研究区，不污染正式系统。
+
+- 为什么对炒股赚钱有用：
+  - 它不直接证明赚钱。
+  - 它降低的是研发风险：候选训练规格有文件可追溯，后续真的开影子训练时更容易比较、回滚，避免误把实验模型接到正式交易链。
+
+- 流程复杂度自检：
+  - 当前流程：已有 shadow training spec，但只能在 no-write 报告里看，不能作为一次候选训练前规格快照保存。
+  - 新增内容：一个显式 CLI 开关和一个 tmp writer；默认不写，不新增调度，不调用正式训练入口。
+  - 防止的真实风险：后续口头规格变动后无法追溯，或误用正式训练 history/active pointer。
+  - 更小替代：只继续看 stdout；不选，因为无法保留 run_id、候选版本、隔离路径和 must_not_write_paths。
+  - 退出条件：下一步若不能实现真正隔离 shadow run，停止继续扩写 manifest 字段。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练；manifest 只记录候选学习目标。
+  - 谁生产它：`tools/diagnostics/build_market_env_validation.py --no-write --write-market-env-shadow-training-manifest` 显式生产。
+  - 谁消费它：人工 review、本文档和未来 shadow run；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：因为不改正式 active pointer，所以失败只删除或忽略 tmp manifest。
+  - 版本与产物如何追踪：manifest version 为 `market_env_shadow_training_manifest_v1`；latest 在 `runtime_data/tmp/market_env_shadow_training/market_env_shadow_training_manifest_last.json`，history 在 `runtime_data/tmp/market_env_shadow_training/history/`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补显式 CLI 和 tmp manifest 契约。
+  - `zservices/market_env/validation_report_service.py`：新增 `build_market_env_shadow_training_manifest_payload` 和 `write_market_env_shadow_training_manifest_artifact`。
+  - `tools/diagnostics/build_market_env_validation.py`：新增 `--write-market-env-shadow-training-manifest` 与输出根参数。
+  - `tests/unit/zservices/market_env/test_validation_report_service.py`：验证 writer 只写 tmp，且 `training_executed=false / model_artifact_written=false / formal_latest_written=false`。
+  - `tests/tools/test_build_market_env_validation.py`：验证 CLI 显式开关走隔离 writer，且 validation 本体仍 `write=false`。
+
+- 验收口径：
+  - Docker py_compile / ruff / pytest 通过。
+  - 显式 CLI 写出的 artifact 必须位于 `runtime_data/tmp/market_env_shadow_training/`。
+  - 输出必须包含 `training_executed=false`、`model_artifact_written=false`、`formal_latest_written=false`、`formal_consumers=[]`。
+  - 禁止写 `runtime_data/market_env_training_history.json` 或 active pointer。
+
+## 五轴主线：MarketEnv 隔离 shadow training dry-run（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增真正的隔离 shadow training dry-run。
+  - 它会训练一个 shadow model，并写入 `runtime_data/tmp/market_env_shadow_training/models/{run_id}/` 与对应 manifest。
+  - 它不注册正式 model registry，不写正式 training history，不刷新 daily facts，不改 active pointer，不接 RL、交易、仓位或 Team Gate。
+
+- 我们想做什么：
+  - 把上一轮“影子训练前 manifest”推进到真正可运行的隔离训练 dry-run。
+  - 人话：先在研究区试着训出一个模型文件，看训练链路能否跑通，但不让它进入正式系统。
+
+- 为什么对炒股赚钱有用：
+  - 它仍不直接证明赚钱。
+  - 它验证的是后续模型修复的工程闭环：候选模型可以被隔离训练、留痕和回滚，后续才有条件做 shadow validation 和正式晋级评估。
+
+- 流程复杂度自检：
+  - 当前流程：已有 shadow spec 和 manifest，但还没有真正训练产物。
+  - 新增内容：一个隔离 dry-run 函数和一个显式 CLI；不改正式训练入口，不新增调度。
+  - 防止的真实风险：直接复用正式训练入口会写 registry、daily facts 和正式 history，污染正式链。
+  - 更小替代：只保留 manifest；不选，因为无法验证训练链路能否在隔离目录跑通。
+  - 退出条件：如果 shadow dry-run 产物不能被后续 shadow validation 读取，就停止继续训练，先补 readout/compare。
+
+- 模型治理 5 问：
+  - 模型在学什么：沿用当前 KMeansTransformer 训练逻辑，只作为 axis-repair 候选工程 dry-run；不学习收益、RL reward/action 或 Team Gate 权重。
+  - 谁生产它：`tools/diagnostics/train_market_env_shadow_dry_run.py` 显式生产。
+  - 谁消费它：当前只有人工 review 和未来 shadow validation；正式 daily facts、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：删除或忽略 tmp 产物；正式 active pointer 未变。
+  - 版本与产物如何追踪：run manifest 写在 `runtime_data/tmp/market_env_shadow_training/runs/{run_id}/manifest.json`；模型写在 `runtime_data/tmp/market_env_shadow_training/models/{run_id}/`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补 shadow dry-run CLI 契约。
+  - `zservices/market_env/training_runtime.py`：新增 `run_market_env_shadow_training_dry_run`，复用正式训练内部数据准备和模型训练构件，但禁用正式 registry / daily facts / history 副作用。
+  - `tools/diagnostics/train_market_env_shadow_dry_run.py`：新增显式 CLI。
+  - `tests/unit/zservices/test_market_env_training_runtime.py`：验证 shadow dry-run 只写 tmp，不写正式 history / daily facts / registry。
+  - `tests/tools/test_train_market_env_shadow_dry_run.py`：验证 CLI 参数只传隔离训练入口。
+
+- 验收口径：
+  - Docker py_compile / ruff / pytest 通过。
+  - CLI dry-run 能产出 shadow model 和 manifest。
+  - 返回值和 manifest 必须包含 `formal_latest_written=false / formal_history_written=false / active_pointer_updated=false / daily_facts_written=false`。
+  - 正式 `runtime_data/market_env_training_history.json`、`runtime_data/market_env_daily_facts_last.json`、`models/registry/versions.json` 不得因 shadow dry-run 写入。
+
+## 五轴主线：MarketEnv shadow model readout/compare（北京时间 2026-05-06）
+
+- 结论小结：
+  - 本轮新增 `market_env_shadow_training_readout_v1`。
+  - 它只读比较 tmp shadow manifest/model 与当前正式 MarketEnv 上下文，判断是否具备继续 shadow validation 的基本条件。
+  - 它不加载 shadow model 到正式推理，不刷新 daily facts，不改 active pointer，不接 RL、交易、仓位或 Team Gate。
+
+- 我们想做什么：
+  - 对上一轮训练出的 shadow model 做工程读板。
+  - 人话：先确认“候选模型文件存在、训练完成、标签映射完整、特征口径和正式模型一致、正式副作用为零”，再决定是否进入下一步 shadow validation。
+
+- 为什么对炒股赚钱有用：
+  - 它不直接证明赚钱。
+  - 它避免拿一个工程条件不完整的候选模型继续评估，减少后续误判 MarketEnv 修复效果的风险。
+
+- 流程复杂度自检：
+  - 当前流程：shadow dry-run 已能产出模型和 manifest，但还没有基本 readout。
+  - 新增内容：一个只读函数和一个 CLI；默认只打印，可选写 tmp 输出。
+  - 防止的真实风险：特征口径不一致、标签映射缺状态、模型文件缺失或正式副作用未清零时继续做 validation。
+  - 更小替代：人工打开 manifest；不选，因为无法稳定比较正式 active context。
+  - 退出条件：如果 readout 不通过，不进入 shadow validation，先修复失败条件。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不新增训练，只读上一轮 shadow dry-run 产物。
+  - 谁生产它：`tools/diagnostics/read_market_env_shadow_training.py` 生成 readout。
+  - 谁消费它：人工 review、本文档和未来 shadow validation；正式链不消费。
+  - 失败时如何回退：忽略 tmp shadow 产物；正式 active pointer 未变。
+  - 版本与产物如何追踪：读板版本 `market_env_shadow_training_readout_v1`；输入 manifest 默认 `runtime_data/tmp/market_env_shadow_training/market_env_shadow_training_manifest_last.json`。
+
+- 代码执行范围：
+  - `docs/architecture/PROJECT_CONTRACTS.md`：补 readout CLI 契约。
+  - `zservices/market_env/training_runtime.py`：新增 `build_market_env_shadow_training_readout`。
+  - `tools/diagnostics/read_market_env_shadow_training.py`：新增只读 CLI。
+  - `tests/unit/zservices/test_market_env_training_runtime.py`：补 readout 对正式 active context 的比较单测。
+  - `tests/tools/test_read_market_env_shadow_training.py`：补 CLI 单测。
+
+- 验收口径：
+  - Docker py_compile / ruff / pytest 通过。
+  - 真实 readout 输出 `readout_version=market_env_shadow_training_readout_v1`。
+  - 若条件满足，输出 `ready_for_shadow_validation=true`；否则列出失败条件。
+  - 不改变正式模型、daily facts、active pointer、RL、交易、仓位或 Team Gate。
+
+- 当前真实 readout 读数：
+  - `status=ready_for_shadow_validation`。
+  - `ready_for_shadow_validation=true`。
+  - `shadow_model_exists=true`。
+  - `same_feature_profile=true`。
+  - `same_feature_count=true`。
+  - `formal_side_effects_absent=true`。
+  - `formal_context_status=ready`。
+  - `failed_checks=[]`。
 
 ## 五轴主线：中波边界旁证交叉验证读板（北京时间 2026-05-05）
 

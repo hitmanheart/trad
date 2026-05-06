@@ -16,6 +16,20 @@ from zinfra.logging.log_config import get_logger
 logger = get_logger(__name__)
 
 
+def _normalize_market_probability_distribution(value: Any) -> dict[str, float]:
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, item in value.items():
+        raw_key = getattr(key, "value", key)
+        try:
+            val = float(item)
+        except Exception:
+            continue
+        out[str(raw_key)] = float(max(0.0, min(1.0, val)))
+    return out
+
+
 class StrategySelector:
     """策略选择器类"""
 
@@ -333,17 +347,16 @@ class StrategySelector:
             evaluator, market_judge = self._require_dependencies()
             evolutionary_framework = self.evolutionary_framework
 
-            # 判断市场环境
+            # 读取市场状态概率，只作评估留痕，不再用单标签直接调整策略参数。
             market_env_result = market_judge.judge_market_state(
                 index_data=market_data,
                 macro_data=None,
                 timestamp=pd.Timestamp.now(),
             )
-            # 转换为旧版格式
-            market_env = market_env_result.environment.value
-
-            # 根据市场环境调整策略参数
-            adjusted_config = self._adjust_strategy_for_market(strategy_name, config, market_env)
+            probability_distribution = _normalize_market_probability_distribution(
+                getattr(market_env_result, "probability_distribution", None)
+            )
+            adjusted_config = dict(config)
 
             # 执行回测评估
             backtest_result = evaluator.evaluate_strategy(
@@ -373,7 +386,7 @@ class StrategySelector:
 
             return {
                 "strategy_name": strategy_name,
-                "market_environment": market_env,
+                "market_env_probability_distribution": probability_distribution,
                 "performance_metrics": performance_metrics,
                 "backtest_result": backtest_result,
                 "config_used": adjusted_config,
@@ -382,45 +395,6 @@ class StrategySelector:
         except Exception as e:
             logger.error(f"评估策略 {strategy_name} 时发生错误: {e}")
             return {"strategy_name": strategy_name, "error": str(e), "performance_metrics": {}}
-
-    def _adjust_strategy_for_market(
-        self,
-        strategy_name: str,
-        config: dict[str, Any],
-        market_env: str,
-    ) -> dict[str, Any]:
-        """根据市场环境调整策略参数"""
-        adjusted_config = config.copy()
-
-        try:
-            # 根据市场环境调整参数
-            if market_env == "bull_market":
-                # 牛市：增加仓位，降低止损
-                adjusted_config["position_size"] = config.get("position_size", 0.1) * 1.2
-                adjusted_config["stop_loss"] = config.get("stop_loss", 0.05) * 0.8
-
-            elif market_env == "bear_market":
-                # 熊市：减少仓位，提高止损
-                adjusted_config["position_size"] = config.get("position_size", 0.1) * 0.6
-                adjusted_config["stop_loss"] = config.get("stop_loss", 0.05) * 1.5
-
-            elif market_env == "volatile_sideways":
-                # 震荡市：中等仓位，快速止盈止损
-                adjusted_config["position_size"] = config.get("position_size", 0.1) * 0.8
-                adjusted_config["take_profit"] = config.get("take_profit", 0.1) * 0.7
-                adjusted_config["stop_loss"] = config.get("stop_loss", 0.05) * 1.2
-
-            elif market_env == "high_volatility":
-                # 高波动：降低仓位，扩大止损
-                adjusted_config["position_size"] = config.get("position_size", 0.1) * 0.5
-                adjusted_config["stop_loss"] = config.get("stop_loss", 0.05) * 2.0
-
-            logger.info(f"策略 {strategy_name} 已根据市场环境 {market_env} 调整参数")
-
-        except Exception as e:
-            logger.error(f"调整策略参数时发生错误: {e}")
-
-        return adjusted_config
 
     def _calculate_performance_metrics(self, backtest_result: dict[str, Any]) -> dict[str, Any]:
         """计算性能指标"""
@@ -548,7 +522,9 @@ class StrategySelector:
             history_entry = {
                 "timestamp": pd.Timestamp.now(),
                 "performance_metrics": result.get("performance_metrics", {}),
-                "market_environment": result.get("market_environment", "unknown"),
+                "market_env_probability_distribution": dict(
+                    result.get("market_env_probability_distribution") or {}
+                ),
             }
 
             self.performance_history[strategy_name].append(history_entry)

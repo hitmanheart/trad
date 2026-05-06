@@ -26,9 +26,9 @@ def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedu
     csv_path = runtime_dir / "market_env_daily_facts" / "market_env_daily_facts__000001.SH__demo.csv"
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     csv_path.write_text(
-        "trade_date,market_environment,market_risk_level,market_trend_direction,market_volatility_state\n"
-        "2026-03-14,trend_up,low,upward,low\n"
-        "2026-03-21,trend_down,high,downward,high\n",
+        "trade_date,market_env_probability_distribution_json\n"
+        '2026-03-14,"{""high_volatility"":0.05,""low_volatility"":0.15,""trend_up"":0.65,""trend_down"":0.05,""neutral"":0.10}"\n'
+        '2026-03-21,"{""high_volatility"":0.15,""low_volatility"":0.05,""trend_up"":0.05,""trend_down"":0.65,""neutral"":0.10}"\n',
         encoding="utf-8",
     )
     _write_json(
@@ -105,9 +105,11 @@ def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedu
     assert payload["summary"]["history_file_count"] == 3
     assert payload["summary"]["deduped_snapshot_count"] == 2
     assert payload["summary"]["included_snapshot_count"] == 2
-    env_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_environment"]
+    env_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_env_probability_top1"]
     assert any(row["slice_value"] == "trend_up" and row["rank_ic_mean"] == 0.2 for row in env_rows)
     assert any(row["slice_value"] == "trend_down" and row["rank_ic_mean"] == -0.1 for row in env_rows)
+    assert "legacy_market_environment" not in payload["slice_kind_order"]
+    assert all(not str(row.get("slice_kind") or "").startswith("legacy_market_") for row in payload["slice_rows"])
     assert (runtime_dir / "stock_selection_quality_regime_slice_last.json").exists()
     assert list((runtime_dir / "stock_selection_quality_regime_slice_history").glob("*.json"))
 

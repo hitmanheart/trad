@@ -582,7 +582,7 @@ def test_rl_serving_runtime_does_not_mutate_input_symbol_frames(monkeypatch) -> 
     def _mutating_predict(**kwargs):
         frames = dict(kwargs.get("symbol_to_df") or {})
         frame = frames["AAA.SZ"]
-        frame["market_environment_code"] = 1.0
+        frame["market_env_prob_trend_up"] = 1.0
         frame["gap_up_freq_20d"] = 0.1
         return {
             "status": "ready",
@@ -629,7 +629,7 @@ def test_rl_serving_runtime_does_not_mutate_input_symbol_frames(monkeypatch) -> 
 
     assert out["status"] == "ready"
     assert list(input_df.columns) == original_columns
-    assert "market_environment_code" not in input_df.columns
+    assert "market_env_prob_trend_up" not in input_df.columns
     assert "gap_up_freq_20d" not in input_df.columns
 
 
@@ -854,7 +854,7 @@ def test_selection_scores_raw_shadow_summary_stays_stable_when_predictor_mutates
     def _mutating_predict(**kwargs):
         frames = dict(kwargs.get("symbol_to_df") or {})
         frame = frames["AAA.SZ"]
-        frame["market_environment_code"] = 1.0
+        frame["market_env_prob_trend_up"] = 1.0
         frame["gap_up_freq_20d"] = 0.1
         return {
             "status": "ready",

@@ -36,31 +36,28 @@ def test_regime_similarity_report_reads_model_feature_columns_and_writes_test_ro
             {
                 "trade_date": "2026-03-01",
                 "market_env_model_version_id": "demo_v1",
-                "market_environment": "sideways",
-                "market_risk_level": "medium",
-                "market_trend_direction": "sideways",
-                "market_trend_strength": 0.1,
-                "market_volatility_state": "medium",
+                "market_env_probability_distribution_json": json.dumps(
+                    {"trend_up": 0.2, "neutral": 0.6, "trend_down": 0.1},
+                    ensure_ascii=False,
+                ),
                 **{name: 0.1 for name in feature_names},
             },
             {
                 "trade_date": "2026-03-02",
                 "market_env_model_version_id": "demo_v1",
-                "market_environment": "bull",
-                "market_risk_level": "low",
-                "market_trend_direction": "up",
-                "market_trend_strength": 0.6,
-                "market_volatility_state": "low",
+                "market_env_probability_distribution_json": json.dumps(
+                    {"trend_up": 0.7, "neutral": 0.2, "trend_down": 0.05},
+                    ensure_ascii=False,
+                ),
                 **{name: 0.2 for name in feature_names},
             },
             {
                 "trade_date": "2026-03-03",
                 "market_env_model_version_id": "demo_v1",
-                "market_environment": "bull",
-                "market_risk_level": "low",
-                "market_trend_direction": "up",
-                "market_trend_strength": 0.62,
-                "market_volatility_state": "low",
+                "market_env_probability_distribution_json": json.dumps(
+                    {"trend_up": 0.72, "neutral": 0.18, "trend_down": 0.05},
+                    ensure_ascii=False,
+                ),
                 **{name: 0.21 for name in feature_names},
             },
         ]
@@ -84,6 +81,10 @@ def test_regime_similarity_report_reads_model_feature_columns_and_writes_test_ro
     assert out["model_feature_count"] == len(feature_names)
     assert out["feature_names"] == feature_names
     assert out["similar_days"][0]["trade_date"] == "2026-03-02"
+    assert out["similar_days"][0]["probability_market_top1"] == "trend_up"
+    assert out["similar_days"][0]["probability_market_top1_probability"] == 0.7
+    assert "market_environment" not in out["similar_days"][0]
+    assert out["target_regime"]["probability_market_top1"] == "trend_up"
     assert (tmp_path / "runtime_data" / "test" / "market_env_regime_similarity_last.json").exists()
     assert not (tmp_path / "runtime_data" / "market_env_regime_similarity_last.json").exists()
 
@@ -97,7 +98,7 @@ def test_regime_similarity_report_fail_closed_when_feature_columns_missing(tmp_p
             {
                 "trade_date": "2026-03-03",
                 "market_env_model_version_id": "demo_v1",
-                "market_environment": "bull",
+                "market_env_probability_distribution_json": json.dumps({"trend_up": 0.7}, ensure_ascii=False),
             }
         ]
     ).to_csv(csv_path, index=False)

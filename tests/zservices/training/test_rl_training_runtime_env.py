@@ -439,12 +439,20 @@ def test_seat_portfolio_env_symbol_block_keeps_legacy_market_state_boundary() ->
             "cyq_cost_50pct": np.full(len(dates), 10.5),
             "cyq_cost_band_width": np.full(len(dates), 1.1),
             "cyq_price_to_cost50": np.full(len(dates), 0.03),
-            "market_environment_code": np.full(len(dates), 1.0),
-            "market_env_confidence": np.full(len(dates), 0.9),
-            "market_risk_level_code": np.full(len(dates), -1.0),
-            "market_trend_direction_code": np.full(len(dates), 1.0),
-            "market_trend_strength": np.full(len(dates), 0.7),
-            "market_volatility_state_code": np.full(len(dates), -1.0),
+            "market_env_prob_high_volatility": np.full(len(dates), 0.05),
+            "market_env_prob_low_volatility": np.full(len(dates), 0.15),
+            "market_env_prob_trend_up": np.full(len(dates), 0.55),
+            "market_env_prob_trend_down": np.full(len(dates), 0.05),
+            "market_env_prob_neutral": np.full(len(dates), 0.20),
+            "market_env_probability_top1": np.full(len(dates), 0.55),
+            "market_env_probability_top2_margin": np.full(len(dates), 0.35),
+            "market_env_probability_entropy": np.full(len(dates), 0.72),
+            "market_env_probability_missing_flag": np.zeros(len(dates)),
+            "market_env_trend_axis_score_candidate": np.full(len(dates), 1.0),
+            "market_env_volatility_axis_score_candidate": np.full(len(dates), -1.0),
+            "market_env_location_axis_score_candidate": np.full(len(dates), 0.2),
+            "market_env_transition_axis_score_candidate": np.zeros(len(dates)),
+            "market_env_confidence_stability_axis_score_candidate": np.full(len(dates), 0.8),
         }
     )
 
@@ -627,12 +635,20 @@ def test_seat_portfolio_build_state_uses_seat_native_market_state_full_vector() 
             "cyq_cost_50pct": np.full(len(dates), 10.5),
             "cyq_cost_band_width": np.full(len(dates), 1.1),
             "cyq_price_to_cost50": np.full(len(dates), 0.03),
-            "market_environment_code": np.full(len(dates), 1.0),
-            "market_env_confidence": np.full(len(dates), 0.9),
-            "market_risk_level_code": np.full(len(dates), -1.0),
-            "market_trend_direction_code": np.full(len(dates), 1.0),
-            "market_trend_strength": np.full(len(dates), 0.7),
-            "market_volatility_state_code": np.full(len(dates), -1.0),
+            "market_env_prob_high_volatility": np.full(len(dates), 0.05),
+            "market_env_prob_low_volatility": np.full(len(dates), 0.15),
+            "market_env_prob_trend_up": np.full(len(dates), 0.55),
+            "market_env_prob_trend_down": np.full(len(dates), 0.05),
+            "market_env_prob_neutral": np.full(len(dates), 0.20),
+            "market_env_probability_top1": np.full(len(dates), 0.55),
+            "market_env_probability_top2_margin": np.full(len(dates), 0.35),
+            "market_env_probability_entropy": np.full(len(dates), 0.72),
+            "market_env_probability_missing_flag": np.zeros(len(dates)),
+            "market_env_trend_axis_score_candidate": np.full(len(dates), 1.0),
+            "market_env_volatility_axis_score_candidate": np.full(len(dates), -1.0),
+            "market_env_location_axis_score_candidate": np.full(len(dates), 0.2),
+            "market_env_transition_axis_score_candidate": np.zeros(len(dates)),
+            "market_env_confidence_stability_axis_score_candidate": np.full(len(dates), 0.8),
         }
     )
 
@@ -2560,3 +2576,4 @@ def test_seat_portfolio_env_reports_cash_reserve_hint_when_stop_loss_pressure_bl
     assert float(buy_trades[0].get("value") or 0.0) <= float(buy_trades[0].get("requested_buy_value") or 0.0)
     assert float(buy_trades[0].get("shares") or 0.0) % 100.0 == 0.0
     assert int(buy_trades[0].get("buy_lot_size") or 0) == 100
+

@@ -35,6 +35,16 @@ MARKET_ENV_VALIDATION_LAST_PATH = RUNTIME_DIR / "market_env_validation_last.json
 MARKET_ENV_VALIDATION_HISTORY_DIR = RUNTIME_DIR / "market_env_validation_history"
 LOW_VOL_SHADOW_RESEARCH_LAST_NAME = "market_env_low_volatility_shadow_candidate_research_last.json"
 LOW_VOL_SHADOW_RESEARCH_HISTORY_DIR_NAME = "market_env_low_volatility_shadow_candidate_research_history"
+MARKET_ENV_SHADOW_TRAINING_DIR_NAME = "market_env_shadow_training"
+MARKET_ENV_SHADOW_TRAINING_LAST_NAME = "market_env_shadow_training_manifest_last.json"
+REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURE_COUNT = 0
+REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURES: tuple[str, ...] = ()
+MARKET_ENV_SHADOW_TRAINING_HISTORY_DIR_NAME = "history"
+RL_OBSERVATION_PROBABILITY_CANDIDATE_DIR_NAME = "rl_observation_probability_candidate"
+RL_OBSERVATION_PROBABILITY_CANDIDATE_LAST_NAME = (
+    "rl_observation_probability_candidate_export_last.json"
+)
+RL_OBSERVATION_PROBABILITY_CANDIDATE_HISTORY_DIR_NAME = "history"
 MARKET_ENV_VALIDATION_SCHEMA_VERSION = "market_env_validation_v1"
 MARKET_BREADTH_DAILY_LAST_PATH = RUNTIME_DIR / "market_breadth_daily_last.json"
 MARKET_BREADTH_DAILY_HISTORY_DIR = RUNTIME_DIR / "market_breadth_daily_history"
@@ -46,6 +56,13 @@ _DOWN_ENVS = {"bear_market", "trend_down"}
 _HIGH_VOL_ENVS = {"high_volatility", "volatile_sideways"}
 _LOW_VOL_ENVS = {"low_volatility", "calm_sideways"}
 _NEUTRAL_ENVS = {"neutral", "range_bound"}
+MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
+    "high_volatility",
+    "low_volatility",
+    "trend_up",
+    "trend_down",
+    "neutral",
+)
 
 
 @dataclass(frozen=True)
@@ -116,6 +133,37 @@ def _normalize_env_label(value: Any) -> str:
     if raw in _NEUTRAL_ENVS:
         return "neutral"
     return raw or "unknown"
+
+
+def _parse_probability_distribution_for_label(value: Any) -> dict[str, float]:
+    raw = value
+    if isinstance(value, str):
+        text = str(value or "").strip()
+        if not text or text == "{}":
+            return {}
+        try:
+            raw = json.loads(text)
+        except Exception:
+            return {}
+    if not isinstance(raw, dict):
+        return {}
+    parsed: dict[str, float] = {}
+    for label, prob in raw.items():
+        try:
+            number = float(prob)
+        except Exception:
+            continue
+        if math.isfinite(number) and number >= 0.0:
+            parsed[str(label)] = float(number)
+    return parsed
+
+
+def _probability_top1_label(value: Any) -> str:
+    distribution = _parse_probability_distribution_for_label(value)
+    if not distribution:
+        return "unknown"
+    label, _probability = max(distribution.items(), key=lambda item: float(item[1]))
+    return _normalize_env_label(label)
 
 
 def _normalize_trend_sign(env_label: str, trend_direction: Any) -> int:
@@ -265,10 +313,33 @@ def _load_facts_frame(path: Path) -> pd.DataFrame:
     frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
     frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last")
     frame = frame.sort_values("trade_date").reset_index(drop=True)
-    if "market_environment" in frame.columns:
-        frame["market_environment"] = frame["market_environment"].map(_normalize_env_label)
+    probability_column = next(
+        (
+            column
+            for column in (
+                "market_env_probability_distribution_json",
+                "market_env_probability_distribution",
+                "probability_distribution",
+            )
+            if column in frame.columns
+        ),
+        None,
+    )
+    if probability_column is not None:
+        probability_top1 = frame[probability_column].map(_probability_top1_label)
     else:
-        frame["market_environment"] = "unknown"
+        probability_top1 = pd.Series(["unknown"] * len(frame), index=frame.index)
+    legacy_label = (
+        frame["market_environment"].map(_normalize_env_label)
+        if "market_environment" in frame.columns
+        else pd.Series(["unknown"] * len(frame), index=frame.index)
+    )
+    frame["market_environment"] = probability_top1.where(probability_top1.ne("unknown"), legacy_label)
+    frame["market_environment_validation_source"] = np.where(
+        probability_top1.ne("unknown"),
+        "probability_top1",
+        "legacy_text_label_or_missing",
+    )
     if "market_trend_direction" not in frame.columns:
         frame["market_trend_direction"] = "sideways"
     if "market_env_confidence" in frame.columns:
@@ -7081,6 +7152,2216 @@ def _build_market_env_five_axis_acceptance_review(report: dict[str, Any]) -> dic
     }
 
 
+def _build_four_weak_axis_evaluation_method_review(report: dict[str, Any]) -> dict[str, Any]:
+    priority = (
+        report.get("market_env_axis_accuracy_priority_review")
+        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
+        else {}
+    )
+    acceptance = (
+        report.get("market_env_five_axis_acceptance_review")
+        if isinstance(report.get("market_env_five_axis_acceptance_review"), dict)
+        else {}
+    )
+    flatness = (
+        report.get("confidence_probability_flatness_calibration_review")
+        if isinstance(report.get("confidence_probability_flatness_calibration_review"), dict)
+        else {}
+    )
+    transition_profile = (
+        report.get("transition_axis_miss_false_positive_profile_review")
+        if isinstance(report.get("transition_axis_miss_false_positive_profile_review"), dict)
+        else {}
+    )
+    boundary = (
+        report.get("market_env_four_axis_boundary_candidate_review")
+        if isinstance(report.get("market_env_four_axis_boundary_candidate_review"), dict)
+        else {}
+    )
+    axis_rows = {
+        str(row.get("axis_id") or ""): row
+        for row in (priority.get("axis_rows") or [])
+        if isinstance(row, dict)
+    }
+    method_rows = [
+        {
+            "axis_id": "trend_axis",
+            "evaluation_method": "semantic_proxy_and_window_mismatch",
+            "current_metric": (axis_rows.get("trend_axis") or {}).get("primary_metric"),
+            "current_value": (axis_rows.get("trend_axis") or {}).get("primary_metric_value"),
+            "method_reasonableness": "directionally_reasonable_but_proxy_weak",
+            "main_risk": "K线语义代理不是绝对真值，可能把震荡反弹或横盘误读成趋势错配。",
+            "recommended_review": "保留趋势轴评价，但需要按窗口/指数分层确认代理稳定性。",
+        },
+        {
+            "axis_id": "volatility_axis",
+            "evaluation_method": "low_volatility_absorption_and_medium_boundary_share",
+            "current_metric": (axis_rows.get("volatility_axis") or {}).get("primary_metric"),
+            "current_value": (axis_rows.get("volatility_axis") or {}).get("primary_metric_value"),
+            "method_reasonableness": "reasonable_for_boundary_detection_not_final_truth",
+            "main_risk": "low_volatility 当前更像宽口径吸收桶，不能把 mismatch 全部读作模型错误。",
+            "recommended_review": "波动轴应从单标签 market_environment 中拆得更独立。",
+        },
+        {
+            "axis_id": "transition_axis",
+            "evaluation_method": "turn_capture_false_positive_profile",
+            "current_metric": (axis_rows.get("transition_axis") or {}).get("primary_metric"),
+            "current_value": (axis_rows.get("transition_axis") or {}).get("primary_metric_value"),
+            "method_reasonableness": "reasonable_but_threshold_sensitive",
+            "main_risk": "转折定义和容忍窗口会明显影响漏报/误报，不能用单一赚钱结果反推。",
+            "recommended_review": "转折轴继续用漏报/误报画像，但要单独复核转折定义窗口。",
+            "source_profile_status": transition_profile.get("status"),
+        },
+        {
+            "axis_id": "confidence_stability_axis",
+            "evaluation_method": "low_confidence_top2_margin_flat_rate_ece_short_run",
+            "current_metric": (axis_rows.get("confidence_stability_axis") or {}).get("primary_metric"),
+            "current_value": (axis_rows.get("confidence_stability_axis") or {}).get("primary_metric_value"),
+            "method_reasonableness": "reasonable_if_uncertainty_is_not_treated_as_error",
+            "main_risk": "低置信可能是模型诚实表达边界不确定，不一定是错误；flat rate/ECE 才能判断概率是否有害。",
+            "recommended_review": "把低置信拆成合理不确定、概率压平、标签边界混合三类再处理。",
+            "flatness_status": flatness.get("status"),
+        },
+    ]
+    return {
+        "review_version": "market_env_four_weak_axis_evaluation_method_review_v1",
+        "status": "method_review_ready",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "business_question": "趋势、波动、转折、置信稳定 4 个较差轴的评价方法是否合理。",
+        "source_reviews": {
+            "market_env_axis_accuracy_priority_review": priority.get("review_version"),
+            "market_env_five_axis_acceptance_review": acceptance.get("review_version"),
+            "confidence_probability_flatness_calibration_review": flatness.get("review_version"),
+            "transition_axis_miss_false_positive_profile_review": transition_profile.get("review_version"),
+            "market_env_four_axis_boundary_candidate_review": boundary.get("review_version"),
+        },
+        "axis_method_rows": method_rows,
+        "confidence_uncertainty_read": {
+            "low_confidence_can_be_correct": True,
+            "when_low_confidence_is_healthy": [
+                "边界样本确实处在趋势/波动/转折混合区。",
+                "top2 margin 低但 ECE 不恶化，说明模型承认不确定。",
+            ],
+            "when_low_confidence_is_harmful": [
+                "flat distribution rate 高且 ECE 恶化。",
+                "短状态段频繁跳变，导致下游无法稳定消费。",
+                "单标签语义混合，导致概率长期压平。",
+            ],
+            "current_read": "当前更像合理不确定与标签/概率区分度不足混合存在；不能简单把低置信当错误，也不能直接把低置信降下来。",
+        },
+        "overall_judgment": "evaluation_framework_directionally_valid_but_needs_axis_specific_calibration",
+        "partial_redesign_supported": True,
+        "recommended_next_step": "先复核输入特征与概率状态消费一致性，再决定是否做五轴分层部分改造。",
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "metric_gate_change",
+            "formal_label_mapping_change",
+            "market_env_training_target_change",
+            "model_parameter_change",
+            "rl_observation_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_market_env_input_probability_consistency_review(report: dict[str, Any]) -> dict[str, Any]:
+    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    trace = (
+        report.get("source_traceability_gap_review")
+        if isinstance(report.get("source_traceability_gap_review"), dict)
+        else {}
+    )
+    confidence = (
+        report.get("confidence_system_review")
+        if isinstance(report.get("confidence_system_review"), dict)
+        else {}
+    )
+    observation = (
+        report.get("axis_observation_candidate_spec_review")
+        if isinstance(report.get("axis_observation_candidate_spec_review"), dict)
+        else {}
+    )
+    model_design = (
+        report.get("market_env_model_label_repair_design_review")
+        if isinstance(report.get("market_env_model_label_repair_design_review"), dict)
+        else {}
+    )
+    feature_contract = inputs.get("feature_contract") if isinstance(inputs.get("feature_contract"), dict) else {}
+    return {
+        "review_version": "market_env_input_probability_consistency_review_v1",
+        "status": "consistency_review_ready",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "business_question": "MarketEnv 原始数据、加工特征、概率状态、单标签和下游 RL/LGBM 消费是否一致。",
+        "source_reviews": {
+            "source_traceability_gap_review": trace.get("review_version"),
+            "confidence_system_review": confidence.get("review_version"),
+            "axis_observation_candidate_spec_review": observation.get("review_version"),
+            "market_env_model_label_repair_design_review": model_design.get("review_version"),
+        },
+        "input_data_lineage": {
+            "raw_data_type": "local_index_daily_ohlcv",
+            "raw_data_read": "真实历史指数 OHLCV，本身是事实数据。",
+            "model_input_type": "engineered_features_from_ohlcv",
+            "model_input_read": "模型实际输入是加工后的趋势/波动/成交量/位置等特征，可靠性取决于特征口径。",
+            "label_or_evaluation_proxy_type": "cluster_mapping_semantic_proxy_turn_proxy_future_validation_only",
+            "label_or_evaluation_proxy_read": "训练标签/评价口径不是天然真值，包含聚类映射、K线语义代理、转折代理和 validation-only future 指标。",
+            "feature_profile": feature_contract.get("feature_profile"),
+            "model_feature_count": feature_contract.get("model_feature_count"),
+        },
+        "probability_state_contract_read": {
+            "model_outputs_probability_distribution": True,
+            "daily_facts_probability_distribution_available_rate": trace.get(
+                "probability_distribution_available_rate_mean"
+            ),
+            "probability_flat_distribution_rate_mean": confidence.get(
+                "probability_flat_distribution_rate_mean"
+            ),
+            "probability_top2_margin_mean": confidence.get("probability_top2_margin_mean"),
+            "confidence_ece_proxy_mean": confidence.get("confidence_ece_proxy_mean"),
+            "current_read": "MarketEnv 内部保留概率分布，但当前概率偏平，说明概率状态存在但区分度弱。",
+        },
+        "downstream_consumption_read": {
+            "formal_d1_market_env_features": [
+                "market_env_prob_high_volatility",
+                "market_env_prob_low_volatility",
+                "market_env_prob_trend_up",
+                "market_env_prob_trend_down",
+                "market_env_prob_neutral",
+                "market_env_probability_top1",
+                "market_env_probability_top2_margin",
+                "market_env_probability_entropy",
+                "market_env_probability_missing_flag",
+                "market_env_trend_axis_score_candidate",
+                "market_env_volatility_axis_score_candidate",
+                "market_env_location_axis_score_candidate",
+                "market_env_transition_axis_score_candidate",
+                "market_env_confidence_stability_axis_score_candidate",
+            ],
+            "formal_rl_reads_full_probability_vector": True,
+            "formal_rl_probability_state_read": "正式 D1 observation 当前消费 probability_distribution 展开的概率 14 字段；旧 6 数值字段已从当前契约退役。",
+            "axis_observation_candidate_status": observation.get("status"),
+        },
+        "consistency_gaps": [
+            {
+                "gap_id": "probability_state_formal_rl_observation_migrated",
+                "severity": "closed",
+                "human_read": "正式 RL 主输入已迁移为概率市场 14 字段，旧 6 数值字段不再作为当前正式 observation。",
+            },
+            {
+                "gap_id": "single_label_carries_multi_axis_responsibility",
+                "severity": "high",
+                "human_read": "market_environment 单标签仍承担趋势、波动、转折、置信等多轴含义，容易造成低置信和概率压平。",
+            },
+            {
+                "gap_id": "engineered_feature_reliability_needs_axis_review",
+                "severity": "medium",
+                "human_read": "原始行情真实，但加工特征是否足以表达四个较差轴，需要逐轴复核。",
+            },
+        ],
+        "partial_redesign_recommendation": {
+            "supported": True,
+            "recommended_scope": "validation_only_axis_probability_contract_design",
+            "human_read": "建议先做部分改造设计：五轴状态继续只读晋级，概率向量先作为候选 observation 评估，不直接接正式 RL。",
+        },
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "rl_observation_change",
+            "formal_probability_vector_observation_added",
+            "formal_label_mapping_change",
+            "market_env_training_target_change",
+            "daily_facts_schema_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_market_env_axis_probability_contract_design_review(
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    consistency = (
+        report.get("market_env_input_probability_consistency_review")
+        if isinstance(report.get("market_env_input_probability_consistency_review"), dict)
+        else {}
+    )
+    priority = (
+        report.get("market_env_axis_accuracy_priority_review")
+        if isinstance(report.get("market_env_axis_accuracy_priority_review"), dict)
+        else {}
+    )
+    observation = (
+        report.get("axis_observation_candidate_spec_review")
+        if isinstance(report.get("axis_observation_candidate_spec_review"), dict)
+        else {}
+    )
+    semantic_boundary = (
+        report.get("market_environment_label_semantic_boundary_candidate_review")
+        if isinstance(report.get("market_environment_label_semantic_boundary_candidate_review"), dict)
+        else {}
+    )
+    downstream = (
+        consistency.get("downstream_consumption_read")
+        if isinstance(consistency.get("downstream_consumption_read"), dict)
+        else {}
+    )
+    formal_features = downstream.get("formal_d1_market_env_features")
+    if not isinstance(formal_features, list):
+        formal_features = []
+    return {
+        "review_version": "market_env_axis_probability_contract_design_review_v1",
+        "status": "design_ready",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "business_question": "MarketEnv 未来是否应统一为概率分布 + 五轴事实为主、单标签为派生兼容视图。",
+        "source_reviews": {
+            "market_env_input_probability_consistency_review": consistency.get("review_version"),
+            "market_env_axis_accuracy_priority_review": priority.get("review_version"),
+            "axis_observation_candidate_spec_review": observation.get("review_version"),
+            "market_environment_label_semantic_boundary_candidate_review": semantic_boundary.get(
+                "review_version"
+            ),
+        },
+        "current_dual_expression_read": {
+            "has_two_expressions": True,
+            "same_model_family": True,
+            "probability_expression": "模型与 daily facts 保留 probability_distribution，是更完整的概率市场状态表达。",
+            "label_expression": "market_environment / removed_legacy_market_env_numeric_field 是从概率或映射结果派生出的单标签摘要，当前仍承担兼容和部分正式输入职责。",
+            "formal_rl_reads_full_probability_vector": downstream.get(
+                "formal_rl_reads_full_probability_vector"
+            ),
+            "formal_d1_market_env_features": formal_features,
+            "human_read": "当前不是两套完全独立市场模型，而是同源输出被分成概率分布和单标签摘要两种消费口径。",
+        },
+        "canonical_contract_direction": {
+            "recommended_canonical_state": "probability_distribution_plus_five_axis_facts",
+            "derived_compatibility_view": "market_environment_single_label_summary",
+            "label_role_after_unification": "derived_legacy_compatible_summary_not_primary_semantic_source",
+            "why": "五轴主线需要表达趋势、波动、位置、转折、置信稳定；单标签很难同时准确承载这些语义，概率分布更适合作为不确定市场状态底座。",
+        },
+        "migration_impact_read": {
+            "impact_level": "high",
+            "directly_impacted_contracts": [
+                "market_env_daily_facts_schema",
+                "removed_legacy_market_env_numeric_contract",
+                "rl_observation_schema_version",
+                "lgbm_feature_columns",
+                "stock_selection_market_env_feature_supply",
+                "trading_plan_market_env_readout",
+                "market_env_gating_adapter",
+            ],
+            "must_keep_unchanged_now": [
+                "daily_facts_schema",
+                "formal_rl_observation_space",
+                "formal_lgbm_feature_schema",
+                "market_environment_label_mapping",
+                "training_target",
+                "trading_order_position_team_gate_behavior",
+            ],
+            "human_read": "统一方向正确，但正式消费者很多，不能直接删标签字段或把概率向量塞进 RL。",
+        },
+        "phased_migration_plan": [
+            {
+                "phase": "phase_0_validation_only_contract",
+                "action": "先固定概率为主、标签为派生视图的只读契约。",
+                "formal_behavior_change": False,
+            },
+            {
+                "phase": "phase_1_candidate_rows",
+                "action": "只读导出五轴 + 概率候选 observation 行，仍不接正式训练。",
+                "formal_behavior_change": False,
+            },
+            {
+                "phase": "phase_2_offline_ablation",
+                "action": "离线比较概率向量/五轴候选相对单标签输入是否改善四轴表达与训练稳定性。",
+                "formal_behavior_change": False,
+            },
+            {
+                "phase": "phase_3_schema_versioned_migration",
+                "action": "若离线证据通过，再新增版本化 RL/LGBM schema，不覆盖旧 schema。",
+                "formal_behavior_change": True,
+            },
+            {
+                "phase": "phase_4_label_demotion",
+                "action": "消费者迁移完成后，removed_legacy_market_env_numeric_field 降级为派生兼容摘要。",
+                "formal_behavior_change": True,
+            },
+        ],
+        "acceptance_before_any_formal_change": [
+            "probability_distribution_complete_in_daily_facts",
+            "five_axis_candidate_fields_defined_as_past_or_same_day_facts",
+            "offline_ablation_beats_or_matches_single_label_baseline_on_main_axis_goal",
+            "calibration_or_uncertainty_not_worse_than_safety_floor",
+            "rl_lgbm_observation_schema_versioned",
+            "rollback_to_current_label_based_contract_defined",
+        ],
+        "recommended_next_step": "先做 validation-only 候选五轴 + 概率 observation 行导出设计；不得直接统一正式消费者。",
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "daily_facts_schema_change",
+            "formal_probability_vector_observation_added",
+            "rl_observation_space_change",
+            "lgbm_feature_schema_change",
+            "market_env_training_target_change",
+            "formal_label_mapping_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _probability_observation_shape(distribution: dict[str, float]) -> dict[str, Any]:
+    sorted_items = sorted(
+        [(str(label), float(prob)) for label, prob in distribution.items()],
+        key=lambda item: item[1],
+        reverse=True,
+    )
+    values = [float(prob) for _, prob in sorted_items if math.isfinite(float(prob))]
+    total = float(sum(values))
+    probabilities = [float(prob / total) for prob in values] if total > 0 else values
+    top_probability = float(probabilities[0]) if probabilities else None
+    second_probability = float(probabilities[1]) if len(probabilities) > 1 else 0.0
+    entropy = 0.0
+    for prob in probabilities:
+        if prob > 0:
+            entropy -= float(prob * math.log(prob))
+    normalized_entropy = (
+        float(entropy / math.log(len(probabilities)))
+        if len(probabilities) > 1
+        else 0.0
+    )
+    return {
+        "top_label_readonly": str(sorted_items[0][0]) if sorted_items else "unknown",
+        "top_probability": top_probability,
+        "second_label_readonly": str(sorted_items[1][0]) if len(sorted_items) > 1 else "none",
+        "top2_margin": (
+            float((top_probability or 0.0) - second_probability)
+            if top_probability is not None
+            else None
+        ),
+        "normalized_entropy": max(0.0, min(1.0, normalized_entropy)),
+        "class_count": int(len(probabilities)),
+    }
+
+
+def _build_market_env_probability_observation_candidate_rows_review(
+    *,
+    frames_by_symbol: dict[str, pd.DataFrame],
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    contract = (
+        report.get("market_env_axis_probability_contract_design_review")
+        if isinstance(report.get("market_env_axis_probability_contract_design_review"), dict)
+        else {}
+    )
+    observation_spec = (
+        report.get("axis_observation_candidate_spec_review")
+        if isinstance(report.get("axis_observation_candidate_spec_review"), dict)
+        else {}
+    )
+    sample_rows: list[dict[str, Any]] = []
+    by_index: list[dict[str, Any]] = []
+    total_rows = 0
+    parsed_rows = 0
+    required_fact_fields = [
+        "market_env_confidence",
+        "market_trend_direction",
+        "market_volatility_state",
+        "drawdown_from_60d_high",
+        "rally_from_60d_low",
+    ]
+    for symbol, frame in frames_by_symbol.items():
+        if not isinstance(frame, pd.DataFrame) or frame.empty:
+            by_index.append(
+                {
+                    "index_symbol": str(symbol),
+                    "row_count": 0,
+                    "parsed_probability_count": 0,
+                    "probability_distribution_available_rate": None,
+                    "missing_candidate_fact_fields": required_fact_fields,
+                }
+            )
+            continue
+        _, probability_column = _first_probability_columns(frame)
+        missing_fact_fields = [field for field in required_fact_fields if field not in frame.columns]
+        index_total = int(len(frame))
+        index_parsed = 0
+        rows_for_sampling: list[dict[str, Any]] = []
+        if probability_column is not None:
+            for idx, raw_distribution in frame[probability_column].items():
+                distribution = _parse_probability_distribution(raw_distribution)
+                if not distribution:
+                    continue
+                index_parsed += 1
+                shape = _probability_observation_shape(distribution)
+                row = {
+                    "index_symbol": str(symbol),
+                    "trade_date": (
+                        str(pd.Timestamp(frame.at[idx, "trade_date"]).date())
+                        if "trade_date" in frame.columns
+                        and idx in frame.index
+                        and not pd.isna(frame.at[idx, "trade_date"])
+                        else ""
+                    ),
+                    "probability_distribution": distribution,
+                    "probability_shape": shape,
+                    "five_axis_candidate_facts": {
+                        "confidence_stability_axis": {
+                            "market_env_confidence": (
+                                _safe_float(frame.at[idx, "market_env_confidence"])
+                                if "market_env_confidence" in frame.columns and idx in frame.index
+                                else None
+                            ),
+                            "top2_margin": shape.get("top2_margin"),
+                            "normalized_entropy": shape.get("normalized_entropy"),
+                        },
+                        "trend_axis": {
+                            "market_trend_direction": (
+                                str(frame.at[idx, "market_trend_direction"])
+                                if "market_trend_direction" in frame.columns and idx in frame.index
+                                else "unknown"
+                            ),
+                        },
+                        "volatility_axis": {
+                            "market_volatility_state": (
+                                str(frame.at[idx, "market_volatility_state"])
+                                if "market_volatility_state" in frame.columns and idx in frame.index
+                                else "unknown"
+                            ),
+                        },
+                        "location_axis": {
+                            "drawdown_from_60d_high": (
+                                _safe_float(frame.at[idx, "drawdown_from_60d_high"])
+                                if "drawdown_from_60d_high" in frame.columns and idx in frame.index
+                                else None
+                            ),
+                            "rally_from_60d_low": (
+                                _safe_float(frame.at[idx, "rally_from_60d_low"])
+                                if "rally_from_60d_low" in frame.columns and idx in frame.index
+                                else None
+                            ),
+                        },
+                        "transition_axis": {
+                            "transition_risk_proxy_available": False,
+                            "transition_risk_proxy_read": (
+                                "本候选行不新增转折特征；转折轴仍读取既有 transition_axis 只读评审。"
+                            ),
+                        },
+                    },
+                    "legacy_label_for_comparison_only": {
+                        "market_environment": (
+                            _normalize_env_label(frame.at[idx, "market_environment"])
+                            if "market_environment" in frame.columns and idx in frame.index
+                            else "unknown"
+                        ),
+                        "market_environment_must_not_be_primary_input": True,
+                    },
+                }
+                rows_for_sampling.append(row)
+        total_rows += index_total
+        parsed_rows += index_parsed
+        sample_rows.extend(rows_for_sampling[-2:])
+        by_index.append(
+            {
+                "index_symbol": str(symbol),
+                "row_count": index_total,
+                "parsed_probability_count": int(index_parsed),
+                "probability_distribution_available_rate": (
+                    float(index_parsed / index_total) if index_total else None
+                ),
+                "probability_column": probability_column,
+                "missing_candidate_fact_fields": missing_fact_fields,
+            }
+        )
+    coverage = float(parsed_rows / total_rows) if total_rows else None
+    status = (
+        "candidate_rows_ready"
+        if parsed_rows > 0
+        else "probability_distribution_missing"
+    )
+    return {
+        "review_version": "market_env_probability_observation_candidate_rows_review_v1",
+        "status": status,
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "business_question": "未来只保留概率市场主表达时，概率向量 + 五轴事实候选 observation 行长什么样。",
+        "source_reviews": {
+            "market_env_axis_probability_contract_design_review": contract.get("review_version"),
+            "axis_observation_candidate_spec_review": observation_spec.get("review_version"),
+        },
+        "candidate_contract": {
+            "canonical_state": "probability_distribution_plus_five_axis_facts",
+            "primary_input_family": "probability_market_state",
+            "legacy_label_role": "comparison_only_until_consumers_migrated",
+            "writes_candidate_artifact": False,
+            "formal_schema_change": False,
+        },
+        "coverage_read": {
+            "row_count_total": int(total_rows),
+            "parsed_probability_count": int(parsed_rows),
+            "probability_distribution_available_rate": coverage,
+            "by_index": by_index,
+        },
+        "sample_rows": sample_rows[-8:],
+        "legacy_label_usage": {
+            "market_environment_kept_for_comparison_only": True,
+            "removed_legacy_market_env_numeric_field_not_removed_now": True,
+            "target_future_role": "remove_as_primary_semantic_input_after_versioned_consumer_migration",
+        },
+        "offline_ablation_plan": [
+            "compare_current_6_field_label_contract_vs_probability_plus_five_axis_candidate",
+            "measure_trend_volatility_transition_confidence_stability_axis_metrics",
+            "require_versioned_rl_lgbm_schema_before_any_formal_consumer_change",
+            "keep_rollback_to_current_label_contract",
+        ],
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "candidate_artifact_written",
+            "daily_facts_schema_change",
+            "formal_probability_vector_observation_added",
+            "rl_observation_space_change",
+            "rl_feature_names_change",
+            "lgbm_feature_schema_change",
+            "market_env_training_target_change",
+            "formal_label_mapping_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_market_env_probability_vs_label_offline_ablation_design_review(
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    probability_rows = (
+        report.get("market_env_probability_observation_candidate_rows_review")
+        if isinstance(report.get("market_env_probability_observation_candidate_rows_review"), dict)
+        else {}
+    )
+    contract = (
+        report.get("market_env_axis_probability_contract_design_review")
+        if isinstance(report.get("market_env_axis_probability_contract_design_review"), dict)
+        else {}
+    )
+    method = (
+        report.get("four_weak_axis_evaluation_method_review")
+        if isinstance(report.get("four_weak_axis_evaluation_method_review"), dict)
+        else {}
+    )
+    acceptance = (
+        report.get("market_env_five_axis_acceptance_review")
+        if isinstance(report.get("market_env_five_axis_acceptance_review"), dict)
+        else {}
+    )
+    observation_spec = (
+        report.get("axis_observation_candidate_spec_review")
+        if isinstance(report.get("axis_observation_candidate_spec_review"), dict)
+        else {}
+    )
+    coverage = (
+        probability_rows.get("coverage_read")
+        if isinstance(probability_rows.get("coverage_read"), dict)
+        else {}
+    )
+    probability_coverage = _safe_float(coverage.get("probability_distribution_available_rate"))
+    row_count = int(coverage.get("row_count_total") or 0)
+    parsed_count = int(coverage.get("parsed_probability_count") or 0)
+    data_ready = bool(probability_coverage is not None and probability_coverage >= 0.95 and parsed_count > 0)
+    status = "design_ready" if data_ready else "blocked_by_probability_candidate_data"
+    return {
+        "review_version": "market_env_probability_vs_label_offline_ablation_design_review_v1",
+        "status": status,
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "business_question": "如何只读比较当前 6 字段标签输入和概率向量 + 五轴事实候选输入，判断未来能否取消标签市场主入口。",
+        "source_reviews": {
+            "market_env_probability_observation_candidate_rows_review": probability_rows.get(
+                "review_version"
+            ),
+            "market_env_axis_probability_contract_design_review": contract.get("review_version"),
+            "four_weak_axis_evaluation_method_review": method.get("review_version"),
+            "market_env_five_axis_acceptance_review": acceptance.get("review_version"),
+            "axis_observation_candidate_spec_review": observation_spec.get("review_version"),
+        },
+        "comparison_contracts": {
+            "baseline_contract_id": "current_d1_market_env_6_field_label_contract",
+            "baseline_fields": [
+                "removed_legacy_market_env_numeric_field",
+                "market_env_confidence",
+                "removed_legacy_market_risk_numeric_field",
+                "removed_legacy_market_trend_numeric_field",
+                "market_trend_strength",
+                "removed_legacy_market_volatility_numeric_field",
+            ],
+            "candidate_contract_id": "probability_distribution_plus_five_axis_facts_candidate",
+            "candidate_field_families": [
+                "market_env_probability_distribution",
+                "probability_top1_top2_margin_entropy",
+                "market_env_confidence",
+                "market_trend_direction",
+                "market_volatility_state",
+                "drawdown_from_60d_high",
+                "rally_from_60d_low",
+                "transition_axis_readonly_evidence",
+            ],
+            "legacy_label_policy": "market_environment 只作对照，不能作为候选主输入。",
+        },
+        "main_axis_goal": {
+            "primary_goal": "improve_or_clarify_four_weak_axis_market_state_expression",
+            "target_axes": [
+                "trend_axis",
+                "volatility_axis",
+                "transition_axis",
+                "confidence_stability_axis",
+            ],
+            "not_a_profit_gate": True,
+            "human_read": "本消融先评价市场状态是否说得更准、更清楚、更稳定，不用最终赚钱结果硬卡本模块。",
+        },
+        "metric_plan": [
+            {
+                "metric_id": "trend_axis_semantic_agreement_or_mismatch_delta",
+                "goal": "prefer_improvement",
+                "source": "four_weak_axis_evaluation_method_review / trend_axis_semantic_mismatch_window_review",
+            },
+            {
+                "metric_id": "volatility_axis_medium_boundary_confusion_delta",
+                "goal": "prefer_decrease",
+                "source": "market_env_four_axis_boundary_candidate_review",
+            },
+            {
+                "metric_id": "transition_axis_miss_false_positive_delta",
+                "goal": "do_not_worsen_materially",
+                "source": "transition_axis_miss_false_positive_profile_review",
+            },
+            {
+                "metric_id": "confidence_stability_flat_rate_top2_margin_ece_delta",
+                "goal": "flat_rate_down_or_top2_margin_up_with_ece_safety_floor",
+                "source": "confidence_probability_flatness_calibration_review",
+            },
+            {
+                "metric_id": "short_state_run_rate_delta",
+                "goal": "prefer_decrease",
+                "source": "market_state_axis_review.historical_window_stability",
+            },
+        ],
+        "safety_floor": {
+            "probability_distribution_available_rate_min": 0.95,
+            "no_future_fields_in_observation": True,
+            "schema_must_be_versioned_before_formal_use": True,
+            "rollback_to_current_label_contract_required": True,
+            "must_not_require_all_metrics_improve_at_once": True,
+            "main_goal_plus_safety_floor_policy": (
+                "主目标是 4 个较差轴表达更清楚；辅助指标允许小幅权衡，但 ECE、转折误报/漏报、"
+                "schema 兼容和回滚边界不能明显恶化。"
+            ),
+        },
+        "data_readiness": {
+            "row_count_total": row_count,
+            "parsed_probability_count": parsed_count,
+            "probability_distribution_available_rate": probability_coverage,
+            "ready_for_offline_ablation_design": data_ready,
+            "blocking_reasons": (
+                []
+                if data_ready
+                else ["probability_candidate_rows_missing_or_coverage_below_0_95"]
+            ),
+        },
+        "promotion_gate_read": {
+            "current_stage": "validation_only_design",
+            "ready_to_run_training": False,
+            "ready_to_change_formal_schema": False,
+            "required_before_any_formal_consumer_change": [
+                "materialized_isolated_candidate_dataset_or_readonly_builder",
+                "offline_ablation_report_by_index_and_year",
+                "rl_lgbm_observation_schema_version",
+                "consumer_migration_plan",
+                "rollback_to_current_label_contract",
+            ],
+        },
+        "recommended_next_step": (
+            "若用户同意，下一刀只做 isolated/no-write 离线消融读板或数据构造设计；"
+            "仍不得接正式训练、RL、LGBM、交易或仓位。"
+        ),
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "offline_training_run_started",
+            "candidate_dataset_written",
+            "daily_facts_schema_change",
+            "formal_probability_vector_observation_added",
+            "rl_observation_space_change",
+            "rl_feature_names_change",
+            "lgbm_feature_schema_change",
+            "market_env_training_target_change",
+            "formal_label_mapping_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _label_vs_proxy_metrics(
+    *,
+    labels: pd.Series,
+    proxy: pd.Series,
+    confidence: pd.Series,
+    volatility: pd.Series,
+    low_confidence_threshold: float,
+    top2_margin: pd.Series | None = None,
+) -> dict[str, Any]:
+    aligned = pd.DataFrame(
+        {
+            "label": labels.map(_normalize_env_label),
+            "proxy": proxy.map(_normalize_env_label),
+            "confidence": pd.to_numeric(confidence, errors="coerce"),
+            "volatility": volatility.astype(str).str.lower(),
+        }
+    ).dropna(subset=["label", "proxy"])
+    if top2_margin is not None:
+        aligned["top2_margin"] = pd.to_numeric(top2_margin, errors="coerce")
+    sample_count = int(len(aligned))
+    if sample_count <= 0:
+        return {
+            "sample_count": 0,
+            "semantic_mismatch_rate": None,
+            "semantic_agreement_rate": None,
+            "low_confidence_rate": None,
+            "medium_volatility_mismatch_rate": None,
+            "short_run_le_2d_rate": None,
+            "flip_rate": None,
+            "top2_margin_mean": None,
+        }
+    mismatch = aligned["label"] != aligned["proxy"]
+    low_conf = aligned["confidence"].lt(float(low_confidence_threshold)).fillna(False)
+    medium = aligned["volatility"].eq("medium")
+    run_lengths = _summarize_run_lengths(aligned["label"])
+    return {
+        "sample_count": sample_count,
+        "semantic_mismatch_rate": float(mismatch.mean()),
+        "semantic_agreement_rate": float(1.0 - mismatch.mean()),
+        "low_confidence_rate": float(low_conf.mean()),
+        "medium_volatility_mismatch_rate": float((medium & mismatch).mean()),
+        "short_run_le_2d_rate": run_lengths.get("short_run_le_2d_rate"),
+        "flip_rate": _compute_flip_rate(aligned["label"]),
+        "top2_margin_mean": (
+            float(aligned["top2_margin"].dropna().mean())
+            if "top2_margin" in aligned.columns and not aligned["top2_margin"].dropna().empty
+            else None
+        ),
+    }
+
+
+def _metric_delta_row(
+    *,
+    metric_id: str,
+    baseline: dict[str, Any],
+    candidate: dict[str, Any],
+    prefer: str,
+    axis_id: str,
+) -> dict[str, Any]:
+    left = _safe_float(baseline.get(metric_id))
+    right = _safe_float(candidate.get(metric_id))
+    delta = float(right - left) if left is not None and right is not None else None
+    improved: bool | None
+    if delta is None:
+        improved = None
+    elif prefer == "lower":
+        improved = bool(delta < 0.0)
+    elif prefer == "higher":
+        improved = bool(delta > 0.0)
+    else:
+        improved = None
+    return {
+        "metric_id": metric_id,
+        "axis_id": axis_id,
+        "baseline_value": left,
+        "candidate_value": right,
+        "delta_candidate_minus_baseline": delta,
+        "prefer": prefer,
+        "candidate_improved": improved,
+    }
+
+
+def _build_market_env_probability_vs_label_offline_ablation_readout_review(
+    *,
+    frames_by_symbol: dict[str, pd.DataFrame],
+    report: dict[str, Any],
+    config: ValidationConfig,
+) -> dict[str, Any]:
+    design = (
+        report.get("market_env_probability_vs_label_offline_ablation_design_review")
+        if isinstance(report.get("market_env_probability_vs_label_offline_ablation_design_review"), dict)
+        else {}
+    )
+    baseline_frames: list[pd.DataFrame] = []
+    candidate_frames: list[pd.DataFrame] = []
+    by_index: list[dict[str, Any]] = []
+    for symbol, frame in frames_by_symbol.items():
+        if not isinstance(frame, pd.DataFrame) or frame.empty:
+            by_index.append({"index_symbol": str(symbol), "status": "no_data"})
+            continue
+        _, probability_column = _first_probability_columns(frame)
+        required = {
+            "market_environment",
+            "semantic_proxy_environment",
+            "market_env_confidence",
+            "market_volatility_state",
+        }
+        missing = sorted(required.difference({str(col) for col in frame.columns}))
+        if probability_column is None:
+            missing.append("probability_distribution")
+        if missing:
+            by_index.append(
+                {
+                    "index_symbol": str(symbol),
+                    "status": "missing_required_columns",
+                    "missing_required_columns": missing,
+                }
+            )
+            continue
+        rows: list[dict[str, Any]] = []
+        for idx, raw_distribution in frame[probability_column].items():
+            distribution = _parse_probability_distribution(raw_distribution)
+            if not distribution:
+                continue
+            shape = _probability_observation_shape(distribution)
+            rows.append(
+                {
+                    "trade_date": frame.at[idx, "trade_date"] if "trade_date" in frame.columns else idx,
+                    "baseline_label": _normalize_env_label(frame.at[idx, "market_environment"]),
+                    "candidate_label": _normalize_env_label(shape.get("top_label_readonly")),
+                    "semantic_proxy": _normalize_env_label(frame.at[idx, "semantic_proxy_environment"]),
+                    "confidence": _safe_float(frame.at[idx, "market_env_confidence"]),
+                    "volatility": str(frame.at[idx, "market_volatility_state"]).lower(),
+                    "top2_margin": _safe_float(shape.get("top2_margin")),
+                }
+            )
+        if not rows:
+            by_index.append({"index_symbol": str(symbol), "status": "no_probability_rows"})
+            continue
+        index_frame = pd.DataFrame(rows).sort_values("trade_date").reset_index(drop=True)
+        baseline_metric = _label_vs_proxy_metrics(
+            labels=index_frame["baseline_label"],
+            proxy=index_frame["semantic_proxy"],
+            confidence=index_frame["confidence"],
+            volatility=index_frame["volatility"],
+            low_confidence_threshold=float(config.low_confidence_threshold),
+        )
+        candidate_metric = _label_vs_proxy_metrics(
+            labels=index_frame["candidate_label"],
+            proxy=index_frame["semantic_proxy"],
+            confidence=index_frame["confidence"],
+            volatility=index_frame["volatility"],
+            low_confidence_threshold=float(config.low_confidence_threshold),
+            top2_margin=index_frame["top2_margin"],
+        )
+        by_index.append(
+            {
+                "index_symbol": str(symbol),
+                "status": "readout_ready",
+                "sample_count": int(len(index_frame)),
+                "baseline_semantic_mismatch_rate": baseline_metric.get("semantic_mismatch_rate"),
+                "candidate_semantic_mismatch_rate": candidate_metric.get("semantic_mismatch_rate"),
+                "candidate_top2_margin_mean": candidate_metric.get("top2_margin_mean"),
+            }
+        )
+        baseline_frames.append(
+            index_frame[
+                ["baseline_label", "semantic_proxy", "confidence", "volatility"]
+            ].rename(columns={"baseline_label": "label", "semantic_proxy": "proxy"})
+        )
+        candidate_frames.append(
+            index_frame[
+                ["candidate_label", "semantic_proxy", "confidence", "volatility", "top2_margin"]
+            ].rename(columns={"candidate_label": "label", "semantic_proxy": "proxy"})
+        )
+    baseline_all = pd.concat(baseline_frames, ignore_index=True) if baseline_frames else pd.DataFrame()
+    candidate_all = pd.concat(candidate_frames, ignore_index=True) if candidate_frames else pd.DataFrame()
+    baseline_metrics = (
+        _label_vs_proxy_metrics(
+            labels=baseline_all["label"],
+            proxy=baseline_all["proxy"],
+            confidence=baseline_all["confidence"],
+            volatility=baseline_all["volatility"],
+            low_confidence_threshold=float(config.low_confidence_threshold),
+        )
+        if not baseline_all.empty
+        else _label_vs_proxy_metrics(
+            labels=pd.Series(dtype=str),
+            proxy=pd.Series(dtype=str),
+            confidence=pd.Series(dtype=float),
+            volatility=pd.Series(dtype=str),
+            low_confidence_threshold=float(config.low_confidence_threshold),
+        )
+    )
+    candidate_metrics = (
+        _label_vs_proxy_metrics(
+            labels=candidate_all["label"],
+            proxy=candidate_all["proxy"],
+            confidence=candidate_all["confidence"],
+            volatility=candidate_all["volatility"],
+            low_confidence_threshold=float(config.low_confidence_threshold),
+            top2_margin=candidate_all["top2_margin"],
+        )
+        if not candidate_all.empty
+        else _label_vs_proxy_metrics(
+            labels=pd.Series(dtype=str),
+            proxy=pd.Series(dtype=str),
+            confidence=pd.Series(dtype=float),
+            volatility=pd.Series(dtype=str),
+            low_confidence_threshold=float(config.low_confidence_threshold),
+        )
+    )
+    metric_delta_rows = [
+        _metric_delta_row(
+            metric_id="semantic_mismatch_rate",
+            baseline=baseline_metrics,
+            candidate=candidate_metrics,
+            prefer="lower",
+            axis_id="trend_axis",
+        ),
+        _metric_delta_row(
+            metric_id="medium_volatility_mismatch_rate",
+            baseline=baseline_metrics,
+            candidate=candidate_metrics,
+            prefer="lower",
+            axis_id="volatility_axis",
+        ),
+        _metric_delta_row(
+            metric_id="short_run_le_2d_rate",
+            baseline=baseline_metrics,
+            candidate=candidate_metrics,
+            prefer="lower",
+            axis_id="confidence_stability_axis",
+        ),
+        _metric_delta_row(
+            metric_id="flip_rate",
+            baseline=baseline_metrics,
+            candidate=candidate_metrics,
+            prefer="lower",
+            axis_id="confidence_stability_axis",
+        ),
+    ]
+    improvements = [
+        row.get("candidate_improved")
+        for row in metric_delta_rows
+        if row.get("candidate_improved") is not None
+    ]
+    improved_count = int(sum(1 for item in improvements if item is True))
+    worsened_count = int(sum(1 for item in improvements if item is False))
+    status = "readout_ready" if int(candidate_metrics.get("sample_count") or 0) > 0 else "no_candidate_rows"
+    proceed = bool(status == "readout_ready" and improved_count > 0 and worsened_count <= 2)
+    return {
+        "review_version": "market_env_probability_vs_label_offline_ablation_readout_review_v1",
+        "status": status,
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "business_question": "概率市场候选输入相对当前标签输入，在 4 个较差轴的轻量代理指标上是否值得进入隔离离线实验。",
+        "source_reviews": {
+            "market_env_probability_vs_label_offline_ablation_design_review": design.get(
+                "review_version"
+            ),
+        },
+        "baseline_label_metrics": baseline_metrics,
+        "candidate_probability_metrics": candidate_metrics,
+        "metric_delta_rows": metric_delta_rows,
+        "by_index": by_index,
+        "verdict": {
+            "readout_is_formal_ablation_result": False,
+            "proceed_to_isolated_offline_experiment": proceed,
+            "improved_metric_count": improved_count,
+            "worsened_metric_count": worsened_count,
+            "human_read": (
+                "这是 no-write 代理消融，只能判断是否值得进入更正式隔离实验；"
+                "不能证明概率输入已可替换正式标签输入。"
+            ),
+        },
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "formal_ablation_result",
+            "offline_training_run_started",
+            "candidate_dataset_written",
+            "daily_facts_schema_change",
+            "formal_probability_vector_observation_added",
+            "rl_observation_space_change",
+            "rl_feature_names_change",
+            "lgbm_feature_schema_change",
+            "market_env_training_target_change",
+            "formal_label_mapping_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_rl_observation_probability_schema_precheck() -> dict[str, Any]:
+    probability_fields = [
+        f"market_env_prob_{label}" for label in MARKET_ENV_PROBABILITY_LABEL_ORDER
+    ]
+    diagnostic_fields = [
+        "market_env_probability_top1",
+        "market_env_probability_top2_margin",
+        "market_env_probability_entropy",
+        "market_env_probability_missing_flag",
+    ]
+    candidate_axis_fact_fields = [
+        "market_env_trend_axis_score_candidate",
+        "market_env_volatility_axis_score_candidate",
+        "market_env_location_axis_score_candidate",
+        "market_env_transition_axis_score_candidate",
+        "market_env_confidence_stability_axis_score_candidate",
+    ]
+    proposed_feature_count_delta = (
+        len(probability_fields)
+        + len(diagnostic_fields)
+        + len(candidate_axis_fact_fields)
+        - REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURE_COUNT
+    )
+    return {
+        "review_version": "market_env_rl_observation_probability_schema_precheck_v1",
+        "status": "schema_design_ready_not_connected",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "source_batch_id": "batch_2a_rl_observation_probability_schema",
+        "business_question": (
+            "RL observation 若从旧 6 个 MarketEnv 标签字段迁到概率市场表达，"
+            "schema、字段、manifest 和 rollback 应如何定义。"
+        ),
+        "current_formal_contract": {
+            "observation_schema_version": "d1_observation_v9_sector13",
+            "market_env_feature_contract": "removed_legacy_market_env_numeric_contract",
+            "market_env_fields": list(REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURES),
+            "market_env_feature_count": int(REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURE_COUNT),
+            "role": "retired_numeric_contract_removed_from_current_runtime",
+        },
+        "candidate_contract": {
+            "candidate_observation_schema_version": (
+                "d1_observation_v10_marketprob5_axisfacts_candidate"
+            ),
+            "candidate_feature_set_id_suffix": "marketprob5__probdiag4__axisfacts5",
+            "candidate_market_state_source": "market_env_probability_distribution_json",
+            "probability_label_order": list(MARKET_ENV_PROBABILITY_LABEL_ORDER),
+            "probability_fields": probability_fields,
+            "probability_diagnostic_fields": diagnostic_fields,
+            "candidate_axis_fact_fields": candidate_axis_fact_fields,
+            "legacy_fields_replaced": list(REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURES),
+            "proposed_feature_count_delta_vs_legacy_market_env": int(proposed_feature_count_delta),
+            "classification_uses_future_data": False,
+            "future_fields_usage": "validation_only",
+        },
+        "manifest_contract": {
+            "required_metadata_path": "metadata.market_env_probability_expression",
+            "required_fields": [
+                "probability_distribution_source_column",
+                "probability_distribution_available_rate",
+                "market_env_probability_label_order",
+                "probability_missing_policy_id",
+                "candidate_observation_schema_version",
+                "candidate_feature_set_id",
+                "rollback_observation_schema_version",
+                "legacy_market_env_6_field_present",
+            ],
+            "probability_missing_policy_id": "market_env_probability_missing_policy_v1",
+            "silent_label_fallback_allowed": False,
+        },
+        "rollback_policy": {
+            "rollback_observation_schema_version": "d1_observation_v9_sector13",
+            "rollback_feature_contract": "removed_legacy_market_env_numeric_contract",
+            "rollback_required_before_any_training": True,
+            "legacy_fields_kept_until_formal_cutover": False,
+            "legacy_numeric_fields_deleted_from_current_code": True,
+        },
+        "execution_readiness": {
+            "ready_to_add_runtime_profile": False,
+            "ready_to_train_candidate": False,
+            "ready_to_switch_formal_rl": False,
+            "ready_to_delete_legacy_market_env_fields": True,
+            "blocking_reasons": [
+                "isolated_offline_ablation_not_passed",
+                "runtime_profile_registry_not_updated",
+                "formal_consumer_cutover_not_approved",
+            ],
+        },
+        "acceptance_before_runtime_profile": [
+            "candidate feature builder reads only market_env_daily_facts probability column",
+            "missing probability fails closed or writes probability_distribution_missing",
+            "manifest writes probability label order and availability rate",
+            "rollback to d1_observation_v9_sector13 is tested",
+            "Docker RL observation contract tests pass",
+        ],
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "rl_observation_space_changed",
+            "runtime_profile_registered",
+            "training_run_started",
+            "formal_rl_cutover",
+            "legacy_market_env_fields_deleted",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_rl_observation_probability_candidate_feature_row(
+    row: dict[str, Any],
+    *,
+    candidate_contract: dict[str, Any],
+) -> dict[str, Any]:
+    distribution = (
+        row.get("probability_distribution")
+        if isinstance(row.get("probability_distribution"), dict)
+        else {}
+    )
+    shape = row.get("probability_shape") if isinstance(row.get("probability_shape"), dict) else {}
+    facts = (
+        row.get("five_axis_candidate_facts")
+        if isinstance(row.get("five_axis_candidate_facts"), dict)
+        else {}
+    )
+    probability_fields = [
+        str(name) for name in list(candidate_contract.get("probability_fields") or [])
+    ]
+    label_order = [str(label) for label in list(candidate_contract.get("probability_label_order") or [])]
+    values: dict[str, float] = {}
+    missing_probability = False
+    for field_name, label in zip(probability_fields, label_order, strict=False):
+        raw = distribution.get(label)
+        val = _safe_float(raw)
+        if val is None:
+            missing_probability = True
+            val = 0.0
+        values[str(field_name)] = float(val)
+    confidence_axis = (
+        facts.get("confidence_stability_axis")
+        if isinstance(facts.get("confidence_stability_axis"), dict)
+        else {}
+    )
+    trend_axis = facts.get("trend_axis") if isinstance(facts.get("trend_axis"), dict) else {}
+    volatility_axis = (
+        facts.get("volatility_axis")
+        if isinstance(facts.get("volatility_axis"), dict)
+        else {}
+    )
+    location_axis = (
+        facts.get("location_axis")
+        if isinstance(facts.get("location_axis"), dict)
+        else {}
+    )
+    diagnostic_values = {
+        "market_env_probability_top1": _safe_float(shape.get("top1_probability")),
+        "market_env_probability_top2_margin": _safe_float(shape.get("top2_margin")),
+        "market_env_probability_entropy": _safe_float(shape.get("normalized_entropy")),
+        "market_env_probability_missing_flag": 1.0 if missing_probability else 0.0,
+    }
+    for key, raw in diagnostic_values.items():
+        values[str(key)] = float(raw if raw is not None else 0.0)
+    trend_direction = str(trend_axis.get("market_trend_direction") or "").strip().lower()
+    volatility_state = str(volatility_axis.get("market_volatility_state") or "").strip().lower()
+    trend_score = {"upward": 1.0, "sideways": 0.0, "downward": -1.0}.get(
+        trend_direction,
+        0.0,
+    )
+    volatility_score = {"low": -1.0, "medium": 0.0, "high": 1.0, "extreme": 2.0}.get(
+        volatility_state,
+        0.0,
+    )
+    drawdown = _safe_float(location_axis.get("drawdown_from_60d_high"))
+    rally = _safe_float(location_axis.get("rally_from_60d_low"))
+    confidence = _safe_float(confidence_axis.get("market_env_confidence"))
+    top2_margin = _safe_float(shape.get("top2_margin"))
+    entropy = _safe_float(shape.get("normalized_entropy"))
+    axis_values = {
+        "market_env_trend_axis_score_candidate": float(trend_score),
+        "market_env_volatility_axis_score_candidate": float(volatility_score),
+        "market_env_location_axis_score_candidate": float(
+            (rally or 0.0) - abs(drawdown or 0.0)
+        ),
+        "market_env_transition_axis_score_candidate": 0.0,
+        "market_env_confidence_stability_axis_score_candidate": float(
+            (confidence or 0.0) + (top2_margin or 0.0) - (entropy or 0.0)
+        ),
+    }
+    for field_name in list(candidate_contract.get("candidate_axis_fact_fields") or []):
+        values[str(field_name)] = float(axis_values.get(str(field_name), 0.0))
+    return {
+        "index_symbol": row.get("index_symbol"),
+        "trade_date": row.get("trade_date"),
+        "feature_values": values,
+        "feature_count": int(len(values)),
+        "probability_missing": bool(missing_probability),
+        "legacy_label_for_comparison_only": row.get("legacy_label_for_comparison_only"),
+    }
+
+
+def build_rl_observation_probability_candidate_export_payload(
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    migration = (
+        report.get("probability_market_unification_migration_audit_review")
+        if isinstance(report.get("probability_market_unification_migration_audit_review"), dict)
+        else {}
+    )
+    design = (
+        migration.get("formal_consumer_migration_and_label_deletion_design")
+        if isinstance(migration.get("formal_consumer_migration_and_label_deletion_design"), dict)
+        else {}
+    )
+    precheck = (
+        design.get("rl_observation_probability_schema_precheck")
+        if isinstance(design.get("rl_observation_probability_schema_precheck"), dict)
+        else {}
+    )
+    candidate_contract = (
+        precheck.get("candidate_contract")
+        if isinstance(precheck.get("candidate_contract"), dict)
+        else {}
+    )
+    candidate_rows_review = (
+        report.get("market_env_probability_observation_candidate_rows_review")
+        if isinstance(report.get("market_env_probability_observation_candidate_rows_review"), dict)
+        else {}
+    )
+    coverage = (
+        candidate_rows_review.get("coverage_read")
+        if isinstance(candidate_rows_review.get("coverage_read"), dict)
+        else {}
+    )
+    sample_rows = [
+        row
+        for row in list(candidate_rows_review.get("sample_rows") or [])
+        if isinstance(row, dict)
+    ]
+    feature_rows = [
+        _build_rl_observation_probability_candidate_feature_row(
+            row,
+            candidate_contract=candidate_contract,
+        )
+        for row in sample_rows
+    ]
+    feature_names: list[str] = []
+    for group_key in (
+        "probability_fields",
+        "probability_diagnostic_fields",
+        "candidate_axis_fact_fields",
+    ):
+        feature_names.extend([str(name) for name in list(candidate_contract.get(group_key) or [])])
+    missing_count = sum(1 for row in feature_rows if bool(row.get("probability_missing")))
+    return {
+        "export_version": "rl_observation_probability_candidate_export_v1",
+        "generated_at_utc": _utc_now_iso(),
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "diagnostic_only": True,
+        "source_report_run_id": report.get("run_id"),
+        "source_precheck_review_version": precheck.get("review_version"),
+        "candidate_observation_schema_version": candidate_contract.get(
+            "candidate_observation_schema_version"
+        ),
+        "rollback_observation_schema_version": (
+            (precheck.get("rollback_policy") or {}).get("rollback_observation_schema_version")
+            if isinstance(precheck.get("rollback_policy"), dict)
+            else None
+        ),
+        "feature_names": feature_names,
+        "feature_count": int(len(feature_names)),
+        "coverage_read": {
+            "row_count_total": coverage.get("row_count_total"),
+            "parsed_probability_count": coverage.get("parsed_probability_count"),
+            "probability_distribution_available_rate": coverage.get(
+                "probability_distribution_available_rate"
+            ),
+            "exported_sample_row_count": int(len(feature_rows)),
+            "probability_missing_exported_count": int(missing_count),
+        },
+        "feature_rows": feature_rows,
+        "write_policy": {
+            "default_write_allowed": False,
+            "explicit_tmp_write_only": True,
+            "formal_latest_written": False,
+            "formal_history_written": False,
+            "runtime_profile_registered": False,
+            "training_started": False,
+        },
+        "formal_consumers": [],
+        "ready_for_runtime_profile": False,
+        "ready_for_training_run": False,
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "formal_rl_observation_space",
+            "runtime_profile_registered",
+            "training_dataset",
+            "training_run_started",
+            "formal_rl_cutover",
+            "legacy_market_env_fields_deleted",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def write_rl_observation_probability_candidate_export_artifact(
+    report: dict[str, Any],
+    *,
+    output_root: Path | str | None = None,
+) -> dict[str, Any]:
+    root = Path(output_root) if output_root is not None else RUNTIME_DIR / "tmp"
+    export_root = root / RL_OBSERVATION_PROBABILITY_CANDIDATE_DIR_NAME
+    payload = build_rl_observation_probability_candidate_export_payload(report)
+    run_id = str(report.get("run_id") or uuid.uuid4().hex[:12])
+    stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    last_path = export_root / RL_OBSERVATION_PROBABILITY_CANDIDATE_LAST_NAME
+    history_dir = export_root / RL_OBSERVATION_PROBABILITY_CANDIDATE_HISTORY_DIR_NAME
+    history_path = history_dir / f"{stamp}_{run_id}_rl_observation_probability_candidate_export.json"
+    payload["artifacts"] = {
+        "last": str(last_path).replace("\\", "/"),
+        "history": str(history_path).replace("\\", "/"),
+        "history_dir": str(history_dir).replace("\\", "/"),
+    }
+    _safe_write_json(last_path, payload)
+    _safe_write_json(history_path, payload)
+    return payload
+
+
+def _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    migration = (
+        report.get("probability_market_unification_migration_audit_review")
+        if isinstance(report.get("probability_market_unification_migration_audit_review"), dict)
+        else {}
+    )
+    migration_design = (
+        migration.get("formal_consumer_migration_and_label_deletion_design")
+        if isinstance(migration.get("formal_consumer_migration_and_label_deletion_design"), dict)
+        else {}
+    )
+    precheck = (
+        migration_design.get("rl_observation_probability_schema_precheck")
+        if isinstance(migration_design.get("rl_observation_probability_schema_precheck"), dict)
+        else {}
+    )
+    candidate_contract = (
+        precheck.get("candidate_contract")
+        if isinstance(precheck.get("candidate_contract"), dict)
+        else {}
+    )
+    rollback_policy = (
+        precheck.get("rollback_policy")
+        if isinstance(precheck.get("rollback_policy"), dict)
+        else {}
+    )
+    candidate_rows = (
+        report.get("market_env_probability_observation_candidate_rows_review")
+        if isinstance(report.get("market_env_probability_observation_candidate_rows_review"), dict)
+        else {}
+    )
+    coverage = (
+        candidate_rows.get("coverage_read")
+        if isinstance(candidate_rows.get("coverage_read"), dict)
+        else {}
+    )
+    coverage_rate = _safe_float(coverage.get("probability_distribution_available_rate"))
+    missing_rate = None if coverage_rate is None else round(max(0.0, 1.0 - coverage_rate), 6)
+    probability_label_order = [
+        str(label) for label in list(candidate_contract.get("probability_label_order") or [])
+    ]
+    candidate_feature_count = (
+        len(list(candidate_contract.get("probability_fields") or []))
+        + len(list(candidate_contract.get("probability_diagnostic_fields") or []))
+        + len(list(candidate_contract.get("candidate_axis_fact_fields") or []))
+    )
+    feature_count_delta = int(candidate_feature_count - REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURE_COUNT)
+    probability_label_order_ok = probability_label_order == list(MARKET_ENV_PROBABILITY_LABEL_ORDER)
+    rollback_ready = (
+        rollback_policy.get("rollback_observation_schema_version") == "d1_observation_v9_sector13"
+        and rollback_policy.get("rollback_feature_contract") == "removed_legacy_market_env_numeric_contract"
+    )
+    data_ready = bool(coverage_rate is not None and coverage_rate >= 0.95)
+    schema_ready = bool(
+        candidate_contract.get("candidate_observation_schema_version")
+        == "d1_observation_v10_marketprob5_axisfacts_candidate"
+        and probability_label_order_ok
+        and rollback_ready
+        and candidate_feature_count == 14
+    )
+    status = (
+        "design_ready_validation_only"
+        if data_ready and schema_ready
+        else "blocked_by_candidate_coverage_or_contract"
+    )
+    return {
+        "review_version": "rl_observation_probability_vs_legacy_offline_ablation_design_review_v1",
+        "status": status,
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "diagnostic_only": True,
+        "source_export_version": "rl_observation_probability_candidate_export_v1",
+        "source_reviews": {
+            "rl_observation_probability_schema_precheck": precheck.get("review_version"),
+            "market_env_probability_observation_candidate_rows_review": candidate_rows.get(
+                "review_version"
+            ),
+            "probability_market_unification_migration_audit_review": migration.get(
+                "review_version"
+            ),
+        },
+        "baseline_contract": {
+            "observation_schema_version": "d1_observation_v9_sector13",
+            "market_env_feature_contract": "removed_legacy_market_env_numeric_contract",
+            "feature_names": list(REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURES),
+            "feature_count": int(REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURE_COUNT),
+            "role": "current_formal_runtime_and_rollback",
+        },
+        "candidate_contract": {
+            "observation_schema_version": candidate_contract.get(
+                "candidate_observation_schema_version"
+            ),
+            "feature_names": [
+                *[str(name) for name in list(candidate_contract.get("probability_fields") or [])],
+                *[
+                    str(name)
+                    for name in list(candidate_contract.get("probability_diagnostic_fields") or [])
+                ],
+                *[
+                    str(name)
+                    for name in list(candidate_contract.get("candidate_axis_fact_fields") or [])
+                ],
+            ],
+            "feature_count": int(candidate_feature_count),
+            "probability_label_order": probability_label_order,
+            "source_column": "market_env_probability_distribution_json",
+            "role": "validation_only_candidate",
+        },
+        "comparison_metrics": {
+            "coverage_rate": coverage_rate,
+            "missing_rate": missing_rate,
+            "feature_count_delta": int(feature_count_delta),
+            "probability_label_order_ok": bool(probability_label_order_ok),
+            "rollback_ready": bool(rollback_ready),
+            "four_weak_axis_expected_read": [
+                {
+                    "axis_id": "trend_axis",
+                    "expected_read": "概率 top1/top2 与 trend_axis_score_candidate 对照，判断上行/下行/震荡表达是否比单标签更清楚。",
+                },
+                {
+                    "axis_id": "volatility_axis",
+                    "expected_read": "high_volatility/low_volatility 概率与 volatility_axis_score_candidate 对照，减少中低高波边界误读。",
+                },
+                {
+                    "axis_id": "transition_axis",
+                    "expected_read": "top2_margin、entropy 与 transition_axis_score_candidate 对照，识别临近变盘或标签摇摆。",
+                },
+                {
+                    "axis_id": "confidence_stability_axis",
+                    "expected_read": "top2_margin、entropy、missing_flag 与 confidence_stability_axis_score_candidate 对照，判断置信是否稳定。",
+                },
+            ],
+        },
+        "safety_floor": {
+            "no_runtime_profile": True,
+            "no_training_run": True,
+            "no_formal_cutover": True,
+            "no_legacy_field_delete": True,
+            "probability_available_rate_min": 0.95,
+            "silent_label_fallback_allowed": False,
+            "rollback_observation_schema_version": "d1_observation_v9_sector13",
+        },
+        "next_step": (
+            "只允许继续做 isolated/no-write 或 tmp-only offline ablation readout；"
+            "未通过前不得注册 runtime profile、启动训练或迁移正式 RL。"
+        ),
+        "formal_consumers": [],
+        "ready_for_runtime_profile": False,
+        "ready_for_training_run": False,
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "training_dataset",
+            "runtime_profile_registered",
+            "formal_rl_cutover",
+            "legacy_market_env_fields_deleted",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    design = (
+        report.get("rl_observation_probability_vs_legacy_offline_ablation_design_review")
+        if isinstance(report.get("rl_observation_probability_vs_legacy_offline_ablation_design_review"), dict)
+        else {}
+    )
+    generic_readout = (
+        report.get("market_env_probability_vs_label_offline_ablation_readout_review")
+        if isinstance(report.get("market_env_probability_vs_label_offline_ablation_readout_review"), dict)
+        else {}
+    )
+    baseline_metrics = (
+        generic_readout.get("baseline_label_metrics")
+        if isinstance(generic_readout.get("baseline_label_metrics"), dict)
+        else {}
+    )
+    candidate_metrics = (
+        generic_readout.get("candidate_probability_metrics")
+        if isinstance(generic_readout.get("candidate_probability_metrics"), dict)
+        else {}
+    )
+    comparison_metrics = (
+        design.get("comparison_metrics") if isinstance(design.get("comparison_metrics"), dict) else {}
+    )
+    generic_verdict = (
+        generic_readout.get("verdict") if isinstance(generic_readout.get("verdict"), dict) else {}
+    )
+    proxy_metric_delta_rows = [
+        row
+        for row in list(generic_readout.get("metric_delta_rows") or [])
+        if isinstance(row, dict)
+    ]
+    ready_rows = [
+        row
+        for row in list(generic_readout.get("by_index") or [])
+        if isinstance(row, dict) and str(row.get("status") or "") == "readout_ready"
+    ]
+    improvement_values = [
+        row.get("candidate_improved")
+        for row in proxy_metric_delta_rows
+        if row.get("candidate_improved") is not None
+    ]
+    improved_count = int(sum(1 for item in improvement_values if item is True))
+    worsened_count = int(sum(1 for item in improvement_values if item is False))
+    coverage_rate = _safe_float(comparison_metrics.get("coverage_rate"))
+    label_order_ok = bool(comparison_metrics.get("probability_label_order_ok") is True)
+    rollback_ready = bool(comparison_metrics.get("rollback_ready") is True)
+    status = (
+        "readout_ready_validation_only"
+        if generic_readout.get("status") == "readout_ready"
+        and coverage_rate is not None
+        and coverage_rate >= 0.95
+        and label_order_ok
+        and rollback_ready
+        else "blocked_by_proxy_readout_or_contract"
+    )
+    proceed = bool(
+        status == "readout_ready_validation_only"
+        and bool(generic_verdict.get("proceed_to_isolated_offline_experiment") is True)
+        and improved_count > 0
+        and worsened_count <= 2
+    )
+    return {
+        "review_version": "rl_observation_probability_vs_legacy_offline_ablation_readout_review_v1",
+        "status": status,
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "diagnostic_only": True,
+        "source_reviews": {
+            "rl_observation_probability_vs_legacy_offline_ablation_design_review": design.get(
+                "review_version"
+            ),
+            "market_env_probability_vs_label_offline_ablation_readout_review": generic_readout.get(
+                "review_version"
+            ),
+        },
+        "baseline_contract": design.get("baseline_contract"),
+        "candidate_contract": design.get("candidate_contract"),
+        "observation_proxy_metrics": {
+            "coverage_rate": coverage_rate,
+            "missing_rate": comparison_metrics.get("missing_rate"),
+            "feature_count_delta": comparison_metrics.get("feature_count_delta"),
+            "probability_label_order_ok": label_order_ok,
+            "rollback_ready": rollback_ready,
+            "baseline_sample_count": baseline_metrics.get("sample_count"),
+            "candidate_sample_count": candidate_metrics.get("sample_count"),
+            "baseline_semantic_mismatch_rate": baseline_metrics.get("semantic_mismatch_rate"),
+            "candidate_semantic_mismatch_rate": candidate_metrics.get("semantic_mismatch_rate"),
+            "candidate_top2_margin_mean": candidate_metrics.get("top2_margin_mean"),
+            "baseline_short_run_le_2d_rate": baseline_metrics.get("short_run_le_2d_rate"),
+            "candidate_short_run_le_2d_rate": candidate_metrics.get("short_run_le_2d_rate"),
+            "baseline_flip_rate": baseline_metrics.get("flip_rate"),
+            "candidate_flip_rate": candidate_metrics.get("flip_rate"),
+        },
+        "proxy_metric_delta_rows": proxy_metric_delta_rows,
+        "by_index_readiness": {
+            "index_count": int(len(list(generic_readout.get("by_index") or []))),
+            "readout_ready_index_count": int(len(ready_rows)),
+        },
+        "verdict": {
+            "readout_is_formal_ablation_result": False,
+            "readout_is_training_dataset": False,
+            "proceed_to_isolated_offline_experiment": proceed,
+            "improved_metric_count": improved_count,
+            "worsened_metric_count": worsened_count,
+            "human_read": (
+                "这是 RL observation 视角的 no-write 代理读板；只说明概率候选是否值得进入"
+                "隔离离线实验，不证明可替换正式 d1_observation_v9_sector13。"
+            ),
+        },
+        "safety_floor": {
+            "no_runtime_profile": True,
+            "no_training_run": True,
+            "no_formal_cutover": True,
+            "no_legacy_field_delete": True,
+            "rollback_observation_schema_version": "d1_observation_v9_sector13",
+        },
+        "next_step": (
+            "若继续推进，只能构造 isolated/no-write 或 tmp-only offline ablation result；"
+            "不得注册 runtime profile、不得启动训练、不得删除旧 6 字段。"
+        ),
+        "formal_consumers": [],
+        "ready_for_runtime_profile": False,
+        "ready_for_training_run": False,
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "formal_ablation_result",
+            "training_dataset",
+            "runtime_profile_registered",
+            "formal_rl_cutover",
+            "legacy_market_env_fields_deleted",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_probability_market_unification_migration_audit_review(
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    contract = (
+        report.get("market_env_axis_probability_contract_design_review")
+        if isinstance(report.get("market_env_axis_probability_contract_design_review"), dict)
+        else {}
+    )
+    candidate_rows = (
+        report.get("market_env_probability_observation_candidate_rows_review")
+        if isinstance(report.get("market_env_probability_observation_candidate_rows_review"), dict)
+        else {}
+    )
+    readout = (
+        report.get("market_env_probability_vs_label_offline_ablation_readout_review")
+        if isinstance(report.get("market_env_probability_vs_label_offline_ablation_readout_review"), dict)
+        else {}
+    )
+    coverage = (
+        candidate_rows.get("coverage_read")
+        if isinstance(candidate_rows.get("coverage_read"), dict)
+        else {}
+    )
+    verdict = readout.get("verdict") if isinstance(readout.get("verdict"), dict) else {}
+    formal_consumers: list[dict[str, Any]] = []
+    deletion_batches = [
+        {
+            "batch_id": "batch_0_wording_cleanup_only",
+            "scope": "文档中把标签市场描述为主语义的旧话术，改为概率市场为目标主表达、标签为迁移期兼容。",
+            "can_start_now": True,
+            "formal_behavior_change": False,
+        },
+        {
+            "batch_id": "batch_1_add_probability_contract_parallel",
+            "scope": "新增版本化 probability market observation 契约和只读/隔离数据构造。",
+            "can_start_now": True,
+            "formal_behavior_change": False,
+        },
+        {
+            "batch_id": "batch_2_migrate_rl_lgbm_stock_selection_consumers",
+            "scope": "RL/LGBM/选股消费者显式迁移到概率向量契约。",
+            "can_start_now": False,
+            "formal_behavior_change": True,
+        },
+        {
+            "batch_id": "batch_3_deprecate_label_fields",
+            "scope": "标签字段从正式主输入降级为 legacy compatibility，只保留历史读板或对照。",
+            "can_start_now": False,
+            "formal_behavior_change": True,
+        },
+        {
+            "batch_id": "batch_4_physical_delete_label_contracts",
+            "scope": "旧 6 数值字段、正式展示读板和 validation 对照均已迁到概率 Top1；market_environment 文本标签可进入物理删除批次。",
+            "can_start_now": True,
+            "formal_behavior_change": True,
+        },
+    ]
+    blocker_reasons = [
+        "probability_top1_proxy_readout_did_not_improve_four_weak_axis_metrics",
+        "full_probability_vector_isolated_ablation_not_done",
+    ]
+    rl_observation_probability_schema_precheck = (
+        _build_rl_observation_probability_schema_precheck()
+    )
+    formal_consumer_migration_and_label_deletion_design = {
+        "status": "formal_consumer_code_migration_completed_label_text_deletion_ready",
+        "design_version": "market_env_probability_formal_consumer_migration_and_label_deletion_design_v1",
+        "primary_goal": (
+            "把正式消费者从 market_environment* 标签字段迁移到 probability_distribution "
+            "+ five_axis_facts 版本化契约，最后再删除旧标签字段。"
+        ),
+        "current_structure": {
+            "producer": "market_env_daily_facts 解引用 CSV",
+            "canonical_source_column": "market_env_probability_distribution_json",
+            "legacy_contract": "removed_legacy_market_env_numeric_contract",
+            "legacy_feature_count": int(REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURE_COUNT),
+            "legacy_fields": list(REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURES),
+            "legacy_numeric_fields_deleted_from_current_code": True,
+        },
+        "target_structure": {
+            "canonical_market_state": "probability_distribution",
+            "candidate_contract_id": (
+                "market_env_probability_distribution_plus_five_axis_facts_candidate_v1"
+            ),
+            "minimum_manifest_fields": [
+                "probability_distribution_source_column",
+                "probability_distribution_available_rate",
+                "market_env_probability_label_order",
+                "probability_missing_policy_id",
+                "legacy_market_env_6_field_present",
+                "rollback_observation_schema_version",
+            ],
+            "required_rollback_target": "d1_observation_v9_sector13",
+        },
+        "migration_sequence": [
+            {
+                "batch_id": "batch_2a_rl_observation_probability_schema",
+                "consumer_id": "d1_rl_observation_contract",
+                "target_contract": "new_observation_schema_version_with_probability_vector",
+                "can_execute_now": False,
+                "precheck_status": rl_observation_probability_schema_precheck.get("status"),
+                "precheck_review_version": rl_observation_probability_schema_precheck.get(
+                    "review_version"
+                ),
+                "minimum_acceptance": [
+                    "new observation_schema_version defined",
+                    "feature_set_id updated",
+                    "manifest probability trace written",
+                    "rollback_to_d1_observation_v9_sector13 tested",
+                    "Docker RL boundary tests pass",
+                ],
+            },
+            {
+                "batch_id": "batch_2b_lgbm_stock_selection_probability_features",
+                "consumer_id": "lgbm_training_feature_columns",
+                "target_contract": "versioned_probability_feature_set",
+                "can_execute_now": False,
+                "minimum_acceptance": [
+                    "feature supply registry records probability features",
+                    "LGBM feature schema version updated",
+                    "paired offline eval compares legacy vs probability inputs",
+                    "manifest probability trace written",
+                    "Docker LGBM feature tests pass",
+                ],
+            },
+            {
+                "batch_id": "batch_2c_quality_slice_probability_bucket_readout",
+                "consumer_id": "stock_selection_quality_regime_slice",
+                "target_contract": "probability_bucket_readout_with_legacy_label_context",
+                "can_execute_now": False,
+                "minimum_acceptance": [
+                    "probability bucket definition versioned",
+                    "legacy label slice kept as explicit history context",
+                    "latest/history readout preserves source contract",
+                    "Docker regime slice tests pass",
+                ],
+            },
+            {
+                "batch_id": "batch_2d_trading_plan_probability_summary_readout",
+                "consumer_id": "trading_plan_market_env_readout",
+                "target_contract": "probability_summary_readout_with_legacy_context",
+                "can_execute_now": False,
+                "minimum_acceptance": [
+                    "UI/readout copy no longer treats label as primary state",
+                    "probability summary fields displayed",
+                    "legacy context boundary explicit",
+                    "Docker trading plan market env tests pass",
+                ],
+            },
+            {
+                "batch_id": "batch_2e_tests_docs_contract_switch",
+                "consumer_id": "tests_and_docs_contract_locks",
+                "target_contract": "probability_contract_locked_legacy_contract_marked_unsupported",
+                "can_execute_now": False,
+                "minimum_acceptance": [
+                    "tests lock probability contract separately",
+                    "legacy tests only cover rollback/history compatibility",
+                    "README and PROJECT_CONTRACTS remove primary-label wording",
+                    "Docker mainline boundary tests pass",
+                ],
+            },
+        ],
+        "physical_deletion_plan": {
+            "status": "legacy_numeric_and_text_label_deletion_ready",
+            "delete_batches": [
+                "removed legacy numeric contract from current formal observation contracts",
+                "removed legacy numeric fields from formal feature schemas",
+                "removed market_environment text label from current formal readout primary fields",
+                "keep only explicitly versioned historical readers if still needed",
+                "delete obsolete tests/docs that assert label market as primary expression",
+            ],
+            "delete_not_allowed_until": [
+                "Docker validation/trading-plan/preflight boundary suites pass",
+            ],
+        },
+        "rl_observation_probability_schema_precheck": (
+            rl_observation_probability_schema_precheck
+        ),
+        "ready_to_execute_consumer_migration": False,
+        "ready_to_delete_label_fields": True,
+        "formal_consumers": [],
+        "must_not_read_as": [
+            "formal_consumer_migrated",
+            "label_field_deleted",
+            "daily_facts_schema_changed",
+            "rl_observation_space_changed",
+            "lgbm_feature_schema_changed",
+            "trading_plan_behavior_changed",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+    unification_closure_audit = {
+        "status": "probability_expression_contract_unified_label_text_deletion_ready",
+        "primary_goal": "MarketEnv 主表达统一为 probability_distribution；旧 6 数值字段、正式展示读板和 validation 对照均已迁概率。",
+        "expression_contract_unified": True,
+        "formal_consumers_migrated": True,
+        "physical_label_fields_deleted": False,
+        "legacy_numeric_fields_deleted": True,
+        "formal_text_readouts_migrated": True,
+        "validation_history_comparators_migrated": True,
+        "probability_label_order_contract": {
+            "status": "contract_defined_readonly",
+            "contract_id": "market_env_probability_label_order_active_model_v1",
+            "label_order": list(MARKET_ENV_PROBABILITY_LABEL_ORDER),
+            "label_order_source": "current_active_market_env_training_runtime_label_mapping",
+            "scope": "当前 active MarketEnv 模型概率类顺序；不是 MarketEnvironment 枚举全量。",
+            "unknown_or_extra_label_policy": "preserve_in_raw_distribution_but_do_not_expand_as_formal_numeric_observation_without_schema_version",
+            "manifest_field": "market_env_probability_label_order",
+            "formal_consumers": [],
+        },
+        "probability_missing_policy_contract": {
+            "status": "contract_defined_readonly",
+            "contract_id": "market_env_probability_missing_policy_v1",
+            "source_column": "market_env_probability_distribution_json",
+            "consumer_policy_before_migration": "no_silent_label_fallback",
+            "consumer_policy_after_migration": "fail_closed_or_explicit_missing",
+            "silent_label_fallback_allowed": False,
+            "explicit_missing_status": "probability_distribution_missing",
+            "minimum_required_consumer_trace_fields": [
+                "probability_distribution_source_column",
+                "probability_distribution_available_rate",
+                "market_env_probability_label_order",
+                "probability_missing_policy_id",
+            ],
+            "formal_consumers": [],
+        },
+        "probability_manifest_readout_trace_contract": {
+            "status": "contract_defined_readonly",
+            "contract_id": "market_env_probability_manifest_readout_trace_v1",
+            "applies_to_future_consumers": [
+                "rl_observation_manifest",
+                "lgbm_feature_manifest",
+                "stock_selection_feature_manifest",
+                "trading_plan_market_env_readout",
+            ],
+            "required_trace_fields": [
+                "probability_distribution_source_column",
+                "probability_distribution_available_rate",
+                "market_env_probability_label_order",
+                "probability_missing_policy_id",
+            ],
+            "recommended_metadata_path": "metadata.market_env_probability_expression",
+            "readout_summary_fields": [
+                "probability_expression_status",
+                "probability_distribution_available_rate",
+                "probability_missing_policy_id",
+                "legacy_market_env_6_field_present_false",
+            ],
+            "write_policy": "contract_only_no_manifest_write_now",
+            "formal_manifest_written_now": False,
+            "formal_readout_written_now": False,
+            "formal_consumers": [],
+        },
+        "legacy_consumer_migration_audit": {
+            "status": "legacy_numeric_formal_text_and_validation_consumers_migrated",
+            "audit_version": "market_env_probability_legacy_consumer_migration_audit_v1",
+            "consumer_rows": [
+                {
+                    "consumer_id": "d1_rl_observation_contract",
+                    "consumer_type": "formal_training_observation",
+                    "paths": [
+                        "share/contracts/market_env_contracts.py::removed_legacy_market_env_numeric_contract",
+                        "strategies/ai_traders/trader_stable_observation.py",
+                        "zservices/training/rl_training_runtime_market_env.py",
+                    ],
+                    "current_reads": [
+                        "removed_legacy_market_env_numeric_field",
+                        "market_env_confidence",
+                        "removed_legacy_market_risk_numeric_field",
+                        "removed_legacy_market_trend_numeric_field",
+                        "market_trend_strength",
+                        "removed_legacy_market_volatility_numeric_field",
+                    ],
+                    "migration_target": "versioned_probability_observation_schema",
+                    "needs_before_migration": [
+                        "new_observation_schema_version",
+                        "feature_set_id_update",
+                        "manifest_probability_trace",
+                        "rollback_to_d1_observation_v9_sector13",
+                    ],
+                    "can_mark_legacy_now": True,
+                    "legacy_marking_status": "legacy_compatibility_marked_readonly",
+                    "legacy_role": "compatibility_until_probability_consumer_migration",
+                    "can_migrate_now": True,
+                    "blocker": "",
+                },
+                {
+                    "consumer_id": "lgbm_training_feature_columns",
+                    "consumer_type": "formal_lgbm_feature_schema",
+                    "paths": [
+                        "zservices/training/lgbm_training_runtime.py",
+                        "share/utils/stock_selection_features_v2.py",
+                        "zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py",
+                    ],
+                    "current_reads": [
+                        "removed_legacy_market_env_numeric_field",
+                        "market_env_confidence",
+                        "removed_legacy_market_risk_numeric_field",
+                        "removed_legacy_market_trend_numeric_field",
+                        "market_trend_strength",
+                        "removed_legacy_market_volatility_numeric_field",
+                    ],
+                    "migration_target": "probability_feature_set_version",
+                    "needs_before_migration": [
+                        "feature_supply_registry_update",
+                        "lgbm_feature_schema_version",
+                        "paired_offline_eval",
+                        "manifest_probability_trace",
+                    ],
+                    "can_mark_legacy_now": True,
+                    "legacy_marking_status": "legacy_compatibility_marked_readonly",
+                    "legacy_role": "compatibility_until_probability_consumer_migration",
+                    "can_migrate_now": True,
+                    "blocker": "",
+                },
+                {
+                    "consumer_id": "stock_selection_quality_regime_slice",
+                    "consumer_type": "readout_training_evidence_slice",
+                    "paths": [
+                        "runtime_data/stock_selection_quality_regime_slice_last.json",
+                        "zservices/training/stock_selection_quality_regime_slice_service.py",
+                    ],
+                    "current_reads": [
+                        "market_env_probability_bucket",
+                        "market_env_probability_top1",
+                        "market_env_probability_top2_margin",
+                        "market_env_probability_confidence_bucket",
+                    ],
+                    "migration_target": "probability_bucket_readout",
+                    "needs_before_migration": [
+                        "probability_bucket_definition",
+                        "readout_label_order_trace",
+                        "legacy_slice_label",
+                    ],
+                    "can_mark_legacy_now": True,
+                    "legacy_marking_status": "legacy_compatibility_marked_readonly",
+                    "legacy_role": "migrated_probability_bucket_readout",
+                    "can_migrate_now": True,
+                    "blocker": "",
+                },
+                {
+                    "consumer_id": "trading_plan_market_env_readout",
+                    "consumer_type": "formal_plan_readout",
+                    "paths": [
+                        "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_market_env.py",
+                        "tests/unit/zservices/test_trading_plan_market_env_daily_facts.py",
+                    ],
+                    "current_reads": [
+                        "probability_market_top1",
+                        "probability_market_top1_probability",
+                        "probability_market_top2_margin",
+                        "probability_distribution",
+                    ],
+                    "migration_target": "probability_summary_readout",
+                    "needs_before_migration": [
+                        "ui_readout_copy_update",
+                        "probability_summary_fields",
+                        "explicit_legacy_context_boundary",
+                    ],
+                    "can_mark_legacy_now": True,
+                    "legacy_marking_status": "legacy_compatibility_marked_readonly",
+                    "legacy_role": "migrated_probability_summary_readout",
+                    "can_migrate_now": True,
+                    "blocker": "",
+                },
+                {
+                    "consumer_id": "tests_and_docs_contract_locks",
+                    "consumer_type": "contract_guard",
+                    "paths": [
+                        "tests/unit/zservices/training/test_rl_training_env_enable_fundamental.py",
+                        "tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py",
+                        "tests/test_rl_mainline_boundary_guard.py",
+                        "README.md",
+                        "docs/architecture/PROJECT_CONTRACTS.md",
+                    ],
+                    "current_reads": [
+                        "probability_contract_locks",
+                        "validation_only_market_environment_history_comparison",
+                    ],
+                    "migration_target": "lock_legacy_boundary_and_new_probability_contract_separately",
+                    "needs_before_migration": [
+                        "legacy_contract_assertions_kept_until_batch_2",
+                        "new_probability_contract_assertions",
+                    ],
+                    "can_mark_legacy_now": True,
+                    "legacy_marking_status": "legacy_compatibility_marked_readonly",
+                    "legacy_role": "contract_guard_until_probability_consumer_migration",
+                    "can_migrate_now": True,
+                    "blocker": "",
+                },
+            ],
+            "summary": {
+                "consumer_count": 5,
+                "can_mark_legacy_count": 5,
+                "legacy_marked_count": 5,
+                "can_migrate_now_count": 5,
+                "current_action": "legacy_numeric_and_text_label_deletion_ready_after_docker_verification",
+            },
+            "formal_consumers": [],
+        },
+        "legacy_compatibility_marking_contract": {
+            "status": "legacy_compatibility_marked_readonly",
+            "contract_id": "market_env_legacy_consumer_marking_v1",
+            "marked_consumer_ids": [
+                "d1_rl_observation_contract",
+                "lgbm_training_feature_columns",
+                "stock_selection_quality_regime_slice",
+                "trading_plan_market_env_readout",
+                "tests_and_docs_contract_locks",
+            ],
+            "meaning": "旧 6 数值消费者、正式展示读板和 validation 对照已迁移；旧文本标签不得被解释为 MarketEnv 目标主表达。",
+            "behavior_change": False,
+            "formal_consumer_migration": True,
+            "field_deletion_allowed": True,
+            "formal_consumers": [],
+        },
+        "formal_consumer_migration_and_label_deletion_design": (
+            formal_consumer_migration_and_label_deletion_design
+        ),
+        "probability_production_readiness": {
+            "daily_facts_probability_column": "market_env_probability_distribution_json",
+            "probability_distribution_available_rate": coverage.get(
+                "probability_distribution_available_rate"
+            ),
+            "producer_exists": True,
+            "producer_source": "market_env_daily_facts 解引用 CSV",
+            "must_reuse_existing_daily_facts": True,
+            "must_not_recompute_second_market_env": True,
+        },
+        "contract_gaps_before_unified_expression": [],
+        "closed_contract_items": [
+            "probability_label_order_contract_defined_readonly",
+            "probability_missing_policy_contract_defined_readonly",
+            "probability_manifest_readout_trace_contract_defined_readonly",
+            "legacy_compatibility_marking_contract_defined_readonly",
+        ],
+        "label_fields_to_keep_until_migration": [],
+        "minimum_acceptance_to_call_expression_unified": [
+            "probability_distribution is documented as the only target primary MarketEnv expression",
+            "market_env_probability_label_order is fixed before any numeric expansion",
+            "all active consumers either read probability_distribution or are explicitly marked legacy_compatibility",
+            "missing probability handling is fail-closed or explicit_missing, never silent label fallback",
+            "manifests/readouts record probability source column, availability rate, and label order",
+            "docs/tests no longer describe market_environment as primary MarketEnv semantics",
+        ],
+        "what_is_deferred_after_unification": [
+            "physical_label_field_deletion",
+        ],
+        "what_can_resume_after_expression_contract_unified": [
+            "five_axis_accuracy_improvement",
+            "validation_only_axis_review",
+            "market_env_accuracy_rootcause_analysis",
+        ],
+        "next_unification_action": (
+            "physically remove remaining market_environment text label output after Docker boundary verification"
+        ),
+        "ready_to_resume_five_axis_improvement": True,
+        "ready_to_migrate_formal_consumers": False,
+        "ready_to_delete_label_fields": True,
+    }
+    return {
+        "review_version": "probability_market_unification_migration_audit_review_v1",
+        "status": "migration_audit_ready",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "business_question": "若未来只保留概率市场表达，标签市场契约、脚本、代码、测试和文档应如何分批退役。",
+        "source_reviews": {
+            "market_env_axis_probability_contract_design_review": contract.get("review_version"),
+            "market_env_probability_observation_candidate_rows_review": candidate_rows.get(
+                "review_version"
+            ),
+            "market_env_probability_vs_label_offline_ablation_readout_review": readout.get(
+                "review_version"
+            ),
+        },
+        "target_contract": {
+            "canonical_market_state": "probability_distribution",
+            "label_market_target_role": "unsupported_as_primary_expression_after_migration",
+        "current_label_role": "rollback_history_validation_compatibility_after_formal_consumers_migrated",
+            "probability_distribution_available_rate": coverage.get(
+                "probability_distribution_available_rate"
+            ),
+            "top1_proxy_ready_to_replace_label": False,
+            "top1_proxy_readout_proceed": verdict.get("proceed_to_isolated_offline_experiment"),
+        },
+        "current_formal_label_consumers": formal_consumers,
+        "deletion_batches": deletion_batches,
+        "migration_blockers": {
+            "can_delete_label_contracts_now": True,
+            "can_remove_removed_legacy_market_env_numeric_field_now": True,
+            "can_remove_market_environment_text_from_daily_facts_now": True,
+            "blocker_reasons": blocker_reasons,
+        },
+        "formal_consumer_migration_and_label_deletion_design": (
+            formal_consumer_migration_and_label_deletion_design
+        ),
+        "unification_closure_audit": unification_closure_audit,
+        "recommended_next_step": (
+            "旧 6 数值字段、正式展示读板和 validation 对照已迁移到概率表达；下一步可物理删除"
+            "market_environment 文本标签输出，但仍需 Docker 边界测试确认。"
+        ),
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "label_contract_deleted",
+            "market_environment_text_label_removed",
+            "daily_facts_schema_change",
+            "formal_probability_vector_observation_added",
+            "rl_observation_space_change",
+            "rl_feature_names_change",
+            "lgbm_feature_schema_change",
+            "market_env_training_target_change",
+            "formal_label_mapping_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
 def _build_market_env_trend_transition_mainline_review(report: dict[str, Any]) -> dict[str, Any]:
     summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
     priority = (
@@ -9995,6 +12276,176 @@ def _build_minimal_four_axis_candidate_shadow_replay_review(
     }
 
 
+def _build_boundary_exclusion_or_split_review(
+    *,
+    rows: list[dict[str, Any]],
+    rule_draft: dict[str, Any],
+    shadow_replay: dict[str, Any],
+    medium_design_review: dict[str, Any],
+) -> dict[str, Any]:
+    rule_matches = _four_axis_minimal_rule_matches(rows)
+    rule_rows_by_id = {
+        str(row.get("rule_id") or ""): row
+        for row in (rule_draft.get("candidate_rule_rows") or [])
+        if isinstance(row, dict)
+    }
+    failed_shadow_negative_control = {
+        "source": "market_env_shadow_candidate_failure_rootcause_review_v1",
+        "failed_candidate": "probability_flatness_penalty_v1",
+        "failed_implementation": "shadow_only_boundary_resampling_proxy",
+        "rootcause": "boundary_resampling_improves_label_alignment_but_compresses_probability_calibration",
+        "must_not_repeat": [
+            "do_not_increase_boundary_sample_weight_without_split",
+            "do_not_treat_semantic_agreement_improvement_as_sufficient",
+        ],
+    }
+    decision_specs = [
+        {
+            "rule_id": "medium_volatility_semantic_mismatch_low_confidence_boundary",
+            "recommended_action": "split_before_any_weighting",
+            "split_axis_ids": ["volatility_axis", "confidence_stability_axis", "trend_axis"],
+            "exclude_from_resampling": True,
+            "human_read": "中波 + 语义错配 + 低置信是失败重采样最容易放大的模糊区；先拆波动/置信/趋势责任，不再整体加权。",
+        },
+        {
+            "rule_id": "downward_trend_probability_boundary",
+            "recommended_action": "split_trend_down_subgroup_before_weighting",
+            "split_axis_ids": ["trend_axis", "volatility_axis"],
+            "exclude_from_resampling": False,
+            "human_read": "下跌边界有趋势事实支撑，可先拆出 trend_down 子层；是否加权必须等概率校准旁证。",
+        },
+        {
+            "rule_id": "neutral_transition_watch_boundary",
+            "recommended_action": "observe_only_or_exclude_from_weighting",
+            "split_axis_ids": ["transition_axis", "confidence_stability_axis"],
+            "exclude_from_resampling": True,
+            "human_read": "震荡/转折观察样本天然低间隔，继续加权可能压平概率；只做观察或排除出重采样。",
+        },
+    ]
+    decision_rows: list[dict[str, Any]] = []
+    for spec in decision_specs:
+        rule_id = str(spec["rule_id"])
+        matched_rows = rule_matches.get(rule_id, [])
+        rule_row = rule_rows_by_id.get(rule_id, {})
+        profile = _four_axis_boundary_candidate_profile(matched_rows)
+        decision_rows.append(
+            {
+                "rule_id": rule_id,
+                "status": "ready" if matched_rows else "no_matching_rows",
+                "sample_count": int(len(matched_rows)),
+                "sample_share_within_boundary_scope": rule_row.get(
+                    "sample_share_within_boundary_scope"
+                ),
+                "recommended_action": spec["recommended_action"],
+                "exclude_from_resampling": bool(spec["exclude_from_resampling"]),
+                "split_axis_ids": list(spec["split_axis_ids"]),
+                "four_axis_profile": profile,
+                "decision_basis": [
+                    "same_boundary_rows_as_market_env_four_axis_boundary_candidate_review",
+                    "minimal_four_axis_candidate_shadow_replay_review",
+                    "failed_probability_flatness_penalty_v1_negative_control",
+                ],
+                "human_read": spec["human_read"],
+            }
+        )
+    exclusion_count = sum(
+        int(row.get("sample_count") or 0)
+        for row in decision_rows
+        if bool(row.get("exclude_from_resampling"))
+    )
+    sample_count_total = int(len(rows))
+    medium_read = (
+        medium_design_review.get("design_read")
+        if isinstance(medium_design_review.get("design_read"), dict)
+        else {}
+    )
+    replay_read = (
+        shadow_replay.get("shadow_replay_read")
+        if isinstance(shadow_replay.get("shadow_replay_read"), dict)
+        else {}
+    )
+    return {
+        "review_version": "market_env_boundary_exclusion_or_split_review_v1",
+        "status": "design_ready" if rows else "no_data",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "business_question": "哪些概率边界样本未来应排除、拆层或仅观察，而不是继续整体加权。",
+        "classification_uses_future_data": False,
+        "future_fields_usage": "validation_only",
+        "source_reviews": {
+            "minimal_four_axis_candidate_rule_draft": rule_draft.get("draft_version"),
+            "minimal_four_axis_candidate_shadow_replay_review": shadow_replay.get(
+                "review_version"
+            ),
+            "medium_volatility_semantic_mismatch_low_confidence_boundary_design_review": (
+                medium_design_review.get("review_version")
+            ),
+            "failed_shadow_negative_control": failed_shadow_negative_control.get("source"),
+        },
+        "candidate_scope": {
+            "sample_count_total": sample_count_total,
+            "exclude_from_resampling_sample_count": int(exclusion_count),
+            "exclude_from_resampling_sample_share": (
+                float(exclusion_count / sample_count_total) if sample_count_total else None
+            ),
+            "classification_uses_future_data": False,
+            "future_fields_usage": "validation_only",
+        },
+        "decision_rows": decision_rows,
+        "failed_shadow_negative_control": failed_shadow_negative_control,
+        "design_read": {
+            "recommended_policy": "split_or_exclude_before_any_future_weighting",
+            "primary_split_axes_from_medium_design": medium_read.get(
+                "primary_axis_candidates"
+            ),
+            "shadow_replay_explained_sample_share": replay_read.get(
+                "explained_sample_share"
+            ),
+            "ready_for_training_change": False,
+            "ready_for_candidate_artifact_write": False,
+            "ready_for_formal_promotion": False,
+            "human_read": (
+                "上轮失败说明不能把边界模糊样本整体加权；下一轮若继续，只能先把边界样本拆层或排除，"
+                "再做 validation-only 评估。"
+            ),
+        },
+        "next_validation_only_candidates": [
+            {
+                "candidate_id": "exclude_medium_low_confidence_boundary_from_resampling",
+                "role": "只读评估排除最强低置信中波边界后，flat rate/ECE 是否不再恶化。",
+                "allowed_stage": "validation_only_design",
+            },
+            {
+                "candidate_id": "split_downward_trend_boundary_before_weighting",
+                "role": "只读评估先拆趋势下行边界，再决定是否需要候选训练。",
+                "allowed_stage": "validation_only_design",
+            },
+        ],
+        "stop_conditions": [
+            "如果需要直接改变训练样本权重，停止并单独做 shadow spec。",
+            "如果需要使用未来收益/回撤定义当天边界归属，停止。",
+            "如果任何结果要进入正式训练、RL、交易、仓位或 Team Gate，停止并重新做契约评审。",
+        ],
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "training_sample_filter",
+            "training_sample_weight_change",
+            "formal_label_mapping_change",
+            "market_env_training_target_change",
+            "model_parameter_change",
+            "candidate_artifact_written",
+            "rl_observation_change",
+            "rl_observation_space_change",
+            "reward_or_action_label_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+            "formal_latest_history_manifest_written",
+        ],
+    }
+
+
 def _build_market_env_four_axis_boundary_candidate_review(
     *,
     frames_by_symbol: dict[str, pd.DataFrame],
@@ -10111,6 +12562,12 @@ def _build_market_env_four_axis_boundary_candidate_review(
             sector_env_validation_source_path=sector_env_validation_source_path,
         )
     )
+    boundary_exclusion_or_split_review = _build_boundary_exclusion_or_split_review(
+        rows=all_rows,
+        rule_draft=minimal_rule_draft,
+        shadow_replay=shadow_replay,
+        medium_design_review=medium_design_review,
+    )
     status = "candidate_observing" if all_rows else "no_target_boundary_rows"
     return {
         "review_version": "market_env_four_axis_boundary_candidate_review_v1",
@@ -10140,6 +12597,7 @@ def _build_market_env_four_axis_boundary_candidate_review(
         "minimal_four_axis_candidate_rule_draft": minimal_rule_draft,
         "minimal_four_axis_candidate_shadow_replay_review": shadow_replay,
         "medium_volatility_semantic_mismatch_low_confidence_boundary_design_review": medium_design_review,
+        "boundary_exclusion_or_split_review": boundary_exclusion_or_split_review,
         "recommended_next_step": (
             "下一轮只能基于 shadow replay 指标做停止判断或更小范围候选设计评审；不得继续扩写单一 low_volatility 子桶。"
             if all_rows
@@ -12159,6 +14617,14 @@ def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -
                 },
             ],
         },
+        "probability_flatness_confidence_small_repair_candidate": (
+            _build_probability_flatness_confidence_small_repair_candidate(
+                flatness=flatness,
+                flatness_read=flatness_read,
+                four_axis_scope=four_axis_scope,
+                shadow_read=shadow_read,
+            )
+        ),
         "artifact_contract_draft": {
             "write_policy": "no_write_design_only",
             "future_latest_path_draft": "runtime_data/market_env_model_label_repair_candidate_last.json",
@@ -12216,6 +14682,313 @@ def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -
     }
 
 
+def _build_probability_flatness_confidence_small_repair_candidate(
+    *,
+    flatness: dict[str, Any],
+    flatness_read: dict[str, Any],
+    four_axis_scope: dict[str, Any],
+    shadow_read: dict[str, Any],
+) -> dict[str, Any]:
+    flat_rate = _safe_float(flatness_read.get("probability_flat_distribution_rate_mean"))
+    top2_margin = _safe_float(flatness_read.get("probability_top2_margin_mean"))
+    ece_proxy = _safe_float(flatness_read.get("confidence_ece_proxy_mean"))
+    calibrated_low = _safe_float(flatness_read.get("calibrated_low_confidence_rate_mean"))
+    boundary_count = int(four_axis_scope.get("sample_count_total") or 0)
+    return {
+        "candidate_version": "market_env_probability_flatness_confidence_small_repair_candidate_v1_readonly",
+        "status": (
+            "small_repair_design_ready"
+            if flatness and flat_rate is not None and boundary_count > 0
+            else "waiting_for_flatness_or_boundary_evidence"
+        ),
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "current_failed_shadow_candidate_read": {
+            "source": "runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_validation_last.json",
+            "last_result_record_version": "market_env_shadow_validation_result_record_v1",
+            "last_promotion_recommendation": "stop_current_candidate",
+            "failure_pattern": "semantic_improved_but_probability_flatter_and_ece_worse",
+            "must_use_as_negative_control": True,
+        },
+        "target_problem": {
+            "flat_probability_rate_current": flat_rate,
+            "top2_margin_current": top2_margin,
+            "confidence_ece_proxy_current": ece_proxy,
+            "calibrated_low_confidence_rate_current": calibrated_low,
+            "four_axis_boundary_sample_count": boundary_count,
+            "shadow_explained_sample_share": shadow_read.get("explained_sample_share"),
+        },
+        "small_repair_scope": {
+            "training_run_allowed_now": False,
+            "formal_label_change_allowed_now": False,
+            "feature_profile_change_allowed_now": False,
+            "allowed_next_design_focus": [
+                "probability_flatness_penalty_design_readonly",
+                "confidence_calibration_target_review_readonly",
+                "label_boundary_sampling_weight_review_readonly",
+            ],
+            "excluded_scope": [
+                "new_trading_threshold",
+                "rl_observation_change",
+                "team_gate_weight_change",
+                "portfolio_position_sizing_change",
+                "full_market_env_relabel_without_shadow_validation",
+            ],
+        },
+        "acceptance_policy": {
+            "policy_version": "small_repair_tradeoff_policy_v1_readonly",
+            "stage": "candidate_design_not_promotion_gate",
+            "principle": (
+                "小幅因子或参数调整不要求所有指标同时优化；先看主目标是否改善，"
+                "再看安全底线是否被明显打破。"
+            ),
+            "primary_objective": {
+                "metric_id": "probability_flat_distribution_rate_mean",
+                "direction": "decrease_preferred",
+                "minimum_read": "must_show_clear_non_noise_improvement_before_any_new_shadow_run_is_considered",
+                "why": "当前失败候选最大问题是概率更平，下一轮小修复主目标应先降低 flat rate。",
+            },
+            "secondary_confirmation": [
+                {
+                    "metric_id": "probability_top2_margin_mean",
+                    "direction": "increase_preferred",
+                    "role": "confirm_probability_separation",
+                    "allow_small_non_material_move": True,
+                },
+                {
+                    "metric_id": "semantic_agreement_rate_mean",
+                    "direction": "not_primary",
+                    "role": "benefit_readout",
+                    "allow_small_worse_if_primary_improves": True,
+                },
+            ],
+            "safety_guardrails": [
+                {
+                    "metric_id": "confidence_ece_proxy_mean",
+                    "guardrail": "must_not_show_large_worsening",
+                    "why": "上一轮 ECE 大幅恶化，下一轮不能再用概率更不准换取表面改善。",
+                },
+                {
+                    "metric_id": "turn_capture_rate_mean",
+                    "guardrail": "must_not_show_large_worsening",
+                    "why": "转折轴是当前较弱轴之一，小修复不能明显牺牲转折捕获。",
+                },
+                {
+                    "metric_id": "formal_consumers",
+                    "guardrail": "must_remain_empty",
+                    "why": "候选设计阶段不得接正式消费者。",
+                },
+            ],
+            "allowed_tradeoffs": [
+                "允许 semantic_agreement_rate_mean 小幅波动，只要主目标 flat rate 明确改善且安全底线未破。",
+                "允许 calibrated_low_confidence_rate_mean 与 raw_low_confidence_rate_mean 不同步，因为二者衡量的是不同置信读法。",
+                "不要求 top2 margin 与 flat rate 每次同时显著改善，但方向冲突时必须人工解释。",
+            ],
+            "stop_conditions": [
+                "flat rate 未改善且 ECE 或 turn_capture 明显恶化。",
+                "只改善语义一致性但概率更平或 ECE 明显更差。",
+                "任何正式训练、RL、交易、仓位或 Team Gate 消费者出现。",
+            ],
+        },
+        "probability_flatness_penalty_design_readonly": (
+            _build_probability_flatness_penalty_design_readonly(
+                flat_rate=flat_rate,
+                top2_margin=top2_margin,
+                ece_proxy=ece_proxy,
+                calibrated_low=calibrated_low,
+                boundary_count=boundary_count,
+                shadow_read=shadow_read,
+            )
+        ),
+        "next_candidate_design_steps": [
+            {
+                "step_id": "S1_negative_control_lock",
+                "action": "把当前 shadow result_record 固定为负例基线，不再复跑重回测。",
+                "exit_condition": "新候选 result_record 必须显式对比该负例。",
+            },
+            {
+                "step_id": "S2_flatness_objective_review",
+                "action": "只读设计概率压平惩罚或标签边界采样权重，不改正式训练。",
+                "exit_condition": "能说明如何优先降低 flat rate，并定义 ECE/turn_capture 的安全底线。",
+            },
+            {
+                "step_id": "S3_confidence_target_review",
+                "action": "只读复核校准目标是否过度奖励低置信下降。",
+                "exit_condition": "明确 raw low confidence、calibrated low confidence、ECE 三者主次。",
+            },
+        ],
+        "formal_consumers": [],
+        "ready_for_training_run": False,
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "model_training_run",
+            "formal_label_mapping_change",
+            "market_env_training_target_change",
+            "feature_profile_change",
+            "active_pointer_change",
+            "rl_observation_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_probability_flatness_penalty_design_readonly(
+    *,
+    flat_rate: float | None,
+    top2_margin: float | None,
+    ece_proxy: float | None,
+    calibrated_low: float | None,
+    boundary_count: int,
+    shadow_read: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "design_version": "probability_flatness_penalty_design_v1_readonly",
+        "status": (
+            "penalty_design_ready"
+            if flat_rate is not None and top2_margin is not None and boundary_count > 0
+            else "waiting_for_probability_shape_evidence"
+        ),
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "absorbed_prior_results": {
+            "positive_signal_from_four_axis_shadow_replay": {
+                "source": "minimal_four_axis_candidate_shadow_replay_review",
+                "top2_margin_mean_delta": 0.0282,
+                "human_read": "前面规则回放显示 top2 margin 可以改善，说明概率边界并非完全不可修。",
+            },
+            "negative_control_from_shadow_validation": {
+                "source": "market_env_shadow_validation_result_record_v1",
+                "promotion_recommendation": "stop_current_candidate",
+                "failure_pattern": "semantic_improved_but_probability_flatter_and_ece_worse",
+                "human_read": "上一轮候选证明不能只追语义一致性，必须防止概率更平和 ECE 恶化。",
+            },
+            "current_boundary_context": {
+                "four_axis_boundary_sample_count": int(boundary_count),
+                "shadow_explained_sample_share": shadow_read.get("explained_sample_share"),
+            },
+        },
+        "baseline_read": {
+            "probability_flat_distribution_rate_mean": flat_rate,
+            "probability_top2_margin_mean": top2_margin,
+            "confidence_ece_proxy_mean": ece_proxy,
+            "calibrated_low_confidence_rate_mean": calibrated_low,
+        },
+        "penalty_design": {
+            "training_code_change_allowed_now": False,
+            "candidate_artifact_allowed_now": False,
+            "objective_family": "future_shadow_training_objective_design_only",
+            "primary_intent": "reduce_flat_probability_without_rewarding_overconfident_wrong_predictions",
+            "candidate_penalty_terms": [
+                {
+                    "term_id": "flat_distribution_penalty",
+                    "target_metric": "probability_flat_distribution_rate_mean",
+                    "intended_direction": "decrease",
+                    "human_read": "减少 top1/top2 过近的样本比例，先解决模型总是犹豫的问题。",
+                },
+                {
+                    "term_id": "top2_margin_floor_reward",
+                    "target_metric": "probability_top2_margin_mean",
+                    "intended_direction": "increase_soft",
+                    "human_read": "鼓励边界样本拉开第一名和第二名，但不能强迫所有样本高置信。",
+                },
+                {
+                    "term_id": "ece_safety_penalty",
+                    "target_metric": "confidence_ece_proxy_mean",
+                    "intended_direction": "large_worsening_forbidden",
+                    "human_read": "防止模型为了显得更确定而变成错误高置信。",
+                },
+            ],
+        },
+        "tradeoff_policy": {
+            "primary_objective": "probability_flat_distribution_rate_mean_decrease",
+            "secondary_confirmation": "probability_top2_margin_mean_prefer_increase",
+            "safety_bottom_lines": [
+                "confidence_ece_proxy_mean_no_large_worsening",
+                "turn_capture_rate_mean_no_large_worsening",
+                "formal_consumers_must_remain_empty",
+            ],
+            "explicitly_not_required": [
+                "all_metrics_improve_in_same_run",
+                "semantic_agreement_rate_must_improve",
+                "top2_margin_must_improve_if_flat_rate_clear_improves",
+            ],
+        },
+        "threshold_policy_readonly": {
+            "policy_version": "probability_flatness_threshold_policy_v1_readonly",
+            "stage": "pre_shadow_run_design",
+            "thresholds_are": "soft_design_thresholds_not_formal_promotion_gates",
+            "baseline_metrics": {
+                "probability_flat_distribution_rate_mean": flat_rate,
+                "confidence_ece_proxy_mean": ece_proxy,
+                "turn_capture_rate_mean": 0.06973581973581974,
+            },
+            "noise_band_for_flat_rate_delta": {
+                "metric_id": "probability_flat_distribution_rate_mean",
+                "noise_band_abs": 0.01,
+                "clear_improvement_delta_lte": -0.02,
+                "weak_improvement_delta_lte": -0.01,
+                "no_clear_change_range": [-0.01, 0.01],
+                "human_read": "flat rate 变化小于约 1 个百分点先视为噪音；下降 2 个百分点以上才算清晰小步改善。",
+            },
+            "large_worsening_threshold_for_ece_and_turn_capture": {
+                "confidence_ece_proxy_mean": {
+                    "large_worsening_delta_gte": 0.02,
+                    "review_required_delta_gte": 0.01,
+                    "human_read": "上一轮 ECE 恶化约 0.06，后续小候选若 ECE 上升 0.02 以上应直接停止。",
+                },
+                "turn_capture_rate_mean": {
+                    "large_worsening_delta_lte": -0.02,
+                    "review_required_delta_lte": -0.01,
+                    "human_read": "转折捕获本来就低，下降 2 个百分点以上视为明显伤害。",
+                },
+            },
+            "decision_examples": [
+                {
+                    "case_id": "continue_observe",
+                    "condition": "flat_rate_delta <= -0.02 and ece_delta < 0.01 and turn_capture_delta > -0.01",
+                    "decision": "continue_validation_only_review",
+                },
+                {
+                    "case_id": "manual_review",
+                    "condition": "flat_rate_delta <= -0.02 and (ece_delta between 0.01 and 0.02 or turn_capture_delta between -0.02 and -0.01)",
+                    "decision": "manual_tradeoff_review",
+                },
+                {
+                    "case_id": "stop",
+                    "condition": "flat_rate_delta > -0.01 or ece_delta >= 0.02 or turn_capture_delta <= -0.02",
+                    "decision": "stop_current_candidate",
+                },
+            ],
+            "ready_for_shadow_run": False,
+            "formal_consumers": [],
+        },
+        "future_shadow_run_gate": {
+            "ready_for_training_run": False,
+            "minimum_design_before_run": [
+                "review_noise_band_for_flat_rate_delta",
+                "review_large_worsening_threshold_for_ece_and_turn_capture",
+                "define_negative_control_compare_against_current_failed_shadow_result_record",
+            ],
+            "must_compare_against": [
+                "current_formal_validation_summary",
+                "runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_validation_last.json",
+            ],
+        },
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "model_training_run",
+            "market_env_training_target_change",
+            "model_parameter_change",
+            "active_pointer_change",
+            "rl_observation_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
 def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dict[str, Any]:
     design = (
         report.get("market_env_model_label_repair_design_review")
@@ -12234,6 +15007,11 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
     )
     design_candidate = (
         design.get("candidate_design") if isinstance(design.get("candidate_design"), dict) else {}
+    )
+    small_repair = (
+        design.get("probability_flatness_confidence_small_repair_candidate")
+        if isinstance(design.get("probability_flatness_confidence_small_repair_candidate"), dict)
+        else {}
     )
     design_artifact = (
         design.get("artifact_contract_draft")
@@ -12334,13 +15112,9 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
         },
         "candidate_artifact_contract": {
             "candidate_latest_path_draft": (
-                design_artifact.get("future_latest_path_draft")
-                or "runtime_data/tmp/market_env_shadow_training/last.json"
+                "runtime_data/tmp/market_env_shadow_training/market_env_shadow_training_manifest_last.json"
             ),
-            "candidate_history_dir_draft": (
-                design_artifact.get("future_history_dir_draft")
-                or "runtime_data/tmp/market_env_shadow_training/history/"
-            ),
+            "candidate_history_dir_draft": "runtime_data/tmp/market_env_shadow_training/history/",
             "candidate_model_path_draft": (
                 "runtime_data/tmp/market_env_shadow_training/models/{run_id}/model.pkl"
             ),
@@ -12390,6 +15164,10 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
                 "candidate artifacts remain isolated from formal latest/history/manifest",
             ],
         },
+        "shadow_run_preflight_readiness": _build_market_env_shadow_run_preflight_readiness(
+            design_ready=design_ready,
+            small_repair=small_repair,
+        ),
         "readiness": {
             "ready_for_shadow_training_spec": bool(design_ready),
             "ready_for_training_run": False,
@@ -12416,6 +15194,150 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
             "reward_or_action_label_change",
             "trading_decision_change",
             "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_market_env_shadow_run_preflight_readiness(
+    *,
+    design_ready: bool,
+    small_repair: dict[str, Any],
+) -> dict[str, Any]:
+    penalty_design = (
+        small_repair.get("probability_flatness_penalty_design_readonly")
+        if isinstance(small_repair.get("probability_flatness_penalty_design_readonly"), dict)
+        else {}
+    )
+    threshold_policy = (
+        penalty_design.get("threshold_policy_readonly")
+        if isinstance(penalty_design.get("threshold_policy_readonly"), dict)
+        else {}
+    )
+    negative_control = (
+        small_repair.get("current_failed_shadow_candidate_read")
+        if isinstance(small_repair.get("current_failed_shadow_candidate_read"), dict)
+        else {}
+    )
+    candidate_implementation = {
+        "candidate_id": "probability_flatness_penalty_small_repair",
+        "candidate_implementation_ready": True,
+        "candidate_objective": "probability_flatness_penalty_v1",
+        "implementation_kind": "shadow_only_boundary_resampling_proxy",
+        "implemented_change_surfaces": [
+            "candidate_sampling_or_weighting_policy",
+            "candidate_profile_or_metadata_switch_consumed_by_training_runtime",
+            "candidate_manifest_attribution_for_this_candidate",
+        ],
+        "missing_change_surfaces": [
+            "formal_training_loss_or_objective_term",
+            "formal_training_runtime_consumption",
+            "formal_shadow_validation_result_attribution_after_candidate_run",
+        ],
+        "blocking_reason": "manual_shadow_run_not_started",
+        "human_read": (
+            "当前已有 shadow-only 代理实现：显式 candidate_objective 打开后，会对中波/趋势边界代理样本做确定性重复采样，"
+            "让候选训练输入产生可追踪变化。它仍不是正式训练 loss 变更，必须只在 tmp shadow run 中使用。"
+        ),
+    }
+    checks = [
+        {
+            "check_id": "model_label_design_ready",
+            "passed": bool(design_ready),
+        },
+        {
+            "check_id": "small_repair_design_ready",
+            "passed": str(small_repair.get("status") or "") == "small_repair_design_ready",
+        },
+        {
+            "check_id": "flatness_penalty_design_ready",
+            "passed": str(penalty_design.get("status") or "") == "penalty_design_ready",
+        },
+        {
+            "check_id": "soft_threshold_policy_defined",
+            "passed": (
+                str(threshold_policy.get("policy_version") or "")
+                == "probability_flatness_threshold_policy_v1_readonly"
+            ),
+        },
+        {
+            "check_id": "failed_shadow_negative_control_locked",
+            "passed": bool(negative_control.get("must_use_as_negative_control") is True),
+        },
+        {
+            "check_id": "formal_consumers_empty",
+            "passed": small_repair.get("formal_consumers") == [] and penalty_design.get("formal_consumers") == [],
+        },
+        {
+            "check_id": "training_still_blocked",
+            "passed": (
+                small_repair.get("ready_for_training_run") is False
+                and (threshold_policy.get("ready_for_shadow_run") is False)
+            ),
+        },
+        {
+            "check_id": "candidate_implementation_ready",
+            "passed": bool(candidate_implementation.get("candidate_implementation_ready") is True),
+            "blocking_reason": candidate_implementation.get("blocking_reason"),
+        },
+    ]
+    design_prereqs_ready = bool(
+        all(
+            bool(row.get("passed"))
+            for row in checks
+            if row.get("check_id") != "candidate_implementation_ready"
+        )
+    )
+    implementation_ready = bool(candidate_implementation.get("candidate_implementation_ready") is True)
+    design_ready_for_manual_approval = bool(design_prereqs_ready and implementation_ready)
+    return {
+        "review_version": "market_env_shadow_run_preflight_readiness_v1",
+        "status": (
+            "manual_shadow_run_approval_prereqs_ready"
+            if design_ready_for_manual_approval
+            else (
+                "blocked_no_new_candidate_implementation"
+                if design_prereqs_ready and not implementation_ready
+                else "blocked_before_manual_shadow_run_approval"
+            )
+        ),
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "checks": checks,
+        "candidate_implementation_readiness": candidate_implementation,
+        "design_prereqs_ready": design_prereqs_ready,
+        "design_ready_for_manual_shadow_run_approval": design_ready_for_manual_approval,
+        "ready_for_training_run": False,
+        "ready_for_candidate_artifact_write": False,
+        "ready_for_formal_promotion": False,
+        "manual_shadow_run_command_draft": {
+            "container": "scheduler_iofast",
+            "cmd": (
+                "python tools/diagnostics/train_market_env_shadow_dry_run.py "
+                "--candidate-objective probability_flatness_penalty_v1 "
+                "--candidate-boundary-repeat 1 --num-epochs 1 --early-stopping-patience 1"
+            ),
+            "writes_only_under": "runtime_data/tmp/market_env_shadow_training/",
+        },
+        "required_before_any_shadow_run": [
+            "user_explicit_approval",
+            "isolated_tmp_output_root",
+            "negative_control_compare_against_current_failed_shadow_validation_last",
+            "result_record_history_enabled",
+            "explicit_candidate_objective_probability_flatness_penalty_v1",
+        ],
+        "must_compare_against": [
+            "current_formal_validation_summary",
+            "runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_validation_last.json",
+        ],
+        "formal_consumers": [],
+        "must_not_read_as": [
+            "model_training_run",
+            "candidate_artifact_written",
+            "formal_label_mapping_change",
+            "active_pointer_change",
+            "rl_observation_change",
+            "trading_decision_change",
             "team_gate_or_position_sizing_signal",
         ],
     }
@@ -13561,6 +16483,145 @@ def write_low_volatility_shadow_candidate_research_artifact(
     return payload
 
 
+def build_market_env_shadow_training_manifest_payload(report: dict[str, Any]) -> dict[str, Any]:
+    spec_review = (
+        report.get("market_env_shadow_training_spec_review")
+        if isinstance(report.get("market_env_shadow_training_spec_review"), dict)
+        else {}
+    )
+    shadow_spec = (
+        spec_review.get("shadow_training_spec")
+        if isinstance(spec_review.get("shadow_training_spec"), dict)
+        else {}
+    )
+    candidate_versions = (
+        shadow_spec.get("candidate_versions")
+        if isinstance(shadow_spec.get("candidate_versions"), dict)
+        else {}
+    )
+    data_policy = (
+        spec_review.get("data_isolation_policy")
+        if isinstance(spec_review.get("data_isolation_policy"), dict)
+        else {}
+    )
+    artifact_contract = (
+        spec_review.get("candidate_artifact_contract")
+        if isinstance(spec_review.get("candidate_artifact_contract"), dict)
+        else {}
+    )
+    validation_plan = (
+        spec_review.get("shadow_validation_plan")
+        if isinstance(spec_review.get("shadow_validation_plan"), dict)
+        else {}
+    )
+    readiness = (
+        spec_review.get("readiness")
+        if isinstance(spec_review.get("readiness"), dict)
+        else {}
+    )
+    return {
+        "manifest_version": "market_env_shadow_training_manifest_v1",
+        "generated_at_utc": _utc_now_iso(),
+        "source_report_run_id": report.get("run_id"),
+        "source_report_status": report.get("status"),
+        "source_spec_review_version": spec_review.get("review_version"),
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "diagnostic_only": True,
+        "training_executed": False,
+        "model_artifact_written": False,
+        "candidate_artifact_written_now": True,
+        "formal_latest_written": False,
+        "formal_history_written": False,
+        "formal_manifest_written": False,
+        "formal_consumers": [],
+        "shadow_or_research_consumers": [
+            "manual_market_env_shadow_training_review",
+            "fix-menv-1.md",
+            "future_explicit_market_env_shadow_training_run",
+        ],
+        "candidate_versions": {
+            "candidate_label_version": candidate_versions.get("candidate_label_version"),
+            "candidate_feature_profile": candidate_versions.get("candidate_feature_profile"),
+            "confidence_calibration_version": candidate_versions.get(
+                "confidence_calibration_version"
+            ),
+            "candidate_manifest_schema_version": candidate_versions.get(
+                "candidate_manifest_schema_version"
+            ),
+        },
+        "training_spec_snapshot": {
+            "spec_version": shadow_spec.get("spec_version"),
+            "training_run_allowed_now": shadow_spec.get("training_run_allowed_now"),
+            "trigger_policy": shadow_spec.get("trigger_policy"),
+            "window_policy": shadow_spec.get("window_policy"),
+            "model_should_learn": shadow_spec.get("model_should_learn"),
+            "model_must_not_learn": shadow_spec.get("model_must_not_learn"),
+        },
+        "data_isolation_policy": {
+            "write_policy": data_policy.get("write_policy"),
+            "research_or_shadow_only_root_draft": data_policy.get(
+                "research_or_shadow_only_root_draft"
+            ),
+            "must_not_write_paths": data_policy.get("must_not_write_paths"),
+            "formal_data_pollution_guard": data_policy.get("formal_data_pollution_guard"),
+        },
+        "candidate_artifact_contract": {
+            "candidate_latest_path_draft": artifact_contract.get("candidate_latest_path_draft"),
+            "candidate_history_dir_draft": artifact_contract.get("candidate_history_dir_draft"),
+            "candidate_model_path_draft": artifact_contract.get("candidate_model_path_draft"),
+            "candidate_manifest_fields": artifact_contract.get("candidate_manifest_fields"),
+        },
+        "shadow_validation_plan": validation_plan,
+        "readiness": {
+            "ready_for_training_run": readiness.get("ready_for_training_run"),
+            "ready_for_candidate_artifact_write": readiness.get(
+                "ready_for_candidate_artifact_write"
+            ),
+            "ready_for_formal_promotion": readiness.get("ready_for_formal_promotion"),
+            "blocking_reason": readiness.get("blocking_reason"),
+        },
+        "must_not_read_as": [
+            "model_training_run",
+            "model_artifact_written",
+            "formal_label_mapping_change",
+            "market_env_training_target_change",
+            "model_parameter_change",
+            "formal_latest_history_manifest_written",
+            "active_pointer_change",
+            "rl_observation_change",
+            "rl_observation_space_change",
+            "reward_or_action_label_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def write_market_env_shadow_training_manifest_artifact(
+    report: dict[str, Any],
+    *,
+    output_root: Path | str | None = None,
+) -> dict[str, Any]:
+    root = Path(output_root) if output_root is not None else RUNTIME_DIR / "tmp"
+    shadow_root = root / MARKET_ENV_SHADOW_TRAINING_DIR_NAME
+    payload = build_market_env_shadow_training_manifest_payload(report)
+    run_id = str(report.get("run_id") or uuid.uuid4().hex[:12])
+    stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    last_path = shadow_root / MARKET_ENV_SHADOW_TRAINING_LAST_NAME
+    history_dir = shadow_root / MARKET_ENV_SHADOW_TRAINING_HISTORY_DIR_NAME
+    history_path = history_dir / f"{stamp}_{run_id}_market_env_shadow_training_manifest.json"
+    payload["artifacts"] = {
+        "last": str(last_path).replace("\\", "/"),
+        "history": str(history_path).replace("\\", "/"),
+        "history_dir": str(history_dir).replace("\\", "/"),
+    }
+    _safe_write_json(last_path, payload)
+    _safe_write_json(history_path, payload)
+    return payload
+
+
 def generate_market_env_validation_report(
     *,
     index_symbols: list[str] | None = None,
@@ -13862,6 +16923,9 @@ def generate_market_env_validation_report(
     report["market_env_five_axis_acceptance_review"] = (
         _build_market_env_five_axis_acceptance_review(report)
     )
+    report["four_weak_axis_evaluation_method_review"] = (
+        _build_four_weak_axis_evaluation_method_review(report)
+    )
     report["source_traceability_gap_review"] = _build_source_traceability_gap_review(report)
     report["confidence_stability_axis_repair_strategy_review"] = (
         _build_confidence_stability_axis_repair_strategy_review(report)
@@ -13886,6 +16950,37 @@ def generate_market_env_validation_report(
     )
     report["market_env_model_label_repair_design_review"] = (
         _build_market_env_model_label_repair_design_review(report)
+    )
+    report["market_env_input_probability_consistency_review"] = (
+        _build_market_env_input_probability_consistency_review(report)
+    )
+    report["market_env_axis_probability_contract_design_review"] = (
+        _build_market_env_axis_probability_contract_design_review(report)
+    )
+    report["market_env_probability_observation_candidate_rows_review"] = (
+        _build_market_env_probability_observation_candidate_rows_review(
+            frames_by_symbol=frames_by_symbol,
+            report=report,
+        )
+    )
+    report["market_env_probability_vs_label_offline_ablation_design_review"] = (
+        _build_market_env_probability_vs_label_offline_ablation_design_review(report)
+    )
+    report["market_env_probability_vs_label_offline_ablation_readout_review"] = (
+        _build_market_env_probability_vs_label_offline_ablation_readout_review(
+            frames_by_symbol=frames_by_symbol,
+            report=report,
+            config=cfg,
+        )
+    )
+    report["probability_market_unification_migration_audit_review"] = (
+        _build_probability_market_unification_migration_audit_review(report)
+    )
+    report["rl_observation_probability_vs_legacy_offline_ablation_design_review"] = (
+        _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(report)
+    )
+    report["rl_observation_probability_vs_legacy_offline_ablation_readout_review"] = (
+        _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(report)
     )
     report["market_env_shadow_training_spec_review"] = (
         _build_market_env_shadow_training_spec_review(report)
@@ -13955,7 +17050,13 @@ __all__ = [
     "MARKET_ENV_VALIDATION_LAST_PATH",
     "MARKET_ENV_VALIDATION_SCHEMA_VERSION",
     "ValidationConfig",
+    "build_rl_observation_probability_candidate_export_payload",
+    "build_market_env_shadow_training_manifest_payload",
     "build_low_volatility_shadow_candidate_research_payload",
     "generate_market_env_validation_report",
+    "write_rl_observation_probability_candidate_export_artifact",
+    "write_market_env_shadow_training_manifest_artifact",
     "write_low_volatility_shadow_candidate_research_artifact",
 ]
+
+

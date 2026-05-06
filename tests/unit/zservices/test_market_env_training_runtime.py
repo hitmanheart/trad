@@ -72,7 +72,7 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     facts_csv = tmp_path / str(symbol_payload.get("path") or "")
     assert facts_csv.exists()
     facts_df = pd.read_csv(facts_csv)
-    assert "market_environment" in facts_df.columns
+    assert "market_environment" not in facts_df.columns
     assert "market_risk_level" in facts_df.columns
     assert "market_trend_direction" in facts_df.columns
     assert "market_volatility_state" in facts_df.columns
@@ -84,6 +84,415 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     }
     first_probability = json.loads(str(facts_df["market_env_probability_distribution_json"].dropna().iloc[0]))
     assert isinstance(first_probability, dict)
+
+
+def test_market_env_shadow_training_dry_run_writes_tmp_only(tmp_path: Path, monkeypatch) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
+    assert src.exists(), f"missing local SSOT sample: {src}"
+
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env.training_runtime import run_market_env_shadow_training_dry_run
+
+    res = run_market_env_shadow_training_dry_run(
+        window_days=180,
+        index_universe=["000300.SH"],
+        output_root=Path("runtime_data") / "tmp" / "market_env_shadow_training",
+        trigger_source="pytest_shadow",
+        extra_metadata={"num_epochs": 1, "early_stopping_patience": 1},
+    )
+
+    assert res["success"] is True
+    assert res["formal_latest_written"] is False
+    assert res["formal_history_written"] is False
+    assert res["active_pointer_updated"] is False
+    assert res["daily_facts_written"] is False
+    model_path = Path(str(res["model_path"] or ""))
+    assert model_path.exists()
+    assert str(model_path).replace("\\", "/").startswith(
+        "runtime_data/tmp/market_env_shadow_training/models/"
+    )
+
+    manifest_path = Path(str(res["manifest_path"] or ""))
+    assert manifest_path.exists()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["status"] == "completed"
+    assert manifest["shadow_training_mode"] == "dry_run_isolated"
+    assert manifest["training_executed"] is True
+    assert manifest["model_artifact_written"] is True
+    assert manifest["formal_latest_written"] is False
+    assert manifest["formal_history_written"] is False
+    assert manifest["active_pointer_updated"] is False
+    assert manifest["formal_consumers"] == []
+
+
+def test_market_env_shadow_training_dry_run_candidate_resampling_proxy(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
+    assert src.exists(), f"missing local SSOT sample: {src}"
+
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env.training_runtime import run_market_env_shadow_training_dry_run
+
+    res = run_market_env_shadow_training_dry_run(
+        window_days=240,
+        index_universe=["000300.SH"],
+        output_root=Path("runtime_data") / "tmp" / "market_env_shadow_training",
+        trigger_source="pytest_shadow_candidate",
+        extra_metadata={
+            "num_epochs": 1,
+            "early_stopping_patience": 1,
+            "candidate_objective": "probability_flatness_penalty_v1",
+            "candidate_boundary_repeat": 1,
+        },
+    )
+
+    assert res["success"] is True
+    assert res["formal_latest_written"] is False
+    assert res["formal_history_written"] is False
+    assert res["active_pointer_updated"] is False
+    assert res["daily_facts_written"] is False
+
+    manifest_path = Path(str(res["manifest_path"] or ""))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    impl = (manifest.get("metadata") or {}).get("candidate_implementation_readiness") or {}
+    assert impl.get("candidate_objective") == "probability_flatness_penalty_v1"
+    assert impl.get("implementation_kind") == "shadow_only_boundary_resampling_proxy"
+    assert impl.get("candidate_implementation_ready") is True
+    proxy = impl.get("resampling_proxy") or {}
+    assert proxy.get("status") == "applied"
+    assert int(proxy.get("resampled_sample_count") or 0) > int(
+        proxy.get("original_sample_count") or 0
+    )
+    assert int(manifest.get("training_sample_count") or 0) == int(
+        proxy.get("resampled_sample_count") or 0
+    )
+    assert manifest.get("formal_consumers") == []
+    assert "runtime_data/market_env_training_history.json" in (
+        manifest.get("must_not_write_paths") or []
+    )
+    assert "active_pointer_change" in (manifest.get("must_not_read_as") or [])
+    assert not (tmp_path / "runtime_data" / "market_env_training_history.json").exists()
+    assert not (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").exists()
+    assert not (tmp_path / "models" / "registry" / "versions.json").exists()
+
+
+def test_market_env_shadow_training_readout_compares_active_context(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    model_path = tmp_path / "runtime_data" / "tmp" / "market_env_shadow_training" / "models" / "demo" / "model.pkl"
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    model_path.write_bytes(b"demo")
+    manifest_path = tmp_path / "runtime_data" / "tmp" / "market_env_shadow_training" / "market_env_shadow_training_manifest_last.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "job_id": "shadow_demo",
+                "model_version_id": "shadow_v1",
+                "model_path": str(model_path.relative_to(tmp_path)).replace("\\", "/"),
+                "training_executed": True,
+                "formal_latest_written": False,
+                "formal_history_written": False,
+                "active_pointer_updated": False,
+                "training_sample_count": 123,
+                "label_mapping": {
+                    "0": "high_volatility",
+                    "1": "low_volatility",
+                    "2": "trend_up",
+                    "3": "trend_down",
+                    "4": "neutral",
+                },
+                "metadata": {
+                    "model_feature_contract": {
+                        "profile": "index_core_v5",
+                        "feature_count": len(MARKET_ENV_MODEL_FEATURE_NAMES),
+                    },
+                    "shadow_training_contract": {
+                        "model_feature_profile": "index_core_v5",
+                    },
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    import zservices.market_env.training_runtime as runtime
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
+        lambda: {
+            "status": "ready",
+            "model_version_id": "formal_v1",
+            "model_path": "models/registry/models/formal_v1.pkl",
+            "model_feature_profile": "index_core_v5",
+            "model_feature_count": len(MARKET_ENV_MODEL_FEATURE_NAMES),
+            "source": "pytest",
+        },
+    )
+
+    out = runtime.build_market_env_shadow_training_readout(manifest_path=manifest_path)
+
+    assert out.get("readout_version") == "market_env_shadow_training_readout_v1"
+    assert out.get("status") == "ready_for_shadow_validation"
+    assert out.get("ready_for_shadow_validation") is True
+    compare = out.get("compare_read") or {}
+    assert compare.get("same_feature_profile") is True
+    assert compare.get("same_feature_count") is True
+    assert compare.get("formal_side_effects_absent") is True
+    assert out.get("formal_consumers") == []
+    assert "active_pointer_change" in (out.get("must_not_read_as") or [])
+
+
+def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_write(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    import zservices.market_env.training_runtime as runtime
+
+    model_path = tmp_path / "runtime_data" / "tmp" / "market_env_shadow_training" / "models" / "demo" / "model.pkl"
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    model_path.write_bytes(b"demo")
+
+    monkeypatch.setattr(
+        runtime,
+        "build_market_env_shadow_training_readout",
+        lambda *, manifest_path: {
+            "status": "ready_for_shadow_validation",
+            "ready_for_shadow_validation": True,
+            "manifest_path": str(
+                Path("runtime_data")
+                / "tmp"
+                / "market_env_shadow_training"
+                / "market_env_shadow_training_manifest_last.json"
+            ),
+            "shadow_model": {
+                "model_version_id": "shadow_v1",
+                "model_path": str(model_path.relative_to(tmp_path)).replace("\\", "/"),
+                "feature_profile": "index_core_v5",
+                "feature_count": len(MARKET_ENV_MODEL_FEATURE_NAMES),
+            },
+            "formal_consumers": [],
+        },
+    )
+    manifest_last = (
+        tmp_path
+        / "runtime_data"
+        / "tmp"
+        / "market_env_shadow_training"
+        / "market_env_shadow_training_manifest_last.json"
+    )
+    manifest_last.parent.mkdir(parents=True, exist_ok=True)
+    manifest_last.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "candidate_implementation_readiness": {
+                        "candidate_objective": "probability_flatness_penalty_v1",
+                        "candidate_implementation_ready": True,
+                        "implementation_kind": "shadow_only_boundary_resampling_proxy",
+                        "resampling_proxy": {
+                            "status": "applied",
+                            "original_sample_count": 100,
+                            "resampled_sample_count": 125,
+                            "emphasized_sample_count": 25,
+                            "selection_policy": (
+                                "medium_volatility_quantile_band_and_near_zero_20d_return_boundary"
+                            ),
+                        },
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        runtime,
+        "_load_index_daily_csv",
+        lambda symbol: pd.DataFrame(
+            {
+                "date": pd.to_datetime(["2026-01-01", "2026-01-02"]),
+                "open": [100.0, 101.0],
+                "high": [101.0, 102.0],
+                "low": [99.0, 100.0],
+                "close": [100.5, 101.5],
+                "volume": [1_000_000, 1_100_000],
+            }
+        ),
+    )
+
+    class _DummyMarketEnvJudgeService:
+        def __init__(self, config):  # noqa: ANN001
+            self.config = config
+
+        def load_model(self, model_path_arg, *, version):  # noqa: ANN001
+            assert str(model_path_arg).endswith("model.pkl")
+            assert str(version) == "shadow_v1"
+            return True
+
+    monkeypatch.setattr(
+        "zservices.market_env.market_env_judge_service.MarketEnvJudgeService",
+        _DummyMarketEnvJudgeService,
+    )
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.build_market_env_daily_facts_frame",
+        lambda **kwargs: pd.DataFrame(
+            {
+                "trade_date": ["2026-01-01", "2026-01-02"],
+                "market_environment": ["neutral", "trend_down"],
+                "confidence_score": [0.55, 0.62],
+            }
+        ),
+    )
+
+    captured_calls: list[dict[str, object]] = []
+
+    def _fake_generate_market_env_validation_report(*, index_symbols, write, pointer_path=None):
+        captured_calls.append(
+            {
+                "index_symbols": list(index_symbols or []),
+                "write": write,
+                "pointer_path": str(pointer_path).replace("\\", "/") if pointer_path else None,
+            }
+        )
+        is_shadow = pointer_path is not None
+        return {
+            "summary": {
+                "semantic_agreement_rate_mean": 0.82 if is_shadow else 0.8,
+                "turn_capture_rate_mean": 0.7 if is_shadow else 0.72,
+                "low_confidence_rate_mean": 0.4 if is_shadow else 0.45,
+                "calibrated_low_confidence_rate_mean": 0.35 if is_shadow else 0.38,
+                "confidence_ece_proxy_mean": 0.12 if is_shadow else 0.13,
+            },
+            "confidence_system_review": {
+                "lt_validation_threshold_rate_mean": 0.4 if is_shadow else 0.45,
+                "calibrated_low_confidence_rate_mean": 0.35 if is_shadow else 0.38,
+                "confidence_ece_proxy_mean": 0.12 if is_shadow else 0.13,
+                "probability_top2_margin_mean": 0.2 if is_shadow else 0.18,
+                "probability_normalized_entropy_mean": 0.8 if is_shadow else 0.82,
+                "probability_flat_distribution_rate_mean": 0.55 if is_shadow else 0.58,
+                "driver_counts": {"mixed_or_weak_separation": 1},
+                "probability_compression_driver_counts": {"model_predict_proba_dominates_low_confidence": 1},
+                "by_index": [
+                    {
+                        "index_symbol": "000300.SH",
+                        "lt_validation_threshold_rate": 0.4 if is_shadow else 0.45,
+                        "calibrated_low_confidence_rate": 0.35 if is_shadow else 0.38,
+                        "ece_proxy": 0.12 if is_shadow else 0.13,
+                        "probability_top2_margin_mean": 0.2 if is_shadow else 0.18,
+                        "probability_normalized_entropy_mean": 0.8 if is_shadow else 0.82,
+                        "probability_flat_distribution_rate": 0.55 if is_shadow else 0.58,
+                        "main_driver": "mixed_or_weak_separation",
+                        "probability_compression_driver": "model_predict_proba_dominates_low_confidence",
+                    }
+                ],
+            },
+        }
+
+    monkeypatch.setattr(
+        "zservices.market_env.validation_report_service.generate_market_env_validation_report",
+        _fake_generate_market_env_validation_report,
+    )
+
+    out = runtime.build_market_env_shadow_validation_report(
+        manifest_path="runtime_data/tmp/market_env_shadow_training/market_env_shadow_training_manifest_last.json",
+        output_root=Path("runtime_data") / "tmp" / "market_env_shadow_training" / "validation",
+        index_symbols=["000300.SH"],
+        lookback_days=30,
+    )
+
+    assert out.get("validation_version") == "market_env_shadow_validation_no_write_v1"
+    assert out.get("status") == "shadow_validation_no_write_ready"
+    assert out.get("formal_latest_written") is False
+    assert out.get("formal_history_written") is False
+    assert out.get("active_pointer_updated") is False
+    assert out.get("formal_consumers") == []
+    assert out.get("ready_for_formal_promotion") is False
+    assert "active_pointer_change" in (out.get("must_not_read_as") or [])
+
+    pointer_path = tmp_path / str(out.get("shadow_pointer_path") or "")
+    assert pointer_path.exists()
+    pointer_payload = json.loads(pointer_path.read_text(encoding="utf-8"))
+    assert pointer_payload.get("formal_latest_written") is False
+    assert pointer_payload.get("formal_consumers") == []
+    assert "000300.SH" in (pointer_payload.get("files_by_index_symbol") or {})
+    assert not (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").exists()
+
+    assert len(captured_calls) == 2
+    assert captured_calls[0]["write"] is False
+    assert captured_calls[0]["pointer_path"] is None
+    assert captured_calls[1]["write"] is False
+    assert str(captured_calls[1]["pointer_path"]).endswith(
+        "runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_daily_facts_last.json"
+    )
+    metric_rows = out.get("metric_rows") or []
+    assert any(
+        row.get("metric_id") == "semantic_agreement_rate_mean"
+        and row.get("delta_shadow_minus_formal") == 0.019999999999999907
+        for row in metric_rows
+    )
+    diagnosis = out.get("confidence_split_diagnosis") or {}
+    assert diagnosis.get("review_version") == "market_env_shadow_validation_confidence_split_diagnosis_v1"
+    assert diagnosis.get("status") == "ready"
+    assert diagnosis.get("ready_for_formal_promotion") is False
+    assert diagnosis.get("formal_consumers") == []
+    assert "active_pointer_change" in (diagnosis.get("must_not_read_as") or [])
+    assert (diagnosis.get("by_index_delta_rows") or [])[0]["index_symbol"] == "000300.SH"
+    rootcause = out.get("shadow_candidate_failure_rootcause_review") or {}
+    assert (
+        rootcause.get("review_version")
+        == "market_env_shadow_candidate_failure_rootcause_review_v1"
+    )
+    assert rootcause.get("apply_path") == "readonly_or_zero_behavior"
+    assert rootcause.get("facts_only") is True
+    assert rootcause.get("ready_for_formal_promotion") is False
+    assert rootcause.get("formal_consumers") == []
+    candidate_read = rootcause.get("candidate_read") or {}
+    assert candidate_read.get("candidate_objective") == "probability_flatness_penalty_v1"
+    assert (
+        candidate_read.get("implementation_kind")
+        == "shadow_only_boundary_resampling_proxy"
+    )
+    assert candidate_read.get("emphasized_sample_share") == 0.25
+    assert rootcause.get("recommendation")
+    assert "active_pointer_change" in (rootcause.get("must_not_read_as") or [])
+    result_record = out.get("result_record") or {}
+    assert result_record.get("record_version") == "market_env_shadow_validation_result_record_v1"
+    record_summary = result_record.get("summary") or {}
+    assert record_summary.get("ready_for_formal_promotion") is False
+    assert record_summary.get("promotion_recommendation") in {
+        "continue_validation_only_review",
+        "stop_current_candidate",
+    }
+    artifacts = out.get("artifacts") or {}
+    last_path = tmp_path / str(artifacts.get("last") or "")
+    history_path = tmp_path / str(artifacts.get("history") or "")
+    assert last_path.exists()
+    assert history_path.exists()
+    persisted_last = json.loads(last_path.read_text(encoding="utf-8"))
+    persisted_history = json.loads(history_path.read_text(encoding="utf-8"))
+    assert (persisted_last.get("artifacts") or {}).get("last") == artifacts.get("last")
+    assert (persisted_history.get("artifacts") or {}).get("history") == artifacts.get("history")
+    assert (persisted_last.get("result_record") or {}).get("record_version") == (
+        "market_env_shadow_validation_result_record_v1"
+    )
 
 
 def test_market_env_daily_fact_prediction_fails_closed_without_loaded_model() -> None:

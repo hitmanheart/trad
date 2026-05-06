@@ -313,10 +313,10 @@
   - 不建议上来就 `1.5 / 0.8`
 
 - 推荐计算方法
-  - 先比较：
-    - `market_environment_code`
-    - `market_risk_level_code`
-    - `market_trend_direction_code`
+  - 先比较概率市场描述：
+    - `market_env_probability_top1`
+    - `market_env_probability_top2_margin`
+    - `market_env_prob_trend_up / market_env_prob_trend_down / market_env_prob_neutral`
   - 再乘以：
     - `min(sample_confidence, current_confidence)`
   - 人话：状态像不像，不只看类别相同，还要看这次判断自己有没有把握

@@ -4,9 +4,30 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pandas as pd
+
+
+def _parse_probability_distribution(value: Any) -> dict[str, float]:
+    raw = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = None
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, item in raw.items():
+        try:
+            val = float(item)
+        except Exception:
+            continue
+        if pd.notna(val):
+            out[str(key)] = float(max(0.0, min(1.0, val)))
+    return out
 
 
 def _try_get_market_env_evidence(
@@ -35,6 +56,18 @@ def _try_get_market_env_evidence(
         lookback_days=int(lookback_days),
     )
     if cached_row:
+        probability_distribution = _parse_probability_distribution(
+            cached_row.get("market_env_probability_distribution_json")
+            or cached_row.get("market_env_probability_distribution")
+            or cached_row.get("probability_distribution")
+        )
+        top1_label = ""
+        top1_probability = 0.0
+        if probability_distribution:
+            top1_label, top1_probability = max(
+                probability_distribution.items(),
+                key=lambda item: float(item[1]),
+            )
         out.update(
             {
                 "status": "success",
@@ -42,9 +75,10 @@ def _try_get_market_env_evidence(
                 "index_symbol": str(index_symbol),
                 "start_date": str(as_of_date),
                 "end_date": str(cached_row.get("trade_date") or as_of_date),
-                "environment": str(cached_row.get("market_environment") or ""),
+                "probability_market_top1": str(top1_label),
+                "probability_market_top1_probability": float(top1_probability),
                 "confidence": float(cached_row.get("market_env_confidence") or 0.0),
-                "probability_distribution": {},
+                "probability_distribution": probability_distribution,
                 "volatility_state": str(cached_row.get("market_volatility_state") or ""),
                 "trend_direction": str(cached_row.get("market_trend_direction") or ""),
                 "trend_strength": float(cached_row.get("market_trend_strength") or 0.0),
@@ -148,6 +182,10 @@ def _try_get_market_env_evidence(
                 prob[str(key)] = float(p)
         except Exception:
             prob = {}
+        top1_label = ""
+        top1_probability = 0.0
+        if prob:
+            top1_label, top1_probability = max(prob.items(), key=lambda item: float(item[1]))
 
         out.update({
             "status": "success",
@@ -155,7 +193,8 @@ def _try_get_market_env_evidence(
             "index_symbol": str(index_symbol),
             "start_date": str(start_date),
             "end_date": str(as_of_date),
-            "environment": getattr(state.environment, "value", str(state.environment)),
+            "probability_market_top1": str(top1_label),
+            "probability_market_top1_probability": float(top1_probability),
             "confidence": float(state.confidence),
             "probability_distribution": prob,
             "volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),
@@ -242,10 +281,8 @@ def _derive_market_env_trader_suggestions_from_evidence(
         # Propagate the underlying reason (e.g., index_data_missing) for observability.
         out["reason"] = str(e.get("reason") or "market_env_evidence_missing_or_failed")
         return out
-    # Preserve the canonical environment label so downstream consumers (e.g., arbitration weights)
-    # do not need to reload MarketEnv evidence (avoid duplicate IO / brainsplit).
-    if e.get("environment"):
-        out["environment"] = str(e.get("environment"))
+    if e.get("probability_market_top1"):
+        out["probability_market_top1"] = str(e.get("probability_market_top1"))
     if e.get("confidence") is not None:
         try:
             out["confidence"] = float(e.get("confidence"))
@@ -304,7 +341,8 @@ def _derive_market_env_trader_suggestions_from_evidence(
     out["suggestions"] = suggestions
     out["trader_count"] = int(len(traders or []))
     out["market_env"] = {
-        "environment": str(e.get("environment") or ""),
+        "probability_market_top1": str(e.get("probability_market_top1") or ""),
+        "probability_market_top1_probability": e.get("probability_market_top1_probability"),
         "confidence": e.get("confidence"),
         "risk_level": str(e.get("risk_level") or ""),
     }

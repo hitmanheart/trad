@@ -33,7 +33,7 @@ _DEFAULT_PROFILE_FEATURES = (
     "pullback_from_20d_high",
     "sector_heat_strength",
     "industry_flow_balance_ratio",
-    "market_risk_level_code",
+    "market_env_probability_top2_margin",
     "crash_tail_ratio_20d",
 )
 

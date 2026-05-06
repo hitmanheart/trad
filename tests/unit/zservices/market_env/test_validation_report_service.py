@@ -74,6 +74,23 @@ def _build_facts_csv(symbol: str, root: Path, *, variant: str = "base") -> str:
             "market_environment": envs,
             "market_trend_direction": trend_dirs,
             "market_env_confidence": confidence,
+            "market_env_probability_distribution_json": [
+                json.dumps(
+                    {
+                        env: float(conf),
+                        "neutral": float(max(0.0, 1.0 - conf) * 0.6),
+                        "trend_down": float(max(0.0, 1.0 - conf) * 0.4),
+                    },
+                    ensure_ascii=False,
+                )
+                for env, conf in zip(envs, confidence, strict=True)
+            ],
+            "market_volatility_state": [
+                "medium" if idx % 11 == 0 else "low"
+                for idx, _ in enumerate(dates)
+            ],
+            "drawdown_from_60d_high": np.linspace(-0.02, -0.16, len(dates)),
+            "rally_from_60d_low": np.linspace(0.12, 0.01, len(dates)),
         }
     )
     out_dir = root / "runtime_data" / "market_env_daily_facts"
@@ -174,8 +191,12 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert traceability_review.get("status") == "source_trace_missing"
     assert traceability_review.get("persisted_confidence_column") is True
     assert "per_row_prediction_source" in (traceability_review.get("missing_trace_columns") or [])
-    assert "per_row_probability_distribution" in (
+    assert "per_row_probability_distribution" not in (
         traceability_review.get("missing_trace_columns") or []
+    )
+    assert (
+        traceability_review.get("present_probability_columns")
+        == ["market_env_probability_distribution_json"]
     )
     assert "rl_observation_change" in (traceability_review.get("must_not_read_as") or [])
     threshold_review = confidence_system.get("threshold_review") or {}
@@ -669,8 +690,12 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     location_axis = next(
         row for row in axis_priority.get("axis_rows") or [] if row.get("axis_id") == "location_axis"
     )
-    assert location_axis.get("has_kline_validation") is False
-    assert location_axis.get("rl_candidate_readiness") == "research_only_missing_standalone_validation"
+    assert location_axis.get("has_kline_validation") is True
+    assert location_axis.get("rl_candidate_readiness") in {
+        "candidate_observing",
+        "research_only_missing_standalone_validation",
+        "research_only_needs_stability_validation",
+    }
     assert isinstance(axis_priority.get("priority_order"), list)
     assert axis_priority.get("recommended_next_axis") in axis_ids
     assert "team_gate_or_position_sizing_signal" in (axis_priority.get("must_not_read_as") or [])
@@ -679,12 +704,12 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert location_review.get("apply_path") == "readonly_or_zero_behavior"
     assert location_review.get("facts_only") is True
     assert location_review.get("axis_id") == "location_axis"
-    assert location_review.get("status") == "missing_required_columns"
+    assert location_review.get("status") == "candidate_observing"
     assert location_review.get("future_fields_usage") == "validation_only"
     assert location_review.get("classification_uses_future_data") is False
     assert location_review.get("formal_consumers") == []
     assert location_review.get("ready_for_formal_promotion") is False
-    assert location_review.get("bucket_rows") == []
+    assert location_review.get("bucket_rows")
     assert isinstance(location_review.get("missing_required_columns_by_index"), dict)
     stability_read = location_review.get("stability_read") or {}
     assert stability_read.get("stable_enough_for_rl_observation") is False
@@ -1171,6 +1196,62 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "sector_env_historical_truth_join" in (
         auxiliary.get("must_not_read_as") or []
     )
+    exclusion_review = (
+        four_axis_candidate.get("boundary_exclusion_or_split_review") or {}
+    )
+    assert (
+        exclusion_review.get("review_version")
+        == "market_env_boundary_exclusion_or_split_review_v1"
+    )
+    assert exclusion_review.get("apply_path") == "readonly_or_zero_behavior"
+    assert exclusion_review.get("facts_only") is True
+    assert exclusion_review.get("classification_uses_future_data") is False
+    assert exclusion_review.get("future_fields_usage") == "validation_only"
+    assert exclusion_review.get("formal_consumers") == []
+    assert exclusion_review.get("ready_for_formal_promotion") is False
+    exclusion_scope = exclusion_review.get("candidate_scope") or {}
+    assert "exclude_from_resampling_sample_count" in exclusion_scope
+    decision_rows = exclusion_review.get("decision_rows") or []
+    assert {
+        "medium_volatility_semantic_mismatch_low_confidence_boundary",
+        "downward_trend_probability_boundary",
+        "neutral_transition_watch_boundary",
+    } <= {row.get("rule_id") for row in decision_rows if isinstance(row, dict)}
+    negative = exclusion_review.get("failed_shadow_negative_control") or {}
+    assert negative.get("failed_candidate") == "probability_flatness_penalty_v1"
+    design_read = exclusion_review.get("design_read") or {}
+    assert design_read.get("ready_for_training_change") is False
+    assert design_read.get("ready_for_candidate_artifact_write") is False
+    assert "training_sample_weight_change" in (
+        exclusion_review.get("must_not_read_as") or []
+    )
+    assert "team_gate_or_position_sizing_signal" in (
+        exclusion_review.get("must_not_read_as") or []
+    )
+    method_review = out.get("four_weak_axis_evaluation_method_review") or {}
+    assert (
+        method_review.get("review_version")
+        == "market_env_four_weak_axis_evaluation_method_review_v1"
+    )
+    assert method_review.get("apply_path") == "readonly_or_zero_behavior"
+    assert method_review.get("facts_only") is True
+    assert method_review.get("formal_consumers") == []
+    assert method_review.get("ready_for_formal_promotion") is False
+    method_axis_ids = {
+        row.get("axis_id")
+        for row in method_review.get("axis_method_rows") or []
+        if isinstance(row, dict)
+    }
+    assert {
+        "trend_axis",
+        "volatility_axis",
+        "transition_axis",
+        "confidence_stability_axis",
+    } <= method_axis_ids
+    uncertainty = method_review.get("confidence_uncertainty_read") or {}
+    assert uncertainty.get("low_confidence_can_be_correct") is True
+    assert method_review.get("partial_redesign_supported") is True
+    assert "rl_observation_change" in (method_review.get("must_not_read_as") or [])
     model_label_design = out.get("market_env_model_label_repair_design_review") or {}
     assert (
         model_label_design.get("review_version")
@@ -1201,6 +1282,86 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert (
         candidate_design.get("confidence_calibration_version_draft")
         == "market_env_confidence_calibration_candidate_v1_readonly"
+    )
+    small_repair = (
+        model_label_design.get("probability_flatness_confidence_small_repair_candidate")
+        or {}
+    )
+    assert (
+        small_repair.get("candidate_version")
+        == "market_env_probability_flatness_confidence_small_repair_candidate_v1_readonly"
+    )
+    assert small_repair.get("apply_path") == "readonly_or_zero_behavior"
+    assert small_repair.get("facts_only") is True
+    failed_shadow = small_repair.get("current_failed_shadow_candidate_read") or {}
+    assert failed_shadow.get("must_use_as_negative_control") is True
+    assert failed_shadow.get("last_promotion_recommendation") == "stop_current_candidate"
+    repair_scope = small_repair.get("small_repair_scope") or {}
+    assert repair_scope.get("training_run_allowed_now") is False
+    assert repair_scope.get("formal_label_change_allowed_now") is False
+    assert repair_scope.get("feature_profile_change_allowed_now") is False
+    acceptance_policy = small_repair.get("acceptance_policy") or {}
+    assert acceptance_policy.get("policy_version") == "small_repair_tradeoff_policy_v1_readonly"
+    primary_objective = acceptance_policy.get("primary_objective") or {}
+    assert primary_objective.get("metric_id") == "probability_flat_distribution_rate_mean"
+    assert primary_objective.get("direction") == "decrease_preferred"
+    safety_metric_ids = {
+        row.get("metric_id")
+        for row in acceptance_policy.get("safety_guardrails") or []
+        if isinstance(row, dict)
+    }
+    assert "confidence_ece_proxy_mean" in safety_metric_ids
+    assert "turn_capture_rate_mean" in safety_metric_ids
+    assert acceptance_policy.get("allowed_tradeoffs")
+    assert acceptance_policy.get("stop_conditions")
+    penalty_design = small_repair.get("probability_flatness_penalty_design_readonly") or {}
+    assert (
+        penalty_design.get("design_version")
+        == "probability_flatness_penalty_design_v1_readonly"
+    )
+    assert penalty_design.get("apply_path") == "readonly_or_zero_behavior"
+    assert penalty_design.get("facts_only") is True
+    absorbed = penalty_design.get("absorbed_prior_results") or {}
+    assert "positive_signal_from_four_axis_shadow_replay" in absorbed
+    assert "negative_control_from_shadow_validation" in absorbed
+    design_payload = penalty_design.get("penalty_design") or {}
+    assert design_payload.get("training_code_change_allowed_now") is False
+    assert design_payload.get("candidate_artifact_allowed_now") is False
+    tradeoff = penalty_design.get("tradeoff_policy") or {}
+    assert tradeoff.get("primary_objective") == "probability_flat_distribution_rate_mean_decrease"
+    assert "all_metrics_improve_in_same_run" in (
+        tradeoff.get("explicitly_not_required") or []
+    )
+    future_gate = penalty_design.get("future_shadow_run_gate") or {}
+    assert future_gate.get("ready_for_training_run") is False
+    threshold_policy = penalty_design.get("threshold_policy_readonly") or {}
+    assert (
+        threshold_policy.get("policy_version")
+        == "probability_flatness_threshold_policy_v1_readonly"
+    )
+    assert (
+        threshold_policy.get("thresholds_are")
+        == "soft_design_thresholds_not_formal_promotion_gates"
+    )
+    flat_band = threshold_policy.get("noise_band_for_flat_rate_delta") or {}
+    assert flat_band.get("noise_band_abs") == 0.01
+    assert flat_band.get("clear_improvement_delta_lte") == -0.02
+    worsening = threshold_policy.get("large_worsening_threshold_for_ece_and_turn_capture") or {}
+    ece_threshold = worsening.get("confidence_ece_proxy_mean") or {}
+    turn_threshold = worsening.get("turn_capture_rate_mean") or {}
+    assert ece_threshold.get("large_worsening_delta_gte") == 0.02
+    assert turn_threshold.get("large_worsening_delta_lte") == -0.02
+    assert threshold_policy.get("ready_for_shadow_run") is False
+    assert threshold_policy.get("formal_consumers") == []
+    assert penalty_design.get("formal_consumers") == []
+    assert penalty_design.get("ready_for_formal_promotion") is False
+    assert "model_training_run" in (penalty_design.get("must_not_read_as") or [])
+    assert small_repair.get("formal_consumers") == []
+    assert small_repair.get("ready_for_training_run") is False
+    assert small_repair.get("ready_for_formal_promotion") is False
+    assert "model_training_run" in (small_repair.get("must_not_read_as") or [])
+    assert "team_gate_or_position_sizing_signal" in (
+        small_repair.get("must_not_read_as") or []
     )
     artifact_contract = model_label_design.get("artifact_contract_draft") or {}
     assert artifact_contract.get("write_policy") == "no_write_design_only"
@@ -1255,11 +1416,549 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "active_pointer_unchanged" in (
         shadow_validation.get("safety_metrics") or []
     )
+    preflight = shadow_training_spec.get("shadow_run_preflight_readiness") or {}
+    assert (
+        preflight.get("review_version")
+        == "market_env_shadow_run_preflight_readiness_v1"
+    )
+    assert preflight.get("apply_path") == "readonly_or_zero_behavior"
+    assert preflight.get("facts_only") is True
+    preflight_checks = {
+        row.get("check_id"): row.get("passed")
+        for row in preflight.get("checks") or []
+        if isinstance(row, dict)
+    }
+    assert preflight_checks.get("soft_threshold_policy_defined") is True
+    assert preflight_checks.get("failed_shadow_negative_control_locked") is True
+    assert preflight_checks.get("training_still_blocked") is True
+    assert preflight_checks.get("candidate_implementation_ready") is True
+    candidate_impl = preflight.get("candidate_implementation_readiness") or {}
+    assert candidate_impl.get("candidate_implementation_ready") is True
+    assert candidate_impl.get("candidate_objective") == "probability_flatness_penalty_v1"
+    assert (
+        candidate_impl.get("implementation_kind")
+        == "shadow_only_boundary_resampling_proxy"
+    )
+    assert (
+        candidate_impl.get("blocking_reason") == "manual_shadow_run_not_started"
+    )
+    assert "candidate_sampling_or_weighting_policy" in (
+        candidate_impl.get("implemented_change_surfaces") or []
+    )
+    if preflight.get("design_prereqs_ready") is True:
+        assert preflight.get("status") == "manual_shadow_run_approval_prereqs_ready"
+    else:
+        assert preflight.get("status") == "blocked_before_manual_shadow_run_approval"
+    assert preflight.get("design_ready_for_manual_shadow_run_approval") is bool(
+        preflight.get("design_prereqs_ready") is True
+    )
+    assert preflight.get("ready_for_training_run") is False
+    assert preflight.get("ready_for_candidate_artifact_write") is False
+    assert preflight.get("ready_for_formal_promotion") is False
+    assert preflight.get("formal_consumers") == []
+    command_draft = preflight.get("manual_shadow_run_command_draft") or {}
+    assert command_draft.get("container") == "scheduler_iofast"
+    assert "probability_flatness_penalty_v1" in str(command_draft.get("cmd") or "")
+    assert "user_explicit_approval" in (
+        preflight.get("required_before_any_shadow_run") or []
+    )
+    assert "explicit_candidate_objective_probability_flatness_penalty_v1" in (
+        preflight.get("required_before_any_shadow_run") or []
+    )
+    assert "model_training_run" in (preflight.get("must_not_read_as") or [])
     shadow_readiness = shadow_training_spec.get("readiness") or {}
     assert shadow_readiness.get("ready_for_training_run") is False
     assert shadow_readiness.get("ready_for_candidate_artifact_write") is False
     assert "candidate_artifact_written" in (
         shadow_training_spec.get("must_not_read_as") or []
+    )
+    consistency = out.get("market_env_input_probability_consistency_review") or {}
+    assert (
+        consistency.get("review_version")
+        == "market_env_input_probability_consistency_review_v1"
+    )
+    assert consistency.get("apply_path") == "readonly_or_zero_behavior"
+    assert consistency.get("facts_only") is True
+    assert consistency.get("formal_consumers") == []
+    assert consistency.get("ready_for_formal_promotion") is False
+    lineage = consistency.get("input_data_lineage") or {}
+    assert lineage.get("raw_data_type") == "local_index_daily_ohlcv"
+    assert lineage.get("model_input_type") == "engineered_features_from_ohlcv"
+    probability_contract = consistency.get("probability_state_contract_read") or {}
+    assert probability_contract.get("model_outputs_probability_distribution") is True
+    downstream = consistency.get("downstream_consumption_read") or {}
+    assert downstream.get("formal_rl_reads_full_probability_vector") is True
+    assert "market_env_prob_trend_up" in (downstream.get("formal_d1_market_env_features") or [])
+    assert "removed_legacy_market_env_numeric_field" not in (
+        downstream.get("formal_d1_market_env_features") or []
+    )
+    assert "formal_probability_vector_observation_added" in (
+        consistency.get("must_not_read_as") or []
+    )
+    axis_probability_contract = (
+        out.get("market_env_axis_probability_contract_design_review") or {}
+    )
+    assert (
+        axis_probability_contract.get("review_version")
+        == "market_env_axis_probability_contract_design_review_v1"
+    )
+    assert axis_probability_contract.get("apply_path") == "readonly_or_zero_behavior"
+    assert axis_probability_contract.get("facts_only") is True
+    assert axis_probability_contract.get("formal_consumers") == []
+    assert axis_probability_contract.get("ready_for_formal_promotion") is False
+    dual_read = axis_probability_contract.get("current_dual_expression_read") or {}
+    assert dual_read.get("has_two_expressions") is True
+    assert dual_read.get("same_model_family") is True
+    canonical = axis_probability_contract.get("canonical_contract_direction") or {}
+    assert (
+        canonical.get("recommended_canonical_state")
+        == "probability_distribution_plus_five_axis_facts"
+    )
+    assert (
+        canonical.get("derived_compatibility_view")
+        == "market_environment_single_label_summary"
+    )
+    impact = axis_probability_contract.get("migration_impact_read") or {}
+    assert impact.get("impact_level") == "high"
+    assert "removed_legacy_market_env_numeric_contract" in (
+        impact.get("directly_impacted_contracts") or []
+    )
+    assert "formal_rl_observation_space" in (
+        impact.get("must_keep_unchanged_now") or []
+    )
+    assert "rl_observation_space_change" in (
+        axis_probability_contract.get("must_not_read_as") or []
+    )
+    assert "daily_facts_schema_change" in (
+        axis_probability_contract.get("must_not_read_as") or []
+    )
+    assert "lgbm_feature_schema_change" in (
+        axis_probability_contract.get("must_not_read_as") or []
+    )
+    probability_rows = (
+        out.get("market_env_probability_observation_candidate_rows_review") or {}
+    )
+    assert (
+        probability_rows.get("review_version")
+        == "market_env_probability_observation_candidate_rows_review_v1"
+    )
+    assert probability_rows.get("apply_path") == "readonly_or_zero_behavior"
+    assert probability_rows.get("facts_only") is True
+    assert probability_rows.get("formal_consumers") == []
+    assert probability_rows.get("ready_for_formal_promotion") is False
+    candidate_contract = probability_rows.get("candidate_contract") or {}
+    assert candidate_contract.get("primary_input_family") == "probability_market_state"
+    assert candidate_contract.get("formal_schema_change") is False
+    coverage = probability_rows.get("coverage_read") or {}
+    assert coverage.get("parsed_probability_count") == coverage.get("row_count_total")
+    rows = probability_rows.get("sample_rows") or []
+    assert rows
+    first_row = rows[0]
+    assert "probability_distribution" in first_row
+    assert "five_axis_candidate_facts" in first_row
+    legacy = first_row.get("legacy_label_for_comparison_only") or {}
+    assert legacy.get("market_environment_must_not_be_primary_input") is True
+    legacy_usage = probability_rows.get("legacy_label_usage") or {}
+    assert legacy_usage.get("market_environment_kept_for_comparison_only") is True
+    assert "rl_observation_space_change" in (
+        probability_rows.get("must_not_read_as") or []
+    )
+    assert "lgbm_feature_schema_change" in (
+        probability_rows.get("must_not_read_as") or []
+    )
+    ablation_design = (
+        out.get("market_env_probability_vs_label_offline_ablation_design_review") or {}
+    )
+    assert (
+        ablation_design.get("review_version")
+        == "market_env_probability_vs_label_offline_ablation_design_review_v1"
+    )
+    assert ablation_design.get("apply_path") == "readonly_or_zero_behavior"
+    assert ablation_design.get("facts_only") is True
+    assert ablation_design.get("formal_consumers") == []
+    assert ablation_design.get("ready_for_formal_promotion") is False
+    contracts = ablation_design.get("comparison_contracts") or {}
+    assert contracts.get("baseline_contract_id") == "current_d1_market_env_6_field_label_contract"
+    assert contracts.get("candidate_contract_id") == "probability_distribution_plus_five_axis_facts_candidate"
+    assert "removed_legacy_market_env_numeric_field" in (contracts.get("baseline_fields") or [])
+    assert "market_env_probability_distribution" in (
+        contracts.get("candidate_field_families") or []
+    )
+    main_goal = ablation_design.get("main_axis_goal") or {}
+    assert main_goal.get("not_a_profit_gate") is True
+    assert set(main_goal.get("target_axes") or []) == {
+        "trend_axis",
+        "volatility_axis",
+        "transition_axis",
+        "confidence_stability_axis",
+    }
+    safety = ablation_design.get("safety_floor") or {}
+    assert safety.get("must_not_require_all_metrics_improve_at_once") is True
+    readiness = ablation_design.get("data_readiness") or {}
+    assert readiness.get("ready_for_offline_ablation_design") is True
+    promotion = ablation_design.get("promotion_gate_read") or {}
+    assert promotion.get("ready_to_run_training") is False
+    assert promotion.get("ready_to_change_formal_schema") is False
+    assert "offline_training_run_started" in (
+        ablation_design.get("must_not_read_as") or []
+    )
+    assert "candidate_dataset_written" in (
+        ablation_design.get("must_not_read_as") or []
+    )
+    assert "rl_observation_space_change" in (
+        ablation_design.get("must_not_read_as") or []
+    )
+    ablation_readout = (
+        out.get("market_env_probability_vs_label_offline_ablation_readout_review") or {}
+    )
+    assert (
+        ablation_readout.get("review_version")
+        == "market_env_probability_vs_label_offline_ablation_readout_review_v1"
+    )
+    assert ablation_readout.get("apply_path") == "readonly_or_zero_behavior"
+    assert ablation_readout.get("facts_only") is True
+    assert ablation_readout.get("formal_consumers") == []
+    assert ablation_readout.get("ready_for_formal_promotion") is False
+    baseline_metrics = ablation_readout.get("baseline_label_metrics") or {}
+    candidate_metrics = ablation_readout.get("candidate_probability_metrics") or {}
+    assert baseline_metrics.get("sample_count")
+    assert candidate_metrics.get("sample_count")
+    assert "semantic_mismatch_rate" in baseline_metrics
+    assert "semantic_mismatch_rate" in candidate_metrics
+    assert "top2_margin_mean" in candidate_metrics
+    delta_rows = ablation_readout.get("metric_delta_rows") or []
+    assert delta_rows
+    assert {
+        "semantic_mismatch_rate",
+        "medium_volatility_mismatch_rate",
+        "short_run_le_2d_rate",
+        "flip_rate",
+    } <= {str(row.get("metric_id") or "") for row in delta_rows}
+    verdict = ablation_readout.get("verdict") or {}
+    assert verdict.get("readout_is_formal_ablation_result") is False
+    assert "formal_ablation_result" in (
+        ablation_readout.get("must_not_read_as") or []
+    )
+    assert "candidate_dataset_written" in (
+        ablation_readout.get("must_not_read_as") or []
+    )
+    assert "rl_observation_space_change" in (
+        ablation_readout.get("must_not_read_as") or []
+    )
+    migration_audit = (
+        out.get("probability_market_unification_migration_audit_review") or {}
+    )
+    assert (
+        migration_audit.get("review_version")
+        == "probability_market_unification_migration_audit_review_v1"
+    )
+    assert migration_audit.get("apply_path") == "readonly_or_zero_behavior"
+    assert migration_audit.get("facts_only") is True
+    assert migration_audit.get("formal_consumers") == []
+    assert migration_audit.get("ready_for_formal_promotion") is False
+    target_contract = migration_audit.get("target_contract") or {}
+    assert target_contract.get("canonical_market_state") == "probability_distribution"
+    assert target_contract.get("current_label_role") == "rollback_history_validation_compatibility_after_formal_consumers_migrated"
+    formal_label_consumers = migration_audit.get("current_formal_label_consumers") or []
+    assert formal_label_consumers == []
+    batches = migration_audit.get("deletion_batches") or []
+    assert any(
+        item.get("batch_id") == "batch_0_wording_cleanup_only"
+        and item.get("can_start_now") is True
+        for item in batches
+    )
+    assert any(
+        item.get("batch_id") == "batch_4_physical_delete_label_contracts"
+        and item.get("can_start_now") is True
+        for item in batches
+    )
+    blockers = migration_audit.get("migration_blockers") or {}
+    assert blockers.get("can_delete_label_contracts_now") is True
+    assert blockers.get("can_remove_removed_legacy_market_env_numeric_field_now") is True
+    assert blockers.get("can_remove_market_environment_text_from_daily_facts_now") is True
+    closure = migration_audit.get("unification_closure_audit") or {}
+    assert (
+        closure.get("status")
+        == "probability_expression_contract_unified_label_text_deletion_ready"
+    )
+    assert closure.get("expression_contract_unified") is True
+    assert closure.get("formal_consumers_migrated") is True
+    assert closure.get("physical_label_fields_deleted") is False
+    assert closure.get("legacy_numeric_fields_deleted") is True
+    assert closure.get("formal_text_readouts_migrated") is True
+    assert closure.get("validation_history_comparators_migrated") is True
+    assert closure.get("ready_to_resume_five_axis_improvement") is True
+    assert closure.get("ready_to_migrate_formal_consumers") is False
+    assert closure.get("ready_to_delete_label_fields") is True
+    production = closure.get("probability_production_readiness") or {}
+    assert production.get("daily_facts_probability_column") == "market_env_probability_distribution_json"
+    assert production.get("must_reuse_existing_daily_facts") is True
+    assert production.get("must_not_recompute_second_market_env") is True
+    label_order = closure.get("probability_label_order_contract") or {}
+    assert label_order.get("status") == "contract_defined_readonly"
+    assert label_order.get("label_order") == [
+        "high_volatility",
+        "low_volatility",
+        "trend_up",
+        "trend_down",
+        "neutral",
+    ]
+    assert label_order.get("manifest_field") == "market_env_probability_label_order"
+    missing_policy = closure.get("probability_missing_policy_contract") or {}
+    assert missing_policy.get("status") == "contract_defined_readonly"
+    assert missing_policy.get("silent_label_fallback_allowed") is False
+    assert missing_policy.get("explicit_missing_status") == "probability_distribution_missing"
+    assert "probability_missing_policy_id" in (
+        missing_policy.get("minimum_required_consumer_trace_fields") or []
+    )
+    trace_contract = closure.get("probability_manifest_readout_trace_contract") or {}
+    assert trace_contract.get("status") == "contract_defined_readonly"
+    assert trace_contract.get("contract_id") == "market_env_probability_manifest_readout_trace_v1"
+    assert trace_contract.get("formal_manifest_written_now") is False
+    assert trace_contract.get("formal_readout_written_now") is False
+    assert "probability_distribution_source_column" in (
+        trace_contract.get("required_trace_fields") or []
+    )
+    assert "market_env_probability_label_order" in (
+        trace_contract.get("required_trace_fields") or []
+    )
+    assert "probability_label_order_contract_defined_readonly" in (
+        closure.get("closed_contract_items") or []
+    )
+    assert "probability_manifest_readout_trace_contract_defined_readonly" in (
+        closure.get("closed_contract_items") or []
+    )
+    consumer_audit = closure.get("legacy_consumer_migration_audit") or {}
+    assert (
+        consumer_audit.get("status")
+        == "legacy_numeric_formal_text_and_validation_consumers_migrated"
+    )
+    rows = consumer_audit.get("consumer_rows") or []
+    assert len(rows) == 5
+    assert all(row.get("can_mark_legacy_now") is True for row in rows)
+    assert all(row.get("can_migrate_now") is True for row in rows)
+    assert all(
+        row.get("legacy_marking_status") == "legacy_compatibility_marked_readonly"
+        for row in rows
+    )
+    assert any(row.get("consumer_id") == "d1_rl_observation_contract" for row in rows)
+    assert any(row.get("consumer_id") == "lgbm_training_feature_columns" for row in rows)
+    consumer_summary = consumer_audit.get("summary") or {}
+    assert consumer_summary.get("can_mark_legacy_count") == 5
+    assert consumer_summary.get("legacy_marked_count") == 5
+    assert consumer_summary.get("can_migrate_now_count") == 5
+    assert (
+        consumer_summary.get("current_action")
+        == "legacy_numeric_and_text_label_deletion_ready_after_docker_verification"
+    )
+    legacy_marking = closure.get("legacy_compatibility_marking_contract") or {}
+    assert legacy_marking.get("status") == "legacy_compatibility_marked_readonly"
+    assert legacy_marking.get("behavior_change") is False
+    assert legacy_marking.get("formal_consumer_migration") is True
+    assert legacy_marking.get("field_deletion_allowed") is True
+    assert "d1_rl_observation_contract" in (
+        legacy_marking.get("marked_consumer_ids") or []
+    )
+    assert "legacy_compatibility_marking_contract_defined_readonly" in (
+        closure.get("closed_contract_items") or []
+    )
+    assert closure.get("next_unification_action") == (
+        "physically remove remaining market_environment text label output after Docker boundary verification"
+    )
+    migration_design = (
+        closure.get("formal_consumer_migration_and_label_deletion_design") or {}
+    )
+    assert (
+        migration_design.get("status")
+        == "formal_consumer_code_migration_completed_label_text_deletion_ready"
+    )
+    assert (
+        migration_design.get("design_version")
+        == "market_env_probability_formal_consumer_migration_and_label_deletion_design_v1"
+    )
+    assert migration_design.get("ready_to_execute_consumer_migration") is False
+    assert migration_design.get("ready_to_delete_label_fields") is True
+    target = migration_design.get("target_structure") or {}
+    assert target.get("canonical_market_state") == "probability_distribution"
+    assert target.get("required_rollback_target") == "d1_observation_v9_sector13"
+    assert "market_env_probability_label_order" in (
+        target.get("minimum_manifest_fields") or []
+    )
+    sequence = migration_design.get("migration_sequence") or []
+    assert [row.get("batch_id") for row in sequence] == [
+        "batch_2a_rl_observation_probability_schema",
+        "batch_2b_lgbm_stock_selection_probability_features",
+        "batch_2c_quality_slice_probability_bucket_readout",
+        "batch_2d_trading_plan_probability_summary_readout",
+        "batch_2e_tests_docs_contract_switch",
+    ]
+    assert all(row.get("can_execute_now") is False for row in sequence)
+    batch_2a = sequence[0]
+    assert batch_2a.get("precheck_status") == "schema_design_ready_not_connected"
+    assert (
+        batch_2a.get("precheck_review_version")
+        == "market_env_rl_observation_probability_schema_precheck_v1"
+    )
+    rl_precheck = (
+        migration_design.get("rl_observation_probability_schema_precheck") or {}
+    )
+    assert (
+        rl_precheck.get("review_version")
+        == "market_env_rl_observation_probability_schema_precheck_v1"
+    )
+    assert rl_precheck.get("status") == "schema_design_ready_not_connected"
+    assert rl_precheck.get("formal_consumers") == []
+    assert rl_precheck.get("ready_for_formal_promotion") is False
+    current_contract = rl_precheck.get("current_formal_contract") or {}
+    assert current_contract.get("observation_schema_version") == "d1_observation_v9_sector13"
+    assert current_contract.get("market_env_feature_count") == 0
+    assert current_contract.get("market_env_fields") == []
+    candidate_contract = rl_precheck.get("candidate_contract") or {}
+    assert (
+        candidate_contract.get("candidate_observation_schema_version")
+        == "d1_observation_v10_marketprob5_axisfacts_candidate"
+    )
+    assert candidate_contract.get("probability_label_order") == [
+        "high_volatility",
+        "low_volatility",
+        "trend_up",
+        "trend_down",
+        "neutral",
+    ]
+    assert "market_env_prob_high_volatility" in (
+        candidate_contract.get("probability_fields") or []
+    )
+    assert "market_env_probability_top2_margin" in (
+        candidate_contract.get("probability_diagnostic_fields") or []
+    )
+    assert "market_env_confidence_stability_axis_score_candidate" in (
+        candidate_contract.get("candidate_axis_fact_fields") or []
+    )
+    assert candidate_contract.get("classification_uses_future_data") is False
+    manifest_contract = rl_precheck.get("manifest_contract") or {}
+    assert manifest_contract.get("silent_label_fallback_allowed") is False
+    assert "rollback_observation_schema_version" in (
+        manifest_contract.get("required_fields") or []
+    )
+    rollback_policy = rl_precheck.get("rollback_policy") or {}
+    assert rollback_policy.get("rollback_observation_schema_version") == (
+        "d1_observation_v9_sector13"
+    )
+    execution = rl_precheck.get("execution_readiness") or {}
+    assert execution.get("ready_to_add_runtime_profile") is False
+    assert execution.get("ready_to_train_candidate") is False
+    assert execution.get("ready_to_switch_formal_rl") is False
+    assert "rl_observation_space_changed" in (rl_precheck.get("must_not_read_as") or [])
+    rl_ablation = (
+        out.get("rl_observation_probability_vs_legacy_offline_ablation_design_review")
+        or {}
+    )
+    assert (
+        rl_ablation.get("review_version")
+        == "rl_observation_probability_vs_legacy_offline_ablation_design_review_v1"
+    )
+    assert rl_ablation.get("status") == "design_ready_validation_only"
+    assert rl_ablation.get("source_export_version") == "rl_observation_probability_candidate_export_v1"
+    baseline_contract = rl_ablation.get("baseline_contract") or {}
+    assert baseline_contract.get("observation_schema_version") == "d1_observation_v9_sector13"
+    assert baseline_contract.get("market_env_feature_contract") == "removed_legacy_market_env_numeric_contract"
+    candidate_contract = rl_ablation.get("candidate_contract") or {}
+    assert candidate_contract.get("observation_schema_version") == (
+        "d1_observation_v10_marketprob5_axisfacts_candidate"
+    )
+    assert candidate_contract.get("feature_count") == 14
+    comparison_metrics = rl_ablation.get("comparison_metrics") or {}
+    assert comparison_metrics.get("feature_count_delta") == 14
+    assert comparison_metrics.get("probability_label_order_ok") is True
+    assert comparison_metrics.get("rollback_ready") is True
+    assert {
+        "trend_axis",
+        "volatility_axis",
+        "transition_axis",
+        "confidence_stability_axis",
+    } == {
+        str(row.get("axis_id"))
+        for row in list(comparison_metrics.get("four_weak_axis_expected_read") or [])
+    }
+    safety_floor = rl_ablation.get("safety_floor") or {}
+    assert safety_floor.get("no_runtime_profile") is True
+    assert safety_floor.get("no_training_run") is True
+    assert safety_floor.get("rollback_observation_schema_version") == "d1_observation_v9_sector13"
+    assert rl_ablation.get("formal_consumers") == []
+    assert rl_ablation.get("ready_for_runtime_profile") is False
+    assert rl_ablation.get("ready_for_training_run") is False
+    assert "training_dataset" in (rl_ablation.get("must_not_read_as") or [])
+    assert "formal_rl_cutover" in (rl_ablation.get("must_not_read_as") or [])
+    rl_ablation_readout = (
+        out.get("rl_observation_probability_vs_legacy_offline_ablation_readout_review")
+        or {}
+    )
+    assert (
+        rl_ablation_readout.get("review_version")
+        == "rl_observation_probability_vs_legacy_offline_ablation_readout_review_v1"
+    )
+    assert rl_ablation_readout.get("status") == "readout_ready_validation_only"
+    proxy_metrics = rl_ablation_readout.get("observation_proxy_metrics") or {}
+    assert proxy_metrics.get("coverage_rate") == comparison_metrics.get("coverage_rate")
+    assert proxy_metrics.get("feature_count_delta") == 14
+    assert proxy_metrics.get("probability_label_order_ok") is True
+    assert proxy_metrics.get("rollback_ready") is True
+    assert proxy_metrics.get("baseline_sample_count")
+    assert proxy_metrics.get("candidate_sample_count")
+    assert "candidate_semantic_mismatch_rate" in proxy_metrics
+    assert "candidate_top2_margin_mean" in proxy_metrics
+    proxy_delta_rows = rl_ablation_readout.get("proxy_metric_delta_rows") or []
+    assert {
+        "semantic_mismatch_rate",
+        "medium_volatility_mismatch_rate",
+        "short_run_le_2d_rate",
+        "flip_rate",
+    } <= {str(row.get("metric_id") or "") for row in proxy_delta_rows}
+    verdict = rl_ablation_readout.get("verdict") or {}
+    assert verdict.get("readout_is_formal_ablation_result") is False
+    assert verdict.get("readout_is_training_dataset") is False
+    safety_floor = rl_ablation_readout.get("safety_floor") or {}
+    assert safety_floor.get("no_runtime_profile") is True
+    assert safety_floor.get("no_training_run") is True
+    assert safety_floor.get("rollback_observation_schema_version") == "d1_observation_v9_sector13"
+    assert rl_ablation_readout.get("formal_consumers") == []
+    assert rl_ablation_readout.get("ready_for_runtime_profile") is False
+    assert rl_ablation_readout.get("ready_for_training_run") is False
+    assert "formal_ablation_result" in (rl_ablation_readout.get("must_not_read_as") or [])
+    assert "training_dataset" in (rl_ablation_readout.get("must_not_read_as") or [])
+    deletion_plan = migration_design.get("physical_deletion_plan") or {}
+    assert (
+        deletion_plan.get("status")
+        == "legacy_numeric_and_text_label_deletion_ready"
+    )
+    top_level_migration_design = (
+        migration_audit.get("formal_consumer_migration_and_label_deletion_design") or {}
+    )
+    assert top_level_migration_design.get("design_version") == migration_design.get(
+        "design_version"
+    )
+    assert "label_field_deleted" in (migration_design.get("must_not_read_as") or [])
+    gaps = closure.get("contract_gaps_before_unified_expression") or []
+    gap_ids = {item.get("gap_id") for item in gaps}
+    assert "probability_label_order_not_formalized" not in gap_ids
+    assert "probability_missing_policy_not_formalized_for_consumers" not in gap_ids
+    assert "market_environment_text_label_still_used_for_validation_history_comparison" not in gap_ids
+    assert "manifest_probability_trace_not_required_for_consumers" not in gap_ids
+    assert "removed_legacy_market_env_numeric_field" not in (
+        closure.get("label_fields_to_keep_until_migration") or []
+    )
+    assert "market_environment" not in (closure.get("label_fields_to_keep_until_migration") or [])
+    assert "five_axis_accuracy_improvement" not in (
+        closure.get("what_is_deferred_after_unification") or []
+    )
+    assert "five_axis_accuracy_improvement" in (
+        closure.get("what_can_resume_after_expression_contract_unified") or []
+    )
+    assert "label_contract_deleted" in (
+        migration_audit.get("must_not_read_as") or []
+    )
+    assert "market_environment_text_label_removed" in (
+        migration_audit.get("must_not_read_as") or []
     )
     assert "active_pointer_change" in (
         shadow_training_spec.get("must_not_read_as") or []
@@ -1896,6 +2595,92 @@ def test_low_volatility_shadow_candidate_research_artifact_writes_tmp_only(tmp_p
     assert "formal_latest_history_manifest_written" in (payload.get("must_not_read_as") or [])
 
 
+def test_market_env_shadow_training_manifest_artifact_writes_tmp_only(tmp_path: Path) -> None:
+    import zservices.market_env.validation_report_service as svc
+
+    report = {
+        "run_id": "demo_shadow_run",
+        "status": "ok",
+        "market_env_shadow_training_spec_review": {
+            "review_version": "market_env_shadow_training_spec_review_v1",
+            "shadow_training_spec": {
+                "spec_version": "market_env_shadow_training_spec_v1_readonly",
+                "training_run_allowed_now": False,
+                "trigger_policy": "manual_explicit_approval_required",
+                "window_policy": {"candidate_window_days": 730},
+                "candidate_versions": {
+                    "candidate_label_version": "market_env_low_volatility_rebuild_candidate_v1_readonly",
+                    "candidate_feature_profile": "market_env_axis_repair_profile_v1_readonly",
+                    "confidence_calibration_version": "market_env_confidence_calibration_candidate_v1_readonly",
+                    "candidate_manifest_schema_version": "market_env_shadow_training_manifest_v1_readonly",
+                },
+                "model_should_learn": ["axis_aware_market_environment_candidate"],
+                "model_must_not_learn": ["trading_profit_as_market_env_training_target"],
+            },
+            "data_isolation_policy": {
+                "write_policy": "no_write_in_spec_review",
+                "research_or_shadow_only_root_draft": "runtime_data/tmp/market_env_shadow_training/",
+                "must_not_write_paths": [
+                    "runtime_data/market_env_training_history.json",
+                    "runtime_data/market_env_model_active_pointer.json",
+                ],
+                "formal_data_pollution_guard": ["candidate artifacts must stay under tmp"],
+            },
+            "candidate_artifact_contract": {
+                "candidate_latest_path_draft": (
+                    "runtime_data/tmp/market_env_shadow_training/"
+                    "market_env_shadow_training_manifest_last.json"
+                ),
+                "candidate_history_dir_draft": "runtime_data/tmp/market_env_shadow_training/history/",
+                "candidate_model_path_draft": (
+                    "runtime_data/tmp/market_env_shadow_training/models/{run_id}/model.pkl"
+                ),
+                "candidate_manifest_fields": ["candidate_model_version"],
+            },
+            "shadow_validation_plan": {
+                "plan_version": "market_env_shadow_training_validation_plan_v1_readonly",
+                "safety_metrics": ["active_pointer_unchanged"],
+            },
+            "readiness": {
+                "ready_for_training_run": False,
+                "ready_for_candidate_artifact_write": False,
+                "ready_for_formal_promotion": False,
+                "blocking_reason": "spec_only",
+            },
+        },
+    }
+
+    payload = svc.write_market_env_shadow_training_manifest_artifact(
+        report,
+        output_root=tmp_path,
+    )
+
+    last_path = (
+        tmp_path
+        / "market_env_shadow_training"
+        / "market_env_shadow_training_manifest_last.json"
+    )
+    history_dir = tmp_path / "market_env_shadow_training" / "history"
+    assert last_path.exists()
+    assert any(history_dir.glob("*_market_env_shadow_training_manifest.json"))
+    assert payload.get("manifest_version") == "market_env_shadow_training_manifest_v1"
+    assert payload.get("training_executed") is False
+    assert payload.get("model_artifact_written") is False
+    assert payload.get("formal_latest_written") is False
+    assert payload.get("formal_consumers") == []
+    assert (payload.get("candidate_versions") or {}).get("candidate_feature_profile") == (
+        "market_env_axis_repair_profile_v1_readonly"
+    )
+    artifacts = payload.get("artifacts") or {}
+    assert "market_env_shadow_training" in str(artifacts.get("last") or "")
+    data_policy = payload.get("data_isolation_policy") or {}
+    assert "runtime_data/market_env_training_history.json" in (
+        data_policy.get("must_not_write_paths") or []
+    )
+    assert "active_pointer_change" in (payload.get("must_not_read_as") or [])
+    assert "model_training_run" in (payload.get("must_not_read_as") or [])
+
+
 def test_semantic_mismatch_fact_profile_classifies_low_volatility_neutral_boundary() -> None:
     import zservices.market_env.validation_report_service as svc
 
@@ -2472,6 +3257,222 @@ def test_location_axis_rl_observation_contract_precheck_stays_readonly() -> None
     assert "team_gate_or_position_sizing_signal" in (review.get("must_not_read_as") or [])
 
 
+def test_rl_observation_probability_candidate_export_stays_tmp_only(tmp_path: Path) -> None:
+    import zservices.market_env.validation_report_service as svc
+
+    report = {
+        "run_id": "demo_run",
+        "probability_market_unification_migration_audit_review": {
+            "formal_consumer_migration_and_label_deletion_design": {
+                "rl_observation_probability_schema_precheck": (
+                    svc._build_rl_observation_probability_schema_precheck()
+                )
+            }
+        },
+        "market_env_probability_observation_candidate_rows_review": {
+            "coverage_read": {
+                "row_count_total": 2,
+                "parsed_probability_count": 2,
+                "probability_distribution_available_rate": 1.0,
+            },
+            "sample_rows": [
+                {
+                    "index_symbol": "000001.SH",
+                    "trade_date": "2026-05-06",
+                    "probability_distribution": {
+                        "high_volatility": 0.20,
+                        "low_volatility": 0.10,
+                        "trend_up": 0.40,
+                        "trend_down": 0.15,
+                        "neutral": 0.15,
+                    },
+                    "probability_shape": {
+                        "top1_probability": 0.40,
+                        "top2_margin": 0.20,
+                        "normalized_entropy": 0.80,
+                    },
+                    "five_axis_candidate_facts": {
+                        "confidence_stability_axis": {"market_env_confidence": 0.65},
+                        "trend_axis": {"market_trend_direction": "upward"},
+                        "volatility_axis": {"market_volatility_state": "medium"},
+                        "location_axis": {
+                            "drawdown_from_60d_high": -0.05,
+                            "rally_from_60d_low": 0.12,
+                        },
+                    },
+                    "legacy_label_for_comparison_only": {
+                        "market_environment": "trend_up",
+                        "market_environment_must_not_be_primary_input": True,
+                    },
+                }
+            ],
+        },
+    }
+
+    payload = svc.build_rl_observation_probability_candidate_export_payload(report)
+
+    assert payload.get("export_version") == "rl_observation_probability_candidate_export_v1"
+    assert payload.get("candidate_observation_schema_version") == (
+        "d1_observation_v10_marketprob5_axisfacts_candidate"
+    )
+    assert payload.get("rollback_observation_schema_version") == "d1_observation_v9_sector13"
+    assert payload.get("feature_count") == 14
+    assert "market_env_prob_high_volatility" in (payload.get("feature_names") or [])
+    assert "market_env_probability_top2_margin" in (payload.get("feature_names") or [])
+    assert "market_env_transition_axis_score_candidate" in (payload.get("feature_names") or [])
+    rows = payload.get("feature_rows") or []
+    assert len(rows) == 1
+    first_values = rows[0].get("feature_values") or {}
+    assert first_values.get("market_env_prob_trend_up") == 0.40
+    assert first_values.get("market_env_probability_missing_flag") == 0.0
+    assert payload.get("formal_consumers") == []
+    assert payload.get("ready_for_runtime_profile") is False
+    assert payload.get("ready_for_training_run") is False
+    assert (payload.get("write_policy") or {}).get("formal_latest_written") is False
+    assert "training_dataset" in (payload.get("must_not_read_as") or [])
+
+    written = svc.write_rl_observation_probability_candidate_export_artifact(
+        report,
+        output_root=tmp_path,
+    )
+
+    artifacts = written.get("artifacts") or {}
+    assert artifacts.get("last", "").endswith(
+        "rl_observation_probability_candidate/rl_observation_probability_candidate_export_last.json"
+    )
+    assert (tmp_path / "rl_observation_probability_candidate").exists()
+    assert written.get("ready_for_training_run") is False
+
+
+def test_rl_observation_probability_vs_legacy_ablation_design_is_validation_only() -> None:
+    import zservices.market_env.validation_report_service as svc
+
+    report = {
+        "probability_market_unification_migration_audit_review": {
+            "review_version": "probability_market_unification_migration_audit_review_v1",
+            "formal_consumer_migration_and_label_deletion_design": {
+                "rl_observation_probability_schema_precheck": (
+                    svc._build_rl_observation_probability_schema_precheck()
+                )
+            },
+        },
+        "market_env_probability_observation_candidate_rows_review": {
+            "review_version": "market_env_probability_observation_candidate_rows_review_v1",
+            "coverage_read": {
+                "row_count_total": 100,
+                "parsed_probability_count": 98,
+                "probability_distribution_available_rate": 0.98,
+            },
+        },
+    }
+
+    review = svc._build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
+        report
+    )
+
+    assert review.get("status") == "design_ready_validation_only"
+    assert review.get("source_export_version") == "rl_observation_probability_candidate_export_v1"
+    assert (review.get("baseline_contract") or {}).get("observation_schema_version") == (
+        "d1_observation_v9_sector13"
+    )
+    assert (review.get("candidate_contract") or {}).get("observation_schema_version") == (
+        "d1_observation_v10_marketprob5_axisfacts_candidate"
+    )
+    metrics = review.get("comparison_metrics") or {}
+    assert metrics.get("coverage_rate") == 0.98
+    assert metrics.get("missing_rate") == 0.02
+    assert metrics.get("feature_count_delta") == 14
+    assert metrics.get("probability_label_order_ok") is True
+    assert metrics.get("rollback_ready") is True
+    safety = review.get("safety_floor") or {}
+    assert safety.get("no_runtime_profile") is True
+    assert safety.get("no_formal_cutover") is True
+    assert review.get("formal_consumers") == []
+    assert review.get("ready_for_runtime_profile") is False
+    assert review.get("ready_for_training_run") is False
+    assert {
+        "training_dataset",
+        "runtime_profile_registered",
+        "formal_rl_cutover",
+        "legacy_market_env_fields_deleted",
+        "team_gate_or_position_sizing_signal",
+    } <= set(review.get("must_not_read_as") or [])
+
+
+def test_rl_observation_probability_vs_legacy_ablation_readout_reuses_proxy_metrics() -> None:
+    import zservices.market_env.validation_report_service as svc
+
+    design = svc._build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
+        {
+            "probability_market_unification_migration_audit_review": {
+                "formal_consumer_migration_and_label_deletion_design": {
+                    "rl_observation_probability_schema_precheck": (
+                        svc._build_rl_observation_probability_schema_precheck()
+                    )
+                }
+            },
+            "market_env_probability_observation_candidate_rows_review": {
+                "coverage_read": {
+                    "row_count_total": 100,
+                    "parsed_probability_count": 98,
+                    "probability_distribution_available_rate": 0.98,
+                }
+            },
+        }
+    )
+    report = {
+        "rl_observation_probability_vs_legacy_offline_ablation_design_review": design,
+        "market_env_probability_vs_label_offline_ablation_readout_review": {
+            "review_version": "market_env_probability_vs_label_offline_ablation_readout_review_v1",
+            "status": "readout_ready",
+            "baseline_label_metrics": {
+                "sample_count": 100,
+                "semantic_mismatch_rate": 0.30,
+                "short_run_le_2d_rate": 0.20,
+                "flip_rate": 0.10,
+            },
+            "candidate_probability_metrics": {
+                "sample_count": 98,
+                "semantic_mismatch_rate": 0.25,
+                "short_run_le_2d_rate": 0.18,
+                "flip_rate": 0.09,
+                "top2_margin_mean": 0.12,
+            },
+            "metric_delta_rows": [
+                {
+                    "metric_id": "semantic_mismatch_rate",
+                    "axis_id": "trend_axis",
+                    "candidate_improved": True,
+                }
+            ],
+            "by_index": [{"index_symbol": "000001.SH", "status": "readout_ready"}],
+            "verdict": {"proceed_to_isolated_offline_experiment": True},
+        },
+    }
+
+    readout = svc._build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(
+        report
+    )
+
+    assert readout.get("status") == "readout_ready_validation_only"
+    metrics = readout.get("observation_proxy_metrics") or {}
+    assert metrics.get("coverage_rate") == 0.98
+    assert metrics.get("missing_rate") == 0.02
+    assert metrics.get("baseline_sample_count") == 100
+    assert metrics.get("candidate_sample_count") == 98
+    assert metrics.get("candidate_top2_margin_mean") == 0.12
+    readiness = readout.get("by_index_readiness") or {}
+    assert readiness.get("readout_ready_index_count") == 1
+    verdict = readout.get("verdict") or {}
+    assert verdict.get("proceed_to_isolated_offline_experiment") is True
+    assert verdict.get("readout_is_formal_ablation_result") is False
+    assert verdict.get("readout_is_training_dataset") is False
+    assert readout.get("ready_for_runtime_profile") is False
+    assert readout.get("ready_for_training_run") is False
+    assert "runtime_profile_registered" in (readout.get("must_not_read_as") or [])
+    assert "formal_rl_cutover" in (readout.get("must_not_read_as") or [])
+
+
 def test_low_volatility_downtrend_annual_reversal_rootcause_review_flags_instability() -> None:
     import zservices.market_env.validation_report_service as svc
 
@@ -2667,3 +3668,4 @@ def test_load_index_daily_frame_drops_invalid_ohlcv_rows(tmp_path: Path, monkeyp
 
     assert frame["trade_date"].dt.strftime("%Y-%m-%d").tolist() == ["2025-01-02", "2025-01-03"]
     assert np.isfinite(frame[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float)).all()
+

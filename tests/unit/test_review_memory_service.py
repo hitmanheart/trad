@@ -79,7 +79,7 @@ def test_review_memory_marks_replay_only_patterns_as_research_candidate(tmp_path
             "case_meta": {"case_id": "2026-03-03__replay", "as_of_date": "2026-03-03", "source_lane": "replay"},
             "market_plan_summary": {"market_env": {"environment": "bear"}},
             "local_hypothesis_candidates": [
-                {"code": "similar_history_regime_high_risk", "confidence": "low", "evidence": ["history risk"]},
+                {"code": "similar_history_probability_market_high_confidence", "confidence": "low", "evidence": ["history risk"]},
             ],
         },
     )

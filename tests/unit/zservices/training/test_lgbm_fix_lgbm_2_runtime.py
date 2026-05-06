@@ -16,6 +16,44 @@ from pathlib import Path
 
 import numpy as np
 
+_MARKET_PROBABILITY_TEST_FEATURES = (
+    "market_env_prob_high_volatility",
+    "market_env_prob_low_volatility",
+    "market_env_prob_trend_up",
+    "market_env_prob_trend_down",
+    "market_env_prob_neutral",
+    "market_env_probability_top2_margin",
+)
+
+
+def _set_market_probability_state(
+    arr: np.ndarray,
+    feature_cols: list[str],
+    *,
+    env: float,
+    conf: float,
+    risk: float,
+    trend: float,
+) -> None:
+    for name in _MARKET_PROBABILITY_TEST_FEATURES:
+        assert name in feature_cols
+    up_prob = 0.70 if float(trend) >= 0.0 and float(env) < 3.0 else 0.05
+    down_prob = 0.70 if float(trend) < 0.0 or float(env) >= 3.0 else 0.05
+    high_vol_prob = 0.20 if float(risk) >= 3.0 else 0.05
+    low_vol_prob = 0.20 if float(risk) < 3.0 else 0.05
+    neutral_prob = 0.05
+    scale = max(0.20, min(1.0, float(conf)))
+    values = {
+        "market_env_prob_high_volatility": high_vol_prob,
+        "market_env_prob_low_volatility": low_vol_prob,
+        "market_env_prob_trend_up": up_prob * scale,
+        "market_env_prob_trend_down": down_prob * scale,
+        "market_env_prob_neutral": neutral_prob,
+        "market_env_probability_top2_margin": 0.45 * scale,
+    }
+    for name, value in values.items():
+        arr[:, feature_cols.index(name)] = float(value)
+
 
 class _PickleableDummyRanker:
     last_fit_kwargs: dict[str, object] = {}
@@ -101,19 +139,27 @@ def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:
     from zservices.training.lgbm_training_runtime import _build_sample_weights_for_ranker
 
     feature_cols = [
-        "market_environment_code",
-        "market_env_confidence",
-        "market_risk_level_code",
-        "market_trend_direction_code",
+        "market_env_prob_high_volatility",
+        "market_env_prob_low_volatility",
+        "market_env_prob_trend_up",
+        "market_env_prob_trend_down",
+        "market_env_prob_neutral",
+        "market_env_probability_top2_margin",
     ]
+    first_group = np.zeros((1, len(feature_cols)), dtype=float)
+    second_group = np.zeros((1, len(feature_cols)), dtype=float)
+    anchor_group = np.zeros((1, len(feature_cols)), dtype=float)
+    _set_market_probability_state(first_group, feature_cols, env=1.0, conf=1.0, risk=1.0, trend=1.0)
+    _set_market_probability_state(second_group, feature_cols, env=3.0, conf=1.0, risk=3.0, trend=-1.0)
+    _set_market_probability_state(anchor_group, feature_cols, env=1.0, conf=1.0, risk=1.0, trend=1.0)
     parts_X = {
         "train": [
-            np.asarray([[1.0, 1.0, 1.0, 1.0]]),
-            np.asarray([[3.0, 1.0, 3.0, -1.0]]),
+            first_group,
+            second_group,
         ],
         "val": [],
         "test": [
-            np.asarray([[1.0, 1.0, 1.0, 1.0]]),
+            anchor_group,
         ],
     }
     group_sizes = {"train": [1, 1], "val": [], "test": [1]}
@@ -241,10 +287,8 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
         "_load_market_state_slice_lookup",
         lambda **kwargs: {
             "2026-03-03": {
-                "market_environment": "trend_up",
-                "market_risk_level": "medium",
-                "market_volatility_state": "low",
-                "market_trend_direction": "bullish",
+                "market_env_probability_top1": "trend_up",
+                "market_env_probability_confidence_bucket": "high_confidence",
             }
         },
     )
@@ -266,17 +310,9 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         feature_cols = list(kwargs["requests"][0].cfg.feature_cols)
-        idx_env = feature_cols.index("market_environment_code")
-        idx_conf = feature_cols.index("market_env_confidence")
-        idx_risk = feature_cols.index("market_risk_level_code")
-        idx_trend = feature_cols.index("market_trend_direction_code")
-
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
-            arr[:, idx_env] = env
-            arr[:, idx_conf] = conf
-            arr[:, idx_risk] = risk
-            arr[:, idx_trend] = trend
+            _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
             return arr
 
         shared_parts = {
@@ -383,9 +419,9 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert manifest["training_parameter_snapshot"]["feature_scope_by_trader"]["stable"] == "shared_scope_all_traders"
     assert manifest["future_return_diagnostics_by_trader"]["stable"]["val"]["5d"]["future_return_count"] == 1
     assert manifest["label_distribution_by_trader"]["stable"]["train"]["p50"] == 0.01
-    assert manifest["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["20d"]["by_market_trend_direction"][0]["slice_value"] == "bullish"
+    assert manifest["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["20d"]["by_market_env_probability_top1"][0]["slice_value"] == "trend_up"
     assert res["label_distribution_by_trader"]["stable"]["train"]["count"] == 4
-    assert res["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["60d"]["by_market_environment"][0]["slice_value"] == "trend_up"
+    assert res["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["60d"]["by_market_env_probability_top1"][0]["slice_value"] == "trend_up"
     quality_snapshot = json.loads(Path(str(res["stock_selection_quality_snapshot_path"])).read_text(encoding="utf-8"))
     stable_topk_60d = quality_snapshot["by_trader"]["stable"]["topk_quality_by_horizon"]["60d"]
     assert stable_topk_60d["avg_max_drawdown"] > 0.0
@@ -1100,17 +1136,9 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
         feature_cols = list(kwargs["requests"][0].cfg.feature_cols)
         assert "amplitude_mean_20d" not in feature_cols
         assert "crash_tail_ratio_20d" not in feature_cols
-        idx_env = feature_cols.index("market_environment_code")
-        idx_conf = feature_cols.index("market_env_confidence")
-        idx_risk = feature_cols.index("market_risk_level_code")
-        idx_trend = feature_cols.index("market_trend_direction_code")
-
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
-            arr[:, idx_env] = env
-            arr[:, idx_conf] = conf
-            arr[:, idx_risk] = risk
-            arr[:, idx_trend] = trend
+            _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
             return arr
 
         shared_parts = {
@@ -1250,20 +1278,13 @@ def test_train_lgbm_runtime_repair_soft_drop_can_continue_experiment(tmp_path, m
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         feature_cols = list(kwargs["requests"][0].cfg.feature_cols)
-        idx_env = feature_cols.index("market_environment_code")
-        idx_conf = feature_cols.index("market_env_confidence")
-        idx_risk = feature_cols.index("market_risk_level_code")
-        idx_trend = feature_cols.index("market_trend_direction_code")
         idx_amp = feature_cols.index("amplitude_mean_20d")
         idx_limit = feature_cols.index("limit_up_like_freq_60d")
         idx_crash = feature_cols.index("crash_tail_ratio_20d")
 
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
-            arr[:, idx_env] = env
-            arr[:, idx_conf] = conf
-            arr[:, idx_risk] = risk
-            arr[:, idx_trend] = trend
+            _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
             arr[:, idx_amp] = np.nan
             arr[:, idx_limit] = np.nan
             arr[:, idx_crash] = np.nan
@@ -1381,17 +1402,9 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
         feature_cols = list(requests[0].cfg.feature_cols)
         trader_names = [str(req.trader_type) for req in requests]
         build_calls.append({"traders": trader_names, "feature_cols": feature_cols})
-        idx_env = feature_cols.index("market_environment_code")
-        idx_conf = feature_cols.index("market_env_confidence")
-        idx_risk = feature_cols.index("market_risk_level_code")
-        idx_trend = feature_cols.index("market_trend_direction_code")
-
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
-            arr[:, idx_env] = env
-            arr[:, idx_conf] = conf
-            arr[:, idx_risk] = risk
-            arr[:, idx_trend] = trend
+            _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
             return arr
 
         shared_parts: dict[str, object] = {}
@@ -1660,17 +1673,9 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
         requests = list(kwargs["requests"])
         feature_cols = list(requests[0].cfg.feature_cols)
         build_calls.append({"traders": [str(req.trader_type) for req in requests], "feature_cols": feature_cols})
-        idx_env = feature_cols.index("market_environment_code")
-        idx_conf = feature_cols.index("market_env_confidence")
-        idx_risk = feature_cols.index("market_risk_level_code")
-        idx_trend = feature_cols.index("market_trend_direction_code")
-
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
-            arr[:, idx_env] = env
-            arr[:, idx_conf] = conf
-            arr[:, idx_risk] = risk
-            arr[:, idx_trend] = trend
+            _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
             return arr
 
         shared_parts: dict[str, object] = {}
@@ -1961,17 +1966,9 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
         requests = list(kwargs["requests"])
         build_calls.append([str(req.trader_type) for req in requests])
         feature_cols = list(requests[0].cfg.feature_cols)
-        idx_env = feature_cols.index("market_environment_code")
-        idx_conf = feature_cols.index("market_env_confidence")
-        idx_risk = feature_cols.index("market_risk_level_code")
-        idx_trend = feature_cols.index("market_trend_direction_code")
-
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
-            arr[:, idx_env] = env
-            arr[:, idx_conf] = conf
-            arr[:, idx_risk] = risk
-            arr[:, idx_trend] = trend
+            _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
             return arr
 
         shared_parts: dict[str, object] = {}
@@ -2121,17 +2118,9 @@ def test_train_lgbm_runtime_label_only_paired_control_trains_target_trader(tmp_p
         requests = list(kwargs["requests"])
         build_calls.append([str(req.trader_type) for req in requests])
         feature_cols = list(requests[0].cfg.feature_cols)
-        idx_env = feature_cols.index("market_environment_code")
-        idx_conf = feature_cols.index("market_env_confidence")
-        idx_risk = feature_cols.index("market_risk_level_code")
-        idx_trend = feature_cols.index("market_trend_direction_code")
-
         def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
-            arr[:, idx_env] = env
-            arr[:, idx_conf] = conf
-            arr[:, idx_risk] = risk
-            arr[:, idx_trend] = trend
+            _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
             return arr
 
         shared_parts: dict[str, object] = {}

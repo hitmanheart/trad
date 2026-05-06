@@ -33,7 +33,7 @@ def test_build_view_plan_from_raw_plan_reads_cognitive_history_for_selected_date
                 {
                     "code": "low_conviction_or_no_valid_order",
                     "summary": "计划层信号偏弱，说明当前更像观望而不是强行出手。",
-                    "scope": "market_environment=bear",
+                    "scope": "probability_market_top1=trend_down",
                     "source_lane": "real",
                     "hit_count": 3,
                     "last_hit_date": as_of_date,
@@ -72,7 +72,7 @@ def test_build_trading_plan_experience_display_locks_user_facing_copy() -> None:
             "active_experience_warnings": [
                 {
                     "summary": "计划层信号偏弱，说明当前更像观望而不是强行出手。",
-                    "scope": "market_environment=bear",
+                    "scope": "probability_market_top1=trend_down",
                     "source_lane": "real",
                     "research_candidate": False,
                     "hit_count": 3,
@@ -102,7 +102,7 @@ def test_build_trading_plan_experience_display_locks_user_facing_copy() -> None:
     assert display["primary_focus_line"] == "- 当前最该优先修： 近期高频问题是有效订单不足，应优先看信号强度和候选质量。"
     assert display["warning_header"] == "- 开盘前优先提醒："
     assert display["warning_lines"] == [
-        "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜范围=market_environment=bear｜来源=正式真实(real)｜性质=正式优先｜命中=3｜最近=2026-03-03"
+        "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜范围=probability_market_top1=trend_down｜来源=正式真实(real)｜性质=正式优先｜命中=3｜最近=2026-03-03"
     ]
     assert (
         display["source_caption"]
@@ -140,7 +140,7 @@ def test_build_view_plan_from_raw_plan_falls_back_to_latest_snapshot_paths_when_
                 {
                     "code": "latest_only",
                     "summary": "没有 history 时应回退到 latest。",
-                    "scope": "market_environment=bull",
+                    "scope": "probability_market_top1=trend_up",
                     "source_lane": "real",
                     "hit_count": 1,
                     "last_hit_date": "2026-03-05",

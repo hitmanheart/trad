@@ -19,7 +19,6 @@ from share.contracts.stock_selection_feature_supply_registry import (
     get_stock_selection_feature_supply_specs,
 )
 
-
 SCHEMA_VERSION = "stock_selection_factor_governance_v1"
 
 
@@ -366,10 +365,13 @@ def generate_stock_selection_factor_governance(
         "current_market_context": (
             {
                 "as_of_date": str(regime_hint.get("as_of_date") or ""),
-                "market_environment": str(((regime_hint.get("target_regime") or {}).get("market_environment")) or ""),
-                "market_risk_level": str(((regime_hint.get("target_regime") or {}).get("market_risk_level")) or ""),
-                "market_volatility_state": str(((regime_hint.get("target_regime") or {}).get("market_volatility_state")) or ""),
-                "market_trend_direction": str(((regime_hint.get("target_regime") or {}).get("market_trend_direction")) or ""),
+                "probability_market_top1": str(((regime_hint.get("target_regime") or {}).get("probability_market_top1")) or ""),
+                "probability_market_top1_probability": float(
+                    ((regime_hint.get("target_regime") or {}).get("probability_market_top1_probability")) or 0.0
+                ),
+                "probability_market_top2_margin": float(
+                    ((regime_hint.get("target_regime") or {}).get("probability_market_top2_margin")) or 0.0
+                ),
             }
             if isinstance(regime_hint, dict)
             else {}

@@ -17,7 +17,7 @@
 - 训练和策略生成只允许消费“最新已发布环境模型 + 当日 facts”，不得在交易调用链里临时触发训练。
 
 ## 3）允许进入 RL 的 facts
-- 市场事实：`market_environment_code / market_env_confidence / market_risk_level_code / market_trend_direction_code / market_trend_strength / market_volatility_state_code`。
+- 市场事实：当前只允许使用 `probability_distribution` 展开的 `market_env_prob_* / market_env_probability_* / market_env_*_axis_score_candidate` 概率市场描述；早期旧 6 数值字段已退役，不得恢复为当前 RL observation、LGBM、交易计划或仓位输入。
 - 板块事实：板块涨跌、换手、成分数量、行业/概念资金流、资金流平衡、板块热度、强度、持续性、广度与集中度等成熟 facts。
 - 当前板块 facts 的正式提供入口以 `zservices/sector/sector_feature_provider.py` 与正式 observation builder 为准。
 - 数据源只认本地 SSOT：`index_daily / ths_daily / ths_index / ths_member / sector_moneyflow_ind / sector_moneyflow_cnt` 等已落盘数据。

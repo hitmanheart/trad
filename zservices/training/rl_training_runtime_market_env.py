@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 
@@ -37,21 +38,19 @@ def _coerce_trade_date_series(df: pd.DataFrame) -> pd.Series:
 
 def _build_market_env_default_feature_row() -> dict[str, float]:
     from share.contracts.market_env_contracts import (
-        D1_MARKET_ENV_FEATURE_NAMES,
-        build_market_env_observation_features,
+        D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
+        build_market_env_probability_observation_features,
     )
 
-    values = build_market_env_observation_features(
-        market_environment="unknown",
+    values = build_market_env_probability_observation_features(
+        probability_distribution=None,
         market_env_confidence=0.0,
-        market_risk_level="medium",
         market_trend_direction="sideways",
-        market_trend_strength=0.0,
         market_volatility_state="medium",
     )
     return {
         str(name): float(values[idx])
-        for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+        for idx, name in enumerate(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
     }
 
 
@@ -223,9 +222,9 @@ def _predict_market_env_feature_row(
     timestamp: datetime,
 ) -> dict[str, float]:
     from share.contracts.market_env_contracts import (
-        D1_MARKET_ENV_FEATURE_NAMES,
+        D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
         MarketEnvJudgeOutputContract,
-        build_market_env_observation_features,
+        build_market_env_probability_observation_features,
     )
 
     default_row = _build_market_env_default_feature_row()
@@ -255,21 +254,91 @@ def _predict_market_env_feature_row(
             processing_time_ms=float(prediction_result.get("processing_time_ms") or 0.0),
             model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
         )
-        risk_level = market_env_service._assess_risk_level(state)  # noqa: SLF001
-        values = build_market_env_observation_features(
-            market_environment=getattr(state.environment, "value", str(state.environment)),
+        values = build_market_env_probability_observation_features(
+            probability_distribution={
+                str(getattr(env, "value", env)): float(prob)
+                for env, prob in dict(probability_distribution or {}).items()
+            },
             market_env_confidence=float(state.confidence),
-            market_risk_level=str(risk_level),
             market_trend_direction=getattr(state.trend_direction, "value", str(state.trend_direction)),
-            market_trend_strength=float(state.trend_strength),
             market_volatility_state=getattr(state.volatility_state, "value", str(state.volatility_state)),
         )
         return {
             str(name): float(values[idx])
-            for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+            for idx, name in enumerate(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
         }
     except Exception:
         return dict(default_row)
+
+
+def _parse_market_env_probability_distribution(value: Any) -> dict[str, float] | None:
+    raw = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return None
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, float] = {}
+    for key, item in raw.items():
+        try:
+            val = float(item)
+        except Exception:
+            continue
+        if pd.notna(val):
+            out[str(key)] = float(val)
+    return out or None
+
+
+def _ensure_market_env_probability_feature_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    from share.contracts.market_env_contracts import (
+        D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
+        build_market_env_probability_observation_features,
+    )
+
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return frame
+    if set(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES).issubset(set(frame.columns)):
+        return frame
+    out = frame.copy()
+    rows: list[dict[str, float]] = []
+    probability_column = next(
+        (
+            col
+            for col in (
+                "market_env_probability_distribution_json",
+                "market_env_probability_distribution",
+                "probability_distribution",
+            )
+            if col in out.columns
+        ),
+        "",
+    )
+    for _, row in out.iterrows():
+        distribution = (
+            _parse_market_env_probability_distribution(row.get(probability_column))
+            if probability_column
+            else None
+        )
+        values = build_market_env_probability_observation_features(
+            probability_distribution=distribution,
+            market_env_confidence=row.get("market_env_confidence"),
+            market_trend_direction=row.get("market_trend_direction"),
+            market_volatility_state=row.get("market_volatility_state"),
+            drawdown_from_60d_high=row.get("drawdown_from_60d_high"),
+            rally_from_60d_low=row.get("rally_from_60d_low"),
+        )
+        rows.append(
+            {
+                str(name): float(values[idx])
+                for idx, name in enumerate(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
+            }
+        )
+    feature_frame = pd.DataFrame(rows, index=out.index)
+    for col in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES:
+        out[str(col)] = pd.to_numeric(feature_frame[str(col)], errors="coerce").fillna(0.0)
+    return out
 
 
 def _build_market_env_feature_frame(
@@ -355,8 +424,9 @@ def _attach_market_env_feature_frame_to_symbol_map(
     market_env_frame: pd.DataFrame,
     probe_feature_names: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
-    from share.contracts.market_env_contracts import D1_MARKET_ENV_FEATURE_NAMES
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
 
+    market_env_frame = _ensure_market_env_probability_feature_columns(market_env_frame)
     out_map: dict[str, pd.DataFrame] = {}
     total_rows = 0
     nonnull_rows = 0
@@ -371,10 +441,10 @@ def _attach_market_env_feature_frame_to_symbol_map(
         row_dates = _coerce_trade_date_series(aligned)
         feature_block = market_env_frame.reindex(pd.DatetimeIndex(row_dates)).ffill()
         feature_block.index = aligned.index
-        for col in D1_MARKET_ENV_FEATURE_NAMES:
+        for col in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES:
             series = feature_block[col] if col in feature_block.columns else pd.Series(0.0, index=aligned.index)
             aligned[col] = pd.to_numeric(series, errors="coerce").fillna(0.0).astype(float)
-            if col == "market_env_confidence":
+            if col == "market_env_probability_missing_flag":
                 nonnull_rows += int(pd.to_numeric(series, errors="coerce").notna().sum())
         for col in probe_cols:
             series = feature_block[col] if col in feature_block.columns else pd.Series(0.0, index=aligned.index)
@@ -420,6 +490,7 @@ def _build_market_env_feature_frame_for_symbol_map(
             required_end_date=str(end_date),
         )
         if not cached_frame.empty:
+            cached_frame = _ensure_market_env_probability_feature_columns(cached_frame)
             return cached_frame, {
                 "cache_source": "market_env_daily_facts",
                 "model_version_id": str(active_version_id),

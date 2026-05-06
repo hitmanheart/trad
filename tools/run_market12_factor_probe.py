@@ -152,9 +152,9 @@ def _build_feature_row(
     if feature is None:
         raise KeyError(feature_name)
     work = pd.DataFrame({"feature": feature})
-    work["market_env_confidence"] = pd.to_numeric(merged.get("market_env_confidence"), errors="coerce")
-    work["market_trend_strength"] = pd.to_numeric(merged.get("market_trend_strength"), errors="coerce")
-    work["market_volatility_state_code"] = pd.to_numeric(merged.get("market_volatility_state_code"), errors="coerce")
+    work["market_env_probability_top1"] = pd.to_numeric(merged.get("market_env_probability_top1"), errors="coerce")
+    work["market_env_probability_top2_margin"] = pd.to_numeric(merged.get("market_env_probability_top2_margin"), errors="coerce")
+    work["market_env_prob_high_volatility"] = pd.to_numeric(merged.get("market_env_prob_high_volatility"), errors="coerce")
     work = work.replace([np.inf, -np.inf], np.nan)
     base = {
         "feature_name": str(feature_name),
@@ -162,9 +162,9 @@ def _build_feature_row(
         "mean": float(np.nanmean(work["feature"])) if work["feature"].notna().any() else 0.0,
         "std": float(np.nanstd(work["feature"])) if work["feature"].notna().any() else 0.0,
         "nonnull_ratio": float(work["feature"].notna().mean()) if len(work) else 0.0,
-        "corr_to_market_env_confidence": _safe_corr(work["feature"], work["market_env_confidence"]),
-        "corr_to_market_trend_strength": _safe_corr(work["feature"], work["market_trend_strength"]),
-        "corr_to_market_volatility_state_code": _safe_corr(work["feature"], work["market_volatility_state_code"]),
+        "corr_to_market_env_probability_top1": _safe_corr(work["feature"], work["market_env_probability_top1"]),
+        "corr_to_market_env_probability_top2_margin": _safe_corr(work["feature"], work["market_env_probability_top2_margin"]),
+        "corr_to_market_env_prob_high_volatility": _safe_corr(work["feature"], work["market_env_prob_high_volatility"]),
         "horizons": {},
     }
     horizon_score_terms: list[float] = []
@@ -218,9 +218,9 @@ def _build_feature_row(
     redundancy_penalty = float(
         np.mean(
             [
-                abs(float(base["corr_to_market_env_confidence"])),
-                abs(float(base["corr_to_market_trend_strength"])),
-                abs(float(base["corr_to_market_volatility_state_code"])),
+                abs(float(base["corr_to_market_env_probability_top1"])),
+                abs(float(base["corr_to_market_env_probability_top2_margin"])),
+                abs(float(base["corr_to_market_env_prob_high_volatility"])),
             ]
         )
     )

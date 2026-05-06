@@ -18,9 +18,9 @@ def test_build_market12_factor_probe_report_ranks_strong_signal_higher() -> None
             "trade_date": dates,
             "volatility_percentile": driver,
             "volume_ratio": np.zeros(periods, dtype=float),
-            "market_env_confidence": np.linspace(0.3, 0.8, periods, dtype=float),
-            "market_trend_strength": np.linspace(-0.2, 0.6, periods, dtype=float),
-            "market_volatility_state_code": np.where(driver > 0.2, 1.0, 0.0),
+            "market_env_probability_top1": np.linspace(0.3, 0.8, periods, dtype=float),
+            "market_env_probability_top2_margin": np.linspace(0.05, 0.4, periods, dtype=float),
+            "market_env_prob_high_volatility": np.where(driver > 0.2, 0.7, 0.1),
         }
     )
     index_frame = pd.DataFrame(

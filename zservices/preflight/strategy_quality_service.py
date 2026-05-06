@@ -21,7 +21,6 @@ from zservices.preflight.review_case_pack_service import (
     resolve_cognitive_issue_contract,
 )
 
-
 SCHEMA_VERSION = "strategy_quality_v1"
 _LANE_PRIORITY = {"real": 4, "paper": 3, "backfill": 2, "replay": 1}
 _RESEARCH_ONLY_LANES = {"backfill", "replay"}
@@ -31,7 +30,7 @@ _CODE_SUMMARY = {
     "low_conviction_or_no_valid_order": "近期高频问题是有效订单不足，应优先看信号强度和候选质量。",
     "edge_not_proven_by_offline_eval": "近期高频问题是优势证据不足，应优先看离线评估是否真的支持当前打法。",
     "paper_execution_gap": "近期高频问题是执行链路落差，应优先看计划到成交的断层。",
-    "similar_history_regime_high_risk": "近期高频问题是高风险环境重现，应先降噪，不要急着加大出手。",
+    "similar_history_probability_market_high_confidence": "近期高频问题是相似概率市场较明确，应先看历史表现和风控边界，不要急着加大出手。",
 }
 
 

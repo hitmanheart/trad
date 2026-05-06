@@ -153,21 +153,19 @@ def _load_index_daily_csv(symbol: str, *, as_of_date: str | None = None) -> pd.D
 
 def _build_market_env_default_feature_row() -> dict[str, float]:
     from share.contracts.market_env_contracts import (
-        D1_MARKET_ENV_FEATURE_NAMES,
-        build_market_env_observation_features,
+        D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
+        build_market_env_probability_observation_features,
     )
 
-    values = build_market_env_observation_features(
-        market_environment="unknown",
+    values = build_market_env_probability_observation_features(
+        probability_distribution=None,
         market_env_confidence=0.0,
-        market_risk_level="medium",
         market_trend_direction="sideways",
-        market_trend_strength=0.0,
         market_volatility_state="medium",
     )
     return {
         str(name): float(values[idx])
-        for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+        for idx, name in enumerate(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
     }
 
 
@@ -180,7 +178,6 @@ def _build_market_env_default_model_feature_row() -> dict[str, float]:
 
 def _build_market_env_default_semantic_row() -> dict[str, Any]:
     return {
-        "market_environment": "unknown",
         "market_env_confidence": 0.0,
         "market_env_prediction_source": "insufficient_lookback_no_prediction",
         "market_env_probability_distribution_json": "{}",
@@ -214,9 +211,9 @@ def _predict_market_env_daily_fact_row(
     timestamp: datetime,
 ) -> dict[str, Any]:
     from share.contracts.market_env_contracts import (
-        D1_MARKET_ENV_FEATURE_NAMES,
+        D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
         MarketEnvJudgeOutputContract,
-        build_market_env_observation_features,
+        build_market_env_probability_observation_features,
     )
 
     features = market_env_service.extract_market_features(
@@ -253,20 +250,20 @@ def _predict_market_env_daily_fact_row(
         model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
     )
     risk_level = market_env_service._assess_risk_level(state)  # noqa: SLF001
-    values = build_market_env_observation_features(
-        market_environment=getattr(state.environment, "value", str(state.environment)),
+    values = build_market_env_probability_observation_features(
+        probability_distribution={
+            str(getattr(env, "value", env)): float(prob)
+            for env, prob in dict(probability_distribution or {}).items()
+        },
         market_env_confidence=float(state.confidence),
-        market_risk_level=str(risk_level),
         market_trend_direction=getattr(state.trend_direction, "value", str(state.trend_direction)),
-        market_trend_strength=float(state.trend_strength),
         market_volatility_state=getattr(state.volatility_state, "value", str(state.volatility_state)),
     )
     feature_row = {
         str(name): float(values[idx])
-        for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+        for idx, name in enumerate(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
     }
     return {
-        "market_environment": getattr(state.environment, "value", str(state.environment)),
         "market_env_confidence": float(state.confidence),
         "market_env_prediction_source": "model_predict_proba",
         "market_env_probability_distribution_json": _serialize_market_env_probability_distribution(

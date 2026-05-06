@@ -66,7 +66,7 @@ def test_strategy_quality_marks_research_candidate_issue_when_only_from_backfill
         {
             "case_meta": {"case_id": "2026-03-04__backfill", "as_of_date": "2026-03-04", "source_lane": "backfill"},
             "local_hypothesis_candidates": [
-                {"code": "similar_history_regime_high_risk"},
+                {"code": "similar_history_probability_market_high_confidence"},
             ],
         },
     )

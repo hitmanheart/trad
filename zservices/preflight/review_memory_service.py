@@ -21,7 +21,6 @@ from zservices.preflight.review_case_pack_service import (
     resolve_cognitive_issue_contract,
 )
 
-
 SCHEMA_VERSION = "review_memory_v1"
 _LANE_PRIORITY = {"real": 4, "paper": 3, "backfill": 2, "replay": 1}
 _RESEARCH_ONLY_LANES = {"backfill", "replay"}
@@ -31,7 +30,7 @@ _CODE_SUMMARY = {
     "low_conviction_or_no_valid_order": "计划层信号偏弱，说明当前更像观望而不是强行出手。",
     "edge_not_proven_by_offline_eval": "离线评估对优势支持不足，说明打法可能还没真正跑出边际。",
     "paper_execution_gap": "纸面执行与预期存在落差，说明想法到执行之间仍有断层。",
-    "similar_history_regime_high_risk": "历史相似环境风险偏高，说明这类时候更容易吃回撤。",
+    "similar_history_probability_market_high_confidence": "历史相似概率市场较明确，说明这类盘面需要优先看历史表现和风控边界。",
 }
 
 
@@ -148,11 +147,12 @@ def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], li
         case_pack.get("market_plan_summary") if isinstance(case_pack.get("market_plan_summary"), dict) else {}
     )
     market_env = market_plan_summary.get("market_env") if isinstance(market_plan_summary.get("market_env"), dict) else {}
-    market_environment = str(
-        market_env.get("environment")
-        or market_env.get("market_environment")
-        or "unknown"
+    probability_market_top1 = str(
+        market_env.get("probability_market_top1")
+        or market_env.get("probability_top1")
+        or "probability_distribution_missing"
     )
+    probability_market_top1_probability = market_env.get("probability_market_top1_probability")
     source_lane = str(meta.get("source_lane") or "real")
     hypotheses = (
         case_pack.get("local_hypothesis_candidates")
@@ -173,7 +173,7 @@ def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], li
                 "summary": _summary_for_code(code),
                 "confidence": str(item.get("confidence") or "unknown"),
                 "evidence": [str(x) for x in evidence if str(x)],
-                "scope": f"market_environment={market_environment}",
+                "scope": f"probability_market_top1={probability_market_top1}",
                 "source_lane": source_lane,
                 "case_id": str(meta.get("case_id") or ""),
                 "as_of_date": str(meta.get("as_of_date") or ""),
@@ -184,7 +184,8 @@ def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], li
         "as_of_date": str(meta.get("as_of_date") or ""),
         "source_lane": source_lane,
         "is_research_candidate": bool(_is_research_candidate_lane(source_lane)),
-        "market_environment": market_environment,
+        "probability_market_top1": probability_market_top1,
+        "probability_market_top1_probability": probability_market_top1_probability,
         "lesson_codes": [str(item.get("code") or "") for item in lessons],
     }
     return case_digest, lessons
@@ -310,7 +311,7 @@ def _build_active_warnings(pattern_memory: list[dict[str, Any]], *, top_n: int) 
             {
                 "code": str(item.get("code") or ""),
                 "summary": str(item.get("summary") or ""),
-                "scope": str(scope_preview[0] if scope_preview else "market_environment=unknown"),
+                "scope": str(scope_preview[0] if scope_preview else "probability_market_top1=probability_distribution_missing"),
                 "source_lane": source_lane,
                 "source_lanes": [str(x) for x in source_lanes if str(x)],
                 "research_candidate": bool(item.get("research_candidate")),

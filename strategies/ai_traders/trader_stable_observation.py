@@ -15,8 +15,7 @@ import numpy as np
 import pandas as pd
 
 from share.contracts.market_env_contracts import (
-    D1_MARKET_ENV_FEATURE_NAMES,
-    build_market_env_observation_features as build_market_env_observation_features,
+    D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
     get_market_env_probe_feature_names,
 )
 from share.contracts.model_version_contracts import (
@@ -158,7 +157,7 @@ def build_trading_env_feature_names(
     if enable_cyq_features:
         feature_names.extend(list(D1_CYQ_FEATURE_NAMES))
     if enable_market_env_features:
-        feature_names.extend(list(D1_MARKET_ENV_FEATURE_NAMES))
+        feature_names.extend(list(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES))
     if enable_market_env_probe_features:
         feature_names.extend(list(D1_MARKET_ENV_PROBE_FEATURE_NAMES))
     if enable_stock_behavior_features:
@@ -189,7 +188,7 @@ def build_trading_env_feature_set_id(
         else 0
     )
     cyq_count = len(D1_CYQ_FEATURE_NAMES) if enable_cyq_features else 0
-    market_env_count = len(D1_MARKET_ENV_FEATURE_NAMES) if enable_market_env_features else 0
+    market_env_count = len(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES) if enable_market_env_features else 0
     stock_behavior_count = len(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if enable_stock_behavior_features else 0
     feature_set_id = (
         f"{schema_version}"
@@ -240,7 +239,7 @@ def build_trading_env_observation_contract(
         "fundamental": list(fundamental_features or []),
         "sector": list(sector_feature_names) if enable_sector_features else [],
         "cyq": list(D1_CYQ_FEATURE_NAMES) if enable_cyq_features else [],
-        "market_env": list(D1_MARKET_ENV_FEATURE_NAMES) if enable_market_env_features else [],
+        "market_env": list(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES) if enable_market_env_features else [],
         "stock_behavior": list(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if enable_stock_behavior_features else [],
         "portfolio": list(PORTFOLIO_FEATURE_NAMES),
     }
@@ -388,7 +387,9 @@ def build_symbol_market_observation_view(
         else []
     )
     cyq_features = list(D1_CYQ_FEATURE_NAMES) if bool(enable_cyq_features) else []
-    market_env_features = list(D1_MARKET_ENV_FEATURE_NAMES) if bool(enable_market_env_features) else []
+    market_env_features = (
+        list(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES) if bool(enable_market_env_features) else []
+    )
     market_env_probe_features = (
         list(D1_MARKET_ENV_PROBE_FEATURE_NAMES) if bool(enable_market_env_probe_features) else []
     )

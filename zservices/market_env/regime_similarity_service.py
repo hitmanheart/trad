@@ -67,6 +67,49 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _parse_probability_distribution(value: Any) -> dict[str, float]:
+    raw = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = None
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, item in raw.items():
+        try:
+            val = float(item)
+        except Exception:
+            continue
+        if np.isfinite(val):
+            out[str(key)] = float(max(0.0, min(1.0, val)))
+    return out
+
+
+def _build_probability_summary(row: dict[str, Any] | pd.Series) -> dict[str, Any]:
+    distribution = _parse_probability_distribution(
+        row.get("market_env_probability_distribution_json")
+        or row.get("market_env_probability_distribution")
+        or row.get("probability_distribution")
+    )
+    top1_label = ""
+    top1_probability = 0.0
+    top2_margin = 0.0
+    if distribution:
+        sorted_items = sorted(distribution.items(), key=lambda item: float(item[1]), reverse=True)
+        top1_label = str(sorted_items[0][0])
+        top1_probability = float(sorted_items[0][1])
+        top2_probability = float(sorted_items[1][1]) if len(sorted_items) > 1 else 0.0
+        top2_margin = float(top1_probability - top2_probability)
+    return {
+        "probability_market_top1": top1_label,
+        "probability_market_top1_probability": float(top1_probability),
+        "probability_market_top2_margin": float(top2_margin),
+        "probability_distribution": distribution,
+    }
+
+
 def _load_pointer(pointer_path: Path) -> dict[str, Any]:
     payload = _try_read_json(pointer_path)
     if not isinstance(payload, dict):
@@ -189,20 +232,18 @@ def generate_market_env_regime_similarity_report(
         history = history.sort_values("_distance", ascending=True).head(max(1, int(top_k)))
         for row in history.to_dict(orient="records"):
             distance = float(row.get("_distance") or 0.0)
+            probability_summary = _build_probability_summary(row)
             similar_days.append(
                 {
                     "trade_date": pd.Timestamp(row["trade_date"]).date().isoformat(),
                     "distance": distance,
                     "similarity_score": float(1.0 / (1.0 + max(distance, 0.0))),
-                    "market_environment": str(row.get("market_environment") or ""),
-                    "market_risk_level": str(row.get("market_risk_level") or ""),
-                    "market_trend_direction": str(row.get("market_trend_direction") or ""),
-                    "market_trend_strength": float(row.get("market_trend_strength") or 0.0),
-                    "market_volatility_state": str(row.get("market_volatility_state") or ""),
+                    **probability_summary,
                 }
             )
 
     target_trade_date = pd.Timestamp(target_row["trade_date"]).date().isoformat()
+    target_probability_summary = _build_probability_summary(target_row)
     out = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
@@ -222,11 +263,7 @@ def generate_market_env_regime_similarity_report(
         },
         "target_regime": {
             "trade_date": target_trade_date,
-            "market_environment": str(target_row.get("market_environment") or ""),
-            "market_risk_level": str(target_row.get("market_risk_level") or ""),
-            "market_trend_direction": str(target_row.get("market_trend_direction") or ""),
-            "market_trend_strength": float(target_row.get("market_trend_strength") or 0.0),
-            "market_volatility_state": str(target_row.get("market_volatility_state") or ""),
+            **target_probability_summary,
         },
         "similar_days": similar_days,
     }

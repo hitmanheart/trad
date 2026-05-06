@@ -12,7 +12,6 @@ from typing import Any
 
 import pandas as pd
 
-
 LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
 
 
@@ -23,6 +22,25 @@ def _seat_safe_float(value: Any, default: float = 0.0) -> float:
         return float(value)
     except Exception:
         return float(default)
+
+
+def _seat_parse_probability_distribution(value: Any) -> dict[str, float]:
+    raw = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = None
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, item in raw.items():
+        try:
+            val = float(item)
+        except Exception:
+            continue
+        out[str(key)] = float(max(0.0, min(1.0, val)))
+    return out
 
 
 def extract_named_seat_state(portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
@@ -329,10 +347,20 @@ def build_technical_feature_snapshot(
     market_env_snapshot = ctx.get("market_env_snapshot") if isinstance(ctx.get("market_env_snapshot"), dict) else {}
     if market_env_snapshot:
         out["market_env_status"] = str(market_env_snapshot.get("status") or "missing")
-        out["market_environment"] = str(market_env_snapshot.get("environment") or "")
-        out["market_risk_level"] = str(market_env_snapshot.get("risk_level") or "")
-        out["market_trend_direction"] = str(market_env_snapshot.get("trend_direction") or "")
-        out["market_volatility_state"] = str(market_env_snapshot.get("volatility_state") or "")
+        probability_distribution = _seat_parse_probability_distribution(
+            market_env_snapshot.get("probability_distribution")
+            or market_env_snapshot.get("market_env_probability_distribution")
+            or market_env_snapshot.get("market_env_probability_distribution_json")
+        )
+        ordered_probability = sorted(probability_distribution.items(), key=lambda item: item[1], reverse=True)
+        top1 = ordered_probability[0][0] if ordered_probability else "probability_distribution_missing"
+        top1_value = float(ordered_probability[0][1]) if ordered_probability else 0.0
+        top2_value = float(ordered_probability[1][1]) if len(ordered_probability) > 1 else 0.0
+        out["market_env_probability_top1"] = str(top1)
+        out["market_env_probability_top1_probability"] = float(top1_value)
+        out["market_env_probability_top2_margin"] = float(max(0.0, top1_value - top2_value))
+        out["market_env_probability_missing_flag"] = 0 if probability_distribution else 1
+        out["market_env_probability_distribution"] = probability_distribution
         out["market_env_confidence"] = float(_seat_safe_float(market_env_snapshot.get("confidence"), 0.0))
         out["market_trend_strength"] = float(_seat_safe_float(market_env_snapshot.get("trend_strength"), 0.0))
 

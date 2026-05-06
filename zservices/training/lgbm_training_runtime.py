@@ -138,13 +138,21 @@ def _default_lgbm_ranker_feature_cols() -> list[str]:
         "sector_heat_persistence",
         "sector_breadth_ratio",
         "sector_concentration_hhi",
-        # v5: 市场阶段
-        "market_environment_code",
-        "market_env_confidence",
-        "market_risk_level_code",
-        "market_trend_direction_code",
-        "market_trend_strength",
-        "market_volatility_state_code",
+        # v7: MarketEnv 概率市场表达
+        "market_env_prob_high_volatility",
+        "market_env_prob_low_volatility",
+        "market_env_prob_trend_up",
+        "market_env_prob_trend_down",
+        "market_env_prob_neutral",
+        "market_env_probability_top1",
+        "market_env_probability_top2_margin",
+        "market_env_probability_entropy",
+        "market_env_probability_missing_flag",
+        "market_env_trend_axis_score_candidate",
+        "market_env_volatility_axis_score_candidate",
+        "market_env_location_axis_score_candidate",
+        "market_env_transition_axis_score_candidate",
+        "market_env_confidence_stability_axis_score_candidate",
         # v5: 股性
         "amplitude_mean_20d",
         "gap_up_freq_20d",
@@ -1039,23 +1047,33 @@ def _extract_group_market_state(*, X_group: np.ndarray, feature_index: dict[str,
         if X_group is None or getattr(X_group, "shape", (0, 0))[0] <= 0:
             return None
         row = X_group[0]
-        env_code = _safe_market_code(row[feature_index["market_environment_code"]]) if "market_environment_code" in feature_index else None
-        risk_code = _safe_market_code(row[feature_index["market_risk_level_code"]]) if "market_risk_level_code" in feature_index else None
-        trend_code = _safe_market_code(row[feature_index["market_trend_direction_code"]]) if "market_trend_direction_code" in feature_index else None
-        confidence = None
-        if "market_env_confidence" in feature_index:
+        prob_names = [
+            "market_env_prob_high_volatility",
+            "market_env_prob_low_volatility",
+            "market_env_prob_trend_up",
+            "market_env_prob_trend_down",
+            "market_env_prob_neutral",
+        ]
+        probs: list[float] = []
+        for name in prob_names:
+            if name not in feature_index:
+                return None
             try:
-                cf = float(row[feature_index["market_env_confidence"]])
-                if math.isfinite(cf):
-                    confidence = float(max(0.0, min(1.0, cf)))
+                value = float(row[feature_index[name]])
             except Exception:
-                confidence = None
-        if env_code is None and risk_code is None and trend_code is None:
+                value = 0.0
+            probs.append(float(value) if math.isfinite(value) else 0.0)
+        if not any(value > 0.0 for value in probs):
             return None
+        top2_margin = 0.0
+        if "market_env_probability_top2_margin" in feature_index:
+            try:
+                top2_margin = float(row[feature_index["market_env_probability_top2_margin"]])
+            except Exception:
+                top2_margin = 0.0
+        confidence = float(max(0.0, min(1.0, top2_margin if math.isfinite(top2_margin) else 0.0)))
         return {
-            "market_environment_code": env_code,
-            "market_risk_level_code": risk_code,
-            "market_trend_direction_code": trend_code,
+            "market_env_probability_vector": probs,
             "market_env_confidence": confidence,
         }
     except Exception:
@@ -1122,20 +1140,12 @@ def _calc_market_state_multiplier(
     if not isinstance(sample_state, dict) or not isinstance(anchor_state, dict):
         return 1.0, "missing_state"
 
-    def _cmp(lhs: int | None, rhs: int | None) -> float:
-        if lhs is None or rhs is None:
-            return 0.5
-        if lhs == rhs:
-            return 1.0
-        if abs(int(lhs) - int(rhs)) == 1:
-            return 0.5
-        return 0.0
-
-    sim = (
-        _cmp(sample_state.get("market_environment_code"), anchor_state.get("market_environment_code"))
-        + _cmp(sample_state.get("market_risk_level_code"), anchor_state.get("market_risk_level_code"))
-        + _cmp(sample_state.get("market_trend_direction_code"), anchor_state.get("market_trend_direction_code"))
-    ) / 3.0
+    sample_probs = [float(item or 0.0) for item in list(sample_state.get("market_env_probability_vector") or [])]
+    anchor_probs = [float(item or 0.0) for item in list(anchor_state.get("market_env_probability_vector") or [])]
+    if len(sample_probs) != len(anchor_probs) or not sample_probs:
+        return 1.0, "missing_state"
+    l1_distance = sum(abs(lhs - rhs) for lhs, rhs in zip(sample_probs, anchor_probs, strict=True))
+    sim = float(max(0.0, min(1.0, 1.0 - l1_distance / 2.0)))
     confidence = min(
         float(sample_state.get("market_env_confidence") or 0.0),
         float(anchor_state.get("market_env_confidence") or 0.0),
@@ -1533,10 +1543,8 @@ def _compute_ranker_future_return_diagnostics(
         picked_returns: list[float] = []
         picked_excess_returns: list[float] = []
         slice_acc: dict[str, dict[str, dict[str, Any]]] = {
-            "market_environment": {},
-            "market_risk_level": {},
-            "market_volatility_state": {},
-            "market_trend_direction": {},
+            "market_env_probability_top1": {},
+            "market_env_probability_confidence_bucket": {},
         }
         valid_groups = 0
         local_idx = 0

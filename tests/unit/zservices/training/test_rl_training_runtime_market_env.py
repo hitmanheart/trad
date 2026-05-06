@@ -21,12 +21,15 @@ def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_fact
     cached_frame = pd.DataFrame(
         {
             "market_env_model_version_id": ["market_env_v_active_01"] * 4,
-            "market_environment_code": [0.1, 0.2, 0.3, 0.4],
             "market_env_confidence": [0.8, 0.8, 0.8, 0.8],
-            "market_risk_level_code": [0.0, 0.0, 0.0, 0.0],
-            "market_trend_direction_code": [1.0, 1.0, 1.0, 1.0],
-            "market_trend_strength": [0.5, 0.5, 0.5, 0.5],
-            "market_volatility_state_code": [-1.0, -1.0, -1.0, -1.0],
+            "market_trend_direction": ["upward", "upward", "upward", "upward"],
+            "market_volatility_state": ["low", "low", "low", "low"],
+            "market_env_probability_distribution_json": [
+                '{"high_volatility":0.05,"low_volatility":0.15,"trend_up":0.65,"trend_down":0.05,"neutral":0.10}',
+                '{"high_volatility":0.05,"low_volatility":0.15,"trend_up":0.65,"trend_down":0.05,"neutral":0.10}',
+                '{"high_volatility":0.05,"low_volatility":0.15,"trend_up":0.65,"trend_down":0.05,"neutral":0.10}',
+                '{"high_volatility":0.05,"low_volatility":0.15,"trend_up":0.65,"trend_down":0.05,"neutral":0.10}',
+            ],
         },
         index=pd.to_datetime(["2025-09-01", "2026-01-10", "2026-01-11", "2026-01-12"]),
     )
@@ -59,7 +62,7 @@ def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_fact
 
 
 def test_build_market_env_feature_frame_uses_single_active_model_and_records_fallback(monkeypatch) -> None:
-    from strategies.ai_traders.trader_stable import D1_MARKET_ENV_FEATURE_NAMES
+    from strategies.ai_traders.trader_stable import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
     from zservices.training import rl_training_runtime_market_env as mod
 
     index_df = pd.DataFrame(
@@ -80,7 +83,7 @@ def test_build_market_env_feature_frame_uses_single_active_model_and_records_fal
         _ = market_env_service, index_window, timestamp
         return {
             str(name): float(idx + 1)
-            for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+            for idx, name in enumerate(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
         }
 
     monkeypatch.setattr(mod, "_predict_market_env_feature_row", _fake_predict_market_env_feature_row)

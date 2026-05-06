@@ -414,9 +414,9 @@
           - 看 `p01 / p50 / p99 / positive_rate / extreme_tail_share_p01_p99`
           - 人话：看这轮老师标签是不是特别躁、是不是被少数极端样本带偏
         - `manifest::market_state_slice_diagnostics_by_trader`
-          - 先看 `val -> 20d / 60d -> by_market_trend_direction`
-          - 再看 `val -> 20d / 60d -> by_market_environment`
-          - 人话：看赚钱改善是不是只在上涨市、震荡市或某一种环境里偶然有效
+          - 先看 `val -> 20d / 60d -> by_market_env_probability_top1`
+          - 再看 `val -> 20d / 60d -> by_market_env_probability_confidence_bucket`
+          - 人话：看排序改善是不是只集中在某个概率市场 Top1 或某个置信桶里，避免把旧标签市场当正式切片。
         - `stock_selector_quality_repair_last.json::retrain_result`
           - 也会透传上述两类字段，方便直接在 repair 总表里比对同批实验
     - 周度汇总：`docker compose exec -T app sh -lc "cd /app && python tools/build_stock_selection_quality_weekly_rollup.py"`

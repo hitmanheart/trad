@@ -22,7 +22,7 @@ def test_build_cognitive_readout_summary_prefers_existing_warning_and_primary_fo
                 {
                     "code": "trade_gate_blocked",
                     "summary": "风控或门禁阻断较多，先确认是否属于该出手环境。",
-                    "scope": "market_environment=bear",
+                    "scope": "probability_market_top1=trend_down",
                     "source_lane": "real",
                     "research_candidate": False,
                     "hit_count": 2,
@@ -98,7 +98,7 @@ def test_build_cognitive_readout_display_blocks_locks_user_facing_copy() -> None
             "warnings": [
                 {
                     "summary": "风控或门禁阻断较多，先确认是否属于该出手环境。",
-                    "scope": "market_environment=bear",
+                    "scope": "probability_market_top1=trend_down",
                     "source_lane": "real",
                     "research_candidate": False,
                     "hit_count": 2,
@@ -135,7 +135,7 @@ def test_build_cognitive_readout_display_blocks_locks_user_facing_copy() -> None
     assert display["cloud_primary_cause_line"] == "- 云端主因判断： 云端判断门禁阻断是近期主因。"
     assert display["warning_header"] == "- 开盘前经验提醒："
     assert display["warning_lines"] == [
-        "  - 风控或门禁阻断较多，先确认是否属于该出手环境。｜范围=market_environment=bear｜来源=正式真实(real)｜性质=正式优先｜命中=2｜最近=2026-03-28"
+        "  - 风控或门禁阻断较多，先确认是否属于该出手环境。｜范围=probability_market_top1=trend_down｜来源=正式真实(real)｜性质=正式优先｜命中=2｜最近=2026-03-28"
     ]
     assert display["cloud_recommendation_header"] == "- 云端建议（只读）："
     assert display["cloud_recommendation_lines"] == ["  - 先看 trade_gate 是否本来就该保守"]

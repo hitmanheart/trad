@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from share.contracts.market_env_contracts import D1_MARKET_ENV_FEATURE_NAMES
+from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
 from strategies.ai_traders.trader_stable_observation import (
     D1_CYQ_FEATURE_NAMES,
     D1_MARKET_ENV_PROBE_FEATURE_NAMES,
@@ -125,12 +125,8 @@ def test_symbol_market_observation_view_keeps_window_feature_semantics() -> None
     df["cyq_cost_50pct"] = np.linspace(95.0, 105.0, len(df), dtype=float)
     df["cyq_cost_band_width"] = np.linspace(3.0, 6.0, len(df), dtype=float)
     df["cyq_price_to_cost50"] = np.linspace(-0.1, 0.1, len(df), dtype=float)
-    df["market_environment_code"] = np.linspace(-1.0, 1.0, len(df), dtype=float)
-    df["market_env_confidence"] = np.linspace(0.4, 0.9, len(df), dtype=float)
-    df["market_risk_level_code"] = np.linspace(-1.0, 1.0, len(df), dtype=float)
-    df["market_trend_direction_code"] = np.linspace(-1.0, 1.0, len(df), dtype=float)
-    df["market_trend_strength"] = np.linspace(-0.5, 0.8, len(df), dtype=float)
-    df["market_volatility_state_code"] = np.linspace(-1.0, 1.0, len(df), dtype=float)
+    for idx, col in enumerate(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES):
+        df[col] = np.linspace(0.05 + idx * 0.01, 0.2 + idx * 0.01, len(df), dtype=float)
 
     current_step = 40
     window_size = 30
@@ -165,7 +161,7 @@ def test_symbol_market_observation_view_keeps_window_feature_semantics() -> None
             ),
             _manual_raw_state(
                 df,
-                D1_MARKET_ENV_FEATURE_NAMES,
+                D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
                 current_step=current_step,
                 window_size=window_size,
             ),

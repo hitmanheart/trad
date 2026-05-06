@@ -26,7 +26,6 @@ from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 
-
 TraderFactory = Callable[[], object]
 
 
@@ -63,12 +62,15 @@ def _portfolio_context() -> dict[str, object]:
     return {
         "market_env_snapshot": {
             "status": "success",
-            "environment": "trend_up",
             "confidence": 0.92,
-            "risk_level": "low",
-            "trend_direction": "up",
             "trend_strength": 0.66,
-            "volatility_state": "low_volatility",
+            "probability_distribution": {
+                "high_volatility": 0.04,
+                "low_volatility": 0.10,
+                "trend_up": 0.70,
+                "trend_down": 0.06,
+                "neutral": 0.10,
+            },
         },
     }
 
@@ -114,9 +116,14 @@ def test_all_traders_emit_shared_contextual_learning_feature_snapshot(
     assert float(tech.get("cyq_cost_50pct") or 0.0) == pytest.approx(10.5)
     assert float(tech.get("cyq_cost_band_width") or 0.0) == pytest.approx(1.8)
     assert float(tech.get("cyq_price_to_cost50") or 0.0) == pytest.approx(0.06)
-    assert str(tech.get("market_environment") or "") == "trend_up"
-    assert str(tech.get("market_risk_level") or "") == "low"
-    assert str(tech.get("market_trend_direction") or "") == "up"
+    assert str(tech.get("market_env_probability_top1") or "") == "trend_up"
+    assert float(tech.get("market_env_probability_top1_probability") or 0.0) == pytest.approx(0.70)
+    assert float(tech.get("market_env_probability_top2_margin") or 0.0) == pytest.approx(0.60)
+    assert int(tech.get("market_env_probability_missing_flag") or 0) == 0
+    assert "market_environment" not in tech
+    assert "market_risk_level" not in tech
+    assert "market_trend_direction" not in tech
+    assert "market_volatility_state" not in tech
     assert float(tech.get("market_trend_strength") or 0.0) == pytest.approx(0.66)
     assert float(tech.get("market_env_confidence") or 0.0) == pytest.approx(0.92)
     assert "market_suggested_cap_factor" not in tech

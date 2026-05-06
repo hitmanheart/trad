@@ -173,7 +173,7 @@
     - `RL` 当前迁移护栏：`shadow / learning_fields_only` 仍保留给离线对照、历史回放、迁移排查；正式默认口径固定为 `incumbent`。一旦正式路径触发模型缺失、签名不兼容、推理失败，只允许显式阻断并留痕 `rl_error + fallback_blocked=true`，不允许偷偷回规则。人话：现在正式默认已经是 RL 主脑，影子模式只是观察工具，不是生产默认开关。
 - `RL` 当前正式默认奖励口径：`reward_mode=log_return_net_fee`，默认按费后口径训练；历史对照口径只保留给显式回放。
     - `RL` 正式主链只认 `zservices/training/rl_training_runtime.py`，正式 runtime 当前不再引用旧单标的 Env，不再导出 `EvolutionManager`，历史随机演化训练壳已物理删除，不靠 4 个 trader 共同继承 `BaseEnvTrader`，`StableTrader` 类内不提供训练入口，`StableTrader` 也已从 `BaseEnvTrader` 脱钩，`predict_action(...)` 兼容壳已退役删除，不再暴露 `use_moe` 这类配置开关，历史 `strategies/moe` 目录也已彻底退出正式代码面，`config/config.json` 不再保留 `moe / moe_detailed`，正式只走传统规则 / 监督学习 / `LGBMRanker` 选股主链，`scheduler` 也不再写独立 `stock_selection_moe_shadow_history / stock_selection_moe_shadow_snapshot_path` 留痕，统一只复用 `strategies/ai_traders/expert_contracts.py`，正式调度硬拒绝 `single_symbol_episode_v1`。人话：现在就是“4 trader + 统一 runtime + 当前契约”，不要再从历史旧入口里找第二套大脑。
-    - `market_env` / `sector_env` 当前正式语义族仍以 `market_env_kmeans_transformer_v1 / market_env_feature_profile_v4 / market_env_training_manifest_v1` 和 `sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1` 为准；治理验证入口是 `runtime_data/sector_env_validation_last.json` 与 `tools/diagnostics/build_sector_env_validation.py`。升级纪律与特征纪律继续以 `MODEL_VERSION_REGISTRY.md` 和 `MODEL_FEATURE_INTEGRATION_GUIDE.md` 为准。
+    - `market_env` / `sector_env` 当前正式语义族仍以 `market_env_kmeans_transformer_v1 / index_core_v5 / market_env_training_manifest_v1` 和 `sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1` 为准；MarketEnv 目标主表达收口为 `probability_distribution`，正式 observation、选股、交易计划、相似环境和复盘读板默认读取概率摘要；validation 若需要“当前市场状态 vs K 线语义代理”对照，也必须优先由概率 Top1 派生，不再要求保留 `market_environment*` 文本字段。治理验证入口是 `runtime_data/market_env_validation_last.json`、`runtime_data/sector_env_validation_last.json` 与对应 diagnostics。升级纪律与特征纪律继续以 `MODEL_VERSION_REGISTRY.md` 和 `MODEL_FEATURE_INTEGRATION_GUIDE.md` 为准。
     - 供给纪律：任何 `LGBM/RL` 新特征接入前，必须先检查 `share/contracts/stock_selection_feature_supply_registry.py`。人话：以后先看“这个特征是提前派生、共享历史，还是只能临时算”，并同步更新其 `status/readiness`，避免再次出现“字段加进去了，但训练时本地数据根本没准备好”。
     - 训练前置纪律：`LGBM` 正式入口现在必须先做 `stock_behavior` 区间 preflight，再进入共享历史扫描；正式 `coverage gate` 只 gate 注册表里 `active + coverage_gate_required=true` 的特征。人话：先把股性文件备齐，再训练；候选板块特征先观察，不再直接拖死正式训练。
     - 当前已确认的数据就绪事实（2026-03-26）
@@ -429,7 +429,7 @@
     - 当前正式 horizon：`5d / 10d / 20d / 60d`
     - latest 读法边界：正式口径支持 `5d / 10d / 20d / 60d`，但 `runtime_data/stock_selection_quality_last.json` 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不够，不表示 `60d` 能力已下线。人话：看到 latest 没有 `60d`，先看样本天数，不要先怀疑主链坏了。
     - 周度口径：`real_weekly`（基于真实候选历史）与 `replay_weekly`（基于训练/回放）分开展示，禁止混成一个总分
-    - 环境切片口径：复用 `market_env_daily_facts` 的正式字段，按 `market_environment / market_risk_level / market_volatility_state / market_trend_direction` 拆开看，禁止再造第二套 regime 定义
+    - 环境切片口径：当前只读 `market_env_probability_distribution_json` 展开的概率 Top1 与置信桶；`market_environment / risk / trend` 不再作为正式切片主键或兼容切片输出。
     - 因子治理口径：复用 `feature_group_ic_by_horizon + stock_selection_feature_supply_registry.py`，只回答“哪些特征组更值得继续观察”，禁止自动删因子或自动切换正式配置
     - 边界：它是训练解释/证据层，不替代 `offline_eval / promotion_evidence`，也不会自动改交易行为
     - 来源读法：`candidate_history_live` 更适合回答“最近线上候选排序有没有用”；`training_manifest` 更适合回答“训练域全特征里哪组特征更有解释力”。人话：前者偏近线真实候选，后者偏训练解释，不能混着当同一种证据。
@@ -507,7 +507,7 @@
 - 当前 3 个产物的最小消费顺序
   - `market_env_regime_similarity_last.json`
     - 看今天更像历史哪些天
-    - 看相似环境下当时的 `market_environment / risk / trend`
+    - 看相似环境下当时的概率市场分布；正式读板只展示 `probability_market_top1 / probability_market_top1_probability / probability_market_top2_margin / probability_distribution`，不再把 `market_environment / risk / trend` 当相似环境主摘要
   - `trading_plan_brief_last.json`
     - 看明天主打哪类 trader
     - 看 1–3 个重点票、订单摘要、当前风险边界
@@ -838,7 +838,14 @@
       - 自 `2026-03-25` 起，LGBM 周对照的 `signal-only` 证据会补充 `forward_return_q10_mean / forward_return_q90_mean`。人话：以后不仅看平均收益和命中率，也看“大亏尾巴”和“抓大肉能力”。
       - 自 `2026-03-25` 起，LGBM 周对照默认给 `stable / trend / opportunistic / explorer` 4 个 trader 都跑 `deep backtest`。人话：不再只看稳健 trader 的真实周调仓结果，其它 trader 也要看真钱账户层证据。
     - RL 训练（当前正式语义）
-      - 入口：`zservices/training/rl_training_runtime.py`；当前正式主语义优先看 `observation_schema_version=d1_observation_v9_sector13`，`observation_profile` 仅保留兼容别名；训练前把 `sector_* / cyq_* / market_environment_code*` 合并进 OHLCV，并把覆盖率写入 run manifest。
+      - 入口：`zservices/training/rl_training_runtime.py`；MarketEnv 正式输入口径统一为概率市场 `probability_distribution` 展开的 14 维字段；旧 `removed_legacy_market_env_numeric_field*` 数值契约不再作为正式输入或 rollback 输入保留。
+      - MarketEnv 概率 observation 已从候选样本推进到 RL/LGBM/选股特征最小迁移批次：共享契约为 `D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES`，包含 5 个固定顺序概率、4 个概率诊断、5 个五轴候选事实。该迁移不注册新 runtime profile、不启动新训练、不改变订单/仓位/Team Gate。
+      - MarketEnv 当前推进顺序：概率市场表达契约层已完成，RL observation、LGBM/选股特征、选股质量切片、交易计划读板已按概率主表达迁移；下一步默认删除旧 6 数值契约和相关测试/诊断引用。
+      - MarketEnv 旧标签字段删除顺序：`removed_legacy_market_env_numeric_contract`、`removed_legacy_market_env_numeric_field / removed_legacy_market_risk_numeric_field / removed_legacy_market_trend_numeric_field / removed_legacy_market_volatility_numeric_field` 不再有充分正式保留理由，原则上应删除；`market_environment` 文本字段不得作为 daily facts、正式消费者、正式读板、交易、仓位或 Team Gate 输入保留，validation 如需对照必须由概率 Top1 派生内部只读列。
+      - MarketEnv→RL batch 2a 当前已落最小代码迁移：`enable_market_env_features=true` 时 observation 特征组使用 `market_env_prob_* / market_env_probability_* / market_env_*_axis_score_candidate` 14 字段；rollback 回到上一版代码/产物，不再依赖当前代码保留旧 6 数值契约。
+      - MarketEnv→RL 概率候选展开样本入口：`tools/diagnostics/build_market_env_validation.py --no-write --write-rl-observation-probability-candidate-export` 只写 `runtime_data/tmp/rl_observation_probability_candidate/*`，用于检查候选字段覆盖率、缺失策略和维度；不得当作训练数据、正式 observation、runtime profile 或字段删除证据。
+      - MarketEnv→RL 隔离离线消融设计读板：`market_env_validation.rl_observation_probability_vs_legacy_offline_ablation_design_review` 只保留历史对照结论；当前正式输入已切到概率 14 字段，不得再把旧 6 数值字段读作可用 observation 契约。
+      - MarketEnv→RL 隔离离线消融代理结果读板：`market_env_validation.rl_observation_probability_vs_legacy_offline_ablation_readout_review` 只复用同一次 validation 的通用概率 vs 标签代理指标，汇总旧 6 字段与候选 14 字段在语义错配、波动边界、短 run、跳变率、覆盖率和回滚上的只读对比；它只能判断是否值得进入下一步隔离实验，不是正式 ablation 结果，也不是训练集、runtime profile 或正式切换证据。
       - Observation 当前正式版本是 `d1_observation_v9_sector13`；`d1_observation_v3 / v4 / v5 / v6_market4_probe / v7_behavior5_market4 / v8_sector10` 只用于历史 run 解释、回放对照或兼容读取，不是当前默认主线。人话：看训练结果时先分清输入版本，别把历史实验成绩误读成当前能力。
       - Reward 当前正式默认是 `reward_mode=log_return_net_fee`，正式 baseline 的 fee reward model 固定为 `broker_min5_v1`，滑点仍固定关闭；换手惩罚阶梯为 `stable=0.00050 / trend=0.00035 / opportunistic=0.00018 / explorer=0.00009`，`invalid_action_penalty=0.001`。人话：训练默认按更接近真实券商成本的口径评估，不鼓励无成本乱调仓。
       - Env 边界：当前正式默认训练环境是 `seat_portfolio_v1`（多资产席位环境），`env_family=seat_portfolio_v1`，`seat_symbol_count=8`，默认动作空间为 `continuous_target_position`；正式 runtime 当前不再引用旧单标的 Env。人话：正式夜跑按“多票席位 + 连续目标仓位”学调仓，不再按“单票买/卖/持有三按钮”理解赚钱能力。
@@ -1134,3 +1141,4 @@
 ---
 
 备注：历史规划/长篇实现说明已从主 README 移除，以避免与当前“赚钱闭环+分层契约”主线产生脑裂；如需追溯请使用 git 历史。
+

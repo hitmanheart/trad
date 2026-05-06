@@ -124,7 +124,13 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
         {
             "status": "ok",
             "as_of_date": as_of,
-            "similar_days": [{"trade_date": "2026-02-25", "market_environment": "bull"}],
+            "similar_days": [
+                {
+                    "trade_date": "2026-02-25",
+                    "probability_market_top1": "trend_up",
+                    "probability_market_top1_probability": 0.7,
+                }
+            ],
         },
     )
     _write_json(
@@ -176,7 +182,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
                 {
                     "code": "low_conviction_or_no_valid_order",
                     "summary": "计划层信号偏弱，说明当前更像观望而不是强行出手。",
-                    "scope": "market_environment=bull",
+                    "scope": "probability_market_top1=trend_up",
                     "source_lane": "real",
                     "hit_count": 2,
                     "last_hit_date": "2026-03-02",
@@ -976,7 +982,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
         {
             "status": "ok",
             "as_of_date": "2026-03-05",
-            "similar_days": [{"trade_date": "2026-03-04", "market_environment": "wrong_latest"}],
+            "similar_days": [{"trade_date": "2026-03-04", "probability_market_top1": "wrong_latest"}],
         },
     )
     _write_json(
@@ -984,7 +990,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
         {
             "status": "ok",
             "as_of_date": as_of,
-            "similar_days": [{"trade_date": "2026-02-25", "market_environment": "history_match"}],
+            "similar_days": [{"trade_date": "2026-02-25", "probability_market_top1": "history_match"}],
         },
     )
     _write_json(
@@ -1047,7 +1053,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
                 {
                     "code": "history_match",
                     "summary": "应该优先读取同日 history。",
-                    "scope": "market_environment=bull",
+                    "scope": "probability_market_top1=trend_up",
                     "source_lane": "real",
                     "hit_count": 1,
                     "last_hit_date": as_of,
@@ -1058,7 +1064,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
 
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
 
-    assert out["regime_similarity_hint"]["top_similar_days"][0]["market_environment"] == "history_match"
+    assert out["regime_similarity_hint"]["top_similar_days"][0]["probability_market_top1"] == "history_match"
     assert out["market_breadth_crosscheck"]["crosscheck_signal"] == "RED"
     assert out["market_breadth_crosscheck"]["health_state"] == "weak"
     assert out["stable_env_shadow_summary"]["stable_env_shadow_hint"] == "risk_off_confirmed"
@@ -1092,7 +1098,7 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
         {
             "status": "ok",
             "as_of_date": "2026-03-05",
-            "similar_days": [{"trade_date": "2026-03-04", "market_environment": "latest_only"}],
+            "similar_days": [{"trade_date": "2026-03-04", "probability_market_top1": "latest_only"}],
         },
     )
     _write_json(
@@ -1103,7 +1109,7 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
                 {
                     "code": "latest_only",
                     "summary": "没有同日 history 时应回退到 latest。",
-                    "scope": "market_environment=bull",
+                    "scope": "probability_market_top1=trend_up",
                     "source_lane": "real",
                     "hit_count": 1,
                     "last_hit_date": "2026-03-05",
@@ -1114,7 +1120,7 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
 
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
 
-    assert out["regime_similarity_hint"]["top_similar_days"][0]["market_environment"] == "latest_only"
+    assert out["regime_similarity_hint"]["top_similar_days"][0]["probability_market_top1"] == "latest_only"
     assert out["active_experience_warnings"][0]["code"] == "latest_only"
     assert out["active_experience_warnings"][0]["evidence_mode"] == "formal_candidate"
     assert str(out["input_sources"]["market_env_regime_similarity"]).endswith("market_env_regime_similarity_last.json")

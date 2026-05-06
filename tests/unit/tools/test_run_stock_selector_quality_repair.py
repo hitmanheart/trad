@@ -1982,7 +1982,7 @@ def test_run_stock_selector_quality_repair_passes_retrain_scope(tmp_path: Path, 
             "training_parameter_snapshot": {"excluded_feature_groups": ["stock_behavior_daily_frame"]},
             "label_distribution_by_trader": {"stable": {"train": {"p50": 0.01}}},
             "market_state_slice_diagnostics_by_trader": {
-                "stable": {"val": {"20d": {"by_market_trend_direction": [{"slice_value": "bullish"}]}}}
+                "stable": {"val": {"20d": {"by_market_env_probability_top1": [{"slice_value": "trend_up"}]}}}
             },
         }
 
@@ -2053,7 +2053,7 @@ def test_run_stock_selector_quality_repair_passes_per_trader_feature_scope_spec(
             "stock_selection_quality_summary_by_trader": {},
             "label_distribution_by_trader": {"stable": {"train": {"p50": 0.01}}},
             "market_state_slice_diagnostics_by_trader": {
-                "stable": {"val": {"20d": {"by_market_trend_direction": [{"slice_value": "bullish"}]}}}
+                "stable": {"val": {"20d": {"by_market_env_probability_top1": [{"slice_value": "trend_up"}]}}}
             },
             "models": [],
         }
@@ -2549,7 +2549,7 @@ def test_run_stock_selector_quality_repair_applies_shared_label_domain_experimen
         retrain_extra={
             "label_distribution_by_trader": {"stable": {"train": {"p50": 0.01}}},
             "market_state_slice_diagnostics_by_trader": {
-                "stable": {"val": {"20d": {"by_market_trend_direction": [{"slice_value": "bullish"}]}}}
+                "stable": {"val": {"20d": {"by_market_env_probability_top1": [{"slice_value": "trend_up"}]}}}
             },
         },
     )
@@ -2571,7 +2571,7 @@ def test_run_stock_selector_quality_repair_applies_shared_label_domain_experimen
     assert out["experiment_accounting"]["has_label_domain_delta"] is True
     assert out["experiment_accounting"]["has_factor_domain_delta"] is False
     assert out["retrain_result"]["label_distribution_by_trader"]["stable"]["train"]["p50"] == 0.01
-    assert out["retrain_result"]["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["20d"]["by_market_trend_direction"][0]["slice_value"] == "bullish"
+    assert out["retrain_result"]["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["20d"]["by_market_env_probability_top1"][0]["slice_value"] == "trend_up"
 
 
 def test_run_stock_selector_quality_repair_applies_trader_label_domain_experiment_preset(tmp_path: Path, monkeypatch) -> None:

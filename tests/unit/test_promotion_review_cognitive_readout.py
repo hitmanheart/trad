@@ -65,7 +65,7 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(tmp_path
                 {
                     "code": "low_conviction_or_no_valid_order",
                     "summary": "计划层信号偏弱，说明当前更像观望而不是强行出手。",
-                    "scope": "market_environment=bear",
+                    "scope": "probability_market_top1=trend_down",
                     "source_lane": "real",
                     "research_candidate": False,
                     "hit_count": 2,
@@ -186,7 +186,7 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
             "warnings": [
                 {
                     "summary": "计划层信号偏弱，说明当前更像观望而不是强行出手。",
-                    "scope": "market_environment=bear",
+                    "scope": "probability_market_top1=trend_down",
                     "source_lane": "real",
                     "research_candidate": False,
                     "hit_count": 2,
@@ -221,7 +221,7 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     assert display["cloud_recommendation_lines"] == ["  - 先补 paper 验证"]
     assert display["warning_header"] == "- 活跃经验提醒："
     assert display["warning_lines"] == [
-        "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜范围=market_environment=bear｜来源=正式真实(real)｜性质=正式优先｜命中=2｜最近=2026-03-07"
+        "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜范围=probability_market_top1=trend_down｜来源=正式真实(real)｜性质=正式优先｜命中=2｜最近=2026-03-07"
     ]
     assert display["governance_market_env_header"] == "- 当前治理市场环境（只读）："
     assert display["governance_market_env_summary_line"] == "- 当前治理市场环境：profile=index_core_v5/16维；as_of=2026-03-07；model=market_env_demo_v5"
@@ -317,7 +317,7 @@ def test_promotion_review_loaders_fall_back_to_latest_when_history_missing(tmp_p
                 {
                     "code": "latest_only",
                     "summary": "没有 history 时应回退到 latest。",
-                    "scope": "market_environment=bull",
+                    "scope": "probability_market_top1=trend_up",
                     "source_lane": "real",
                     "research_candidate": False,
                     "hit_count": 1,

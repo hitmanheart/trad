@@ -364,6 +364,10 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
         lambda **kwargs: (
             {
                 "market_environment": "bull_market",
+                "market_env_probability_distribution_json": (
+                    '{"high_volatility":0.05,"low_volatility":0.15,'
+                    '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'
+                ),
                 "market_env_confidence": 0.8,
                 "market_risk_level": "low",
                 "market_trend_direction": "upward",
@@ -397,7 +401,7 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
         "feature_cols": [
             "avg_amount_60d",
             "return_20d",
-            "market_environment_code",
+            "market_env_prob_trend_up",
             "amplitude_mean_20d",
             "crash_tail_ratio_20d",
         ],
@@ -449,7 +453,7 @@ def test_lgbm_ranker_infers_v5_from_unique_marker_cols_when_version_missing(tmp_
         as_of_date=as_of,
         payload={
             "model": _DummyRanker(),
-            "feature_cols": ["avg_amount_60d", "return_20d", "market_environment_code"],
+            "feature_cols": ["avg_amount_60d", "return_20d", "market_env_prob_trend_up"],
             "label_version": "label_v2_open_open_h5",
         },
         trader_type="stable",

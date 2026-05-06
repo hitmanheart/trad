@@ -18,6 +18,8 @@ from zservices.market_env.validation_report_service import (
     ValidationConfig,
     generate_market_env_validation_report,
     write_low_volatility_shadow_candidate_research_artifact,
+    write_market_env_shadow_training_manifest_artifact,
+    write_rl_observation_probability_candidate_export_artifact,
 )
 
 
@@ -586,6 +588,18 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
         "market_env_four_axis_boundary_candidate_review": payload.get(
             "market_env_four_axis_boundary_candidate_review"
         ),
+        "market_env_model_label_repair_design_review": payload.get(
+            "market_env_model_label_repair_design_review"
+        ),
+        "market_env_shadow_training_spec_review": payload.get(
+            "market_env_shadow_training_spec_review"
+        ),
+        "rl_observation_probability_vs_legacy_offline_ablation_design_review": payload.get(
+            "rl_observation_probability_vs_legacy_offline_ablation_design_review"
+        ),
+        "rl_observation_probability_vs_legacy_offline_ablation_readout_review": payload.get(
+            "rl_observation_probability_vs_legacy_offline_ablation_readout_review"
+        ),
         "low_volatility_trend_down_neutral_boundary_review": payload.get(
             "low_volatility_trend_down_neutral_boundary_review"
         ),
@@ -659,6 +673,26 @@ def main() -> int:
         default="runtime_data/tmp",
         help="低波影子候选研究读板输出根目录，默认 runtime_data/tmp。",
     )
+    parser.add_argument(
+        "--write-market-env-shadow-training-manifest",
+        action="store_true",
+        help="显式写入 runtime_data/tmp MarketEnv 影子训练 manifest，不启动训练、不写正式 latest。",
+    )
+    parser.add_argument(
+        "--market-env-shadow-training-output-root",
+        default="runtime_data/tmp",
+        help="MarketEnv 影子训练 manifest 输出根目录，默认 runtime_data/tmp。",
+    )
+    parser.add_argument(
+        "--write-rl-observation-probability-candidate-export",
+        action="store_true",
+        help="显式写入 runtime_data/tmp RL observation 概率候选特征展开样本，不注册 runtime profile、不启动训练。",
+    )
+    parser.add_argument(
+        "--rl-observation-probability-candidate-output-root",
+        default="runtime_data/tmp",
+        help="RL observation 概率候选特征展开样本输出根目录，默认 runtime_data/tmp。",
+    )
     args = parser.parse_args()
 
     config = ValidationConfig(
@@ -683,6 +717,41 @@ def main() -> int:
             "artifacts": research_payload.get("artifacts"),
             "formal_latest_written": research_payload.get("formal_latest_written"),
             "must_not_read_as": research_payload.get("must_not_read_as"),
+        }
+    if bool(args.write_market_env_shadow_training_manifest):
+        manifest_payload = write_market_env_shadow_training_manifest_artifact(
+            payload,
+            output_root=args.market_env_shadow_training_output_root,
+        )
+        short_payload["market_env_shadow_training_manifest_artifact"] = {
+            "manifest_version": manifest_payload.get("manifest_version"),
+            "candidate_versions": manifest_payload.get("candidate_versions"),
+            "training_executed": manifest_payload.get("training_executed"),
+            "model_artifact_written": manifest_payload.get("model_artifact_written"),
+            "formal_latest_written": manifest_payload.get("formal_latest_written"),
+            "formal_consumers": manifest_payload.get("formal_consumers"),
+            "artifacts": manifest_payload.get("artifacts"),
+            "must_not_read_as": manifest_payload.get("must_not_read_as"),
+        }
+    if bool(args.write_rl_observation_probability_candidate_export):
+        export_payload = write_rl_observation_probability_candidate_export_artifact(
+            payload,
+            output_root=args.rl_observation_probability_candidate_output_root,
+        )
+        short_payload["rl_observation_probability_candidate_export_artifact"] = {
+            "export_version": export_payload.get("export_version"),
+            "candidate_observation_schema_version": export_payload.get(
+                "candidate_observation_schema_version"
+            ),
+            "rollback_observation_schema_version": export_payload.get(
+                "rollback_observation_schema_version"
+            ),
+            "feature_count": export_payload.get("feature_count"),
+            "coverage_read": export_payload.get("coverage_read"),
+            "write_policy": export_payload.get("write_policy"),
+            "formal_consumers": export_payload.get("formal_consumers"),
+            "artifacts": export_payload.get("artifacts"),
+            "must_not_read_as": export_payload.get("must_not_read_as"),
         }
     print(json.dumps(short_payload, ensure_ascii=False, indent=2))
     return 0

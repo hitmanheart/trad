@@ -17,13 +17,29 @@ from share.types.market_environment_types import (
     VolatilityState,
 )
 
-D1_MARKET_ENV_FEATURE_NAMES: tuple[str, ...] = (
-    "market_environment_code",
-    "market_env_confidence",
-    "market_risk_level_code",
-    "market_trend_direction_code",
-    "market_trend_strength",
-    "market_volatility_state_code",
+MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
+    "high_volatility",
+    "low_volatility",
+    "trend_up",
+    "trend_down",
+    "neutral",
+)
+
+D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES: tuple[str, ...] = (
+    "market_env_prob_high_volatility",
+    "market_env_prob_low_volatility",
+    "market_env_prob_trend_up",
+    "market_env_prob_trend_down",
+    "market_env_prob_neutral",
+    "market_env_probability_top1",
+    "market_env_probability_top2_margin",
+    "market_env_probability_entropy",
+    "market_env_probability_missing_flag",
+    "market_env_trend_axis_score_candidate",
+    "market_env_volatility_axis_score_candidate",
+    "market_env_location_axis_score_candidate",
+    "market_env_transition_axis_score_candidate",
+    "market_env_confidence_stability_axis_score_candidate",
 )
 
 MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
@@ -33,85 +49,86 @@ MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
     "volume_trend",
 )
 
-_MARKET_ENVIRONMENT_CODE_MAP: dict[str, float] = {
-    "unknown": 0.0,
-    "neutral": 0.1,
-    "low_volatility": 0.2,
-    "calm_sideways": 0.3,
-    "range_bound": 0.4,
-    "volatile_sideways": 0.5,
-    "high_volatility": 0.6,
-    "trend_up": 0.75,
-    "bull_market": 1.0,
-    "trend_down": -0.75,
-    "bear_market": -1.0,
-}
-_MARKET_RISK_LEVEL_CODE_MAP: dict[str, float] = {
-    "low": -1.0,
-    "medium": 0.0,
-    "high": 1.0,
-}
-_MARKET_TREND_DIRECTION_CODE_MAP: dict[str, float] = {
-    "downward": -1.0,
-    "sideways": 0.0,
-    "upward": 1.0,
-}
-_MARKET_VOLATILITY_STATE_CODE_MAP: dict[str, float] = {
-    "low": -1.0,
-    "medium": 0.0,
-    "high": 1.0,
-    "extreme": 2.0,
-}
+def _safe_probability_float(value: Any) -> float | None:
+    try:
+        out = float(value)
+    except Exception:
+        return None
+    if not np.isfinite(out):
+        return None
+    return float(max(0.0, min(1.0, out)))
 
 
-def build_market_env_observation_features(
+def build_market_env_probability_observation_features(
     *,
-    market_environment: str | None,
-    market_env_confidence: float | None,
-    market_risk_level: str | None,
-    market_trend_direction: str | None,
-    market_trend_strength: float | None,
-    market_volatility_state: str | None,
+    probability_distribution: dict[str, Any] | None,
+    market_env_confidence: float | None = None,
+    market_trend_direction: str | None = None,
+    market_volatility_state: str | None = None,
+    drawdown_from_60d_high: float | None = None,
+    rally_from_60d_low: float | None = None,
 ) -> np.ndarray:
-    env_code = float(
-        _MARKET_ENVIRONMENT_CODE_MAP.get(str(market_environment or "").strip().lower(), 0.0)
+    distribution = probability_distribution if isinstance(probability_distribution, dict) else {}
+    values: list[float] = []
+    missing_probability = False
+    ordered_probs: list[float] = []
+    for label in MARKET_ENV_PROBABILITY_LABEL_ORDER:
+        prob = _safe_probability_float(distribution.get(label))
+        if prob is None:
+            missing_probability = True
+            prob = 0.0
+        ordered_probs.append(float(prob))
+        values.append(float(prob))
+
+    sorted_probs = sorted(ordered_probs, reverse=True)
+    top1 = float(sorted_probs[0]) if sorted_probs else 0.0
+    top2 = float(sorted_probs[1]) if len(sorted_probs) > 1 else 0.0
+    total = float(sum(ordered_probs))
+    entropy = 0.0
+    if total > 0.0:
+        normalized = [float(item / total) for item in ordered_probs if item > 0.0]
+        if normalized:
+            denom = float(np.log(len(MARKET_ENV_PROBABILITY_LABEL_ORDER)))
+            raw_entropy = -sum(float(p * np.log(p)) for p in normalized)
+            entropy = float(raw_entropy / denom) if denom > 0.0 else 0.0
+    values.extend(
+        [
+            top1,
+            float(top1 - top2),
+            float(max(0.0, min(1.0, entropy))),
+            1.0 if missing_probability else 0.0,
+        ]
     )
-    risk_code = float(
-        _MARKET_RISK_LEVEL_CODE_MAP.get(str(market_risk_level or "").strip().lower(), 0.0)
+
+    trend_direction = str(market_trend_direction or "").strip().lower()
+    volatility_state = str(market_volatility_state or "").strip().lower()
+    trend_score = {"upward": 1.0, "sideways": 0.0, "downward": -1.0}.get(trend_direction, 0.0)
+    volatility_score = {"low": -1.0, "medium": 0.0, "high": 1.0, "extreme": 2.0}.get(
+        volatility_state,
+        0.0,
     )
-    trend_code = float(
-        _MARKET_TREND_DIRECTION_CODE_MAP.get(
-            str(market_trend_direction or "").strip().lower(),
-            0.0,
-        )
-    )
-    vol_code = float(
-        _MARKET_VOLATILITY_STATE_CODE_MAP.get(
-            str(market_volatility_state or "").strip().lower(),
-            0.0,
-        )
-    )
+    try:
+        drawdown = float(drawdown_from_60d_high or 0.0)
+    except Exception:
+        drawdown = 0.0
+    try:
+        rally = float(rally_from_60d_low or 0.0)
+    except Exception:
+        rally = 0.0
     try:
         confidence = float(market_env_confidence or 0.0)
     except Exception:
         confidence = 0.0
-    try:
-        trend_strength = float(market_trend_strength or 0.0)
-    except Exception:
-        trend_strength = 0.0
-    confidence = float(max(0.0, min(1.0, confidence)))
-    trend_strength = float(max(-1.0, min(1.0, trend_strength)))
-    return np.asarray(
+    values.extend(
         [
-            env_code,
-            confidence,
-            risk_code,
-            trend_code,
-            trend_strength,
-            vol_code,
-        ],
-        dtype=float,
+            float(trend_score),
+            float(volatility_score),
+            float(rally - abs(drawdown)),
+            0.0,
+            float(confidence + (top1 - top2) - entropy),
+        ]
     )
+    return np.asarray(values, dtype=float)
 
 
 def get_market_env_probe_feature_names(*, profile: str | None = None) -> tuple[str, ...]:

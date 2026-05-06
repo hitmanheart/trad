@@ -1,0 +1,83 @@
+"""
+文件路径：tools/diagnostics/train_market_env_shadow_dry_run.py
+文件名：train_market_env_shadow_dry_run.py
+文件职责：
+- 显式运行 MarketEnv shadow training dry-run；
+- 只写 runtime_data/tmp/market_env_shadow_training/ 隔离产物；
+- 不更新正式训练 history、模型 registry、daily facts 或 active pointer。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from typing import Any
+
+from zservices.market_env.training_runtime import run_market_env_shadow_training_dry_run
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="运行 MarketEnv 隔离 shadow training dry-run")
+    parser.add_argument("--index-symbols", nargs="*", default=None)
+    parser.add_argument("--window-days", type=int, default=730)
+    parser.add_argument("--as-of-date", default=None)
+    parser.add_argument(
+        "--output-root",
+        default="runtime_data/tmp/market_env_shadow_training",
+        help="shadow 训练输出根目录，默认 runtime_data/tmp/market_env_shadow_training",
+    )
+    parser.add_argument("--num-epochs", type=int, default=1)
+    parser.add_argument("--early-stopping-patience", type=int, default=1)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--candidate-objective",
+        default=None,
+        choices=[None, "probability_flatness_penalty_v1"],
+        help="显式 shadow-only 候选目标；不填则复用普通 dry-run。",
+    )
+    parser.add_argument(
+        "--candidate-boundary-repeat",
+        type=int,
+        default=1,
+        help="候选边界样本重复次数，仅 candidate-objective 打开时生效。",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    result = run_market_env_shadow_training_dry_run(
+        window_days=int(args.window_days),
+        index_universe=args.index_symbols,
+        as_of_date=args.as_of_date,
+        output_root=str(args.output_root),
+        trigger_source="diagnostics_shadow_dry_run",
+        extra_metadata={
+            "num_epochs": int(args.num_epochs),
+            "early_stopping_patience": int(args.early_stopping_patience),
+            "seed": int(args.seed),
+            "cli": "tools/diagnostics/train_market_env_shadow_dry_run.py",
+            "candidate_objective": args.candidate_objective,
+            "candidate_boundary_repeat": int(args.candidate_boundary_repeat),
+        },
+    )
+    short: dict[str, Any] = {
+        "success": result.get("success"),
+        "status": result.get("status"),
+        "job_id": result.get("job_id"),
+        "version_id": result.get("version_id"),
+        "run_dir": result.get("run_dir"),
+        "manifest_path": result.get("manifest_path"),
+        "model_path": result.get("model_path"),
+        "formal_latest_written": result.get("formal_latest_written"),
+        "formal_history_written": result.get("formal_history_written"),
+        "active_pointer_updated": result.get("active_pointer_updated"),
+        "daily_facts_written": result.get("daily_facts_written"),
+        "error": result.get("error"),
+    }
+    print(json.dumps(short, ensure_ascii=False, indent=2))
+    return 0 if bool(result.get("success")) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

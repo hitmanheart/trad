@@ -83,7 +83,10 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
             "trading_plan": {"orders": [], "status": "ok", "reason": "no_signal"},
             "trade_gate": {"trade_enabled": False, "reason": "risk_blocked"},
             "diagnostics": {
-                "market_env": {"environment": "bear"},
+                "market_env": {
+                    "probability_market_top1": "trend_down",
+                    "probability_market_top1_probability": 0.65,
+                },
                 "executable_orders": {"status": "skipped"},
                 "team_account_exposure": {"status": "warn"},
                 "contract_validation": {"status": "ok"},
@@ -91,7 +94,18 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
         },
     )
     _write_json(tmp_path / "runtime_data" / "trading_plan_brief_last.json", {"team_weights": {"stable": {"nav_target_ratio": 0.4}}, "orders_summary": {"order_count": 0}, "top_picks": []})
-    _write_json(tmp_path / "runtime_data" / "market_env_regime_similarity_last.json", {"similar_days": [{"trade_date": "2026-02-01", "market_risk_level": "high", "market_environment": "bear"}]})
+    _write_json(
+        tmp_path / "runtime_data" / "market_env_regime_similarity_last.json",
+        {
+            "similar_days": [
+                {
+                    "trade_date": "2026-02-01",
+                    "probability_market_top1": "trend_down",
+                    "probability_market_top1_probability": 0.65,
+                }
+            ]
+        },
+    )
     _write_json(
         tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json",
         {
