@@ -101,14 +101,127 @@ def test_team_gate_long_window_compare_service_preset_enables_opportunistic_held
     assert (((plan_inputs.get("default") or {}).get("portfolio_context") or {}).get("experiment_flags") or {}).get("opportunistic_held_add") is True
 
 
+def test_team_gate_long_window_compare_per_trader_plans_use_historical_account_config(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+    import zservices.trading.production_aligned_replay_service as replay
+    import zservices.trading.trading_plan_generation_service as plan_gen
+
+    snapshot_dir = tmp_path / "snapshots"
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    (snapshot_dir / "2026-03-05_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    captured: list[dict[str, object]] = []
+
+    def _fake_build_account(**kwargs):
+        return {
+            "as_of_date": kwargs["as_of_date"],
+            "cash": 100000.0,
+            "available_cash": 100000.0,
+            "positions": {},
+        }
+
+    def _fake_generate(**kwargs):
+        captured.append(dict(kwargs))
+        out_dir = Path(kwargs["output_dir"])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "trading_plan_stable.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(replay, "_build_historical_account_config_for_replay_day", _fake_build_account)
+    monkeypatch.setattr(plan_gen, "generate_trading_plan_for_date", _fake_generate)
+
+    res = m._generate_per_trader_plans(
+        trading_days=["2026-03-05"],
+        trader_types=["stable"],
+        snapshot_dir=snapshot_dir,
+        plan_root=tmp_path / "plans",
+        overwrite=True,
+        progress_path=tmp_path / "progress.json",
+        stage_input_fingerprint="fp",
+    )
+
+    assert res["counts"]["written"] == 1
+    assert captured
+    assert captured[0]["account_config"] == {
+        "as_of_date": "2026-03-05",
+        "cash": 100000.0,
+        "available_cash": 100000.0,
+        "positions": {},
+    }
+    plan_inputs = captured[0]["plan_inputs"]
+    seat_snapshot = (((plan_inputs.get("default") or {}).get("portfolio_context") or {}).get("seat_state_snapshot") or {})
+    seats = seat_snapshot.get("seats") if isinstance(seat_snapshot.get("seats"), dict) else {}
+    stable = seats.get("stable") if isinstance(seats.get("stable"), dict) else {}
+    assert seat_snapshot.get("as_of_date") == "2026-03-05"
+    assert (seat_snapshot.get("source_versions") or {}).get("budget_version") == "team_gate_long_window_research_account_equal_cash_v1"
+    assert float(stable.get("deployable_cash") or 0.0) == 100000.0
+    assert float(stable.get("approved_buying_power") or 0.0) == 100000.0
+
+
+def test_team_gate_long_window_compare_default_plans_use_research_policy_gate_overrides(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+    import zservices.trading.production_aligned_replay_service as replay
+    import zservices.trading.trading_plan_generation_service as plan_gen
+
+    snapshot_dir = tmp_path / "snapshots"
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    (snapshot_dir / "2026-03-05_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        replay,
+        "_build_historical_account_config_for_replay_day",
+        lambda **kwargs: {"as_of_date": kwargs["as_of_date"], "cash": 100000.0, "available_cash": 100000.0, "positions": {}},
+    )
+
+    def _fake_generate(**kwargs):
+        captured["config"] = kwargs["config"]
+        out_dir = Path(kwargs["output_dir"])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(plan_gen, "generate_trading_plan_for_date", _fake_generate)
+
+    res = m._generate_default_plans_for_days(
+        trading_days=["2026-03-05"],
+        start_idx=0,
+        end_idx_exclusive=1,
+        snapshot_dir=snapshot_dir,
+        plan_root_out=tmp_path / "plans",
+        mode="apply",
+        offline_eval_last_path=tmp_path / "offline_eval_last.json",
+        policy_last_path=tmp_path / "policy_last.json",
+        progress_path=tmp_path / "progress.json",
+    )
+
+    assert res["counts"]["written"] == 1
+    cfg = captured["config"]
+    assert cfg.market_env_weight_policy_mode == "apply"
+    assert cfg.market_env_weight_policy_min_samples == 1
+    assert cfg.offline_eval_min_evidence_quality == 0.0
+    assert cfg.offline_eval_min_data_quality == 0.0
+    assert cfg.offline_eval_min_plan_coverage == 0.0
+    assert cfg.offline_eval_max_low_quality_traders == 9999
+    assert cfg.arbitration_weights_last_path_override.endswith(
+        "plans/runtime_data/trading_plan_arbitration_weights_last.json"
+    )
+    assert cfg.arbitration_weights_history_dir_override.endswith(
+        "plans/runtime_data/trading_plan_arbitration_weights_history"
+    )
+
+
 def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, monkeypatch) -> None:
     from zservices.trading import team_gate_long_window_compare_service as m
 
     monkeypatch.setattr(m, "_resolve_local_stock_daily_end_date", lambda: "2026-03-06")
+    captured_days: dict[str, list[str]] = {}
+
+    def _fake_days(*, start_date, end_date):
+        captured_days["args"] = [start_date, end_date]
+        return ["2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06"]
+
     monkeypatch.setattr(
         m,
         "_ensure_trading_days",
-        lambda *, start_date, end_date: ["2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06"],
+        _fake_days,
     )
     monkeypatch.setattr(m, "_migrate_snapshots_to_v2", lambda **kwargs: {"status": "ok"})
     monkeypatch.setattr(m, "_replay_stock_selection_history_for_days", lambda **kwargs: {"status": "ok", "days": 4})
@@ -157,6 +270,7 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
     summary = m.generate_team_gate_long_window_compare_report(
         sandbox_root=str(tmp_path / "sandbox"),
         months=1,
+        start_date="2026-03-03",
         end_date="2026-03-06",
         update_every_trading_days=2,
         warmup_trading_days=1,
@@ -173,6 +287,8 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
     payload = json.loads(final_summary_path.read_text(encoding="utf-8"))
     assert payload.get("artifacts", {}).get("final_summary_path")
     assert payload.get("inputs", {}).get("request_id") == "req_summary_1"
+    assert payload.get("inputs", {}).get("start_date") == "2026-03-03"
+    assert captured_days["args"] == ["2026-03-03", "2026-03-06"]
     assert payload.get("inputs", {}).get("request_source") == "cli:team_gate_long_window_compare"
     assert payload.get("results", {}).get("apply", {}).get("final_value") == 101000.0
     assert payload.get("results", {}).get("apply", {}).get("net_total_return_after_cost") == 0.01
@@ -268,6 +384,309 @@ def test_team_gate_long_window_compare_service_blocks_paper_replay_without_trade
     assert evidence.get("apply", {}).get("sample_no_signal_reasons", {}).get("no_trader_signals") == 1
     assert payload.get("progress", {}).get("paper_trading_replay", {}).get("status") == "skipped"
     assert not (tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m" / "runtime_data" / "paper" / "paper_apply.json").exists()
+
+
+def test_team_gate_long_window_compare_service_blocks_publish_compare_when_policy_has_no_samples(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.setattr(m, "_resolve_local_stock_daily_end_date", lambda: "2026-03-06")
+    monkeypatch.setattr(
+        m,
+        "_ensure_trading_days",
+        lambda *, start_date, end_date: ["2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06"],
+    )
+    monkeypatch.setattr(m, "_migrate_snapshots_to_v2", lambda **kwargs: {"status": "ok"})
+    monkeypatch.setattr(m, "_replay_stock_selection_history_for_days", lambda **kwargs: {"status": "ok", "days": 4})
+    monkeypatch.setattr(m, "_generate_per_trader_plans", lambda **kwargs: {"status": "ok", "written_days": 4})
+
+    def _fake_offline_eval_and_policy(**kwargs):
+        offline_dir = Path(kwargs["offline_eval_out_dir"])
+        policy_dir = Path(kwargs["policy_out_dir"])
+        offline_dir.mkdir(parents=True, exist_ok=True)
+        policy_dir.mkdir(parents=True, exist_ok=True)
+        offline_last = offline_dir / "trading_plan_offline_eval_last.json"
+        policy_last = policy_dir / "market_env_trader_weight_policy_last.json"
+        offline_payload = {
+            "window_end": kwargs["window_end"],
+            "results": {
+                "stable__60": {
+                    "universe": [],
+                    "candidate": {"metrics": {"success": False, "reason": "empty_universe"}},
+                    "baselines": {
+                        "equal_weight": {"metrics": {"success": False, "reason": "empty_universe"}}
+                    },
+                },
+                "trend__60": {
+                    "universe": [],
+                    "candidate": {"metrics": {"success": False, "reason": "empty_universe"}},
+                    "baselines": {
+                        "equal_weight": {"metrics": {"success": False, "reason": "empty_universe"}}
+                    },
+                },
+            },
+        }
+        policy_payload = {
+            "status": "no_data",
+            "quality": {
+                "status": "no_data",
+                "sample_count_total": 0,
+                "sample_count_by_trader": {"stable": 0, "trend": 0},
+            },
+            "policy": {"by_environment": {}},
+        }
+        offline_last.write_text(json.dumps(offline_payload, ensure_ascii=False), encoding="utf-8")
+        policy_last.write_text(json.dumps(policy_payload, ensure_ascii=False), encoding="utf-8")
+        return offline_last, policy_last
+
+    monkeypatch.setattr(m, "_generate_offline_eval_and_policy", _fake_offline_eval_and_policy)
+    monkeypatch.setattr(m, "_generate_default_plans_for_days", lambda **kwargs: (_ for _ in ()).throw(AssertionError("default plans should be blocked")))
+    monkeypatch.setattr(m, "_paper_trading_replay", lambda **kwargs: (_ for _ in ()).throw(AssertionError("paper replay should be blocked")))
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root=str(tmp_path / "sandbox"),
+        months=1,
+        end_date="2026-03-06",
+        update_every_trading_days=2,
+        warmup_trading_days=1,
+        trader_types=["stable", "trend"],
+        request_id="req_policy_no_data",
+        request_source="cli:team_gate_long_window_compare",
+    )
+
+    final_summary_path = tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m" / "final_summary.json"
+    payload = json.loads(final_summary_path.read_text(encoding="utf-8"))
+
+    assert summary.get("status") == "invalid_policy_evidence"
+    assert payload.get("reason") == "offline_eval_all_empty_universe_policy_no_data"
+    assert payload.get("results", {}).get("decision") == "blocked_invalid_policy_evidence"
+    viability = payload.get("results", {}).get("policy_viability") or {}
+    assert viability.get("status") == "blocked"
+    assert viability.get("offline_eval", {}).get("all_items_empty_universe") is True
+    assert viability.get("offline_eval", {}).get("empty_universe_items") == 2
+    assert viability.get("policy", {}).get("policy_environment_count") == 0
+    assert payload.get("progress", {}).get("paper_trading_replay", {}).get("status") == "skipped"
+
+
+def test_team_gate_long_window_compare_service_skips_early_empty_policy_window(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.setattr(m, "_resolve_local_stock_daily_end_date", lambda: "2026-04-24")
+    monkeypatch.setattr(
+        m,
+        "_ensure_trading_days",
+        lambda *, start_date, end_date: [
+            "2026-04-13",
+            "2026-04-14",
+            "2026-04-15",
+            "2026-04-16",
+            "2026-04-17",
+            "2026-04-20",
+            "2026-04-21",
+            "2026-04-22",
+            "2026-04-23",
+            "2026-04-24",
+        ],
+    )
+    monkeypatch.setattr(m, "_migrate_snapshots_to_v2", lambda **kwargs: {"status": "ok"})
+    monkeypatch.setattr(m, "_replay_stock_selection_history_for_days", lambda **kwargs: {"status": "ok", "days": 10})
+    monkeypatch.setattr(m, "_generate_per_trader_plans", lambda **kwargs: {"status": "ok", "written_days": 10})
+
+    calls: list[str] = []
+
+    def _fake_offline_eval_and_policy(**kwargs):
+        window_end = str(kwargs["window_end"])
+        calls.append(window_end)
+        offline_dir = Path(kwargs["offline_eval_out_dir"])
+        policy_dir = Path(kwargs["policy_out_dir"])
+        offline_dir.mkdir(parents=True, exist_ok=True)
+        policy_dir.mkdir(parents=True, exist_ok=True)
+        offline_last = offline_dir / "trading_plan_offline_eval_last.json"
+        policy_last = policy_dir / "market_env_trader_weight_policy_last.json"
+        if window_end == "2026-04-16":
+            offline_payload = {
+                "window_end": window_end,
+                "results": {
+                    "stable__5": {
+                        "universe": [],
+                        "candidate": {"metrics": {"success": False, "reason": "empty_universe"}},
+                        "baselines": {"equal_weight": {"metrics": {"success": False, "reason": "empty_universe"}}},
+                    }
+                },
+            }
+            policy_payload = {"status": "no_data", "quality": {"status": "no_data", "sample_count_total": 0}, "policy": {"by_environment": {}}}
+        else:
+            offline_payload = {
+                "window_end": window_end,
+                "results": {
+                    "stable__5": {
+                        "universe": ["000001.SZ"],
+                        "candidate": {"metrics": {"success": True, "total_return": 0.02}},
+                        "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.01}}},
+                    }
+                },
+            }
+            policy_payload = {
+                "status": "ok",
+                "quality": {"status": "ok", "sample_count_total": 1, "sample_count_by_trader": {"stable": 1}},
+                "policy": {"by_environment": {"neutral": {"stable": 1.0}}},
+            }
+        offline_last.write_text(json.dumps(offline_payload, ensure_ascii=False), encoding="utf-8")
+        policy_last.write_text(json.dumps(policy_payload, ensure_ascii=False), encoding="utf-8")
+        return offline_last, policy_last
+
+    monkeypatch.setattr(m, "_generate_offline_eval_and_policy", _fake_offline_eval_and_policy)
+
+    def _fake_default_with_order(**kwargs):
+        plan_path = Path(kwargs["plan_root_out"]) / "2026-04-24" / "trading_plan_default.json"
+        _write_default_plan_with_order(plan_path)
+        return {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}}
+
+    monkeypatch.setattr(m, "_generate_default_plans_for_days", _fake_default_with_order)
+    monkeypatch.setattr(
+        m,
+        "_paper_trading_replay",
+        lambda **kwargs: {
+            "status": "ok",
+            "result": {
+                "metrics_basic": {"final_value": 101000.0, "total_return": 0.01, "sharpe_ratio": 1.0, "max_drawdown": -0.02, "trade_count": 1},
+                "execution_diagnostics": {"cost": {"turnover": 0.1, "fees_total": 1.0, "slippage_cost_abs": 1.0}, "cash_utilization": {"avg_invested_ratio": 0.5}, "signals_window": {"avg_sum_target_position": 0.5}},
+            },
+        },
+    )
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root=str(tmp_path / "sandbox"),
+        months=1,
+        start_date="2026-04-13",
+        end_date="2026-04-24",
+        update_every_trading_days=4,
+        warmup_trading_days=3,
+        trader_types=["stable"],
+        request_id="req_skip_early_empty",
+        request_source="cli:team_gate_long_window_compare",
+    )
+
+    assert summary.get("status") == "ok"
+    assert calls[0] == "2026-04-16"
+    assert "2026-04-22" in calls
+    invalid = ((summary.get("results") or {}).get("execution_diagnostics") or {}).get("invalid_policy_windows") or []
+    assert invalid and invalid[0].get("window_end") == "2026-04-16"
+
+
+def test_team_gate_long_window_compare_readout_handles_all_tie_as_no_observed_effect() -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    out = m._build_full_research_compare_readout(
+        results={
+            "diff": {
+                "net_total_return_after_cost_delta": 0.0,
+                "sharpe_ratio_delta": 0.0,
+                "max_drawdown_delta": 0.0,
+                "turnover_delta": 0.0,
+                "fees_total_delta": 0.0,
+                "slippage_cost_abs_delta": 0.0,
+                "avg_invested_ratio_delta": 0.0,
+                "avg_sum_target_position_delta": 0.0,
+            }
+        },
+        compare_required=True,
+    )
+
+    assert out["decision"] == "no_observed_effect"
+    assert "无差异" in out["summary_headline"]
+    assert "policy" in out["next_focus"]
+
+
+def test_team_gate_long_window_compare_order_sensitivity_detects_unchanged_orders(tmp_path) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    off_root = tmp_path / "off"
+    apply_root = tmp_path / "apply"
+    day = "2026-04-28"
+    for root, stable_weight, trend_weight, team_score in [
+        (off_root, 0.25, 0.35, 0.20),
+        (apply_root, 0.40, 0.50, 0.32),
+    ]:
+        plan_dir = root / day
+        plan_dir.mkdir(parents=True, exist_ok=True)
+        (plan_dir / "trading_plan_default.json").write_text(
+            json.dumps(
+                {
+                    "signals": [
+                        {
+                            "symbol": "000001.SZ",
+                            "target_position": 0.02745,
+                            "local_intended_target_position_before_position_sizing": 0.18,
+                            "team_score": team_score,
+                        }
+                    ],
+                    "diagnostics": {
+                        "team_gate": {
+                            "weights_by_trader": {
+                                "stable": stable_weight,
+                                "trend": trend_weight,
+                            }
+                        }
+                    },
+                    "trading_plan": {
+                        "status": "ok",
+                        "orders": [
+                            {
+                                "symbol": "000001.SZ",
+                                "action": "buy",
+                                "quantity": 100,
+                                "price": 10.0,
+                            }
+                        ],
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    summary = m._summarize_team_gate_order_sensitivity(plan_root_off=off_root, plan_root_apply=apply_root)
+
+    assert summary["status"] == "weights_changed_but_orders_identical"
+    assert summary["conclusion"] == "not_trade_sensitive"
+    assert summary["compared_days"] == 1
+    assert summary["identical_order_days"] == 1
+    assert summary["changed_order_days"] == 0
+    assert summary["max_weight_delta"] == pytest.approx(0.15)
+    assert summary["max_team_score_delta"] == pytest.approx(0.12)
+
+
+def test_team_gate_long_window_compare_readout_prioritizes_order_insensitive_tie() -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    out = m._build_full_research_compare_readout(
+        results={
+            "diff": {
+                "net_total_return_after_cost_delta": 0.0,
+                "sharpe_ratio_delta": 0.0,
+                "max_drawdown_delta": 0.0,
+                "turnover_delta": 0.0,
+                "fees_total_delta": 0.0,
+                "slippage_cost_abs_delta": 0.0,
+                "avg_invested_ratio_delta": 0.0,
+                "avg_sum_target_position_delta": 0.0,
+            },
+            "order_sensitivity": {
+                "status": "weights_changed_but_orders_identical",
+                "conclusion": "not_trade_sensitive",
+                "compared_days": 5,
+                "identical_order_days": 5,
+                "facts_only": True,
+            },
+        },
+        compare_required=True,
+    )
+
+    assert out["decision"] == "no_trade_sensitive_effect"
+    assert "未传导到订单" in out["summary_headline"]
+    assert out["compare_scorecard"]["order_sensitivity"]["conclusion"] == "not_trade_sensitive"
 
 
 def test_team_gate_long_window_compare_service_rejects_formal_trading_plan_sandbox_root(tmp_path, monkeypatch) -> None:

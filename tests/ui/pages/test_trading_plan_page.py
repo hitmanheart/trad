@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from zui.pages.trading_plan_page import TradingPlanPage
+from zui.pages.trading_plan_page import TradingPlanPage, _build_opening_overview_readout
 
 
 class _FakeSessionState(dict):
@@ -49,7 +49,8 @@ def _make_price_frame(*, start: float, returns: list[float]) -> object:
     high = [c * 1.01 for c in close]
     low = [c * 0.99 for c in close]
     vol = [1_000_000.0 for _ in close]
-    return pd.DataFrame({"close": close, "high": high, "low": low, "volume": vol})
+    dates = pd.date_range("2026-01-01", periods=len(close), freq="D")
+    return pd.DataFrame({"date": dates, "close": close, "high": high, "low": low, "volume": vol})
 
 
 def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
@@ -77,7 +78,7 @@ def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
     page = TradingPlanPage()
     page._market_env_judge = MarketEnvJudgeService()
 
-    with patch("zinfra.persistence.unified_data_manager.get_unified_data_manager", return_value=_StubUDM()):
+    with patch("zinfra.persistence.unified_data_manager.get_local_unified_data_manager", return_value=_StubUDM()):
         envs = page._get_market_environment_multi()
 
     assert [t for (t, _) in envs] == ["上证综指（000001.SH）", "沪深300（000300.SH）"]
@@ -194,6 +195,104 @@ def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Pat
                         assert payload.get("as_of_date_mode") == "latest_snapshot"
 
                         mock_render_plan.assert_called_once()
+
+
+def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
+    full_plan = {
+        "market_env": {"environment": "震荡市", "volatility": "中等", "trend": "震荡"},
+        "diagnostics": {
+            "generation_limits": {"derived": {"target_gross_exposure_effective": 0.8}},
+            "position_budget": {"total_exposure_after": 0.65, "remaining_unallocated": 0.15},
+        },
+        "trader_evidence": {
+            "seat_state_snapshot_summary": {
+                "as_of_date": "2026-05-05",
+                "seat_count": 4,
+                "source_versions": {"budget_version": "team_seat_budget_v1"},
+            },
+            "seat_state_snapshot_summary_by_trader": {
+                "stable": {
+                    "status": "active",
+                    "approved_buying_power": 6000.0,
+                    "deployable_cash": 12000.0,
+                    "committed_capital": 30000.0,
+                    "positions_summary": {"symbol_count": 2, "sellable_symbol_count": 2, "locked_symbol_count": 0},
+                    "constraints_applied": [],
+                }
+            },
+        },
+    }
+
+    out = _build_opening_overview_readout(
+        full_plan=full_plan,
+        market_breadth_crosscheck={
+            "crosscheck_signal": "YELLOW",
+            "breadth": 0.52,
+            "index_direction": "up",
+            "sector_direction": "flat",
+            "stock_direction": "up",
+        },
+        stable_env_shadow={
+            "sector_resonance": {"sector_heat_resonance_level_code": "medium"},
+        },
+        sector_env_validation={
+            "status": "research_only",
+            "summary": {
+                "ready_for_governed_reference": False,
+                "claim_boundary": "research_only_member_snapshot_proxy",
+                "member_snapshot_effective_date": "20260503",
+                "member_snapshot_proxy_window_used": True,
+            },
+            "resonance_shadow_summary": {
+                "latest": {
+                    "sector_heat_level_code": 0.0,
+                    "sector_heat_resonance_level_code": 1.0,
+                    "sector_heat_trend_phase_code": -1.0,
+                },
+                "no_behavior_change": True,
+            },
+        },
+    )
+
+    assert out["market"]["environment"] == "震荡市"
+    assert out["market"]["breadth_signal"] == "YELLOW"
+    assert out["market"]["breadth"] == "52.0%"
+    assert out["market"]["directions"] == "up/flat/up"
+    assert out["market"]["sector_resonance"] == "medium"
+    assert out["budget"]["target_gross_exposure"] == "80.0%"
+    assert out["budget"]["total_exposure_after"] == "65.0%"
+    assert out["budget"]["remaining_unallocated"] == "15.0%"
+    assert out["trader_rows"][0]["trader"] == "稳健席位"
+    assert out["trader_rows"][0]["今日可批新增"] == "6,000.00"
+    assert out["sector_env"]["status"] == "research_only"
+    assert out["sector_env"]["ready_for_governed_reference"] is False
+    assert out["sector_env"]["claim_boundary"] == "research_only_member_snapshot_proxy"
+
+
+def test_trading_plan_page_render_plan_shows_opening_overview() -> None:
+    page = TradingPlanPage()
+    full_plan = {
+        "date": "2026-05-05",
+        "generated_at": "2026-05-05T09:00:00",
+        "market_env": {},
+        "portfolio": {},
+        "trading_plan": {"orders": [], "status": "no_signals"},
+        "diagnostics": {},
+    }
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._load_market_breadth_crosscheck_for_display", return_value={}),
+        patch("zui.pages.trading_plan_page._load_stable_env_shadow_summary_for_display", return_value={}),
+        patch("zui.pages.trading_plan_page._load_sector_env_validation_for_display", return_value={}),
+        patch.object(page, "_render_opening_overview") as mock_overview,
+        patch.object(page, "_render_plan_detail_sections") as mock_detail,
+    ):
+        mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
+        page._render_plan(full_plan)
+
+    mock_overview.assert_called_once()
+    mock_detail.assert_called_once_with(full_plan)
 
 
 def test_trading_plan_page_render_content_only_renders_selected_root_section() -> None:

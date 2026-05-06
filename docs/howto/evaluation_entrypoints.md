@@ -141,6 +141,25 @@
   - 适用场景：已有历史计划工件较完整时，按周生成 governed-safe 的 `offline_eval_history`
   - 关键边界：它更适合长期证据积累，不替代“按历史日期重走正式计划主链”的生产对齐回放。
 
+- **Team Gate 长窗 compare**
+  - 入口：
+    - 请求提交：`tools/submit_team_gate_long_window_compare_request.py`
+    - 服务实现：`zservices/trading/team_gate_long_window_compare_service.py`
+    - 详细读法：`docs/howto/team_gate_replay.md`
+  - 适用场景：
+    - 研究 `market_env_weight_policy_mode=off|shadow|apply` 是否值得继续推进；
+    - 评估 Team Gate 团队调权、席位/风险行为是否有可回放证据；
+    - 发布级 compare 前确认权重变化是否真的传导到订单。
+  - 关键边界：
+    - 只写 sandbox，不覆盖正式 `reports/trader_plans/`、官方 `runtime_data/accounting/*` 或正式 offline_eval latest；
+    - 不替代正式赚钱证据、生产对齐回放、晋级门禁或跨层归因；
+    - 长跑/重研究默认走 `scheduler_iofast` 提交/执行环境，正式 request 仍由 scheduler 统一收件。
+  - 固定读法：
+    - 先看 `final_summary.json::results.summary_headline / decision / next_focus`；
+    - 再看 `results.order_sensitivity`：若 `weights_changed_but_orders_identical` 或 `conclusion=not_trade_sensitive`，说明权重变化没有进入订单，本轮不能证明 apply 有真钱价值；
+    - 只有 `order_sensitivity` 显示订单有合理变化后，才继续看收益、回撤、换手、费用和平均仓位。
+  - 人话：这是 Team Gate 的长期研究能力，不是一次性脚本；但它先证明“调权真的改变买卖”，再讨论“改变后是否更赚钱”。
+
 - **纸面回放**
   - 入口：`generate_paper_trading_last_report(...)`
   - 代表产物：`runtime_data/paper_trading_last.json`

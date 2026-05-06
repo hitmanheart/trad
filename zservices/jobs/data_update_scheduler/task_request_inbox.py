@@ -780,6 +780,9 @@ def process_task_request_inbox(
                 end_date = payload.get("end_date")
                 if end_date is not None and str(end_date).strip():
                     md5["end_date"] = str(end_date).strip()
+                start_date = payload.get("start_date")
+                if start_date is not None and str(start_date).strip():
+                    md5["start_date"] = str(start_date).strip()
                 stop_after_stage = payload.get("stop_after_stage")
                 if stop_after_stage is not None and str(stop_after_stage).strip():
                     md5["stop_after_stage"] = str(stop_after_stage).strip()

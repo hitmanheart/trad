@@ -87,6 +87,10 @@ class TradingPlanGenerationConfig:
     # Weight smoothing to reduce churn: w = alpha*new + (1-alpha)*prev, then apply per-update delta cap.
     offline_eval_weight_ema_alpha: float = 0.2
     offline_eval_weight_max_delta_per_update: float = 0.1
+    # Optional research isolation: formal default writes to runtime_data/trading_plan_arbitration_weights_*.
+    # Sandbox compare callers may override this to avoid polluting formal carry-forward weights.
+    arbitration_weights_last_path_override: str | None = None
+    arbitration_weights_history_dir_override: str | None = None
     # Phase B3-x: MarketEnv -> trader weight policy (monitoring-only by default).
     # - off: do not load/apply policy; only offline-eval weights are used.
     # - shadow: load policy and record what would happen, but do NOT change weights.

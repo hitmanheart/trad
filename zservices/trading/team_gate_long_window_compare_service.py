@@ -668,6 +668,113 @@ def _mk_plan_inputs_for_snapshot(
     return out
 
 
+def _to_float(value: Any, default: float = 0.0) -> float:
+    try:
+        if value is None or value == "":
+            return float(default)
+        return float(value)
+    except Exception:
+        return float(default)
+
+
+def _with_research_account_seat_state_snapshot(
+    *,
+    plan_inputs: dict[str, Any],
+    as_of_date: str,
+    trader_types: list[str],
+    account_config: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Attach a facts-only account seat snapshot for Team Gate research replay.
+
+    The long-window compare runs per-trader plans before owner signals exist. The
+    formal team budget builder marks seats without owner signals as limited, so
+    replay needs an account-facts snapshot that lets RL see available cash without
+    changing production budget rules.
+    """
+    if not isinstance(plan_inputs, dict) or not isinstance(account_config, dict):
+        return plan_inputs
+
+    default_payload = plan_inputs.get("default") if isinstance(plan_inputs.get("default"), dict) else {}
+    portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
+    if isinstance(portfolio_context.get("seat_state_snapshot"), dict):
+        return plan_inputs
+
+    traders = [str(x).strip() for x in trader_types if str(x).strip() and str(x).strip() != "default"]
+    if not traders:
+        return plan_inputs
+
+    available_cash = _to_float(account_config.get("available_cash"), _to_float(account_config.get("cash"), 0.0))
+    cash = _to_float(account_config.get("cash"), available_cash)
+    total_value = _to_float(account_config.get("total_value"), max(available_cash, cash, 1.0))
+    if available_cash <= 0.0 and cash <= 0.0:
+        return plan_inputs
+
+    per_seat_cash = float(max(0.0, available_cash if available_cash > 0.0 else cash) / float(max(1, len(traders))))
+    per_seat_capital = float(max(1.0, total_value / float(max(1, len(traders))), per_seat_cash))
+    seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+    seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip() or None
+
+    seats: dict[str, Any] = {}
+    for trader in traders:
+        seats[str(trader)] = {
+            "owner_trader": str(trader),
+            "status": "active" if per_seat_cash > 0.0 else "missing",
+            "deployable_cash": float(per_seat_cash),
+            "reserved_cash": 0.0,
+            "committed_capital": 0.0,
+            "approved_buying_power": float(per_seat_cash),
+            "constraints_applied": ["team_gate_long_window_research_account_equal_cash"],
+            "override_reason": "team_gate_long_window_research_account_snapshot",
+            "performance_evidence_status": "missing",
+            "evidence_source_summary": {
+                "seat_ledger_status": "ok" if seat_ledger_path else "missing",
+                "account_exposure_status": None,
+                "performance_evidence_status": "missing",
+                "risk_hard_limits_status": None,
+                "deployable_cash_source": "account_config.available_cash_equal_split",
+            },
+            "positions_summary": {
+                "symbol_count": 0,
+                "sellable_symbol_count": 0,
+                "locked_symbol_count": 0,
+            },
+            "feature_snapshot": {
+                "status": "research_account_replay",
+                "total_capital_estimate": float(per_seat_capital),
+                "deployable_cash_ratio": float(min(1.0, max(0.0, per_seat_cash / per_seat_capital))),
+                "reserved_cash_ratio": 0.0,
+                "committed_capital_ratio": 0.0,
+                "approved_buying_power_ratio": float(min(1.0, max(0.0, per_seat_cash / per_seat_capital))),
+                "symbol_count": 0,
+                "sellable_symbol_count": 0,
+                "locked_symbol_count": 0,
+            },
+        }
+
+    out = json.loads(json.dumps(plan_inputs, ensure_ascii=False))
+    default_out = out.get("default") if isinstance(out.get("default"), dict) else {}
+    portfolio_out = default_out.get("portfolio_context") if isinstance(default_out.get("portfolio_context"), dict) else {}
+    portfolio_out["seat_state_snapshot"] = {
+        "facts_only": True,
+        "read_only": True,
+        "as_of_date": str(as_of_date),
+        "source_versions": {
+            "seat_ledger_version": None,
+            "exposure_version": None,
+            "budget_version": "team_gate_long_window_research_account_equal_cash_v1",
+        },
+        "artifacts": {
+            "seat_ledger_last_path": seat_ledger_path,
+            "team_account_exposure_last_path": None,
+            "team_seat_budget_last_path": None,
+        },
+        "seats": seats,
+    }
+    default_out["portfolio_context"] = portfolio_out
+    out["default"] = default_out
+    return out
+
+
 def _generate_per_trader_plans(
     *,
     trading_days: list[str],
@@ -678,8 +785,12 @@ def _generate_per_trader_plans(
     progress_path: Path,
     request_preset: str | None = None,
     stage_input_fingerprint: str | None = None,
+    account_snapshot_root: Path | None = None,
 ) -> dict[str, Any]:
     """Generate trading_plan_{trader}.json for each day, using the per-day snapshot as candidate pool input."""
+    from zservices.trading.production_aligned_replay_service import (
+        _build_historical_account_config_for_replay_day,
+    )
     from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
 
     started = _utc_now_iso()
@@ -708,10 +819,20 @@ def _generate_per_trader_plans(
                     trader_type=str(tr),
                     request_preset=request_preset,
                 )
+                account_config = _build_historical_account_config_for_replay_day(
+                    as_of_date=str(d),
+                    account_snapshot_root=account_snapshot_root,
+                )
+                plan_inputs = _with_research_account_seat_state_snapshot(
+                    plan_inputs=plan_inputs,
+                    as_of_date=str(d),
+                    trader_types=list(trader_types),
+                    account_config=account_config if isinstance(account_config, dict) else None,
+                )
                 generate_trading_plan_for_date(
                     as_of_date=str(d),
                     trader_types=[str(tr)],
-                    account_config=None,
+                    account_config=account_config,
                     output_dir=str(out_dir).replace("\\\\", "/"),
                     plan_inputs=plan_inputs,
                     prefer_governed_output=False,
@@ -841,6 +962,120 @@ def _build_acceptance_focus(profile: FullResearchExecutionProfile) -> dict[str, 
     }
 
 
+def _summarize_offline_eval_empty_universe(report: dict[str, Any] | None) -> dict[str, Any]:
+    results = report.get("results") if isinstance(report, dict) and isinstance(report.get("results"), dict) else {}
+    items = 0
+    candidate_success = 0
+    equal_weight_success = 0
+    both_success = 0
+    empty_universe = 0
+    nonempty_universe_items = 0
+    reason_counts: dict[str, int] = {}
+    sample_keys: list[str] = []
+
+    for key, per in results.items():
+        if not isinstance(per, dict):
+            continue
+        items += 1
+        if len(sample_keys) < 8:
+            sample_keys.append(str(key))
+        universe = per.get("universe")
+        if isinstance(universe, list) and universe:
+            nonempty_universe_items += 1
+        candidate_metrics = (
+            ((per.get("candidate") or {}).get("metrics") or {})
+            if isinstance(per.get("candidate"), dict)
+            else {}
+        )
+        baselines = per.get("baselines") if isinstance(per.get("baselines"), dict) else {}
+        equal_weight_metrics = (
+            ((baselines.get("equal_weight") or {}).get("metrics") or {})
+            if isinstance(baselines.get("equal_weight"), dict)
+            else {}
+        )
+        cand_ok = candidate_metrics.get("success") is True
+        eq_ok = equal_weight_metrics.get("success") is True
+        if cand_ok:
+            candidate_success += 1
+        if eq_ok:
+            equal_weight_success += 1
+        if cand_ok and eq_ok:
+            both_success += 1
+        reason = str(candidate_metrics.get("reason") or equal_weight_metrics.get("reason") or "").strip()
+        if reason:
+            reason_counts[reason] = int(reason_counts.get(reason, 0)) + 1
+        if reason == "empty_universe":
+            empty_universe += 1
+
+    return {
+        "result_items": int(items),
+        "candidate_success_items": int(candidate_success),
+        "equal_weight_success_items": int(equal_weight_success),
+        "both_success_items": int(both_success),
+        "empty_universe_items": int(empty_universe),
+        "nonempty_universe_items": int(nonempty_universe_items),
+        "all_items_empty_universe": bool(items > 0 and empty_universe == items),
+        "reason_counts": dict(sorted(reason_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]),
+        "sample_result_keys": list(sample_keys),
+        "facts_only": True,
+    }
+
+
+def _summarize_policy_viability(policy: dict[str, Any] | None) -> dict[str, Any]:
+    by_environment = (
+        ((policy.get("policy") or {}).get("by_environment") or {})
+        if isinstance(policy, dict) and isinstance(policy.get("policy"), dict)
+        else {}
+    )
+    quality = policy.get("quality") if isinstance(policy, dict) and isinstance(policy.get("quality"), dict) else {}
+    return {
+        "status": str((policy or {}).get("status") or "missing") if isinstance(policy, dict) else "missing",
+        "policy_environment_count": int(len(by_environment)) if isinstance(by_environment, dict) else 0,
+        "has_policy_by_environment": bool(isinstance(by_environment, dict) and by_environment),
+        "quality_status": str(quality.get("status") or ""),
+        "quality_sample_count_total": int(quality.get("sample_count_total") or 0),
+        "quality_sample_count_by_trader": (
+            dict(quality.get("sample_count_by_trader"))
+            if isinstance(quality.get("sample_count_by_trader"), dict)
+            else {}
+        ),
+        "quality_sample_count_by_environment": (
+            dict(quality.get("sample_count_by_environment"))
+            if isinstance(quality.get("sample_count_by_environment"), dict)
+            else {}
+        ),
+        "facts_only": True,
+    }
+
+
+def _build_policy_viability_diagnostics(
+    *,
+    offline_eval_report: dict[str, Any] | None,
+    policy_report: dict[str, Any] | None,
+    window_end: str,
+) -> dict[str, Any]:
+    offline_summary = _summarize_offline_eval_empty_universe(offline_eval_report)
+    policy_summary = _summarize_policy_viability(policy_report)
+    blocked = (
+        policy_summary.get("has_policy_by_environment") is not True
+        and int(offline_summary.get("result_items") or 0) > 0
+        and int(offline_summary.get("both_success_items") or 0) == 0
+    )
+    reason = None
+    if blocked and offline_summary.get("all_items_empty_universe") is True:
+        reason = "offline_eval_all_empty_universe_policy_no_data"
+    elif blocked:
+        reason = "offline_eval_no_successful_policy_samples"
+    return {
+        "status": "blocked" if blocked else "ok",
+        "reason": reason,
+        "window_end": str(window_end),
+        "offline_eval": dict(offline_summary),
+        "policy": dict(policy_summary),
+        "facts_only": True,
+    }
+
+
 def _collect_missing_snapshot_days(*, snapshot_dir: Path, trading_days: list[str]) -> list[str]:
     return [str(day) for day in trading_days if not _snapshot_path(snapshot_dir, day=str(day)).exists()]
 
@@ -956,6 +1191,7 @@ def _build_inputs_payload(
     *,
     sandbox: Path,
     months: int,
+    start_date: str | None,
     end_date_resolved: str,
     update_every_trading_days: int,
     warmup_trading_days: int,
@@ -972,6 +1208,7 @@ def _build_inputs_payload(
     return {
         "sandbox_root": str(sandbox),
         "months": int(months),
+        "start_date": str(start_date or "").strip() or None,
         "end_date": str(end_date_resolved),
         "update_every_trading_days": int(update_every_trading_days),
         "warmup_trading_days": int(warmup_trading_days),
@@ -1338,8 +1575,185 @@ def _delta_direction(delta: float | None) -> str:
     return "higher" if dv > 0.0 else "lower"
 
 
+def _orders_signature(orders: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in orders:
+        if not isinstance(item, dict):
+            continue
+        try:
+            quantity = int(float(item.get("quantity") or 0))
+        except Exception:
+            quantity = 0
+        try:
+            price = round(float(item.get("price") or 0.0), 6)
+        except Exception:
+            price = 0.0
+        out.append(
+            {
+                "symbol": str(item.get("symbol") or ""),
+                "action": str(item.get("action") or item.get("side") or item.get("action_type") or ""),
+                "quantity": int(quantity),
+                "price": float(price),
+            }
+        )
+    return out
+
+
+def _signals_by_symbol(signals: list[Any]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for item in signals:
+        if not isinstance(item, dict):
+            continue
+        symbol = str(item.get("symbol") or "").strip()
+        if symbol:
+            out[symbol] = item
+    return out
+
+
+def _float_or_none(value: Any) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        return float(value)
+    except Exception:
+        return None
+
+
+def _max_abs_signal_delta(
+    off_signals: dict[str, dict[str, Any]],
+    apply_signals: dict[str, dict[str, Any]],
+    field: str,
+) -> float:
+    max_delta = 0.0
+    for symbol in set(off_signals) & set(apply_signals):
+        off_v = _float_or_none(off_signals[symbol].get(field))
+        apply_v = _float_or_none(apply_signals[symbol].get(field))
+        if off_v is None or apply_v is None:
+            continue
+        max_delta = max(max_delta, abs(float(apply_v) - float(off_v)))
+    return float(max_delta)
+
+
+def _summarize_team_gate_order_sensitivity(*, plan_root_off: Path, plan_root_apply: Path) -> dict[str, Any]:
+    off_paths = {p.parent.name: p for p in sorted(Path(plan_root_off).glob("*/trading_plan_default.json"))}
+    apply_paths = {p.parent.name: p for p in sorted(Path(plan_root_apply).glob("*/trading_plan_default.json"))}
+    common_days = sorted(set(off_paths) & set(apply_paths))
+    compared_days = 0
+    invalid_days = 0
+    identical_order_days = 0
+    changed_order_days = 0
+    total_order_count_delta = 0
+    max_team_score_delta = 0.0
+    max_target_position_delta = 0.0
+    max_local_intent_delta = 0.0
+    max_weight_delta = 0.0
+    sample_changed_days: list[dict[str, Any]] = []
+
+    for day in common_days:
+        off_payload = _load_json(off_paths[day])
+        apply_payload = _load_json(apply_paths[day])
+        if not isinstance(off_payload, dict) or not isinstance(apply_payload, dict):
+            invalid_days += 1
+            continue
+        compared_days += 1
+        off_signals_raw, off_orders_raw, _ = _extract_plan_trade_lists(off_payload)
+        apply_signals_raw, apply_orders_raw, _ = _extract_plan_trade_lists(apply_payload)
+        off_orders = _orders_signature(off_orders_raw)
+        apply_orders = _orders_signature(apply_orders_raw)
+        same_orders = off_orders == apply_orders
+        if same_orders:
+            identical_order_days += 1
+        else:
+            changed_order_days += 1
+            if len(sample_changed_days) < 5:
+                sample_changed_days.append(
+                    {
+                        "day": str(day),
+                        "off_orders": off_orders[:8],
+                        "apply_orders": apply_orders[:8],
+                    }
+                )
+        total_order_count_delta += int(len(apply_orders) - len(off_orders))
+
+        off_signals = _signals_by_symbol(off_signals_raw)
+        apply_signals = _signals_by_symbol(apply_signals_raw)
+        max_team_score_delta = max(
+            max_team_score_delta,
+            _max_abs_signal_delta(off_signals, apply_signals, "team_score"),
+        )
+        max_target_position_delta = max(
+            max_target_position_delta,
+            _max_abs_signal_delta(off_signals, apply_signals, "target_position"),
+        )
+        max_local_intent_delta = max(
+            max_local_intent_delta,
+            _max_abs_signal_delta(off_signals, apply_signals, "local_intended_target_position_before_position_sizing"),
+        )
+
+        off_weights = (((off_payload.get("diagnostics") or {}).get("team_gate") or {}).get("weights_by_trader") or {})
+        apply_weights = (((apply_payload.get("diagnostics") or {}).get("team_gate") or {}).get("weights_by_trader") or {})
+        if isinstance(off_weights, dict) and isinstance(apply_weights, dict):
+            for trader in set(off_weights) | set(apply_weights):
+                off_w = _float_or_none(off_weights.get(trader)) or 0.0
+                apply_w = _float_or_none(apply_weights.get(trader)) or 0.0
+                max_weight_delta = max(max_weight_delta, abs(float(apply_w) - float(off_w)))
+
+    if compared_days <= 0:
+        status = "no_comparable_default_plans"
+        conclusion = "no_readout"
+    elif max_weight_delta > 1e-12 and max_team_score_delta > 1e-12 and changed_order_days <= 0:
+        status = "weights_changed_but_orders_identical"
+        conclusion = "not_trade_sensitive"
+    elif changed_order_days > 0:
+        status = "orders_changed"
+        conclusion = "trade_sensitive"
+    else:
+        status = "no_observed_weight_or_order_delta"
+        conclusion = "not_observed"
+
+    return {
+        "status": status,
+        "conclusion": conclusion,
+        "plan_root_off": str(Path(plan_root_off)).replace("\\", "/"),
+        "plan_root_apply": str(Path(plan_root_apply)).replace("\\", "/"),
+        "compared_days": int(compared_days),
+        "invalid_days": int(invalid_days),
+        "identical_order_days": int(identical_order_days),
+        "changed_order_days": int(changed_order_days),
+        "orders_identical_all_compared_days": bool(compared_days > 0 and identical_order_days == compared_days),
+        "total_order_count_delta": int(total_order_count_delta),
+        "max_weight_delta": float(max_weight_delta),
+        "max_team_score_delta": float(max_team_score_delta),
+        "max_target_position_delta": float(max_target_position_delta),
+        "max_local_intent_delta": float(max_local_intent_delta),
+        "sample_changed_days": list(sample_changed_days),
+        "business_readout": {
+            "headline": (
+                "Team Gate 权重已改变但订单未改变"
+                if status == "weights_changed_but_orders_identical"
+                else "Team Gate 权重变化已传导到订单"
+                if status == "orders_changed"
+                else "Team Gate 订单敏感性证据不足"
+            ),
+            "note": (
+                "这说明本轮收益无差异主要是交易执行层没有吃到权重差异，不宜继续用同一设置长跑证明 apply 价值。"
+                if status == "weights_changed_but_orders_identical"
+                else "可以继续看收益、回撤、换手和费用是否更好。"
+                if status == "orders_changed"
+                else "需要先确认默认计划和 policy 是否真实产生差异。"
+            ),
+        },
+        "facts_only": True,
+    }
+
+
 def _build_full_research_compare_readout(*, results: dict[str, Any], compare_required: bool) -> dict[str, Any]:
     diff = results.get("diff") if isinstance(results.get("diff"), dict) else {}
+    order_sensitivity = (
+        results.get("order_sensitivity")
+        if isinstance(results.get("order_sensitivity"), dict)
+        else {}
+    )
     if not compare_required:
         return {
             "summary_headline": "当前研究档位只跑 apply 单路，暂不提供 off/apply 正式结论",
@@ -1366,7 +1780,13 @@ def _build_full_research_compare_readout(*, results: dict[str, Any], compare_req
     cost_apply_wins = sum(side == "apply" for side in (turnover_side, fees_side, slippage_side))
     cost_off_wins = sum(side == "off" for side in (turnover_side, fees_side, slippage_side))
 
-    if return_side == "apply" and core_off_wins == 0 and core_apply_wins >= 2 and cost_apply_wins >= 2:
+    no_trade_sensitivity = str(order_sensitivity.get("conclusion") or "") == "not_trade_sensitive"
+
+    if no_trade_sensitivity:
+        decision = "no_trade_sensitive_effect"
+        summary_headline = "Team Gate apply 权重变了，但未传导到订单"
+        next_focus = "先修权重到目标仓位/订单的传导，或调整研究样本与仓位门槛；修好前不建议继续同设置长窗复跑。"
+    elif return_side == "apply" and core_off_wins == 0 and core_apply_wins >= 2 and cost_apply_wins >= 2:
         decision = "prefer_apply"
         summary_headline = "apply 在费后收益、稳健性和成本控制上整体更优"
         next_focus = "若更多窗口仍保持同向，可进入正式启用讨论。"
@@ -1383,6 +1803,13 @@ def _build_full_research_compare_readout(*, results: dict[str, Any], compare_req
         decision = "keep_off"
         summary_headline = "off 当前在赚钱质量上更稳，贸然启用 apply 可能拖累真实收益"
         next_focus = "先排查团队融合权重、换手抬升和滑点来源，再讨论是否重试 apply。"
+    elif all(
+        side == "tie"
+        for side in (return_side, sharpe_side, drawdown_side, turnover_side, fees_side, slippage_side)
+    ):
+        decision = "no_observed_effect"
+        summary_headline = "apply/off 无差异，Team Gate apply 未产生可观测效果"
+        next_focus = "优先确认 policy 是否有可用环境权重样本；若 policy 为空，本轮不能证明 apply 价值。"
     else:
         decision = "manual_review"
         summary_headline = "apply/off 对照结果分裂，不能只看单一收益字段下结论"
@@ -1435,6 +1862,10 @@ def _build_full_research_compare_readout(*, results: dict[str, Any], compare_req
                 "delta": diff.get("avg_sum_target_position_delta"),
                 "note": "计划平均总仓位变化，只作上下文，不单独判输赢。",
             },
+        },
+        "order_sensitivity": dict(order_sensitivity) if order_sensitivity else {
+            "status": "not_available",
+            "facts_only": True,
         },
     }
     summary_note = (
@@ -1585,10 +2016,88 @@ def _build_insufficient_trade_evidence_summary(
     return summary
 
 
+def _build_invalid_policy_evidence_summary(
+    *,
+    final_summary_path: Path,
+    started: str,
+    trading_days: list[str],
+    inputs_payload: dict[str, Any],
+    full_research_profile: Any,
+    last_offline_last: Path | None,
+    last_policy_last: Path | None,
+    replay_res: dict[str, Any],
+    trader_plan_res: dict[str, Any],
+    off_runs: list[dict[str, Any]],
+    apply_runs: list[dict[str, Any]],
+    policy_viability: dict[str, Any],
+    window_count: int,
+    execution_diagnostics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    reason = str(policy_viability.get("reason") or "market_env_trader_weight_policy_not_usable")
+    summary = {
+        "status": "invalid_policy_evidence",
+        "reason": reason,
+        "generated_at": _utc_now_iso(),
+        "started_at": started,
+        "window_start": str(trading_days[0]) if trading_days else None,
+        "window_end": str(trading_days[-1]) if trading_days else None,
+        "inputs": dict(inputs_payload),
+        "artifacts": {
+            "final_summary_path": str(final_summary_path).replace("\\", "/"),
+            "offline_eval_last_path": str(last_offline_last).replace("\\", "/") if last_offline_last else None,
+            "policy_last_path": str(last_policy_last).replace("\\", "/") if last_policy_last else None,
+        },
+        "results": {
+            "execution_profile": {
+                "profile_name": full_research_profile.profile_name,
+                "compare_required": bool(full_research_profile.compare_required),
+                "multi_window_compare": bool(full_research_profile.multi_window_compare),
+                "paper_off_required": bool(full_research_profile.paper_off_required),
+                "forced_trader_types": list(full_research_profile.force_trader_types),
+                "headline": full_research_profile.headline,
+                "note": full_research_profile.note,
+            },
+            "decision": "blocked_invalid_policy_evidence",
+            "summary_headline": "Team Gate policy 没有可用环境权重样本，本轮不能作为 apply/off 收益证据",
+            "summary_note": "offline_eval 没有成功样本，policy.by_environment 为空；继续长窗 compare 只会得到 apply 退化为 off 的无差异结果。",
+            "next_focus": "优先修复 per-trader offline_eval 的 empty_universe 来源，再重建 policy/default plan/paper replay。",
+            "policy_viability": dict(policy_viability),
+            "execution_diagnostics": dict(execution_diagnostics or {}),
+            "diff": {
+                "compare_mode": "off_apply_compare" if bool(full_research_profile.compare_required) else "apply_only",
+                "status": "blocked_invalid_policy_evidence",
+            },
+            "compare_scorecard": {
+                "mode": "policy_viability_guard",
+                "status": "invalid_policy_evidence",
+            },
+        },
+        "progress": {
+            "replay_stock_selection_history": dict(replay_res or {}),
+            "generate_per_trader_plans": dict(trader_plan_res or {}),
+            "generate_default_plans_off_runs": list(off_runs),
+            "generate_default_plans_apply_runs": list(apply_runs),
+            "window_count": int(window_count),
+            "compare_required": bool(full_research_profile.compare_required),
+            "policy_viability": dict(policy_viability),
+            "paper_trading_replay": {
+                "status": "skipped",
+                "reason": "invalid_policy_evidence",
+                "facts_only": True,
+            },
+            "facts_only": True,
+        },
+        "facts_only": True,
+    }
+    _safe_write_json(final_summary_path, summary)
+    return summary
+
+
 def generate_team_gate_long_window_compare_report(
     *,
     sandbox_root: str = "temp/team_gate_apply_18m",
     months: int = 18,
+    start_date: str | None = None,
     end_date: str | None = None,
     update_every_trading_days: int = 5,
     warmup_trading_days: int = 60,
@@ -1646,6 +2155,7 @@ def generate_team_gate_long_window_compare_report(
     inputs_payload = _build_inputs_payload(
         sandbox=sandbox,
         months=int(months),
+        start_date=start_date,
         end_date_resolved=end_date_resolved,
         update_every_trading_days=int(update_every_trading_days),
         warmup_trading_days=int(warmup_trading_days),
@@ -1704,10 +2214,14 @@ def generate_team_gate_long_window_compare_report(
             return existing_final
 
     end_d = _parse_ymd(end_date_resolved)
-    start_guess = end_d - timedelta(days=int(max(30, int(months) * 35)))
-    trading_days = _ensure_trading_days(start_date=_ymd(start_guess), end_date=end_date_resolved)
-    approx_days = max(1, int(months) * 21)
-    trading_days = trading_days[-approx_days:] if len(trading_days) > approx_days else list(trading_days)
+    start_date_text = str(start_date or "").strip()
+    if start_date_text:
+        trading_days = _ensure_trading_days(start_date=start_date_text[:10], end_date=end_date_resolved)
+    else:
+        start_guess = end_d - timedelta(days=int(max(30, int(months) * 35)))
+        trading_days = _ensure_trading_days(start_date=_ymd(start_guess), end_date=end_date_resolved)
+        approx_days = max(1, int(months) * 21)
+        trading_days = trading_days[-approx_days:] if len(trading_days) > approx_days else list(trading_days)
     if not trading_days:
         raise RuntimeError("no_trading_days_in_window")
 
@@ -1888,6 +2402,8 @@ def generate_team_gate_long_window_compare_report(
     last_policy_last: Path | None = None
     off_runs: list[dict[str, Any]] = []
     apply_runs: list[dict[str, Any]] = []
+    policy_viability_last: dict[str, Any] | None = None
+    invalid_policy_windows: list[dict[str, Any]] = []
 
     prev_idx = 0
     windows_progress_path = progress_dir / "04_window_loop_progress.json"
@@ -1946,10 +2462,27 @@ def generate_team_gate_long_window_compare_report(
                 offline_eval_out_dir=offline_eval_out_dir,
                 policy_out_dir=policy_out_dir,
                 progress_path=offline_policy_progress_path,
-                stage_input_fingerprint=offline_policy_stage_fingerprint,
-            )
+                    stage_input_fingerprint=offline_policy_stage_fingerprint,
+                )
         last_offline_last = offline_last
         last_policy_last = policy_last
+        offline_eval_payload = _load_json(offline_last)
+        policy_payload = _load_json(policy_last)
+        policy_viability_last = _build_policy_viability_diagnostics(
+            offline_eval_report=offline_eval_payload,
+            policy_report=policy_payload,
+            window_end=str(window_end),
+        )
+        if bool(full_research_profile.compare_required) and str(policy_viability_last.get("status") or "") == "blocked":
+            invalid_policy_windows.append(
+                {
+                    "window_end": str(window_end),
+                    "idx": int(idx_u),
+                    "reason": policy_viability_last.get("reason"),
+                    "policy_viability": dict(policy_viability_last),
+                }
+            )
+            continue
         end_exclusive = min(int(idx_u) + 1, len(trading_days))
         if full_research_profile.compare_required:
             off_runs.append(
@@ -1979,6 +2512,30 @@ def generate_team_gate_long_window_compare_report(
             )
         )
         prev_idx = end_exclusive
+    if bool(full_research_profile.compare_required) and not off_runs and invalid_policy_windows:
+        stage_timings["window_loop_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
+        last_invalid = invalid_policy_windows[-1]
+        return _build_invalid_policy_evidence_summary(
+            final_summary_path=final_summary_path,
+            started=started,
+            trading_days=list(trading_days),
+            inputs_payload=inputs_payload,
+            full_research_profile=full_research_profile,
+            last_offline_last=last_offline_last,
+            last_policy_last=last_policy_last,
+            replay_res=dict(replay_res or {}),
+            trader_plan_res=dict(trader_plan_res or {}),
+            off_runs=list(off_runs),
+            apply_runs=list(apply_runs),
+            policy_viability=dict(last_invalid.get("policy_viability") or policy_viability_last or {}),
+            window_count=int(len(idxs)),
+            execution_diagnostics={
+                "stage_timings": dict(stage_timings),
+                "invalid_policy_windows": list(invalid_policy_windows),
+                "total_elapsed_seconds": round(time.perf_counter() - run_started_monotonic, 6),
+                "facts_only": True,
+            },
+        )
     stage_timings["window_loop_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
 
     stage_started_monotonic = time.perf_counter()
@@ -1992,6 +2549,14 @@ def generate_team_gate_long_window_compare_report(
         "apply": _summarize_default_plan_trade_evidence(plan_root_apply),
         "facts_only": True,
     }
+    order_sensitivity = (
+        _summarize_team_gate_order_sensitivity(plan_root_off=plan_root_off, plan_root_apply=plan_root_apply)
+        if bool(full_research_profile.compare_required)
+        else {
+            "status": "skipped_compare_not_requested",
+            "facts_only": True,
+        }
+    )
     stage_timings["plan_trade_evidence_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
     evidence_targets = [plan_trade_evidence["apply"]]
     if bool(full_research_profile.paper_off_required):
@@ -2177,6 +2742,8 @@ def generate_team_gate_long_window_compare_report(
             "apply": dict(apply_summary),
             "execution_diagnostics": {
                 "stage_timings": dict(stage_timings),
+                "policy_viability": dict(policy_viability_last or {}),
+                "invalid_policy_windows": list(invalid_policy_windows),
                 "total_elapsed_seconds": round(time.perf_counter() - run_started_monotonic, 6),
                 "facts_only": True,
             },
@@ -2189,6 +2756,9 @@ def generate_team_gate_long_window_compare_report(
             "window_count": int(len(idxs)),
             "compare_required": bool(full_research_profile.compare_required),
             "plan_trade_evidence": dict(plan_trade_evidence),
+            "order_sensitivity": dict(order_sensitivity),
+            "policy_viability": dict(policy_viability_last or {}),
+            "invalid_policy_windows": list(invalid_policy_windows),
             "facts_only": True,
         },
         "facts_only": True,
@@ -2220,6 +2790,7 @@ def generate_team_gate_long_window_compare_report(
                 - (summary["results"]["off"]["avg_sum_target_position"] or 0.0)
             ),
         }
+        summary["results"]["order_sensitivity"] = dict(order_sensitivity)
     else:
         summary["results"]["diff"] = {
             "compare_mode": "apply_only",
@@ -2236,6 +2807,7 @@ def generate_team_gate_long_window_compare_report(
             "avg_invested_ratio_delta": None,
             "avg_sum_target_position_delta": None,
         }
+        summary["results"]["order_sensitivity"] = dict(order_sensitivity)
     compare_readout = _build_full_research_compare_readout(
         results=summary["results"],
         compare_required=bool(full_research_profile.compare_required),
@@ -2325,6 +2897,11 @@ def _generate_offline_eval_and_policy(
     p_hist_path = p_hist_dir / f"{window_end}_{p_run_id}_market_env_trader_weight_policy.json"
     _safe_write_json(policy_last, pol if isinstance(pol, dict) else {"status": "error", "reason": "invalid_policy"})
     _safe_write_json(p_hist_path, pol if isinstance(pol, dict) else {"status": "error", "reason": "invalid_policy"})
+    policy_viability = _build_policy_viability_diagnostics(
+        offline_eval_report=rep if isinstance(rep, dict) else None,
+        policy_report=pol if isinstance(pol, dict) else None,
+        window_end=str(window_end),
+    )
 
     if progress_path is not None:
         _write_stage_progress(
@@ -2334,6 +2911,7 @@ def _generate_offline_eval_and_policy(
                 "window_end": str(window_end),
                 "offline_eval_run_id": str(run_id),
                 "policy_run_id": str(p_run_id),
+                "policy_viability": dict(policy_viability),
                 "facts_only": True,
             },
             stage_input_fingerprint=stage_input_fingerprint,
@@ -2359,7 +2937,11 @@ def _generate_default_plans_for_days(
     offline_eval_last_path: Path,
     policy_last_path: Path,
     progress_path: Path,
+    account_snapshot_root: Path | None = None,
 ) -> dict[str, Any]:
+    from zservices.trading.production_aligned_replay_service import (
+        _build_historical_account_config_for_replay_day,
+    )
     from zservices.trading.trading_plan_generation_service import (
         _build_trading_plan_generation_config_with_overrides,
         generate_trading_plan_for_date,
@@ -2373,9 +2955,17 @@ def _generate_default_plans_for_days(
         enable_offline_eval_weights=True,
         offline_eval_report_path=str(offline_eval_last_path).replace("\\\\", "/"),
         offline_eval_horizon=60,
-        # keep defaults for evidence gates / smoothing; do NOT relax silently
+        # Research compare must measure the sandbox offline_eval/policy produced in this run.
+        # Keep this scoped here: formal plan generation still uses SSOT/default gates.
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=9999,
+        market_env_weight_policy_min_samples=1,
         market_env_weight_policy_mode=str(mode),
         market_env_weight_policy_path=str(policy_last_path).replace("\\\\", "/"),
+        arbitration_weights_last_path_override=str(plan_root_out / "runtime_data" / "trading_plan_arbitration_weights_last.json").replace("\\\\", "/"),
+        arbitration_weights_history_dir_override=str(plan_root_out / "runtime_data" / "trading_plan_arbitration_weights_history").replace("\\\\", "/"),
     )
 
     for i in range(int(start_idx), int(end_idx_exclusive)):
@@ -2402,10 +2992,14 @@ def _generate_default_plans_for_days(
                     }
                 }
             }
+            account_config = _build_historical_account_config_for_replay_day(
+                as_of_date=str(d),
+                account_snapshot_root=account_snapshot_root,
+            )
             generate_trading_plan_for_date(
                 as_of_date=str(d),
                 trader_types=None,
-                account_config=None,
+                account_config=account_config,
                 output_dir=str(out_dir).replace("\\\\", "/"),
                 plan_inputs=plan_inputs,
                 config=cfg,
@@ -2465,6 +3059,7 @@ def main_cli() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sandbox-root", default="temp/team_gate_apply_18m", help="workspace-relative sandbox root")
     parser.add_argument("--months", type=int, default=18)
+    parser.add_argument("--start-date", default=None, help="YYYY-MM-DD (optional exact window start)")
     parser.add_argument("--end-date", default=None, help="YYYY-MM-DD (default: local stock_daily max)")
     parser.add_argument("--update-every-trading-days", type=int, default=5, help="offline_eval/policy refresh cadence")
     parser.add_argument("--warmup-trading-days", type=int, default=60, help="warmup before first refresh (avoid noisy early)")
@@ -2479,6 +3074,7 @@ def main_cli() -> None:
     summary = generate_team_gate_long_window_compare_report(
         sandbox_root=str(args.sandbox_root),
         months=int(args.months),
+        start_date=str(args.start_date) if args.start_date else None,
         end_date=str(args.end_date) if args.end_date else None,
         update_every_trading_days=int(args.update_every_trading_days),
         warmup_trading_days=int(args.warmup_trading_days),

@@ -89,6 +89,103 @@ def _switch_count(series: pd.Series) -> int:
     return int((values != values.shift(1)).sum() - 1)
 
 
+def _build_member_history_audit(
+    *,
+    udm: Any,
+    snapshot_dates: list[str],
+    data_start_compact: str,
+    data_end_compact: str,
+) -> dict[str, Any]:
+    normalized_dates = sorted({d for d in snapshot_dates if len(str(d)) == 8 and str(d).isdigit()})
+    latest_member = pd.DataFrame()
+    earliest_member = pd.DataFrame()
+    try:
+        latest_member = udm.load_sector_member(date=str(normalized_dates[-1])) if normalized_dates else pd.DataFrame()
+    except Exception:
+        latest_member = pd.DataFrame()
+    try:
+        loader = getattr(udm, "load_sector_member_earliest", None)
+        earliest_member = loader() if callable(loader) else pd.DataFrame()
+    except Exception:
+        earliest_member = pd.DataFrame()
+
+    columns = list(latest_member.columns) if isinstance(latest_member, pd.DataFrame) and not latest_member.empty else []
+    date_like_columns = [
+        str(col)
+        for col in columns
+        if "date" in str(col).lower() or str(col).lower() in {"in_date", "out_date", "start_date", "end_date"}
+    ]
+    membership_effective_date_columns = [
+        col
+        for col in date_like_columns
+        if str(col).lower() in {"in_date", "out_date", "start_date", "end_date"}
+    ]
+    snapshot_coverage_start = str(normalized_dates[0]) if normalized_dates else ""
+    snapshot_coverage_end = str(normalized_dates[-1]) if normalized_dates else ""
+    window_start = str(data_start_compact or "")
+    window_end = str(data_end_compact or "")
+    snapshot_window_intersects = bool(
+        snapshot_coverage_start
+        and snapshot_coverage_end
+        and window_end
+        and snapshot_coverage_start <= window_end
+        and (not window_start or snapshot_coverage_end >= window_start)
+    )
+    fully_governed_by_snapshot_archive = bool(
+        snapshot_coverage_start
+        and window_start
+        and snapshot_coverage_start <= window_start
+        and not membership_effective_date_columns
+    )
+    historical_member_backfill_feasible = bool(membership_effective_date_columns)
+    partial_snapshot_replay_feasible = bool(len(normalized_dates) >= 2 and snapshot_window_intersects)
+    pre_snapshot_history_governed_safe = bool(historical_member_backfill_feasible)
+    if historical_member_backfill_feasible:
+        backfill_reason = "membership_effective_date_columns_available"
+    elif normalized_dates:
+        backfill_reason = "membership_effective_dates_missing_snapshot_archive_only"
+    else:
+        backfill_reason = "member_snapshot_archive_missing"
+
+    return {
+        "schema_version": "sector_member_history_audit_v1",
+        "snapshot_count": int(len(normalized_dates)),
+        "snapshot_oldest_date": snapshot_coverage_start,
+        "snapshot_latest_date": snapshot_coverage_end,
+        "latest_member_rows": int(len(latest_member)) if isinstance(latest_member, pd.DataFrame) else 0,
+        "earliest_member_rows": int(len(earliest_member)) if isinstance(earliest_member, pd.DataFrame) else 0,
+        "latest_member_columns": columns,
+        "date_like_columns": date_like_columns,
+        "membership_effective_date_columns": membership_effective_date_columns,
+        "historical_member_backfill_feasible": historical_member_backfill_feasible,
+        "partial_snapshot_replay_feasible": partial_snapshot_replay_feasible,
+        "pre_snapshot_history_governed_safe": pre_snapshot_history_governed_safe,
+        "fully_governed_by_snapshot_archive": fully_governed_by_snapshot_archive,
+        "snapshot_window_intersects": snapshot_window_intersects,
+        "governed_safe_start_date": (
+            f"{snapshot_coverage_start[:4]}-{snapshot_coverage_start[4:6]}-{snapshot_coverage_start[6:]}"
+            if snapshot_coverage_start
+            else ""
+        ),
+        "historical_member_backfill_reason": backfill_reason,
+        "claim_boundary": (
+            "historical_backfill_governed_safe"
+            if historical_member_backfill_feasible
+            else "snapshot_archive_partial_only"
+            if partial_snapshot_replay_feasible
+            else "research_only_member_snapshot_missing"
+        ),
+        "no_behavior_change": True,
+        "must_not_read_as": [
+            "retroactive_true_membership_before_oldest_snapshot",
+            "sector_env_formal_reference_upgrade",
+            "rl_observation_input",
+            "trading_plan_cap_factor",
+            "order_or_position_gate",
+        ],
+    }
+
+
 def _build_resonance_shadow_summary(
     *,
     frame: pd.DataFrame,
@@ -310,6 +407,12 @@ def generate_sector_env_validation_report(
     except Exception:
         snapshot_dates = []
     if frame.empty:
+        member_history_audit = _build_member_history_audit(
+            udm=udm,
+            snapshot_dates=snapshot_dates,
+            data_start_compact="",
+            data_end_compact="",
+        )
         report["summary"] = {
             "summary_rows": 0,
             "data_start_date": "",
@@ -319,6 +422,13 @@ def generate_sector_env_validation_report(
             "member_snapshot_latest_date": str(snapshot_dates[-1]) if snapshot_dates else "",
             "member_snapshot_requested_date": str(diagnostics.get("member_snapshot_requested_date") or ""),
             "member_snapshot_effective_date": str(diagnostics.get("member_snapshot_effective_date") or ""),
+            "member_history_audit": member_history_audit,
+            "historical_member_backfill_feasible": bool(
+                member_history_audit.get("historical_member_backfill_feasible")
+            ),
+            "historical_member_backfill_reason": str(
+                member_history_audit.get("historical_member_backfill_reason") or ""
+            ),
             "ready_for_governed_reference": False,
             "claim_boundary": "no_sector_summary_data",
         }
@@ -352,6 +462,13 @@ def generate_sector_env_validation_report(
             governed_candidate_rows = int((working.index >= pd.to_datetime(governed_candidate_start_compact)).sum())
         except Exception:
             governed_candidate_rows = 0
+    data_end_compact = data_end_date.replace("-", "") if data_end_date else ""
+    member_history_audit = _build_member_history_audit(
+        udm=udm,
+        snapshot_dates=snapshot_dates,
+        data_start_compact=data_start_compact,
+        data_end_compact=data_end_compact,
+    )
 
     ready_for_governed_reference = bool(
         len(working) >= int(cfg.min_rows_for_governed_reference)
@@ -407,8 +524,13 @@ def generate_sector_env_validation_report(
             else ""
         ),
         "governed_reference_candidate_rows": int(governed_candidate_rows),
-        "historical_member_backfill_feasible": False,
-        "historical_member_backfill_reason": "provider_current_snapshot_only",
+        "member_history_audit": member_history_audit,
+        "historical_member_backfill_feasible": bool(
+            member_history_audit.get("historical_member_backfill_feasible")
+        ),
+        "historical_member_backfill_reason": str(
+            member_history_audit.get("historical_member_backfill_reason") or ""
+        ),
         "ready_for_governed_reference": ready_for_governed_reference,
         "claim_boundary": claim_boundary,
     }

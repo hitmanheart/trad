@@ -12,7 +12,9 @@ import json
 from pathlib import Path
 
 from zui.pages.trading_plan_page import (
+    _build_sector_env_status_readout,
     _load_market_breadth_crosscheck_for_display,
+    _load_sector_env_validation_for_display,
     _load_stable_env_shadow_summary_for_display,
     _market_env_display_from_diagnostics,
 )
@@ -146,3 +148,50 @@ def test_stable_env_shadow_display_prefers_brief_then_weekly(tmp_path: Path, mon
 
     assert fallback["stable_env_shadow_hint"] == "risk_off_confirmed"
     assert fallback["source_path"] == "runtime_data/weekly_governance_review_last.json"
+
+
+def test_sector_env_validation_display_reads_research_boundary(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "runtime_data" / "sector_env_validation_last.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "status": "research_only",
+                "facts_only": True,
+                "summary": {
+                    "ready_for_governed_reference": False,
+                    "claim_boundary": "research_only_member_snapshot_proxy",
+                    "member_snapshot_effective_date": "20260503",
+                    "member_snapshot_proxy_window_used": True,
+                },
+                "resonance_shadow_summary": {
+                    "status": "ready",
+                    "latest": {
+                        "sector_heat_level_code": 0.0,
+                        "sector_heat_resonance_level_code": 1.0,
+                        "sector_heat_trend_phase_code": -1.0,
+                    },
+                    "switch_counts": {"sector_heat_resonance_level_code": 20},
+                    "no_behavior_change": True,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    payload = _load_sector_env_validation_for_display()
+    out = _build_sector_env_status_readout(payload)
+
+    assert payload["source_path"] == "runtime_data/sector_env_validation_last.json"
+    assert out["status"] == "research_only"
+    assert out["ready_for_governed_reference"] is False
+    assert out["claim_boundary"] == "research_only_member_snapshot_proxy"
+    assert out["member_snapshot_effective_date"] == "20260503"
+    assert out["member_snapshot_proxy_window_used"] is True
+    assert out["sector_heat_level_code"] == "0.0"
+    assert out["sector_heat_resonance_level_code"] == "1.0"
+    assert out["sector_heat_trend_phase_code"] == "-1.0"
+    assert out["resonance_switch_count"] == "20"
+    assert out["no_behavior_change"] is True

@@ -17,6 +17,7 @@ from typing import Any
 from zservices.market_env.validation_report_service import (
     ValidationConfig,
     generate_market_env_validation_report,
+    write_low_volatility_shadow_candidate_research_artifact,
 )
 
 
@@ -64,6 +65,16 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(consensus.get("semantic_mismatch_fact_profile"), dict)
         else {}
     )
+    weak_supervision_review = (
+        payload.get("weak_supervision_label_candidate_review")
+        if isinstance(payload.get("weak_supervision_label_candidate_review"), dict)
+        else {}
+    )
+    paired_review = (
+        payload.get("market_env_label_candidate_paired_review")
+        if isinstance(payload.get("market_env_label_candidate_paired_review"), dict)
+        else {}
+    )
     for symbol, item in by_index.items():
         if not isinstance(item, dict) or str(item.get("status") or "") != "ok":
             continue
@@ -98,6 +109,21 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
         confidence_diagnosis = (
             confidence_system.get("diagnosis")
             if isinstance(confidence_system.get("diagnosis"), dict)
+            else {}
+        )
+        probability_shape = (
+            confidence_system.get("probability_distribution_shape_review")
+            if isinstance(confidence_system.get("probability_distribution_shape_review"), dict)
+            else {}
+        )
+        probability_overall_shape = (
+            probability_shape.get("overall_shape")
+            if isinstance(probability_shape.get("overall_shape"), dict)
+            else {}
+        )
+        flat_boundary = (
+            probability_shape.get("flat_probability_label_boundary_review")
+            if isinstance(probability_shape.get("flat_probability_label_boundary_review"), dict)
             else {}
         )
         stability = item.get("stability") if isinstance(item.get("stability"), dict) else {}
@@ -159,6 +185,16 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
             if isinstance(state_axes.get("confidence_axis"), dict)
             else {}
         )
+        transition_axis = (
+            state_axes.get("transition_axis")
+            if isinstance(state_axes.get("transition_axis"), dict)
+            else {}
+        )
+        transition_turning = (
+            transition_axis.get("turning_points")
+            if isinstance(transition_axis.get("turning_points"), dict)
+            else {}
+        )
         state_axis_rows.append(
             {
                 "index_symbol": str(symbol),
@@ -173,6 +209,23 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
                 "turn_risk_nearby": turn_axis.get("turn_risk_nearby"),
                 "risk_reasons": turn_axis.get("risk_reasons"),
                 "is_low_confidence": confidence_axis.get("is_low_confidence"),
+                "transition_axis": {
+                    "status": transition_axis.get("status"),
+                    "axis_id": transition_axis.get("axis_id"),
+                    "transition_risk_rate": transition_axis.get("transition_risk_rate"),
+                    "turn_capture_rate": transition_turning.get("capture_rate"),
+                    "turn_false_positive_rate": transition_turning.get("false_positive_rate"),
+                    "component_counts": transition_axis.get("component_counts"),
+                    "denoise_policy_review": transition_axis.get("denoise_policy_review"),
+                    "low_volatility_low_confidence_boundary_review": (
+                        (transition_axis.get("denoise_policy_review") or {}).get(
+                            "low_volatility_low_confidence_boundary_review"
+                        )
+                        if isinstance(transition_axis.get("denoise_policy_review"), dict)
+                        else None
+                    ),
+                    "latest": transition_axis.get("latest"),
+                },
                 "multi_window_top_driver_axis_counts": multi_window_axis.get("top_driver_axis_counts"),
                 "multi_window_persistent_high_or_severe_axes": multi_window_axis.get(
                     "persistent_high_or_severe_axes"
@@ -288,6 +341,24 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
                 "main_driver": confidence_diagnosis.get("main_driver"),
                 "source_traceability_status": confidence_traceability.get("status"),
                 "missing_trace_columns": confidence_traceability.get("missing_trace_columns"),
+                "probability_shape_status": probability_shape.get("status"),
+                "probability_compression_driver": probability_shape.get("compression_driver"),
+                "probability_top2_margin_mean": probability_overall_shape.get("top2_margin_mean"),
+                "probability_normalized_entropy_mean": probability_overall_shape.get(
+                    "normalized_entropy_mean"
+                ),
+                "probability_flat_distribution_rate": probability_overall_shape.get(
+                    "flat_distribution_rate"
+                ),
+                "probability_empty_distribution_rate": probability_shape.get(
+                    "empty_probability_distribution_rate"
+                ),
+                "flat_probability_top_label_pairs": flat_boundary.get(
+                    "top_probability_label_pairs"
+                ),
+                "flat_probability_market_env_semantic_proxy_pairs": flat_boundary.get(
+                    "market_env_semantic_proxy_pairs"
+                ),
                 "low_confidence_semantic_mismatch_rate": confidence_profile.get(
                     "semantic_mismatch_rate"
                 ),
@@ -330,6 +401,12 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
                 ),
                 "dominant_absorbed_proxy": mapping_review.get("dominant_absorbed_proxy"),
                 "by_semantic_proxy": mapping_review.get("by_semantic_proxy"),
+                "low_volatility_bucket_taxonomy_review": mapping_review.get(
+                    "low_volatility_bucket_taxonomy_review"
+                ),
+                "low_volatility_boundary_confidence_review": mapping_review.get(
+                    "low_volatility_boundary_confidence_review"
+                ),
                 "low_volatility_vs_neutral_boundary_review": mapping_review.get(
                     "low_volatility_vs_neutral_boundary_review"
                 ),
@@ -457,6 +534,91 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
         "semantic_mismatch_fact_profile": state_axis_fact_profile_rows,
         "semantic_mismatch_fact_profile_pair_summary": consensus_fact_profile.get("pair_summary"),
         "multi_index_axis_consensus_review": payload.get("multi_index_axis_consensus_review"),
+        "weak_supervision_label_candidate_review": weak_supervision_review,
+        "market_env_label_candidate_paired_review": paired_review,
+        "transition_axis_weak_label_review": payload.get("transition_axis_weak_label_review"),
+        "market_env_axis_accuracy_priority_review": payload.get(
+            "market_env_axis_accuracy_priority_review"
+        ),
+        "location_axis_standalone_validation_review": payload.get(
+            "location_axis_standalone_validation_review"
+        ),
+        "market_env_trend_transition_mainline_review": payload.get(
+            "market_env_trend_transition_mainline_review"
+        ),
+        "trend_axis_semantic_mismatch_window_review": payload.get(
+            "trend_axis_semantic_mismatch_window_review"
+        ),
+        "trend_axis_top_mismatch_window_sample_review": payload.get(
+            "trend_axis_top_mismatch_window_sample_review"
+        ),
+        "market_environment_label_semantic_boundary_candidate_review": payload.get(
+            "market_environment_label_semantic_boundary_candidate_review"
+        ),
+        "transition_axis_miss_false_positive_profile_review": payload.get(
+            "transition_axis_miss_false_positive_profile_review"
+        ),
+        "axis_observation_candidate_spec_review": payload.get(
+            "axis_observation_candidate_spec_review"
+        ),
+        "location_axis_rl_observation_contract_precheck_review": payload.get(
+            "location_axis_rl_observation_contract_precheck_review"
+        ),
+        "confidence_stability_axis_funnel_review": payload.get(
+            "confidence_stability_axis_funnel_review"
+        ),
+        "market_env_five_axis_acceptance_review": payload.get(
+            "market_env_five_axis_acceptance_review"
+        ),
+        "source_traceability_gap_review": payload.get("source_traceability_gap_review"),
+        "confidence_stability_axis_repair_strategy_review": payload.get(
+            "confidence_stability_axis_repair_strategy_review"
+        ),
+        "confidence_probability_trace_precheck_review": payload.get(
+            "confidence_probability_trace_precheck_review"
+        ),
+        "confidence_probability_flatness_calibration_review": payload.get(
+            "confidence_probability_flatness_calibration_review"
+        ),
+        "market_env_four_axis_repair_focus_review": payload.get(
+            "market_env_four_axis_repair_focus_review"
+        ),
+        "market_env_four_axis_boundary_candidate_review": payload.get(
+            "market_env_four_axis_boundary_candidate_review"
+        ),
+        "low_volatility_trend_down_neutral_boundary_review": payload.get(
+            "low_volatility_trend_down_neutral_boundary_review"
+        ),
+        "low_volatility_boundary_feature_expression_review": payload.get(
+            "low_volatility_boundary_feature_expression_review"
+        ),
+        "low_volatility_trend_label_boundary_repair_plan_review": payload.get(
+            "low_volatility_trend_label_boundary_repair_plan_review"
+        ),
+        "low_volatility_downtrend_boundary_shadow_replay_review": payload.get(
+            "low_volatility_downtrend_boundary_shadow_replay_review"
+        ),
+        "low_volatility_downtrend_annual_reversal_rootcause_review": payload.get(
+            "low_volatility_downtrend_annual_reversal_rootcause_review"
+        ),
+        "low_volatility_boundary_confidence_review": payload.get(
+            "low_volatility_boundary_confidence_review"
+        ),
+        "low_volatility_taxonomy_consensus_review": payload.get(
+            "low_volatility_taxonomy_consensus_review"
+        ),
+        "low_volatility_label_governance_review": payload.get(
+            "low_volatility_label_governance_review"
+        ),
+        "low_volatility_rebuild_candidate_spec_review": payload.get(
+            "low_volatility_rebuild_candidate_spec_review"
+        ),
+        "low_volatility_shadow_candidate_daily_rows_review": payload.get(
+            "low_volatility_shadow_candidate_daily_rows_review"
+        ),
+        "low_volatility_shadow_candidate_history_validation_review": payload.get(
+            "low_volatility_shadow_candidate_history_validation_review"
+        ),
         "market_sector_state_framework_review": payload.get("market_sector_state_framework_review"),
         "low_volatility_mapping_review": low_vol_mapping_rows,
         "label_quality_candidate_comparison": candidate_rows,
@@ -487,6 +649,16 @@ def main() -> int:
         help="可选：读取指定 daily_facts pointer，适合候选 profile 只读验证。",
     )
     parser.add_argument("--no-write", action="store_true", help="只在 stdout 输出，不写 latest/history。")
+    parser.add_argument(
+        "--write-low-vol-shadow-research",
+        action="store_true",
+        help="显式写入 runtime_data/tmp 低波影子候选研究读板，不写正式 MarketEnv latest。",
+    )
+    parser.add_argument(
+        "--low-vol-shadow-research-output-root",
+        default="runtime_data/tmp",
+        help="低波影子候选研究读板输出根目录，默认 runtime_data/tmp。",
+    )
     args = parser.parse_args()
 
     config = ValidationConfig(
@@ -499,7 +671,20 @@ def main() -> int:
         config=config,
         pointer_path=args.pointer_path,
     )
-    print(json.dumps(_short(payload), ensure_ascii=False, indent=2))
+    short_payload = _short(payload)
+    if bool(args.write_low_vol_shadow_research):
+        research_payload = write_low_volatility_shadow_candidate_research_artifact(
+            payload,
+            output_root=args.low_vol_shadow_research_output_root,
+        )
+        short_payload["low_volatility_shadow_candidate_research_artifact"] = {
+            "research_version": research_payload.get("research_version"),
+            "summary": research_payload.get("summary"),
+            "artifacts": research_payload.get("artifacts"),
+            "formal_latest_written": research_payload.get("formal_latest_written"),
+            "must_not_read_as": research_payload.get("must_not_read_as"),
+        }
+    print(json.dumps(short_payload, ensure_ascii=False, indent=2))
     return 0
 
 

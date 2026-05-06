@@ -130,6 +130,8 @@
   - 正式 latest 默认应与 `index_core_v5` 对齐。
   - 未来新 profile 必须先走候选 pointer + 只读验证，再决定是否晋级。
   - 不允许为候选 profile 另写一套私有训练/验证脚本。
+  - `market_env_model_label_repair_design_review` 只允许作为只读设计草案：可提出候选 label/profile/manifest 名称，但不得改变当前正式模型家族、特征口径、active profile、manifest、latest/history 或消费者接线。
+  - `market_env_shadow_training_spec_review` 只允许定义影子训练规格和隔离产物草案；在没有显式 shadow run 命令、candidate manifest、shadow validation 和回退评审前，不得改正式 active pointer。
 
 ### 2.6 `sector_env_training`
 

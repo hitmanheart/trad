@@ -20,6 +20,7 @@ def test_scheduler_team_gate_long_window_compare_task_writes_metadata(monkeypatc
 
     def _fake_report(**kwargs):
         assert kwargs["sandbox_root"] == "temp/team_gate_apply_18m/run2"
+        assert kwargs["start_date"] == "2026-02-02"
         assert kwargs["mode"] == "decision_fast"
         assert kwargs["resume"] is True
         assert kwargs["reuse_existing_artifacts"] is True
@@ -48,6 +49,7 @@ def test_scheduler_team_gate_long_window_compare_task_writes_metadata(monkeypatc
         metadata={
             "sandbox_root": "temp/team_gate_apply_18m/run2",
             "months": 18,
+            "start_date": "2026-02-02",
             "end_date": "2026-03-06",
             "update_every_trading_days": 5,
             "warmup_trading_days": 60,
@@ -68,6 +70,7 @@ def test_scheduler_team_gate_long_window_compare_task_writes_metadata(monkeypatc
     meta = task.metadata.get("team_gate_long_window_compare") or {}
     assert meta.get("generated") is True
     assert meta.get("output_path") == "temp/team_gate_apply_18m/run2/final_summary.json"
+    assert meta.get("start_date") == "2026-02-02"
     assert meta.get("total_return_delta") == 0.005
     assert meta.get("mode") == "decision_fast"
     assert meta.get("resume") is True

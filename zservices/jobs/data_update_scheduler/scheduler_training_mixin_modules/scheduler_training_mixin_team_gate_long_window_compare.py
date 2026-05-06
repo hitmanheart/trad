@@ -26,6 +26,8 @@ def _execute_team_gate_long_window_compare(self, task: DataUpdateTask, trace_id:
 
         sandbox_root = str(task.metadata.get("sandbox_root") or "temp/team_gate_apply_18m")
         months = int(task.metadata.get("months", 18) or 18)
+        start_date_raw = task.metadata.get("start_date")
+        start_date = str(start_date_raw).strip() if start_date_raw is not None and str(start_date_raw).strip() else None
         end_date_raw = task.metadata.get("end_date")
         end_date = str(end_date_raw).strip() if end_date_raw is not None and str(end_date_raw).strip() else None
         update_every_trading_days = int(task.metadata.get("update_every_trading_days", 5) or 5)
@@ -44,6 +46,7 @@ def _execute_team_gate_long_window_compare(self, task: DataUpdateTask, trace_id:
         report = generate_team_gate_long_window_compare_report(
             sandbox_root=sandbox_root,
             months=months,
+            start_date=start_date,
             end_date=end_date,
             update_every_trading_days=update_every_trading_days,
             warmup_trading_days=warmup_trading_days,
@@ -64,6 +67,7 @@ def _execute_team_gate_long_window_compare(self, task: DataUpdateTask, trace_id:
             "generated": True,
             "sandbox_root": sandbox_root,
             "months": int(months),
+            "start_date": start_date,
             "end_date": report.get("window_end") or end_date,
             "mode": mode,
             "resume": bool(resume),

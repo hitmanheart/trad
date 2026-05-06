@@ -42,6 +42,13 @@
   - 周评审报告：
     - `weekly_governance_review_last.json.results.team_arbitration_weight_policy_compare`
 
+- MarketEnv→Trader 权重 policy 的刷新与样本边界
+  - 当前定位：`market_env_trader_weight_policy_last.json` 是证据校准产物，不是硬编码规则表；它根据 `offline_eval_history` 中不同 MarketEnv 下各 trader 相对基线的表现生成 multiplier。
+  - 自动刷新：周度 `trading_plan_offline_eval` 成功后会 best-effort 刷新一次；`weekly_governance_review`、`backfill_weekly_offline_eval_history.py`、`replay_weekly_offline_eval_history.py` 也会触发或补刷。
+  - 当前历史读取口径：policy 生成器读取 `runtime_data/trading_plan_offline_eval_history/*` 中已存在的历史窗口；输出 policy history 默认按约 180 天清理，回填/重放工具常用 400 天保留口径。
+  - 业务含义：样本越多越稳，但太旧的市场会稀释新市场；样本太少又容易误判。正式增强 Team Gate apply 前，必须先看样本数、MarketEnv 判断质量和长窗 compare，而不是只看一次 multiplier。
+  - 人话：它会按历史自动学“这种市场更该信谁”，但市场分类没稳定或样本太薄时，只能当观察证据，不能当真钱开关。
+
 - RL 职责迁移阶段固定读板顺序
   - 第 1 看：`runtime_data/stock_selection_quality_last.json`
   - 第 2 看：`runtime_data/position_sizing_posterior_last.json`
@@ -62,6 +69,13 @@
   - 当前定位：这是“重大决策研究入口”，不是日常主线；canonical 入口已是 `team_gate_long_window_compare` task/request + `zservices/trading/team_gate_long_window_compare_service.py`。
   - 用途：当你要做“是否将 shadow/off 升级为 apply”的重大决策，需要更长窗口的可复现对照证据。
   - 当前正式限制：长窗 compare 只能回答“Team Gate 这层是否值得更进一步”，不能越权替代 `promotion_evidence` 的项目级真钱门禁，也不能替代 `profit_path_diagnostics` 的跨层归因。
+  - 长期能力边界：这条 compare 是 Team Gate 的长期研究/决策能力，应保留；但它不是正式赚钱证据主入口，也不是第二套回测框架。正式赚钱结论仍先看 `trading_plan_offline_eval_last.json`、`promotion_evidence_last.json` 和 `profit_path_diagnostics_last.json`。
+  - `order_sensitivity` 固定读法：
+    - 位置：发布级 compare 结果的 `final_summary.json::results.order_sensitivity`，同一摘要也会进入 `results.compare_scorecard.order_sensitivity`。
+    - 先看：`status / conclusion / compared_days / identical_order_days / changed_order_days / max_weight_delta / max_team_score_delta / max_target_position_delta / max_local_intent_delta`。
+    - 若 `conclusion=not_trade_sensitive` 或 `status=weights_changed_but_orders_identical`，说明 Team Gate 权重和团队分数虽然变了，但没有传导到订单；这种结果不能证明 apply 有真钱价值，也不应继续用同一设置长窗复跑。
+    - 若 `conclusion=trade_sensitive`，再看收益、回撤、换手、费用和平均仓位；不要只因订单变多就认为更赚钱。
+    - 人话：先确认“调权有没有真的改变买卖”，再讨论“改变后是否更赚钱”。
   - 重型护栏（新增硬约束）：`full_research` 启动前，必须先明确告诉用户“为什么现在要启动这次重型研究、预计要跑多久”；正式提交时必须带 `--full-research-reason` + `--confirm-full-research`，否则脚本拒绝写入请求。人话：以后不能再一条命令悄悄开 1–2 天长跑。
   - 推荐提交命令（正式入口；正式 request 仍由 `scheduler` 统一消费，`scheduler_iofast` 只是推荐执行环境）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --sandbox-root temp/team_gate_apply_18m/18m_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '发布前需要一次正式长窗研究' --confirm-full-research"`
   - `full_research` 新正式优化（2026-03-12 起）：默认强制复用已有阶段缓存；对 `opportunistic_held_add_c2` 这类 D0 能力复核请求，默认切到 `apply-only + 单窗口 + 单路 paper_apply`，不再默认双跑 `off/apply`。人话：正式入口没变，但会优先省掉不必要的重步骤。

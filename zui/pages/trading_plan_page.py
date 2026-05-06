@@ -256,6 +256,13 @@ def _format_ratio_metric(value: Any) -> str:
         return "N/A"
 
 
+def _first_present(*values: Any) -> Any:
+    for value in values:
+        if value is not None and value != "":
+            return value
+    return None
+
+
 def _format_readonly_source_caption(payload: dict[str, Any], *, label: str) -> str:
     source_date = (
         payload.get("source_trade_date")
@@ -330,6 +337,47 @@ def _load_stable_env_shadow_summary_for_display() -> dict[str, Any]:
     return {}
 
 
+def _load_sector_env_validation_for_display() -> dict[str, Any]:
+    path = Path("runtime_data") / "sector_env_validation_last.json"
+    payload = _try_read_json_dict(path)
+    if not isinstance(payload, dict):
+        return {}
+    out = dict(payload)
+    out.setdefault("source_path", path.as_posix())
+    out.setdefault("no_behavior_change", True)
+    return out
+
+
+def _build_sector_env_status_readout(sector_env_validation: dict[str, Any] | None) -> dict[str, Any]:
+    payload = sector_env_validation if isinstance(sector_env_validation, dict) else {}
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    resonance = (
+        payload.get("resonance_shadow_summary")
+        if isinstance(payload.get("resonance_shadow_summary"), dict)
+        else {}
+    )
+    latest = resonance.get("latest") if isinstance(resonance.get("latest"), dict) else {}
+    switch_counts = resonance.get("switch_counts") if isinstance(resonance.get("switch_counts"), dict) else {}
+    if not payload and not summary and not resonance:
+        return {}
+
+    return {
+        "status": str(payload.get("status") or "missing"),
+        "ready_for_governed_reference": bool(summary.get("ready_for_governed_reference")),
+        "claim_boundary": str(summary.get("claim_boundary") or ""),
+        "member_snapshot_effective_date": str(summary.get("member_snapshot_effective_date") or "N/A"),
+        "member_snapshot_proxy_window_used": bool(summary.get("member_snapshot_proxy_window_used")),
+        "resonance_status": str(resonance.get("status") or "N/A"),
+        "sector_heat_level_code": str(latest.get("sector_heat_level_code") if latest.get("sector_heat_level_code") is not None else "N/A"),
+        "sector_heat_resonance_level_code": str(latest.get("sector_heat_resonance_level_code") if latest.get("sector_heat_resonance_level_code") is not None else "N/A"),
+        "sector_heat_trend_phase_code": str(latest.get("sector_heat_trend_phase_code") if latest.get("sector_heat_trend_phase_code") is not None else "N/A"),
+        "resonance_switch_count": str(switch_counts.get("sector_heat_resonance_level_code") if switch_counts.get("sector_heat_resonance_level_code") is not None else "N/A"),
+        "source_path": str(payload.get("source_path") or "runtime_data/sector_env_validation_last.json"),
+        "no_behavior_change": bool(payload.get("no_behavior_change", True))
+        and bool(resonance.get("no_behavior_change", True)),
+    }
+
+
 def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
     from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
         _trading_policy_display_from_diagnostics as _impl,
@@ -399,6 +447,98 @@ def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) ->
 
 def _build_seat_state_snapshot_readout(evidence: dict[str, Any] | None) -> dict[str, Any] | None:
     return _call_trading_plan_evidence_renderer("_build_seat_state_snapshot_readout", evidence)
+
+
+def _build_opening_overview_readout(
+    *,
+    full_plan: dict[str, Any],
+    market_breadth_crosscheck: dict[str, Any] | None = None,
+    stable_env_shadow: dict[str, Any] | None = None,
+    sector_env_validation: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the default-visible pre-open readout from existing read-only facts."""
+    payload = full_plan if isinstance(full_plan, dict) else {}
+    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
+    market_env = payload.get("market_env") if isinstance(payload.get("market_env"), dict) else {}
+    position_budget = diagnostics.get("position_budget") if isinstance(diagnostics.get("position_budget"), dict) else {}
+    generation_limits = diagnostics.get("generation_limits") if isinstance(diagnostics.get("generation_limits"), dict) else {}
+    derived_limits = generation_limits.get("derived") if isinstance(generation_limits.get("derived"), dict) else {}
+    team_budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
+    global_budget = team_budget.get("global_budget") if isinstance(team_budget.get("global_budget"), dict) else {}
+
+    breadth = market_breadth_crosscheck if isinstance(market_breadth_crosscheck, dict) else {}
+    stable_shadow = stable_env_shadow if isinstance(stable_env_shadow, dict) else {}
+    sector_resonance = (
+        stable_shadow.get("sector_resonance")
+        if isinstance(stable_shadow.get("sector_resonance"), dict)
+        else {}
+    )
+
+    seat_state_readout = _build_seat_state_snapshot_readout(trader_evidence)
+    seat_rows = (
+        seat_state_readout.get("rows")
+        if isinstance(seat_state_readout, dict) and isinstance(seat_state_readout.get("rows"), list)
+        else []
+    )
+    if not seat_rows:
+        seat_rows = _build_trader_team_seat_feedback_rows(diagnostics)
+    sector_env = _build_sector_env_status_readout(sector_env_validation)
+
+    return {
+        "market": {
+            "environment": str(market_env.get("environment") or "未知"),
+            "volatility": str(market_env.get("volatility") or "未知"),
+            "trend": str(market_env.get("trend") or "未知"),
+            "breadth_signal": str(breadth.get("crosscheck_signal") or "N/A"),
+            "breadth": _format_ratio_metric(breadth.get("breadth")),
+            "directions": "/".join(
+                [
+                    str(breadth.get("index_direction") or "-"),
+                    str(breadth.get("sector_direction") or "-"),
+                    str(breadth.get("stock_direction") or "-"),
+                ]
+            ),
+            "sector_resonance": str(sector_resonance.get("sector_heat_resonance_level_code") or "N/A"),
+        },
+        "budget": {
+            "target_gross_exposure": _format_ratio_metric(
+                _first_present(
+                    derived_limits.get("target_gross_exposure_effective"),
+                    position_budget.get("target_total_exposure"),
+                    position_budget.get("target_gross_exposure"),
+                    global_budget.get("target_gross_exposure"),
+                )
+            ),
+            "total_exposure_after": _format_ratio_metric(
+                _first_present(
+                    position_budget.get("total_exposure_after"),
+                    position_budget.get("total_target_position_after"),
+                    global_budget.get("total_exposure_after"),
+                )
+            ),
+            "remaining_unallocated": _format_ratio_metric(
+                _first_present(
+                    position_budget.get("remaining_unallocated"),
+                    position_budget.get("remaining_budget"),
+                    global_budget.get("remaining_unallocated"),
+                )
+            ),
+        },
+        "trader_rows": [
+            {
+                "trader": str(row.get("trader") or ""),
+                "今日状态": str(row.get("status") or ""),
+                "今日可批新增": str(row.get("approved_buying_power") or row.get("deployable_cash") or "未知"),
+                "可动现金": str(row.get("deployable_cash") or "未知"),
+                "已占用资本": str(row.get("committed_capital") or "未知"),
+                "限制原因": str(row.get("constraints") or "无明显限制"),
+            }
+            for row in seat_rows
+            if isinstance(row, dict)
+        ][:4],
+        "sector_env": sector_env,
+    }
 
 
 def _build_explicit_sell_readout(
@@ -1357,6 +1497,16 @@ class TradingPlanPage(ZBasePage):
         with col2:
             st.info(f"**生成时间**: {full_plan['generated_at']}")
 
+        market_breadth_crosscheck = _load_market_breadth_crosscheck_for_display()
+        stable_env_shadow = _load_stable_env_shadow_summary_for_display()
+        sector_env_validation = _load_sector_env_validation_for_display()
+        self._render_opening_overview(
+            full_plan=full_plan,
+            market_breadth_crosscheck=market_breadth_crosscheck,
+            stable_env_shadow=stable_env_shadow,
+            sector_env_validation=sector_env_validation,
+        )
+
         # 市场环境
         st.markdown("### 🌍 市场环境")
         market_env = full_plan.get("market_env", {})
@@ -1418,7 +1568,6 @@ class TradingPlanPage(ZBasePage):
         if isinstance(market_env, dict) and market_env:
             _render_market_env_interpretation(market_env=market_env)
 
-        market_breadth_crosscheck = _load_market_breadth_crosscheck_for_display()
         if market_breadth_crosscheck:
             st.markdown("#### 市场广度三源确认（只读）")
             b1, b2, b3 = st.columns(3)
@@ -1442,7 +1591,6 @@ class TradingPlanPage(ZBasePage):
                 st.caption(f"市场广度提醒：{risk_note}；只读展示，不改变订单、仓位、权重或 RL 输入。")
             st.caption(_format_readonly_source_caption(market_breadth_crosscheck, label="S1"))
 
-        stable_env_shadow = _load_stable_env_shadow_summary_for_display()
         if stable_env_shadow:
             st.markdown("#### S3 稳定环境影子摘要（只读）")
             s1, s2, s3 = st.columns(3)
@@ -1529,6 +1677,79 @@ class TradingPlanPage(ZBasePage):
 
         # 导出功能
         self._render_export_options(full_plan)
+
+    def _render_opening_overview(
+        self,
+        *,
+        full_plan: dict[str, Any],
+        market_breadth_crosscheck: dict[str, Any] | None = None,
+        stable_env_shadow: dict[str, Any] | None = None,
+        sector_env_validation: dict[str, Any] | None = None,
+    ) -> None:
+        """默认展示开盘前最关键的环境、板块和仓位事实。"""
+        readout = _build_opening_overview_readout(
+            full_plan=full_plan,
+            market_breadth_crosscheck=market_breadth_crosscheck,
+            stable_env_shadow=stable_env_shadow,
+            sector_env_validation=sector_env_validation,
+        )
+        market = readout.get("market") if isinstance(readout.get("market"), dict) else {}
+        budget = readout.get("budget") if isinstance(readout.get("budget"), dict) else {}
+        trader_rows = readout.get("trader_rows") if isinstance(readout.get("trader_rows"), list) else []
+        sector_env = readout.get("sector_env") if isinstance(readout.get("sector_env"), dict) else {}
+
+        st.markdown("### 🧭 开盘前总览")
+        st.caption("只读汇总：帮助快速判断今天市场强弱、板块共振、整体还能用多少仓位，以及各 trader 席位是否受限。")
+
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric("市场环境", str(market.get("environment") or "未知"))
+        with c2:
+            st.metric("趋势/波动", f"{market.get('trend') or '未知'} / {market.get('volatility') or '未知'}")
+        with c3:
+            st.metric("广度信号", str(market.get("breadth_signal") or "N/A"))
+        with c4:
+            st.metric("板块共振", str(market.get("sector_resonance") or "N/A"))
+
+        st.caption(
+            "市场方向(index/sector/stock)="
+            + str(market.get("directions") or "-/-/-")
+            + "；个股上涨占比="
+            + str(market.get("breadth") or "N/A")
+        )
+
+        b1, b2, b3 = st.columns(3)
+        with b1:
+            st.metric("整体目标仓位", str(budget.get("target_gross_exposure") or "N/A"))
+        with b2:
+            st.metric("预算后总仓位", str(budget.get("total_exposure_after") or "N/A"))
+        with b3:
+            st.metric("未分配仓位", str(budget.get("remaining_unallocated") or "N/A"))
+
+        if sector_env:
+            st.markdown("**SectorEnv 板块状态（只读）**")
+            s1, s2, s3, s4 = st.columns(4)
+            with s1:
+                st.metric("状态", str(sector_env.get("status") or "N/A"))
+            with s2:
+                st.metric("可作治理参考", "是" if sector_env.get("ready_for_governed_reference") else "否")
+            with s3:
+                st.metric("热度/共振", f"{sector_env.get('sector_heat_level_code') or 'N/A'} / {sector_env.get('sector_heat_resonance_level_code') or 'N/A'}")
+            with s4:
+                st.metric("趋势阶段", str(sector_env.get("sector_heat_trend_phase_code") or "N/A"))
+            boundary = str(sector_env.get("claim_boundary") or "").strip()
+            effective_date = str(sector_env.get("member_snapshot_effective_date") or "N/A")
+            proxy_used = bool(sector_env.get("member_snapshot_proxy_window_used"))
+            st.caption(
+                f"板块成员快照={effective_date}；proxy_window_used={proxy_used}；"
+                f"边界={boundary or '未声明'}；只读展示，不改变订单、仓位或 trader 权重。"
+            )
+
+        if trader_rows:
+            st.markdown("**Trader 今日可用席位**")
+            st.table(trader_rows)
+        else:
+            st.info("当前计划未提供 trader 席位快照；请展开下方证据区查看 team_seat_budget / seat_state_snapshot 是否缺失。")
 
     def _render_experience_readout(self, full_plan: dict[str, Any]) -> None:
         """渲染长期记忆提醒与滚动质量摘要（只读）。"""

@@ -28,27 +28,8 @@ from share.types.market_environment_types import (
     UnifiedMarketFeatures,
     VolatilityState,
 )
-from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
-
-_FALLBACK_COUNTERS: dict[str, int] = {}
-
-
-def _is_power_of_two(n: int) -> bool:
-    return n > 0 and (n & (n - 1) == 0)
-
-
-def _record_fallback(counter_name: str) -> int:
-    """记录一次兼容/降级路径计数，并 best-effort 落盘证据（采样写入以避免 I/O 风暴）。"""
-    _FALLBACK_COUNTERS[counter_name] = _FALLBACK_COUNTERS.get(counter_name, 0) + 1
-    count = _FALLBACK_COUNTERS[counter_name]
-    if _is_power_of_two(count):
-        write_fallback_evidence(
-            module_key="zservices.market_env.market_env_judge_service",
-            counters=_FALLBACK_COUNTERS,
-        )
-    return count
 
 
 class MarketEnvJudgeServiceHeavyMixin:
@@ -111,34 +92,15 @@ class MarketEnvJudgeServiceHeavyMixin:
         start_time = time.time()
         ts = timestamp or datetime.now()
 
-        # fail-fast(业务语义)：当输入缺失/无效时，绝不把“全零特征”喂给 ML 模型并产出看似
-        # 高置信度的环境判断；应回退到稳定默认输出（NEUTRAL, confidence=0.5）。
-        def _return_default(reason: str) -> MarketEnvJudgeOutputContract:
-            if reason:
-                logger.warning(f"MarketEnvJudgeService: {reason}; fallback to default output")
-            default_result = self._get_default_output(ts)
-            return MarketEnvJudgeOutputContract(
-                environment=default_result["environment"],
-                confidence=float(default_result["confidence"]),
-                probability_distribution=default_result["probability_distribution"],
-                volatility_state=default_result["volatility_state"],
-                trend_direction=default_result["trend_direction"],
-                trend_strength=float(default_result["trend_strength"]),
-                timestamp=ts,
-                processing_time_ms=float((time.time() - start_time) * 1000.0),
-                model_version=getattr(self.config, "model_version", None),
-            )
-
         if not isinstance(index_data, pd.DataFrame):
-            _record_fallback("index_data_not_dataframe")
-            return _return_default("index_data is not a pandas DataFrame")
+            raise ValueError("index_data is not a pandas DataFrame")
         if index_data.empty:
-            _record_fallback("index_data_empty")
-            return _return_default("index_data is empty")
+            raise ValueError("index_data is empty")
         required_cols = {"trade_date", "close"}
         if not required_cols.issubset(set(index_data.columns)):
-            _record_fallback("index_data_missing_required_columns")
-            return _return_default(f"index_data missing required columns: {sorted(required_cols - set(index_data.columns))}")
+            raise ValueError(
+                f"index_data missing required columns: {sorted(required_cols - set(index_data.columns))}"
+            )
 
         # SSOT 默认启用：若调用方未显式提供板块数据，则按 trade_date 从本地 unified/raw 加载。
         try:
@@ -187,35 +149,21 @@ class MarketEnvJudgeServiceHeavyMixin:
                     "hot_concept_count",
                 )
                 if all(getattr(features, k, None) is None for k in maybe_empty_fields):
-                    _record_fallback("features_empty")
-                    return _return_default("market features are empty (no usable signals)")
+                    raise RuntimeError("market features are empty (no usable signals)")
 
             # 2. 环境预测
-            if self._is_model_loaded and self.is_model_trained():
-                try:
-                    # 尝试使用机器学习模型预测
-                    if isinstance(features, UnifiedMarketFeatures):
-                        # 转换为模型所需的特征格式
-                        model_features = self._convert_features_for_model(features)
-                        prediction_result = self._predict_with_model(model_features)
-                    else:
-                        prediction_result = self._predict_with_model(features)
-                except Exception as ml_error:
-                    _record_fallback("ml_predict_error")
-                    logger.warning(f"ML模型预测失败，使用回退方案: {ml_error}")
-                    # 回退到规则基础预测
-                    if isinstance(features, UnifiedMarketFeatures):
-                        model_features = self._convert_features_for_model(features)
-                        prediction_result = self._fallback_prediction(model_features)
-                    else:
-                        prediction_result = self._fallback_prediction(features)
-            else:
-                # 使用规则基础预测
+            if not (self._is_model_loaded and self.is_model_trained()):
+                raise RuntimeError("market_env_model_not_loaded_or_not_trained")
+            try:
+                # 尝试使用机器学习模型预测
                 if isinstance(features, UnifiedMarketFeatures):
+                    # 转换为模型所需的特征格式
                     model_features = self._convert_features_for_model(features)
-                    prediction_result = self._fallback_prediction(model_features)
+                    prediction_result = self._predict_with_model(model_features)
                 else:
-                    prediction_result = self._fallback_prediction(features)
+                    prediction_result = self._predict_with_model(features)
+            except Exception as ml_error:
+                raise RuntimeError("market_env_model_predict_failed") from ml_error
 
             # 3. 构建输出契约
             processing_time_ms = (time.time() - start_time) * 1000.0
@@ -237,9 +185,8 @@ class MarketEnvJudgeServiceHeavyMixin:
             )
 
         except Exception as e:
-            _record_fallback("exception")
             logger.error(f"市场状态判断失败: {e}")
-            return _return_default(f"exception: {e}")
+            raise
 
     def get_trader_environment_score(
         self,
@@ -289,10 +236,9 @@ class MarketEnvJudgeServiceHeavyMixin:
         try:
             # 创建/复用市场状态契约以保持兼容性
             if market_state_contract is None:
-                # Compatibility fallback: caller only provided an environment enum without a full
+                # Compatibility adapter: caller only provided an environment enum without a full
                 # MarketEnvJudgeOutputContract. Hard constraint: do not claim high confidence or
                 # a one-hot probability distribution without evidence.
-                _record_fallback("get_trader_environment_score_missing_contract")
                 envs = list(ShareMarketEnvironment)
                 uniform = 1.0 / float(len(envs)) if envs else 0.0
                 probability_distribution = {env: uniform for env in envs}
@@ -511,40 +457,6 @@ class MarketEnvJudgeServiceHeavyMixin:
             logger.warning(f"特征提取失败: {e}")
 
         return features
-
-    def _fallback_prediction(self, features: MarketStateFeatures) -> dict[str, Any]:
-        """回退预测策略"""
-        logger.warning("使用回退预测策略")
-        trend_direction, trend_strength = self._analyze_trend(features)
-        volatility_state = self._analyze_volatility_state(features)
-
-        # 判断市场环境
-        environment = ShareMarketEnvironment.NEUTRAL
-        if trend_direction == TrendDirection.UPWARD and volatility_state != VolatilityState.HIGH:
-            environment = ShareMarketEnvironment.TREND_UP
-        elif (
-            trend_direction == TrendDirection.DOWNWARD and volatility_state != VolatilityState.HIGH
-        ):
-            environment = ShareMarketEnvironment.TREND_DOWN
-        elif volatility_state == VolatilityState.HIGH:
-            environment = ShareMarketEnvironment.HIGH_VOLATILITY
-
-        # 构建概率分布
-        probability_distribution = self._normalize_probability_distribution(
-            {environment: 1.0},
-            preferred_env=environment,
-        )
-
-        return {
-            "environment": environment,
-            "confidence": self.config.fallback_confidence_threshold,
-            "probability_distribution": probability_distribution,
-            "volatility_state": volatility_state,
-            "trend_direction": trend_direction,
-            "trend_strength": trend_strength,
-            "features": self._features_to_dict(features),
-            "processing_time_ms": 0.0,
-        }
 
     def _calculate_trader_adaptation(
         self,

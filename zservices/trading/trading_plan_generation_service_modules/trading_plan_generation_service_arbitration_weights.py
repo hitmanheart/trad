@@ -69,8 +69,14 @@ def _load_trader_weights_from_offline_eval(
     # - Offline-eval can be missing or stale (weekly job failure / data gap).
     # - We still want plan generation to be stable (carry-forward last applied weights),
     #   but only within a bounded trading-day window to avoid "stable but wrong forever".
-    WEIGHTS_LAST = Path("runtime_data") / "trading_plan_arbitration_weights_last.json"
-    WEIGHTS_HIST_DIR = Path("runtime_data") / "trading_plan_arbitration_weights_history"
+    weights_last_override = str(getattr(cfg, "arbitration_weights_last_path_override", "") or "").strip()
+    weights_history_override = str(getattr(cfg, "arbitration_weights_history_dir_override", "") or "").strip()
+    WEIGHTS_LAST = Path(weights_last_override) if weights_last_override else Path("runtime_data") / "trading_plan_arbitration_weights_last.json"
+    WEIGHTS_HIST_DIR = (
+        Path(weights_history_override)
+        if weights_history_override
+        else Path("runtime_data") / "trading_plan_arbitration_weights_history"
+    )
 
     def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
         try:

@@ -80,6 +80,38 @@ class _FakeProviderReady(_FakeProviderProxyWindow):
         }
 
 
+class _FakeUdmSnapshotOnly:
+    @staticmethod
+    def get_sector_member_snapshot_dates() -> list[str]:
+        return ["20260301", "20260308", "20260405"]
+
+    @staticmethod
+    def load_sector_member(date: str | None = None) -> pd.DataFrame:  # noqa: ARG004
+        return pd.DataFrame({"ts_code": ["881001.TI"], "con_code": ["000001.SZ"], "con_name": ["平安银行"]})
+
+    @staticmethod
+    def load_sector_member_earliest() -> pd.DataFrame:
+        return _FakeUdmSnapshotOnly.load_sector_member(date="20260301")
+
+
+class _FakeUdmEffectiveDates(_FakeUdmSnapshotOnly):
+    @staticmethod
+    def get_sector_member_snapshot_dates() -> list[str]:
+        return ["20260101", "20260301", "20260405"]
+
+    @staticmethod
+    def load_sector_member(date: str | None = None) -> pd.DataFrame:  # noqa: ARG004
+        return pd.DataFrame(
+            {
+                "ts_code": ["881001.TI"],
+                "con_code": ["000001.SZ"],
+                "con_name": ["平安银行"],
+                "in_date": ["20200101"],
+                "out_date": [""],
+            }
+        )
+
+
 def test_sector_env_validation_marks_proxy_window_as_research_only(monkeypatch) -> None:
     import zservices.sector.sector_validation_service as svc
 
@@ -89,11 +121,7 @@ def test_sector_env_validation_marks_proxy_window_as_research_only(monkeypatch) 
         "load_sector_env_calibration_snapshot",
         lambda: {"ready": True, "model_version_id": "sector_env_v1", "source": "runtime_data/sector_env_model_last.json"},
     )
-    monkeypatch.setattr(
-        svc,
-        "get_local_unified_data_manager",
-        lambda: type("Udm", (), {"get_sector_member_snapshot_dates": staticmethod(lambda: ["20260301", "20260308", "20260405"])})(),
-    )
+    monkeypatch.setattr(svc, "get_local_unified_data_manager", _FakeUdmSnapshotOnly)
 
     out = generate_sector_env_validation_report(
         window_days=365,
@@ -106,6 +134,11 @@ def test_sector_env_validation_marks_proxy_window_as_research_only(monkeypatch) 
     assert summary.get("member_snapshot_proxy_window_used") is True
     assert summary.get("member_snapshot_date_count") == 3
     assert summary.get("historical_member_backfill_feasible") is False
+    member_history_audit = summary.get("member_history_audit") or {}
+    assert member_history_audit.get("historical_member_backfill_feasible") is False
+    assert member_history_audit.get("partial_snapshot_replay_feasible") is True
+    assert member_history_audit.get("historical_member_backfill_reason") == "membership_effective_dates_missing_snapshot_archive_only"
+    assert "rl_observation_input" in member_history_audit.get("must_not_read_as")
     assert summary.get("ready_for_governed_reference") is False
     assert summary.get("claim_boundary") == "research_only_member_snapshot_proxy"
     assert isinstance(out.get("feature_checks"), dict)
@@ -125,11 +158,7 @@ def test_sector_env_validation_can_mark_ready_when_boundary_is_clean(monkeypatch
         "load_sector_env_calibration_snapshot",
         lambda: {"ready": True, "model_version_id": "sector_env_v1", "source": "runtime_data/sector_env_model_last.json"},
     )
-    monkeypatch.setattr(
-        svc,
-        "get_local_unified_data_manager",
-        lambda: type("Udm", (), {"get_sector_member_snapshot_dates": staticmethod(lambda: ["20260101", "20260301", "20260405"])})(),
-    )
+    monkeypatch.setattr(svc, "get_local_unified_data_manager", _FakeUdmEffectiveDates)
 
     out = generate_sector_env_validation_report(
         window_days=120,
@@ -141,6 +170,10 @@ def test_sector_env_validation_can_mark_ready_when_boundary_is_clean(monkeypatch
     assert out.get("status") == "ok"
     assert summary.get("member_snapshot_proxy_window_used") is False
     assert summary.get("governed_reference_candidate_rows") >= 100
+    member_history_audit = summary.get("member_history_audit") or {}
+    assert member_history_audit.get("historical_member_backfill_feasible") is True
+    assert member_history_audit.get("pre_snapshot_history_governed_safe") is True
+    assert "in_date" in member_history_audit.get("membership_effective_date_columns")
     assert summary.get("ready_for_governed_reference") is True
     assert summary.get("claim_boundary") == "governed_reference_ready"
     resonance = out.get("resonance_shadow_summary") or {}

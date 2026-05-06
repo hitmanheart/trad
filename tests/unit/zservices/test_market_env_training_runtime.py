@@ -76,6 +76,38 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     assert "market_risk_level" in facts_df.columns
     assert "market_trend_direction" in facts_df.columns
     assert "market_volatility_state" in facts_df.columns
+    assert "market_env_prediction_source" in facts_df.columns
+    assert "market_env_probability_distribution_json" in facts_df.columns
+    assert set(facts_df["market_env_prediction_source"].dropna().unique()) <= {
+        "model_predict_proba",
+        "insufficient_lookback_no_prediction",
+    }
+    first_probability = json.loads(str(facts_df["market_env_probability_distribution_json"].dropna().iloc[0]))
+    assert isinstance(first_probability, dict)
+
+
+def test_market_env_daily_fact_prediction_fails_closed_without_loaded_model() -> None:
+    from datetime import datetime
+
+    import pytest
+
+    from zservices.market_env import daily_facts_runtime as runtime
+
+    class _DummyMarketEnvService:
+        _is_model_loaded = False
+
+        def is_model_trained(self) -> bool:
+            return False
+
+        def extract_market_features(self, **_kwargs):  # noqa: ANN202
+            return object()
+
+    with pytest.raises(RuntimeError, match="market_env_model_not_ready_for_daily_facts"):
+        runtime._predict_market_env_daily_fact_row(
+            market_env_service=_DummyMarketEnvService(),
+            index_window=pd.DataFrame({"trade_date": ["2026-01-01"], "close": [100.0]}),
+            timestamp=datetime(2026, 1, 1),
+        )
 
 
 def test_market_env_training_runtime_sanitizes_nonfinite_feature_values(tmp_path: Path, monkeypatch) -> None:
@@ -579,6 +611,53 @@ def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_model
     new_df = pd.read_csv(csv_path)
     for col in MARKET_ENV_MODEL_FEATURE_NAMES:
         assert col in new_df.columns
+
+
+def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_provenance_columns(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env.daily_facts_runtime import refresh_market_env_daily_facts_for_model
+    from zservices.market_env.training_runtime import run_scheduled_market_env_training_job
+
+    res = run_scheduled_market_env_training_job(
+        window_days=180,
+        index_universe=["000300.SH"],
+        trigger_source="pytest",
+        extra_metadata={"num_epochs": 1, "early_stopping_patience": 1},
+    )
+    assert res["success"] is True
+
+    facts_last = json.loads((tmp_path / "runtime_data" / "market_env_daily_facts_last.json").read_text(encoding="utf-8"))
+    csv_path = tmp_path / str(facts_last["files_by_index_symbol"]["000300.SH"]["path"])
+    old_df = pd.read_csv(csv_path).drop(
+        columns=["market_env_prediction_source", "market_env_probability_distribution_json"]
+    )
+    old_df.to_csv(csv_path, index=False)
+
+    rebuilt = refresh_market_env_daily_facts_for_model(
+        model_version_id=str(res["version_id"]),
+        model_path=str(tmp_path / "models" / "registry" / "models" / f"{res['version_id']}.pkl"),
+        index_symbols=["000300.SH"],
+        as_of_date=None,
+        lookback_days=120,
+        model_feature_profile=str(MARKET_ENV_ACTIVE_FEATURE_PROFILE),
+        model_feature_count=int(len(MARKET_ENV_MODEL_FEATURE_NAMES)),
+    )
+
+    assert rebuilt["success"] is True
+    assert rebuilt["files_by_index_symbol"]["000300.SH"]["refresh_mode"] == (
+        "full_rebuild_missing_provenance_columns"
+    )
+    new_df = pd.read_csv(csv_path)
+    assert "market_env_prediction_source" in new_df.columns
+    assert "market_env_probability_distribution_json" in new_df.columns
 
 
 def test_resolve_active_market_env_model_context_prefers_formal_pointer(tmp_path: Path, monkeypatch) -> None:

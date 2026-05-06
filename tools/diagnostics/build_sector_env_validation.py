@@ -26,6 +26,9 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
     resonance_shadow_summary = (
         payload.get("resonance_shadow_summary") if isinstance(payload.get("resonance_shadow_summary"), dict) else {}
     )
+    member_history_audit = (
+        summary.get("member_history_audit") if isinstance(summary.get("member_history_audit"), dict) else {}
+    )
     top_features = []
     for name, item in feature_checks.items():
         if not isinstance(item, dict):
@@ -56,7 +59,24 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
             "governed_reference_candidate_start_date": summary.get("governed_reference_candidate_start_date"),
             "governed_reference_candidate_rows": summary.get("governed_reference_candidate_rows"),
             "historical_member_backfill_feasible": summary.get("historical_member_backfill_feasible"),
+            "historical_member_backfill_reason": summary.get("historical_member_backfill_reason"),
             "observed_feature_count": summary.get("observed_feature_count"),
+        },
+        "member_history_audit": {
+            "schema_version": member_history_audit.get("schema_version"),
+            "snapshot_count": member_history_audit.get("snapshot_count"),
+            "snapshot_oldest_date": member_history_audit.get("snapshot_oldest_date"),
+            "snapshot_latest_date": member_history_audit.get("snapshot_latest_date"),
+            "latest_member_rows": member_history_audit.get("latest_member_rows"),
+            "date_like_columns": member_history_audit.get("date_like_columns"),
+            "membership_effective_date_columns": member_history_audit.get("membership_effective_date_columns"),
+            "historical_member_backfill_feasible": member_history_audit.get("historical_member_backfill_feasible"),
+            "partial_snapshot_replay_feasible": member_history_audit.get("partial_snapshot_replay_feasible"),
+            "pre_snapshot_history_governed_safe": member_history_audit.get("pre_snapshot_history_governed_safe"),
+            "governed_safe_start_date": member_history_audit.get("governed_safe_start_date"),
+            "historical_member_backfill_reason": member_history_audit.get("historical_member_backfill_reason"),
+            "claim_boundary": member_history_audit.get("claim_boundary"),
+            "no_behavior_change": member_history_audit.get("no_behavior_change"),
         },
         "resonance_shadow_summary": {
             "status": resonance_shadow_summary.get("status"),

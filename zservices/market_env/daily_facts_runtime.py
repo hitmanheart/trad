@@ -26,6 +26,10 @@ from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATUR
 MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION = "market_env_daily_facts_v1"
 MARKET_ENV_DAILY_FACTS_DIR = Path("runtime_data") / "market_env_daily_facts"
 MARKET_ENV_DAILY_FACTS_LAST_PATH = Path("runtime_data") / "market_env_daily_facts_last.json"
+MARKET_ENV_DAILY_FACTS_PROVENANCE_COLUMNS = (
+    "market_env_prediction_source",
+    "market_env_probability_distribution_json",
+)
 
 
 def _utc_now_iso() -> str:
@@ -178,11 +182,29 @@ def _build_market_env_default_semantic_row() -> dict[str, Any]:
     return {
         "market_environment": "unknown",
         "market_env_confidence": 0.0,
+        "market_env_prediction_source": "insufficient_lookback_no_prediction",
+        "market_env_probability_distribution_json": "{}",
         "market_risk_level": "medium",
         "market_trend_direction": "sideways",
         "market_trend_strength": 0.0,
         "market_volatility_state": "medium",
     }
+
+
+def _serialize_market_env_probability_distribution(probability_distribution: Any) -> str:
+    if not isinstance(probability_distribution, dict):
+        return "{}"
+    normalized: dict[str, float] = {}
+    for env, value in probability_distribution.items():
+        key = str(getattr(env, "value", env))
+        try:
+            parsed = float(value)
+        except Exception:
+            continue
+        if not np.isfinite(parsed):
+            continue
+        normalized[key] = float(parsed)
+    return json.dumps(normalized, ensure_ascii=True, sort_keys=True)
 
 
 def _predict_market_env_daily_fact_row(
@@ -197,72 +219,66 @@ def _predict_market_env_daily_fact_row(
         build_market_env_observation_features,
     )
 
-    default_row = _build_market_env_default_feature_row()
-    default_model_feature_row = _build_market_env_default_model_feature_row()
-    default_semantic_row = _build_market_env_default_semantic_row()
-    try:
-        features = market_env_service.extract_market_features(
-            index_data=index_window,
-            timestamp=timestamp,
-        )
-        model_feature_names = get_market_env_model_feature_names(
-            profile=getattr(getattr(market_env_service, "config", None), "model_feature_profile", None)
-            or MARKET_ENV_ACTIVE_FEATURE_PROFILE
-        )
-        model_feature_row = {
-            str(name): float(getattr(features, str(name), 0.0) or 0.0)
-            for name in model_feature_names
-        }
-        if bool(getattr(market_env_service, "_is_model_loaded", False)) and bool(
-            market_env_service.is_model_trained()
-        ):
-            prediction_result = market_env_service._predict_with_model(features)  # noqa: SLF001
-        else:
-            prediction_result = market_env_service._fallback_prediction(features)  # noqa: SLF001
-        probability_distribution = market_env_service._normalize_probability_distribution(  # noqa: SLF001
-            prediction_result.get("probability_distribution"),
-            preferred_env=prediction_result.get("environment"),
-        )
-        state = MarketEnvJudgeOutputContract(
-            environment=prediction_result["environment"],
-            confidence=float(prediction_result["confidence"]),
-            probability_distribution=probability_distribution,
-            volatility_state=prediction_result["volatility_state"],
-            trend_direction=prediction_result["trend_direction"],
-            trend_strength=float(prediction_result["trend_strength"]),
-            timestamp=timestamp,
-            processing_time_ms=float(prediction_result.get("processing_time_ms") or 0.0),
-            model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
-        )
-        risk_level = market_env_service._assess_risk_level(state)  # noqa: SLF001
-        values = build_market_env_observation_features(
-            market_environment=getattr(state.environment, "value", str(state.environment)),
-            market_env_confidence=float(state.confidence),
-            market_risk_level=str(risk_level),
-            market_trend_direction=getattr(state.trend_direction, "value", str(state.trend_direction)),
-            market_trend_strength=float(state.trend_strength),
-            market_volatility_state=getattr(state.volatility_state, "value", str(state.volatility_state)),
-        )
-        feature_row = {
-            str(name): float(values[idx])
-            for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
-        }
-        return {
-            "market_environment": getattr(state.environment, "value", str(state.environment)),
-            "market_env_confidence": float(state.confidence),
-            "market_risk_level": str(risk_level),
-            "market_trend_direction": getattr(state.trend_direction, "value", str(state.trend_direction)),
-            "market_trend_strength": float(state.trend_strength),
-            "market_volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),
-            **feature_row,
-            **model_feature_row,
-        }
-    except Exception:
-        return {
-            **dict(default_semantic_row),
-            **dict(default_row),
-            **dict(default_model_feature_row),
-        }
+    features = market_env_service.extract_market_features(
+        index_data=index_window,
+        timestamp=timestamp,
+    )
+    model_feature_names = get_market_env_model_feature_names(
+        profile=getattr(getattr(market_env_service, "config", None), "model_feature_profile", None)
+        or MARKET_ENV_ACTIVE_FEATURE_PROFILE
+    )
+    model_feature_row = {
+        str(name): float(getattr(features, str(name), 0.0) or 0.0)
+        for name in model_feature_names
+    }
+    model_prediction_ready = bool(getattr(market_env_service, "_is_model_loaded", False)) and bool(
+        market_env_service.is_model_trained()
+    )
+    if not model_prediction_ready:
+        raise RuntimeError("market_env_model_not_ready_for_daily_facts")
+    prediction_result = market_env_service._predict_with_model(features)  # noqa: SLF001
+    probability_distribution = market_env_service._normalize_probability_distribution(  # noqa: SLF001
+        prediction_result.get("probability_distribution"),
+        preferred_env=prediction_result.get("environment"),
+    )
+    state = MarketEnvJudgeOutputContract(
+        environment=prediction_result["environment"],
+        confidence=float(prediction_result["confidence"]),
+        probability_distribution=probability_distribution,
+        volatility_state=prediction_result["volatility_state"],
+        trend_direction=prediction_result["trend_direction"],
+        trend_strength=float(prediction_result["trend_strength"]),
+        timestamp=timestamp,
+        processing_time_ms=float(prediction_result.get("processing_time_ms") or 0.0),
+        model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
+    )
+    risk_level = market_env_service._assess_risk_level(state)  # noqa: SLF001
+    values = build_market_env_observation_features(
+        market_environment=getattr(state.environment, "value", str(state.environment)),
+        market_env_confidence=float(state.confidence),
+        market_risk_level=str(risk_level),
+        market_trend_direction=getattr(state.trend_direction, "value", str(state.trend_direction)),
+        market_trend_strength=float(state.trend_strength),
+        market_volatility_state=getattr(state.volatility_state, "value", str(state.volatility_state)),
+    )
+    feature_row = {
+        str(name): float(values[idx])
+        for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+    }
+    return {
+        "market_environment": getattr(state.environment, "value", str(state.environment)),
+        "market_env_confidence": float(state.confidence),
+        "market_env_prediction_source": "model_predict_proba",
+        "market_env_probability_distribution_json": _serialize_market_env_probability_distribution(
+            probability_distribution
+        ),
+        "market_risk_level": str(risk_level),
+        "market_trend_direction": getattr(state.trend_direction, "value", str(state.trend_direction)),
+        "market_trend_strength": float(state.trend_strength),
+        "market_volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),
+        **feature_row,
+        **model_feature_row,
+    }
 
 
 def build_market_env_daily_facts_frame(
@@ -450,6 +466,11 @@ def refresh_market_env_daily_facts_for_model(
                 missing_feature_columns = [
                     name for name in expected_feature_names if str(name) not in set(existing_frame.columns)
                 ]
+                missing_provenance_columns = [
+                    name
+                    for name in MARKET_ENV_DAILY_FACTS_PROVENANCE_COLUMNS
+                    if str(name) not in set(existing_frame.columns)
+                ]
                 existing_trade_date_max = str(existing_frame["trade_date"].iloc[-1].date()) if not existing_frame.empty else ""
                 if missing_feature_columns:
                     frame = build_market_env_daily_facts_frame(
@@ -459,6 +480,15 @@ def refresh_market_env_daily_facts_for_model(
                         model_version_id=str(model_version_id),
                     )
                     refresh_mode = "full_rebuild_missing_feature_columns"
+                    refreshed_any = True
+                elif missing_provenance_columns:
+                    frame = build_market_env_daily_facts_frame(
+                        index_df=idx_df,
+                        market_env_service=svc,
+                        lookback_days=int(lookback_days),
+                        model_version_id=str(model_version_id),
+                    )
+                    refresh_mode = "full_rebuild_missing_provenance_columns"
                     refreshed_any = True
                 elif existing_trade_date_max and target_trade_date_max and existing_trade_date_max >= target_trade_date_max:
                     frame = existing_frame
