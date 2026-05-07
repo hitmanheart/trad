@@ -177,6 +177,87 @@ def test_build_market_env_validation_cli_writes_rl_probability_candidate_export(
     assert captured["rl_export_output_root"] == "runtime_data/tmp"
 
 
+def test_build_market_env_validation_cli_writes_boundary_candidate_pointer(monkeypatch) -> None:
+    module = importlib.import_module("tools.diagnostics.build_market_env_validation")
+
+    captured: dict[str, object] = {}
+
+    def _fake_generate_market_env_validation_report(*, index_symbols, write, config, pointer_path=None):
+        captured["write"] = write
+        captured["pointer_path"] = pointer_path
+        captured["config"] = config
+        return {
+            "status": "ok",
+            "run_id": "demo",
+            "summary": {},
+            "multi_index_divergence": {},
+            "recommendations": [],
+            "artifacts": {},
+        }
+
+    def _fake_write_market_env_boundary_candidate_pointer_artifact(
+        *,
+        candidate_id,
+        source_pointer_path=None,
+        output_root=None,
+        config=None,
+    ):
+        captured["candidate_id"] = candidate_id
+        captured["source_pointer_path"] = source_pointer_path
+        captured["boundary_output_root"] = output_root
+        captured["boundary_config"] = config
+        return {
+            "pointer_version": "market_env_boundary_candidate_pointer_v1",
+            "candidate_id": candidate_id,
+            "status": "ready",
+            "source_pointer_path": source_pointer_path,
+            "validation_only": True,
+            "proxy_transform_validation_only": True,
+            "formal_latest_written": False,
+            "formal_consumers": [],
+            "candidate_transform_summary": {"rows_removed": 1, "rows_transformed": 0},
+            "artifacts": {
+                "pointer": (
+                    "runtime_data/tmp/market_env_boundary_candidate/"
+                    "exclude_medium_low_confidence_boundary_from_resampling/"
+                    "demo/market_env_boundary_candidate_pointer_last.json"
+                )
+            },
+            "must_not_read_as": ["formal_latest_history_manifest_written"],
+        }
+
+    monkeypatch.setattr(module, "generate_market_env_validation_report", _fake_generate_market_env_validation_report)
+    monkeypatch.setattr(
+        module,
+        "write_market_env_boundary_candidate_pointer_artifact",
+        _fake_write_market_env_boundary_candidate_pointer_artifact,
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_market_env_validation.py",
+            "--no-write",
+            "--pointer-path",
+            "runtime_data/test/source_pointer.json",
+            "--write-market-env-boundary-candidate-pointer",
+            "exclude_medium_low_confidence_boundary_from_resampling",
+            "--market-env-boundary-candidate-output-root",
+            "runtime_data/tmp",
+        ],
+    )
+
+    rc = module.main()
+
+    assert rc == 0
+    assert captured["write"] is False
+    assert captured["pointer_path"] == "runtime_data/test/source_pointer.json"
+    assert captured["candidate_id"] == "exclude_medium_low_confidence_boundary_from_resampling"
+    assert captured["source_pointer_path"] == "runtime_data/test/source_pointer.json"
+    assert captured["boundary_output_root"] == "runtime_data/tmp"
+    assert captured["boundary_config"] is captured["config"]
+
+
 def test_build_market_env_validation_short_includes_rl_ablation_design() -> None:
     module = importlib.import_module("tools.diagnostics.build_market_env_validation")
 
@@ -229,63 +310,3 @@ def test_build_market_env_validation_short_includes_rl_ablation_design() -> None
     assert (readout.get("observation_proxy_metrics") or {}).get("coverage_rate") == 0.98
     assert readout.get("ready_for_runtime_profile") is False
     assert readout.get("ready_for_training_run") is False
-
-
-def test_build_market_env_validation_short_includes_boundary_exclusion_summary() -> None:
-    module = importlib.import_module("tools.diagnostics.build_market_env_validation")
-
-    payload = {
-        "status": "ok",
-        "run_id": "demo",
-        "summary": {},
-        "multi_index_divergence": {},
-        "recommendations": [],
-        "artifacts": {},
-        "market_env_four_axis_boundary_candidate_review": {
-            "boundary_exclusion_or_split_review": {
-                "business_decision_summary": {
-                    "recommended_policy": "split_or_exclude_before_any_future_weighting",
-                    "primary_do_not_repeat": "boundary_resampling_proxy",
-                    "blocked_from_shadow_spec_reason": (
-                        "missing_full_model_flat_ece_top2_turn_validation"
-                    ),
-                    "formal_consumers": [],
-                    "ready_for_shadow_spec": False,
-                    "ready_for_training_run": False,
-                },
-                "full_model_no_write_comparison_read": {
-                    "status": "blocked_until_candidate_no_write_metrics_exist",
-                    "current_formal_metric_read": {
-                        "probability_flat_distribution_rate_mean": 0.75,
-                        "confidence_ece_proxy_mean": 0.06,
-                        "probability_top2_margin_mean": 0.068,
-                        "turn_capture_rate_mean": 1.0,
-                    },
-                    "candidate_metric_read": {},
-                    "formal_consumers": [],
-                    "ready_for_training_run": False,
-                },
-            }
-        },
-    }
-
-    short_payload = module._short(payload)
-
-    summary = short_payload.get("market_env_boundary_exclusion_or_split_summary") or {}
-    assert summary.get("recommended_policy") == "split_or_exclude_before_any_future_weighting"
-    assert summary.get("primary_do_not_repeat") == "boundary_resampling_proxy"
-    assert (
-        summary.get("blocked_from_shadow_spec_reason")
-        == "missing_full_model_flat_ece_top2_turn_validation"
-    )
-    assert summary.get("formal_consumers") == []
-    assert summary.get("ready_for_shadow_spec") is False
-    assert summary.get("ready_for_training_run") is False
-    compare = (
-        short_payload.get("market_env_boundary_full_model_no_write_comparison_read") or {}
-    )
-    assert compare.get("status") == "blocked_until_candidate_no_write_metrics_exist"
-    current = compare.get("current_formal_metric_read") or {}
-    assert current.get("probability_flat_distribution_rate_mean") == 0.75
-    assert compare.get("candidate_metric_read") == {}
-    assert compare.get("ready_for_training_run") is False

@@ -18,6 +18,7 @@ from zservices.market_env.validation_report_service import (
     ValidationConfig,
     generate_market_env_validation_report,
     write_low_volatility_shadow_candidate_research_artifact,
+    write_market_env_boundary_candidate_pointer_artifact,
     write_market_env_shadow_training_manifest_artifact,
     write_rl_observation_probability_candidate_export_artifact,
 )
@@ -592,18 +593,6 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
         "market_env_four_axis_boundary_candidate_review": payload.get(
             "market_env_four_axis_boundary_candidate_review"
         ),
-        "market_env_boundary_exclusion_or_split_summary": (
-            (
-                payload.get("market_env_four_axis_boundary_candidate_review") or {}
-            ).get("boundary_exclusion_or_split_review")
-            or {}
-        ).get("business_decision_summary"),
-        "market_env_boundary_full_model_no_write_comparison_read": (
-            (
-                payload.get("market_env_four_axis_boundary_candidate_review") or {}
-            ).get("boundary_exclusion_or_split_review")
-            or {}
-        ).get("full_model_no_write_comparison_read"),
         "market_env_model_label_repair_design_review": payload.get(
             "market_env_model_label_repair_design_review"
         ),
@@ -709,6 +698,20 @@ def main() -> int:
         default="runtime_data/tmp",
         help="RL observation 概率候选特征展开样本输出根目录，默认 runtime_data/tmp。",
     )
+    parser.add_argument(
+        "--write-market-env-boundary-candidate-pointer",
+        choices=[
+            "exclude_medium_low_confidence_boundary_from_resampling",
+            "split_downward_trend_boundary_before_weighting",
+        ],
+        default=None,
+        help="显式写入 runtime_data/tmp MarketEnv 边界候选 pointer，不覆盖正式 daily facts pointer。",
+    )
+    parser.add_argument(
+        "--market-env-boundary-candidate-output-root",
+        default="runtime_data/tmp",
+        help="MarketEnv 边界候选 pointer 输出根目录，默认 runtime_data/tmp。",
+    )
     args = parser.parse_args()
 
     config = ValidationConfig(
@@ -768,6 +771,28 @@ def main() -> int:
             "formal_consumers": export_payload.get("formal_consumers"),
             "artifacts": export_payload.get("artifacts"),
             "must_not_read_as": export_payload.get("must_not_read_as"),
+        }
+    if args.write_market_env_boundary_candidate_pointer:
+        candidate_payload = write_market_env_boundary_candidate_pointer_artifact(
+            candidate_id=str(args.write_market_env_boundary_candidate_pointer),
+            source_pointer_path=args.pointer_path,
+            output_root=args.market_env_boundary_candidate_output_root,
+            config=config,
+        )
+        short_payload["market_env_boundary_candidate_pointer_artifact"] = {
+            "pointer_version": candidate_payload.get("pointer_version"),
+            "candidate_id": candidate_payload.get("candidate_id"),
+            "status": candidate_payload.get("status"),
+            "source_pointer_path": candidate_payload.get("source_pointer_path"),
+            "validation_only": candidate_payload.get("validation_only"),
+            "proxy_transform_validation_only": candidate_payload.get(
+                "proxy_transform_validation_only"
+            ),
+            "formal_latest_written": candidate_payload.get("formal_latest_written"),
+            "formal_consumers": candidate_payload.get("formal_consumers"),
+            "candidate_transform_summary": candidate_payload.get("candidate_transform_summary"),
+            "artifacts": candidate_payload.get("artifacts"),
+            "must_not_read_as": candidate_payload.get("must_not_read_as"),
         }
     print(json.dumps(short_payload, ensure_ascii=False, indent=2))
     return 0

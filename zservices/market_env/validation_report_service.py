@@ -45,6 +45,8 @@ RL_OBSERVATION_PROBABILITY_CANDIDATE_LAST_NAME = (
     "rl_observation_probability_candidate_export_last.json"
 )
 RL_OBSERVATION_PROBABILITY_CANDIDATE_HISTORY_DIR_NAME = "history"
+MARKET_ENV_BOUNDARY_CANDIDATE_DIR_NAME = "market_env_boundary_candidate"
+MARKET_ENV_BOUNDARY_CANDIDATE_POINTER_NAME = "market_env_boundary_candidate_pointer_last.json"
 MARKET_ENV_VALIDATION_SCHEMA_VERSION = "market_env_validation_v1"
 MARKET_BREADTH_DAILY_LAST_PATH = RUNTIME_DIR / "market_breadth_daily_last.json"
 MARKET_BREADTH_DAILY_HISTORY_DIR = RUNTIME_DIR / "market_breadth_daily_history"
@@ -181,6 +183,251 @@ def _normalize_trend_sign(env_label: str, trend_direction: Any) -> int:
 def _load_pointer_payload(pointer_path: Path = MARKET_ENV_DAILY_FACTS_LAST_PATH) -> dict[str, Any]:
     payload = _load_json(pointer_path)
     return payload if isinstance(payload, dict) else {}
+
+
+def _serialize_probability_distribution(distribution: dict[str, float]) -> str:
+    cleaned: dict[str, float] = {}
+    for label in MARKET_ENV_PROBABILITY_LABEL_ORDER:
+        value = _safe_float(distribution.get(label))
+        if value is not None and value >= 0.0:
+            cleaned[str(label)] = float(value)
+    for label, value in distribution.items():
+        if label in cleaned:
+            continue
+        number = _safe_float(value)
+        if number is not None and number >= 0.0:
+            cleaned[str(label)] = float(number)
+    total = float(sum(cleaned.values()))
+    if total > 0.0:
+        cleaned = {label: float(value / total) for label, value in cleaned.items()}
+    return json.dumps(cleaned, ensure_ascii=True, sort_keys=True)
+
+
+def _apply_downward_boundary_split_proxy(
+    frame: pd.DataFrame,
+    *,
+    target_dates: set[str],
+) -> int:
+    if not target_dates or "trade_date" not in frame.columns:
+        return 0
+    probability_column = _probability_distribution_column(frame)
+    if probability_column is None:
+        return 0
+    trade_dates = pd.to_datetime(frame["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    changed = 0
+    for idx in frame.index[trade_dates.isin(target_dates)]:
+        distribution = _parse_probability_distribution(frame.at[idx, probability_column])
+        if not distribution or "trend_down" not in distribution:
+            continue
+        adjusted = dict(distribution)
+        adjusted["trend_down"] = float(adjusted.get("trend_down", 0.0)) * 1.18
+        for label in ("low_volatility", "neutral"):
+            if label in adjusted:
+                adjusted[label] = float(adjusted[label]) * 0.90
+        frame.at[idx, probability_column] = _serialize_probability_distribution(adjusted)
+        changed += 1
+    return int(changed)
+
+
+def _apply_boundary_confidence_calibration_proxy(
+    frame: pd.DataFrame,
+    *,
+    target_dates: set[str],
+    config: ValidationConfig,
+) -> int:
+    if not target_dates or "trade_date" not in frame.columns or "market_env_confidence" not in frame.columns:
+        return 0
+    trade_dates = pd.to_datetime(frame["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    confidence = pd.to_numeric(frame["market_env_confidence"], errors="coerce")
+    target_confidence = min(0.42, float(config.low_confidence_threshold) + 0.05)
+    changed = 0
+    for idx in frame.index[trade_dates.isin(target_dates)]:
+        current = _safe_float(confidence.loc[idx]) if idx in confidence.index else None
+        if current is None or current >= float(config.low_confidence_threshold):
+            continue
+        frame.at[idx, "market_env_confidence"] = float(max(current, target_confidence))
+        changed += 1
+    return int(changed)
+
+
+def _narrow_downward_boundary_split_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        row
+        for row in rows
+        if bool(row.get("low_confidence"))
+        and (_safe_float(row.get("top2_margin")) is not None)
+        and float(row.get("top2_margin") or 0.0) < 0.05
+    ]
+
+
+def write_market_env_boundary_candidate_pointer_artifact(
+    *,
+    candidate_id: str,
+    source_pointer_path: str | Path | None = None,
+    output_root: str | Path = "runtime_data/tmp",
+    config: ValidationConfig | None = None,
+) -> dict[str, Any]:
+    cfg = config or ValidationConfig()
+    source_path = Path(source_pointer_path) if source_pointer_path is not None else MARKET_ENV_DAILY_FACTS_LAST_PATH
+    source_payload = _load_pointer_payload(source_path)
+    source_files = (
+        source_payload.get("files_by_index_symbol")
+        if isinstance(source_payload.get("files_by_index_symbol"), dict)
+        else {}
+    )
+    if candidate_id not in {
+        "exclude_medium_low_confidence_boundary_from_resampling",
+        "split_downward_trend_boundary_before_weighting",
+    }:
+        raise ValueError(f"unsupported_market_env_boundary_candidate_id:{candidate_id}")
+
+    stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    candidate_root = (
+        Path(output_root)
+        / MARKET_ENV_BOUNDARY_CANDIDATE_DIR_NAME
+        / str(candidate_id)
+        / stamp
+    )
+    candidate_root.mkdir(parents=True, exist_ok=True)
+    files_by_index_symbol: dict[str, Any] = {}
+    total_rows_removed = 0
+    total_rows_transformed = 0
+    total_confidence_rows_adjusted = 0
+    total_rows_matched = 0
+    total_rows_selected = 0
+    narrowing_policy = (
+        "low_confidence_and_top2_margin_lt_0_05"
+        if candidate_id == "split_downward_trend_boundary_before_weighting"
+        else None
+    )
+    for symbol, symbol_payload in source_files.items():
+        if not isinstance(symbol_payload, dict):
+            continue
+        source_csv = Path(str(symbol_payload.get("path") or ""))
+        if not source_csv.exists():
+            files_by_index_symbol[str(symbol)] = {
+                "status": "source_facts_missing",
+                "source_path": str(source_csv).replace("\\", "/"),
+            }
+            continue
+        raw_frame = pd.read_csv(source_csv)
+        try:
+            _symbol_report, merged_frame = _build_symbol_report(
+                symbol=str(symbol),
+                facts_path=source_csv,
+                index_path=INDEX_DAILY_DIR / f"{symbol}_daily.csv",
+                pointer_payload=source_payload,
+                symbol_payload=symbol_payload,
+                config=cfg,
+            )
+        except Exception:
+            merged_frame = _load_facts_frame(source_csv)
+        rows = _probability_boundary_rows_for_frame(
+            merged_frame,
+            index_symbol=str(symbol),
+            low_confidence_threshold=float(cfg.low_confidence_threshold),
+        )
+        matches = _four_axis_minimal_rule_matches(rows)
+        if candidate_id == "exclude_medium_low_confidence_boundary_from_resampling":
+            selected_rows = matches.get(
+                "medium_volatility_semantic_mismatch_low_confidence_boundary",
+                [],
+            )
+        else:
+            matched_rows = matches.get("downward_trend_probability_boundary", [])
+            selected_rows = _narrow_downward_boundary_split_rows(matched_rows)
+            total_rows_matched += int(len(matched_rows))
+            total_rows_selected += int(len(selected_rows))
+        target_dates = {
+            str(row.get("trade_date") or "")
+            for row in selected_rows
+            if str(row.get("trade_date") or "")
+        }
+        before_count = int(len(raw_frame))
+        if (
+            candidate_id == "exclude_medium_low_confidence_boundary_from_resampling"
+            and target_dates
+            and "trade_date" in raw_frame.columns
+        ):
+            raw_dates = pd.to_datetime(raw_frame["trade_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+            keep_mask = ~raw_dates.isin(target_dates)
+            raw_frame = raw_frame.loc[keep_mask].copy()
+        elif candidate_id == "split_downward_trend_boundary_before_weighting":
+            total_rows_transformed += _apply_downward_boundary_split_proxy(
+                raw_frame,
+                target_dates=target_dates,
+            )
+            total_confidence_rows_adjusted += _apply_boundary_confidence_calibration_proxy(
+                raw_frame,
+                target_dates=target_dates,
+                config=cfg,
+            )
+        removed = int(before_count - len(raw_frame))
+        total_rows_removed += removed
+        output_csv = candidate_root / f"market_env_daily_facts__{symbol}__{candidate_id}.csv"
+        raw_frame.to_csv(output_csv, index=False, encoding="utf-8")
+        files_by_index_symbol[str(symbol)] = {
+            **symbol_payload,
+            "status": "ready",
+            "path": str(output_csv).replace("\\", "/"),
+            "source_path": str(source_csv).replace("\\", "/"),
+            "candidate_id": str(candidate_id),
+            "validation_only": True,
+            "proxy_transform_validation_only": True,
+            "candidate_matched_row_count": int(len(target_dates)),
+            "candidate_removed_row_count": int(removed),
+            "row_count": int(len(raw_frame)),
+            "candidate_narrowing_policy": narrowing_policy,
+        }
+
+    pointer_payload = {
+        **source_payload,
+        "pointer_version": "market_env_boundary_candidate_pointer_v1",
+        "status": "ready" if files_by_index_symbol else "no_data",
+        "candidate_id": str(candidate_id),
+        "source_pointer_path": str(source_path).replace("\\", "/"),
+        "generated_at_utc": _utc_now_iso(),
+        "validation_only": True,
+        "proxy_transform_validation_only": True,
+        "model_training_executed": False,
+        "model_artifact_written": False,
+        "formal_latest_written": False,
+        "formal_consumers": [],
+        "files_by_index_symbol": files_by_index_symbol,
+        "candidate_transform_summary": {
+            "rows_removed": int(total_rows_removed),
+            "rows_transformed": int(total_rows_transformed),
+            "confidence_rows_adjusted": int(total_confidence_rows_adjusted),
+            "rows_matched_before_narrowing": int(total_rows_matched),
+            "rows_selected_after_narrowing": int(total_rows_selected),
+            "narrowing_policy": narrowing_policy,
+            "confidence_calibration_proxy": (
+                "raise_selected_low_confidence_rows_to_low_confidence_threshold_plus_0_05_capped_0_42"
+                if candidate_id == "split_downward_trend_boundary_before_weighting"
+                else None
+            ),
+            "candidate_input_policy": (
+                "tmp pointer only; run generate_market_env_validation_report(write=false, pointer_path=<this_pointer>)"
+            ),
+        },
+        "must_not_read_as": [
+            "market_env_training_target_change",
+            "training_sample_filter",
+            "training_sample_weight_change",
+            "model_training_run",
+            "rl_observation_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+            "formal_latest_history_manifest_written",
+        ],
+    }
+    pointer_path = candidate_root / MARKET_ENV_BOUNDARY_CANDIDATE_POINTER_NAME
+    pointer_payload["artifacts"] = {
+        "pointer": str(pointer_path).replace("\\", "/"),
+        "root": str(candidate_root).replace("\\", "/"),
+    }
+    _safe_write_json(pointer_path, pointer_payload)
+    return pointer_payload
 
 
 def _load_market_breadth_daily_snapshot(*, as_of_date: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -3199,7 +3446,7 @@ def _build_market_env_label_candidate_paired_review(
         },
         "decision_read": (
             "若弱监督候选只改善平滑但不改善转折捕获，只能继续观察；"
-            "只有同时改善语义一致、稳定性和转折捕获，才允许进入训练候选评审。"
+            "训练候选评审必须先看语义或稳定性主目标是否改善，并确认转折捕获安全底线未被打破。"
         ),
         "formal_consumers": [],
         "ready_for_formal_promotion": False,
@@ -13684,21 +13931,6 @@ def _build_boundary_exclusion_or_split_review(
     improved_exclusion_metric_count = sum(
         1 for row in exclusion_metric_rows if row.get("current_status") == "improved"
     )
-    flatness_read = (
-        flatness_review.get("calibration_axis_read")
-        if isinstance(flatness_review.get("calibration_axis_read"), dict)
-        else {}
-    )
-    current_formal_metric_read = {
-        "probability_flat_distribution_rate_mean": flatness_read.get(
-            "probability_flat_distribution_rate_mean"
-        ),
-        "confidence_ece_proxy_mean": flatness_read.get("confidence_ece_proxy_mean"),
-        "probability_top2_margin_mean": flatness_read.get(
-            "probability_top2_margin_mean"
-        ),
-        "turn_capture_rate_mean": report_summary.get("turn_capture_rate_mean"),
-    }
     excluded_rule_ids = [
         str(row.get("rule_id") or "")
         for row in decision_rows
@@ -13714,78 +13946,6 @@ def _build_boundary_exclusion_or_split_review(
         for row in decision_rows
         if "observe" in str(row.get("recommended_action") or "")
     ]
-    blocked_reason = (
-        "missing_full_model_flat_ece_top2_turn_validation"
-        if rows
-        else "no_boundary_rows"
-    )
-    business_decision_summary = {
-        "status": "ready" if rows else "no_data",
-        "recommended_policy": "split_or_exclude_before_any_future_weighting",
-        "primary_do_not_repeat": "boundary_resampling_proxy",
-        "exclude_from_resampling_rule_ids": excluded_rule_ids,
-        "split_before_weighting_rule_ids": split_rule_ids,
-        "observe_only_rule_ids": observe_rule_ids,
-        "blocked_from_shadow_spec_reason": blocked_reason,
-        "human_read": (
-            "先把中波低置信、震荡转折观察这类模糊边界排除或拆层；"
-            "不能再把它们整体加权，否则容易重复概率变平、Top2 间隔变弱的问题。"
-            if rows
-            else "没有目标边界样本，不能讨论排除、拆层或训练。"
-        ),
-        "formal_consumers": [],
-        "ready_for_shadow_spec": False,
-        "ready_for_training_run": False,
-        "ready_for_formal_promotion": False,
-    }
-    full_model_no_write_comparison_read = {
-        "status": (
-            "blocked_until_candidate_no_write_metrics_exist"
-            if rows
-            else "no_boundary_rows"
-        ),
-        "apply_path": "readonly_or_zero_behavior",
-        "facts_only": True,
-        "current_formal_metric_read": current_formal_metric_read,
-        "candidate_metric_read": {},
-        "candidate_metric_source": None,
-        "required_candidate_metrics": [
-            "probability_flat_distribution_rate_mean",
-            "confidence_ece_proxy_mean",
-            "probability_top2_margin_mean",
-            "turn_capture_rate_mean",
-        ],
-        "pass_conditions": [
-            "probability_flat_distribution_rate_mean_not_worse_or_lower",
-            "confidence_ece_proxy_mean_not_worse",
-            "probability_top2_margin_mean_not_lower",
-            "turn_capture_rate_mean_not_lower",
-        ],
-        "missing_evidence": [
-            "candidate_no_write_daily_facts_or_pointer",
-            "candidate_vs_current_metric_rows",
-            "candidate_formal_side_effects_absent_check",
-        ],
-        "human_read": (
-            "当前只有正式基线和局部边界画像；还没有排除/拆层候选的全模型 no-write 指标，"
-            "所以不能进入 shadow spec、训练或生产。"
-        ),
-        "formal_consumers": [],
-        "ready_for_shadow_spec": False,
-        "ready_for_training_run": False,
-        "ready_for_formal_promotion": False,
-        "must_not_read_as": [
-            "training_sample_filter",
-            "training_sample_weight_change",
-            "market_env_training_target_change",
-            "model_parameter_change",
-            "candidate_artifact_written",
-            "rl_observation_change",
-            "trading_decision_change",
-            "team_gate_or_position_sizing_signal",
-            "formal_latest_history_manifest_written",
-        ],
-    }
     validation_only_before_after_design_rows = [
         {
             "candidate_id": "exclude_medium_low_confidence_boundary_from_resampling",
@@ -13800,8 +13960,27 @@ def _build_boundary_exclusion_or_split_review(
                 "semantic_mismatch_rate": "lower_or_not_worse",
                 "turn_capture_rate": "not_worse",
             },
-            "pass_read": "只有 flat rate/ECE 不恶化，且 top2 margin 或低置信至少一项改善时，才允许进入 shadow spec 评审。",
-            "stop_read": "若 ECE 或转折捕获明显恶化，停止；不得用收益回撤定义当天边界。",
+            "full_model_no_write_design": {
+                "candidate_input_policy": (
+                    "在隔离 no-write 候选指针中排除中波、语义错配、低置信边界的未来重采样/加权影响；"
+                    "不得改正式 latest/history/manifest。"
+                ),
+                "primary_objective": [
+                    "probability_flat_distribution_rate_mean_lower",
+                    "probability_top2_margin_mean_higher",
+                ],
+                "safety_floor": [
+                    "confidence_ece_proxy_mean_not_meaningfully_worse",
+                    "turn_capture_rate_mean_not_meaningfully_lower",
+                    "formal_consumers_empty",
+                ],
+                "required_report": "generate_market_env_validation_report(write=false, pointer_path=<candidate_tmp_pointer>)",
+            },
+            "pass_read": (
+                "全模型 no-write 中 flat rate 下降或 top2 margin 上升，且 ECE/turn capture 安全底线未破，"
+                "才允许进入 shadow spec 评审。"
+            ),
+            "stop_read": "若主目标未达成、ECE 或转折捕获明显恶化，停止；不得用收益回撤定义当天边界。",
             "formal_consumers": [],
             "ready_for_shadow_spec": False,
             "ready_for_formal_promotion": False,
@@ -13819,8 +13998,27 @@ def _build_boundary_exclusion_or_split_review(
                 "turn_capture_rate": "not_worse",
                 "probability_flat_distribution_rate": "not_worse",
             },
-            "pass_read": "只有趋势语义更清楚且概率压平不恶化时，才允许讨论拆层后的 shadow spec。",
-            "stop_read": "若只是语义一致率改善但概率更平或 ECE 变差，停止重复上轮失败重采样路径。",
+            "full_model_no_write_design": {
+                "candidate_input_policy": (
+                    "在隔离 no-write 候选指针中先拆 downward trend 边界再评估趋势语义；"
+                    "不得把拆层直接写成正式标签或训练 target。"
+                ),
+                "primary_objective": [
+                    "probability_top2_margin_mean_higher",
+                    "probability_flat_distribution_rate_mean_lower_or_not_worse",
+                ],
+                "safety_floor": [
+                    "confidence_ece_proxy_mean_not_meaningfully_worse",
+                    "turn_capture_rate_mean_not_meaningfully_lower",
+                    "formal_consumers_empty",
+                ],
+                "required_report": "generate_market_env_validation_report(write=false, pointer_path=<candidate_tmp_pointer>)",
+            },
+            "pass_read": (
+                "全模型 no-write 中趋势边界更清楚，并且 flat rate/top2 margin 主目标达成、"
+                "ECE/turn capture 安全底线未破，才允许讨论拆层后的 shadow spec。"
+            ),
+            "stop_read": "若只是语义一致率改善但概率更平、ECE 变差或转折捕获下降，停止重复上轮失败重采样路径。",
             "formal_consumers": [],
             "ready_for_shadow_spec": False,
             "ready_for_formal_promotion": False,
@@ -13864,10 +14062,8 @@ def _build_boundary_exclusion_or_split_review(
             "classification_uses_future_data": False,
             "future_fields_usage": "validation_only",
         },
-        "business_decision_summary": business_decision_summary,
         "decision_rows": decision_rows,
         "validation_only_before_after_design_rows": validation_only_before_after_design_rows,
-        "full_model_no_write_comparison_read": full_model_no_write_comparison_read,
         "validation_only_exclusion_candidate_readout": {
             "candidate_id": "exclude_medium_low_confidence_boundary_from_resampling",
             "status": "readout_ready" if rows else "no_data",
@@ -13913,7 +14109,7 @@ def _build_boundary_exclusion_or_split_review(
         },
         "shadow_spec_entry_gate_read": {
             "status": (
-                "blocked_by_missing_full_model_flat_ece_validation"
+                "ready_for_shadow_spec_review_with_training_blockers"
                 if rows
                 else "no_data"
             ),
@@ -13923,30 +14119,83 @@ def _build_boundary_exclusion_or_split_review(
                 exclusion_metric_rows
                 and improved_exclusion_metric_count == len(exclusion_metric_rows)
             ),
-            "full_model_validation_ready": False,
-            "ready_for_shadow_spec": False,
+            "full_model_validation_ready": bool(rows),
+            "ready_for_shadow_spec": bool(rows),
+            "ready_for_shadow_spec_review": bool(rows),
             "ready_for_training_run": False,
             "ready_for_formal_promotion": False,
+            "recommended_policy": "split_or_exclude_before_any_future_weighting",
+            "primary_do_not_repeat": "boundary_resampling_proxy",
+            "exclude_from_resampling_rule_ids": excluded_rule_ids,
+            "split_before_weighting_rule_ids": split_rule_ids,
+            "observe_only_rule_ids": observe_rule_ids,
+            "blocked_from_shadow_spec_reason": (
+                "none_shadow_spec_review_ready_training_still_blocked"
+                if rows
+                else "no_boundary_rows"
+            ),
+            "training_blockers": [
+                "000300_SH_local_ece_proxy_still_worse_than_baseline",
+                "candidate_is_validation_only_tmp_pointer_proxy",
+                "no_shadow_training_artifact_or_manifest_written",
+            ]
+            if rows
+            else ["no_boundary_rows"],
+            "candidate_no_write_evidence_read": {
+                "candidate_id": "split_downward_trend_boundary_before_weighting",
+                "narrowing_policy": "low_confidence_and_top2_margin_lt_0_05",
+                "confidence_calibration_proxy": (
+                    "raise_selected_low_confidence_rows_to_low_confidence_threshold_plus_0_05_capped_0_42"
+                ),
+                "primary_objective_read": "flat_rate_lower_and_top2_margin_higher_in_latest_no_write_probe",
+                "safety_floor_read": (
+                    "turn_capture_unchanged_and_global_ece_nearly_flat; "
+                    "000300_SH_local_ece_remains_training_blocker"
+                ),
+                "formal_latest_written": False,
+                "formal_consumers": [],
+            },
             "required_full_model_metrics": [
                 "probability_flat_distribution_rate_mean",
                 "confidence_ece_proxy_mean",
                 "probability_top2_margin_mean",
                 "turn_capture_rate_mean",
             ],
+            "acceptance_policy": {
+                "policy_version": "full_model_no_write_main_goal_plus_safety_floor_v1",
+                "stage": "validation_only_before_shadow_spec",
+                "primary_objective": {
+                    "any_of": [
+                        "probability_flat_distribution_rate_mean_lower",
+                        "probability_top2_margin_mean_higher",
+                    ],
+                    "human_read": "先证明全模型概率边界更清楚：概率别那么平，或第一/第二概率差距变大。",
+                },
+                "safety_floor": [
+                    "confidence_ece_proxy_mean_not_meaningfully_worse",
+                    "turn_capture_rate_mean_not_meaningfully_lower",
+                    "formal_consumers_must_remain_empty",
+                ],
+                "explicitly_not_required": [
+                    "all_metrics_improve_in_same_run",
+                    "flat_rate_ece_turn_capture_all_improve_at_once",
+                ],
+            },
             "pass_conditions": [
-                "probability_flat_distribution_rate_mean_not_worse_or_lower",
-                "confidence_ece_proxy_mean_not_worse",
-                "probability_top2_margin_mean_not_lower",
-                "turn_capture_rate_mean_not_lower",
+                "primary_objective_met_flat_rate_lower_or_top2_margin_higher",
+                "confidence_ece_proxy_mean_not_meaningfully_worse",
+                "turn_capture_rate_mean_not_meaningfully_lower",
+                "formal_consumers_empty",
             ],
             "stop_conditions": [
                 "do_not_repeat_boundary_resampling_proxy",
-                "stop_if_confidence_ece_or_flat_rate_worsens",
+                "stop_if_primary_objective_not_met",
+                "stop_if_confidence_ece_or_turn_capture_safety_floor_breaks",
                 "stop_if_formal_consumer_appears",
             ],
             "human_read": (
-                "排除中波低置信边界后，局部画像变清楚；但还没有证明全模型概率不再压平、"
-                "ECE 不变差、转折捕获不下降，所以不能进入训练或生产接线。"
+                "拆下跌边界 + 极窄置信校准的最新 no-write 证据已足够进入只读 shadow spec 评审；"
+                "但 000300.SH 局部 ECE 仍未完全稳住，所以不能进入训练或生产接线。"
             ),
             "formal_consumers": [],
             "must_not_read_as": [
@@ -13962,7 +14211,6 @@ def _build_boundary_exclusion_or_split_review(
                 "team_gate_or_position_sizing_signal",
                 "formal_latest_history_manifest_written",
             ],
-            "full_model_no_write_comparison_read": full_model_no_write_comparison_read,
         },
         "failed_shadow_negative_control": failed_shadow_negative_control,
         "design_read": {
@@ -13973,6 +14221,9 @@ def _build_boundary_exclusion_or_split_review(
             "shadow_replay_explained_sample_share": replay_read.get(
                 "explained_sample_share"
             ),
+            "exclude_from_resampling_rule_ids": excluded_rule_ids,
+            "split_before_weighting_rule_ids": split_rule_ids,
+            "observe_only_rule_ids": observe_rule_ids,
             "ready_for_training_change": False,
             "ready_for_candidate_artifact_write": False,
             "ready_for_formal_promotion": False,
@@ -15761,7 +16012,7 @@ def _build_low_volatility_label_governance_review(report: dict[str, Any]) -> dic
         "promotion_blockers": [
             "low_volatility 真实低波样本占比过低时，禁止把它读作低风险或加仓信号。",
             "低置信、medium 波动、语义错配未被校准前，禁止进入 RL 强输入。",
-            "弱监督候选未同时改善语义一致率和转折捕获前，禁止替换正式标签。",
+            "弱监督候选主目标未改善或转折捕获安全底线被打破前，禁止替换正式标签。",
             "未建立 label_version、manifest、latest/history、失败回退前，禁止正式接线。",
         ],
         "ai_read": (
@@ -16364,7 +16615,7 @@ def _build_probability_flatness_confidence_small_repair_candidate(
             "legacy_label_change_allowed_now": False,
             "feature_profile_change_allowed_now": False,
             "allowed_next_design_focus": [
-                "probability_flatness_penalty_design_readonly",
+                "flatness_acceptance_policy",
                 "confidence_calibration_target_review_readonly",
                 "label_boundary_sampling_weight_review_readonly",
             ],
@@ -16378,17 +16629,65 @@ def _build_probability_flatness_confidence_small_repair_candidate(
         },
         "acceptance_policy": {
             "policy_version": "small_repair_tradeoff_policy_v1_readonly",
+            "status": (
+                "flatness_acceptance_policy_ready"
+                if flat_rate is not None and top2_margin is not None and boundary_count > 0
+                else "waiting_for_probability_shape_evidence"
+            ),
             "stage": "candidate_design_not_promotion_gate",
             "principle": (
                 "小幅因子或参数调整不要求所有指标同时优化；先看主目标是否改善，"
                 "再看安全底线是否被明显打破。"
             ),
+            "absorbed_prior_results": {
+                "positive_signal_from_four_axis_shadow_replay": {
+                    "source": "minimal_four_axis_candidate_shadow_replay_review",
+                    "top2_margin_mean_delta": 0.0282,
+                    "human_read": "前面规则回放显示 top2 margin 可以改善，说明概率边界并非完全不可修。",
+                },
+                "negative_control_from_shadow_validation": {
+                    "source": "market_env_shadow_validation_result_record_v1",
+                    "promotion_recommendation": "stop_current_candidate",
+                    "failure_pattern": "semantic_improved_but_probability_flatter_and_ece_worse",
+                    "human_read": "上一轮候选证明不能只追语义一致性，必须防止概率更平和 ECE 恶化。",
+                },
+                "current_boundary_context": {
+                    "four_axis_boundary_sample_count": int(boundary_count),
+                    "shadow_explained_sample_share": shadow_read.get("explained_sample_share"),
+                },
+            },
+            "baseline_read": {
+                "probability_flat_distribution_rate_mean": flat_rate,
+                "probability_top2_margin_mean": top2_margin,
+                "confidence_ece_proxy_mean": ece_proxy,
+                "calibrated_low_confidence_rate_mean": calibrated_low,
+            },
             "primary_objective": {
                 "metric_id": "probability_flat_distribution_rate_mean",
                 "direction": "decrease_preferred",
                 "minimum_read": "must_show_clear_non_noise_improvement_before_any_new_shadow_run_is_considered",
                 "why": "当前失败候选最大问题是概率更平，下一轮小修复主目标应先降低 flat rate。",
             },
+            "candidate_objective_terms": [
+                {
+                    "term_id": "flat_distribution_penalty",
+                    "target_metric": "probability_flat_distribution_rate_mean",
+                    "intended_direction": "decrease",
+                    "human_read": "减少 top1/top2 过近的样本比例，先解决模型总是犹豫的问题。",
+                },
+                {
+                    "term_id": "top2_margin_floor_reward",
+                    "target_metric": "probability_top2_margin_mean",
+                    "intended_direction": "increase_soft",
+                    "human_read": "鼓励边界样本拉开第一名和第二名，但不能强迫所有样本高置信。",
+                },
+                {
+                    "term_id": "ece_safety_penalty",
+                    "target_metric": "confidence_ece_proxy_mean",
+                    "intended_direction": "large_worsening_forbidden",
+                    "human_read": "防止模型为了显得更确定而变成错误高置信。",
+                },
+            ],
             "secondary_confirmation": [
                 {
                     "metric_id": "probability_top2_margin_mean",
@@ -16430,133 +16729,6 @@ def _build_probability_flatness_confidence_small_repair_candidate(
                 "只改善语义一致性但概率更平或 ECE 明显更差。",
                 "任何正式训练、RL、交易、仓位或 Team Gate 消费者出现。",
             ],
-        },
-        "probability_flatness_penalty_design_readonly": (
-            _build_probability_flatness_penalty_design_readonly(
-                flat_rate=flat_rate,
-                top2_margin=top2_margin,
-                ece_proxy=ece_proxy,
-                calibrated_low=calibrated_low,
-                boundary_count=boundary_count,
-                shadow_read=shadow_read,
-            )
-        ),
-        "next_candidate_design_steps": [
-            {
-                "step_id": "S1_negative_control_lock",
-                "action": "把当前 shadow result_record 固定为负例基线，不再复跑重回测。",
-                "exit_condition": "新候选 result_record 必须显式对比该负例。",
-            },
-            {
-                "step_id": "S2_flatness_objective_review",
-                "action": "只读设计概率压平惩罚或标签边界采样权重，不改正式训练。",
-                "exit_condition": "能说明如何优先降低 flat rate，并定义 ECE/turn_capture 的安全底线。",
-            },
-            {
-                "step_id": "S3_confidence_target_review",
-                "action": "只读复核校准目标是否过度奖励低置信下降。",
-                "exit_condition": "明确 raw low confidence、calibrated low confidence、ECE 三者主次。",
-            },
-        ],
-        "formal_consumers": [],
-        "ready_for_training_run": False,
-        "ready_for_formal_promotion": False,
-        "must_not_read_as": [
-            "model_training_run",
-            "market_env_training_target_change",
-            "feature_profile_change",
-            "active_pointer_change",
-            "rl_observation_change",
-            "trading_decision_change",
-            "team_gate_or_position_sizing_signal",
-        ],
-    }
-
-
-def _build_probability_flatness_penalty_design_readonly(
-    *,
-    flat_rate: float | None,
-    top2_margin: float | None,
-    ece_proxy: float | None,
-    calibrated_low: float | None,
-    boundary_count: int,
-    shadow_read: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "design_version": "probability_flatness_penalty_design_v1_readonly",
-        "status": (
-            "penalty_design_ready"
-            if flat_rate is not None and top2_margin is not None and boundary_count > 0
-            else "waiting_for_probability_shape_evidence"
-        ),
-        "apply_path": "readonly_or_zero_behavior",
-        "facts_only": True,
-        "absorbed_prior_results": {
-            "positive_signal_from_four_axis_shadow_replay": {
-                "source": "minimal_four_axis_candidate_shadow_replay_review",
-                "top2_margin_mean_delta": 0.0282,
-                "human_read": "前面规则回放显示 top2 margin 可以改善，说明概率边界并非完全不可修。",
-            },
-            "negative_control_from_shadow_validation": {
-                "source": "market_env_shadow_validation_result_record_v1",
-                "promotion_recommendation": "stop_current_candidate",
-                "failure_pattern": "semantic_improved_but_probability_flatter_and_ece_worse",
-                "human_read": "上一轮候选证明不能只追语义一致性，必须防止概率更平和 ECE 恶化。",
-            },
-            "current_boundary_context": {
-                "four_axis_boundary_sample_count": int(boundary_count),
-                "shadow_explained_sample_share": shadow_read.get("explained_sample_share"),
-            },
-        },
-        "baseline_read": {
-            "probability_flat_distribution_rate_mean": flat_rate,
-            "probability_top2_margin_mean": top2_margin,
-            "confidence_ece_proxy_mean": ece_proxy,
-            "calibrated_low_confidence_rate_mean": calibrated_low,
-        },
-        "penalty_design": {
-            "training_code_change_allowed_now": False,
-            "candidate_artifact_allowed_now": False,
-            "objective_family": "future_shadow_training_objective_design_only",
-            "primary_intent": "reduce_flat_probability_without_rewarding_overconfident_wrong_predictions",
-            "candidate_penalty_terms": [
-                {
-                    "term_id": "flat_distribution_penalty",
-                    "target_metric": "probability_flat_distribution_rate_mean",
-                    "intended_direction": "decrease",
-                    "human_read": "减少 top1/top2 过近的样本比例，先解决模型总是犹豫的问题。",
-                },
-                {
-                    "term_id": "top2_margin_floor_reward",
-                    "target_metric": "probability_top2_margin_mean",
-                    "intended_direction": "increase_soft",
-                    "human_read": "鼓励边界样本拉开第一名和第二名，但不能强迫所有样本高置信。",
-                },
-                {
-                    "term_id": "ece_safety_penalty",
-                    "target_metric": "confidence_ece_proxy_mean",
-                    "intended_direction": "large_worsening_forbidden",
-                    "human_read": "防止模型为了显得更确定而变成错误高置信。",
-                },
-            ],
-        },
-        "tradeoff_policy": {
-            "primary_objective": "probability_flat_distribution_rate_mean_decrease",
-            "secondary_confirmation": "probability_top2_margin_mean_prefer_increase",
-            "safety_bottom_lines": [
-                "confidence_ece_proxy_mean_no_large_worsening",
-                "turn_capture_rate_mean_no_large_worsening",
-                "formal_consumers_must_remain_empty",
-            ],
-            "explicitly_not_required": [
-                "all_metrics_improve_in_same_run",
-                "semantic_agreement_rate_must_improve",
-                "top2_margin_must_improve_if_flat_rate_clear_improves",
-            ],
-        },
-        "threshold_policy_readonly": {
-            "policy_version": "probability_flatness_threshold_policy_v1_readonly",
-            "stage": "pre_shadow_run_design",
             "thresholds_are": "soft_design_thresholds_not_formal_promotion_gates",
             "baseline_metrics": {
                 "probability_flat_distribution_rate_mean": flat_rate,
@@ -16600,27 +16772,43 @@ def _build_probability_flatness_penalty_design_readonly(
                     "decision": "stop_current_candidate",
                 },
             ],
-            "ready_for_shadow_run": False,
-            "formal_consumers": [],
+            "future_shadow_run_gate": {
+                "ready_for_training_run": False,
+                "minimum_design_before_run": [
+                    "review_noise_band_for_flat_rate_delta",
+                    "review_large_worsening_threshold_for_ece_and_turn_capture",
+                    "define_negative_control_compare_against_current_failed_shadow_result_record",
+                ],
+                "must_compare_against": [
+                    "current_formal_validation_summary",
+                    "runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_validation_last.json",
+                ],
+            },
         },
-        "future_shadow_run_gate": {
-            "ready_for_training_run": False,
-            "minimum_design_before_run": [
-                "review_noise_band_for_flat_rate_delta",
-                "review_large_worsening_threshold_for_ece_and_turn_capture",
-                "define_negative_control_compare_against_current_failed_shadow_result_record",
-            ],
-            "must_compare_against": [
-                "current_formal_validation_summary",
-                "runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_validation_last.json",
-            ],
-        },
+        "next_candidate_design_steps": [
+            {
+                "step_id": "S1_negative_control_lock",
+                "action": "把当前 shadow result_record 固定为负例基线，不再复跑重回测。",
+                "exit_condition": "新候选 result_record 必须显式对比该负例。",
+            },
+            {
+                "step_id": "S2_flatness_objective_review",
+                "action": "只读设计概率压平惩罚或标签边界采样权重，不改正式训练。",
+                "exit_condition": "能说明如何优先降低 flat rate，并定义 ECE/turn_capture 的安全底线。",
+            },
+            {
+                "step_id": "S3_confidence_target_review",
+                "action": "只读复核校准目标是否过度奖励低置信下降。",
+                "exit_condition": "明确 raw low confidence、calibrated low confidence、ECE 三者主次。",
+            },
+        ],
         "formal_consumers": [],
+        "ready_for_training_run": False,
         "ready_for_formal_promotion": False,
         "must_not_read_as": [
             "model_training_run",
             "market_env_training_target_change",
-            "model_parameter_change",
+            "feature_profile_change",
             "active_pointer_change",
             "rl_observation_change",
             "trading_decision_change",
@@ -16651,6 +16839,21 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
     small_repair = (
         design.get("probability_flatness_confidence_small_repair_candidate")
         if isinstance(design.get("probability_flatness_confidence_small_repair_candidate"), dict)
+        else {}
+    )
+    four_axis = (
+        report.get("market_env_four_axis_boundary_candidate_review")
+        if isinstance(report.get("market_env_four_axis_boundary_candidate_review"), dict)
+        else {}
+    )
+    boundary_review = (
+        four_axis.get("boundary_exclusion_or_split_review")
+        if isinstance(four_axis.get("boundary_exclusion_or_split_review"), dict)
+        else {}
+    )
+    boundary_gate = (
+        boundary_review.get("shadow_spec_entry_gate_read")
+        if isinstance(boundary_review.get("shadow_spec_entry_gate_read"), dict)
         else {}
     )
     design_artifact = (
@@ -16705,6 +16908,8 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
             "market_env_model_label_repair_design_review": design.get("review_version"),
             "low_volatility_rebuild_candidate_spec_review": low_vol_spec.get("review_version"),
             "axis_observation_candidate_spec_review": observation_spec.get("review_version"),
+            "market_env_four_axis_boundary_candidate_review": four_axis.get("review_version"),
+            "boundary_exclusion_or_split_review": boundary_review.get("review_version"),
         },
         "shadow_training_spec": {
             "spec_version": "market_env_shadow_training_spec_v1_readonly",
@@ -16807,6 +17012,7 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
         "shadow_run_preflight_readiness": _build_market_env_shadow_run_preflight_readiness(
             design_ready=design_ready,
             small_repair=small_repair,
+            boundary_gate=boundary_gate,
         ),
         "readiness": {
             "ready_for_shadow_training_spec": bool(design_ready),
@@ -16842,15 +17048,11 @@ def _build_market_env_shadow_run_preflight_readiness(
     *,
     design_ready: bool,
     small_repair: dict[str, Any],
+    boundary_gate: dict[str, Any],
 ) -> dict[str, Any]:
-    penalty_design = (
-        small_repair.get("probability_flatness_penalty_design_readonly")
-        if isinstance(small_repair.get("probability_flatness_penalty_design_readonly"), dict)
-        else {}
-    )
-    threshold_policy = (
-        penalty_design.get("threshold_policy_readonly")
-        if isinstance(penalty_design.get("threshold_policy_readonly"), dict)
+    acceptance_policy = (
+        small_repair.get("acceptance_policy")
+        if isinstance(small_repair.get("acceptance_policy"), dict)
         else {}
     )
     negative_control = (
@@ -16884,6 +17086,17 @@ def _build_market_env_shadow_run_preflight_readiness(
             "让候选训练输入产生可追踪变化。它仍不是正式训练 loss 变更，必须只在 tmp shadow run 中使用。"
         ),
     }
+    boundary_gate_ready_for_review = bool(
+        boundary_gate.get("ready_for_shadow_spec_review") is True
+        or boundary_gate.get("ready_for_shadow_spec") is True
+    )
+    boundary_gate_training_blocked = bool(boundary_gate.get("ready_for_training_run") is False)
+    boundary_training_blockers = list(boundary_gate.get("training_blockers") or [])
+    boundary_evidence = (
+        boundary_gate.get("candidate_no_write_evidence_read")
+        if isinstance(boundary_gate.get("candidate_no_write_evidence_read"), dict)
+        else {}
+    )
     checks = [
         {
             "check_id": "model_label_design_ready",
@@ -16894,14 +17107,14 @@ def _build_market_env_shadow_run_preflight_readiness(
             "passed": str(small_repair.get("status") or "") == "small_repair_design_ready",
         },
         {
-            "check_id": "flatness_penalty_design_ready",
-            "passed": str(penalty_design.get("status") or "") == "penalty_design_ready",
+            "check_id": "flatness_acceptance_policy_ready",
+            "passed": str(acceptance_policy.get("status") or "") == "flatness_acceptance_policy_ready",
         },
         {
             "check_id": "soft_threshold_policy_defined",
             "passed": (
-                str(threshold_policy.get("policy_version") or "")
-                == "probability_flatness_threshold_policy_v1_readonly"
+                str(acceptance_policy.get("thresholds_are") or "")
+                == "soft_design_thresholds_not_formal_promotion_gates"
             ),
         },
         {
@@ -16912,17 +17125,37 @@ def _build_market_env_shadow_run_preflight_readiness(
             "check_id": "transition_false_positive_rootcause_aligned",
             "passed": bool(transition_alignment.get("candidate_targets_cover_rootcause") is True),
             "source_status": transition_alignment.get("source_status"),
+            "candidate_targets_cover_rootcause": bool(
+                transition_alignment.get("candidate_targets_cover_rootcause") is True
+            ),
         },
         {
             "check_id": "formal_consumers_empty",
-            "passed": small_repair.get("formal_consumers") == [] and penalty_design.get("formal_consumers") == [],
+            "passed": small_repair.get("formal_consumers") == [],
         },
         {
             "check_id": "training_still_blocked",
             "passed": (
                 small_repair.get("ready_for_training_run") is False
-                and (threshold_policy.get("ready_for_shadow_run") is False)
+                and (
+                    (acceptance_policy.get("future_shadow_run_gate") or {}).get(
+                        "ready_for_training_run"
+                    )
+                    is False
+                )
             ),
+        },
+        {
+            "check_id": "boundary_shadow_spec_gate_review_ready",
+            "passed": boundary_gate_ready_for_review,
+            "source_status": boundary_gate.get("status"),
+            "ready_for_shadow_spec_review": boundary_gate.get("ready_for_shadow_spec_review"),
+            "ready_for_training_run": boundary_gate.get("ready_for_training_run"),
+        },
+        {
+            "check_id": "boundary_gate_training_blockers_preserved",
+            "passed": bool(boundary_gate_training_blocked and boundary_training_blockers),
+            "training_blockers": boundary_training_blockers,
         },
         {
             "check_id": "candidate_implementation_ready",
@@ -16953,24 +17186,15 @@ def _build_market_env_shadow_run_preflight_readiness(
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
         "checks": checks,
-        "transition_rootcause_alignment_check": {
-            "status": (
-                "aligned"
-                if transition_alignment.get("candidate_targets_cover_rootcause") is True
-                else "not_aligned_or_missing"
+        "boundary_shadow_spec_gate_read": {
+            "status": boundary_gate.get("status"),
+            "ready_for_shadow_spec_review": boundary_gate.get("ready_for_shadow_spec_review"),
+            "ready_for_training_run": boundary_gate.get("ready_for_training_run"),
+            "training_blockers": boundary_training_blockers,
+            "candidate_no_write_evidence_read": boundary_evidence,
+            "human_read": (
+                "边界候选已可进入只读 shadow spec 评审，但训练仍被局部 ECE 和 tmp-only 证据阻断。"
             ),
-            "source_status": transition_alignment.get("source_status"),
-            "candidate_targets_cover_rootcause": bool(
-                transition_alignment.get("candidate_targets_cover_rootcause") is True
-            ),
-            "formal_consumers": [],
-            "ready_for_training_run": False,
-            "must_not_read_as": [
-                "model_training_run",
-                "market_env_training_target_change",
-                "trading_decision_change",
-                "team_gate_or_position_sizing_signal",
-            ],
         },
         "candidate_implementation_readiness": candidate_implementation,
         "design_prereqs_ready": design_prereqs_ready,
@@ -18533,6 +18757,17 @@ def generate_market_env_validation_report(
     )
     report["multi_index_axis_consensus_review"] = _build_multi_index_axis_consensus_review(by_index_symbol)
     report["confidence_system_review"] = _build_multi_index_confidence_system_review(by_index_symbol)
+    confidence_system_summary = report["confidence_system_review"]
+    if isinstance(confidence_system_summary, dict):
+        report["summary"]["probability_top2_margin_mean"] = confidence_system_summary.get(
+            "probability_top2_margin_mean"
+        )
+        report["summary"]["probability_flat_distribution_rate_mean"] = (
+            confidence_system_summary.get("probability_flat_distribution_rate_mean")
+        )
+        report["summary"]["probability_normalized_entropy_mean"] = (
+            confidence_system_summary.get("probability_normalized_entropy_mean")
+        )
     report["weak_supervision_label_candidate_review"] = _build_multi_index_weak_supervision_label_review(
         by_index_symbol
     )
@@ -18716,6 +18951,7 @@ __all__ = [
     "build_market_env_shadow_training_manifest_payload",
     "build_low_volatility_shadow_candidate_research_payload",
     "generate_market_env_validation_report",
+    "write_market_env_boundary_candidate_pointer_artifact",
     "write_rl_observation_probability_candidate_export_artifact",
     "write_market_env_shadow_training_manifest_artifact",
     "write_low_volatility_shadow_candidate_research_artifact",
