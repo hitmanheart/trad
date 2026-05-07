@@ -202,9 +202,11 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
                 "index_symbol": str(symbol),
                 "status": state_axis_review.get("status"),
                 "apply_path": state_axis_review.get("apply_path"),
-                "market_environment": trend_axis.get("market_environment"),
+                "probability_top1_label": trend_axis.get("probability_top1_label"),
                 "semantic_proxy_environment": trend_axis.get("semantic_proxy_environment"),
-                "current_label_run_length_days": trend_axis.get("current_label_run_length_days"),
+                "probability_top1_label_run_length_days": trend_axis.get(
+                    "probability_top1_label_run_length_days"
+                ),
                 "market_trend_strength": trend_quality_axis.get("market_trend_strength"),
                 "market_env_confidence": trend_quality_axis.get("market_env_confidence"),
                 "market_volatility_state": volatility_axis.get("market_volatility_state"),
@@ -263,7 +265,9 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
                     "semantic_proxy_mismatch_rate": window.get("semantic_proxy_mismatch_rate"),
                     "turn_context_guard_rate": window.get("turn_context_guard_rate"),
                     "short_run_le_2d_rate": window.get("short_run_le_2d_rate"),
-                    "market_environment_distribution": window.get("market_environment_distribution"),
+                    "probability_top1_label_distribution": window.get(
+                        "probability_top1_label_distribution"
+                    ),
                     "semantic_proxy_distribution": window.get("semantic_proxy_distribution"),
                     "market_volatility_state_distribution": window.get(
                         "market_volatility_state_distribution"
@@ -358,8 +362,8 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
                 "flat_probability_top_label_pairs": flat_boundary.get(
                     "top_probability_label_pairs"
                 ),
-                "flat_probability_market_env_semantic_proxy_pairs": flat_boundary.get(
-                    "market_env_semantic_proxy_pairs"
+                "flat_probability_top1_semantic_proxy_pairs": flat_boundary.get(
+                    "probability_top1_semantic_proxy_pairs"
                 ),
                 "low_confidence_semantic_mismatch_rate": confidence_profile.get(
                     "semantic_mismatch_rate"
@@ -554,8 +558,8 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
         "trend_axis_top_mismatch_window_sample_review": payload.get(
             "trend_axis_top_mismatch_window_sample_review"
         ),
-        "market_environment_label_semantic_boundary_candidate_review": payload.get(
-            "market_environment_label_semantic_boundary_candidate_review"
+        "probability_top1_label_semantic_boundary_candidate_review": payload.get(
+            "probability_top1_label_semantic_boundary_candidate_review"
         ),
         "transition_axis_miss_false_positive_profile_review": payload.get(
             "transition_axis_miss_false_positive_profile_review"

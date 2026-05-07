@@ -71,7 +71,7 @@ def _build_facts_csv(symbol: str, root: Path, *, variant: str = "base") -> str:
     frame = pd.DataFrame(
         {
             "trade_date": dates.strftime("%Y-%m-%d"),
-            "market_environment": envs,
+            "probability_top1_label": envs,
             "market_trend_direction": trend_dirs,
             "market_env_confidence": confidence,
             "market_env_probability_distribution_json": [
@@ -145,12 +145,11 @@ def test_load_facts_frame_uses_probability_top1_label_without_text_label(tmp_pat
 
     assert frame.loc[0, "probability_top1_label"] == "trend_up"
     assert frame.loc[0, "probability_top1_label_validation_source"] == "probability_distribution_top1"
-    assert frame.loc[0, "market_environment"] == "trend_up"
-    assert frame.loc[0, "market_environment_validation_source"] == "probability_top1_compatibility_alias"
     assert frame.loc[1, "probability_top1_label"] == "probability_distribution_missing"
     assert frame.loc[1, "probability_top1_label_validation_source"] == "probability_distribution_missing"
-    assert frame.loc[1, "market_environment"] == "unknown"
-    assert frame.loc[1, "market_environment_validation_source"] == "legacy_text_label_or_missing_compatibility_alias"
+    assert "market_environment" not in frame.columns
+    assert "market_environment_legacy_text_label" not in frame.columns
+    assert "market_environment_validation_source" not in frame.columns
 
 
 def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_path: Path, monkeypatch) -> None:
@@ -233,10 +232,17 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         "high",
         "very_high",
     }
+    for bucket in confidence_system.get("bucket_review") or []:
+        assert "probability_top1_label_distribution" in bucket
+        assert "market_environment_distribution" not in bucket
+        assert "market_environment_distribution_compatibility_alias_of" not in bucket
     low_confidence_profile = confidence_system.get("low_confidence_profile") or {}
     assert "semantic_mismatch_rate" in low_confidence_profile
     assert "medium_volatility_rate" in low_confidence_profile
     assert "isolated_low_confidence_rate" in low_confidence_profile
+    assert "probability_top1_label_distribution" in low_confidence_profile
+    assert "market_environment_distribution" not in low_confidence_profile
+    assert "market_environment_distribution_compatibility_alias_of" not in low_confidence_profile
     diagnosis = confidence_system.get("diagnosis") or {}
     assert diagnosis.get("main_driver")
     assert "rl_observation_change" in (confidence_system.get("must_not_read_as") or [])
@@ -260,22 +266,11 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert weak_review.get("ready_for_formal_promotion") is False
     assert weak_review.get("label_source") == "semantic_proxy_environment_trailing_kline_rules"
     assert "probability_top1_label_agreement_rate" in weak_review
-    assert weak_review.get("current_label_compatibility_alias_of") == "probability_top1_label"
-    assert (
-        weak_review.get("current_label_metrics_compatibility_alias_of")
-        == "probability_top1_label_metrics"
-    )
-    assert "current_label_agreement_rate" in weak_review
-    assert weak_review.get("probability_top1_label_agreement_rate") == weak_review.get(
-        "current_label_agreement_rate"
-    )
-    assert weak_review.get("probability_top1_label_mismatch_rate") == weak_review.get(
-        "current_label_mismatch_rate"
-    )
-    assert weak_review.get("probability_top1_label_top_mismatches") == weak_review.get(
-        "current_label_top_mismatches"
-    )
-    assert "formal_label_mapping_change" in (weak_review.get("must_not_read_as") or [])
+    assert "current_label_compatibility_alias_of" not in weak_review
+    assert "current_label_metrics_compatibility_alias_of" not in weak_review
+    assert "current_label_agreement_rate" not in weak_review
+    assert "current_label_mismatch_rate" not in weak_review
+    assert "current_label_top_mismatches" not in weak_review
     assert "market_env_training_target_change" in (weak_review.get("must_not_read_as") or [])
     weak_candidate = weak_review.get("candidate_summary") or {}
     assert weak_candidate.get("candidate_id") == "first_principles_kline_weak_label_readonly"
@@ -334,24 +329,14 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     }
     trend_direction = state_axes.get("trend_direction_axis") or {}
     assert "probability_top1_label" in trend_direction
-    assert "market_environment" in trend_direction
-    assert trend_direction.get("probability_top1_label") == trend_direction.get("market_environment")
+    assert "market_environment" not in trend_direction
     assert "probability_top1_label_run_length_days" in trend_direction
-    assert (
-        trend_direction.get("current_label_run_length_days_compatibility_alias_of")
-        == "probability_top1_label_run_length_days"
-    )
-    assert trend_direction.get("probability_top1_label_run_length_days") == trend_direction.get(
-        "current_label_run_length_days"
-    )
+    assert "current_label_run_length_days" not in trend_direction
+    assert "current_label_run_length_days_compatibility_alias_of" not in trend_direction
     trend_quality = state_axes.get("trend_quality_axis") or {}
-    assert (
-        trend_quality.get("semantic_proxy_matches_current_label_compatibility_alias_of")
-        == "semantic_proxy_matches_probability_top1_label"
-    )
-    assert trend_quality.get("semantic_proxy_matches_probability_top1_label") == trend_quality.get(
-        "semantic_proxy_matches_current_label"
-    )
+    assert "semantic_proxy_matches_probability_top1_label" in trend_quality
+    assert "semantic_proxy_matches_current_label" not in trend_quality
+    assert "semantic_proxy_matches_current_label_compatibility_alias_of" not in trend_quality
     assert "turn_risk_nearby" in (state_axes.get("turn_risk_axis") or {})
     transition_axis = state_axes.get("transition_axis") or {}
     assert transition_axis.get("axis_id") == "transition_axis_weak_label_readonly"
@@ -381,14 +366,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "top_component_combinations" in false_positive_profile
     assert "component_counts" in false_positive_profile
     assert "probability_top1_label_distribution" in false_positive_profile
-    assert "market_environment_distribution" in false_positive_profile
-    assert (
-        false_positive_profile.get("market_environment_distribution_compatibility_alias_of")
-        == "probability_top1_label_distribution"
-    )
-    assert false_positive_profile.get("probability_top1_label_distribution") == false_positive_profile.get(
-        "market_environment_distribution"
-    )
+    assert "market_environment_distribution" not in false_positive_profile
+    assert "market_environment_distribution_compatibility_alias_of" not in false_positive_profile
     assert "low_confidence_rate" in false_positive_profile
     assert "no_strong_component_rate" in false_positive_profile
     assert "market_env_training_target_change" in (
@@ -408,14 +387,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "low_volatility_low_confidence_medium_share" in low_vol_boundary
     assert "semantic_proxy_distribution_within_boundary" in low_vol_boundary
     assert "probability_top1_label_distribution_within_boundary" in low_vol_boundary
-    assert "market_environment_distribution_within_boundary" in low_vol_boundary
-    assert (
-        low_vol_boundary.get("market_environment_distribution_within_boundary_compatibility_alias_of")
-        == "probability_top1_label_distribution_within_boundary"
-    )
-    assert low_vol_boundary.get(
-        "probability_top1_label_distribution_within_boundary"
-    ) == low_vol_boundary.get("market_environment_distribution_within_boundary")
+    assert "market_environment_distribution_within_boundary" not in low_vol_boundary
+    assert "market_environment_distribution_within_boundary_compatibility_alias_of" not in low_vol_boundary
     assert "component_counts_within_boundary" in low_vol_boundary
     assert "recommended_next_step" in low_vol_boundary
     assert "market_env_training_target_change" in (low_vol_boundary.get("must_not_read_as") or [])
@@ -443,14 +416,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         assert "semantic_proxy_mismatch_rate" in window
         assert "turn_context_guard_rate" in window
         assert "probability_top1_label_distribution" in window
-        assert "market_environment_distribution" in window
-        assert (
-            window.get("market_environment_distribution_compatibility_alias_of")
-            == "probability_top1_label_distribution"
-        )
-        assert window.get("probability_top1_label_distribution") == window.get(
-            "market_environment_distribution"
-        )
+        assert "market_environment_distribution" not in window
+        assert "market_environment_distribution_compatibility_alias_of" not in window
         axis_driver = window.get("axis_driver_breakdown") or {}
         assert axis_driver.get("apply_path") == "readonly_or_zero_behavior"
         assert axis_driver.get("facts_only") is True
@@ -463,14 +430,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         conflict_review = axis_driver.get("volatility_label_conflict_review") or {}
         assert "conflict_rate" in conflict_review
         assert "probability_top1_label_distribution_when_conflict" in conflict_review
-        assert "market_environment_distribution_when_conflict" in conflict_review
-        assert (
-            conflict_review.get("market_environment_distribution_when_conflict_compatibility_alias_of")
-            == "probability_top1_label_distribution_when_conflict"
-        )
-        assert conflict_review.get("probability_top1_label_distribution_when_conflict") == conflict_review.get(
-            "market_environment_distribution_when_conflict"
-        )
+        assert "market_environment_distribution_when_conflict" not in conflict_review
+        assert "market_environment_distribution_when_conflict_compatibility_alias_of" not in conflict_review
         future_use_boundary = axis_driver.get("candidate_future_use_boundary") or {}
         assert "uncertainty_reason_breakdown" in (
             future_use_boundary.get("bounded_responsibility_transfer_candidate") or []
@@ -520,7 +481,6 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
             "neutral_boundary_fact_classification",
         }.issubset(profile_pair)
     assert "team_gate_or_position_sizing_signal" in (mismatch_fact_profile.get("must_not_read_as") or [])
-    assert "formal_label_mapping_change" in (state_axis_review.get("must_not_read_as") or [])
     label_review = report_300.get("label_quality_candidate_review") or {}
     assert label_review.get("status") == "candidate_observing"
     assert label_review.get("apply_path") == "readonly_or_zero_behavior"
@@ -532,7 +492,6 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert low_vol_mapping.get("facts_only") is True
     assert "absorbed_non_low_volatility_rate" in low_vol_mapping
     assert isinstance(low_vol_mapping.get("by_semantic_proxy"), list)
-    assert "formal_label_mapping_change" in (low_vol_mapping.get("must_not_read_as") or [])
     assert "不能直接作为正式标签规则" in str(low_vol_mapping.get("candidate_interpretation") or "")
     taxonomy = low_vol_mapping.get("low_volatility_bucket_taxonomy_review") or {}
     assert taxonomy.get("taxonomy_version") == "low_volatility_bucket_taxonomy_v1"
@@ -548,7 +507,6 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         first_future = next(iter(taxonomy_future.values()))
         assert "future_5d_return_mean" in first_future
         assert "future_20d_max_drawdown_mean" in first_future
-    assert "formal_label_mapping_change" in (taxonomy.get("must_not_read_as") or [])
     boundary_confidence = low_vol_mapping.get("low_volatility_boundary_confidence_review") or {}
     assert boundary_confidence.get("review_version") == "low_volatility_boundary_confidence_review_v1"
     assert boundary_confidence.get("apply_path") == "readonly_or_zero_behavior"
@@ -575,7 +533,6 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         "low_volatility_trend_down",
         "low_volatility_range",
     }
-    assert "formal_label_mapping_change" in (neutral_boundary.get("must_not_read_as") or [])
     assert "rl_observation_change" in (neutral_boundary.get("must_not_read_as") or [])
     state_persistence = label_review.get("state_persistence") or {}
     assert state_persistence.get("short_run_le_2d_rate") is not None
@@ -607,7 +564,6 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert turn_guarded_summary.get("method") == "trailing_3_day_majority_with_turn_guard_without_lookahead"
     assert "guarded_sample_count" in turn_guarded_summary
     assert "prevented_smoothing_count" in turn_guarded_summary
-    assert "formal_label_mapping_change" in (turn_guarded_summary.get("must_not_read_as") or [])
     historical_windows = label_review.get("historical_window_comparison") or {}
     assert historical_windows.get("apply_path") == "readonly_or_zero_behavior"
     assert historical_windows.get("facts_only") is True
@@ -708,7 +664,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     if framework.get("market_state_axes_by_index"):
         first_axis = framework["market_state_axes_by_index"][0]
         assert "probability_top1_label" in first_axis
-        assert first_axis.get("probability_top1_label") == first_axis.get("market_environment")
+        assert "market_environment" not in first_axis
     assert "sector_breadth_crosscheck" in framework
     assert "team_gate_or_position_sizing_signal" in (framework.get("must_not_read_as") or [])
     consensus = out.get("multi_index_axis_consensus_review") or {}
@@ -722,14 +678,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert consensus_fact_profile.get("apply_path") == "readonly_or_zero_behavior"
     assert consensus_fact_profile.get("facts_only") is True
     assert "probability_top1_label_distribution" in consensus_fact_profile
-    assert "market_environment_distribution" in consensus_fact_profile
-    assert (
-        consensus_fact_profile.get("market_environment_distribution_compatibility_alias_of")
-        == "probability_top1_label_distribution"
-    )
-    assert consensus_fact_profile.get("probability_top1_label_distribution") == consensus_fact_profile.get(
-        "market_environment_distribution"
-    )
+    assert "market_environment_distribution" not in consensus_fact_profile
+    assert "market_environment_distribution_compatibility_alias_of" not in consensus_fact_profile
     assert isinstance(consensus_fact_profile.get("pair_summary"), list)
     if consensus_fact_profile.get("pair_summary"):
         summary_pair = (consensus_fact_profile.get("pair_summary") or [])[0]
@@ -742,17 +692,13 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
             "market_env_confidence_mean",
             "low_confidence_rate",
             "probability_top1_label_distribution",
-            "market_environment_distribution",
-            "market_environment_distribution_compatibility_alias_of",
             "market_volatility_state_distribution",
             "turn_context_guard_rate",
             "short_run_context_rate",
             "neutral_boundary_fact_classification",
         }.issubset(summary_pair)
-        assert (
-            summary_pair.get("market_environment_distribution_compatibility_alias_of")
-            == "probability_top1_label_distribution"
-        )
+        assert "market_environment_distribution" not in summary_pair
+        assert "market_environment_distribution_compatibility_alias_of" not in summary_pair
     assert isinstance(consensus_fact_profile.get("pairs"), list)
     assert isinstance(consensus.get("by_index"), list)
     if consensus.get("semantic_mismatch_pair_consensus"):
@@ -776,35 +722,16 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert weak_consensus.get("formal_consumers") == []
     assert weak_consensus.get("ready_for_formal_promotion") is False
     assert "probability_top1_label_agreement_rate_mean" in weak_consensus
-    assert (
-        weak_consensus.get("current_label_metrics_compatibility_alias_of")
-        == "probability_top1_label_metrics"
-    )
-    assert weak_consensus.get("probability_top1_label_agreement_rate_mean") == weak_consensus.get(
-        "current_label_agreement_rate_mean"
-    )
-    assert weak_consensus.get("probability_top1_label_mismatch_rate_mean") == weak_consensus.get(
-        "current_label_mismatch_rate_mean"
-    )
-    assert weak_consensus.get("top_probability_top1_vs_weak_label_mismatches") == weak_consensus.get(
-        "top_current_vs_weak_label_mismatches"
-    )
-    assert (
-        weak_consensus.get(
-            "top_current_vs_weak_label_mismatches_compatibility_alias_of"
-        )
-        == "top_probability_top1_vs_weak_label_mismatches"
-    )
+    assert "current_label_metrics_compatibility_alias_of" not in weak_consensus
+    assert "current_label_agreement_rate_mean" not in weak_consensus
+    assert "current_label_mismatch_rate_mean" not in weak_consensus
+    assert "top_current_vs_weak_label_mismatches" not in weak_consensus
+    assert "top_current_vs_weak_label_mismatches_compatibility_alias_of" not in weak_consensus
     assert isinstance(weak_consensus.get("by_index"), list)
     if weak_consensus.get("by_index"):
         weak_index_row = (weak_consensus.get("by_index") or [])[0]
-        assert (
-            weak_index_row.get("current_label_metrics_compatibility_alias_of")
-            == "probability_top1_label_metrics"
-        )
-        assert weak_index_row.get("probability_top1_label_agreement_rate") == weak_index_row.get(
-            "current_label_agreement_rate"
-        )
+        assert "current_label_metrics_compatibility_alias_of" not in weak_index_row
+        assert "current_label_agreement_rate" not in weak_index_row
     assert "market_env_training_target_change" in (weak_consensus.get("must_not_read_as") or [])
     paired_consensus = out.get("market_env_label_candidate_paired_review") or {}
     assert paired_consensus.get("review_version") == "market_env_label_candidate_paired_multi_index_review_v1"
@@ -914,13 +841,9 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert isinstance(trend_mismatch.get("window_focus_rows"), list)
     if trend_mismatch.get("window_focus_rows"):
         window_row = (trend_mismatch.get("window_focus_rows") or [])[0]
-        assert (
-            window_row.get("market_environment_distribution_compatibility_alias_of")
-            == "probability_top1_label_distribution"
-        )
-        assert window_row.get("probability_top1_label_distribution") == window_row.get(
-            "market_environment_distribution"
-        )
+        assert "probability_top1_label_distribution" in window_row
+        assert "market_environment_distribution" not in window_row
+        assert "market_environment_distribution_compatibility_alias_of" not in window_row
     assert isinstance(trend_mismatch.get("top_mismatch_pairs"), list)
     assert isinstance(trend_mismatch.get("by_index"), list)
     assert "rl_observation_change" in (trend_mismatch.get("must_not_read_as") or [])
@@ -941,21 +864,21 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     if trend_sample.get("focus_pair_rows"):
         focus_pair = trend_sample["focus_pair_rows"][0]
         assert "probability_top1_label" in focus_pair
-        assert focus_pair.get("probability_top1_label") == focus_pair.get("market_environment")
+        assert "market_environment" not in focus_pair
     if trend_sample.get("sample_rows"):
         sample_row = trend_sample["sample_rows"][0]
         assert "probability_top1_label" in sample_row
-        assert sample_row.get("probability_top1_label") == sample_row.get("market_environment")
+        assert "market_environment" not in sample_row
     assert "rl_observation_change" in (trend_sample.get("must_not_read_as") or [])
     assert "team_gate_or_position_sizing_signal" in (
         trend_sample.get("must_not_read_as") or []
     )
     semantic_boundary = (
-        out.get("market_environment_label_semantic_boundary_candidate_review") or {}
+        out.get("probability_top1_label_semantic_boundary_candidate_review") or {}
     )
     assert (
         semantic_boundary.get("review_version")
-        == "market_environment_label_semantic_boundary_candidate_review_v1"
+        == "probability_top1_label_semantic_boundary_candidate_review_v1"
     )
     assert semantic_boundary.get("apply_path") == "readonly_or_zero_behavior"
     assert semantic_boundary.get("facts_only") is True
@@ -965,19 +888,13 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     boundary_rows = semantic_boundary.get("boundary_candidate_rows") or []
     if boundary_rows:
         assert "current_probability_top1_label" in boundary_rows[0]
-        assert (
-            boundary_rows[0].get("current_market_environment_compatibility_alias_of")
-            == "current_probability_top1_label"
-        )
-        assert "current_market_environment" in boundary_rows[0]
+        assert "current_market_environment_compatibility_alias_of" not in boundary_rows[0]
+        assert "current_market_environment" not in boundary_rows[0]
     axis_split = semantic_boundary.get("axis_responsibility_split") or {}
     assert isinstance(axis_split, dict)
     assert "probability_top1_label_current_read" in axis_split
-    assert "market_environment_current_label" in axis_split
-    assert (
-        axis_split.get("market_environment_current_label_compatibility_alias_of")
-        == "probability_top1_label_current_read"
-    )
+    assert "market_environment_current_label" not in axis_split
+    assert "market_environment_current_label_compatibility_alias_of" not in axis_split
     assert isinstance(semantic_boundary.get("acceptance_checks_before_any_label_change"), list)
     assert "new_training_label_contract" in (
         semantic_boundary.get("must_not_read_as") or []
@@ -998,37 +915,19 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert isinstance(transition_profile.get("missed_turn_summary"), dict)
     missed_turn_summary = transition_profile.get("missed_turn_summary") or {}
     assert "probability_top1_turn_capture_rate_mean" in missed_turn_summary
-    assert (
-        missed_turn_summary.get(
-            "formal_label_turn_capture_rate_mean_compatibility_alias_of"
-        )
-        == "probability_top1_turn_capture_rate_mean"
-    )
-    assert missed_turn_summary.get("probability_top1_turn_capture_rate_mean") == missed_turn_summary.get(
-        "formal_label_turn_capture_rate_mean"
-    )
+    assert "formal_label_turn_capture_rate_mean" not in missed_turn_summary
+    assert "formal_label_turn_capture_rate_mean_compatibility_alias_of" not in missed_turn_summary
     assert "probability_top1_capture_read" in missed_turn_summary
-    assert (
-        missed_turn_summary.get("formal_label_capture_read_compatibility_alias_of")
-        == "probability_top1_capture_read"
-    )
-    assert missed_turn_summary.get("probability_top1_capture_read") == missed_turn_summary.get(
-        "formal_label_capture_read"
-    )
+    assert "formal_label_capture_read" not in missed_turn_summary
+    assert "formal_label_capture_read_compatibility_alias_of" not in missed_turn_summary
     assert isinstance(transition_profile.get("false_positive_summary"), dict)
     transition_fp_summary = (
         transition_profile.get("false_positive_summary", {}).get("false_positive_profile")
         or {}
     )
     assert "probability_top1_label_distribution" in transition_fp_summary
-    assert "market_environment_distribution" in transition_fp_summary
-    assert (
-        transition_fp_summary.get("market_environment_distribution_compatibility_alias_of")
-        == "probability_top1_label_distribution"
-    )
-    assert transition_fp_summary.get("probability_top1_label_distribution") == transition_fp_summary.get(
-        "market_environment_distribution"
-    )
+    assert "market_environment_distribution" not in transition_fp_summary
+    assert "market_environment_distribution_compatibility_alias_of" not in transition_fp_summary
     assert isinstance(transition_profile.get("by_index"), list)
     assert "rl_observation_change" in (transition_profile.get("must_not_read_as") or [])
     assert "team_gate_or_position_sizing_signal" in (
@@ -1244,19 +1143,12 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         flatness_calibration.get("flat_probability_top1_semantic_proxy_pair_consensus"),
         list,
     )
-    assert flatness_calibration.get(
-        "flat_probability_top1_semantic_proxy_pair_consensus"
-    ) == flatness_calibration.get(
-        "flat_probability_market_env_semantic_proxy_pair_consensus"
-    )
+    assert "flat_probability_top1_semantic_proxy_pair_consensus" in flatness_calibration
+    assert "flat_probability_market_env_semantic_proxy_pair_consensus" not in flatness_calibration
     flatness_by_index = flatness_calibration.get("by_index") or []
     if flatness_by_index:
         assert "flat_probability_top1_semantic_proxy_pairs" in flatness_by_index[0]
-        assert flatness_by_index[0].get(
-            "flat_probability_top1_semantic_proxy_pairs"
-        ) == flatness_by_index[0].get(
-            "flat_probability_market_env_semantic_proxy_pairs"
-        )
+        assert "flat_probability_market_env_semantic_proxy_pairs" not in flatness_by_index[0]
     assert "model_parameter_change" in (
         flatness_calibration.get("must_not_read_as") or []
     )
@@ -1523,7 +1415,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert problem.get("trace_missing_is_rootcause") is False
     candidate_design = model_label_design.get("candidate_design") or {}
     assert candidate_design.get("training_change_allowed_now") is False
-    assert candidate_design.get("formal_label_change_allowed_now") is False
+    assert candidate_design.get("legacy_label_change_allowed_now") is False
     assert (
         candidate_design.get("confidence_calibration_version_draft")
         == "market_env_confidence_calibration_candidate_v1_readonly"
@@ -1543,7 +1435,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert failed_shadow.get("last_promotion_recommendation") == "stop_current_candidate"
     repair_scope = small_repair.get("small_repair_scope") or {}
     assert repair_scope.get("training_run_allowed_now") is False
-    assert repair_scope.get("formal_label_change_allowed_now") is False
+    assert repair_scope.get("legacy_label_change_allowed_now") is False
     assert repair_scope.get("feature_profile_change_allowed_now") is False
     acceptance_policy = small_repair.get("acceptance_policy") or {}
     assert acceptance_policy.get("policy_version") == "small_repair_tradeoff_policy_v1_readonly"
@@ -1803,10 +1695,12 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "probability_distribution" in first_row
     assert "five_axis_candidate_facts" in first_row
     legacy = first_row.get("legacy_label_for_comparison_only") or {}
-    assert legacy.get("market_environment_must_not_be_primary_input") is True
+    assert "market_environment" not in legacy
+    assert legacy.get("legacy_label_must_not_be_primary_input") is True
     legacy_usage = probability_rows.get("legacy_label_usage") or {}
     assert legacy_usage.get("probability_top1_label_used_for_validation_comparison") is True
-    assert legacy_usage.get("market_environment_kept_for_comparison_only") is True
+    assert "market_environment_kept_for_comparison_only" not in legacy_usage
+    assert legacy_usage.get("legacy_label_kept_for_comparison_only") is True
     assert "rl_observation_space_change" in (
         probability_rows.get("must_not_read_as") or []
     )
@@ -1906,9 +1800,9 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert migration_audit.get("ready_for_formal_promotion") is False
     target_contract = migration_audit.get("target_contract") or {}
     assert target_contract.get("canonical_market_state") == "probability_distribution"
-    assert target_contract.get("current_label_role") == "rollback_history_validation_compatibility_after_formal_consumers_migrated"
-    formal_label_consumers = migration_audit.get("current_formal_label_consumers") or []
-    assert formal_label_consumers == []
+    assert target_contract.get("legacy_label_role") == "rollback_history_validation_compatibility_after_formal_consumers_migrated"
+    legacy_label_consumers = migration_audit.get("active_legacy_label_consumers") or []
+    assert legacy_label_consumers == []
     batches = migration_audit.get("deletion_batches") or []
     assert any(
         item.get("batch_id") == "batch_0_wording_cleanup_only"
@@ -1931,7 +1825,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     )
     assert closure.get("expression_contract_unified") is True
     assert closure.get("formal_consumers_migrated") is True
-    assert closure.get("physical_label_fields_deleted") is False
+    assert closure.get("physical_label_fields_deleted") is True
     assert closure.get("legacy_numeric_fields_deleted") is True
     assert closure.get("formal_text_readouts_migrated") is True
     assert closure.get("validation_history_comparators_migrated") is True
@@ -1942,18 +1836,19 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     alias_closure_ids = {str(row.get("check_id") or "") for row in alias_closure_rows}
     assert {
         "canonical_probability_top1_read_defined",
-        "legacy_market_environment_fields_alias_only",
+        "legacy_market_environment_fields_physically_deleted",
         "formal_consumers_not_using_legacy_text_label",
         "no_behavior_or_training_change",
-        "physical_deletion_deferred",
+        "physical_deletion_executed",
     }.issubset(alias_closure_ids)
     assert all(row.get("passed") is True for row in alias_closure_rows)
-    assert "resume five-axis accuracy improvement" in (
+    assert "continue deleting remaining validation-only alias payloads" in (
         alias_closure.get("recommended_next_step") or ""
     )
     alias_policy = closure.get("validation_internal_label_alias_policy") or {}
     assert alias_policy.get("canonical_internal_column") == "probability_top1_label"
-    assert alias_policy.get("compatibility_alias_column") == "market_environment"
+    assert alias_policy.get("compatibility_alias_column") is None
+    assert alias_policy.get("legacy_text_copy_column") is None
     assert alias_policy.get("upstream_market_environment_required") is False
     assert "formal_consumer_input" in (alias_policy.get("must_not_read_as") or [])
     assert closure.get("ready_to_resume_five_axis_improvement") is True
@@ -2262,14 +2157,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert isinstance(low_vol_tdn.get("by_index"), list)
     low_vol_tdn_profile = low_vol_tdn.get("overall_profile") or {}
     assert "probability_top1_label_distribution" in low_vol_tdn_profile
-    assert "market_environment_distribution" in low_vol_tdn_profile
-    assert (
-        low_vol_tdn_profile.get("market_environment_distribution_compatibility_alias_of")
-        == "probability_top1_label_distribution"
-    )
-    assert low_vol_tdn_profile.get("probability_top1_label_distribution") == low_vol_tdn_profile.get(
-        "market_environment_distribution"
-    )
+    assert "market_environment_distribution" not in low_vol_tdn_profile
+    assert "market_environment_distribution_compatibility_alias_of" not in low_vol_tdn_profile
     assert isinstance(low_vol_tdn.get("fallback_policy_read"), dict)
     assert "team_gate_or_position_sizing_signal" in (
         low_vol_tdn.get("must_not_read_as") or []
@@ -2354,14 +2243,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "top_component_combinations" in fp_profile_consensus
     assert "component_counts" in fp_profile_consensus
     assert "probability_top1_label_distribution" in fp_profile_consensus
-    assert "market_environment_distribution" in fp_profile_consensus
-    assert (
-        fp_profile_consensus.get("market_environment_distribution_compatibility_alias_of")
-        == "probability_top1_label_distribution"
-    )
-    assert fp_profile_consensus.get("probability_top1_label_distribution") == fp_profile_consensus.get(
-        "market_environment_distribution"
-    )
+    assert "market_environment_distribution" not in fp_profile_consensus
+    assert "market_environment_distribution_compatibility_alias_of" not in fp_profile_consensus
     assert "low_confidence_rate_mean" in fp_profile_consensus
     assert isinstance(fp_profile_consensus.get("by_index"), list)
     assert "rl_observation_change" in (fp_profile_consensus.get("must_not_read_as") or [])
@@ -2381,16 +2264,11 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "low_volatility_low_confidence_medium_share" in low_vol_boundary_consensus
     assert "semantic_proxy_distribution_within_boundary" in low_vol_boundary_consensus
     assert "probability_top1_label_distribution_within_boundary" in low_vol_boundary_consensus
-    assert "market_environment_distribution_within_boundary" in low_vol_boundary_consensus
+    assert "market_environment_distribution_within_boundary" not in low_vol_boundary_consensus
     assert (
-        low_vol_boundary_consensus.get(
-            "market_environment_distribution_within_boundary_compatibility_alias_of"
-        )
-        == "probability_top1_label_distribution_within_boundary"
+        "market_environment_distribution_within_boundary_compatibility_alias_of"
+        not in low_vol_boundary_consensus
     )
-    assert low_vol_boundary_consensus.get(
-        "probability_top1_label_distribution_within_boundary"
-    ) == low_vol_boundary_consensus.get("market_environment_distribution_within_boundary")
     assert "component_counts_within_boundary" in low_vol_boundary_consensus
     assert isinstance(low_vol_boundary_consensus.get("by_index"), list)
     assert "rl_observation_change" in (low_vol_boundary_consensus.get("must_not_read_as") or [])
@@ -2449,7 +2327,6 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
             "future_20d_return_mean",
             "future_20d_max_drawdown_mean",
         }.issubset(period_row)
-    assert "formal_label_mapping_change" in (period_stability.get("must_not_read_as") or [])
     rule_draft = candidate_review.get("minimal_candidate_rule_draft") or {}
     assert rule_draft.get("draft_version") == "low_volatility_boundary_minimal_candidate_rule_v1"
     assert rule_draft.get("status") == "draft_observing"
@@ -2457,8 +2334,6 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert rule_draft.get("facts_only") is True
     assert isinstance(rule_draft.get("support_conditions"), list)
     assert isinstance(rule_draft.get("stop_conditions"), list)
-    assert "formal_label_mapping_change" in (rule_draft.get("must_not_read_as") or [])
-    assert "formal_label_mapping_change" in (candidate_review.get("must_not_read_as") or [])
     if taxonomy_consensus.get("class_consensus"):
         taxonomy_row = (taxonomy_consensus.get("class_consensus") or [])[0]
         assert {
@@ -2487,7 +2362,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         for item in governance_review.get("options") or []
         if isinstance(item, dict)
     }
-    assert "keep_formal_label_add_uncertainty_readonly" in option_ids
+    assert "keep_legacy_label_add_uncertainty_readonly" in option_ids
     assert "rebuild_label_and_confidence_calibration_readonly" in option_ids
     assert "freeze_low_volatility_as_weak_signal_readonly" in option_ids
     assert isinstance(governance_review.get("promotion_blockers"), list)
@@ -2585,7 +2460,7 @@ def test_low_volatility_shadow_candidate_daily_rows_classifies_three_readonly_la
         {
             "trade_date": dates,
             "close": [10.0, 10.1, 10.2, 10.15, 10.3, 10.25],
-            "market_environment": ["low_volatility"] * 6,
+            "probability_top1_label": ["low_volatility"] * 6,
             "semantic_proxy_environment": [
                 "low_volatility",
                 "trend_up",
@@ -2646,13 +2521,8 @@ def test_low_volatility_shadow_candidate_daily_rows_classifies_three_readonly_la
     assert distribution.get("low_volatility_boundary_uncertain_readonly_candidate") == 2
     first_row = (review.get("rows") or [])[0]
     assert first_row.get("classification_uses_future_data") is False
-    assert (
-        first_row.get("current_market_environment_compatibility_alias_of")
-        == "current_probability_top1_label"
-    )
-    assert first_row.get("current_probability_top1_label") == first_row.get(
-        "current_market_environment"
-    )
+    assert "current_market_environment_compatibility_alias_of" not in first_row
+    assert "current_market_environment" not in first_row
     assert "future_20d_return_validation_only" in first_row
     assert "formal_latest_history_manifest_written" in (review.get("must_not_read_as") or [])
 
@@ -3035,13 +2905,8 @@ def test_semantic_mismatch_fact_profile_classifies_low_volatility_neutral_bounda
     assert pair.get("predicted") == "low_volatility"
     assert pair.get("proxy") == "neutral"
     assert pair.get("probability_top1_label_distribution") == {"low_volatility": 4}
-    assert (
-        pair.get("market_environment_distribution_compatibility_alias_of")
-        == "probability_top1_label_distribution"
-    )
-    assert pair.get("probability_top1_label_distribution") == pair.get(
-        "market_environment_distribution"
-    )
+    assert "market_environment_distribution" not in pair
+    assert "market_environment_distribution_compatibility_alias_of" not in pair
     assert classification.get("apply_path") == "readonly_or_zero_behavior"
     assert classification.get("facts_only") is True
     assert classification.get("classification_mode") == "multi_label_not_exclusive"
@@ -3099,8 +2964,6 @@ def test_semantic_mismatch_fact_profile_classifies_low_volatility_neutral_bounda
         low_confidence_high_position_detail.get("must_not_read_as") or []
     )
     assert "trading_decision_change" in (high_position_detail.get("must_not_read_as") or [])
-    assert "formal_label_mapping_change" in (medium_detail.get("must_not_read_as") or [])
-    assert "formal_label_mapping_change" in (classification.get("must_not_read_as") or [])
 
 
 def test_confidence_traceability_review_recognizes_daily_facts_provenance_columns() -> None:
@@ -3149,7 +3012,7 @@ def test_probability_distribution_shape_review_flags_flat_model_probabilities() 
                 '{"neutral": 0.36, "trend_up": 0.32, "low_volatility": 0.32}',
                 "{}",
             ],
-            "market_environment": [
+            "probability_top1_label": [
                 "low_volatility",
                 "low_volatility",
                 "neutral",
@@ -3190,9 +3053,7 @@ def test_probability_distribution_shape_review_flags_flat_model_probabilities() 
     assert probability_pairs
     assert probability_pairs[0].get("probability_top1_label") == "low_volatility"
     assert probability_pairs[0].get("semantic_proxy_environment") == "neutral"
-    assert semantic_pairs[0].get("market_environment") == "low_volatility"
-    assert semantic_pairs[0].get("semantic_proxy_environment") == "neutral"
-    assert "formal_label_mapping_change" in (review.get("must_not_read_as") or [])
+    assert not semantic_pairs
 
 
 def test_low_volatility_trend_down_neutral_boundary_review_profiles_flat_pairs() -> None:
@@ -3200,7 +3061,7 @@ def test_low_volatility_trend_down_neutral_boundary_review_profiles_flat_pairs()
 
     frame = pd.DataFrame(
         {
-            "market_environment": ["low_volatility", "trend_down", "neutral"],
+            "probability_top1_label": ["low_volatility", "trend_down", "neutral"],
             "semantic_proxy_environment": ["neutral", "high_volatility", "neutral"],
             "market_env_confidence": [0.31, 0.32, 0.80],
             "market_env_prediction_source": [
@@ -3353,7 +3214,7 @@ def test_low_volatility_downtrend_boundary_shadow_replay_summarizes_candidate_ri
             "trade_date": pd.to_datetime(
                 ["2025-01-02", "2025-01-03", "2025-01-06", "2025-01-07"]
             ),
-            "market_environment": [
+            "probability_top1_label": [
                 "low_volatility",
                 "low_volatility",
                 "low_volatility",
@@ -3426,7 +3287,7 @@ def test_location_axis_standalone_validation_summarizes_position_buckets() -> No
             "rally_from_60d_low": [0.12, 0.05, 0.10, 0.01, 0.05],
             "future_20d_return": [-0.03, 0.04, 0.05, -0.02, 0.01],
             "future_20d_max_drawdown": [-0.07, -0.03, -0.02, -0.06, -0.04],
-            "market_environment": [
+            "probability_top1_label": [
                 "trend_up",
                 "trend_down",
                 "neutral",
@@ -3454,13 +3315,9 @@ def test_location_axis_standalone_validation_summarizes_position_buckets() -> No
     assert rows["middle_position"].get("sample_count") == 1
     assert rows["near_high"].get("future_20d_negative_return_validation_only_rate") == 1.0
     assert rows["strong_rebound"].get("future_20d_return_validation_only_mean") == 0.05
-    assert (
-        rows["strong_rebound"].get("market_environment_distribution_compatibility_alias_of")
-        == "probability_top1_label_distribution"
-    )
-    assert rows["strong_rebound"].get("probability_top1_label_distribution") == rows[
-        "strong_rebound"
-    ].get("market_environment_distribution")
+    assert "probability_top1_label_distribution" in rows["strong_rebound"]
+    assert "market_environment_distribution" not in rows["strong_rebound"]
+    assert "market_environment_distribution_compatibility_alias_of" not in rows["strong_rebound"]
     stability = review.get("stability_read") or {}
     assert stability.get("stable_enough_for_rl_observation") is False
     assert stability.get("target_bucket_id") == "deep_drawdown"
@@ -3485,7 +3342,7 @@ def test_location_axis_stability_read_requires_cross_index_and_year_support() ->
                     "rally_from_60d_low": 0.05 if is_target else 0.10,
                     "future_20d_return": target_return if is_target else 0.01,
                     "future_20d_max_drawdown": -0.06 if is_target else -0.04,
-                    "market_environment": "trend_down" if is_target else "trend_up",
+                    "probability_top1_label": "trend_down" if is_target else "trend_up",
                     "market_trend_direction": "downward" if is_target else "upward",
                     "market_volatility_state": "medium",
                     "index_symbol": symbol,
@@ -3625,8 +3482,8 @@ def test_rl_observation_probability_candidate_export_stays_tmp_only(tmp_path: Pa
                         },
                     },
                     "legacy_label_for_comparison_only": {
-                        "market_environment": "trend_up",
-                        "market_environment_must_not_be_primary_input": True,
+                        "legacy_label_readonly": "trend_up",
+                        "legacy_label_must_not_be_primary_input": True,
                     },
                 }
             ],
@@ -3863,7 +3720,7 @@ def test_low_volatility_downtrend_annual_reversal_rootcause_review_flags_instabi
     assert counts.get("positive_mean_negative_median_extreme_tail") == 1
     assert counts.get("downtrend_sample_too_sparse") == 1
     stability = review.get("stability_read") or {}
-    assert stability.get("stable_for_formal_label") is False
+    assert stability.get("stable_for_legacy_label") is False
     assert "new_training_label_contract" in (review.get("must_not_read_as") or [])
 
 
@@ -3992,4 +3849,5 @@ def test_load_index_daily_frame_drops_invalid_ohlcv_rows(tmp_path: Path, monkeyp
 
     assert frame["trade_date"].dt.strftime("%Y-%m-%d").tolist() == ["2025-01-02", "2025-01-03"]
     assert np.isfinite(frame[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float)).all()
+
 
