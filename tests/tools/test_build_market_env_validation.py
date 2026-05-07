@@ -229,3 +229,63 @@ def test_build_market_env_validation_short_includes_rl_ablation_design() -> None
     assert (readout.get("observation_proxy_metrics") or {}).get("coverage_rate") == 0.98
     assert readout.get("ready_for_runtime_profile") is False
     assert readout.get("ready_for_training_run") is False
+
+
+def test_build_market_env_validation_short_includes_boundary_exclusion_summary() -> None:
+    module = importlib.import_module("tools.diagnostics.build_market_env_validation")
+
+    payload = {
+        "status": "ok",
+        "run_id": "demo",
+        "summary": {},
+        "multi_index_divergence": {},
+        "recommendations": [],
+        "artifacts": {},
+        "market_env_four_axis_boundary_candidate_review": {
+            "boundary_exclusion_or_split_review": {
+                "business_decision_summary": {
+                    "recommended_policy": "split_or_exclude_before_any_future_weighting",
+                    "primary_do_not_repeat": "boundary_resampling_proxy",
+                    "blocked_from_shadow_spec_reason": (
+                        "missing_full_model_flat_ece_top2_turn_validation"
+                    ),
+                    "formal_consumers": [],
+                    "ready_for_shadow_spec": False,
+                    "ready_for_training_run": False,
+                },
+                "full_model_no_write_comparison_read": {
+                    "status": "blocked_until_candidate_no_write_metrics_exist",
+                    "current_formal_metric_read": {
+                        "probability_flat_distribution_rate_mean": 0.75,
+                        "confidence_ece_proxy_mean": 0.06,
+                        "probability_top2_margin_mean": 0.068,
+                        "turn_capture_rate_mean": 1.0,
+                    },
+                    "candidate_metric_read": {},
+                    "formal_consumers": [],
+                    "ready_for_training_run": False,
+                },
+            }
+        },
+    }
+
+    short_payload = module._short(payload)
+
+    summary = short_payload.get("market_env_boundary_exclusion_or_split_summary") or {}
+    assert summary.get("recommended_policy") == "split_or_exclude_before_any_future_weighting"
+    assert summary.get("primary_do_not_repeat") == "boundary_resampling_proxy"
+    assert (
+        summary.get("blocked_from_shadow_spec_reason")
+        == "missing_full_model_flat_ece_top2_turn_validation"
+    )
+    assert summary.get("formal_consumers") == []
+    assert summary.get("ready_for_shadow_spec") is False
+    assert summary.get("ready_for_training_run") is False
+    compare = (
+        short_payload.get("market_env_boundary_full_model_no_write_comparison_read") or {}
+    )
+    assert compare.get("status") == "blocked_until_candidate_no_write_metrics_exist"
+    current = compare.get("current_formal_metric_read") or {}
+    assert current.get("probability_flat_distribution_rate_mean") == 0.75
+    assert compare.get("candidate_metric_read") == {}
+    assert compare.get("ready_for_training_run") is False

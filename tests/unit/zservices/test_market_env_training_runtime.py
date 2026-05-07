@@ -385,6 +385,8 @@ def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_
                 "low_confidence_rate_mean": 0.4 if is_shadow else 0.45,
                 "calibrated_low_confidence_rate_mean": 0.35 if is_shadow else 0.38,
                 "confidence_ece_proxy_mean": 0.12 if is_shadow else 0.13,
+                "probability_top2_margin_mean": 0.2 if is_shadow else 0.18,
+                "probability_flat_distribution_rate_mean": 0.55 if is_shadow else 0.58,
             },
             "confidence_system_review": {
                 "lt_validation_threshold_rate_mean": 0.4 if is_shadow else 0.45,
@@ -453,6 +455,25 @@ def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_
         and row.get("delta_shadow_minus_formal") == 0.019999999999999907
         for row in metric_rows
     )
+    metric_ids = {row.get("metric_id") for row in metric_rows if isinstance(row, dict)}
+    assert {
+        "turn_capture_rate_mean",
+        "confidence_ece_proxy_mean",
+        "probability_top2_margin_mean",
+        "probability_flat_distribution_rate_mean",
+    } <= metric_ids
+    flat_row = next(
+        row
+        for row in metric_rows
+        if row.get("metric_id") == "probability_flat_distribution_rate_mean"
+    )
+    assert flat_row.get("formal_value") == 0.58
+    assert flat_row.get("shadow_value") == 0.55
+    top2_row = next(
+        row for row in metric_rows if row.get("metric_id") == "probability_top2_margin_mean"
+    )
+    assert top2_row.get("formal_value") == 0.18
+    assert top2_row.get("shadow_value") == 0.2
     diagnosis = out.get("confidence_split_diagnosis") or {}
     assert diagnosis.get("review_version") == "market_env_shadow_validation_confidence_split_diagnosis_v1"
     assert diagnosis.get("status") == "ready"

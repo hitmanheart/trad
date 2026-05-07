@@ -207,7 +207,10 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     source_review = confidence_system.get("confidence_source_review") or {}
     assert "predict_with_model" in str(source_review.get("runtime_source") or "")
     assert "fail-closed" in str(source_review.get("runtime_source") or "")
-    assert source_review.get("fallback_confidence_source") == "disabled_for_market_env_daily_facts_mainline"
+    assert (
+        source_review.get("non_model_prediction_confidence_source")
+        == "disabled_for_market_env_daily_facts_mainline"
+    )
     assert source_review.get("traceability_status") == "source_trace_missing"
     traceability_review = confidence_system.get("confidence_traceability_review") or {}
     assert traceability_review.get("status") == "source_trace_missing"
@@ -333,6 +336,60 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "probability_top1_label_run_length_days" in trend_direction
     assert "current_label_run_length_days" not in trend_direction
     assert "current_label_run_length_days_compatibility_alias_of" not in trend_direction
+    recent_probability = state_axis_review.get("recent_probability_state_read") or {}
+    assert recent_probability.get("apply_path") == "readonly_or_zero_behavior"
+    assert recent_probability.get("facts_only") is True
+    assert (
+        recent_probability.get("canonical_market_state_expression")
+        == "probability_distribution"
+    )
+    assert recent_probability.get("does_not_create_second_market_state_expression") is True
+    assert "latest_probability_read" in recent_probability
+    assert "trailing_3d_probability_read" in recent_probability
+    assert "trailing_20d_probability_read" in recent_probability
+    assert "trailing_60d_probability_read" in recent_probability
+    assert "state_persistence_read" in recent_probability
+    assert "turn_risk_1_3d_read" in recent_probability
+    assert "uncertainty_read" in recent_probability
+    latest_probability = recent_probability.get("latest_probability_read") or {}
+    assert "probability_distribution" in latest_probability
+    assert "probability_top1_label" in latest_probability
+    turn_risk_1_3d = recent_probability.get("turn_risk_1_3d_read") or {}
+    assert "latest_turn_risk_active" in turn_risk_1_3d
+    assert "trailing_3d_turn_risk_active" in turn_risk_1_3d
+    assert recent_probability.get("formal_consumers") == []
+    assert recent_probability.get("ready_for_formal_promotion") is False
+    assert "new_market_state_expression" in (
+        recent_probability.get("must_not_read_as") or []
+    )
+    assert "trading_decision_change" in (
+        recent_probability.get("must_not_read_as") or []
+    )
+    assert "recent_probability_state_read" in (
+        state_axis_review.get("recommended_reading_order") or []
+    )
+    responsibility_read = (
+        state_axis_review.get("probability_state_transition_responsibility_read") or {}
+    )
+    assert responsibility_read.get("apply_path") == "readonly_or_zero_behavior"
+    assert responsibility_read.get("facts_only") is True
+    assert (
+        responsibility_read.get("canonical_market_state_expression")
+        == "probability_distribution"
+    )
+    assert (
+        responsibility_read.get("main_state_owner")
+        == "probability_distribution_with_probability_top1_label_readonly_summary"
+    )
+    assert responsibility_read.get("transition_risk_owner") == "transition_axis_weak_label_readonly"
+    assert responsibility_read.get("formal_consumers") == []
+    assert responsibility_read.get("ready_for_formal_promotion") is False
+    assert "probability_top1_as_turning_signal" in (
+        responsibility_read.get("must_not_read_as") or []
+    )
+    assert "transition_axis_as_main_market_state" in (
+        responsibility_read.get("must_not_read_as") or []
+    )
     trend_quality = state_axes.get("trend_quality_axis") or {}
     assert "semantic_proxy_matches_probability_top1_label" in trend_quality
     assert "semantic_proxy_matches_current_label" not in trend_quality
@@ -391,7 +448,57 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "market_environment_distribution_within_boundary_compatibility_alias_of" not in low_vol_boundary
     assert "component_counts_within_boundary" in low_vol_boundary
     assert "recommended_next_step" in low_vol_boundary
+    axis_routing = low_vol_boundary.get("axis_routing_read") or {}
+    assert axis_routing.get("apply_path") == "readonly_or_zero_behavior"
+    assert axis_routing.get("facts_only") is True
+    assert axis_routing.get("recommended_owner_axis") in {
+        "confidence_stability_axis",
+        "volatility_axis",
+        "trend_axis",
+        "transition_axis",
+    }
+    assert isinstance(axis_routing.get("candidate_axis_rows"), list)
+    assert axis_routing.get("formal_consumers") == []
+    assert axis_routing.get("ready_for_formal_promotion") is False
+    assert "trading_decision_change" in (axis_routing.get("must_not_read_as") or [])
     assert "market_env_training_target_change" in (low_vol_boundary.get("must_not_read_as") or [])
+    confirmation_read = denoise_review.get("transition_confirmation_condition_read") or {}
+    assert (
+        confirmation_read.get("read_version")
+        == "transition_confirmation_condition_read_v1"
+    )
+    assert confirmation_read.get("apply_path") == "readonly_or_zero_behavior"
+    assert confirmation_read.get("facts_only") is True
+    assert confirmation_read.get("early_warning_policy_id") == "raw_or_v1"
+    assert confirmation_read.get("recommended_confirmation_policy_id")
+    assert isinstance(confirmation_read.get("policy_candidate_rows"), list)
+    assert confirmation_read.get("formal_consumers") == []
+    assert confirmation_read.get("ready_for_formal_promotion") is False
+    confirmation_tradeoff = confirmation_read.get("business_tradeoff_read") or {}
+    assert "false_positive_rate_delta_vs_raw" in confirmation_tradeoff
+    assert confirmation_tradeoff.get("keeps_early_warning_as_watchlist_only") is True
+    assert confirmation_tradeoff.get("do_not_reduce_position_from_this_read") is True
+    formal_blocker = confirmation_read.get("formal_blocker_read") or {}
+    assert formal_blocker.get("status") in {"blocked", "evidence_gap"}
+    assert isinstance(formal_blocker.get("active_blockers"), list)
+    assert isinstance(formal_blocker.get("blocker_rows"), list)
+    blocker_ids = {
+        str(item.get("blocker_id") or "")
+        for item in formal_blocker.get("blocker_rows") or []
+        if isinstance(item, dict)
+    }
+    assert {
+        "turn_false_positive_still_high",
+        "turn_capture_would_be_too_low",
+        "low_volatility_low_confidence_boundary",
+        "single_component_noise",
+    } <= blocker_ids
+    assert "turn_false_positive_rate_not_high" in (
+        formal_blocker.get("minimum_business_condition_before_formal") or []
+    )
+    assert "trading_decision_change" in (
+        confirmation_read.get("must_not_read_as") or []
+    )
     policy_ids = {
         str(item.get("policy_id") or "")
         for item in (denoise_review.get("policies") or [])
@@ -920,12 +1027,35 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "probability_top1_capture_read" in missed_turn_summary
     assert "formal_label_capture_read" not in missed_turn_summary
     assert "formal_label_capture_read_compatibility_alias_of" not in missed_turn_summary
+    business_missed = missed_turn_summary.get("business_missed_turn_read") or {}
+    assert "business_question" in business_missed
+    assert "business_cost_read" in business_missed
+    assert "potential_late_reaction_risk" in business_missed
+    assert "rootcause_candidates" in business_missed
+    assert "recommended_business_policy" in business_missed
+    assert "do_not_change_trading_or_position_from_this_read" in (
+        business_missed.get("must_not_do") or []
+    )
     assert isinstance(transition_profile.get("false_positive_summary"), dict)
+    business_fp = (
+        transition_profile.get("false_positive_summary", {}).get("business_false_positive_read")
+        or {}
+    )
+    assert "business_question" in business_fp
+    assert "business_cost_read" in business_fp
+    assert "potential_over_de_risk" in business_fp
+    assert "recommended_business_policy" in business_fp
+    assert "do_not_reduce_position_from_this_read" in (
+        business_fp.get("must_not_do") or []
+    )
     transition_fp_summary = (
         transition_profile.get("false_positive_summary", {}).get("false_positive_profile")
         or {}
     )
     assert "probability_top1_label_distribution" in transition_fp_summary
+    assert "ma_gap_only_rate_mean" in transition_fp_summary
+    assert "rsi_shock_only_rate_mean" in transition_fp_summary
+    assert "no_strong_component_rate_mean" in transition_fp_summary
     assert "market_environment_distribution" not in transition_fp_summary
     assert "market_environment_distribution_compatibility_alias_of" not in transition_fp_summary
     assert isinstance(transition_profile.get("by_index"), list)
@@ -1037,6 +1167,32 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "team_gate_or_position_sizing_signal" in (
         five_axis_acceptance.get("must_not_read_as") or []
     )
+    recent_probability_eval = (
+        out.get("recent_probability_state_no_write_evaluation_review") or {}
+    )
+    assert (
+        recent_probability_eval.get("review_version")
+        == "recent_probability_state_no_write_evaluation_v1"
+    )
+    assert recent_probability_eval.get("apply_path") == "readonly_or_zero_behavior"
+    assert recent_probability_eval.get("facts_only") is True
+    assert recent_probability_eval.get("formal_consumers") == []
+    assert recent_probability_eval.get("ready_for_formal_promotion") is False
+    metric_read = recent_probability_eval.get("metric_read") or {}
+    assert "label_quality_short_run_le_2d_rate_mean" in metric_read
+    assert "turn_capture_rate_mean" in metric_read
+    assert "turn_false_positive_rate_mean" in metric_read
+    assert "confidence_ece_proxy_mean" in metric_read
+    assert isinstance(recent_probability_eval.get("by_index"), list)
+    usefulness = recent_probability_eval.get("usefulness_read") or {}
+    assert usefulness.get("ready_for_training_change") is False
+    assert usefulness.get("ready_for_formal_promotion") is False
+    assert "new_market_state_expression" in (
+        recent_probability_eval.get("must_not_read_as") or []
+    )
+    assert "team_gate_or_position_sizing_signal" in (
+        recent_probability_eval.get("must_not_read_as") or []
+    )
     source_trace_gap = out.get("source_traceability_gap_review") or {}
     assert source_trace_gap.get("review_version") == "source_traceability_gap_review_v1"
     assert source_trace_gap.get("apply_path") == "readonly_or_zero_behavior"
@@ -1101,9 +1257,9 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     probability_read = trace_precheck.get("probability_calibration_read") or {}
     assert probability_read.get("model_change_allowed_now") is False
     assert probability_read.get("threshold_change_allowed_now") is False
-    fallback_policy = trace_precheck.get("fallback_policy_read") or {}
-    assert fallback_policy.get("fallback_counts_as_model_confidence") is False
-    assert "fallback" in str(fallback_policy.get("business_position") or "")
+    non_model_policy = trace_precheck.get("non_model_prediction_source_policy_read") or {}
+    assert non_model_policy.get("non_model_source_counts_as_model_confidence") is False
+    assert "非模型预测来源" in str(non_model_policy.get("business_position") or "")
     assert isinstance(trace_precheck.get("by_index"), list)
     assert "model_parameter_change" in (trace_precheck.get("must_not_read_as") or [])
     assert "team_gate_or_position_sizing_signal" in (
@@ -1131,7 +1287,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     }
     assert {
         "trace_gap",
-        "fallback_reliability",
+        "non_model_prediction_source_reliability",
         "model_probability_flatness",
         "label_pair_boundary_mixture",
         "semantic_proxy_mismatch",
@@ -1142,6 +1298,27 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert isinstance(
         flatness_calibration.get("flat_probability_top1_semantic_proxy_pair_consensus"),
         list,
+    )
+    transition_probability_boundary = (
+        flatness_calibration.get("transition_false_positive_probability_boundary_read")
+        or {}
+    )
+    assert transition_probability_boundary.get("apply_path") == "readonly_or_zero_behavior"
+    assert transition_probability_boundary.get("facts_only") is True
+    assert transition_probability_boundary.get("status") in {
+        "probability_boundary_likely_rootcause",
+        "transition_boundary_not_explained_by_probability_flatness",
+        "no_transition_boundary_routing",
+    }
+    assert "transition_boundary_read" in transition_probability_boundary
+    assert "probability_shape_read" in transition_probability_boundary
+    assert transition_probability_boundary.get("formal_consumers") == []
+    assert transition_probability_boundary.get("ready_for_formal_promotion") is False
+    assert "model_parameter_change" in (
+        transition_probability_boundary.get("must_not_read_as") or []
+    )
+    assert "trading_decision_change" in (
+        transition_probability_boundary.get("must_not_read_as") or []
     )
     assert "flat_probability_top1_semantic_proxy_pair_consensus" in flatness_calibration
     assert "flat_probability_market_env_semantic_proxy_pair_consensus" not in flatness_calibration
@@ -1315,6 +1492,23 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         for row in medium_design.get("axis_assignment_rows") or []
         if isinstance(row, dict)
     }
+    bounded_rows = medium_design.get("bounded_axis_candidate_read_rows") or []
+    assert {
+        "medium_volatility_boundary_readonly",
+        "flat_low_confidence_boundary_readonly",
+        "semantic_trend_boundary_readonly",
+    } <= {row.get("candidate_id") for row in bounded_rows if isinstance(row, dict)}
+    assert {
+        "volatility_axis",
+        "confidence_stability_axis",
+        "trend_axis",
+    } <= {row.get("axis_id") for row in bounded_rows if isinstance(row, dict)}
+    assert all((row.get("formal_consumers") or []) == [] for row in bounded_rows)
+    assert all(row.get("ready_for_formal_promotion") is False for row in bounded_rows)
+    assert all(
+        isinstance(row.get("next_no_write_validation_metrics"), list)
+        for row in bounded_rows
+    )
     design_read = medium_design.get("design_read") or {}
     assert design_read.get("formal_ready") is False
     auxiliary = medium_design.get("auxiliary_crosscheck_read") or {}
@@ -1348,12 +1542,138 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert exclusion_review.get("ready_for_formal_promotion") is False
     exclusion_scope = exclusion_review.get("candidate_scope") or {}
     assert "exclude_from_resampling_sample_count" in exclusion_scope
+    business_summary = exclusion_review.get("business_decision_summary") or {}
+    assert business_summary.get("recommended_policy") == (
+        "split_or_exclude_before_any_future_weighting"
+    )
+    assert business_summary.get("primary_do_not_repeat") == "boundary_resampling_proxy"
+    assert (
+        "medium_volatility_semantic_mismatch_low_confidence_boundary"
+        in (business_summary.get("exclude_from_resampling_rule_ids") or [])
+    )
+    assert (
+        "downward_trend_probability_boundary"
+        in (business_summary.get("split_before_weighting_rule_ids") or [])
+    )
+    assert (
+        business_summary.get("blocked_from_shadow_spec_reason")
+        in {"missing_full_model_flat_ece_top2_turn_validation", "no_boundary_rows"}
+    )
+    assert business_summary.get("formal_consumers") == []
+    assert business_summary.get("ready_for_shadow_spec") is False
+    assert business_summary.get("ready_for_training_run") is False
+    assert business_summary.get("ready_for_formal_promotion") is False
     decision_rows = exclusion_review.get("decision_rows") or []
     assert {
         "medium_volatility_semantic_mismatch_low_confidence_boundary",
         "downward_trend_probability_boundary",
         "neutral_transition_watch_boundary",
     } <= {row.get("rule_id") for row in decision_rows if isinstance(row, dict)}
+    before_after_design_rows = (
+        exclusion_review.get("validation_only_before_after_design_rows") or []
+    )
+    assert {
+        "exclude_medium_low_confidence_boundary_from_resampling",
+        "split_downward_trend_boundary_before_weighting",
+    } <= {
+        row.get("candidate_id")
+        for row in before_after_design_rows
+        if isinstance(row, dict)
+    }
+    assert all(
+        (row.get("formal_consumers") or []) == []
+        for row in before_after_design_rows
+        if isinstance(row, dict)
+    )
+    assert all(
+        row.get("ready_for_shadow_spec") is False
+        for row in before_after_design_rows
+        if isinstance(row, dict)
+    )
+    assert all(
+        row.get("ready_for_formal_promotion") is False
+        for row in before_after_design_rows
+        if isinstance(row, dict)
+    )
+    exclusion_readout = (
+        exclusion_review.get("validation_only_exclusion_candidate_readout") or {}
+    )
+    assert (
+        exclusion_readout.get("candidate_id")
+        == "exclude_medium_low_confidence_boundary_from_resampling"
+    )
+    assert exclusion_readout.get("apply_path") == "readonly_or_zero_behavior"
+    assert exclusion_readout.get("facts_only") is True
+    assert exclusion_readout.get("classification_uses_future_data") is False
+    assert exclusion_readout.get("future_fields_usage") == "validation_only"
+    assert exclusion_readout.get("formal_consumers") == []
+    assert exclusion_readout.get("ready_for_shadow_spec") is False
+    assert exclusion_readout.get("ready_for_formal_promotion") is False
+    readout_summary = exclusion_readout.get("readout_summary") or {}
+    assert readout_summary.get("flat_rate_ece_available") is False
+    assert readout_summary.get("ready_for_shadow_spec") is False
+    metric_delta_rows = exclusion_readout.get("metric_delta_rows") or []
+    assert {
+        "medium_volatility_boundary_share",
+        "semantic_mismatch_rate",
+        "low_confidence_rate",
+        "top2_margin_mean",
+        "short_state_run_rate",
+        "turn_overlap_rate",
+    } <= {row.get("metric_id") for row in metric_delta_rows if isinstance(row, dict)}
+    assert "training_sample_filter" in (
+        exclusion_readout.get("must_not_read_as") or []
+    )
+    full_model_compare = (
+        exclusion_review.get("full_model_no_write_comparison_read") or {}
+    )
+    assert full_model_compare.get("status") in {
+        "blocked_until_candidate_no_write_metrics_exist",
+        "no_boundary_rows",
+    }
+    assert full_model_compare.get("apply_path") == "readonly_or_zero_behavior"
+    assert full_model_compare.get("facts_only") is True
+    current_metric_read = full_model_compare.get("current_formal_metric_read") or {}
+    assert {
+        "probability_flat_distribution_rate_mean",
+        "confidence_ece_proxy_mean",
+        "probability_top2_margin_mean",
+        "turn_capture_rate_mean",
+    } <= set(current_metric_read)
+    assert full_model_compare.get("candidate_metric_read") == {}
+    assert full_model_compare.get("candidate_metric_source") is None
+    assert full_model_compare.get("ready_for_shadow_spec") is False
+    assert full_model_compare.get("ready_for_training_run") is False
+    assert full_model_compare.get("ready_for_formal_promotion") is False
+    assert "candidate_no_write_daily_facts_or_pointer" in (
+        full_model_compare.get("missing_evidence") or []
+    )
+    shadow_entry_gate = exclusion_review.get("shadow_spec_entry_gate_read") or {}
+    assert shadow_entry_gate.get("status") in {
+        "blocked_by_missing_full_model_flat_ece_validation",
+        "no_data",
+    }
+    assert shadow_entry_gate.get("apply_path") == "readonly_or_zero_behavior"
+    assert shadow_entry_gate.get("facts_only") is True
+    assert isinstance(shadow_entry_gate.get("local_boundary_evidence_ready"), bool)
+    assert shadow_entry_gate.get("full_model_validation_ready") is False
+    assert shadow_entry_gate.get("ready_for_shadow_spec") is False
+    assert shadow_entry_gate.get("ready_for_training_run") is False
+    assert shadow_entry_gate.get("ready_for_formal_promotion") is False
+    assert shadow_entry_gate.get("formal_consumers") == []
+    required_metrics = set(shadow_entry_gate.get("required_full_model_metrics") or [])
+    assert {
+        "probability_flat_distribution_rate_mean",
+        "confidence_ece_proxy_mean",
+        "probability_top2_margin_mean",
+        "turn_capture_rate_mean",
+    } <= required_metrics
+    assert "training_sample_filter" in (
+        shadow_entry_gate.get("must_not_read_as") or []
+    )
+    assert "team_gate_or_position_sizing_signal" in (
+        shadow_entry_gate.get("must_not_read_as") or []
+    )
     negative = exclusion_review.get("failed_shadow_negative_control") or {}
     assert negative.get("failed_candidate") == "probability_flatness_penalty_v1"
     design_read = exclusion_review.get("design_read") or {}
@@ -1411,7 +1731,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         governance.get("version_tracking_required_before_any_training") or []
     )
     problem = model_label_design.get("current_problem_statement") or {}
-    assert problem.get("fallback_is_rootcause") is False
+    assert problem.get("non_model_prediction_source_is_rootcause") is False
     assert problem.get("trace_missing_is_rootcause") is False
     candidate_design = model_label_design.get("candidate_design") or {}
     assert candidate_design.get("training_change_allowed_now") is False
@@ -1437,6 +1757,25 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert repair_scope.get("training_run_allowed_now") is False
     assert repair_scope.get("legacy_label_change_allowed_now") is False
     assert repair_scope.get("feature_profile_change_allowed_now") is False
+    transition_alignment = (
+        small_repair.get("transition_false_positive_target_alignment_read") or {}
+    )
+    assert transition_alignment.get("apply_path") == "readonly_or_zero_behavior"
+    assert transition_alignment.get("facts_only") is True
+    assert transition_alignment.get("status") in {
+        "aligned_with_probability_boundary_rootcause",
+        "waiting_for_transition_probability_boundary_evidence",
+    }
+    assert isinstance(transition_alignment.get("target_alignment_rows"), list)
+    assert transition_alignment.get("formal_consumers") == []
+    assert transition_alignment.get("ready_for_training_run") is False
+    assert transition_alignment.get("ready_for_formal_promotion") is False
+    assert "model_training_run" in (
+        transition_alignment.get("must_not_read_as") or []
+    )
+    assert "trading_decision_change" in (
+        transition_alignment.get("must_not_read_as") or []
+    )
     acceptance_policy = small_repair.get("acceptance_policy") or {}
     assert acceptance_policy.get("policy_version") == "small_repair_tradeoff_policy_v1_readonly"
     primary_objective = acceptance_policy.get("primary_objective") or {}
@@ -1567,8 +1906,26 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     }
     assert preflight_checks.get("soft_threshold_policy_defined") is True
     assert preflight_checks.get("failed_shadow_negative_control_locked") is True
+    assert isinstance(
+        preflight_checks.get("transition_false_positive_rootcause_aligned"),
+        bool,
+    )
     assert preflight_checks.get("training_still_blocked") is True
     assert preflight_checks.get("candidate_implementation_ready") is True
+    transition_alignment_check = preflight.get("transition_rootcause_alignment_check") or {}
+    assert transition_alignment_check.get("status") in {
+        "aligned",
+        "not_aligned_or_missing",
+    }
+    assert isinstance(
+        transition_alignment_check.get("candidate_targets_cover_rootcause"),
+        bool,
+    )
+    assert transition_alignment_check.get("formal_consumers") == []
+    assert transition_alignment_check.get("ready_for_training_run") is False
+    assert "model_training_run" in (
+        transition_alignment_check.get("must_not_read_as") or []
+    )
     candidate_impl = preflight.get("candidate_implementation_readiness") or {}
     assert candidate_impl.get("candidate_implementation_ready") is True
     assert candidate_impl.get("candidate_objective") == "probability_flatness_penalty_v1"
@@ -2159,7 +2516,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "probability_top1_label_distribution" in low_vol_tdn_profile
     assert "market_environment_distribution" not in low_vol_tdn_profile
     assert "market_environment_distribution_compatibility_alias_of" not in low_vol_tdn_profile
-    assert isinstance(low_vol_tdn.get("fallback_policy_read"), dict)
+    assert isinstance(low_vol_tdn.get("non_model_prediction_source_policy_read"), dict)
     assert "team_gate_or_position_sizing_signal" in (
         low_vol_tdn.get("must_not_read_as") or []
     )
@@ -2271,7 +2628,73 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     )
     assert "component_counts_within_boundary" in low_vol_boundary_consensus
     assert isinstance(low_vol_boundary_consensus.get("by_index"), list)
+    axis_routing_consensus = low_vol_boundary_consensus.get("axis_routing_read") or {}
+    assert axis_routing_consensus.get("apply_path") == "readonly_or_zero_behavior"
+    assert axis_routing_consensus.get("facts_only") is True
+    assert axis_routing_consensus.get("recommended_owner_axis") in {
+        "confidence_stability_axis",
+        "volatility_axis",
+        "trend_axis",
+        "transition_axis",
+    }
+    assert isinstance(axis_routing_consensus.get("candidate_axis_rows"), list)
+    assert axis_routing_consensus.get("formal_consumers") == []
+    assert axis_routing_consensus.get("ready_for_formal_promotion") is False
+    assert "team_gate_or_position_sizing_signal" in (
+        axis_routing_consensus.get("must_not_read_as") or []
+    )
     assert "rl_observation_change" in (low_vol_boundary_consensus.get("must_not_read_as") or [])
+    confirmation_consensus = (
+        transition_denoise_consensus.get("transition_confirmation_condition_read")
+        or {}
+    )
+    assert (
+        confirmation_consensus.get("read_version")
+        == "transition_confirmation_condition_multi_index_read_v1"
+    )
+    assert confirmation_consensus.get("apply_path") == "readonly_or_zero_behavior"
+    assert confirmation_consensus.get("facts_only") is True
+    assert confirmation_consensus.get("early_warning_policy_id") == "raw_or_v1"
+    assert confirmation_consensus.get("recommended_confirmation_policy_id")
+    assert isinstance(confirmation_consensus.get("policy_candidate_rows"), list)
+    assert confirmation_consensus.get("formal_consumers") == []
+    assert confirmation_consensus.get("ready_for_formal_promotion") is False
+    confirmation_consensus_tradeoff = (
+        confirmation_consensus.get("business_tradeoff_read") or {}
+    )
+    assert "false_positive_rate_delta_vs_raw" in confirmation_consensus_tradeoff
+    assert (
+        confirmation_consensus_tradeoff.get("keeps_early_warning_as_watchlist_only")
+        is True
+    )
+    assert (
+        confirmation_consensus_tradeoff.get("do_not_reduce_position_from_this_read")
+        is True
+    )
+    formal_blocker_consensus = (
+        confirmation_consensus.get("formal_blocker_read") or {}
+    )
+    assert formal_blocker_consensus.get("status") in {"blocked", "evidence_gap"}
+    assert isinstance(formal_blocker_consensus.get("active_blockers"), list)
+    assert isinstance(formal_blocker_consensus.get("blocker_rows"), list)
+    blocker_consensus_ids = {
+        str(item.get("blocker_id") or "")
+        for item in formal_blocker_consensus.get("blocker_rows") or []
+        if isinstance(item, dict)
+    }
+    assert {
+        "turn_false_positive_still_high",
+        "turn_capture_would_be_too_low",
+        "low_volatility_low_confidence_boundary",
+        "single_component_noise",
+    } <= blocker_consensus_ids
+    assert "turn_capture_rate_not_lost" in (
+        formal_blocker_consensus.get("minimum_business_condition_before_formal")
+        or []
+    )
+    assert "team_gate_or_position_sizing_signal" in (
+        confirmation_consensus.get("must_not_read_as") or []
+    )
     assert "rl_observation_change" in (transition_denoise_consensus.get("must_not_read_as") or [])
     assert isinstance(transition_consensus.get("by_index"), list)
     assert "rl_observation_change" in (transition_consensus.get("must_not_read_as") or [])
@@ -3097,8 +3520,8 @@ def test_low_volatility_trend_down_neutral_boundary_review_profiles_flat_pairs()
     family_rows = review.get("boundary_rows") or []
     family_ids = {str(row.get("boundary_family") or "") for row in family_rows}
     assert "low_volatility_vs_trend_down" in family_ids
-    fallback_read = review.get("fallback_policy_read") or {}
-    assert "fallback" in str(fallback_read.get("business_position") or "")
+    non_model_read = review.get("non_model_prediction_source_policy_read") or {}
+    assert "非模型预测来源" in str(non_model_read.get("business_position") or "")
     assert "rl_observation_change" in (review.get("must_not_read_as") or [])
 
 

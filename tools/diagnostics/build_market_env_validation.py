@@ -592,6 +592,18 @@ def _short(payload: dict[str, Any]) -> dict[str, Any]:
         "market_env_four_axis_boundary_candidate_review": payload.get(
             "market_env_four_axis_boundary_candidate_review"
         ),
+        "market_env_boundary_exclusion_or_split_summary": (
+            (
+                payload.get("market_env_four_axis_boundary_candidate_review") or {}
+            ).get("boundary_exclusion_or_split_review")
+            or {}
+        ).get("business_decision_summary"),
+        "market_env_boundary_full_model_no_write_comparison_read": (
+            (
+                payload.get("market_env_four_axis_boundary_candidate_review") or {}
+            ).get("boundary_exclusion_or_split_review")
+            or {}
+        ).get("full_model_no_write_comparison_read"),
         "market_env_model_label_repair_design_review": payload.get(
             "market_env_model_label_repair_design_review"
         ),

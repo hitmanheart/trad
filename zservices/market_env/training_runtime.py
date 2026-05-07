@@ -1176,13 +1176,29 @@ def build_market_env_shadow_validation_report(
         "low_confidence_rate_mean",
         "calibrated_low_confidence_rate_mean",
         "confidence_ece_proxy_mean",
+        "probability_top2_margin_mean",
+        "probability_flat_distribution_rate_mean",
     ]
     formal_summary = formal_report.get("summary") if isinstance(formal_report.get("summary"), dict) else {}
     shadow_summary = shadow_report.get("summary") if isinstance(shadow_report.get("summary"), dict) else {}
+    formal_confidence = (
+        formal_report.get("confidence_system_review")
+        if isinstance(formal_report.get("confidence_system_review"), dict)
+        else {}
+    )
+    shadow_confidence = (
+        shadow_report.get("confidence_system_review")
+        if isinstance(shadow_report.get("confidence_system_review"), dict)
+        else {}
+    )
     metric_rows: list[dict[str, Any]] = []
     for metric_id in metric_ids:
-        formal_value = _coerce_optional_float(formal_summary.get(metric_id))
-        shadow_value = _coerce_optional_float(shadow_summary.get(metric_id))
+        formal_value = _coerce_optional_float(
+            formal_summary.get(metric_id, formal_confidence.get(metric_id))
+        )
+        shadow_value = _coerce_optional_float(
+            shadow_summary.get(metric_id, shadow_confidence.get(metric_id))
+        )
         metric_rows.append(
             {
                 "metric_id": metric_id,
@@ -1227,8 +1243,12 @@ def build_market_env_shadow_validation_report(
             metric_rows=metric_rows,
             confidence_split_diagnosis=confidence_split_diagnosis,
         ),
-        "formal_summary_subset": {key: formal_summary.get(key) for key in metric_ids},
-        "shadow_summary_subset": {key: shadow_summary.get(key) for key in metric_ids},
+        "formal_summary_subset": {
+            key: formal_summary.get(key, formal_confidence.get(key)) for key in metric_ids
+        },
+        "shadow_summary_subset": {
+            key: shadow_summary.get(key, shadow_confidence.get(key)) for key in metric_ids
+        },
         "ready_for_formal_promotion": False,
         "recommended_next_step": "人工检查 metric_rows；若趋势、波动、转折、置信稳定没有明显恶化，再设计更完整 shadow validation。",
         "must_not_read_as": [
@@ -1268,6 +1288,7 @@ def _directional_metric_result(metric_id: str, delta: float | None) -> str:
         "low_confidence_rate_mean",
         "calibrated_low_confidence_rate_mean",
         "confidence_ece_proxy_mean",
+        "probability_flat_distribution_rate_mean",
     }
     if metric_id in lower_is_better:
         return "improved" if float(delta) < 0 else "worse"

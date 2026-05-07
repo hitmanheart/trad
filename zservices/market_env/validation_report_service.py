@@ -3867,6 +3867,155 @@ def _days_since_latest(dates: list[pd.Timestamp], latest: pd.Timestamp) -> int |
     return int((latest - max(past)).days)
 
 
+def _probability_distribution_column(frame: pd.DataFrame) -> str | None:
+    for column in (
+        "market_env_probability_distribution_json",
+        "market_env_probability_distribution",
+        "probability_distribution",
+    ):
+        if column in frame.columns:
+            return column
+    return None
+
+
+def _probability_distribution_summary(distribution: dict[str, float] | None) -> dict[str, Any]:
+    if not distribution:
+        return {
+            "probability_distribution": {},
+            "probability_top1_label": "probability_distribution_missing",
+            "probability_top1_probability": None,
+            "probability_top2_margin": None,
+        }
+    normalized: dict[str, float] = {}
+    for label, value in distribution.items():
+        normalized_label = _normalize_env_label(label)
+        normalized[normalized_label] = float(normalized.get(normalized_label, 0.0) + float(value))
+    ranked = sorted(normalized.items(), key=lambda item: (-float(item[1]), str(item[0])))
+    top1_label, top1_probability = ranked[0]
+    top2_probability = ranked[1][1] if len(ranked) > 1 else 0.0
+    return {
+        "probability_distribution": {label: float(value) for label, value in ranked},
+        "probability_top1_label": str(top1_label),
+        "probability_top1_probability": float(top1_probability),
+        "probability_top2_margin": float(top1_probability - top2_probability),
+    }
+
+
+def _mean_probability_distribution(frame: pd.DataFrame) -> dict[str, float] | None:
+    column = _probability_distribution_column(frame)
+    if column is None or frame.empty:
+        return None
+    sums: dict[str, float] = {}
+    count = 0
+    for value in frame[column].tolist():
+        distribution = _parse_probability_distribution_for_label(value)
+        if not distribution:
+            continue
+        count += 1
+        for label, probability in distribution.items():
+            normalized_label = _normalize_env_label(label)
+            sums[normalized_label] = float(sums.get(normalized_label, 0.0) + float(probability))
+    if count <= 0:
+        return None
+    return {label: float(value / count) for label, value in sums.items()}
+
+
+def _build_recent_probability_state_read(
+    merged: pd.DataFrame,
+    *,
+    labels: pd.Series,
+    guard_mask: pd.Series,
+    guard_summary: dict[str, Any],
+    latest_confidence: float | None,
+    config: ValidationConfig,
+) -> dict[str, Any]:
+    latest_frame = merged.tail(1)
+    recent_3 = merged.tail(3)
+    recent_20 = merged.tail(20)
+    recent_60 = merged.tail(60)
+    latest_summary = _probability_distribution_summary(_mean_probability_distribution(latest_frame))
+    recent_3_summary = _probability_distribution_summary(_mean_probability_distribution(recent_3))
+    recent_20_summary = _probability_distribution_summary(_mean_probability_distribution(recent_20))
+    recent_60_summary = _probability_distribution_summary(_mean_probability_distribution(recent_60))
+    recent_20_labels = labels.tail(20)
+    recent_3_guard = guard_mask.tail(3)
+    recent_3_guard_rate = float(recent_3_guard.mean()) if len(recent_3_guard) else None
+    latest_turn_risk = bool(guard_mask.iloc[-1]) if len(guard_mask) else False
+    recent_3_turn_risk = bool(recent_3_guard.any()) if len(recent_3_guard) else False
+    latest_top1 = str(latest_summary.get("probability_top1_label") or "")
+    recent_20_top1_share = (
+        float(recent_20_labels.eq(latest_top1).mean())
+        if len(recent_20_labels) and latest_top1
+        else None
+    )
+    state_persistence_read = (
+        "recent_state_persistent"
+        if recent_20_top1_share is not None and recent_20_top1_share >= 0.60
+        else "recent_state_mixed_or_transitioning"
+    )
+    confidence_read = (
+        "reasonable_uncertainty_possible"
+        if latest_confidence is not None and latest_confidence < float(config.low_confidence_threshold)
+        and (recent_3_turn_risk or state_persistence_read == "recent_state_mixed_or_transitioning")
+        else "confidence_needs_probability_calibration_review"
+        if latest_confidence is not None and latest_confidence < float(config.low_confidence_threshold)
+        else "confidence_not_low"
+    )
+    return {
+        "status": "candidate_observing",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "canonical_market_state_expression": "probability_distribution",
+        "does_not_create_second_market_state_expression": True,
+        "source_columns": {
+            "probability_distribution": _probability_distribution_column(merged),
+            "probability_top1_label": "probability_distribution_top1_derived",
+        },
+        "latest_probability_read": latest_summary,
+        "trailing_3d_probability_read": recent_3_summary,
+        "trailing_20d_probability_read": recent_20_summary,
+        "trailing_60d_probability_read": recent_60_summary,
+        "state_persistence_read": {
+            "probability_top1_label_run_length_days": _current_run_length(labels),
+            "latest_top1_share_in_trailing_20d": recent_20_top1_share,
+            "read": state_persistence_read,
+        },
+        "turn_risk_1_3d_read": {
+            "latest_turn_risk_active": latest_turn_risk,
+            "trailing_3d_turn_risk_active": recent_3_turn_risk,
+            "trailing_3d_turn_context_guard_rate": recent_3_guard_rate,
+            "guard_components_all_history": guard_summary,
+        },
+        "uncertainty_read": {
+            "latest_market_env_confidence": latest_confidence,
+            "low_confidence_threshold": float(config.low_confidence_threshold),
+            "read": confidence_read,
+            "human_read": (
+                "低置信若发生在近期状态混合或 1-3 日转折风险附近，可能是合理不确定；"
+                "若近期状态很稳定但仍低置信，才优先查概率校准或边界混淆。"
+            ),
+        },
+        "validation_metrics_to_watch": [
+            "label_quality_short_run_le_2d_rate_mean",
+            "turn_capture_rate_mean",
+            "turn_false_positive_rate_mean",
+            "confidence_ece_proxy_mean",
+        ],
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "new_market_state_expression",
+            "training_sample_filter",
+            "market_env_training_target_change",
+            "rl_observation_change",
+            "reward_or_action_label_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
 def _build_market_state_axis_window_stability(merged: pd.DataFrame, config: ValidationConfig) -> dict[str, Any]:
     windows: list[dict[str, Any]] = []
     total = int(len(merged))
@@ -4060,6 +4209,161 @@ def _build_transition_axis_weak_label_review(
     raw_false_positive = _safe_float(raw_policy.get("turn_false_positive_rate"))
     recommended_false_positive = _safe_float(recommended_policy.get("turn_false_positive_rate"))
 
+    def _build_confirmation_condition_read(
+        *,
+        rows: list[dict[str, Any]],
+        raw_row: dict[str, Any],
+        recommended_row: dict[str, Any],
+        false_positive_profile: dict[str, Any],
+        low_vol_boundary_review: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not rows:
+            return {
+                "status": "no_policy_data",
+                "apply_path": "readonly_or_zero_behavior",
+                "facts_only": True,
+                "read_version": "transition_confirmation_condition_read_v1",
+                "formal_consumers": [],
+                "ready_for_formal_promotion": False,
+                "must_not_read_as": [
+                    "market_env_training_target_change",
+                    "rl_observation_change",
+                    "reward_or_action_label_change",
+                    "trading_decision_change",
+                    "team_gate_or_position_sizing_signal",
+                ],
+            }
+        strict_row = next(
+            (
+                row
+                for row in rows
+                if row.get("policy_id")
+                in {"strict_3_components", "trend_cross_or_quorum_3_v1"}
+            ),
+            {},
+        )
+        recommended_capture = _safe_float(recommended_row.get("turn_capture_rate"))
+        recommended_fp = _safe_float(recommended_row.get("turn_false_positive_rate"))
+        raw_fp = _safe_float(raw_row.get("turn_false_positive_rate"))
+        status = "confirmation_candidate_observing"
+        if recommended_capture is not None and recommended_capture < 0.8:
+            status = "blocked_by_turn_capture_loss"
+        elif recommended_fp is not None and recommended_fp > 0.6:
+            status = "needs_stronger_confirmation_but_not_formal"
+        fp_delta = (
+            float(recommended_fp - raw_fp)
+            if recommended_fp is not None and raw_fp is not None
+            else None
+        )
+        low_vol_boundary_share = _safe_float(
+            low_vol_boundary_review.get("low_volatility_low_confidence_medium_share")
+        )
+        no_strong_rate = _safe_float(false_positive_profile.get("no_strong_component_rate"))
+        ma_gap_only_rate = _safe_float(false_positive_profile.get("ma_gap_only_rate"))
+        rsi_only_rate = _safe_float(false_positive_profile.get("rsi_shock_only_rate"))
+        blocker_rows = [
+            {
+                "blocker_id": "turn_false_positive_still_high",
+                "active": recommended_fp is not None and recommended_fp > 0.6,
+                "value": recommended_fp,
+                "business_cost": "误报仍高，真实交易里容易过早降仓或频繁切换观察重点。",
+            },
+            {
+                "blocker_id": "turn_capture_would_be_too_low",
+                "active": recommended_capture is not None and recommended_capture < 0.8,
+                "value": recommended_capture,
+                "business_cost": "确认条件太严会漏掉 1-3 天新变盘，容易在市场转向后反应慢。",
+            },
+            {
+                "blocker_id": "low_volatility_low_confidence_boundary",
+                "active": low_vol_boundary_share is not None and low_vol_boundary_share >= 0.15,
+                "value": low_vol_boundary_share,
+                "business_cost": "误报可能来自低波低置信边界，而不是转折事实本身。",
+            },
+            {
+                "blocker_id": "single_component_noise",
+                "active": any(
+                    value is not None and value >= 0.30
+                    for value in (no_strong_rate, ma_gap_only_rate, rsi_only_rate)
+                ),
+                "value": {
+                    "no_strong_component_rate": no_strong_rate,
+                    "ma_gap_only_rate": ma_gap_only_rate,
+                    "rsi_shock_only_rate": rsi_only_rate,
+                },
+                "business_cost": "单个技术现象独立报警时容易把普通波动误读成变盘。",
+            },
+        ]
+        active_blockers = [
+            str(row.get("blocker_id") or "")
+            for row in blocker_rows
+            if bool(row.get("active"))
+        ]
+        return {
+            "status": status,
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "read_version": "transition_confirmation_condition_read_v1",
+            "business_question": "减少无效变盘报警时，是否还能保留 1-3 天提前发现转折的能力。",
+            "early_warning_policy_id": raw_row.get("policy_id") or "raw_or_v1",
+            "recommended_confirmation_policy_id": recommended_row.get("policy_id"),
+            "strict_confirmation_policy_id": strict_row.get("policy_id"),
+            "policy_candidate_rows": [
+                {
+                    "policy_id": row.get("policy_id"),
+                    "transition_risk_rate": row.get("transition_risk_rate"),
+                    "turn_capture_rate": row.get("turn_capture_rate"),
+                    "turn_false_positive_rate": row.get("turn_false_positive_rate"),
+                    "missed_count": row.get("missed_count"),
+                    "false_positive_count": row.get("false_positive_count"),
+                    "business_role": (
+                        "early_warning_watchlist_only"
+                        if row.get("policy_id") == "raw_or_v1"
+                        else "stricter_confirmation_reference"
+                        if row.get("policy_id") in {"strict_3_components", "trend_cross_or_quorum_3_v1"}
+                        else "confirmation_candidate_readonly"
+                    ),
+                }
+                for row in rows
+            ],
+            "business_tradeoff_read": {
+                "false_positive_rate_delta_vs_raw": fp_delta,
+                "keeps_early_warning_as_watchlist_only": True,
+                "confirmation_can_reduce_noise": fp_delta is not None and fp_delta < 0.0,
+                "confirmation_may_miss_turns": recommended_capture is not None and recommended_capture < 0.8,
+                "do_not_reduce_position_from_this_read": True,
+            },
+            "formal_blocker_read": {
+                "status": "blocked" if active_blockers else "evidence_gap",
+                "active_blockers": active_blockers,
+                "blocker_rows": blocker_rows,
+                "minimum_business_condition_before_formal": [
+                    "turn_false_positive_rate_not_high",
+                    "turn_capture_rate_not_lost",
+                    "low_volatility_low_confidence_boundary_not_main_driver",
+                    "single_component_noise_not_main_driver",
+                ],
+                "human_read": (
+                    "能保留早预警不等于能正式接线；正式化至少要证明误报不会诱导过早降仓，"
+                    "且不会为了降噪漏掉真实变盘。"
+                ),
+            },
+            "recommended_next_step": (
+                "repair_confirmation_condition_before_any_trade_connection"
+                if status != "confirmation_candidate_observing"
+                else "keep_no_write_confirmation_review"
+            ),
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+            "must_not_read_as": [
+                "market_env_training_target_change",
+                "rl_observation_change",
+                "reward_or_action_label_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+            ],
+        }
+
     def _near_actual_turn_mask() -> pd.Series:
         near_mask = pd.Series(False, index=frame.index, dtype="bool")
         if not actual_turn_dates:
@@ -4181,6 +4485,71 @@ def _build_transition_axis_weak_label_review(
     def _build_low_volatility_low_confidence_boundary_review(policy_id: str, mask: pd.Series) -> dict[str, Any]:
         false_positive_mask = mask & ~near_actual_turn
         fp_count = int(false_positive_mask.sum())
+        def _axis_routing_read(
+            *,
+            sample_count: int,
+            boundary_share_value: float | None,
+            low_confidence_share_value: float | None,
+            medium_volatility_share_value: float | None,
+            semantic_mismatch_share_value: float | None,
+        ) -> dict[str, Any]:
+            route_scores = {
+                "confidence_stability_axis": float(low_confidence_share_value or 0.0),
+                "volatility_axis": float(medium_volatility_share_value or 0.0),
+                "trend_axis": float(semantic_mismatch_share_value or 0.0),
+                "transition_axis": 1.0 - float(boundary_share_value or 0.0),
+            }
+            recommended_axis = max(route_scores.items(), key=lambda item: (float(item[1]), item[0]))[0]
+            if sample_count <= 0:
+                recommended_axis = "transition_axis"
+            elif boundary_share_value is None or boundary_share_value < 0.15:
+                recommended_axis = "transition_axis"
+            return {
+                "status": "routing_observed" if sample_count > 0 else "no_false_positive_samples",
+                "apply_path": "readonly_or_zero_behavior",
+                "facts_only": True,
+                "recommended_owner_axis": recommended_axis,
+                "candidate_axis_rows": [
+                    {
+                        "axis_id": "confidence_stability_axis",
+                        "evidence_value": low_confidence_share_value,
+                        "business_read": "低置信占比高时，误报更像模型看不清，不应当作确定变盘。",
+                    },
+                    {
+                        "axis_id": "volatility_axis",
+                        "evidence_value": medium_volatility_share_value,
+                        "business_read": "medium 波动集中时，误报更像波动边界不清，不应只提高转折阈值。",
+                    },
+                    {
+                        "axis_id": "trend_axis",
+                        "evidence_value": semantic_mismatch_share_value,
+                        "business_read": "语义错配集中时，误报可能来自趋势语义边界混淆。",
+                    },
+                    {
+                        "axis_id": "transition_axis",
+                        "evidence_value": 1.0 - float(boundary_share_value or 0.0),
+                        "business_read": "边界样本不集中时，才优先继续修转折确认条件。",
+                    },
+                ],
+                "recommended_no_write_action": (
+                    "route_to_confidence_probability_boundary_review"
+                    if recommended_axis == "confidence_stability_axis"
+                    else "route_to_volatility_boundary_review"
+                    if recommended_axis == "volatility_axis"
+                    else "route_to_trend_semantic_boundary_review"
+                    if recommended_axis == "trend_axis"
+                    else "keep_transition_confirmation_condition_review"
+                ),
+                "formal_consumers": [],
+                "ready_for_formal_promotion": False,
+                "must_not_read_as": [
+                    "market_env_training_target_change",
+                    "rl_observation_change",
+                    "reward_or_action_label_change",
+                    "trading_decision_change",
+                    "team_gate_or_position_sizing_signal",
+                ],
+            }
         if fp_count <= 0:
             return {
                 "status": "no_false_positive_samples",
@@ -4204,6 +4573,13 @@ def _build_transition_axis_weak_label_review(
                 "probability_top1_label_distribution_within_boundary": {},
                 "component_counts_within_boundary": {},
                 "component_combination_distribution_within_boundary": {},
+                "axis_routing_read": _axis_routing_read(
+                    sample_count=0,
+                    boundary_share_value=None,
+                    low_confidence_share_value=None,
+                    medium_volatility_share_value=None,
+                    semantic_mismatch_share_value=None,
+                ),
                 "recommended_next_step": "keep_transition_axis_readonly_radar",
                 "must_not_read_as": [
                     "market_env_training_target_change",
@@ -4241,6 +4617,10 @@ def _build_transition_axis_weak_label_review(
             status = "boundary_likely_major_driver"
         elif boundary_share is not None and boundary_share >= 0.15:
             status = "boundary_material_driver"
+        low_volatility_share = float((false_positive_mask & low_volatility_mask).sum() / fp_count)
+        low_confidence_share = float((false_positive_mask & low_confidence).sum() / fp_count)
+        medium_volatility_share = float((false_positive_mask & medium_volatility_mask).sum() / fp_count)
+        semantic_mismatch_share = float((false_positive_mask & semantic_mismatch_mask).sum() / fp_count)
         return {
             "status": status,
             "apply_path": "readonly_or_zero_behavior",
@@ -4250,13 +4630,13 @@ def _build_transition_axis_weak_label_review(
             "false_positive_scope": "predicted_transition_outside_actual_turn_tolerance_window",
             "sample_count": fp_count,
             "low_volatility_count": int((false_positive_mask & low_volatility_mask).sum()),
-            "low_volatility_share": float((false_positive_mask & low_volatility_mask).sum() / fp_count),
+            "low_volatility_share": low_volatility_share,
             "low_confidence_count": int((false_positive_mask & low_confidence).sum()),
-            "low_confidence_share": float((false_positive_mask & low_confidence).sum() / fp_count),
+            "low_confidence_share": low_confidence_share,
             "medium_volatility_count": int((false_positive_mask & medium_volatility_mask).sum()),
-            "medium_volatility_share": float((false_positive_mask & medium_volatility_mask).sum() / fp_count),
+            "medium_volatility_share": medium_volatility_share,
             "semantic_mismatch_count": int((false_positive_mask & semantic_mismatch_mask).sum()),
-            "semantic_mismatch_share": float((false_positive_mask & semantic_mismatch_mask).sum() / fp_count),
+            "semantic_mismatch_share": semantic_mismatch_share,
             "low_volatility_low_confidence_medium_count": boundary_count,
             "low_volatility_low_confidence_medium_share": boundary_share,
             "semantic_proxy_distribution_within_boundary": (
@@ -4278,6 +4658,13 @@ def _build_transition_axis_weak_label_review(
                     axis=1,
                 ),
                 limit=8,
+            ),
+            "axis_routing_read": _axis_routing_read(
+                sample_count=fp_count,
+                boundary_share_value=boundary_share,
+                low_confidence_share_value=low_confidence_share,
+                medium_volatility_share_value=medium_volatility_share,
+                semantic_mismatch_share_value=semantic_mismatch_share,
             ),
             "recommended_next_step": (
                 "return_to_low_volatility_boundary_and_confidence_calibration"
@@ -4304,6 +4691,13 @@ def _build_transition_axis_weak_label_review(
     low_vol_boundary_review = _build_low_volatility_low_confidence_boundary_review(
         str(recommended_policy.get("policy_id") or ""),
         denoise_policies.get(str(recommended_policy.get("policy_id") or ""), transition_mask),
+    )
+    confirmation_condition_read = _build_confirmation_condition_read(
+        rows=policy_rows,
+        raw_row=raw_policy,
+        recommended_row=recommended_policy,
+        false_positive_profile=false_positive_profile,
+        low_vol_boundary_review=low_vol_boundary_review,
     )
     predicted_dates = [
         pd.Timestamp(date_value).normalize()
@@ -4369,6 +4763,7 @@ def _build_transition_axis_weak_label_review(
             "policies": policy_rows,
             "false_positive_profile": false_positive_profile,
             "low_volatility_low_confidence_boundary_review": low_vol_boundary_review,
+            "transition_confirmation_condition_read": confirmation_condition_read,
             "false_positive_rate_delta_vs_raw": (
                 float(recommended_false_positive - raw_false_positive)
                 if recommended_false_positive is not None and raw_false_positive is not None
@@ -4519,6 +4914,7 @@ def _build_market_state_axis_review(
             ),
         },
         "recommended_reading_order": [
+            "recent_probability_state_read",
             "trend_direction_axis",
             "trend_quality_axis",
             "volatility_axis",
@@ -4527,6 +4923,64 @@ def _build_market_state_axis_review(
             "confidence_axis",
             "transition_axis",
         ],
+        "recent_probability_state_read": _build_recent_probability_state_read(
+            merged,
+            labels=labels,
+            guard_mask=guard_mask,
+            guard_summary=guard_summary,
+            latest_confidence=latest_confidence,
+            config=config,
+        ),
+        "probability_state_transition_responsibility_read": {
+            "status": "responsibility_split_readonly",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "business_question": "主市场状态和 1-3 日变盘风险如何分工，避免单一 Top1 标签承担过多职责。",
+            "canonical_market_state_expression": "probability_distribution",
+            "main_state_owner": "probability_distribution_with_probability_top1_label_readonly_summary",
+            "main_state_responsibility": [
+                "describe_recent_dominant_market_state",
+                "describe_state_persistence",
+                "preserve_uncertainty_when_distribution_is_mixed",
+            ],
+            "transition_risk_owner": "transition_axis_weak_label_readonly",
+            "transition_risk_responsibility": [
+                "watch_1_to_3_day_possible_turning_risk",
+                "explain_recent_turn_context_components",
+                "remain_watchlist_only_until_false_positive_and_missed_turn_repaired",
+            ],
+            "current_evidence": {
+                "probability_top1_label": latest_env,
+                "probability_top1_label_run_length_days": _current_run_length(labels),
+                "latest_turn_risk_active": latest_guarded,
+                "risk_reasons": risk_reasons,
+                "days_since_latest_predicted_turn": _days_since_latest(
+                    predicted_turn_dates,
+                    latest_date,
+                ),
+                "days_since_latest_actual_turn_proxy": _days_since_latest(
+                    actual_turn_dates,
+                    latest_date,
+                ),
+            },
+            "business_read": (
+                "Top1 负责说明当前主状态，不应强行追每个 1-3 日转折；"
+                "transition_axis 负责提醒近期可能变盘，但高误报/漏报修好前不能变成交易开关。"
+            ),
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+            "must_not_read_as": [
+                "new_market_state_expression",
+                "probability_top1_as_turning_signal",
+                "transition_axis_as_main_market_state",
+                "market_env_training_target_change",
+                "rl_observation_change",
+                "reward_or_action_label_change",
+                "trading_decision_change",
+                "position_sizing_signal",
+                "team_gate_or_position_sizing_signal",
+            ],
+        },
         "historical_window_stability": _build_market_state_axis_window_stability(merged, config),
         "human_read": (
             "先看方向，再看趋势质量和波动，再看60日高低位位置；"
@@ -5318,7 +5772,7 @@ def _build_confidence_system_review(
                 "daily_facts_runtime uses _predict_with_model only; model unavailable or predict failure is fail-closed."
             ),
             "model_confidence_source": "max environment probability from transformer predict_proba after cluster-to-environment mapping",
-            "fallback_confidence_source": "disabled_for_market_env_daily_facts_mainline",
+            "non_model_prediction_confidence_source": "disabled_for_market_env_daily_facts_mainline",
             "traceability_status": traceability_review.get("status"),
             "report_limitation": traceability_review.get("current_limitation"),
         },
@@ -6128,6 +6582,162 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
     raw_false_positive = _safe_float(raw_policy.get("turn_false_positive_rate_mean"))
     recommended_false_positive = _safe_float(recommended_policy.get("turn_false_positive_rate_mean"))
 
+    def _build_multi_confirmation_condition_read(
+        *,
+        rows: list[dict[str, Any]],
+        raw_row: dict[str, Any],
+        recommended_row: dict[str, Any],
+        false_positive_profile: dict[str, Any],
+        low_vol_boundary_review: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not rows:
+            return {
+                "status": "no_policy_data",
+                "apply_path": "readonly_or_zero_behavior",
+                "facts_only": True,
+                "read_version": "transition_confirmation_condition_multi_index_read_v1",
+                "formal_consumers": [],
+                "ready_for_formal_promotion": False,
+                "must_not_read_as": [
+                    "market_env_training_target_change",
+                    "rl_observation_change",
+                    "reward_or_action_label_change",
+                    "trading_decision_change",
+                    "team_gate_or_position_sizing_signal",
+                ],
+            }
+        strict_row = next(
+            (
+                row
+                for row in rows
+                if row.get("policy_id")
+                in {"strict_3_components", "trend_cross_or_quorum_3_v1"}
+            ),
+            {},
+        )
+        recommended_capture = _safe_float(recommended_row.get("turn_capture_rate_mean"))
+        recommended_fp = _safe_float(recommended_row.get("turn_false_positive_rate_mean"))
+        raw_fp = _safe_float(raw_row.get("turn_false_positive_rate_mean"))
+        status = "confirmation_candidate_observing"
+        if recommended_capture is not None and recommended_capture < 0.8:
+            status = "blocked_by_turn_capture_loss"
+        elif recommended_fp is not None and recommended_fp > 0.6:
+            status = "needs_stronger_confirmation_but_not_formal"
+        fp_delta = (
+            float(recommended_fp - raw_fp)
+            if recommended_fp is not None and raw_fp is not None
+            else None
+        )
+        low_vol_boundary_share = _safe_float(
+            low_vol_boundary_review.get("low_volatility_low_confidence_medium_share")
+        )
+        no_strong_rate = _safe_float(false_positive_profile.get("no_strong_component_rate_mean"))
+        ma_gap_only_rate = _safe_float(false_positive_profile.get("ma_gap_only_rate_mean"))
+        rsi_only_rate = _safe_float(false_positive_profile.get("rsi_shock_only_rate_mean"))
+        blocker_rows = [
+            {
+                "blocker_id": "turn_false_positive_still_high",
+                "active": recommended_fp is not None and recommended_fp > 0.6,
+                "value": recommended_fp,
+                "business_cost": "误报仍高，真实交易里容易过早降仓或频繁切换观察重点。",
+            },
+            {
+                "blocker_id": "turn_capture_would_be_too_low",
+                "active": recommended_capture is not None and recommended_capture < 0.8,
+                "value": recommended_capture,
+                "business_cost": "确认条件太严会漏掉 1-3 天新变盘，容易在市场转向后反应慢。",
+            },
+            {
+                "blocker_id": "low_volatility_low_confidence_boundary",
+                "active": low_vol_boundary_share is not None and low_vol_boundary_share >= 0.15,
+                "value": low_vol_boundary_share,
+                "business_cost": "误报可能来自低波低置信边界，而不是转折事实本身。",
+            },
+            {
+                "blocker_id": "single_component_noise",
+                "active": any(
+                    value is not None and value >= 0.30
+                    for value in (no_strong_rate, ma_gap_only_rate, rsi_only_rate)
+                ),
+                "value": {
+                    "no_strong_component_rate_mean": no_strong_rate,
+                    "ma_gap_only_rate_mean": ma_gap_only_rate,
+                    "rsi_shock_only_rate_mean": rsi_only_rate,
+                },
+                "business_cost": "单个技术现象独立报警时容易把普通波动误读成变盘。",
+            },
+        ]
+        active_blockers = [
+            str(row.get("blocker_id") or "")
+            for row in blocker_rows
+            if bool(row.get("active"))
+        ]
+        return {
+            "status": status,
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "read_version": "transition_confirmation_condition_multi_index_read_v1",
+            "business_question": "跨指数复核：减少无效变盘报警时，是否还能保留 1-3 天提前发现转折的能力。",
+            "early_warning_policy_id": raw_row.get("policy_id") or "raw_or_v1",
+            "recommended_confirmation_policy_id": recommended_row.get("policy_id"),
+            "strict_confirmation_policy_id": strict_row.get("policy_id"),
+            "policy_candidate_rows": [
+                {
+                    "policy_id": row.get("policy_id"),
+                    "index_count": row.get("index_count"),
+                    "transition_risk_rate_mean": row.get("transition_risk_rate_mean"),
+                    "turn_capture_rate_mean": row.get("turn_capture_rate_mean"),
+                    "turn_false_positive_rate_mean": row.get("turn_false_positive_rate_mean"),
+                    "missed_count_total": row.get("missed_count_total"),
+                    "false_positive_count_total": row.get("false_positive_count_total"),
+                    "business_role": (
+                        "early_warning_watchlist_only"
+                        if row.get("policy_id") == "raw_or_v1"
+                        else "stricter_confirmation_reference"
+                        if row.get("policy_id") in {"strict_3_components", "trend_cross_or_quorum_3_v1"}
+                        else "confirmation_candidate_readonly"
+                    ),
+                }
+                for row in rows
+            ],
+            "business_tradeoff_read": {
+                "false_positive_rate_delta_vs_raw": fp_delta,
+                "keeps_early_warning_as_watchlist_only": True,
+                "confirmation_can_reduce_noise": fp_delta is not None and fp_delta < 0.0,
+                "confirmation_may_miss_turns": recommended_capture is not None and recommended_capture < 0.8,
+                "do_not_reduce_position_from_this_read": True,
+            },
+            "formal_blocker_read": {
+                "status": "blocked" if active_blockers else "evidence_gap",
+                "active_blockers": active_blockers,
+                "blocker_rows": blocker_rows,
+                "minimum_business_condition_before_formal": [
+                    "turn_false_positive_rate_not_high",
+                    "turn_capture_rate_not_lost",
+                    "low_volatility_low_confidence_boundary_not_main_driver",
+                    "single_component_noise_not_main_driver",
+                ],
+                "human_read": (
+                    "能保留早预警不等于能正式接线；正式化至少要证明误报不会诱导过早降仓，"
+                    "且不会为了降噪漏掉真实变盘。"
+                ),
+            },
+            "recommended_next_step": (
+                "repair_confirmation_condition_before_any_trade_connection"
+                if status != "confirmation_candidate_observing"
+                else "keep_no_write_confirmation_review"
+            ),
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+            "must_not_read_as": [
+                "market_env_training_target_change",
+                "rl_observation_change",
+                "reward_or_action_label_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+            ],
+        }
+
     def _sum_nested_counts(key: str) -> dict[str, int]:
         totals: dict[str, int] = {}
         for row in false_positive_profile_rows:
@@ -6209,9 +6819,21 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
         return int(sum(int(row.get(key) or 0) for row in low_vol_boundary_rows))
 
     boundary_sample_total = _sum_boundary_key("sample_count")
+    low_confidence_total = _sum_boundary_key("low_confidence_count")
+    medium_volatility_total = _sum_boundary_key("medium_volatility_count")
+    semantic_mismatch_total = _sum_boundary_key("semantic_mismatch_count")
     low_vol_boundary_total = _sum_boundary_key("low_volatility_low_confidence_medium_count")
     boundary_share = (
         float(low_vol_boundary_total / boundary_sample_total) if boundary_sample_total > 0 else None
+    )
+    low_confidence_share = (
+        float(low_confidence_total / boundary_sample_total) if boundary_sample_total > 0 else None
+    )
+    medium_volatility_share = (
+        float(medium_volatility_total / boundary_sample_total) if boundary_sample_total > 0 else None
+    )
+    semantic_mismatch_share = (
+        float(semantic_mismatch_total / boundary_sample_total) if boundary_sample_total > 0 else None
     )
     boundary_component_totals: dict[str, int] = {}
     boundary_combo_totals: dict[str, int] = {}
@@ -6235,6 +6857,61 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
         boundary_status = "boundary_likely_major_driver"
     elif boundary_share is not None and boundary_share >= 0.15:
         boundary_status = "boundary_material_driver"
+    route_scores = {
+        "confidence_stability_axis": float(low_confidence_share or 0.0),
+        "volatility_axis": float(medium_volatility_share or 0.0),
+        "trend_axis": float(semantic_mismatch_share or 0.0),
+        "transition_axis": 1.0 - float(boundary_share or 0.0),
+    }
+    recommended_owner_axis = max(route_scores.items(), key=lambda item: (float(item[1]), item[0]))[0]
+    if boundary_sample_total <= 0 or boundary_share is None or boundary_share < 0.15:
+        recommended_owner_axis = "transition_axis"
+    axis_routing_read = {
+        "status": "routing_observed" if boundary_sample_total > 0 else "no_false_positive_samples",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "recommended_owner_axis": recommended_owner_axis,
+        "candidate_axis_rows": [
+            {
+                "axis_id": "confidence_stability_axis",
+                "evidence_value": low_confidence_share,
+                "business_read": "低置信占比高时，误报更像模型看不清，不应当作确定变盘。",
+            },
+            {
+                "axis_id": "volatility_axis",
+                "evidence_value": medium_volatility_share,
+                "business_read": "medium 波动集中时，误报更像波动边界不清，不应只提高转折阈值。",
+            },
+            {
+                "axis_id": "trend_axis",
+                "evidence_value": semantic_mismatch_share,
+                "business_read": "语义错配集中时，误报可能来自趋势语义边界混淆。",
+            },
+            {
+                "axis_id": "transition_axis",
+                "evidence_value": 1.0 - float(boundary_share or 0.0),
+                "business_read": "边界样本不集中时，才优先继续修转折确认条件。",
+            },
+        ],
+        "recommended_no_write_action": (
+            "route_to_confidence_probability_boundary_review"
+            if recommended_owner_axis == "confidence_stability_axis"
+            else "route_to_volatility_boundary_review"
+            if recommended_owner_axis == "volatility_axis"
+            else "route_to_trend_semantic_boundary_review"
+            if recommended_owner_axis == "trend_axis"
+            else "keep_transition_confirmation_condition_review"
+        ),
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "market_env_training_target_change",
+            "rl_observation_change",
+            "reward_or_action_label_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
     low_vol_boundary_review = {
         "status": boundary_status,
         "apply_path": "readonly_or_zero_behavior",
@@ -6245,9 +6922,9 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
         "index_count": int(len(low_vol_boundary_rows)),
         "sample_count_total": boundary_sample_total,
         "low_volatility_count_total": _sum_boundary_key("low_volatility_count"),
-        "low_confidence_count_total": _sum_boundary_key("low_confidence_count"),
-        "medium_volatility_count_total": _sum_boundary_key("medium_volatility_count"),
-        "semantic_mismatch_count_total": _sum_boundary_key("semantic_mismatch_count"),
+        "low_confidence_count_total": low_confidence_total,
+        "medium_volatility_count_total": medium_volatility_total,
+        "semantic_mismatch_count_total": semantic_mismatch_total,
         "low_volatility_low_confidence_medium_count_total": low_vol_boundary_total,
         "low_volatility_low_confidence_medium_share": boundary_share,
         "semantic_proxy_distribution_within_boundary": dict(
@@ -6265,6 +6942,7 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
         "component_combination_distribution_within_boundary": dict(
             sorted(boundary_combo_totals.items(), key=lambda item: (-int(item[1]), item[0]))
         ),
+        "axis_routing_read": axis_routing_read,
         "by_index": [
             {
                 "index_symbol": row.get("index_symbol"),
@@ -6297,6 +6975,13 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
             "team_gate_or_position_sizing_signal",
         ],
     }
+    confirmation_condition_read = _build_multi_confirmation_condition_read(
+        rows=policy_rows,
+        raw_row=raw_policy,
+        recommended_row=recommended_policy,
+        false_positive_profile=false_positive_profile,
+        low_vol_boundary_review=low_vol_boundary_review,
+    )
     return {
         "status": "candidate_observing" if rows else "no_data",
         "apply_path": "readonly_or_zero_behavior",
@@ -6336,6 +7021,7 @@ def _build_multi_index_transition_axis_review(by_symbol_report: dict[str, Any]) 
             ),
             "false_positive_profile": false_positive_profile,
             "low_volatility_low_confidence_boundary_review": low_vol_boundary_review,
+            "transition_confirmation_condition_read": confirmation_condition_read,
             "decision_read": "只读策略对照；推荐策略只代表下一步降噪观察口径，不代表正式接线。",
             "must_not_read_as": [
                 "market_env_training_target_change",
@@ -6785,6 +7471,11 @@ def _build_market_env_axis_accuracy_priority_review(report: dict[str, Any]) -> d
     confidence = (
         report.get("confidence_system_review")
         if isinstance(report.get("confidence_system_review"), dict)
+        else {}
+    )
+    transition = (
+        report.get("transition_axis_weak_label_review")
+        if isinstance(report.get("transition_axis_weak_label_review"), dict)
         else {}
     )
     axis_consensus = (
@@ -7318,6 +8009,165 @@ def _build_four_weak_axis_evaluation_method_review(report: dict[str, Any]) -> di
             "market_env_training_target_change",
             "model_parameter_change",
             "rl_observation_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def _build_recent_probability_state_no_write_evaluation_review(
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    by_index_symbol = (
+        report.get("by_index_symbol")
+        if isinstance(report.get("by_index_symbol"), dict)
+        else {}
+    )
+    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+    transition = (
+        report.get("transition_axis_weak_label_review")
+        if isinstance(report.get("transition_axis_weak_label_review"), dict)
+        else {}
+    )
+    confidence = (
+        report.get("confidence_system_review")
+        if isinstance(report.get("confidence_system_review"), dict)
+        else {}
+    )
+    index_rows: list[dict[str, Any]] = []
+    for symbol, payload in by_index_symbol.items():
+        if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
+            continue
+        state_axis = (
+            payload.get("market_state_axis_review")
+            if isinstance(payload.get("market_state_axis_review"), dict)
+            else {}
+        )
+        recent = (
+            state_axis.get("recent_probability_state_read")
+            if isinstance(state_axis.get("recent_probability_state_read"), dict)
+            else {}
+        )
+        persistence = (
+            recent.get("state_persistence_read")
+            if isinstance(recent.get("state_persistence_read"), dict)
+            else {}
+        )
+        turn_risk = (
+            recent.get("turn_risk_1_3d_read")
+            if isinstance(recent.get("turn_risk_1_3d_read"), dict)
+            else {}
+        )
+        uncertainty = (
+            recent.get("uncertainty_read")
+            if isinstance(recent.get("uncertainty_read"), dict)
+            else {}
+        )
+        latest_probability = (
+            recent.get("latest_probability_read")
+            if isinstance(recent.get("latest_probability_read"), dict)
+            else {}
+        )
+        trailing_3d_probability = (
+            recent.get("trailing_3d_probability_read")
+            if isinstance(recent.get("trailing_3d_probability_read"), dict)
+            else {}
+        )
+        index_rows.append(
+            {
+                "index_symbol": str(symbol),
+                "canonical_market_state_expression": recent.get(
+                    "canonical_market_state_expression"
+                ),
+                "latest_probability_top1_label": latest_probability.get(
+                    "probability_top1_label"
+                ),
+                "trailing_3d_probability_top1_label": trailing_3d_probability.get(
+                    "probability_top1_label"
+                ),
+                "probability_top1_label_run_length_days": persistence.get(
+                    "probability_top1_label_run_length_days"
+                ),
+                "latest_top1_share_in_trailing_20d": persistence.get(
+                    "latest_top1_share_in_trailing_20d"
+                ),
+                "state_persistence_read": persistence.get("read"),
+                "trailing_3d_turn_risk_active": turn_risk.get(
+                    "trailing_3d_turn_risk_active"
+                ),
+                "trailing_3d_turn_context_guard_rate": turn_risk.get(
+                    "trailing_3d_turn_context_guard_rate"
+                ),
+                "uncertainty_read": uncertainty.get("read"),
+            }
+        )
+    mixed_or_transitioning_count = sum(
+        1
+        for row in index_rows
+        if row.get("state_persistence_read") == "recent_state_mixed_or_transitioning"
+    )
+    recent_turn_risk_count = sum(
+        1 for row in index_rows if bool(row.get("trailing_3d_turn_risk_active"))
+    )
+    reasonable_uncertainty_count = sum(
+        1
+        for row in index_rows
+        if row.get("uncertainty_read") == "reasonable_uncertainty_possible"
+    )
+    index_count = int(len(index_rows))
+    short_run_rate = _safe_float(summary.get("label_quality_short_run_le_2d_rate_mean"))
+    turn_capture = _safe_float(summary.get("turn_capture_rate_mean"))
+    turn_false_positive = _safe_float(transition.get("turn_false_positive_rate_mean"))
+    confidence_ece = _safe_float(
+        summary.get("confidence_ece_proxy_mean")
+        if summary.get("confidence_ece_proxy_mean") is not None
+        else confidence.get("confidence_ece_proxy_mean")
+    )
+    needs_followup = any(
+        value is not None
+        for value in (short_run_rate, turn_capture, turn_false_positive, confidence_ece)
+    )
+    return {
+        "review_version": "recent_probability_state_no_write_evaluation_v1",
+        "status": "evaluation_ready" if index_rows else "no_index_recent_probability_read",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "business_question": (
+            "近期概率市场读法是否有助于解释短状态段、1-3日转折风险、误报率和置信校准。"
+        ),
+        "metric_read": {
+            "label_quality_short_run_le_2d_rate_mean": short_run_rate,
+            "turn_capture_rate_mean": turn_capture,
+            "turn_false_positive_rate_mean": turn_false_positive,
+            "confidence_ece_proxy_mean": confidence_ece,
+        },
+        "by_index": index_rows,
+        "usefulness_read": {
+            "index_count": index_count,
+            "mixed_or_transitioning_index_count": int(mixed_or_transitioning_count),
+            "trailing_3d_turn_risk_index_count": int(recent_turn_risk_count),
+            "reasonable_uncertainty_index_count": int(reasonable_uncertainty_count),
+            "can_explain_current_low_confidence_context": bool(
+                mixed_or_transitioning_count > 0 or recent_turn_risk_count > 0
+            ),
+            "needs_next_no_write_comparison": bool(needs_followup),
+            "ready_for_training_change": False,
+            "ready_for_formal_promotion": False,
+            "human_read": (
+                "如果短状态段高、误报率高或 ECE 高，同时近期状态混合或 1-3 日转折风险活跃，"
+                "低置信更可能是合理不确定或边界混合；还不能直接改训练。"
+            ),
+        },
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "new_market_state_expression",
+            "training_sample_filter",
+            "market_env_training_target_change",
+            "model_parameter_change",
+            "rl_observation_change",
+            "reward_or_action_label_change",
             "trading_decision_change",
             "position_sizing_signal",
             "team_gate_or_position_sizing_signal",
@@ -10474,6 +11324,119 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
         status = "missed_turn_need_repair"
     elif turn_false_positive is not None and turn_false_positive > 0.60:
         status = "false_positive_need_repair"
+    raw_missed_count = int(raw_policy.get("missed_count_total") or 0)
+    recommended_missed_count = int(recommended_policy.get("missed_count_total") or 0)
+    recommended_capture = _safe_float(recommended_policy.get("turn_capture_rate_mean"))
+    capture_gap_active = bool(formal_turn_capture is not None and formal_turn_capture < 0.30)
+    radar_still_misses = bool(
+        transition_radar_capture is not None and transition_radar_capture < 0.80
+    )
+    denoise_miss_cost = bool(recommended_missed_count > raw_missed_count)
+    missed_rootcause_candidates = [
+        item
+        for item, active in (
+            ("probability_top1_state_change_lags_actual_turn", capture_gap_active),
+            ("transition_radar_still_misses_actual_turn", radar_still_misses),
+            ("denoise_policy_trades_false_positive_for_missed_turn", denoise_miss_cost),
+        )
+        if active
+    ]
+    missed_business_status = (
+        "potential_late_reaction_risk"
+        if capture_gap_active or radar_still_misses
+        else "observe_only"
+    )
+    business_missed_turn_read = {
+        "status": missed_business_status,
+        "business_question": "漏报会不会让系统在真实变盘后仍按旧市场状态理解，导致反应慢。",
+        "probability_top1_turn_capture_rate_mean": formal_turn_capture,
+        "transition_radar_turn_capture_rate_mean": transition_radar_capture,
+        "recommended_turn_capture_rate_mean": recommended_capture,
+        "raw_missed_count_total": raw_missed_count,
+        "recommended_missed_count_total": recommended_missed_count,
+        "rootcause_candidates": missed_rootcause_candidates,
+        "potential_late_reaction_risk": bool(missed_business_status == "potential_late_reaction_risk"),
+        "business_cost_read": (
+            "真实转折捕获偏弱；如果接交易，容易在市场已经转向后仍按旧状态行动，"
+            "造成止损慢、再入场慢或仓位节奏慢半拍。"
+            if missed_business_status == "potential_late_reaction_risk"
+            else "当前漏报证据不足以说明明确交易伤害，继续观察。"
+        ),
+        "recommended_business_policy": (
+            "repair_missed_turn_read_before_any_trade_connection"
+            if missed_business_status == "potential_late_reaction_risk"
+            else "keep_watchlist_only"
+        ),
+        "must_not_do": [
+            "do_not_change_training_target_from_this_read",
+            "do_not_change_trading_or_position_from_this_read",
+            "do_not_hide_missed_turn_by_over_smoothing",
+        ],
+    }
+    fp_rate = _safe_float(false_positive_profile.get("false_positive_rate_within_policy_mean"))
+    no_strong_rate = _safe_float(false_positive_profile.get("no_strong_component_rate_mean"))
+    ma_gap_only_rate = _safe_float(false_positive_profile.get("ma_gap_only_rate_mean"))
+    rsi_only_rate = _safe_float(false_positive_profile.get("rsi_shock_only_rate_mean"))
+    fp_low_confidence_rate = _safe_float(false_positive_profile.get("low_confidence_rate_mean"))
+    noise_score_values = [
+        value
+        for value in (
+            no_strong_rate,
+            ma_gap_only_rate,
+            rsi_only_rate,
+        )
+        if value is not None
+    ]
+    noise_signal_score = float(max(noise_score_values)) if noise_score_values else None
+    over_de_risk = bool(
+        fp_rate is not None
+        and fp_rate > 0.60
+        and (noise_signal_score is None or noise_signal_score >= 0.20)
+    )
+    reasonable_watch = bool(
+        fp_rate is not None
+        and fp_rate > 0.60
+        and fp_low_confidence_rate is not None
+        and fp_low_confidence_rate >= 0.50
+        and not over_de_risk
+    )
+    business_status = (
+        "potential_over_de_risk_from_noisy_turn_alerts"
+        if over_de_risk
+        else "reasonable_watch_but_not_trade_signal"
+        if reasonable_watch
+        else "observe_only"
+    )
+    business_false_positive_read = {
+        "status": business_status,
+        "business_question": "误报会不会让真实交易过早降仓、错过趋势，还是只应作为观察提醒。",
+        "false_positive_rate_within_policy_mean": fp_rate,
+        "no_strong_component_rate_mean": no_strong_rate,
+        "ma_gap_only_rate_mean": ma_gap_only_rate,
+        "rsi_shock_only_rate_mean": rsi_only_rate,
+        "low_confidence_rate_mean": fp_low_confidence_rate,
+        "noise_signal_score": noise_signal_score,
+        "potential_over_de_risk": over_de_risk,
+        "reasonable_uncertainty_watch_possible": reasonable_watch,
+        "business_cost_read": (
+            "误报率高且噪音组件占比不低；如果接交易，容易把正常趋势中的小波动误当变盘，"
+            "造成过早降仓或错过趋势。"
+            if over_de_risk
+            else "误报更多像低置信观察提醒；只能用于人工复核，不能自动降仓。"
+            if reasonable_watch
+            else "当前证据不足以说明误报会造成明确交易伤害，继续观察。"
+        ),
+        "recommended_business_policy": (
+            "keep_watchlist_only_and_require_stronger_confirmation"
+            if over_de_risk
+            else "keep_watchlist_only"
+        ),
+        "must_not_do": [
+            "do_not_reduce_position_from_this_read",
+            "do_not_block_orders_from_this_read",
+            "do_not_train_rl_or_model_from_this_read",
+        ],
+    }
     return {
         "review_version": "transition_axis_miss_false_positive_profile_review_v1",
         "status": status,
@@ -10498,8 +11461,9 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
                 if transition_radar_capture is not None and transition_radar_capture >= 0.80
                 else "只读 transition 雷达仍需同时检查漏报。"
             ),
-            "raw_missed_count_total": raw_policy.get("missed_count_total"),
-            "recommended_missed_count_total": recommended_policy.get("missed_count_total"),
+            "raw_missed_count_total": raw_missed_count,
+            "recommended_missed_count_total": recommended_missed_count,
+            "business_missed_turn_read": business_missed_turn_read,
         },
         "false_positive_summary": {
             "raw_turn_false_positive_rate_mean": transition.get(
@@ -10535,7 +11499,17 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
                 "low_confidence_rate_mean": false_positive_profile.get(
                     "low_confidence_rate_mean"
                 ),
+                "ma_gap_only_rate_mean": false_positive_profile.get(
+                    "ma_gap_only_rate_mean"
+                ),
+                "rsi_shock_only_rate_mean": false_positive_profile.get(
+                    "rsi_shock_only_rate_mean"
+                ),
+                "no_strong_component_rate_mean": false_positive_profile.get(
+                    "no_strong_component_rate_mean"
+                ),
             },
+            "business_false_positive_read": business_false_positive_read,
         },
         "by_index": by_index_rows,
         "recommended_next_step": (
@@ -11092,8 +12066,10 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
     }
     confidence_rows = confidence.get("by_index") if isinstance(confidence.get("by_index"), list) else []
     by_index: list[dict[str, Any]] = []
-    fallback_count = 0
+    non_model_source_count = 0
+    non_prediction_source_count = 0
     total_source_count = 0
+    total_prediction_source_count = 0
     model_count = 0
     for row in confidence_rows:
         if not isinstance(row, dict):
@@ -11106,19 +12082,25 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
             else {}
         )
         row_total = 0
-        row_fallback = 0
+        row_non_model_source = 0
+        row_non_prediction_source = 0
         row_model = 0
         for source, count in source_distribution.items():
             parsed_count = int(count or 0)
             row_total += parsed_count
             source_text = str(source or "")
-            if source_text.startswith("fallback"):
-                row_fallback += parsed_count
             if source_text == "model_predict_proba":
                 row_model += parsed_count
-        fallback_count += row_fallback
+            elif source_text.endswith("_no_prediction") or source_text == "insufficient_lookback_no_prediction":
+                row_non_prediction_source += parsed_count
+            else:
+                row_non_model_source += parsed_count
+        non_model_source_count += row_non_model_source
+        non_prediction_source_count += row_non_prediction_source
         model_count += row_model
         total_source_count += row_total
+        row_prediction_total = row_model + row_non_model_source
+        total_prediction_source_count += row_prediction_total
         by_index.append(
             {
                 "index_symbol": symbol,
@@ -11128,7 +12110,14 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
                     "probability_distribution_available_rate"
                 ),
                 "prediction_source_distribution": source_distribution,
-                "fallback_sample_rate": float(row_fallback / row_total) if row_total else None,
+                "non_model_prediction_source_rate": (
+                    float(row_non_model_source / row_prediction_total)
+                    if row_prediction_total
+                    else None
+                ),
+                "non_prediction_source_rate": (
+                    float(row_non_prediction_source / row_total) if row_total else None
+                ),
                 "model_predict_proba_sample_rate": float(row_model / row_total) if row_total else None,
                 "probability_compression_driver": row.get("probability_compression_driver"),
                 "probability_top2_margin_mean": row.get("probability_top2_margin_mean"),
@@ -11149,7 +12138,11 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
     index_count = int(trace.get("index_count") or len(by_index))
     missing_trace_count = int(trace.get("missing_trace_index_count") or 0)
     trace_complete = bool(index_count > 0 and missing_trace_count == 0)
-    fallback_rate = float(fallback_count / total_source_count) if total_source_count else None
+    non_model_source_rate = (
+        float(non_model_source_count / total_prediction_source_count)
+        if total_prediction_source_count
+        else None
+    )
     model_rate = float(model_count / total_source_count) if total_source_count else None
     flat_rate = _safe_float(confidence.get("probability_flat_distribution_rate_mean"))
     entropy = _safe_float(confidence.get("probability_normalized_entropy_mean"))
@@ -11167,9 +12160,9 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
     elif not trace_complete:
         status = "blocked_by_source_trace_gap"
         recommended_next_step = "先刷新或补齐 daily facts 的 prediction_source 与 probability_distribution，再谈概率校准。"
-    elif fallback_rate is not None and fallback_rate > 0:
-        status = "trace_complete_with_fallback_reliability_warning"
-        recommended_next_step = "先把 fallback 行当作不可靠状态隔离统计，不能把 fallback 读成正常模型低置信。"
+    elif non_model_source_rate is not None and non_model_source_rate > 0:
+        status = "trace_complete_with_non_model_source_warning"
+        recommended_next_step = "先把非模型预测来源行当作不可校准状态隔离统计，不能把它读成正常模型低置信。"
     elif model_flat_count > 0 or (flat_rate is not None and flat_rate >= 0.50):
         status = "trace_complete_probability_calibration_observing"
         recommended_next_step = "可以继续做概率过平校准复核，但仍只限 validation-only，不改模型或交易阈值。"
@@ -11205,21 +12198,28 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
             "probability_flat_distribution_rate_mean": flat_rate,
             "probability_compression_driver_counts": driver_counts,
             "calibration_review_allowed_now": trace_complete
-            and not (fallback_rate is not None and fallback_rate > 0),
+            and not (non_model_source_rate is not None and non_model_source_rate > 0),
             "model_change_allowed_now": False,
             "threshold_change_allowed_now": False,
         },
-        "fallback_policy_read": {
-            "fallback_sample_count": int(fallback_count),
+        "non_model_prediction_source_policy_read": {
+            "non_model_prediction_source_count": int(non_model_source_count),
+            "non_prediction_source_count": int(non_prediction_source_count),
             "model_predict_proba_sample_count": int(model_count),
             "known_source_sample_count": int(total_source_count),
-            "fallback_sample_rate": fallback_rate,
+            "known_prediction_source_sample_count": int(total_prediction_source_count),
+            "non_model_prediction_source_rate": non_model_source_rate,
+            "non_prediction_source_rate": (
+                float(non_prediction_source_count / total_source_count)
+                if total_source_count
+                else None
+            ),
             "model_predict_proba_sample_rate": model_rate,
             "business_position": (
-                "fallback 只能视为模型不可用或业务能力不可靠证据；正式消费者只能降级、阻断或人工复核，"
-                "不得把 fallback 包装成正常 MarketEnv 信号。"
+                "非模型预测来源只能视为不可校准或低可靠证据；正式消费者只能降级、阻断或人工复核，"
+                "不得把它包装成正常 MarketEnv 信号。"
             ),
-            "fallback_counts_as_model_confidence": False,
+            "non_model_source_counts_as_model_confidence": False,
         },
         "by_index": by_index,
         "recommended_next_step": recommended_next_step,
@@ -11231,7 +12231,7 @@ def _build_confidence_probability_trace_precheck_review(report: dict[str, Any]) 
         "ready_for_formal_promotion": False,
         "ai_read": (
             "该预检只决定下一步调查顺序；trace 不完整时停止概率校准解读，"
-            "fallback 出现时按可靠性问题处理。"
+            "非模型预测来源出现时按可靠性问题处理。"
         ),
         "must_not_read_as": [
             "market_env_training_target_change",
@@ -11288,10 +12288,15 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
         if isinstance(report.get("market_env_five_axis_acceptance_review"), dict)
         else {}
     )
+    transition = (
+        report.get("transition_axis_weak_label_review")
+        if isinstance(report.get("transition_axis_weak_label_review"), dict)
+        else {}
+    )
     trace_gate = precheck.get("trace_gate") if isinstance(precheck.get("trace_gate"), dict) else {}
-    fallback_read = (
-        precheck.get("fallback_policy_read")
-        if isinstance(precheck.get("fallback_policy_read"), dict)
+    non_model_source_read = (
+        precheck.get("non_model_prediction_source_policy_read")
+        if isinstance(precheck.get("non_model_prediction_source_policy_read"), dict)
         else {}
     )
     probability_read = (
@@ -11300,7 +12305,9 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
         else {}
     )
     trace_complete = bool(trace_gate.get("trace_complete_enough_for_probability_review"))
-    fallback_rate = _safe_float(fallback_read.get("fallback_sample_rate")) or 0.0
+    non_model_source_rate = (
+        _safe_float(non_model_source_read.get("non_model_prediction_source_rate")) or 0.0
+    )
     flat_rate = _safe_float(probability_read.get("probability_flat_distribution_rate_mean"))
     top2_margin = _safe_float(probability_read.get("probability_top2_margin_mean"))
     entropy = _safe_float(probability_read.get("probability_normalized_entropy_mean"))
@@ -11328,6 +12335,106 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
     semantic_pair_sample_count = sum(int(row.get("sample_count") or 0) for row in semantic_pair_rows[:3])
     model_flat_votes = int(driver_counts.get("model_probability_flat_or_ambiguous") or 0)
     index_count = int(confidence.get("index_count") or 0)
+    transition_denoise = (
+        transition.get("denoise_policy_review")
+        if isinstance(transition.get("denoise_policy_review"), dict)
+        else {}
+    )
+    transition_confirmation = (
+        transition_denoise.get("transition_confirmation_condition_read")
+        if isinstance(transition_denoise.get("transition_confirmation_condition_read"), dict)
+        else {}
+    )
+    transition_boundary = (
+        transition_denoise.get("low_volatility_low_confidence_boundary_review")
+        if isinstance(transition_denoise.get("low_volatility_low_confidence_boundary_review"), dict)
+        else {}
+    )
+    axis_routing = (
+        transition_boundary.get("axis_routing_read")
+        if isinstance(transition_boundary.get("axis_routing_read"), dict)
+        else {}
+    )
+    formal_blocker = (
+        transition_confirmation.get("formal_blocker_read")
+        if isinstance(transition_confirmation.get("formal_blocker_read"), dict)
+        else {}
+    )
+    owner_axis = str(axis_routing.get("recommended_owner_axis") or "")
+    active_blockers = [
+        str(item)
+        for item in (formal_blocker.get("active_blockers") or [])
+        if str(item)
+    ]
+    boundary_share = _safe_float(
+        transition_boundary.get("low_volatility_low_confidence_medium_share")
+    )
+    transition_fp_rate = _safe_float(
+        transition_confirmation.get("business_tradeoff_read", {}).get("false_positive_rate_delta_vs_raw")
+        if isinstance(transition_confirmation.get("business_tradeoff_read"), dict)
+        else None
+    )
+    probability_boundary_support = bool(
+        owner_axis == "confidence_stability_axis"
+        and "low_volatility_low_confidence_boundary" in active_blockers
+        and (
+            (flat_rate is not None and flat_rate >= 0.50)
+            or (top2_margin is not None and top2_margin < 0.08)
+            or (entropy is not None and entropy >= 0.60)
+        )
+    )
+    transition_false_positive_probability_boundary_read = {
+        "status": (
+            "probability_boundary_likely_rootcause"
+            if probability_boundary_support
+            else "transition_boundary_not_explained_by_probability_flatness"
+            if owner_axis
+            else "no_transition_boundary_routing"
+        ),
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "source_reviews": {
+            "transition_axis_weak_label_review": transition.get("axis_version"),
+            "transition_confirmation_condition_read": transition_confirmation.get("read_version"),
+            "low_volatility_low_confidence_boundary_review": transition_boundary.get("review_version"),
+        },
+        "transition_boundary_read": {
+            "recommended_owner_axis": owner_axis or None,
+            "recommended_no_write_action": axis_routing.get("recommended_no_write_action"),
+            "active_formal_blockers": active_blockers,
+            "low_volatility_low_confidence_medium_share": boundary_share,
+            "false_positive_rate_delta_vs_raw": transition_fp_rate,
+        },
+        "probability_shape_read": {
+            "probability_flat_distribution_rate_mean": flat_rate,
+            "probability_top2_margin_mean": top2_margin,
+            "probability_normalized_entropy_mean": entropy,
+            "confidence_ece_proxy_mean": ece_proxy,
+            "calibrated_low_confidence_rate_mean": low_confidence_rate,
+        },
+        "rootcause_read": (
+            "低波低置信转折误报更像概率边界/置信稳定问题，下一步应先修概率过平和 top2 margin。"
+            if probability_boundary_support
+            else "当前证据不足以把转折误报归因到概率过平；继续保留转折确认条件只读复核。"
+        ),
+        "recommended_no_write_action": (
+            "repair_probability_flatness_and_top2_margin_before_transition_formalization"
+            if probability_boundary_support
+            else "keep_transition_confirmation_condition_review"
+        ),
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "market_env_training_target_change",
+            "model_parameter_change",
+            "rl_observation_change",
+            "rl_observation_space_change",
+            "reward_or_action_label_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+            "formal_latest_history_manifest_written",
+        ],
+    }
 
     if index_count <= 0:
         status = "no_data"
@@ -11335,9 +12442,9 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
     elif not trace_complete:
         status = "blocked_by_trace_gap"
         recommended_next_step = "先补齐 daily facts 来源和概率向量；trace 不完整时不解释概率校准。"
-    elif fallback_rate > 0:
-        status = "blocked_by_fallback_reliability"
-        recommended_next_step = "先隔离 fallback；fallback 不能作为模型概率校准样本。"
+    elif non_model_source_rate > 0:
+        status = "blocked_by_non_model_source_reliability"
+        recommended_next_step = "先隔离非模型预测来源；它不能作为模型概率校准样本。"
     elif flat_rate is not None and flat_rate >= 0.50:
         status = "flat_probability_boundary_review_needed"
         recommended_next_step = "优先做标签边界和概率校准只读复核；暂不改模型、阈值或交易链路。"
@@ -11353,10 +12460,10 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
             "human_read": "来源或概率向量缺失时，不能判断模型概率是否真的偏平。",
         },
         {
-            "driver_id": "fallback_reliability",
-            "evidence_level": float(fallback_rate),
-            "current_read": fallback_read.get("business_position"),
-            "human_read": "fallback 出现代表模型不可用或业务能力不可靠，不是正常低置信。",
+            "driver_id": "non_model_prediction_source_reliability",
+            "evidence_level": float(non_model_source_rate),
+            "current_read": non_model_source_read.get("business_position"),
+            "human_read": "非模型预测来源出现代表不可校准或低可靠，不是正常低置信。",
         },
         {
             "driver_id": "model_probability_flatness",
@@ -11419,15 +12526,16 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
         "status": status,
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
-        "business_question": "概率过平主要来自 trace/fallback、模型区分度弱、标签边界混淆，还是语义代理错配。",
+        "business_question": "概率过平主要来自 trace/非模型预测来源、模型区分度弱、标签边界混淆，还是语义代理错配。",
         "source_reviews": {
             "confidence_probability_trace_precheck_review": precheck.get("review_version"),
             "confidence_system_review": confidence.get("review_version"),
             "market_env_five_axis_acceptance_review": acceptance.get("review_version"),
+            "transition_axis_weak_label_review": transition.get("axis_version"),
         },
         "calibration_axis_read": {
             "trace_complete": trace_complete,
-            "fallback_sample_rate": fallback_rate,
+            "non_model_prediction_source_rate": non_model_source_rate,
             "probability_flat_distribution_rate_mean": flat_rate,
             "probability_top2_margin_mean": top2_margin,
             "probability_normalized_entropy_mean": entropy,
@@ -11442,6 +12550,9 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
         "top_flat_label_pair_rows": top_label_rows[:8],
         "top_flat_semantic_pair_rows": semantic_pair_rows[:8],
         "flat_probability_top1_semantic_proxy_pair_consensus": semantic_pair_rows[:8],
+        "transition_false_positive_probability_boundary_read": (
+            transition_false_positive_probability_boundary_read
+        ),
         "by_index": by_index,
         "recommended_next_step": recommended_next_step,
         "formal_consumers": [],
@@ -11451,7 +12562,7 @@ def _build_confidence_probability_flatness_calibration_review(report: dict[str, 
         ],
         "ready_for_formal_promotion": False,
         "ai_read": (
-            "这是概率读法复核，不是模型改动许可；只有在 trace 完整且 fallback 为 0 后，"
+            "这是概率读法复核，不是模型改动许可；只有在 trace 完整且非模型预测来源为 0 后，"
             "才能把概率偏平解释为模型/标签边界问题。"
         ),
         "must_not_read_as": [
@@ -12053,6 +13164,71 @@ def _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_re
             ),
         )
     ]
+    bounded_axis_candidate_read_rows = [
+        {
+            "candidate_id": "medium_volatility_boundary_readonly",
+            "axis_id": "volatility_axis",
+            "candidate_read": "把命中样本先读成中波边界问题，而不是 low_volatility 安全状态。",
+            "supporting_evidence": [
+                "market_volatility_state == medium",
+                f"medium_share={medium_share if medium_share is not None else 'N/A'}",
+                f"sample_count={matched_count}",
+            ],
+            "opposing_evidence": [
+                "中波事实不能单独说明上涨、下跌或震荡方向。",
+                "不能把 medium_volatility 新增成正式概率标签或交易信号。",
+            ],
+            "next_no_write_validation_metrics": [
+                "medium_volatility_boundary_share_delta",
+                "semantic_mismatch_rate_delta",
+                "top2_margin_mean_delta",
+            ],
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+        },
+        {
+            "candidate_id": "flat_low_confidence_boundary_readonly",
+            "axis_id": "confidence_stability_axis",
+            "candidate_read": "把命中样本先读成低置信概率压平边界，继续验证 top2 margin 和校准，不调交易阈值。",
+            "supporting_evidence": [
+                "low_confidence == true",
+                f"low_confidence_rate={low_confidence_rate if low_confidence_rate is not None else 'N/A'}",
+                f"top2_margin_mean={top2_margin_mean if top2_margin_mean is not None else 'N/A'}",
+            ],
+            "opposing_evidence": [
+                "低置信不是看空或看多信号，只能说明模型不确定。",
+                "如果语义边界混合不解决，单独校准置信度可能继续压平概率。",
+            ],
+            "next_no_write_validation_metrics": [
+                "low_confidence_rate_delta",
+                "top2_margin_mean_delta",
+                "confidence_ece_proxy_delta",
+                "short_state_run_rate_delta",
+            ],
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+        },
+        {
+            "candidate_id": "semantic_trend_boundary_readonly",
+            "axis_id": "trend_axis",
+            "candidate_read": "把命中样本的概率 Top1 与 K 线语义错配拆给趋势轴复核，不直接改标签映射。",
+            "supporting_evidence": [
+                "semantic_mismatch == true",
+                f"semantic_mismatch_rate={semantic_mismatch_rate if semantic_mismatch_rate is not None else 'N/A'}",
+            ],
+            "opposing_evidence": [
+                "语义错配可能由波动轴或置信轴混合触发，不一定是趋势轴单独错误。",
+                "不能据此直接修改训练 target 或 probability label order。",
+            ],
+            "next_no_write_validation_metrics": [
+                "semantic_mismatch_rate_delta",
+                "trend_axis_semantic_match_rate_delta",
+                "turn_capture_rate_delta",
+            ],
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+        },
+    ]
     status = "design_review_ready" if matched_rows else "no_matching_rows"
     return {
         "review_version": "medium_volatility_semantic_mismatch_low_confidence_boundary_design_review_v1",
@@ -12075,6 +13251,7 @@ def _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_re
         "four_axis_profile": profile,
         "by_index": by_index,
         "axis_assignment_rows": axis_assignment_rows,
+        "bounded_axis_candidate_read_rows": bounded_axis_candidate_read_rows,
         "recommended_axis_order": recommended_axis_order,
         "design_read": {
             "primary_axis_candidates": [
@@ -12391,6 +13568,8 @@ def _build_boundary_exclusion_or_split_review(
     rule_draft: dict[str, Any],
     shadow_replay: dict[str, Any],
     medium_design_review: dict[str, Any],
+    flatness_review: dict[str, Any],
+    report_summary: dict[str, Any],
 ) -> dict[str, Any]:
     rule_matches = _four_axis_minimal_rule_matches(rows)
     rule_rows_by_id = {
@@ -12462,6 +13641,191 @@ def _build_boundary_exclusion_or_split_review(
         for row in decision_rows
         if bool(row.get("exclude_from_resampling"))
     )
+    medium_rows = rule_matches.get(
+        "medium_volatility_semantic_mismatch_low_confidence_boundary",
+        [],
+    )
+    medium_keys = {_four_axis_boundary_row_key(row) for row in medium_rows}
+    remaining_after_medium_exclusion = [
+        row for row in rows if _four_axis_boundary_row_key(row) not in medium_keys
+    ]
+    baseline_profile = _four_axis_boundary_candidate_profile(rows)
+    remaining_profile = _four_axis_boundary_candidate_profile(remaining_after_medium_exclusion)
+    excluded_profile = _four_axis_boundary_candidate_profile(medium_rows)
+    metric_definitions = [
+        ("medium_volatility_boundary_share", "lower_is_clearer"),
+        ("semantic_mismatch_rate", "lower_is_clearer"),
+        ("low_confidence_rate", "lower_is_clearer"),
+        ("top2_margin_mean", "higher_is_clearer"),
+        ("short_state_run_rate", "lower_is_clearer"),
+        ("turn_overlap_rate", "lower_is_clearer"),
+    ]
+    exclusion_metric_rows: list[dict[str, Any]] = []
+    for metric_id, expected_direction in metric_definitions:
+        before = _profile_metric_value(baseline_profile, metric_id)
+        after = _profile_metric_value(remaining_profile, metric_id)
+        delta = float(after - before) if before is not None and after is not None else None
+        if delta is None:
+            status = "no_data"
+        elif expected_direction == "higher_is_clearer":
+            status = "improved" if delta > 0 else "not_improved"
+        else:
+            status = "improved" if delta < 0 else "not_improved"
+        exclusion_metric_rows.append(
+            {
+                "metric_id": metric_id,
+                "before_boundary_scope": before,
+                "after_exclusion_scope": after,
+                "delta_after_minus_before": delta,
+                "expected_direction": expected_direction,
+                "current_status": status,
+            }
+        )
+    improved_exclusion_metric_count = sum(
+        1 for row in exclusion_metric_rows if row.get("current_status") == "improved"
+    )
+    flatness_read = (
+        flatness_review.get("calibration_axis_read")
+        if isinstance(flatness_review.get("calibration_axis_read"), dict)
+        else {}
+    )
+    current_formal_metric_read = {
+        "probability_flat_distribution_rate_mean": flatness_read.get(
+            "probability_flat_distribution_rate_mean"
+        ),
+        "confidence_ece_proxy_mean": flatness_read.get("confidence_ece_proxy_mean"),
+        "probability_top2_margin_mean": flatness_read.get(
+            "probability_top2_margin_mean"
+        ),
+        "turn_capture_rate_mean": report_summary.get("turn_capture_rate_mean"),
+    }
+    excluded_rule_ids = [
+        str(row.get("rule_id") or "")
+        for row in decision_rows
+        if bool(row.get("exclude_from_resampling"))
+    ]
+    split_rule_ids = [
+        str(row.get("rule_id") or "")
+        for row in decision_rows
+        if str(row.get("recommended_action") or "").startswith("split")
+    ]
+    observe_rule_ids = [
+        str(row.get("rule_id") or "")
+        for row in decision_rows
+        if "observe" in str(row.get("recommended_action") or "")
+    ]
+    blocked_reason = (
+        "missing_full_model_flat_ece_top2_turn_validation"
+        if rows
+        else "no_boundary_rows"
+    )
+    business_decision_summary = {
+        "status": "ready" if rows else "no_data",
+        "recommended_policy": "split_or_exclude_before_any_future_weighting",
+        "primary_do_not_repeat": "boundary_resampling_proxy",
+        "exclude_from_resampling_rule_ids": excluded_rule_ids,
+        "split_before_weighting_rule_ids": split_rule_ids,
+        "observe_only_rule_ids": observe_rule_ids,
+        "blocked_from_shadow_spec_reason": blocked_reason,
+        "human_read": (
+            "先把中波低置信、震荡转折观察这类模糊边界排除或拆层；"
+            "不能再把它们整体加权，否则容易重复概率变平、Top2 间隔变弱的问题。"
+            if rows
+            else "没有目标边界样本，不能讨论排除、拆层或训练。"
+        ),
+        "formal_consumers": [],
+        "ready_for_shadow_spec": False,
+        "ready_for_training_run": False,
+        "ready_for_formal_promotion": False,
+    }
+    full_model_no_write_comparison_read = {
+        "status": (
+            "blocked_until_candidate_no_write_metrics_exist"
+            if rows
+            else "no_boundary_rows"
+        ),
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "current_formal_metric_read": current_formal_metric_read,
+        "candidate_metric_read": {},
+        "candidate_metric_source": None,
+        "required_candidate_metrics": [
+            "probability_flat_distribution_rate_mean",
+            "confidence_ece_proxy_mean",
+            "probability_top2_margin_mean",
+            "turn_capture_rate_mean",
+        ],
+        "pass_conditions": [
+            "probability_flat_distribution_rate_mean_not_worse_or_lower",
+            "confidence_ece_proxy_mean_not_worse",
+            "probability_top2_margin_mean_not_lower",
+            "turn_capture_rate_mean_not_lower",
+        ],
+        "missing_evidence": [
+            "candidate_no_write_daily_facts_or_pointer",
+            "candidate_vs_current_metric_rows",
+            "candidate_formal_side_effects_absent_check",
+        ],
+        "human_read": (
+            "当前只有正式基线和局部边界画像；还没有排除/拆层候选的全模型 no-write 指标，"
+            "所以不能进入 shadow spec、训练或生产。"
+        ),
+        "formal_consumers": [],
+        "ready_for_shadow_spec": False,
+        "ready_for_training_run": False,
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "training_sample_filter",
+            "training_sample_weight_change",
+            "market_env_training_target_change",
+            "model_parameter_change",
+            "candidate_artifact_written",
+            "rl_observation_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+            "formal_latest_history_manifest_written",
+        ],
+    }
+    validation_only_before_after_design_rows = [
+        {
+            "candidate_id": "exclude_medium_low_confidence_boundary_from_resampling",
+            "candidate_action": "exclude_from_future_resampling_design_only",
+            "source_rule_id": "medium_volatility_semantic_mismatch_low_confidence_boundary",
+            "comparison_scope": "boundary_scope_minus_medium_low_confidence_rows",
+            "expected_direction_by_metric": {
+                "probability_flat_distribution_rate": "not_worse",
+                "confidence_ece_proxy": "not_worse",
+                "top2_margin_mean": "higher_or_not_worse",
+                "low_confidence_rate": "lower_or_not_worse",
+                "semantic_mismatch_rate": "lower_or_not_worse",
+                "turn_capture_rate": "not_worse",
+            },
+            "pass_read": "只有 flat rate/ECE 不恶化，且 top2 margin 或低置信至少一项改善时，才允许进入 shadow spec 评审。",
+            "stop_read": "若 ECE 或转折捕获明显恶化，停止；不得用收益回撤定义当天边界。",
+            "formal_consumers": [],
+            "ready_for_shadow_spec": False,
+            "ready_for_formal_promotion": False,
+        },
+        {
+            "candidate_id": "split_downward_trend_boundary_before_weighting",
+            "candidate_action": "split_before_future_weighting_design_only",
+            "source_rule_id": "downward_trend_probability_boundary",
+            "comparison_scope": "downward_trend_boundary_vs_remaining_boundary_scope",
+            "expected_direction_by_metric": {
+                "trend_axis_semantic_match_rate": "higher_or_not_worse",
+                "semantic_mismatch_rate": "lower_or_not_worse",
+                "top2_margin_mean": "higher_or_not_worse",
+                "low_confidence_rate": "lower_or_not_worse",
+                "turn_capture_rate": "not_worse",
+                "probability_flat_distribution_rate": "not_worse",
+            },
+            "pass_read": "只有趋势语义更清楚且概率压平不恶化时，才允许讨论拆层后的 shadow spec。",
+            "stop_read": "若只是语义一致率改善但概率更平或 ECE 变差，停止重复上轮失败重采样路径。",
+            "formal_consumers": [],
+            "ready_for_shadow_spec": False,
+            "ready_for_formal_promotion": False,
+        },
+    ]
     sample_count_total = int(len(rows))
     medium_read = (
         medium_design_review.get("design_read")
@@ -12500,7 +13864,106 @@ def _build_boundary_exclusion_or_split_review(
             "classification_uses_future_data": False,
             "future_fields_usage": "validation_only",
         },
+        "business_decision_summary": business_decision_summary,
         "decision_rows": decision_rows,
+        "validation_only_before_after_design_rows": validation_only_before_after_design_rows,
+        "full_model_no_write_comparison_read": full_model_no_write_comparison_read,
+        "validation_only_exclusion_candidate_readout": {
+            "candidate_id": "exclude_medium_low_confidence_boundary_from_resampling",
+            "status": "readout_ready" if rows else "no_data",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "classification_uses_future_data": False,
+            "future_fields_usage": "validation_only",
+            "baseline_boundary_profile": baseline_profile,
+            "excluded_boundary_profile": excluded_profile,
+            "remaining_after_exclusion_profile": remaining_profile,
+            "metric_delta_rows": exclusion_metric_rows,
+            "readout_summary": {
+                "boundary_sample_count": sample_count_total,
+                "excluded_sample_count": int(len(medium_rows)),
+                "remaining_sample_count": int(len(remaining_after_medium_exclusion)),
+                "excluded_sample_share": (
+                    float(len(medium_rows) / sample_count_total) if sample_count_total else None
+                ),
+                "improved_metric_count": int(improved_exclusion_metric_count),
+                "metric_count": int(len(exclusion_metric_rows)),
+                "flat_rate_ece_available": False,
+                "ready_for_shadow_spec": False,
+                "ready_for_formal_promotion": False,
+            },
+            "readout_limit": (
+                "本 readout 只比较同批边界样本排除前/后画像；"
+                "不能证明全模型 probability_flat_distribution_rate 或 confidence_ece_proxy 会改善。"
+            ),
+            "formal_consumers": [],
+            "ready_for_shadow_spec": False,
+            "ready_for_formal_promotion": False,
+            "must_not_read_as": [
+                "training_sample_filter",
+                "training_sample_weight_change",
+                "market_env_training_target_change",
+                "model_parameter_change",
+                "candidate_artifact_written",
+                "rl_observation_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+                "formal_latest_history_manifest_written",
+            ],
+        },
+        "shadow_spec_entry_gate_read": {
+            "status": (
+                "blocked_by_missing_full_model_flat_ece_validation"
+                if rows
+                else "no_data"
+            ),
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "local_boundary_evidence_ready": bool(
+                exclusion_metric_rows
+                and improved_exclusion_metric_count == len(exclusion_metric_rows)
+            ),
+            "full_model_validation_ready": False,
+            "ready_for_shadow_spec": False,
+            "ready_for_training_run": False,
+            "ready_for_formal_promotion": False,
+            "required_full_model_metrics": [
+                "probability_flat_distribution_rate_mean",
+                "confidence_ece_proxy_mean",
+                "probability_top2_margin_mean",
+                "turn_capture_rate_mean",
+            ],
+            "pass_conditions": [
+                "probability_flat_distribution_rate_mean_not_worse_or_lower",
+                "confidence_ece_proxy_mean_not_worse",
+                "probability_top2_margin_mean_not_lower",
+                "turn_capture_rate_mean_not_lower",
+            ],
+            "stop_conditions": [
+                "do_not_repeat_boundary_resampling_proxy",
+                "stop_if_confidence_ece_or_flat_rate_worsens",
+                "stop_if_formal_consumer_appears",
+            ],
+            "human_read": (
+                "排除中波低置信边界后，局部画像变清楚；但还没有证明全模型概率不再压平、"
+                "ECE 不变差、转折捕获不下降，所以不能进入训练或生产接线。"
+            ),
+            "formal_consumers": [],
+            "must_not_read_as": [
+                "training_sample_filter",
+                "training_sample_weight_change",
+                "market_env_training_target_change",
+                "model_parameter_change",
+                "candidate_artifact_written",
+                "rl_observation_change",
+                "reward_or_action_label_change",
+                "trading_decision_change",
+                "position_sizing_signal",
+                "team_gate_or_position_sizing_signal",
+                "formal_latest_history_manifest_written",
+            ],
+            "full_model_no_write_comparison_read": full_model_no_write_comparison_read,
+        },
         "failed_shadow_negative_control": failed_shadow_negative_control,
         "design_read": {
             "recommended_policy": "split_or_exclude_before_any_future_weighting",
@@ -12675,6 +14138,8 @@ def _build_market_env_four_axis_boundary_candidate_review(
         rule_draft=minimal_rule_draft,
         shadow_replay=shadow_replay,
         medium_design_review=medium_design_review,
+        flatness_review=flatness,
+        report_summary=report.get("summary") if isinstance(report.get("summary"), dict) else {},
     )
     status = "candidate_observing" if all_rows else "no_target_boundary_rows"
     return {
@@ -12991,19 +14456,19 @@ def _build_low_volatility_trend_down_neutral_boundary_review(
             if all_rows
             else "未发现目标概率压平边界；先确认 trace 和 probability_distribution 是否完整。"
         ),
-        "fallback_policy_read": {
+        "non_model_prediction_source_policy_read": {
             "business_position": (
-                "fallback 不是可靠业务判断，只能作为显式降级或失败证据；"
+                "非模型预测来源不是可靠业务判断，只能作为显式降级或失败证据；"
                 "不应被下游当成正常 MarketEnv 能力。"
             ),
             "recommended_policy": (
-                "短期保留可观测 fallback_source，长期改为 model_unavailable_or_low_reliability，"
+                "短期保留可观测非模型预测来源，长期改为 model_unavailable_or_low_reliability，"
                 "并由交易/RL消费者按不可交易或低可信处理。"
             ),
             "must_not_do": [
-                "do_not_silently_convert_fallback_to_normal_environment",
-                "do_not_train_rl_on_fallback_as_ground_truth",
-                "do_not_use_fallback_as_team_gate_or_position_signal",
+                "do_not_silently_convert_non_model_source_to_normal_environment",
+                "do_not_train_rl_on_non_model_source_as_ground_truth",
+                "do_not_use_non_model_source_as_team_gate_or_position_signal",
             ],
         },
         "formal_consumers": [],
@@ -14489,12 +15954,12 @@ def _build_low_volatility_rebuild_candidate_spec_review(report: dict[str, Any]) 
                 "producer",
                 "formal_consumers",
                 "shadow_or_research_consumers",
-                "fallback_label_source",
+                "rollback_label_source",
             ],
         },
         "rollback_policy": {
-            "fallback_label_source": "current_formal_market_environment",
-            "fallback_confidence_source": "current_market_env_confidence",
+            "rollback_label_source": "current_formal_market_environment",
+            "rollback_confidence_source": "current_market_env_confidence",
             "failure_behavior": "keep_current_formal_behavior_and_report_shadow_failure",
         },
         "readiness": {
@@ -14590,6 +16055,11 @@ def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -
         if isinstance(flatness.get("calibration_axis_read"), dict)
         else {}
     )
+    transition_probability_boundary = (
+        flatness.get("transition_false_positive_probability_boundary_read")
+        if isinstance(flatness.get("transition_false_positive_probability_boundary_read"), dict)
+        else {}
+    )
     source_evidence = (
         low_vol_spec.get("source_evidence") if isinstance(low_vol_spec.get("source_evidence"), dict) else {}
     )
@@ -14656,7 +16126,7 @@ def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -
                 "tools.diagnostics.build_market_env_validation",
             ],
             "current_formal_consumers_changed": False,
-            "failure_fallback": (
+            "failure_recovery_policy": (
                 "keep current probability_distribution, market_env_confidence, active profile and manifest"
             ),
             "version_tracking_required_before_any_training": [
@@ -14668,7 +16138,7 @@ def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -
             ],
         },
         "current_problem_statement": {
-            "fallback_is_rootcause": False,
+            "non_model_prediction_source_is_rootcause": False,
             "trace_missing_is_rootcause": False,
             "dominant_issue": "label_boundary_and_probability_flatness_need_repair",
             "probability_flatness_status": flatness.get("status"),
@@ -14730,6 +16200,7 @@ def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -
             _build_probability_flatness_confidence_small_repair_candidate(
                 flatness=flatness,
                 flatness_read=flatness_read,
+                transition_probability_boundary=transition_probability_boundary,
                 four_axis_scope=four_axis_scope,
                 shadow_read=shadow_read,
             )
@@ -14794,6 +16265,7 @@ def _build_probability_flatness_confidence_small_repair_candidate(
     *,
     flatness: dict[str, Any],
     flatness_read: dict[str, Any],
+    transition_probability_boundary: dict[str, Any],
     four_axis_scope: dict[str, Any],
     shadow_read: dict[str, Any],
 ) -> dict[str, Any]:
@@ -14802,6 +16274,18 @@ def _build_probability_flatness_confidence_small_repair_candidate(
     ece_proxy = _safe_float(flatness_read.get("confidence_ece_proxy_mean"))
     calibrated_low = _safe_float(flatness_read.get("calibrated_low_confidence_rate_mean"))
     boundary_count = int(four_axis_scope.get("sample_count_total") or 0)
+    transition_boundary_status = str(transition_probability_boundary.get("status") or "")
+    transition_rootcause_supported = transition_boundary_status == "probability_boundary_likely_rootcause"
+    transition_shape = (
+        transition_probability_boundary.get("probability_shape_read")
+        if isinstance(transition_probability_boundary.get("probability_shape_read"), dict)
+        else {}
+    )
+    transition_read = (
+        transition_probability_boundary.get("transition_boundary_read")
+        if isinstance(transition_probability_boundary.get("transition_boundary_read"), dict)
+        else {}
+    )
     return {
         "candidate_version": "market_env_probability_flatness_confidence_small_repair_candidate_v1_readonly",
         "status": (
@@ -14825,6 +16309,55 @@ def _build_probability_flatness_confidence_small_repair_candidate(
             "calibrated_low_confidence_rate_current": calibrated_low,
             "four_axis_boundary_sample_count": boundary_count,
             "shadow_explained_sample_share": shadow_read.get("explained_sample_share"),
+        },
+        "transition_false_positive_target_alignment_read": {
+            "status": (
+                "aligned_with_probability_boundary_rootcause"
+                if transition_rootcause_supported
+                else "waiting_for_transition_probability_boundary_evidence"
+            ),
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "source_status": transition_boundary_status or None,
+            "source_recommended_no_write_action": transition_probability_boundary.get(
+                "recommended_no_write_action"
+            ),
+            "transition_boundary_read": transition_read,
+            "probability_shape_read": transition_shape,
+            "candidate_targets_cover_rootcause": bool(transition_rootcause_supported),
+            "target_alignment_rows": [
+                {
+                    "target_metric": "probability_flat_distribution_rate_mean",
+                    "direction": "decrease_preferred",
+                    "covers_business_risk": "减少概率过平，避免把看不清的低波震荡误读成确定变盘。",
+                },
+                {
+                    "target_metric": "probability_top2_margin_mean",
+                    "direction": "increase_preferred",
+                    "covers_business_risk": "拉开第一/第二概率差距，让市场状态边界更清楚。",
+                },
+                {
+                    "target_metric": "turn_capture_rate_mean",
+                    "direction": "must_not_show_large_worsening",
+                    "covers_business_risk": "不能为了减少误报而漏掉 1-3 天真实变盘。",
+                },
+                {
+                    "target_metric": "confidence_ece_proxy_mean",
+                    "direction": "must_not_show_large_worsening",
+                    "covers_business_risk": "不能让概率读法更不准，只换来表面更自信。",
+                },
+            ],
+            "formal_consumers": [],
+            "ready_for_training_run": False,
+            "ready_for_formal_promotion": False,
+            "must_not_read_as": [
+                "model_training_run",
+                "market_env_training_target_change",
+                "model_parameter_change",
+                "rl_observation_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+            ],
         },
         "small_repair_scope": {
             "training_run_allowed_now": False,
@@ -15325,6 +16858,11 @@ def _build_market_env_shadow_run_preflight_readiness(
         if isinstance(small_repair.get("current_failed_shadow_candidate_read"), dict)
         else {}
     )
+    transition_alignment = (
+        small_repair.get("transition_false_positive_target_alignment_read")
+        if isinstance(small_repair.get("transition_false_positive_target_alignment_read"), dict)
+        else {}
+    )
     candidate_implementation = {
         "candidate_id": "probability_flatness_penalty_small_repair",
         "candidate_implementation_ready": True,
@@ -15371,6 +16909,11 @@ def _build_market_env_shadow_run_preflight_readiness(
             "passed": bool(negative_control.get("must_use_as_negative_control") is True),
         },
         {
+            "check_id": "transition_false_positive_rootcause_aligned",
+            "passed": bool(transition_alignment.get("candidate_targets_cover_rootcause") is True),
+            "source_status": transition_alignment.get("source_status"),
+        },
+        {
             "check_id": "formal_consumers_empty",
             "passed": small_repair.get("formal_consumers") == [] and penalty_design.get("formal_consumers") == [],
         },
@@ -15410,6 +16953,25 @@ def _build_market_env_shadow_run_preflight_readiness(
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
         "checks": checks,
+        "transition_rootcause_alignment_check": {
+            "status": (
+                "aligned"
+                if transition_alignment.get("candidate_targets_cover_rootcause") is True
+                else "not_aligned_or_missing"
+            ),
+            "source_status": transition_alignment.get("source_status"),
+            "candidate_targets_cover_rootcause": bool(
+                transition_alignment.get("candidate_targets_cover_rootcause") is True
+            ),
+            "formal_consumers": [],
+            "ready_for_training_run": False,
+            "must_not_read_as": [
+                "model_training_run",
+                "market_env_training_target_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+            ],
+        },
         "candidate_implementation_readiness": candidate_implementation,
         "design_prereqs_ready": design_prereqs_ready,
         "design_ready_for_manual_shadow_run_approval": design_ready_for_manual_approval,
@@ -17019,6 +18581,9 @@ def generate_market_env_validation_report(
     report["confidence_stability_axis_funnel_review"] = _build_confidence_stability_axis_funnel_review(report)
     report["market_env_five_axis_acceptance_review"] = (
         _build_market_env_five_axis_acceptance_review(report)
+    )
+    report["recent_probability_state_no_write_evaluation_review"] = (
+        _build_recent_probability_state_no_write_evaluation_review(report)
     )
     report["four_weak_axis_evaluation_method_review"] = (
         _build_four_weak_axis_evaluation_method_review(report)
