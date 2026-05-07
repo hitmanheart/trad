@@ -248,6 +248,7 @@
 - 下一阶段仍只读：若平滑候选在更多窗口不能稳定改善收益分层或风控识别，则停止推进正式接线；若要接 trader advantage，必须先说明 offline eval 数据源、消费者和不污染正式 latest/history 的边界。
 - 如果 `semantic_mismatch_fact_profile` 只能重复已有错配数量，不能解释低置信、波动事实冲突、60 日位置或转折上下文差异，则停止继续包装该字段。
 - 如果 `confidence_system_review` 只能输出分布，不能解释低置信与校准、语义错配、转折上下文、medium 波动、高位位置之间的关系，则停止继续包装新标签表达。
+- RSI 瘦身候选停止条件：如果多 seed / 多窗口显示 `probability_flat_distribution_rate_mean`、`probability_top2_margin_mean`、低置信率改善不稳定，或 `confidence_ece_proxy_mean` 明显恶化、`turn_capture_rate_mean` 下降，则停止 `index_core_v5_no_rsi_5d_change_shadow`，不得继续包装为正式 active profile。
 
 ## AI 关键分析结论归档（北京时间 2026-05-05）
 
@@ -2789,6 +2790,50 @@
   - 不改变交易计划、订单、仓位或 Team Gate。
   - 不写新增正式 latest/history/manifest。
 
+## 路线切换：RL Raw Facts 环境输入设计（北京时间 2026-05-07）
+
+- 我们想做什么：
+  - 停止继续推进 `MarketStateLayeredShadow v0 -> P1/P2`、趋势 override 和 `SectorEnv governed-safe samples v0` 作为状态路线。
+  - 新路线改为 `docs/architecture/RL_RAW_FACTS_ENV_INPUT_DESIGN.md`：把更可靠、可追溯的原始市场/板块事实喂给 RL。
+- 为什么要做：
+  - MarketEnv / SectorEnv 状态中间层已经证明不稳定；继续把不可靠状态做成人话读板，容易让交易系统误以为“市场看清了”，最终误导买卖节奏和仓位。
+  - 对赚钱更直接的做法是让 RL 在真实 OHLCV、市场广度、板块行情、资金流、组合事实上学习，而不是强迫本项目先输出一个未验证可靠的市场/板块状态。
+- 调研结果：
+  - 检索关键词：`MarketStateLayeredShadow`、`trend_override`、`market_state_layered_shadow`、`market_env_trend_override_candidate`、`governed-safe`、`sector_env_governed_safe`、`p1_metric_draft_review`、`score_ema3_ema5_raw_v1`、`build_trading_env_observation_contract`、`D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES`。
+  - 关键命中摘要：
+    - `README.md` 已记录 P1 少于两项胜出必须停止。
+    - `PROJECT_CONTRACTS.md` 已禁止分层、趋势 override、SectorEnv 样本接 RL / 交易 / 仓位。
+    - `trader_stable_observation.py` 是当前 RL observation 字段清单入口。
+    - `market_env_contracts.py` 定义当前 MarketEnv 概率 14 字段。
+    - `model_version_contracts.py` 固定当前正式 schema 为 `d1_observation_v9_sector13`。
+    - `tests/zservices/training/test_rl_training_env_enable_fundamental.py` 锁定 sector13 / market14 observation 契约。
+    - `tests/unit/zservices/test_rl_serving_runtime.py` 锁定 serving 签名和 observation 兼容。
+    - `123p0.txt` 认可 P0 工程隔离，但指出硬编码规则没有解决根因。
+    - 未在仓库定位到 `市场状态建议-1/2/3/4/5` 原文，不能伪造已采纳结论。
+  - 本次性质：替换路线；先替换项目设计入口，不直接改正式训练代码。
+- 架构师结论：
+  - 当前结构：`MarketEnv/SectorEnv 状态读板 -> 只读验证/部分正式 observation 字段 -> RL`。
+  - 目标结构：`原始准确 facts -> RL observation v10 -> 正式 RL 训练 -> offline_eval / promotion_evidence 验收`。
+  - 迁移动线：先写设计 SSOT，再定义 v10 observation，再改 builder 和版本契约，最后安排 RL 正式训练；旧 shadow 状态路线只保留护栏和历史解释。
+- 技术军师结论：
+  - 支持停止状态分类路线；反对继续用 P0.7、阈值 sweep、分层字段补丁拖延。
+  - 短期风险：直接改 observation 会让新 RL 训练结果不可与 v9 硬续训，必须显式新 schema 和回退。
+  - 长期风险：如果 v10 只是把旧状态换名，仍会臃肿；必须用测试禁止状态结论回流。
+  - 可落地替代：若 v10 正式训练失败，保留 v9 incumbent，不清空上一版模型。
+- 代码执行动作：
+  - 新增 `docs/architecture/RL_RAW_FACTS_ENV_INPUT_DESIGN.md`。
+  - 更新 `README.md` 快速入口和 Market/Sector 归档附近的新路线指针。
+  - 更新 `docs/architecture/PROJECT_CONTRACTS.md`，固定 raw facts to RL 新路线边界。
+  - 本轮不删除文件、不改 RL observation、不跑训练。
+- 做完如何判断有没有用：
+  - 短期：后续 AI 能从新文档知道 MarketEnv / SectorEnv 状态路线已停止，下一步应做 v10 raw facts observation。
+  - 中期：v10 manifest 能清楚写出字段、版本、生产者、消费者和回退。
+  - 最终：RL 正式训练后看 `offline_eval / promotion_evidence / phase25`，而不是继续看 MarketEnv 五轴是否变好。
+- 下一步建议：
+  - 推荐方案：进入 P1，设计 `d1_observation_v10_raw_env_facts` 字段清单和测试守卫。
+  - 备选方案：先等待用户补充 `市场状态建议-1/2/3/4/5` 原文，再补采纳矩阵；代价是路线切换会暂停。
+  - 停止条件：如果 P1 不能产生 observation 行为变化，只是在继续扩写说明，则停止文档扩写，转最小代码闭环。
+
 ## 五轴主线：概率状态与单标签状态统一方向只读契约（北京时间 2026-05-06）
 
 - 结论小结：
@@ -4338,8 +4383,669 @@
   - 不写正式 latest/history/manifest。
 
 - 下一步建议：
-  - 推荐方案（最省心）：到此先停止继续扩写概率压平材料；下一步若继续推进，应进入“新候选 shadow run 前准备检查”，确认是否已有足够设计进入一次小规模 shadow run。
+- 推荐方案（最省心）：到此先停止继续扩写概率压平材料；下一步若继续推进，应进入“新候选 shadow run 前准备检查”，确认是否已有足够设计进入一次小规模 shadow run。
+
+## 五轴主线：RSI 5 日变化特征瘦身 shadow-only 复核台账（北京时间 2026-05-07）
+
+- 结论小结：
+  - 当前方向符合 `fix-menv-1`：仍围绕 MarketEnv 五轴主线中的概率压平、置信稳定和转折捕获问题推进。
+  - 本轮不恢复旧标签市场，不新增第二套 MarketEnv 主链，不改变正式 `index_core_v5`，只验证 `rsi_5d_change` 是否放大低置信和概率压平。
+  - 当前候选只能是 shadow-only：`candidate_objective=rsi_5d_change_feature_slimming_v1` + `model_feature_profile=index_core_v5_no_rsi_5d_change_shadow`。
+
+- 我们想做什么：
+  - 复用现有 `train_market_env_shadow_dry_run.py` 和 `build_market_env_shadow_validation.py`，对 RSI 5 日变化特征瘦身候选做多 seed / 多窗口复核。
+  - 人话：不是立刻删正式特征，而是先看“少一个 RSI 短期冲击特征”后，模型是不是更少看不清、更少概率压平。
+
+- 为什么对炒股赚钱有用：
+  - 如果短期 RSI 冲击会让大盘环境概率更平、置信更低，后续 RL、选股、仓位可能把本来只是短期扰动的行情误读成状态切换。
+  - 如果瘦身后概率更清楚但转折捕获下降或 ECE 变差，说明它可能让系统错过真实变盘，不能为了“看起来更有把握”牺牲风险识别。
+
+- 流程复杂度自检：
+  - 当前流程：已有一次 seed=42 / window_days=730 的 shadow dry-run + shadow validation。
+  - 新增内容：只增加同一脚本的 3 个 seed、3 个窗口组合复核；不新增字段、不新增长期 schema、不新增门禁、不新增正式产物。
+  - 防止的真实风险：单次训练噪音被误读成可晋级候选。
+  - 更小替代：只记录单次结果；不选，因为无法判断 seed / 窗口稳定性。
+  - 删除/降级条件：若多 seed / 多窗口不稳定，则停止该候选，只保留为负例或观察记录。
+
+- 模型治理 5 问：
+  - 模型在学什么：仍是 KMeans 聚类标签，Transformer 复现聚类结果；本轮只改变 shadow 特征 profile，移除 `rsi_5d_change`。
+  - 谁生产它：`run_market_env_shadow_training_dry_run`，且必须显式传 `candidate_objective=rsi_5d_change_feature_slimming_v1`。
+  - 谁消费它：仅 `build_market_env_shadow_validation.py` 和 `runtime_data/tmp/market_env_shadow_training/validation/` 的 no-write 对照；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：不影响正式 active pointer；失败即停止候选，继续使用正式 `index_core_v5`。
+  - 版本与产物如何追踪：manifest 写在 `runtime_data/tmp/market_env_shadow_training/`，validation 台账写在 `runtime_data/tmp/market_env_shadow_training/validation/`；不得写正式 latest/history/manifest。
+
+- 架构设计师结论：
+  - 当前结构：正式 active profile 是 `index_core_v5` 共 16 维；shadow 候选 profile 是 `index_core_v5_no_rsi_5d_change_shadow` 共 15 维。
+  - 目标结构：保持正式主链不变，只在 tmp shadow 目录形成多 seed / 多窗口证据。
+  - 迁移动线：单次 shadow 结果 -> 多 seed / 多窗口 no-write 复核 -> 若稳定，仅进入 shadow-only 候选评审；仍不得直接切 active profile。
+
+- 技术军师结论：
+  - 支持继续复核，不支持正式晋级。
+  - 支持点：最近 seed=42 / 730 日结果显示 5 个指标改善、1 个持平，值得验证稳定性。
+  - 反对点：`turn_capture_rate_mean` 未改善，`confidence_ece_proxy_mean` 小幅变差；单次结果不能证明赚钱能力。
+  - 短期风险：不同 seed / window 下改善消失。
+  - 长期风险：继续围绕代理标签一致率调特征，偏离“多指数共识 + 近期状态 + 转折风险 + 不确定性表达”的业务目标。
+  - 替代方案：若复核失败，停止 RSI 瘦身，转向多指数共识读法审计或重新设计训练目标。
+
+- 已知单次 no-write 结果：
+  - `semantic_agreement_rate_mean`：`0.2446 -> 0.2625`，改善 `+0.0179`。
+  - `turn_capture_rate_mean`：`0.0684 -> 0.0684`，持平。
+  - `low_confidence_rate_mean`：`0.8578 -> 0.8264`，改善 `-0.0315`。
+  - `calibrated_low_confidence_rate_mean`：`0.5114 -> 0.2652`，改善 `-0.2461`。
+  - `confidence_ece_proxy_mean`：`0.0604 -> 0.0627`，小幅变差 `+0.0023`。
+  - `probability_top2_margin_mean`：`0.0680 -> 0.0712`，改善 `+0.0032`。
+  - `probability_flat_distribution_rate_mean`：`0.7524 -> 0.7201`，改善 `-0.0324`。
+
+- 下一轮推荐复核：
+  - seed：`7 / 42 / 99`。
+  - window_days：`365 / 730 / 1095`。
+  - 主目标：`probability_flat_distribution_rate_mean` 下降、`probability_top2_margin_mean` 上升、低置信下降。
+  - 安全底线：`turn_capture_rate_mean` 不下降，`confidence_ece_proxy_mean` 不能明显恶化。
+  - 边界：所有产物只允许写 `runtime_data/tmp/market_env_shadow_training/`，不得复制到正式 registry/history/daily facts。
+
+- 是否影响正式训练、RL、交易、仓位、Team Gate：
+  - 不影响正式训练，不改变训练 target、标签、模型参数或 schedule。
+  - 不改变 RL observation、reward、action、label。
+  - 不改变交易计划、订单、仓位或 Team Gate。
+  - 不写正式 registry/history/daily facts，不改 active pointer。
+
+- 下一步建议：
+  - 推荐方案（最省心）：立即执行 9 组 shadow-only no-write 复核，并把汇总结果回填到本节。
+  - 备选方案（更强但更复杂）：先做多指数共识读法审计；代价是不能判断 RSI 瘦身改善是否稳定。
+
+- 多 seed / 多窗口复核结果（北京时间 2026-05-07）：
+  - Docker 命令口径：`docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/train_market_env_shadow_dry_run.py ..."` + `docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/build_market_env_shadow_validation.py ..."`。
+  - 执行范围：`seed=7 / 42 / 99`，`window_days=365 / 730 / 1095`，共 9 组。
+  - 正式链路确认：9 组均 `formal_latest_written=false`、`formal_history_written=false`、`active_pointer_updated=false`，未写正式 registry/history/daily facts。
+  - `365` 日窗口：3 个 seed 的语义一致率改善约 `+0.0313 ~ +0.0367`，但 raw 低置信恶化约 `+0.1267 ~ +0.1279`，ECE 恶化约 `+0.0247 ~ +0.0290`，top2 margin 下降约 `-0.0155`，flat rate 恶化约 `+0.1142 ~ +0.1181`。
+  - `730` 日窗口：3 个 seed 的语义一致率改善约 `+0.0167 ~ +0.0185`，raw 低置信改善约 `-0.0306 ~ -0.0323`，calibrated 低置信改善约 `-0.2461`，top2 margin 改善约 `+0.0032`，flat rate 改善约 `-0.0314 ~ -0.0348`，ECE 小幅恶化约 `+0.0012 ~ +0.0023`。
+  - `1095` 日窗口：结果混合；seed=7 的 flat rate 改善 `-0.0580`、top2 margin 改善 `+0.0067`、ECE 改善 `-0.0160`，但语义一致率下降 `-0.0078`；seed=42/99 的语义一致率改善，但 top2 margin 小降、flat rate 小幅恶化。
+  - 转折捕获：9 组 `turn_capture_rate_mean` 均持平，未证明 RSI 瘦身能改善转折捕获。
+
+- 复核结论：
+  - 候选没有通过稳定性验收：只有 `730` 日窗口表现稳定改善，`365` 日窗口明显违背主目标和安全底线，`1095` 日窗口指标取舍不稳定。
+  - 人话：去掉 `rsi_5d_change` 有时让模型更清楚，但换一个训练窗口就可能让概率更平、低置信更高；这不是可以放进真钱链路的稳定改进。
+  - 当前处置：停止 `index_core_v5_no_rsi_5d_change_shadow` 的正式晋级，不继续包装成 active profile 候选；只保留为 shadow-only 证据和“窗口敏感”负例。
+
+- 下一步建议：
+  - 推荐方案（最省心）：停止 RSI 瘦身候选晋级，转向多指数共识读法审计，判断 3/4 指数一致时是否能更稳定表达大盘状态。
+  - 备选方案（更强但更复杂）：回到训练目标设计层，重新设计概率压平 / 置信校准候选；代价是必须先补训练目标、manifest、回退和消费者边界，不能直接复跑当前瘦身 profile。
+
+## 五轴主线：多指数共识读法只读审计（北京时间 2026-05-07）
+
+- 结论小结：
+  - 本轮按推荐方案转向多指数共识读法审计，未新增代码、未新增 schema、未新增正式产物。
+  - 现有 `market_env_validation` 已有 `multi_index_divergence`、`multi_index_axis_consensus_review`、`market_env_axis_accuracy_priority_review`，足够先做 no-write 审计。
+  - 当前不支持把 `3/4` 指数一致直接接成交易、仓位或 Team Gate 信号；它只能作为大盘状态共识的只读读法继续观察。
+
+- 我们想做什么：
+  - 复用现有 4 指数 validation，判断多指数分歧是否集中、错配是否有跨指数共识、下一步应先看哪条轴。
+  - 人话：不再盯着单个特征，而是看沪深300、中证500、上证、中证1000 是否在说同一个大盘故事。
+
+- 为什么对炒股赚钱有用：
+  - 单指数容易偏，尤其 `000852.SH` 与核心大盘指数分歧较高时，单看一个指数可能误判环境。
+  - 多指数共识能帮助后续识别“大盘普遍一致”还是“结构分化”，但当前只能指导人工复盘和后续只读设计，不能直接下单或调仓。
+
+- 流程复杂度自检：
+  - 当前流程：已有 MarketEnv no-write validation 和多指数分歧/共识读板。
+  - 新增内容：只新增本过程记录，不新增代码、字段、报告入口、调度或门禁。
+  - 防止的真实风险：继续重复调 RSI / 概率压平特征，而忽略多指数结构分歧这个业务事实。
+  - 更小替代：只在最终回复口头说明；不选，因为后续容易重复跑同一轮审计。
+  - 删除/降级条件：若后续正式报告已有稳定多指数共识章节，本节只作为历史过程记录，不再继续扩写。
+
+- 模型治理 5 问：
+  - 模型在学什么：本轮不训练，只读取正式 active MarketEnv daily facts 的概率 Top1、置信和 K 线语义代理。
+  - 谁生产它：`generate_market_env_validation_report(write=False)`。
+  - 谁消费它：diagnostics no-write、`fix-menv-1.md` 和人工复盘；正式训练、RL、交易、仓位、Team Gate 不消费。
+  - 失败时如何回退：no-write 报告失败则不更新任何正式产物，继续使用现有正式 active pointer。
+  - 版本与产物如何追踪：临时产物为 `runtime_data/tmp/market_env_multi_index_consensus_no_write_20260507.json`，不覆盖 `runtime_data/market_env_validation_last.json`。
+
+- 架构设计师结论：
+  - 当前结构：MarketEnv 正式主表达仍是 `probability_distribution`，多指数审计已在 validation 层存在。
+  - 目标结构：复用现有 validation 层，把多指数共识作为只读人工读法，不上升为训练 target、RL observation 或交易开关。
+  - 迁移动线：4 指数 no-write 摘要 -> 多指数分歧/错配共识 -> 判断下一步是共识读法审计、五轴修复还是停止。
+
+- 技术军师结论：
+  - 支持本轮只读审计，因为它更贴近大盘状态判断。
+  - 反对新增字段或直接把 `3/4` 共识接到正式链路；当前语义一致率、转折捕获和低置信仍弱。
+  - 短期风险：把“指数之间标签一致”误读成“能赚钱”。
+  - 长期风险：如果不区分核心指数和小盘指数权重，可能把结构性分化误判为整体大盘共识。
+  - 可落地替代方案：后续若继续，只做 validation-only 的 `3/4` 共识人工读法抽样，不改变模型、训练、交易或仓位。
+
+- Docker no-write 审计：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/build_market_env_validation.py --index-symbols 000300.SH 000905.SH 000001.SH 000852.SH --no-write > runtime_data/tmp/market_env_multi_index_consensus_no_write_20260507.json"`。
+  - 结果：命令完成，产物写入 tmp 路径；未覆盖正式 `runtime_data/market_env_validation_last.json`。
+
+- no-write 关键读数：
+  - `index_count_ready=4`，`as_of_date_max=2026-04-30`。
+  - `semantic_agreement_rate_mean=0.2446`，仍低。
+  - `turn_capture_rate_mean=0.0684`，转折捕获仍弱。
+  - `low_confidence_rate_mean=0.8578`，低置信仍高。
+  - `calibrated_low_confidence_rate_mean=0.5114`，校准后低置信仍高。
+  - `confidence_ece_proxy_mean=0.0604`。
+  - `multi_index_divergence_rate_mean=0.2404`。
+  - `common_trade_dates=837`。
+  - `consensus_top_driver_axis=semantic_mismatch_axis`。
+  - `recommended_next_axis=confidence_stability_axis`。
+
+- 多指数分歧读法：
+  - 分歧最高：`000001.SH` vs `000852.SH`，`divergence_rate=0.5568`。
+  - 次高：`000300.SH` vs `000852.SH`，`divergence_rate=0.5114`。
+  - `000300.SH` vs `000001.SH` 分歧较低，`divergence_rate=0.1565`。
+  - 人话：核心大盘指数之间更接近，小盘/中证1000 与核心指数分歧明显；后续不能简单一票否决，也不能把 4 指数全等当硬要求。
+
+- 跨指数错配共识：
+  - 最大错配：`low_volatility -> neutral`，`sample_count=770`，覆盖 4 指数，低置信率约 `80.65%`，medium 波动占 `516/770`，转折上下文约 `44.81%`。
+  - 第二错配：`trend_down -> high_volatility`，`sample_count=304`，覆盖 4 指数，低置信率约 `90.46%`，medium 波动占 `278/304`。
+  - 第三错配：`trend_down -> neutral`，`sample_count=217`，覆盖 4 指数，低置信率约 `78.80%`。
+  - 人话：当前主问题仍不是某个指数偶然错，而是跨指数共同出现“低置信 + medium 波动 + 语义边界不清”。
+
+- 当前处置：
+  - 支持继续多指数共识只读审计。
+  - 不支持把 `3/4` 指数一致读作正式交易信号、仓位信号或 Team Gate 信号。
+  - 不新增代码；现有读板已足够支持下一步人工读法抽样。
+
+- 下一步建议：
+  - 推荐方案（最省心）：基于现有 no-write 产物做 `3/4` 共识人工读法抽样，优先看核心指数 `000300.SH / 000001.SH` 与 `000905.SH / 000852.SH` 是否形成一致或结构分化。
+  - 备选方案（更强但更复杂）：新增 validation-only 的 `3_of_4_consensus_read` 短摘要；代价是新增字段和测试，当前不建议，除非人工抽样证明现有字段读起来不够直接。
+
+- `3/4` 共识人工读法抽样（北京时间 2026-05-07）：
+  - 数据源：只读读取正式 active daily facts CSV，覆盖 `000300.SH / 000001.SH / 000905.SH / 000852.SH`，未写任何正式 latest/history。
+  - 抽样范围：共同交易日 `818` 个。
+  - 共识分布：`4/4` 一致 `307` 天，`3/4` 一致 `217` 天，`2/4` 分裂 `294` 天。
+  - 最近 `4/4` 样本：`2026-04-20` 四指数均为 `neutral`，平均 top1 概率约 `0.2718`；`2026-04-14 / 2026-04-13 / 2026-04-10` 四指数均为 `trend_down`，平均 top1 概率约 `0.2682 / 0.2883 / 0.3104`。
+  - 最近 `3/4` 样本：`2026-04-21 / 2026-04-22` 为 `neutral` 三票，`000001.SH` 为 `low_volatility`；核心指数 `000300.SH` 与 `000001.SH` 不一致，中小盘 `000905.SH / 000852.SH` 一致。
+  - 最近 `2/4` 分裂样本：`2026-04-23` 到 `2026-04-30` 多日呈现 `000300.SH / 000001.SH = low_volatility`，`000905.SH / 000852.SH = neutral`。
+  - 人话读法：近期不是“全市场明确同一种状态”，而是核心大盘偏低波，中小盘偏中性；这更像结构分化，不适合用一个总标签直接驱动仓位。
+  - 置信读法：近期样本平均 top1 概率多在 `0.26 ~ 0.32`，说明即使出现 3/4 或 4/4 一致，也仍是低置信共识，不能包装成强交易信号。
+
+- 人工读法结论：
+  - `4/4` 一致可作为“大盘状态共识较强”的只读提示，但当前置信普遍低，仍不能直接接仓位。
+  - `3/4` 一致必须先看核心指数是否同向；若 `000300.SH / 000001.SH` 不同向，只能读作“多数标签一致但核心分歧仍在”。
+  - `2/4` 且核心/中小盘各自成组时，应读作结构分化，而不是硬选多数标签。
+  - 当前不需要新增 `3_of_4_consensus_read` 字段；现有 daily facts + validation 读板足够支撑人工抽样。
+
+- 下一步建议：
+  - 推荐方案（最省心）：停止新增字段，先把该读法用于人工复盘：`4/4` 看共识、`3/4` 看核心指数是否同向、`2/4` 看是否核心/中小盘分裂。
+  - 备选方案（更强但更复杂）：如果后续人工反复需要这张表，再新增 validation-only 短摘要；代价是要加契约、测试和防误读护栏。
+
+## 阶段路线收口：KM 概率底座 + 分层弱监督只读原型（北京时间 2026-05-07）
+
+- 结论小结：
+  - 当前不新建 `fix-menv-2.md`，本路线仍记录在 `fix-menv-1.md`。
+  - 当前阶段主线不是继续给 MarketEnv 堆字段，也不是立即重训多个 KMeans。
+  - 推荐路线是：保留当前 KM/Transformer 概率底座，先做分层弱监督只读原型；只有只读原型证明更稳定、更清楚、更能解释五轴缺口后，才考虑 shadow feature、shadow label 或监督模型。
+
+- 我们想做什么：
+  - 把 MarketEnv 从“单个 5 类概率 Top1 标签”收敛为“概率底座 + 分层市场状态解释”。
+  - 人话：不是让 KM 一句话决定市场，而是让它提供一块证据，再结合长期底色、近期节奏、多指数共识、涨跌家数、板块和不确定性，把市场状态说清楚。
+
+- 为什么对炒股赚钱有用：
+  - 当前五轴仍不理想，继续围绕单日标签和单个特征调参，容易让 RL 或计划生成学到噪音。
+  - 分层读法更接近真实交易判断：先看大方向，再看近期节奏，再看广度/板块是否确认，最后看置信和分歧。
+  - 这一步仍不直接证明赚钱；它的直接收益是降低“市场状态描述错、RL 输入错、计划仓位错”的上游风险。
+
+- 流程复杂度自检：
+  - 当前流程：已有 MarketEnv validation、SectorEnv validation、market breadth、multi-index no-write 读板和 `fix-menv-1.md` 记录。
+  - 新增内容：只新增本路线记录；不新增代码、不新增 schema、不新增模型、不新增正式消费者。
+  - 防止的真实风险：继续扩写字段和候选，但没有改变“市场状态说不清”的核心问题。
+  - 不新增的后果：后续容易重复回到“喂更多特征给 KM / 多跑 shadow / 新增读板”的低效路线。
+  - 更小替代：只在最终回复口头说明；不选，因为后续 AI 容易丢失这次方向决策。
+  - 删除/降级条件：如果分层只读原型不能比当前 KM Top1 更稳定、更可解释，或不能解释五轴缺口，则停止本路线，不进入 shadow/RL。
+
+- 模型治理 5 问：
+  - 模型在学什么：本阶段不训练新模型；KM/Transformer 仍输出当前 5 类概率分布，分层只读原型只做后处理解释。
+  - 谁生产它：短期由 diagnostics/no-write 脚本复用现有 daily facts、market breadth、SectorEnv validation 和多指数事实。
+  - 谁消费它：仅人工复盘、`fix-menv-1.md`、后续 no-write 报告；正式训练、RL、计划生成、仓位、Team Gate 不消费。
+  - 失败时如何回退：无正式行为变化；分层读法失败则继续只读，回到当前正式 `index_core_v5` + validation 读板。
+  - 版本与产物如何追踪：短期只写 `runtime_data/tmp/` no-write 样例；若未来进入 shadow feature/label，再另补 manifest、latest/history、回退和消费者边界。
+
+- 架构设计师结论：
+  - 当前结构：MarketEnv 正式模型仍是 `market_env_kmeans_transformer_v1 / index_core_v5`，SectorEnv 仍是 `sector_env_calibration_v1 / sector_summary_features_v1`，market breadth 是 facts-only 旁证。
+  - 目标结构：形成只读 `MarketStateLayeredShadow v0` 样例，输出长期底色、中期结构、近期节奏、今日概率、多指数共识、广度确认、板块旁证、不确定性和五轴风险提示。
+  - 迁移动线：现有 facts -> no-write 分层样例 -> 弱标签稳定性验证 -> shadow feature/label 评审 -> 监督/多任务模型候选 -> RL/计划生成 offline ablation。
+
+- 技术军师结论：
+  - 支持 `KM + 分层弱监督` 作为当前主线收口，因为它比继续调单个特征更贴近真实炒股业务。
+  - 反对现在直接做多个 KMeans：多个 KM 会把一个黑盒变成多个黑盒，簇命名和稳定性仍要靠规则解释。
+  - 反对现在直接接 RL/计划生成：当前五轴弱，低置信高，直接接会放大错误输入。
+  - 短期风险：分层规则变成新的硬编码黑箱。
+  - 控制方式：每个分层结论必须写清证据来源、窗口、置信和禁止用途；先 no-write，不改正式消费者。
+
+- 推荐技术路线：
+  - P0：只读分层样例。
+    - 窗口：`3 / 7 / 10 / 20 / 60 / 120 / 252`。
+    - 输出：长期底色、中期结构、近期节奏、今日 KM 概率、多指数共识、涨跌家数确认、板块确认、不确定性、人话结论。
+    - 产物：只写 `runtime_data/tmp/`。
+  - P1：弱标签稳定性验证。
+    - 验证分层读法是否比 KM Top1 更少跳变、更能解释转折和结构分化。
+    - 不看单次收益当主结论，收益/回撤/波动只作辅助。
+  - P2：shadow feature / shadow label 评审。
+    - 只把稳定的数值化维度作为候选，例如长期趋势分数、位置分数、多指数一致度、广度分数、不确定性分数。
+    - 仍不得接正式 RL/计划生成。
+  - P3：监督或多任务模型候选。
+    - 只有 P1/P2 证明弱标签稳定后，才考虑 LightGBM/CatBoost/多任务模型学习这些维度。
+    - KM 保留为相似环境/无监督对照，不再作为唯一主判官。
+  - P4：RL / 计划生成 offline ablation。
+    - 比较有无这些环境输入时，收益、回撤、换手、稳定性是否改善。
+    - 通过前不得进入正式 observation、cap_factor、订单、仓位或 Team Gate。
+
+- 明确不推荐路线：
+  - 不推荐直接把长期底色、近期节奏、广度、板块全部喂给当前 KM 重训。
+  - 不推荐马上做多个 KM 分别负责趋势/波动/位置/广度。
+  - 不推荐把 `牛市 / 熊市` 硬标签直接喂给 RL。
+  - 不推荐继续为了报告更完整而新增字段、读板或门禁。
+
+- 五轴对应读法：
+  - 趋势轴：长期底色 + 中期结构 + KM 趋势概率。
+  - 波动轴：20/60 日波动分位 + KM 高/低波概率。
+  - 位置轴：60/120/252 日高低位、回撤和修复。
+  - 转折轴：近期节奏变化、多指数分裂、广度/板块背离。
+  - 置信稳定轴：KM 熵、top2 margin、低置信、多指数一致度、短状态段。
+
+- 停止条件：
+  - 分层样例仍只是换说法，不能减少跳变或解释分歧，则停止。
+  - 分层结论大量依赖主观阈值且无法回测，则停止。
+  - 多指数、广度、板块旁证经常互相打架且无法形成稳定读法，则停止。
+  - 任何阶段想接 RL/计划生成但没有 offline ablation、manifest、回退和消费者边界，则停止。
+
+- 下一步建议：
+  - 推荐方案（最省心）：实现一次 no-write `MarketStateLayeredShadow v0` 样例，不新增正式字段，不改模型，不接消费者。
+  - 备选方案（更强但更复杂）：设计多个 KM 或直接监督模型；代价高、解释不稳，当前证据不足，不建议。
   - 备选方案（更强但更复杂）：设计 label boundary sampling 权重，但这会更接近训练策略，当前不是优先项。
+
+## P0 MarketStateLayeredShadow v0 最小实现记录（北京时间 2026-05-07）
+
+- 结论小结：
+  - 已按当前路线推进 P0，不直接推进 P1-P4 正式化。
+  - P0 只新增 no-write 分层样例入口，复用现有 MarketEnv daily facts、market breadth 与 SectorEnv validation。
+  - 该产物只写 `runtime_data/tmp/market_state_layered_shadow/`，不得作为 RL、计划生成、订单、仓位、Team Gate 或训练目标输入。
+
+- 我们想做什么：
+  - 用同一批既有事实生成“长期底色 / 中期结构 / 近期节奏 / 位置 / 今日 KM 概率 / 多指数共识 / 广度和板块旁证 / 不确定性”的最近样例。
+  - 人话：先看这套读法能不能把当前市场说清楚，而不是继续让 5 类 Top1 单标签硬扛所有解释职责。
+
+- 为什么对炒股赚钱有用：
+  - 如果市场状态描述不清，RL 或计划生成后续会把噪音当环境输入，容易在错误行情里学错动作。
+  - P0 不直接产生赚钱结论，它的收益是降低后续接线前的误读风险。
+
+- 做完如何判断有没有用：
+  - 输出样例必须能解释多指数是否形成 3/4 共识、概率是否偏平、广度/板块是否确认，以及当前不确定性来自哪里。
+  - 如果样例只是换话术，不能解释五轴缺口或结构分歧，则停止，不进入 P1/P2。
+
+- 调研结果：
+  - 复用数据源：`runtime_data/market_env_daily_facts_last.json` 解引用 CSV、`runtime_data/market_breadth_daily_last.json`、`runtime_data/sector_env_validation_last.json`。
+  - 复用消费者边界：人工复盘 / `fix-menv-1.md` 路线验证；正式消费者为空。
+  - 直接影响：新增 diagnostics 脚本、最小测试、README / PROJECT_CONTRACTS 边界说明。
+  - 间接影响：RL、交易、仓位、Team Gate、训练 target 不受影响，因为产物写明禁止用途且不写正式 latest/history。
+  - 本次类型：扩展，但限定为 no-write diagnostics 扩展，不新增正式模型主链。
+
+- 架构设计师结论：
+  - 当前结构：正式 MarketEnv 仍是 `market_env_kmeans_transformer_v1 / index_core_v5`，Market breadth 和 SectorEnv validation 只读旁证已存在。
+  - 目标结构：新增 `tools/diagnostics/build_market_state_layered_shadow.py` 作为 P0 临时诊断入口。
+  - 迁移动线：现有 facts -> P0 tmp 样例 -> 若有效再做 P1 稳定性验证；不得跳到正式 RL 或计划生成。
+
+- 技术军师结论：
+  - 支持本轮 P0，因为它产生可验证状态变化，并且不会把弱规则接到真钱链路。
+  - 反对一次性“P0-P4 都做完”的执行方式，因为 P1-P4 必须由 P0 证据触发，否则会把未经验证的分层读法包装成模型能力。
+  - 代价：新增一个诊断脚本和少量文档边界；好处是避免继续污染已很重的 MarketEnv validation report。
+
+- 代码执行动作：
+  - 新增 `tools/diagnostics/build_market_state_layered_shadow.py`。
+  - 新增 `tests/tools/test_build_market_state_layered_shadow.py`。
+  - 更新 `README.md` 与 `docs/architecture/PROJECT_CONTRACTS.md` 的 P0 no-write 边界。
+
+- 下一步建议：
+  - 推荐方案：Docker 内运行 P0 脚本，检查最近样例是否能解释 2026-04-30 前后的结构分化和不确定性。
+  - 备选方案：若 P0 样例读法混乱，立即停止分层路线，回到 MarketEnv 标签/置信度治理，不继续扩 P1-P4。
+
+- Docker 验证结果：
+  - 测试命令：`docker compose exec -T scheduler sh -lc "cd /app && python -m pytest tests/tools/test_build_market_state_layered_shadow.py --no-cov -q"`。
+  - 测试结果：`2 passed`。
+  - 脚本命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/build_market_state_layered_shadow.py --index-symbols 000300.SH 000905.SH 000001.SH 000852.SH --sample-days 10"`。
+  - 脚本结果：生成 `runtime_data/tmp/market_state_layered_shadow/market_state_layered_shadow_last.json`；`facts_only=true`、`formal_consumers=[]`、`formal_latest_written=false`、`formal_history_written=false`、`active_pointer_updated=false`。
+  - 最新样例日期：`2026-04-30`。
+  - 最新样例人话读法：长期底色分裂为 `sideways=2 / upward=2`，近期节奏分裂为 `downward=2 / sideways=1 / upward=1`，KM Top1 分裂为 `low_volatility=2 / neutral=2`，位置轴有 `near_60d_high=3/4` 共识。
+  - 广度旁证：`market_breadth_daily` 为 `YELLOW`，指数/板块方向向上，个股方向偏平；说明不是全面强一致上涨。
+  - 不确定性：4 个指数均出现低置信或概率偏平特征，读作 `signals_split_or_low_confidence`。
+- P0 初步业务结论：分层样例能把“位置偏高位，但长期底色、近期节奏和 KM Top1 分裂”说清楚，比单日 `low_volatility / neutral` Top1 更贴近人工复盘；但它仍只是解释样例，不得接正式 RL 或计划生成。
+
+## P0.5 趋势轴多周期共振 no-write 对照（北京时间 2026-05-07）
+
+- 结论小结：
+  - 用户同意优先处理 `_analyze_trend` 的硬阈值问题。
+  - 本轮不直接改 `market_env_judge_service._analyze_trend`，先在 `MarketStateLayeredShadow v0` 内新增 `trend_resonance_shadow_review` 只读对照。
+  - P1 暂缓，待 P0.5 判断“多周期共振趋势是否更稳、更贴近广度确认”后再修订进入。
+
+- 我们想做什么：
+  - 用 3/7/10/20/60 日窗口的 RSI 变化和 60 日低位修复变化，生成多周期趋势共振 shadow 方向。
+  - 与正式 daily facts 里的 `market_trend_direction` 做 paired 对照，并用 `market_breadth_daily.market_state_crosscheck` 做市场广度确认。
+
+- 为什么对炒股赚钱有用：
+  - 当前 `_analyze_trend` 的 `±0.15` 硬阈值容易把短期指标噪音读成趋势。
+  - 多周期共振能降低假上涨/假下跌，让后续 RL 或计划生成少吃噪音环境。
+  - 市场广度确认能提示“指数涨但多数股票没跟”的风险，避免把结构性行情误读成全面上涨。
+
+- 调研结果：
+  - `_analyze_trend` 当前仍使用 RSI、MACD、BOLL、volume 组成分数后接 `±0.15` 阈值。
+  - `SectorEnv` 的 S2 resonance 已验证切换次数更少，但契约仍是 shadow-only / facts-only，不允许直接进入 MarketEnv 正式判断。
+  - `market_breadth_daily` 也是 facts-only，只能先做交叉确认，不能直接塞进模型或 RL。
+  - 本次是扩展，且限定为 no-write diagnostics 扩展；不替换正式 `_analyze_trend`。
+
+- 架构设计师结论：
+  - 当前结构：正式趋势方向仍来自 daily facts 的 `market_trend_direction`。
+  - 目标结构：同一 P0 tmp 产物增加 `trend_resonance_shadow_review`，比较正式趋势与共振趋势。
+  - 迁移动线：P0.5 no-write 对照 -> 若更稳且不漏转折，再进入 P1 稳定性验证 -> 未来才讨论正式替换。
+
+- 技术军师结论：
+  - 支持 P0.5 优先于 P1，因为趋势轴是分层读法底座。
+  - 反对直接改 `_analyze_trend`，因为会改变 formal daily facts 和正式消费者看到的趋势方向。
+  - 代价：新增少量 no-write 字段和测试；收益是避免 P1 建立在旧趋势硬阈值上。
+
+- 代码执行动作：
+  - 扩展 `tools/diagnostics/build_market_state_layered_shadow.py`，新增 `trend_resonance_shadow_review`。
+  - 扩展 `tests/tools/test_build_market_state_layered_shadow.py`，覆盖 shadow-only、formal consumers 为空和广度确认读法。
+  - 更新 `README.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`，明确 P0.5 不得改写 `_analyze_trend` 或 daily facts。
+
+- 做完如何判断有没有用：
+  - 主看 `formal_consensus_flip_count` vs `resonance_consensus_flip_count`。
+  - 看 `breadth_aligned_rate` 是否更高。
+  - 看最新样例里共振趋势是否能解释正式趋势与广度的冲突。
+  - 停止条件：若共振趋势更频繁翻转，或经常与广度冲突，则不进入 P1/P2。
+
+- Docker 初次 no-write 读数：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/build_market_state_layered_shadow.py --index-symbols 000300.SH 000905.SH 000001.SH 000852.SH --sample-days 30"`。
+  - 产物：`runtime_data/tmp/market_state_layered_shadow/market_state_layered_shadow_last.json`。
+  - 正式写入边界：`formal_consumers=[]`、`formal_latest_written=false`、`formal_history_written=false`、`active_pointer_updated=false`。
+  - `formal_consensus_flip_count=2`。
+  - `resonance_consensus_flip_count=6`。
+  - `direction_changed_sample_count=8`。
+  - `breadth_aligned_rate=0.6`。
+  - 读法：`resonance_more_flip_needs_stop`。
+  - 最新日期 `2026-04-30`：正式趋势 4/4 为 `upward`；共振趋势为 `upward=2 / sideways=2`，没有 3/4 共识；广度为 `YELLOW`，个股方向偏平。
+
+- P0.5 初步结论：
+  - 当前这版多周期共振候选没有证明优于正式趋势轴，反而在最近 30 个共同交易日里更频繁翻转。
+  - 人话：多周期共振方向听起来更科学，但这版规则可能过度敏感；不能直接接入 `_analyze_trend`。
+  - 当前处置：停止把这版共振候选推进为正式替换；只保留 no-write 负例证据。
+
+- 下一步建议：
+  - 推荐方案：不改正式 `_analyze_trend`，先分析为什么共振候选 flip 更多，若要继续只允许调成更保守的 no-write 对照。
+  - 备选方案：回到 P1，但在 P1 里把“正式趋势轴仍有硬阈值缺陷、首版共振候选失败”作为已知风险记录。
+
+## P1 前 validation_report_service 降载与硬退出条件（北京时间 2026-05-07）
+
+- 结论小结：
+  - P1 前先做最小清理，不做全文件大拆。
+  - `validation_report_service.py` 从 `18962` 行降到约 `18294` 行，先抽离已降级的低波 shadow 研究 artifact 链。
+  - P1 硬退出条件已写入 README / PROJECT_CONTRACTS：三项至少两项胜出，否则停止 `fix-menv-1` MarketEnv 分层路线。
+
+- 我们想做什么：
+  - 把低波 shadow 候选的代表样本、年度失败、repair_context 和 tmp research artifact 写出逻辑移到归档模块。
+  - 保留主 validation service 的正式入口和兼容导出，避免调用方断裂。
+
+- 为什么对炒股赚钱有用：
+  - 主验证文件越臃肿，越容易把已否决研究误读成可交易证据。
+  - 清理后，P1 更容易聚焦“分层原型是否真的比 KM Top1 更稳、更能解释转折、更有多指数共识”，而不是继续翻旧子桶。
+
+- 调研结果：
+  - `validation_report_service.py` 是 MarketEnv facts-only 验证闭环，不应继续承载所有历史研究。
+  - 已降级链条包括 `low_volatility_shadow_candidate_research_payload`、年度失败 rootcause、boundary uncertain repair_context 等。
+  - 本轮先抽离归档研究产物链；P12/P13 主 report 仍保留，避免扩大回归面。
+
+- 架构设计师结论：
+  - 当前结构：主 validation 文件承载主验证 + 历史研究。
+  - 目标结构：主文件保留当前 active validation，归档模块承载已降级低波研究 artifact。
+  - 迁移动线：先抽归档链 -> 验证无回归 -> P1 前不再继续往主 validation 塞历史研究。
+
+- 技术军师结论：
+  - 支持本轮轻量清理。
+  - 反对一次性全量拆分，因为 `validation_report_service` 测试覆盖很广，贸然大拆会拖慢主线。
+  - 代价：新增一个归档模块；收益：主文件降载约 668 行，并明确后续不得无序扩大。
+
+- 代码执行动作：
+  - 新增 `zservices/market_env/validation_archived_low_volatility_reviews.py`。
+  - `validation_report_service.py` 改为导入归档模块的 `build_low_volatility_shadow_candidate_research_payload` 与 `write_low_volatility_shadow_candidate_research_artifact`。
+  - README / PROJECT_CONTRACTS 新增 P1 硬退出条件。
+
+- P1 硬退出条件：
+  - 对比对象：分层原型 vs KM Top1。
+  - 指标 1：`jump_rate`，分层原型必须更少跳变才算胜出。
+  - 指标 2：`turn_explanation`，分层原型必须更好解释或捕获转折才算胜出。
+  - 指标 3：`multi_index_consensus`，分层原型必须更高 3/4 或 4/4 共识比例才算胜出。
+  - 通过条件：三项至少两项胜出。
+  - 失败处理：少于两项胜出，立即停止 `fix-menv-1` MarketEnv 分层路线，转向 SectorEnv governed-safe 样本积累或 RL 独立专项。
+  - 禁止处理：不得把失败改写成“继续观察”“再加字段”“再补读板”。
+
+## P0.6 raw score EMA 平滑 no-write 对照（北京时间 2026-05-07）
+
+- 结论小结：
+  - P1 继续暂缓，先试用户提出的 `score_resonance_shadow`。
+  - 本轮不改正式 `market_env_judge_service._analyze_trend`，只在 `MarketStateLayeredShadow v0` 内复刻 raw score 做 EMA 平滑对照。
+  - 若 EMA 平滑后的共识翻转次数没有低于 formal，立即停止；若下降，再把 `market_state_crosscheck` 作为 latest/sample 旁证过滤，不进入正式链。
+
+- 我们想做什么：
+  - 复刻 `_analyze_trend` 的 raw score：RSI、MACD、BOLL 位置、成交量趋势四项合成。
+  - 对 raw score 做 `3/5/7/10/20` 日 EMA 平滑。
+  - 先用 10 日 EMA 和同一 `±0.15` 阈值生成 `score_smoothed` 趋势方向。
+  - 对比 `formal_consensus_flip_count` 与 `score_smoothed_consensus_flip_count`。
+
+- 为什么对炒股赚钱有用：
+  - 如果趋势方向频繁翻转，RL 和计划生成会误读市场节奏，容易在震荡里反复换方向。
+  - EMA 平滑若能减少假翻转，就可能让“大盘趋势底色”更稳定。
+  - 但过度平滑会漏掉拐点，所以本轮只读验证，不接正式交易或仓位。
+
+- 调研结果：
+  - `_analyze_trend` 当前 raw score 仍是单日四组件加权平均后接 `±0.15`。
+  - P0.5 的窗口投票式共振已失败：`formal_consensus_flip_count=2`，`resonance_consensus_flip_count=6`。
+  - `market_breadth_daily.market_state_crosscheck` 当前适合作 latest/sample 旁证，不应伪装成逐日历史标签。
+  - 本次是扩展现有 no-write diagnostics，不替换正式 `_analyze_trend`。
+
+- 架构设计师结论：
+  - 当前结构：正式趋势方向仍来自 daily facts。
+  - 目标结构：同一 P0 tmp 产物增加 `score_resonance_shadow_review`。
+  - 迁移动线：P0.6 no-write 对照 -> 若翻转下降且旁证不冲突，再进入 P1 稳定性验证；否则停止。
+
+- 技术军师结论：
+  - 支持先做 P0.6，因为它直接针对硬阈值噪音，而不是继续堆分层字段。
+  - 反对直接把 EMA 平滑接入正式 `_analyze_trend`，因为会改变 formal daily facts 和正式消费者。
+  - 代价：增加一个只读 review 和测试；收益是用数据判断“平滑 raw score 是否真的更稳”。
+
+- 代码执行动作：
+  - 扩展 `tools/diagnostics/build_market_state_layered_shadow.py`，新增 `score_resonance_shadow_review`。
+  - 扩展 `tests/tools/test_build_market_state_layered_shadow.py`，覆盖 EMA spans、shadow-only、formal consumers 为空和 forbidden uses。
+  - 更新 README / PROJECT_CONTRACTS，明确 P0.6 不得改写 `_analyze_trend`、daily facts、RL、计划、订单、仓位或 Team Gate。
+
+- 做完如何判断有没有用：
+  - 主看 `score_smoothed_consensus_flip_count < formal_consensus_flip_count`。
+  - 辅看 `direction_changed_sample_count` 和 `breadth_aligned_rate`。
+  - 停止条件：翻转不下降，或下降但广度旁证明显冲突，则不进入正式趋势替换。
+
+- Docker no-write 读数：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/build_market_state_layered_shadow.py --index-symbols 000300.SH 000905.SH 000001.SH 000852.SH --sample-days 30 --no-write"`。
+  - 正式写入边界：`formal_latest_written=false`、`formal_history_written=false`、`active_pointer_updated=false`。
+  - `sample_count=30`。
+  - `formal_consensus_flip_count=2`。
+  - `score_smoothed_consensus_flip_count=3`。
+  - `direction_changed_sample_count=7`。
+  - `breadth_aligned_rate=0.4`。
+  - 读法：`score_smoothed_not_better_stop`。
+  - 最新日期样例：formal 与 score-smoothed 均为 `upward=4/4`，latest 广度旁证为 `confirmed_by_breadth`，但由于整体 30 日翻转未下降，旁证过滤不进入候选。
+
+- P0.6 初步结论：
+  - raw score EMA 平滑没有证明优于正式趋势轴。
+  - 人话：10 日 EMA 听起来能降噪，但在最近 30 个共同交易日里没有减少大盘趋势共识翻转，反而多 1 次；不能把它接到正式 `_analyze_trend`。
+  - 当前处置：保留为 no-write 负例证据；P1 可继续，但必须把“P0.5 窗口投票共振失败、P0.6 raw score EMA 平滑失败”作为趋势轴风险前提。
+
+### P0.6b raw score 组合平滑最小 no-write 对照（北京时间 2026-05-07）
+
+- 用户确认在 P1 前做一次最小尝试：在 `_analyze_trend` raw score 影子复刻层比较 `0.3*EMA3 + 0.3*EMA5 + 0.4*raw_score` 后再切 `±0.15`。
+- 本轮仍不改正式 `_analyze_trend`、daily facts、active pointer、latest/history/manifest，也不接 RL、计划生成、订单、仓位或 Team Gate。
+- 推荐验收：30 日样本中 `score_smoothed_candidate_consensus_flip_count <= 2` 只代表 shadow 候选有继续观察价值；若 `>2` 或旁证更差，立即停止，不包装成正式候选。
+
+- Docker no-write 读数：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/build_market_state_layered_shadow.py --index-symbols 000300.SH 000905.SH 000001.SH 000852.SH --sample-days 30 --no-write"`。
+  - 正式写入边界：`formal_latest_written=false`、`formal_history_written=false`、`active_pointer_updated=false`、`formal_consumers=[]`。
+  - `sample_count=30`。
+  - `formal_consensus_flip_count=2`。
+  - 旧 10 日 EMA：`score_smoothed_consensus_flip_count=3`，读法仍为 `score_smoothed_not_better_stop`。
+  - 组合平滑候选：`score_smoothed_candidate_consensus_flip_count=2`，达到用户口径 `<=2`。
+  - `score_smoothed_candidate_direction_changed_sample_count=1`。
+  - `score_smoothed_candidate_breadth_aligned_rate=0.43333333333333335`。
+  - 最新样例：formal、旧 10 日 EMA、组合 candidate 均为 `upward=4/4`，candidate 广度旁证为 `confirmed_by_breadth`。
+
+- P0.6b 初步结论：
+  - 组合平滑候选在最近 30 个共同交易日没有比 formal 多翻转，满足“翻转 `<=2`”的最小成功口径。
+  - 人话：这版确实比单独 10 日 EMA 更像“吃掉尖刺、但不拖太久”；但它只是 shadow 证据，不能直接改正式 `_analyze_trend`。
+  - 当前处置：允许带着该正例进入 P1 前对照讨论；若下一步发现 turn explanation 或多指数共识变差，仍必须停止，不得包装成正式候选。
+
+### P1 前三指标草案读板（北京时间 2026-05-07）
+
+- 用户同意推荐方案：先不进入完整 P1 编码，复用现有 P0 样本补 `jump_rate / turn_explanation / multi_index_consensus` 三项草案读数。
+- 草案口径：
+  - `jump_rate`：用 `recent_tempo` 多指数共识翻转率对比 `probability_top1_label` 多指数共识翻转率。
+  - `turn_explanation`：用正式趋势共识翻转日是否被近期节奏变化或不确定性解释，对比 KM Top1 是否同步变化。
+  - `multi_index_consensus`：用长期底色、近期节奏、位置三轴的 3/4 共识率均值，对比 KM Top1 3/4 共识率。
+- 边界：该读板为 no-write P1 precheck proxy，不是正式 P1 验收，不得新增正式 schema，不得接 RL、交易、仓位或 Team Gate。
+
+- Docker no-write 读数：
+  - 命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/build_market_state_layered_shadow.py --index-symbols 000300.SH 000905.SH 000001.SH 000852.SH --sample-days 30 --no-write"`。
+  - 正式写入边界：`formal_latest_written=false`、`formal_history_written=false`、`active_pointer_updated=false`。
+  - `sample_count=30`。
+  - `jump_rate`：KM Top1 `0.2413793103448276`，分层 recent_tempo 草案 `0.27586206896551724`，分层未胜出。
+  - `turn_explanation`：KM Top1 `0.5`，分层近期节奏或不确定性草案 `1.0`，分层胜出；正式趋势共识翻转点 `turn_point_count=2`。
+  - `multi_index_consensus`：KM Top1 `0.7333333333333333`，分层三轴均值 `0.7`，分层未胜出。
+  - `layered_win_count=1`，低于 `required_win_count_for_p1=2`。
+  - 读法：`p1_stop_or_revise_before_more_fields`。
+
+- P1 前草案结论：
+  - 分层原型只在转折解释 proxy 上胜出，未在跳变率和多指数共识上胜出。
+  - 人话：这说明“分层读法更会解释为什么变盘”，但它目前更容易跳、跨指数共识也没比 KM Top1 更强；不能直接进入正式 P1 扩展。
+  - 当前处置：停止继续加 P0.x 字段；若继续推进，必须先修正分层主状态定义或转向 SectorEnv governed-safe / RL 独立专项，而不是再堆读板。
+
+### P1 路线状态修订与底层趋势 override 转向（北京时间 2026-05-07）
+
+- 用户给出根因链条：`_analyze_trend ±0.15` 硬切带来尖刺噪声 -> KMeans 概率/低置信在噪声底座上不稳 -> 分层表达在噪声上叠规则导致 jump_rate 变差。
+- 当前判断：该链条基本成立，但只覆盖 tmp CSV 的 `market_trend_direction` 不会重算 KMeans/Transformer 概率，因此不能期待 `semantic_agreement_rate / low_confidence / flat_distribution` 因本步骤直接改善。
+- P1 及后续修订：
+  - 不删除历史 P1/P0 记录，保留作为停止证据。
+  - 将 `MarketStateLayeredShadow v0 -> P1` 当前路线状态修订为 `stopped_by_p1_metric_draft_win_count_1_of_3`。
+  - 不再新增 P0.7/P0.8 分层字段，不把 P0.6b 接正式 `_analyze_trend`。
+  - 下一步转为 `score_ema3_ema5_raw_v1` 趋势底层尖刺 validation-only override：只写 tmp pointer，复用正式 validation no-write 对照趋势翻转与 turn capture。
+- 人话：前面不是白做，而是终于证明了“上层分层能解释转折，但会放大底层噪声”；现在应先验证底层趋势方向能不能降噪，再决定是否还有必要恢复分层。
+
+- Docker no-write 趋势 override 对照：
+  - writer 命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/build_market_env_validation.py --index-symbols 000300.SH 000905.SH 000001.SH 000852.SH --no-write --write-market-env-trend-override-candidate-pointer score_ema3_ema5_raw_v1"`。
+  - 候选 pointer：`runtime_data/tmp/market_env_trend_override_candidate/score_ema3_ema5_raw_v1/20260507T084442Z/market_env_trend_override_candidate_pointer_last.json`。
+  - 候选写入边界：`formal_latest_written=false`、`formal_history_written=false`、`active_pointer_updated=false`、`formal_consumers=[]`。
+  - 候选覆盖范围：`rows_total=3348`，`trend_direction_rows_changed=117`。
+  - baseline validation：`semantic_agreement_rate_mean=0.2446236559139785`，`turn_capture_rate_mean=0.06836219336219336`，`low_confidence_rate_mean=0.8578255675029869`，`calibrated_low_confidence_rate_mean=0.5113500597371565`，`confidence_ece_proxy_mean=0.06042078432654676`，`multi_index_divergence_rate_mean=0.240442054958184`。
+  - candidate validation：`semantic_agreement_rate_mean=0.2446236559139785`，`turn_capture_rate_mean=0.04563492063492063`，`low_confidence_rate_mean=0.8578255675029869`，`calibrated_low_confidence_rate_mean=0.5113500597371565`，`confidence_ece_proxy_mean=0.06042078432654676`，`multi_index_divergence_rate_mean=0.240442054958184`。
+  - 差异：语义一致、低置信、ECE、多指数分歧均不变；`turn_capture_rate_mean` 下降 `-0.022727272727272728`。
+
+- 趋势 override 结论：
+  - `score_ema3_ema5_raw_v1` 不能作为正式 `_analyze_trend` 替换候选。
+  - 人话：它确实能改掉一部分尖刺方向，但会漏掉更多真实转折；对炒股来说，这可能让系统反应变慢，比噪声本身更危险。
+  - 当前处置：停止趋势 override 候选，不再包装为正式修复；如果还要修底层，只能进入更底层的模型/特征训练专项，而不是覆盖输出字段。
+
+### SectorEnv governed-safe 数据供需差异表与 v0 样本规格（北京时间 2026-05-07）
+
+- 结论小结：
+  - `MarketStateLayeredShadow v0 -> P1` 已按硬退出条件停止，下一步转向 `SectorEnv governed-safe` 样本积累。
+  - 本阶段先写规格，不直接接 RL、计划生成、订单、仓位或 Team Gate。
+  - 不新建 `fix-menv-2.md`；当前仍属于 `fix-menv-1` 的停止后路线切换记录。
+
+- 我们想做什么：
+  - 先对齐“交易侧需要什么板块数据”和“当前代码真实能提供什么板块数据”。
+  - 再做 `SectorEnv governed-safe samples v0`，验证板块 resonance / phase / breadth 是否对应后续收益和回撤。
+
+- 为什么对炒股赚钱有用：
+  - A 股机会经常来自板块轮动；如果能识别板块主线是否启动、延续、高潮或退潮，计划生成和 RL 才可能少追一日游热点。
+  - MarketEnv 大盘五轴当前低置信、转折弱、分层会放大噪声；继续强修大盘状态不如先验证更具体的板块环境。
+
+- 交易侧需要的板块有效数据：
+  - `sector_strength`：板块当前强弱，回答“主线在哪里”。
+  - `sector_persistence`：强势是否持续 3/5/10/20 日，回答“是不是一日游”。
+  - `sector_phase`：启动 / 延续 / 高潮 / 回调 / 反转，回答“该追、拿、减还是避开”。
+  - `sector_breadth`：板块内多数股票是否一起涨，回答“行情是否健康”。
+  - `sector_concentration`：机会是否只在少数龙头，回答“选股容错率高不高”。
+  - `stock_sector_membership`：股票所属行业 / 概念，回答“这只股票是否踩中主线”。
+  - `future_validation`：未来 5/10/20 日收益、最大回撤、胜率，回答“板块信号有没有赚钱含义”。
+  - `trust_boundary`：成分股历史是否 governed-safe，回答“能不能用于正式训练 / 只读验证 / research-only”。
+
+- 当前代码可提供的数据与可信度：
+  - 真实原始数据：
+    - `ths_index`：板块列表，本地 SSOT。
+    - `ths_member`：板块成分股快照，本地 SSOT；当前最早可用快照约 `2026-03-01`。
+    - `ths_daily`：板块日行情，本地 SSOT。
+    - `moneyflow_ind_ths / moneyflow_cnt_ths`：行业 / 概念资金流，本地有入口但历史缺口较大，当前只能 partial / candidate。
+  - 已加工正式 / 兼容字段：
+    - `sector_pct_change / sector_turnover_rate / sector_count`。
+    - `industry_net_amount / concept_net_amount / industry_flow_balance_ratio / concept_flow_balance_ratio / industry_net_amount_per_company`。
+    - `sector_heat_level_code / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi`。
+  - 已加工 shadow-only 字段：
+    - `sector_heat_resonance_score / sector_heat_resonance_level_code / sector_heat_trend_phase_code`。
+    - 现有稳定性证据：`sector_heat_level_code` 切换 `160` 次，5d persistence 切换 `37` 次，resonance 切换 `20` 次。
+  - 当前正式 RL sector13：
+    - 已包含 `sector_pct_change / sector_turnover_rate / sector_count / industry_net_amount / concept_net_amount / industry_flow_balance_ratio / concept_flow_balance_ratio / industry_net_amount_per_company / sector_heat_level_code / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi`。
+    - 不包含 resonance / phase。
+
+- 供需差异与完善方式：
+  - 差异 1：需要 `sector_phase`，现有 `sector_heat_trend_phase_code` 仍是 shadow-only。
+    - 完善：v0 样本按 phase 分组，验证未来 5/10/20 日收益和回撤。
+    - 数据：本地具备，暂不需要 Tushare。
+  - 差异 2：需要证明板块信号有赚钱含义，现有 validation 主要证明稳定性。
+    - 完善：v0 样本新增 future validation 分层，不接正式消费者。
+    - 数据：本地近期具备；governed-safe 起点从 `2026-03-01`。
+  - 差异 3：需要真实历史成分股，现有早期历史受限。
+    - 完善：v0 只承认 `2026-03-01` 之后的 governed-safe 样本；更早历史保持 research-only 或 excluded。
+    - 数据：本地只具备短窗口；若后续必须扩历史，再单独评估 Tushare `ths_member` 多期快照能力。
+  - 差异 4：需要板块资金流，现有 moneyflow 历史缺口大。
+    - 完善：v0 主样本不依赖资金流；另列 `moneyflow_research_candidate` 覆盖率审计，覆盖不足则不进入主样本。
+    - 数据：本地不稳定；只有证明特别必要且本地阻断时，才申请 Tushare 补数。
+  - 差异 5：RL 已有 sector13，但没有 resonance / phase 正式输入。
+    - 完善：先用 v0 样本证明 resonance / phase 有收益或回撤分层，再设计 RL observation candidate。
+    - 数据：本地具备 no-write 验证，不需要先补 Tushare。
+
+- v0 样本积累规格：
+  - 输入：
+    - `runtime_data/sector_env_validation_last.json` 与 `runtime_data/sector_env_validation_history/`。
+    - `trad_data/unified/raw/sector/ths_daily/daily/`。
+    - `trad_data/unified/raw/sector/ths_member/`，只承认 governed-safe 起点之后的快照。
+    - `SectorFeatureProvider` 现有 summary / resonance 输出。
+  - 输出：
+    - 仅允许写 `runtime_data/tmp/sector_env_governed_safe_samples/`。
+    - 顶层必须写 `facts_only=true / formal_consumers=[] / formal_latest_written=false / formal_history_written=false / active_pointer_updated=false / must_not_read_as`。
+  - 样本字段草案：
+    - `as_of_date / governed_safe_start_date / claim_boundary / member_snapshot_effective_date`。
+    - `sector_heat_level_code / sector_heat_strength / sector_heat_persistence`。
+    - `sector_heat_resonance_score / sector_heat_resonance_level_code / sector_heat_trend_phase_code`。
+    - `sector_breadth_ratio / sector_concentration_hhi`。
+    - `future_5d_return / future_10d_return / future_20d_return`。
+    - `future_5d_max_drawdown / future_10d_max_drawdown / future_20d_max_drawdown`。
+    - `moneyflow_coverage_read`，仅作 research 附录，不作为 v0 主验收。
+  - 样本聚合：
+    - 按 resonance 高 / 中 / 低分桶。
+    - 按 phase 分桶。
+    - 按 breadth 健康 / 分化分桶。
+    - 输出每桶样本数、收益均值、中位数、胜率、最大回撤均值。
+
+- 验收方式：
+  - 样本数足够，且不依赖 pre-`2026-03-01` 伪历史。
+  - 高 resonance 或健康 breadth 的未来收益 / 回撤优于低 resonance 或分化样本。
+  - phase 能解释启动、延续、高潮、回调或退潮中的至少一种可交易差异。
+  - 结论不依赖 partial moneyflow 才成立。
+
+- 停止条件：
+  - governed-safe 样本不足，停止。
+  - 成分股历史无法证明 governed-safe，停止。
+  - resonance / phase / breadth 对未来收益和回撤没有分层，停止。
+  - 只有 moneyflow partial 字段有信号，停止正式化，只保留 research。
+  - 任何接 RL、计划生成、订单、仓位或 Team Gate 的动作，都必须另补 observation / 计划生成契约、offline evidence、manifest、回退和用户确认。
+
+- 下一步建议：
+  - 推荐方案：实现 `SectorEnv governed-safe samples v0` tmp/no-write 脚本。
+  - 备选方案：先跑最新 `build_sector_env_validation.py --no-write` 更新现有摘要；代价是仍缺少跨日期样本表。
 
 ## 五轴主线：新候选 shadow run 前准备检查（北京时间 2026-05-06）
 

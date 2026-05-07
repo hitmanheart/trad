@@ -8,7 +8,9 @@ import pandas as pd
 
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW,
     MARKET_ENV_MODEL_FEATURE_NAMES,
+    MARKET_ENV_MODEL_FEATURE_NAMES_V5_NO_RSI_5D_CHANGE_SHADOW,
 )
 
 _MARKET_ENV_PROBABILITY_JSON = (
@@ -195,6 +197,57 @@ def test_market_env_shadow_training_dry_run_candidate_resampling_proxy(
     assert not (tmp_path / "models" / "registry" / "versions.json").exists()
 
 
+def test_market_env_shadow_training_dry_run_rsi_feature_slimming_profile(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
+    assert src.exists(), f"missing local SSOT sample: {src}"
+
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env.training_runtime import run_market_env_shadow_training_dry_run
+
+    res = run_market_env_shadow_training_dry_run(
+        window_days=240,
+        index_universe=["000300.SH"],
+        output_root=Path("runtime_data") / "tmp" / "market_env_shadow_training",
+        trigger_source="pytest_shadow_rsi_slimming_candidate",
+        extra_metadata={
+            "num_epochs": 1,
+            "early_stopping_patience": 1,
+            "model_feature_profile": "index_core_v5_no_rsi_5d_change_shadow",
+            "candidate_objective": "rsi_5d_change_feature_slimming_v1",
+        },
+    )
+
+    assert res["success"] is True
+    assert res["formal_latest_written"] is False
+    assert res["formal_history_written"] is False
+    assert res["active_pointer_updated"] is False
+    assert res["daily_facts_written"] is False
+
+    manifest_path = Path(str(res["manifest_path"] or ""))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    contract = ((manifest.get("metadata") or {}).get("model_feature_contract") or {})
+    assert contract.get("profile") == "index_core_v5_no_rsi_5d_change_shadow"
+    assert "rsi_5d_change" not in (contract.get("feature_names") or [])
+    impl = (manifest.get("metadata") or {}).get("candidate_implementation_readiness") or {}
+    assert impl.get("candidate_objective") == "rsi_5d_change_feature_slimming_v1"
+    assert impl.get("implementation_kind") == "shadow_only_feature_profile_slimming"
+    assert impl.get("candidate_implementation_ready") is True
+    assert impl.get("excluded_features") == ["rsi_5d_change"]
+    assert manifest.get("formal_consumers") == []
+    assert not (tmp_path / "runtime_data" / "market_env_training_history.json").exists()
+    assert not (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").exists()
+    assert not (tmp_path / "models" / "registry" / "versions.json").exists()
+
+
 def test_market_env_shadow_training_readout_compares_active_context(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     model_path = tmp_path / "runtime_data" / "tmp" / "market_env_shadow_training" / "models" / "demo" / "model.pkl"
@@ -261,6 +314,96 @@ def test_market_env_shadow_training_readout_compares_active_context(tmp_path: Pa
     assert compare.get("formal_side_effects_absent") is True
     assert out.get("formal_consumers") == []
     assert "active_pointer_change" in (out.get("must_not_read_as") or [])
+
+
+def test_market_env_shadow_training_readout_allows_explicit_rsi_slimming_candidate(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    model_path = (
+        tmp_path
+        / "runtime_data"
+        / "tmp"
+        / "market_env_shadow_training"
+        / "models"
+        / "demo"
+        / "model.pkl"
+    )
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    model_path.write_bytes(b"demo")
+    manifest_path = (
+        tmp_path
+        / "runtime_data"
+        / "tmp"
+        / "market_env_shadow_training"
+        / "market_env_shadow_training_manifest_last.json"
+    )
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "job_id": "shadow_demo",
+                "model_version_id": "shadow_v1",
+                "model_path": str(model_path.relative_to(tmp_path)).replace("\\", "/"),
+                "training_executed": True,
+                "formal_latest_written": False,
+                "formal_history_written": False,
+                "active_pointer_updated": False,
+                "training_sample_count": 123,
+                "label_mapping": {
+                    "0": "high_volatility",
+                    "1": "low_volatility",
+                    "2": "trend_up",
+                    "3": "trend_down",
+                    "4": "neutral",
+                },
+                "metadata": {
+                    "model_feature_contract": {
+                        "profile": MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW,
+                        "feature_count": len(MARKET_ENV_MODEL_FEATURE_NAMES_V5_NO_RSI_5D_CHANGE_SHADOW),
+                    },
+                    "shadow_training_contract": {
+                        "model_feature_profile": (
+                            MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW
+                        ),
+                    },
+                    "candidate_implementation_readiness": {
+                        "candidate_objective": "rsi_5d_change_feature_slimming_v1",
+                        "candidate_implementation_ready": True,
+                    },
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    import zservices.market_env.training_runtime as runtime
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
+        lambda: {
+            "status": "ready",
+            "model_version_id": "formal_v1",
+            "model_path": "models/registry/models/formal_v1.pkl",
+            "model_feature_profile": "index_core_v5",
+            "model_feature_count": len(MARKET_ENV_MODEL_FEATURE_NAMES),
+            "source": "pytest",
+        },
+    )
+
+    out = runtime.build_market_env_shadow_training_readout(manifest_path=manifest_path)
+
+    assert out.get("status") == "ready_for_shadow_validation"
+    compare = out.get("compare_read") or {}
+    assert compare.get("same_feature_profile") is False
+    assert compare.get("same_feature_count") is False
+    assert compare.get("allowed_shadow_feature_slimming_profile") is True
+    assert out.get("ready_for_shadow_validation") is True
+    assert out.get("ready_for_formal_promotion") is False
+    assert out.get("formal_consumers") == []
 
 
 def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_write(

@@ -20,6 +20,7 @@
   - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - RL 归因与报告治理方案：`docs/architecture/RL_ATTRIBUTION_AND_REPORT_GOVERNANCE_PLAN.md`
   - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
+  - RL 原始环境事实输入新设计：`fix-menv-2.md`（MarketEnv / SectorEnv 状态分类路线停止后，后续 observation 优先喂可追溯原始事实，不再继续包装不可靠市场/板块状态）
   - RL 职责迁移阶段 1 状态核对表（重要，先看能力是诊断/影子/正式哪一类）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
   - ICIR 当前实施归档：`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`
@@ -199,8 +200,9 @@
     - 当前 RL 核心训练加速规范（重要）：`docs/howto/rl_core_training_acceleration_norms.md`
     - `shadow reset` 显式诊断入口（重要）：`docs/howto/rl_self_bootstrap_shadow_reset.md`
     - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
-    - 当前市场/板块环境输入归档（重要）：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`（当前已收口；默认只作为正式边界、冻结项与历史来路说明）
-    - 板块数据接入归档（重要）：`docs/architecture/SECTOR_DATA_ARCHIVE.md`
+  - 当前市场/板块环境输入归档（重要）：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`（当前已收口；默认只作为正式边界、冻结项与历史来路说明）
+    - 新路线入口：`fix-menv-2.md`；后续若改 RL observation，优先按“raw facts to RL”设计推进，不再把 `MarketStateLayeredShadow`、趋势 override 或 SectorEnv 状态样本包装成正式输入。
+  - 板块数据接入归档（重要）：`docs/architecture/SECTOR_DATA_ARCHIVE.md`
     - RL 泛化与环境输入归档（重要）：`docs/architecture/RL_GENERALIZATION_AND_ENV_ARCHIVE.md`
     - RL 组合级训练 backlog（重要）：`docs/architecture/RL_PORTFOLIO_TRAINING_BACKLOG.md`
     - RL 奖励函数演进归档（重要）：`docs/architecture/RL_REWARD_EVOLUTION_ARCHIVE.md`
@@ -401,10 +403,14 @@
 
   - 当前实现边界（防脑裂）
   - `runtime_data/market_env_daily_facts_last.json` 是 MarketEnv 正式 active 唯一 pointer（人话：正式主链到底该用哪个市场环境模型，以它为准，不再按“仓库里最新模型文件”猜）；真实逐日明细要从 `files_by_index_symbol.*.path` 指向的 CSV 读取。
+  - `tools/diagnostics/build_market_state_layered_shadow.py` 只允许作为 P0/P0.5/P0.6 no-write 分层样例入口：复用 `market_env_daily_facts_last.json`、`market_breadth_daily_last.json` 与 `sector_env_validation_last.json`，输出到 `runtime_data/tmp/market_state_layered_shadow/`，用于人工检查“长期底色、近期节奏、多指数共识、广度/板块旁证、不确定性”是否比单日 Top1 更清楚；其中 `trend_resonance_shadow_review` 只读比较正式 `market_trend_direction` 与多周期共振趋势候选，`score_resonance_shadow_review` 只读复刻 `_analyze_trend` raw score 并做 `3/5/7/10/20` 日 EMA 平滑对照，同时允许一次性 no-write 对照 `0.3*EMA3 + 0.3*EMA5 + 0.4*raw_score` 组合平滑候选，用 `formal_consensus_flip_count` vs `score_smoothed_consensus_flip_count / score_smoothed_candidate_consensus_flip_count` 判断是否值得继续；二者均不得改写 `_analyze_trend` 或 daily facts；不得写正式 latest/history/manifest，不得接 RL、计划生成、订单、仓位、Team Gate 或训练目标。
+  - `MarketStateLayeredShadow v0` 的 P1 硬退出条件固定为：分层原型相对 KM Top1 在 `jump_rate / turn_explanation / multi_index_consensus` 三项中至少两项胜出；若少于两项胜出，立即停止 `fix-menv-1` MarketEnv 分层路线，转向 SectorEnv governed-safe 样本积累或 RL 独立专项，不得继续为同一分层原型追加字段、读板或门禁。P1 前只允许 `p1_metric_draft_review` 作为 no-write 草案读板：`jump_rate` 暂用 `recent_tempo` 共识相对 `probability_top1_label` 共识的翻转率，`turn_explanation` 暂用正式趋势共识翻转日是否被近期节奏变化或不确定性解释，`multi_index_consensus` 暂用长期底色 / 近期节奏 / 位置三轴 3/4 共识率均值；该草案不得冒充正式 P1 验收，不得接正式消费者。
+  - `tools/diagnostics/build_market_env_validation.py --write-market-env-trend-override-candidate-pointer score_ema3_ema5_raw_v1` 只允许写 `runtime_data/tmp/market_env_trend_override_candidate/` 下的 validation-only pointer：它复刻 `_analyze_trend` raw score，使用 `0.3*EMA3 + 0.3*EMA5 + 0.4*raw_score` 与 `±0.15` 阈值覆盖 tmp CSV 的 `market_trend_direction`，再由 `--pointer-path <tmp_pointer>` 复用正式 validation 做 no-write 对照；它不重算 KMeans/Transformer 概率分布，因此 `semantic_agreement_rate / low_confidence / flat_distribution` 默认不应因本步骤改变，只能验证趋势翻转、turn capture 和方向尖刺是否改善。不得改正式 `_analyze_trend`、daily facts pointer、active pointer、latest/history/manifest，不得接训练、RL、交易、仓位、Team Gate 或 selector registry。
   - `runtime_data/market_breadth_daily_last.json`（+ `runtime_data/market_breadth_daily_history/*.json`）是市场涨跌家数广度只读事实入口；它只读取 `stock_daily/daily` 的 `pct_chg` 统计全市场上涨/下跌/平盘数量，并在 `market_state_crosscheck` 中只读合并 `market_env_daily_facts + ths_daily + stock_daily` 的 index/sector/stock 三源方向，用于人工复盘、周治理和后续展示。`trading_plan_brief.market_breadth_crosscheck`、`weekly_governance_review.results.market_breadth_crosscheck`、`market_env_validation.market_breadth_confirmation`、`review_case_pack.governance_summary.current_market_env_governance_summary.market_breadth_crosscheck` 和交易计划页市场环境区只允许摘录该 facts-only 结果给人看，不得反向改变简报订单、仓位、权重、MarketEnv 模型输入或 RL 训练输入。`stable_env_shadow_summary_v1` 只允许把 market breadth 与 S2 sector resonance 合成只读环境线索，并展示在 weekly / brief / review / UI，不得成为真钱环境开关。系统概览只允许在“周评审一键治理产物”区展示 signal / breadth / 三源方向和 S3 影子摘要。人话：它回答“今天是不是大多数股票真的在涨，以及指数/板块/个股是否打架”，第一阶段禁止影响订单、仓位、真实 `cap_factor`、仲裁权重、selector registry 或 RL observation。
   - `runtime_data/market_env_daily_facts/*.csv` 现已额外落盘 MarketEnv 模型真实 profile 特征列，供 `P0` 复用；自 `2026-04-07` 起，当前正式 active profile 已切换为 `index_core_v5` 共 `16` 维。人话：后续默认就按 `V5` 这套更稳的特征配方理解大盘，不再把它当候选。
   - `index_core_v5` 当前定义为正式主线 profile（`16` 维）：保留 `index_core_v2 + ma20_ma60_cross + drawdown_from_60d_high + rally_from_60d_low + rsi_5d_change`，正式撤出 `ma60_slope_20d / ma20_ma60_persistence_days / ma20_ma60_cross_recency`。人话：当前正式判断是，这 3 个细分长期趋势指标在现阶段更像噪音放大器，不值得继续留在赚钱主链。
   - `index_core_v2 / v3 / v4` 的 profile 定义仍保留给历史回放、对照验证和未来 challenger；但旧训练产物不再作为正式 active 入口。若要再试新候选，必须配合独立 pointer 路径（例如 `runtime_data/test/market_env_daily_facts_last__candidate.json`）与 `validation --pointer-path ... --no-write` 使用；禁止覆盖正式 `runtime_data/market_env_daily_facts_last.json`。
+  - `index_core_v5_no_rsi_5d_change_shadow` 只允许作为 MarketEnv shadow-only 候选 profile，用于验证 `rsi_5d_change` 是否放大低置信 / 概率压平；它不得替换当前正式 active profile，不得写正式 registry/history/daily facts，也不得接 RL、交易、仓位或 Team Gate。
   - 当前训练链已经支持通过 `extra_metadata["model_feature_profile"]` 指定历史/候选 profile，并通过 `extra_metadata["market_env_daily_facts_pointer_path"]` 指定独立 pointer；禁止为 profile 对照再新造第二套训练脚本。人话：以后无论试 `V2 / V3 / V4 / 新候选`，都应复用正式训练入口，只换 profile 和 pointer。
   - `runtime_data/market_env_validation_last.json` 只允许读取 `market_env_daily_facts` 与本地指数日线，回答“语义一致率 / 转折点捕获率 / 未来 5/10/20 日收益回撤分层 / 多指数分歧率”，禁止反向改写训练或交易计划主链。
   - `market_env_validation` 的低置信度读法当前采用“组合证据”而不是只看单一比例：至少同时看 `low_confidence_rate_mean`（原始低置信度比例）、`low_confidence_harmful_rate_mean`（真正可疑的低置信度比例，人话：不在转折附近、还和长期 K 线代理不一致）、`low_confidence_turn_overlap_rate_mean`（低置信度里有多少发生在真实转折附近）。人话：以后不能只因为一个 challenger 更谨慎，就直接判它差。
@@ -882,6 +888,7 @@
       - `runtime_data/training_runs/<run_id>/manifest.json` → `metadata.sector_features.coverage`（non-null ratio 不应为 0）
       - 若 `metadata.sector_features.coverage.member_snapshot_fallback_used=true`：表示“取不到 <=member_date 的 ths_member 快照时，已自动退化到最新快照”（人话：板块成分口径近似，但避免静默全 NaN 导致板块能力失效）
       - `sector_heat_resonance_*` 当前仅允许作为 `SectorFeatureProvider` 的 S2 影子字段输出：从既有 `sector_heat_strength` 计算 3/5/7/10/20 日多周期确认，旧 `sector_heat_level_code / sector_heat_persistence` 语义保持不变；不得进入当前正式 LGBM 特征版本、RL observation schema、交易计划仓位或订单逻辑。人话：它只是先回答“板块热度是不是多周期都确认了”，不是新的交易开关。
+      - `SectorEnv governed-safe samples v0` 仅允许作为 `fix-menv-1` 停止 MarketEnv 分层路线后的 tmp/no-write 样本积累规格：输入复用 `sector_env_validation`、`ths_daily`、`ths_member` 和 `SectorFeatureProvider`，输出只能写 `runtime_data/tmp/sector_env_governed_safe_samples/`，用于验证 resonance / phase / breadth 对未来 5/10/20 日收益和回撤是否有分层；不得接 RL、计划生成、订单、仓位、Team Gate 或 selector registry。若样本依赖 `2026-03-01` 前不可证明成分股历史，必须降级 research-only。
 - 每日主链路（daily_workflow）产物（必有/高频）
   - 选股快照（daily SSOT；计划生成/离线回放会消费）
   - `runtime_data/stock_selection_history/{YYYY-MM-DD}_stock_selection_by_trader.json`

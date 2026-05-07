@@ -44,6 +44,7 @@ from zservices.market_env.daily_facts_runtime import (
     write_market_env_daily_facts_artifacts,
 )
 from zservices.market_env.model_feature_contract import (
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW,
     build_market_env_feature_inventory,
     get_market_env_model_feature_names,
     market_state_features_to_vector,
@@ -772,12 +773,29 @@ def run_market_env_shadow_training_dry_run(
         meta["training_matrix_sanitization"] = dict(matrix_sanitization)
         candidate_objective = str(meta.get("candidate_objective") or "").strip()
         candidate_implementation_readiness: dict[str, Any] = {
-            "candidate_id": "probability_flatness_penalty_small_repair",
+            "candidate_id": candidate_objective or "plain_shadow_dry_run",
             "candidate_objective": candidate_objective or None,
             "candidate_implementation_ready": False,
             "implementation_kind": None,
             "status": "not_requested",
         }
+        if candidate_objective == "rsi_5d_change_feature_slimming_v1":
+            if feature_profile != MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW:
+                raise ValueError(
+                    "rsi_5d_change_feature_slimming_v1_requires_profile:"
+                    f"{MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW}"
+                )
+            candidate_implementation_readiness = {
+                "candidate_id": "rsi_5d_change_feature_slimming",
+                "candidate_objective": candidate_objective,
+                "candidate_implementation_ready": True,
+                "implementation_kind": "shadow_only_feature_profile_slimming",
+                "status": "applied",
+                "feature_profile": str(feature_profile),
+                "excluded_features": ["rsi_5d_change"],
+                "baseline_profile": "index_core_v5",
+            }
+            meta["candidate_implementation_readiness"] = dict(candidate_implementation_readiness)
         if candidate_objective == "probability_flatness_penalty_v1":
             X, ret20, vol20, sample_dates, resampling_diag = (
                 _build_shadow_probability_flatness_resampling_proxy(
@@ -968,6 +986,18 @@ def build_market_env_shadow_training_readout(
         and active_feature_count > 0
         and shadow_feature_count == active_feature_count
     )
+    candidate_impl = (
+        metadata.get("candidate_implementation_readiness")
+        if isinstance(metadata.get("candidate_implementation_readiness"), dict)
+        else {}
+    )
+    candidate_objective = str(candidate_impl.get("candidate_objective") or "").strip()
+    allowed_feature_slimming_profile = bool(
+        candidate_objective == "rsi_5d_change_feature_slimming_v1"
+        and shadow_profile == MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW
+        and shadow_feature_count == max(0, active_feature_count - 1)
+        and candidate_impl.get("candidate_implementation_ready") is True
+    )
     checks = [
         {
             "condition_id": "shadow_manifest_completed",
@@ -999,11 +1029,11 @@ def build_market_env_shadow_training_readout(
         },
         {
             "condition_id": "feature_profile_matches_active",
-            "passed": same_feature_profile,
+            "passed": bool(same_feature_profile or allowed_feature_slimming_profile),
         },
         {
             "condition_id": "feature_count_matches_active",
-            "passed": same_feature_count,
+            "passed": bool(same_feature_count or allowed_feature_slimming_profile),
         },
     ]
     ready = bool(all(bool(row.get("passed")) for row in checks))
@@ -1035,6 +1065,7 @@ def build_market_env_shadow_training_readout(
         "compare_read": {
             "same_feature_profile": same_feature_profile,
             "same_feature_count": same_feature_count,
+            "allowed_shadow_feature_slimming_profile": allowed_feature_slimming_profile,
             "formal_side_effects_absent": checks[3]["passed"],
             "ready_for_shadow_validation": ready,
         },
@@ -1460,6 +1491,50 @@ def _build_shadow_candidate_failure_rootcause_review(
         stop_reasons.append("raw_low_confidence_rate_worsened")
     if top2_delta is not None and top2_delta < 0.0:
         stop_reasons.append("top2_margin_weakened")
+    implementation_kind = str(candidate.get("implementation_kind") or "")
+    if implementation_kind == "shadow_only_feature_profile_slimming":
+        human_read = (
+            "该候选通过 shadow-only 瘦身 profile 排除短期 RSI 冲击特征，"
+            "用于验证该特征是否放大低置信和概率压平。若 flat rate、top2 margin、低置信和语义一致率改善，"
+            "且转折捕获不下降、ECE 只小幅波动，应继续停留在 validation-only 复核；"
+            "不得据此替换正式 active profile。"
+        )
+        recommendation = (
+            "continue_validation_only_review"
+            if not stop_reasons
+            else "stop_current_feature_slimming_candidate"
+        )
+        next_candidate_direction = [
+            {
+                "candidate_id": "multi_seed_rsi_5d_change_slimming_shadow_validation",
+                "role": "复跑不同 seed / 窗口，确认改善不是单次训练噪音。",
+                "allowed_stage": "shadow_only_validation",
+            },
+            {
+                "candidate_id": "multi_index_consensus_weighted_readout",
+                "role": "用多指数共识读法检查候选是否改善整体大盘状态，而不是只改善单指数代理。",
+                "allowed_stage": "validation_only_design",
+            },
+        ]
+    else:
+        human_read = (
+            "重采样代理让边界样本在训练中更重，可能把聚类映射推向更符合语义代理的方向；"
+            "但这些样本本身就是低间隔、低置信、边界模糊区域，过度强调会让概率分布更平均，"
+            "因此出现语义一致性改善但 flat rate/ECE 恶化。"
+        )
+        recommendation = "stop_current_boundary_resampling_proxy"
+        next_candidate_direction = [
+            {
+                "candidate_id": "boundary_exclusion_or_split_review",
+                "role": "先判断哪些边界样本应从训练加权中排除或拆层，而不是继续加权。",
+                "allowed_stage": "validation_only_design",
+            },
+            {
+                "candidate_id": "probability_calibration_postprocess_readonly",
+                "role": "只读评估校准后处理是否能降低 flat rate/ECE，不改正式推理。",
+                "allowed_stage": "validation_only_design",
+            },
+        ]
 
     return {
         "review_version": "market_env_shadow_candidate_failure_rootcause_review_v1",
@@ -1487,25 +1562,10 @@ def _build_shadow_candidate_failure_rootcause_review(
             "confidence_split_diagnosis": confidence_split_diagnosis.get("diagnosis"),
         },
         "rootcause": rootcause,
-        "human_read": (
-            "重采样代理让边界样本在训练中更重，可能把聚类映射推向更符合语义代理的方向；"
-            "但这些样本本身就是低间隔、低置信、边界模糊区域，过度强调会让概率分布更平均，"
-            "因此出现语义一致性改善但 flat rate/ECE 恶化。"
-        ),
+        "human_read": human_read,
         "stop_reasons": stop_reasons,
-        "recommendation": "stop_current_boundary_resampling_proxy",
-        "next_candidate_direction": [
-            {
-                "candidate_id": "boundary_exclusion_or_split_review",
-                "role": "先判断哪些边界样本应从训练加权中排除或拆层，而不是继续加权。",
-                "allowed_stage": "validation_only_design",
-            },
-            {
-                "candidate_id": "probability_calibration_postprocess_readonly",
-                "role": "只读评估校准后处理是否能降低 flat rate/ECE，不改正式推理。",
-                "allowed_stage": "validation_only_design",
-            },
-        ],
+        "recommendation": recommendation,
+        "next_candidate_direction": next_candidate_direction,
         "ready_for_formal_promotion": False,
         "formal_consumers": [],
         "must_not_read_as": [
