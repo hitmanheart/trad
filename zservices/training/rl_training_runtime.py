@@ -137,6 +137,7 @@ from zservices.training.rl_training_runtime_observation import (
     _resolve_observation_profile,
 )
 from zservices.training.rl_training_runtime_promotion import (
+    _apply_observation_schema_lifecycle_promotion_guard,
     _build_compare_formula_payload,
     _build_eval_compare_summary,
     _compute_compare_score,
@@ -2337,9 +2338,12 @@ def _build_latest_seat_shadow_observation(
     enable_fundamental: bool,
     enable_sector_features: bool,
     enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
     enable_cyq_features: bool,
     enable_market_env_features: bool,
     enable_market_env_probe_features: bool,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool,
     fundamental_analyzer: Any | None,
     fundamental_config: dict[str, Any] | None,
@@ -2361,9 +2365,12 @@ def _build_latest_seat_shadow_observation(
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+        enable_sector_raw_facts=bool(enable_sector_raw_facts),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
@@ -2400,9 +2407,12 @@ def _build_learning_fields_shadow_artifact(
     enable_fundamental: bool,
     enable_sector_features: bool,
     enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
     enable_cyq_features: bool,
     enable_market_env_features: bool,
     enable_market_env_probe_features: bool,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool,
     fundamental_analyzer: Any | None,
     fundamental_config: dict[str, Any] | None,
@@ -2419,9 +2429,12 @@ def _build_learning_fields_shadow_artifact(
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+        enable_sector_raw_facts=bool(enable_sector_raw_facts),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         env_family=str(env_family),
         seat_symbol_count=int(seat_symbol_count),
@@ -2455,6 +2468,8 @@ def _build_learning_fields_shadow_artifact(
                 enable_cyq_features=bool(enable_cyq_features),
                 enable_market_env_features=bool(enable_market_env_features),
                 enable_market_env_probe_features=bool(enable_market_env_probe_features),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
                 enable_stock_behavior_features=bool(enable_stock_behavior_features),
                 fundamental_analyzer=fundamental_analyzer,
                 fundamental_config=fundamental_config,
@@ -2730,9 +2745,12 @@ class _SeatPortfolioEnv(gym.Env):
         enable_fundamental: bool = False,
         enable_sector_features: bool = False,
         enable_sector_weak_moneyflow_features: bool = False,
+        enable_sector_raw_facts: bool = False,
         enable_cyq_features: bool = False,
         enable_market_env_features: bool = False,
         enable_market_env_probe_features: bool = False,
+        enable_market_env_raw_facts: bool = False,
+        enable_market_env_raw_breadth: bool = False,
         enable_stock_behavior_features: bool = False,
         fundamental_analyzer: Any | None = None,
         fundamental_config: dict[str, Any] | None = None,
@@ -2786,9 +2804,12 @@ class _SeatPortfolioEnv(gym.Env):
         self._enable_fundamental = bool(enable_fundamental)
         self._enable_sector_features = bool(enable_sector_features)
         self._enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features)
+        self._enable_sector_raw_facts = bool(enable_sector_raw_facts)
         self._enable_cyq_features = bool(enable_cyq_features)
         self._enable_market_env_features = bool(enable_market_env_features)
         self._enable_market_env_probe_features = bool(enable_market_env_probe_features)
+        self._enable_market_env_raw_facts = bool(enable_market_env_raw_facts)
+        self._enable_market_env_raw_breadth = bool(enable_market_env_raw_breadth)
         self._enable_stock_behavior_features = bool(enable_stock_behavior_features)
         (
             self._enable_fundamental,
@@ -3647,9 +3668,12 @@ class _SeatPortfolioEnv(gym.Env):
                     fundamental_values=fundamental_values,
                     enable_sector_features=bool(self._enable_sector_features),
                     enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
+                    enable_sector_raw_facts=bool(self._enable_sector_raw_facts),
                     enable_cyq_features=bool(self._enable_cyq_features),
                     enable_market_env_features=bool(self._enable_market_env_features),
                     enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
+                    enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
+                    enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
                     enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
                     state_standardization_mode=str(self._state_standardization_mode),
                 )
@@ -5057,9 +5081,12 @@ def _build_training_env_kwargs(
     enable_fundamental: bool = False,
     enable_sector_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
     enable_cyq_features: bool = False,
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
     fundamental_analyzer: Any | None = None,
     fundamental_config: dict[str, Any] | None = None,
@@ -5086,9 +5113,12 @@ def _build_training_env_kwargs(
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+        enable_sector_raw_facts=bool(enable_sector_raw_facts),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
@@ -5146,9 +5176,12 @@ def _build_training_env(
     enable_fundamental: bool = False,
     enable_sector_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
     enable_cyq_features: bool = False,
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
     fundamental_analyzer: Any | None = None,
     fundamental_config: dict[str, Any] | None = None,
@@ -5176,9 +5209,13 @@ def _build_training_env(
         risk_manager=risk_manager,
         enable_fundamental=enable_fundamental,
         enable_sector_features=enable_sector_features,
+        enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+        enable_sector_raw_facts=enable_sector_raw_facts,
         enable_cyq_features=enable_cyq_features,
         enable_market_env_features=enable_market_env_features,
         enable_market_env_probe_features=enable_market_env_probe_features,
+        enable_market_env_raw_facts=enable_market_env_raw_facts,
+        enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_stock_behavior_features=enable_stock_behavior_features,
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
@@ -5578,7 +5615,11 @@ def _initialize_sector_feature_runtime(
     enable_sector_weak_moneyflow_features_requested = bool(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_weak_moneyflow_features", False)
     )
+    enable_sector_raw_facts_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_raw_facts", False)
+    )
     enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features_requested)
+    enable_sector_raw_facts = bool(enable_sector_raw_facts_requested and enable_sector_features)
     sector_provider = None
     sector_disabled_reason: str | None = None
     sector_calibration_snapshot: dict[str, Any] | None = None
@@ -5637,6 +5678,7 @@ def _initialize_sector_feature_runtime(
     return {
         "enable_sector_features": bool(enable_sector_features),
         "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
+        "enable_sector_raw_facts": bool(enable_sector_raw_facts),
         "sector_provider": sector_provider,
         "sector_disabled_reason": sector_disabled_reason,
         "sector_calibration_snapshot": sector_calibration_snapshot,
@@ -5783,15 +5825,26 @@ def _initialize_market_env_feature_runtime(
     *,
     meta: dict[str, Any],
     observation_profile_diag: dict[str, Any],
-) -> tuple[bool, bool, bool, bool, Any | None, Any | None, str | None, str, int, list[str]]:
+) -> tuple[bool, bool, bool, bool, bool, bool, bool, bool, Any | None, Any | None, str | None, str, int, list[str]]:
     enable_market_env_features_requested = bool(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_features", False)
     )
     enable_market_env_probe_features_requested = bool(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_probe_features", False)
     )
+    enable_market_env_raw_facts_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_raw_facts", False)
+    )
+    enable_market_env_raw_breadth_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_raw_breadth", False)
+    )
     enable_market_env_features = bool(enable_market_env_features_requested)
     enable_market_env_probe_features = bool(enable_market_env_probe_features_requested)
+    enable_market_env_raw_facts = bool(
+        (enable_market_env_raw_facts_requested or enable_market_env_raw_breadth_requested)
+        and enable_market_env_features
+    )
+    enable_market_env_raw_breadth = bool(enable_market_env_raw_breadth_requested and enable_market_env_features)
     market_env_service = None
     market_env_data_manager = None
     market_env_disabled_reason: str | None = None
@@ -5810,6 +5863,8 @@ def _initialize_market_env_feature_runtime(
         except Exception as exc:
             enable_market_env_features = False
             enable_market_env_probe_features = False
+            enable_market_env_raw_facts = False
+            enable_market_env_raw_breadth = False
             market_env_service = None
             market_env_data_manager = None
             market_env_disabled_reason = f"market_env_service_init_failed:{exc}"
@@ -5819,6 +5874,10 @@ def _initialize_market_env_feature_runtime(
         {
             "enabled_requested": bool(enable_market_env_features_requested),
             "enabled_effective": bool(enable_market_env_features),
+            "raw_facts_requested": bool(enable_market_env_raw_facts_requested),
+            "raw_facts_effective": bool(enable_market_env_raw_facts),
+            "raw_breadth_requested": bool(enable_market_env_raw_breadth_requested),
+            "raw_breadth_effective": bool(enable_market_env_raw_breadth),
             "disabled_reason": market_env_disabled_reason,
             "index_symbol": str(market_env_index_symbol),
             "lookback_days": int(market_env_lookback_days),
@@ -5853,8 +5912,12 @@ def _initialize_market_env_feature_runtime(
     return (
         bool(enable_market_env_features_requested),
         bool(enable_market_env_probe_features_requested),
+        bool(enable_market_env_raw_facts_requested),
+        bool(enable_market_env_raw_breadth_requested),
         bool(enable_market_env_features),
         bool(enable_market_env_probe_features),
+        bool(enable_market_env_raw_facts),
+        bool(enable_market_env_raw_breadth),
         market_env_service,
         market_env_data_manager,
         market_env_disabled_reason,
@@ -6357,6 +6420,8 @@ def _resolve_fine_market_env_feature_frame(
     market_env_service: Any,
     market_env_index_symbol: str,
     market_env_lookback_days: int,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
 ) -> tuple[pd.DataFrame | None, dict[str, Any]]:
     fine_frame = broad_market_env_frame
     fine_frame_diag: dict[str, Any] = {"reused_broad_frame": False}
@@ -6387,6 +6452,8 @@ def _resolve_fine_market_env_feature_frame(
         market_env_service=market_env_service,
         index_symbol=str(market_env_index_symbol),
         lookback_days=int(market_env_lookback_days),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
     )
 
 
@@ -6965,6 +7032,7 @@ def run_scheduled_trader_rl_training_job(
     )
     enable_sector_features = bool(sector_runtime.get("enable_sector_features"))
     enable_sector_weak_moneyflow_features = bool(sector_runtime.get("enable_sector_weak_moneyflow_features"))
+    enable_sector_raw_facts = bool(sector_runtime.get("enable_sector_raw_facts"))
     sector_provider = sector_runtime.get("sector_provider")
 
     # ── CYQ features (SSOT: cyq_perf) ──
@@ -6993,8 +7061,12 @@ def run_scheduled_trader_rl_training_job(
     (
         enable_market_env_features_requested,
         enable_market_env_probe_features_requested,
+        enable_market_env_raw_facts_requested,
+        enable_market_env_raw_breadth_requested,
         enable_market_env_features,
         enable_market_env_probe_features,
+        enable_market_env_raw_facts,
+        enable_market_env_raw_breadth,
         market_env_service,
         market_env_data_manager,
         market_env_disabled_reason,
@@ -7009,9 +7081,12 @@ def run_scheduled_trader_rl_training_job(
         "enable_fundamental": bool(enable_fundamental),
         "enable_sector_features": bool(enable_sector_features),
         "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
+        "enable_sector_raw_facts": bool(enable_sector_raw_facts),
         "enable_cyq_features": bool(enable_cyq_features),
         "enable_market_env_features": bool(enable_market_env_features),
         "enable_market_env_probe_features": bool(enable_market_env_probe_features),
+        "enable_market_env_raw_facts": bool(enable_market_env_raw_facts),
+        "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
     }
     _apply_observation_profile_effective_metadata(
@@ -7130,6 +7205,10 @@ def run_scheduled_trader_rl_training_job(
             enable_market_env_features_effective=bool(enable_market_env_features),
             enable_market_env_probe_features_requested=bool(enable_market_env_probe_features_requested),
             enable_market_env_probe_features_effective=bool(enable_market_env_probe_features),
+            enable_market_env_raw_facts_requested=bool(enable_market_env_raw_facts_requested),
+            enable_market_env_raw_facts_effective=bool(enable_market_env_raw_facts),
+            enable_market_env_raw_breadth_requested=bool(enable_market_env_raw_breadth_requested),
+            enable_market_env_raw_breadth_effective=bool(enable_market_env_raw_breadth),
             vector_env_config=dict(vector_env_config),
             progress_path=progress_path,
             manifest_path=run_dir / "manifest.json",
@@ -7372,6 +7451,8 @@ def run_scheduled_trader_rl_training_job(
                 market_env_service=market_env_service,
                 index_symbol=str(market_env_index_symbol),
                 lookback_days=int(market_env_lookback_days),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             )
             if market_env_feature_frame.empty:
                 meta.setdefault("market_env_features", {}).setdefault("coverage", {}).update(dict(frame_diag))
@@ -7380,6 +7461,8 @@ def run_scheduled_trader_rl_training_job(
                 symbol_map=broad_map,
                 market_env_frame=market_env_feature_frame,
                 probe_feature_names=list(market_env_probe_feature_names),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             )
             meta.setdefault("market_env_features", {}).setdefault("coverage", {}).update(
                 {
@@ -7544,6 +7627,8 @@ def run_scheduled_trader_rl_training_job(
                 market_env_service=market_env_service,
                 market_env_index_symbol=str(market_env_index_symbol),
                 market_env_lookback_days=int(market_env_lookback_days),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             )
             if fine_frame is None or fine_frame.empty:
                 raise RuntimeError(str(fine_frame_diag.get("reason") or "fine_market_env_feature_frame_empty"))
@@ -7551,6 +7636,8 @@ def run_scheduled_trader_rl_training_job(
                 symbol_map=fine_map,
                 market_env_frame=fine_frame,
                 probe_feature_names=list(market_env_probe_feature_names),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             )
             meta.setdefault("market_env_features", {}).setdefault("coverage", {}).update(
                 {
@@ -7665,9 +7752,12 @@ def run_scheduled_trader_rl_training_job(
         "enable_fundamental": bool(enable_fundamental),
         "enable_sector_features": bool(enable_sector_features),
         "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
+        "enable_sector_raw_facts": bool(enable_sector_raw_facts),
         "enable_cyq_features": bool(enable_cyq_features),
         "enable_market_env_features": bool(enable_market_env_features),
         "enable_market_env_probe_features": bool(enable_market_env_probe_features),
+        "enable_market_env_raw_facts": bool(enable_market_env_raw_facts),
+        "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
         "universe_source": universe_source,
         "universe_symbol_count": int(len(universe_symbols)),
@@ -7762,9 +7852,12 @@ def run_scheduled_trader_rl_training_job(
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+        enable_sector_raw_facts=bool(enable_sector_raw_facts),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         env_family=str(env_family),
         seat_symbol_count=int(seat_symbol_count),
@@ -8039,9 +8132,13 @@ def run_scheduled_trader_rl_training_job(
             disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
             enable_fundamental=enable_fundamental,
             enable_sector_features=bool(enable_sector_features),
+            enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+            enable_sector_raw_facts=bool(enable_sector_raw_facts),
             enable_cyq_features=bool(enable_cyq_features),
             enable_market_env_features=bool(enable_market_env_features),
             enable_market_env_probe_features=bool(enable_market_env_probe_features),
+            enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+            enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
@@ -8285,9 +8382,13 @@ def run_scheduled_trader_rl_training_job(
             disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
             enable_fundamental=enable_fundamental,
             enable_sector_features=bool(enable_sector_features),
+            enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+            enable_sector_raw_facts=bool(enable_sector_raw_facts),
             enable_cyq_features=bool(enable_cyq_features),
             enable_market_env_features=bool(enable_market_env_features),
             enable_market_env_probe_features=bool(enable_market_env_probe_features),
+            enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+            enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
@@ -8410,9 +8511,13 @@ def run_scheduled_trader_rl_training_job(
                 disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
                 enable_fundamental=enable_fundamental,
                 enable_sector_features=bool(enable_sector_features),
+                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+                enable_sector_raw_facts=bool(enable_sector_raw_facts),
                 enable_cyq_features=bool(enable_cyq_features),
                 enable_market_env_features=bool(enable_market_env_features),
                 enable_market_env_probe_features=bool(enable_market_env_probe_features),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
                 enable_stock_behavior_features=bool(enable_stock_behavior_features),
                 fundamental_analyzer=fundamental_analyzer,
                 fundamental_config=fundamental_config,
@@ -9396,6 +9501,10 @@ def run_scheduled_trader_rl_training_job(
                 "shadow_candidate_would_promote": bool(shadow_would_promote),
                 "shadow_candidate_original_decision": dict(shadow_original),
             }
+        promotion_decision = _apply_observation_schema_lifecycle_promotion_guard(
+            promotion_decision=dict(promotion_decision),
+            observation_schema_lifecycle=str(meta.get("observation_schema_lifecycle") or ""),
+        )
         bootstrap_incumbent_decision = _evaluate_bootstrap_incumbent_decision(
             incumbent_candidate=incumbent_candidate,
             incumbent_source=str(incumbent_source or ""),
@@ -9476,9 +9585,13 @@ def run_scheduled_trader_rl_training_job(
                 disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
                 enable_fundamental=bool(enable_fundamental),
                 enable_sector_features=bool(enable_sector_features),
+                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+                enable_sector_raw_facts=bool(enable_sector_raw_facts),
                 enable_cyq_features=bool(enable_cyq_features),
                 enable_market_env_features=bool(enable_market_env_features),
                 enable_market_env_probe_features=bool(enable_market_env_probe_features),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
                 enable_stock_behavior_features=bool(enable_stock_behavior_features),
                 fundamental_analyzer=fundamental_analyzer,
                 fundamental_config=fundamental_config,

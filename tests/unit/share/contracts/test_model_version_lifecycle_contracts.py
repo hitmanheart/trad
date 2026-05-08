@@ -59,6 +59,18 @@ def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v9_formal() -
         "history_only": False,
         "is_formal": True,
     }
+    assert get_rl_observation_schema_lifecycle("d1_observation_v10_1_raw_env_facts") == {
+        "observation_schema_version": "d1_observation_v10_1_raw_env_facts",
+        "lifecycle": "candidate",
+        "history_only": False,
+        "is_formal": False,
+    }
+    assert get_rl_observation_schema_lifecycle("d1_observation_v10_2_raw_env_sector_facts") == {
+        "observation_schema_version": "d1_observation_v10_2_raw_env_sector_facts",
+        "lifecycle": "candidate",
+        "history_only": False,
+        "is_formal": False,
+    }
 
 
 def test_style_fit_shadow_version_contract_matches_current_formal_blend_boundary() -> None:

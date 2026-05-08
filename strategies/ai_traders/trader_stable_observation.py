@@ -16,6 +16,8 @@ import pandas as pd
 
 from share.contracts.market_env_contracts import (
     D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
+    D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES,
+    D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES,
     get_market_env_probe_feature_names,
 )
 from share.contracts.model_version_contracts import (
@@ -23,6 +25,9 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH,
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW,
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
 )
 from share.contracts.sector_moneyflow_feature_contracts import (
@@ -39,7 +44,16 @@ def resolve_trading_env_schema_version(
     enable_stock_behavior_features: bool = False,
     enable_market_env_probe_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
 ) -> str:
+    if bool(enable_market_env_raw_breadth) and bool(enable_sector_raw_facts):
+        return str(RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW)
+    if bool(enable_market_env_raw_breadth):
+        return str(RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH)
+    if bool(enable_market_env_raw_facts):
+        return str(RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS)
     if bool(enable_market_env_probe_features) and bool(enable_stock_behavior_features):
         return str(RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4)
     if bool(enable_market_env_probe_features):
@@ -100,9 +114,24 @@ D1_SECTOR_FEATURE_NAMES: tuple[str, ...] = (
     "sector_breadth_ratio",
     "sector_concentration_hhi",
 )
+D1_SECTOR_RAW_FACT_FEATURE_NAMES: tuple[str, ...] = (
+    "sector_pct_change",
+    "sector_turnover_rate",
+    "sector_count",
+    "sector_heat_strength",
+    "sector_heat_persistence",
+    "sector_breadth_ratio",
+    "sector_concentration_hhi",
+)
 
 
-def resolve_d1_sector_feature_names(*, enable_sector_weak_moneyflow_features: bool = False) -> tuple[str, ...]:
+def resolve_d1_sector_feature_names(
+    *,
+    enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
+) -> tuple[str, ...]:
+    if bool(enable_sector_raw_facts):
+        return D1_SECTOR_RAW_FACT_FEATURE_NAMES
     if bool(enable_sector_weak_moneyflow_features):
         return D1_SECTOR_FEATURE_NAMES_LEGACY
     return D1_SECTOR_FEATURE_NAMES
@@ -133,6 +162,20 @@ FUNDAMENTAL_FEATURE_NAMES: tuple[str, ...] = (
     "ps_ratio",
     "fundamental_score",
 )
+
+
+def resolve_d1_market_env_feature_names(
+    *,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
+) -> tuple[str, ...]:
+    if bool(enable_market_env_raw_breadth):
+        return D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
+    if bool(enable_market_env_raw_facts):
+        return D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
+    return D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+
+
 def build_trading_env_feature_names(
     *,
     fundamental_features: list[str] | tuple[str, ...] | None = None,
@@ -142,6 +185,9 @@ def build_trading_env_feature_names(
     enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
 ) -> list[str]:
     feature_names = list(TECHNICAL_FEATURE_NAMES)
     if fundamental_features:
@@ -150,14 +196,22 @@ def build_trading_env_feature_names(
         feature_names.extend(
             list(
                 resolve_d1_sector_feature_names(
-                    enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features
+                    enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+                    enable_sector_raw_facts=enable_sector_raw_facts,
                 )
             )
         )
     if enable_cyq_features:
         feature_names.extend(list(D1_CYQ_FEATURE_NAMES))
     if enable_market_env_features:
-        feature_names.extend(list(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES))
+        feature_names.extend(
+            list(
+                resolve_d1_market_env_feature_names(
+                    enable_market_env_raw_facts=enable_market_env_raw_facts,
+                    enable_market_env_raw_breadth=enable_market_env_raw_breadth,
+                )
+            )
+        )
     if enable_market_env_probe_features:
         feature_names.extend(list(D1_MARKET_ENV_PROBE_FEATURE_NAMES))
     if enable_stock_behavior_features:
@@ -175,20 +229,38 @@ def build_trading_env_feature_set_id(
     enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
 ) -> str:
     schema_version = resolve_trading_env_schema_version(
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+        enable_sector_raw_facts=bool(enable_sector_raw_facts),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
     )
     fundamental_count = len(list(fundamental_features or []))
     sector_count = (
-        len(resolve_d1_sector_feature_names(enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features))
+        len(resolve_d1_sector_feature_names(
+            enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+            enable_sector_raw_facts=enable_sector_raw_facts,
+        ))
         if enable_sector_features
         else 0
     )
     cyq_count = len(D1_CYQ_FEATURE_NAMES) if enable_cyq_features else 0
-    market_env_count = len(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES) if enable_market_env_features else 0
+    market_env_count = (
+        len(
+            resolve_d1_market_env_feature_names(
+                enable_market_env_raw_facts=enable_market_env_raw_facts,
+                enable_market_env_raw_breadth=enable_market_env_raw_breadth,
+            )
+        )
+        if enable_market_env_features
+        else 0
+    )
     stock_behavior_count = len(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if enable_stock_behavior_features else 0
     feature_set_id = (
         f"{schema_version}"
@@ -221,6 +293,9 @@ def build_trading_env_observation_contract(
     enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
 ) -> dict[str, Any]:
     feature_names = build_trading_env_feature_names(
         fundamental_features=fundamental_features,
@@ -230,16 +305,29 @@ def build_trading_env_observation_contract(
         enable_market_env_probe_features=enable_market_env_probe_features,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+        enable_sector_raw_facts=enable_sector_raw_facts,
+        enable_market_env_raw_facts=enable_market_env_raw_facts,
+        enable_market_env_raw_breadth=enable_market_env_raw_breadth,
     )
     sector_feature_names = resolve_d1_sector_feature_names(
-        enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features
+        enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+        enable_sector_raw_facts=enable_sector_raw_facts,
     )
     groups = {
         "technical": list(TECHNICAL_FEATURE_NAMES),
         "fundamental": list(fundamental_features or []),
         "sector": list(sector_feature_names) if enable_sector_features else [],
         "cyq": list(D1_CYQ_FEATURE_NAMES) if enable_cyq_features else [],
-        "market_env": list(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES) if enable_market_env_features else [],
+        "market_env": (
+            list(
+                resolve_d1_market_env_feature_names(
+                    enable_market_env_raw_facts=enable_market_env_raw_facts,
+                    enable_market_env_raw_breadth=enable_market_env_raw_breadth,
+                )
+            )
+            if enable_market_env_features
+            else []
+        ),
         "stock_behavior": list(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if enable_stock_behavior_features else [],
         "portfolio": list(PORTFOLIO_FEATURE_NAMES),
     }
@@ -251,6 +339,9 @@ def build_trading_env_observation_contract(
                 enable_stock_behavior_features=bool(enable_stock_behavior_features),
                 enable_market_env_probe_features=bool(enable_market_env_probe_features),
                 enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+                enable_sector_raw_facts=bool(enable_sector_raw_facts),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             )
         ),
         "feature_set_id": build_trading_env_feature_set_id(
@@ -261,6 +352,9 @@ def build_trading_env_observation_contract(
             enable_market_env_probe_features=enable_market_env_probe_features,
             enable_stock_behavior_features=enable_stock_behavior_features,
             enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+            enable_sector_raw_facts=enable_sector_raw_facts,
+            enable_market_env_raw_facts=enable_market_env_raw_facts,
+            enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         ),
         "feature_names": list(feature_names),
         "feature_count": int(len(feature_names)),
@@ -268,8 +362,11 @@ def build_trading_env_observation_contract(
         "feature_group_counts": {k: int(len(v)) for k, v in groups.items()},
         "enable_sector_features": bool(enable_sector_features),
         "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
+        "enable_sector_raw_facts": bool(enable_sector_raw_facts),
         "enable_cyq_features": bool(enable_cyq_features),
         "enable_market_env_features": bool(enable_market_env_features),
+        "enable_market_env_raw_facts": bool(enable_market_env_raw_facts),
+        "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
     }
     if enable_market_env_probe_features:
@@ -364,9 +461,12 @@ def build_symbol_market_observation_view(
     fundamental_values: list[float] | tuple[float, ...] | np.ndarray | None = None,
     enable_sector_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
     enable_cyq_features: bool = False,
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
     state_standardization_mode: str = "window",
 ) -> dict[str, Any]:
@@ -380,7 +480,8 @@ def build_symbol_market_observation_view(
     sector_features = (
         list(
             resolve_d1_sector_feature_names(
-                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features)
+                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+                enable_sector_raw_facts=bool(enable_sector_raw_facts),
             )
         )
         if bool(enable_sector_features)
@@ -388,7 +489,14 @@ def build_symbol_market_observation_view(
     )
     cyq_features = list(D1_CYQ_FEATURE_NAMES) if bool(enable_cyq_features) else []
     market_env_features = (
-        list(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES) if bool(enable_market_env_features) else []
+        list(
+            resolve_d1_market_env_feature_names(
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+            )
+        )
+        if bool(enable_market_env_features)
+        else []
     )
     market_env_probe_features = (
         list(D1_MARKET_ENV_PROBE_FEATURE_NAMES) if bool(enable_market_env_probe_features) else []
@@ -455,9 +563,12 @@ def build_symbol_market_observation_view(
         fundamental_features=fundamental_names,
         enable_sector_features=bool(enable_sector_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+        enable_sector_raw_facts=bool(enable_sector_raw_facts),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
     )
     market_feature_names = feature_names[: -len(PORTFOLIO_FEATURE_NAMES)]

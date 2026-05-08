@@ -247,20 +247,72 @@
 
 | 阶段 | 工作项 | 状态 | 完成标准 |
 |---|---|---|---|
-| P0 | 记录路线切换设计 | 进行中 | 本文档、README、PROJECT_CONTRACTS、fix-menv-1 同步 |
-| P0.5 | 上游数据可训练性前置审计 | 待做 | 审计 breadth 历史覆盖、`index_daily` 派生可用性、`sector_heat_resonance_score` 来源；breadth 可 30 分钟内回填则进入 P1，否则 v10 第一期暂不带 raw_breadth |
-| P0-UI | UI 口径审计 | 待做 | 查清 `zui/`、`web_ui.py`、交易计划页、系统概览页、MarketEnv review 页是否把旧状态字段作为主结论 |
-| P1 | 设计 v10 observation 契约 | 待做 | 明确字段白名单、黑名单、生产者、消费者、回退、feature_set_id |
-| P2 | 实现 v10 observation builder | 待做 | 单测锁定 v9/v10 差异，旧字段不误接 |
-| P2-1 | 拆分 MarketEnv 概率契约 | 待做 | 在 `market_env_contracts.py` 或同层契约中区分“概率核心字段”和“五轴候选字段”，避免 v10 一次性吃回全部 14 维 |
-| P2-2 | 建立市场广度 v10 reader | 待做 | 只读取 `market_breadth_daily` 数值事实和 missing flag；不把 S1 展示/警示字段整体放入 RL |
-| P2-3 | 建立指数 raw fact join | 待做 | 在 observation 构建链路中按交易日 join index raw facts，明确实现文件和缺失策略 |
-| P2-4 | 明确 sector resonance 准入 | 待做 | 只允许 `sector_heat_resonance_score` 作为连续事实候选，禁止 resonance level / trend phase 进入 v10 |
-| P2-5 | UI facts-only 口径改造 | 待做 | UI 主标题/核心卡片只展示概率、广度、不确定性、raw facts；旧状态字段降级为历史/诊断展开 |
-| P2-6 | 改造 RL 注入层 | 待做 | `rl_training_runtime_market_env.py` 将 14 维一次性 MarketEnv 注入拆成概率核心、raw_market、raw_breadth 独立注入 |
+| P0 | 记录路线切换设计 | 已完成 | 本文档、README、PROJECT_CONTRACTS、fix-menv-1 同步 |
+| P0.5 | 上游数据可训练性前置审计 | 已完成（breadth 延后） | 已确认 v10 第一期不带 `raw_breadth`，注入层写 `raw_breadth_deferred_reason`；指数 raw facts 已接入；`sector_heat_resonance_score` 仅保留候选，不进本批 RL v10 |
+| P0-UI | UI 口径审计 | 已完成（主读法已降级） | 已查清 `zui/services/system_tools_data_service.py`、`zui/pages/trading_plan_page.py`、`zui/pages/system_overview_page.py`：旧 `market_environment / trend / risk` 不再拼成当前市场答案；板块主展示改为 `sector_heat_resonance_score` 连续事实和切换次数，level/phase 仅作历史诊断 |
+| P1 | 设计 v10 observation 契约 | 已完成 | 已新增 `d1_observation_v10_raw_env_facts` candidate，v9 仍是 formal/rollback，feature_set_id 写入训练契约 |
+| P2 | 实现 v10 observation builder | 已完成 | 单测锁定 v9/v10 差异；v10 不吃五轴 candidate；v9 14 维兼容不变 |
+| P2-1 | 拆分 MarketEnv 概率契约 | 已完成 | `D1_MARKET_ENV_PROBABILITY_CORE_FEATURE_NAMES / AXIS_CANDIDATE / RAW_MARKET / RAW_FACTS` 已拆分 |
+| P2-2 | 建立市场广度 v10 reader | 已由 P5-2 承接完成（v10.1） | v10 第一期不伪造 breadth 历史；v10.1 已通过显式 `enable_market_env_raw_breadth` 从 `market_breadth_daily_history` 读取 raw breadth，仍禁止 silent fallback 最新快照 |
+| P2-3 | 建立指数 raw fact join | 已完成 | `rl_training_runtime_market_env.py` 从 index daily 派生 6 个 raw index facts 并按交易日注入 |
+| P2-4 | 明确 sector resonance 准入 | 已完成（连续事实候选） | 代码审计确认 `sector_heat_resonance_score` 由 `sector_heat_strength -> rolling persistence -> 3/5/7/10/20d signal -> weighted score` 单向生成，再派生 level/phase；v10 只允许 score 作为连续事实候选，禁止 resonance level / trend phase 进入 v10 |
+| P2-5 | UI facts-only 口径改造 | 已完成（最小主读法改造） | 交易计划页、系统概览页、工具摘要不再把 `market_environment / market_trend_direction / market_risk_level / sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 展示为主结论或交易暗示 |
+| P2-6 | 改造 RL 注入层 | 已完成 | `rl_training_runtime_market_env.py` 已按 `enable_market_env_raw_facts` 在 v9 14 维与 v10 15 维之间切换 |
 | P3 | 退役状态 shadow 代码 | 待审核 | Git 追踪状态确认，用户审核删除清单 |
-| P4 | 按 v10 安排 RL 正式训练 | 待做 | manifest 写出 v10，训练后看正式赚钱证据 |
-| P5 | 根据训练结果调参 | 待做 | 若收益/回撤差，再考虑 shadow 对比或参数实验 |
+| P4 | 按 v10 安排 RL 最小 smoke 训练 | 已完成（candidate 留痕，不晋级） | 已完成两次最小 smoke：第一次 batch=`c523acdbbd74`，run=`rl_stable_20260507_195838_36463`，链路可训练但质量门禁未通过（profitability≈-0.0051，win_rate≈0.3737）；第二次 batch=`50166b33dc46`，run=`rl_stable_20260507_202041_36794`，manifest 写出 `d1_observation_v10_raw_env_facts / candidate / market15 / raw_env_facts`，质量门禁与证据门禁通过，但因 schema lifecycle 仍为 candidate，被 `observation_schema_lifecycle_not_formal` 阻断晋级；可控长训 batch=`212a85e045ea`、run=`rl_stable_20260507_222310_37839`，费前收益约 `0.0036`、现实最低佣金费后约 `-0.0104`、最大回撤约 `-0.0089`、胜率约 `0.4141`、交易胜率约 `0.5088`，相对兼容 incumbent 分数未改善，被 `score_improvement_below_threshold` 阻断；stable v9 incumbent/serving current 保持不变 |
+| P5-0 | raw facts 覆盖证据补齐 | 已完成（只读审计扩展） | 复用 `raw_snapshot_coverage_audit`，新增 `market_breadth_history / sector_global_snapshots / rl_raw_env_facts_readiness` facts-only 证据；只回答 raw breadth 和 sector raw facts 是否具备 v10.1 接入条件，不触发下载、训练、交易或正式 registry |
+| P5-1 | market breadth facts-only 历史回填 | 已完成（730 日训练窗口） | 新增并执行 `tools/diagnostics/backfill_market_breadth_daily_history.py`，复用 `generate_market_breadth_daily_report` 按交易日回填；短窗口先完成 `2026-04-01~2026-05-07` 共 23 个交易日；随后按 v10.1 推荐训练窗口回填 `2024-05-07~2026-05-07` 共 485 个开市日，462 个新写入、23 个已有跳过、错误 0；2 年覆盖审计显示 `market_breadth_history=ready 485/485` |
+| P5-2 | v10.1 raw breadth observation 候选接入 | 已完成（candidate，不晋级） | 新增 `d1_observation_v10_1_raw_env_facts`，MarketEnv 输入从 v10 的 15 维扩为 20 维（9 维概率核心 + 6 维指数 raw facts + 5 维 market breadth raw facts）；只在显式 schema/profile 请求时启用，生命周期仍为 `candidate`，不得写正式 registry/current/serving |
+| P5-3 | v10.1 raw breadth 最小 smoke | 已完成（candidate 留痕，不晋级） | batch=`4edafd20ecec`，run=`rl_stable_20260508_092550_39132`；manifest 写出 `d1_observation_v10_1_raw_env_facts / candidate / market20 / raw_env_facts_with_breadth`，raw breadth 历史 `ready` 且覆盖 `2024-05-07~2026-05-07` 共 485 个开市日；质量门禁与证据门禁通过，但因 `observation_schema_lifecycle_not_formal` 被阻断晋级，正式 v9 incumbent/serving current 未改变 |
+| P5-4 | sector moneyflow 历史缺口补齐尝试 | 已完成（无法由当前接口补齐） | 2 年窗口 `moneyflow_ind_ths / moneyflow_cnt_ths` 各缺 91 个交易日，集中在 `2024-05-07~2024-09-09`，另有 `2024-11-04 / 2025-01-20`；复用 `backfill_missing_date_snapshots.py` 补缺，Tushare provider 对缺口日返回空结果，行业资金流 `attempted=91/succeeded=0/failed=91`，概念资金流抽样同样失败；近期自动更新正常，现有最早快照为 `20240910`，因此 THS sector moneyflow 不进入 v10.2 前置，除非未来取得可回补数据源 |
+| P5-5 | v10.2 sector raw no-state observation 候选接入 | 进行中 | 新增 `d1_observation_v10_2_raw_env_sector_facts` candidate：复用 v10.1 的 `market20`，但 sector 从 `sector13` 收缩为 `sector7`，只保留 `ths_daily` 可追溯连续事实 `sector_pct_change / sector_turnover_rate / sector_count / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi`；不读取 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code`，也不读取 2 年窗口缺口的 THS moneyflow 字段 |
+| P5 | 根据训练结果调参 | 待做（先不调参） | v10.1 candidate 已证明“能吃 raw breadth 且不污染正式”，但最低佣金费后仍为负（约 `-0.0024`），不能读作更赚钱；下一步若继续，应先做同口径 v9/v10/v10.1 对照或更长训练，不应马上调参数 |
+
+P4 追加硬护栏（2026-05-07）：
+- `d1_observation_v10_raw_env_facts` 当前生命周期仍是 `candidate`，即使能完成 smoke，也不得写入正式 `trader_rl_incumbent_registry` 或 `serving_model_snapshots` current。
+- 首轮 / 无兼容 incumbent 场景也必须先通过 `quality_gate` 与 `evidence_gate`；不得因为“没有同签名冠军”把亏损 smoke 模型晋级成 incumbent。
+- 第二次 smoke 的 `promotion_decision.reason=observation_schema_lifecycle_not_formal`、`registry_write_gate.allowed=false`、`serving_model_snapshots.status=skipped`，证明 lifecycle 护栏已生效；正式入口仍指向 v9 `trader_rl_stable_2026-05-03_rl_stable_20260503_094836_361`。
+- 可控长训（batch=`212a85e045ea`）使用 `d1_observation_v10_raw_env_facts / candidate / market15`，MarketEnv 15 维字段中五轴 candidate 命中数为 0，`raw_breadth_deferred_reason=market_breadth_history_not_connected_in_v10_initial_slice` 已写入 coverage；本轮费后收益仍为负，且 `promotion_decision.reason=score_improvement_below_threshold`、`registry_write_gate.allowed=false`，因此不能读作 v10 已具备正式赚钱优势。
+- smoke 产物只作为“链路能吃 v10 raw facts / 护栏能阻断 candidate 晋级”的证据，不作为“v10 已经更赚钱、可以上正式”的证据。
+
+P5-0 覆盖证据口径（2026-05-07）：
+- 最小充分流程：不新建第二套 RL raw facts 审计脚本，复用 `tools/diagnostics/raw_snapshot_coverage_audit.py` 与 `zservices/preflight/raw_snapshot_coverage_audit_service.py`。
+- 新增只读字段：
+  - `market_breadth_history`：统计 `runtime_data/market_breadth_daily_history/*_market_breadth_daily.json` 在交易日窗口内的覆盖率，若只有 latest 或单日历史，则状态为 `sparse`。
+  - `sector_global_snapshots`：统计 `ths_index / ths_member` global_versioned 快照是否存在和最新滞后天数；该快照只能读作近似 as_of 成分证据，不得包装成逐日真实历史成分。
+  - `rl_raw_env_facts_readiness`：汇总 raw breadth、`ths_daily`、`moneyflow_ind_ths`、`moneyflow_cnt_ths`、`ths_index`、`ths_member` 覆盖状态，只给出 `ready/blocked` 与 blockers。
+- 业务读法：该报告只决定“是否值得进入 v10.1 接入 raw breadth / sector raw facts”，不决定买卖、不改变 RL observation、不写正式 registry；如果 blockers 非空，继续保持 `raw_breadth_deferred_reason`，先补数据覆盖。
+- 本轮 Docker 读数（`2026-05-07`，lookback≈0.1 年 / 23 个交易日）：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 均 `missing=0`，`sector_global_snapshots.status=ready`；`market_breadth_history.status=sparse`，覆盖 `1/23`，最新历史日 `2026-04-30`，`rl_raw_env_facts_readiness.status=blocked`，blocker=`raw_breadth_history_sparse`。
+- 回填后 Docker 读数（`2026-05-07`，lookback≈0.1 年 / 23 个交易日）：`market_breadth_history.status=ready`，覆盖 `23/23`，最新历史日 `2026-05-07`；`sector_global_snapshots.status=ready`；`rl_raw_env_facts_readiness.status=ready`，blockers=[]。
+- 结论：短窗口内 raw breadth 和 sector raw facts 已具备 v10.1 接入设计条件；但这仍只是覆盖证据，不等于已经接入 RL、不等于 v10.1 会赚钱。下一步只能进入“v10.1 observation 契约与 reader 设计”，不得跳过契约直接训练。
+- 730 日窗口补充审计（`2026-05-07`，lookback=2.0 年 / 485 个交易日）：`market_breadth_history.status=ready`，覆盖 `485/485`，最新历史日 `2026-05-07`；综合 `rl_raw_env_facts_readiness.status=blocked`，blocker=`sector_daily_or_moneyflow_snapshot_gaps`，原因是 sector moneyflow 快照存在 91 个缺口。业务读法：这不阻断“只接 raw_breadth 的 v10.1 smoke”，但阻断“同时接 sector raw facts”的更大方案。
+
+P5-1 market breadth 回填边界（2026-05-07）：
+- 新脚本 `tools/diagnostics/backfill_market_breadth_daily_history.py` 只是单日 `build_market_breadth_daily` 的交易日循环包装，复用 `generate_market_breadth_daily_report`，不新增第二套 breadth 算法。
+- 输出只写 facts-only `runtime_data/market_breadth_daily_history/` 与 `runtime_data/market_breadth_daily_last.json`，不写 RL observation、reward、action、label、serving、订单、仓位、Team Gate 或 selector registry。
+- 第一轮只回填短窗口 `2026-04-01~2026-05-07`，用于消除 v10.1 近期 smoke 的覆盖 blocker；第二轮已按 `2024-05-07~2026-05-07` 训练窗口补齐 485 个开市日。后续若训练窗口超过 730 日，必须再按对应窗口回填并重新跑 `raw_snapshot_coverage_audit`。
+
+P5-2 v10.1 raw breadth observation 边界（2026-05-08）：
+- `d1_observation_v10_1_raw_env_facts` 是 v10.1 candidate，不是 formal；v9 `d1_observation_v9_sector13` 仍是正式 incumbent/rollback，v10 `d1_observation_v10_raw_env_facts` 保持不变。
+- 新增字段只复用 `runtime_data/market_breadth_daily_history/*_market_breadth_daily.json` 的 facts-only 历史，映射为 `market_breadth_ratio / market_breadth_5d_avg / market_breadth_up_count / market_breadth_down_count / market_breadth_missing_flag`；禁止 silent fallback 成 latest。
+- 训练注入层通过 `enable_market_env_raw_breadth` 显式切换到 `raw_env_facts_with_breadth`，feature_set_id 读作 `market20`；未显式请求时 v9/v10 字段清单不变。
+- 验收口径：只证明“RL 能吃进市场广度原始事实且不污染正式入口”；真正是否更赚钱必须后续用 fee-aware smoke/训练看费后收益、回撤、交易胜率和 registry gate，不得凭字段接入直接晋级。
+
+P5-3 v10.1 raw breadth smoke 结果（2026-05-08）：
+- Docker 命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/run_rl_training_from_schedule.py --mode smoke --trader-types stable --as-of-date 2026-05-07 --device cpu --max-parallel-traders 1 --observation-schema-version d1_observation_v10_1_raw_env_facts --smoke-stage1-timesteps 512 --smoke-stage2-timesteps 256 --smoke-eval-episodes 1"`。
+- 产物：batch=`4edafd20ecec`，run=`rl_stable_20260508_092550_39132`，manifest=`runtime_data/training_runs/rl_stable_20260508_092550_39132/manifest.json`。
+- 输入确认：`observation_schema_version=d1_observation_v10_1_raw_env_facts`，`observation_schema_lifecycle=candidate`，`feature_set_id` 含 `market20`，`market_env_feature_mode=raw_env_facts_with_breadth`，`raw_breadth_enabled=true`，`raw_breadth_history_status=ready`，`raw_breadth_rows=485`。
+- 交易读数：`profitability_mean≈0.0029`，最低佣金口径费后收益≈`-0.0024`，最大回撤≈`-0.0085`，正收益日比例≈`0.5253`，交易胜率≈`0.5172`，compare_score≈`0.2222`。
+- 护栏确认：`promotion_decision.reason=observation_schema_lifecycle_not_formal`，`registry_write_gate.allowed=false`，`serving_model_snapshots.status=skipped`；`trader_rl_incumbent_registry` 与 bootstrap registry 均未出现本 run、artifact 或 v10.1 schema。
+- 业务结论：v10.1 证明“RL 能吃到市场广度原始事实，且 candidate 护栏能挡住误上线”；但最低佣金费后仍为负，只能作为链路证据，不能读作已经增强赚钱能力。
+
+P5-4 sector moneyflow 缺口根因（2026-05-08）：
+- 2 年窗口审计命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/diagnostics/raw_snapshot_coverage_audit.py --end-day 20260507 --lookback-years 2.0"`。
+- 读数：`ths_daily_snapshot missing=0`；`ths_industry_moneyflow_snapshot missing=91`；`ths_concept_moneyflow_snapshot missing=91`；`market_breadth_history ready 485/485`。
+- 缺口分布：`moneyflow_ind_ths / moneyflow_cnt_ths` 现有文件数均为 394，最早本地文件均为 `20240910_*`；缺口主要是 `2024-05-07~2024-09-09` 的早期历史，另有 `2024-11-04 / 2025-01-20`。
+- 补齐尝试：`backfill_missing_date_snapshots.py --data-type moneyflow_ind_ths --start-day 20240507 --end-day 20260507 --write-progress` 对行业资金流尝试 91 天，`succeeded=0 / failed=91`；`moneyflow_cnt_ths` 抽样 `20240507` 同样失败。
+- 失败原因：provider 返回 `empty provider result for trade_date snapshot`，说明当前 Tushare 接口/权限/历史可得性无法补这些日期；不是本地扫描口径导致的假缺口，也不是新增门禁能解决的问题。
+- 业务结论：sector raw facts 从纯理论上可能有价值，但当前不可作为 v10.1/v10.2 的训练前置；若未来要接入，只能使用 `20240910` 之后可证明连续的窗口，或取得可回补的外部数据源后再重做覆盖审计。
 
 ## 10）退役清单
 
@@ -273,8 +325,8 @@
   - `score_ema3_ema5_raw_v1` 趋势 override 候选。
   - `SectorEnv governed-safe samples v0` 作为“先做样本再决定状态”的路线。
 - 候选删除对象，必须用户审核后执行：
-  - `tools/diagnostics/build_market_state_layered_shadow.py`
-  - `tests/tools/test_build_market_state_layered_shadow.py`
+  - `tools/diagnostics/build_market_state_layered_shadow.py`（已删除）。
+  - `tests/tools/test_build_market_state_layered_shadow.py`（已删除，护栏迁移到 `tests/tools/test_market_state_layered_shadow_retirement_contract.py`）。
   - `tools/diagnostics/build_market_env_validation.py` 中趋势 override writer 相关代码
   - `tests/tools/test_build_market_env_validation.py` 中趋势 override writer 测试
   - 与上述路线只相关、且无正式消费者的 tmp 产物目录
@@ -287,11 +339,11 @@
 
 | 阶段 | 工作项 | 状态 | 完成标准 |
 |---|---|---|---|
-| P3-0 | 全仓退役审计 | 待做 | `rg` 查清旧状态字段、分层 shadow、趋势 override、Sector 状态字段的生产者和消费者 |
+| P3-0 | 全仓退役审计 | 已完成（不执行删除） | 已用 `rg` 覆盖旧状态字段、分层 shadow、趋势 override、Sector 状态字段的生产者和消费者；已用 `git ls-files` 确认候选源码/测试被追踪、tmp 产物未追踪；结论见 10.4 |
 | P3-1 | 消费者迁移确认 | 待做 | RL v10 已不消费硬标签、五轴候选、板块生命周期状态；v9 rollback 仍可解释 |
 | P3-2 | 契约冻结标记 | 待做 | README / PROJECT_CONTRACTS / fix-menv-2 写清哪些 history-only、哪些 forbidden-for-v10、哪些仍为非 RL 正式消费者保留 |
 | P3-3 | 测试防回流 | 待做 | no-state-leak、probability split、breadth reader、index join、serving signature 测试通过 |
-| P3-4 | 小批次删除 | 待审核 | 仅删除已确认无正式消费者的 shadow 脚本、CLI 参数、测试和 tmp 产物；删除前确认 Git 追踪 |
+| P3-4 | 小批次删除 | 已完成（第一批） | 已删除未追踪 tmp 产物、趋势 override writer、MarketStateLayeredShadow v0 脚本与旧测试；防回流护栏迁移到轻量 contract test |
 | P3-5 | 删除后验收 | 待做 | Docker 局部测试、ruff、`git diff --check` 通过，且 README / PROJECT_CONTRACTS 无已删除入口 |
 
 ### 10.2）退役对象分层
@@ -311,10 +363,10 @@
   - `market_breadth_daily` 需要 v10 专用 reader，只读数值事实和 missing flag。
   - 原因：这些仍有数据价值，问题是消费者和字段语义要切开。
 - E 类：候选删除。
-  - `tools/diagnostics/build_market_state_layered_shadow.py`。
-  - `tests/tools/test_build_market_state_layered_shadow.py`。
-  - `tools/diagnostics/build_market_env_validation.py` 中趋势 override writer 函数、CLI 参数和短摘要字段。
-  - `tests/tools/test_build_market_env_validation.py` 中趋势 override writer 测试。
+  - `tools/diagnostics/build_market_state_layered_shadow.py`（已删除）。
+  - `tests/tools/test_build_market_state_layered_shadow.py`（已删除，替代测试为 `tests/tools/test_market_state_layered_shadow_retirement_contract.py`）。
+  - `tools/diagnostics/build_market_env_validation.py` 中趋势 override writer 函数、CLI 参数和短摘要字段（已删除）。
+  - `tests/tools/test_build_market_env_validation.py` 中趋势 override writer 测试（已删除）。
   - `runtime_data/tmp/market_state_layered_shadow/`、`runtime_data/tmp/market_env_trend_override_candidate/` 等 tmp 产物。
   - 原因：确认无正式消费者后才可删；删除不是 P2 前置，必须等 v10 防回流测试成型后小批次执行。
 - F 类：当前明确不得删除。
@@ -336,6 +388,25 @@
   - 因为 `fix-menv-2` 不再使用某功能，就删除仍被 LGBM、周治理、rootcause、交易计划读板或历史回放消费的代码。
   - 为了关键词清零删除 `must_not_read_as`、history-only、forbidden-for-v10 这类安全护栏。
   - 一次性删除 `validation_report_service.py` 这类仍有正式消费者的巨型脚本。
+
+### 10.4）P3-0 全仓退役审计结果（2026-05-07）
+
+| 对象 | Git 追踪 | 关键消费者 / 引用 | P3-0 结论 | 原因 |
+|---|---:|---|---|---|
+| `tools/diagnostics/build_market_state_layered_shadow.py` | 是 | 原引用为旧测试、README、PROJECT_CONTRACTS、fix-menv-2 | 已删除 | 2026-05-07 已确认无正式消费者；P0/P0.5/P0.6/P1 已停止，运行入口退役 |
+| `tests/tools/test_build_market_state_layered_shadow.py` | 是 | 原直接 import 分层 shadow 工具 | 已删除 | 旧重测试随脚本删除；防回流改由 `tests/tools/test_market_state_layered_shadow_retirement_contract.py` 锁定 |
+| `tools/diagnostics/build_market_env_validation.py` 趋势 override writer | 是 | 原引用为 `tests/tools/test_build_market_env_validation.py`、README、PROJECT_CONTRACTS | 已删除 | 2026-05-07 已小批次删除 writer 函数、CLI 参数和短摘要字段；保留 MarketEnv validation 主入口 |
+| `tests/tools/test_build_market_env_validation.py` 趋势 override writer 测试 | 是 | 原引用为 validation CLI 参数和 writer 函数 | 已删除 | writer 已退役，测试同步删除；正式防回流改由 README / PROJECT_CONTRACTS / fix-menv-2 记录“不得恢复” |
+| `runtime_data/tmp/market_state_layered_shadow/` | 否 | tmp 产物，无源码追踪 | 已删除 | 2026-05-07 已确认路径在仓库内且未被 Git 追踪后删除；只清临时证据，不读作源码功能退役完成 |
+| `runtime_data/tmp/market_env_trend_override_candidate/` | 否 | tmp 产物，无源码追踪 | 已删除 | 2026-05-07 已确认路径在仓库内且未被 Git 追踪后删除；正式 daily facts、active pointer、manifest 不受影响 |
+| `zservices/preflight/stable_env_shadow_summary.py` | 待单独确认 | weekly / brief / review_case_pack / UI | 不删 | 它是 S3 facts-only 只读摘要，仍被周治理、简报、review 和 UI 消费；只能保持禁止接 RL/仓位/订单 |
+| `zservices/sector/sector_feature_provider.py` 的 `sector_heat_resonance_*` | 是 | SectorEnv validation、周治理、LGBM 候选、UI 诊断 | 不删，只降级读法 | `sector_heat_resonance_score` 是可复用连续事实；level/phase 只能历史诊断，不进 v10 |
+| `zservices/market_env/validation_report_service.py` | 是 | MarketEnv validation、rootcause、历史读板 | 不删 | 巨型脚本仍有正式验证消费者；只能继续按函数级瘦身，不得整文件删除 |
+
+- P3-0 人话结论：
+  - 当前已完成第一批小批次清理：删除未追踪 tmp 产物、趋势 override writer、MarketStateLayeredShadow v0 脚本和旧重测试。
+  - 不能“大扫除式删除源码”；后续仍需逐项审计，尤其 `stable_env_shadow_summary.py`、SectorEnv validation、LGBM 候选链仍有消费者。
+  - MarketStateLayeredShadow 的“不得接正式消费者”护栏已迁移到更小的 retirement contract test，防止旧分层路线以后回流。
 
 ## 11）模型治理五问
 
@@ -382,3 +453,30 @@
 - 如果 v10 训练 manifest 不能清楚写出字段、版本和回退，停止。
 - 如果正式训练后 `offline_eval / promotion_evidence / phase25` 明确变差，回退 v9 incumbent，不继续堆字段。
 - 如果继续新增文档和字段但没有 observation 行为变化或训练验证，停止扩写，转实现最小闭环。
+
+
+### 13.1）v10.2 训练推进口径（2026-05-08）
+
+- 推荐路径：
+  - 先跑 v10.2 短 smoke，确认 `observation_schema_version=d1_observation_v10_2_raw_env_sector_facts`、`feature_set_id` 含 `sector7` 与 `market20`、`metadata.sector_features.coverage` 非空。
+  - 再评估训练加速措施：优先使用 `scheduler_iofast`、减少并行 trader、复用高预算脚本 schedule、先 `50000+20000` 可控长训，再决定是否跑超过 24 小时长训。
+  - 若 v10.2 覆盖 ready，则后续训练以 v10.2 为新 schema 基线产生正式冠军；v9 只作 rollback，不再作为“必须赚钱打败”的硬对比门禁。
+- 停止条件：
+  - 如果 v10.2 manifest 没有写出 schema / feature_set_id / feature_groups / sector coverage，停止。
+  - 如果 v10.2 sector raw 字段大量为 0/NaN，停止，回退 v10.1 长训。
+  - 如果训练流程超过 24 小时前的短训 smoke 未证明可用，不进入长训。
+
+### 13.2）后置待办：sector 状态码安全退役
+
+- 待办目标：
+  - 安全退役 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 的非必要消费者，减少噪音和代码复杂度。
+- 当前边界：
+  - v10.2 RL observation 已禁止读取三个状态码；但生成链、validation、UI 诊断、LGBM 候选历史链路仍可能引用，不能未审计直接删除。
+- 最小执行顺序：
+  - 先 `rg` 消费者，区分 formal / diagnostic / history-only。
+  - 对 UI 主读法、validation 报告、LGBM 候选测试逐个迁移或降级。
+  - 删除前执行 `git ls-files` 确认追踪状态，并给替代字段或替代入口。
+  - 删除后跑 observation 契约、SectorFeatureProvider、UI no-state-main-read、LGBM 候选相邻测试。
+- 验收标准：
+  - RL / 计划生成 / 订单 / 仓位 / Team Gate / selector registry 均不读取三个状态码。
+  - 文档只保留 history-only / diagnostic-only 说明，不把状态码解释成板块阶段答案。

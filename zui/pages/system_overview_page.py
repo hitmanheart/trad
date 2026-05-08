@@ -2495,10 +2495,13 @@ class SystemOverviewPage(ZBasePage):
                 with s1:
                     st.metric("S3环境影子", str(stable_env_shadow.get("stable_env_shadow_hint") or "N/A"))
                 with s2:
-                    st.metric("板块resonance", str(sector_resonance.get("sector_heat_resonance_level_code") or "N/A"))
+                    st.metric("板块resonance连续分", str(sector_resonance.get("sector_heat_resonance_score") or "N/A"))
                 with s3:
                     st.metric("行为改变", "否" if stable_env_shadow.get("no_behavior_change", True) else "需复核")
-                st.caption("S3 摘要仅合并市场广度与板块共振作为只读复盘线索，不改变交易行为。")
+                st.caption(
+                    "S3 摘要仅合并市场广度与板块共振连续事实作为只读复盘线索；"
+                    "resonance_level / trend_phase 仅为历史诊断，不改变交易行为。"
+                )
                 st.caption(
                     "S3来源="
                     f"{stable_env_shadow.get('as_of_date') or stable_env_shadow.get('window_end') or window_end or 'N/A'}；"

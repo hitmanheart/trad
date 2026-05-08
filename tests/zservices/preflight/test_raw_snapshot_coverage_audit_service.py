@@ -112,3 +112,51 @@ def test_raw_snapshot_coverage_audit_includes_d_stage_sector_moneyflow_datasets(
     assert required_map["suspend_snapshot"] is True
     assert required_map["adj_factor_snapshot"] is True
     assert required_map["margin_detail_snapshot"] is False
+
+
+def test_raw_snapshot_coverage_audit_reports_rl_raw_env_fact_readiness(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DatasetSpec,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    cal = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(cal, open_days=["20260101", "20260102", "20260103"])
+
+    stock_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    stock_dir.mkdir(parents=True, exist_ok=True)
+    for day in ["20260101", "20260102", "20260103"]:
+        (stock_dir / f"{day}_stock_daily.csv").write_text("x\n", encoding="utf-8")
+
+    breadth_dir = tmp_path / "runtime_data" / "market_breadth_daily_history"
+    breadth_dir.mkdir(parents=True, exist_ok=True)
+    (breadth_dir / "2026-01-03_demo_market_breadth_daily.json").write_text("{}", encoding="utf-8")
+
+    out_last = tmp_path / "runtime_data" / "raw_snapshot_coverage_last.json"
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260103",
+        lookback_years=0.1,
+        write=True,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+        out_last=out_last,
+        datasets=[
+            DatasetSpec(
+                key="stock_daily_snapshot",
+                rel_dir="trad_data/unified/raw/stock/stock_daily/daily",
+                filename_regex=r"^(\d{8})_stock_daily\.csv$",
+                required_each_open_day=True,
+                note="required",
+            )
+        ],
+    )
+
+    breadth = payload["market_breadth_history"]
+    readiness = payload["rl_raw_env_facts_readiness"]
+    sector_global = payload["sector_global_snapshots"]
+    assert breadth["status"] == "sparse"
+    assert breadth["present_in_window"] == 1
+    assert "raw_breadth_history_sparse" in readiness["blockers"]
+    assert "sector_global_snapshots_missing" in readiness["blockers"]
+    assert sector_global["status"] == "missing"
+    assert readiness["no_training_or_trading_behavior_change"] is True

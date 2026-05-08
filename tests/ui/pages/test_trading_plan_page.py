@@ -233,7 +233,7 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
             "stock_direction": "up",
         },
         stable_env_shadow={
-            "sector_resonance": {"sector_heat_resonance_level_code": "medium"},
+            "sector_resonance": {"sector_heat_resonance_score": 0.45, "sector_heat_resonance_level_code": "medium"},
         },
         sector_env_validation={
             "status": "research_only",
@@ -246,6 +246,7 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
             "resonance_shadow_summary": {
                 "latest": {
                     "sector_heat_level_code": 0.0,
+                    "sector_heat_resonance_score": 0.65,
                     "sector_heat_resonance_level_code": 1.0,
                     "sector_heat_trend_phase_code": -1.0,
                 },
@@ -258,7 +259,7 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
     assert out["market"]["breadth_signal"] == "YELLOW"
     assert out["market"]["breadth"] == "52.0%"
     assert out["market"]["directions"] == "up/flat/up"
-    assert out["market"]["sector_resonance"] == "medium"
+    assert out["market"]["sector_resonance"] == "0.45"
     assert out["budget"]["target_gross_exposure"] == "80.0%"
     assert out["budget"]["total_exposure_after"] == "65.0%"
     assert out["budget"]["remaining_unallocated"] == "15.0%"
@@ -267,6 +268,9 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
     assert out["sector_env"]["status"] == "research_only"
     assert out["sector_env"]["ready_for_governed_reference"] is False
     assert out["sector_env"]["claim_boundary"] == "research_only_member_snapshot_proxy"
+    assert out["sector_env"]["sector_heat_resonance_score"] == "0.65"
+    assert out["sector_env"]["sector_resonance_read_as"] == "continuous_fact_only"
+    assert out["sector_env"]["legacy_state_fields_display"] == "diagnostic_only"
 
 
 def test_trading_plan_page_render_plan_shows_opening_overview() -> None:

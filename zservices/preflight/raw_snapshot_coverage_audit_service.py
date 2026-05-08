@@ -248,6 +248,154 @@ def _audit_macro(*, root_dir: Path, end_day: str) -> dict[str, Any]:
     }
 
 
+def _days_between(*, end_day: str, latest_day: str | None) -> int | None:
+    if not latest_day:
+        return None
+    try:
+        return (datetime.strptime(end_day, "%Y%m%d") - datetime.strptime(str(latest_day), "%Y%m%d")).days
+    except Exception:
+        return None
+
+
+def _present_version_days(*, root: Path, filename_regex: str) -> list[str]:
+    if not root.exists():
+        return []
+    pat = re.compile(filename_regex)
+    out: list[str] = []
+    for p in root.glob("*.csv"):
+        m = pat.match(p.name)
+        if m:
+            out.append(str(m.group(1)).replace("-", "")[:8])
+    return sorted(set(out))
+
+
+def _audit_global_versioned_sector_snapshots(*, root_dir: Path, end_day: str) -> dict[str, Any]:
+    items: dict[str, dict[str, Any]] = {}
+    specs = {
+        "ths_index": (
+            root_dir / "trad_data" / "unified" / "raw" / "sector" / "ths_index",
+            r"^ths_index_(\d{8})\.csv$",
+        ),
+        "ths_member": (
+            root_dir / "trad_data" / "unified" / "raw" / "sector" / "ths_member",
+            r"^ths_member_(\d{8})\.csv$",
+        ),
+    }
+    missing: list[str] = []
+    for key, (root, regex) in specs.items():
+        versions = _present_version_days(root=root, filename_regex=regex)
+        latest = versions[-1] if versions else None
+        if latest is None:
+            missing.append(key)
+        items[key] = {
+            "dir": root.as_posix(),
+            "versions_total": int(len(versions)),
+            "latest_version_day": latest,
+            "lag_days_vs_end_day": _days_between(end_day=end_day, latest_day=latest),
+            "status": "ready" if latest else "missing",
+            "note": "global_versioned 快照；用于板块列表/成分近似 as_of，不得读作逐日真实历史成分",
+        }
+    return {
+        "status": "ready" if not missing else "missing",
+        "missing": missing,
+        "items": items,
+    }
+
+
+def _present_market_breadth_history_days(*, history_dir: Path) -> set[str]:
+    if not history_dir.exists():
+        return set()
+    pat = re.compile(r"^(\d{4}-\d{2}-\d{2}|\d{8})_.*market_breadth_daily\.json$")
+    out: set[str] = set()
+    for p in history_dir.glob("*.json"):
+        m = pat.match(p.name)
+        if not m:
+            continue
+        day = str(m.group(1)).replace("-", "")[:8]
+        if len(day) == 8:
+            out.add(day)
+    return out
+
+
+def _audit_market_breadth_history(
+    *,
+    root_dir: Path,
+    open_days: list[str],
+    start_day: str,
+    end_day: str,
+) -> dict[str, Any]:
+    history_dir = root_dir / "runtime_data" / "market_breadth_daily_history"
+    last_path = root_dir / "runtime_data" / "market_breadth_daily_last.json"
+    present = _present_market_breadth_history_days(history_dir=history_dir)
+    window = [d for d in open_days if d >= start_day]
+    missing = [d for d in window if d not in present]
+    latest = max(present) if present else None
+    latest_last_as_of = None
+    if last_path.exists():
+        try:
+            latest_payload = json.loads(last_path.read_text(encoding="utf-8"))
+            latest_last_as_of = str(latest_payload.get("as_of_date") or latest_payload.get("source_trade_date") or "")
+        except Exception:
+            latest_last_as_of = None
+    present_count = len([d for d in window if d in present])
+    coverage_ratio = float(present_count / len(window)) if window else 0.0
+    status = "ready" if window and coverage_ratio >= 0.95 else "sparse"
+    return {
+        "status": status,
+        "dir": history_dir.as_posix(),
+        "last_path": last_path.as_posix(),
+        "latest_history_day": latest,
+        "latest_last_as_of": latest_last_as_of,
+        "lag_days_vs_end_day": _days_between(end_day=end_day, latest_day=latest),
+        "open_days_in_window": int(len(window)),
+        "present_in_window": int(present_count),
+        "missing_in_window": int(len(missing)),
+        "coverage_ratio": float(coverage_ratio),
+        "missing_sample": missing[:10],
+        "missing_tail_sample": missing[-10:] if len(missing) > 10 else missing,
+        "note": "facts-only 市场广度历史；v10.1 接入前需要逐交易日覆盖，禁止用单日 latest 静默填满历史",
+    }
+
+
+def _build_rl_raw_env_facts_readiness(
+    *,
+    datasets: list[dict[str, Any]],
+    market_breadth_history: dict[str, Any],
+    sector_global_snapshots: dict[str, Any],
+) -> dict[str, Any]:
+    dataset_map = {str(r.get("key") or ""): r for r in datasets if isinstance(r, dict)}
+    required_sector_keys = [
+        "ths_daily_snapshot",
+        "ths_industry_moneyflow_snapshot",
+        "ths_concept_moneyflow_snapshot",
+    ]
+    sector_missing = {
+        key: int((dataset_map.get(key) or {}).get("missing_in_window", 0) or 0)
+        for key in required_sector_keys
+    }
+    blockers: list[str] = []
+    if str(market_breadth_history.get("status") or "") != "ready":
+        blockers.append("raw_breadth_history_sparse")
+    if str(sector_global_snapshots.get("status") or "") != "ready":
+        blockers.append("sector_global_snapshots_missing")
+    if any(v > 0 for v in sector_missing.values()):
+        blockers.append("sector_daily_or_moneyflow_snapshot_gaps")
+    return {
+        "status": "ready" if not blockers else "blocked",
+        "blockers": blockers,
+        "raw_breadth_history_status": market_breadth_history.get("status"),
+        "sector_global_snapshot_status": sector_global_snapshots.get("status"),
+        "sector_required_snapshot_missing_in_window": sector_missing,
+        "recommendation": (
+            "raw_breadth_and_sector_raw_facts_can_be_considered_for_v10_1"
+            if not blockers
+            else "keep_v10_raw_breadth_deferred_and_collect_coverage_evidence_first"
+        ),
+        "facts_only": True,
+        "no_training_or_trading_behavior_change": True,
+    }
+
+
 def _audit_adj_factor_dual_storage(*, root_dir: Path, end_day: str) -> dict[str, Any]:
     """检查 adj_factor 的“日快照 -> symbol 文件”双存储是否具备基本可用性（facts-only）。"""
     symbol_dir = root_dir / "trad_data" / "unified" / "raw" / "stock" / "adj_factor" / "symbol"
@@ -364,6 +512,13 @@ def generate_raw_snapshot_coverage_audit_report(
     specs = datasets if datasets is not None else list(DATASETS_DEFAULT)
     results = [_audit_one(root_dir=root, spec=spec, open_days=open_days, start_day=start_day) for spec in specs]
     macro = _audit_macro(root_dir=root, end_day=end_day_r)
+    market_breadth_history = _audit_market_breadth_history(
+        root_dir=root,
+        open_days=open_days,
+        start_day=start_day,
+        end_day=end_day_r,
+    )
+    sector_global_snapshots = _audit_global_versioned_sector_snapshots(root_dir=root, end_day=end_day_r)
 
     missing_required_total = 0
     for r in results:
@@ -387,6 +542,13 @@ def generate_raw_snapshot_coverage_audit_report(
         },
         "datasets": results,
         "macro": macro,
+        "market_breadth_history": market_breadth_history,
+        "sector_global_snapshots": sector_global_snapshots,
+        "rl_raw_env_facts_readiness": _build_rl_raw_env_facts_readiness(
+            datasets=results,
+            market_breadth_history=market_breadth_history,
+            sector_global_snapshots=sector_global_snapshots,
+        ),
         # dual_storage: 指“date snapshot -> symbol 文件”的派生链路可用性证据（facts-only）。
         "dual_storage": {
             "adj_factor": _audit_adj_factor_dual_storage(root_dir=root, end_day=end_day_r),

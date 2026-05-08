@@ -472,6 +472,10 @@ def _build_run_receipt_start_payload(
     vector_env_config: dict[str, Any],
     progress_path: Path,
     manifest_path: Path,
+    enable_market_env_raw_facts_requested: bool = False,
+    enable_market_env_raw_facts_effective: bool = False,
+    enable_market_env_raw_breadth_requested: bool = False,
+    enable_market_env_raw_breadth_effective: bool = False,
 ) -> dict[str, Any]:
     return {
         "run_id": str(run_id),
@@ -493,6 +497,10 @@ def _build_run_receipt_start_payload(
         "enable_market_env_features_effective": bool(enable_market_env_features_effective),
         "enable_market_env_probe_features_requested": bool(enable_market_env_probe_features_requested),
         "enable_market_env_probe_features_effective": bool(enable_market_env_probe_features_effective),
+        "enable_market_env_raw_facts_requested": bool(enable_market_env_raw_facts_requested),
+        "enable_market_env_raw_facts_effective": bool(enable_market_env_raw_facts_effective),
+        "enable_market_env_raw_breadth_requested": bool(enable_market_env_raw_breadth_requested),
+        "enable_market_env_raw_breadth_effective": bool(enable_market_env_raw_breadth_effective),
         "vector_env": dict(vector_env_config),
         "progress_path": str(progress_path.as_posix()),
         "manifest_path": str(manifest_path.as_posix()),

@@ -215,6 +215,14 @@ def test_sector_summary_adds_resonance_shadow_fields_without_mutating_legacy_hea
     assert float(out.loc[last_day, "sector_heat_level_code"]) == -1.0
     assert float(out.loc[last_day, "sector_heat_resonance_level_code"]) == 1.0
     assert float(out.loc[last_day, "sector_heat_20d_signal"]) == 1.0
+    expected_score = (
+        0.10 * float(out.loc[last_day, "sector_heat_3d_signal"])
+        + 0.20 * float(out.loc[last_day, "sector_heat_5d_signal"])
+        + 0.20 * float(out.loc[last_day, "sector_heat_7d_signal"])
+        + 0.25 * float(out.loc[last_day, "sector_heat_10d_signal"])
+        + 0.25 * float(out.loc[last_day, "sector_heat_20d_signal"])
+    )
+    assert float(out.loc[last_day, "sector_heat_resonance_score"]) == expected_score
 
 
 def test_sector_feature_provider_reuses_cached_summary_and_stock_frames(tmp_path: Path, monkeypatch) -> None:

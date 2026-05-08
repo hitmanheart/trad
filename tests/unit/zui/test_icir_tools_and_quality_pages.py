@@ -7,7 +7,6 @@
 """
 
 import json
-from pathlib import Path
 
 import zui.services.system_tools_data_service as data_service
 from zui.page_factory import PageFactory
@@ -156,6 +155,15 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                     "group_rollup_count": 1,
                     "claim_boundary": "只读",
                 },
+                "current_market_context": {
+                    "market_environment": "legacy_bull",
+                    "market_trend_direction": "legacy_up",
+                    "market_risk_level": "legacy_low",
+                    "probability_top1": "trend_up",
+                    "probability_top1_probability": 0.42,
+                    "probability_top2_margin": 0.08,
+                    "probability_entropy": 1.31,
+                },
                 "group_rollups": [
                     {
                         "group_name": "stock_daily_state",
@@ -184,6 +192,9 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                 "status": "review_required",
                 "inputs": {
                     "paired_control_history_keep_runs": 6,
+                    "retrain_effective_feature_scope_spec_by_trader": {
+                        "scope_decision_note": "只改 stable，其余 trader 保持 shared baseline。",
+                    }
                 },
                 "reference_classification": {
                     "reference_kind": "paired_control_formal_reference",
@@ -194,11 +205,6 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                     "paired_control_run_id": "pair_demo_scope_001",
                     "target_trader": "stable",
                     "target_traders": [],
-                },
-                "inputs": {
-                    "retrain_effective_feature_scope_spec_by_trader": {
-                        "scope_decision_note": "只改 stable，其余 trader 保持 shared baseline。",
-                    }
                 },
                 "acceptance_protocol": {
                     "version": "selector_money_first_v2",
@@ -333,6 +339,10 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert out["factor_governance_details"][0]["readonly_governance_code"] == "keep_observe"
     assert "继续研究谁" in out["factor_governance_human_summary"]["headline"]
     assert "stock_daily_state" in out["factor_governance_human_summary"]["quick_takeaways"][0]
+    market_context_summary = out["factor_governance_human_summary"]["market_context_summary"]
+    assert "概率Top1" in market_context_summary
+    assert "旧 market_environment / trend / risk 只作历史兼容" in market_context_summary
+    assert "legacy_bull" not in market_context_summary
     assert out["selector_quality_repair_status"] == "review_required"
     assert out["selector_acceptance_protocol"]["version"] == "selector_money_first_v2"
     assert out["selector_acceptance_summary"]["status"] == "weighted_money_soft_penalty"

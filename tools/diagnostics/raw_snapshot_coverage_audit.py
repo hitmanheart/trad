@@ -56,6 +56,16 @@ def main() -> int:
         )
     macro = payload.get("macro") if isinstance(payload.get("macro"), dict) else {}
     print(f"macro: latest={macro.get('latest_version_day')} lag_days={macro.get('lag_days_vs_end_day')}")
+    breadth = payload.get("market_breadth_history") if isinstance(payload.get("market_breadth_history"), dict) else {}
+    print(
+        "market_breadth_history: "
+        f"status={breadth.get('status')} present={breadth.get('present_in_window')}/"
+        f"{breadth.get('open_days_in_window')} latest={breadth.get('latest_history_day')}"
+    )
+    sector_global = payload.get("sector_global_snapshots") if isinstance(payload.get("sector_global_snapshots"), dict) else {}
+    print(f"sector_global_snapshots: status={sector_global.get('status')} missing={sector_global.get('missing')}")
+    readiness = payload.get("rl_raw_env_facts_readiness") if isinstance(payload.get("rl_raw_env_facts_readiness"), dict) else {}
+    print(f"rl_raw_env_facts_readiness: status={readiness.get('status')} blockers={readiness.get('blockers')}")
 
     if args.write:
         print(f"wrote: {OUT_LAST_DEFAULT.as_posix()}")

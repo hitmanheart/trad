@@ -3,7 +3,10 @@ from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
+)
 from tools.run_rl_training_from_schedule import (
     _apply_style_divergence_manifest_metadata,
     _build_active_task_payload_from_parallel_event,
@@ -176,6 +179,35 @@ def test_build_trader_plan_context_builds_two_formal_repeats() -> None:
     assert repeat_plan[1]["seed"] == 43
     assert repeat_plan[0]["repeat_selection_mode"] == "new_pool"
     assert repeat_plan[1]["repeat_selection_mode"] == "same_pool"
+
+
+def test_build_trader_plan_context_cli_schema_overrides_schedule_profile() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS)
+    cfg = {
+        "window_days": 730,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch123",
+        as_of_date="2026-05-07",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert meta["observation_profile"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert planned["meta"]["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert repeat_plan[0]["extra_metadata"]["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
 
 
 def test_build_trader_plan_context_marks_new_standard_precheck() -> None:

@@ -293,7 +293,7 @@ def test_evaluate_bootstrap_incumbent_decision_does_not_skip_for_fallback_only()
     assert str(decision.get("reason") or "") == "bootstrap_registry_retired_from_mainline"
 
 
-def test_evaluate_promotion_decision_promotes_initial_incumbent_even_if_gates_fail() -> None:
+def test_evaluate_promotion_decision_blocks_initial_incumbent_when_gates_fail() -> None:
     decision = _evaluate_promotion_decision(
         challenger_artifact_id="artifact_new",
         challenger_summary={
@@ -306,9 +306,29 @@ def test_evaluate_promotion_decision_promotes_initial_incumbent_even_if_gates_fa
         compare_cfg={},
     )
 
-    assert str(decision.get("decision") or "") == "promote_initial_incumbent"
-    assert bool(decision.get("promoted")) is True
-    assert str(decision.get("reason") or "") == "no_incumbent_available"
+    assert str(decision.get("decision") or "") == "keep_incumbent"
+    assert bool(decision.get("promoted")) is False
+    assert str(decision.get("reason") or "") == "challenger_quality_gate_failed"
+
+
+def test_observation_schema_lifecycle_guard_blocks_candidate_promotion() -> None:
+    decision = _apply_observation_schema_lifecycle_promotion_guard(
+        promotion_decision={
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "no_incumbent_available",
+            "decision_reasons": ["no_incumbent_available"],
+        },
+        observation_schema_lifecycle="candidate",
+    )
+
+    assert str(decision.get("decision") or "") == "keep_incumbent"
+    assert bool(decision.get("promoted")) is False
+    assert str(decision.get("reason") or "") == "observation_schema_lifecycle_not_formal"
+    assert str(decision.get("observation_schema_lifecycle") or "") == "candidate"
+    original = decision.get("candidate_schema_original_decision")
+    assert isinstance(original, dict)
+    assert str(original.get("decision") or "") == "promote_initial_incumbent"
 
 
 def test_build_eval_compare_summary_marks_degraded_when_cost_or_action_diagnostics_missing() -> None:
@@ -678,6 +698,8 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
+        "enable_market_env_raw_facts": False,
+        "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
     }
     assert dict(out.get("requested_switches") or {}) == {
@@ -687,6 +709,8 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
+        "enable_market_env_raw_facts": False,
+        "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
     }
 
@@ -739,6 +763,8 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
         "enable_cyq_features": True,
         "enable_market_env_features": False,
         "enable_market_env_probe_features": False,
+        "enable_market_env_raw_facts": False,
+        "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": False,
     }
 
@@ -764,8 +790,43 @@ def test_resolve_observation_profile_ignores_external_weak_moneyflow_override() 
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
+        "enable_market_env_raw_facts": False,
+        "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
     }
+
+
+def test_resolve_observation_profile_supports_raw_env_facts_candidate() -> None:
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+
+    out = _resolve_observation_profile(
+        {
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
+        }
+    )
+
+    assert str(out.get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert str(out.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert str(out.get("effective_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert str(out.get("status") or "") == "exact"
+    assert dict(out.get("requested_switches") or {})["enable_market_env_raw_facts"] is True
+
+
+def test_resolve_observation_profile_supports_raw_env_facts_breadth_candidate() -> None:
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH
+
+    out = _resolve_observation_profile(
+        {
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH,
+        }
+    )
+
+    assert str(out.get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH
+    assert str(out.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH
+    assert str(out.get("effective_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH
+    assert str(out.get("status") or "") == "exact"
+    assert dict(out.get("requested_switches") or {})["enable_market_env_raw_facts"] is True
+    assert dict(out.get("requested_switches") or {})["enable_market_env_raw_breadth"] is True
 
 
 def test_resolve_observation_profile_prefers_schema_version_over_profile() -> None:

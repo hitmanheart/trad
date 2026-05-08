@@ -10,6 +10,9 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH,
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW,
 )
 
 
@@ -252,8 +255,11 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         },
         "enable_sector_features": True,
         "enable_sector_weak_moneyflow_features": False,
+        "enable_sector_raw_facts": False,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
+        "enable_market_env_raw_facts": False,
+        "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": False,
     }
 
@@ -284,6 +290,110 @@ def test_trading_env_feature_contract_includes_stock_behavior_when_enabled() -> 
     assert contract["feature_groups"]["stock_behavior"] == list(D1_STOCK_BEHAVIOR_FEATURE_NAMES)
     assert contract["enable_sector_weak_moneyflow_features"] is False
     assert contract["enable_stock_behavior_features"] is True
+
+
+def test_trading_env_feature_contract_uses_raw_env_facts_profile_when_enabled() -> None:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
+    from strategies.ai_traders.trader_stable import build_trading_env_feature_set_id, build_trading_env_observation_contract
+
+    contract = build_trading_env_observation_contract(
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_raw_facts=True,
+        enable_stock_behavior_features=True,
+    )
+
+    assert build_trading_env_feature_set_id(
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_raw_facts=True,
+        enable_stock_behavior_features=True,
+    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS}__tech21__fund0__sector13__cyq4__market15__behavior5__portfolio5"
+    assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert contract["feature_group_counts"]["market_env"] == len(D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
+    assert contract["feature_groups"]["market_env"] == list(D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
+    assert contract["enable_market_env_raw_facts"] is True
+
+
+def test_trading_env_feature_contract_uses_raw_env_facts_breadth_profile_when_enabled() -> None:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
+    from strategies.ai_traders.trader_stable import build_trading_env_feature_set_id, build_trading_env_observation_contract
+
+    contract = build_trading_env_observation_contract(
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_raw_facts=True,
+        enable_market_env_raw_breadth=True,
+        enable_stock_behavior_features=True,
+    )
+
+    assert build_trading_env_feature_set_id(
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_raw_facts=True,
+        enable_market_env_raw_breadth=True,
+        enable_stock_behavior_features=True,
+    ) == (
+        f"{RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH}"
+        "__tech21__fund0__sector13__cyq4__market20__behavior5__portfolio5"
+    )
+    assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH
+    assert contract["feature_group_counts"]["market_env"] == len(D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES)
+    assert contract["feature_groups"]["market_env"] == list(D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES)
+    assert contract["enable_market_env_raw_facts"] is True
+    assert contract["enable_market_env_raw_breadth"] is True
+
+
+def test_trading_env_feature_contract_uses_v10_2_sector_raw_no_state_profile_when_enabled() -> None:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
+    from strategies.ai_traders.trader_stable import (
+        D1_SECTOR_RAW_FACT_FEATURE_NAMES,
+        build_trading_env_feature_set_id,
+        build_trading_env_observation_contract,
+    )
+
+    contract = build_trading_env_observation_contract(
+        enable_sector_features=True,
+        enable_sector_raw_facts=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_raw_facts=True,
+        enable_market_env_raw_breadth=True,
+        enable_stock_behavior_features=True,
+    )
+
+    assert build_trading_env_feature_set_id(
+        enable_sector_features=True,
+        enable_sector_raw_facts=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_raw_facts=True,
+        enable_market_env_raw_breadth=True,
+        enable_stock_behavior_features=True,
+    ) == (
+        f"{RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW}"
+        "__tech21__fund0__sector7__cyq4__market20__behavior5__portfolio5"
+    )
+    assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW
+    assert contract["feature_group_counts"]["sector"] == len(D1_SECTOR_RAW_FACT_FEATURE_NAMES)
+    assert contract["feature_groups"]["sector"] == list(D1_SECTOR_RAW_FACT_FEATURE_NAMES)
+    assert contract["feature_group_counts"]["market_env"] == len(D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES)
+    assert contract["enable_sector_raw_facts"] is True
+    forbidden = {
+        "industry_net_amount",
+        "concept_net_amount",
+        "industry_flow_balance_ratio",
+        "concept_flow_balance_ratio",
+        "industry_net_amount_per_company",
+        "sector_heat_level_code",
+        "sector_heat_resonance_level_code",
+        "sector_heat_trend_phase_code",
+    }
+    assert forbidden.isdisjoint(set(contract["feature_groups"]["sector"]))
 
 
 def test_trading_env_feature_contract_includes_market12_probe_when_enabled() -> None:

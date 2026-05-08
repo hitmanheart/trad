@@ -123,3 +123,92 @@ def test_resolve_active_market_env_version_id_returns_registry_current_version(m
 
     version_id = mod._resolve_active_market_env_version_id()
     assert version_id == "market_env_v_active_02"
+
+
+def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts(monkeypatch) -> None:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    frame = pd.DataFrame(
+        {
+            "market_env_probability_missing_flag": [0.0, 0.0, 0.0],
+            "close": [100.0, 102.0, 101.0],
+        },
+        index=pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12"]),
+    )
+    symbol_map = {
+        "000001": pd.DataFrame(
+            {"close": [1.0, 2.0, 3.0]},
+            index=pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12"]),
+        )
+    }
+
+    out_map, diag = mod._attach_market_env_feature_frame_to_symbol_map(
+        symbol_map=symbol_map,
+        market_env_frame=frame,
+        probe_feature_names=None,
+        enable_market_env_raw_facts=True,
+    )
+
+    out = out_map["000001"]
+    for name in D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES:
+        assert name in out.columns
+    assert int(diag["injected_feature_count"]) == len(D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
+    assert str(diag["market_env_feature_mode"]) == "raw_env_facts"
+
+
+def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts_with_breadth(monkeypatch) -> None:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    frame = pd.DataFrame(
+        {
+            "market_env_probability_missing_flag": [0.0, 0.0, 0.0],
+            "close": [100.0, 102.0, 101.0],
+        },
+        index=pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12"]),
+    )
+    breadth_frame = pd.DataFrame(
+        {
+            "market_breadth_ratio": [0.60, 0.55, 0.58],
+            "market_breadth_5d_avg": [0.52, 0.53, 0.54],
+            "market_breadth_up_count": [3000, 2800, 2900],
+            "market_breadth_down_count": [1800, 2000, 1900],
+            "market_breadth_missing_flag": [0.0, 0.0, 0.0],
+        },
+        index=pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12"]),
+    )
+    symbol_map = {
+        "000001": pd.DataFrame(
+            {"close": [1.0, 2.0, 3.0]},
+            index=pd.to_datetime(["2026-01-10", "2026-01-11", "2026-01-12"]),
+        )
+    }
+    monkeypatch.setattr(
+        mod,
+        "_load_raw_breadth_feature_frame",
+        lambda: (
+            breadth_frame,
+            {
+                "status": "ready",
+                "raw_breadth_rows": 3,
+                "raw_breadth_history_dir": "runtime_data/market_breadth_daily_history",
+            },
+        ),
+    )
+
+    out_map, diag = mod._attach_market_env_feature_frame_to_symbol_map(
+        symbol_map=symbol_map,
+        market_env_frame=frame,
+        probe_feature_names=None,
+        enable_market_env_raw_facts=True,
+        enable_market_env_raw_breadth=True,
+    )
+
+    out = out_map["000001"]
+    for name in D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES:
+        assert name in out.columns
+    assert int(diag["injected_feature_count"]) == len(D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES)
+    assert str(diag["market_env_feature_mode"]) == "raw_env_facts_with_breadth"
+    assert str(diag["raw_breadth_history_status"]) == "ready"
+    assert float(out["market_breadth_ratio"].iloc[-1]) == 0.58

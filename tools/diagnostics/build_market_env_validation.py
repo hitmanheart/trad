@@ -12,12 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
-
-import pandas as pd
 
 from zservices.market_env.validation_report_service import (
     ValidationConfig,
@@ -27,162 +22,6 @@ from zservices.market_env.validation_report_service import (
     write_market_env_shadow_training_manifest_artifact,
     write_rl_observation_probability_candidate_export_artifact,
 )
-
-TREND_OVERRIDE_CANDIDATE_ID = "score_ema3_ema5_raw_v1"
-TREND_OVERRIDE_DIR_NAME = "market_env_trend_override_candidate"
-TREND_OVERRIDE_POINTER_NAME = "market_env_trend_override_candidate_pointer_last.json"
-TREND_SCORE_THRESHOLD = 0.15
-TREND_OVERRIDE_FORBIDDEN_USES = [
-    "formal_analyze_trend_replacement",
-    "market_env_training_target_change",
-    "model_training_run",
-    "rl_observation_change",
-    "trading_decision_change",
-    "team_gate_or_position_sizing_signal",
-    "formal_latest_history_manifest_written",
-]
-
-
-def _safe_float(value: Any) -> float | None:
-    try:
-        if value is None or pd.isna(value):
-            return None
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _trend_raw_score(row: pd.Series) -> float | None:
-    rsi = _safe_float(row.get("rsi"))
-    macd = _safe_float(row.get("macd"))
-    bollinger_position = _safe_float(row.get("bollinger_position"))
-    volume_trend = _safe_float(row.get("volume_trend"))
-    components: list[float] = []
-    if rsi is not None:
-        components.append(float(max(min((rsi - 50.0) / 25.0, 1.0), -1.0)))
-    if macd is not None:
-        components.append(float(math.tanh(macd * 4.0)))
-    if bollinger_position is not None:
-        components.append(float(math.tanh(bollinger_position * 4.0)))
-    if volume_trend is not None:
-        components.append(float(math.tanh(volume_trend * 2.0) * 0.5))
-    if not components:
-        return None
-    return float(sum(components) / float(len(components)))
-
-
-def _trend_direction_from_score(score: float | None) -> str:
-    if score is None:
-        return "unknown"
-    if score >= TREND_SCORE_THRESHOLD:
-        return "upward"
-    if score <= -TREND_SCORE_THRESHOLD:
-        return "downward"
-    return "sideways"
-
-
-def write_market_env_trend_override_candidate_pointer_artifact(
-    *,
-    candidate_id: str,
-    source_pointer_path: str | Path | None = "runtime_data/market_env_daily_facts_last.json",
-    output_root: str | Path = "runtime_data/tmp",
-) -> dict[str, Any]:
-    if candidate_id != TREND_OVERRIDE_CANDIDATE_ID:
-        raise ValueError(f"unsupported_market_env_trend_override_candidate_id:{candidate_id}")
-    source_path = Path(source_pointer_path or "runtime_data/market_env_daily_facts_last.json")
-    source_payload = json.loads(source_path.read_text(encoding="utf-8"))
-    source_files = (
-        source_payload.get("files_by_index_symbol")
-        if isinstance(source_payload.get("files_by_index_symbol"), dict)
-        else {}
-    )
-    stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    candidate_root = Path(output_root) / TREND_OVERRIDE_DIR_NAME / str(candidate_id) / stamp
-    candidate_root.mkdir(parents=True, exist_ok=True)
-    files_by_index_symbol: dict[str, Any] = {}
-    total_rows = 0
-    total_rows_changed = 0
-    for symbol, symbol_payload in source_files.items():
-        if not isinstance(symbol_payload, dict):
-            continue
-        source_csv = Path(str(symbol_payload.get("path") or ""))
-        if not source_csv.exists():
-            files_by_index_symbol[str(symbol)] = {
-                "status": "source_facts_missing",
-                "source_path": str(source_csv).replace("\\", "/"),
-            }
-            continue
-        frame = pd.read_csv(source_csv)
-        if "trade_date" in frame.columns:
-            frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
-            frame = frame.dropna(subset=["trade_date"]).sort_values("trade_date").reset_index(drop=True)
-            frame["trade_date"] = frame["trade_date"].dt.strftime("%Y-%m-%d")
-        raw_scores = frame.apply(_trend_raw_score, axis=1)
-        ema_3d = raw_scores.ewm(span=3, adjust=False, min_periods=1).mean()
-        ema_5d = raw_scores.ewm(span=5, adjust=False, min_periods=1).mean()
-        candidate_scores = 0.3 * ema_3d + 0.3 * ema_5d + 0.4 * raw_scores
-        candidate_directions = candidate_scores.map(_trend_direction_from_score)
-        previous_direction = (
-            frame["market_trend_direction"].astype(str)
-            if "market_trend_direction" in frame.columns
-            else pd.Series("unknown", index=frame.index, dtype=object)
-        )
-        changed_mask = previous_direction.ne(candidate_directions)
-        frame["market_trend_direction_before_trend_override"] = previous_direction
-        frame["market_trend_direction"] = candidate_directions
-        frame["market_trend_direction_candidate_score"] = candidate_scores
-        frame["market_trend_direction_override_candidate_id"] = str(candidate_id)
-        output_csv = candidate_root / f"market_env_daily_facts__{symbol}__{candidate_id}.csv"
-        frame.to_csv(output_csv, index=False, encoding="utf-8")
-        total_rows += int(len(frame))
-        total_rows_changed += int(changed_mask.sum())
-        files_by_index_symbol[str(symbol)] = {
-            **symbol_payload,
-            "status": "ready",
-            "path": str(output_csv).replace("\\", "/"),
-            "source_path": str(source_csv).replace("\\", "/"),
-            "candidate_id": str(candidate_id),
-            "validation_only": True,
-            "proxy_transform_validation_only": True,
-            "row_count": int(len(frame)),
-            "trend_direction_rows_changed": int(changed_mask.sum()),
-        }
-    pointer_path = candidate_root / TREND_OVERRIDE_POINTER_NAME
-    pointer_payload = {
-        **source_payload,
-        "pointer_version": "market_env_trend_override_candidate_pointer_v1",
-        "status": "ready" if files_by_index_symbol else "no_data",
-        "candidate_id": str(candidate_id),
-        "source_pointer_path": str(source_path).replace("\\", "/"),
-        "generated_at_utc": datetime.now(tz=timezone.utc).isoformat(),
-        "validation_only": True,
-        "proxy_transform_validation_only": True,
-        "model_training_executed": False,
-        "model_artifact_written": False,
-        "formal_latest_written": False,
-        "formal_history_written": False,
-        "active_pointer_updated": False,
-        "formal_consumers": [],
-        "files_by_index_symbol": files_by_index_symbol,
-        "candidate_transform_summary": {
-            "formula": "0.3*ema_3d + 0.3*ema_5d + 0.4*raw_score",
-            "threshold": TREND_SCORE_THRESHOLD,
-            "rows_total": int(total_rows),
-            "trend_direction_rows_changed": int(total_rows_changed),
-            "probability_distribution_recomputed": False,
-            "semantic_agreement_expected_to_change": False,
-            "candidate_input_policy": (
-                "tmp pointer only; run build_market_env_validation.py --no-write --pointer-path <this_pointer>"
-            ),
-        },
-        "must_not_read_as": TREND_OVERRIDE_FORBIDDEN_USES,
-    }
-    pointer_payload["artifacts"] = {
-        "pointer": str(pointer_path).replace("\\", "/"),
-        "root": str(candidate_root).replace("\\", "/"),
-    }
-    pointer_path.write_text(json.dumps(pointer_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    return pointer_payload
 
 
 def _future_risk_return_summary(future: dict[str, Any]) -> dict[str, Any]:
@@ -873,17 +712,6 @@ def main() -> int:
         default="runtime_data/tmp",
         help="MarketEnv 边界候选 pointer 输出根目录，默认 runtime_data/tmp。",
     )
-    parser.add_argument(
-        "--write-market-env-trend-override-candidate-pointer",
-        choices=[TREND_OVERRIDE_CANDIDATE_ID],
-        default=None,
-        help="显式写入 runtime_data/tmp MarketEnv 趋势平滑 override 候选 pointer，不覆盖正式 daily facts pointer。",
-    )
-    parser.add_argument(
-        "--market-env-trend-override-candidate-output-root",
-        default="runtime_data/tmp",
-        help="MarketEnv 趋势平滑 override 候选 pointer 输出根目录，默认 runtime_data/tmp。",
-    )
     args = parser.parse_args()
 
     config = ValidationConfig(
@@ -965,27 +793,6 @@ def main() -> int:
             "candidate_transform_summary": candidate_payload.get("candidate_transform_summary"),
             "artifacts": candidate_payload.get("artifacts"),
             "must_not_read_as": candidate_payload.get("must_not_read_as"),
-        }
-    if args.write_market_env_trend_override_candidate_pointer:
-        trend_payload = write_market_env_trend_override_candidate_pointer_artifact(
-            candidate_id=str(args.write_market_env_trend_override_candidate_pointer),
-            source_pointer_path=args.pointer_path,
-            output_root=args.market_env_trend_override_candidate_output_root,
-        )
-        short_payload["market_env_trend_override_candidate_pointer_artifact"] = {
-            "pointer_version": trend_payload.get("pointer_version"),
-            "candidate_id": trend_payload.get("candidate_id"),
-            "status": trend_payload.get("status"),
-            "source_pointer_path": trend_payload.get("source_pointer_path"),
-            "validation_only": trend_payload.get("validation_only"),
-            "proxy_transform_validation_only": trend_payload.get("proxy_transform_validation_only"),
-            "formal_latest_written": trend_payload.get("formal_latest_written"),
-            "formal_history_written": trend_payload.get("formal_history_written"),
-            "active_pointer_updated": trend_payload.get("active_pointer_updated"),
-            "formal_consumers": trend_payload.get("formal_consumers"),
-            "candidate_transform_summary": trend_payload.get("candidate_transform_summary"),
-            "artifacts": trend_payload.get("artifacts"),
-            "must_not_read_as": trend_payload.get("must_not_read_as"),
         }
     print(json.dumps(short_payload, ensure_ascii=False, indent=2))
     return 0

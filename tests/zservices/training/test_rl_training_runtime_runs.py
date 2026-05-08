@@ -61,7 +61,7 @@ def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict,
     assert str((meta or {}).get("observation_schema_lifecycle") or "") == "formal"
     assert bool((meta or {}).get("observation_schema_history_only")) is False
     assert str((meta or {}).get("feature_set_id") or "").startswith(
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market14__behavior5__portfolio5"
     )
     assert str((meta or {}).get("observation_builder_id") or "") == "seat_portfolio_env_v1"
     assert isinstance(observation_contract, dict)
@@ -147,7 +147,7 @@ def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict
     assert "local_urgency_before_rebalance_scheduler" in first
     assert str(first.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str(first.get("feature_set_id") or "").startswith(
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market14__behavior5__portfolio5"
     )
 
 
@@ -731,6 +731,10 @@ def test_run_receipt_payloads_preserve_contract_shape(tmp_path: Path) -> None:
         "enable_market_env_features_effective",
         "enable_market_env_probe_features_requested",
         "enable_market_env_probe_features_effective",
+        "enable_market_env_raw_facts_requested",
+        "enable_market_env_raw_facts_effective",
+        "enable_market_env_raw_breadth_requested",
+        "enable_market_env_raw_breadth_effective",
         "vector_env",
         "progress_path",
         "manifest_path",

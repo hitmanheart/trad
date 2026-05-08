@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from zservices.market_env.daily_facts_runtime import (
@@ -341,6 +343,168 @@ def _ensure_market_env_probability_feature_columns(frame: pd.DataFrame) -> pd.Da
     return out
 
 
+def _ensure_raw_market_feature_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES
+
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return frame
+    if set(D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES).issubset(set(frame.columns)):
+        return frame
+    out = frame.copy()
+    close = pd.to_numeric(out.get("close", pd.Series(np.nan, index=out.index)), errors="coerce")
+    ret = close.pct_change()
+    ma20 = close.rolling(window=20, min_periods=1).mean()
+    high60 = close.rolling(window=60, min_periods=1).max()
+    low60 = close.rolling(window=60, min_periods=1).min()
+    values = {
+        "market_index_ret_5d": close.pct_change(5),
+        "market_index_ret_20d": close.pct_change(20),
+        "market_index_vol_20d": ret.rolling(window=20, min_periods=2).std(ddof=0),
+        "market_index_above_ma20": (close > ma20).astype(float),
+        "market_index_drawdown_60d": (close / high60.replace(0.0, np.nan)) - 1.0,
+        "market_index_rally_60d": (close / low60.replace(0.0, np.nan)) - 1.0,
+    }
+    for col in D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES:
+        out[str(col)] = pd.to_numeric(values.get(str(col), 0.0), errors="coerce").fillna(0.0).astype(float)
+    return out
+
+
+def _parse_market_breadth_history_day(path: Path, payload: dict[str, Any] | None = None) -> str:
+    payload = payload if isinstance(payload, dict) else {}
+    raw = str(payload.get("source_trade_date") or payload.get("as_of_date") or "").strip()
+    if not raw:
+        raw = str(path.stem).split("_", 1)[0]
+    day = raw.replace("-", "")[:8]
+    if len(day) != 8 or not day.isdigit():
+        return ""
+    return f"{day[:4]}-{day[4:6]}-{day[6:8]}"
+
+
+def _load_raw_breadth_feature_frame(
+    *,
+    history_dir: str | Path = Path("runtime_data") / "market_breadth_daily_history",
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES
+
+    root = Path(history_dir)
+    if not root.exists() or not root.is_dir():
+        return pd.DataFrame(), {
+            "status": "missing_history_dir",
+            "raw_breadth_history_dir": root.as_posix(),
+            "raw_breadth_rows": 0,
+        }
+    rows: list[dict[str, Any]] = []
+    for path in sorted(root.glob("*_market_breadth_daily.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        day = _parse_market_breadth_history_day(path, payload)
+        if not day:
+            continue
+        rows.append(
+            {
+                "trade_date": pd.Timestamp(day).normalize(),
+                "market_breadth_ratio": payload.get("breadth"),
+                "market_breadth_5d_avg": payload.get("breadth_5d_avg"),
+                "market_breadth_up_count": payload.get("up_count"),
+                "market_breadth_down_count": payload.get("down_count"),
+                "market_breadth_missing_flag": 0.0,
+            }
+        )
+    if not rows:
+        return pd.DataFrame(), {
+            "status": "empty_history",
+            "raw_breadth_history_dir": root.as_posix(),
+            "raw_breadth_rows": 0,
+        }
+    frame = pd.DataFrame(rows).dropna(subset=["trade_date"]).sort_values("trade_date")
+    frame = frame.drop_duplicates(subset=["trade_date"], keep="last").set_index("trade_date")
+    for col in D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES:
+        frame[str(col)] = pd.to_numeric(frame.get(str(col), 0.0), errors="coerce")
+    frame["market_breadth_missing_flag"] = pd.to_numeric(
+        frame["market_breadth_missing_flag"],
+        errors="coerce",
+    ).fillna(0.0)
+    return frame[list(D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES)], {
+        "status": "ready",
+        "raw_breadth_history_dir": root.as_posix(),
+        "raw_breadth_rows": int(len(frame)),
+        "raw_breadth_trade_date_min": str(frame.index.min().date()) if len(frame.index) else "",
+        "raw_breadth_trade_date_max": str(frame.index.max().date()) if len(frame.index) else "",
+    }
+
+
+def _attach_raw_breadth_features(
+    *,
+    market_env_frame: pd.DataFrame,
+    raw_breadth_frame: pd.DataFrame,
+) -> pd.DataFrame:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES
+
+    if not isinstance(market_env_frame, pd.DataFrame) or market_env_frame.empty:
+        return market_env_frame
+    out = market_env_frame.copy()
+    if raw_breadth_frame is None or getattr(raw_breadth_frame, "empty", True):
+        for col in D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES:
+            out[str(col)] = 1.0 if str(col) == "market_breadth_missing_flag" else 0.0
+        return out
+    aligned = raw_breadth_frame.reindex(pd.DatetimeIndex(out.index))
+    missing = aligned[list(D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES)].isna().all(axis=1)
+    for col in D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES:
+        series = aligned[str(col)] if str(col) in aligned.columns else pd.Series(np.nan, index=out.index)
+        out[str(col)] = pd.to_numeric(series, errors="coerce").fillna(0.0).astype(float)
+    out["market_breadth_missing_flag"] = missing.astype(float)
+    return out
+
+
+def _load_raw_market_feature_frame(
+    *,
+    data_manager: Any,
+    index_symbol: str,
+    start_date: str,
+    end_date: str,
+) -> pd.DataFrame:
+    idx = data_manager.load_index_data(
+        str(index_symbol),
+        start_date=str(start_date),
+        end_date=str(end_date),
+        with_indicators=False,
+    )
+    if idx is None or getattr(idx, "empty", True):
+        return pd.DataFrame()
+    work = idx.copy()
+    trade_dates = _coerce_trade_date_series(work)
+    work = work.assign(__trade_date__=trade_dates.values)
+    work = work.loc[work["__trade_date__"].notna()].copy()
+    if work.empty:
+        return pd.DataFrame()
+    work = work.sort_values("__trade_date__").drop_duplicates(subset="__trade_date__", keep="last")
+    work = work.set_index(pd.to_datetime(work["__trade_date__"], errors="coerce").dt.normalize()).sort_index()
+    work = work.loc[work.index.notna()].copy()
+    return _ensure_raw_market_feature_columns(work)
+
+
+def _attach_raw_market_features(
+    *,
+    market_env_frame: pd.DataFrame,
+    raw_market_frame: pd.DataFrame,
+) -> pd.DataFrame:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES
+
+    out = market_env_frame.copy() if isinstance(market_env_frame, pd.DataFrame) else pd.DataFrame()
+    if out.empty or raw_market_frame is None or getattr(raw_market_frame, "empty", True):
+        return _ensure_raw_market_feature_columns(out)
+    raw = _ensure_raw_market_feature_columns(raw_market_frame)
+    raw_cols = [str(col) for col in D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES]
+    aligned = raw.reindex(pd.DatetimeIndex(out.index))[raw_cols].ffill()
+    for col in raw_cols:
+        out[str(col)] = pd.to_numeric(aligned.get(str(col)), errors="coerce").fillna(0.0).astype(float)
+    return out
+
+
 def _build_market_env_feature_frame(
     *,
     index_df: pd.DataFrame,
@@ -423,10 +587,33 @@ def _attach_market_env_feature_frame_to_symbol_map(
     symbol_map: dict[str, pd.DataFrame],
     market_env_frame: pd.DataFrame,
     probe_feature_names: list[str] | tuple[str, ...] | None = None,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
-    from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+    from share.contracts.market_env_contracts import (
+        D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
+        D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES,
+        D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES,
+    )
 
     market_env_frame = _ensure_market_env_probability_feature_columns(market_env_frame)
+    if bool(enable_market_env_raw_facts):
+        market_env_frame = _ensure_raw_market_feature_columns(market_env_frame)
+    raw_breadth_diag: dict[str, Any] = {}
+    if bool(enable_market_env_raw_breadth):
+        raw_breadth_frame, raw_breadth_diag = _load_raw_breadth_feature_frame()
+        market_env_frame = _attach_raw_breadth_features(
+            market_env_frame=market_env_frame,
+            raw_breadth_frame=raw_breadth_frame,
+        )
+    injected_cols = (
+        tuple(D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES)
+        if bool(enable_market_env_raw_breadth)
+        else
+        tuple(D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
+        if bool(enable_market_env_raw_facts)
+        else tuple(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
+    )
     out_map: dict[str, pd.DataFrame] = {}
     total_rows = 0
     nonnull_rows = 0
@@ -441,7 +628,7 @@ def _attach_market_env_feature_frame_to_symbol_map(
         row_dates = _coerce_trade_date_series(aligned)
         feature_block = market_env_frame.reindex(pd.DatetimeIndex(row_dates)).ffill()
         feature_block.index = aligned.index
-        for col in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES:
+        for col in injected_cols:
             series = feature_block[col] if col in feature_block.columns else pd.Series(0.0, index=aligned.index)
             aligned[col] = pd.to_numeric(series, errors="coerce").fillna(0.0).astype(float)
             if col == "market_env_probability_missing_flag":
@@ -458,8 +645,26 @@ def _attach_market_env_feature_frame_to_symbol_map(
         "rows_total": int(total_rows),
         "confidence_nonnull_ratio": float(nonnull_rows / total_rows) if total_rows > 0 else 0.0,
         "active_model_version_ratio": float(version_rows / total_rows) if total_rows > 0 else 0.0,
+        "market_env_feature_mode": (
+            "raw_env_facts_with_breadth"
+            if bool(enable_market_env_raw_breadth)
+            else ("raw_env_facts" if bool(enable_market_env_raw_facts) else "probability_legacy")
+        ),
+        "injected_feature_count": int(len(injected_cols)),
+        "raw_breadth_deferred_reason": (
+            str(raw_breadth_diag.get("status") or "market_breadth_history_missing")
+            if bool(enable_market_env_raw_breadth) and str(raw_breadth_diag.get("status") or "") != "ready"
+            else (
+                "market_breadth_history_not_connected_in_v10_initial_slice"
+                if bool(enable_market_env_raw_facts) and not bool(enable_market_env_raw_breadth)
+                else ""
+            )
+        ),
+        "raw_breadth_enabled": bool(enable_market_env_raw_breadth),
+        "raw_breadth_history_status": str(raw_breadth_diag.get("status") or "") if bool(enable_market_env_raw_breadth) else "",
         "probe_feature_count": int(len(probe_cols)),
         "probe_nonnull_ratio": float(probe_nonnull_rows / (total_rows * len(probe_cols))) if total_rows > 0 and probe_cols else 0.0,
+        **dict(raw_breadth_diag),
     }
 
 
@@ -470,7 +675,10 @@ def _build_market_env_feature_frame_for_symbol_map(
     market_env_service: Any,
     index_symbol: str,
     lookback_days: int,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
+    raw_fact_mode = bool(enable_market_env_raw_facts or enable_market_env_raw_breadth)
     valid_frames = [
         df for df in (symbol_map or {}).values() if isinstance(df, pd.DataFrame) and not df.empty
     ]
@@ -480,6 +688,17 @@ def _build_market_env_feature_frame_for_symbol_map(
     max_dt = max(pd.Timestamp(df.index.max()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
     start_date = (pd.Timestamp(min_dt).normalize() - pd.Timedelta(days=max(90, int(lookback_days) * 2))).strftime("%Y-%m-%d")
     end_date = pd.Timestamp(max_dt).normalize().strftime("%Y-%m-%d")
+    raw_market_frame = pd.DataFrame()
+    if bool(raw_fact_mode):
+        try:
+            raw_market_frame = _load_raw_market_feature_frame(
+                data_manager=data_manager,
+                index_symbol=str(index_symbol),
+                start_date=str(start_date),
+                end_date=str(end_date),
+            )
+        except Exception:
+            raw_market_frame = pd.DataFrame()
     active_version_id = _resolve_active_market_env_version_id()
     if active_version_id:
         cached_frame, cache_diag = load_market_env_daily_facts_frame(
@@ -491,8 +710,19 @@ def _build_market_env_feature_frame_for_symbol_map(
         )
         if not cached_frame.empty:
             cached_frame = _ensure_market_env_probability_feature_columns(cached_frame)
+            if bool(raw_fact_mode):
+                cached_frame = _attach_raw_market_features(
+                    market_env_frame=cached_frame,
+                    raw_market_frame=raw_market_frame,
+                )
             return cached_frame, {
                 "cache_source": "market_env_daily_facts",
+                "market_env_feature_mode": "raw_env_facts" if bool(raw_fact_mode) else "probability_legacy",
+                "raw_breadth_deferred_reason": (
+                    "market_breadth_history_not_connected_in_v10_initial_slice"
+                    if bool(raw_fact_mode) and not bool(enable_market_env_raw_breadth)
+                    else ""
+                ),
                 "model_version_id": str(active_version_id),
                 "index_symbol": str(index_symbol),
                 "range_start": str(start_date),
@@ -520,6 +750,11 @@ def _build_market_env_feature_frame_for_symbol_map(
         market_env_service=market_env_service,
         lookback_days=int(lookback_days),
     )
+    if bool(raw_fact_mode):
+        frame = _attach_raw_market_features(
+            market_env_frame=frame,
+            raw_market_frame=raw_market_frame if not raw_market_frame.empty else _ensure_raw_market_feature_columns(idx),
+        )
     if frame.empty:
         return frame, {
             "reason": "market_env_frame_empty",
@@ -531,6 +766,12 @@ def _build_market_env_feature_frame_for_symbol_map(
         }
     return frame, {
         "cache_source": "recomputed_runtime",
+        "market_env_feature_mode": "raw_env_facts" if bool(raw_fact_mode) else "probability_legacy",
+        "raw_breadth_deferred_reason": (
+            "market_breadth_history_not_connected_in_v10_initial_slice"
+            if bool(raw_fact_mode) and not bool(enable_market_env_raw_breadth)
+            else ""
+        ),
         "index_symbol": str(index_symbol),
         "range_start": str(start_date),
         "range_end": str(end_date),

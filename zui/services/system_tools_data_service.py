@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import os
 import json
 import os
 import platform
@@ -484,10 +483,20 @@ def _build_factor_governance_human_summary(
     risk_names = "、".join(item["group_name"] for item in risk_groups)
     market_context_summary = ""
     if market_context:
+        probability_top1 = market_context.get("probability_top1") or market_context.get("probability_market_top1")
+        probability_top1_prob = (
+            market_context.get("probability_top1_probability")
+            or market_context.get("probability_market_top1_probability")
+            or market_context.get("market_env_probability_top1")
+        )
+        top2_margin = market_context.get("probability_top2_margin") or market_context.get("market_env_probability_top2_margin")
+        entropy = market_context.get("probability_entropy") or market_context.get("market_env_probability_entropy")
         market_context_summary = (
-            f"当前市场更像 `{str(market_context.get('market_environment') or 'unknown')}` / "
-            f"`{str(market_context.get('market_trend_direction') or 'unknown')}`，"
-            f"风险等级 `{str(market_context.get('market_risk_level') or 'unknown')}`。"
+            f"概率Top1=`{str(probability_top1 or 'unknown')}`，"
+            f"Top1强度=`{str(probability_top1_prob or 'unknown')}`，"
+            f"Top2差距=`{str(top2_margin or 'unknown')}`，"
+            f"entropy=`{str(entropy or 'unknown')}`；"
+            "旧 market_environment / trend / risk 只作历史兼容，不作为当前市场答案。"
         )
 
     quick_takeaways: list[str] = []

@@ -227,20 +227,6 @@ def _evaluate_promotion_decision(
             "rollback_ready": True,
         }
 
-    if not isinstance(incumbent_candidate, dict):
-        return {
-            "decision": "promote_initial_incumbent",
-            "promoted": True,
-            "reason": "no_incumbent_available",
-            "decision_reasons": ["no_incumbent_available"],
-            "challenger_artifact_id": str(challenger_artifact_id),
-            "challenger_compare_summary": dict(challenger_summary),
-            "challenger_compare_score": float(challenger_score),
-            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
-            "compare_score_formula": compare_formula,
-            "rollback_ready": True,
-        }
-
     if not bool(challenger_summary.get("quality_gate_passed")):
         return {
             "decision": "keep_incumbent",
@@ -248,6 +234,11 @@ def _evaluate_promotion_decision(
             "reason": "challenger_quality_gate_failed",
             "decision_reasons": ["challenger_quality_gate_failed"],
             "challenger_artifact_id": str(challenger_artifact_id),
+            "incumbent_artifact_id": (
+                str(incumbent_candidate.get("artifact_id") or "")
+                if isinstance(incumbent_candidate, dict)
+                else ""
+            ),
             "challenger_compare_summary": dict(challenger_summary),
             "challenger_compare_score": float(challenger_score),
             "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
@@ -260,6 +251,25 @@ def _evaluate_promotion_decision(
             "promoted": False,
             "reason": "challenger_evidence_gate_failed",
             "decision_reasons": ["challenger_evidence_gate_failed"],
+            "challenger_artifact_id": str(challenger_artifact_id),
+            "incumbent_artifact_id": (
+                str(incumbent_candidate.get("artifact_id") or "")
+                if isinstance(incumbent_candidate, dict)
+                else ""
+            ),
+            "challenger_compare_summary": dict(challenger_summary),
+            "challenger_compare_score": float(challenger_score),
+            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
+            "compare_score_formula": compare_formula,
+            "rollback_ready": True,
+        }
+
+    if not isinstance(incumbent_candidate, dict):
+        return {
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "no_incumbent_available",
+            "decision_reasons": ["no_incumbent_available"],
             "challenger_artifact_id": str(challenger_artifact_id),
             "challenger_compare_summary": dict(challenger_summary),
             "challenger_compare_score": float(challenger_score),
@@ -314,6 +324,30 @@ def _evaluate_promotion_decision(
     }
 
 
+def _apply_observation_schema_lifecycle_promotion_guard(
+    *,
+    promotion_decision: dict[str, Any] | None,
+    observation_schema_lifecycle: str | None,
+) -> dict[str, Any]:
+    decision = dict(promotion_decision or {})
+    lifecycle = str(observation_schema_lifecycle or "").strip().lower()
+    if lifecycle in {"", "formal"}:
+        return decision
+    if not bool(decision.get("promoted")):
+        decision["observation_schema_lifecycle"] = str(lifecycle)
+        return decision
+    original_decision = dict(decision)
+    return {
+        **decision,
+        "decision": "keep_incumbent",
+        "promoted": False,
+        "reason": "observation_schema_lifecycle_not_formal",
+        "decision_reasons": ["observation_schema_lifecycle_not_formal"],
+        "observation_schema_lifecycle": str(lifecycle),
+        "candidate_schema_original_decision": original_decision,
+    }
+
+
 def _evaluate_registry_write_gate(
     *,
     promotion_decision: dict[str, Any] | None,
@@ -350,6 +384,7 @@ __all__ = [
     "_build_eval_compare_summary",
     "_compute_compare_score",
     "_compute_compare_score_with_details",
+    "_apply_observation_schema_lifecycle_promotion_guard",
     "_evaluate_promotion_decision",
     "_evaluate_registry_write_gate",
     "_resolve_compare_config",

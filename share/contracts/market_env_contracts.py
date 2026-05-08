@@ -42,6 +42,53 @@ D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES: tuple[str, ...] = (
     "market_env_confidence_stability_axis_score_candidate",
 )
 
+D1_MARKET_ENV_PROBABILITY_CORE_FEATURE_NAMES: tuple[str, ...] = (
+    "market_env_prob_high_volatility",
+    "market_env_prob_low_volatility",
+    "market_env_prob_trend_up",
+    "market_env_prob_trend_down",
+    "market_env_prob_neutral",
+    "market_env_probability_top1",
+    "market_env_probability_top2_margin",
+    "market_env_probability_entropy",
+    "market_env_probability_missing_flag",
+)
+
+D1_MARKET_ENV_AXIS_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    "market_env_trend_axis_score_candidate",
+    "market_env_volatility_axis_score_candidate",
+    "market_env_location_axis_score_candidate",
+    "market_env_transition_axis_score_candidate",
+    "market_env_confidence_stability_axis_score_candidate",
+)
+
+D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES: tuple[str, ...] = (
+    "market_index_ret_5d",
+    "market_index_ret_20d",
+    "market_index_vol_20d",
+    "market_index_above_ma20",
+    "market_index_drawdown_60d",
+    "market_index_rally_60d",
+)
+
+D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES: tuple[str, ...] = (
+    "market_breadth_ratio",
+    "market_breadth_5d_avg",
+    "market_breadth_up_count",
+    "market_breadth_down_count",
+    "market_breadth_missing_flag",
+)
+
+D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES: tuple[str, ...] = (
+    *D1_MARKET_ENV_PROBABILITY_CORE_FEATURE_NAMES,
+    *D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES,
+)
+
+D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES: tuple[str, ...] = (
+    *D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES,
+    *D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES,
+)
+
 MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
     "volume_ratio",
     "volatility_percentile",
@@ -67,6 +114,7 @@ def build_market_env_probability_observation_features(
     market_volatility_state: str | None = None,
     drawdown_from_60d_high: float | None = None,
     rally_from_60d_low: float | None = None,
+    include_axis_candidates: bool = True,
 ) -> np.ndarray:
     distribution = probability_distribution if isinstance(probability_distribution, dict) else {}
     values: list[float] = []
@@ -99,6 +147,9 @@ def build_market_env_probability_observation_features(
             1.0 if missing_probability else 0.0,
         ]
     )
+
+    if not bool(include_axis_candidates):
+        return np.asarray(values, dtype=float)
 
     trend_direction = str(market_trend_direction or "").strip().lower()
     volatility_state = str(market_volatility_state or "").strip().lower()

@@ -368,6 +368,9 @@ def _build_sector_env_status_readout(sector_env_validation: dict[str, Any] | Non
         "member_snapshot_effective_date": str(summary.get("member_snapshot_effective_date") or "N/A"),
         "member_snapshot_proxy_window_used": bool(summary.get("member_snapshot_proxy_window_used")),
         "resonance_status": str(resonance.get("status") or "N/A"),
+        "sector_heat_resonance_score": str(latest.get("sector_heat_resonance_score") if latest.get("sector_heat_resonance_score") is not None else "N/A"),
+        "sector_resonance_read_as": "continuous_fact_only",
+        "legacy_state_fields_display": "diagnostic_only",
         "sector_heat_level_code": str(latest.get("sector_heat_level_code") if latest.get("sector_heat_level_code") is not None else "N/A"),
         "sector_heat_resonance_level_code": str(latest.get("sector_heat_resonance_level_code") if latest.get("sector_heat_resonance_level_code") is not None else "N/A"),
         "sector_heat_trend_phase_code": str(latest.get("sector_heat_trend_phase_code") if latest.get("sector_heat_trend_phase_code") is not None else "N/A"),
@@ -499,7 +502,7 @@ def _build_opening_overview_readout(
                     str(breadth.get("stock_direction") or "-"),
                 ]
             ),
-            "sector_resonance": str(sector_resonance.get("sector_heat_resonance_level_code") or "N/A"),
+            "sector_resonance": str(sector_resonance.get("sector_heat_resonance_score") or "N/A"),
         },
         "budget": {
             "target_gross_exposure": _format_ratio_metric(
@@ -1602,10 +1605,13 @@ class TradingPlanPage(ZBasePage):
             with s1:
                 st.metric("影子状态", str(stable_env_shadow.get("stable_env_shadow_hint") or "N/A"))
             with s2:
-                st.metric("resonance", str(sector_resonance.get("sector_heat_resonance_level_code") or "N/A"))
+                st.metric("resonance连续分", str(sector_resonance.get("sector_heat_resonance_score") or "N/A"))
             with s3:
                 st.metric("no_behavior_change", str(stable_env_shadow.get("no_behavior_change", True)))
-            st.caption("说明：S3 只合并市场广度和板块共振给人工复盘看，不改变订单、仓位、权重、selector 或 RL 输入。")
+            st.caption(
+                "说明：S3 只合并市场广度和板块共振连续事实给人工复盘看；"
+                "resonance_level / trend_phase 仅为历史诊断，不改变订单、仓位、权重、selector 或 RL 输入。"
+            )
             st.caption(_format_readonly_source_caption(stable_env_shadow, label="S3"))
 
         # 本地行情覆盖预检（用于解释“缺数据/短股/落后导致 fail-fast”）
@@ -1734,15 +1740,16 @@ class TradingPlanPage(ZBasePage):
             with s2:
                 st.metric("可作治理参考", "是" if sector_env.get("ready_for_governed_reference") else "否")
             with s3:
-                st.metric("热度/共振", f"{sector_env.get('sector_heat_level_code') or 'N/A'} / {sector_env.get('sector_heat_resonance_level_code') or 'N/A'}")
+                st.metric("共振连续分", str(sector_env.get("sector_heat_resonance_score") or "N/A"))
             with s4:
-                st.metric("趋势阶段", str(sector_env.get("sector_heat_trend_phase_code") or "N/A"))
+                st.metric("共振切换数", str(sector_env.get("resonance_switch_count") or "N/A"))
             boundary = str(sector_env.get("claim_boundary") or "").strip()
             effective_date = str(sector_env.get("member_snapshot_effective_date") or "N/A")
             proxy_used = bool(sector_env.get("member_snapshot_proxy_window_used"))
             st.caption(
                 f"板块成员快照={effective_date}；proxy_window_used={proxy_used}；"
                 f"边界={boundary or '未声明'}；只读展示，不改变订单、仓位或 trader 权重。"
+                "sector_heat_level_code / resonance_level / trend_phase 仅作历史诊断展开，不作为板块阶段或交易暗示。"
             )
 
         if trader_rows:

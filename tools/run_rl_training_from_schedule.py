@@ -1916,16 +1916,19 @@ def _build_trader_plan_context(
             "新统一标准预检：只验证角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论"
         )
         meta["new_standard_precheck_source"] = _NEW_STANDARD_PRECHECK_DOC
+    observation_schema_arg = str(args.observation_schema_version or "").strip()
+    observation_profile_arg = str(args.observation_profile or "").strip()
     observation_schema_version = str(
-        args.observation_schema_version
+        observation_schema_arg
         or meta.get("observation_schema_version")
-        or args.observation_profile
+        or observation_profile_arg
         or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     ).strip() or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    meta.setdefault("observation_schema_version", observation_schema_version)
-    meta.setdefault(
-        "observation_profile",
-        str(meta.get("observation_schema_version") or args.observation_profile or RL_OBSERVATION_SCHEMA_VERSION_FORMAL),
+    meta["observation_schema_version"] = observation_schema_version
+    meta["observation_profile"] = str(
+        observation_profile_arg
+        if observation_profile_arg and not observation_schema_arg
+        else observation_schema_version
     )
     if str(trader_type) in reuse_selection_map:
         selection_reuse_run_id = str(reuse_selection_map[str(trader_type)])

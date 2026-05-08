@@ -43,6 +43,7 @@ from zservices.training.rl_training_runtime import (
     _build_incumbent_registry_lock_path,
     _build_training_repeat_plan,
     _build_curriculum_window_plan,
+    _apply_observation_schema_lifecycle_promotion_guard,
     _evaluate_promotion_decision,
     _evaluate_bootstrap_incumbent_decision,
     _compute_compare_score,
