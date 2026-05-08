@@ -51,7 +51,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
-from share.utils.stock_selection_features_v2 import (
+from share.utils.stock_selection_feature_builders import (
     LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,

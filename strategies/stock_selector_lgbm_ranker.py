@@ -88,7 +88,7 @@ _V7_MARKER_FEATURES = {
 }
 
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
-from share.utils.stock_selection_features_v2 import (
+from share.utils.stock_selection_feature_builders import (
     build_stock_selection_features_v2,
     build_stock_selection_features_v3,
     build_stock_selection_features_v4,

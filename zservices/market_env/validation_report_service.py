@@ -10293,7 +10293,7 @@ def _build_probability_market_unification_migration_audit_review(
                     "consumer_type": "formal_lgbm_feature_schema",
                     "paths": [
                         "zservices/training/lgbm_training_runtime.py",
-                        "share/utils/stock_selection_features_v2.py",
+                        "share/utils/stock_selection_feature_builders.py",
                         "zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py",
                     ],
                     "current_reads": [

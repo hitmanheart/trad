@@ -15,7 +15,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
-from share.utils.stock_selection_features_v2 import (
+from share.utils.stock_selection_feature_builders import (
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
 )
 

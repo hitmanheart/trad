@@ -2,7 +2,7 @@
 """
 循环依赖深度分析工具
 
-基于new5layer_migration_guide.md的五层架构规范，
+基于docs/architecture/PROJECT_CONTRACTS.md的五层架构规范，
 深度分析项目中的循环依赖问题，特别是工厂文件相关的依赖关系。
 """
 

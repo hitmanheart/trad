@@ -1,7 +1,9 @@
 """
-文件路径：tests/unit/share/utils/test_stock_selection_features_v2.py
-文件名：test_stock_selection_features_v2.py
-文件职责：契约/回归测试：验证 stock_selection_features_v2 的输出字段齐全、数值有限、缺字段时返回 None。
+文件路径：tests/unit/share/utils/test_stock_selection_feature_builders.py
+文件名：test_stock_selection_feature_builders.py
+文件职责：
+- 契约/回归测试：验证中性命名实现入口 `stock_selection_feature_builders` 的多版本输出字段齐全、数值有限；
+- 锁定 v2-v8 builder 的兼容行为，避免后续重构误改正式/历史口径。
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES,
     SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
 )
-from share.utils.stock_selection_features_v2 import (
+from share.utils.stock_selection_feature_builders import (
     LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     build_stock_selection_features_v2,

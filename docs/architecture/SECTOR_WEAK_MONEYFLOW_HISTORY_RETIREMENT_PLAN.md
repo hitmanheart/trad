@@ -61,8 +61,8 @@
   - `stock_selection_features_v5`
 
 - **仍在保留的代码入口**
-  - `share/utils/stock_selection_features_v2.py`
-    - 仍保留 `build_stock_selection_features_v5(...)`
+  - `share/utils/stock_selection_feature_builders.py`
+    - 当前唯一中性实现入口；正式/候选/历史 builder 已统一经由该入口消费
   - `strategies/stock_selector_lgbm_ranker.py`
     - 仍保留 `stock_selection_features_v5` payload 识别与构造分支
   - `zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py`

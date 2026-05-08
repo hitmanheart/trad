@@ -1,8 +1,11 @@
 """
-文件路径：share/utils/stock_selection_features_v2.py
-文件名：stock_selection_features_v2.py
+文件路径：share/utils/stock_selection_feature_builders.py
+文件名：stock_selection_feature_builders.py
 文件职责：
-- 为“截面选股（含 LGBMRanker）”提供 v2 特征生成（训练与生产共用）；
+- 中性命名实现入口：为“截面选股（含 LGBMRanker）”提供 v2-v8 多版本特征构建函数；
+- 当前正式特征集版本由 `share/contracts/model_version_contracts.py` 中
+  `STOCK_SELECTION_LGBM_FEATURE_SET_VERSION=stock_selection_features_v6_sector_top3` 定义；
+- `v2-v5` 主要保留给历史回放 / 回归测试 / 兼容验证，`v7-v8` 为候选特征集入口；
 - 只基于已有 SSOT 行情字段（OHLCV），不引入外部数据源，不做假数据兜底；
 - 缺关键字段/数据不足则返回 None（由上游丢弃或降级）。
 """
