@@ -18,13 +18,13 @@
   - 配置登记清单：`docs/architecture/CONFIG_INVENTORY.md`
   - 当前模型版本总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
-  - RL 归因与报告治理方案：`docs/architecture/RL_ATTRIBUTION_AND_REPORT_GOVERNANCE_PLAN.md`
+  - 当前 RL 主线入口：`docs/architecture/RL_MAINLINE_GUIDE.md`
+  - RL 训练与归因治理入口：`docs/architecture/RL_TRAINING_PARAMETER_GOVERNANCE.md`、`docs/architecture/RL_ATTRIBUTION_AND_REPORT_GOVERNANCE_PLAN.md`
   - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
   - RL 原始环境事实输入新设计：`fix-menv-2.md`（MarketEnv / SectorEnv 状态分类路线停止后，后续 observation 优先喂可追溯原始事实，不再继续包装不可靠市场/板块状态；当前已实现 candidate schema `d1_observation_v10_raw_env_facts`、`d1_observation_v10_1_raw_env_facts`，并将 `d1_observation_v10_2_raw_env_sector_facts` 作为 formal-ready 新基线；v9 保留 rollback；2026-05-08 v10.2 四 trader 最小 smoke 已证明 4 条训练链路均可跑通）
   - 板块共振事实口径：`sector_heat_resonance_score` 只允许读作连续事实候选；`sector_heat_resonance_level_code / sector_heat_trend_phase_code` 只能作为历史诊断展示，不得作为 v10 RL 输入、板块阶段答案或交易暗示。
   - RL 职责迁移阶段 1 状态核对表（重要，先看能力是诊断/影子/正式哪一类）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
-  - ICIR 当前实施归档：`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`
   - 板块资金流候选字段研究入口：`tools/build_sector_moneyflow_feature_research.py`（新增/替换板块资金字段，或板块 raw 补历史/修口径后必须跑一次）
   - 旧 4 字段历史兼容与退役前置条件：`docs/architecture/SECTOR_WEAK_MONEYFLOW_HISTORY_RETIREMENT_PLAN.md`
   - MarketEnv 验证入口：`tools/diagnostics/build_market_env_validation.py`
@@ -78,6 +78,7 @@
   - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
   - LGBM 训练路由拆分立项：`docs/architecture/LGBM_TRAINING_ROUTING_SPLIT_PLAN.md`
   - RL 正式训练主链：`tools/run_rl_training_from_schedule.py`
+  - 归档追溯入口（只在需要历史来路时看）：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`、`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`、`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`docs/architecture/PROFIT_PATH_DIAGNOSTICS_ARCHIVE.md`、`docs/architecture/RL_TRADER_MAINLINE_ARCHIVE.md`、`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
   - 共享层边界说明：`share/README-share-layer.md`
   - 共享契约治理口径：`docs/architecture/PROJECT_CONTRACTS.md` 中的 `0.1 share/contracts 当前正式治理口径（2026-04-10，强约束）`
   - 当前接口治理速记：
@@ -122,14 +123,14 @@
     - 当前特别提醒：`sector_feature_provider` 已确认为“小文件重 I/O 热点”，相关容器必须统一吃 `SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache`，避免缓存回流到 `/app/cache/sector_feature_provider`
     - 选股特征供给注册表（重要，先看这个再加特征）：`share/contracts/stock_selection_feature_supply_registry.py`
   - 当前阶段正式实施文档（只看 README 点名这些）：`docs/architecture/RL_MAINLINE_GUIDE.md`、`my/fix-xuangu-3.md`
-  - 相关已收口归档（需要追溯来路时看）：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`、`docs/architecture/RL_TRADER_MAINLINE_ARCHIVE.md`、`docs/architecture/PROFIT_PATH_DIAGNOSTICS_ARCHIVE.md`
+  - 相关已收口归档统一看上面的“归档追溯入口”；这里只保留当前阶段正式实施文档
   - `my/` 目录阅读规则：`my/MY_DOCS_READING_RULES.md`（人话：`my/` 不是第二个项目 README，而是历史规划/研究稿目录；正式入口仍以根 `README.md` 和 `docs/architecture/PROJECT_CONTRACTS.md` 为准）
   - 当前训练模型版本查看脚本（重要）：`python3 tools/report_model_versions.py`
   - 当前 ICIR 快照生成工具（重要）：`python3 tools/build_stock_selection_quality_snapshot.py`
   - 当前 ICIR 快照查看工具（重要）：`python3 tools/show_stock_selection_quality_summary.py`
   - 当前 selector paired-control 前排换票诊断工具（只读）：`python3 tools/diagnostics/build_selector_pair_top10_symbol_diff.py --baseline-manifest <baseline_manifest> --candidate-manifest <candidate_manifest> --trader-type <stable|trend|opportunistic|explorer> --split val --top-k 10 --output temp/<name>.json`。
     - 该工具只解释 paired-control 换票差异；不写正式 `latest/history`，不改 selector registry、订单、Team Gate 或 held 主裁决。人话：它是实验解释报告，不是新选股模型。
-    - 历史阶段归档参考：`my/fix-RL-1.md`、`my/fix-rl-2.md`、`my/fix-wanshan.md`、`my/fix-liucheng.md`、`docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md`、`docs/architecture/LGBM_MAINLINE_CANDIDATE_ARCHIVE.md`
+    - 历史阶段归档参考统一看上面的“归档追溯入口”；这里不再重复展开同类历史文档
     - `my/` 目录默认口径：除 README 明确点名者外，一律先按历史归档/研究草稿理解，不得默认当作当前正式实施入口。人话：以后看到 `my/` 里的长文，先怀疑它是旧稿，不要先把它当今天的主说明书。
   - 当前正式模型版本入口（给新窗口 / 新 AI 先看）
     - `LGBM` 当前训练主线锚点：`design_version=stock_selection_lgbm_fix_lgbm_2_v1`、`feature_set_version=stock_selection_features_v6_sector_top3`、`label_family_version=label_v7`
@@ -189,11 +190,7 @@
     - 统一人话口径：
       - `pytest -q` = 正式默认验收（保留默认 coverage / branch 统计）
       - `pytest -q -o addopts='' <tests>` = 小批量快速验证（关闭默认 coverage 总账，只适合局部改动）
-  - `market12 / market4_probe` 决策归档（重要）：`docs/architecture/RL_MARKET_ENV_PROBE_ARCHIVE.md`
-    - 研究报告入口：`docs/research/market12_probe/market12_factor_probe_last.md`
-    - 当前结论：`market12` 不接入 RL；`market4_probe` 与当前输入重叠较高、历史实验未转正，当前冻结，不进入 RL/选股正式主线。
-  - 当前 ML/LGBM 输入与版本纪律（重要）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`、`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
-  - 当前 LGBM 第二阶段收口归档（重要）：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
+  - `market12 / market4_probe` 决策结论、当前 LGBM 阶段收口与相关历史追溯，统一看上面的“归档追溯入口”；这里仅保留当前正式口径与版本纪律
   - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
   - RL 职责迁移阶段 1 状态核对表（重要，避免把只读诊断误当正式能力）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - 当前 RL 角色契约与去同质化设计（重要，4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
@@ -202,15 +199,7 @@
     - 当前 RL 核心训练加速规范（重要）：`docs/howto/rl_core_training_acceleration_norms.md`
     - `shadow reset` 显式诊断入口（重要）：`docs/howto/rl_self_bootstrap_shadow_reset.md`
     - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
-  - 当前市场/板块环境输入归档（重要）：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`（当前已收口；默认只作为正式边界、冻结项与历史来路说明）
-    - 新路线入口：`fix-menv-2.md`；后续若改 RL observation，优先按“raw facts to RL”设计推进，不再把 `MarketStateLayeredShadow`、趋势 override 或 SectorEnv 状态样本包装成正式输入。
-  - 板块数据接入归档（重要）：`docs/architecture/SECTOR_DATA_ARCHIVE.md`
-    - RL 泛化与环境输入归档（重要）：`docs/architecture/RL_GENERALIZATION_AND_ENV_ARCHIVE.md`
-    - RL 组合级训练 backlog（重要）：`docs/architecture/RL_PORTFOLIO_TRAINING_BACKLOG.md`
-    - RL 奖励函数演进归档（重要）：`docs/architecture/RL_REWARD_EVOLUTION_ARCHIVE.md`
-    - RL repeat/股票池诊断归档（重要）：`docs/architecture/RL_REPEAT_POOL_AND_CANDIDATE_ARCHIVE.md`
-    - 基本面边界归档（重要）：`docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`
-    - 4-trader 风格重构 backlog（重要）：`docs/architecture/TRADER_STYLE_REFACTOR_BACKLOG.md`
+  - 市场/板块环境、LGBM/RL 相关归档与 backlog 统一看上面的“归档追溯入口”；这里仅保留当前正式主线与运行入口
   - 当前团队席位管理器进度（2026-03-08）
     - `Phase A` 已完成：`owner_trader / seat_id / policy_scope / seat_ledger_last.json` 已进入主链并有专项测试保护。
     - `Phase B v1` 已开始：默认团队计划现会在有真实 `account_config` 时写出 facts-only 总账户聚合暴露快照 `runtime_data/team_account_exposure_last.json`（人话：先回答整个账户是不是在同票/行业/主题上太拥挤）。
