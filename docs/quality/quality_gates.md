@@ -1,7 +1,7 @@
 # docs/quality/quality_gates.md
 
 - 文件路径：docs/quality/quality_gates.md
-- 文件名：README.md
+- 文件名：quality_gates.md
 - 文件职责：记录“质量门禁（Quality Gates）”的 SSOT（如覆盖率 baseline），避免拍脑袋阈值导致 CI 不可用。
 
 ## 覆盖率门禁（Coverage Gate）
@@ -25,9 +25,29 @@
 
 ## 晋升/淘汰治理窗口（建议，不自动 enforce）
 
-- 背景：README 中的“晋升/淘汰窗口”属于治理流程建议；为避免拍脑袋与误读为系统自动 enforce，我们把口径固化到 docs。
-- 入口：`docs/quality/strategy_governance_windows.md`
+- 背景：README 中的“晋升/淘汰窗口”属于治理流程建议；为避免拍脑袋与误读为系统自动 enforce，需要把窗口口径和门禁口径放在同一个母文档。
 - 原则：证据优先（offline_eval / promotion_evidence / trade_gate），人工审核/ack 优先，paper-only apply 不等于生产切换。
+- 日级窗口
+  - 推荐 horizon：20 个交易日
+  - 用途：快速发现 `no_signals / no_orders / 指标倒退`
+  - 口径：只做 baseline no-regression，不要求拍脑袋绝对阈值
+- 周级窗口
+  - 推荐观察：最近 6 个周窗口
+  - 用途：给“是否晋升 / 是否淘汰”提供稳定性证据，避免单周偶然性
+  - 口径：主指标看 `sharpe_ratio`，同时约束 `max_drawdown / empty_plan_days / daily_win_rate / turnover`
+- 证据 SSOT
+  - 日级：
+    - `runtime_data/shadow_runs/.../summary.json`
+    - `offline_eval_shadow.json`
+    - `docs/quality/shadow_baseline.json`
+  - 周级：
+    - `runtime_data/trading_plan_offline_eval_last.json`
+    - `runtime_data/trade_gate_offline_compare_last.json`
+    - `runtime_data/promotion_evidence_last.json`
+    - `runtime_data/manual_review_ack.json`
+- 停止条件
+  - 如果周窗口样本不足，就只给“观察中”，不强行下晋升或淘汰结论
+  - 如果只是只读诊断或影子实验，不允许被赚钱类硬门禁一票否决
 
 ## 多 Trader 公平竞争/投票权重口径（facts-only）
 

@@ -4,23 +4,17 @@
   - 工具总目录入口：`tools/readme-tools.md`
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 四层接口治理总入口：`docs/architecture/PROJECT_CONTRACTS.md` 中的 `0.2 share/interfaces 与 share/types 当前正式口径`、`0.3 zservices/interfaces 当前正式口径`、`0.4 zinfra/interfaces 当前正式口径`、`0.5 zcore/interfaces 当前正式口径`
-  - 日志治理契约：`docs/architecture/LOGGING_GOVERNANCE.md`
-  - 密钥治理契约：`docs/architecture/SECRET_GOVERNANCE.md`
-  - 密钥登记清单：`docs/architecture/SECRET_INVENTORY.md`
-  - 配置治理设计：`docs/architecture/CONFIG_GOVERNANCE.md`
-  - 配置缓存治理：`docs/architecture/CONFIG_CACHE_GOVERNANCE.md`
-  - 仓位治理总图：`docs/architecture/POSITION_GOVERNANCE.md`
-  - Bayes 证据维护 howto：`docs/howto/bayes_evidence_maintenance.md`
-  - 交易计划配置治理：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
-  - 交易计划配置速查卡：`docs/howto/trading_plan_config_quick_card.md`
-  - 交易计划配置变更清单：`docs/howto/trading_plan_config_change_checklist.md`
-  - 交易账户从头重置规范（重要，遇到账本脏数据先看）：`docs/howto/trading_account_reset.md`
-  - 配置登记清单：`docs/architecture/CONFIG_INVENTORY.md`
-  - 当前模型版本总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
-  - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
-  - 当前 RL 主线入口：`docs/architecture/RL_MAINLINE_GUIDE.md`
-  - RL 训练与归因治理入口：`docs/architecture/RL_TRAINING_PARAMETER_GOVERNANCE.md`、`docs/architecture/RL_ATTRIBUTION_AND_REPORT_GOVERNANCE_PLAN.md`
-  - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
+  - 核心治理母文档：
+    - 配置 / 密钥 / 交易计划配置：`docs/architecture/CONFIG_GOVERNANCE.md`、`docs/architecture/SECRET_GOVERNANCE.md`、`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
+    - 数据存储 / 元数据 / 缺口治理：`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`
+    - 仓位 / 日志治理：`docs/architecture/POSITION_GOVERNANCE.md`、`docs/architecture/LOGGING_GOVERNANCE.md`
+  - 模型主线入口：
+    - RL 正式主线：`docs/architecture/RL_MAINLINE_GUIDE.md`
+    - RL 训练治理：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
+    - 模型版本 / 特征接入：`docs/architecture/MODEL_VERSION_REGISTRY.md`、`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
+  - 常用 howto：
+    - Bayes 证据维护：`docs/howto/bayes_evidence_maintenance.md`
+    - 交易账户重置：`docs/howto/trading_account_reset.md`
   - RL 原始环境事实输入新设计：`fix-menv-2.md`（MarketEnv / SectorEnv 状态分类路线停止后，后续 observation 优先喂可追溯原始事实，不再继续包装不可靠市场/板块状态；当前已实现 candidate schema `d1_observation_v10_raw_env_facts`、`d1_observation_v10_1_raw_env_facts`，并将 `d1_observation_v10_2_raw_env_sector_facts` 作为 formal-ready 新基线；v9 保留 rollback；2026-05-08 v10.2 四 trader 最小 smoke 已证明 4 条训练链路均可跑通）
   - 板块共振事实口径：`sector_heat_resonance_score` 只允许读作连续事实候选；`sector_heat_resonance_level_code / sector_heat_trend_phase_code` 只能作为历史诊断展示，不得作为 v10 RL 输入、板块阶段答案或交易暗示。
   - RL 职责迁移阶段 1 状态核对表（重要，先看能力是诊断/影子/正式哪一类）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
@@ -72,13 +66,12 @@
   - `production_aligned_replay` 场景的赚钱诊断，必须优先读取 replay 自己的 `effective_plan_root` 下生成的 `trading_plan_default.json` 与 per-trader plans，不得偷偷退回正式 `reports/trader_plans/*` 误判当前回放结论。人话：看回放赚钱诊断时，要先看这次回放自己生成的计划，不要混进正式历史计划。
   - 自 `2026-04-19` 起，`paper_trading_last.json -> account_events.jsonl -> account_snapshot_last.json` 这条官方纸面账本链，只允许由正式 `reports/trader_plans/<date>/trading_plan_default.json` 驱动；`per-trader` 计划和任何 replay/compare 实验目录都只能当证据，不得写官方账本。人话：以后默认正式钱包只认“团队正式计划”，不再让诊断实验顺手改钱包余额。
   - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
-  - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
+  - RL 高预算 / shadow reset / 角色契约统一治理：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
   - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`
-  - RL `shadow reset` 显式诊断：`docs/howto/rl_self_bootstrap_shadow_reset.md`
   - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
-  - LGBM 训练路由拆分立项：`docs/architecture/LGBM_TRAINING_ROUTING_SPLIT_PLAN.md`
+  - LGBM 主线归档：`docs/architecture/LGBM_MAINLINE_ARCHIVE.md`
   - RL 正式训练主链：`tools/run_rl_training_from_schedule.py`
-  - 归档追溯入口（只在需要历史来路时看）：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`、`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`、`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`docs/architecture/PROFIT_PATH_DIAGNOSTICS_ARCHIVE.md`、`docs/architecture/RL_TRADER_MAINLINE_ARCHIVE.md`、`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
+  - 归档追溯入口（只在需要历史来路时看）：`docs/architecture/LGBM_MAINLINE_ARCHIVE.md`、`docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`、`docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`、`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
   - 共享层边界说明：`share/README-share-layer.md`
   - 共享契约治理口径：`docs/architecture/PROJECT_CONTRACTS.md` 中的 `0.1 share/contracts 当前正式治理口径（2026-04-10，强约束）`
   - 当前接口治理速记：
@@ -108,14 +101,11 @@
   - 文档口径（按用途分层）：
     - 工作规范（跨项目通用）：`DESIGN.md`
     - 项目级契约/SSOT 索引（项目特定）：`docs/architecture/PROJECT_CONTRACTS.md`
-    - 密钥治理契约（项目特定）：`docs/architecture/SECRET_GOVERNANCE.md`
-    - 密钥登记清单（项目特定）：`docs/architecture/SECRET_INVENTORY.md`
+    - 密钥治理契约与登记清单（项目特定）：`docs/architecture/SECRET_GOVERNANCE.md`
     - 配置治理设计（项目特定）：`docs/architecture/CONFIG_GOVERNANCE.md`
-    - 配置缓存治理（项目特定）：`docs/architecture/CONFIG_CACHE_GOVERNANCE.md`
+    - 配置缓存治理与配置清单（项目特定）：`docs/architecture/CONFIG_GOVERNANCE.md`
     - 交易计划配置治理（项目特定）：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
-    - 交易计划配置速查卡（项目特定）：`docs/howto/trading_plan_config_quick_card.md`
-    - 交易计划配置变更清单（项目特定）：`docs/howto/trading_plan_config_change_checklist.md`
-    - 配置登记清单（项目特定）：`docs/architecture/CONFIG_INVENTORY.md`
+    - 数据存储 / 元数据 / 缺口治理（项目特定）：`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`
     - 当前训练模型版本总表（重要）：`docs/architecture/MODEL_VERSION_REGISTRY.md`
     - 模型特征接入总纪律（重要，LGBM/RL/未来模型都看）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - 周期任务/训练容器路由 SSOT（重要，先看这个再选容器）：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`
@@ -193,11 +183,10 @@
   - `market12 / market4_probe` 决策结论、当前 LGBM 阶段收口与相关历史追溯，统一看上面的“归档追溯入口”；这里仅保留当前正式口径与版本纪律
   - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
   - RL 职责迁移阶段 1 状态核对表（重要，避免把只读诊断误当正式能力）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
-  - 当前 RL 角色契约与去同质化设计（重要，4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - 当前 RL 角色契约、训练治理与去同质化设计（重要）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
     - 当前长期目标结构（必须记住，不代表今天立刻改生产默认）：监督学习更负责找机会 / 风格适配 / 动作评分；Bayes/Kelly 更负责可信度 / 调仓证据 / 仓位缩放；Team Gate 更负责团队调权；RL 逐步收口到 trader 内局部动态决策。
     - 人话：以后不要再默认“所有不好解释的事情都让 RL 去学”，而是先看它到底属于上游选股、中游证据治理、团队调权，还是 RL 自己的局部动作。
-    - 当前 RL 核心训练加速规范（重要）：`docs/howto/rl_core_training_acceleration_norms.md`
-    - `shadow reset` 显式诊断入口（重要）：`docs/howto/rl_self_bootstrap_shadow_reset.md`
+    - 当前 RL 核心训练加速、`shadow reset` 与高预算训练边界（重要）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
     - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
   - 市场/板块环境、LGBM/RL 相关归档与 backlog 统一看上面的“归档追溯入口”；这里仅保留当前正式主线与运行入口
   - 当前团队席位管理器进度（2026-03-08）
@@ -592,7 +581,7 @@
     - 适用场景：准备把本地正式事实交给云端 AI，或给新窗口 AI 一次性提供稳定上下文
     - 输出位置：`runtime_data/test/review/cloud_review_payload_last.json`
     - 强约束：它只是“打包事实 + 提示词契约”，不是“调用云端服务”；不应伪装成正式调度任务
-  - 自动云端只读归因（阶段归档见 `docs/architecture/CLOUD_REVIEW_AUTOMATION_ARCHIVE.md`）
+  - 自动云端只读归因（阶段归档见 `docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`）
     - 正式结果固定入口：
       - `runtime_data/review/cloud_review_last.json`
       - `runtime_data/review/cloud_review_history/*.json`
@@ -759,7 +748,7 @@
   - 当前增强主线入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
   - 当前增强主线阶段 1 状态边界：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
-  - 当前 RL 角色契约与最小去同质化设计（4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - 当前 RL 角色契约与最小去同质化设计（4 trader 当前正式定位唯一入口）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
   - 固定理解顺序（避免把所有问题都怪到 RL）
     - 先看：`stock_selection_quality / signal_homogeneity`
     - 再看：`score_return_calibration / position_sizing_posterior / Team Gate`
@@ -1108,22 +1097,20 @@
 
 - 最高约束：`DESIGN.md`（仅工作规范）
 - 项目级契约/SSOT 索引：`docs/architecture/PROJECT_CONTRACTS.md`
-- 密钥治理契约：`docs/architecture/SECRET_GOVERNANCE.md`
-- 密钥登记清单：`docs/architecture/SECRET_INVENTORY.md`
-- 配置治理设计：`docs/architecture/CONFIG_GOVERNANCE.md`
-- 配置登记清单：`docs/architecture/CONFIG_INVENTORY.md`
+- 核心治理母文档：
+  - 配置 / 密钥 / 交易计划配置：`docs/architecture/CONFIG_GOVERNANCE.md`、`docs/architecture/SECRET_GOVERNANCE.md`、`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
+  - 数据存储 / 元数据 / 缺口治理：`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`
+  - 质量门禁 / 公平竞争：`docs/quality/quality_gates.md`、`docs/quality/fair_competition_team_arbitration.md`
 - AutoGen 历史退役边界 / 清理标准：`docs/architecture/PROJECT_CONTRACTS.md` 的“历史 AutoGen champions/evidence lane：已从当前正式主链删除”；README 只保留入口提醒，不得再把 AutoGen 当当前正式主链能力。
 - 当前阶段正式实施入口（优先看这些）：
   - `docs/architecture/RL_MAINLINE_GUIDE.md`
-  - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`
+  - `docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`
   - `my/fix-xuangu-3.md`
 - 历史阶段归档（只追溯来路时再看）：
   - `my/fix-RL-1.md`
   - `my/fix-rl-2.md`
   - `my/fix-wanshan.md`
   - `my/fix-liucheng.md`
-- 质量门禁（coverage/shadow baseline）：`docs/quality/quality_gates.md`
-- 多 Trader 公平竞争/投票权重口径（facts-only）：`docs/quality/fair_competition_team_arbitration.md`
 - 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/implementation/*）
   - MarketEnv→Trader 权重影响（证据闭环校准，monitoring-only）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
   - 新增数据类型工作清单（防漏频控/漏日更/漏消费者）：`docs/howto/add_new_data_type_checklist.md`

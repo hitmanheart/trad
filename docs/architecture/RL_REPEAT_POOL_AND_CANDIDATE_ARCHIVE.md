@@ -19,8 +19,8 @@
 ## 3）正式入口
 
 - `docs/architecture/RL_MAINLINE_GUIDE.md`
-- `docs/architecture/TRADER_STYLE_REFACTOR_BACKLOG.md`
-- `docs/architecture/RL_GENERALIZATION_AND_ENV_ARCHIVE.md`
+- `docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`
+- `docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`
 
 ## 4）追溯说明
 

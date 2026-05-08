@@ -9,8 +9,7 @@
 - 目标：把 `TradingPlanGenerationConfig` 这张“大参数表”拆清楚，明确哪些字段属于正式生产配置、哪些只是代码兜底、哪些只该由测试或显式传参控制。
 - 为什么要做：如果交易计划的仓位、证据门槛、候选池限制散在多处，后面你调策略时就容易“以为已经改了，实际上正式生成计划时没生效”，这会直接影响回测一致性、实盘稳定性和赚钱效率。
 - 做完如何判断有没有用：看 3 件事——`config/config.json` 能不能一眼看清关键交易计划参数、生产路径是否减少裸 `TradingPlanGenerationConfig()`、Docker 内交易计划关键测试是否继续通过。
-- 1 屏速查入口：`docs/howto/trading_plan_config_quick_card.md`
-- 新增参数前的 5 分钟检查入口：`docs/howto/trading_plan_config_change_checklist.md`
+- 速查卡与变更检查清单已并入本文，不再单独维护第二套 howto 入口。
 
 ## 1）当前事实
 
@@ -257,7 +256,19 @@
   - `trade_executability_snapshot_gate.required_keys`
 - 强约束
   - 后续禁止因为“都叫 trading_plan_generation”就把它们胡乱并回 dataclass
-  - 是否并回，必须以“是否需要稳定 public dataclass 契约”来判断
+- 是否并回，必须以“是否需要稳定 public dataclass 契约”来判断
+
+## 6）并入的速查卡与检查清单
+
+- 已并入：
+  - 速查卡（已并入）
+  - 变更检查清单（已并入）
+- 以后若要快速判断：
+  - 参数该不该进 SSOT
+  - 该不该进 UI
+  - 该不该进 `TradingPlanGenerationConfig`
+  - 改动前后最低限度要检查什么
+  统一只看本文。
 
 ## 6）推荐治理顺序（最省心）
 

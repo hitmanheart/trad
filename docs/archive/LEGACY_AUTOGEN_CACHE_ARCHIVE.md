@@ -42,4 +42,4 @@
 - 当前正式训练主链
   - `docs/architecture/RL_MAINLINE_GUIDE.md`
 - 当前正式加速规范
-  - `docs/howto/rl_core_training_acceleration_norms.md`
+  - `docs/architecture/RL_TRAINING_GOVERNANCE.md`

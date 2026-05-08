@@ -53,10 +53,10 @@
   - 口径：只聚合已有 RL 正式事实，不新增第二套评估逻辑。
 
 - 与研究文档的关系
-  - `docs/howto/rl_bucket_experiment_*.md`
+  - `docs/howto/rl_bucket_experiment.md`
     - 定位：研究入口；回答“某个动作空间 / 桶位实验值不值得继续观察”
-  - `docs/howto/rl_d2_action_closure_template.md`
-    - 定位：研究收口模板；回答“pair-run 对照怎么统一收口”
+  - `docs/howto/rl_d2_action_tuning_stable_explorer.md`
+    - 定位：研究入口；同时回答“D2-action 调优怎么跑”和“pair-run 对照怎么统一收口”
   - 这些文档能帮助做研究，但不能替代本页对正式主线的阅读顺序。
 
 ## 3）固定事实来源（SSOT）

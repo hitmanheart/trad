@@ -10,11 +10,9 @@
 > - `my/` 目录默认按历史归档/研究草稿理解；除 README 明确点名者外，不得默认视为当前正式实施入口。
 > - `my/` 目录阅读规则固定为 `my/MY_DOCS_READING_RULES.md` + `my/MY_DOCS_ARCHIVE_INDEX_20260420.md`；禁止恢复 `my/README.md`，避免与根 `README.md` 混淆。
 > - 若历史文档与 README / 本文件冲突，以 README / 本文件 / 代码事实为准。
-> - 配置层治理与分层口径入口：`docs/architecture/CONFIG_GOVERNANCE.md`。
-> - 配置缓存治理入口：`docs/architecture/CONFIG_CACHE_GOVERNANCE.md`。
-> - 配置层逐文件登记清单：`docs/architecture/CONFIG_INVENTORY.md`。
+> - 配置层治理、缓存治理与逐文件清单入口：`docs/architecture/CONFIG_GOVERNANCE.md`。
 > - 异常处理策略治理入口：`docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`。
-> - Scheduler 渐进委托化治理入口：`docs/architecture/SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md`。
+> - Scheduler 渐进委托化治理与 Phase 1 核心拆分入口：`docs/architecture/SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md`。
 
 ---
 
@@ -1541,7 +1539,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 默认写入 `runtime_data/test/review/cloud_review_payload_last.json`
     - 默认复用 `config/prompts/cloud_review_reasoning_v1.json` 生成提示词契约
     - 不触网、不依赖 API key、不改变任何正式业务语义
-  - 若要启用正式自动云端只读归因（阶段归档见 `docs/architecture/CLOUD_REVIEW_AUTOMATION_ARCHIVE.md`）
+  - 若要启用正式自动云端只读归因（阶段归档见 `docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`）
     - 正式结果固定入口：
       - `runtime_data/review/cloud_review_last.json`
       - `runtime_data/review/cloud_review_history/*.json`
@@ -1598,7 +1596,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 只读建议
     - 云端或 LLM 不可用时不影响主链
     - 不得长成第二套 SSOT（单一事实源，人话：第二套正式事实链）
-  - 正式自动云端归因补充边界（阶段归档见 `docs/architecture/CLOUD_REVIEW_AUTOMATION_ARCHIVE.md`）
+  - 正式自动云端归因补充边界（阶段归档见 `docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`）
     - 允许 scheduler 在认知层产物就绪后自动调用云端 provider
     - 但调用结果只能写入：
       - `cloud_review_last.json`
@@ -2174,7 +2172,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 以下字段或同语义字段禁止进入 trader / RL observation：`market_env_trader_suggestion`、`market_recommended_position_size`、`market_suggested_cap_factor`。
           - `trading_plan_generation_service_market_env.py`、`market_env_trader_weight_calibration_service.py`、`market_env_gating_adapter.py` 当前都不属于 trader RL 正式输入主线；它们只允许继续服务治理/计划/监控/MoE 适配，不得反向成为 RL 输入增强落点。
           - `MarketEnvJudgeService.analyze_sector_heat()` 与 `zservices/market_env/data_adapters.py::SectorHeatAnalyzer` 当前只属于兼容/展示入口，不属于 `sector_env` summary facts 或 RL 14 维正式生成主链；在仍被接口层引用前不得直接删除，但禁止继续扩散新正式消费者。
-          - 若未来新增 `sector summary facts` 字段，必须先更新 `README.md / PROJECT_CONTRACTS.md / docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`，再改训练代码与 Docker 测试；禁止先偷偷加 observation 字段再补文档。
+          - 若未来新增 `sector summary facts` 字段，必须先更新 `README.md / PROJECT_CONTRACTS.md / docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`，再改训练代码与 Docker 测试；禁止先偷偷加 observation 字段再补文档。
           - 若删除历史市场/板块脚本或旧测试，必须同步删除旧引用与旧断言，禁止测试为了兼容旧实现把建议型字段或非主链脚本重新带回 trader / RL 主线。
         - 组合状态固定 `5` 个：`has_position / position_ratio / cash_ratio / max_position_size / position_room_ratio`
         - 训练 manifest 当前还必须同步留痕：`metadata.observation_schema_version / metadata.observation_schema_lifecycle / metadata.observation_schema_history_only / metadata.observation_selector_source / metadata.observation_profile / metadata.observation_profile_effective / metadata.observation_profile_status / metadata.observation_profile_expected_switches / metadata.observation_profile_effective_switches / metadata.observation_contract / metadata.feature_set_id / metadata.observation_builder_id`。人话：以后回看历史训练时，必须能直接知道“这轮模型声明想吃哪套输入的内部版本号、它是不是历史兼容线、兼容 profile 是什么、最后实际又吃了哪套输入”，不能只看到零散开关名。

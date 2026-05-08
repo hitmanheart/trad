@@ -41,7 +41,7 @@
 ## 4）证据入口
 
 - 相关长期主线
-  - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`
+  - `docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`
 - 相关说明
   - `README.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`

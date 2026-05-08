@@ -69,12 +69,12 @@
 ## 4）专项入口
 
 - 云端只读归因
-  - 当前专项归档：`docs/architecture/CLOUD_REVIEW_AUTOMATION_ARCHIVE.md`
+  - 当前专项归档：`docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`
   - 当前边界：只读、可补充解释、不自动改主链
   - 历史 `P3` 相关实现与决策，统一按该归档理解，不再回到本文继续展开待办
 
 - ICIR / 选股质量证据层
-  - 当前专项归档：`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`
+  - 当前专项归档：`docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`
   - 当前边界：解释上游选股质量，不替代 `offline_eval`
 
 - 工具总入口

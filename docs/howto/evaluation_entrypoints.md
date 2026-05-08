@@ -216,7 +216,7 @@
     - 人话：这层回答“能不能上正式线”，不是回答“训练时开心不开心”。
   - **第 4 看：风格/同质化**
     - 文件：`runtime_data/tmp/rl_training_homogeneity_last.json`
-    - 参考 howto：`docs/howto/rl_role_contracts_and_style_divergence.md`
+    - 参考治理入口：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
     - 回答什么：不同 trader 的候选前排、动作分布、风险响应是否越来越像。
     - 人话：如果大家越练越像，就谈不上风格互补，也很难从不同来源赚钱。
   - **第 5 看：候选风格适配影子证据**
@@ -254,7 +254,7 @@
     - 最后才看：`action_diagnostics / risk_response_diagnostics / turnover_cost_ratio`
   - **4 个 trader 有没有跑成一个样？**
     - 先看：`runtime_data/tmp/rl_training_homogeneity_last.json`
-    - 再看：`docs/howto/rl_role_contracts_and_style_divergence.md`
+    - 再看：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
   - **到底是谁在赚钱、谁在吃利润？**
     - 先看：`runtime_data/profit_path_diagnostics_last.json`
     - 若要分清“正式 latest”和“回放 latest”，改看：`runtime_data/profit_path_diagnostics_scene_last/<scene>.json`
@@ -659,7 +659,7 @@
   - `shadow_reset_candidate` 只做观察 challenger，不直接覆盖 incumbent registry，且自 `2026-03-24` 起仅允许通过显式诊断工具触发；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族
   - `stable / trend / opportunistic / explorer` 当前正式默认：只要存在兼容 incumbent，就优先按历史冠军继续训练；若要做 `shadow_reset_candidate`，必须显式使用 `tools/run_rl_shadow_reset_diagnostic.py`
   - 历史专家链加载只用于 shadow 诊断（正式选股 recommendation 不接历史专家链）
-  - 运行 howto：`docs/howto/rl_self_bootstrap_shadow_reset.md`
+  - 运行治理入口：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
 
 ## 5. 如何运行（容器标准命令）
 

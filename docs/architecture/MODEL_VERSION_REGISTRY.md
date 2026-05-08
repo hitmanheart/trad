@@ -178,9 +178,9 @@
   - `index_core_v5`：当前正式 active profile。
 - 详细历史：
   - selector 实验：`docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`
-  - LGBM 主线：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
-  - RL 主线：`docs/architecture/RL_TRADER_MAINLINE_ARCHIVE.md`
-  - market / sector 主线：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`
+  - LGBM 主线：`docs/architecture/LGBM_MAINLINE_ARCHIVE.md`
+  - RL 主线：`docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`
+  - market / sector 主线：`docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`
 
 ## 4）升级同步清单
 
@@ -220,14 +220,14 @@
 - `market_env_training` 变更时至少同步：
   - `README.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`
-  - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`
+  - `docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`
   - `zservices/market_env/training_runtime.py`
   - `zservices/market_env/daily_facts_runtime.py`
   - market env validation 测试。
 - `sector_env_training` 变更时至少同步：
   - `README.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`
-  - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`
+  - `docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`
   - `zservices/market_env/sector_env_training_runtime.py`
   - `zservices/sector/sector_validation_service.py`
   - `tools/diagnostics/build_sector_env_validation.py`

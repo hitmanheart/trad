@@ -1,7 +1,7 @@
 <!--
 文件路径：docs/howto/rl_d2_action_tuning_stable_explorer.md
 文件名：rl_d2_action_tuning_stable_explorer.md
-文件职责：说明 D2-action 在 stable / explorer 上的最小连续动作调优入口、执行顺序与正式验证口径
+文件职责：统一说明 D2-action 在 stable / explorer 上的最小连续动作调优入口、pair-run 收口模板、执行顺序与正式验证口径
 -->
 
 # D2-action stable / explorer 调优入口
@@ -13,6 +13,21 @@
 - 正式对外输出只认 `local_intended_target_position_before_position_sizing + local_urgency_before_rebalance_scheduler`，旧 `trader_intended_target_position / urgency` 只保留在 legacy/unsupported 说明里。
 - 当前定位：这是“人工研究入口”，不是系统自动调优能力，也不是正式默认训练主链的硬门槛。
   - 人话：只有当我们想确认“这一刀 PPO 小调值不值”时，才手工跑它；不跑，不影响主链继续推进。
+
+## 与正式主线的关系（必须记住）
+
+- 本文定位
+  - 这是 D2-action 的统一研究入口，不是正式主线说明书。
+- 当前边界
+  - 它不能替代 `README.md`、`RL_MAINLINE_GUIDE.md`、`PROJECT_CONTRACTS.md`。
+  - 它不能单独作为“该不该继续给 RL 加职责”的证据。
+  - 若研究结论和 `stock_selection_quality / position_sizing_posterior / Team Gate / profit_path_diagnostics` 冲突，优先先查这些正式层级证据。
+- 固定读板顺序
+  - 先看 `stock_selection_quality`
+  - 再看 `position_sizing_posterior`
+  - 再看 Team Gate 与 `profit_path_diagnostics`
+  - 最后才看 `closure_report.md`
+  - 人话：D2 调优报告只是辅助判断，不是项目级真相。
 
 ## 配置
 
@@ -43,6 +58,41 @@
 - 调优组必须复用控制组选股结果，并写入 `compare_baseline_run_id`。
 - 每轮 `formal` 之后都走正式 `plan export -> offline_eval`，只认正式赚钱链路。
 - 若直接执行，优先用配套脚本 `tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`，避免手工漏掉 selection reuse 或正式读板步骤。
+
+## Pair-run 收口模板
+
+- 当前定位
+  - 本节统一吸收原来的 D2 pair-run 收口模板说明。
+  - 模板服务人工研究入口，不是生产主链报告，也不能替代 `offline_eval / promotion_evidence / profit_path_diagnostics`。
+- 产物结构
+  - 批跑目录：`runtime_data/tmp/d2_action_tuning_pair_<tag>/`
+  - 固定收口文件：
+    - `summary.txt`
+    - `state.env`
+    - `pair.log`
+    - `closure_report.md`
+  - 每轮正式读板快照：
+    - `<label>.offline_eval_last.json`
+    - `<label>.promotion_evidence_last.json`
+- 生成方式
+  - 夜间 pair-run 结束后自动生成：
+    - `bash tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`
+  - 手工重生报告：
+    - `python3 tools/write_d2_action_pair_closure_report.py --pair-dir runtime_data/tmp/d2_action_tuning_pair_<tag>`
+- 报告里重点看什么
+  - 训练层：
+    - `net5`
+    - `mdd`
+    - `quality_gate / evidence_gate`
+    - `贴0边占比 / 贴1边占比 / 中间仓位占比`
+  - 正式读板层：
+    - `preferred_horizon`
+    - `total_return`
+    - `max_drawdown`
+    - `win_rate`
+    - `profit_factor`
+    - `fees_total`
+    - `promotion reason`
 
 ## 正式命令
 
@@ -96,3 +146,11 @@
 
 - 只看正式 `offline_eval`、手续费后收益、回撤、`phase25` 动作空间读板，以及 `repeats / q_ok / e_ok / promo`。
 - 如果赚钱没更好、扣费更差，或者 `2` 轮里只有 1 轮碰巧好，就不升默认。
+
+## 使用边界
+
+- 这是开发 / 验证阶段的正式研究入口，不是生产发布报告。
+- 只要还在复盘 D2 pair-run 或沿同一结构做人审研究，本文就继续保留。
+- 禁止把模板里自动生成的事实表，直接包装成“已经可生产赚钱”的结论；最终仍要回到 `offline_eval + execution_diagnostics + promotion_evidence/phase25`。
+- 若后续 D2 pair-run 研究入口被正式删除，本文也应同步收缩或删除对应章节，禁止留下只会误导人的死文档。
+- 若后续字段扩展影响云端复盘或长期记忆，也必须同步检查 `cloud_review / review_case_pack / review_memory / evaluation_entrypoints`，避免研究模板与正式读板继续分叉。

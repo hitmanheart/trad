@@ -1,6 +1,6 @@
 # 文件路径：docs/architecture/SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md
 # 文件名：SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md
-# 文件职责：定义 DataUpdateScheduler 的渐进委托化治理方案，避免把“继承层数多”误判为必须立即推倒重写的架构问题。
+# 文件职责：统一定义 DataUpdateScheduler 的渐进委托化治理方案与 Phase 1 核心拆分清单，避免把“继承层数多”误判为必须立即推倒重写的架构问题。
 
 # Scheduler 渐进委托化治理方案（正式口径）
 
@@ -216,7 +216,50 @@
   - 长跑 / 重 I/O 优先 `scheduler_iofast`
   - 正式调度收件入口仍是 `scheduler`
 
-## 10）本轮治理结论（可直接给未来开发者）
+## 10）Phase 1 核心拆分清单
+
+- 本轮范围（强约束）
+  - 只治理 `zservices/jobs/data_update_scheduler/scheduler_core_mixin.py`
+  - 允许配套新增最小 delegate / service 文件
+  - 不改 `scheduler.py` 类签名
+  - 不改 `DataUpdateScheduler` 对外 import 路径
+  - 不改正式任务类型 `DataUpdateTaskType`
+  - 不改 Docker 正式命令口径
+- 推荐新增的内部 owner
+  - `scheduler_task_state_service.py`
+  - `scheduler_task_registry.py`
+  - `scheduler_workflow_factory.py`
+- 对外契约必须保持不变
+  - `DataUpdateScheduler()`
+  - `create_task(...)`
+  - `cancel_task(...)`
+  - `get_task_status(...)`
+  - `list_tasks(...)`
+  - `_create_daily_workflow(...)`
+  - `_create_training_schedule_tasks(...)`
+  - `_create_weekly_env_training_workflow(...)`
+  - `_create_weekly_lgbm_training_workflow(...)`
+- 建议实施顺序
+  - 子阶段 A：先拆任务状态 owner
+    - `create_task / cancel_task / get_task_status / get_task_snapshot / list_tasks / _task_to_dict / _persist_task_history / clear_task_history`
+  - 子阶段 B：再拆 task registry
+    - `_build_task_handlers`
+  - 子阶段 C：最后拆 workflow factory
+    - `_create_daily_workflow`
+    - `_create_training_schedule_tasks`
+    - `_create_weekly_env_training_workflow`
+    - `_create_weekly_lgbm_training_workflow`
+    - `_trigger_dependent_tasks`
+    - `_is_task_completed`
+- 强兼容约束
+  - 即使引入 `task state service`，也必须继续在 scheduler 实例上暴露：
+    - `task_queues`
+    - `running_tasks`
+    - `completed_tasks`
+    - `pending_workflow_tasks`
+  - 原因：`runner.py`、helper 和现有测试当前都直接消费这些属性。
+
+## 11）本轮治理结论（可直接给未来开发者）
 
 - 当前不建议把“5 个 Mixin + 1 个基类”直接判定为必须推倒重写的问题。
 - 当前最值得做的，不是“先去掉多继承”，而是“先拆掉 `core` 的共享状态和编排复杂度”。
@@ -228,5 +271,3 @@
   - mixin 入口已成为主要回归来源，
   - 或 MRO 已经造成真实线上行为歧义，
   - 否则不建议直接推动纯组合重构。
-- 当前 Phase 1 可执行清单入口：
-  - `docs/architecture/SCHEDULER_PHASE1_CORE_SPLIT_PLAN.md`
