@@ -2465,6 +2465,7 @@ def _build_learning_fields_shadow_artifact(
                 enable_fundamental=bool(enable_fundamental),
                 enable_sector_features=bool(enable_sector_features),
                 enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+                enable_sector_raw_facts=bool(enable_sector_raw_facts),
                 enable_cyq_features=bool(enable_cyq_features),
                 enable_market_env_features=bool(enable_market_env_features),
                 enable_market_env_probe_features=bool(enable_market_env_probe_features),

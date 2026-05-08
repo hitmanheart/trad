@@ -396,6 +396,74 @@ def test_trading_env_feature_contract_uses_v10_2_sector_raw_no_state_profile_whe
     assert forbidden.isdisjoint(set(contract["feature_groups"]["sector"]))
 
 
+def test_learning_fields_shadow_uses_v10_2_sector_raw_profile(monkeypatch, tmp_path) -> None:  # noqa: ANN001
+    from zservices.training import rl_training_runtime as runtime
+
+    contract = runtime._build_runtime_observation_contract(
+        enable_fundamental=False,
+        enable_sector_features=True,
+        enable_sector_weak_moneyflow_features=False,
+        enable_sector_raw_facts=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_raw_facts=True,
+        enable_market_env_raw_breadth=True,
+        enable_stock_behavior_features=True,
+        env_family="seat_portfolio_v1",
+        seat_symbol_count=8,
+        seat_target_position_buckets=[0.0, 0.25, 0.5, 0.75, 1.0],
+    )
+    observed: dict[str, bool] = {}
+
+    def fake_shadow_observation(**kwargs):  # noqa: ANN003
+        observed["enable_sector_raw_facts"] = bool(kwargs.get("enable_sector_raw_facts"))
+        return np.zeros(int(contract["feature_count"]), dtype=np.float32), {}, ["000001.SZ"]
+
+    class DummyModel:
+        def predict(self, obs, deterministic=True):  # noqa: ANN001
+            assert deterministic is True
+            assert np.asarray(obs).shape == (int(contract["feature_count"]),)
+            return np.asarray([0.5], dtype=np.float32), None
+
+    monkeypatch.setattr(runtime, "_build_latest_seat_shadow_observation", fake_shadow_observation)
+
+    out = runtime._build_learning_fields_shadow_artifact(
+        model=DummyModel(),
+        symbol_to_df={"000001.SZ": _make_ohlcv_df()},
+        trader_type="stable",
+        run_id="rl_stable_v10_2_shadow_test",
+        as_of_date="2026-05-07",
+        manifest_path=tmp_path / "manifest.json",
+        out_path=tmp_path / "learning_fields_shadow.json",
+        artifact_id="artifact_v10_2_shadow_test",
+        initial_balance=100000.0,
+        window_size=20,
+        risk_params_override={},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=True,
+        enable_sector_raw_facts=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_probe_features=False,
+        enable_market_env_raw_facts=True,
+        enable_market_env_raw_breadth=True,
+        enable_stock_behavior_features=True,
+        fundamental_analyzer=None,
+        fundamental_config=None,
+        state_standardization_mode="window",
+        ready_for_learned_fields=False,
+        blocked_reasons=["quality_gate_not_passed"],
+        env_family="seat_portfolio_v1",
+        seat_symbol_count=8,
+        action_space_family="continuous_target_position",
+        seat_target_position_buckets=[0.0, 0.25, 0.5, 0.75, 1.0],
+    )
+
+    assert out["status"] == "success"
+    assert observed["enable_sector_raw_facts"] is True
+
+
 def test_trading_env_feature_contract_includes_market12_probe_when_enabled() -> None:
     from strategies.ai_traders.trader_stable import (
         D1_MARKET_ENV_PROBE_FEATURE_NAMES,

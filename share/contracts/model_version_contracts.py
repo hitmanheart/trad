@@ -93,7 +93,7 @@ _RL_OBSERVATION_SCHEMA_LIFECYCLE: dict[str, str] = {
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL: "formal",
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS: "candidate",
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH: "candidate",
-    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW: "candidate",
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW: "formal",
 }
 
 
@@ -306,7 +306,7 @@ def get_rl_observation_version_contract() -> dict[str, Any]:
             "从 2026-03-30 起，RL reward_mode 不再允许未知值静默回退；legacy_sharpe_like 仅允许显式历史对照。",
             "自 2026-04-01 起，RL 正式默认 reward_mode 升级为 log_return_net_fee：在 log_return 基础上显式扣除逐步费率成本；旧 log_return 仅保留为历史兼容可选口径。",
             (
-                "fix-menv-2 起，v10.2 是 raw env facts + raw breadth + sector raw no-state candidate："
+                "fix-menv-2 起，v10.2 是 raw env facts + raw breadth + sector raw no-state formal-ready schema："
                 "保留可追溯板块涨跌/换手/广度/集中度连续事实，"
                 "不读取 sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code。"
             ),

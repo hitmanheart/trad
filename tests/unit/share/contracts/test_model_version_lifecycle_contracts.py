@@ -67,9 +67,9 @@ def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v9_formal() -
     }
     assert get_rl_observation_schema_lifecycle("d1_observation_v10_2_raw_env_sector_facts") == {
         "observation_schema_version": "d1_observation_v10_2_raw_env_sector_facts",
-        "lifecycle": "candidate",
+        "lifecycle": "formal",
         "history_only": False,
-        "is_formal": False,
+        "is_formal": True,
     }
 
 

@@ -265,7 +265,7 @@
 | P5-2 | v10.1 raw breadth observation 候选接入 | 已完成（candidate，不晋级） | 新增 `d1_observation_v10_1_raw_env_facts`，MarketEnv 输入从 v10 的 15 维扩为 20 维（9 维概率核心 + 6 维指数 raw facts + 5 维 market breadth raw facts）；只在显式 schema/profile 请求时启用，生命周期仍为 `candidate`，不得写正式 registry/current/serving |
 | P5-3 | v10.1 raw breadth 最小 smoke | 已完成（candidate 留痕，不晋级） | batch=`4edafd20ecec`，run=`rl_stable_20260508_092550_39132`；manifest 写出 `d1_observation_v10_1_raw_env_facts / candidate / market20 / raw_env_facts_with_breadth`，raw breadth 历史 `ready` 且覆盖 `2024-05-07~2026-05-07` 共 485 个开市日；质量门禁与证据门禁通过，但因 `observation_schema_lifecycle_not_formal` 被阻断晋级，正式 v9 incumbent/serving current 未改变 |
 | P5-4 | sector moneyflow 历史缺口补齐尝试 | 已完成（无法由当前接口补齐） | 2 年窗口 `moneyflow_ind_ths / moneyflow_cnt_ths` 各缺 91 个交易日，集中在 `2024-05-07~2024-09-09`，另有 `2024-11-04 / 2025-01-20`；复用 `backfill_missing_date_snapshots.py` 补缺，Tushare provider 对缺口日返回空结果，行业资金流 `attempted=91/succeeded=0/failed=91`，概念资金流抽样同样失败；近期自动更新正常，现有最早快照为 `20240910`，因此 THS sector moneyflow 不进入 v10.2 前置，除非未来取得可回补数据源 |
-| P5-5 | v10.2 sector raw no-state observation 候选接入 | 进行中 | 新增 `d1_observation_v10_2_raw_env_sector_facts` candidate：复用 v10.1 的 `market20`，但 sector 从 `sector13` 收缩为 `sector7`，只保留 `ths_daily` 可追溯连续事实 `sector_pct_change / sector_turnover_rate / sector_count / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi`；不读取 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code`，也不读取 2 年窗口缺口的 THS moneyflow 字段 |
+| P5-5 | v10.2 sector raw no-state observation 接入 | 已完成（formal-ready，四 trader smoke 可用） | 新增 `d1_observation_v10_2_raw_env_sector_facts`：复用 v10.1 的 `market20`，但 sector 从 `sector13` 收缩为 `sector7`，只保留 `ths_daily` 可追溯连续事实 `sector_pct_change / sector_turnover_rate / sector_count / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi`；不读取 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code`，也不读取 2 年窗口缺口的 THS moneyflow 字段；2026-05-08 四 trader 最小 smoke 成功，stable/trend batch=`1a7aef1f3387`，opportunistic/explorer batch=`86dd3582c2fb`，manifest 写出 `sector7 / market20 / feature_count=565`，`learning_fields_shadow.status=success` 且禁入字段为空；v10.2 lifecycle 已切为 `formal`，长训产物通过质量/证据门禁后允许写正式 registry/current/serving |
 | P5 | 根据训练结果调参 | 待做（先不调参） | v10.1 candidate 已证明“能吃 raw breadth 且不污染正式”，但最低佣金费后仍为负（约 `-0.0024`），不能读作更赚钱；下一步若继续，应先做同口径 v9/v10/v10.1 对照或更长训练，不应马上调参数 |
 
 P4 追加硬护栏（2026-05-07）：
@@ -461,6 +461,11 @@ P5-4 sector moneyflow 缺口根因（2026-05-08）：
   - 先跑 v10.2 短 smoke，确认 `observation_schema_version=d1_observation_v10_2_raw_env_sector_facts`、`feature_set_id` 含 `sector7` 与 `market20`、`metadata.sector_features.coverage` 非空。
   - 再评估训练加速措施：优先使用 `scheduler_iofast`、减少并行 trader、复用高预算脚本 schedule、先 `50000+20000` 可控长训，再决定是否跑超过 24 小时长训。
   - 若 v10.2 覆盖 ready，则后续训练以 v10.2 为新 schema 基线产生正式冠军；v9 只作 rollback，不再作为“必须赚钱打败”的硬对比门禁。
+- 当前 smoke 证据：
+  - 首次 smoke batch=`6504ea41d84c` 失败于 `learning_fields_shadow` 旧维度路径：期望 `565`、实际 `613`。
+  - 已修复 `_build_learning_fields_shadow_artifact -> _build_latest_seat_shadow_observation` 的 `enable_sector_raw_facts` 漏传，并新增单测锁定。
+  - 复跑 stable smoke batch=`1b0fd6f2d51f`、run=`rl_stable_20260508_110941_40086` 成功；随后按 2 并行 × 2 批完成 4 trader 最小 smoke：stable/trend batch=`1a7aef1f3387`，opportunistic/explorer batch=`86dd3582c2fb`。4 个 manifest 均写出 `observation_schema_version=d1_observation_v10_2_raw_env_sector_facts`、`feature_set_id` 含 `sector7` 与 `market20`、`feature_count=565`、`sector_count=7`、`market_count=20`、`learning_fields_shadow.status=success`、禁入状态码和 THS moneyflow 字段均未进入 sector feature group。
+  - 长训前扶正链路确认：若保持 v10.2 为 candidate，即使模型表现好也会被 `observation_schema_lifecycle_not_formal` 阻断；因此已将 v10.2 lifecycle 切为 `formal`，但仍保留质量门禁、证据门禁、registry_write_gate 和 v9 rollback。
 - 停止条件：
   - 如果 v10.2 manifest 没有写出 schema / feature_set_id / feature_groups / sector coverage，停止。
   - 如果 v10.2 sector raw 字段大量为 0/NaN，停止，回退 v10.1 长训。
