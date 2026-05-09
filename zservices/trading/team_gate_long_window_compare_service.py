@@ -254,7 +254,7 @@ def _run_sl_selection(
     """复用正式 SL 选股链生成可回放快照，避免 Team Gate 继续依赖退役 MOE service。"""
     try:
         from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
-        from strategies.stock_selector_moe import create_stock_selector
+        from strategies.stock_selector import create_stock_selector
         from zservices.trading.candidate_generation_service import generate_candidates_by_trader
         from zservices.trading.stock_selection_service import (
             build_stock_selection_request,

@@ -1,6 +1,6 @@
 """
-文件路径：tests/unit/strategies/test_stock_selector_moe_fundamental_filter_contract.py
-文件名：test_stock_selector_moe_fundamental_filter_contract.py
+文件路径：tests/unit/strategies/test_stock_selector_fundamental_filter_contract.py
+文件名：test_stock_selector_fundamental_filter_contract.py
 文件职责：验证 StockSelector 在退役 FundamentalAnalyzer 后，仍能基于本地 daily_basic 输出稳定的基本面筛选结果契约。
 """
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from strategies.stock_selector_moe import StockSelector
+from strategies.stock_selector import StockSelector
 
 
 def _write_daily_basic_snapshot(base: Path, *, as_of_yyyymmdd: str, rows: list[dict[str, object]]) -> None:

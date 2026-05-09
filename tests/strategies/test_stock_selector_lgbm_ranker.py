@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from strategies.stock_selector_moe import create_stock_selector
+from strategies.stock_selector import create_stock_selector
 
 
 class _DummyRanker:

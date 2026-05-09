@@ -55,7 +55,7 @@
 ### 2.2 选股智能体（StockSelector）
 
 - **代表模块**：
-  - `strategies/stock_selector_moe.py::StockSelector`；
+  - `strategies/stock_selector.py::StockSelector`；
 - **主要职责**：
   - 在给定股票池和市场数据的前提下，根据 Trader 类型输出候选股票列表；
   - 当前正式选股主链的基本面输入默认走本地 `daily_basic` 共享口径；

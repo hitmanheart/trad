@@ -367,7 +367,7 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "`scheduler` 也不再写独立 `stock_selection_moe_shadow_history / stock_selection_moe_shadow_snapshot_path` 留痕" in readme
     assert "不再写独立 `stock_selection_moe_shadow_history` / `stock_selection_moe_shadow_snapshot_path` 留痕" in contracts
     assert "正式只走传统规则 / 监督学习 / `LGBMRanker` 选股主链" in readme
-    assert "`strategies/stock_selector_moe.py` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链" in contracts
+    assert "`strategies/stock_selector.py` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链" in contracts
     assert "默认优化状态也写死为：`baseline`" in contracts
     assert "不自动触发、不属于正式 scheduler 默认任务" in contracts
     assert "sac_candidate" not in readme

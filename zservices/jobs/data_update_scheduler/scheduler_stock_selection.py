@@ -1119,7 +1119,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         from datetime import datetime as _dt
 
         from config import get_config_value
-        from strategies.stock_selector_moe import create_stock_selector
+        from strategies.stock_selector import create_stock_selector
         from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
         from zservices.trading.candidate_generation_config_registry import (
             get_candidate_generation_config_registry,

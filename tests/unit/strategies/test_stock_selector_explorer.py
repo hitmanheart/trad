@@ -16,7 +16,7 @@ from typing import Any
 
 import pandas as pd
 
-from strategies.stock_selector_moe import StockSelector
+from strategies.stock_selector import StockSelector
 from zservices.trading.stock_selection_service import (
     build_stock_selection_request,
     run_stock_selection,

@@ -44,9 +44,9 @@ def _load_packages() -> list[_InternalModulesPackage]:
 
     pkgs.append(
         _InternalModulesPackage(
-            module_dir=_p("strategies/stock_selector_moe_modules"),
-            canonical_module="strategies.stock_selector_moe",
-            allowed_canonical_files={_p("strategies/stock_selector_moe.py")},
+            module_dir=_p("strategies/stock_selector_modules"),
+            canonical_module="strategies.stock_selector",
+            allowed_canonical_files={_p("strategies/stock_selector.py")},
         )
     )
     pkgs.append(
@@ -84,7 +84,7 @@ def test_internal_modules_respect_import_boundaries() -> None:
 
     for pkg in pkgs:
         forbidden_prefix = pkg.canonical_module.rsplit(".", 1)[0] + "." + pkg.module_dir.name
-        # e.g. strategies.stock_selector_moe_modules / zui.pages.trading_plan_page_modules
+        # e.g. strategies.stock_selector_modules / zui.pages.trading_plan_page_modules
 
         for p in sorted(pkg.module_dir.rglob("*.py")):
             if p.name == "__init__.py":

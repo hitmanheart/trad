@@ -1,0 +1,80 @@
+"""
+文件路径：strategies/stock_selector_modules/stock_selector_fundamental_filters.py
+文件名：stock_selector_fundamental_filters.py
+文件职责：从 strategies/stock_selector.py 拆分：基本面过滤规则（传统 lane 的硬门禁）。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import pandas as pd
+
+logger = logging.getLogger(__name__)
+
+def _fundamental_filter(
+    self,
+    symbol: str,
+    min_score: float = 60.0,
+    min_rating: str = "C",
+    trace_id: str | None = None,
+) -> dict[str, Any] | None:
+    """综合财务筛选（统一使用本地 daily_basic 结果契约）
+
+    Args:
+        symbol: 股票代码
+        min_score: 最低综合评分（0-100）
+        min_rating: 最低评级（A+/A/B/C/D）
+        trace_id: 追踪ID
+
+    Returns:
+        如果通过筛选，返回综合分析结果；否则返回None
+    """
+    try:
+        as_of_yyyymmdd = self._get_as_of_yyyymmdd()
+
+        daily_basic = self._load_daily_basic_snapshot(as_of_yyyymmdd)
+        has_daily_basic = (daily_basic is not None) and (not daily_basic.empty)
+        if (not has_daily_basic) or (str(symbol) not in daily_basic.index):
+            return None
+
+        row = daily_basic.loc[str(symbol)]
+        if isinstance(row, pd.DataFrame):
+            row = row.iloc[-1]
+        analysis = self._build_fundamental_analysis_from_daily_basic(
+            symbol=str(symbol),
+            row=row,
+        )
+
+        if "error" in analysis:
+            logger.debug(f"[{symbol}] 财务分析失败: {analysis['error']} [trace_id={trace_id}]")
+            return None
+
+        # 获取综合评分和评级
+        comprehensive_score = analysis.get("comprehensive_score", 0)
+        rating = analysis.get("rating", "D")
+
+        # 评级映射
+        rating_map = {"A+": 5, "A": 4, "B": 3, "C": 2, "D": 1}
+        min_rating_value = rating_map.get(min_rating, 2)
+        current_rating_value = rating_map.get(rating, 1)
+
+        # 评分和评级筛选
+        if comprehensive_score >= min_score and current_rating_value >= min_rating_value:
+            logger.debug(
+                f"[{symbol}] 通过财务筛选 - 评分:{comprehensive_score:.1f}, 评级:{rating} "
+                f"[trace_id={trace_id}]"
+            )
+            return analysis
+        else:
+            logger.debug(
+                f"[{symbol}] 未通过财务筛选 - "
+                f"评分:{comprehensive_score:.1f}(要求≥{min_score}), "
+                f"评级:{rating}(要求≥{min_rating}) [trace_id={trace_id}]"
+            )
+            return None
+
+    except Exception as e:
+        logger.error(f"[{symbol}] 财务筛选异常: {e} [trace_id={trace_id}]")
+        return None

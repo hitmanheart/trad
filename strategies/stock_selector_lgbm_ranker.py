@@ -3,7 +3,7 @@
 文件名：stock_selector_lgbm_ranker.py
 文件职责：
 - 提供 LGBMRanker（截面排序）选股的最小封装：模型解析、特征构造、评分排序；
-- 由 strategies/stock_selector_moe.py 作为稳定入口调用（避免新增对外 import surface）。
+- 由 strategies/stock_selector.py 作为稳定入口调用（避免新增对外 import surface）。
 """
 
 from __future__ import annotations

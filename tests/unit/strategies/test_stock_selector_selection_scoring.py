@@ -1,6 +1,6 @@
 """
-文件路径：tests/unit/strategies/test_stock_selector_moe_selection_scoring.py
-文件名：test_stock_selector_moe_selection_scoring.py
+文件路径：tests/unit/strategies/test_stock_selector_selection_scoring.py
+文件名：test_stock_selector_selection_scoring.py
 主要功能/职责：验证 StockSelector 已退出 MoE 选股分支，正式选股固定只走传统 / 监督学习 / LGBMRanker 主链。
 """
 
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from strategies.stock_selector_moe import StockSelector
+from strategies.stock_selector import StockSelector
 
 
 def test_stock_selector_removes_retired_use_moe_config_and_status_surface() -> None:
