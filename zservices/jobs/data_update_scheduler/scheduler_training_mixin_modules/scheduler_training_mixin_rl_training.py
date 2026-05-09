@@ -230,7 +230,7 @@ def _execute_training_schedule_runner_task(self, task: DataUpdateTask, trace_id:
         ]
         if requested_as_of_date:
             command.extend(["--as-of-date", requested_as_of_date])
-        requested_parallel = int(task.metadata.get("max_parallel_traders") or 2)
+        requested_parallel = int(task.metadata.get("max_parallel_traders") or 4)
         command.extend(["--max-parallel-traders", str(max(requested_parallel, 1))])
 
         proc = subprocess.run(command, capture_output=True, text=True, check=False)

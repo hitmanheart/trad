@@ -63,7 +63,7 @@ def test_execute_training_schedule_runner_task_runs_unified_batch(tmp_path, monk
     task = DataUpdateTask(
         task_id="runner_1",
         task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
-        metadata={"as_of_date": "2026-03-22", "max_parallel_traders": 2},
+        metadata={"as_of_date": "2026-03-22", "max_parallel_traders": 4},
     )
 
     ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-1")
@@ -79,7 +79,7 @@ def test_execute_training_schedule_runner_task_runs_unified_batch(tmp_path, monk
         "--as-of-date",
         "2026-03-22",
         "--max-parallel-traders",
-        "2",
+        "4",
     ]
     meta = task.metadata["training_schedule_runner"]
     assert meta["ok"] is True
@@ -155,7 +155,7 @@ def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud
     task = DataUpdateTask(
         task_id="runner_3",
         task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
-        metadata={"as_of_date": "2026-03-29", "max_parallel_traders": 2},
+        metadata={"as_of_date": "2026-03-29", "max_parallel_traders": 4},
     )
 
     ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-3")

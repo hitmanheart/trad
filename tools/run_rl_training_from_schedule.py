@@ -3336,8 +3336,8 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument(
         "--max-parallel-traders",
         type=int,
-        default=2,
-        help="外层批次并行度（正式推荐 2；单 trader 或 child-run 会自动退回 1）",
+        default=4,
+        help="外层批次并行度（正式推荐 4；单 trader 或 child-run 会自动退回 1）",
     )
     ap.add_argument(
         "--new-standard-precheck",

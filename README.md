@@ -936,8 +936,8 @@
     - 奖励回归最新报告：`runtime_data/tmp/rl_reward_regression_last.json`
   - 正式训练入口：
     - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`。
-    - 周期性正式训练入口是 `tools/run_rl_training_from_schedule.py`，以 `config/training_schedule.json` 为准。
-    - 人工高预算训练入口是 `tools/run_rl_high_budget_training.py`，只换预算、pass、并发和续训护栏，不另起训练方法。
+    - 周期性正式训练入口是 `tools/run_rl_training_from_schedule.py`，以 `config/training_schedule.json` 为准；当前默认并发改为 `4 trader`，推荐执行容器是 `scheduler_iofast`。人话：正式 RL 周训默认按 4 个 trader 一起跑，但只建议放在快照读更快、适合长任务的训练容器里。
+    - 人工高预算训练入口是 `tools/run_rl_high_budget_training.py`，只换预算、pass、并发和续训护栏，不另起训练方法；当前默认并发同样改为 `4 trader`，推荐执行容器是 `scheduler_iofast`。人话：高预算长训也默认 4 个 trader 一起跑，不建议随手换到别的容器。
     - `tools/run_rl_shadow_reset_diagnostic.py` 只用于诊断 `shadow_reset_candidate`，不得写正式 incumbent registry，也不得直接替换真钱主线冠军；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族，reset 参数只允许由该诊断工具临时生成。
     - `vector_env_*` 只属于 RL learn 阶段显式实验参数；正式 `config/training_schedule.json` 不再保留这组默认关闭开关，缺省由 runtime 解析为关闭，实验/诊断必须通过临时 schedule 或测试 metadata 显式注入。
   - 当前训练读法：
@@ -965,6 +965,8 @@
     - 边界：默认 `enable_fundamental=false`；如需基本面训练，先补数据与 loader，不在 smoke 里硬开。
   - 训练加速与缓存：
     - 长跑优先使用 `scheduler_iofast`；它主要加速 `/app/trad_data/unified` 快照读取，不代表 `/app/cache / runtime_data / logs` 全部自动变快。
+    - 当前 RL 正式训练与高预算训练的默认并发口径都是 `4 trader`，推荐命令都应显式写成 `docker compose exec -T scheduler_iofast sh -lc "cd /app && <rl command>"`。人话：以后 RL 长任务默认按 4 并发理解，也默认放在 `scheduler_iofast` 跑，避免有人在别的容器里误跑导致资源画像不一致。
+    - 容器边界别混：`scheduler` 继续负责正式下载和日常调度写盘；`scheduler_iofast` 负责 RL 训练这类长任务。人话：不要为了省事把正式下载也挪到 `scheduler_iofast`，也不要把 RL 长训塞回普通 `scheduler`。
     - `RL_TRAINING_PREPARED_CACHE_ROOT` 当前推荐指向 `/tmp/rl_training_prepared`；prepared cache 只缓存 OHLCV 解析/窗口切片等可再生中间物，不缓存模型、不改采样、不改 observation 契约。
     - 缓存 key 必须绑定源文件签名和窗口参数；参数或源文件变化必须失效，禁止偷吃旧数据。
 

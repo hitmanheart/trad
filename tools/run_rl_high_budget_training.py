@@ -1761,7 +1761,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--stage1-timesteps", type=int, default=200000)
     parser.add_argument("--stage2-timesteps", type=int, default=80000)
     parser.add_argument("--eval-episodes", type=int, default=20)
-    parser.add_argument("--max-parallel-traders", type=int, default=2)
+    parser.add_argument("--max-parallel-traders", type=int, default=4)
     parser.add_argument("--sequential-passes", type=int, default=1)
     parser.add_argument("--base-seed", type=int, default=42)
     parser.add_argument("--pass-seed-stride", type=int, default=1000)
