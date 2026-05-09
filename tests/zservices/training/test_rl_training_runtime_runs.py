@@ -91,11 +91,15 @@ def _assert_runtime_timing_contract(meta: dict) -> None:
         "warm_start_total",
         "stage1_learn",
         "stage1_progress_write",
+        "stage1_rollout_collection",
+        "stage1_policy_update_approx",
         "stage2_env_build",
         "stage2_contract_checks",
         "stage2_set_env",
         "stage2_learn",
         "stage2_progress_write",
+        "stage2_rollout_collection",
+        "stage2_policy_update_approx",
         "eval_total",
         "artifact_save",
         "learning_fields_shadow",
@@ -104,6 +108,14 @@ def _assert_runtime_timing_contract(meta: dict) -> None:
         seg = segments.get(key)
         assert isinstance(seg, dict)
         assert float(seg.get("seconds") or 0.0) >= 0.0
+    assert int((segments.get("stage1_rollout_collection") or {}).get("rollout_count") or 0) >= 0
+    assert int((segments.get("stage2_rollout_collection") or {}).get("rollout_count") or 0) >= 0
+    assert str((segments.get("stage1_policy_update_approx") or {}).get("method") or "") == (
+        "learn_total_minus_rollout_minus_progress_write"
+    )
+    assert str((segments.get("stage2_policy_update_approx") or {}).get("method") or "") == (
+        "learn_total_minus_rollout_minus_progress_write"
+    )
 
 
 def _assert_manifest_history_contract(*, history_path: Path, manifest_path: Path) -> None:

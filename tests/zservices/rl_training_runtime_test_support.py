@@ -75,8 +75,12 @@ class _FastFakeAlgo:
             try:
                 callback.num_timesteps = int(self.num_timesteps)
                 callback._on_training_start()
+                if hasattr(callback, "_on_rollout_start"):
+                    callback._on_rollout_start()
                 callback.num_timesteps = int(self.num_timesteps) + int(total_timesteps)
                 callback._on_step()
+                if hasattr(callback, "_on_rollout_end"):
+                    callback._on_rollout_end()
                 callback._on_training_end()
             except Exception:
                 pass

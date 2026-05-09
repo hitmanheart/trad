@@ -72,6 +72,7 @@ from strategies.ai_traders.trader_stable_observation import (
     FUNDAMENTAL_FEATURE_NAMES,
     PORTFOLIO_FEATURE_NAMES,
     build_portfolio_observation_features,
+    build_symbol_market_state_matrix,
     build_symbol_market_observation_view,
     build_symbol_price_date_fast_view,
 )
@@ -2846,6 +2847,8 @@ class _SeatPortfolioEnv(gym.Env):
         self._market_state_cache: dict[tuple[str, int], np.ndarray] = {}
         self._step_price_cache: dict[tuple[int, int, bool], float] = {}
         self._step_date_cache: dict[tuple[int, int, bool], pd.Timestamp | None] = {}
+        self._tradability_snapshot_cache: dict[str, dict[str, Any]] = {}
+        self._step_symbol_views_cache: dict[tuple[int, bool], tuple[float, list[dict[str, Any]]]] = {}
 
         sample_symbol = str(self._symbols[0])
         sample_env = self._get_or_create_symbol_env(sample_symbol)
@@ -3403,11 +3406,37 @@ class _SeatPortfolioEnv(gym.Env):
             return pd.DataFrame()
         offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
         idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
+        bar_date = self._get_step_date(env=env, current_step=int(current_step), for_trade=bool(for_trade))
+        try:
+            open_values = getattr(env, "_seat_cached_open_values", None)
+            high_values = getattr(env, "_seat_cached_high_values", None)
+            low_values = getattr(env, "_seat_cached_low_values", None)
+            close_values = getattr(env, "_seat_cached_close_values", None)
+            volume_values = getattr(env, "_seat_cached_volume_values", None)
+            if (
+                isinstance(open_values, np.ndarray)
+                and isinstance(high_values, np.ndarray)
+                and isinstance(low_values, np.ndarray)
+                and isinstance(close_values, np.ndarray)
+                and isinstance(volume_values, np.ndarray)
+                and int(idx) < int(len(close_values))
+            ):
+                payload = {
+                    "symbol": sym,
+                    "bar_date": pd.Timestamp(bar_date).strftime("%Y%m%d") if bar_date is not None else "",
+                    "open": float(open_values[int(idx)] or 0.0),
+                    "high": float(high_values[int(idx)] or 0.0),
+                    "low": float(low_values[int(idx)] or 0.0),
+                    "close": float(close_values[int(idx)] or 0.0),
+                    "volume": float(volume_values[int(idx)] or 0.0),
+                }
+                return pd.DataFrame([payload]).set_index("symbol")
+        except Exception:
+            pass
         try:
             row = data.iloc[idx]
         except Exception:
             return pd.DataFrame()
-        bar_date = self._get_step_date(env=env, current_step=int(current_step), for_trade=bool(for_trade))
         payload = {
             "symbol": sym,
             "bar_date": pd.Timestamp(bar_date).strftime("%Y%m%d") if bar_date is not None else "",
@@ -3428,29 +3457,19 @@ class _SeatPortfolioEnv(gym.Env):
         current_date: pd.Timestamp | None,
         for_trade: bool,
     ) -> dict[str, Any]:
-        dt = pd.Timestamp(current_date).strftime("%Y%m%d") if current_date is not None else ""
         snapshot = self._build_tradability_market_snapshot(
             symbol=str(symbol),
             current_step=int(current_step),
             for_trade=bool(for_trade),
         )
-        suspended: set[str] | None = None
-        stk_limit: dict[str, dict[str, float]] | None = None
-        if dt:
-            try:
-                suspended = load_suspend_snapshot(dt)
-            except Exception:
-                suspended = None
-            try:
-                stk_limit = load_stk_limit_snapshot(dt)
-            except Exception:
-                stk_limit = None
+        tradability_bundle = self._get_tradability_snapshot_bundle(current_date=current_date)
+        dt = str(tradability_bundle.get("as_of_date") or "")
         result = check_tradability_from_snapshot(
             symbol=str(symbol),
             as_of_date=str(dt),
             market_snapshot=snapshot,
-            suspended=suspended,
-            stk_limit=stk_limit,
+            suspended=tradability_bundle.get("suspended"),
+            stk_limit=tradability_bundle.get("stk_limit"),
             side=str(side),
             price_field="close",
             require_bar_date_match=True,
@@ -3555,11 +3574,35 @@ class _SeatPortfolioEnv(gym.Env):
             return env
         data = getattr(env, "data", None)
         fast_view = build_symbol_price_date_fast_view(data=data)
+        market_state_payload = build_symbol_market_state_matrix(
+            data=data,
+            window_size=int(self._window_size),
+            enable_sector_features=bool(self._enable_sector_features),
+            enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
+            enable_sector_raw_facts=bool(self._enable_sector_raw_facts),
+            enable_cyq_features=bool(self._enable_cyq_features),
+            enable_market_env_features=bool(self._enable_market_env_features),
+            enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
+            enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
+            enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
+            enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
+            state_standardization_mode=str(self._state_standardization_mode),
+        )
+        open_values = fast_view.get("open_values")
+        high_values = fast_view.get("high_values")
+        low_values = fast_view.get("low_values")
         close_values = fast_view.get("close_values")
         date_values = fast_view.get("date_values")
+        volume_values = fast_view.get("volume_values")
         try:
+            env._seat_cached_open_values = open_values
+            env._seat_cached_high_values = high_values
+            env._seat_cached_low_values = low_values
             env._seat_cached_close_values = close_values
             env._seat_cached_date_values = date_values
+            env._seat_cached_volume_values = volume_values
+            env._seat_cached_market_state_matrix = market_state_payload.get("market_state_matrix")
+            env._seat_cached_market_feature_names = market_state_payload.get("feature_names")
             env._seat_fast_views_ready = True
         except Exception:
             pass
@@ -3569,6 +3612,29 @@ class _SeatPortfolioEnv(gym.Env):
         self._market_state_cache.clear()
         self._step_price_cache.clear()
         self._step_date_cache.clear()
+        self._tradability_snapshot_cache.clear()
+        self._step_symbol_views_cache.clear()
+
+    def _get_tradability_snapshot_bundle(self, *, current_date: pd.Timestamp | None) -> dict[str, Any]:
+        dt = pd.Timestamp(current_date).strftime("%Y%m%d") if current_date is not None else ""
+        if not dt:
+            return {"as_of_date": "", "suspended": None, "stk_limit": None}
+        cached = self._tradability_snapshot_cache.get(dt)
+        if cached is not None:
+            return dict(cached)
+        suspended: set[str] | None = None
+        stk_limit: dict[str, dict[str, float]] | None = None
+        try:
+            suspended = load_suspend_snapshot(dt)
+        except Exception:
+            suspended = None
+        try:
+            stk_limit = load_stk_limit_snapshot(dt)
+        except Exception:
+            stk_limit = None
+        payload = {"as_of_date": str(dt), "suspended": suspended, "stk_limit": stk_limit}
+        self._tradability_snapshot_cache[dt] = dict(payload)
+        return dict(payload)
 
     def _select_active_symbols(self, *, seed: int | None = None, options: dict[str, Any] | None = None) -> list[str]:
         options = options if isinstance(options, dict) else {}
@@ -3677,6 +3743,7 @@ class _SeatPortfolioEnv(gym.Env):
                     enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
                     enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
                     state_standardization_mode=str(self._state_standardization_mode),
+                    precomputed_market_state_matrix=getattr(env, "_seat_cached_market_state_matrix", None),
                 )
                 market_state = np.asarray(market_view.get("market_state"), dtype=np.float32)
             except Exception:
@@ -3851,6 +3918,13 @@ class _SeatPortfolioEnv(gym.Env):
         current_step: int,
         for_trade: bool,
     ) -> list[dict[str, Any]]:
+        cache_key = (int(current_step), bool(for_trade))
+        cached = self._step_symbol_views_cache.get(cache_key)
+        live_balance = float(self._balance)
+        if cached is not None:
+            cached_balance, cached_views = cached
+            if abs(float(cached_balance) - live_balance) <= 1e-9:
+                return [dict(view) for view in cached_views]
         total_pv = self._get_total_portfolio_value(current_step=int(current_step), for_trade=bool(for_trade))
         views: list[dict[str, Any]] = []
         for sym in self._active_symbols[: int(self._seat_symbol_count)]:
@@ -3922,6 +3996,10 @@ class _SeatPortfolioEnv(gym.Env):
                     "runtime_risk_meta": dict(runtime_risk_meta),
                 }
             )
+        self._step_symbol_views_cache[cache_key] = (
+            float(live_balance),
+            [dict(view) for view in views],
+        )
         return views
 
     def _build_live_risk_pressure_summary_from_symbol_views(
@@ -8275,6 +8353,9 @@ def run_scheduled_trader_rl_training_job(
                 self._step_counter = 0
                 self._write_count = 0
                 self._write_wall_time_sec = 0.0
+                self._rollout_count = 0
+                self._rollout_wall_time_sec = 0.0
+                self._rollout_started_perf: float | None = None
 
             def _write(self) -> None:
                 write_started = time.perf_counter()
@@ -8323,10 +8404,22 @@ def run_scheduled_trader_rl_training_job(
                     "write_count": int(self._write_count),
                     "write_wall_time_sec": float(max(0.0, self._write_wall_time_sec)),
                     "write_every_steps": 256,
+                    "rollout_count": int(self._rollout_count),
+                    "rollout_wall_time_sec": float(max(0.0, self._rollout_wall_time_sec)),
                 }
 
             def _on_training_start(self) -> None:
                 self._write()
+
+            def _on_rollout_start(self) -> None:
+                self._rollout_started_perf = time.perf_counter()
+
+            def _on_rollout_end(self) -> None:
+                if self._rollout_started_perf is None:
+                    return
+                self._rollout_count += 1
+                self._rollout_wall_time_sec += float(max(0.0, time.perf_counter() - self._rollout_started_perf))
+                self._rollout_started_perf = None
 
             def _on_step(self) -> bool:
                 # Throttle writes to reduce I/O; still human-friendly.
@@ -8360,6 +8453,22 @@ def run_scheduled_trader_rl_training_job(
             float(stage1_progress_timing.get("write_wall_time_sec") or 0.0),
             write_count=int(stage1_progress_timing.get("write_count") or 0),
             write_every_steps=int(stage1_progress_timing.get("write_every_steps") or 256),
+        )
+        stage1_rollout_sec = float(stage1_progress_timing.get("rollout_wall_time_sec") or 0.0)
+        _set_timing_segment(
+            "stage1_rollout_collection",
+            stage1_rollout_sec,
+            rollout_count=int(stage1_progress_timing.get("rollout_count") or 0),
+        )
+        _set_timing_segment(
+            "stage1_policy_update_approx",
+            max(
+                0.0,
+                float(stage1_learn_sec)
+                - float(stage1_progress_timing.get("write_wall_time_sec") or 0.0)
+                - stage1_rollout_sec,
+            ),
+            method="learn_total_minus_rollout_minus_progress_write",
         )
         _record_vector_env_stage(
             "stage1",
@@ -8489,6 +8598,22 @@ def run_scheduled_trader_rl_training_job(
             float(stage2_progress_timing.get("write_wall_time_sec") or 0.0),
             write_count=int(stage2_progress_timing.get("write_count") or 0),
             write_every_steps=int(stage2_progress_timing.get("write_every_steps") or 256),
+        )
+        stage2_rollout_sec = float(stage2_progress_timing.get("rollout_wall_time_sec") or 0.0)
+        _set_timing_segment(
+            "stage2_rollout_collection",
+            stage2_rollout_sec,
+            rollout_count=int(stage2_progress_timing.get("rollout_count") or 0),
+        )
+        _set_timing_segment(
+            "stage2_policy_update_approx",
+            max(
+                0.0,
+                float(stage2_learn_sec)
+                - float(stage2_progress_timing.get("write_wall_time_sec") or 0.0)
+                - stage2_rollout_sec,
+            ),
+            method="learn_total_minus_rollout_minus_progress_write",
         )
         _record_vector_env_stage(
             "stage2",
