@@ -13,6 +13,8 @@ from typing import Any, Callable
 import pandas as pd
 import pytest
 
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+
 
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -306,7 +308,7 @@ def _write_ready_learning_fields_manifest(tmp_path: Path, *, run_id: str, symbol
                 symbol: {
                     "action_name": "hold",
                     "observation_builder_id": "d1_builder",
-                    "observation_schema_version": "d1_observation_v9_sector13",
+                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
                     "feature_set_id": "feature_set_v9",
                 }
             },
@@ -319,7 +321,7 @@ def _write_ready_learning_fields_manifest(tmp_path: Path, *, run_id: str, symbol
             "status": "completed",
             "metadata": {
                 "learned_fields_artifact_path": str(shadow_path.as_posix()),
-                "observation_schema_version": "d1_observation_v9_sector13",
+                "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
                 "feature_set_id": "feature_set_v9",
             },
             "metrics": {

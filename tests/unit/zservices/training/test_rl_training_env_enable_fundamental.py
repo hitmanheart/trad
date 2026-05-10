@@ -169,6 +169,8 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         "lowerband",
         "volume_ma5",
         "volume_ma10",
+        "volume_ratio_10d",
+        "relative_strength_20d",
     )
     assert D1_SECTOR_FEATURE_NAMES == (
         "sector_pct_change",
@@ -225,14 +227,14 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         enable_sector_features=True,
         enable_cyq_features=True,
         enable_market_env_features=True,
-    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_BASE}__tech21__fund0__sector13__cyq4__market14__portfolio5"
+    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_BASE}__tech23__fund0__sector13__cyq4__market14__portfolio5"
     assert build_trading_env_observation_contract(
         enable_sector_features=True,
         enable_cyq_features=True,
         enable_market_env_features=True,
     ) == {
         "schema_version": RL_OBSERVATION_SCHEMA_VERSION_BASE,
-        "feature_set_id": f"{RL_OBSERVATION_SCHEMA_VERSION_BASE}__tech21__fund0__sector13__cyq4__market14__portfolio5",
+        "feature_set_id": f"{RL_OBSERVATION_SCHEMA_VERSION_BASE}__tech23__fund0__sector13__cyq4__market14__portfolio5",
         "feature_names": list(expected_feature_names),
         "feature_count": len(expected_feature_names),
         "feature_groups": {
@@ -245,7 +247,7 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
             "portfolio": list(PORTFOLIO_FEATURE_NAMES),
         },
         "feature_group_counts": {
-            "technical": 21,
+            "technical": 23,
             "fundamental": 0,
             "sector": 13,
             "cyq": 4,
@@ -283,7 +285,7 @@ def test_trading_env_feature_contract_includes_stock_behavior_when_enabled() -> 
         enable_cyq_features=True,
         enable_market_env_features=True,
         enable_stock_behavior_features=True,
-    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector13__cyq4__market14__behavior5__portfolio5"
+    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector13__cyq4__market14__behavior5__portfolio5"
     assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert contract["feature_group_counts"]["stock_behavior"] == len(D1_STOCK_BEHAVIOR_FEATURE_NAMES)
     assert contract["feature_group_counts"]["sector"] == 13
@@ -310,8 +312,8 @@ def test_trading_env_feature_contract_uses_raw_env_facts_profile_when_enabled() 
         enable_market_env_features=True,
         enable_market_env_raw_facts=True,
         enable_stock_behavior_features=True,
-    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS}__tech21__fund0__sector13__cyq4__market15__behavior5__portfolio5"
-    assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector13__cyq4__market16__behavior5__portfolio5"
+    assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert contract["feature_group_counts"]["market_env"] == len(D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
     assert contract["feature_groups"]["market_env"] == list(D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
     assert contract["enable_market_env_raw_facts"] is True
@@ -339,7 +341,7 @@ def test_trading_env_feature_contract_uses_raw_env_facts_breadth_profile_when_en
         enable_stock_behavior_features=True,
     ) == (
         f"{RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH}"
-        "__tech21__fund0__sector13__cyq4__market20__behavior5__portfolio5"
+        "__tech23__fund0__sector13__cyq4__market21__behavior5__portfolio5"
     )
     assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH
     assert contract["feature_group_counts"]["market_env"] == len(D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES)
@@ -376,7 +378,7 @@ def test_trading_env_feature_contract_uses_v10_2_sector_raw_no_state_profile_whe
         enable_stock_behavior_features=True,
     ) == (
         f"{RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW}"
-        "__tech21__fund0__sector7__cyq4__market20__behavior5__portfolio5"
+        "__tech23__fund0__sector7__cyq4__market21__behavior5__portfolio5"
     )
     assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW
     assert contract["feature_group_counts"]["sector"] == len(D1_SECTOR_RAW_FACT_FEATURE_NAMES)
@@ -485,7 +487,7 @@ def test_trading_env_feature_contract_includes_market12_probe_when_enabled() -> 
         enable_market_env_features=True,
         enable_market_env_probe_features=True,
         enable_sector_weak_moneyflow_features=True,
-    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE}__tech21__fund0__sector14__cyq4__market14__marketprobe4__portfolio5"
+    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE}__tech23__fund0__sector14__cyq4__market14__marketprobe4__portfolio5"
     assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE
     assert contract["feature_group_counts"]["market_env_probe"] == len(D1_MARKET_ENV_PROBE_FEATURE_NAMES)
     assert contract["feature_groups"]["market_env_probe"] == list(D1_MARKET_ENV_PROBE_FEATURE_NAMES)
@@ -518,7 +520,7 @@ def test_trading_env_feature_contract_includes_behavior_and_market12_probe_when_
         enable_sector_weak_moneyflow_features=True,
     ) == (
         f"{RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4}"
-        "__tech21__fund0__sector14__cyq4__market14__marketprobe4__behavior5__portfolio5"
+        "__tech23__fund0__sector14__cyq4__market14__marketprobe4__behavior5__portfolio5"
     )
     assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4
     assert contract["feature_group_counts"]["market_env_probe"] == len(D1_MARKET_ENV_PROBE_FEATURE_NAMES)

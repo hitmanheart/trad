@@ -31,7 +31,6 @@ import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +45,6 @@ except Exception as exc:  # pragma: no cover
 
 from stable_baselines3 import A2C, PPO
 from stable_baselines3.common.base_class import BaseAlgorithm
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
 from config.path_manager import get_path_manager
 from share.contracts.cost_assumptions_contract import (
@@ -86,6 +84,47 @@ from zservices.training.rl_training_runtime_market_env import (
     _build_market_env_feature_frame_for_symbol_map,
     _build_market_env_preflight_summary,
     _reconcile_market_env_preflight_effective_state,
+)
+from zservices.training.rl_training_runtime_data import (
+    _append_history,
+    _build_curriculum_window_plan,
+    _build_session_ohlcv_window_loader,
+    _clip_symbol_map_to_recent_window,
+    _compute_symbol_set_overlap_ratio,
+    _count_recent_streak,
+    _filter_history_by_trader,
+    _filter_symbols_for_local_d1_features,
+    _get_rl_training_prepared_cache_dir,
+    _is_rl_training_prepared_cache_on_slow_filesystem,
+    _load_candidate_pool,
+    _load_candidate_snapshot_facts,
+    _load_fixed_symbols_with_data,
+    _load_history_entries,
+    _load_ohlcv_df,
+    _load_ohlcv_df_via_session_cache,
+    _load_selection_symbols_from_artifact,
+    _load_universe_symbols_from_local_daily_dir,
+    _load_universe_symbols_from_stock_pool,
+    _pick_symbols_with_data,
+    _resolve_selection_artifact_path,
+    _resolve_symbol_daily_dir,
+    _resolve_training_selection_pools,
+    _restrict_symbols_to_formal_universe,
+    _write_rl_training_prepared_cache_pickle,
+)
+from zservices.training.rl_training_runtime_env import (
+    _build_learning_env as _env_build_learning_env,
+    _build_training_env as _env_build_training_env,
+    _build_training_env_factory_config as _env_build_training_env_factory_config,
+    _build_training_env_kwargs as _env_build_training_env_kwargs,
+    _normalize_action_ids,
+    _normalize_predicted_action_id,
+    _normalize_predicted_action_id_for_slot,
+    _normalize_predicted_target_position_ratio_for_slot,
+    _normalize_target_position_ratios,
+    _resolve_vector_env_runtime_config,
+    _try_predict_action_probs,
+    _try_predict_action_probs_for_slot,
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
@@ -158,16 +197,7 @@ from zservices.training.serving_model_snapshots import sync_rl_serving_model_sna
 
 logger = logging.getLogger(__name__)
 
-_RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB = {
-    "ohlcv_parsed": 256,
-    "ohlcv_window": 512,
-}
-_RL_TRAINING_PREPARED_CACHE_KEEP_TARGET_RATIO = 0.8
-_RL_TRAINING_PREPARED_CACHE_PRUNE_INTERVAL_SECONDS = 120.0
-_RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT: dict[str, float] = {}
-
-
-_FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP = 0.25
+_FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP = 0.30
 _ALGO_OVERRIDE_ALLOWED_KEYS = (
     "gamma",
     "ent_coef",
@@ -179,8 +209,6 @@ _ALGO_OVERRIDE_ALLOWED_KEYS = (
     "batch_size",
     "clip_range",
 )
-_VECTOR_ENV_ALLOWED_BACKENDS = ("dummy", "subproc")
-_VECTOR_ENV_ALLOWED_MODES = ("disabled", "diagnostic_only", "active")
 _BROAD_HOLDOUT_RATIO = 0.2
 _BROAD_HOLDOUT_STRATEGY = "seeded_ratio_split_v1"
 _FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP = 0.01
@@ -188,6 +216,12 @@ _OPTIMIZATION_LANE_LABELS = {
     "baseline": "基线续训",
     "algo_tune": "算法调优",
     "reward_candidate": "奖励候选",
+}
+
+_EARLY_STOP_ALLOWED_METRICS = {
+    "profitability_mean",
+    "positive_day_rate_mean",
+    "risk_adjusted_return_mean",
 }
 
 
@@ -210,6 +244,19 @@ def _normalize_reward_mode(value: Any) -> str:
     if low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
         return RL_REWARD_MODE_LEGACY
     raise ValueError(f"unsupported_reward_mode:{raw}")
+
+
+def _safe_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return bool(default)
+    if isinstance(value, bool):
+        return value
+    low = str(value).strip().lower()
+    if low in {"1", "true", "yes", "y", "on"}:
+        return True
+    if low in {"0", "false", "no", "n", "off"}:
+        return False
+    return bool(default)
 
 
 def _reward_mode_uses_rate_only_fee_reward(reward_mode: str) -> bool:
@@ -1193,7 +1240,11 @@ def _resolve_incumbent_candidate(
     current = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else None
     if isinstance(current, dict):
         signature = current.get("signature") if isinstance(current.get("signature"), dict) else {}
-        if _signature_matches(signature, required_signature) and str(current.get("artifact_id") or "").strip():
+        if (
+            _signature_matches(signature, required_signature)
+            and str(current.get("artifact_id") or "").strip()
+            and _incumbent_candidate_is_formal_eligible(current)
+        ):
             return dict(current), "registry"
 
     best = find_best_incumbent_model(
@@ -1204,9 +1255,56 @@ def _resolve_incumbent_candidate(
         require_evidence_gate=True,
         compare_score_weights=(compare_cfg.get("weights") if isinstance(compare_cfg.get("weights"), dict) else None),
     )
-    if isinstance(best, dict):
+    if isinstance(best, dict) and _incumbent_candidate_is_formal_eligible(best):
         return dict(best), "fallback_best_eligible"
     return None, "none"
+
+
+def _incumbent_candidate_is_formal_eligible(candidate: dict[str, Any] | None) -> bool:
+    if not isinstance(candidate, dict):
+        return False
+    if not str(candidate.get("artifact_id") or "").strip():
+        return False
+
+    metadata: dict[str, Any] = {}
+    if isinstance(candidate.get("metadata"), dict):
+        metadata = dict(candidate.get("metadata") or {})
+    else:
+        manifest_path = str(candidate.get("manifest_path") or "").strip()
+        if manifest_path:
+            try:
+                manifest = _read_json_dict(Path(manifest_path))
+            except Exception:
+                manifest = None
+            if isinstance(manifest, dict) and isinstance(manifest.get("metadata"), dict):
+                metadata = dict(manifest.get("metadata") or {})
+
+    if not metadata:
+        return True
+
+    if metadata.get("registry_write_enabled") is False:
+        return False
+
+    lifecycle = str(metadata.get("observation_schema_lifecycle") or "").strip().lower()
+    if lifecycle and lifecycle != "formal":
+        return False
+
+    request_purpose = str(metadata.get("request_purpose") or "").strip().lower()
+    if request_purpose in {
+        "same_pool_paired_control",
+        "diagnostic_only",
+        "shadow_reset_candidate_observation_only",
+    }:
+        return False
+
+    if bool(metadata.get("__paired_same_pool_diagnostic__")):
+        return False
+
+    schedule_meta = metadata.get("__schedule_meta__") if isinstance(metadata.get("__schedule_meta__"), dict) else {}
+    if isinstance(schedule_meta, dict) and bool(schedule_meta.get("diagnostic_only")):
+        return False
+
+    return True
 
 
 def _resolve_forced_continue_candidate(
@@ -1326,416 +1424,8 @@ def _should_replace_bootstrap_incumbent(
     return float(challenger_compare_score) >= float(existing_score)
 
 
-def _get_rl_training_prepared_cache_dir(kind: str) -> Path:
-    override_root = str(os.getenv("RL_TRAINING_PREPARED_CACHE_ROOT", "") or "").strip()
-    root = Path(override_root) if override_root else get_path_manager().get_cache_dir("rl_training_prepared")
-    out = root / str(kind or "default").strip().replace("\\", "/").strip("/")
-    out.mkdir(parents=True, exist_ok=True)
-    return out
-
-
-def _detect_filesystem_type_for_path(path: Path) -> str:
-    target = path.resolve()
-    mounts: list[tuple[Path, str]] = []
-    try:
-        with open("/proc/mounts", encoding="utf-8") as fh:
-            for raw in fh:
-                parts = raw.strip().split()
-                if len(parts) < 3:
-                    continue
-                mount_point = Path(parts[1])
-                fs_type = str(parts[2] or "").strip().lower()
-                mounts.append((mount_point, fs_type))
-    except Exception:
-        return ""
-    best = ""
-    best_len = -1
-    target_s = str(target)
-    for mount_point, fs_type in mounts:
-        mount_s = str(mount_point)
-        if target_s == mount_s or target_s.startswith(mount_s.rstrip("/") + "/"):
-            if len(mount_s) > best_len:
-                best = fs_type
-                best_len = len(mount_s)
-    return best
-
-
-def _is_rl_training_prepared_cache_on_slow_filesystem() -> tuple[bool, str]:
-    cache_dir = _get_rl_training_prepared_cache_dir("ohlcv_parsed")
-    fs_type = _detect_filesystem_type_for_path(cache_dir)
-    return bool(fs_type in {"9p", "drvfs"}), fs_type
-
-
-def _get_rl_training_prepared_cache_max_size_mb(kind: str) -> int:
-    try:
-        out = int(_RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB.get(str(kind or "").strip(), 256))
-    except Exception:
-        out = 256
-    return max(out, 1)
-
-
-def _prune_rl_training_prepared_cache_dir(
-    kind: str,
-    *,
-    keep_target_ratio: float = _RL_TRAINING_PREPARED_CACHE_KEEP_TARGET_RATIO,
-) -> dict[str, int]:
-    cache_dir = _get_rl_training_prepared_cache_dir(kind)
-    max_bytes = int(_get_rl_training_prepared_cache_max_size_mb(kind) * 1024 * 1024)
-    try:
-        keep_ratio = float(keep_target_ratio)
-    except Exception:
-        keep_ratio = _RL_TRAINING_PREPARED_CACHE_KEEP_TARGET_RATIO
-    keep_ratio = min(max(keep_ratio, 0.1), 1.0)
-    target_bytes = max(int(max_bytes * keep_ratio), 1)
-
-    entries: list[tuple[Path, int, float]] = []
-    total_bytes = 0
-    for path in cache_dir.glob("*.pkl"):
-        try:
-            if not path.is_file():
-                continue
-            stat = path.stat()
-            size = int(getattr(stat, "st_size", 0) or 0)
-            mtime = float(getattr(stat, "st_mtime", 0) or 0)
-        except Exception:
-            continue
-        entries.append((path, size, mtime))
-        total_bytes += size
-
-    if total_bytes <= max_bytes or len(entries) <= 1:
-        return {
-            "removed_files": 0,
-            "removed_bytes": 0,
-            "remaining_files": len(entries),
-            "remaining_bytes": total_bytes,
-        }
-
-    removed_files = 0
-    removed_bytes = 0
-    for path, size, _mtime in sorted(entries, key=lambda item: item[2]):
-        if total_bytes <= target_bytes:
-            break
-        if len(entries) - removed_files <= 1:
-            break
-        try:
-            path.unlink(missing_ok=True)
-            total_bytes -= size
-            removed_bytes += size
-            removed_files += 1
-        except Exception:
-            continue
-
-    if removed_files > 0:
-        logger.info(
-            "Pruned rl_training_prepared cache: kind=%s removed_files=%s removed_mb=%.2f remaining_mb=%.2f",
-            kind,
-            removed_files,
-            float(removed_bytes) / (1024 * 1024),
-            float(total_bytes) / (1024 * 1024),
-        )
-
-    return {
-        "removed_files": removed_files,
-        "removed_bytes": removed_bytes,
-        "remaining_files": max(len(entries) - removed_files, 0),
-        "remaining_bytes": max(total_bytes, 0),
-    }
-
-
-def _write_rl_training_prepared_cache_pickle(
-    *,
-    cache_path: Path,
-    payload: pd.DataFrame,
-    kind: str,
-) -> None:
-    tmp_path = cache_path.with_suffix(".tmp")
-    payload.to_pickle(tmp_path)
-    tmp_path.replace(cache_path)
-    now = time.monotonic()
-    last_prune_at = float(_RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT.get(str(kind), 0.0) or 0.0)
-    if now - last_prune_at >= float(_RL_TRAINING_PREPARED_CACHE_PRUNE_INTERVAL_SECONDS):
-        _prune_rl_training_prepared_cache_dir(kind)
-        _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT[str(kind)] = now
-
-
-def _build_source_file_signature(path: Path) -> str | None:
-    try:
-        st = path.stat()
-    except Exception:
-        return None
-    payload = {
-        "path": str(path.resolve()),
-        "size": int(getattr(st, "st_size", 0) or 0),
-        "mtime_ns": int(getattr(st, "st_mtime_ns", 0) or 0),
-    }
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True)
-
-
-def _build_ohlcv_parsed_cache_path(source_path: Path) -> Path | None:
-    sig = _build_source_file_signature(source_path)
-    if not sig:
-        return None
-    key = hashlib.md5(sig.encode("utf-8")).hexdigest()
-    return _get_rl_training_prepared_cache_dir("ohlcv_parsed") / f"{key}.pkl"
-
-
-def _build_ohlcv_window_cache_path(
-    *,
-    source_path: Path,
-    window_days: int,
-    as_of_date: str | None,
-    min_rows_required: int,
-) -> Path | None:
-    sig = _build_source_file_signature(source_path)
-    if not sig:
-        return None
-    payload = {
-        "source_sig": str(sig),
-        "window_days": int(window_days),
-        "as_of_date": str(as_of_date or ""),
-        "min_rows_required": int(min_rows_required),
-    }
-    key = hashlib.md5(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-    return _get_rl_training_prepared_cache_dir("ohlcv_window") / f"{key}.pkl"
-
-
-def _build_ohlcv_session_cache_key(
-    *,
-    data_root: Path,
-    symbol: str,
-    window_days: int,
-    as_of_date: str | None,
-    min_rows_required: int,
-) -> tuple[str, str, int, str, int]:
-    return (
-        str(data_root.resolve()) if data_root.exists() else str(data_root),
-        str(symbol or "").strip(),
-        int(window_days),
-        str(as_of_date or ""),
-        int(min_rows_required),
-    )
-
-
-def _normalize_symbol_daily_frame(df: pd.DataFrame) -> pd.DataFrame | None:
-    if not isinstance(df, pd.DataFrame) or df.empty:
-        return None
-    out = df.copy()
-    if "date" not in out.columns and "trade_date" in out.columns:
-        out = out.rename(columns={"trade_date": "date"})
-    if "volume" not in out.columns and "vol" in out.columns:
-        out = out.rename(columns={"vol": "volume"})
-    if "date" not in out.columns:
-        return None
-    out["date"] = pd.to_datetime(out["date"], errors="coerce")
-    out = out.dropna(subset=["date"])
-    if out.empty:
-        return None
-    out = out.sort_values("date").reset_index(drop=True)
-    return out
-
-
-def _load_or_parse_symbol_daily_df(path: Path) -> pd.DataFrame | None:
-    cache_path = _build_ohlcv_parsed_cache_path(path)
-    if cache_path is not None and cache_path.exists():
-        try:
-            cached = pd.read_pickle(cache_path)
-            cached = _normalize_symbol_daily_frame(cached)
-            if isinstance(cached, pd.DataFrame) and not cached.empty:
-                return cached
-        except Exception:
-            pass
-
-    try:
-        raw = pd.read_csv(path)
-    except Exception:
-        return None
-    parsed = _normalize_symbol_daily_frame(raw)
-    if parsed is None or parsed.empty:
-        return None
-
-    if cache_path is not None:
-        try:
-            _write_rl_training_prepared_cache_pickle(
-                cache_path=cache_path,
-                payload=parsed,
-                kind="ohlcv_parsed",
-            )
-        except Exception:
-            pass
-    return parsed
-
-
-def _normalize_window_ready_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame | None:
-    if not isinstance(df, pd.DataFrame) or df.empty:
-        return None
-    out = df.copy()
-    if not isinstance(out.index, pd.DatetimeIndex):
-        try:
-            out.index = pd.to_datetime(out.index, errors="coerce")
-        except Exception:
-            return None
-    out = out[~out.index.isna()].sort_index()
-    if out.empty:
-        return None
-    for col in ("open", "high", "low", "close", "volume"):
-        if col not in out.columns:
-            return None
-    return out
-
-
 _ACTION_STR_TO_ID = {"hold": 0, "buy": 1, "sell": 2}
 _A_SHARE_BUY_LOT_SIZE = 100
-def _append_history(*, history_path: Path, entry: dict[str, Any], max_keep: int = 200) -> None:
-    history: list[dict[str, Any]] = []
-    if history_path.exists():
-        try:
-            obj = json.loads(history_path.read_text(encoding="utf-8"))
-            if isinstance(obj, list):
-                history = [x for x in obj if isinstance(x, dict)]
-        except Exception:
-            history = []
-    # Migration cleanup:
-    # - Older code/tests may have written "scheduled" placeholders without `trainer`.
-    #   They are not replayable and confuse UI, so drop them on the next real append.
-    history = [
-        x
-        for x in history
-        if str(x.get("trainer") or "").strip() or str(x.get("run_id") or "").strip()
-    ]
-    history.append(entry)
-    if len(history) > int(max_keep):
-        history = history[-int(max_keep) :]
-    history_path.parent.mkdir(parents=True, exist_ok=True)
-    history_path.write_text(json.dumps(history, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def _load_history_entries(history_path: Path) -> list[dict[str, Any]]:
-    if not history_path.exists():
-        return []
-    try:
-        obj = json.loads(history_path.read_text(encoding="utf-8"))
-    except Exception:
-        return []
-    if not isinstance(obj, list):
-        return []
-    return [x for x in obj if isinstance(x, dict)]
-
-
-def _filter_history_by_trader(history: list[dict[str, Any]], trader_type: str) -> list[dict[str, Any]]:
-    tt = str(trader_type or "").strip().lower()
-    out: list[dict[str, Any]] = []
-    for row in history:
-        row_tt = str(row.get("trader_type") or ((row.get("metadata") or {}).get("trader_type") if isinstance(row.get("metadata"), dict) else "") or "").strip().lower()
-        if row_tt == tt:
-            out.append(dict(row))
-    return out
-
-
-def _load_selection_symbols_from_artifact(path: str | Path | None, *, key: str = "fine_symbols") -> list[str]:
-    payload = _read_json_dict(Path(path) if path is not None else Path(""))
-    if not isinstance(payload, dict):
-        return []
-    raw = payload.get(str(key))
-    if not isinstance(raw, list):
-        return []
-    out: list[str] = []
-    for value in raw:
-        sym = str(value or "").strip()
-        if sym:
-            out.append(sym)
-    return out
-
-
-def _compute_symbol_set_overlap_ratio(left: list[str], right: list[str]) -> float | None:
-    lset = {str(x).strip() for x in left if str(x).strip()}
-    rset = {str(x).strip() for x in right if str(x).strip()}
-    if not lset or not rset:
-        return None
-    union = lset | rset
-    if not union:
-        return None
-    return float(len(lset & rset)) / float(len(union))
-
-
-def _count_recent_streak(
-    history: list[dict[str, Any]],
-    *,
-    predicate: Any,
-) -> int:
-    streak = 0
-    for row in reversed(history):
-        try:
-            matched = bool(predicate(row))
-        except Exception:
-            matched = False
-        if not matched:
-            break
-        streak += 1
-    return int(streak)
-
-
-def _build_curriculum_window_plan(
-    *,
-    meta: dict[str, Any],
-    window_days: int,
-    min_rows_required: int,
-) -> dict[str, Any]:
-    total_window = max(int(min_rows_required), int(window_days))
-    recent_default = min(int(total_window), 365)
-    current_default = min(int(total_window), 120)
-    recent_days = max(int(min_rows_required), min(int(total_window), _safe_int(meta.get("recent_adaptation_window_days"), recent_default)))
-    current_days = max(int(min_rows_required), min(int(recent_days), _safe_int(meta.get("current_market_window_days"), current_default)))
-    return {
-        "schema_version": 1,
-        "long_cycle_window_days": int(total_window),
-        "recent_adaptation_window_days": int(recent_days),
-        "current_market_window_days": int(current_days),
-        "notes": "broad uses long-cycle base window; stage2 fine uses recent adaptation window; eval uses current market window",
-    }
-
-
-def _clip_df_to_recent_window(
-    df: pd.DataFrame,
-    *,
-    keep_days: int,
-    min_rows_required: int,
-) -> pd.DataFrame:
-    if not isinstance(df, pd.DataFrame) or df.empty:
-        return df
-    if int(keep_days) <= 0 or len(df) <= int(keep_days):
-        return df
-    clipped = df.iloc[-int(keep_days) :].copy()
-    if len(clipped) < int(min_rows_required):
-        return df
-    return clipped
-
-
-def _clip_symbol_map_to_recent_window(
-    symbol_to_df: dict[str, pd.DataFrame],
-    *,
-    keep_days: int,
-    min_rows_required: int,
-) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
-    out: dict[str, pd.DataFrame] = {}
-    total_before = 0
-    total_after = 0
-    shortened = 0
-    for sym, df in (symbol_to_df or {}).items():
-        if not isinstance(df, pd.DataFrame):
-            continue
-        total_before += int(len(df))
-        clipped = _clip_df_to_recent_window(df, keep_days=int(keep_days), min_rows_required=int(min_rows_required))
-        total_after += int(len(clipped))
-        if len(clipped) < len(df):
-            shortened += 1
-        out[str(sym)] = clipped
-    return out, {
-        "symbols": int(len(out)),
-        "rows_before": int(total_before),
-        "rows_after": int(total_after),
-        "shortened_symbol_count": int(shortened),
-        "keep_days": int(keep_days),
-    }
 
 
 def _resolve_shadow_reset_policy(
@@ -1828,500 +1518,6 @@ def _resolve_shadow_reset_policy(
         "incumbent_fine_symbol_count": int(len({str(x).strip() for x in incumbent_fine_symbols if str(x).strip()})),
         "reasons": list(reasons),
     }
-
-
-def _load_candidate_pool(
-    *,
-    runtime_dir: Path,
-    trader_type: str,
-    explicit_path: str | Path | None = None,
-) -> list[str]:
-    path = Path(explicit_path) if explicit_path is not None else (runtime_dir / "candidate_symbols_by_trader.json")
-    payload = _read_json_dict(path) or {}
-    by_trader = payload.get("candidate_symbols_by_trader") if isinstance(payload, dict) else None
-    if not isinstance(by_trader, dict):
-        return []
-    raw_syms = by_trader.get(trader_type)
-    if not isinstance(raw_syms, list):
-        return []
-    out: list[str] = []
-    for s in raw_syms:
-        sym = str(s).strip()
-        if sym:
-            out.append(sym)
-    seen: set[str] = set()
-    uniq: list[str] = []
-    for s in out:
-        if s in seen:
-            continue
-        seen.add(s)
-        uniq.append(s)
-    return uniq
-
-
-def _load_candidate_snapshot_facts(
-    *,
-    runtime_dir: Path,
-    explicit_path: str | Path | None = None,
-) -> dict[str, Any]:
-    path = Path(explicit_path) if explicit_path is not None else (runtime_dir / "candidate_symbols_by_trader.json")
-    payload = _read_json_dict(path) or {}
-    request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    by_trader = (
-        payload.get("candidate_symbols_by_trader")
-        if isinstance(payload.get("candidate_symbols_by_trader"), dict)
-        else {}
-    )
-    per_trader_diag = (
-        diagnostics.get("per_trader") if isinstance(diagnostics.get("per_trader"), dict) else {}
-    )
-
-    candidate_generation_version_id = safe_str(payload.get("candidate_generation_version_id"))
-    if not candidate_generation_version_id:
-        candidate_generation_version_id = safe_str(
-            (diagnostics.get("config") or {}).get("config_version_id") if isinstance(diagnostics, dict) else ""
-        )
-    if not candidate_generation_version_id and isinstance(per_trader_diag, dict):
-        versions: set[str] = set()
-        for trader_diag in per_trader_diag.values():
-            if not isinstance(trader_diag, dict):
-                continue
-            effective = (
-                trader_diag.get("effective_config")
-                if isinstance(trader_diag.get("effective_config"), dict)
-                else {}
-            )
-            version = safe_str(effective.get("config_version_id"))
-            if version:
-                versions.add(version)
-        if len(versions) == 1:
-            candidate_generation_version_id = next(iter(versions))
-
-    trader_counts: dict[str, int] = {}
-    for trader, symbols in by_trader.items():
-        if isinstance(symbols, list):
-            trader_counts[str(trader)] = int(
-                len([str(symbol).strip() for symbol in symbols if str(symbol).strip()])
-            )
-
-    path_name = str(path.name)
-    history_suffix = ""
-    marker = "_candidate_symbols_by_trader__"
-    direct_marker = "candidate_symbols_by_trader__"
-    if marker in path_name:
-        history_suffix = path_name.split(marker, 1)[1].rsplit(".json", 1)[0]
-    elif path_name.startswith(direct_marker):
-        history_suffix = path_name[len(direct_marker) :].rsplit(".json", 1)[0]
-    is_partial = bool(history_suffix.startswith("partial_"))
-
-    return {
-        "candidate_snapshot_path": str(path.as_posix()),
-        "candidate_snapshot_name": str(path.name),
-        "candidate_snapshot_as_of_date": safe_str(request.get("as_of_date")),
-        "candidate_snapshot_requested_traders": list(request.get("trader_types") or [])
-        if isinstance(request.get("trader_types"), list)
-        else [],
-        "candidate_snapshot_trader_counts": trader_counts,
-        "candidate_generation_version_id": candidate_generation_version_id,
-        "candidate_snapshot_history_suffix": history_suffix,
-        "candidate_snapshot_is_partial": bool(is_partial),
-    }
-
-
-def _load_universe_symbols_from_stock_pool() -> list[str]:
-    # Reuse existing Universe generation to avoid brainsplit.
-    try:
-        from trad_data.stock_pool_factory import StockPoolManagerFactory
-
-        factory = StockPoolManagerFactory.get_instance()
-        spm = factory.get_stock_pool_manager(config_manager=None)
-        if not spm.is_initialized:
-            spm.initialize()
-        df = spm.get_stock_pool()
-        if df is None or getattr(df, "empty", True):
-            return []
-        if "symbol" in df.columns:
-            syms = df["symbol"].astype(str).tolist()
-        else:
-            syms = [str(s) for s in list(df.index)]
-        out = [s.strip() for s in syms if isinstance(s, str) and s.strip()]
-        seen: set[str] = set()
-        uniq: list[str] = []
-        for s in out:
-            if s in seen:
-                continue
-            seen.add(s)
-            uniq.append(s)
-        return uniq
-    except Exception:
-        return []
-
-
-def _restrict_symbols_to_formal_universe(
-    *,
-    symbols: list[str],
-    allowed_symbols: list[str],
-    label: str,
-) -> tuple[list[str], dict[str, Any]]:
-    ordered: list[str] = []
-    seen: set[str] = set()
-    for item in symbols or []:
-        sym = str(item or "").strip()
-        if not sym or sym in seen:
-            continue
-        seen.add(sym)
-        ordered.append(sym)
-
-    allowed_set = {str(s).strip() for s in allowed_symbols or [] if str(s).strip()}
-    kept = [sym for sym in ordered if sym in allowed_set] if allowed_set else list(ordered)
-    removed = [sym for sym in ordered if sym not in set(kept)]
-    diag: dict[str, Any] = {
-        "label": str(label),
-        "input_count": int(len(ordered)),
-        "allowed_count": int(len(allowed_set)),
-        "output_count": int(len(kept)),
-        "removed_count": int(len(removed)),
-        "removed_sample": list(removed[:10]),
-    }
-    return kept, diag
-
-
-def _load_universe_symbols_from_local_daily_dir(*, data_root: Path) -> list[str]:
-    """Fallback: derive universe from locally available per-symbol OHLCV files (local SSOT).
-
-    Supported filename suffixes (facts-only):
-    - {SYMBOL}_stock_daily.csv  (canonical in this repo: raw/stock/stock_daily/symbol/)
-    - {SYMBOL}_daily.csv        (legacy compatibility)
-    """
-    if not data_root.exists():
-        return []
-    symbols: list[str] = []
-    for p in sorted(data_root.glob("*.csv")):
-        name = p.name
-        sym: str | None = None
-        if name.endswith("_stock_daily.csv"):
-            sym = name[: -len("_stock_daily.csv")].strip()
-        elif name.endswith("_daily.csv"):
-            sym = name[: -len("_daily.csv")].strip()
-        if sym:
-            symbols.append(sym)
-    # de-dup
-    seen: set[str] = set()
-    uniq: list[str] = []
-    for s in symbols:
-        if s in seen:
-            continue
-        seen.add(s)
-        uniq.append(s)
-    return uniq
-
-
-def _filter_symbols_for_local_d1_features(
-    *,
-    symbols: list[str],
-    raw_root: Path,
-    enable_cyq_features: bool,
-    label: str,
-) -> tuple[list[str], dict[str, Any]]:
-    ordered: list[str] = []
-    seen: set[str] = set()
-    for item in symbols or []:
-        sym = str(item or "").strip()
-        if not sym or sym in seen:
-            continue
-        seen.add(sym)
-        ordered.append(sym)
-
-    diag: dict[str, Any] = {
-        "label": str(label),
-        "input_count": int(len(ordered)),
-        "output_count": int(len(ordered)),
-        "removed_count": 0,
-        "removed_missing_cyq_count": 0,
-        "removed_missing_cyq_sample": [],
-    }
-    if not ordered or not bool(enable_cyq_features):
-        return ordered, diag
-
-    cyq_dir = raw_root / "stock" / "cyq_perf" / "symbol"
-    ready: list[str] = []
-    missing_cyq: list[str] = []
-    for sym in ordered:
-        if (cyq_dir / f"{sym}_cyq_perf.csv").exists():
-            ready.append(sym)
-        else:
-            missing_cyq.append(sym)
-
-    diag["output_count"] = int(len(ready))
-    diag["removed_count"] = int(len(missing_cyq))
-    diag["removed_missing_cyq_count"] = int(len(missing_cyq))
-    diag["removed_missing_cyq_sample"] = list(missing_cyq[:10])
-    return ready, diag
-
-
-def _resolve_symbol_daily_dir(*, raw_or_symbol_dir: Path) -> Path:
-    """Resolve to the directory that contains per-symbol daily CSV files.
-
-    Why:
-    - Autogen/backtest uses PathManager raw root with canonical:
-        raw/stock/stock_daily/symbol/{SYMBOL}_stock_daily.csv
-    - Some callers may pass the raw root or a legacy daily dir; we normalize here.
-    """
-    p = raw_or_symbol_dir if isinstance(raw_or_symbol_dir, Path) else Path(str(raw_or_symbol_dir))
-    if not p.exists():
-        return p
-
-    # If it already looks like a symbol dir (has per-symbol files), keep it.
-    if any(p.glob("*_stock_daily.csv")) or any(p.glob("*_daily.csv")):
-        return p
-
-    # If it's a raw root, look for canonical symbol dir beneath it.
-    cand = p / "stock" / "stock_daily" / "symbol"
-    if cand.exists():
-        return cand
-
-    # Legacy fallback: raw/stock/daily (per-symbol {SYMBOL}_daily.csv)
-    legacy = p / "stock" / "daily"
-    if legacy.exists():
-        return legacy
-
-    return p
-
-
-def _deterministic_sample_symbols(*, symbols: list[str], seed: int, max_count: int) -> list[str]:
-    if max_count <= 0:
-        return []
-    if len(symbols) <= max_count:
-        return list(symbols)
-    rng = np.random.default_rng(int(seed))
-    idx = rng.choice(len(symbols), size=int(max_count), replace=False)
-    picked = [symbols[int(i)] for i in idx]
-    return sorted(set(picked))
-
-
-def _load_ohlcv_df(
-    *,
-    data_root: Path,
-    symbol: str,
-    window_days: int,
-    as_of_date: str | None,
-    min_rows_required: int,
-) -> pd.DataFrame | None:
-    path = data_root / f"{symbol}_stock_daily.csv"
-    if not path.exists():
-        path = data_root / f"{symbol}_daily.csv"
-        if not path.exists():
-            return None
-    window_cache_path = _build_ohlcv_window_cache_path(
-        source_path=path,
-        window_days=window_days,
-        as_of_date=as_of_date,
-        min_rows_required=min_rows_required,
-    )
-    if window_cache_path is not None and window_cache_path.exists():
-        try:
-            cached = pd.read_pickle(window_cache_path)
-            cached = _normalize_window_ready_ohlcv_df(cached)
-            if isinstance(cached, pd.DataFrame) and not cached.empty:
-                return cached
-        except Exception:
-            pass
-    df = _load_or_parse_symbol_daily_df(path)
-    if df is None or df.empty:
-        return None
-    if as_of_date is not None:
-        try:
-            aod = pd.to_datetime(as_of_date)
-            df = df[df["date"] <= aod]
-        except Exception:
-            pass
-    if df.empty:
-        return None
-    # 默认按“日历天数”切片；若结果不足以支撑训练（指标 warmup/window_size），则自动扩窗到至少 min_rows_required 行，
-    # 并由上游把 requested window_days / 实际行数写入 manifest（避免 silently 失败）。
-    end = df["date"].max()
-    start = end - pd.Timedelta(days=int(window_days))
-    df_slice = df[df["date"] >= start].copy()
-    if df_slice.empty:
-        return None
-    if len(df_slice) < int(min_rows_required) and len(df) >= int(min_rows_required):
-        df_slice = df.tail(int(min_rows_required)).copy()
-    df = df_slice
-    df = df.set_index("date", drop=True)
-    for col in ("open", "high", "low", "close", "volume"):
-        if col not in df.columns:
-            return None
-    if window_cache_path is not None:
-        try:
-            _write_rl_training_prepared_cache_pickle(
-                cache_path=window_cache_path,
-                payload=df,
-                kind="ohlcv_window",
-            )
-        except Exception:
-            pass
-    return df
-
-
-def _load_ohlcv_df_via_session_cache(
-    *,
-    session_cache: dict[tuple[str, str, int, str, int], pd.DataFrame | None],
-    data_root: Path,
-    symbol: str,
-    window_days: int,
-    as_of_date: str | None,
-    min_rows_required: int,
-) -> pd.DataFrame | None:
-    key = _build_ohlcv_session_cache_key(
-        data_root=data_root,
-        symbol=str(symbol),
-        window_days=int(window_days),
-        as_of_date=as_of_date,
-        min_rows_required=int(min_rows_required),
-    )
-    if key in session_cache:
-        cached = session_cache.get(key)
-        return None if cached is None else cached.copy()
-
-    loaded = _load_ohlcv_df(
-        data_root=data_root,
-        symbol=str(symbol),
-        window_days=int(window_days),
-        as_of_date=as_of_date,
-        min_rows_required=int(min_rows_required),
-    )
-    session_cache[key] = None if loaded is None else loaded.copy()
-    return None if loaded is None else loaded.copy()
-
-
-def _normalize_predicted_action_id(action: Any) -> int:
-    try:
-        if isinstance(action, (list, tuple)) and action:
-            a0 = action[0]
-        else:
-            a0 = action
-        if hasattr(a0, "item"):
-            a0 = a0.item()
-        a_int = int(a0)
-    except Exception:
-        a_int = 0
-    return a_int if a_int in (0, 1, 2) else 0
-
-
-def _normalize_predicted_action_id_for_slot(
-    action: Any,
-    *,
-    slot_index: int = 0,
-    max_action_id: int = 2,
-) -> int:
-    try:
-        arr = np.asarray(action).reshape(-1)
-        if int(arr.size) <= int(slot_index):
-            return 0
-        a_int = int(arr[int(slot_index)])
-    except Exception:
-        return _normalize_predicted_action_id(action)
-    return a_int if 0 <= int(a_int) <= int(max_action_id) else 0
-
-
-def _normalize_action_ids(
-    action: Any,
-    *,
-    expected_len: int | None = None,
-    max_action_id: int = 2,
-) -> list[int]:
-    try:
-        arr = np.asarray(action).reshape(-1)
-        out = [int(x) if 0 <= int(x) <= int(max_action_id) else 0 for x in arr.tolist()]
-    except Exception:
-        out = [_normalize_predicted_action_id(action)]
-    if expected_len is not None and expected_len > 0:
-        out = list(out[: int(expected_len)])
-        if len(out) < int(expected_len):
-            out.extend([0] * (int(expected_len) - len(out)))
-    return out
-
-
-def _normalize_target_position_ratios(
-    action: Any,
-    *,
-    expected_len: int | None = None,
-) -> list[float]:
-    try:
-        arr = np.asarray(action, dtype=np.float32).reshape(-1)
-        out = [float(max(0.0, min(1.0, float(x)))) for x in arr.tolist()]
-    except Exception:
-        out = [0.0]
-    if expected_len is not None and expected_len > 0:
-        out = list(out[: int(expected_len)])
-        if len(out) < int(expected_len):
-            out.extend([0.0] * (int(expected_len) - len(out)))
-    return out
-
-
-def _normalize_predicted_target_position_ratio_for_slot(
-    action: Any,
-    *,
-    slot_index: int = 0,
-) -> float:
-    ratios = _normalize_target_position_ratios(action, expected_len=int(slot_index) + 1)
-    if int(slot_index) >= len(ratios):
-        return 0.0
-    return float(max(0.0, min(1.0, float(ratios[int(slot_index)] or 0.0))))
-
-
-def _try_predict_action_probs(*, model: BaseAlgorithm, obs: np.ndarray) -> list[float] | None:
-    try:
-        import torch
-
-        device = getattr(model, "device", "cpu")
-        x = torch.as_tensor(np.asarray(obs, dtype=np.float32).reshape(1, -1), dtype=torch.float32, device=device)
-        dist = model.policy.get_distribution(x)  # type: ignore[attr-defined]
-        raw_dist = getattr(dist, "distribution", None)
-        probs = getattr(raw_dist, "probs", None)
-        if probs is not None:
-            arr = probs.detach().cpu().numpy().reshape(-1).tolist()
-            if len(arr) >= 3:
-                return [float(arr[0]), float(arr[1]), float(arr[2])]
-        logits = getattr(raw_dist, "logits", None)
-        if logits is not None:
-            arr = torch.softmax(logits, dim=1).detach().cpu().numpy().reshape(-1).tolist()
-            if len(arr) >= 3:
-                return [float(arr[0]), float(arr[1]), float(arr[2])]
-    except Exception:
-        return None
-    return None
-
-
-def _try_predict_action_probs_for_slot(
-    *,
-    model: BaseAlgorithm,
-    obs: np.ndarray,
-    slot_index: int = 0,
-) -> list[float] | None:
-    try:
-        import torch
-
-        device = getattr(model, "device", "cpu")
-        x = torch.as_tensor(np.asarray(obs, dtype=np.float32).reshape(1, -1), dtype=torch.float32, device=device)
-        dist = model.policy.get_distribution(x)  # type: ignore[attr-defined]
-        raw_dist = getattr(dist, "distribution", None)
-        if isinstance(raw_dist, (list, tuple)) and len(raw_dist) > int(slot_index):
-            raw_slot = raw_dist[int(slot_index)]
-            probs = getattr(raw_slot, "probs", None)
-            if probs is not None:
-                arr = probs.detach().cpu().numpy().reshape(-1).tolist()
-                if len(arr) >= 3:
-                    return [float(arr[0]), float(arr[1]), float(arr[2])]
-            logits = getattr(raw_slot, "logits", None)
-            if logits is not None:
-                arr = torch.softmax(logits, dim=1).detach().cpu().numpy().reshape(-1).tolist()
-                if len(arr) >= 3:
-                    return [float(arr[0]), float(arr[1]), float(arr[2])]
-    except Exception:
-        return _try_predict_action_probs(model=model, obs=obs)
-    return _try_predict_action_probs(model=model, obs=obs)
 
 
 def _build_latest_seat_shadow_observation(
@@ -2726,6 +1922,348 @@ class _SeatSymbolRuntimeView:
         return features
 
 
+def _build_empty_sell_execution_summary() -> dict[str, Any]:
+    return {
+        "sell_trade_count": 0,
+        "sell_stop_loss_count": 0,
+        "sell_take_profit_count": 0,
+        "sell_rebalance_count": 0,
+        "sell_profit_trade_count": 0,
+        "sell_loss_trade_count": 0,
+        "sell_flat_trade_count": 0,
+        "sell_realized_pnl_ratio_sum": 0.0,
+        "sell_realized_pnl_ratio_count": 0,
+        "sell_stop_loss_realized_pnl_ratio_sum": 0.0,
+        "sell_stop_loss_realized_pnl_ratio_count": 0,
+        "sell_take_profit_realized_pnl_ratio_sum": 0.0,
+        "sell_take_profit_realized_pnl_ratio_count": 0,
+        "sell_rebalance_realized_pnl_ratio_sum": 0.0,
+        "sell_rebalance_realized_pnl_ratio_count": 0,
+    }
+
+
+def _build_empty_buy_execution_summary() -> dict[str, Any]:
+    return {"requests": []}
+
+
+def _build_empty_bucket_action_summary(*, bucket_count: int) -> dict[str, Any]:
+    return {
+        "bucket_action_counts": {f"bucket_{idx}": 0 for idx in range(max(0, int(bucket_count)))},
+        "bucket_action_total": 0,
+        "target_bucket_id_sum": 0.0,
+        "target_position_ratio_sum": 0.0,
+    }
+
+
+def _build_empty_risk_response_summary() -> dict[str, Any]:
+    return {
+        "stop_loss": {
+            "seen_count": 0,
+            "de_risking_count": 0,
+            "holding_risk_count": 0,
+            "adding_risk_count": 0,
+            "de_risk_ratio_sum": 0.0,
+            "de_risk_ratio_count": 0,
+        },
+        "take_profit": {
+            "seen_count": 0,
+            "de_risking_count": 0,
+            "holding_risk_count": 0,
+            "adding_risk_count": 0,
+            "de_risk_ratio_sum": 0.0,
+            "de_risk_ratio_count": 0,
+        },
+    }
+
+
+def _build_empty_cash_reserve_summary() -> dict[str, Any]:
+    return {
+        "step_count": 0,
+        "pressured_step_count": 0,
+        "cash_reserve_ratio_sum": 0.0,
+        "reserved_cash_target_sum": 0.0,
+        "deployable_cash_target_hint_sum": 0.0,
+    }
+
+
+def _build_risk_response_summary_payload(stats: dict[str, Any] | None) -> dict[str, Any]:
+    stats_eff = stats if isinstance(stats, dict) else {}
+
+    def _build_node(signal: str) -> dict[str, Any]:
+        raw = stats_eff.get(signal) if isinstance(stats_eff.get(signal), dict) else {}
+        seen = int(raw.get("seen_count") or 0)
+        de_risking = int(raw.get("de_risking_count") or 0)
+        holding_risk = int(raw.get("holding_risk_count") or 0)
+        adding_risk = int(raw.get("adding_risk_count") or 0)
+        ratio_count = int(raw.get("de_risk_ratio_count") or 0)
+        avg_ratio = (
+            float(float(raw.get("de_risk_ratio_sum") or 0.0) / float(ratio_count))
+            if ratio_count > 0
+            else None
+        )
+        return {
+            "seen_count": int(seen),
+            "de_risking_count": int(de_risking),
+            "holding_risk_count": int(holding_risk),
+            "adding_risk_count": int(adding_risk),
+            "de_risk_rate": (float(de_risking) / float(seen) if seen > 0 else None),
+            "adding_risk_rate": (float(adding_risk) / float(seen) if seen > 0 else None),
+            "avg_de_risk_ratio": avg_ratio,
+        }
+
+    return {
+        "by_signal": {
+            "stop_loss": _build_node("stop_loss"),
+            "take_profit": _build_node("take_profit"),
+        }
+    }
+
+
+def _build_cash_reserve_summary_payload(stats: dict[str, Any] | None) -> dict[str, Any]:
+    stats_eff = stats if isinstance(stats, dict) else {}
+    step_count = int(stats_eff.get("step_count") or 0)
+    pressured_step_count = int(stats_eff.get("pressured_step_count") or 0)
+
+    def _mean(sum_key: str) -> float | None:
+        if pressured_step_count <= 0:
+            return None
+        return float(float(stats_eff.get(sum_key) or 0.0) / float(pressured_step_count))
+
+    return {
+        "step_count": int(step_count),
+        "pressured_step_count": int(pressured_step_count),
+        "cash_reserve_ratio_mean": _mean("cash_reserve_ratio_sum"),
+        "reserved_cash_target_mean": _mean("reserved_cash_target_sum"),
+        "deployable_cash_target_hint_mean": _mean("deployable_cash_target_hint_sum"),
+    }
+
+
+def _build_buy_execution_summary_payload(*, stats: dict[str, Any] | None, buy_lot_size: int) -> dict[str, Any]:
+    stats_eff = dict(stats or {})
+    rows = stats_eff.get("requests") if isinstance(stats_eff.get("requests"), list) else []
+    requested = 0.0
+    executed = 0.0
+    buy_trade_count = 0
+    buy_partial_fill_count = 0
+    buy_zero_fill_count = 0
+    buy_lot_size_adjusted_count = 0
+    buy_lot_size_blocked_count = 0
+    buy_reallocation_fill_count = 0
+    buy_reallocated_value_total = 0.0
+    for row in rows:
+        item = row if isinstance(row, dict) else {}
+        requested_value = float(item.get("requested_value") or 0.0)
+        executed_value = float(item.get("executed_value") or 0.0)
+        requested += float(requested_value)
+        executed += float(executed_value)
+        if executed_value > 0.0:
+            buy_trade_count += 1
+        else:
+            buy_zero_fill_count += 1
+        if executed_value > 0.0 and executed_value + 1e-9 < requested_value:
+            buy_partial_fill_count += 1
+        if bool(item.get("lot_size_adjusted")):
+            buy_lot_size_adjusted_count += 1
+        if bool(item.get("lot_size_blocked")) and executed_value <= 1e-9:
+            buy_lot_size_blocked_count += 1
+        buy_reallocation_fill_count += int(item.get("reallocation_fill_count") or 0)
+        buy_reallocated_value_total += float(item.get("reallocated_value") or 0.0)
+    fill_ratio = float(executed / requested) if requested > 0.0 else None
+    return {
+        "buy_request_count": int(len(rows)),
+        "buy_trade_count": int(buy_trade_count),
+        "buy_partial_fill_count": int(buy_partial_fill_count),
+        "buy_zero_fill_count": int(buy_zero_fill_count),
+        "buy_lot_size_adjusted_count": int(buy_lot_size_adjusted_count),
+        "buy_lot_size_blocked_count": int(buy_lot_size_blocked_count),
+        "buy_reallocation_fill_count": int(buy_reallocation_fill_count),
+        "buy_reallocated_value_total": float(buy_reallocated_value_total),
+        "requested_value_total": float(requested),
+        "executed_value_total": float(executed),
+        "fill_ratio_total": fill_ratio,
+        "buy_lot_size": int(buy_lot_size),
+    }
+
+
+def _build_bucket_action_summary_payload(
+    *,
+    enabled: bool,
+    stats: dict[str, Any] | None,
+    target_buckets: list[float] | tuple[float, ...],
+) -> dict[str, Any]:
+    if not enabled:
+        return {}
+    stats_eff = dict(stats or {})
+    bucket_count = int(len(target_buckets))
+    counts_raw = stats_eff.get("bucket_action_counts") if isinstance(stats_eff.get("bucket_action_counts"), dict) else {}
+    counts = {f"bucket_{idx}": int(counts_raw.get(f"bucket_{idx}", 0) or 0) for idx in range(bucket_count)}
+    total = int(stats_eff.get("bucket_action_total") or 0)
+    if total <= 0:
+        total = int(sum(int(v or 0) for v in counts.values()))
+    rates = {key: (float(value) / float(total) if total > 0 else 0.0) for key, value in counts.items()}
+    last_bucket_key = f"bucket_{max(0, bucket_count - 1)}"
+    zero_bucket_count = int(counts.get("bucket_0", 0) or 0)
+    top_bucket_count = int(counts.get(last_bucket_key, 0) or 0)
+    edge_bucket_count = int(zero_bucket_count + (top_bucket_count if last_bucket_key != "bucket_0" else 0))
+    edge_bucket_rate = float(edge_bucket_count / total) if total > 0 else None
+    non_edge_bucket_rate = float(max(0.0, 1.0 - float(edge_bucket_rate or 0.0))) if total > 0 else None
+    distinct_bucket_count = int(sum(1 for value in counts.values() if int(value or 0) > 0))
+    avg_target_bucket_id = float(stats_eff.get("target_bucket_id_sum") or 0.0) / float(total) if total > 0 else None
+    avg_target_position_ratio = (
+        float(stats_eff.get("target_position_ratio_sum") or 0.0) / float(total) if total > 0 else None
+    )
+    saturation_min_total = int(max(8, bucket_count))
+    bucket_saturation_suspected = bool(
+        total >= saturation_min_total and float(edge_bucket_rate or 0.0) >= 0.85 and int(distinct_bucket_count) <= 2
+    )
+    return {
+        "configured_bucket_count": int(bucket_count),
+        "configured_target_position_buckets": [float(x) for x in target_buckets],
+        "bucket_action_counts": dict(counts),
+        "bucket_action_rates": dict(rates),
+        "bucket_action_total": int(total),
+        "zero_bucket_rate": float(rates.get("bucket_0", 0.0) or 0.0) if total > 0 else None,
+        "top_bucket_rate": float(rates.get(last_bucket_key, 0.0) or 0.0) if total > 0 else None,
+        "edge_bucket_rate": edge_bucket_rate,
+        "non_edge_bucket_rate": non_edge_bucket_rate,
+        "distinct_bucket_count": int(distinct_bucket_count),
+        "avg_target_bucket_id": avg_target_bucket_id,
+        "avg_target_position_ratio": avg_target_position_ratio,
+        "bucket_saturation_suspected": bool(bucket_saturation_suspected),
+    }
+
+
+def _build_sell_execution_summary_payload(stats: dict[str, Any] | None) -> dict[str, Any]:
+    stats_eff = dict(stats or {})
+
+    def _mean(sum_key: str, count_key: str) -> float | None:
+        try:
+            count = int(stats_eff.get(count_key) or 0)
+            if count <= 0:
+                return None
+            return float(float(stats_eff.get(sum_key) or 0.0) / float(count))
+        except Exception:
+            return None
+
+    return {
+        "sell_trade_count": int(stats_eff.get("sell_trade_count") or 0),
+        "by_signal": {
+            "stop_loss": int(stats_eff.get("sell_stop_loss_count") or 0),
+            "take_profit": int(stats_eff.get("sell_take_profit_count") or 0),
+            "rebalance": int(stats_eff.get("sell_rebalance_count") or 0),
+        },
+        "sell_profit_trade_count": int(stats_eff.get("sell_profit_trade_count") or 0),
+        "sell_loss_trade_count": int(stats_eff.get("sell_loss_trade_count") or 0),
+        "sell_flat_trade_count": int(stats_eff.get("sell_flat_trade_count") or 0),
+        "trade_win_rate": (
+            float(int(stats_eff.get("sell_profit_trade_count") or 0)) / float(int(stats_eff.get("sell_trade_count") or 0))
+            if int(stats_eff.get("sell_trade_count") or 0) > 0
+            else None
+        ),
+        "realized_pnl_ratio_mean": _mean("sell_realized_pnl_ratio_sum", "sell_realized_pnl_ratio_count"),
+        "stop_loss_realized_pnl_ratio_mean": _mean(
+            "sell_stop_loss_realized_pnl_ratio_sum",
+            "sell_stop_loss_realized_pnl_ratio_count",
+        ),
+        "take_profit_realized_pnl_ratio_mean": _mean(
+            "sell_take_profit_realized_pnl_ratio_sum",
+            "sell_take_profit_realized_pnl_ratio_count",
+        ),
+        "rebalance_realized_pnl_ratio_mean": _mean(
+            "sell_rebalance_realized_pnl_ratio_sum",
+            "sell_rebalance_realized_pnl_ratio_count",
+        ),
+    }
+
+
+def _build_live_risk_pressure_summary_from_symbol_views_payload(symbol_views: list[dict[str, Any]]) -> dict[str, Any]:
+    per_symbol: dict[str, Any] = {}
+    stop_loss_count = 0
+    take_profit_count = 0
+    for view in list(symbol_views or []):
+        sym = str(view.get("symbol") or "")
+        shares = float(view.get("shares") or 0.0)
+        avg_cost = float(view.get("avg_cost") or 0.0)
+        if shares <= 0.0 or avg_cost <= 0.0:
+            continue
+        current_price = float(view.get("current_price") or 0.0)
+        if current_price <= 0.0:
+            continue
+        signal = str(view.get("signal") or "hold")
+        pnl_ratio = float(view.get("pnl_ratio") or 0.0)
+        per_symbol[str(sym)] = {
+            "signal": str(signal),
+            "avg_cost": float(avg_cost),
+            "current_price": float(current_price),
+            "pnl_ratio": float(pnl_ratio),
+        }
+        if str(signal) == "stop_loss":
+            stop_loss_count += 1
+        elif str(signal) == "take_profit":
+            take_profit_count += 1
+    return {
+        "stop_loss_count": int(stop_loss_count),
+        "take_profit_count": int(take_profit_count),
+        "per_symbol": dict(per_symbol),
+    }
+
+
+def _build_holding_style_summary_from_symbol_views_payload(
+    *,
+    symbol_views: list[dict[str, Any]],
+    preferred_holding_count_min: int | None,
+    preferred_holding_count_max: int | None,
+    holding_count_penalty_coef: float,
+    seat_symbol_count: int,
+) -> dict[str, Any]:
+    holding_count = int(sum(1 for view in symbol_views if float(view.get("shares") or 0.0) > 0.0))
+    position_value = float(
+        sum(
+            float(view.get("current_position_value") or 0.0)
+            for view in symbol_views
+            if float(view.get("current_position_value") or 0.0) > 0.0
+        )
+    )
+    seat_position_values = [
+        float(view.get("current_position_value") or 0.0)
+        for view in symbol_views
+        if float(view.get("current_position_value") or 0.0) > 0.0
+    ]
+    if position_value > 0.0 and seat_position_values:
+        concentration_hhi = float(
+            sum((float(value) / float(position_value)) ** 2 for value in seat_position_values if float(value) > 0.0)
+        )
+    else:
+        concentration_hhi = 0.0
+    below = max(0, int(preferred_holding_count_min) - int(holding_count)) if preferred_holding_count_min is not None else 0
+    above = max(0, int(holding_count) - int(preferred_holding_count_max)) if preferred_holding_count_max is not None else 0
+    distance = int(below + above)
+    distance_ratio = float(distance / float(max(1, seat_symbol_count)))
+    penalty = float(holding_count_penalty_coef) * float(distance_ratio)
+    if preferred_holding_count_min is None and preferred_holding_count_max is None:
+        band_status = "unconfigured"
+        penalty = 0.0
+    elif below > 0:
+        band_status = "below_min"
+    elif above > 0:
+        band_status = "above_max"
+    else:
+        band_status = "within_band"
+    return {
+        "configured": bool(preferred_holding_count_min is not None or preferred_holding_count_max is not None),
+        "preferred_holding_count_min": preferred_holding_count_min,
+        "preferred_holding_count_max": preferred_holding_count_max,
+        "current_holding_count": int(holding_count),
+        "holding_count_distance": int(distance),
+        "holding_count_distance_ratio": float(distance_ratio),
+        "holding_count_penalty_coef": float(holding_count_penalty_coef),
+        "holding_count_penalty": float(max(0.0, penalty)),
+        "band_status": str(band_status),
+        "seat_position_concentration_hhi": float(concentration_hhi),
+        "seat_symbol_count": int(seat_symbol_count),
+    }
+
+
 class _SeatPortfolioEnv(gym.Env):
     """席位级多资产训练环境（D1-1 最小版）。"""
 
@@ -3009,28 +2547,10 @@ class _SeatPortfolioEnv(gym.Env):
         return float(value if value > 0.0 else default)
 
     def _new_sell_execution_summary(self) -> dict[str, Any]:
-        return {
-            "sell_trade_count": 0,
-            "sell_stop_loss_count": 0,
-            "sell_take_profit_count": 0,
-            "sell_rebalance_count": 0,
-            "sell_profit_trade_count": 0,
-            "sell_loss_trade_count": 0,
-            "sell_flat_trade_count": 0,
-            "sell_realized_pnl_ratio_sum": 0.0,
-            "sell_realized_pnl_ratio_count": 0,
-            "sell_stop_loss_realized_pnl_ratio_sum": 0.0,
-            "sell_stop_loss_realized_pnl_ratio_count": 0,
-            "sell_take_profit_realized_pnl_ratio_sum": 0.0,
-            "sell_take_profit_realized_pnl_ratio_count": 0,
-            "sell_rebalance_realized_pnl_ratio_sum": 0.0,
-            "sell_rebalance_realized_pnl_ratio_count": 0,
-        }
+        return _build_empty_sell_execution_summary()
 
     def _new_buy_execution_summary(self) -> dict[str, Any]:
-        return {
-            "requests": [],
-        }
+        return _build_empty_buy_execution_summary()
 
     def _uses_bucket_action_space(self) -> bool:
         return bool(self._action_space_family == _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID)
@@ -3038,44 +2558,13 @@ class _SeatPortfolioEnv(gym.Env):
     def _new_bucket_action_summary(self) -> dict[str, Any]:
         if not self._uses_bucket_action_space():
             return {}
-        return {
-            "bucket_action_counts": {
-                f"bucket_{idx}": 0
-                for idx in range(int(len(self._target_buckets)))
-            },
-            "bucket_action_total": 0,
-            "target_bucket_id_sum": 0.0,
-            "target_position_ratio_sum": 0.0,
-        }
+        return _build_empty_bucket_action_summary(bucket_count=int(len(self._target_buckets)))
 
     def _new_risk_response_summary(self) -> dict[str, Any]:
-        return {
-            "stop_loss": {
-                "seen_count": 0,
-                "de_risking_count": 0,
-                "holding_risk_count": 0,
-                "adding_risk_count": 0,
-                "de_risk_ratio_sum": 0.0,
-                "de_risk_ratio_count": 0,
-            },
-            "take_profit": {
-                "seen_count": 0,
-                "de_risking_count": 0,
-                "holding_risk_count": 0,
-                "adding_risk_count": 0,
-                "de_risk_ratio_sum": 0.0,
-                "de_risk_ratio_count": 0,
-            },
-        }
+        return _build_empty_risk_response_summary()
 
     def _new_cash_reserve_summary(self) -> dict[str, Any]:
-        return {
-            "step_count": 0,
-            "pressured_step_count": 0,
-            "cash_reserve_ratio_sum": 0.0,
-            "reserved_cash_target_sum": 0.0,
-            "deployable_cash_target_hint_sum": 0.0,
-        }
+        return _build_empty_cash_reserve_summary()
 
     def _record_cash_reserve_diagnostic(self, controls: dict[str, Any] | None) -> None:
         raw = controls if isinstance(controls, dict) else {}
@@ -3137,155 +2626,23 @@ class _SeatPortfolioEnv(gym.Env):
             )
 
     def _build_risk_response_summary(self) -> dict[str, Any]:
-        stats = self._episode_risk_response_diagnostics if isinstance(self._episode_risk_response_diagnostics, dict) else {}
-
-        def _build_node(signal: str) -> dict[str, Any]:
-            raw = stats.get(signal) if isinstance(stats.get(signal), dict) else {}
-            seen = int(raw.get("seen_count") or 0)
-            de_risking = int(raw.get("de_risking_count") or 0)
-            holding_risk = int(raw.get("holding_risk_count") or 0)
-            adding_risk = int(raw.get("adding_risk_count") or 0)
-            ratio_count = int(raw.get("de_risk_ratio_count") or 0)
-            avg_ratio = (
-                float(float(raw.get("de_risk_ratio_sum") or 0.0) / float(ratio_count))
-                if ratio_count > 0
-                else None
-            )
-            return {
-                "seen_count": int(seen),
-                "de_risking_count": int(de_risking),
-                "holding_risk_count": int(holding_risk),
-                "adding_risk_count": int(adding_risk),
-                "de_risk_rate": (float(de_risking) / float(seen) if seen > 0 else None),
-                "adding_risk_rate": (float(adding_risk) / float(seen) if seen > 0 else None),
-                "avg_de_risk_ratio": avg_ratio,
-            }
-
-        return {
-            "by_signal": {
-                "stop_loss": _build_node("stop_loss"),
-                "take_profit": _build_node("take_profit"),
-            }
-        }
+        return _build_risk_response_summary_payload(self._episode_risk_response_diagnostics)
 
     def _build_cash_reserve_summary(self) -> dict[str, Any]:
-        stats = self._episode_cash_reserve_diagnostics if isinstance(self._episode_cash_reserve_diagnostics, dict) else {}
-        step_count = int(stats.get("step_count") or 0)
-        pressured_step_count = int(stats.get("pressured_step_count") or 0)
-
-        def _mean(sum_key: str) -> float | None:
-            if pressured_step_count <= 0:
-                return None
-            return float(float(stats.get(sum_key) or 0.0) / float(pressured_step_count))
-
-        return {
-            "step_count": int(step_count),
-            "pressured_step_count": int(pressured_step_count),
-            "cash_reserve_ratio_mean": _mean("cash_reserve_ratio_sum"),
-            "reserved_cash_target_mean": _mean("reserved_cash_target_sum"),
-            "deployable_cash_target_hint_mean": _mean("deployable_cash_target_hint_sum"),
-        }
+        return _build_cash_reserve_summary_payload(self._episode_cash_reserve_diagnostics)
 
     def _build_buy_execution_summary(self) -> dict[str, Any]:
-        stats = dict(self._episode_buy_diagnostics or {})
-        rows = stats.get("requests") if isinstance(stats.get("requests"), list) else []
-        requested = 0.0
-        executed = 0.0
-        buy_trade_count = 0
-        buy_partial_fill_count = 0
-        buy_zero_fill_count = 0
-        buy_lot_size_adjusted_count = 0
-        buy_lot_size_blocked_count = 0
-        buy_reallocation_fill_count = 0
-        buy_reallocated_value_total = 0.0
-        for row in rows:
-            item = row if isinstance(row, dict) else {}
-            requested_value = float(item.get("requested_value") or 0.0)
-            executed_value = float(item.get("executed_value") or 0.0)
-            requested += float(requested_value)
-            executed += float(executed_value)
-            if executed_value > 0.0:
-                buy_trade_count += 1
-            else:
-                buy_zero_fill_count += 1
-            if executed_value > 0.0 and executed_value + 1e-9 < requested_value:
-                buy_partial_fill_count += 1
-            if bool(item.get("lot_size_adjusted")):
-                buy_lot_size_adjusted_count += 1
-            if bool(item.get("lot_size_blocked")) and executed_value <= 1e-9:
-                buy_lot_size_blocked_count += 1
-            buy_reallocation_fill_count += int(item.get("reallocation_fill_count") or 0)
-            buy_reallocated_value_total += float(item.get("reallocated_value") or 0.0)
-        fill_ratio = float(executed / requested) if requested > 0.0 else None
-        return {
-            "buy_request_count": int(len(rows)),
-            "buy_trade_count": int(buy_trade_count),
-            "buy_partial_fill_count": int(buy_partial_fill_count),
-            "buy_zero_fill_count": int(buy_zero_fill_count),
-            "buy_lot_size_adjusted_count": int(buy_lot_size_adjusted_count),
-            "buy_lot_size_blocked_count": int(buy_lot_size_blocked_count),
-            "buy_reallocation_fill_count": int(buy_reallocation_fill_count),
-            "buy_reallocated_value_total": float(buy_reallocated_value_total),
-            "requested_value_total": float(requested),
-            "executed_value_total": float(executed),
-            "fill_ratio_total": fill_ratio,
-            "buy_lot_size": int(_A_SHARE_BUY_LOT_SIZE),
-        }
+        return _build_buy_execution_summary_payload(
+            stats=self._episode_buy_diagnostics,
+            buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
+        )
 
     def _build_bucket_action_summary(self) -> dict[str, Any]:
-        if not self._uses_bucket_action_space():
-            return {}
-        stats = dict(self._episode_bucket_diagnostics or {})
-        counts_raw = stats.get("bucket_action_counts") if isinstance(stats.get("bucket_action_counts"), dict) else {}
-        counts = {
-            f"bucket_{idx}": int(counts_raw.get(f"bucket_{idx}", 0) or 0)
-            for idx in range(int(len(self._target_buckets)))
-        }
-        total = int(stats.get("bucket_action_total") or 0)
-        if total <= 0:
-            total = int(sum(int(v or 0) for v in counts.values()))
-        rates = {
-            key: (float(value) / float(total) if total > 0 else 0.0)
-            for key, value in counts.items()
-        }
-        last_bucket_key = f"bucket_{max(0, int(len(self._target_buckets)) - 1)}"
-        zero_bucket_count = int(counts.get("bucket_0", 0) or 0)
-        top_bucket_count = int(counts.get(last_bucket_key, 0) or 0)
-        edge_bucket_count = int(zero_bucket_count + (top_bucket_count if last_bucket_key != "bucket_0" else 0))
-        edge_bucket_rate = float(edge_bucket_count / total) if total > 0 else None
-        non_edge_bucket_rate = float(max(0.0, 1.0 - float(edge_bucket_rate or 0.0))) if total > 0 else None
-        distinct_bucket_count = int(sum(1 for value in counts.values() if int(value or 0) > 0))
-        avg_target_bucket_id = (
-            float(stats.get("target_bucket_id_sum") or 0.0) / float(total)
-            if total > 0
-            else None
+        return _build_bucket_action_summary_payload(
+            enabled=self._uses_bucket_action_space(),
+            stats=self._episode_bucket_diagnostics,
+            target_buckets=self._target_buckets,
         )
-        avg_target_position_ratio = (
-            float(stats.get("target_position_ratio_sum") or 0.0) / float(total)
-            if total > 0
-            else None
-        )
-        saturation_min_total = int(max(8, len(self._target_buckets)))
-        bucket_saturation_suspected = bool(
-            total >= saturation_min_total
-            and float(edge_bucket_rate or 0.0) >= 0.85
-            and int(distinct_bucket_count) <= 2
-        )
-        return {
-            "configured_bucket_count": int(len(self._target_buckets)),
-            "configured_target_position_buckets": [float(x) for x in self._target_buckets],
-            "bucket_action_counts": dict(counts),
-            "bucket_action_rates": dict(rates),
-            "bucket_action_total": int(total),
-            "zero_bucket_rate": float(rates.get("bucket_0", 0.0) or 0.0) if total > 0 else None,
-            "top_bucket_rate": float(rates.get(last_bucket_key, 0.0) or 0.0) if total > 0 else None,
-            "edge_bucket_rate": edge_bucket_rate,
-            "non_edge_bucket_rate": non_edge_bucket_rate,
-            "distinct_bucket_count": int(distinct_bucket_count),
-            "avg_target_bucket_id": avg_target_bucket_id,
-            "avg_target_position_ratio": avg_target_position_ratio,
-            "bucket_saturation_suspected": bool(bucket_saturation_suspected),
-        }
 
     def _record_buy_execution_request(self, *, requested_value: float) -> int:
         stats = self._episode_buy_diagnostics if isinstance(self._episode_buy_diagnostics, dict) else {}
@@ -3481,46 +2838,7 @@ class _SeatPortfolioEnv(gym.Env):
         }
 
     def _build_sell_execution_summary(self) -> dict[str, Any]:
-        stats = dict(self._episode_sell_diagnostics or {})
-
-        def _mean(sum_key: str, count_key: str) -> float | None:
-            try:
-                count = int(stats.get(count_key) or 0)
-                if count <= 0:
-                    return None
-                return float(float(stats.get(sum_key) or 0.0) / float(count))
-            except Exception:
-                return None
-
-        return {
-            "sell_trade_count": int(stats.get("sell_trade_count") or 0),
-            "by_signal": {
-                "stop_loss": int(stats.get("sell_stop_loss_count") or 0),
-                "take_profit": int(stats.get("sell_take_profit_count") or 0),
-                "rebalance": int(stats.get("sell_rebalance_count") or 0),
-            },
-            "sell_profit_trade_count": int(stats.get("sell_profit_trade_count") or 0),
-            "sell_loss_trade_count": int(stats.get("sell_loss_trade_count") or 0),
-            "sell_flat_trade_count": int(stats.get("sell_flat_trade_count") or 0),
-            "trade_win_rate": (
-                float(int(stats.get("sell_profit_trade_count") or 0)) / float(int(stats.get("sell_trade_count") or 0))
-                if int(stats.get("sell_trade_count") or 0) > 0
-                else None
-            ),
-            "realized_pnl_ratio_mean": _mean("sell_realized_pnl_ratio_sum", "sell_realized_pnl_ratio_count"),
-            "stop_loss_realized_pnl_ratio_mean": _mean(
-                "sell_stop_loss_realized_pnl_ratio_sum",
-                "sell_stop_loss_realized_pnl_ratio_count",
-            ),
-            "take_profit_realized_pnl_ratio_mean": _mean(
-                "sell_take_profit_realized_pnl_ratio_sum",
-                "sell_take_profit_realized_pnl_ratio_count",
-            ),
-            "rebalance_realized_pnl_ratio_mean": _mean(
-                "sell_rebalance_realized_pnl_ratio_sum",
-                "sell_rebalance_realized_pnl_ratio_count",
-            ),
-        }
+        return _build_sell_execution_summary_payload(self._episode_sell_diagnostics)
 
     def _record_sell_execution_diagnostic(self, *, signal: str, pnl_ratio: float) -> None:
         stats = self._episode_sell_diagnostics if isinstance(self._episode_sell_diagnostics, dict) else {}
@@ -4006,35 +3324,7 @@ class _SeatPortfolioEnv(gym.Env):
         self,
         symbol_views: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        per_symbol: dict[str, Any] = {}
-        stop_loss_count = 0
-        take_profit_count = 0
-        for view in list(symbol_views or []):
-            sym = str(view.get("symbol") or "")
-            shares = float(view.get("shares") or 0.0)
-            avg_cost = float(view.get("avg_cost") or 0.0)
-            if shares <= 0.0 or avg_cost <= 0.0:
-                continue
-            current_price = float(view.get("current_price") or 0.0)
-            if current_price <= 0.0:
-                continue
-            signal = str(view.get("signal") or "hold")
-            pnl_ratio = float(view.get("pnl_ratio") or 0.0)
-            per_symbol[str(sym)] = {
-                "signal": str(signal),
-                "avg_cost": float(avg_cost),
-                "current_price": float(current_price),
-                "pnl_ratio": float(pnl_ratio),
-            }
-            if str(signal) == "stop_loss":
-                stop_loss_count += 1
-            elif str(signal) == "take_profit":
-                take_profit_count += 1
-        return {
-            "stop_loss_count": int(stop_loss_count),
-            "take_profit_count": int(take_profit_count),
-            "per_symbol": dict(per_symbol),
-        }
+        return _build_live_risk_pressure_summary_from_symbol_views_payload(symbol_views)
 
     def _build_state(self) -> np.ndarray:
         symbol_views = self._collect_state_symbol_views(
@@ -4126,54 +3416,13 @@ class _SeatPortfolioEnv(gym.Env):
         self,
         symbol_views: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        holding_count = int(sum(1 for view in symbol_views if float(view.get("shares") or 0.0) > 0.0))
-        position_value = float(
-            sum(
-                float(view.get("current_position_value") or 0.0)
-                for view in symbol_views
-                if float(view.get("current_position_value") or 0.0) > 0.0
-            )
+        return _build_holding_style_summary_from_symbol_views_payload(
+            symbol_views=symbol_views,
+            preferred_holding_count_min=self._preferred_holding_count_min,
+            preferred_holding_count_max=self._preferred_holding_count_max,
+            holding_count_penalty_coef=float(self._holding_count_penalty_coef),
+            seat_symbol_count=int(self._seat_symbol_count),
         )
-        seat_position_values = [
-            float(view.get("current_position_value") or 0.0)
-            for view in symbol_views
-            if float(view.get("current_position_value") or 0.0) > 0.0
-        ]
-        if position_value > 0.0 and seat_position_values:
-            concentration_hhi = float(
-                sum((float(value) / float(position_value)) ** 2 for value in seat_position_values if float(value) > 0.0)
-            )
-        else:
-            concentration_hhi = 0.0
-        pref_min = self._preferred_holding_count_min
-        pref_max = self._preferred_holding_count_max
-        below = max(0, int(pref_min) - int(holding_count)) if pref_min is not None else 0
-        above = max(0, int(holding_count) - int(pref_max)) if pref_max is not None else 0
-        distance = int(below + above)
-        distance_ratio = float(distance / float(max(1, self._seat_symbol_count)))
-        penalty = float(self._holding_count_penalty_coef) * float(distance_ratio)
-        if pref_min is None and pref_max is None:
-            band_status = "unconfigured"
-            penalty = 0.0
-        elif below > 0:
-            band_status = "below_min"
-        elif above > 0:
-            band_status = "above_max"
-        else:
-            band_status = "within_band"
-        return {
-            "configured": bool(pref_min is not None or pref_max is not None),
-            "preferred_holding_count_min": pref_min,
-            "preferred_holding_count_max": pref_max,
-            "current_holding_count": int(holding_count),
-            "holding_count_distance": int(distance),
-            "holding_count_distance_ratio": float(distance_ratio),
-            "holding_count_penalty_coef": float(self._holding_count_penalty_coef),
-            "holding_count_penalty": float(max(0.0, penalty)),
-            "band_status": str(band_status),
-            "seat_position_concentration_hhi": float(concentration_hhi),
-            "seat_symbol_count": int(self._seat_symbol_count),
-        }
 
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None):
         super().reset(seed=seed)
@@ -5072,78 +4321,6 @@ class _SeatPortfolioEnv(gym.Env):
         }
 
 
-def _normalize_vector_env_backend(value: Any) -> str:
-    raw = str(value or "").strip().lower()
-    if raw in _VECTOR_ENV_ALLOWED_BACKENDS:
-        return raw
-    return ""
-
-
-def _normalize_vector_env_mode(value: Any, *, enabled_requested: bool) -> str:
-    raw = str(value or "").strip().lower()
-    if raw in _VECTOR_ENV_ALLOWED_MODES:
-        return raw
-    if enabled_requested:
-        return "diagnostic_only"
-    return "disabled"
-
-
-def _resolve_vector_env_runtime_config(
-    *,
-    meta: dict[str, Any],
-    env_family: str,
-    enable_fundamental: bool,
-    fundamental_analyzer: Any | None,
-) -> dict[str, Any]:
-    enabled_requested = bool(meta.get("vector_env_enabled", False))
-    backend_requested_raw = str(meta.get("vector_env_backend") or "dummy").strip().lower() or "dummy"
-    backend_requested = _normalize_vector_env_backend(backend_requested_raw)
-    num_envs_requested = max(1, _safe_int(meta.get("vector_env_num_envs"), 1))
-    mode = _normalize_vector_env_mode(meta.get("vector_env_mode"), enabled_requested=enabled_requested)
-    family_effective = _normalize_env_family_id(env_family)
-
-    cfg: dict[str, Any] = {
-        "enabled_requested": bool(enabled_requested),
-        "enabled_effective": False,
-        "backend_requested": str(backend_requested_raw),
-        "backend_effective": "disabled",
-        "num_envs_requested": int(num_envs_requested),
-        "num_envs_effective": 1,
-        "mode": str(mode),
-        "fallback_reason": "",
-        "compatibility_status": "disabled_by_request",
-    }
-    if not enabled_requested or mode == "disabled":
-        return cfg
-    if not backend_requested:
-        cfg["fallback_reason"] = "vector_env_backend_invalid"
-        cfg["compatibility_status"] = "disabled_invalid_backend"
-        return cfg
-    if num_envs_requested <= 1:
-        cfg["fallback_reason"] = "vector_env_num_envs_le_1"
-        cfg["compatibility_status"] = "disabled_num_envs_le_1"
-        return cfg
-    if family_effective != _SEAT_ENV_FAMILY_ID:
-        cfg["fallback_reason"] = "vector_env_phase_a_only_supports_seat_portfolio_v1"
-        cfg["compatibility_status"] = "disabled_env_family_unsupported_phase_a"
-        return cfg
-
-    backend_effective = str(backend_requested)
-    compatibility_status = f"enabled_{backend_effective}"
-    fallback_reason = ""
-    if backend_effective == "subproc" and (bool(enable_fundamental) or fundamental_analyzer is not None):
-        backend_effective = "dummy"
-        compatibility_status = "fallback_subproc_to_dummy_phase_a"
-        fallback_reason = "subproc_backend_incompatible_with_fundamental_phase_a"
-
-    cfg["enabled_effective"] = True
-    cfg["backend_effective"] = str(backend_effective)
-    cfg["num_envs_effective"] = int(num_envs_requested)
-    cfg["fallback_reason"] = str(fallback_reason)
-    cfg["compatibility_status"] = str(compatibility_status)
-    return cfg
-
-
 def _build_training_env_kwargs(
     *,
     env_family: str,
@@ -5179,42 +4356,42 @@ def _build_training_env_kwargs(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
 ) -> tuple[str, dict[str, Any]]:
-    family = _normalize_env_family_id(env_family)
-    kwargs = dict(
-        symbol_to_df=dict(symbol_to_df or {}),
-        window_size=int(window_size),
-        initial_balance=float(initial_balance),
-        trader_id=str(trader_id),
-        seed=int(seed),
-        risk_params_override=dict(risk_params_override or {}),
-        disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
+    return _env_build_training_env_kwargs(
+        env_family=env_family,
+        seat_symbol_count=seat_symbol_count,
+        action_space_family=action_space_family,
+        symbol_to_df=symbol_to_df,
+        window_size=window_size,
+        initial_balance=initial_balance,
+        trader_id=trader_id,
+        seed=seed,
+        risk_params_override=risk_params_override,
+        disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
         risk_manager=risk_manager,
-        enable_fundamental=bool(enable_fundamental),
-        enable_sector_features=bool(enable_sector_features),
-        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-        enable_sector_raw_facts=bool(enable_sector_raw_facts),
-        enable_cyq_features=bool(enable_cyq_features),
-        enable_market_env_features=bool(enable_market_env_features),
-        enable_market_env_probe_features=bool(enable_market_env_probe_features),
-        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-        enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        enable_fundamental=enable_fundamental,
+        enable_sector_features=enable_sector_features,
+        enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+        enable_sector_raw_facts=enable_sector_raw_facts,
+        enable_cyq_features=enable_cyq_features,
+        enable_market_env_features=enable_market_env_features,
+        enable_market_env_probe_features=enable_market_env_probe_features,
+        enable_market_env_raw_facts=enable_market_env_raw_facts,
+        enable_market_env_raw_breadth=enable_market_env_raw_breadth,
+        enable_stock_behavior_features=enable_stock_behavior_features,
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
-        reward_mode=_normalize_reward_mode(reward_mode),
-        turnover_penalty_coef=float(turnover_penalty_coef or 0.0),
-        invalid_action_penalty=float(invalid_action_penalty or 0.0),
-        risk_pressure_reward_scale=float(risk_pressure_reward_scale or 0.0),
+        reward_mode=reward_mode,
+        turnover_penalty_coef=turnover_penalty_coef,
+        invalid_action_penalty=invalid_action_penalty,
+        risk_pressure_reward_scale=risk_pressure_reward_scale,
+        preferred_holding_count_min=preferred_holding_count_min,
+        preferred_holding_count_max=preferred_holding_count_max,
+        holding_count_penalty_coef=holding_count_penalty_coef,
         target_position_buckets=target_position_buckets,
-        state_standardization_mode=str(state_standardization_mode or "window"),
+        state_standardization_mode=state_standardization_mode,
+        normalize_env_family_id_fn=_normalize_env_family_id,
+        normalize_reward_mode_fn=_normalize_reward_mode,
     )
-    if family == _SEAT_ENV_FAMILY_ID:
-        kwargs["seat_symbol_count"] = int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT)
-        kwargs["action_space_family"] = action_space_family
-        kwargs["preferred_holding_count_min"] = preferred_holding_count_min
-        kwargs["preferred_holding_count_max"] = preferred_holding_count_max
-        kwargs["holding_count_penalty_coef"] = float(holding_count_penalty_coef or 0.0)
-    return str(family), kwargs
 
 
 def _instantiate_training_env_from_factory_config(factory_config: dict[str, Any]) -> gym.Env:
@@ -5231,12 +4408,12 @@ def _build_training_env_factory_config(
     env_family: str,
     kwargs: dict[str, Any],
 ) -> dict[str, Any]:
-    payload = dict(kwargs or {})
-    payload["seed"] = int(seed)
-    return {
-        "env_family": str(_normalize_env_family_id(env_family)),
-        "kwargs": payload,
-    }
+    return _env_build_training_env_factory_config(
+        seed=seed,
+        env_family=env_family,
+        kwargs=kwargs,
+        normalize_env_family_id_fn=_normalize_env_family_id,
+    )
 
 
 def _build_training_env(
@@ -5273,8 +4450,14 @@ def _build_training_env(
     holding_count_penalty_coef: float = 0.0,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
+    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], gym.Env] | None = None,
+    build_training_env_kwargs_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
+    build_training_env_factory_config_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> gym.Env:
-    family, kwargs = _build_training_env_kwargs(
+    return _env_build_training_env(
+        instantiate_env_from_factory_config_fn=instantiate_env_from_factory_config_fn or _instantiate_training_env_from_factory_config,
+        build_training_env_kwargs_fn=build_training_env_kwargs_fn or _build_training_env_kwargs,
+        build_training_env_factory_config_fn=build_training_env_factory_config_fn or _build_training_env_factory_config,
         env_family=env_family,
         seat_symbol_count=seat_symbol_count,
         action_space_family=action_space_family,
@@ -5308,13 +4491,6 @@ def _build_training_env(
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
     )
-    return _instantiate_training_env_from_factory_config(
-        _build_training_env_factory_config(
-            seed=int(seed),
-            env_family=str(family),
-            kwargs=kwargs,
-        )
-    )
 
 
 def _build_learning_env(
@@ -5322,29 +4498,14 @@ def _build_learning_env(
     vector_env_config: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> Any:
-    cfg = dict(vector_env_config or {})
-    enabled = bool(cfg.get("enabled_effective"))
-    if not enabled:
-        return _build_training_env(**kwargs)
-
-    family, env_kwargs = _build_training_env_kwargs(**kwargs)
-    backend = str(cfg.get("backend_effective") or "dummy").strip().lower() or "dummy"
-    num_envs = max(1, int(cfg.get("num_envs_effective") or 1))
-    base_seed = int(env_kwargs.get("seed") or kwargs.get("seed") or 0)
-    env_fns = [
-        partial(
-            _instantiate_training_env_from_factory_config,
-            _build_training_env_factory_config(
-                seed=int(base_seed + idx),
-                env_family=str(family),
-                kwargs=env_kwargs,
-            ),
-        )
-        for idx in range(int(num_envs))
-    ]
-    if backend == "subproc":
-        return SubprocVecEnv(env_fns)
-    return DummyVecEnv(env_fns)
+    return _env_build_learning_env(
+        vector_env_config=vector_env_config,
+        instantiate_env_from_factory_config_fn=_instantiate_training_env_from_factory_config,
+        build_training_env_fn=_build_training_env,
+        build_training_env_kwargs_fn=_build_training_env_kwargs,
+        build_training_env_factory_config_fn=_build_training_env_factory_config,
+        **kwargs,
+    )
 
 
 def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[type[BaseAlgorithm], dict[str, Any]]:
@@ -6140,306 +5301,6 @@ def _initialize_reward_and_state_effective_metadata(
     }
 
 
-def _resolve_training_selection_pools(
-    *,
-    meta: dict[str, Any],
-    runtime_dir: Path,
-    data_root: Path,
-    raw_root: Path,
-    trader_type: str,
-    enable_cyq_features: bool,
-) -> dict[str, Any]:
-    stock_pool_symbols = _load_universe_symbols_from_stock_pool()
-    universe_symbols: list[str] = []
-    universe_source = "unknown"
-    if isinstance(meta.get("universe_symbols"), list):
-        universe_symbols = [str(s).strip() for s in meta["universe_symbols"] if str(s).strip()]
-        if universe_symbols:
-            universe_source = "metadata.universe_symbols"
-    if not universe_symbols and stock_pool_symbols:
-        universe_symbols = list(stock_pool_symbols)
-        universe_source = "stock_pool_manager"
-    if not universe_symbols:
-        universe_symbols = _load_universe_symbols_from_local_daily_dir(data_root=data_root)
-        if universe_symbols:
-            universe_source = "local_daily_dir_fallback"
-
-    candidate_path = meta.get("candidate_snapshot_path")
-    candidate_snapshot_facts = _load_candidate_snapshot_facts(
-        runtime_dir=runtime_dir,
-        explicit_path=candidate_path,
-    )
-    candidate_symbols_full = _load_candidate_pool(
-        runtime_dir=runtime_dir,
-        trader_type=trader_type,
-        explicit_path=candidate_path,
-    )
-    pool_filters: dict[str, Any] = {}
-    if stock_pool_symbols:
-        universe_symbols, universe_formal_diag = _restrict_symbols_to_formal_universe(
-            symbols=universe_symbols,
-            allowed_symbols=stock_pool_symbols,
-            label="universe_formal_stock_pool",
-        )
-        pool_filters["universe_formal_stock_pool"] = dict(universe_formal_diag)
-        if str(universe_source).startswith("metadata.") and int(universe_formal_diag.get("removed_count") or 0) > 0:
-            universe_source = "metadata.universe_symbols_restricted_to_stock_pool"
-        candidate_symbols_full, candidate_formal_diag = _restrict_symbols_to_formal_universe(
-            symbols=candidate_symbols_full,
-            allowed_symbols=stock_pool_symbols,
-            label="candidate_formal_stock_pool",
-        )
-        pool_filters["candidate_formal_stock_pool"] = dict(candidate_formal_diag)
-    universe_symbols, universe_filter_diag = _filter_symbols_for_local_d1_features(
-        symbols=universe_symbols,
-        raw_root=raw_root,
-        enable_cyq_features=bool(enable_cyq_features),
-        label="universe",
-    )
-    pool_filters["universe"] = dict(universe_filter_diag)
-    candidate_symbols_full, candidate_filter_diag = _filter_symbols_for_local_d1_features(
-        symbols=candidate_symbols_full,
-        raw_root=raw_root,
-        enable_cyq_features=bool(enable_cyq_features),
-        label="candidate",
-    )
-    pool_filters["candidate"] = dict(candidate_filter_diag)
-    return {
-        "stock_pool_symbols": list(stock_pool_symbols),
-        "universe_symbols": list(universe_symbols),
-        "universe_source": str(universe_source),
-        "candidate_snapshot_facts": dict(candidate_snapshot_facts),
-        "candidate_symbols_full": list(candidate_symbols_full),
-        "pool_filters": dict(pool_filters),
-    }
-
-
-def _resolve_selection_artifact_path(
-    *,
-    selection_artifact_hint: str,
-    selection_reuse_run_id: str,
-    runtime_dir: Path,
-) -> Path | None:
-    if selection_artifact_hint:
-        s = str(selection_artifact_hint).strip()
-        if s.startswith("/app/"):
-            s = s[len("/app/") :]
-        p = Path(s)
-        if not p.is_absolute():
-            p = Path.cwd() / p
-        return p
-    if selection_reuse_run_id:
-        return runtime_dir / "training_runs" / selection_reuse_run_id / "selection_symbols.json"
-    return None
-
-
-def _build_session_ohlcv_window_loader(
-    *,
-    meta: dict[str, Any],
-    data_root: Path,
-    window_days: int,
-    as_of_date: str,
-    min_rows_required: int,
-) -> Callable[[str], pd.DataFrame | None]:
-    session_ohlcv_cache: dict[tuple[str, str, int, str, int], pd.DataFrame | None] = {}
-    session_ohlcv_cache_stats = {
-        "status": "ready",
-        "hits": 0,
-        "misses": 0,
-        "requested_symbols": 0,
-        "cached_symbol_windows": 0,
-    }
-    meta["session_ohlcv_cache"] = session_ohlcv_cache_stats
-
-    def _load_symbol_window_with_session_cache(sym: str) -> pd.DataFrame | None:
-        session_ohlcv_cache_stats["requested_symbols"] = int(session_ohlcv_cache_stats["requested_symbols"]) + 1
-        key = _build_ohlcv_session_cache_key(
-            data_root=data_root,
-            symbol=str(sym),
-            window_days=int(window_days),
-            as_of_date=as_of_date,
-            min_rows_required=int(min_rows_required),
-        )
-        if key in session_ohlcv_cache:
-            session_ohlcv_cache_stats["hits"] = int(session_ohlcv_cache_stats["hits"]) + 1
-        else:
-            session_ohlcv_cache_stats["misses"] = int(session_ohlcv_cache_stats["misses"]) + 1
-        df = _load_ohlcv_df_via_session_cache(
-            session_cache=session_ohlcv_cache,
-            data_root=data_root,
-            symbol=str(sym),
-            window_days=int(window_days),
-            as_of_date=as_of_date,
-            min_rows_required=int(min_rows_required),
-        )
-        session_ohlcv_cache_stats["cached_symbol_windows"] = int(len(session_ohlcv_cache))
-        return df
-
-    return _load_symbol_window_with_session_cache
-
-
-def _pick_symbols_with_data(
-    *,
-    pool: list[str],
-    max_loaded: int,
-    seed0: int,
-    min_rows_required: int,
-    load_symbol_window: Callable[[str], pd.DataFrame | None],
-    preserve_candidate_order: bool = False,
-    ordered_prefix_target: int = 0,
-    backfill_shuffle: bool = True,
-) -> tuple[list[str], dict[str, pd.DataFrame], dict[str, Any]]:
-    ordered = list(dict.fromkeys(str(s).strip() for s in pool if str(s).strip()))
-    if not ordered:
-        return [], {}, {
-            "pool_size": 0,
-            "scanned": 0,
-            "loaded": 0,
-            "missing": 0,
-            "invalid": 0,
-            "too_short": 0,
-            "priority_mode": "empty_pool",
-            "preserve_candidate_order": bool(preserve_candidate_order),
-            "ordered_prefix_target": int(ordered_prefix_target),
-            "ordered_prefix_loaded": 0,
-            "ordered_scan_count": 0,
-            "backfill_shuffle": bool(backfill_shuffle),
-            "backfill_used": False,
-            "backfill_loaded": 0,
-        }
-
-    picked: list[str] = []
-    loaded: dict[str, pd.DataFrame] = {}
-    missing = 0
-    invalid = 0
-    too_short = 0
-    scanned = 0
-
-    def _try_load_symbol(sym: str) -> bool:
-        nonlocal missing, invalid, too_short, scanned
-        scanned += 1
-        df = load_symbol_window(sym)
-        if df is None:
-            missing += 1
-            return False
-        if df.empty:
-            invalid += 1
-            return False
-        if len(df) < int(min_rows_required):
-            too_short += 1
-            return False
-        loaded[sym] = df
-        picked.append(sym)
-        return True
-
-    ordered_prefix_loaded = 0
-    ordered_scan_count = 0
-    backfill_used = False
-    backfill_loaded = 0
-    priority_mode = "seeded_shuffle_scan"
-    if bool(preserve_candidate_order):
-        priority_mode = "candidate_order_prefix_then_seeded_backfill"
-        ordered_prefix_target_eff = max(0, min(int(max_loaded), int(ordered_prefix_target)))
-        if ordered_prefix_target_eff > 0:
-            for sym in ordered:
-                if _try_load_symbol(sym):
-                    ordered_prefix_loaded += 1
-                if len(loaded) >= int(ordered_prefix_target_eff):
-                    break
-            ordered_scan_count = int(scanned)
-        remaining = [sym for sym in ordered if sym not in loaded]
-        if len(loaded) < int(max_loaded) and remaining:
-            backfill_used = True
-            if bool(backfill_shuffle):
-                rng = np.random.default_rng(int(seed0))
-                perm = list(rng.permutation(len(remaining)))
-                remaining = [remaining[int(i)] for i in perm]
-            for sym in remaining:
-                if _try_load_symbol(sym):
-                    backfill_loaded += 1
-                if len(loaded) >= int(max_loaded):
-                    break
-    else:
-        rng = np.random.default_rng(int(seed0))
-        perm = list(rng.permutation(len(ordered)))
-        for i in perm:
-            sym = ordered[int(i)]
-            _try_load_symbol(sym)
-            if len(loaded) >= int(max_loaded):
-                break
-    stats = {
-        "pool_size": int(len(ordered)),
-        "scanned": int(scanned),
-        "loaded": int(len(loaded)),
-        "missing": int(missing),
-        "invalid": int(invalid),
-        "too_short": int(too_short),
-        "max_loaded": int(max_loaded),
-        "priority_mode": str(priority_mode),
-        "preserve_candidate_order": bool(preserve_candidate_order),
-        "ordered_prefix_target": int(max(0, ordered_prefix_target)),
-        "ordered_prefix_loaded": int(ordered_prefix_loaded),
-        "ordered_scan_count": int(ordered_scan_count),
-        "backfill_shuffle": bool(backfill_shuffle),
-        "backfill_used": bool(backfill_used),
-        "backfill_loaded": int(backfill_loaded),
-    }
-    return picked, loaded, stats
-
-
-def _load_fixed_symbols_with_data(
-    *,
-    symbols: list[str],
-    label: str,
-    min_rows_required: int,
-    load_symbol_window: Callable[[str], pd.DataFrame | None],
-) -> tuple[list[str], dict[str, pd.DataFrame], dict[str, Any]]:
-    ordered = [str(s).strip() for s in symbols if str(s).strip()]
-    if not ordered:
-        return [], {}, {
-            "pool_size": 0,
-            "loaded": 0,
-            "missing": 0,
-            "invalid": 0,
-            "too_short": 0,
-            "selection_mode": "reused_artifact",
-        }
-    picked: list[str] = []
-    loaded: dict[str, pd.DataFrame] = {}
-    missing_syms: list[str] = []
-    invalid_syms: list[str] = []
-    too_short_syms: list[str] = []
-    for sym in ordered:
-        df = load_symbol_window(sym)
-        if df is None:
-            missing_syms.append(sym)
-            continue
-        if df.empty:
-            invalid_syms.append(sym)
-            continue
-        if len(df) < int(min_rows_required):
-            too_short_syms.append(sym)
-            continue
-        loaded[sym] = df
-        picked.append(sym)
-    stats = {
-        "pool_size": int(len(ordered)),
-        "loaded": int(len(loaded)),
-        "missing": int(len(missing_syms)),
-        "invalid": int(len(invalid_syms)),
-        "too_short": int(len(too_short_syms)),
-        "selection_mode": "reused_artifact",
-        "requested_symbols": int(len(ordered)),
-        "missing_symbols_sample": list(missing_syms[:5]),
-        "invalid_symbols_sample": list(invalid_syms[:5]),
-        "too_short_symbols_sample": list(too_short_syms[:5]),
-        "label": str(label),
-    }
-    if missing_syms or invalid_syms or too_short_syms:
-        raise RuntimeError(f"{label}_fixed_selection_incomplete")
-    return picked, loaded, stats
-
-
 def _build_nonnull_coverage_payload(
     *,
     symbol_map: dict[str, pd.DataFrame],
@@ -6591,10 +5452,12 @@ def _build_sector_evidence_gate_payload(*, meta: dict[str, Any]) -> tuple[dict[s
 def _build_post_eval_gate_and_compare_payloads(
     *,
     eval_metrics: dict[str, Any],
+    recent_eval_metrics: dict[str, Any] | None,
     meta: dict[str, Any],
     compare_cfg: dict[str, Any],
     min_profitability: float,
     min_win_rate: float,
+    curriculum_plan: dict[str, Any] | None = None,
 ) -> tuple[bool, list[str], dict[str, Any], dict[str, Any], bool, bool, dict[str, Any], float]:
     quality_passed, quality_reasons, quality_gate_payload = _build_quality_gate_payload(
         eval_metrics=eval_metrics,
@@ -6609,6 +5472,31 @@ def _build_post_eval_gate_and_compare_payloads(
         quality_passed=bool(quality_passed),
         evidence_gate=dict(evidence_gate),
     )
+    recent_compare_summary = _build_eval_compare_summary(
+        eval_metrics=(recent_eval_metrics if isinstance(recent_eval_metrics, dict) else eval_metrics),
+        quality_passed=bool(quality_passed),
+        evidence_gate=dict(evidence_gate),
+    )
+    challenger_compare_summary["long_horizon_window_days"] = int(
+        ((curriculum_plan or {}).get("long_cycle_window_days") or 0)
+    )
+    challenger_compare_summary["recent_horizon_window_days"] = int(
+        ((curriculum_plan or {}).get("current_market_window_days") or 0)
+    )
+    challenger_compare_summary["recent_profitability_mean"] = recent_compare_summary.get("profitability_mean")
+    challenger_compare_summary["recent_profitability_after_fee"] = recent_compare_summary.get("profitability_after_fee")
+    challenger_compare_summary["recent_profitability_after_fee_source"] = str(
+        recent_compare_summary.get("profitability_after_fee_source") or ""
+    )
+    challenger_compare_summary["recent_compare_status"] = str(recent_compare_summary.get("status") or "")
+    if str(recent_compare_summary.get("status") or "") != "ready":
+        challenger_compare_summary["status"] = "degraded"
+        errors = list(challenger_compare_summary.get("errors") or [])
+        errors.append("recent_compare_summary_not_ready")
+        challenger_compare_summary["errors"] = errors
+        notes = list(challenger_compare_summary.get("notes") or [])
+        notes.append(f"recent_compare_status={recent_compare_summary.get('status')}")
+        challenger_compare_summary["notes"] = notes
     challenger_compare_score = _compute_compare_score(challenger_compare_summary, compare_cfg)
     return (
         bool(quality_passed),
@@ -7025,6 +5913,167 @@ def _build_training_runtime_progress_helpers(
         "append_vector_env_note": _append_vector_env_note,
         "record_vector_env_stage": _record_vector_env_stage,
     }
+
+
+def _build_training_env_common_kwargs(
+    *,
+    env_family: str,
+    seat_symbol_count: int,
+    action_space_family: str,
+    window_size: int,
+    initial_balance: float,
+    trader_id: str,
+    risk_params_override: dict[str, Any],
+    disable_dynamic_risk_scaling: bool,
+    enable_fundamental: bool,
+    enable_sector_features: bool,
+    enable_sector_weak_moneyflow_features: bool,
+    enable_sector_raw_facts: bool,
+    enable_cyq_features: bool,
+    enable_market_env_features: bool,
+    enable_market_env_probe_features: bool,
+    enable_market_env_raw_facts: bool,
+    enable_market_env_raw_breadth: bool,
+    enable_stock_behavior_features: bool,
+    fundamental_analyzer: Any | None,
+    fundamental_config: dict[str, Any] | None,
+    reward_mode: str,
+    turnover_penalty_coef: float,
+    invalid_action_penalty: float,
+    risk_pressure_reward_scale: float,
+    preferred_holding_count_min: int | None,
+    preferred_holding_count_max: int | None,
+    holding_count_penalty_coef: float,
+    target_position_buckets: list[float],
+    state_standardization_mode: str,
+) -> dict[str, Any]:
+    return {
+        "env_family": str(env_family),
+        "seat_symbol_count": int(seat_symbol_count),
+        "action_space_family": str(action_space_family),
+        "window_size": int(window_size),
+        "initial_balance": float(initial_balance),
+        "trader_id": str(trader_id),
+        "risk_params_override": dict(risk_params_override or {}),
+        "disable_dynamic_risk_scaling": bool(disable_dynamic_risk_scaling),
+        "enable_fundamental": bool(enable_fundamental),
+        "enable_sector_features": bool(enable_sector_features),
+        "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
+        "enable_sector_raw_facts": bool(enable_sector_raw_facts),
+        "enable_cyq_features": bool(enable_cyq_features),
+        "enable_market_env_features": bool(enable_market_env_features),
+        "enable_market_env_probe_features": bool(enable_market_env_probe_features),
+        "enable_market_env_raw_facts": bool(enable_market_env_raw_facts),
+        "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
+        "enable_stock_behavior_features": bool(enable_stock_behavior_features),
+        "fundamental_analyzer": fundamental_analyzer,
+        "fundamental_config": fundamental_config,
+        "reward_mode": str(reward_mode),
+        "turnover_penalty_coef": float(turnover_penalty_coef),
+        "invalid_action_penalty": float(invalid_action_penalty),
+        "risk_pressure_reward_scale": float(risk_pressure_reward_scale),
+        "preferred_holding_count_min": preferred_holding_count_min,
+        "preferred_holding_count_max": preferred_holding_count_max,
+        "holding_count_penalty_coef": float(holding_count_penalty_coef),
+        "target_position_buckets": list(target_position_buckets),
+        "state_standardization_mode": str(state_standardization_mode),
+    }
+
+
+def _update_observation_and_vector_env_consistency(
+    *,
+    meta: dict[str, Any],
+    env_consistency: dict[str, Any],
+    env_action_consistency: dict[str, Any],
+    env_family: str,
+    action_space_family: str,
+) -> None:
+    observation_runtime_consistency = meta.setdefault(
+        "observation_runtime_consistency",
+        {"status": "pending", "failure_reason": None, "entries": []},
+    )
+    observation_runtime_consistency.setdefault("entries", []).append(dict(env_consistency))
+    observation_runtime_consistency["status"] = "ok"
+    vector_env_consistency = meta.setdefault(
+        "vector_env_consistency",
+        {
+            "observation_contract_check_passed": True,
+            "action_space_contract_check_passed": True,
+            "env_family": str(_normalize_env_family_id(env_family)),
+            "action_space_family": str(action_space_family),
+            "diagnostic_notes": [],
+        },
+    )
+    vector_env_consistency["observation_contract_check_passed"] = bool(
+        vector_env_consistency.get("observation_contract_check_passed", True)
+    ) and str(env_consistency.get("status") or "") == "ok"
+    vector_env_consistency["action_space_contract_check_passed"] = bool(
+        vector_env_consistency.get("action_space_contract_check_passed", True)
+    ) and str(env_action_consistency.get("status") or "") == "ok"
+
+
+def _run_training_stage_with_progress(
+    *,
+    model: BaseAlgorithm,
+    stage_name: str,
+    stage_total: int,
+    overall_total: int,
+    base_offset: int,
+    selection_mode: str,
+    env_obj: Any,
+    write_progress: Callable[[dict[str, Any]], None],
+    record_timing: Callable[..., None],
+    set_timing_segment: Callable[..., None],
+    record_vector_env_stage: Callable[..., None],
+    progress_callback_factory: Callable[..., Any],
+    reset_num_timesteps: bool = True,
+) -> tuple[int, float]:
+    write_progress({"status": "running", "stage": str(stage_name), "updated_at_utc": _utc_now_iso()})
+    learn_started = time.perf_counter()
+    progress_callback = progress_callback_factory(
+        stage=str(stage_name),
+        stage_total=int(stage_total),
+        overall_total=int(overall_total),
+        base_offset=int(base_offset),
+    )
+    if reset_num_timesteps:
+        model.learn(total_timesteps=int(stage_total), callback=progress_callback)
+    else:
+        model.learn(total_timesteps=int(stage_total), reset_num_timesteps=False, callback=progress_callback)
+    actual_steps = int(progress_callback._done_stage())
+    learn_sec = float(max(0.0, time.perf_counter() - learn_started))
+    record_timing(
+        f"{stage_name}_learn",
+        learn_started,
+        timesteps=int(actual_steps),
+        selection_mode=str(selection_mode),
+    )
+    progress_timing = progress_callback.timing_summary()
+    set_timing_segment(
+        f"{stage_name}_progress_write",
+        float(progress_timing.get("write_wall_time_sec") or 0.0),
+        write_count=int(progress_timing.get("write_count") or 0),
+        write_every_steps=int(progress_timing.get("write_every_steps") or 256),
+        early_stop_eval_count=int(progress_timing.get("early_stop_eval_count") or 0),
+    )
+    rollout_sec = float(progress_timing.get("rollout_wall_time_sec") or 0.0)
+    set_timing_segment(
+        f"{stage_name}_rollout_collection",
+        rollout_sec,
+        rollout_count=int(progress_timing.get("rollout_count") or 0),
+    )
+    set_timing_segment(
+        f"{stage_name}_policy_update_approx",
+        max(0.0, float(learn_sec) - float(progress_timing.get("write_wall_time_sec") or 0.0) - rollout_sec),
+        method="learn_total_minus_rollout_minus_progress_write",
+    )
+    record_vector_env_stage(
+        str(stage_name),
+        learn_sec=float(learn_sec),
+        timesteps=int(actual_steps),
+        env_obj=env_obj,
+    )
+    return int(actual_steps), float(learn_sec)
 
 
 @dataclass
@@ -8162,6 +7211,54 @@ def run_scheduled_trader_rl_training_job(
             shadow_reset_stage2_steps=int(shadow_reset_stage2_steps),
         )
         meta["algo_cfg_effective"] = dict(algo_cfg_effective)
+        early_stop_metric_requested = (
+            str(meta.get("early_stop_metric") or "risk_adjusted_return_mean").strip() or "risk_adjusted_return_mean"
+        )
+        early_stop_metric = (
+            early_stop_metric_requested
+            if early_stop_metric_requested in _EARLY_STOP_ALLOWED_METRICS
+            else "risk_adjusted_return_mean"
+        )
+        early_stop_enabled = _safe_bool(meta.get("early_stop_enabled"), True)
+        early_stop_eval_every_timesteps = max(256, _safe_int(meta.get("early_stop_eval_every_timesteps"), 8192))
+        early_stop_patience_evals = max(2, _safe_int(meta.get("early_stop_patience_evals"), 4))
+        early_stop_min_improvement = max(0.0, _safe_float(meta.get("early_stop_min_improvement"), 0.001))
+        early_stop_start_after_ratio = min(
+            0.95,
+            max(0.5, _safe_float(meta.get("early_stop_start_after_stage_progress_ratio"), 0.8)),
+        )
+        early_stop_min_stage_steps = max(256, _safe_int(meta.get("early_stop_min_stage_timesteps"), 8192))
+        early_stop_config = {
+            "enabled": bool(early_stop_enabled),
+            "metric": str(early_stop_metric),
+            "metric_requested": str(early_stop_metric_requested),
+            "metric_fallback_applied": bool(early_stop_metric_requested != early_stop_metric),
+            "eval_every_timesteps": int(early_stop_eval_every_timesteps),
+            "patience_evals": int(early_stop_patience_evals),
+            "min_improvement": float(early_stop_min_improvement),
+            "start_after_stage_progress_ratio": float(early_stop_start_after_ratio),
+            "min_stage_timesteps": int(early_stop_min_stage_steps),
+            "mode": "conservative_optional",
+        }
+        early_stop_state: dict[str, Any] = {
+            "enabled": bool(early_stop_enabled),
+            "status": "disabled" if not early_stop_enabled else "armed",
+            "metric": str(early_stop_metric),
+            "checks": [],
+            "triggered": False,
+            "triggered_stage": "",
+            "triggered_reason": "",
+            "best_metric_value": None,
+            "last_metric_value": None,
+            "best_metric_timestep": None,
+            "last_metric_timestep": None,
+            "no_improve_streak": 0,
+            "stopped_at_timestep": None,
+            "stopped_stage_timestep": None,
+            "triggered_progress_ratio": None,
+            "config": dict(early_stop_config),
+        }
+        meta["training_early_stop"] = dict(early_stop_state)
         manifest.metadata = dict(meta)
         _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
         _best_effort_write_progress(
@@ -8182,6 +7279,37 @@ def run_scheduled_trader_rl_training_job(
             risk_params_override["buy_step_ratio"] = 0.15
         elif tt == "explorer":
             risk_params_override["buy_step_ratio"] = 0.18
+        training_env_common_kwargs = _build_training_env_common_kwargs(
+            env_family=str(env_family),
+            seat_symbol_count=int(seat_symbol_count),
+            action_space_family=str(action_space_family),
+            window_size=int(window_size),
+            initial_balance=float(initial_balance),
+            trader_id=f"{tt}_rl_trainer",
+            risk_params_override=dict(risk_params_override),
+            disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
+            enable_fundamental=bool(enable_fundamental),
+            enable_sector_features=bool(enable_sector_features),
+            enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+            enable_sector_raw_facts=bool(enable_sector_raw_facts),
+            enable_cyq_features=bool(enable_cyq_features),
+            enable_market_env_features=bool(enable_market_env_features),
+            enable_market_env_probe_features=bool(enable_market_env_probe_features),
+            enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+            enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+            enable_stock_behavior_features=bool(enable_stock_behavior_features),
+            fundamental_analyzer=fundamental_analyzer,
+            fundamental_config=fundamental_config,
+            reward_mode=str(reward_mode_eff),
+            turnover_penalty_coef=float(turnover_penalty_coef_eff),
+            invalid_action_penalty=float(invalid_action_penalty_eff),
+            risk_pressure_reward_scale=float(risk_pressure_reward_scale_eff),
+            preferred_holding_count_min=preferred_holding_count_min_eff,
+            preferred_holding_count_max=preferred_holding_count_max_eff,
+            holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
+            target_position_buckets=list(seat_target_position_buckets_eff),
+            state_standardization_mode=str(state_std_eff),
+        )
         trader_style_profile = _build_trader_style_profile(
             trader_type=tt,
             algo_cls=algo_cls,
@@ -8199,37 +7327,9 @@ def run_scheduled_trader_rl_training_job(
         env1_build_started = time.perf_counter()
         env1 = _build_learning_env(
             vector_env_config=vector_env_config,
-            env_family=str(env_family),
-            seat_symbol_count=int(seat_symbol_count),
-            action_space_family=str(action_space_family),
             symbol_to_df=broad_train_map_effective,
-            window_size=window_size,
-            initial_balance=initial_balance,
-            trader_id=f"{tt}_rl_trainer",
             seed=seed,
-            risk_params_override=risk_params_override,
-            disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-            enable_fundamental=enable_fundamental,
-            enable_sector_features=bool(enable_sector_features),
-            enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-            enable_sector_raw_facts=bool(enable_sector_raw_facts),
-            enable_cyq_features=bool(enable_cyq_features),
-            enable_market_env_features=bool(enable_market_env_features),
-            enable_market_env_probe_features=bool(enable_market_env_probe_features),
-            enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-            enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-            enable_stock_behavior_features=bool(enable_stock_behavior_features),
-            fundamental_analyzer=fundamental_analyzer,
-            fundamental_config=fundamental_config,
-            reward_mode=reward_mode_eff,
-            turnover_penalty_coef=float(turnover_penalty_coef_eff),
-            invalid_action_penalty=float(invalid_action_penalty_eff),
-            risk_pressure_reward_scale=float(risk_pressure_reward_scale_eff),
-            preferred_holding_count_min=preferred_holding_count_min_eff,
-            preferred_holding_count_max=preferred_holding_count_max_eff,
-            holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
-            target_position_buckets=list(seat_target_position_buckets_eff),
-            state_standardization_mode=state_std_eff,
+            **training_env_common_kwargs,
         )
         _record_vector_env_stage(
             "stage1",
@@ -8249,28 +7349,13 @@ def run_scheduled_trader_rl_training_job(
             seat_symbol_count=int(seat_symbol_count),
             seat_target_position_buckets=list(seat_target_position_buckets_eff),
         )
-        observation_runtime_consistency = meta.setdefault(
-            "observation_runtime_consistency",
-            {"status": "pending", "failure_reason": None, "entries": []},
+        _update_observation_and_vector_env_consistency(
+            meta=meta,
+            env_consistency=env1_consistency,
+            env_action_consistency=env1_action_consistency,
+            env_family=str(env_family),
+            action_space_family=str(action_space_family),
         )
-        observation_runtime_consistency.setdefault("entries", []).append(dict(env1_consistency))
-        observation_runtime_consistency["status"] = "ok"
-        vector_env_consistency = meta.setdefault(
-            "vector_env_consistency",
-            {
-                "observation_contract_check_passed": True,
-                "action_space_contract_check_passed": True,
-                "env_family": str(_normalize_env_family_id(env_family)),
-                "action_space_family": str(action_space_family),
-                "diagnostic_notes": [],
-            },
-        )
-        vector_env_consistency["observation_contract_check_passed"] = bool(
-            vector_env_consistency.get("observation_contract_check_passed", True)
-        ) and str(env1_consistency.get("status") or "") == "ok"
-        vector_env_consistency["action_space_contract_check_passed"] = bool(
-            vector_env_consistency.get("action_space_contract_check_passed", True)
-        ) and str(env1_action_consistency.get("status") or "") == "ok"
         _append_vector_env_note(
             f"stage1_env={type(env1).__name__}:num_envs={int(getattr(env1, 'num_envs', 1) or 1)}"
         )
@@ -8336,181 +7421,12 @@ def run_scheduled_trader_rl_training_job(
         manifest.metadata = dict(meta)
         _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
-        # Stage progress callback (facts-only): does not affect training semantics.
-        try:
-            from stable_baselines3.common.callbacks import BaseCallback
-        except Exception:  # pragma: no cover - SB3 already required; keep defensive
-            BaseCallback = object  # type: ignore
-
-        class _ProgressCallback(BaseCallback):  # type: ignore[misc]
-            def __init__(self, *, stage: str, stage_total: int, overall_total: int, base_offset: int = 0) -> None:
-                super().__init__()
-                self._stage = str(stage)
-                self._stage_total = int(stage_total)
-                self._overall_total = int(overall_total)
-                self._base_offset = int(base_offset)
-                self._t0 = datetime.utcnow()
-                self._step_counter = 0
-                self._write_count = 0
-                self._write_wall_time_sec = 0.0
-                self._rollout_count = 0
-                self._rollout_wall_time_sec = 0.0
-                self._rollout_started_perf: float | None = None
-
-            def _write(self) -> None:
-                write_started = time.perf_counter()
-                try:
-                    done_overall = int(getattr(self, "num_timesteps", 0) or 0)
-                    if self._overall_total > 0:
-                        done_overall = min(done_overall, self._overall_total)
-                    done_stage = max(0, int(done_overall) - int(self._base_offset))
-                    if self._stage_total > 0:
-                        done_stage = min(done_stage, self._stage_total)
-                    pct_overall = (
-                        float(done_overall) / float(self._overall_total) * 100.0 if self._overall_total > 0 else None
-                    )
-                    pct_stage = float(done_stage) / float(self._stage_total) * 100.0 if self._stage_total > 0 else None
-                    elapsed = (datetime.utcnow() - self._t0).total_seconds()
-                    eta_sec = None
-                    if elapsed > 0 and done_stage > 0 and self._stage_total > 0:
-                        avg = elapsed / float(done_stage)
-                        eta_sec = int(avg * float(max(0, int(self._stage_total) - int(done_stage))))
-                    _best_effort_write_progress(
-                        {
-                            "status": "running",
-                            "stage": str(self._stage),
-                            "updated_at_utc": _utc_now_iso(),
-                            "overall": {
-                                "timesteps_total": int(self._overall_total),
-                                "timesteps_done": int(done_overall),
-                                "percent": pct_overall,
-                            },
-                            "stage_progress": {
-                                "timesteps_total": int(self._stage_total),
-                                "timesteps_done": int(done_stage),
-                                "percent": pct_stage,
-                                "eta_sec": eta_sec,
-                            },
-                        }
-                    )
-                except Exception:
-                    pass
-                finally:
-                    self._write_count += 1
-                    self._write_wall_time_sec += float(max(0.0, time.perf_counter() - write_started))
-
-            def timing_summary(self) -> dict[str, Any]:
-                return {
-                    "write_count": int(self._write_count),
-                    "write_wall_time_sec": float(max(0.0, self._write_wall_time_sec)),
-                    "write_every_steps": 256,
-                    "rollout_count": int(self._rollout_count),
-                    "rollout_wall_time_sec": float(max(0.0, self._rollout_wall_time_sec)),
-                }
-
-            def _on_training_start(self) -> None:
-                self._write()
-
-            def _on_rollout_start(self) -> None:
-                self._rollout_started_perf = time.perf_counter()
-
-            def _on_rollout_end(self) -> None:
-                if self._rollout_started_perf is None:
-                    return
-                self._rollout_count += 1
-                self._rollout_wall_time_sec += float(max(0.0, time.perf_counter() - self._rollout_started_perf))
-                self._rollout_started_perf = None
-
-            def _on_step(self) -> bool:
-                # Throttle writes to reduce I/O; still human-friendly.
-                self._step_counter += 1
-                if self._step_counter >= 256:
-                    self._step_counter = 0
-                    self._write()
-                return True
-
-            def _on_training_end(self) -> None:
-                self._write()
-
-        overall_total = int(stage1_steps) + int(stage2_steps)
-        _best_effort_write_progress({"status": "running", "stage": "stage1", "updated_at_utc": _utc_now_iso()})
-        stage1_started = time.perf_counter()
-        stage1_progress_callback = _ProgressCallback(
-            stage="stage1",
-            stage_total=int(stage1_steps),
-            overall_total=overall_total,
-            base_offset=0,
-        )
-        model.learn(
-            total_timesteps=int(stage1_steps),
-            callback=stage1_progress_callback,
-        )
-        stage1_learn_sec = float(max(0.0, time.perf_counter() - stage1_started))
-        _record_timing("stage1_learn", stage1_started, timesteps=int(stage1_steps), selection_mode=str(selection_mode))
-        stage1_progress_timing = stage1_progress_callback.timing_summary()
-        _set_timing_segment(
-            "stage1_progress_write",
-            float(stage1_progress_timing.get("write_wall_time_sec") or 0.0),
-            write_count=int(stage1_progress_timing.get("write_count") or 0),
-            write_every_steps=int(stage1_progress_timing.get("write_every_steps") or 256),
-        )
-        stage1_rollout_sec = float(stage1_progress_timing.get("rollout_wall_time_sec") or 0.0)
-        _set_timing_segment(
-            "stage1_rollout_collection",
-            stage1_rollout_sec,
-            rollout_count=int(stage1_progress_timing.get("rollout_count") or 0),
-        )
-        _set_timing_segment(
-            "stage1_policy_update_approx",
-            max(
-                0.0,
-                float(stage1_learn_sec)
-                - float(stage1_progress_timing.get("write_wall_time_sec") or 0.0)
-                - stage1_rollout_sec,
-            ),
-            method="learn_total_minus_rollout_minus_progress_write",
-        )
-        _record_vector_env_stage(
-            "stage1",
-            learn_sec=stage1_learn_sec,
-            timesteps=int(stage1_steps),
-            env_obj=env1,
-        )
-
         env2_build_started = time.perf_counter()
         env2 = _build_learning_env(
             vector_env_config=vector_env_config,
-            env_family=str(env_family),
-            seat_symbol_count=int(seat_symbol_count),
-            action_space_family=str(action_space_family),
             symbol_to_df=fine_map_effective,
-            window_size=window_size,
-            initial_balance=initial_balance,
-            trader_id=f"{tt}_rl_trainer",
             seed=seed + 7,
-            risk_params_override=risk_params_override,
-            disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-            enable_fundamental=enable_fundamental,
-            enable_sector_features=bool(enable_sector_features),
-            enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-            enable_sector_raw_facts=bool(enable_sector_raw_facts),
-            enable_cyq_features=bool(enable_cyq_features),
-            enable_market_env_features=bool(enable_market_env_features),
-            enable_market_env_probe_features=bool(enable_market_env_probe_features),
-            enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-            enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-            enable_stock_behavior_features=bool(enable_stock_behavior_features),
-            fundamental_analyzer=fundamental_analyzer,
-            fundamental_config=fundamental_config,
-            reward_mode=reward_mode_eff,
-            turnover_penalty_coef=float(turnover_penalty_coef_eff),
-            invalid_action_penalty=float(invalid_action_penalty_eff),
-            risk_pressure_reward_scale=float(risk_pressure_reward_scale_eff),
-            preferred_holding_count_min=preferred_holding_count_min_eff,
-            preferred_holding_count_max=preferred_holding_count_max_eff,
-            holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
-            target_position_buckets=list(seat_target_position_buckets_eff),
-            state_standardization_mode=state_std_eff,
+            **training_env_common_kwargs,
         )
         _record_timing(
             "stage2_env_build",
@@ -8543,119 +7459,27 @@ def run_scheduled_trader_rl_training_job(
             stage2_contract_check_started,
             selection_mode=str(selection_mode),
         )
-        observation_runtime_consistency = meta.setdefault(
-            "observation_runtime_consistency",
-            {"status": "pending", "failure_reason": None, "entries": []},
+        _update_observation_and_vector_env_consistency(
+            meta=meta,
+            env_consistency=env2_consistency,
+            env_action_consistency=env2_action_consistency,
+            env_family=str(env_family),
+            action_space_family=str(action_space_family),
         )
-        observation_runtime_consistency.setdefault("entries", []).append(dict(env2_consistency))
-        observation_runtime_consistency["status"] = "ok"
-        vector_env_consistency = meta.setdefault(
-            "vector_env_consistency",
-            {
-                "observation_contract_check_passed": True,
-                "action_space_contract_check_passed": True,
-                "env_family": str(_normalize_env_family_id(env_family)),
-                "action_space_family": str(action_space_family),
-                "diagnostic_notes": [],
-            },
-        )
-        vector_env_consistency["observation_contract_check_passed"] = bool(
-            vector_env_consistency.get("observation_contract_check_passed", True)
-        ) and str(env2_consistency.get("status") or "") == "ok"
-        vector_env_consistency["action_space_contract_check_passed"] = bool(
-            vector_env_consistency.get("action_space_contract_check_passed", True)
-        ) and str(env2_action_consistency.get("status") or "") == "ok"
         _append_vector_env_note(
             f"stage2_env={type(env2).__name__}:num_envs={int(getattr(env2, 'num_envs', 1) or 1)}"
         )
-        stage2_set_env_started = time.perf_counter()
-        model.set_env(env2)
-        _record_timing(
-            "stage2_set_env",
-            stage2_set_env_started,
-            selection_mode=str(selection_mode),
-            env_class=str(type(env2).__name__),
-            vector_env_num_envs=int(getattr(env2, "num_envs", 1) or 1),
-        )
-        _best_effort_write_progress({"status": "running", "stage": "stage2", "updated_at_utc": _utc_now_iso()})
-        stage2_started = time.perf_counter()
-        stage2_progress_callback = _ProgressCallback(
-            stage="stage2",
-            stage_total=int(stage2_steps),
-            overall_total=overall_total,
-            base_offset=int(stage1_steps),
-        )
-        model.learn(
-            total_timesteps=int(stage2_steps),
-            reset_num_timesteps=False,
-            callback=stage2_progress_callback,
-        )
-        stage2_learn_sec = float(max(0.0, time.perf_counter() - stage2_started))
-        _record_timing("stage2_learn", stage2_started, timesteps=int(stage2_steps), selection_mode=str(selection_mode))
-        stage2_progress_timing = stage2_progress_callback.timing_summary()
-        _set_timing_segment(
-            "stage2_progress_write",
-            float(stage2_progress_timing.get("write_wall_time_sec") or 0.0),
-            write_count=int(stage2_progress_timing.get("write_count") or 0),
-            write_every_steps=int(stage2_progress_timing.get("write_every_steps") or 256),
-        )
-        stage2_rollout_sec = float(stage2_progress_timing.get("rollout_wall_time_sec") or 0.0)
-        _set_timing_segment(
-            "stage2_rollout_collection",
-            stage2_rollout_sec,
-            rollout_count=int(stage2_progress_timing.get("rollout_count") or 0),
-        )
-        _set_timing_segment(
-            "stage2_policy_update_approx",
-            max(
-                0.0,
-                float(stage2_learn_sec)
-                - float(stage2_progress_timing.get("write_wall_time_sec") or 0.0)
-                - stage2_rollout_sec,
-            ),
-            method="learn_total_minus_rollout_minus_progress_write",
-        )
-        _record_vector_env_stage(
-            "stage2",
-            learn_sec=stage2_learn_sec,
-            timesteps=int(stage2_steps),
-            env_obj=env2,
-        )
 
-        def _eval_once(seed0: int) -> dict[str, Any]:
-            eval_symbol_map = holdout_map_effective if holdout_map_effective else fine_map_effective
+        def _eval_once(seed0: int, *, eval_symbol_map: dict[str, Any] | None = None) -> dict[str, Any]:
+            eval_symbol_map = (
+                dict(eval_symbol_map)
+                if isinstance(eval_symbol_map, dict) and eval_symbol_map
+                else (holdout_map_effective if holdout_map_effective else fine_map_effective)
+            )
             env_eval = _build_training_env(
-                env_family=str(env_family),
-                seat_symbol_count=int(seat_symbol_count),
-                action_space_family=str(action_space_family),
                 symbol_to_df=eval_symbol_map,
-                window_size=window_size,
-                initial_balance=initial_balance,
-                trader_id=f"{tt}_rl_trainer",
                 seed=seed0,
-                risk_params_override=risk_params_override,
-                disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-                enable_fundamental=enable_fundamental,
-                enable_sector_features=bool(enable_sector_features),
-                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-                enable_sector_raw_facts=bool(enable_sector_raw_facts),
-                enable_cyq_features=bool(enable_cyq_features),
-                enable_market_env_features=bool(enable_market_env_features),
-                enable_market_env_probe_features=bool(enable_market_env_probe_features),
-                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-                enable_stock_behavior_features=bool(enable_stock_behavior_features),
-                fundamental_analyzer=fundamental_analyzer,
-                fundamental_config=fundamental_config,
-                reward_mode=reward_mode_eff,
-                turnover_penalty_coef=float(turnover_penalty_coef_eff),
-                invalid_action_penalty=float(invalid_action_penalty_eff),
-                risk_pressure_reward_scale=float(risk_pressure_reward_scale_eff),
-                preferred_holding_count_min=preferred_holding_count_min_eff,
-                preferred_holding_count_max=preferred_holding_count_max_eff,
-                holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
-                target_position_buckets=list(seat_target_position_buckets_eff),
-                state_standardization_mode=state_std_eff,
+                **training_env_common_kwargs,
             )
             env_eval_consistency = _assert_env_matches_observation_contract(
                 stage="eval_env",
@@ -8670,28 +7494,13 @@ def run_scheduled_trader_rl_training_job(
                 seat_symbol_count=int(seat_symbol_count),
                 seat_target_position_buckets=list(seat_target_position_buckets_eff),
             )
-            observation_runtime_consistency = meta.setdefault(
-                "observation_runtime_consistency",
-                {"status": "pending", "failure_reason": None, "entries": []},
+            _update_observation_and_vector_env_consistency(
+                meta=meta,
+                env_consistency=env_eval_consistency,
+                env_action_consistency=env_eval_action_consistency,
+                env_family=str(env_family),
+                action_space_family=str(action_space_family),
             )
-            observation_runtime_consistency.setdefault("entries", []).append(dict(env_eval_consistency))
-            observation_runtime_consistency["status"] = "ok"
-            vector_env_consistency = meta.setdefault(
-                "vector_env_consistency",
-                {
-                    "observation_contract_check_passed": True,
-                    "action_space_contract_check_passed": True,
-                    "env_family": str(_normalize_env_family_id(env_family)),
-                    "action_space_family": str(action_space_family),
-                    "diagnostic_notes": [],
-                },
-            )
-            vector_env_consistency["observation_contract_check_passed"] = bool(
-                vector_env_consistency.get("observation_contract_check_passed", True)
-            ) and str(env_eval_consistency.get("status") or "") == "ok"
-            vector_env_consistency["action_space_contract_check_passed"] = bool(
-                vector_env_consistency.get("action_space_contract_check_passed", True)
-            ) and str(env_eval_action_consistency.get("status") or "") == "ok"
             metrics_list: list[dict[str, Any]] = []
             # Facts-only diagnostics: action distribution and a "hold collapse" hint.
             # This does NOT change training semantics; it only helps answer "是不是全 HOLD 导致收益全 0".
@@ -9538,13 +8347,275 @@ def run_scheduled_trader_rl_training_job(
                 "action_diagnostics": action_diagnostics,
             }
 
+        try:
+            from stable_baselines3.common.callbacks import BaseCallback
+        except Exception:  # pragma: no cover - SB3 already required; keep defensive
+            BaseCallback = object  # type: ignore
+
+        def _persist_early_stop_state() -> None:
+            meta["training_early_stop"] = dict(early_stop_state)
+            manifest.metadata = dict(meta)
+            _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
+
+        class _ProgressCallback(BaseCallback):  # type: ignore[misc]
+            def __init__(self, *, stage: str, stage_total: int, overall_total: int, base_offset: int = 0) -> None:
+                super().__init__()
+                self._stage = str(stage)
+                self._stage_total = int(stage_total)
+                self._overall_total = int(overall_total)
+                self._base_offset = int(base_offset)
+                self._t0 = datetime.utcnow()
+                self._step_counter = 0
+                self._write_count = 0
+                self._write_wall_time_sec = 0.0
+                self._rollout_count = 0
+                self._rollout_wall_time_sec = 0.0
+                self._rollout_started_perf: float | None = None
+                self._early_stop_eval_count = 0
+                self._next_eval_stage_timestep = int(early_stop_eval_every_timesteps)
+                self._write_every_steps = 256
+
+            def _done_overall(self) -> int:
+                done_overall = int(getattr(self, "num_timesteps", 0) or 0)
+                if self._overall_total > 0:
+                    done_overall = min(done_overall, self._overall_total)
+                return int(done_overall)
+
+            def _done_stage(self) -> int:
+                done_stage = max(0, int(self._done_overall()) - int(self._base_offset))
+                if self._stage_total > 0:
+                    done_stage = min(done_stage, self._stage_total)
+                return int(done_stage)
+
+            def _write(self) -> None:
+                write_started = time.perf_counter()
+                try:
+                    done_overall = self._done_overall()
+                    done_stage = self._done_stage()
+                    pct_overall = (
+                        float(done_overall) / float(self._overall_total) * 100.0 if self._overall_total > 0 else None
+                    )
+                    pct_stage = float(done_stage) / float(self._stage_total) * 100.0 if self._stage_total > 0 else None
+                    elapsed = (datetime.utcnow() - self._t0).total_seconds()
+                    eta_sec = None
+                    if elapsed > 0 and done_stage > 0 and self._stage_total > 0:
+                        avg = elapsed / float(done_stage)
+                        eta_sec = int(avg * float(max(0, int(self._stage_total) - int(done_stage))))
+                    _best_effort_write_progress(
+                        {
+                            "status": "running",
+                            "stage": str(self._stage),
+                            "updated_at_utc": _utc_now_iso(),
+                            "overall": {
+                                "timesteps_total": int(self._overall_total),
+                                "timesteps_done": int(done_overall),
+                                "percent": pct_overall,
+                            },
+                            "stage_progress": {
+                                "timesteps_total": int(self._stage_total),
+                                "timesteps_done": int(done_stage),
+                                "percent": pct_stage,
+                                "eta_sec": eta_sec,
+                            },
+                        }
+                    )
+                except Exception:
+                    pass
+                finally:
+                    self._write_count += 1
+                    self._write_wall_time_sec += float(max(0.0, time.perf_counter() - write_started))
+
+            def _maybe_early_stop(self) -> bool:
+                if not bool(early_stop_enabled):
+                    return True
+                if bool(early_stop_state.get("triggered")):
+                    return False
+                done_stage = self._done_stage()
+                if done_stage < int(early_stop_min_stage_steps):
+                    return True
+                if self._stage_total <= 0:
+                    return True
+                progress_ratio = float(done_stage) / float(self._stage_total)
+                if progress_ratio < float(early_stop_start_after_ratio):
+                    return True
+                if done_stage < int(self._next_eval_stage_timestep):
+                    return True
+                self._next_eval_stage_timestep += int(early_stop_eval_every_timesteps)
+                eval_metrics_check = _eval_once(seed + 1000 + self._base_offset + done_stage + self._early_stop_eval_count)
+                metric_value = eval_metrics_check.get(early_stop_metric)
+                try:
+                    metric_value_f = float(metric_value) if metric_value is not None else None
+                except Exception:
+                    metric_value_f = None
+                best_value_raw = early_stop_state.get("best_metric_value")
+                best_value = float(best_value_raw) if isinstance(best_value_raw, (int, float)) else None
+                improved = bool(
+                    metric_value_f is not None
+                    and (best_value is None or float(metric_value_f) >= float(best_value) + float(early_stop_min_improvement))
+                )
+                if improved:
+                    early_stop_state["best_metric_value"] = float(metric_value_f)
+                    early_stop_state["best_metric_timestep"] = int(done_stage)
+                    early_stop_state["no_improve_streak"] = 0
+                    early_stop_state["status"] = "improving"
+                else:
+                    early_stop_state["no_improve_streak"] = int(early_stop_state.get("no_improve_streak") or 0) + 1
+                    early_stop_state["status"] = "monitoring"
+                early_stop_state["last_metric_value"] = metric_value_f
+                early_stop_state["last_metric_timestep"] = int(done_stage)
+                checks = list(early_stop_state.get("checks") or [])
+                checks.append(
+                    {
+                        "stage": str(self._stage),
+                        "stage_timestep": int(done_stage),
+                        "overall_timestep": int(self._done_overall()),
+                        "progress_ratio": float(progress_ratio),
+                        "metric": str(early_stop_metric),
+                        "metric_value": metric_value_f,
+                        "best_metric_value_before_check": best_value,
+                        "min_improvement": float(early_stop_min_improvement),
+                        "improved": bool(improved),
+                        "no_improve_streak": int(early_stop_state.get("no_improve_streak") or 0),
+                    }
+                )
+                early_stop_state["checks"] = list(checks)
+                self._early_stop_eval_count += 1
+                if int(early_stop_state.get("no_improve_streak") or 0) >= int(early_stop_patience_evals):
+                    early_stop_state["triggered"] = True
+                    early_stop_state["status"] = "triggered"
+                    early_stop_state["triggered_stage"] = str(self._stage)
+                    early_stop_state["triggered_reason"] = (
+                        f"no_improve_for_{int(early_stop_patience_evals)}_evals_on_{str(early_stop_metric)}"
+                    )
+                    early_stop_state["stopped_at_timestep"] = int(self._done_overall())
+                    early_stop_state["stopped_stage_timestep"] = int(done_stage)
+                    early_stop_state["triggered_progress_ratio"] = float(progress_ratio)
+                    _persist_early_stop_state()
+                    return False
+                _persist_early_stop_state()
+                return True
+
+            def timing_summary(self) -> dict[str, Any]:
+                return {
+                    "write_count": int(self._write_count),
+                    "write_wall_time_sec": float(max(0.0, self._write_wall_time_sec)),
+                    "write_every_steps": int(self._write_every_steps),
+                    "rollout_count": int(self._rollout_count),
+                    "rollout_wall_time_sec": float(max(0.0, self._rollout_wall_time_sec)),
+                    "early_stop_eval_count": int(self._early_stop_eval_count),
+                }
+
+            def _on_training_start(self) -> None:
+                self._write()
+
+            def _on_rollout_start(self) -> None:
+                self._rollout_started_perf = time.perf_counter()
+
+            def _on_rollout_end(self) -> None:
+                if self._rollout_started_perf is None:
+                    return
+                self._rollout_count += 1
+                self._rollout_wall_time_sec += float(max(0.0, time.perf_counter() - self._rollout_started_perf))
+                self._rollout_started_perf = None
+
+            def _on_step(self) -> bool:
+                self._step_counter += 1
+                if self._step_counter >= int(self._write_every_steps):
+                    self._step_counter = 0
+                    self._write()
+                return self._maybe_early_stop()
+
+            def _on_training_end(self) -> None:
+                self._write()
+
+        stage1_budget_steps = int(stage1_steps)
+        stage2_budget_steps = int(stage2_steps)
+        overall_total = int(stage1_budget_steps) + int(stage2_budget_steps)
+        stage1_actual_steps, stage1_learn_sec = _run_training_stage_with_progress(
+            model=model,
+            stage_name="stage1",
+            stage_total=int(stage1_budget_steps),
+            overall_total=int(overall_total),
+            base_offset=0,
+            selection_mode=str(selection_mode),
+            env_obj=env1,
+            write_progress=_best_effort_write_progress,
+            record_timing=_record_timing,
+            set_timing_segment=_set_timing_segment,
+            record_vector_env_stage=_record_vector_env_stage,
+            progress_callback_factory=_ProgressCallback,
+            reset_num_timesteps=True,
+        )
+
+        stage2_set_env_started = time.perf_counter()
+        model.set_env(env2)
+        _record_timing(
+            "stage2_set_env",
+            stage2_set_env_started,
+            selection_mode=str(selection_mode),
+            env_class=str(type(env2).__name__),
+            vector_env_num_envs=int(getattr(env2, "num_envs", 1) or 1),
+        )
+        stage2_actual_steps, stage2_learn_sec = _run_training_stage_with_progress(
+            model=model,
+            stage_name="stage2",
+            stage_total=int(stage2_budget_steps),
+            overall_total=int(overall_total),
+            base_offset=int(stage1_budget_steps),
+            selection_mode=str(selection_mode),
+            env_obj=env2,
+            write_progress=_best_effort_write_progress,
+            record_timing=_record_timing,
+            set_timing_segment=_set_timing_segment,
+            record_vector_env_stage=_record_vector_env_stage,
+            progress_callback_factory=_ProgressCallback,
+            reset_num_timesteps=False,
+        )
+        early_stop_state["status"] = (
+            "triggered" if bool(early_stop_state.get("triggered")) else ("completed" if bool(early_stop_enabled) else "disabled")
+        )
+        _persist_early_stop_state()
+
         _best_effort_write_progress({"status": "running", "stage": "eval", "updated_at_utc": _utc_now_iso()})
+        long_eval_symbol_map = (
+            dict(holdout_map)
+            if isinstance(holdout_map, dict) and holdout_map
+            else (
+                dict(broad_train_map_effective)
+                if isinstance(broad_train_map_effective, dict) and broad_train_map_effective
+                else dict(fine_map_effective)
+            )
+        )
+        recent_eval_symbol_map = (
+            dict(holdout_map_effective)
+            if isinstance(holdout_map_effective, dict) and holdout_map_effective
+            else dict(fine_map_effective)
+        )
         eval_started = time.perf_counter()
-        eval_metrics = _eval_once(seed + 99)
+        long_eval_started = time.perf_counter()
+        eval_metrics = _eval_once(seed + 99, eval_symbol_map=long_eval_symbol_map)
+        long_eval_total_sec = float(max(0.0, time.perf_counter() - long_eval_started))
+        _record_timing(
+            "eval_long_horizon_total",
+            long_eval_started,
+            episodes=int(eval_episodes),
+            selection_mode=str(selection_mode),
+        )
+        recent_eval_started = time.perf_counter()
+        recent_eval_metrics = _eval_once(seed + 199, eval_symbol_map=recent_eval_symbol_map)
+        recent_eval_total_sec = float(max(0.0, time.perf_counter() - recent_eval_started))
+        _record_timing(
+            "eval_recent_horizon_total",
+            recent_eval_started,
+            episodes=int(eval_episodes),
+            selection_mode=str(selection_mode),
+        )
         eval_total_sec = float(max(0.0, time.perf_counter() - eval_started))
         _record_timing("eval_total", eval_started, episodes=int(eval_episodes), selection_mode=str(selection_mode))
         try:
             runtime_timing.setdefault("vector_env", {})["eval_wall_time_sec"] = float(eval_total_sec)
+            runtime_timing.setdefault("vector_env", {})["eval_long_horizon_wall_time_sec"] = float(long_eval_total_sec)
+            runtime_timing.setdefault("vector_env", {})["eval_recent_horizon_wall_time_sec"] = float(recent_eval_total_sec)
             meta["runtime_timing"] = runtime_timing
         except Exception:
             pass
@@ -9579,10 +8650,12 @@ def run_scheduled_trader_rl_training_job(
             challenger_compare_score,
         ) = _build_post_eval_gate_and_compare_payloads(
             eval_metrics=eval_metrics,
+            recent_eval_metrics=recent_eval_metrics,
             meta=meta,
             compare_cfg=compare_cfg,
             min_profitability=_MIN_PROFITABILITY,
             min_win_rate=_MIN_WIN_RATE,
+            curriculum_plan=curriculum_plan,
         )
 
         # ── Evidence/data-vintage gate (facts-only; does NOT change training semantics) ──
@@ -9614,6 +8687,8 @@ def run_scheduled_trader_rl_training_job(
             challenger_summary=challenger_compare_summary,
             incumbent_candidate=incumbent_candidate,
             compare_cfg=compare_cfg,
+            training_release_lane=str(meta.get("training_release_lane") or ""),
+            release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
         )
         if str(training_mode) == "shadow_reset_candidate":
             shadow_would_promote = bool(promotion_decision.get("promoted"))
@@ -9754,8 +8829,10 @@ def run_scheduled_trader_rl_training_job(
         manifest.finished_at_utc = _utc_now_iso()
         manifest_path = run_dir / "manifest.json"
         manifest.stages = _build_completed_manifest_stages(
-            stage1_steps=int(stage1_steps),
-            stage2_steps=int(stage2_steps),
+            stage1_steps=int(stage1_actual_steps),
+            stage2_steps=int(stage2_actual_steps),
+            stage1_budget_steps=int(stage1_budget_steps),
+            stage2_budget_steps=int(stage2_budget_steps),
             broad_stats=broad_stats,
             fine_stats=fine_stats,
             model_key=model_key,
@@ -9775,7 +8852,7 @@ def run_scheduled_trader_rl_training_job(
         try:
             vector_timing = runtime_timing.setdefault("vector_env", {})
             total_learn_sec = float(vector_timing.get("learn_wall_time_sec") or 0.0)
-            total_learn_steps = int(stage1_steps) + int(stage2_steps)
+            total_learn_steps = int(stage1_actual_steps) + int(stage2_actual_steps)
             vector_timing["baseline_compare_run_id"] = str(meta.get("compare_baseline_run_id") or "")
             vector_timing["steps_per_sec"] = (
                 float(total_learn_steps) / float(total_learn_sec) if total_learn_sec > 0.0 else None

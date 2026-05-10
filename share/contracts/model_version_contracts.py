@@ -56,10 +56,10 @@ RL_OBSERVATION_SCHEMA_VERSION_BASE = "d1_observation_v4"
 RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR = "d1_observation_v5"
 RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE = "d1_observation_v6_market4_probe"
 RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4 = "d1_observation_v7_behavior5_market4"
-RL_OBSERVATION_SCHEMA_VERSION_FORMAL = "d1_observation_v9_sector13"
+RL_OBSERVATION_SCHEMA_VERSION_FORMAL = "d1_observation_v10_3_raw_env_sector_facts"
 RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS = "d1_observation_v10_raw_env_facts"
 RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH = "d1_observation_v10_1_raw_env_facts"
-RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW = "d1_observation_v10_2_raw_env_sector_facts"
+RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW = "d1_observation_v10_2_raw_env_sector_raw"
 RL_REWARD_MODE_LOG_RETURN = "log_return"
 RL_REWARD_MODE_FORMAL = "log_return_net_fee"
 RL_REWARD_MODE_NET_FEE = RL_REWARD_MODE_FORMAL
@@ -90,10 +90,11 @@ _RL_OBSERVATION_SCHEMA_LIFECYCLE: dict[str, str] = {
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE: "history_only",
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4: "history_only",
     "d1_observation_v8_sector10": "history_only",
+    "d1_observation_v9_sector13": "history_only",
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL: "formal",
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS: "candidate",
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH: "candidate",
-    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW: "formal",
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW: "candidate",
 }
 
 
@@ -291,11 +292,10 @@ def get_rl_observation_version_contract() -> dict[str, Any]:
             "自 2026-04-01 起，RL 正式主线回切为 v5（v4 + stock_behavior 5 维）；marketprobe4 退出正式 observation 主链。",
             "v5 表示 v4 + stock_behavior 5 维，当前同时承担正式主线与历史 compare / 解释语义。",
             (
-                "自 2026-04-06 起，RL 正式 observation 升级为 v9_sector13："
-                "在 v8_sector10 的 10 个成熟板块事实基础上，正式追加 "
-                "industry_flow_balance_ratio / concept_flow_balance_ratio / "
-                "industry_net_amount_per_company 三个 Top3 板块资金流字段；"
-                "旧 v8 保留为历史兼容版本。"
+                "自 2026-05-10 起，RL 正式 observation 升级为 v10.3："
+                "保留 stock_behavior 5 维和 sector13 主干，同时把 market_env 主线收束到 raw facts，"
+                "并补入 market_index_volume_ratio_20d、volume_ratio_10d、relative_strength_20d 三个更直接的统计字段；"
+                "v10.2 sector raw no-state 仅保留为 candidate / 历史对照。"
             ),
             (
                 "v6_market4_probe 只包含 v4 + market4 probe 4 维，明确缺少 v5 的股性 5 维；"
@@ -306,10 +306,11 @@ def get_rl_observation_version_contract() -> dict[str, Any]:
             "从 2026-03-30 起，RL reward_mode 不再允许未知值静默回退；legacy_sharpe_like 仅允许显式历史对照。",
             "自 2026-04-01 起，RL 正式默认 reward_mode 升级为 log_return_net_fee：在 log_return 基础上显式扣除逐步费率成本；旧 log_return 仅保留为历史兼容可选口径。",
             (
-                "fix-menv-2 起，v10.2 是 raw env facts + raw breadth + sector raw no-state formal-ready schema："
-                "保留可追溯板块涨跌/换手/广度/集中度连续事实，"
+                "fix-menv-2 起，v10.2 raw breadth + sector raw no-state 继续保留为 candidate 对照线："
+                "只保留可追溯板块涨跌/换手/广度/集中度连续事实，"
                 "不读取 sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code。"
             ),
+            "stock_behavior 5 维当前继续保留在正式 RL observation 内，本轮不删除 amplitude_mean_20d / turnover_spike_freq_20d。",
         ],
     }
 

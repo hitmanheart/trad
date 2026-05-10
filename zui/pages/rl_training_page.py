@@ -53,6 +53,14 @@ class RlTrainingPage(ZBasePage):
         else:
             st.info("当前没有训练历史可读。")
 
+        st.markdown("### 三窗口结果（730天 / 120天 / 20交易日）")
+        st.caption("这块最适合直接看训练结果。人话：730天看长期赚钱能力，120天看近期适应性，20交易日看近月表现。")
+        training_window_rows = list(view.get("training_window_rows") or [])
+        if training_window_rows:
+            st.dataframe(pd.DataFrame(training_window_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("当前没有可展示的三窗口训练结果。")
+
         st.markdown("### 高预算长训 / 当前运行中训练")
         st.caption("这块回答：最近一次高预算训练结果如何，当前有没有还在跑的 RL 任务。")
         high_budget = view.get("high_budget") if isinstance(view.get("high_budget"), dict) else {}

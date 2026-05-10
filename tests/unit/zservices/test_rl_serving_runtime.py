@@ -211,7 +211,7 @@ def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
         lambda **kwargs: {
             "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
             "meta": {},
-            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
             "manifest_path": "runtime_data/training_runs/demo/manifest.json",
             "observation_contract": {"feature_count": 10},
             "env_family": "seat_portfolio_v1",
@@ -315,7 +315,7 @@ def test_rl_serving_runtime_records_projection_loss_diagnostics(monkeypatch) -> 
         lambda **kwargs: {
             "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
             "meta": {},
-            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
             "manifest_path": "runtime_data/training_runs/demo/manifest.json",
             "observation_contract": {"feature_count": 10},
             "env_family": "seat_portfolio_v1",
@@ -387,7 +387,7 @@ def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
         lambda **kwargs: {
             "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
             "meta": {},
-            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
             "manifest_path": "runtime_data/training_runs/demo/manifest.json",
             "observation_contract": {"feature_count": 10},
             "env_family": "seat_portfolio_v1",
@@ -456,7 +456,7 @@ def test_selection_scores_raw_shadow_summary_stays_local_and_attributable(monkey
         lambda **kwargs: {
             "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
             "meta": {},
-            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
             "manifest_path": "runtime_data/training_runs/demo/manifest.json",
             "observation_contract": {"feature_count": 10},
             "env_family": "seat_portfolio_v1",
@@ -567,7 +567,7 @@ def test_rl_serving_runtime_does_not_mutate_input_symbol_frames(monkeypatch) -> 
         lambda **kwargs: {
             "entry": {"trader_type": "stable", "artifact_id": "artifact-demo"},
             "meta": {},
-            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
             "manifest_path": "runtime_data/training_runs/demo/manifest.json",
             "observation_contract": {"feature_count": 10},
             "env_family": "seat_portfolio_v1",
@@ -644,7 +644,7 @@ def test_rl_serving_runtime_sanitizes_portfolio_context_before_live_state(monkey
         lambda **kwargs: {
             "entry": {"trader_type": "stable", "artifact_id": "artifact-demo"},
             "meta": {},
-            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
             "manifest_path": "runtime_data/training_runs/demo/manifest.json",
             "observation_contract": {"feature_count": 10},
             "env_family": "seat_portfolio_v1",
@@ -708,7 +708,7 @@ def test_rl_serving_runtime_emits_portfolio_context_guard_summary(monkeypatch) -
         lambda **kwargs: {
             "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
             "meta": {},
-            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
             "manifest_path": "runtime_data/training_runs/demo/manifest.json",
             "observation_contract": {"feature_count": 10},
             "env_family": "seat_portfolio_v1",
@@ -839,7 +839,7 @@ def test_selection_scores_raw_shadow_summary_stays_stable_when_predictor_mutates
         lambda **kwargs: {
             "entry": {"trader_type": "stable", "artifact_id": "artifact-demo"},
             "meta": {},
-            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
             "manifest_path": "runtime_data/training_runs/demo/manifest.json",
             "observation_contract": {"feature_count": 10},
             "env_family": "seat_portfolio_v1",
@@ -934,7 +934,7 @@ def test_effective_scores_shadow_summary_allows_only_post_processing_differences
         lambda **kwargs: {
             "entry": {"trader_type": "stable", "artifact_id": "artifact-demo"},
             "meta": {},
-            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
             "manifest_path": "runtime_data/training_runs/demo/manifest.json",
             "observation_contract": {"feature_count": 10},
             "env_family": "seat_portfolio_v1",
@@ -1384,11 +1384,11 @@ def test_build_runtime_env_applies_schema_profile_switches_without_explicit_enab
     bundle = {
         "entry": {"trader_type": "explorer", "artifact_id": "artifact-demo"},
         "meta": {
-            "observation_schema_version": "d1_observation_v9_sector13",
+            "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
             "window_size": 30,
             "seed": 42,
         },
-        "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+        "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"},
         "manifest_path": "runtime_data/training_runs/demo/manifest.json",
         "observation_contract": {"feature_count": 501},
         "env_family": "seat_portfolio_v1",
@@ -1565,7 +1565,7 @@ def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None
 {
   "metadata": {
     "model_compatibility_signature": {
-      "observation_schema_version": "d1_observation_v9_sector13",
+      "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
       "feature_set_id": "feature_set_actual",
       "env_family": "seat_portfolio_v1",
       "action_space_family": "continuous_target_position",
@@ -1587,7 +1587,7 @@ def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None
       "artifact_id": "artifact-trend-demo",
       "manifest_path": "{manifest_path.as_posix()}",
       "signature": {{
-        "observation_schema_version": "d1_observation_v9_sector13",
+        "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
         "feature_set_id": "feature_set_registry",
         "env_family": "seat_portfolio_v1",
         "action_space_family": "continuous_target_position",
@@ -1601,6 +1601,62 @@ def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None
     )
 
     with pytest.raises(mod.TraderRlServingRuntimeError, match="signature_mismatch:feature_set_id"):
+        mod._load_serving_bundle(
+            trader_type="trend",
+            registry_path=registry_path,
+        )
+
+
+def test_load_serving_bundle_fail_closed_on_non_current_formal_observation_schema(tmp_path) -> None:
+    from zservices.training import rl_serving_runtime as mod
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "rl_trend_demo" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        """
+{
+  "metadata": {
+    "model_compatibility_signature": {
+      "observation_schema_version": "d1_observation_v9_sector13",
+      "feature_set_id": "feature_set_legacy",
+      "env_family": "seat_portfolio_v1",
+      "action_space_family": "continuous_target_position",
+      "seat_symbol_count": 8
+    }
+  }
+}
+        """.strip(),
+        encoding="utf-8",
+    )
+
+    registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text(
+        f"""
+{{
+  "incumbents": {{
+    "trend": {{
+      "artifact_id": "artifact-trend-demo",
+      "manifest_path": "{manifest_path.as_posix()}",
+      "signature": {{
+        "observation_schema_version": "d1_observation_v9_sector13",
+        "feature_set_id": "feature_set_legacy",
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 8
+      }}
+    }}
+  }}
+}}
+        """.strip(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        mod.TraderRlServingRuntimeError,
+        match=f"unsupported_formal_observation_schema_version:d1_observation_v9_sector13:expected={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}",
+    ):
         mod._load_serving_bundle(
             trader_type="trend",
             registry_path=registry_path,

@@ -1,0 +1,140 @@
+"""
+文件路径：tests/tools/test_build_rl_plateau_diagnostics.py
+文件名：test_build_rl_plateau_diagnostics.py
+文件职责：验证 RL 冠军高原只读诊断脚本的契约稳定（facts-only）：
+- 能从 training_history + manifest + batch latest 生成 plateau diagnostics
+- 输出包含连续未晋升、训练模式、阻断原因等关键摘要
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+
+
+def _write_manifest(
+    *,
+    path: Path,
+    trader_type: str,
+    training_mode: str,
+    promoted: bool,
+    promotion_reason: str,
+    score_improvement: float,
+    observation_schema_version: str = RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+) -> None:
+    payload = {
+        "metadata": {
+            "trader_type": trader_type,
+            "training_mode": training_mode,
+            "observation_schema_version": observation_schema_version,
+            "reward_mode": "log_return_net_fee",
+            "compare_score": 0.123,
+            "promotion_decision": {
+                "promoted": promoted,
+                "reason": promotion_reason,
+                "challenger_compare_score": 0.123,
+                "incumbent_compare_score": 0.120,
+                "score_improvement": score_improvement,
+            },
+            "registry_write_gate": {
+                "allowed": bool(promoted),
+                "reason": "promotion_and_compare_summary_ready" if promoted else "promotion_decision_not_promoted",
+            },
+        }
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_generate_rl_plateau_diagnostics(tmp_path: Path, monkeypatch) -> None:
+    import tools.diagnostics.build_rl_plateau_diagnostics as mod
+
+    runtime_dir = tmp_path / "runtime_data"
+    monkeypatch.setattr(mod, "RUNTIME_DIR", runtime_dir)
+    monkeypatch.setattr(mod, "OUT_LAST", runtime_dir / "rl_plateau_diagnostics_last.json")
+    monkeypatch.setattr(mod, "OUT_HIST_DIR", runtime_dir / "rl_plateau_diagnostics_history")
+    monkeypatch.setattr(mod, "TRAINING_HISTORY_PATH", runtime_dir / "training_history.json")
+    monkeypatch.setattr(mod, "TRAINING_RUNS_DIR", runtime_dir / "training_runs")
+    monkeypatch.setattr(mod, "RL_BATCH_LAST_PATH", runtime_dir / "tmp" / "rl_training_batch_last.json")
+    monkeypatch.setattr(mod, "RL_HIGH_BUDGET_LAST_PATH", runtime_dir / "tmp" / "rl_high_budget_training_last.json")
+
+    stable_manifest = runtime_dir / "training_runs" / "rl_stable_demo" / "manifest.json"
+    trend_manifest = runtime_dir / "training_runs" / "rl_trend_demo" / "manifest.json"
+    _write_manifest(
+        path=stable_manifest,
+        trader_type="stable",
+        training_mode="self_bootstrap_continue",
+        promoted=False,
+        promotion_reason="score_improvement_below_threshold",
+        score_improvement=0.001,
+    )
+    _write_manifest(
+        path=trend_manifest,
+        trader_type="trend",
+        training_mode="scratch",
+        promoted=True,
+        promotion_reason="challenger_outperforms_incumbent",
+        score_improvement=0.02,
+    )
+
+    history_rows = [
+        {
+            "timestamp": "2026-05-09T10:00:00Z",
+            "trader_type": "stable",
+            "run_id": "rl_stable_demo",
+            "manifest_path": stable_manifest.as_posix(),
+        },
+        {
+            "timestamp": "2026-05-08T10:00:00Z",
+            "trader_type": "stable",
+            "run_id": "rl_stable_demo_prev",
+            "manifest_path": stable_manifest.as_posix(),
+        },
+        {
+            "timestamp": "2026-05-09T09:00:00Z",
+            "trader_type": "trend",
+            "run_id": "rl_trend_demo",
+            "manifest_path": trend_manifest.as_posix(),
+        },
+    ]
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "training_history.json").write_text(
+        json.dumps(history_rows, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    batch_last = {
+        "batch_id": "batch_demo",
+        "mode": "formal",
+        "status": "success",
+        "as_of_date": "2026-05-09",
+        "results_by_trader_type": {
+            "stable": {"status": "done", "result": {"run_id": "rl_stable_demo", "manifest_path": stable_manifest.as_posix()}},
+            "trend": {"status": "done", "result": {"run_id": "rl_trend_demo", "manifest_path": trend_manifest.as_posix()}},
+        },
+    }
+    (runtime_dir / "tmp").mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "tmp" / "rl_training_batch_last.json").write_text(
+        json.dumps(batch_last, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    out = mod.generate_rl_plateau_diagnostics(output_root=runtime_dir, recent_runs=10, history_keep=5, write=True)
+
+    assert out.get("schema_version") == "rl_plateau_diagnostics_v1"
+    assert out.get("facts_only") is True
+    assert out.get("monitoring_only") is True
+    assert (runtime_dir / "rl_plateau_diagnostics_last.json").exists()
+
+    summary = out.get("summary") if isinstance(out.get("summary"), dict) else {}
+    assert "headline" in summary
+    assert summary.get("worst_non_promoted_streak_trader") == "stable"
+    stable = (out.get("by_trader") or {}).get("stable") or {}
+    trend = (out.get("by_trader") or {}).get("trend") or {}
+    assert stable.get("non_promoted_streak") == 2
+    assert stable.get("dominant_training_mode") == "self_bootstrap_continue"
+    assert stable.get("dominant_promotion_reason") == "score_improvement_below_threshold"
+    assert trend.get("promoted_count") == 1
+    assert (out.get("latest_batches") or {}).get("formal_or_smoke_last", {}).get("batch_id") == "batch_demo"

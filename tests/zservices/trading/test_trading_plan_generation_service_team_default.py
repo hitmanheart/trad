@@ -447,7 +447,7 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
             "rl_artifact_id": "artifact-stable-001",
             "rl_signature_summary": {
                 "feature_set_id": "d1_feature_v9",
-                "observation_schema_version": "d1_observation_v9_sector13",
+                "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
             },
         }
     }
@@ -477,7 +477,7 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
             "rl_artifact_id": "artifact-trend-001",
             "rl_signature_summary": {
                 "feature_set_id": "d1_feature_v9",
-                "observation_schema_version": "d1_observation_v9_sector13",
+                "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
             },
         }
     }
@@ -494,7 +494,7 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
                     "artifact_id": "artifact-stable-001",
                     "signature_summary": {
                         "feature_set_id": "d1_feature_v9",
-                        "observation_schema_version": "d1_observation_v9_sector13",
+                        "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
                     },
                 },
                 "learned_fields_summary": {"hook_present": False},
@@ -508,7 +508,7 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
                 "artifact_id": "artifact-trend-001",
                 "signature_summary": {
                     "feature_set_id": "d1_feature_v9",
-                    "observation_schema_version": "d1_observation_v9_sector13",
+                    "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
                 },
             },
             "learned_fields_summary": {"hook_present": False},
@@ -550,7 +550,7 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
     assert str(((signals["AAA.SZ"].get("rl_signature_summary") or {}).get("feature_set_id")) or "") == "d1_feature_v9"
     assert str((diag.get("per_trader_decision_source") or {}).get("stable") or "") == "trader_rl_incumbent_serving"
     assert str((diag.get("per_trader_rl_artifact_id") or {}).get("trend") or "") == "artifact-trend-001"
-    assert str((((diag.get("per_trader_signature_summary") or {}).get("stable") or {}).get("observation_schema_version")) or "") == "d1_observation_v9_sector13"
+    assert str((((diag.get("per_trader_signature_summary") or {}).get("stable") or {}).get("observation_schema_version")) or "") == "d1_observation_v10_3_raw_env_sector_facts"
     assert int(((diag.get("decision_source_counts") or {}).get("trader_rl_incumbent_serving")) or 0) == 2
 
 

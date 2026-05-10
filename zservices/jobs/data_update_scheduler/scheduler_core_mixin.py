@@ -563,6 +563,31 @@ class DataUpdateSchedulerCoreMixin:
             self._create_weekly_lgbm_training_workflow()
             return
 
+        if job_id == "periodic_scratch_challenger":
+            today = date.today()
+            weekday = datetime.combine(today, datetime.min.time()).strftime("%a").upper()
+            self.create_task(
+                DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
+                priority=TaskPriority.NORMAL,
+                metadata={
+                    "schedule_job_id": str(job_id),
+                    "schedule_source": "default_schedule_config",
+                    "training_schedule_trigger_source": "periodic_scratch_challenger",
+                    "schedule_variant": "periodic_scratch_challenger",
+                    "schedule_date": today.isoformat(),
+                    "schedule_weekday": weekday,
+                    "as_of_date": today.isoformat(),
+                    "training_release_lane": "periodic_scratch_challenger",
+                    "scratch_challenger_cadence_weeks": 6,
+                    "scratch_challenger_cycle_anchor_date": "2026-05-12",
+                    "scratch_challenger_expected_container": "scheduler_iofast",
+                    "requested_max_parallel_traders": 4,
+                    "max_parallel_traders": 4,
+                    "trader_types": list(_FORMAL_TRADER_TYPES),
+                },
+            )
+            return
+
         # 训练计划执行器: 按 training_schedule.json 创建当日需要执行的 RL_TRAINING 任务
         if job_id == "training_schedule_runner":
             if str(self.config.schedule_config.get("market_env_training") or "").strip():

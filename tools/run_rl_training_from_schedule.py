@@ -749,6 +749,17 @@ def _selected_shadow_reset_enabled_traders(*, sched: dict[str, Any], traders: li
     return out
 
 
+def _selected_observation_schema_overrides(*, sched: dict[str, Any], traders: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for tt in _normalized_trader_list(traders):
+        cfg = sched.get(tt, {})
+        cfg = cfg if isinstance(cfg, dict) else {}
+        raw = str(cfg.get("observation_schema_version") or "").strip()
+        if raw:
+            out[str(tt)] = raw
+    return out
+
+
 def _schedule_allows_shadow_reset_diagnostic(*, sched: dict[str, Any]) -> bool:
     meta = _extract_schedule_meta(sched)
     return bool(meta.get("diagnostic_only")) and bool(meta.get("shadow_reset_diagnostic_allowed")) and str(
@@ -765,9 +776,23 @@ def _validate_selected_schedule_entries_for_mode(
 ) -> None:
     lane_by_trader = _selected_schedule_lanes(sched=sched, traders=traders)
     shadow_reset_enabled_traders = _selected_shadow_reset_enabled_traders(sched=sched, traders=traders)
+    schema_overrides = _selected_observation_schema_overrides(sched=sched, traders=traders)
     reward_candidate_traders = sorted(
         str(tt) for tt, lane in lane_by_trader.items() if str(lane) == "reward_candidate"
     )
+    mismatched_schema_traders = sorted(
+        (str(tt), str(schema))
+        for tt, schema in schema_overrides.items()
+        if str(schema) != str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    )
+    if mismatched_schema_traders and not _schedule_allows_shadow_reset_diagnostic(sched=sched):
+        details = ",".join(f"{tt}={schema}" for tt, schema in mismatched_schema_traders)
+        raise ValueError(
+            "formal_observation_schema_mismatch:"
+            f" traders={details}; formal_default={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}; "
+            "fix=config/training_schedule.json 中对应 trader 的 observation_schema_version 改成正式默认值；"
+            f"若要做显式候选/诊断，请改用临时 schedule 并加 --allow-diagnostic-schedule。"
+        )
     if shadow_reset_enabled_traders and not _schedule_allows_shadow_reset_diagnostic(sched=sched):
         joined = ",".join(shadow_reset_enabled_traders)
         raise ValueError(

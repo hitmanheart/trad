@@ -52,6 +52,8 @@ def resolve_trading_env_schema_version(
         return str(RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW)
     if bool(enable_market_env_raw_breadth):
         return str(RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH)
+    if bool(enable_market_env_raw_facts) and bool(enable_stock_behavior_features):
+        return str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
     if bool(enable_market_env_raw_facts):
         return str(RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS)
     if bool(enable_market_env_probe_features) and bool(enable_stock_behavior_features):
@@ -85,6 +87,8 @@ TECHNICAL_FEATURE_NAMES: tuple[str, ...] = (
     "lowerband",
     "volume_ma5",
     "volume_ma10",
+    "volume_ratio_10d",
+    "relative_strength_20d",
 )
 D1_SECTOR_FEATURE_NAMES_LEGACY: tuple[str, ...] = (
     "sector_pct_change",
@@ -174,6 +178,25 @@ def resolve_d1_market_env_feature_names(
     if bool(enable_market_env_raw_facts):
         return D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
     return D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+
+
+def _ensure_technical_extension_features(frame: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return frame
+    out = frame.copy()
+    if "volume_ratio_10d" not in out.columns:
+        volume = pd.to_numeric(out.get("volume", pd.Series(np.nan, index=out.index)), errors="coerce")
+        volume_ma10 = pd.to_numeric(out.get("volume_ma10", volume.rolling(window=10, min_periods=2).mean()), errors="coerce")
+        out["volume_ratio_10d"] = (volume / volume_ma10.replace(0.0, np.nan)).astype(float)
+    if "relative_strength_20d" not in out.columns:
+        close = pd.to_numeric(out.get("close", pd.Series(np.nan, index=out.index)), errors="coerce")
+        stock_ret_20d = close.pct_change(20)
+        market_ret_20d = pd.to_numeric(
+            out.get("market_index_ret_20d", pd.Series(0.0, index=out.index)),
+            errors="coerce",
+        )
+        out["relative_strength_20d"] = (stock_ret_20d - market_ret_20d).astype(float)
+    return out
 
 
 def build_trading_env_feature_names(
@@ -528,7 +551,7 @@ def build_symbol_market_state_matrix(
     enable_stock_behavior_features: bool = False,
     state_standardization_mode: str = "window",
 ) -> dict[str, Any]:
-    frame = data if isinstance(data, pd.DataFrame) else pd.DataFrame()
+    frame = _ensure_technical_extension_features(data if isinstance(data, pd.DataFrame) else pd.DataFrame())
     sector_features = (
         list(
             resolve_d1_sector_feature_names(
@@ -648,7 +671,7 @@ def build_symbol_market_observation_view(
 
     This excludes portfolio features, reward, trade info, and action-space behavior.
     """
-    frame = data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame()
+    frame = _ensure_technical_extension_features(data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame())
     end = int(current_step) + int(window_size)
     row_idx = int(end) - 1
     sector_features = (

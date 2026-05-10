@@ -1,11 +1,12 @@
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 import zui.pages.system_overview_page as page
 
 
 def test_build_rl_workspace_entry_summary_compacts_rl_readout() -> None:
     out = page._build_rl_workspace_entry_summary(
         rl_latest={
-            "stable": {"status": "success", "metadata": {"observation_schema_version": "d1_observation_v8_sector10"}},
-            "trend": {"status": "success", "metadata": {"observation_schema_version": "d1_observation_v9_sector13"}},
+            "stable": {"status": "success", "metadata": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL}},
+            "trend": {"status": "success", "metadata": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL}},
         },
         rl_high_budget_last={
             "status": "success",
@@ -17,7 +18,7 @@ def test_build_rl_workspace_entry_summary_compacts_rl_readout() -> None:
     )
 
     assert out["latest_ready_trader_count"] == 2
-    assert out["latest_schema"] == "d1_observation_v9_sector13"
+    assert out["latest_schema"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert out["high_budget_status"] == "success"
     assert out["promoted_count"] == 1
     assert out["promoted_traders"] == ["trend"]

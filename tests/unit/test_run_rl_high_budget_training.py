@@ -1203,6 +1203,7 @@ def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy
     assert out["high_budget_shell_reuses_training_entrypoint"] is True
     assert out["best_so_far_selection_basis"] == "compare_score"
     assert out["compare_score_profitability_priority"] == "profitability_after_fee"
+    assert out["formal_release_decision_basis"] == "unified_release_gate"
     assert out["latest_plan_input_consistency"] == {
         "status": "ready",
         "window_end": "2026-03-22",
@@ -1646,7 +1647,7 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
                     },
                     "observation_builder_id": "obs_builder_v9",
                     "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
-                    "feature_set_id": "d1_observation_v9__tech21__fund0__sector13__cyq4__portfolio5",
+                    "feature_set_id": "d1_observation_v9__tech23__fund0__sector13__cyq4__portfolio5",
                     "latest_complete_trade_date": "2026-03-21",
                     "observation_preflight": {
                         "latest_date_based_complete_trade_date": "2026-03-22",

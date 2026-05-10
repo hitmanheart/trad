@@ -176,3 +176,150 @@ def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud
         "status": "ok",
         "review_scene": "training_post_eval",
     }
+
+
+def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_challenger(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    report_path = tmp_path / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger" / "psc.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    batch_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch" / "batch789.json"
+    batch_path.parent.mkdir(parents=True, exist_ok=True)
+    batch_path.write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "batch_id": "batch789",
+                "results_by_trader_type": {
+                    "stable": {"status": "done"},
+                    "trend": {"status": "done"},
+                    "opportunistic": {"status": "done"},
+                    "explorer": {"status": "done"},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    report_path.write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "execution": {
+                    "stdout": json.dumps(
+                        {"status": "success", "batch_id": "batch789", "result_path": str(batch_path)}
+                    )
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    captured: dict[str, object] = {}
+
+    def _fake_run(command, capture_output, text, check):  # type: ignore[no-untyped-def]
+        captured["command"] = list(command)
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=0,
+            stdout=json.dumps({"status": "finished", "report_path": str(report_path)}),
+            stderr="",
+        )
+
+    def _fake_cloud_review(**kwargs):  # type: ignore[no-untyped-def]
+        captured["cloud_review"] = dict(kwargs)
+        return {"status": "ok", "review_scene": "training_post_eval"}
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_rl_training.subprocess.run",
+        _fake_run,
+    )
+    monkeypatch.setattr(
+        "zservices.review.cloud_review_auto_service.run_cloud_review_auto_if_source_fresh",
+        _fake_cloud_review,
+    )
+
+    task = DataUpdateTask(
+        task_id="runner_periodic_1",
+        task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
+        metadata={
+            "training_release_lane": "periodic_scratch_challenger",
+            "schedule_variant": "periodic_scratch_challenger",
+            "schedule_date": "2026-05-12",
+            "as_of_date": "2026-05-12",
+            "scratch_challenger_cadence_weeks": 6,
+            "scratch_challenger_cycle_anchor_date": "2026-05-12",
+            "requested_max_parallel_traders": 4,
+            "scratch_challenger_expected_container": "scheduler_iofast",
+            "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "training_schedule_trigger_source": "periodic_scratch_challenger",
+        },
+    )
+
+    ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-periodic-1")
+
+    assert ok is True
+    assert captured["command"] == [
+        "python",
+        "tools/run_rl_periodic_scratch_challenger.py",
+        "--as-of-date",
+        "2026-05-12",
+        "--cycle-id",
+        "psc_auto_20260512",
+        "--max-parallel-traders",
+        "4",
+        "--expected-container",
+        "scheduler_iofast",
+        "--trader-types",
+        "stable,trend,opportunistic,explorer",
+    ]
+    meta = task.metadata["training_schedule_runner"]
+    assert meta["ok"] is True
+    assert meta["schedule_variant"] == "periodic_scratch_challenger"
+    assert meta["batch_id"] == "batch789"
+    assert meta["completed_traders"] == ["explorer", "opportunistic", "stable", "trend"]
+    assert meta["training_release_lane"] == "periodic_scratch_challenger"
+    assert task.metadata["periodic_scratch_challenger_schedule"]["due"] is True
+    assert task.metadata["cloud_review_training_post_eval"] == {
+        "generated": True,
+        "status": "ok",
+        "review_scene": "training_post_eval",
+    }
+
+
+def test_execute_training_schedule_runner_task_skips_periodic_scratch_challenger_when_not_due(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_run(command, capture_output, text, check):  # type: ignore[no-untyped-def]
+        captured["called"] = True
+        return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_rl_training.subprocess.run",
+        _fake_run,
+    )
+
+    task = DataUpdateTask(
+        task_id="runner_periodic_2",
+        task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
+        metadata={
+            "training_release_lane": "periodic_scratch_challenger",
+            "schedule_variant": "periodic_scratch_challenger",
+            "schedule_date": "2026-05-19",
+            "scratch_challenger_cadence_weeks": 6,
+            "scratch_challenger_cycle_anchor_date": "2026-05-12",
+        },
+    )
+
+    ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-periodic-2")
+
+    assert ok is True
+    assert captured == {}
+    meta = task.metadata["training_schedule_runner"]
+    assert meta["ok"] is True
+    assert meta["status"] == "skipped"
+    assert meta["reason"] == "cadence_gate"

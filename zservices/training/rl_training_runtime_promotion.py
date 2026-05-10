@@ -11,6 +11,10 @@ from __future__ import annotations
 
 from typing import Any
 
+_PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
+_PERIODIC_SCRATCH_CHALLENGER_GATE_VERSION = "periodic_scratch_challenger_v1"
+_UNIFIED_CHAMPION_REPLACE_GATE_VERSION = "unified_champion_replace_gate_v1"
+
 
 def _safe_float(v: Any, default: float) -> float:
     try:
@@ -137,6 +141,11 @@ def _build_eval_compare_summary(
             float(profitability_after_fee) if isinstance(profitability_after_fee, (int, float)) else None
         ),
         "profitability_after_fee_source": str(profitability_after_fee_source),
+        "profit_factor_mean": float(
+            eval_metrics.get("profit_factor_mean")
+            if eval_metrics.get("profit_factor_mean") is not None
+            else (eval_metrics.get("profit_factor") or 0.0)
+        ),
         "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
         "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
         "win_rate_mean": float(eval_metrics.get("win_rate_mean") or 0.0),
@@ -175,6 +184,16 @@ def _resolve_compare_profitability_metric(summary: dict[str, Any]) -> tuple[floa
     return _safe_float(summary.get("profitability_mean"), 0.0), "profitability_mean"
 
 
+def _resolve_recent_profitability_metric(summary: dict[str, Any]) -> tuple[float, str]:
+    recent_profitability_after_fee = summary.get("recent_profitability_after_fee")
+    if isinstance(recent_profitability_after_fee, (int, float)):
+        return float(recent_profitability_after_fee), "recent_profitability_after_fee"
+    profitability_after_fee = summary.get("profitability_after_fee")
+    if isinstance(profitability_after_fee, (int, float)):
+        return float(profitability_after_fee), "profitability_after_fee_fallback"
+    return _safe_float(summary.get("profitability_mean"), 0.0), "profitability_mean_fallback"
+
+
 def _compute_compare_score_with_details(summary: dict[str, Any], compare_cfg: dict[str, Any]) -> tuple[float, str]:
     weights = compare_cfg.get("weights") if isinstance(compare_cfg.get("weights"), dict) else {}
     profitability_value, profitability_metric_used = _resolve_compare_profitability_metric(summary)
@@ -195,12 +214,305 @@ def _compute_compare_score(summary: dict[str, Any], compare_cfg: dict[str, Any])
     return float(score)
 
 
+def _clamp_score(raw: float, max_score: float) -> float:
+    return max(0.0, min(float(max_score), float(raw)))
+
+
+def _linear_score(value: Any, *, min_value: float, max_value: float, max_score: float) -> float:
+    hi = float(max_value)
+    lo = float(min_value)
+    if hi <= lo:
+        return 0.0
+    ratio = (_safe_float(value, lo) - lo) / (hi - lo)
+    return _clamp_score(ratio * float(max_score), max_score)
+
+
+def _inverse_linear_score(value: Any, *, best_value: float, worst_value: float, max_score: float) -> float:
+    best = float(best_value)
+    worst = float(worst_value)
+    if worst <= best:
+        return 0.0
+    ratio = (worst - _safe_float(value, worst)) / (worst - best)
+    return _clamp_score(ratio * float(max_score), max_score)
+
+
+def _normalize_training_release_lane(raw: Any) -> str:
+    lane = str(raw or "").strip().lower()
+    if lane == _PERIODIC_SCRATCH_CHALLENGER_LANE:
+        return lane
+    return ""
+
+
+def _build_periodic_scratch_challenger_metric_breakdown(
+    *,
+    challenger_summary: dict[str, Any],
+    incumbent_summary: dict[str, Any],
+) -> tuple[dict[str, Any], float, float]:
+    challenger_profitability, challenger_profitability_source = _resolve_compare_profitability_metric(challenger_summary)
+    incumbent_profitability, incumbent_profitability_source = _resolve_compare_profitability_metric(incumbent_summary)
+    challenger_recent_profitability, challenger_recent_profitability_source = _resolve_recent_profitability_metric(
+        challenger_summary
+    )
+    incumbent_recent_profitability, incumbent_recent_profitability_source = _resolve_recent_profitability_metric(
+        incumbent_summary
+    )
+    breakdown = {
+        "long_horizon_profitability_after_fee_score": {
+            "max_score": 50.0,
+            "challenger_value": float(challenger_profitability),
+            "challenger_source": str(challenger_profitability_source),
+            "challenger_score": _linear_score(
+                challenger_profitability,
+                min_value=-0.20,
+                max_value=0.20,
+                max_score=50.0,
+            ),
+            "incumbent_value": float(incumbent_profitability),
+            "incumbent_source": str(incumbent_profitability_source),
+            "incumbent_score": _linear_score(
+                incumbent_profitability,
+                min_value=-0.20,
+                max_value=0.20,
+                max_score=50.0,
+            ),
+        },
+        "recent_horizon_profitability_after_fee_score": {
+            "max_score": 25.0,
+            "challenger_value": float(challenger_recent_profitability),
+            "challenger_source": str(challenger_recent_profitability_source),
+            "challenger_score": _linear_score(
+                challenger_recent_profitability,
+                min_value=-0.12,
+                max_value=0.12,
+                max_score=25.0,
+            ),
+            "incumbent_value": float(incumbent_recent_profitability),
+            "incumbent_source": str(incumbent_recent_profitability_source),
+            "incumbent_score": _linear_score(
+                incumbent_recent_profitability,
+                min_value=-0.12,
+                max_value=0.12,
+                max_score=25.0,
+            ),
+        },
+        "max_drawdown_score": {
+            "max_score": 10.0,
+            "challenger_value": _safe_float(challenger_summary.get("max_drawdown_mean"), -1.0),
+            "challenger_score": _linear_score(
+                challenger_summary.get("max_drawdown_mean"),
+                min_value=-0.50,
+                max_value=0.0,
+                max_score=10.0,
+            ),
+            "incumbent_value": _safe_float(incumbent_summary.get("max_drawdown_mean"), -1.0),
+            "incumbent_score": _linear_score(
+                incumbent_summary.get("max_drawdown_mean"),
+                min_value=-0.50,
+                max_value=0.0,
+                max_score=10.0,
+            ),
+        },
+        "win_rate_score": {
+            "max_score": 5.0,
+            "challenger_value": _safe_float(challenger_summary.get("win_rate_mean"), 0.0),
+            "challenger_score": _linear_score(
+                challenger_summary.get("win_rate_mean"),
+                min_value=0.35,
+                max_value=0.70,
+                max_score=5.0,
+            ),
+            "incumbent_value": _safe_float(incumbent_summary.get("win_rate_mean"), 0.0),
+            "incumbent_score": _linear_score(
+                incumbent_summary.get("win_rate_mean"),
+                min_value=0.35,
+                max_value=0.70,
+                max_score=5.0,
+            ),
+        },
+        "sharpe_or_risk_adjusted_return_score": {
+            "max_score": 5.0,
+            "challenger_value": _safe_float(challenger_summary.get("risk_adjusted_return_mean"), 0.0),
+            "challenger_score": _linear_score(
+                challenger_summary.get("risk_adjusted_return_mean"),
+                min_value=-0.20,
+                max_value=1.20,
+                max_score=5.0,
+            ),
+            "incumbent_value": _safe_float(incumbent_summary.get("risk_adjusted_return_mean"), 0.0),
+            "incumbent_score": _linear_score(
+                incumbent_summary.get("risk_adjusted_return_mean"),
+                min_value=-0.20,
+                max_value=1.20,
+                max_score=5.0,
+            ),
+        },
+        "turnover_cost_score": {
+            "max_score": 5.0,
+            "challenger_value": _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0),
+            "challenger_score": _inverse_linear_score(
+                challenger_summary.get("turnover_cost_ratio"),
+                best_value=0.0,
+                worst_value=0.02,
+                max_score=5.0,
+            ),
+            "incumbent_value": _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0),
+            "incumbent_score": _inverse_linear_score(
+                incumbent_summary.get("turnover_cost_ratio"),
+                best_value=0.0,
+                worst_value=0.02,
+                max_score=5.0,
+            ),
+        },
+    }
+    challenger_total = float(sum(float(item.get("challenger_score") or 0.0) for item in breakdown.values()))
+    incumbent_total = float(sum(float(item.get("incumbent_score") or 0.0) for item in breakdown.values()))
+    return breakdown, challenger_total, incumbent_total
+
+
+def _apply_training_release_gate(
+    *,
+    promotion_decision: dict[str, Any] | None,
+    challenger_summary: dict[str, Any],
+    incumbent_candidate: dict[str, Any] | None,
+    compare_cfg: dict[str, Any],
+    training_release_lane: str | None,
+    release_gate_version: str | None = None,
+) -> dict[str, Any]:
+    lane = _normalize_training_release_lane(training_release_lane)
+    decision = dict(promotion_decision or {})
+    incumbent_summary = (
+        incumbent_candidate.get("summary") if isinstance((incumbent_candidate or {}).get("summary"), dict) else {}
+    )
+    breakdown, challenger_total, incumbent_total = _build_periodic_scratch_challenger_metric_breakdown(
+        challenger_summary=dict(challenger_summary or {}),
+        incumbent_summary=dict(incumbent_summary or {}),
+    )
+    profitability_after_fee, _ = _resolve_compare_profitability_metric(challenger_summary)
+    incumbent_profitability_after_fee, _ = _resolve_compare_profitability_metric(incumbent_summary)
+    profitability_delta = float(profitability_after_fee - incumbent_profitability_after_fee)
+    win_rate_delta = float(
+        _safe_float(challenger_summary.get("win_rate_mean"), 0.0)
+        - _safe_float(incumbent_summary.get("win_rate_mean"), 0.0)
+    )
+    max_drawdown_delta = float(
+        _safe_float(challenger_summary.get("max_drawdown_mean"), 0.0)
+        - _safe_float(incumbent_summary.get("max_drawdown_mean"), 0.0)
+    )
+    turnover_cost_delta = float(
+        _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0)
+        - _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0)
+    )
+    hard_failures: list[str] = []
+    compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
+    if compare_status != "ready":
+        hard_failures.append("challenger_compare_summary_not_ready")
+    if not bool(challenger_summary.get("quality_gate_passed")):
+        hard_failures.append("challenger_quality_gate_failed")
+    if not bool(challenger_summary.get("evidence_gate_passed")):
+        hard_failures.append("challenger_evidence_gate_failed")
+    if isinstance(incumbent_candidate, dict):
+        max_dd_tol = float(compare_cfg.get("max_drawdown_degrade_tolerance") or 0.0)
+        if _safe_float(challenger_summary.get("max_drawdown_mean"), 0.0) < (
+            _safe_float(incumbent_summary.get("max_drawdown_mean"), 0.0) - max_dd_tol
+        ):
+            hard_failures.append("max_drawdown_degraded_too_much")
+        cost_tol = float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0)
+        if _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0) > (
+            _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0) + cost_tol
+        ):
+            hard_failures.append("turnover_cost_degraded_too_much")
+        if profitability_delta < 0.0:
+            hard_failures.append("profitability_after_fee_delta_negative")
+        if win_rate_delta <= -0.03:
+            hard_failures.append("win_rate_delta_below_floor")
+    else:
+        if profitability_after_fee < 0.0:
+            hard_failures.append("profitability_after_fee_negative_without_incumbent")
+    if str(decision.get("reason") or "") == "observation_schema_lifecycle_not_formal":
+        hard_failures.append("observation_schema_lifecycle_not_formal")
+    hard_passed = len(hard_failures) == 0
+    score_delta = None if not isinstance(incumbent_candidate, dict) else float(challenger_total - incumbent_total)
+    score_passed = bool(challenger_total >= 60.0 and (score_delta is None or score_delta >= 2.0))
+    release_gate_mode = str(release_gate_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION)
+    release_gate_passed = bool(hard_passed and score_passed)
+    release_gate_decision_reason = (
+        "unified_release_gate_passed"
+        if release_gate_passed
+        else str(
+            hard_failures[0]
+            if hard_failures
+            else (
+                "release_gate_score_below_threshold"
+                if not score_passed
+                else str(decision.get("reason") or "keep_incumbent")
+            )
+        )
+    )
+    legacy_decision = {
+        "decision": str(decision.get("decision") or ""),
+        "promoted": bool(decision.get("promoted")),
+        "reason": str(decision.get("reason") or ""),
+        "decision_reasons": list(decision.get("decision_reasons") or []),
+    }
+    updated = {
+        **decision,
+        "legacy_compare_decision": dict(legacy_decision),
+        "legacy_compare_promoted": bool(legacy_decision.get("promoted")),
+        "legacy_compare_reason": str(legacy_decision.get("reason") or ""),
+        "release_gate_mode": str(release_gate_mode),
+        "release_gate_hard_passed": bool(hard_passed),
+        "release_gate_passed": bool(release_gate_passed),
+        "release_gate_total_score": float(challenger_total),
+        "release_gate_incumbent_total_score": (
+            float(incumbent_total) if isinstance(incumbent_candidate, dict) else None
+        ),
+        "release_gate_score_delta": (float(score_delta) if score_delta is not None else None),
+        "release_gate_decision_reason": str(release_gate_decision_reason),
+        "release_gate_metric_breakdown": {
+            **dict(breakdown),
+            "hard_failures": list(hard_failures),
+            "thresholds": {
+                "challenger_total_score_min": 60.0,
+                "score_delta_min": 2.0,
+                "profitability_after_fee_delta_min": 0.0,
+                "win_rate_delta_floor": -0.03,
+            },
+            "deltas": {
+                "profitability_after_fee": float(profitability_delta),
+                "max_drawdown_mean": float(max_drawdown_delta),
+                "win_rate_mean": float(win_rate_delta),
+                "turnover_cost_ratio": float(turnover_cost_delta),
+            },
+        },
+    }
+    if release_gate_passed:
+        if not isinstance(incumbent_candidate, dict):
+            updated["decision"] = "promote_initial_incumbent"
+            updated["reason"] = "unified_release_gate_passed"
+            updated["decision_reasons"] = ["unified_release_gate_passed", "no_incumbent_available"]
+        else:
+            updated["decision"] = "promote"
+            updated["reason"] = "unified_release_gate_passed"
+            updated["decision_reasons"] = ["unified_release_gate_passed"]
+        updated["promoted"] = True
+    else:
+        updated["decision"] = "keep_incumbent"
+        updated["promoted"] = False
+        updated["reason"] = str(release_gate_decision_reason)
+        updated["decision_reasons"] = [str(release_gate_decision_reason)]
+    if lane == _PERIODIC_SCRATCH_CHALLENGER_LANE:
+        updated["training_release_lane"] = _PERIODIC_SCRATCH_CHALLENGER_LANE
+    return updated
+
+
 def _evaluate_promotion_decision(
     *,
     challenger_artifact_id: str,
     challenger_summary: dict[str, Any],
     incumbent_candidate: dict[str, Any] | None,
     compare_cfg: dict[str, Any],
+    training_release_lane: str | None = None,
+    release_gate_version: str | None = None,
 ) -> dict[str, Any]:
     compare_formula = _build_compare_formula_payload(compare_cfg)
     challenger_score, challenger_profitability_metric_used = _compute_compare_score_with_details(
@@ -209,7 +521,8 @@ def _evaluate_promotion_decision(
     challenger_compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
 
     if challenger_compare_status != "ready":
-        return {
+        return _apply_training_release_gate(
+            promotion_decision={
             "decision": "keep_incumbent",
             "promoted": False,
             "reason": "challenger_compare_summary_not_ready",
@@ -225,10 +538,17 @@ def _evaluate_promotion_decision(
             "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
             "compare_score_formula": compare_formula,
             "rollback_ready": True,
-        }
+            },
+            challenger_summary=dict(challenger_summary),
+            incumbent_candidate=incumbent_candidate,
+            compare_cfg=compare_cfg,
+            training_release_lane=training_release_lane,
+            release_gate_version=release_gate_version,
+        )
 
     if not bool(challenger_summary.get("quality_gate_passed")):
-        return {
+        return _apply_training_release_gate(
+            promotion_decision={
             "decision": "keep_incumbent",
             "promoted": False,
             "reason": "challenger_quality_gate_failed",
@@ -244,9 +564,16 @@ def _evaluate_promotion_decision(
             "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
             "compare_score_formula": compare_formula,
             "rollback_ready": True,
-        }
+            },
+            challenger_summary=dict(challenger_summary),
+            incumbent_candidate=incumbent_candidate,
+            compare_cfg=compare_cfg,
+            training_release_lane=training_release_lane,
+            release_gate_version=release_gate_version,
+        )
     if not bool(challenger_summary.get("evidence_gate_passed")):
-        return {
+        return _apply_training_release_gate(
+            promotion_decision={
             "decision": "keep_incumbent",
             "promoted": False,
             "reason": "challenger_evidence_gate_failed",
@@ -262,10 +589,17 @@ def _evaluate_promotion_decision(
             "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
             "compare_score_formula": compare_formula,
             "rollback_ready": True,
-        }
+            },
+            challenger_summary=dict(challenger_summary),
+            incumbent_candidate=incumbent_candidate,
+            compare_cfg=compare_cfg,
+            training_release_lane=training_release_lane,
+            release_gate_version=release_gate_version,
+        )
 
     if not isinstance(incumbent_candidate, dict):
-        return {
+        return _apply_training_release_gate(
+            promotion_decision={
             "decision": "promote_initial_incumbent",
             "promoted": True,
             "reason": "no_incumbent_available",
@@ -276,7 +610,13 @@ def _evaluate_promotion_decision(
             "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
             "compare_score_formula": compare_formula,
             "rollback_ready": True,
-        }
+            },
+            challenger_summary=dict(challenger_summary),
+            incumbent_candidate=incumbent_candidate,
+            compare_cfg=compare_cfg,
+            training_release_lane=training_release_lane,
+            release_gate_version=release_gate_version,
+        )
 
     incumbent_summary = (
         incumbent_candidate.get("summary") if isinstance(incumbent_candidate.get("summary"), dict) else {}
@@ -305,7 +645,8 @@ def _evaluate_promotion_decision(
     if not promoted and not decision_reasons:
         decision_reasons.append("score_improvement_below_threshold")
 
-    return {
+    return _apply_training_release_gate(
+        promotion_decision={
         "decision": "promote" if promoted else "keep_incumbent",
         "promoted": bool(promoted),
         "reason": "challenger_outperforms_incumbent" if promoted else str(decision_reasons[0]),
@@ -321,7 +662,13 @@ def _evaluate_promotion_decision(
         "score_improvement": float(improvement),
         "compare_score_formula": compare_formula,
         "rollback_ready": True,
-    }
+        },
+        challenger_summary=dict(challenger_summary),
+        incumbent_candidate=incumbent_candidate,
+        compare_cfg=compare_cfg,
+        training_release_lane=training_release_lane,
+        release_gate_version=release_gate_version,
+    )
 
 
 def _apply_observation_schema_lifecycle_promotion_guard(
@@ -384,6 +731,7 @@ __all__ = [
     "_build_eval_compare_summary",
     "_compute_compare_score",
     "_compute_compare_score_with_details",
+    "_apply_training_release_gate",
     "_apply_observation_schema_lifecycle_promotion_guard",
     "_evaluate_promotion_decision",
     "_evaluate_registry_write_gate",

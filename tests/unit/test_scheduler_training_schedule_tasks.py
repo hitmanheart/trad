@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
@@ -22,6 +23,7 @@ class _Scheduler(DataUpdateSchedulerCoreMixin):
         self.queued: list[DataUpdateTask] = []
         self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
         self.lock = threading.Lock()
+        self.config = SimpleNamespace(schedule_config={})
 
     def create_task(self, task_type, *, priority, metadata=None, **kwargs):
         self.created.append(
@@ -220,3 +222,26 @@ def test_create_weekly_lgbm_training_workflow_is_serialized() -> None:
     assert lgbm_task.task_type == DataUpdateTaskType.LGBM_WEEKLY_TRAINING
     assert lgbm_task.depends_on == [root_task.task_id]
     assert str(lgbm_task.metadata.get("training_chain_source") or "") == "stock_selection_lgbm_weekly_workflow"
+
+
+def test_create_scheduled_task_periodic_scratch_challenger_enqueues_unified_runner(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_core_mixin.is_daily_scheduler_enabled",
+        lambda: True,
+    )
+
+    scheduler = _Scheduler()
+    scheduler._create_scheduled_task("periodic_scratch_challenger")
+
+    assert len(scheduler.created) == 1
+    created = scheduler.created[0]
+    assert created["task_type"] == DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER
+    meta = created["metadata"]
+    assert isinstance(meta, dict)
+    assert meta["schedule_job_id"] == "periodic_scratch_challenger"
+    assert meta["schedule_variant"] == "periodic_scratch_challenger"
+    assert meta["training_release_lane"] == "periodic_scratch_challenger"
+    assert meta["scratch_challenger_cadence_weeks"] == 6
+    assert meta["scratch_challenger_cycle_anchor_date"] == "2026-05-12"
+    assert meta["scratch_challenger_expected_container"] == "scheduler_iofast"
+    assert meta["requested_max_parallel_traders"] == 4

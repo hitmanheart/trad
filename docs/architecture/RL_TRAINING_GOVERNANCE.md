@@ -57,3 +57,432 @@
 
 - 被吸收文档中的操作细节、单次例子和阶段说明，不再分别保留为阅读入口。
 - 真要追历史，优先看 Git 历史、runtime 训练证据和正式契约，而不是回到多篇分散 howto。
+
+## 6）RL 训练家族清单（当前正式口径）
+
+- 目标：
+  - 把当前项目里到底有哪些 RL 训练/诊断入口、各自多久跑一次、业务上为什么保留，收口成一张稳定清单。
+- 为什么要做：
+  - 如果正式训练、研究训练、诊断训练混着理解，最直接的后果就是误跑、撞资源、把研究入口误当正式主线。
+- 做完如何判断有没有用：
+  - 后续协作者只看本节，就能回答“这是不是正式训练”“会不会写正式冠军链”“应该放哪个容器跑”“是否有固定周期”。
+
+### 6.1 正式业务训练（长期保留）
+
+- 1）正式周训 `baseline`
+  - 入口：`tools/run_rl_training_from_schedule.py`
+  - 周期：每周；由 `training_schedule_runner` 每天检查，但当前 `config/training_schedule.json` 的 4 个正式 trader 固定 `day_of_week=SUN`
+  - 正式身份：是
+  - 是否允许写正式冠军链：允许
+  - 推荐容器：`scheduler_iofast`
+  - 当前业务意义：
+    - 当前正式 RL 主脑默认来源；
+    - 负责持续刷新 incumbent（当前正式冠军）链。
+  - 当前窗口口径：
+    - `window_days=730`
+    - `recent_adaptation_window_days=300`
+    - `current_market_window_days=120`
+  - 人话：
+    - 这是每周给正式 RL 冠军续训/重训的主线，不能删，也不能和诊断入口混用。
+
+- 2）人工高预算训练
+  - 入口：`tools/run_rl_high_budget_training.py`
+  - 周期：手动临时执行
+  - 正式身份：是（增强训练外壳）
+  - 是否允许写正式冠军链：允许，但仍要走正式 compare / promotion / registry gate
+  - 推荐容器：`scheduler_iofast`
+  - 当前业务意义：
+    - observation 升级后补强；
+    - 长期未晋升后的人工加练；
+    - 首轮或专项强化训练。
+  - 版本纪律：
+    - 若 RL 输入刚完成调整，先生成新的正式 observation 版本，再训练该版本对应的首批正式冠军；
+    - 旧 observation 冠军不得继续表述成“最新版正式冠军”。
+  - 当前窗口口径：
+    - 默认复用正式 `config/training_schedule.json`，不另造第二套长期窗口。
+  - 人话：
+    - 这是“给 RL 一次更大训练量”的正式外壳，不是新的训练主链。
+
+- 3）周期性 scratch challenger
+  - 入口：已接入正式调度与现有训练主链；继续复用正式训练内核，不另造第二条训练内核
+  - 周期：推荐起步 `每 6 周一次`
+  - 正式身份：是（正式发布挑战者车道）
+  - 是否允许写正式冠军链：允许参与正式冠军竞争，但必须先过统一冠军替换门
+  - 推荐容器：`scheduler_iofast`
+  - 当前业务意义：
+    - 周期性从零训练，专门防止冠军高原；
+    - 给当前 incumbent 一个“定期独立挑战者”。
+  - 当前窗口口径：
+    - 首版推荐继续复用正式主线窗口，先确保和 incumbent 主线可比。
+  - 人话：
+    - 这是“定期从零开始练一个挑战者”，不是直接取消冠军制度。
+
+### 6.1.1 统一冠军替换门（当前正式口径）
+
+- 目标：
+  - 所有正式 RL 候选，无论来自续训还是 scratch challenger，都按同一套冠军替换门决定是否替换 incumbent。
+- 为什么要做：
+  - 如果按训练出身设置两套晋级尺度，最直接的后果就是制度偏向而不是业务最强优先。
+- 做完如何判断有没有用：
+  - 更优候选能稳定上位；
+  - 普通噪音级小波动不会导致频繁换冠军；
+  - 所有替换原因都能在 `promotion_decision` 中解释清楚。
+
+- 统一原则：
+  - `training_release_lane` 只负责说明候选来源；
+  - 不再决定候选应该被更严还是更松地晋级。
+
+- 第 1 层：硬门槛
+  - `quality_gate_passed=true`
+  - `compare_summary.status=ready`
+  - `evidence_gate_passed=true`
+  - `profitability_after_fee_delta >= 0`
+  - `max_drawdown` 不得恶化超过容忍线
+  - `turnover_cost` 不得恶化超过容忍线
+  - `win_rate_mean_delta > -0.03`
+
+- 第 2 层：百分制综合得分
+  - 长期净收益（fee 后）：`50`
+  - 近期净收益（fee 后）：`25`
+  - 最大回撤：`10`
+  - 胜率：`5`
+  - 夏普 / 风险调整收益：`5`
+  - 交易成本 / 换手：`5`
+  - 近期净收益窗口：
+    - 统一复用 `curriculum_window_plan.current_market_window_days`
+    - 当前正式默认口径：`120` 个交易日
+    - 不再单独新增 `30` 天正式门禁窗口字段
+
+- 推荐发布线：
+  - `candidate_total_score >= 60`
+  - 且 `candidate_total_score - incumbent_total_score >= 2`
+
+- 正式裁决语义：
+  - `promotion_decision.promoted` 只由统一冠军替换门决定；
+  - 历史 `compare_score / score_improvement / compare_score_formula` 继续保留，但降级为解释与兼容字段，不再作为唯一正式晋级主门。
+
+### 6.2 研究护栏训练（必须保留，但不是日常正式训练）
+
+- 4）reward regression
+  - 入口：`tools/run_rl_training_from_schedule.py --mode regression`
+  - 周期：手动 / 按 reward 变更触发
+  - 正式身份：否（研究护栏）
+  - 是否允许写正式冠军链：不直接允许；仍需后续正式证据链
+  - 推荐容器：`scheduler_iofast`
+  - 当前业务意义：
+    - 验证 reward 改动是否值得进入正式主线；
+    - 防止把 reward 点子直接跑成默认正式训练。
+  - observation 版本纪律：
+    - 默认继续受正式 observation 护栏约束；
+    - 当前应继续使用“当前统一正式 observation”；
+    - 不得因为是 regression 就无声漂移到其他 observation 版本。
+  - 人话：
+    - 这是“研究奖励函数”的专用通道，不是“顺手换输入版本”的通道。
+
+### 6.3 诊断/验通路入口（保留，但降级理解）
+
+- 5）shadow reset diagnostic
+  - 入口：`tools/run_rl_shadow_reset_diagnostic.py`
+  - 周期：手动按需
+  - 正式身份：否（只读诊断）
+  - 是否允许写正式冠军链：不允许
+  - 推荐容器：`scheduler_iofast`
+  - 当前业务意义：
+    - 显式回答“是不是 incumbent 把训练锁死了”
+  - 人话：
+    - 这是专项诊断工具，不是常规训练家族成员。
+
+- 6）smoke / candidate schema 试训
+  - 入口：`tools/run_rl_training_from_schedule.py --mode smoke`，以及显式候选 schema / 临时 schedule 试训
+  - 周期：手动按需
+  - 正式身份：否（通路验证 / 候选验证）
+  - 是否允许写正式冠军链：不允许，除非显式进入正式链并满足全部门禁
+  - 推荐容器：`scheduler_iofast`
+  - 当前业务意义：
+    - 验通路；
+    - 验 observation candidate；
+    - 验最小训练闭环。
+  - 人话：
+    - 这是“冒烟和候选输入验证”，不是业务训练。
+
+### 6.4 当前不建议新增的 RL 训练家族
+
+- 不新增第四条正式 RL 训练主链。
+- 不把 `shadow_reset_candidate` 恢复成默认周训分支。
+- 不把 `reward_candidate` 当成默认正式训练模式。
+- 不把 `smoke` 当成正式业务训练。
+
+## 7）时间排班与资源冲突（当前正式口径）
+
+- 目标：
+  - 明确哪些 RL 训练有固定周期，哪些必须手动避让，避免周日正式链与其他长任务抢 `scheduler_iofast`。
+
+### 7.1 当前固定周期链
+
+- 周六 `01:30`
+  - `stock_selection_lgbm_weekly_workflow`
+
+- 周日固定链路
+  - `market_env_training`：`03:40`
+  - `sector_env_training`：`03:55`
+  - `training_schedule_runner`：`04:00`
+  - `trading_plan_offline_eval`：`04:10`
+  - `weekly_governance_review`：`05:40`
+
+### 7.2 RL 训练时间建议
+
+- 正式周训 `baseline`
+  - 跟随周日正式链，保持现状
+
+- 人工高预算训练
+  - 手动执行
+  - 不建议与周日正式链同天抢资源
+
+- 周期性 scratch challenger
+  - 推荐 `每 6 周的周二 01:30`
+  - 当前已落地为：总调度 cron 周二 01:30 唤醒 + handler 按 `cadence_weeks=6` 放行
+  - 与周日正式周训至少错开 `24` 小时，推荐 `36` 小时以上
+
+- reward regression / shadow reset diagnostic / smoke
+  - 继续手动按需
+  - 不进固定 cron
+
+### 7.3 容器纪律
+
+- `scheduler_iofast`
+  - 负责 RL 长任务：正式周训、高预算、scratch challenger、reward regression、shadow reset、smoke
+
+- `scheduler`
+  - 继续负责正式下载与常规写盘型调度
+
+- 禁止事项
+  - 不要把 RL challenger / 高预算 / regression 塞进周日正式链最拥挤时段
+  - 不要把 RL 长任务迁回 `scheduler` 和正式下载混跑
+
+## 8）Observation 输入治理（当前正式口径）
+
+- 目标：
+  - 收口当前正式 RL observation 的输入边界、候选扩展优先级和高加工风险红线。
+- 当前正式判断：
+  - 当前正式 observation 整体方向继续以“原始事实 + 简单统计事实”为主；
+  - 后续若扩 observation，优先补“高价值、低歧义、可靠本地源现成可得”的候选，不追求一次加很多。
+
+### 8.1 当前正式输入覆盖结论
+
+- 当前正式 observation 已覆盖的核心诉求包括：
+  - 大盘/指数 `5d`、`20d` 收益；
+  - 市场上涨/下跌家数广度；
+  - 板块热度强弱、持续性、同步率代理；
+  - 个股活跃度/波动习性的部分代理。
+- 当前仍未精确接入、但后续可候选补充的类型包括：
+  - 大盘 ATR、成交量变化；
+  - 市场涨停数、跌停数、中位数收益；
+  - 个股精确量比、相对强度、精确换手。
+
+### 8.2 候选扩展优先级
+
+- 当前最省心优先级：
+  1. 市场 `涨停数 / 跌停数 / 中位数收益`
+  2. 大盘 `成交量变化`
+  3. 个股 `量比`
+  4. 个股 `相对强度`
+- 当前不建议本阶段直接做：
+  - 连板高度
+  - 龙头持续性
+  - 强语义板块阶段/龙头答案类字段
+
+### 8.3 高加工风险与保留边界
+
+- 当前正式 observation 中需要继续谨慎但暂不直接删除的部分：
+  - `stock_behavior` 5维
+  - `market_env` 概率/轴分压缩层
+- 当前明确红线：
+  - 不恢复旧 `market_environment / risk / trend` 强标签答案字段；
+  - 不把 `sector_heat_*_code` 这类强语义答案重新接回正式 RL；
+  - 不因为“想更全”继续堆很多同主题重复特征。
+
+## 9）训练治理与代码边界（当前正式口径）
+
+- 目标：
+  - 收口训练 runtime 当前剩余真实问题、已完成治理和后续允许继续治理的边界。
+
+### 9.1 收敛判停
+
+- 当前正式状态：
+  - 保守型 `early stop / convergence stop` 已接入训练 runtime；
+  - 默认开启，但只在满足保守条件时触发。
+- 当前业务解释：
+  - 这是“减少明显白跑”的正式治理能力；
+  - 不是为了追求激进早停，更不是第二套训练主线。
+
+### 9.2 风险塑形
+
+- 当前正式状态：
+  - `risk_pressure_reward_scale` 继续保留在正式 reward 主语义内；
+  - 当前正式默认口径已统一到 `0.30`；
+  - 后续是否继续保留，以 `123-8` 的隔离短档结论为准。
+- 当前纪律：
+  - 允许小步调优；
+  - 不新增第二套正式 reward 主线；
+  - 不让塑形信号压过主收益信号。
+
+### 9.3 RL runtime 大文件治理边界
+
+- 当前正式状态：
+  - `rl_training_runtime.py` 已完成第一轮外围 helper 渐进拆分；
+  - 数据准备、env helper / builder 外围、部分模板/汇总/重复编排段已治理。
+- 当前停止边界：
+  - 暂不继续深拆 `reset / step / _build_state / _collect_state_symbol_views / 买卖执行链`。
+- 后续准入规则：
+  - 只有“高频改动、重复两次以上、局部可验证、不牵动核心状态机”的片段，才允许进入下一轮治理。
+
+## 10）候选研究方向边界（当前正式口径）
+
+- 目标：
+  - 收口哪些更强能力方向值得研究，哪些只允许走候选实验，哪些当前不应推进。
+
+### 10.1 市场状态感知
+
+- 当前判断：
+  - 可借鉴，但只能走 `facts-only / 概率型 / 可回放` 路线。
+- 当前阶段允许：
+  - 允许字段/禁止字段/只读旁证字段三层边界；
+  - 候选 observation / diagnostics 增强；
+  - 隔离训练验证。
+- 当前阶段不允许：
+  - 恢复旧标签答案化市场状态；
+  - 直接做训练分段；
+  - 直接做 serving 分流。
+
+### 10.2 时序模型候选
+
+- 当前判断：
+  - 值得研究，但只允许候选实验，不得直接替换正式 PPO+MLP 主线。
+- 当前推荐顺序：
+  1. 先补更强时序派生特征；
+  2. 再做轻量时序编码候选；
+  3. 最后才考虑更重模型。
+
+### 10.3 reward 更贴近持有收益
+
+- 当前判断：
+  - 值得研究，但必须走 reward regression，不得直接改正式默认 reward。
+- 当前推荐顺序：
+  1. 先做事实对照；
+  2. 再做轻量 reward regression；
+  3. 只有证据明确正向，才讨论正式 adopt。
+
+## 11）RL 长训练阶段入口纪律
+
+- 当前正式纪律：
+  - 进入 RL 长训练阶段后，只从 `123-8` 开始；
+  - 其余 `123-*` 不再作为执行入口。
+- 历史追溯入口：
+  - `docs/architecture/RL_123_SERIES_ARCHIVE.md`
+
+## 12）UI 展示口径（当前正式建议）
+
+- 当前已有展示入口：
+  - `训练 -> RL训练总览`
+  - `系统概览 -> 周期工作台`
+
+- 当前推荐展示最关键信息：
+  - 是否按期触发
+  - 当前是否运行中
+  - 最后一次开始时间
+  - 最后一次完成时间
+  - 最后一次状态
+  - 当前训练类型
+  - 关键报告路径
+
+- `RL训练总览`
+  - 主看训练证据与训练家族状态；
+  - 适合展示：
+    - 正式周训
+    - 高预算训练
+    - reward regression 最近一次状态
+    - 研究/诊断入口最近一次摘要
+
+- `周期工作台`
+  - 主看“有没有按计划跑”；
+  - 适合展示：
+    - 正式周训
+    - 高预算训练
+    - 周期性 scratch challenger
+
+- 当前结论：
+  - 不需要新开 UI 页面；
+  - 当前只需要补一个最小状态位即可，不需要再扩成独立 RL 调度页面。
+
+## 13）RL observation 版本升级治理（当前正式口径）
+
+- 目标：
+  - 把 RL 输入版本升级时，训练、serving、registry、plan export 为什么必须一起同步，说成一条明确规则。
+- 为什么要做：
+  - 如果只改训练默认版本，不改正式 serving / incumbent registry，最直接的后果不是“文档有点旧”，而是正式 `trader plan export` 会在 live observation 注入时直接报 `feature_count` 不匹配，随后 formal 训练 preflight 被拦住。
+- 做完如何判断有没有用：
+  - 后续协作者只看本节，就能知道“统一版本来源在哪里、哪些点必须一起同步、漏同步会怎么炸”。
+
+- 当前正式原则：
+  - RL observation 正式版本的统一来源，以 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 为准。
+  - 正式训练入口、正式 serving、正式 schedule、高预算训练外壳和正式文档，都应围绕这一个来源折算；不得在多个入口各自保留一份“默认正式版本”硬编码。
+  - 人话：以后升级 RL 输入版本，先改统一来源，再检查正式消费者，不再靠全仓库搜字符串碰运气。
+
+- 当前正式消费者（升级时必须一起核对）：
+  - `tools/run_rl_training_from_schedule.py`
+  - `tools/run_rl_high_budget_training.py`
+  - `zservices/training/rl_training_runtime.py`
+  - `zservices/training/rl_serving_runtime.py`
+  - `runtime_data/trader_rl_incumbent_registry.json`
+  - `reports/trader_plans/<latest_window_end>/trading_plan_*.json`
+
+- 当前真实故障模式（必须记住）：
+  - 训练默认值已切到新 observation；
+  - 但 incumbent registry / RL serving 仍保留旧 `observation_schema_version` 与旧 `feature_count`；
+  - 正式 `trader plan export` 刷新时，live observation 向量长度和 incumbent 合同不一致；
+  - 最终报 `observation_contract_vector_mismatch`，并连带触发 `plan_input_consistency` 阻断 formal 训练。
+
+- 完成升级的最小验收：
+  - 训练 manifest 的 `observation_schema_version / observation_contract.feature_count` 正确；
+  - 4 个 trader 的 incumbent registry 签名一致；
+  - `trader plan export` 可成功刷新最新窗口；
+  - formal preflight 不再因 stale plan inputs 或 observation 向量合同不匹配而阻断。
+  - 若输入已调整并生成新 observation 正式版本，但还没训练出该版本首批正式冠军，也不得宣称升级完成。
+
+## 14）RL 动作与止盈止损职责边界（当前正式口径）
+
+- 目标：
+  - 把 RL 输出什么、风控层输出什么、冲突时谁优先，固定成一套正式边界。
+- 为什么要做：
+  - 如果 RL 自己学买卖，同时又让另一套止盈止损规则半路改动作，最直接的后果就是模型训练目标和正式执行语义打架，最后伤的是收益、回撤和可解释性。
+- 做完如何判断有没有用：
+  - 后续协作者只看本节，就能回答“RL 会不会直接输出阈值”“动作和风控冲突时谁拍板”“日志里该看哪类证据”。
+
+- 当前正式分工：
+  - RL 负责输出交易动作语义：
+    - 买入 / 卖出 / 持有倾向
+    - 目标仓位或目标持仓比例
+  - 风控层负责提供止盈止损阈值与强制减风险判断：
+    - `RiskManager.check_stop_loss_take_profit(...)`
+    - 单票或全局风控参数
+  - RL 当前不会把“新的正式止盈止损阈值”当成主输出产物写回正式配置。
+  - 人话：RL 主要回答“我想怎么持仓”，风控主要回答“现在是不是已经到了该保命或锁利润的线”。
+
+- 当前正式冲突处理：
+  - 若 RL 动作与止盈止损风控信号冲突，风控层优先。
+  - `risk_pressure` 只允许作为 observation + 轻量 reward shaping + facts-only 诊断证据，不得替 RL 重新生成一套正式买卖主链。
+  - 人话：模型可以想拿住，但如果正式风控判断已经到了该降风险的时候，最终还是先降风险。
+
+- 当前不允许的做法：
+  - 不允许让 RL 一边输出动作，一边再把自己学出来的阈值静默写回正式风控配置。
+  - 不允许在 trader 计划主链里出现“RL 建议继续加仓，但另一套隐藏止损逻辑替它悄悄卖出且无留痕”。
+  - 不允许把 `risk_pressure_reward_scale` 开大到“基本替 RL 下答案”。
+
+- 当前推荐的解释口径：
+  - `risk_pressure_summary / risk_response_summary / sell_execution_summary`
+    - 用于回答模型在风险面前是主动降仓、硬扛，还是逆势加仓；
+    - 不用于反向修改正式动作语义。
+  - 若后续要研究“per-trader 独立止盈止损阈值”：
+    - 先作为显式治理配置进入；
+    - 再验证是否真的减少 trader 风格打架；
+    - 未验证前，不直接挂成默认正式行为。

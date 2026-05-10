@@ -66,6 +66,7 @@ D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES: tuple[str, ...] = (
     "market_index_ret_5d",
     "market_index_ret_20d",
     "market_index_vol_20d",
+    "market_index_volume_ratio_20d",
     "market_index_above_ma20",
     "market_index_drawdown_60d",
     "market_index_rally_60d",

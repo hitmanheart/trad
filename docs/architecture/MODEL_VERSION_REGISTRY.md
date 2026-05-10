@@ -100,7 +100,7 @@
 ### 2.4 `rl_trader_training`
 
 - 状态：`formal_plus_candidate`
-- 当前正式 observation：`d1_observation_v9_sector13`
+- 当前统一正式 observation：`d1_observation_v10_3_raw_env_sector_facts`
 - 上一正式历史版本：`d1_observation_v8_sector10`
 - 历史兼容版本：`d1_observation_v5`、`d1_observation_v3`
 - 历史实验冻结版本：`d1_observation_v7_behavior5_market4`
@@ -108,7 +108,7 @@
 - 当前正式冠军注册表：`runtime_data/trader_rl_incumbent_registry.json`
 - 当前生产消费阶段：`phase2_trader_rl_incumbent_basket_serving`
 - 当前正式读法：
-  - 新训练、新文档、新测试默认按 `d1_observation_v9_sector13`。
+  - 新训练、新文档、新测试默认按 `d1_observation_v10_3_raw_env_sector_facts`。
   - 历史 run 不追改名；回放旧产物时按 manifest 原值解释。
   - `d1_observation_v6_market4_probe` 缺少股性字段，只可解释历史 probe。
   - `d1_observation_v7_behavior5_market4` 只可解释历史实验，不得恢复为默认正式。
@@ -171,7 +171,9 @@
   - `d1_observation_v3`：历史 artifact 兼容命名。
   - `d1_observation_v5`：旧正式主线，含股性 5 维和旧弱板块资金流。
   - `d1_observation_v8_sector10`：上一正式历史版本。
-  - `d1_observation_v9_sector13`：当前正式主线，加入 Top3 板块资金流字段。
+  - `d1_observation_v9_sector13`：上一正式主线，加入 Top3 板块资金流字段。
+  - `d1_observation_v10_2_raw_env_sector_raw`：candidate 对照线，使用 `market21 + sector7` 连续原始事实，不读取三类 sector 状态码。
+  - `d1_observation_v10_3_raw_env_sector_facts`：当前正式主线，保留 `stock_behavior` 5 维与 `sector13` 主干，并把 market_env 切到 raw facts，同时新增 `market_index_volume_ratio_20d / volume_ratio_10d / relative_strength_20d`。
   - `d1_observation_v6_market4_probe`、`d1_observation_v7_behavior5_market4`：历史实验版本，只用于解释旧 run。
 - market_env profile：
   - `index_core_v2 / v3 / v4`：历史复盘和候选对照。
@@ -183,6 +185,29 @@
   - market / sector 主线：`docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`
 
 ## 4）升级同步清单
+
+- 总原则（RL observation / serving 版本升级，强约束）：
+  - 优先使用统一正式版本来源，不允许在训练、serving、registry、周训 schedule、高预算外壳里各自硬编码一份版本号。
+  - 当前 RL observation 的统一正式来源以 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 为准；训练入口、serving 入口、默认 schedule 和文档都应围绕这一来源折算，不应再复制第二套正式默认值。
+  - 人话：以后改 RL 正式输入版本，第一步不是“全仓库搜字符串逐个改”，而是先改统一来源，再检查哪些正式消费者必须一起对齐。
+  - 清单不是主同步机制，只是兜底复核。真正的主同步机制应是：
+    - 统一正式版本来源；
+    - 训练 / serving / registry / plan export 共用同一版本契约；
+    - 契约测试在漏同步时直接 fail-fast。
+  - 若 observation 正式版本已升级，但正式 `runtime_data/trader_rl_incumbent_registry.json`、RL serving 或 `reports/trader_plans/*` 仍引用旧签名，必须视为“主链未完成迁移”，不得宣称升级完成。
+  - 当前已确认的真实故障模式（必须写进排查心智）：
+    - 训练默认版本已切新；
+    - 但 incumbent registry / serving 仍保留旧 `observation_schema_version` 与旧 `feature_count`；
+    - 结果是 `trader plan export` 或 formal 训练 preflight 在 live observation 注入时触发 `observation_contract_vector_mismatch`，随后 `plan_input_consistency` 阻断 formal 训练。
+  - 验收时必须至少补三类核对：
+    - 训练产物 manifest：`observation_schema_version / observation_contract.feature_count`
+    - 正式 incumbent registry：4 个 trader 的 `signature.observation_schema_version / observation_feature_count`
+    - 正式 plan / serving 链：最新 `reports/trader_plans/<date>` 不再引用旧 observation 签名，且 `trader_plan_export` 可成功走完整链路
+- RL 正式版本升级完成的最小判断标准：
+  - 只改 `RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 但 registry 仍是旧 observation，视为未完成。
+  - 只改训练默认 schedule 但 serving/plan export 仍走旧签名，视为未完成。
+  - 只有“训练默认值 + serving + registry + plan export + 契约测试”一起对齐，才算正式完成升级。
+  - 若 observation 输入已调整并声明为新的正式版本，但尚未产出该版本的首批正式冠军，也不得宣称“最新版正式冠军已就位”。
 
 - `stock_selection_lgbm_ranker` 变更时至少同步：
   - `README.md`
@@ -211,12 +236,18 @@
 - `rl_trader_training` 变更时至少同步：
   - `README.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`
+  - `docs/architecture/RL_TRAINING_GOVERNANCE.md`
   - `docs/architecture/RL_MAINLINE_GUIDE.md`
+  - `share/contracts/model_version_contracts.py`
   - `config/training_schedule.json`
   - `zservices/training/rl_training_runtime_observation.py`
+  - `zservices/training/rl_serving_runtime_observation.py`
+  - `zservices/training/rl_serving_runtime.py`
   - `zservices/training/rl_training_runtime.py`
   - `tools/run_rl_training_from_schedule.py`
-  - 相关 RL 契约、manifest、边界测试。
+  - `runtime_data/trader_rl_incumbent_registry.json` 当前引用的正式签名是否仍兼容（人话：正式冠军登记若还是旧 observation，就不能跳过）
+  - `reports/trader_plans/*` 最新窗口是否可成功刷新并吃到当前 serving 契约
+  - 相关 RL 契约、manifest、serving、plan export、边界测试。
 - `market_env_training` 变更时至少同步：
   - `README.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`

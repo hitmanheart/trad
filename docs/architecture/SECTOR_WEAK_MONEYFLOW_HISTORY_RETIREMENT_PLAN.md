@@ -30,7 +30,7 @@
 
 - **当前正式替代口径**
   - `LGBM` 正式：`stock_selection_features_v6_sector_top3`
-  - `RL` 正式：`d1_observation_v9_sector13`
+  - `RL` 正式：`d1_observation_v10_3_raw_env_sector_facts`
   - 正式替代 Top3：
     - `industry_flow_balance_ratio`
     - `concept_flow_balance_ratio`

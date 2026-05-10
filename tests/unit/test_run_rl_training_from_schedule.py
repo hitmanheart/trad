@@ -1319,6 +1319,38 @@ def test_main_allows_shadow_reset_only_for_explicit_diagnostic_schedule(monkeypa
     assert '"status": "success"' in out
 
 
+def test_main_blocks_schedule_when_formal_observation_schema_mismatches(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"stable":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500,'
+            '"observation_schema_version":"d1_observation_v9_sector13"}}\n'
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable",
+        ],
+    )
+
+    assert mod.main() == 2
+    out = capsys.readouterr().out
+    assert "formal_observation_schema_mismatch" in out
+    assert "stable=d1_observation_v9_sector13" in out
+    assert f"formal_default={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}" in out
+
+
 def test_build_style_divergence_report_includes_topn_candidate_overlap(tmp_path) -> None:
     def _write_manifest(run_id: str, fine_symbols: list[str]) -> str:
         run_dir = tmp_path / run_id

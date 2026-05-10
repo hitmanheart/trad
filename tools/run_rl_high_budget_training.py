@@ -1564,6 +1564,25 @@ def _build_trader_report(
         "promotion_reason": str(promotion_decision.get("reason") or ""),
         "decision": str(promotion_decision.get("decision") or ""),
         "compare_score": _coerce_float(promotion_decision.get("challenger_compare_score")),
+        "legacy_compare_promoted": (
+            bool(promotion_decision.get("legacy_compare_promoted"))
+            if promotion_decision.get("legacy_compare_promoted") is not None
+            else None
+        ),
+        "legacy_compare_reason": str(promotion_decision.get("legacy_compare_reason") or ""),
+        "release_gate_passed": (
+            bool(promotion_decision.get("release_gate_passed"))
+            if promotion_decision.get("release_gate_passed") is not None
+            else None
+        ),
+        "release_gate_hard_passed": (
+            bool(promotion_decision.get("release_gate_hard_passed"))
+            if promotion_decision.get("release_gate_hard_passed") is not None
+            else None
+        ),
+        "release_gate_decision_reason": str(promotion_decision.get("release_gate_decision_reason") or ""),
+        "release_gate_total_score": _coerce_float(promotion_decision.get("release_gate_total_score")),
+        "release_gate_score_delta": _coerce_float(promotion_decision.get("release_gate_score_delta")),
         "incumbent_artifact_id_before_run": str(manifest_meta.get("incumbent_artifact_id_before_run") or ""),
         "registry_incumbent_artifact_id_before_run": registry_before_artifact,
         "registry_incumbent_artifact_id_after_run": registry_after_artifact,
@@ -1705,7 +1724,8 @@ def _build_training_vs_live_metric_summary(
         "high_budget_shell_reuses_training_entrypoint": True,
         "best_so_far_selection_basis": "compare_score",
         "compare_score_profitability_priority": "profitability_after_fee",
-        "note": "高预算只是正式训练外壳；compare_score 优先吃费后收益，正式赚钱再额外对照 monthly offline_eval 窗口。",
+        "formal_release_decision_basis": "unified_release_gate",
+        "note": "高预算只是正式训练外壳；compare_score 保留为历史对照，正式是否替换冠军由统一 release gate 决定。",
         "latest_plan_input_consistency": {
             "status": str((plan_input_consistency or {}).get("status") or ""),
             "window_end": str((plan_input_consistency or {}).get("latest_plan_window_end") or ""),

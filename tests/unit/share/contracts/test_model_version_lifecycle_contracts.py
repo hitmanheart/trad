@@ -46,7 +46,7 @@ def test_stock_selection_feature_set_lifecycle_marks_v5_history_only_and_v6_form
     }
 
 
-def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v9_formal() -> None:
+def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v10_3_formal() -> None:
     assert get_rl_observation_schema_lifecycle("d1_observation_v5") == {
         "observation_schema_version": "d1_observation_v5",
         "lifecycle": "history_only",
@@ -55,21 +55,27 @@ def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v9_formal() -
     }
     assert get_rl_observation_schema_lifecycle("d1_observation_v9_sector13") == {
         "observation_schema_version": "d1_observation_v9_sector13",
+        "lifecycle": "history_only",
+        "history_only": True,
+        "is_formal": False,
+    }
+    assert get_rl_observation_schema_lifecycle("d1_observation_v10_3_raw_env_sector_facts") == {
+        "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
         "lifecycle": "formal",
         "history_only": False,
         "is_formal": True,
+    }
+    assert get_rl_observation_schema_lifecycle("d1_observation_v10_2_raw_env_sector_raw") == {
+        "observation_schema_version": "d1_observation_v10_2_raw_env_sector_raw",
+        "lifecycle": "candidate",
+        "history_only": False,
+        "is_formal": False,
     }
     assert get_rl_observation_schema_lifecycle("d1_observation_v10_1_raw_env_facts") == {
         "observation_schema_version": "d1_observation_v10_1_raw_env_facts",
         "lifecycle": "candidate",
         "history_only": False,
         "is_formal": False,
-    }
-    assert get_rl_observation_schema_lifecycle("d1_observation_v10_2_raw_env_sector_facts") == {
-        "observation_schema_version": "d1_observation_v10_2_raw_env_sector_facts",
-        "lifecycle": "formal",
-        "history_only": False,
-        "is_formal": True,
     }
 
 

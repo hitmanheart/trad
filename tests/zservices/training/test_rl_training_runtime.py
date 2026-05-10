@@ -9,9 +9,11 @@ from __future__ import annotations
 from tests.zservices.rl_training_runtime_test_support import *
 from zservices.training.rl_training_runtime import (
     _SEAT_ENV_FAMILY_ID,
+    _build_post_eval_gate_and_compare_payloads,
     _instantiate_training_env_from_factory_config,
 )
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
+from zservices.training.rl_training_runtime_promotion import _apply_training_release_gate
 
 
 def test_normalize_reward_mode_defaults_to_formal_and_rejects_unknown() -> None:
@@ -506,6 +508,160 @@ def test_evaluate_registry_write_gate_blocks_compare_not_ready_even_when_promoti
     assert str(out.get("reason") or "") == "compare_summary_not_ready"
 
 
+def test_apply_training_release_gate_keeps_normal_formal_training_unchanged() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={"decision": "promote", "promoted": True, "reason": "challenger_outperforms_incumbent"},
+        challenger_summary={
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.08,
+            "recent_profitability_after_fee": 0.06,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 0.40,
+            "win_rate_mean": 0.55,
+            "turnover_cost_ratio": 0.001,
+        },
+        incumbent_candidate=None,
+        compare_cfg={},
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert str(decision.get("decision") or "") == "promote_initial_incumbent"
+    assert bool(decision.get("promoted")) is True
+    assert str(decision.get("reason") or "") == "unified_release_gate_passed"
+    assert str(decision.get("release_gate_mode") or "") == "unified_champion_replace_gate_v1"
+    assert bool(decision.get("release_gate_passed")) is True
+    assert bool(decision.get("legacy_compare_promoted")) is True
+
+
+def test_apply_training_release_gate_blocks_formal_candidate_when_score_delta_too_small() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.10,
+            "recent_profitability_after_fee": 0.031,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 0.40,
+            "win_rate_mean": 0.55,
+            "turnover_cost_ratio": 0.0020,
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.09,
+                "recent_profitability_after_fee": 0.030,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.40,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0020,
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is False
+    assert str(decision.get("reason") or "") == "release_gate_score_below_threshold"
+    assert str(decision.get("release_gate_mode") or "") == "unified_champion_replace_gate_v1"
+    assert bool(decision.get("release_gate_hard_passed")) is True
+    assert bool(decision.get("release_gate_passed")) is False
+    assert str(decision.get("release_gate_decision_reason") or "") == "release_gate_score_below_threshold"
+    assert float(decision.get("release_gate_total_score") or 0.0) >= 60.0
+    assert float(decision.get("release_gate_score_delta") or 0.0) < 2.0
+    assert bool(decision.get("legacy_compare_promoted")) is True
+
+
+def test_build_post_eval_gate_and_compare_payloads_includes_recent_horizon_fields() -> None:
+    (
+        quality_passed,
+        quality_reasons,
+        quality_gate_payload,
+        evidence_gate,
+        member_snapshot_fallback_used,
+        member_snapshot_earliest_anchor_used,
+        challenger_compare_summary,
+        challenger_compare_score,
+    ) = _build_post_eval_gate_and_compare_payloads(
+        eval_metrics={
+            "profitability_mean": 0.11,
+            "profitability_after_fee": 0.08,
+            "risk_adjusted_return_mean": 0.40,
+            "max_drawdown_mean": -0.10,
+            "win_rate_mean": 0.55,
+            "trade_win_rate_mean": 0.52,
+            "cost_diagnostics": {
+                "status": "ready",
+                "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.001},
+            },
+            "action_diagnostics": {"status": "ready"},
+        },
+        recent_eval_metrics={
+            "profitability_mean": 0.05,
+            "profitability_after_fee": 0.03,
+            "risk_adjusted_return_mean": 0.28,
+            "max_drawdown_mean": -0.06,
+            "win_rate_mean": 0.57,
+            "trade_win_rate_mean": 0.53,
+            "cost_diagnostics": {
+                "status": "ready",
+                "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.001},
+            },
+            "action_diagnostics": {"status": "ready"},
+        },
+        meta={},
+        compare_cfg={
+            "weights": {
+                "profitability": 0.45,
+                "risk_adjusted_return": 0.25,
+                "max_drawdown": 0.15,
+                "win_rate": 0.10,
+                "trade_win_rate": 0.0,
+                "turnover_cost": 0.05,
+            },
+            "min_improvement_threshold": 0.006,
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        min_profitability=0.001,
+        min_win_rate=0.01,
+        curriculum_plan={
+            "long_cycle_window_days": 730,
+            "current_market_window_days": 120,
+        },
+    )
+
+    assert quality_passed is True
+    assert quality_reasons == []
+    assert bool(quality_gate_payload.get("passed")) is True
+    assert bool(evidence_gate.get("passed")) is True
+    assert member_snapshot_fallback_used is False
+    assert member_snapshot_earliest_anchor_used is False
+    assert challenger_compare_score > 0.0
+    assert challenger_compare_summary["profitability_after_fee"] == pytest.approx(0.08)
+    assert challenger_compare_summary["recent_profitability_after_fee"] == pytest.approx(0.03)
+    assert challenger_compare_summary["recent_profitability_after_fee_source"] == "eval_metrics.profitability_after_fee"
+    assert challenger_compare_summary["long_horizon_window_days"] == 730
+    assert challenger_compare_summary["recent_horizon_window_days"] == 120
+    assert challenger_compare_summary["recent_compare_status"] == "ready"
+
+
 def test_should_replace_bootstrap_incumbent_prefers_higher_compare_score() -> None:
     assert (
         _should_replace_bootstrap_incumbent(
@@ -695,10 +851,11 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_fundamental": False,
         "enable_sector_features": True,
         "enable_sector_weak_moneyflow_features": False,
+        "enable_sector_raw_facts": False,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
-        "enable_market_env_raw_facts": False,
+        "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
     }
@@ -706,10 +863,11 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_fundamental": False,
         "enable_sector_features": True,
         "enable_sector_weak_moneyflow_features": False,
+        "enable_sector_raw_facts": False,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
-        "enable_market_env_raw_facts": False,
+        "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
     }
@@ -760,6 +918,7 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
         "enable_fundamental": True,
         "enable_sector_features": True,
         "enable_sector_weak_moneyflow_features": False,
+        "enable_sector_raw_facts": False,
         "enable_cyq_features": True,
         "enable_market_env_features": False,
         "enable_market_env_probe_features": False,
@@ -787,10 +946,11 @@ def test_resolve_observation_profile_ignores_external_weak_moneyflow_override() 
         "enable_fundamental": False,
         "enable_sector_features": True,
         "enable_sector_weak_moneyflow_features": False,
+        "enable_sector_raw_facts": False,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
-        "enable_market_env_raw_facts": False,
+        "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
     }

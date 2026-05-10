@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zui.services.rl_training_data_service import (
     _build_incumbent_rows,
     _build_offline_eval_rows,
@@ -16,7 +17,7 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
                 "stable": {
                     "updated_at_utc": "2026-04-07T02:00:16Z",
                     "compare_score": 0.1234,
-                    "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+                    "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
                     "summary": {
                         "status": "ready",
                         "profitability_mean": 0.031,
@@ -31,7 +32,7 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
     trend = next(row for row in rows if row["交易员"] == "trend")
 
     assert stable["状态"] == "ready"
-    assert stable["观察版本"] == "d1_observation_v9_sector13"
+    assert stable["观察版本"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert stable["收益均值"] == "3.10%"
     assert stable["最大回撤均值"] == "-8.20%"
     assert stable["compare_score"] == "0.1234"
@@ -114,3 +115,72 @@ def test_build_rl_training_workspace_view_model_reads_training_post_eval(tmp_pat
     assert training_post_eval["status"] == "ok"
     assert training_post_eval["primary_cause"] == "训练方向需要先补正式证据"
     assert training_post_eval["recommendations"] == ["先看offline_eval", "再看promotion_evidence"]
+
+
+def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp_path: Path, monkeypatch) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    (runtime_root / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps({"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (runtime_root / "training_history.json").write_text(
+        json.dumps(
+            [
+                {
+                    "trainer": "trader_rl_runtime",
+                    "trader_type": "stable",
+                    "status": "completed",
+                    "timestamp": "2026-05-10T09:26:18Z",
+                    "run_id": "rl_stable_demo",
+                    "metadata": {
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                    },
+                    "metrics": {
+                        "compare": {
+                            "challenger_summary": {
+                                "long_horizon_window_days": 730,
+                                "profitability_mean": 0.45,
+                                "profitability_after_fee": 0.24,
+                                "recent_horizon_window_days": 120,
+                                "recent_profitability_mean": 0.11,
+                                "recent_profitability_after_fee": 0.06,
+                            }
+                        }
+                    },
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (runtime_root / "trading_plan_offline_eval_last.json").write_text(
+        json.dumps(
+            {
+                "results": {
+                    "stable__20": {
+                        "candidate": {
+                            "metrics": {
+                                "success": True,
+                                "total_return": 0.03,
+                            }
+                        }
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
+
+    view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
+
+    row = next(item for item in view["training_window_rows"] if item["交易员"] == "stable")
+    assert row["730天收益"] == "24.00%"
+    assert row["120天收益"] == "6.00%"
+    assert row["20交易日收益"] == "3.00%"
+    assert row["长期窗口"] == 730
+    assert row["近期窗口"] == 120
+    assert row["近月窗口"] == 20

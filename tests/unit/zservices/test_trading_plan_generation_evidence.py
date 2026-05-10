@@ -997,16 +997,16 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
                         "artifact_id": "rl_stable_demo",
                         "manifest_path": "/app/runtime_data/training_runs/rl_stable_demo/manifest.json",
                         "signature": {
-                            "observation_schema_version": "d1_observation_v9_sector13",
+                            "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
                             "feature_set_id": "feature_set_demo",
                             "action_space_family": "continuous_target_position",
                             "action_space_version": "v1",
                             "action_space_projection_mode": "target_position_ratio_v1",
                         },
                     },
-                    "trend": {"artifact_id": "rl_trend_demo", "manifest_path": "/app/runtime_data/training_runs/rl_trend_demo/manifest.json", "signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
-                    "opportunistic": {"artifact_id": "rl_opp_demo", "manifest_path": "/app/runtime_data/training_runs/rl_opp_demo/manifest.json", "signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
-                    "explorer": {"artifact_id": "rl_explorer_demo", "manifest_path": "/app/runtime_data/training_runs/rl_explorer_demo/manifest.json", "signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
+                    "trend": {"artifact_id": "rl_trend_demo", "manifest_path": "/app/runtime_data/training_runs/rl_trend_demo/manifest.json", "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"}},
+                    "opportunistic": {"artifact_id": "rl_opp_demo", "manifest_path": "/app/runtime_data/training_runs/rl_opp_demo/manifest.json", "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"}},
+                    "explorer": {"artifact_id": "rl_explorer_demo", "manifest_path": "/app/runtime_data/training_runs/rl_explorer_demo/manifest.json", "signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"}},
                 },
             },
             ensure_ascii=False,
@@ -1086,7 +1086,7 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert (stock_meta.get("feature_scope_by_trader") or {}).get("trend") == "trend_scope_v1"
     assert (stock_meta.get("feature_scope_signature_by_trader") or {}).get("explorer") == "repair_scope_v1_sig"
     rl_meta = pm.get("rl_runtime") if isinstance(pm.get("rl_runtime"), dict) else {}
-    assert rl_meta.get("observation_schema_version") == "d1_observation_v9_sector13"
+    assert rl_meta.get("observation_schema_version") == "d1_observation_v10_3_raw_env_sector_facts"
     assert isinstance(rl_meta.get("incumbents_by_trader"), dict)
 
     diag = payload.get("diagnostics") or {}
@@ -1189,10 +1189,10 @@ def test_trading_plan_market_env_metadata_prefers_pointer_model_version_over_sta
             {
                 "updated_at_utc": "2026-01-08T00:00:00Z",
                 "incumbents": {
-                    "stable": {"signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
-                    "trend": {"signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
-                    "opportunistic": {"signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
-                    "explorer": {"signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
+                    "stable": {"signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"}},
+                    "trend": {"signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"}},
+                    "opportunistic": {"signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"}},
+                    "explorer": {"signature": {"observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts"}},
                 },
             },
             ensure_ascii=False,

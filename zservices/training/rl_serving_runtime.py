@@ -16,6 +16,10 @@ from typing import Any
 
 import pandas as pd
 
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    get_rl_observation_schema_lifecycle,
+)
 from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
 from zservices.training.rl_serving_runtime_observation import (
     apply_live_state_to_seat_env,
@@ -442,6 +446,23 @@ def _validate_serving_signature(*, registry_signature: dict[str, Any], meta: dic
     return summary
 
 
+def _validate_formal_serving_observation_schema(*, signature_summary: dict[str, Any]) -> None:
+    effective_schema = str(signature_summary.get("observation_schema_version") or "").strip()
+    lifecycle = get_rl_observation_schema_lifecycle(effective_schema)
+    if effective_schema != str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL):
+        raise TraderRlServingRuntimeError(
+            "unsupported_formal_observation_schema_version:"
+            f"{effective_schema or 'missing'}:"
+            f"expected={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
+        )
+    if not bool(lifecycle.get("is_formal")):
+        raise TraderRlServingRuntimeError(
+            "observation_schema_lifecycle_not_formal:"
+            f"{effective_schema or 'missing'}:"
+            f"lifecycle={str(lifecycle.get('lifecycle') or 'unknown')}"
+        )
+
+
 def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, Any]:
     entry = _load_incumbent_entry(trader_type=str(trader_type), registry_path=registry_path)
     manifest_raw = str(entry.get("manifest_path") or "").strip()
@@ -467,6 +488,7 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
         meta=dict(meta),
         manifest_signature=dict(signature),
     )
+    _validate_formal_serving_observation_schema(signature_summary=dict(signature_summary))
     env_family = str(signature.get("env_family") or meta.get("env_family") or "")
     if env_family != _SEAT_ENV_FAMILY_ID:
         raise TraderRlServingRuntimeError(f"unsupported_env_family:{env_family or 'missing'}")

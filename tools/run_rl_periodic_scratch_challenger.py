@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/run_rl_periodic_scratch_challenger.py
+文件名：run_rl_periodic_scratch_challenger.py
+文件职责：
+- 提供周期性 scratch-only challenger 的独立手动入口；
+- 复用正式 `tools/run_rl_training_from_schedule.py`，不另造训练主链；
+- 为 run 注入 release lane / cycle / container 等留痕，便于后续比较与替换门禁审计。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import uuid
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+_TMP_ROOT = Path("runtime_data/tmp/rl_periodic_scratch_challenger")
+_LAST_PATH = Path("runtime_data/tmp/rl_periodic_scratch_challenger_last.json")
+_FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(obj, dict):
+        raise ValueError(f"json_object_expected:{path}")
+    return obj
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def _resolve_selected_traders(raw: str, *, base_schedule: dict[str, Any]) -> list[str]:
+    if not str(raw or "").strip():
+        traders = [name for name in _FORMAL_TRADERS if isinstance(base_schedule.get(name), dict)]
+    else:
+        traders = [str(part).strip() for part in str(raw).split(",") if str(part).strip()]
+    if not traders:
+        raise ValueError("no_traders_selected")
+    missing = [name for name in traders if not isinstance(base_schedule.get(name), dict)]
+    if missing:
+        raise ValueError(f"missing_trader_schedule:{','.join(missing)}")
+    return traders
+
+
+def _build_periodic_scratch_challenger_schedule(
+    *,
+    base_schedule: dict[str, Any],
+    traders: list[str],
+    cycle_id: str,
+    observation_schema_version: str | None,
+    stage1_timesteps: int | None,
+    stage2_timesteps: int | None,
+    eval_episodes: int | None,
+    requested_max_parallel_traders: int,
+    expected_container: str,
+) -> dict[str, Any]:
+    out = deepcopy(base_schedule)
+    for trader in traders:
+        node = out.get(str(trader))
+        if not isinstance(node, dict):
+            raise ValueError(f"missing_trader_schedule:{trader}")
+        node["formal_repeat_runs"] = 1
+        node["disable_incumbent_continue"] = True
+        node["request_source"] = "tool.run_rl_periodic_scratch_challenger"
+        node["request_purpose"] = "periodic_scratch_challenger"
+        node["training_release_lane"] = "periodic_scratch_challenger"
+        node["scratch_challenger_cycle_id"] = str(cycle_id)
+        node["scratch_challenger_schedule_mode"] = "periodic"
+        node["scratch_challenger_expected_container"] = str(expected_container)
+        node["scratch_challenger_replace_gate_version"] = "unified_champion_replace_gate_v1"
+        node["requested_max_parallel_traders"] = int(requested_max_parallel_traders)
+        node["preferred_container"] = str(expected_container)
+        if stage1_timesteps is not None:
+            node["stage1_timesteps"] = int(stage1_timesteps)
+            node["cold_start_stage1_timesteps"] = int(stage1_timesteps)
+            node["shadow_reset_stage1_timesteps"] = int(stage1_timesteps)
+        if stage2_timesteps is not None:
+            node["stage2_timesteps"] = int(stage2_timesteps)
+            node["cold_start_stage2_timesteps"] = int(stage2_timesteps)
+            node["shadow_reset_stage2_timesteps"] = int(stage2_timesteps)
+        if eval_episodes is not None:
+            node["eval_episodes"] = int(eval_episodes)
+        if str(observation_schema_version or "").strip():
+            node["observation_schema_version"] = str(observation_schema_version).strip()
+    out["__schedule_meta__"] = {
+        "tool": "run_rl_periodic_scratch_challenger",
+        "training_release_lane": "periodic_scratch_challenger",
+        "scratch_challenger_cycle_id": str(cycle_id),
+        "requested_max_parallel_traders": int(requested_max_parallel_traders),
+        "expected_container": str(expected_container),
+        "note": "正式 scratch challenger：从零训练后与 incumbent 比较，是否替换取决于 release gate，不单看 compare score。",
+    }
+    out["__periodic_scratch_challenger__"] = {
+        "enabled": True,
+        "cycle_id": str(cycle_id),
+        "traders": list(traders),
+        "requested_max_parallel_traders": int(requested_max_parallel_traders),
+        "expected_container": str(expected_container),
+    }
+    return out
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="周期性 scratch-only challenger 手动入口")
+    parser.add_argument("--trader-types", default="", help="默认全部正式 trader；也可传 stable,trend 这种子集")
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--as-of-date", default="")
+    parser.add_argument("--base-schedule-path", default="config/training_schedule.json")
+    parser.add_argument("--observation-schema-version", default="")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--stage1-timesteps", type=int, default=0, help="0 表示沿用 base schedule")
+    parser.add_argument("--stage2-timesteps", type=int, default=0, help="0 表示沿用 base schedule")
+    parser.add_argument("--eval-episodes", type=int, default=0, help="0 表示沿用 base schedule")
+    parser.add_argument("--max-parallel-traders", type=int, default=4)
+    parser.add_argument("--expected-container", default="scheduler_iofast")
+    parser.add_argument("--cycle-id", default="")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+
+    batch_id = uuid.uuid4().hex[:12]
+    cycle_id = str(args.cycle_id or "").strip() or f"psc_{datetime.now(tz=timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    run_dir = _TMP_ROOT / batch_id
+    report_path = _TMP_ROOT / f"{batch_id}.json"
+    base_schedule = _read_json(Path(str(args.base_schedule_path)))
+    traders = _resolve_selected_traders(str(args.trader_types or ""), base_schedule=base_schedule)
+    derived_schedule = _build_periodic_scratch_challenger_schedule(
+        base_schedule=base_schedule,
+        traders=traders,
+        cycle_id=cycle_id,
+        observation_schema_version=str(args.observation_schema_version or "").strip() or None,
+        stage1_timesteps=(int(args.stage1_timesteps) if int(args.stage1_timesteps or 0) > 0 else None),
+        stage2_timesteps=(int(args.stage2_timesteps) if int(args.stage2_timesteps or 0) > 0 else None),
+        eval_episodes=(int(args.eval_episodes) if int(args.eval_episodes or 0) > 0 else None),
+        requested_max_parallel_traders=int(args.max_parallel_traders),
+        expected_container=str(args.expected_container),
+    )
+    schedule_path = run_dir / "periodic_scratch_challenger_schedule.json"
+    _write_json(schedule_path, derived_schedule)
+
+    command = [
+        "python",
+        "tools/run_rl_training_from_schedule.py",
+        "--mode",
+        "formal",
+        "--device",
+        str(args.device),
+        "--schedule-path",
+        str(schedule_path.as_posix()),
+        "--trader-types",
+        ",".join(traders),
+        "--seed",
+        str(int(args.seed)),
+        "--max-parallel-traders",
+        str(int(args.max_parallel_traders)),
+    ]
+    if str(args.as_of_date or "").strip():
+        command.extend(["--as-of-date", str(args.as_of_date).strip()])
+    if str(args.observation_schema_version or "").strip():
+        command.extend(["--observation-schema-version", str(args.observation_schema_version).strip()])
+
+    report = {
+        "status": "planned" if bool(args.dry_run) else "running",
+        "tool": "run_rl_periodic_scratch_challenger",
+        "batch_id": str(batch_id),
+        "cycle_id": str(cycle_id),
+        "generated_at_utc": _utc_now_iso(),
+        "traders": list(traders),
+        "generated_schedule_path": str(schedule_path.as_posix()),
+        "command": list(command),
+        "profile": {
+            "stage1_timesteps": int(args.stage1_timesteps or 0),
+            "stage2_timesteps": int(args.stage2_timesteps or 0),
+            "eval_episodes": int(args.eval_episodes or 0),
+            "seed": int(args.seed),
+            "observation_schema_version": str(args.observation_schema_version or ""),
+            "max_parallel_traders": int(args.max_parallel_traders),
+            "expected_container": str(args.expected_container),
+        },
+    }
+    _write_json(report_path, report)
+    _write_json(_LAST_PATH, report)
+    if bool(args.dry_run):
+        print(json.dumps({"status": "planned", "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
+        return 0
+
+    proc = subprocess.run(command, text=True, capture_output=True)
+    report["execution"] = {
+        "returncode": int(proc.returncode),
+        "stdout": str(proc.stdout or "").strip(),
+        "stderr": str(proc.stderr or "").strip(),
+        "finished_at_utc": _utc_now_iso(),
+    }
+    report["status"] = "finished" if int(proc.returncode or 0) == 0 else "failed"
+    _write_json(report_path, report)
+    _write_json(_LAST_PATH, report)
+    print(json.dumps({"status": report["status"], "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
+    return int(proc.returncode or 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

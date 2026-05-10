@@ -8,6 +8,7 @@ from __future__ import annotations
 
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
     _apply_serving_model_snapshots_metadata,
@@ -61,7 +62,7 @@ def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict,
     assert str((meta or {}).get("observation_schema_lifecycle") or "") == "formal"
     assert bool((meta or {}).get("observation_schema_history_only")) is False
     assert str((meta or {}).get("feature_set_id") or "").startswith(
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market14__behavior5__portfolio5"
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market16__behavior5__portfolio5"
     )
     assert str((meta or {}).get("observation_builder_id") or "") == "seat_portfolio_env_v1"
     assert isinstance(observation_contract, dict)
@@ -159,7 +160,7 @@ def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict
     assert "local_urgency_before_rebalance_scheduler" in first
     assert str(first.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str(first.get("feature_set_id") or "").startswith(
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market14__behavior5__portfolio5"
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market16__behavior5__portfolio5"
     )
 
 
@@ -351,6 +352,16 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     _assert_formal_observation_manifest_contract(meta, eval_metrics, quality_gate)
     _assert_runtime_timing_contract(meta)
     _assert_manifest_history_contract(history_path=history_path, manifest_path=manifest_path)
+    early_stop = (meta or {}).get("training_early_stop") if isinstance(meta, dict) else {}
+    assert isinstance(early_stop, dict)
+    assert early_stop.get("enabled") is True
+    assert early_stop.get("status") in {"armed", "monitoring", "improving", "completed", "triggered"}
+    stages = manifest.get("stages") if isinstance(manifest, dict) else {}
+    assert isinstance(stages, dict)
+    assert int(((stages.get("stage1") or {}).get("timesteps")) or 0) == 64
+    assert int(((stages.get("stage1") or {}).get("timesteps_budget")) or 0) == 64
+    assert int(((stages.get("stage2") or {}).get("timesteps")) or 0) == 32
+    assert int(((stages.get("stage2") or {}).get("timesteps_budget")) or 0) == 32
     assert set(res.keys()) == {
         "success",
         "run_id",
@@ -366,6 +377,99 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert res["manifest_path"] == manifest_path.as_posix()
     assert res["history_path"] == history_path.as_posix()
     _assert_learning_fields_shadow_contract(shadow_path=shadow_path, manifest=manifest)
+
+
+def test_rl_training_runtime_records_conservative_early_stop_metadata(tmp_path: Path, monkeypatch) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(tmp_path)
+
+    class _StepwiseEarlyStopAlgo(_FastFakeAlgo):
+        def learn(self, total_timesteps: int, callback=None, reset_num_timesteps: bool = True):
+            total_timesteps = int(total_timesteps or 0)
+            if reset_num_timesteps:
+                self.num_timesteps = 0
+            if callback is not None:
+                try:
+                    callback.num_timesteps = int(self.num_timesteps)
+                    callback._on_training_start()
+                    if hasattr(callback, "_on_rollout_start"):
+                        callback._on_rollout_start()
+                    step_size = 256
+                    progressed = 0
+                    while progressed < total_timesteps:
+                        delta = min(step_size, total_timesteps - progressed)
+                        progressed += int(delta)
+                        callback.num_timesteps = int(self.num_timesteps) + int(progressed)
+                        should_continue = callback._on_step()
+                        if should_continue is False:
+                            break
+                    if hasattr(callback, "_on_rollout_end"):
+                        callback._on_rollout_end()
+                    callback._on_training_end()
+                except Exception:
+                    pass
+            self.num_timesteps = int(getattr(callback, "num_timesteps", self.num_timesteps) or self.num_timesteps)
+            return self
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._select_algo",
+        lambda *_args, **_kwargs: (_StepwiseEarlyStopAlgo, {}),
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 4096,
+            "stage2_timesteps": 2048,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 456,
+            "early_stop_enabled": True,
+            "early_stop_eval_every_timesteps": 256,
+            "early_stop_patience_evals": 2,
+            "early_stop_min_improvement": 0.5,
+            "early_stop_min_stage_timesteps": 256,
+            "early_stop_start_after_stage_progress_ratio": 0.5,
+            "disable_incumbent_continue": True,
+            "registry_write_enabled": False,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest_path = Path(str(res.get("manifest_path")))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    meta = _manifest_metadata(manifest)
+    early_stop = (meta or {}).get("training_early_stop") if isinstance(meta, dict) else {}
+    assert isinstance(early_stop, dict)
+    assert early_stop.get("enabled") is True
+    assert early_stop.get("triggered") is True
+    assert early_stop.get("triggered_stage") == "stage1"
+    assert str(early_stop.get("triggered_reason") or "").startswith(
+        "no_improve_for_2_evals_on_risk_adjusted_return_mean"
+    )
+    assert int(early_stop.get("no_improve_streak") or 0) >= 2
+    checks = early_stop.get("checks")
+    assert isinstance(checks, list)
+    assert len(checks) >= 2
+    stages = manifest.get("stages") if isinstance(manifest, dict) else {}
+    stage1 = (stages or {}).get("stage1") if isinstance(stages, dict) else {}
+    stage2 = (stages or {}).get("stage2") if isinstance(stages, dict) else {}
+    assert int((stage1 or {}).get("timesteps") or 0) < 4096
+    assert int((stage1 or {}).get("timesteps_budget") or 0) == 4096
+    assert int((stage2 or {}).get("timesteps") or 0) < 2048
+    assert int((stage2 or {}).get("timesteps_budget") or 0) == 2048
+    runtime_timing = (meta or {}).get("runtime_timing") if isinstance(meta, dict) else {}
+    segments = (runtime_timing or {}).get("segments") if isinstance(runtime_timing, dict) else {}
+    assert int(((segments.get("stage1_progress_write") or {}).get("early_stop_eval_count")) or 0) >= 2
 
 
 def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path) -> None:
@@ -666,6 +770,92 @@ def test_completed_manifest_and_artifact_metadata_share_contract_fields(tmp_path
     assert "bootstrap_incumbent_decision" not in artifact_metadata
     assert runtime_metadata["compare_score"] == manifest_metadata["compare_score"]
     assert runtime_metadata["promotion_decision"] == manifest_metadata["promotion_decision"]
+
+
+def test_completed_manifest_and_artifact_metadata_include_periodic_scratch_challenger_fields(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    optimization_context = {
+        "optimization_lane": "baseline",
+        "optimization_pack_id": "pack_1",
+        "compare_baseline_run_id": "run_old",
+        "compare_baseline_artifact_id": "artifact_old",
+        "compare_baseline_manifest_path": "runtime_data/training_runs/old/manifest.json",
+        "compare_baseline_source": "registry",
+        "optimization_summary_line": "优化类型=基线续训",
+        "selection_reuse_run_id": None,
+        "selection_reuse_required": False,
+        "selection_reuse_summary_line": "选股池=独立采样",
+        "training_release_lane": "periodic_scratch_challenger",
+        "scratch_challenger_cycle_id": "psc_20260509",
+        "scratch_challenger_schedule_mode": "periodic",
+        "scratch_challenger_expected_container": "scheduler_iofast",
+        "scratch_challenger_replace_gate_version": "unified_champion_replace_gate_v1",
+        "scratch_challenger_parent_incumbent_artifact_id": "artifact_old",
+        "scratch_challenger_parent_incumbent_run_id": "run_old",
+    }
+
+    artifact_metadata = _build_artifact_save_metadata_payload(
+        trainer="trader_rl_runtime",
+        trader_type="stable",
+        run_id="run_1",
+        as_of_date="2026-04-25",
+        window_days=90,
+        seed=123,
+        stage="broad_then_fine",
+        algo="PPO",
+        algo_cfg={"learning_rate": 0.0003},
+        broad_stats={"symbols": 2},
+        fine_stats={"symbols": 1},
+        manifest_path=manifest_path,
+        training_mode="scratch_no_continue",
+        parent_artifact_id="",
+        parent_trader_type="",
+        incumbent_artifact_id_before_run="artifact_old",
+        optimization_context=optimization_context,
+        compatibility_signature={"algo": "PPO"},
+        shadow_reset_policy={"enabled": False},
+        training_budget_effective={"stage1_timesteps": 64},
+        curriculum_window_plan={"mode": "single"},
+        challenger_compare_summary={"quality_gate_passed": True, "status": "ready"},
+        challenger_compare_score=1.25,
+        compare_score_formula={"weights": {}},
+        promotion_decision={"decision": "keep_incumbent", "promoted": False},
+        quality_gate={"passed": True},
+        evidence_gate={"passed": True},
+        warm_start={"mode": "scratch"},
+        disable_incumbent_resolution=False,
+    )
+    manifest_metadata: dict[str, Any] = {}
+    runtime_metadata: dict[str, Any] = {}
+    _apply_completed_manifest_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        learned_fields_artifact_path=tmp_path / "learning_fields_shadow.json",
+        learning_fields_shadow_summary={"status": "ready", "symbol_count": 2},
+        training_mode="scratch_no_continue",
+        parent_artifact_id="",
+        parent_trader_type="",
+        incumbent_artifact_id_before_run="artifact_old",
+        optimization_context=optimization_context,
+        compatibility_signature={"algo": "PPO"},
+        challenger_compare_summary={"quality_gate_passed": True, "status": "ready"},
+        challenger_compare_score=1.25,
+        promotion_decision={"decision": "keep_incumbent", "promoted": False},
+        bootstrap_incumbent_decision={"reason": "registry_mainline"},
+        disable_incumbent_resolution=False,
+    )
+
+    for field in [
+        "training_release_lane",
+        "scratch_challenger_cycle_id",
+        "scratch_challenger_schedule_mode",
+        "scratch_challenger_expected_container",
+        "scratch_challenger_replace_gate_version",
+        "scratch_challenger_parent_incumbent_artifact_id",
+        "scratch_challenger_parent_incumbent_run_id",
+    ]:
+        assert manifest_metadata[field] == artifact_metadata[field]
+        assert runtime_metadata[field] == artifact_metadata[field]
 
 
 def test_run_receipt_payloads_preserve_contract_shape(tmp_path: Path) -> None:
@@ -1252,10 +1442,10 @@ def test_rl_training_runtime_clamps_risk_pressure_reward_scale_in_formal_mode(tm
     meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
     reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
     assert float((meta or {}).get("risk_pressure_reward_scale_requested") or 0.0) == 1.0
-    assert float((meta or {}).get("formal_risk_pressure_reward_scale_cap") or 0.0) == 0.25
-    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 0.25
-    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
-    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
+    assert float((meta or {}).get("formal_risk_pressure_reward_scale_cap") or 0.0) == 0.30
+    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 0.30
+    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
+    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
     assert str((meta or {}).get("reward_shaping_guardrail_status") or "") == "clamped_to_formal_cap"
     assert str((meta or {}).get("reward_shaping_guardrail_reason") or "") == "formal_training_caps_runtime_reward_shaping"
     assert str((meta or {}).get("reward_shaping_guardrail_mode_source") or "") == "schedule_mode"
@@ -1295,7 +1485,7 @@ def test_rl_training_runtime_keeps_small_risk_pressure_reward_scale_in_formal_mo
             "initial_balance": 10_000.0,
             "seed": 123,
             "schedule_mode": "formal",
-            "risk_pressure_reward_scale": 0.25,
+            "risk_pressure_reward_scale": 0.30,
         },
     )
 
@@ -1303,9 +1493,9 @@ def test_rl_training_runtime_keeps_small_risk_pressure_reward_scale_in_formal_mo
     manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
     meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
     reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
-    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 0.25
-    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
-    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
+    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 0.30
+    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
+    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
 
 
 def test_rl_training_runtime_persists_holding_style_reward_params(tmp_path: Path, monkeypatch) -> None:
@@ -2196,6 +2386,51 @@ def test_resolve_incumbent_candidate_ignores_bootstrap_and_uses_fallback_best(
     assert str((candidate or {}).get("artifact_id") or "") == "fallback_artifact"
 
 
+def test_resolve_incumbent_candidate_filters_no_write_fallback_best(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = runtime_dir / "training_runs" / "fallback_no_write"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "registry_write_enabled": False,
+                    "observation_schema_lifecycle": "formal",
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.find_best_incumbent_model",
+        lambda *args, **kwargs: {
+            "artifact_id": "fallback_artifact",
+            "manifest_path": str(manifest_path.as_posix()),
+            "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+            "compare_score": 0.42,
+        },
+    )
+
+    candidate, source = _resolve_incumbent_candidate(
+        store=object(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_cfg={},
+    )
+
+    assert candidate is None
+    assert str(source) == "none"
+
+
 def test_resolve_forced_continue_candidate_reads_manifest_signature(tmp_path: Path) -> None:
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
@@ -2703,7 +2938,7 @@ def test_rl_training_runtime_records_seat_env_manifest_and_shadow(tmp_path: Path
     assert "seat_cash_reserve_surplus_ratio" in feature_names
     assert "seat_cash_reserve_gap_ratio" in feature_names
     reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
-    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
+    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
     eval_metrics = (manifest.get("metrics") or {}).get("eval") if isinstance(manifest, dict) else {}
     action_diagnostics = (eval_metrics or {}).get("action_diagnostics") if isinstance(eval_metrics, dict) else {}
     bucket_usage = (action_diagnostics or {}).get("bucket_action_usage") if isinstance(action_diagnostics, dict) else {}
@@ -3066,7 +3301,16 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
     assert bool((second_meta or {}).get("disable_incumbent_continue")) is True
     assert bool((second_meta or {}).get("registry_write_enabled")) is False
     assert bool((second_meta or {}).get("registry_write_skipped")) is True
+    assert str((second_meta or {}).get("registry_write_skip_reason") or "") == "registry_write_disabled"
     assert str((second_meta or {}).get("parent_artifact_id") or "") == ""
     assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
+    second_compare = (second_manifest.get("metrics") or {}).get("compare") if isinstance(second_manifest, dict) else {}
+    second_decision = (second_compare or {}).get("promotion_decision") if isinstance(second_compare, dict) else {}
+    assert str((second_decision or {}).get("release_gate_mode") or "") == "unified_champion_replace_gate_v1"
+    assert "release_gate_passed" in dict(second_decision or {})
+    second_summary = (second_decision or {}).get("challenger_compare_summary") if isinstance(second_decision, dict) else {}
+    assert isinstance(second_summary, dict)
+    assert "recent_profitability_after_fee" in second_summary
+    assert int(second_summary.get("recent_horizon_window_days") or 0) > 0
     stable_row = _load_incumbent_registry_row(registry_path, "stable")
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")

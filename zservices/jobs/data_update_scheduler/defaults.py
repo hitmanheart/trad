@@ -65,6 +65,9 @@ DEFAULT_SCHEDULE_CONFIG = {
     # RL 训练计划执行器：每天 04:00 读取 config/training_schedule.json，按其中的
     # enabled / frequency / day_of_week 创建当日需要执行的训练任务。
     "training_schedule_runner": "0 4 * * *",
+    # 周期性 scratch challenger：cron 仅负责周二 01:30 唤醒，
+    # 真正“每 6 周一次”由 handler 基于 cadence_weeks/anchor_date 放行。
+    "periodic_scratch_challenger": "30 1 * * tue",
     # CandidateGeneration shadow 治理：每周六运行一次（不影响生产选股）
     # 自动晋升通过门槛的 challenger
     "candidate_generation_governance": "0 6 * * sat",

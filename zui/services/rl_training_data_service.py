@@ -190,6 +190,76 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
     return rows
 
 
+def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(entry, dict):
+        return {}
+    metrics = entry.get("metrics") if isinstance(entry.get("metrics"), dict) else {}
+    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    if isinstance(compare.get("challenger_summary"), dict):
+        return dict(compare.get("challenger_summary") or {})
+    evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+    profitability_after_fee = (
+        evalm.get("profitability_after_fee_estimate")
+        if isinstance(evalm.get("profitability_after_fee_estimate"), dict)
+        else {}
+    )
+    return {
+        "long_horizon_window_days": 730,
+        "profitability_mean": evalm.get("profitability_mean"),
+        "profitability_after_fee": profitability_after_fee.get("realistic_with_min_commission"),
+        "recent_horizon_window_days": None,
+        "recent_profitability_mean": None,
+        "recent_profitability_after_fee": None,
+    }
+
+
+def _extract_20d_training_result(results: dict[str, Any], trader_type: str) -> tuple[int | None, Any]:
+    key = f"{trader_type}__20"
+    node = results.get(key) if isinstance(results.get(key), dict) else None
+    if not isinstance(node, dict):
+        return None, None
+    candidate = node.get("candidate") if isinstance(node.get("candidate"), dict) else {}
+    metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
+    if bool(metrics.get("success")) and metrics.get("total_return") is not None:
+        return 20, metrics.get("total_return")
+    return 20, None
+
+
+def _build_training_window_rows(
+    entries: dict[str, dict[str, Any]],
+    offline_eval_payload: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    results = (
+        offline_eval_payload.get("results")
+        if isinstance(offline_eval_payload, dict) and isinstance(offline_eval_payload.get("results"), dict)
+        else {}
+    )
+    rows: list[dict[str, Any]] = []
+    for trader_type in ("stable", "trend", "opportunistic", "explorer"):
+        entry = entries.get(trader_type) if isinstance(entries, dict) else None
+        metadata = entry.get("metadata") if isinstance(entry, dict) and isinstance(entry.get("metadata"), dict) else {}
+        compare_summary = _extract_compare_summary_from_training_entry(entry)
+        short_window_days, short_return = _extract_20d_training_result(results, trader_type)
+        rows.append(
+            {
+                "交易员": trader_type,
+                "run_id": str((entry or {}).get("run_id") or "-"),
+                "观察版本": str(metadata.get("observation_schema_version") or "-"),
+                "730天收益": _format_pct(compare_summary.get("profitability_after_fee")),
+                "730天原始收益": _format_pct(compare_summary.get("profitability_mean")),
+                "120天收益": _format_pct(compare_summary.get("recent_profitability_after_fee")),
+                "120天原始收益": _format_pct(compare_summary.get("recent_profitability_mean")),
+                "20交易日收益": _format_pct(short_return),
+                "长期窗口": int(compare_summary.get("long_horizon_window_days") or 730),
+                "近期窗口": int(compare_summary.get("recent_horizon_window_days") or 120)
+                if compare_summary.get("recent_horizon_window_days") is not None
+                else "-",
+                "近月窗口": int(short_window_days) if short_window_days is not None else "-",
+            }
+        )
+    return rows
+
+
 def _pick_offline_eval_item(results: dict[str, Any], trader_type: str) -> tuple[int | None, dict[str, Any] | None]:
     for horizon in (60, 20, 5):
         key = f"{trader_type}__{horizon}"
@@ -342,6 +412,7 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         "incumbent_registry_updated_at": _normalize_iso_text((incumbent_registry or {}).get("updated_at_utc")),
         "incumbent_rows": _build_incumbent_rows(incumbent_registry),
         "latest_training_rows": _build_latest_training_rows(latest_training_entries),
+        "training_window_rows": _build_training_window_rows(latest_training_entries, offline_eval_payload),
         "active_training_rows": _build_active_training_rows([item for item in active_training_tasks if isinstance(item, dict)]),
         "high_budget": {
             "status": str(high_budget_progress.get("status") or high_budget_report.get("status") or "missing"),

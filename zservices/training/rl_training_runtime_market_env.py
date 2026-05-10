@@ -352,14 +352,17 @@ def _ensure_raw_market_feature_columns(frame: pd.DataFrame) -> pd.DataFrame:
         return frame
     out = frame.copy()
     close = pd.to_numeric(out.get("close", pd.Series(np.nan, index=out.index)), errors="coerce")
+    volume = pd.to_numeric(out.get("volume", pd.Series(np.nan, index=out.index)), errors="coerce")
     ret = close.pct_change()
     ma20 = close.rolling(window=20, min_periods=1).mean()
     high60 = close.rolling(window=60, min_periods=1).max()
     low60 = close.rolling(window=60, min_periods=1).min()
+    volume_ma20 = volume.rolling(window=20, min_periods=2).mean()
     values = {
         "market_index_ret_5d": close.pct_change(5),
         "market_index_ret_20d": close.pct_change(20),
         "market_index_vol_20d": ret.rolling(window=20, min_periods=2).std(ddof=0),
+        "market_index_volume_ratio_20d": (volume / volume_ma20.replace(0.0, np.nan)),
         "market_index_above_ma20": (close > ma20).astype(float),
         "market_index_drawdown_60d": (close / high60.replace(0.0, np.nan)) - 1.0,
         "market_index_rally_60d": (close / low60.replace(0.0, np.nan)) - 1.0,

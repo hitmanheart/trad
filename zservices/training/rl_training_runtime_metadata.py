@@ -18,6 +18,15 @@ _OPTIMIZATION_LANE_LABELS = {
     "algo_tune": "算法调优",
     "reward_candidate": "奖励候选",
 }
+_TRAINING_RELEASE_CONTEXT_FIELDS = (
+    "training_release_lane",
+    "scratch_challenger_cycle_id",
+    "scratch_challenger_schedule_mode",
+    "scratch_challenger_expected_container",
+    "scratch_challenger_replace_gate_version",
+    "scratch_challenger_parent_incumbent_artifact_id",
+    "scratch_challenger_parent_incumbent_run_id",
+)
 
 
 def _safe_str(v: Any) -> str:
@@ -196,7 +205,8 @@ def _resolve_optimization_context(
         selection_reuse_run_id=(selection_reuse_run_id or None),
         selection_reuse_required=bool(selection_reuse_required),
     )
-    return {
+    training_release_lane = _safe_str(meta.get("training_release_lane")).lower()
+    out = {
         "facts_only": True,
         "optimization_lane": str(lane),
         "optimization_lane_label": str(_OPTIMIZATION_LANE_LABELS.get(str(lane), "基线续训")),
@@ -210,6 +220,17 @@ def _resolve_optimization_context(
         "selection_reuse_required": bool(selection_reuse_required),
         "selection_reuse_summary_line": str(selection_reuse_summary_line),
     }
+    if training_release_lane:
+        out["training_release_lane"] = str(training_release_lane)
+        out["scratch_challenger_cycle_id"] = _safe_str(meta.get("scratch_challenger_cycle_id"))
+        out["scratch_challenger_schedule_mode"] = _safe_str(meta.get("scratch_challenger_schedule_mode"))
+        out["scratch_challenger_expected_container"] = _safe_str(meta.get("scratch_challenger_expected_container"))
+        out["scratch_challenger_replace_gate_version"] = (
+            _safe_str(meta.get("scratch_challenger_replace_gate_version")) or "unified_champion_replace_gate_v1"
+        )
+        out["scratch_challenger_parent_incumbent_artifact_id"] = str(baseline_artifact_id or "")
+        out["scratch_challenger_parent_incumbent_run_id"] = str(baseline_run_id or "")
+    return out
 
 
 def _apply_optimization_context_metadata(
@@ -227,6 +248,11 @@ def _apply_optimization_context_metadata(
     target["selection_reuse_run_id"] = optimization_context.get("selection_reuse_run_id")
     target["selection_reuse_required"] = bool(optimization_context.get("selection_reuse_required"))
     target["selection_reuse_summary_line"] = str(optimization_context.get("selection_reuse_summary_line") or "")
+    training_release_lane = _safe_str(optimization_context.get("training_release_lane")).lower()
+    if training_release_lane:
+        target["training_release_lane"] = str(training_release_lane)
+        for field in _TRAINING_RELEASE_CONTEXT_FIELDS[1:]:
+            target[field] = str(optimization_context.get(field) or "")
     return target
 
 
@@ -280,14 +306,24 @@ def _build_completed_manifest_stages(
     *,
     stage1_steps: int,
     stage2_steps: int,
+    stage1_budget_steps: int | None = None,
+    stage2_budget_steps: int | None = None,
     broad_stats: dict[str, Any],
     fine_stats: dict[str, Any],
     model_key: str,
     artifact_id: str,
 ) -> dict[str, Any]:
     return {
-        "stage1": {"timesteps": int(stage1_steps), "broad_stats": broad_stats},
-        "stage2": {"timesteps": int(stage2_steps), "fine_stats": fine_stats},
+        "stage1": {
+            "timesteps": int(stage1_steps),
+            "timesteps_budget": int(stage1_budget_steps if stage1_budget_steps is not None else stage1_steps),
+            "broad_stats": broad_stats,
+        },
+        "stage2": {
+            "timesteps": int(stage2_steps),
+            "timesteps_budget": int(stage2_budget_steps if stage2_budget_steps is not None else stage2_steps),
+            "fine_stats": fine_stats,
+        },
         "artifact": {"model_key": model_key, "artifact_id": str(artifact_id)},
     }
 
@@ -408,7 +444,7 @@ def _build_artifact_save_metadata_payload(
     warm_start: dict[str, Any],
     disable_incumbent_resolution: bool,
 ) -> dict[str, Any]:
-    return {
+    payload = {
         "trainer": str(trainer),
         "trader_type": str(trader_type),
         "run_id": str(run_id),
@@ -448,6 +484,12 @@ def _build_artifact_save_metadata_payload(
         "warm_start": dict(warm_start),
         "disable_incumbent_resolution": bool(disable_incumbent_resolution),
     }
+    training_release_lane = _safe_str(optimization_context.get("training_release_lane")).lower()
+    if training_release_lane:
+        payload["training_release_lane"] = str(training_release_lane)
+        for field in _TRAINING_RELEASE_CONTEXT_FIELDS[1:]:
+            payload[field] = str(optimization_context.get(field) or "")
+    return payload
 
 
 def _build_run_receipt_start_payload(

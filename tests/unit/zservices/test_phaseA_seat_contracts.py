@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zservices.trading.contracts import TradingPlanArtifact
 
 
@@ -504,7 +505,7 @@ def test_phaseA_rl_signal_contract_accepts_complete_incumbent_fields() -> None:
                     "rl_artifact_id": "artifact-stable-001",
                     "rl_signature_summary": {
                         "feature_set_id": "d1_feature_v9",
-                        "observation_schema_version": "d1_observation_v9_sector13",
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
                     },
                 }
             ],
@@ -554,7 +555,7 @@ def test_phaseA_rl_signal_contract_accepts_learning_intent_successor_replacement
                     "rl_artifact_id": "artifact-stable-001",
                     "rl_signature_summary": {
                         "feature_set_id": "d1_feature_v9",
-                        "observation_schema_version": "d1_observation_v9_sector13",
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
                     },
                 }
             ],

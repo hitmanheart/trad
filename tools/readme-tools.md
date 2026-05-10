@@ -128,13 +128,13 @@
   - `tools/run_rl_training_from_schedule.py`
     - 用途：RL 正式训练编排外壳
     - 推荐容器：`scheduler`
-    - 当前正式版本：`observation_schema_version=d1_observation_v9_sector13`
-    - 人话：现在正式 RL 主链默认已经是 `v9_sector13`，`v8_sector10` 只剩历史解释/对照用途，不能再当默认训练口径。
+    - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
+    - 人话：现在正式 RL 主链默认已经是“当前统一正式版本”；具体值看版本总表，不要在这里重复背具体版本号。
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - `tools/run_rl_high_budget_training.py`
     - 用途：高预算 RL 正式训练/验证入口
     - 推荐容器：`scheduler_iofast`
-    - 当前正式版本：`observation_schema_version=d1_observation_v9_sector13`
+    - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
   - `tools/show_rl_training_batch_summary.py`
     - 用途：训练批量结果读板
     - 推荐容器：`scheduler_iofast`
@@ -405,7 +405,7 @@
   - 用 `ICIR` 同口径指标做第一层筛选，尽量少把垃圾字段送进更慢、更贵的正式回测/RL 对照。
 - **当前正式主链口径**：
   - `LGBM` 当前正式特征版本：`stock_selection_features_v6_sector_top3`
-  - `RL` 当前正式 observation 版本：`d1_observation_v9_sector13`
+  - `RL` 当前正式 observation 版本：见 `docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 旧 4 个字段 `industry_net_amount_rate / concept_net_amount_rate / industry_moneyflow_strength / concept_moneyflow_strength` 已退出正式主链，只保留在历史兼容/研究对照层。
 - **推荐命令**：
   - 最新研究：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_sector_moneyflow_feature_research.py"`

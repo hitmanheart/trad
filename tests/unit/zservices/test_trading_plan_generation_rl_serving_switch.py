@@ -177,10 +177,10 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
                 "artifact_id": "artifact-demo-001",
                 "rl_artifact_id": "artifact-demo-001",
                 "signature_summary": {
-                    "observation_schema_version": "d1_observation_v9_sector13",
+                    "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
                 },
                 "rl_signature_summary": {
-                    "observation_schema_version": "d1_observation_v9_sector13",
+                    "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
                 },
             },
         },

@@ -124,7 +124,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
-        "enable_market_env_raw_facts": False,
+        "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
     },
