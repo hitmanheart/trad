@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _SOURCE = r'''\
 \
 \
@@ -46,6 +45,13 @@ def _narrow_downward_boundary_split_rows(rows: list[dict[str, Any]]) -> list[dic
         and (_safe_float(row.get("top2_margin")) is not None)
         and float(row.get("top2_margin") or 0.0) < 0.05
     ]
+
+
+def _frame_numeric_mean(frame, column: str) -> float | None:
+    if column not in frame.columns:
+        return None
+    values = pd.to_numeric(frame[column], errors="coerce").dropna()
+    return float(values.mean()) if not values.empty else None
 
 
 def write_market_env_boundary_candidate_pointer_artifact(
@@ -4351,12 +4357,6 @@ def _four_axis_boundary_candidate_profile(rows: list[dict[str, Any]]) -> dict[st
         }
     frame = pd.DataFrame(rows)
 
-    def _mean(column: str) -> float | None:
-        if column not in frame.columns:
-            return None
-        values = pd.to_numeric(frame[column], errors="coerce").dropna()
-        return float(values.mean()) if not values.empty else None
-
     semantic_mismatch_rate = _safe_float(profile.get("semantic_mismatch_rate"))
     neutral_count = int(
         frame["boundary_pair"].astype(str).str.contains("neutral", regex=False).sum()
@@ -5411,12 +5411,6 @@ def _boundary_fact_profile(rows: list[dict[str, Any]]) -> dict[str, Any]:
         }
     frame = pd.DataFrame(rows)
 
-    def _mean(column: str) -> float | None:
-        if column not in frame.columns:
-            return None
-        values = pd.to_numeric(frame[column], errors="coerce").dropna()
-        return float(values.mean()) if not values.empty else None
-
     return {
         "sample_count": int(len(frame)),
         "low_confidence_rate": float(frame["low_confidence"].astype(bool).mean())
@@ -5425,16 +5419,16 @@ def _boundary_fact_profile(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "semantic_mismatch_rate": float(frame["semantic_mismatch"].astype(bool).mean())
         if "semantic_mismatch" in frame.columns
         else None,
-        "top2_margin_mean": _mean("top2_margin"),
-        "market_env_confidence_mean": _mean("market_env_confidence"),
-        "market_trend_strength_mean": _mean("market_trend_strength"),
-        "volatility_percentile_mean": _mean("volatility_percentile"),
-        "volatility_ratio_mean": _mean("volatility_ratio"),
-        "drawdown_from_60d_high_mean": _mean("drawdown_from_60d_high"),
-        "rally_from_60d_low_mean": _mean("rally_from_60d_low"),
-        "rsi_5d_change_mean": _mean("rsi_5d_change"),
-        "future_20d_return_validation_only_mean": _mean("future_20d_return"),
-        "future_20d_max_drawdown_validation_only_mean": _mean("future_20d_max_drawdown"),
+        "top2_margin_mean": _frame_numeric_mean(frame, "top2_margin"),
+        "market_env_confidence_mean": _frame_numeric_mean(frame, "market_env_confidence"),
+        "market_trend_strength_mean": _frame_numeric_mean(frame, "market_trend_strength"),
+        "volatility_percentile_mean": _frame_numeric_mean(frame, "volatility_percentile"),
+        "volatility_ratio_mean": _frame_numeric_mean(frame, "volatility_ratio"),
+        "drawdown_from_60d_high_mean": _frame_numeric_mean(frame, "drawdown_from_60d_high"),
+        "rally_from_60d_low_mean": _frame_numeric_mean(frame, "rally_from_60d_low"),
+        "rsi_5d_change_mean": _frame_numeric_mean(frame, "rsi_5d_change"),
+        "future_20d_return_validation_only_mean": _frame_numeric_mean(frame, "future_20d_return"),
+        "future_20d_max_drawdown_validation_only_mean": _frame_numeric_mean(frame, "future_20d_max_drawdown"),
         "prediction_source_distribution": _distribution(frame["prediction_source"]),
         "probability_top1_label_distribution": (
             _distribution(frame["probability_top1_label"])

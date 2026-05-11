@@ -3400,9 +3400,11 @@ def _build_selector_acceptance_compact_score_row(row: dict[str, Any]) -> dict[st
     }
 
 
-def _split_selector_acceptance_score_rows(
+def _build_selector_acceptance_final_score_layer(
+    *,
+    status: str,
     trader_rows: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+) -> dict[str, Any]:
     scored_rows: list[dict[str, Any]] = []
     missing_score_rows: list[dict[str, Any]] = []
     for row in trader_rows:
@@ -3414,14 +3416,6 @@ def _split_selector_acceptance_score_rows(
         else:
             scored_rows.append(compact_row)
     scored_rows.sort(key=lambda item: float(item.get("weighted_total_score") or 0.0), reverse=True)
-    return scored_rows, missing_score_rows
-
-
-def _build_selector_acceptance_ranked_score_rows(
-    *,
-    scored_rows: list[dict[str, Any]],
-    missing_score_rows: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
     final_score_rows: list[dict[str, Any]] = []
     for rank, row in enumerate(scored_rows, start=1):
         row_out = dict(row)
@@ -3431,16 +3425,14 @@ def _build_selector_acceptance_ranked_score_rows(
         row_out = dict(row)
         row_out["rank"] = None
         final_score_rows.append(row_out)
-    return final_score_rows
-
-
-def _build_selector_acceptance_final_score_summary_line(
-    *,
-    scored_rows: list[dict[str, Any]],
-    overall_mean_score: float | None,
-    best_trader: dict[str, Any],
-    worst_trader: dict[str, Any],
-) -> str:
+    overall_mean_score = (
+        float(sum(float(row.get("weighted_total_score") or 0.0) for row in scored_rows) / len(scored_rows))
+        if scored_rows
+        else None
+    )
+    best_trader = dict(scored_rows[0]) if scored_rows else {}
+    worst_trader = dict(scored_rows[-1]) if scored_rows else {}
+    ranking = [str(row.get("trader_type") or "") for row in scored_rows if str(row.get("trader_type") or "").strip()]
     final_score_parts: list[str] = []
     if scored_rows:
         final_score_parts.append(
@@ -3453,33 +3445,7 @@ def _build_selector_acceptance_final_score_summary_line(
             final_score_parts.append(f"4类 trader 均分={float(overall_mean_score):+.4f}")
     else:
         final_score_parts.append("当前缺少可计算的综合总分")
-    return "｜".join(final_score_parts)
-
-
-def _build_selector_acceptance_final_score_layer(
-    *,
-    status: str,
-    trader_rows: list[dict[str, Any]],
-) -> dict[str, Any]:
-    scored_rows, missing_score_rows = _split_selector_acceptance_score_rows(trader_rows)
-    final_score_rows = _build_selector_acceptance_ranked_score_rows(
-        scored_rows=scored_rows,
-        missing_score_rows=missing_score_rows,
-    )
-    overall_mean_score = (
-        float(sum(float(row.get("weighted_total_score") or 0.0) for row in scored_rows) / len(scored_rows))
-        if scored_rows
-        else None
-    )
-    best_trader = dict(scored_rows[0]) if scored_rows else {}
-    worst_trader = dict(scored_rows[-1]) if scored_rows else {}
-    ranking = [str(row.get("trader_type") or "") for row in scored_rows if str(row.get("trader_type") or "").strip()]
-    summary_line = _build_selector_acceptance_final_score_summary_line(
-        scored_rows=scored_rows,
-        overall_mean_score=overall_mean_score,
-        best_trader=best_trader,
-        worst_trader=worst_trader,
-    )
+    summary_line = "｜".join(final_score_parts)
     return {
         "status": status,
         "summary_line": summary_line,
