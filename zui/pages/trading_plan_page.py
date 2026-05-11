@@ -357,7 +357,6 @@ def _build_sector_env_status_readout(sector_env_validation: dict[str, Any] | Non
         else {}
     )
     latest = resonance.get("latest") if isinstance(resonance.get("latest"), dict) else {}
-    switch_counts = resonance.get("switch_counts") if isinstance(resonance.get("switch_counts"), dict) else {}
     if not payload and not summary and not resonance:
         return {}
 
@@ -370,11 +369,7 @@ def _build_sector_env_status_readout(sector_env_validation: dict[str, Any] | Non
         "resonance_status": str(resonance.get("status") or "N/A"),
         "sector_heat_resonance_score": str(latest.get("sector_heat_resonance_score") if latest.get("sector_heat_resonance_score") is not None else "N/A"),
         "sector_resonance_read_as": "continuous_fact_only",
-        "legacy_state_fields_display": "diagnostic_only",
-        "sector_heat_level_code": str(latest.get("sector_heat_level_code") if latest.get("sector_heat_level_code") is not None else "N/A"),
-        "sector_heat_resonance_level_code": str(latest.get("sector_heat_resonance_level_code") if latest.get("sector_heat_resonance_level_code") is not None else "N/A"),
-        "sector_heat_trend_phase_code": str(latest.get("sector_heat_trend_phase_code") if latest.get("sector_heat_trend_phase_code") is not None else "N/A"),
-        "resonance_switch_count": str(switch_counts.get("sector_heat_resonance_level_code") if switch_counts.get("sector_heat_resonance_level_code") is not None else "N/A"),
+        "legacy_state_fields_display": "retired",
         "source_path": str(payload.get("source_path") or "runtime_data/sector_env_validation_last.json"),
         "no_behavior_change": bool(payload.get("no_behavior_change", True))
         and bool(resonance.get("no_behavior_change", True)),
@@ -1742,14 +1737,14 @@ class TradingPlanPage(ZBasePage):
             with s3:
                 st.metric("共振连续分", str(sector_env.get("sector_heat_resonance_score") or "N/A"))
             with s4:
-                st.metric("共振切换数", str(sector_env.get("resonance_switch_count") or "N/A"))
+                st.metric("状态码读法", str(sector_env.get("legacy_state_fields_display") or "retired"))
             boundary = str(sector_env.get("claim_boundary") or "").strip()
             effective_date = str(sector_env.get("member_snapshot_effective_date") or "N/A")
             proxy_used = bool(sector_env.get("member_snapshot_proxy_window_used"))
             st.caption(
                 f"板块成员快照={effective_date}；proxy_window_used={proxy_used}；"
                 f"边界={boundary or '未声明'}；只读展示，不改变订单、仓位或 trader 权重。"
-                "sector_heat_level_code / resonance_level / trend_phase 仅作历史诊断展开，不作为板块阶段或交易暗示。"
+                "低置信度状态码已从主读板退役，只保留 resonance 连续分。"
             )
 
         if trader_rows:

@@ -43,16 +43,16 @@ def _normalize_market_breadth_crosscheck(payload: dict[str, Any] | None) -> dict
     return dict(payload)
 
 
-def _resolve_shadow_hint(*, market_signal: str, health_state: str, resonance_level: float | None) -> str:
+def _resolve_shadow_hint(*, market_signal: str, health_state: str, resonance_score: float | None) -> str:
     signal = str(market_signal or "").strip().upper()
     health = str(health_state or "").strip().lower()
-    if signal == "GREEN" and resonance_level is not None and resonance_level > 0:
+    if signal == "GREEN" and resonance_score is not None and resonance_score > 0.0:
         return "risk_on_confirmed"
-    if signal in {"DOWN", "RED"} and (resonance_level is not None and resonance_level < 0 or health == "weak"):
+    if signal in {"DOWN", "RED"} and (resonance_score is not None and resonance_score < 0.0 or health == "weak"):
         return "risk_off_confirmed"
     if signal in {"YELLOW", "DIVERGENT"}:
         return "mixed_or_divergent"
-    if resonance_level is not None and resonance_level == 0:
+    if resonance_score is not None and resonance_score == 0.0:
         return "neutral_or_transition"
     return "insufficient_evidence"
 
@@ -69,8 +69,7 @@ def build_stable_env_shadow_summary(
     market = _normalize_market_breadth_crosscheck(market_breadth_crosscheck)
     resonance = dict(sector_resonance_shadow or {})
     latest = resonance.get("latest") if isinstance(resonance.get("latest"), dict) else {}
-    switch_counts = resonance.get("switch_counts") if isinstance(resonance.get("switch_counts"), dict) else {}
-    resonance_level = _safe_float(latest.get("sector_heat_resonance_level_code"))
+    resonance_score = _safe_float(latest.get("sector_heat_resonance_score"))
     market_signal = str(market.get("crosscheck_signal") or "")
     health_state = str(market.get("health_state") or "")
     status = "ready" if market or resonance else "missing"
@@ -83,7 +82,7 @@ def build_stable_env_shadow_summary(
         "stable_env_shadow_hint": _resolve_shadow_hint(
             market_signal=market_signal,
             health_state=health_state,
-            resonance_level=resonance_level,
+            resonance_score=resonance_score,
         ),
         "market_breadth": {
             "crosscheck_signal": market_signal,
@@ -99,9 +98,7 @@ def build_stable_env_shadow_summary(
             "status": str(resonance.get("status") or ""),
             "source_path": str(sector_resonance_source_path or ""),
             "sector_heat_resonance_score": latest.get("sector_heat_resonance_score"),
-            "sector_heat_resonance_level_code": latest.get("sector_heat_resonance_level_code"),
-            "sector_heat_trend_phase_code": latest.get("sector_heat_trend_phase_code"),
-            "switch_counts": dict(switch_counts),
+            "legacy_state_fields_retired": True,
         },
         "facts_only": True,
         "no_behavior_change": bool(market.get("no_behavior_change", True))

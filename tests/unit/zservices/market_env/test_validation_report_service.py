@@ -1156,6 +1156,15 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         "confidence_stability_axis",
     } == acceptance_axis_ids
     assert all(row.get("ready_for_rl_observation") is False for row in acceptance_rows)
+    assert all(isinstance(row.get("axis_value_read"), dict) for row in acceptance_rows)
+    assert all(
+        str((row.get("axis_value_read") or {}).get("reliability_level") or "")
+        for row in acceptance_rows
+    )
+    assert (
+        acceptance_summary.get("formal_consumption_policy")
+        == "五轴候选字段已降级为诊断专用；可靠性未通过前，正式消费者必须保持为 0。"
+    )
     assert all(
         row.get("future_return_or_drawdown_usage")
         in {"auxiliary_validation_only", "not_primary_acceptance_metric"}

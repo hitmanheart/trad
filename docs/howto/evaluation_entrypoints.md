@@ -645,6 +645,11 @@
     - runner 编排外壳：`tools/run_rl_training_from_schedule.py`
     - scheduler 入口：`scheduler_training_mixin_rl_training._execute_rl_training_task()`
     - 两者必须共用同一 repeat 语义；若只改其中一侧，视为训练口径脑裂
+    - 当前默认训练入口速记：
+      - 正式周训：`100000 + 40000`，`formal_repeat_runs=2`
+      - 高预算训练：`1000000 + 400000`，`formal_repeat_runs=1`，默认 `disable_incumbent_continue=true`
+      - 周期性 scratch challenger：`1000000 + 400000`，`formal_repeat_runs=1`，默认从零训练
+    - 人话：周训负责维护正式冠军；高预算和 6 周 challenger 才是集中预算冲更强模型的主车道。
     - 截至 `2026-03-22`，常规 formal repeats 也会优先续当前 batch 内 best-so-far challenger，并补 `repeat_search_reuse_diagnostics`（人话：直接提醒有没有机械重复搜索）
     - 截至 `2026-03-23`，repeat 还允许显式区分 `formal_repeat_selection_mode / smoke_repeat_selection_mode`
       - `new_pool`：每轮独立采样候选池，更像泛化验证

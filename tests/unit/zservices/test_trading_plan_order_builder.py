@@ -243,6 +243,43 @@ def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -
     assert float(remaining.get("stable") or 0.0) >= 0.0
 
 
+def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    orders, diag = m._build_executable_orders_from_signals(
+        as_of_date="2026-01-08",
+        cfg=cfg,
+        portfolio={"cash": 10000.0, "total_value": 20000.0},
+        shares_by_symbol={"000001.SZ": 1000.0},
+        signals={"000002.SZ": {"target_position": 0.2, "owner_trader": "stable", "seat_id": "stable"}},
+        seat_state_snapshot={
+            "seats": {
+                "stable": {
+                    "owner_trader": "stable",
+                    "status": "active",
+                    "approved_buying_power": 10000.0,
+                    "deployable_cash": 10000.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        enable_rebalance=True,
+    )
+
+    assert all(row.get("symbol") != "000001.SZ" for row in orders)
+    assert all(str(row.get("action") or "") != "sell" for row in orders)
+    assert int(diag.get("auto_sell_added") or 0) == 0
+    assert int(diag.get("auto_sell_skipped_unmentioned_holdings") or 0) == 1
+    assert diag.get("auto_sell_unmentioned_holdings_policy") == "disabled_requires_explicit_sell_signal"
+
+
 def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 

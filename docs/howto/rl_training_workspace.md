@@ -84,6 +84,28 @@
 - 云端训练后复盘
   - `runtime_data/review/cloud_review_scene_last/training_post_eval.json`
 
+## 3.1）当前 3 条正式 RL 训练入口默认读法
+
+- 正式周训 `baseline`
+  - 默认来源：`config/training_schedule.json`
+  - 默认训练量：`100000 + 40000`
+  - 默认 repeat：`formal_repeat_runs=2`
+  - 人话：每周维护正式冠军的主线，偏持续刷新，不是极限冲冠军。
+
+- 人工高预算训练
+  - 默认入口：`tools/run_rl_high_budget_training.py`
+  - 默认训练量：`1000000 + 400000`
+  - 默认 repeat：`formal_repeat_runs=1`
+  - 默认行为：`disable_incumbent_continue=true`
+  - 人话：默认从 0 起训，集中预算冲更强 challenger；如需续训 incumbent，必须显式手动打开。
+
+- 周期性 scratch challenger
+  - 默认入口：`tools/run_rl_periodic_scratch_challenger.py`
+  - 默认训练量：`1000000 + 400000`
+  - 默认 repeat：`formal_repeat_runs=1`
+  - 默认行为：`disable_incumbent_continue=true`
+  - 人话：这是每 6 周一次的零启动挑战者车道，主要作用是防冠军高原。
+
 ## 4）阅读顺序（人类 / AI 都一样）
 
 - 第 1 看：当前正式冠军

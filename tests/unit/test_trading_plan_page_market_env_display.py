@@ -193,9 +193,9 @@ def test_sector_env_validation_display_reads_research_boundary(tmp_path: Path, m
     assert out["member_snapshot_proxy_window_used"] is True
     assert out["sector_heat_resonance_score"] == "0.65"
     assert out["sector_resonance_read_as"] == "continuous_fact_only"
-    assert out["legacy_state_fields_display"] == "diagnostic_only"
-    assert out["sector_heat_level_code"] == "0.0"
-    assert out["sector_heat_resonance_level_code"] == "1.0"
-    assert out["sector_heat_trend_phase_code"] == "-1.0"
-    assert out["resonance_switch_count"] == "20"
+    assert out["legacy_state_fields_display"] == "retired"
+    assert "sector_heat_level_code" not in out
+    assert "sector_heat_resonance_level_code" not in out
+    assert "sector_heat_trend_phase_code" not in out
+    assert "resonance_switch_count" not in out
     assert out["no_behavior_change"] is True

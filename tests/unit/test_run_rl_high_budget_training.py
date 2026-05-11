@@ -77,6 +77,7 @@ def test_build_high_budget_schedule_applies_budget_overrides() -> None:
         stage2_timesteps=80000,
         eval_episodes=8,
         disable_shadow_reset=True,
+        disable_incumbent_continue=True,
         base_seed=42,
         pass_index=2,
         pass_seed_stride=1000,
@@ -92,6 +93,7 @@ def test_build_high_budget_schedule_applies_budget_overrides() -> None:
     assert out["stable"]["eval_episodes"] == 8
     assert out["stable"]["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert out["stable"]["shadow_reset_enabled"] is False
+    assert out["stable"]["disable_incumbent_continue"] is True
     assert out["trend"]["stage1_timesteps"] == 50000
     assert out["__high_budget_training__"]["selected_traders"] == ["stable"]
     assert out["__high_budget_training__"]["pass_index"] == 2

@@ -363,10 +363,12 @@ def _build_executable_orders_from_signals(
         except Exception:
             continue
 
-    # Default/team plan rebalance: treat non-target holdings as target_position=0.0.
-    # IMPORTANT: only apply to the default plan path to avoid duplicate liquidation across per-trader artifacts.
+    # Default/team plan rebalance must not invent sell intent.
+    # Holdings not present in `signals` are carried forward unless upstream emits an explicit
+    # sell/reduce target. This keeps Scheduler as an execution pacer, not a stock replacement judge.
     signals_for_orders: dict[str, dict[str, Any]] = dict(signals or {})
     auto_sell_added = 0
+    auto_sell_skipped = 0
     if bool(enable_rebalance):
         try:
             for sym, shares in (shares_by_symbol or {}).items():
@@ -381,10 +383,9 @@ def _build_executable_orders_from_signals(
                     continue
                 if s in signals_for_orders:
                     continue
-                signals_for_orders[s] = {"target_position": 0.0, "source_traders": ["rebalance_auto_sell"]}
-                auto_sell_added += 1
+                auto_sell_skipped += 1
         except Exception:
-            auto_sell_added = 0
+            auto_sell_skipped = 0
 
     per_name_cap: float | None = None
     risk_trade_permissions = _extract_risk_trade_permissions(risk_hard_limits)
@@ -636,6 +637,8 @@ def _build_executable_orders_from_signals(
 
     diag["rebalance_enabled"] = bool(enable_rebalance)
     diag["auto_sell_added"] = int(auto_sell_added)
+    diag["auto_sell_skipped_unmentioned_holdings"] = int(auto_sell_skipped)
+    diag["auto_sell_unmentioned_holdings_policy"] = "disabled_requires_explicit_sell_signal"
     try:
         diag["cash_before"] = float(getattr(pt, "get_cash", lambda: 0.0)())
     except Exception:

@@ -133,12 +133,11 @@ def _default_lgbm_ranker_feature_cols() -> list[str]:
         "industry_net_amount_per_company",
         "concept_net_amount",
         "concept_flow_balance_ratio",
-        "sector_heat_level_code",
         "sector_heat_strength",
         "sector_heat_persistence",
         "sector_breadth_ratio",
         "sector_concentration_hhi",
-        # v7: MarketEnv 概率市场表达
+        # v7: MarketEnv 概率市场表达（只保留概率核心；五轴候选字段已降级为诊断专用）
         "market_env_prob_high_volatility",
         "market_env_prob_low_volatility",
         "market_env_prob_trend_up",
@@ -148,11 +147,6 @@ def _default_lgbm_ranker_feature_cols() -> list[str]:
         "market_env_probability_top2_margin",
         "market_env_probability_entropy",
         "market_env_probability_missing_flag",
-        "market_env_trend_axis_score_candidate",
-        "market_env_volatility_axis_score_candidate",
-        "market_env_location_axis_score_candidate",
-        "market_env_transition_axis_score_candidate",
-        "market_env_confidence_stability_axis_score_candidate",
         # v5: 股性
         "amplitude_mean_20d",
         "gap_up_freq_20d",

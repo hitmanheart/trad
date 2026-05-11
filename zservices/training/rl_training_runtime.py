@@ -2930,7 +2930,6 @@ class _SeatPortfolioEnv(gym.Env):
         self._market_state_cache.clear()
         self._step_price_cache.clear()
         self._step_date_cache.clear()
-        self._tradability_snapshot_cache.clear()
         self._step_symbol_views_cache.clear()
 
     def _get_tradability_snapshot_bundle(self, *, current_date: pd.Timestamp | None) -> dict[str, Any]:

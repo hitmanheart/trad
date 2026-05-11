@@ -83,8 +83,6 @@ _V6_MARKER_FEATURES = {
 }
 _V7_MARKER_FEATURES = {
     "sector_heat_resonance_score",
-    "sector_heat_resonance_level_code",
-    "sector_heat_trend_phase_code",
 }
 
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name

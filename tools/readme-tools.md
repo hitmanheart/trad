@@ -133,6 +133,12 @@
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - `tools/run_rl_high_budget_training.py`
     - 用途：高预算 RL 正式训练/验证入口
+    - 当前默认口径：
+        - `stage1_timesteps=1000000`
+        - `stage2_timesteps=400000`
+        - `formal_repeat_runs=1`
+        - 默认 `disable_incumbent_continue=true`（人话：默认从 0 起训，不续旧冠军）
+        - 默认 `disable_shadow_reset=true`
     - 推荐容器：`scheduler_iofast`
     - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
   - `tools/show_rl_training_batch_summary.py`

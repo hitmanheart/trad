@@ -22,7 +22,7 @@ from share.utils.stock_selection_feature_builders import (
 SupplyMode = Literal["derived", "shared_scan", "on_the_fly"]
 OwnerLayer = Literal["range-level", "day-level", "symbol-level"]
 ReadinessStatus = Literal["ready", "partial", "missing"]
-FeatureStatus = Literal["active", "candidate", "deprecated", "disabled"]
+FeatureStatus = Literal["active", "candidate", "deprecated", "disabled", "diagnostic_only"]
 
 
 @dataclass(frozen=True)
@@ -513,7 +513,7 @@ _LGBM_V6_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
         local_source_hint="trad_data/unified/raw/stock/stock_daily/daily",
         business_purpose="帮助模型偏向盈亏比更好的票，而不是只看涨跌。",
     ),
-    # v7 MarketEnv 概率市场表达：正式主链 active；旧标签字段只保留在 MarketEnv rollback 契约。
+    # v7 MarketEnv 概率市场表达：概率核心字段正式主链 active；五轴候选字段只保留诊断专用。
     *(
         _spec(
             feature_name=name,
@@ -539,6 +539,29 @@ _LGBM_V6_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
             ("market_env_probability_top2_margin", "Top1 与 Top2 差距，用于判断状态置信边界。"),
             ("market_env_probability_entropy", "概率熵，用于判断状态是否分散。"),
             ("market_env_probability_missing_flag", "概率缺失显式标记；缺失不得静默退回标签市场。"),
+        )
+    ),
+    *(
+        _spec(
+            feature_name=name,
+            supply_mode="derived",
+            owner_layer="range-level",
+            source_provider="market_env_validation",
+            readiness_status="ready",
+            status="diagnostic_only",
+            enabled_by_default=False,
+            coverage_gate_required=False,
+            refresh_requirement="market_env_validation_readonly_report",
+            consumers=("diagnostic",),
+            local_source_hint="runtime_data/market_env_validation_last.json",
+            business_purpose=purpose,
+            notes=(
+                "diagnostic_only",
+                "formal_consumers_zero",
+                "do_not_use_for_lgbm_rl_trading_position_or_team_gate",
+            ),
+        )
+        for name, purpose in (
             ("market_env_trend_axis_score_candidate", "趋势轴同日/过去事实候选分。"),
             ("market_env_volatility_axis_score_candidate", "波动轴同日/过去事实候选分。"),
             ("market_env_location_axis_score_candidate", "位置轴同日/过去事实候选分。"),
@@ -820,12 +843,15 @@ _LGBM_V6_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
         owner_layer="range-level",
         source_provider="sector_summary_frame",
         readiness_status="partial",
-        status="candidate",
+        status="deprecated",
         enabled_by_default=False,
         coverage_gate_required=False,
         refresh_requirement="sector_raw_history_backfill_required",
-        consumers=("lgbm", "sector_env"),
+        consumers=("history_compat", "sector_env"),
         local_source_hint="trad_data/unified/raw/sector/ths_daily/daily",
+        replacement_feature="sector_heat_strength",
+        deprecation_note="低置信度人工分档状态码；新 LGBM 训练默认特征、RL observation、交易计划读板均不得消费，只保留旧模型/历史诊断兼容。",
+        notes=("legacy_compat_only", "forbidden_in_new_training_and_trading_plan"),
     ),
     _spec(
         feature_name="sector_heat_strength",
@@ -1023,6 +1049,7 @@ def get_stock_selection_feature_supply_summary(
         "notes": [
             "当前股性特征属于正式主链 active；近期训练窗口依赖每日刷新 + 周六补缺保障可用，全历史补齐可独立推进。",
             "当前 sector 热度与 Top3 资金流特征已进入正式主链，但仍不进入 formal coverage gate；旧 4 个弱字段只保留 deprecated 语义，禁止重新接回正式主链。",
+            "MarketEnv 五轴候选字段只保留 diagnostic_only，用于 validation 只读报告；不得作为 LGBM/RL/交易/仓位/Team Gate 正式消费者。",
         ],
     }
 

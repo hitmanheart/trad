@@ -258,7 +258,7 @@
 | P2-4 | 明确 sector resonance 准入 | 已完成（连续事实候选） | 代码审计确认 `sector_heat_resonance_score` 由 `sector_heat_strength -> rolling persistence -> 3/5/7/10/20d signal -> weighted score` 单向生成，再派生 level/phase；v10 只允许 score 作为连续事实候选，禁止 resonance level / trend phase 进入 v10 |
 | P2-5 | UI facts-only 口径改造 | 已完成（最小主读法改造） | 交易计划页、系统概览页、工具摘要不再把 `market_environment / market_trend_direction / market_risk_level / sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 展示为主结论或交易暗示 |
 | P2-6 | 改造 RL 注入层 | 已完成 | `rl_training_runtime_market_env.py` 已按 `enable_market_env_raw_facts` 在 v9 14 维与 v10 15 维之间切换 |
-| P3 | 退役状态 shadow 代码 | 待审核 | Git 追踪状态确认，用户审核删除清单 |
+| P3 | 退役状态 shadow 代码 | 已完成（轻量收口，不大删） | 已完成消费者轻量确认、契约冻结说明和关键防回流测试；旧诊断/LGBM/UI 消费者暂不大规模删除 |
 | P4 | 按 v10 安排 RL 最小 smoke 训练 | 已完成（candidate 留痕，不晋级） | 已完成两次最小 smoke：第一次 batch=`c523acdbbd74`，run=`rl_stable_20260507_195838_36463`，链路可训练但质量门禁未通过（profitability≈-0.0051，win_rate≈0.3737）；第二次 batch=`50166b33dc46`，run=`rl_stable_20260507_202041_36794`，manifest 写出 `d1_observation_v10_raw_env_facts / candidate / market15 / raw_env_facts`，质量门禁与证据门禁通过，但因 schema lifecycle 仍为 candidate，被 `observation_schema_lifecycle_not_formal` 阻断晋级；可控长训 batch=`212a85e045ea`、run=`rl_stable_20260507_222310_37839`，费前收益约 `0.0036`、现实最低佣金费后约 `-0.0104`、最大回撤约 `-0.0089`、胜率约 `0.4141`、交易胜率约 `0.5088`，相对兼容 incumbent 分数未改善，被 `score_improvement_below_threshold` 阻断；stable v9 incumbent/serving current 保持不变 |
 | P5-0 | raw facts 覆盖证据补齐 | 已完成（只读审计扩展） | 复用 `raw_snapshot_coverage_audit`，新增 `market_breadth_history / sector_global_snapshots / rl_raw_env_facts_readiness` facts-only 证据；只回答 raw breadth 和 sector raw facts 是否具备 v10.1 接入条件，不触发下载、训练、交易或正式 registry |
 | P5-1 | market breadth facts-only 历史回填 | 已完成（730 日训练窗口） | 新增并执行 `tools/diagnostics/backfill_market_breadth_daily_history.py`，复用 `generate_market_breadth_daily_report` 按交易日回填；短窗口先完成 `2026-04-01~2026-05-07` 共 23 个交易日；随后按 v10.1 推荐训练窗口回填 `2024-05-07~2026-05-07` 共 485 个开市日，462 个新写入、23 个已有跳过、错误 0；2 年覆盖审计显示 `market_breadth_history=ready 485/485` |
@@ -266,7 +266,7 @@
 | P5-3 | v10.1 raw breadth 最小 smoke | 已完成（candidate 留痕，不晋级） | batch=`4edafd20ecec`，run=`rl_stable_20260508_092550_39132`；manifest 写出 `d1_observation_v10_1_raw_env_facts / candidate / market20 / raw_env_facts_with_breadth`，raw breadth 历史 `ready` 且覆盖 `2024-05-07~2026-05-07` 共 485 个开市日；质量门禁与证据门禁通过，但因 `observation_schema_lifecycle_not_formal` 被阻断晋级，正式 v9 incumbent/serving current 未改变 |
 | P5-4 | sector moneyflow 历史缺口补齐尝试 | 已完成（无法由当前接口补齐） | 2 年窗口 `moneyflow_ind_ths / moneyflow_cnt_ths` 各缺 91 个交易日，集中在 `2024-05-07~2024-09-09`，另有 `2024-11-04 / 2025-01-20`；复用 `backfill_missing_date_snapshots.py` 补缺，Tushare provider 对缺口日返回空结果，行业资金流 `attempted=91/succeeded=0/failed=91`，概念资金流抽样同样失败；近期自动更新正常，现有最早快照为 `20240910`，因此 THS sector moneyflow 不进入 v10.2 前置，除非未来取得可回补数据源 |
 | P5-5 | v10.2 sector raw no-state observation 接入 | 已完成（formal-ready，四 trader smoke 可用） | 新增 `d1_observation_v10_2_raw_env_sector_facts`：复用 v10.1 的 `market20`，但 sector 从 `sector13` 收缩为 `sector7`，只保留 `ths_daily` 可追溯连续事实 `sector_pct_change / sector_turnover_rate / sector_count / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi`；不读取 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code`，也不读取 2 年窗口缺口的 THS moneyflow 字段；2026-05-08 四 trader 最小 smoke 成功，stable/trend batch=`1a7aef1f3387`，opportunistic/explorer batch=`86dd3582c2fb`，manifest 写出 `sector7 / market20 / feature_count=565`，`learning_fields_shadow.status=success` 且禁入字段为空；v10.2 lifecycle 已切为 `formal`，长训产物通过质量/证据门禁后允许写正式 registry/current/serving |
-| P5 | 根据训练结果调参 | 待做（先不调参） | v10.1 candidate 已证明“能吃 raw breadth 且不污染正式”，但最低佣金费后仍为负（约 `-0.0024`），不能读作更赚钱；下一步若继续，应先做同口径 v9/v10/v10.1 对照或更长训练，不应马上调参数 |
+| P5 | 根据训练结果调参 | 冻结（不主动自动调参） | v10.1 candidate 已证明“能吃 raw breadth 且不污染正式”，但最低佣金费后仍为负（约 `-0.0024`）；自动调参容易把模型调向短期过拟合或高换手，除非后续有明确长训证据，否则不推进 |
 
 P4 追加硬护栏（2026-05-07）：
 - `d1_observation_v10_raw_env_facts` 当前生命周期仍是 `candidate`，即使能完成 smoke，也不得写入正式 `trader_rl_incumbent_registry` 或 `serving_model_snapshots` current。
@@ -316,6 +316,22 @@ P5-4 sector moneyflow 缺口根因（2026-05-08）：
 
 ## 10）退役清单
 
+### 10.0）P3 轻量收口结论（北京时间 2026-05-11 10:18）
+
+- 本轮 P3 只做轻量收口，不做大规模源码删除。
+- 消费者确认：
+  - RL raw sector observation 只读连续事实，不读 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code`。
+  - MarketEnv 五轴 candidate 已由 registry 与 observation contract 测试锁定为诊断专用，不进入 LGBM/RL/交易/仓位/Team Gate 正式消费者。
+  - `validation_report_*`、`sector_validation_service`、`stock_selection_lgbm_ranker`、UI/周治理仍可能读取 sector 状态码作为历史诊断或候选研究，不在本轮删除。
+- 契约冻结：
+  - `fix-menv-1.md` 已压缩为旧路线停止证据，不再承担执行计划。
+  - README / PROJECT_CONTRACTS / 本文件继续作为防回流护栏：history-only 可以解释历史，forbidden-for-v10 不得回流 RL。
+- 测试防回流：
+  - 关键测试锁定 raw sector observation 不含 sector 状态码。
+  - 既有测试锁定 MarketEnv 五轴 candidate 不进入正式训练消费者。
+- P5 调参冻结：
+  - 当前不做自动调参；除非未来长训证据证明 raw facts schema 稳定带来收益，否则不主动调 reward / 超参数。
+
 - 冻结保留：
   - `docs/architecture/PROJECT_CONTRACTS.md` 中旧标签不得恢复、shadow 不得接正式的护栏。
   - `README.md` 中 MarketEnv / SectorEnv 历史边界入口。
@@ -340,11 +356,11 @@ P5-4 sector moneyflow 缺口根因（2026-05-08）：
 | 阶段 | 工作项 | 状态 | 完成标准 |
 |---|---|---|---|
 | P3-0 | 全仓退役审计 | 已完成（不执行删除） | 已用 `rg` 覆盖旧状态字段、分层 shadow、趋势 override、Sector 状态字段的生产者和消费者；已用 `git ls-files` 确认候选源码/测试被追踪、tmp 产物未追踪；结论见 10.4 |
-| P3-1 | 消费者迁移确认 | 待做 | RL v10 已不消费硬标签、五轴候选、板块生命周期状态；v9 rollback 仍可解释 |
-| P3-2 | 契约冻结标记 | 待做 | README / PROJECT_CONTRACTS / fix-menv-2 写清哪些 history-only、哪些 forbidden-for-v10、哪些仍为非 RL 正式消费者保留 |
-| P3-3 | 测试防回流 | 待做 | no-state-leak、probability split、breadth reader、index join、serving signature 测试通过 |
+| P3-1 | 消费者迁移确认 | 已完成（轻量） | 已确认 RL raw sector 分支不消费硬标签、五轴候选、板块生命周期状态；validation / LGBM / UI 仍有历史诊断消费者，暂不大删 |
+| P3-2 | 契约冻结标记 | 已完成（最小） | README / PROJECT_CONTRACTS 已写清 raw facts to RL、history-only、forbidden-for-v10 和非 RL 诊断边界；本文件同步冻结 P5 |
+| P3-3 | 测试防回流 | 已完成（关键项） | 已补关键 no-state-leak 测试：raw sector observation 不含 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code`；既有测试锁定五轴 candidate 不进正式训练消费者 |
 | P3-4 | 小批次删除 | 已完成（第一批） | 已删除未追踪 tmp 产物、趋势 override writer、MarketStateLayeredShadow v0 脚本与旧测试；防回流护栏迁移到轻量 contract test |
-| P3-5 | 删除后验收 | 待做 | Docker 局部测试、ruff、`git diff --check` 通过，且 README / PROJECT_CONTRACTS 无已删除入口 |
+| P3-5 | 删除后验收 | 暂不适用 | 本轮不做大规模删除；以后每删除一个旧入口时再执行 Docker 局部测试、ruff、`git diff --check` 与引用检查 |
 
 ### 10.2）退役对象分层
 
@@ -473,6 +489,7 @@ P5-4 sector moneyflow 缺口根因（2026-05-08）：
 
 ### 13.2）后置待办：sector 状态码安全退役
 
+- 当前状态（北京时间 2026-05-11 10:18）：暂缓大退役；只要 RL、订单、仓位、Team Gate 不读取三个状态码，就不继续扩大治理。后续仅在明确删除某个消费者前，按消费者审计、替代字段、Docker 验证的小批次流程处理。
 - 待办目标：
   - 安全退役 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 的非必要消费者，减少噪音和代码复杂度。
 - 当前边界：

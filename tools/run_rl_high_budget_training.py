@@ -495,6 +495,7 @@ def _build_high_budget_schedule(
     stage2_timesteps: int,
     eval_episodes: int,
     disable_shadow_reset: bool,
+    disable_incumbent_continue: bool,
     base_seed: int = 42,
     pass_index: int = 1,
     pass_seed_stride: int = 0,
@@ -515,6 +516,7 @@ def _build_high_budget_schedule(
         node["shadow_reset_stage1_timesteps"] = int(stage1_timesteps)
         node["shadow_reset_stage2_timesteps"] = int(stage2_timesteps)
         node["eval_episodes"] = int(eval_episodes)
+        node["disable_incumbent_continue"] = bool(disable_incumbent_continue)
         if str(observation_schema_version or "").strip():
             node["observation_schema_version"] = str(observation_schema_version).strip()
         if bool(disable_shadow_reset):
@@ -542,8 +544,9 @@ def _build_high_budget_schedule(
         "pass_seed_stride": int(pass_seed_stride),
         "observation_schema_version": str(observation_schema_version or "").strip(),
         "disable_shadow_reset": bool(disable_shadow_reset),
+        "disable_incumbent_continue": bool(disable_incumbent_continue),
         "continue_override_traders": sorted(str(x) for x in continue_overrides.keys()),
-        "note": "高预算长跑：统一放大正式/冷启动/shadow_reset 的训练预算，并允许多 pass 使用不同 seed 做真正探索。",
+        "note": "高预算长跑：默认按 scratch challenger 从零训练，并统一放大正式/冷启动/shadow_reset 的训练预算；如需续训，必须显式打开。",
     }
     return out
 
@@ -567,6 +570,7 @@ def _build_high_budget_pass_schedule(
         stage2_timesteps=int(args.stage2_timesteps),
         eval_episodes=int(args.eval_episodes),
         disable_shadow_reset=bool(args.disable_shadow_reset),
+        disable_incumbent_continue=bool(args.disable_incumbent_continue),
         base_seed=int(args.base_seed),
         pass_index=int(pass_index),
         pass_seed_stride=int(args.pass_seed_stride),
@@ -1751,6 +1755,8 @@ def _build_high_budget_profile_from_args(args: argparse.Namespace) -> dict[str, 
         profile["sequential_passes"] = int(args.sequential_passes)
     if hasattr(args, "disable_shadow_reset"):
         profile["disable_shadow_reset"] = bool(args.disable_shadow_reset)
+    if hasattr(args, "disable_incumbent_continue"):
+        profile["disable_incumbent_continue"] = bool(args.disable_incumbent_continue)
     if hasattr(args, "require_continue_source"):
         profile["require_continue_source"] = bool(args.require_continue_source)
     return profile
@@ -1778,8 +1784,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-schedule-path", default="config/training_schedule.json")
     parser.add_argument("--observation-schema-version", default="")
     parser.add_argument("--formal-repeat-runs", type=int, default=1)
-    parser.add_argument("--stage1-timesteps", type=int, default=200000)
-    parser.add_argument("--stage2-timesteps", type=int, default=80000)
+    parser.add_argument("--stage1-timesteps", type=int, default=1000000)
+    parser.add_argument("--stage2-timesteps", type=int, default=400000)
     parser.add_argument("--eval-episodes", type=int, default=20)
     parser.add_argument("--max-parallel-traders", type=int, default=4)
     parser.add_argument("--sequential-passes", type=int, default=1)
@@ -1790,7 +1796,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--screening-stage2-timesteps", type=int, default=0)
     parser.add_argument("--screening-eval-episodes", type=int, default=0)
     parser.add_argument("--paired-same-pool-diagnostic", action="store_true")
-    parser.add_argument("--disable-shadow-reset", action="store_true")
+    parser.add_argument("--disable-shadow-reset", action="store_true", default=True)
+    parser.add_argument("--enable-shadow-reset", dest="disable_shadow_reset", action="store_false")
+    parser.add_argument("--disable-incumbent-continue", action="store_true", default=True)
+    parser.add_argument("--allow-incumbent-continue", dest="disable_incumbent_continue", action="store_false")
     parser.add_argument("--require-continue-source", action="store_true")
     parser.add_argument("--allow-index-daily-attention", action="store_true")
     parser.add_argument("--allow-selector-quality-risk", action="store_true")
@@ -1944,6 +1953,7 @@ def _run_high_budget_screening_stage(
         stage2_timesteps=int(args.screening_stage2_timesteps),
         eval_episodes=int(args.screening_eval_episodes),
         disable_shadow_reset=bool(args.disable_shadow_reset),
+        disable_incumbent_continue=bool(args.disable_incumbent_continue),
         base_seed=int(args.base_seed),
         pass_index=1,
         pass_seed_stride=0,
@@ -2075,6 +2085,7 @@ def main() -> int:
         stage2_timesteps=int(args.stage2_timesteps),
         eval_episodes=int(args.eval_episodes),
         disable_shadow_reset=bool(args.disable_shadow_reset),
+        disable_incumbent_continue=bool(args.disable_incumbent_continue),
         base_seed=int(args.base_seed),
         pass_index=1,
         pass_seed_stride=int(args.pass_seed_stride),
@@ -2387,6 +2398,7 @@ def main() -> int:
         stage2_timesteps=int(args.stage2_timesteps),
         eval_episodes=int(args.eval_episodes),
         disable_shadow_reset=bool(args.disable_shadow_reset),
+        disable_incumbent_continue=bool(args.disable_incumbent_continue),
         base_seed=int(args.base_seed),
         pass_index=1,
         pass_seed_stride=int(args.pass_seed_stride),

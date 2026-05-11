@@ -33,8 +33,6 @@ SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_10d_signal",
     "sector_heat_20d_signal",
     "sector_heat_resonance_score",
-    "sector_heat_resonance_level_code",
-    "sector_heat_trend_phase_code",
 )
 LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "large_order_buy_ratio",

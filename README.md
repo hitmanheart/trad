@@ -16,7 +16,8 @@
     - Bayes 证据维护：`docs/howto/bayes_evidence_maintenance.md`
     - 交易账户重置：`docs/howto/trading_account_reset.md`
   - RL 原始环境事实输入新设计：`fix-menv-2.md`（MarketEnv / SectorEnv 状态分类路线已停止，后续 observation 只看可追溯原始事实；v10 仍保留 rollback，候选 schema 仅作过渡）
-  - 板块共振事实口径：`sector_heat_resonance_score` 只允许读作连续事实候选；`sector_heat_resonance_level_code / sector_heat_trend_phase_code` 只能作为历史诊断展示，不得作为 v10 RL 输入、板块阶段答案或交易暗示。
+  - MarketEnv / SectorEnv 旧状态路线停止证据：`fix-menv-1.md`（压缩归档；只解释为什么停止和如何防回流，不再承担执行计划）
+  - 板块共振事实口径：`sector_heat_resonance_score` 只允许读作连续事实候选；`sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 已从新 LGBM 训练默认特征、v7 候选特征、v10 RL 输入和交易计划主读板退役，只保留旧模型/历史诊断兼容。
   - RL 职责迁移状态核对表（先看诊断/影子/正式边界）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
   - 板块资金流候选字段研究入口：`tools/build_sector_moneyflow_feature_research.py`（新增/替换板块资金字段，或板块 raw 补历史/修口径后必须跑一次）
@@ -193,6 +194,7 @@
 - 核心链路：本地数据（SSOT）→ 选股快照（SSOT）→ 交易计划落盘（SSOT）→ 离线评估/对照报告（SSOT）→ 晋升证据（SSOT）→ 人工审核确认（ack：强流程闸门；对 paper 可触发写入 paper_active，但不触发生产自动切换）
 - 交易计划赚钱语义基线（发布级，确定性）
   - default/team plan 会在 signals 的基础上应用 TradingPolicy（现金比例/最大换手/入场阈值/止盈分批卖/止损分级减仓等），并把证据与参数快照写入 diagnostics.trading_policy（facts-only，可回放、可审计）。
+  - 2026-05-11 起，TradingPolicy 在空闲现金显著高于目标留现且存在合格买入信号时，会按 `idle_cash_deployment` 有界提高当日买入上限；人话：空仓时不要长期只买一点点，但仍受单票上限、风险权限、一手可执行性和目标现金比例约束。
   - 换手率口径（统一）：单日换手率 = 当日成交额 / 组合净值；买入更严格、卖出稍宽松。
 - 数据更新（daily_workflow.data_collection）语义（发布级，确定性）
   - 交易日：默认只拉“今天”；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
@@ -754,10 +756,10 @@
       - 自 `2026-03-25` 起，LGBM 周对照默认给 `stable / trend / opportunistic / explorer` 4 个 trader 都跑 `deep backtest`。人话：不再只看稳健 trader 的真实周调仓结果，其它 trader 也要看真钱账户层证据。
     - RL 训练（当前正式语义）
       - 入口：`zservices/training/rl_training_runtime.py`；MarketEnv 正式输入口径统一为概率市场 `probability_distribution` 展开的 14 维字段；旧 `removed_legacy_market_env_numeric_field*` 数值契约不再作为正式输入或 rollback 输入保留。
-      - MarketEnv 概率 observation 已从候选样本推进到 RL/LGBM/选股特征最小迁移批次：共享契约为 `D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES`，包含 5 个固定顺序概率、4 个概率诊断、5 个五轴候选事实。该迁移不注册新 runtime profile、不启动新训练、不改变订单/仓位/Team Gate。
+      - MarketEnv 概率 observation 的正式消费只允许读取 5 个固定顺序概率 + 4 个概率诊断，或 v10.3 raw index facts；5 个 `market_env_*_axis_score_candidate` 五轴候选字段已降级为 diagnostic-only，只能留在 MarketEnv validation 只读报告，不得进入 LGBM/RL/交易/仓位/Team Gate 正式消费者。
       - MarketEnv 当前推进顺序：概率市场表达契约层已完成，RL observation、LGBM/选股特征、选股质量切片、交易计划读板已按概率主表达迁移；下一步默认删除旧 6 数值契约和相关测试/诊断引用。
       - MarketEnv 标签市场退役完成：正式输入、读板和 validation 对照统一走 `probability_distribution / probability_top1_label / probability_top1_label_distribution`；旧 6 数值契约和文本标签不得作为训练、RL、交易、仓位或 Team Gate 输入恢复。
-      - MarketEnv→RL batch 2a 当前已落最小代码迁移：`enable_market_env_features=true` 时 observation 特征组使用 `market_env_prob_* / market_env_probability_* / market_env_*_axis_score_candidate` 14 字段；rollback 回到上一版代码/产物，不再依赖当前代码保留旧 6 数值契约。
+      - MarketEnv→RL batch 2a 历史迁移产物只作回放解释；当前正式消费不得再把 `market_env_*_axis_score_candidate` 五轴候选并入 observation，正式训练只允许概率核心、概率诊断和 v10.3 raw index facts。
       - MarketEnv→RL 概率候选展开样本入口：`tools/diagnostics/build_market_env_validation.py --no-write --write-rl-observation-probability-candidate-export` 只写 `runtime_data/tmp/rl_observation_probability_candidate/*`，用于检查候选字段覆盖率、缺失策略和维度；不得当作训练数据、正式 observation、runtime profile 或字段删除证据。
       - MarketEnv→RL 隔离离线消融设计读板：`market_env_validation.rl_observation_probability_vs_legacy_offline_ablation_design_review` 只保留历史对照结论；当前正式输入已切到概率 14 字段，不得再把旧 6 数值字段读作可用 observation 契约。
       - MarketEnv→RL 隔离离线消融代理结果读板：`market_env_validation.rl_observation_probability_vs_legacy_offline_ablation_readout_review` 只复用同一次 validation 的通用概率 vs 标签代理指标，汇总旧 6 字段与候选 14 字段在语义错配、波动边界、短 run、跳变率、覆盖率和回滚上的只读对比；它只能判断是否值得进入下一步隔离实验，不是正式 ablation 结果，也不是训练集、runtime profile 或正式切换证据。
@@ -796,7 +798,7 @@
     - RL 是否真的吃到板块特征（跑完后看证据字段，不靠猜）
       - `runtime_data/training_runs/<run_id>/manifest.json` → `metadata.sector_features.coverage`（non-null ratio 不应为 0）
       - 若 `metadata.sector_features.coverage.member_snapshot_fallback_used=true`：表示“取不到 <=member_date 的 ths_member 快照时，已自动退化到最新快照”（人话：板块成分口径近似，但避免静默全 NaN 导致板块能力失效）
-      - `sector_heat_resonance_*` 当前仅允许作为 `SectorFeatureProvider` 的 S2 影子字段输出：从既有 `sector_heat_strength` 计算 3/5/7/10/20 日多周期确认，旧 `sector_heat_level_code / sector_heat_persistence` 语义保持不变；不得进入当前正式 LGBM 特征版本、RL observation schema、交易计划仓位或订单逻辑。人话：它只是先回答“板块热度是不是多周期都确认了”，不是新的交易开关。
+      - `sector_heat_resonance_score` 当前仅允许作为 `SectorFeatureProvider` 的 S2 连续事实影子字段输出：从既有 `sector_heat_strength` 计算 3/5/7/10/20 日多周期确认；`sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 不得进入新 LGBM 训练默认特征、RL observation schema、交易计划仓位或订单逻辑。人话：只看“连续分”，不再看人工状态码。
       - `SectorEnv governed-safe samples v0` 仅允许作为 `fix-menv-1` 停止 MarketEnv 分层路线后的 tmp/no-write 样本积累规格：输入复用 `sector_env_validation`、`ths_daily`、`ths_member` 和 `SectorFeatureProvider`，输出只能写 `runtime_data/tmp/sector_env_governed_safe_samples/`，用于验证 resonance / phase / breadth 对未来 5/10/20 日收益和回撤是否有分层；不得接 RL、计划生成、订单、仓位、Team Gate 或 selector registry。若样本依赖 `2026-03-01` 前不可证明成分股历史，必须降级 research-only。
 - 每日主链路（daily_workflow）产物（必有/高频）
   - 选股快照（daily SSOT；计划生成/离线回放会消费）
@@ -1012,11 +1014,12 @@
   - `docker compose exec -T app sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"`
 - 如何确认“分批执行器（rebalance_scheduler）”真的在工作（不要靠猜）
   - 我们想做什么（目标）：确认 `trading_plan_default.json` 的“目标仓位→今日订单”是按分批/约束生成的，而不是一次性全冲进去。
-  - 为什么要做（贴近炒股赚钱）：分批能显著减少换手与成本、降低追涨杀跌导致的回撤，整体更容易把“扣费后净收益”留住。
+  - 为什么要做（贴近炒股赚钱）：分批能显著减少换手与成本、降低追涨杀跌导致的回撤，整体更容易把“扣费后净收益”留住；它只决定已批准目标今天执行多少，不负责判断“为了买新票强制卖旧票”。
   - 做完如何判断有没有用（可执行验收）：生成当日计划后，打开 `reports/trader_plans/<YYYY-MM-DD>/trading_plan_default.json`，检查：
     - `diagnostics.rebalance_scheduler.apply_mode_effective == "enforce"`（生效）或 `== "shadow"`（仅落盘证据，不改订单）
     - `diagnostics.rebalance_scheduler.per_symbol[*].scheduled_delta_today`（今日实际推进多少）
     - 若请求 enforce 但未生效：必须在 `diagnostics.degradation_events` 里看到原因（避免“悄悄降级你不知情”）
+    - 持仓卖出必须来自显式卖出/减仓目标（如 `signal_action=sell` 或 `target_position=0`），不能只因为新买入计划出现就自动卖出未入选持仓。
 - TradeGate 离线对照快速自检（facts-only）
   - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-mode trading_days --window-days 20"`
 - 质量门禁 SSOT（coverage/shadow 等）

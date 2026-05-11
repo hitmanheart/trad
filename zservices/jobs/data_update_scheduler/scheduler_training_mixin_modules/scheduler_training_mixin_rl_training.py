@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 _PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
 _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_CADENCE_WEEKS = 6
 _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_ANCHOR_DATE = "2026-05-12"
+_PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE1_TIMESTEPS = 1_000_000
+_PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE2_TIMESTEPS = 400_000
 
 
 def _resolve_schedule_date(raw: Any) -> date:
@@ -162,6 +164,20 @@ def _execute_periodic_scratch_challenger_schedule_task(
         str(int(meta.get("requested_max_parallel_traders") or meta.get("max_parallel_traders") or 4)),
         "--expected-container",
         str(meta.get("scratch_challenger_expected_container") or "scheduler_iofast"),
+        "--stage1-timesteps",
+        str(
+            int(
+                meta.get("scratch_challenger_stage1_timesteps")
+                or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE1_TIMESTEPS
+            )
+        ),
+        "--stage2-timesteps",
+        str(
+            int(
+                meta.get("scratch_challenger_stage2_timesteps")
+                or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE2_TIMESTEPS
+            )
+        ),
     ]
     trader_types = meta.get("trader_types")
     if isinstance(trader_types, list) and trader_types:

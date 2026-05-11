@@ -242,8 +242,11 @@ def test_build_stock_selection_features_v7_sector_resonance_candidate_adds_shado
 
     assert isinstance(out, dict)
     assert out["sector_heat_resonance_score"] == 0.55
-    assert out["sector_heat_resonance_level_code"] == 1.0
     assert out["sector_heat_level_code"] == 1.0
+    assert "sector_heat_resonance_level_code" not in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES
+    assert "sector_heat_trend_phase_code" not in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES
+    assert "sector_heat_resonance_level_code" not in out
+    assert "sector_heat_trend_phase_code" not in out
     for name in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES:
         assert name in out
 

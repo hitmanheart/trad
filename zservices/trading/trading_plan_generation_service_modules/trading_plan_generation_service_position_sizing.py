@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -206,9 +206,12 @@ def _learning_intent_governed_apply_guard(
     *,
     base_target_position: float,
     candidate_target_position: float | None,
+    candidate_target_position_after_cap: float | None = None,
+    guard_reference_source: str = "target_position",
     max_single_target_delta: float = LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA,
 ) -> dict[str, Any]:
     blocked_reasons: list[str] = []
+    candidate_for_delta: float | None = None
     if candidate_target_position is None:
         blocked_reasons.append("missing_learning_intent_successor_target")
     else:
@@ -220,12 +223,14 @@ def _learning_intent_governed_apply_guard(
         if candidate is not None:
             if candidate < 0.0 or candidate > 1.0:
                 blocked_reasons.append("candidate_target_out_of_range")
-            delta = float(candidate) - float(base_target_position)
-            if abs(float(delta)) > float(max_single_target_delta) + 1e-12:
-                blocked_reasons.append("single_target_delta_exceeds_guard")
+            else:
+                candidate_for_delta = float(candidate_target_position_after_cap) if candidate_target_position_after_cap is not None else float(candidate)
+                delta = float(candidate_for_delta) - float(base_target_position)
+                if abs(float(delta)) > float(max_single_target_delta) + 1e-12:
+                    blocked_reasons.append("single_target_delta_exceeds_guard")
     delta_value = (
-        float(candidate_target_position) - float(base_target_position)
-        if candidate_target_position is not None
+        float(candidate_for_delta) - float(base_target_position)
+        if candidate_for_delta is not None
         else None
     )
     return {
@@ -234,12 +239,19 @@ def _learning_intent_governed_apply_guard(
         "blocked_reasons": list(blocked_reasons),
         "baseline_preserved_on_block": bool(blocked_reasons),
         "baseline_target_position": float(base_target_position),
+        "baseline_source": str(guard_reference_source or "target_position"),
         "candidate_target_position": (
             float(candidate_target_position) if candidate_target_position is not None else None
         ),
+        "candidate_target_position_raw": (
+            float(candidate_target_position) if candidate_target_position is not None else None
+        ),
+        "candidate_target_position_after_cap": (
+            float(candidate_target_position_after_cap) if candidate_target_position_after_cap is not None else None
+        ),
         "target_delta": float(delta_value) if delta_value is not None else None,
         "max_single_target_delta": float(max_single_target_delta),
-        "hard_guard_version": "learning_intent_successor_rules_v1",
+        "hard_guard_version": "learning_intent_successor_rules_v2_policy_reference",
         "advanced_technology_policy": "future_diagnostics_only_not_current_hard_gate",
     }
 
@@ -303,7 +315,7 @@ def _bucket_shrink_from_expected_p10(*, expected_net_return_p10: float | None, t
 def _apply_position_sizing_to_signals(
     *,
     as_of_date: str,
-    cfg: "TradingPlanGenerationConfig",
+    cfg: TradingPlanGenerationConfig,
     signals: dict[str, dict[str, Any]],
     vol_evidence: dict[str, Any] | None,
     mode_requested: str,
@@ -412,7 +424,7 @@ def _apply_position_sizing_to_signals(
             auto_res["selected_mode_by_policy"] = msel or None
             auto_res["reason"] = str(dec.get("reason_human") or dec.get("reason") or "") or None
             try:
-                ready = bool(((pol.get("diagnostics") or {}).get("ready_for_governed_enforce")))
+                ready = bool((pol.get("diagnostics") or {}).get("ready_for_governed_enforce"))
             except Exception:
                 ready = False
             diag["inputs"]["mode_policy_ready_for_governed_enforce"] = bool(ready)
@@ -504,9 +516,22 @@ def _apply_position_sizing_to_signals(
             outputs = _learning_intent_successor_outputs_from_signal(sig)
             candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
             candidate_action = str(outputs.get("local_action_intent_before_h3_team_gate_orders") or "").strip()
+            policy_original_target = _try_float(sig.get("policy_original_target_position"))
+            if policy_original_target is not None:
+                guard_reference_target = float(max(0.0, min(1.0, float(policy_original_target))))
+                guard_reference_source = "policy_original_target_position"
+            else:
+                guard_reference_target = float(max(0.0, base_tp))
+                guard_reference_source = "target_position"
+            candidate_target_after_cap = candidate_target
+            if candidate_target_after_cap is not None and 0.0 <= float(candidate_target_after_cap) <= 1.0:
+                if max_pos > 0.0:
+                    candidate_target_after_cap = float(min(float(candidate_target_after_cap), float(max_pos)))
             guard = _learning_intent_governed_apply_guard(
-                base_target_position=float(max(0.0, base_tp)),
+                base_target_position=float(guard_reference_target),
                 candidate_target_position=candidate_target,
+                candidate_target_position_after_cap=candidate_target_after_cap,
+                guard_reference_source=str(guard_reference_source),
             )
             reasons: list[str] = []
             if candidate_target is None:
@@ -518,16 +543,28 @@ def _apply_position_sizing_to_signals(
                 final_tp = float(max(0.0, base_tp))
                 reasons.extend(list(guard.get("blocked_reasons") or []))
             else:
-                final_tp = float(max(0.0, min(1.0, float(candidate_target))))
+                final_tp = float(max(0.0, min(1.0, float(candidate_target_after_cap or 0.0))))
                 reasons.append("target_from_learning_intent_successor")
+                if bool(sig.get("policy_applied")) and final_tp > float(max(0.0, base_tp)) + 1e-12:
+                    final_tp = float(max(0.0, base_tp))
+                    reasons.append("bounded_by_trading_policy_adjusted_target")
             if max_pos > 0.0 and final_tp > max_pos:
                 final_tp = float(max_pos)
                 reasons.append("cap_by_max_position_size")
 
             per_symbol_out[s] = {
                 "base_target_position": float(max(0.0, base_tp)),
+                "guard_reference_target_position": float(guard_reference_target),
+                "guard_reference_source": str(guard_reference_source),
+                "policy_adjusted_target_position": float(max(0.0, base_tp)) if bool(sig.get("policy_applied")) else None,
+                "policy_original_target_position": (
+                    float(policy_original_target) if policy_original_target is not None else None
+                ),
                 "learning_intent_successor_target_position": (
                     float(candidate_target) if candidate_target is not None else None
+                ),
+                "learning_intent_successor_target_position_after_cap": (
+                    float(candidate_target_after_cap) if candidate_target_after_cap is not None else None
                 ),
                 "learning_intent_governed_apply_guard": dict(guard),
                 "learning_intent_successor_action_intent": str(candidate_action) or None,

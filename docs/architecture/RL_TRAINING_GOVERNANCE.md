@@ -82,6 +82,10 @@
     - `window_days=730`
     - `recent_adaptation_window_days=300`
     - `current_market_window_days=120`
+  - 当前默认训练量：
+    - `stage1_timesteps=100000`
+    - `stage2_timesteps=40000`
+    - `formal_repeat_runs=2`
   - 人话：
     - 这是每周给正式 RL 冠军续训/重训的主线，不能删，也不能和诊断入口混用。
 
@@ -95,6 +99,13 @@
     - observation 升级后补强；
     - 长期未晋升后的人工加练；
     - 首轮或专项强化训练。
+  - 当前默认训练量与训练方式：
+    - `stage1_timesteps=1000000`
+    - `stage2_timesteps=400000`
+    - `formal_repeat_runs=1`
+    - 默认 `disable_incumbent_continue=true`
+    - 默认 `disable_shadow_reset=true`
+    - 如需续训 incumbent，必须显式手动打开
   - 版本纪律：
     - 若 RL 输入刚完成调整，先生成新的正式 observation 版本，再训练该版本对应的首批正式冠军；
     - 旧 observation 冠军不得继续表述成“最新版正式冠军”。
@@ -114,6 +125,11 @@
     - 给当前 incumbent 一个“定期独立挑战者”。
   - 当前窗口口径：
     - 首版推荐继续复用正式主线窗口，先确保和 incumbent 主线可比。
+  - 当前默认训练量与训练方式：
+    - `stage1_timesteps=1000000`
+    - `stage2_timesteps=400000`
+    - `formal_repeat_runs=1`
+    - 默认从零训练，不走 incumbent continue
   - 人话：
     - 这是“定期从零开始练一个挑战者”，不是直接取消冠军制度。
 

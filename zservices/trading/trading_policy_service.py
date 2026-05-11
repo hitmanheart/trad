@@ -75,6 +75,12 @@ def _default_policy_config() -> dict[str, Any]:
             {"profit_pct": 0.15, "sell_fraction": 1.0 / 3.0},
             {"profit_pct": 0.30, "sell_fraction": 0.5},
         ],
+        "idle_cash_deployment": {
+            "enabled": True,
+            "min_cash_ratio_above_target": 0.15,
+            "deployment_fraction": 0.50,
+            "max_daily_turnover_buy_cap": 0.50,
+        },
     }
 
 
@@ -549,7 +555,69 @@ def apply_trading_policy(
             if sym in forced_sell_symbols:
                 forced_sell_turn += -d
 
-    max_buy = float(params.max_daily_turnover_buy)
+    max_buy_base = float(params.max_daily_turnover_buy)
+    max_buy = float(max_buy_base)
+    cash_deployment_diag: dict[str, Any] = {
+        "status": "skipped",
+        "reason": "not_evaluated",
+        "base_max_daily_turnover_buy": float(max_buy_base),
+        "effective_max_daily_turnover_buy": float(max_buy),
+    }
+    try:
+        idle_cfg = raw_cfg.get("idle_cash_deployment") if isinstance(raw_cfg, dict) else None
+        if not isinstance(idle_cfg, dict):
+            idle_cfg = (_default_policy_config().get("idle_cash_deployment") or {})
+        enabled = bool(idle_cfg.get("enabled", True))
+        min_gap = float(min(1.0, max(0.0, _safe_float(idle_cfg.get("min_cash_ratio_above_target"), 0.15))))
+        deploy_fraction = float(min(1.0, max(0.0, _safe_float(idle_cfg.get("deployment_fraction"), 0.50))))
+        max_buy_cap = float(min(1.0, max(max_buy_base, _safe_float(idle_cfg.get("max_daily_turnover_buy_cap"), 0.50))))
+        cash = _safe_float((portfolio or {}).get("cash"), -1.0) if isinstance(portfolio, dict) else -1.0
+        total_value = _safe_float((portfolio or {}).get("total_value"), -1.0) if isinstance(portfolio, dict) else -1.0
+        if cash >= 0.0 and total_value > 0.0:
+            cash_ratio = float(min(1.0, max(0.0, cash / total_value)))
+            cash_ratio_source = "portfolio_cash_over_total_value"
+        else:
+            cash_ratio = float(max(0.0, min(1.0, 1.0 - float(sum(cur_w.values())))))
+            cash_ratio_source = "fallback_one_minus_current_gross_exposure"
+        cash_gap = float(max(0.0, cash_ratio - float(params.target_cash_ratio)))
+        exposure_room = float(max(0.0, target_exposure - float(sum(cur_w.values()))))
+        deployable_gap = float(min(cash_gap, exposure_room))
+        if not enabled:
+            cash_deployment_diag["reason"] = "disabled"
+        elif buy_turn <= max_buy_base + 1e-12:
+            cash_deployment_diag["reason"] = "base_buy_budget_sufficient"
+        elif deployable_gap <= min_gap + 1e-12:
+            cash_deployment_diag["reason"] = "cash_gap_below_threshold"
+        else:
+            max_buy = float(min(max_buy_cap, buy_turn, max_buy_base + deployable_gap * deploy_fraction))
+            cash_deployment_diag["status"] = "applied" if max_buy > max_buy_base + 1e-12 else "skipped"
+            cash_deployment_diag["reason"] = (
+                "idle_cash_deployment_applied"
+                if max_buy > max_buy_base + 1e-12
+                else "cap_or_buy_turn_prevented_increase"
+            )
+        cash_deployment_diag.update(
+            {
+                "cash_ratio": float(cash_ratio),
+                "cash_ratio_source": str(cash_ratio_source),
+                "target_cash_ratio": float(params.target_cash_ratio),
+                "cash_ratio_above_target": float(cash_gap),
+                "deployable_cash_gap": float(deployable_gap),
+                "min_cash_ratio_above_target": float(min_gap),
+                "deployment_fraction": float(deploy_fraction),
+                "max_daily_turnover_buy_cap": float(max_buy_cap),
+                "base_max_daily_turnover_buy": float(max_buy_base),
+                "effective_max_daily_turnover_buy": float(max_buy),
+            }
+        )
+    except Exception as exc:
+        max_buy = float(max_buy_base)
+        cash_deployment_diag = {
+            "status": "error",
+            "reason": f"cash_deployment_error:{exc}",
+            "base_max_daily_turnover_buy": float(max_buy_base),
+            "effective_max_daily_turnover_buy": float(max_buy),
+        }
     max_sell = float(params.max_daily_turnover_sell)
     scale_buy = float(min(1.0, max_buy / buy_turn)) if buy_turn > 1e-12 else 1.0
     regular_sell_turn = float(max(0.0, sell_turn - forced_sell_turn))
@@ -579,13 +647,19 @@ def apply_trading_policy(
             target[sym] = float(target[sym]) * k
 
     out_diag["status"] = "success"
+    out_diag["budgets"]["max_daily_turnover_buy_base"] = float(max_buy_base)
+    out_diag["budgets"]["max_daily_turnover_buy_effective"] = float(max_buy)
+    out_diag["budgets"]["idle_cash_deployment"] = dict(cash_deployment_diag)
     out_diag["effects"]["gross_exposure_before"] = float(sum(cur_w.values()))
     out_diag["effects"]["gross_exposure_after"] = float(sum(target.values()))
+    out_diag["effects"]["cash_deployment"] = dict(cash_deployment_diag)
     out_diag["effects"]["turnover_estimated"] = {
         "buy": float(min(buy_turn, max_buy)),
         "sell": float(min(regular_sell_turn, max_sell) + forced_sell_turn),
         "buy_raw": float(buy_turn),
         "sell_raw": float(sell_turn),
+        "buy_cap_base": float(max_buy_base),
+        "buy_cap_effective": float(max_buy),
         "scale_buy": float(scale_buy),
         "scale_sell_regular": float(scale_sell_regular),
         "sell_forced": float(forced_sell_turn),

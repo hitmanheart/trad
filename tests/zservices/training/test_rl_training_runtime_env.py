@@ -2350,6 +2350,75 @@ def test_seat_portfolio_env_blocks_buy_when_limit_up(monkeypatch) -> None:
     assert abs(float(env._positions.get("000001.SZ") or 0.0)) < 1e-6
 
 
+def test_seat_portfolio_env_reuses_tradability_snapshot_cache_across_reset(monkeypatch) -> None:
+    import numpy as np
+
+    import zservices.training.rl_training_runtime as mod
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+    calls: dict[str, int] = {"suspend": 0, "limit": 0}
+
+    def _load_suspend(_trade_date):
+        calls["suspend"] += 1
+        return set()
+
+    def _load_limit(_trade_date):
+        calls["limit"] += 1
+        return {}
+
+    monkeypatch.setattr(mod, "load_suspend_snapshot", _load_suspend)
+    monkeypatch.setattr(mod, "load_stk_limit_snapshot", _load_limit)
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.8},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env.step(np.asarray([2], dtype=int))
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env.step(np.asarray([2], dtype=int))
+
+    assert calls == {"suspend": 1, "limit": 1}
+
+
 def test_seat_portfolio_env_blocks_sell_when_suspended(monkeypatch) -> None:
     import numpy as np
 

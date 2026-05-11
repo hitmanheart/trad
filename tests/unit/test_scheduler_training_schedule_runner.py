@@ -274,6 +274,10 @@ def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_chall
         "4",
         "--expected-container",
         "scheduler_iofast",
+        "--stage1-timesteps",
+        "1000000",
+        "--stage2-timesteps",
+        "400000",
         "--trader-types",
         "stable,trend,opportunistic,explorer",
     ]

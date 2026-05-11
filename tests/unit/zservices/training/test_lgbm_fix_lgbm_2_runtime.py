@@ -1599,7 +1599,9 @@ def test_train_lgbm_runtime_supports_explicit_v7_sector_resonance_candidate_feat
     assert res["success"] is True
     assert build_calls[0]["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
     assert "sector_heat_resonance_score" in build_calls[0]["feature_cols"]
-    assert "sector_heat_trend_phase_code" in build_calls[0]["feature_cols"]
+    assert "sector_heat_resonance_level_code" not in build_calls[0]["feature_cols"]
+    assert "sector_heat_trend_phase_code" not in build_calls[0]["feature_cols"]
+    assert "sector_heat_level_code" not in build_calls[0]["feature_cols"]
     assert res["feature_set_version"] == "stock_selection_features_v7_sector_resonance_candidate"
     assert res["feature_contract_source"] == "candidate_v7_sector_resonance_preset"
     manifest = json.loads(Path(str(res["manifest_path"])).read_text(encoding="utf-8"))

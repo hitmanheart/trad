@@ -32,6 +32,12 @@
       "sell_fraction": 0.5
     }
   ],
+  "idle_cash_deployment": {
+    "enabled": true,
+    "min_cash_ratio_above_target": 0.15,
+    "deployment_fraction": 0.5,
+    "max_daily_turnover_buy_cap": 0.5
+  },
   "stop_loss_policy": {
     "enabled": true,
     "baseline_price": "cost_price",

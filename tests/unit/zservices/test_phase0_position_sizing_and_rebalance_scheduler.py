@@ -157,6 +157,45 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
     assert abs(float(diag["per_symbol"]["AAA"]["final_target_position"]) - 0.10) < 1e-9
 
 
+def test_position_sizer_learning_intent_guard_uses_policy_original_reference() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.1)
+    signals = {
+        "AAA": {
+            "target_position": 0.03,
+            "policy_applied": True,
+            "policy_original_target_position": 0.10,
+            "local_intended_target_position_before_position_sizing": 0.20,
+            "local_urgency_before_rebalance_scheduler": 0.8,
+            "local_action_intent_before_h3_team_gate_orders": "increase",
+            "source_traders": ["stable"],
+        },
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence={"status": "success", "annualized_volatility_by_symbol": {"AAA": 0.3}},
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+    )
+
+    row = diag["per_symbol"]["AAA"]
+    guard = row["learning_intent_governed_apply_guard"]
+    assert guard["status"] == "passed"
+    assert guard["baseline_source"] == "policy_original_target_position"
+    assert abs(float(guard["baseline_target_position"]) - 0.10) < 1e-9
+    assert abs(float(guard["candidate_target_position_raw"]) - 0.20) < 1e-9
+    assert abs(float(guard["candidate_target_position_after_cap"]) - 0.10) < 1e-9
+    assert diag["apply_mode_effective"] == "enforce"
+    assert abs(float(out["AAA"]["target_position"]) - 0.03) < 1e-9
+    assert "bounded_by_trading_policy_adjusted_target" in row["reasons"]
+
+
 def test_position_sizer_shadow_does_not_change_targets_but_emits_diagnostics() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
