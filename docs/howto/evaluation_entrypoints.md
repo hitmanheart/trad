@@ -548,6 +548,7 @@
 - 历史 `runtime_data/moe_training_history.json`、`runtime_data/stock_selection_moe_weekly_compare_last.json`、`runtime_data/stock_selection_moe_weekly_compare_history/`、`runtime_data/stock_selection_moe_shadow_history/` 只保留为旧证据归档；不得删除历史证据，也不得把这些文件重新接回 current 读板。
 - 当前正式口径：
   - 正式主线已切到 `18m LGBM ranker`
+  - 正式训练/正式 selector 的当前版本都以 `runtime_data/stock_selector_registry__global.json::current` 为准，当前已 adopt 最新 4 trader manifest
   - 不再保留 `SL vs LGBM` 自动 compare 脚本、自动调度入口或同名研究服务
 
 ## 2. 交易计划：离线评估（Offline Eval）与治理报告

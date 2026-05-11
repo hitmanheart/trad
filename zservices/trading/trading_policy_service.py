@@ -78,8 +78,44 @@ def _default_policy_config() -> dict[str, Any]:
         "idle_cash_deployment": {
             "enabled": True,
             "min_cash_ratio_above_target": 0.15,
+            "min_cash_buffer_ratio": 0.10,
             "deployment_fraction": 0.50,
             "max_daily_turnover_buy_cap": 0.50,
+            "max_daily_turnover_buy_cap_by_risk": {
+                "low": 0.50,
+                "medium": 0.50,
+                "high": 0.20,
+            },
+            "max_gross_exposure_by_risk": {
+                "low": 0.90,
+                "medium": 0.80,
+                "high": 0.50,
+            },
+            "reserve_release_extra_gross_exposure_by_risk": {
+                "low": 0.05,
+                "medium": 0.00,
+                "high": 0.00,
+            },
+            "reserve_release_min_score": 0.90,
+            "reserve_release_min_buy_signals": 3,
+            "exposure_entry_score_curve_by_risk": {
+                "low": [
+                    {"from": 0.00, "to": 0.60, "min_score": 0.00},
+                    {"from": 0.60, "to": 0.80, "min_score": 0.70},
+                    {"from": 0.80, "to": 0.90, "min_score": 0.85},
+                    {"from": 0.90, "to": 0.95, "min_score": 0.90},
+                ],
+                "medium": [
+                    {"from": 0.00, "to": 0.40, "min_score": 0.00},
+                    {"from": 0.40, "to": 0.60, "min_score": 0.75},
+                    {"from": 0.60, "to": 0.80, "min_score": 0.90},
+                ],
+                "high": [
+                    {"from": 0.00, "to": 0.25, "min_score": 0.00},
+                    {"from": 0.25, "to": 0.40, "min_score": 0.85},
+                    {"from": 0.40, "to": 0.50, "min_score": 0.95},
+                ],
+            },
         },
     }
 
@@ -515,9 +551,81 @@ def apply_trading_policy(
 
     out_diag["stop_loss"] = dict(stop_loss_diag)
 
-    # Exposure budget derived from target cash ratio.
+    idle_cfg_for_budget = raw_cfg.get("idle_cash_deployment") if isinstance(raw_cfg, dict) else None
+    if not isinstance(idle_cfg_for_budget, dict):
+        idle_cfg_for_budget = (_default_policy_config().get("idle_cash_deployment") or {})
+
+    # Exposure budget derived from target cash ratio and hard safety buffers.
     cfg_target_exposure = _safe_float(getattr(cfg, "target_gross_exposure", 1.0), 1.0)
-    target_exposure = float(min(cfg_target_exposure, max(0.0, 1.0 - float(params.target_cash_ratio))))
+    min_cash_buffer = float(
+        min(0.95, max(0.0, _safe_float(idle_cfg_for_budget.get("min_cash_buffer_ratio"), 0.10)))
+    )
+    target_cash_ratio_effective = float(max(float(params.target_cash_ratio), float(min_cash_buffer)))
+    exposure_caps_raw = (
+        idle_cfg_for_budget.get("max_gross_exposure_by_risk")
+        if isinstance(idle_cfg_for_budget.get("max_gross_exposure_by_risk"), dict)
+        else {}
+    )
+    exposure_cap_by_risk = float(
+        min(1.0, max(0.0, _safe_float((exposure_caps_raw or {}).get(params.risk_level), 1.0)))
+    )
+    reserve_release_raw = (
+        idle_cfg_for_budget.get("reserve_release_extra_gross_exposure_by_risk")
+        if isinstance(idle_cfg_for_budget.get("reserve_release_extra_gross_exposure_by_risk"), dict)
+        else {}
+    )
+    reserve_release_extra_cap = float(
+        min(1.0, max(0.0, _safe_float((reserve_release_raw or {}).get(params.risk_level), 0.0)))
+    )
+    reserve_release_min_score = float(
+        min(1.0, max(0.0, _safe_float(idle_cfg_for_budget.get("reserve_release_min_score"), 0.90)))
+    )
+    reserve_release_min_buy_signals = int(
+        max(1, _safe_int(idle_cfg_for_budget.get("reserve_release_min_buy_signals"), 3))
+    )
+    buy_signal_scores = [
+        float(scores.get(sym, 0.0))
+        for sym, desired_weight in desired.items()
+        if float(desired_weight) > float(cur_w.get(sym, 0.0)) + 1e-12
+    ]
+    qualified_buy_signals = int(sum(1 for score in buy_signal_scores if float(score) >= reserve_release_min_score))
+    best_buy_score = float(max(buy_signal_scores)) if buy_signal_scores else 0.0
+    reserve_release_extra = 0.0
+    reserve_release_diag: dict[str, Any] = {
+        "status": "skipped",
+        "reason": "not_evaluated",
+        "risk_level": str(params.risk_level),
+        "extra_gross_exposure_cap": float(reserve_release_extra_cap),
+        "extra_gross_exposure_applied": 0.0,
+        "min_score": float(reserve_release_min_score),
+        "min_buy_signals": int(reserve_release_min_buy_signals),
+        "best_buy_score": float(best_buy_score),
+        "qualified_buy_signals": int(qualified_buy_signals),
+    }
+    if reserve_release_extra_cap <= 1e-12:
+        reserve_release_diag["reason"] = "risk_level_not_allowed"
+    elif qualified_buy_signals < reserve_release_min_buy_signals:
+        reserve_release_diag["reason"] = "not_enough_high_quality_buy_signals"
+    else:
+        reserve_release_extra = float(reserve_release_extra_cap)
+        reserve_release_diag["status"] = "applied"
+        reserve_release_diag["reason"] = "high_quality_buy_signals_release_cash_buffer"
+        reserve_release_diag["extra_gross_exposure_applied"] = float(reserve_release_extra)
+
+    cash_floor_cap = float(max(0.0, 1.0 - float(target_cash_ratio_effective) + float(reserve_release_extra)))
+    risk_exposure_cap = float(min(1.0, float(exposure_cap_by_risk) + float(reserve_release_extra)))
+    target_exposure = float(
+        min(
+            cfg_target_exposure,
+            cash_floor_cap,
+            risk_exposure_cap,
+        )
+    )
+    target_cash_ratio_effective = float(max(0.0, 1.0 - float(target_exposure)))
+    out_diag["budgets"]["target_cash_ratio_effective"] = float(target_cash_ratio_effective)
+    out_diag["budgets"]["min_cash_buffer_ratio"] = float(min_cash_buffer)
+    out_diag["budgets"]["max_gross_exposure_cap_by_risk"] = float(exposure_cap_by_risk)
+    out_diag["budgets"]["reserve_release"] = dict(reserve_release_diag)
     out_diag["budgets"]["target_gross_exposure_after_policy_cash"] = float(target_exposure)
 
     def _reduce_exposure_by_score(weights: dict[str, float], *, cap: float) -> dict[str, float]:
@@ -537,7 +645,118 @@ def apply_trading_policy(
             excess -= cut
         return weights
 
+    def _parse_exposure_entry_score_bands(raw: Any, *, risk_level: str) -> list[dict[str, float]]:
+        curves = raw if isinstance(raw, dict) else {}
+        rows = curves.get(str(risk_level)) if isinstance(curves.get(str(risk_level)), list) else None
+        if rows is None:
+            rows = curves.get("medium") if isinstance(curves.get("medium"), list) else []
+        bands: list[dict[str, float]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            start = float(min(1.0, max(0.0, _safe_float(row.get("from"), 0.0))))
+            end = float(min(1.0, max(0.0, _safe_float(row.get("to"), start))))
+            min_score = float(min(1.0, max(0.0, _safe_float(row.get("min_score"), 1.0))))
+            if end <= start + 1e-12:
+                continue
+            bands.append({"from": float(start), "to": float(end), "min_score": float(min_score)})
+        bands.sort(key=lambda x: (float(x["from"]), float(x["to"])))
+        return bands
+
+    def _apply_exposure_entry_score_curve(
+        weights: dict[str, float],
+        *,
+        cap: float,
+    ) -> tuple[dict[str, float], dict[str, Any]]:
+        bands = _parse_exposure_entry_score_bands(
+            idle_cfg_for_budget.get("exposure_entry_score_curve_by_risk"),
+            risk_level=str(params.risk_level),
+        )
+        diag_curve: dict[str, Any] = {
+            "status": "skipped",
+            "reason": "missing_bands",
+            "risk_level": str(params.risk_level),
+            "bands": list(bands),
+            "base_exposure_after_sells": None,
+            "final_exposure_after_curve": None,
+            "requested_buy_delta": 0.0,
+            "applied_buy_delta": 0.0,
+            "blocked_buy_delta": 0.0,
+        }
+        if not bands:
+            return weights, diag_curve
+
+        union_symbols = set(weights.keys()) | set(cur_w.keys())
+        base: dict[str, float] = {}
+        buy_requests: list[tuple[str, float, float]] = []
+        requested_buy_delta = 0.0
+        for sym2 in sorted(union_symbols):
+            current_weight = float(cur_w.get(sym2, 0.0))
+            desired_weight = float(weights.get(sym2, 0.0))
+            if desired_weight > current_weight + 1e-12:
+                base[sym2] = float(current_weight)
+                delta = float(desired_weight - current_weight)
+                requested_buy_delta += delta
+                buy_requests.append((sym2, delta, float(scores.get(sym2, 0.0))))
+            else:
+                base[sym2] = float(max(0.0, desired_weight))
+
+        current_exposure = float(sum(float(v) for v in base.values()))
+        base_exposure = float(current_exposure)
+        applied_buy_delta = 0.0
+        blocked_buy_delta = 0.0
+
+        def _allowed_delta_for_score(*, score: float, exposure: float, requested: float) -> float:
+            allowed = 0.0
+            remaining = float(requested)
+            probe = float(exposure)
+            while remaining > 1e-12 and probe < float(cap) - 1e-12:
+                band = None
+                for item in bands:
+                    if float(item["from"]) - 1e-12 <= probe < float(item["to"]) - 1e-12:
+                        band = item
+                        break
+                if band is None:
+                    break
+                if float(score) < float(band["min_score"]) - 1e-12:
+                    break
+                room = float(min(float(band["to"]) - probe, float(cap) - probe, remaining))
+                if room <= 1e-12:
+                    break
+                allowed += room
+                probe += room
+                remaining -= room
+            return float(max(0.0, allowed))
+
+        for sym2, requested_delta, score in sorted(buy_requests, key=lambda x: (-float(x[2]), str(x[0]))):
+            allowed_delta = _allowed_delta_for_score(
+                score=float(score),
+                exposure=float(current_exposure),
+                requested=float(requested_delta),
+            )
+            if allowed_delta > 1e-12:
+                base[sym2] = float(base.get(sym2, 0.0)) + float(allowed_delta)
+                current_exposure += float(allowed_delta)
+                applied_buy_delta += float(allowed_delta)
+            blocked_buy_delta += float(max(0.0, requested_delta - allowed_delta))
+
+        out_weights = {sym2: float(w) for sym2, w in base.items()}
+        diag_curve.update(
+            {
+                "status": "applied",
+                "reason": "score_curve_applied",
+                "base_exposure_after_sells": float(base_exposure),
+                "final_exposure_after_curve": float(sum(float(v) for v in out_weights.values())),
+                "requested_buy_delta": float(requested_buy_delta),
+                "applied_buy_delta": float(applied_buy_delta),
+                "blocked_buy_delta": float(blocked_buy_delta),
+            }
+        )
+        return out_weights, diag_curve
+
     desired = _reduce_exposure_by_score(dict(desired), cap=target_exposure)
+    desired, exposure_curve_diag = _apply_exposure_entry_score_curve(dict(desired), cap=float(target_exposure))
+    out_diag["budgets"]["exposure_entry_score_curve"] = dict(exposure_curve_diag)
 
     # Turnover budgets vs current weights.
     union = set(desired.keys()) | set(cur_w.keys())
@@ -564,13 +783,21 @@ def apply_trading_policy(
         "effective_max_daily_turnover_buy": float(max_buy),
     }
     try:
-        idle_cfg = raw_cfg.get("idle_cash_deployment") if isinstance(raw_cfg, dict) else None
-        if not isinstance(idle_cfg, dict):
-            idle_cfg = (_default_policy_config().get("idle_cash_deployment") or {})
+        idle_cfg = dict(idle_cfg_for_budget)
         enabled = bool(idle_cfg.get("enabled", True))
         min_gap = float(min(1.0, max(0.0, _safe_float(idle_cfg.get("min_cash_ratio_above_target"), 0.15))))
         deploy_fraction = float(min(1.0, max(0.0, _safe_float(idle_cfg.get("deployment_fraction"), 0.50))))
-        max_buy_cap = float(min(1.0, max(max_buy_base, _safe_float(idle_cfg.get("max_daily_turnover_buy_cap"), 0.50))))
+        max_buy_cap_by_risk_raw = (
+            idle_cfg.get("max_daily_turnover_buy_cap_by_risk")
+            if isinstance(idle_cfg.get("max_daily_turnover_buy_cap_by_risk"), dict)
+            else {}
+        )
+        max_buy_cap_default = _safe_float(idle_cfg.get("max_daily_turnover_buy_cap"), 0.50)
+        max_buy_cap_raw = _safe_float(
+            (max_buy_cap_by_risk_raw or {}).get(params.risk_level),
+            max_buy_cap_default,
+        )
+        max_buy_cap = float(min(1.0, max(max_buy_base, max_buy_cap_raw)))
         cash = _safe_float((portfolio or {}).get("cash"), -1.0) if isinstance(portfolio, dict) else -1.0
         total_value = _safe_float((portfolio or {}).get("total_value"), -1.0) if isinstance(portfolio, dict) else -1.0
         if cash >= 0.0 and total_value > 0.0:
@@ -606,6 +833,8 @@ def apply_trading_policy(
                 "min_cash_ratio_above_target": float(min_gap),
                 "deployment_fraction": float(deploy_fraction),
                 "max_daily_turnover_buy_cap": float(max_buy_cap),
+                "max_daily_turnover_buy_cap_default": float(max_buy_cap_default),
+                "max_daily_turnover_buy_cap_risk_level": str(params.risk_level),
                 "base_max_daily_turnover_buy": float(max_buy_base),
                 "effective_max_daily_turnover_buy": float(max_buy),
             }

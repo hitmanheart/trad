@@ -45,10 +45,10 @@
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准。
 - 当前 trader 边界：
-  - `stable`：继承共享 feature scope，个性标签为 `label_v7_industry_neutral_stable_return_first_compounding_v1_h12`。
-  - `trend`：个性 feature scope 为 `trend_minus_legacy_noise_keep_core_v1`，标签为 `label_v7_industry_neutral_trend_retention_v2_h10`。
-  - `opportunistic`：继承共享 feature scope，个性标签为 `label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5`。
-  - `explorer`：继承共享 feature scope，个性标签为 `label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`。
+  - `stable`：共享 feature scope `shared_scope_all_traders`，个性标签为 `label_v7_industry_neutral_quality_guard_v2_h12`。
+  - `trend`：共享 feature scope `shared_scope_all_traders`，个性标签为 `label_v7_industry_neutral_trend_retention_v2_h10`。
+  - `opportunistic`：共享 feature scope `shared_scope_all_traders`，个性标签为 `label_v7_industry_neutral_asymmetric_offense_v2_h5`。
+  - `explorer`：共享 feature scope `shared_scope_all_traders`，个性标签为 `label_v7_industry_neutral_structural_repair_v1_h5`。
 - 当前读法：
   - 看“系统现在读哪版”：先看 registry。
   - 看“4 个 trader 各吃哪些因子/标签”：看 factor matrix。

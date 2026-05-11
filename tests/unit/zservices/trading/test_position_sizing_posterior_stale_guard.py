@@ -338,7 +338,7 @@ def test_position_sizing_posterior_adds_readonly_trader_regime_and_rebalance_evi
         inputs=PositionSizingPosteriorInputs(
             offline_eval_history_dir=hist.as_posix(),
             max_windows=8,
-            retention_days=30,
+            retention_days=365,
             horizons_days=[20],
             trader_types=["stable"],
             min_windows_per_trader=2,
@@ -417,7 +417,7 @@ def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
         inputs=PositionSizingPosteriorInputs(
             offline_eval_history_dir=hist.as_posix(),
             max_windows=8,
-            retention_days=30,
+            retention_days=365,
             horizons_days=[20],
             trader_types=["stable"],
             min_windows_per_trader=2,
@@ -497,7 +497,7 @@ def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_with
         inputs=PositionSizingPosteriorInputs(
             offline_eval_history_dir=hist.as_posix(),
             max_windows=8,
-            retention_days=30,
+            retention_days=365,
             horizons_days=[20],
             trader_types=["default", "stable"],
             min_windows_per_trader=2,
@@ -514,3 +514,56 @@ def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_with
     assert int(stable_n) == 2
     assert out["diagnostics"]["ready_for_governed_enforce"] is True
     assert out["diagnostics"]["traders_ready_count"] == 2
+
+
+def test_position_sizing_posterior_ready_when_any_mature_horizon_ready(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.trading.position_sizing_posterior_service import (
+        PositionSizingPosteriorInputs,
+        generate_position_sizing_posterior_report,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    hist.mkdir(parents=True, exist_ok=True)
+
+    def _entry(trader: str, horizon: int, edge: float) -> dict[str, Any]:
+        return {
+            "trader_type": trader,
+            "horizon": horizon,
+            "candidate": {"metrics": {"success": True, "total_return": 0.10 + float(edge)}},
+            "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+        }
+
+    for day in ["2026-04-01", "2026-04-02"]:
+        payload = {
+            "generated_at": f"{day}T01:00:00+00:00",
+            "window_end": day,
+            "inputs": {"evidence_mode": "replay_weekly", "plan_root": "reports/trader_plans"},
+            "results": {"stable__20": _entry("stable", 20, 0.03)},
+        }
+        (hist / f"{day}_stable_trading_plan_offline_eval.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    out = generate_position_sizing_posterior_report(
+        inputs=PositionSizingPosteriorInputs(
+            offline_eval_history_dir=hist.as_posix(),
+            max_windows=8,
+            retention_days=365,
+            horizons_days=[20, 60],
+            trader_types=["stable"],
+            min_windows_per_trader=2,
+            max_age_days=60,
+        ),
+        write=False,
+    )
+
+    diagnostics = out["diagnostics"]
+    governed_diag = out["governed"]["diagnostics"]
+    assert diagnostics["ready_for_governed_enforce"] is True
+    assert governed_diag["ready_horizons"] == [20]
+    assert "stable__60:0<2" in governed_diag["insufficient_windows"]

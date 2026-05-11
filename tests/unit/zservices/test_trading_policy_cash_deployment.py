@@ -57,3 +57,208 @@ def test_trading_policy_idle_cash_deployment_raises_buy_cap_without_exceeding_li
     assert abs(float(deployment["effective_max_daily_turnover_buy"]) - 0.5) < 1e-9
     assert abs(float(turnover["buy_cap_effective"]) - 0.5) < 1e-9
     assert 0.49 <= total_target <= 0.5000001
+
+
+def test_trading_policy_idle_cash_deployment_keeps_minimum_cash_buffer() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    signals = {
+        f"AAA{i}": {"target_position": 0.1, "policy_entry_score": 1.0}
+        for i in range(12)
+    }
+    policy_config = {
+        "schema_version": 1,
+        "policy_version": "test_policy",
+        "turnover_definition": "daily_turnover = trade_value / nav",
+        "risk_level_defaults": {
+            "low": {
+                "target_cash_ratio": 0.0,
+                "max_daily_turnover_buy": 1.0,
+                "max_daily_turnover_sell": 1.0,
+                "entry_delta_score": 0.0,
+            }
+        },
+        "idle_cash_deployment": {
+            "enabled": True,
+            "min_cash_ratio_above_target": 0.0,
+            "min_cash_buffer_ratio": 0.1,
+            "deployment_fraction": 1.0,
+            "max_daily_turnover_buy_cap": 1.0,
+            "max_gross_exposure_by_risk": {"low": 0.9},
+        },
+    }
+
+    out, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_DummyCfg(),
+        signals=signals,
+        market_env_evidence={"risk_level": "low"},
+        portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
+        shares_by_symbol={},
+        policy_config_override=policy_config,
+    )
+
+    total_target = sum(float(row.get("target_position") or 0.0) for row in out.values())
+    assert abs(float(diag["budgets"]["target_cash_ratio_effective"]) - 0.1) < 1e-9
+    assert abs(float(diag["budgets"]["target_gross_exposure_after_policy_cash"]) - 0.9) < 1e-9
+    assert 0.89 <= total_target <= 0.9000001
+
+
+def test_trading_policy_idle_cash_deployment_releases_buffer_for_high_quality_low_risk_signals() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    signals = {
+        f"AAA{i}": {"target_position": 0.1, "policy_entry_score": 0.95}
+        for i in range(12)
+    }
+    policy_config = {
+        "schema_version": 1,
+        "policy_version": "test_policy",
+        "turnover_definition": "daily_turnover = trade_value / nav",
+        "risk_level_defaults": {
+            "low": {
+                "target_cash_ratio": 0.0,
+                "max_daily_turnover_buy": 1.0,
+                "max_daily_turnover_sell": 1.0,
+                "entry_delta_score": 0.0,
+            }
+        },
+        "idle_cash_deployment": {
+            "enabled": True,
+            "min_cash_ratio_above_target": 0.0,
+            "min_cash_buffer_ratio": 0.1,
+            "deployment_fraction": 1.0,
+            "max_daily_turnover_buy_cap": 1.0,
+            "max_gross_exposure_by_risk": {"low": 0.9},
+            "reserve_release_extra_gross_exposure_by_risk": {"low": 0.05},
+            "reserve_release_min_score": 0.9,
+            "reserve_release_min_buy_signals": 3,
+        },
+    }
+
+    out, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_DummyCfg(),
+        signals=signals,
+        market_env_evidence={"risk_level": "low"},
+        portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
+        shares_by_symbol={},
+        policy_config_override=policy_config,
+    )
+
+    total_target = sum(float(row.get("target_position") or 0.0) for row in out.values())
+    reserve_release = diag["budgets"]["reserve_release"]
+    assert reserve_release["status"] == "applied"
+    assert abs(float(reserve_release["extra_gross_exposure_applied"]) - 0.05) < 1e-9
+    assert abs(float(diag["budgets"]["target_cash_ratio_effective"]) - 0.05) < 1e-9
+    assert abs(float(diag["budgets"]["target_gross_exposure_after_policy_cash"]) - 0.95) < 1e-9
+    assert 0.94 <= total_target <= 0.9500001
+
+
+def test_trading_policy_exposure_score_curve_blocks_ordinary_signals_at_high_exposure() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    signals = {
+        f"AAA{i}": {"target_position": 0.1, "policy_entry_score": 0.65}
+        for i in range(12)
+    }
+    policy_config = {
+        "schema_version": 1,
+        "policy_version": "test_policy",
+        "turnover_definition": "daily_turnover = trade_value / nav",
+        "risk_level_defaults": {
+            "low": {
+                "target_cash_ratio": 0.0,
+                "max_daily_turnover_buy": 1.0,
+                "max_daily_turnover_sell": 1.0,
+                "entry_delta_score": 0.0,
+            }
+        },
+        "idle_cash_deployment": {
+            "enabled": True,
+            "min_cash_ratio_above_target": 0.0,
+            "min_cash_buffer_ratio": 0.1,
+            "deployment_fraction": 1.0,
+            "max_daily_turnover_buy_cap": 1.0,
+            "max_gross_exposure_by_risk": {"low": 0.9},
+            "reserve_release_extra_gross_exposure_by_risk": {"low": 0.05},
+            "reserve_release_min_score": 0.9,
+            "reserve_release_min_buy_signals": 3,
+            "exposure_entry_score_curve_by_risk": {
+                "low": [
+                    {"from": 0.0, "to": 0.6, "min_score": 0.0},
+                    {"from": 0.6, "to": 0.8, "min_score": 0.7},
+                    {"from": 0.8, "to": 0.9, "min_score": 0.85},
+                    {"from": 0.9, "to": 0.95, "min_score": 0.9},
+                ]
+            },
+        },
+    }
+
+    out, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_DummyCfg(),
+        signals=signals,
+        market_env_evidence={"risk_level": "low"},
+        portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
+        shares_by_symbol={},
+        policy_config_override=policy_config,
+    )
+
+    total_target = sum(float(row.get("target_position") or 0.0) for row in out.values())
+    curve = diag["budgets"]["exposure_entry_score_curve"]
+    reserve_release = diag["budgets"]["reserve_release"]
+    assert reserve_release["status"] == "skipped"
+    assert curve["status"] == "applied"
+    assert float(curve["blocked_buy_delta"]) > 0.0
+    assert 0.59 <= total_target <= 0.6000001
+
+
+def test_trading_policy_idle_cash_deployment_downgrades_high_risk_buy_cap() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    signals = {
+        f"AAA{i}": {"target_position": 0.1, "policy_entry_score": 1.0}
+        for i in range(8)
+    }
+    policy_config = {
+        "schema_version": 1,
+        "policy_version": "test_policy",
+        "turnover_definition": "daily_turnover = trade_value / nav",
+        "risk_level_defaults": {
+            "high": {
+                "target_cash_ratio": 0.25,
+                "max_daily_turnover_buy": 0.14,
+                "max_daily_turnover_sell": 0.21,
+                "entry_delta_score": 0.07,
+            }
+        },
+        "idle_cash_deployment": {
+            "enabled": True,
+            "min_cash_ratio_above_target": 0.0,
+            "min_cash_buffer_ratio": 0.1,
+            "deployment_fraction": 1.0,
+            "max_daily_turnover_buy_cap": 0.5,
+            "max_daily_turnover_buy_cap_by_risk": {"high": 0.2},
+            "max_gross_exposure_by_risk": {"high": 0.5},
+        },
+    }
+
+    out, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_DummyCfg(),
+        signals=signals,
+        market_env_evidence={"risk_level": "high"},
+        portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
+        shares_by_symbol={},
+        policy_config_override=policy_config,
+    )
+
+    total_target = sum(float(row.get("target_position") or 0.0) for row in out.values())
+    deployment = diag["effects"]["cash_deployment"]
+    turnover = diag["effects"]["turnover_estimated"]
+    assert deployment["status"] == "applied"
+    assert abs(float(deployment["max_daily_turnover_buy_cap"]) - 0.2) < 1e-9
+    assert abs(float(turnover["buy_cap_effective"]) - 0.2) < 1e-9
+    assert abs(float(diag["budgets"]["max_gross_exposure_cap_by_risk"]) - 0.5) < 1e-9
+    assert 0.19 <= total_target <= 0.2000001

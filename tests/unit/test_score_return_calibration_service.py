@@ -414,6 +414,56 @@ def test_score_return_calibration_fail_closed_when_insufficient(tmp_path: Path, 
     assert bool(diag.get("ready_for_governed_enforce")) is False
 
 
+def test_score_return_calibration_ready_uses_mature_horizon_not_global_total(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import score_return_calibration_service as m
+
+    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
+    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
+
+    hist_dir = tmp_path / "offline_eval_history"
+    plan_root = tmp_path / "plans"
+    _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01")
+    _write_default_plan(plan_root, window_end="2026-02-01")
+
+    import config.unified_config_v2 as uc
+
+    class _BT:
+        commission = 0.0
+        slippage = 0.0
+
+    class _ShortCalendar:
+        def get_trading_dates(self, start_date: str, end_date: str):  # noqa: ANN001
+            days = pd.date_range(start=str(start_date), periods=30, freq="D")
+            return [d.strftime("%Y-%m-%d") for d in days if d.strftime("%Y-%m-%d") <= str(end_date)]
+
+    monkeypatch.setattr(uc, "get_backtest_config", lambda: _BT())
+
+    rep = m.generate_score_return_calibration_report(
+        inputs=m.ScoreReturnCalibrationInputs(
+            offline_eval_history_dir=str(hist_dir),
+            plan_root=str(plan_root),
+            trader_types=["default"],
+            horizons_days=[5, 60],
+            retention_days=365,
+            min_total_samples=2,
+            min_samples_per_bucket=1,
+            max_age_days=9999,
+        ),
+        write=False,
+        calendar=_ShortCalendar(),
+        data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    assert str(diag.get("status")) == "success"
+    assert bool(diag.get("ready_for_governed_enforce")) is True
+    assert diag.get("samples_by_horizon") == {"5": 2, "60": 0}
+    assert diag.get("ready_horizons") == [5]
+
+
 def test_score_return_calibration_excludes_policy_hold_carry_forward_without_score(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

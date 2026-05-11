@@ -116,13 +116,13 @@
     - `LGBM` 当前训练主线锚点：`design_version=stock_selection_lgbm_fix_lgbm_2_v1`、`feature_set_version=stock_selection_features_v6_sector_top3`、`label_family_version=label_v7`
     - `LGBM` 当前默认特征版本纪律：训练侧默认值必须对齐 `stock_selection_features_v6_sector_top3`；推理侧若模型 payload 缺少 `feature_set_version`，只允许“根据唯一版本标记列显式推断”，推断不出就直接阻断，不允许静默回退到 `v2`。人话：以后不能因为模型少写一个字段，就偷偷退回旧特征口径继续选股。
     - `LGBM` 当前候选特征集入口：候选特征集只能通过 `tools/run_stock_selector_quality_repair.py --retrain-feature-set-experiment <experiment_id>` 进入 paired-control；默认正式训练仍是 `stock_selection_features_v6_sector_top3`，不得把候选静默写入 selector registry、正式 latest/history、RL observation 或订单仓位。
-    - `LGBM` 当前正式训练 profile：以 `runtime_data/stock_selector_registry__global.json::current.metadata.training_profile_id` 为准；当前为 `stock_selection_lgbm_fix_lgbm_2_v1__tw18_vw4_te4__tdon_84_0.35_2.00__mswon_market_state_soft_v1__stable:shared_scope_all_traders__trend:fx_gap_up_freq_20d_long_upper_shadow_freq_20d_long_lower_shadow_freq_20d_turnover_spike_freq_20d_return_skew_20d__opportunistic:shared_scope_all_traders__explorer:shared_scope_all_traders`。人话：当前正式训练参数不再只是旧短名，而是同时绑定时间窗口、时间衰减、市场状态软加权和 per-trader feature scope。
+    - `LGBM` 当前正式训练 profile：以 `runtime_data/stock_selector_registry__global.json::current.metadata.training_profile_id` 为准；当前正式训练参数绑定时间窗口、时间衰减、市场状态软加权和 4 trader 统一输入口径。人话：现在正式训练不是只看一个短名，而是看 registry 里记录的整套正式配置。
     - `LGBM` 当前共享备料正式纪律：`paired_control shared_dataset_build` 若实际处理交易日数明显少于窗口应有交易日数，或少到不足以支撑 `61` 日特征预热 + 对应 trader 未来观察窗，则必须直接失败并标明原因；禁止把这种半成品 cache 当正式训练输入继续写盘或继续产出“像是本轮结果”的验收摘要。人话：以后如果训练原料没准备完整，要立刻停下来说明白，不能一边吃坏料一边给人看假成绩单。
     - `LGBM` 当前因子晋级纪律：因子实验按 4 个 trader 分别判断；对全部 trader 有益则纳入共享因子，对 `1~3` 个 trader 有益则纳入对应 trader 个性因子并允许小步写入正式 selector registry；`profitability_gate=fail` 只保留为整体股票池健康提示，不再一票否决已验证的 per-trader 个性因子。独立机器矩阵为 `runtime_data/stock_selector_factor_matrix.json`，可用 `tools/run_stock_selector_quality_repair.py --rebuild-factor-matrix-from-history` 从历史实验回填，固定说明见 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。
     - `LGBM` 当前 paired control 复跑纪律（2026-04-23 补强）：若 baseline 已固定、只允许重跑 candidate，则必须把 candidate 的最大交易日锁回 baseline 同窗口；统一入口为 `tools/run_stock_selector_quality_repair.py --retrain-max-date-yyyymmdd <YYYYMMDD>`。人话：这样才能保证“还是同一批考题”，否则今天多出一天数据，就会把 candidate 和旧 baseline 变成不公平比较。
     - `LGBM` 当前 selector 修题评价纪律（2026-04-21 收口）：不再要求“每轮都把某个分数继续抬高”。正式口径改为三阶段：先修复弱点，再看稳定增强，最后允许进入维护/平台期；统一通过标准是“修复当前主要弱点 + 超过噪音 + 独立确认仍成立 + 没有带来新伤害”。人话：不是一直刷分，而是修到够用、修到稳定、到了平台期就先停。
     - `promotion_evidence.profitability_gate` 当前正式语义（2026-04-23 收口）：README 只保留醒目入口，权威契约集中在 `docs/architecture/PROJECT_CONTRACTS.md` 的“晋升证据 / profitability_gate 当前正式语义”。核心口径：`status=fail` 只代表整体赚钱健康信号偏弱，必须继续看 `advisory_level / release_mode_guidance / attribution_status`；`profitability_gate` 不再单独写入 `blockers / capital_action_blockers`，也不再单独决定正式资金行为是否允许。人话：赚钱门禁是仪表盘和刹车提醒，不是发布法官；硬挡只能来自数据、风控、执行、回滚、人工确认等更底层安全门。
-    - `LGBM` 当前正式 selector 状态：正式读法以 `runtime_data/stock_selector_registry__global.json` 和 `runtime_data/stock_selector_factor_matrix.json.current_production` 为准；工程表达必须按“共享底座 + trader 个性覆盖”理解，当前保留 `trend` 个性 feature scope，并保留 `stable / opportunistic / explorer` 各自已验证的个性标签版本。人话：不是四套乱模型，而是一套正式底座上给不同交易员挂各自验证过的题目。
+    - `LGBM` 当前正式 selector 状态：正式读法以 `runtime_data/stock_selector_registry__global.json` 和 `runtime_data/stock_selector_factor_matrix.json.current_production` 为准；工程表达必须按“共享底座 + trader 个性标签覆盖”理解，当前 4 个 trader 都使用 `shared_scope_all_traders`，个性差异主要体现在标签版本。人话：不是四套乱模型，而是一套正式底座上给不同交易员挂各自验证过的题目。
     - `LGBM` 当前上游修题入口：README 只保留当前正式口径和入口；所有 trader 选股实验历史、证伪路线、已 adopt 路线和不得重复测试规则统一记录在 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`，机器可读矩阵为 `runtime_data/stock_selector_factor_matrix.json`。
     - `LGBM` 当前运行时正式 selector 仍以 `runtime_data/stock_selector_registry__global.json` 为准；自 `2026-03-27` 起，周度正式训练成功后应自动把新 manifest 写入 registry，并在 `runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照。人话：以后不再靠人手工切正式版本，但 UI 仍会提醒你“这周已经换了哪版模型”。
     - `LGBM` 当前 `style_fit shadow` 追踪纪律：正式 selector manifest / registry metadata 必须继续带 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_status`，registry 还要补 `style_fit_shadow_refreshed_at`；当前正式读板已绑定到 `supervised` 监督式 shadow，最新标签版本为 `style_fit_shadow_label_trader_aligned_v1`。从 `2026-04-19` 下午起，监督式 artifact 还必须显式带 `sample_weight_policy_by_trader / sample_weight_summary_by_trader`；其中 `explorer` 默认权重策略为 `explorer_repair_focus_v1`，用于把“修复型样本”权重提上来、把“纯强票/过热追涨/过于平滑的稳健大票”权重压下去。人话：现在正式选股版本和可读风格影子证据已经绑死，而且机会型/修复探索型不再被同一张普通涨跌考卷训练；修复探索型还会更重点学习真正像“错杀后修复”的历史样本。
@@ -194,7 +194,10 @@
 - 核心链路：本地数据（SSOT）→ 选股快照（SSOT）→ 交易计划落盘（SSOT）→ 离线评估/对照报告（SSOT）→ 晋升证据（SSOT）→ 人工审核确认（ack：强流程闸门；对 paper 可触发写入 paper_active，但不触发生产自动切换）
 - 交易计划赚钱语义基线（发布级，确定性）
   - default/team plan 会在 signals 的基础上应用 TradingPolicy（现金比例/最大换手/入场阈值/止盈分批卖/止损分级减仓等），并把证据与参数快照写入 diagnostics.trading_policy（facts-only，可回放、可审计）。
-  - 2026-05-11 起，TradingPolicy 在空闲现金显著高于目标留现且存在合格买入信号时，会按 `idle_cash_deployment` 有界提高当日买入上限；人话：空仓时不要长期只买一点点，但仍受单票上限、风险权限、一手可执行性和目标现金比例约束。
+  - 2026-05-11 起，TradingPolicy 在空闲现金显著高于目标留现且存在合格买入信号时，会按 `idle_cash_deployment` 有界提高当日买入上限；人话：空仓时不要长期只买一点点，但仍受单票上限、风险权限、一手可执行性、现金缓冲和目标现金比例约束。
+  - 2026-05-11 起，`idle_cash_deployment` 同时承担防满仓安全线：`min_cash_buffer_ratio` 给所有风险档保留最低现金，`max_gross_exposure_by_risk` 给 low/medium/high 设置总仓位上限，`max_daily_turnover_buy_cap_by_risk.high` 限制高风险日的扩仓速度；人话：牛市可以加仓，但不能因为连续买入把账户自然推到接近满仓；熊市或高风险状态下即使有信号，也只能慢慢买。
+  - 2026-05-11 起，`reserve_release_extra_gross_exposure_by_risk` 允许在低风险且买入信号质量很高时释放一小段现金缓冲；默认只对 `low` 风险档开放 `5%` 额外总仓位，且要求至少 `3` 个买入候选、最高 `policy_entry_score >= 0.90`。人话：最后 10% 现金不是永远不动，但只有机会质量足够高时才动，而且不是直接满仓。
+  - 2026-05-11 起，`exposure_entry_score_curve_by_risk` 对买入做“仓位越高、门槛越高”的阶梯控制；人话：不是 90% 以前都随便买，而是低仓位可正常部署，中高仓位必须由更高分信号推动，高风险市场更早收紧。
   - 换手率口径（统一）：单日换手率 = 当日成交额 / 组合净值；买入更严格、卖出稍宽松。
 - 数据更新（daily_workflow.data_collection）语义（发布级，确定性）
   - 交易日：默认只拉“今天”；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
@@ -214,6 +217,7 @@
   - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）
   - 组合层证据（facts-only，便于“为什么敢加仓/为什么要收缩仓位”）
     - Score→Return 校准（把分数对齐到扣费后期望收益 + 不确定性）：`runtime_data/score_return_calibration_last.json`
+      - Horizon 成熟口径：Bayes/Kelly 只消费已经走完、样本达标、未过期的历史 horizon；`60d` 未成熟不得硬阻断 `5d/20d` 的 shadow/paper 验证，禁止偷看未来。
       - 一次性生成（容器内）：`docker compose exec -T app sh -lc "python tools/calibrate_score_return_once.py --max-windows 52 --retention-days 400"`
         - 若 app 未启动：`docker compose run --rm -T app sh -lc "python tools/calibrate_score_return_once.py --max-windows 52 --retention-days 400"`
     - PositionSizing 后验（把各 trader_type 的“超额收益/胜率”汇总成后验，供 bayes_kelly 缩放用）：`runtime_data/position_sizing_posterior_last.json`
@@ -223,7 +227,7 @@
   - 门禁对照（facts-only）：`zservices/trading/trade_gate_offline_compare_service.py`
   - 选股正式主链（facts-only）
     - 当前正式主线：`18m LGBM ranker`
-    - 当前正式训练 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准；当前为 `runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_014752.json`
+    - 当前正式训练 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准；当前由 registry 指向最新已 adopt 的 4 trader manifest。
     - 当前正式绑定注册表：`runtime_data/stock_selector_registry__global.json`
     - 正式切换工具：`tools/adopt_stock_selector_lgbm_candidate.py`
     - 人话：以后默认只围绕正式 `LGBM` 主链工作，不再保留 `SL vs LGBM` 自动 compare 主链，也不再把 `24m` 当作正式默认方案。

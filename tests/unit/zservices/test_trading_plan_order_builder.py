@@ -158,6 +158,90 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     assert sized_planned_shares > baseline_planned_shares > float(current_shares_by_symbol["000001.SZ"])
 
 
+def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    cfg = m.TradingPlanGenerationConfig(
+        total_value_default=100_000.0,
+        max_position_size=0.4,
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    signals = {
+        "000001.SZ": {
+            "target_position": 0.20,
+            "policy_entry_score": 0.9,
+            "confidence": 0.9,
+            "trader_weights": {"trend": 1.0},
+            "owner_trader": "trend",
+            "seat_id": "trend",
+        }
+    }
+    policy = {
+        "status": "ok",
+        "inputs": {"max_age_days": 21},
+        "evidence": {"window_end_max": "2026-03-02"},
+        "diagnostics": {"ready_for_governed_enforce": True},
+        "decision": {"mode_selected": "bayes_kelly", "reason": "manual_authorized_small_scope"},
+    }
+    calibration = {
+        "inputs": {"bucket_edges": [0.0, 1.0], "window_end_latest": "2026-03-02", "max_age_days": 21},
+        "results": {
+            "default": {
+                "20": {
+                    "buckets": [
+                        {
+                            "bucket_id": "[0.00,1.00]",
+                            "n_samples": 999,
+                            "expected_net_return_mean": 0.05,
+                            "expected_net_return_p10": 0.03,
+                            "expected_net_return_p90": 0.20,
+                        }
+                    ]
+                },
+                "60": {"buckets": []},
+            }
+        },
+        "diagnostics": {
+            "status": "success",
+            "reason": "ok",
+            "ready_for_governed_enforce": True,
+            "ready_horizons": [20],
+        },
+    }
+    posterior = {
+        "inputs": {"max_age_days": 21},
+        "governed": {
+            "window_end_latest": "2026-03-02",
+            "posteriors": {"trend": {"20": {"edge": {"lcb": 0.06}}}},
+            "diagnostics": {"ready_horizons": [20]},
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+
+    sized_signals, sizing_diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence={"status": "success", "annualized_volatility_by_symbol": {"000001.SZ": 0.3}},
+        mode_requested="auto",
+        apply_mode_requested="enforce",
+        calibration_evidence=calibration,
+        posterior_evidence=posterior,
+        mode_policy_evidence=policy,
+    )
+
+    assert sizing_diag["mode_effective"] == "bayes_kelly"
+    assert sizing_diag["bayes_gate"]["selected_horizon_days"] == 20
+    edge = sizing_diag["per_symbol"]["000001.SZ"]["bayes_edge"]
+    assert edge["horizon_days"] == 20
+    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.21) < 1e-9
+
+
 def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 

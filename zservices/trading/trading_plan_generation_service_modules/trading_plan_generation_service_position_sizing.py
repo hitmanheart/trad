@@ -28,9 +28,8 @@ MODE_POLICY_LAST = Path("runtime_data") / "position_sizing_mode_policy_last.json
 
 # 与校准层一致的默认下限（便于解释），并避免“样本太少时乱缩放”
 MIN_BUCKET_SAMPLES_FALLBACK = 20
-# fix-RL-1：仓位缩放的证据口径尽量与“收益验收口径”一致。
-# 现阶段 offline compare / 周评审主要看 60 交易日（扣费后）表现，因此默认使用 60 日后验做 shrink。
 DEFAULT_EDGE_HORIZON_DAYS = 60
+EDGE_HORIZON_PREFERENCE = (20, 5, 60)
 DEFAULT_TARGET_EDGE = 0.02  # 人话：把“保守超额收益>=2%/60日”当作不缩放的参考线（可后续用数据再校准）
 LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA = 0.05
 
@@ -312,6 +311,29 @@ def _bucket_shrink_from_expected_p10(*, expected_net_return_p10: float | None, t
     return 1.0
 
 
+def _select_bayes_edge_horizon(*, calibration: dict[str, Any], posterior: dict[str, Any]) -> int:
+    cal_diag = calibration.get("diagnostics") if isinstance(calibration.get("diagnostics"), dict) else {}
+    post_gov = posterior.get("governed") if isinstance(posterior.get("governed"), dict) else {}
+    post_diag = post_gov.get("diagnostics") if isinstance(post_gov.get("diagnostics"), dict) else {}
+    cal_ready = {
+        int(x)
+        for x in (cal_diag.get("ready_horizons") or [])
+        if str(x).strip().lstrip("-").isdigit()
+    }
+    post_ready = {
+        int(x)
+        for x in (post_diag.get("ready_horizons") or [])
+        if str(x).strip().lstrip("-").isdigit()
+    }
+    common = set(cal_ready).intersection(post_ready)
+    for horizon in EDGE_HORIZON_PREFERENCE:
+        if int(horizon) in common:
+            return int(horizon)
+    if common:
+        return int(sorted(common)[0])
+    return int(DEFAULT_EDGE_HORIZON_DAYS)
+
+
 def _apply_position_sizing_to_signals(
     *,
     as_of_date: str,
@@ -380,12 +402,14 @@ def _apply_position_sizing_to_signals(
             "status": "not_applicable",
             "selected_mode": None,
             "reason": None,
+            "selected_horizon_days": None,
             "calibration": {
                 "status": None,
                 "reason": None,
                 "ready_for_governed_enforce": None,
                 "n_samples_total": None,
                 "samples_by_horizon": None,
+                "ready_horizons": None,
                 "skipped": None,
             },
             "posterior": {
@@ -393,6 +417,7 @@ def _apply_position_sizing_to_signals(
                 "reason": None,
                 "ready_for_governed_enforce": None,
                 "window_end_latest": None,
+                "ready_horizons": None,
             },
         },
     }
@@ -716,9 +741,13 @@ def _apply_position_sizing_to_signals(
         cal_gate["samples_by_horizon"] = (
             dict(calib_diag.get("samples_by_horizon")) if isinstance(calib_diag.get("samples_by_horizon"), dict) else None
         )
+        cal_gate["ready_horizons"] = list(calib_diag.get("ready_horizons") or [])
         cal_gate["skipped"] = dict(calib_diag.get("skipped")) if isinstance(calib_diag.get("skipped"), dict) else None
         post_gate["status"] = str(post_diag.get("status") or "missing")
         post_gate["reason"] = str(post_diag.get("reason") or "") or None
+        post_gate["ready_horizons"] = list(
+            ((post or {}).get("governed") or {}).get("diagnostics", {}).get("ready_horizons") or []
+        )
         try:
             post_gate["window_end_latest"] = str(((post or {}).get("governed") or {}).get("window_end_latest") or "") or None
         except Exception:
@@ -844,7 +873,13 @@ def _apply_position_sizing_to_signals(
     any_capped = False
     any_shrunk = False
 
-    # Calibration lookup (default trader_type; horizon=DEFAULT_EDGE_HORIZON_DAYS).
+    edge_horizon_days = int(DEFAULT_EDGE_HORIZON_DAYS)
+    if mode_req == "bayes_kelly" and bayes_ready and isinstance(calib, dict) and isinstance(post, dict):
+        edge_horizon_days = _select_bayes_edge_horizon(calibration=calib, posterior=post)
+        bayes_gate = diag.get("bayes_gate") if isinstance(diag.get("bayes_gate"), dict) else {}
+        bayes_gate["selected_horizon_days"] = int(edge_horizon_days)
+
+    # Calibration lookup (default trader_type; selected mature horizon).
     calib_edges: list[float] = []
     calib_buckets_by_id: dict[str, dict[str, Any]] = {}
     if mode_req == "bayes_kelly" and bayes_ready and isinstance(calib, dict):
@@ -854,7 +889,7 @@ def _apply_position_sizing_to_signals(
             calib_edges = []
         try:
             d = (calib.get("results") or {}).get("default") if isinstance((calib.get("results") or {}).get("default"), dict) else {}
-            h = d.get(str(DEFAULT_EDGE_HORIZON_DAYS)) if isinstance(d.get(str(DEFAULT_EDGE_HORIZON_DAYS)), dict) else {}
+            h = d.get(str(edge_horizon_days)) if isinstance(d.get(str(edge_horizon_days)), dict) else {}
             bb = h.get("buckets") if isinstance(h.get("buckets"), list) else []
             for b in bb:
                 if not isinstance(b, dict):
@@ -865,7 +900,7 @@ def _apply_position_sizing_to_signals(
         except Exception:
             calib_buckets_by_id = {}
 
-    # Posterior lookup (governed posteriors; horizon=DEFAULT_EDGE_HORIZON_DAYS).
+    # Posterior lookup (governed posteriors; selected mature horizon).
     post_by_trader: dict[str, dict[str, Any]] = {}
     if mode_req == "bayes_kelly" and bayes_ready and isinstance(post, dict):
         try:
@@ -874,7 +909,7 @@ def _apply_position_sizing_to_signals(
             for t, t_out in posteriors.items():
                 if not isinstance(t_out, dict):
                     continue
-                h_out = t_out.get(str(DEFAULT_EDGE_HORIZON_DAYS)) if isinstance(t_out.get(str(DEFAULT_EDGE_HORIZON_DAYS)), dict) else {}
+                h_out = t_out.get(str(edge_horizon_days)) if isinstance(t_out.get(str(edge_horizon_days)), dict) else {}
                 edge = h_out.get("edge") if isinstance(h_out.get("edge"), dict) else {}
                 if edge:
                     post_by_trader[str(t)] = dict(edge)
@@ -926,7 +961,7 @@ def _apply_position_sizing_to_signals(
                     b = calib_buckets_by_id.get(str(bid))
                     n_b = int((b or {}).get("n_samples") or 0) if isinstance(b, dict) else 0
                     bayes_edge = {
-                        "horizon_days": int(DEFAULT_EDGE_HORIZON_DAYS),
+                        "horizon_days": int(edge_horizon_days),
                         "score": float(_clamp01(float(score))),
                         "score_source": str(score_src),
                         "score_source_strength_contract_status": str(strength_contract.get("status") or ""),

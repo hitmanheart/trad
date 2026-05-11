@@ -266,6 +266,20 @@ def _bucket_id(lo: float, hi: float, *, is_last: bool) -> str:
     return f"[{lo:.2f},{hi:.2f})"
 
 
+def _ready_horizons_from_samples(*, samples_by_horizon: dict[str, int], min_total_samples: int) -> list[int]:
+    ready: list[int] = []
+    threshold = int(max(1, min_total_samples))
+    for k, v in sorted((samples_by_horizon or {}).items(), key=lambda item: int(item[0])):
+        try:
+            horizon = int(k)
+            n = int(v or 0)
+        except Exception:
+            continue
+        if n >= threshold:
+            ready.append(int(horizon))
+    return ready
+
+
 def _summarize_bucket(values: list[float]) -> dict[str, Any]:
     if not values:
         return {"n_samples": 0}
@@ -825,28 +839,38 @@ def generate_score_return_calibration_report(
                         bad += 1
         return int(bad)
 
-    def _compute_ready(*, total_samples: int, age_days: int | None, results: dict[str, Any]) -> tuple[bool, str]:
-        if int(total_samples) < int(inp.min_total_samples):
-            return False, "too_few_total_samples"
+    def _compute_ready(
+        *,
+        samples_by_horizon: dict[str, int],
+        age_days: int | None,
+        results: dict[str, Any],
+    ) -> tuple[bool, str, list[int]]:
+        ready_horizons = _ready_horizons_from_samples(
+            samples_by_horizon=dict(samples_by_horizon),
+            min_total_samples=int(inp.min_total_samples),
+        )
+        if not ready_horizons:
+            return False, "too_few_total_samples", []
         if age_days is not None and int(age_days) > int(inp.max_age_days):
-            return False, "stale_by_window_end_age"
+            return False, "stale_by_window_end_age", list(ready_horizons)
         # Important: bucket insufficiency is WARN-ONLY.
         # Rationale (贴近赚钱): consumer modules (exit_policy / gates) already do per-bucket min-sample checks and will default to keep/shadow.
         # Blocking readiness here would often deadlock when score distribution does not populate all buckets.
         _ = results
-        return True, "ok"
+        return True, "ok", list(ready_horizons)
 
-    governed_ready, governed_reason = _compute_ready(
-        total_samples=int(total_samples_governed),
+    governed_ready, governed_reason, governed_ready_horizons = _compute_ready(
+        samples_by_horizon=dict(sbh_governed),
         age_days=age_days,
         results=dict(results_governed),
     )
     if not window_ends_governed:
         governed_ready = False
         governed_reason = "no_real_weekly_windows"
+        governed_ready_horizons = []
 
-    paper_ready, paper_reason = _compute_ready(
-        total_samples=int(total_samples_paper),
+    paper_ready, paper_reason, paper_ready_horizons = _compute_ready(
+        samples_by_horizon=dict(sbh_paper),
         age_days=paper_age_days,
         results=dict(results_paper),
     )
@@ -864,11 +888,13 @@ def generate_score_return_calibration_report(
     out["diagnostics"]["status"] = "success" if governed_ready else "insufficient_calibration_data"
     out["diagnostics"]["reason"] = str(governed_reason)
     out["diagnostics"]["ready_for_governed_enforce"] = bool(governed_ready)
+    out["diagnostics"]["ready_horizons"] = [int(x) for x in governed_ready_horizons]
 
     # Added fields (safe extension): explicitly surface paper readiness so dev/verify can still proceed.
     out["diagnostics"]["paper_status"] = "success" if paper_ready else "insufficient_calibration_data"
     out["diagnostics"]["paper_reason"] = str(paper_reason)
     out["diagnostics"]["ready_for_paper_enforce"] = bool(paper_ready)
+    out["diagnostics"]["paper_ready_horizons"] = [int(x) for x in paper_ready_horizons]
 
     if write:
         write_score_return_calibration_ssot(payload=out)

@@ -732,6 +732,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - `diagnostics.position_sizing`：仓位决策层，负责最终每只票仓位的可解释、可回放、可审计诊断。
               - 约束：必须 fail-closed（证据不足/SSOT 缺失 → 稳定回落到 `kelly_cap_only` 并写明原因；禁止 silent fallback）。
               - 允许：`bayes_kelly` 在“证据很强”时做 **受控的小幅放大**（例如 `posterior_scale` 最多 1.05）或缩小（例如桶/后验触发 shrink），但必须显式落盘 `posterior_scale` 与 `reason`。
+              - Horizon 成熟口径（2026-05-11 起强约束）：`bayes_kelly` 只能消费已成熟、样本达标且未过期的 horizon；`60d` 证据缺失或未来收益未成熟不得阻断 `5d/20d` 的已成熟证据进入 shadow/paper 验证。若没有任何可用 horizon，必须 fail-closed 回落 `kelly_cap_only`。人话：不能偷看未来，但也不能因为 60 天结果今天还没有，就永远不让 5/20 天历史证据参与仓位缩放。
               - 上限：总仓位仍受 `kelly_cap` 上限约束，禁止无限加仓。
               - schema：必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, per_symbol}`（可扩展但不得改变既有字段含义）。
               - 自 `2026-04-05` 起，若 `mode_requested=auto` 或 `mode_requested=bayes_kelly`，建议继续稳定补充两组 facts-only 透明化摘要：
@@ -765,6 +766,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
           - `inputs`: market_env 摘要 + 账户快照摘要（cash/total_value/positions_count）+ signals 摘要
           - `budgets`: `target_cash_ratio`, `max_daily_turnover_buy`, `max_daily_turnover_sell`（可选 `max_daily_turnover_total`）
             - 现金闲置部署（2026-05-11 起）：TradingPolicy 允许在 `idle_cash_deployment.enabled=true`、账户现金显著高于目标留现且存在通过入场阈值的买入信号时，把有效买入上限从基础 `max_daily_turnover_buy` 有界抬高到 `max_daily_turnover_buy_cap` 以内；必须在 `diagnostics.trading_policy.budgets/effects.cash_deployment` 落盘基础上限、有效上限、现金占比、目标现金占比、触发原因。人话：空仓且有合格机会时，不应因为低换手规则长期只买一点点；但仍不能越过风险预算和单票上限。
+            - 防满仓安全线（2026-05-11 起）：`idle_cash_deployment.min_cash_buffer_ratio` 是最低留现金比例，`idle_cash_deployment.max_gross_exposure_by_risk` 是 low/medium/high 风险档总仓位上限，`idle_cash_deployment.max_daily_turnover_buy_cap_by_risk` 是分风险档的当日买入上限；必须在 `diagnostics.trading_policy.budgets` 落盘 `target_cash_ratio_effective / min_cash_buffer_ratio / max_gross_exposure_cap_by_risk / target_gross_exposure_after_policy_cash`，在 `budgets/effects.cash_deployment` 落盘分风险档有效买入 cap。人话：现金闲置时允许加仓，但不能连续自然推到满仓；高风险状态下即使有买入信号，也要降速扩仓。
+            - 现金缓冲动态释放（2026-05-11 起）：`idle_cash_deployment.reserve_release_extra_gross_exposure_by_risk` 只允许在风险档允许、买入候选数量达到 `reserve_release_min_buy_signals`、最高 `policy_entry_score` 达到 `reserve_release_min_score` 时，把常规总仓位上限小幅上移；必须在 `diagnostics.trading_policy.budgets.reserve_release` 落盘 `status/reason/extra_gross_exposure_applied/best_buy_score/qualified_buy_signals`。人话：最后一段现金可以用，但必须由高质量机会触发，不能无条件把账户推满。
+            - 高仓位买入门槛曲线（2026-05-11 起）：`idle_cash_deployment.exposure_entry_score_curve_by_risk` 按风险档定义 `{from,to,min_score}` 阶梯；TradingPolicy 必须先把卖出/减仓后的基础仓位算清，再按 `policy_entry_score` 从高到低分配新增买入，只有分数达到当前仓位阶梯的 `min_score` 才允许继续向上买；必须在 `diagnostics.trading_policy.budgets.exposure_entry_score_curve` 落盘 `status/risk_level/bands/applied_buy_delta/blocked_buy_delta/base_exposure_after_sells/final_exposure_after_curve`。人话：越接近高仓位，越不能靠普通信号继续买；但特别强的信号仍允许把仓位推高。
           - `thresholds`: `entry_delta_score`, `take_profit_ladder`（规则版止盈分批卖）
           - `signals[*].policy_entry_score`（强约束，口径防脑裂）：
             - TradingPolicy 的入场阈值比较必须优先使用 `policy_entry_score`（可比较、稳定标尺；通常在 `[0,1]`）。
@@ -2491,6 +2495,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - `diagnostics.ready_for_governed_enforce`：是否允许生产级 governed/enforce（要求样本充分 + 不过期 + **仅基于 governed-safe 子集** 计算；不因存在 backfill 证据而误判可用/不可用）
             - governed-safe 定义：`real_weekly` + `replay_weekly`（严格历史重放，连续周、不可挑窗口）
           - `diagnostics.ready_for_paper_enforce`：是否允许 paper/研发对照（仅要求样本充分 + 不过期；不要求 real_weekly）
+          - `diagnostics.ready_horizons` / `diagnostics.samples_by_horizon`：必须显式标出哪些 horizon 的历史样本已成熟且达到当前样本门槛；全局 ready 可由任一成熟 horizon 达标触发，`60d` 未成熟只允许作为诊断原因，不得硬阻断 `5d/20d`。人话：今天做仓位决策只能用已经发生完的历史收益，不等于要求今天知道未来 60 天。
   - PositionSizing 后验报告：`runtime_data/position_sizing_posterior_last.json`（+ history，facts-only：基于 `trading_plan_offline_eval_history` 把“各 trader_type 的超额收益/胜率”汇总成后验；供 `position_sizing(bayes_kelly)` 消费；不自动修改生产配置）。
     - schema 摘要（v1，字段语义一旦发布不得改写；只允许新增字段）
       - 必含元信息：`schema_version`、`generated_at`、`inputs.*`、`governed.window_end_latest`、`governed.window_ends_used`、`inputs.evidence_mode_overall`
@@ -2504,6 +2509,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - `runtime_data/held_action_replay_sandboxes/**`、`runtime_data/test/**` 等研究 / smoke / 沙盒 plan root 只能进入诊断与研究附录，不得进入正式 latest 的 governed readiness、posterior 样本或 promotion gate。
         - 人话：可以用沙盒 replay 证明“链路能补样本”，但不能把沙盒计划的收益当成正式主链赚钱证据。
       - 过期/样本不足策略：`max_age_days` + `min_windows_per_trader`；必须 fail-closed（ready=false），并要求消费者走降级路径（例如回落到 `kelly_cap_only`）
+        - Horizon 成熟口径：`ready_for_governed_enforce` 不再要求所有 `trader_type × horizon` 同时达标；只要存在至少一个 trader 在至少一个已成熟 horizon 上达到 `min_windows_per_trader`，即可作为可用后验证据。未达标 horizon 必须继续写入 `insufficient_windows` / `ready_horizons` 诊断，不得静默忽略。
       - 顶层 `diagnostics` 至少继续稳定输出：`status / reason / ready_for_governed_enforce / ready_for_paper_enforce / windows_used / traders_ready_count / min_windows_per_trader`
         - 人话：正式消费者不只要知道“posterior 没准备好”，还要一眼看到“当前到底积累了多少窗口、已经有几个 trader 达标、离门槛还差多少”。
       - 结果字段族：`posteriors[trader_type][horizon].{edge,p_win}`，其中 `edge` 至少含 `mean_shrunk / se / lcb`，`p_win` 至少含 `alpha / beta / mean`

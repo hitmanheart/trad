@@ -511,14 +511,19 @@ def generate_position_sizing_posterior_report(
                     "p_win": compute_win_posterior(wins=int(wins), losses=int(losses), cfg=inputs.bayes_cfg),
                 }
 
-        # Readiness: per-trader-per-horizon must have enough windows.
+        # Readiness: at least one trader/horizon must have enough mature windows.
+        # Insufficient trader/horizon pairs remain diagnostics, but a missing 60d horizon must not block
+        # mature 5d/20d evidence from shadow/paper validation.
         min_n = int(max(1, inputs.min_windows_per_trader))
         missing: list[str] = []
+        ready_pairs: list[str] = []
         for t in trader_types:
             for h in horizons:
                 n = int((((posteriors.get(str(t)) or {}).get(str(h)) or {}).get("edge") or {}).get("n") or 0)
                 if n < min_n:
                     missing.append(f"{t}__{h}:{n}<{min_n}")
+                else:
+                    ready_pairs.append(f"{t}__{h}:{n}")
 
         ready = True
         reason = "ok"
@@ -528,7 +533,7 @@ def generate_position_sizing_posterior_report(
         elif age_days is not None and int(age_days) > int(inputs.max_age_days):
             ready = False
             reason = "stale_by_window_end_age"
-        elif missing:
+        elif not ready_pairs:
             ready = False
             reason = "too_few_windows_per_trader"
 
@@ -557,6 +562,14 @@ def generate_position_sizing_posterior_report(
                 "ready": bool(ready),
                 "reason": str(reason),
                 "insufficient_windows": list(missing)[:200],
+                "ready_windows": list(ready_pairs)[:200],
+                "ready_horizons": sorted(
+                    {
+                        int(str(item).split("__", 1)[1].split(":", 1)[0])
+                        for item in ready_pairs
+                        if "__" in str(item)
+                    }
+                ),
             },
         }
 
