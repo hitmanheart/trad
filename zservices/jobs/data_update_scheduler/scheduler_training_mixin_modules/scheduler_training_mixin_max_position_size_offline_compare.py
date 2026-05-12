@@ -7,14 +7,10 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
 
 
 def _execute_max_position_size_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
@@ -32,6 +28,10 @@ def _execute_max_position_size_offline_compare(self, task: DataUpdateTask, trace
             window_ends_file=str(task.metadata.get("window_ends_file") or "").strip() or None,
             eval_horizon_trading_days=int(task.metadata.get("eval_horizon_trading_days", 60) or 60),
             snapshot_root=str(task.metadata.get("snapshot_root") or "runtime_data/stock_selection_history"),
+            account_snapshot_root=(
+                str(task.metadata.get("account_snapshot_root") or "").strip()
+                or None
+            ),
             plan_root_prefix=str(task.metadata.get("plan_root_prefix") or "reports/max_position_size_compare"),
             position_sizes=list(task.metadata.get("position_sizes") or [0.10, 0.15, 0.20, 0.25, 0.30]),
             position_sizing_mode_requested=str(task.metadata.get("position_sizing_mode_requested") or "auto"),

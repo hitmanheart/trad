@@ -101,6 +101,11 @@ def _parse_args() -> argparse.Namespace:
     g.add_argument("--window-ends-file", help="批量：文件路径；每行一个 YYYY-MM-DD（支持 # 注释）")
     ap.add_argument("--eval-horizon-trading-days", type=int, default=60, help="offline-eval 窗口长度（交易日）")
     ap.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    ap.add_argument(
+        "--account-snapshot-root",
+        default=None,
+        help="研究 compare 可选：隔离账户快照根目录（accounting 或 account_snapshot_history）；默认读正式 runtime_data/accounting",
+    )
     ap.add_argument("--plan-root-prefix", default="reports/max_position_size_compare")
     ap.add_argument(
         "--position-sizes",
@@ -182,6 +187,70 @@ def _plan_path_for(plan_root: Path, *, day: str) -> Path:
 
 def _snapshot_path_for(snapshot_root: Path, *, day: str) -> Path:
     return snapshot_root / f"{str(day)}_stock_selection_by_trader.json"
+
+
+def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | None) -> Path | None:
+    text = str(account_snapshot_root or "").strip()
+    if not text:
+        return None
+    root = Path(text)
+    if root.name == "account_snapshot_history":
+        return root
+    if root.name == "accounting":
+        return root / "account_snapshot_history"
+    candidate = root / "account_snapshot_history"
+    return candidate if candidate.exists() else root
+
+
+def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], source: str) -> dict[str, Any]:
+    cash = float(snapshot.get("cash") or 0.0)
+    total_value = float(snapshot.get("current_portfolio_value") or 0.0)
+    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    out: dict[str, Any] = {
+        "as_of_date": str(snapshot.get("as_of_date") or ""),
+        "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
+        "source": str(source),
+        "positions_schema_version": "account_positions_v1",
+        "total_value": float(total_value),
+        "cash": float(cash),
+        "available_cash": float(cash),
+        "positions": dict(positions),
+        "risk_inputs": {
+            "current_portfolio_value": float(snapshot.get("current_portfolio_value") or 0.0),
+            "peak_portfolio_value": float(snapshot.get("peak_portfolio_value") or 0.0),
+            "day_start_portfolio_value": float(snapshot.get("day_start_portfolio_value") or 0.0),
+            "intraday_peak_portfolio_value": float(snapshot.get("intraday_peak_portfolio_value") or 0.0),
+        },
+    }
+    if isinstance(snapshot.get("seat_ownership_summary"), dict):
+        out["seat_ownership_summary"] = dict(snapshot.get("seat_ownership_summary") or {})
+    if snapshot.get("seat_ledger_path") is not None or isinstance(snapshot.get("seat_ownership_summary"), dict):
+        out["seat_ledger"] = {
+            "path": str(snapshot.get("seat_ledger_path") or ""),
+            "summary": dict(snapshot.get("seat_ownership_summary") or {}),
+        }
+    return out
+
+
+def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
+    hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
+    if hist_dir is not None:
+        snap = _try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
+        if not isinstance(snap, dict):
+            return {}
+        if str(snap.get("status") or "").lower() != "ok":
+            return {}
+        return _build_compare_account_config_from_snapshot(
+            snapshot=snap,
+            source=f"isolated_account_snapshot_root({hist_dir.as_posix()})",
+        )
+    try:
+        from zservices.accounting.account_snapshot_service import AccountSnapshotService
+
+        cfg = AccountSnapshotService().try_build_account_config(as_of_date=str(day))
+        return dict(cfg) if isinstance(cfg, dict) else {}
+    except Exception:
+        return {}
 
 
 def _build_plan_root(plan_root_prefix: Path, *, position_size: float) -> Path:
@@ -277,6 +346,48 @@ def _sorted_valid_metric_pairs(metric_map: dict[str, dict[str, Any]], metric_nam
             continue
     vals.sort(key=lambda x: x[1], reverse=bool(reverse))
     return vals
+
+
+def _is_effective_metric_sample(metrics: dict[str, Any]) -> bool:
+    if not isinstance(metrics, dict):
+        return False
+    if not bool(metrics.get("success")):
+        return False
+    required = ("total_return", "max_drawdown", "trade_count", "turnover")
+    for key in required:
+        if metrics.get(key) is None:
+            return False
+    try:
+        return float(metrics.get("trade_count") or 0.0) > 0.0
+    except Exception:
+        return False
+
+
+def _build_effective_sample_summary(metrics_by_position_size: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    by_position_size: dict[str, dict[str, Any]] = {}
+    valid_labels: list[str] = []
+    for label, metrics in metrics_by_position_size.items():
+        is_valid = _is_effective_metric_sample(metrics)
+        if is_valid:
+            valid_labels.append(str(label))
+        by_position_size[str(label)] = {
+            "is_effective": bool(is_valid),
+            "success": bool((metrics or {}).get("success")),
+            "has_total_return": (metrics or {}).get("total_return") is not None,
+            "has_max_drawdown": (metrics or {}).get("max_drawdown") is not None,
+            "has_trade_count": (metrics or {}).get("trade_count") is not None,
+            "has_turnover": (metrics or {}).get("turnover") is not None,
+            "trade_count": (metrics or {}).get("trade_count"),
+            "plan_coverage_ratio": (metrics or {}).get("plan_coverage_ratio"),
+            "plan_missing_days_count": (metrics or {}).get("plan_missing_days_count"),
+        }
+    return {
+        "valid_position_sizes": list(valid_labels),
+        "effective_position_size_count": int(len(valid_labels)),
+        "required_position_size_count": int(len(metrics_by_position_size)),
+        "all_position_sizes_effective": int(len(valid_labels)) == int(len(metrics_by_position_size)),
+        "by_position_size": by_position_size,
+    }
 
 
 def _summarize_plan_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
@@ -396,6 +507,7 @@ def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[
         "schema_version": 1,
         "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
         "snapshot_root": str(args.snapshot_root),
+        "account_snapshot_root": str(getattr(args, "account_snapshot_root", "") or ""),
         "plan_root_prefix": str(args.plan_root_prefix),
         "position_sizes": list(sizes),
         "position_sizing_mode_requested": str(args.position_sizing_mode_requested),
@@ -425,7 +537,8 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
     prev = _try_read_json(p)
     if not isinstance(prev, dict):
         return None
-    if str(prev.get("status") or "") != "ok":
+    prev_status = str(prev.get("status") or "")
+    if prev_status not in {"ok", "invalid_no_effective_trades"}:
         return None
     fp_prev = prev.get("inputs_fingerprint") if isinstance(prev.get("inputs_fingerprint"), dict) else {}
     sha_prev = str(fp_prev.get("sha1_12") or "").strip()
@@ -450,6 +563,7 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
         same = True
         same = same and (_norm_str(inp.get("eval_horizon_trading_days")) == _norm_str(fp_obj.get("eval_horizon_trading_days")))
         same = same and (_norm_path(inp.get("snapshot_root")) == _norm_path(fp_obj.get("snapshot_root")))
+        same = same and (_norm_path(inp.get("account_snapshot_root")) == _norm_path(fp_obj.get("account_snapshot_root")))
         same = same and (_norm_path(inp.get("plan_root_prefix")) == _norm_path(fp_obj.get("plan_root_prefix")))
         same = same and (_norm_str(inp.get("position_sizing_mode_requested")) == _norm_str(fp_obj.get("position_sizing_mode_requested")))
         same = same and (_norm_str(inp.get("apply_mode")) == _norm_str(fp_obj.get("apply_mode")))
@@ -458,6 +572,12 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
         same = same and (list(inp.get("position_sizes") or []) == list(fp_obj.get("position_sizes") or []))
         if not same:
             return None
+    if prev_status != "ok":
+        prev = dict(prev)
+        prev["notes"] = list(prev.get("notes") or []) + [
+            f"resume_ignored_invalid_history={p.as_posix()}:status={prev_status}"
+        ]
+        return None
     prev = dict(prev)
     prev["notes"] = list(prev.get("notes") or []) + [f"resume_hit:history={p.as_posix()}"]
     return prev
@@ -478,6 +598,7 @@ def _build_off_eval_cache_keys(
             "compare_inputs_sha1_12": str(fp_sha12),
             "position_size": str(label),
             "plan_root": str(plan_root).replace("\\", "/"),
+            "account_snapshot_root": str(getattr(args, "account_snapshot_root", "") or ""),
             "position_sizing_mode_requested": str(args.position_sizing_mode_requested),
             "apply_mode": str(args.apply_mode),
             "evidence_mode": "backfill",
@@ -498,6 +619,7 @@ def _generate_plan_root_for_days(
     rebalance_scheduler_mode_requested: str,
     rebalance_scheduler_apply_mode_requested: str,
     rebalance_scheduler_max_trade_fraction_per_day: float,
+    account_snapshot_root: str | Path | None = None,
 ) -> None:
     plan_root.mkdir(parents=True, exist_ok=True)
     cfg_for_compare = TradingPlanGenerationConfig(
@@ -537,7 +659,10 @@ def _generate_plan_root_for_days(
         generate_trading_plan_for_date(
             as_of_date=str(d),
             trader_types=None,
-            account_config={},
+            account_config=_try_build_compare_account_config(
+                day=str(d),
+                account_snapshot_root=account_snapshot_root,
+            ),
             output_dir=str(out_dir).replace("\\", "/"),
             plan_inputs=plan_inputs,
             config=cfg_for_compare,
@@ -563,6 +688,7 @@ def _run_one(
     max_frac = float(args.max_trade_fraction_per_day)
     snapshot_root = Path(str(args.snapshot_root))
     plan_root_prefix = Path(str(args.plan_root_prefix))
+    account_snapshot_root = getattr(args, "account_snapshot_root", None)
     position_sizing_mode_requested = str(args.position_sizing_mode_requested).strip()
     apply_mode = str(args.apply_mode).strip()
 
@@ -602,6 +728,7 @@ def _run_one(
                 rebalance_scheduler_mode_requested="static_urgency_v1",
                 rebalance_scheduler_apply_mode_requested="enforce",
                 rebalance_scheduler_max_trade_fraction_per_day=float(max_frac),
+                account_snapshot_root=account_snapshot_root,
             )
 
     trader_key = f"default__{int(hz)}"
@@ -637,6 +764,9 @@ def _run_one(
     drawdown_rank = _sorted_valid_metric_pairs(metrics_by_position_size, "max_drawdown", reverse=False)
     turnover_rank = _sorted_valid_metric_pairs(metrics_by_position_size, "turnover", reverse=False)
     window_td = int(len(window_days))
+    effective_sample_summary = _build_effective_sample_summary(metrics_by_position_size)
+    has_effective_samples = bool(effective_sample_summary.get("all_position_sizes_effective"))
+    output_status = "ok" if has_effective_samples else "invalid_no_effective_trades"
 
     reason_metrics = {
         "window_trading_days": window_td,
@@ -648,12 +778,23 @@ def _run_one(
         "best_sharpe_position_size": sharpe_rank[0][0] if sharpe_rank else None,
         "lowest_max_drawdown_position_size": drawdown_rank[0][0] if drawdown_rank else None,
         "lowest_turnover_position_size": turnover_rank[0][0] if turnover_rank else None,
+        "effective_position_size_count": effective_sample_summary.get("effective_position_size_count"),
+        "required_position_size_count": effective_sample_summary.get("required_position_size_count"),
+        "all_position_sizes_effective": effective_sample_summary.get("all_position_sizes_effective"),
     }
-    reason = (
-        f"window={reason_metrics['window_start']}→{reason_metrics['window_end']}({window_td} trading_days); "
-        f"baseline_cap={baseline_label}; best_total_return={reason_metrics['best_total_return_position_size']}; "
-        f"best_sharpe={reason_metrics['best_sharpe_position_size']}; lowest_max_drawdown={reason_metrics['lowest_max_drawdown_position_size']}"
-    )
+    if has_effective_samples:
+        reason = (
+            f"window={reason_metrics['window_start']}→{reason_metrics['window_end']}({window_td} trading_days); "
+            f"baseline_cap={baseline_label}; best_total_return={reason_metrics['best_total_return_position_size']}; "
+            f"best_sharpe={reason_metrics['best_sharpe_position_size']}; lowest_max_drawdown={reason_metrics['lowest_max_drawdown_position_size']}"
+        )
+    else:
+        reason = (
+            f"invalid_no_effective_trades: window={reason_metrics['window_start']}→{reason_metrics['window_end']}"
+            f"({window_td} trading_days); effective_position_sizes="
+            f"{reason_metrics['effective_position_size_count']}/{reason_metrics['required_position_size_count']}; "
+            "需要每个仓位档位都有真实交易且 total_return/max_drawdown/trade_count/turnover 非空后才允许排名"
+        )
 
     run_id = uuid.uuid4().hex[:8]
     generated_at = _utc_now_iso()
@@ -661,7 +802,7 @@ def _run_one(
         "schema_version": 1,
         "run_id": str(run_id),
         "generated_at": str(generated_at),
-        "status": "ok",
+        "status": str(output_status),
         "reason": str(reason),
         "reason_metrics": dict(reason_metrics),
         "inputs_fingerprint": {"sha1_12": str(fp_sha12), "inputs": dict(fp_obj)},
@@ -669,6 +810,7 @@ def _run_one(
             "window_end": str(window_end),
             "eval_horizon_trading_days": int(hz),
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
+            "account_snapshot_root": str(account_snapshot_root or ""),
             "plan_root_prefix": str(plan_root_prefix).replace("\\", "/"),
             "position_sizes": [_position_size_label(x) for x in position_sizes],
             "position_sizing_mode_requested": str(position_sizing_mode_requested),
@@ -681,6 +823,7 @@ def _run_one(
         "metrics": {
             "baseline_position_size": str(baseline_label),
             "by_position_size": dict(metrics_by_position_size),
+            "effective_sample_summary": dict(effective_sample_summary),
             "rankings": {
                 "total_return_desc": [{"position_size": k, "value": v} for (k, v) in total_return_rank],
                 "sharpe_desc": [{"position_size": k, "value": v} for (k, v) in sharpe_rank],
@@ -712,6 +855,13 @@ def _run_one(
 def _build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, position_sizes: list[float]) -> dict[str, Any]:
     labels = [_position_size_label(x) for x in position_sizes]
     by_position_size: dict[str, dict[str, Any]] = {}
+    effective_reports = [
+        x
+        for x in reports
+        if isinstance(x, dict)
+        and str(x.get("status") or "") == "ok"
+        and bool((x.get("reason_metrics") or {}).get("all_position_sizes_effective"))
+    ]
     for label in labels:
         samples = []
         delta_samples = []
@@ -720,8 +870,8 @@ def _build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, 
         lowest_max_drawdown_win_count = 0
         lowest_turnover_win_count = 0
         success_count = 0
-        for report in reports:
-            if not isinstance(report, dict) or str(report.get("status") or "") != "ok":
+        for report in effective_reports:
+            if not isinstance(report, dict):
                 continue
             metrics = (((report.get("metrics") or {}).get("by_position_size") or {}).get(label) or {})
             if not isinstance(metrics, dict):
@@ -788,7 +938,13 @@ def _build_batch_summary(*, reports: list[dict[str, Any]], baseline_label: str, 
     )
     return {
         "baseline_position_size": str(baseline_label),
-        "n_reports": int(len([x for x in reports if isinstance(x, dict) and str(x.get("status") or "") == "ok"])),
+        "n_reports": int(len([x for x in reports if isinstance(x, dict)])),
+        "effective_report_count": int(len(effective_reports)),
+        "invalid_report_count": int(len([x for x in reports if isinstance(x, dict)]) - len(effective_reports)),
+        "effective_sample_gate": {
+            "required": "每个仓位档位必须 success=true，且 total_return/max_drawdown/trade_count/turnover 非空，trade_count>0",
+            "can_rank_position_sizes": bool(effective_reports),
+        },
         "by_position_size": by_position_size,
         "leaderboards": {
             "avg_total_return_desc": total_return_rank,
@@ -876,6 +1032,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     rebalance_scheduler_mode_requested="static_urgency_v1",
                     rebalance_scheduler_apply_mode_requested="enforce",
                     rebalance_scheduler_max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+                    account_snapshot_root=getattr(args, "account_snapshot_root", None),
                 )
 
     for idx, we in enumerate(window_ends, start=1):
@@ -930,6 +1087,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             out["timing"] = {"started_at_utc": started_at, "ended_at_utc": ended_at, "duration_sec": dur}
             reports_for_summary.append(out)
 
+            out_status = str(out.get("status") or "")
             if bool(args.print_json) and not is_batch:
                 print(json.dumps(out, ensure_ascii=False, indent=2))
             else:
@@ -937,10 +1095,12 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 print(
                     "max_position_size_compare_done",
                     f"window_end={we}",
+                    f"status={out_status}",
                     f"baseline_cap={rm.get('baseline_position_size')}",
                     f"best_total_return={rm.get('best_total_return_position_size')}",
                     f"best_sharpe={rm.get('best_sharpe_position_size')}",
                     f"lowest_max_drawdown={rm.get('lowest_max_drawdown_position_size')}",
+                    f"effective_position_sizes={rm.get('effective_position_size_count')}/{rm.get('required_position_size_count')}",
                     f"duration_sec={dur:.2f}",
                     f"out_last={OUT_LAST.as_posix()}",
                 )
@@ -948,11 +1108,14 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             items.append(
                 {
                     "window_end": we,
-                    "status": "ok",
+                    "status": out_status,
                     "reason": str(out.get("reason") or ""),
                     "best_total_return_position_size": (out.get("reason_metrics") or {}).get("best_total_return_position_size"),
                     "best_sharpe_position_size": (out.get("reason_metrics") or {}).get("best_sharpe_position_size"),
                     "lowest_max_drawdown_position_size": (out.get("reason_metrics") or {}).get("lowest_max_drawdown_position_size"),
+                    "effective_position_size_count": (out.get("reason_metrics") or {}).get("effective_position_size_count"),
+                    "required_position_size_count": (out.get("reason_metrics") or {}).get("required_position_size_count"),
+                    "all_position_sizes_effective": (out.get("reason_metrics") or {}).get("all_position_sizes_effective"),
                     "duration_sec": dur,
                     "out_hist_path": ((out.get("artifacts") or {}).get("out_hist_path") if isinstance(out.get("artifacts"), dict) else None),
                 }
@@ -983,6 +1146,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 "window_ends": list(window_ends),
                 "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
                 "snapshot_root": str(Path(str(args.snapshot_root))).replace("\\", "/"),
+                "account_snapshot_root": str(getattr(args, "account_snapshot_root", "") or ""),
                 "plan_root_prefix": str(Path(str(args.plan_root_prefix))).replace("\\", "/"),
                 "position_sizes": [_position_size_label(x) for x in position_sizes],
                 "position_sizing_mode_requested": str(args.position_sizing_mode_requested).strip(),
@@ -1022,6 +1186,7 @@ def generate_max_position_size_offline_compare_report(
     window_ends_file: str | None = None,
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = "runtime_data/stock_selection_history",
+    account_snapshot_root: str | None = None,
     plan_root_prefix: str = "reports/max_position_size_compare",
     position_sizes: list[float] | list[str] | None = None,
     position_sizing_mode_requested: str = "auto",
@@ -1039,6 +1204,7 @@ def generate_max_position_size_offline_compare_report(
         window_ends_file=(str(window_ends_file).strip() if window_ends_file is not None and str(window_ends_file).strip() else None),
         eval_horizon_trading_days=int(eval_horizon_trading_days),
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=(str(account_snapshot_root).strip() if account_snapshot_root is not None else None),
         plan_root_prefix=str(plan_root_prefix),
         position_sizes=list(position_sizes or [0.10, 0.15, 0.20, 0.25, 0.30]),
         position_sizing_mode_requested=str(position_sizing_mode_requested),

@@ -7,15 +7,10 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
-
 
 def _execute_position_sizing_mode_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
     """PositionSizing 模式离线对照证据任务（手工/治理入口；不改变交易行为）。"""
@@ -38,6 +33,9 @@ def _execute_position_sizing_mode_offline_compare(self, task: DataUpdateTask, tr
             mode_b=str(task.metadata.get("mode_b") or "bayes_kelly"),
             apply_mode=str(task.metadata.get("apply_mode") or "enforce"),
             overwrite_plans=bool(task.metadata.get("overwrite_plans", False)),
+            skip_plan_generation=bool(task.metadata.get("skip_plan_generation", False)),
+            allow_long_plan_rebuild=bool(task.metadata.get("allow_long_plan_rebuild", False)),
+            max_plan_build_count=int(task.metadata.get("max_plan_build_count", 40) or 40),
             resume=bool(task.metadata.get("resume", False)),
             continue_on_error=bool(task.metadata.get("continue_on_error", False)),
             max_trade_fraction_per_day=float(task.metadata.get("max_trade_fraction_per_day", 0.5) or 0.5),

@@ -598,6 +598,7 @@
     - 正式提交入口：`tools/submit_position_sizing_mode_offline_compare_request.py`
     - 人话：统一生成“bayes_kelly 到底有没有更赚钱、会不会更不稳”的数字化证据，不再直接跑旧诊断脚本。
     - 汇总 SSOT：`runtime_data/position_sizing_mode_offline_compare_batch_last.json`（+ history）
+    - 研究扩窗入口（只读；不得冒充 governed-safe）：允许显式传入 `account_snapshot_root`/`--account-snapshot-root`，让 compare 读取隔离 `account_snapshot_history`；默认仍读取正式 `runtime_data/accounting`，不得覆盖正式账本。
     - 你要看的“数字化原因”：`reason_metrics.delta_total_return / delta_max_drawdown / delta_trade_count`
     - 你要看的“是否真的生效”：`artifacts.phase0_effects_on_window_end_plan.position_sizing` 与 `mode_effective / apply_mode_effective / status / reason`
   - Phase 1.6（单票仓位上限多档对照，SSOT；用于决定 `max_position_size` 是否应从 `0.10` 提到 `0.15/0.20/0.25/0.30`）：
@@ -605,9 +606,11 @@
     - 正式提交入口：`tools/submit_max_position_size_offline_compare_request.py`
     - 人话：统一生成“单票上限从 10% 提到更高，到底是更赚钱，还是只是把回撤放大”的数字化证据，不再靠口头判断。
     - 汇总 SSOT：`runtime_data/max_position_size_offline_compare_batch_last.json`（+ history）
+    - 账户输入：默认按 `AccountSnapshotService` 读取当天账户/席位资金；研究扩窗可显式传 `--account-snapshot-root` 指向隔离账户快照根，避免可用资金被空配置误判为 0。
     - 你要看的“数字化原因”：
       - 单窗：`reason_metrics.best_total_return_position_size / best_sharpe_position_size / lowest_max_drawdown_position_size`
       - 批量：`summary.by_position_size.<cap>.avg_total_return / avg_max_drawdown / avg_turnover / best_total_return_win_count`
+      - 有效性底线：只有 `status=ok` 且 `reason_metrics.all_position_sizes_effective=true` 的窗口才允许进入排名；若窗口标记为 `invalid_no_effective_trades`，表示该窗口没有真实交易绩效样本，不能用于判断 10%/15%/20%/25%/30% 谁更好。
     - 你要看的“是否真的生效”：
       - `artifacts.plan_effects_on_window_end_plan.<cap>.max_target_position`
       - `artifacts.plan_effects_on_window_end_plan.<cap>.top_target_positions`

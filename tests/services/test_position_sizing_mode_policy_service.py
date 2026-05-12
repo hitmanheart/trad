@@ -59,6 +59,41 @@ def test_mode_policy_selects_mode_a_when_mode_b_loses_return(tmp_path: Path, mon
     assert obj.get("decision", {}).get("mode_selected") == "kelly_cap_only"
 
 
+def test_mode_policy_rejects_compare_batch_mode_mismatch(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.position_sizing_mode_policy_service as svc
+
+    monkeypatch.setattr(svc, "RUNTIME_DIR", tmp_path)
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "position_sizing_mode_policy_last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "position_sizing_mode_policy_history")
+
+    batch = {
+        "schema_version": 1,
+        "status": "ok",
+        "inputs": {
+            "mode_a": "bayes_kelly",
+            "mode_b": "bayes_kelly_sizing_overlay_v0",
+        },
+        "items": [
+            {"window_end": "2026-03-02", "status": "ok", "delta_total_return": 0.10, "delta_max_drawdown": 0.10, "delta_trade_count": -1},
+        ],
+    }
+    batch_path = tmp_path / "position_sizing_mode_offline_compare_batch_last.json"
+    batch_path.write_text(json.dumps(batch, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    out = svc.generate_position_sizing_mode_policy_report(
+        compare_batch_last_path=str(batch_path),
+        mode_a="kelly_cap_only",
+        mode_b="bayes_kelly",
+        as_of_date="2026-03-03",
+        write=True,
+    )
+
+    assert out["status"] == "partial_error"
+    assert out["diagnostics"]["reason"] == "compare_batch_mode_mismatch"
+    assert out["diagnostics"]["ready_for_governed_enforce"] is False
+    assert out["decision"]["mode_selected"] == "kelly_cap_only"
+
+
 def test_mode_policy_can_select_mode_b_when_it_beats_return_and_drawdown_ok(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.position_sizing_mode_policy_service as svc
 

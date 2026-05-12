@@ -138,3 +138,48 @@ def _compute_effective_generation_config_for_day(
     }
 
     return cfg_out, out
+
+
+def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(risk_hard_limits, dict) or not risk_hard_limits:
+        return {
+            "allow_new_buy": True,
+            "allow_reduce_sell": True,
+            "allow_hold": True,
+            "permission_mode": "normal",
+        }
+    risk = risk_hard_limits
+    status = str(risk.get("status") or "").strip().lower()
+    raw = risk.get("trade_permissions") if isinstance(risk.get("trade_permissions"), dict) else {}
+    permission_mode = str(raw.get("permission_mode") or "").strip().lower()
+    allow_new_buy = raw.get("allow_new_buy")
+    allow_reduce_sell = raw.get("allow_reduce_sell")
+    allow_hold = raw.get("allow_hold")
+
+    if allow_new_buy is None:
+        allow_new_buy = status in {"ok", "risk_capped"}
+    if allow_reduce_sell is None:
+        allow_reduce_sell = status in {"ok", "risk_blocked", "risk_capped"}
+    if allow_hold is None:
+        allow_hold = status in {"ok", "risk_blocked", "risk_capped"}
+    if not permission_mode:
+        if status == "risk_blocked":
+            permission_mode = "sell_only"
+        elif status == "risk_capped":
+            permission_mode = "capped_reentry"
+        elif status == "ok":
+            permission_mode = "normal"
+        else:
+            permission_mode = "halted"
+
+    return {
+        "allow_new_buy": bool(allow_new_buy),
+        "allow_reduce_sell": bool(allow_reduce_sell),
+        "allow_hold": bool(allow_hold),
+        "permission_mode": str(permission_mode),
+    }
+
+
+def _risk_blocks_all_order_building(risk_hard_limits: dict[str, Any] | None) -> bool:
+    permissions = _risk_trade_permissions(risk_hard_limits)
+    return not bool(permissions.get("allow_new_buy") or permissions.get("allow_reduce_sell"))

@@ -8,14 +8,19 @@
 
 from __future__ import annotations
 
-from share.contracts.market_env_contracts import D1_MARKET_ENV_AXIS_CANDIDATE_FEATURE_NAMES
+from share.contracts.market_env_contracts import (
+    D1_MARKET_ENV_AXIS_CANDIDATE_FEATURE_NAMES,
+    D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
+    build_market_env_probability_observation_features,
+)
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW,
+)
 from share.contracts.stock_selection_feature_supply_registry import (
     get_stock_selection_feature_supply_registry,
 )
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW
 from strategies.ai_traders.trader_stable import build_trading_env_observation_contract
 from zservices.training.lgbm_training_runtime import _resolve_lgbm_ranker_feature_contract
-
 
 FORMAL_CONSUMERS = {"lgbm", "rl", "trading", "position_sizing", "team_gate"}
 
@@ -30,6 +35,41 @@ def test_market_env_axis_candidates_are_diagnostic_only_in_feature_registry() ->
         assert tuple(spec["consumers"]) == ("diagnostic",)
         assert FORMAL_CONSUMERS.isdisjoint(set(spec["consumers"]))
         assert "formal_consumers_zero" in tuple(spec["notes"])
+
+
+def test_market_env_probability_contract_excludes_axis_candidates_by_default() -> None:
+    axis_fields = set(D1_MARKET_ENV_AXIS_CANDIDATE_FEATURE_NAMES)
+
+    assert axis_fields.isdisjoint(set(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES))
+
+    default_values = build_market_env_probability_observation_features(
+        probability_distribution={
+            "high_volatility": 0.1,
+            "low_volatility": 0.2,
+            "trend_up": 0.4,
+            "trend_down": 0.1,
+            "neutral": 0.2,
+        },
+        market_env_confidence=0.8,
+        market_trend_direction="upward",
+        market_volatility_state="low",
+    )
+    diagnostic_values = build_market_env_probability_observation_features(
+        probability_distribution={
+            "high_volatility": 0.1,
+            "low_volatility": 0.2,
+            "trend_up": 0.4,
+            "trend_down": 0.1,
+            "neutral": 0.2,
+        },
+        market_env_confidence=0.8,
+        market_trend_direction="upward",
+        market_volatility_state="low",
+        include_axis_candidates=True,
+    )
+
+    assert len(default_values) == len(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
+    assert len(diagnostic_values) == len(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES) + len(axis_fields)
 
 
 def test_market_env_axis_candidates_have_zero_formal_training_consumers() -> None:

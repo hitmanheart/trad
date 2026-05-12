@@ -324,6 +324,8 @@ class ScoreReturnCalibrationInputs:
     max_windows: int = 16
     # fail-closed rules
     min_total_samples: int = 200
+    # Optional lower threshold for paper/dev evidence only. None means "same as governed".
+    paper_min_total_samples: int | None = None
     min_samples_per_bucket: int = 20
     max_age_days: int = 21
 
@@ -557,6 +559,11 @@ def generate_score_return_calibration_report(
         "stale_policy": {
             "max_age_days": int(inp.max_age_days),
             "min_total_samples": int(inp.min_total_samples),
+            "paper_min_total_samples": int(
+                inp.paper_min_total_samples
+                if inp.paper_min_total_samples is not None
+                else inp.min_total_samples
+            ),
             "min_samples_per_bucket": int(inp.min_samples_per_bucket),
             "fail_closed": True,
         },
@@ -844,10 +851,11 @@ def generate_score_return_calibration_report(
         samples_by_horizon: dict[str, int],
         age_days: int | None,
         results: dict[str, Any],
+        min_total_samples: int,
     ) -> tuple[bool, str, list[int]]:
         ready_horizons = _ready_horizons_from_samples(
             samples_by_horizon=dict(samples_by_horizon),
-            min_total_samples=int(inp.min_total_samples),
+            min_total_samples=int(min_total_samples),
         )
         if not ready_horizons:
             return False, "too_few_total_samples", []
@@ -863,6 +871,7 @@ def generate_score_return_calibration_report(
         samples_by_horizon=dict(sbh_governed),
         age_days=age_days,
         results=dict(results_governed),
+        min_total_samples=int(inp.min_total_samples),
     )
     if not window_ends_governed:
         governed_ready = False
@@ -873,6 +882,11 @@ def generate_score_return_calibration_report(
         samples_by_horizon=dict(sbh_paper),
         age_days=paper_age_days,
         results=dict(results_paper),
+        min_total_samples=int(
+            inp.paper_min_total_samples
+            if inp.paper_min_total_samples is not None
+            else inp.min_total_samples
+        ),
     )
 
     # Warn-only bucket sufficiency counts (helps explain why some symbols remain "keep" due to low bucket samples).

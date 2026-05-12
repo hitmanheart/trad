@@ -153,3 +153,33 @@ def test_load_or_build_offline_eval_report_prefers_env_cache_root(tmp_path, monk
 
     cache_path = override_root / f"2026-03-02_{tool._sha1_12(cache_key)}_trading_plan_offline_eval.json"
     assert cache_path.exists()
+
+
+def test_position_sizing_off_eval_cache_key_is_single_arm_reusable() -> None:
+    key1 = tool._build_off_eval_cache_key(  # noqa: SLF001
+        plan_root="reports/position_sizing_mode_compare/plans_b",
+        mode="bayes_kelly",
+        apply_mode="enforce",
+        eval_horizon_trading_days=60,
+        max_trade_fraction_per_day=0.5,
+    )
+    key2 = tool._build_off_eval_cache_key(  # noqa: SLF001
+        plan_root="reports/position_sizing_mode_compare/plans_b",
+        mode="bayes_kelly",
+        apply_mode="enforce",
+        eval_horizon_trading_days=60,
+        max_trade_fraction_per_day=0.5,
+    )
+    key3 = tool._build_off_eval_cache_key(  # noqa: SLF001
+        plan_root="reports/position_sizing_mode_compare/overlay/plans_a",
+        mode="bayes_kelly",
+        apply_mode="enforce",
+        eval_horizon_trading_days=60,
+        max_trade_fraction_per_day=0.5,
+    )
+
+    assert key1 == key2
+    assert key1["cache_scope"] == "position_sizing_mode_single_arm_offline_eval_v3"
+    assert "compare_inputs_sha1_12" not in key1
+    assert "branch" not in key1
+    assert key1 != key3

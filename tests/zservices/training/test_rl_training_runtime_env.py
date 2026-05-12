@@ -733,6 +733,7 @@ def test_seat_portfolio_env_build_state_reuses_symbol_runtime_view_within_single
     env._positions["000001.SZ"] = 100.0
     env._avg_costs["000001.SZ"] = 10.0
     env._purchase_dates["000001.SZ"] = [(pd.Timestamp("2025-01-10"), 100.0)]
+    env._clear_runtime_observation_caches()
 
     sellable_counter = {"count": 0}
     risk_counter = {"count": 0}

@@ -1463,6 +1463,32 @@ def _build_style_divergence_summary_block(
     }
 
 
+def _build_style_divergence_report_base(
+    *,
+    batch_id: str,
+    mode: str,
+    as_of_date: str,
+    traders: list[str],
+    by_trader: dict[str, Any],
+    pairwise: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "report_kind": "rl_trader_style_divergence",
+        "facts_only": True,
+        "computed_at_utc": None,
+        "batch_id": str(batch_id),
+        "mode": str(mode),
+        "as_of_date": str(as_of_date),
+        "traders": list(traders),
+        "by_trader": dict(by_trader),
+        "pairwise": list(pairwise),
+        "summary": {},
+        "limits": {
+            "note": "facts-only：风格分化报告只复用现有训练结果，不额外发明买卖规则。",
+        },
+    }
+
+
 def _build_style_divergence_report(
     *,
     batch_id: str,
@@ -1517,21 +1543,14 @@ def _build_style_divergence_report(
                 )
             )
 
-    report = {
-        "report_kind": "rl_trader_style_divergence",
-        "facts_only": True,
-        "computed_at_utc": None,
-        "batch_id": str(batch_id),
-        "mode": str(mode),
-        "as_of_date": str(as_of_date),
-        "traders": tts,
-        "by_trader": by_tt,
-        "pairwise": pairs,
-        "summary": {},
-        "limits": {
-            "note": "facts-only：风格分化报告只复用现有训练结果，不额外发明买卖规则。",
-        },
-    }
+    report = _build_style_divergence_report_base(
+        batch_id=batch_id,
+        mode=mode,
+        as_of_date=as_of_date,
+        traders=tts,
+        by_trader=by_tt,
+        pairwise=pairs,
+    )
     try:
         for key in _STYLE_DIVERGENCE_SUMMARY_KEYS:
             block = _build_style_divergence_summary_block(pairs=pairs, key=key)
@@ -3376,13 +3395,19 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--dry-run", action="store_true", help="only print planned meta, do not run")
 
 
+_TRAINING_SCHEDULE_ARG_BUILDERS: tuple[Callable[[argparse.ArgumentParser], None], ...] = (
+    _add_training_schedule_core_args,
+    _add_training_schedule_regression_args,
+    _add_training_schedule_smoke_args,
+    _add_training_schedule_contract_args,
+    _add_training_schedule_runtime_args,
+)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
-    _add_training_schedule_core_args(ap)
-    _add_training_schedule_regression_args(ap)
-    _add_training_schedule_smoke_args(ap)
-    _add_training_schedule_contract_args(ap)
-    _add_training_schedule_runtime_args(ap)
+    for builder in _TRAINING_SCHEDULE_ARG_BUILDERS:
+        builder(ap)
     return ap
 
 
@@ -3575,11 +3600,12 @@ def _build_regression_baseline_payload(
 
 
 def _write_regression_report_outputs(*, reg_out: Path, report: dict[str, Any]) -> None:
+    payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     tmp = reg_out.with_suffix(reg_out.suffix + ".tmp")
-    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    tmp.write_text(payload, encoding="utf-8", newline="\n")
     tmp.replace(reg_out)
     Path("runtime_data/tmp/rl_reward_regression_last.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+        payload, encoding="utf-8", newline="\n"
     )
 
 
@@ -3787,18 +3813,35 @@ def _print_json_payload(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def _build_batch_status_payload(
+    *,
+    status: str,
+    reason: str,
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "status": str(status),
+        "reason": str(reason),
+    }
+    if isinstance(extra_fields, dict):
+        payload.update(dict(extra_fields))
+    return payload
+
+
 def _build_diagnostic_schedule_block_payload(
     *,
     sched_path: Path,
     schedule_warning_flags: dict[str, Any],
 ) -> dict[str, Any]:
-    return {
-        "status": "blocked",
-        "reason": "diagnostic_schedule_requires_allow_flag",
-        "schedule_path": str(sched_path.as_posix()),
-        "schedule_warning_flags": dict(schedule_warning_flags),
-        "hint": "如确实要运行临时诊断 schedule，请显式加 --allow-diagnostic-schedule",
-    }
+    return _build_batch_status_payload(
+        status="blocked",
+        reason="diagnostic_schedule_requires_allow_flag",
+        extra_fields={
+            "schedule_path": str(sched_path.as_posix()),
+            "schedule_warning_flags": dict(schedule_warning_flags),
+            "hint": "如确实要运行临时诊断 schedule，请显式加 --allow-diagnostic-schedule",
+        },
+    )
 
 
 def _build_already_running_payload(
@@ -3806,13 +3849,15 @@ def _build_already_running_payload(
     busy_trader: str,
     lock_paths: dict[str, str],
 ) -> dict[str, Any]:
-    return {
-        "status": "skipped",
-        "reason": "already_running",
-        "busy_trader": str(busy_trader),
-        "lock_path": str((lock_paths or {}).get(str(busy_trader)) or ""),
-        "lock_paths": dict(lock_paths),
-    }
+    return _build_batch_status_payload(
+        status="skipped",
+        reason="already_running",
+        extra_fields={
+            "busy_trader": str(busy_trader),
+            "lock_path": str((lock_paths or {}).get(str(busy_trader)) or ""),
+            "lock_paths": dict(lock_paths),
+        },
+    )
 
 
 def _build_schedule_validation_block_payload(
@@ -3822,13 +3867,15 @@ def _build_schedule_validation_block_payload(
     traders: list[str],
 ) -> dict[str, Any]:
     reason = str(exc).split(":", 1)[0] if str(exc) else "schedule_validation_failed"
-    return {
-        "status": "blocked",
-        "reason": str(reason),
-        "message": str(exc),
-        "schedule_path": str(sched_path.as_posix()),
-        "trader_types": list(traders),
-    }
+    return _build_batch_status_payload(
+        status="blocked",
+        reason=str(reason),
+        extra_fields={
+            "message": str(exc),
+            "schedule_path": str(sched_path.as_posix()),
+            "trader_types": list(traders),
+        },
+    )
 
 
 def _build_selected_schedule_validation_payload(
@@ -3891,37 +3938,38 @@ def _write_finish_receipt_for_batch(
     results: dict[str, Any],
     traders: list[str],
 ) -> None:
+    payload = {
+        "batch_id": bid,
+        "status": "finished",
+        "mode": str(args.mode),
+        "as_of_date": str(as_of_date),
+        "device": str(args.device),
+        "seed": int(args.seed),
+        "trader_types": list(traders),
+        "result_path": str(out_path.as_posix()),
+        "last_path": str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()),
+        "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
+        "training_preflight_summary": dict(
+            ((results.get("training_preflight") or {}).get("summary") or {})
+            if isinstance(results.get("training_preflight"), dict)
+            else {}
+        ),
+        "results_by_trader_type": _build_finish_receipt_results_by_trader(
+            results=results,
+            traders=traders,
+        ),
+        "cloud_review_training_post_eval": (
+            dict(results.get("cloud_review_training_post_eval"))
+            if isinstance(results.get("cloud_review_training_post_eval"), dict)
+            else {}
+        ),
+    }
     best_effort_write_run_receipt(
         tool="run_rl_training_from_schedule",
         kind="rl_training_batch",
         stage="finish",
         receipt_id=bid,
-        payload={
-            "batch_id": bid,
-            "status": "finished",
-            "mode": str(args.mode),
-            "as_of_date": str(as_of_date),
-            "device": str(args.device),
-            "seed": int(args.seed),
-            "trader_types": list(traders),
-            "result_path": str(out_path.as_posix()),
-            "last_path": str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()),
-            "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
-            "training_preflight_summary": dict(
-                ((results.get("training_preflight") or {}).get("summary") or {})
-                if isinstance(results.get("training_preflight"), dict)
-                else {}
-            ),
-            "results_by_trader_type": _build_finish_receipt_results_by_trader(
-                results=results,
-                traders=traders,
-            ),
-            "cloud_review_training_post_eval": (
-                dict(results.get("cloud_review_training_post_eval"))
-                if isinstance(results.get("cloud_review_training_post_eval"), dict)
-                else {}
-            ),
-        },
+        payload=payload,
     )
 
 
@@ -4047,7 +4095,14 @@ def _should_use_parallel_batch_runner(*, args: argparse.Namespace, traders: list
 
 
 def _build_batch_success_payload(*, batch_id: str, results: dict[str, Any]) -> dict[str, Any]:
-    return {"status": "success", "batch_id": batch_id, "result_path": results.get("result_path")}
+    return _build_batch_status_payload(
+        status="success",
+        reason="",
+        extra_fields={
+            "batch_id": batch_id,
+            "result_path": results.get("result_path"),
+        },
+    )
 
 
 def _write_style_divergence_for_batch(

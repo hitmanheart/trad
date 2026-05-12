@@ -30,6 +30,7 @@ def submit_max_position_size_offline_compare_request(
     window_ends_file: str | None = None,
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = "runtime_data/stock_selection_history",
+    account_snapshot_root: str | None = None,
     plan_root_prefix: str = "reports/max_position_size_compare",
     position_sizes: list[float] | list[str] | None = None,
     position_sizing_mode_requested: str = "auto",
@@ -55,6 +56,8 @@ def submit_max_position_size_offline_compare_request(
         "max_trade_fraction_per_day": float(max_trade_fraction_per_day),
         "require_evidence": bool(require_evidence),
     }
+    if account_snapshot_root is not None and str(account_snapshot_root).strip():
+        payload["account_snapshot_root"] = str(account_snapshot_root).strip()
     if window_end is not None and str(window_end).strip():
         payload["window_end"] = str(window_end).strip()
     if window_ends is not None and str(window_ends).strip():
@@ -80,6 +83,7 @@ def main() -> int:
     group.add_argument("--window-ends-file", default=None, help="每行一个 YYYY-MM-DD（支持 # 注释）")
     parser.add_argument("--eval-horizon-trading-days", type=int, default=60)
     parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    parser.add_argument("--account-snapshot-root", default=None)
     parser.add_argument("--plan-root-prefix", default="reports/max_position_size_compare")
     parser.add_argument("--position-sizes", nargs="+", default=["0.10", "0.15", "0.20", "0.25", "0.30"])
     parser.add_argument("--position-sizing-mode-requested", default="auto")
@@ -99,6 +103,7 @@ def main() -> int:
         window_ends_file=str(args.window_ends_file) if args.window_ends_file else None,
         eval_horizon_trading_days=int(args.eval_horizon_trading_days),
         snapshot_root=str(args.snapshot_root),
+        account_snapshot_root=(str(args.account_snapshot_root) if args.account_snapshot_root else None),
         plan_root_prefix=str(args.plan_root_prefix),
         position_sizes=[str(x) for x in list(args.position_sizes or [])],
         position_sizing_mode_requested=str(args.position_sizing_mode_requested),

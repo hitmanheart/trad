@@ -20,8 +20,10 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
+import logging
 import os
 import time
 import uuid
@@ -32,6 +34,8 @@ from typing import Any
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
+    _apply_position_sizing_to_signals,
+    _build_executable_orders_from_signals,
     _build_trading_plan_generation_config_with_overrides,
     generate_trading_plan_for_date,
 )
@@ -44,6 +48,14 @@ OUT_BATCH_LAST = RUNTIME_DIR / "position_sizing_mode_offline_compare_batch_last.
 OUT_BATCH_HIST_DIR = RUNTIME_DIR / "position_sizing_mode_offline_compare_batch_history"
 OFF_EVAL_CACHE_ROOT_ENV = "POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "position_sizing_mode_offline_compare_off_eval_cache"
+VERBOSE_IO_LOGS_ENV = "POSITION_SIZING_MODE_COMPARE_VERBOSE_IO_LOGS"
+
+
+def _quiet_noisy_compare_loggers() -> None:
+    """Reduce high-volume I/O debug logs during long offline compare runs."""
+    if str(os.getenv(VERBOSE_IO_LOGS_ENV, "") or "").strip().lower() in {"1", "true", "yes", "on"}:
+        return
+    logging.getLogger("trad_data.sources.local.local_loader").setLevel(logging.WARNING)
 
 
 def _off_eval_cache_dir() -> Path:
@@ -73,6 +85,113 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except Exception:
         return None
+
+
+def _dedup_keep_order(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for value in values:
+        item = str(value or "").strip()
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out
+
+
+def _build_compare_default_plan_inputs(*, snapshot_root: Path, day: str) -> dict[str, Any]:
+    snap = _snapshot_path_for(snapshot_root, day=str(day))
+    snapshot = _try_read_json(snap) or {}
+    selected = [str(x) for x in (snapshot.get("selected_symbols") or []) if str(x)]
+    if not selected:
+        by_trader = snapshot.get("stock_selection_by_trader") if isinstance(snapshot, dict) else {}
+        if isinstance(by_trader, dict):
+            merged: list[str] = []
+            for payload in by_trader.values():
+                if not isinstance(payload, dict):
+                    continue
+                merged.extend([str(x) for x in (payload.get("selected_symbols") or []) if str(x)])
+            selected = _dedup_keep_order(merged)
+
+    snapshot_paths = {
+        "runtime_history": str(snap).replace("\\", "/"),
+        "runtime_latest": str(snap).replace("\\", "/"),
+    }
+    return {
+        "default": {
+            "as_of_date": str(day),
+            "trader_type": "default",
+            "candidate_pool": {
+                "count": int(len(selected)),
+                "preview": list(selected[:10]),
+                "stock_selection_snapshot_paths": dict(snapshot_paths),
+            },
+        }
+    }
+
+
+def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | None) -> Path | None:
+    text = str(account_snapshot_root or "").strip()
+    if not text:
+        return None
+    root = Path(text)
+    if root.name == "account_snapshot_history":
+        return root
+    if root.name == "accounting":
+        return root / "account_snapshot_history"
+    candidate = root / "account_snapshot_history"
+    return candidate if candidate.exists() else root
+
+
+def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], source: str) -> dict[str, Any]:
+    cash = float(snapshot.get("cash") or 0.0)
+    total_value = float(snapshot.get("current_portfolio_value") or 0.0)
+    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    out: dict[str, Any] = {
+        "as_of_date": str(snapshot.get("as_of_date") or ""),
+        "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
+        "source": str(source),
+        "positions_schema_version": "account_positions_v1",
+        "total_value": float(total_value),
+        "cash": float(cash),
+        "available_cash": float(cash),
+        "positions": dict(positions),
+        "risk_inputs": {
+            "current_portfolio_value": float(snapshot.get("current_portfolio_value") or 0.0),
+            "peak_portfolio_value": float(snapshot.get("peak_portfolio_value") or 0.0),
+            "day_start_portfolio_value": float(snapshot.get("day_start_portfolio_value") or 0.0),
+            "intraday_peak_portfolio_value": float(snapshot.get("intraday_peak_portfolio_value") or 0.0),
+        },
+    }
+    if isinstance(snapshot.get("seat_ownership_summary"), dict):
+        out["seat_ownership_summary"] = dict(snapshot.get("seat_ownership_summary") or {})
+    if snapshot.get("seat_ledger_path") is not None or isinstance(snapshot.get("seat_ownership_summary"), dict):
+        out["seat_ledger"] = {
+            "path": str(snapshot.get("seat_ledger_path") or ""),
+            "summary": dict(snapshot.get("seat_ownership_summary") or {}),
+        }
+    return out
+
+
+def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
+    hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
+    if hist_dir is not None:
+        snap = _try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
+        if not isinstance(snap, dict):
+            return {}
+        if str(snap.get("status") or "").lower() != "ok":
+            return {}
+        return _build_compare_account_config_from_snapshot(
+            snapshot=snap,
+            source=f"isolated_account_snapshot_root({hist_dir.as_posix()})",
+        )
+    try:
+        from zservices.accounting.account_snapshot_service import AccountSnapshotService
+
+        cfg = AccountSnapshotService().try_build_account_config(as_of_date=str(day))
+        return dict(cfg) if isinstance(cfg, dict) else {}
+    except Exception:
+        return {}
 
 
 def _sha1_12(payload: dict[str, Any]) -> str:
@@ -112,6 +231,54 @@ def _load_or_build_offline_eval_report(
     return payload
 
 
+def _build_off_eval_cache_key(
+    *,
+    plan_root: str,
+    mode: str,
+    apply_mode: str,
+    eval_horizon_trading_days: int,
+    max_trade_fraction_per_day: float,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 3,
+        "cache_scope": "position_sizing_mode_single_arm_offline_eval_v3",
+        "plan_root": str(plan_root).replace("\\", "/"),
+        "mode": str(mode),
+        "apply_mode": str(apply_mode),
+        "evidence_mode": "backfill",
+        "eval_horizon_trading_days": int(eval_horizon_trading_days),
+        "max_trade_fraction_per_day": float(max_trade_fraction_per_day),
+    }
+
+
+def _calibration_evidence_for_offline_compare() -> dict[str, Any] | None:
+    src = _try_read_json(Path("runtime_data/score_return_calibration_last.json"))
+    if not isinstance(src, dict):
+        return None
+    diag = src.get("diagnostics") if isinstance(src.get("diagnostics"), dict) else {}
+    if not bool(diag.get("ready_for_paper_enforce")):
+        return src
+
+    out = copy.deepcopy(src)
+    out_diag = out.get("diagnostics") if isinstance(out.get("diagnostics"), dict) else {}
+    out["diagnostics"] = out_diag
+    out_diag["offline_compare_paper_evidence_bridge"] = {
+        "status": "enabled",
+        "source": "ready_for_paper_enforce",
+        "original_ready_for_governed_enforce": bool(diag.get("ready_for_governed_enforce")),
+        "original_reason": str(diag.get("reason") or ""),
+        "claim_boundary": "offline_compare_only_not_governed_enforce",
+        "facts_only": True,
+    }
+    out_diag["ready_for_governed_enforce"] = True
+    out_diag["status"] = "success"
+    out_diag["reason"] = "offline_compare_paper_evidence_bridge"
+    if isinstance(diag.get("paper_samples_by_horizon"), dict):
+        out_diag["samples_by_horizon"] = dict(diag.get("paper_samples_by_horizon") or {})
+    out_diag["ready_horizons"] = list(diag.get("paper_ready_horizons") or [])
+    return out
+
+
 def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     g = ap.add_mutually_exclusive_group(required=True)
@@ -120,10 +287,15 @@ def _parse_args() -> argparse.Namespace:
     g.add_argument("--window-ends-file", help="批量：文件路径；每行一个 YYYY-MM-DD（支持 # 注释）")
     ap.add_argument("--eval-horizon-trading-days", type=int, default=60, help="offline-eval window length (trading days)")
     ap.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    ap.add_argument(
+        "--account-snapshot-root",
+        default=None,
+        help="研究 compare 可选：隔离账户快照根目录（accounting 或 account_snapshot_history）；默认仍读正式 runtime_data/accounting",
+    )
     ap.add_argument("--plan-root-a", default="reports/position_sizing_mode_compare/plans_a")
     ap.add_argument("--plan-root-b", default="reports/position_sizing_mode_compare/plans_b")
-    ap.add_argument("--mode-a", default="kelly_cap_only", help="off|kelly_cap_only|bayes_kelly")
-    ap.add_argument("--mode-b", default="bayes_kelly", help="off|kelly_cap_only|bayes_kelly")
+    ap.add_argument("--mode-a", default="kelly_cap_only", help="off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0")
+    ap.add_argument("--mode-b", default="bayes_kelly", help="off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0")
     ap.add_argument("--apply-mode", default="enforce", help="shadow|enforce")
     ap.add_argument("--overwrite-plans", action="store_true", help="overwrite existing plan files under plan roots")
     ap.add_argument(
@@ -341,9 +513,11 @@ def _preflight_evidence() -> dict[str, Any]:
 def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
     # Fingerprint should NOT include window_end, so resume works for batch loops.
     fp = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "compare_fairness_contract": "same_trader_signals_position_sizing_and_orders_recomputed_v2",
         "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
         "snapshot_root": str(args.snapshot_root),
+        "account_snapshot_root": str(getattr(args, "account_snapshot_root", "") or ""),
         "plan_root_a": str(args.plan_root_a),
         "plan_root_b": str(args.plan_root_b),
         "mode_a": str(args.mode_a),
@@ -352,10 +526,309 @@ def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[
         "max_trade_fraction_per_day": float(args.max_trade_fraction_per_day),
         "require_evidence": bool(args.require_evidence),
         "skip_plan_generation": bool(getattr(args, "skip_plan_generation", False)),
+        "fair_replay_b_from_a": True,
         "apply_mode_note": "facts-only compare; ExitPolicy fixed off; RebalanceScheduler fixed static_urgency_v1(enforce)",
     }
     raw = json.dumps(fp, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:12], fp
+
+
+def _is_fair_replay_plan_for_mode(plan_path: Path, *, mode: str) -> bool:
+    plan = _try_read_json(plan_path)
+    if not isinstance(plan, dict):
+        return False
+    diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
+    fair = diag.get("position_sizing_compare_fair_replay") if isinstance(diag.get("position_sizing_compare_fair_replay"), dict) else {}
+    if str(fair.get("status") or "") != "success":
+        return False
+    if str(fair.get("mode_requested") or "") != str(mode):
+        return False
+    if not bool(fair.get("orders_rebuilt")):
+        return False
+    return True
+
+
+def _baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    signals = plan.get("signals") if isinstance(plan.get("signals"), list) else []
+    diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
+    ps = diag.get("position_sizing") if isinstance(diag.get("position_sizing"), dict) else {}
+    per = ps.get("per_symbol") if isinstance(ps.get("per_symbol"), dict) else {}
+    out: dict[str, dict[str, Any]] = {}
+    for row in signals:
+        if not isinstance(row, dict):
+            continue
+        sym = str(row.get("symbol") or "").strip()
+        if not sym:
+            continue
+        base = None
+        prow = per.get(sym) if isinstance(per.get(sym), dict) else {}
+        for candidate in (
+            prow.get("base_target_position") if isinstance(prow, dict) else None,
+            row.get("policy_original_target_position"),
+            row.get("original_target_position"),
+            row.get("local_intended_target_position_before_position_sizing"),
+            row.get("target_position"),
+        ):
+            try:
+                if candidate is not None:
+                    base = float(candidate)
+                    break
+            except Exception:
+                continue
+        out_row = dict(row)
+        if base is not None:
+            out_row["target_position"] = float(max(0.0, base))
+        out[sym] = out_row
+    return out
+
+
+def _vol_evidence_from_plan(plan: dict[str, Any]) -> dict[str, Any] | None:
+    diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
+    preview = diag.get("position_sizing_preview") if isinstance(diag.get("position_sizing_preview"), dict) else None
+    if isinstance(preview, dict) and preview.get("annualized_volatility_by_symbol"):
+        return dict(preview)
+
+    ps = diag.get("position_sizing") if isinstance(diag.get("position_sizing"), dict) else {}
+    per = ps.get("per_symbol") if isinstance(ps.get("per_symbol"), dict) else {}
+    vols: dict[str, float] = {}
+    for sym, row in per.items():
+        if not isinstance(row, dict):
+            continue
+        try:
+            v = float(row.get("volatility_annualized") or 0.0)
+        except Exception:
+            continue
+        if v > 0.0:
+            vols[str(sym)] = float(v)
+    if not vols:
+        return None
+    return {"status": "success", "lookback_days": None, "annualized_volatility_by_symbol": vols}
+
+
+def _extract_shares_by_symbol_from_account_config(account_config: dict[str, Any] | None) -> dict[str, float]:
+    positions = account_config.get("positions") if isinstance(account_config, dict) else {}
+    out: dict[str, float] = {}
+    if not isinstance(positions, dict):
+        return out
+    for sym_raw, row_raw in positions.items():
+        sym = str(sym_raw or "").strip()
+        row = row_raw if isinstance(row_raw, dict) else {}
+        if not sym:
+            continue
+        for candidate in (row.get("shares"), row.get("shares_total"), row_raw):
+            try:
+                shares = float(candidate or 0.0)
+            except Exception:
+                continue
+            if shares > 0.0:
+                out[sym] = float(shares)
+                break
+    return out
+
+
+def _extract_shares_by_symbol_from_signals(signals: list[dict[str, Any]] | None) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for row in signals or []:
+        if not isinstance(row, dict):
+            continue
+        sym = str(row.get("symbol") or "").strip()
+        if not sym:
+            continue
+        try:
+            sellable = float(row.get("sellable_shares") or 0.0)
+        except Exception:
+            sellable = 0.0
+        try:
+            locked = float(row.get("locked_shares_today") or 0.0)
+        except Exception:
+            locked = 0.0
+        shares = float(max(0.0, sellable) + max(0.0, locked))
+        if shares > 0.0:
+            out[sym] = float(shares)
+    return out
+
+
+def _build_fair_replay_portfolio_context(
+    *,
+    source_plan: dict[str, Any],
+    account_config: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, float]]:
+    trading_plan = source_plan.get("trading_plan") if isinstance(source_plan.get("trading_plan"), dict) else {}
+    diagnostics = source_plan.get("diagnostics") if isinstance(source_plan.get("diagnostics"), dict) else {}
+
+    total_value = trading_plan.get("total_value")
+    if total_value is None and isinstance(account_config, dict):
+        total_value = account_config.get("total_value")
+    try:
+        total_value_f = float(total_value or 0.0)
+    except Exception:
+        total_value_f = 0.0
+
+    cash_value = None
+    if isinstance(account_config, dict):
+        cash_value = account_config.get("available_cash")
+        if cash_value is None:
+            cash_value = account_config.get("cash")
+    if cash_value is None:
+        cash_value = total_value_f
+    try:
+        cash_value_f = float(cash_value or 0.0)
+    except Exception:
+        cash_value_f = 0.0
+
+    shares_by_symbol = _extract_shares_by_symbol_from_account_config(account_config)
+    if not shares_by_symbol:
+        shares_by_symbol = _extract_shares_by_symbol_from_signals(
+            source_plan.get("signals") if isinstance(source_plan.get("signals"), list) else []
+        )
+
+    positions_detected = ""
+    port_diag = diagnostics.get("portfolio") if isinstance(diagnostics.get("portfolio"), dict) else {}
+    if isinstance(port_diag, dict):
+        positions_detected = str(port_diag.get("positions_schema_detected") or "")
+
+    positions_weight_view = {
+        str(sym): 0.0 for sym, shares in shares_by_symbol.items() if str(sym).strip() and float(shares or 0.0) > 0.0
+    }
+    return (
+        {
+            "total_value": float(max(0.0, total_value_f)),
+            "cash": float(max(0.0, cash_value_f)),
+            "positions": dict(positions_weight_view),
+            "source": "position_sizing_mode_offline_compare_fair_replay",
+            "positions_schema_detected": positions_detected or None,
+        },
+        shares_by_symbol,
+    )
+
+
+def _write_fair_replay_position_sizing_plan(
+    *,
+    source_plan_path: Path,
+    target_plan_path: Path,
+    mode: str,
+    apply_mode: str,
+    cfg: TradingPlanGenerationConfig,
+    overwrite: bool,
+    calibration_evidence: dict[str, Any] | None = None,
+    posterior_evidence: dict[str, Any] | None = None,
+    account_config: dict[str, Any] | None = None,
+) -> None:
+    if target_plan_path.exists() and not overwrite and _is_fair_replay_plan_for_mode(target_plan_path, mode=str(mode)):
+        return
+    src = _try_read_json(source_plan_path)
+    if not isinstance(src, dict):
+        return
+
+    target = copy.deepcopy(src)
+    diagnostics = target.get("diagnostics") if isinstance(target.get("diagnostics"), dict) else {}
+    target["diagnostics"] = diagnostics
+    source_diagnostics = src.get("diagnostics") if isinstance(src.get("diagnostics"), dict) else {}
+    signals = _baseline_signals_for_position_sizing(src)
+    as_of_date = str(((target.get("plan_metadata") or {}).get("as_of_date")) or source_plan_path.parent.name)
+
+    if signals:
+        out_signals, ps_diag = _apply_position_sizing_to_signals(
+            as_of_date=str(as_of_date),
+            cfg=cfg,
+            signals=dict(signals),
+            vol_evidence=_vol_evidence_from_plan(src),
+            mode_requested=str(mode),
+            apply_mode_requested=str(apply_mode),
+            calibration_evidence=calibration_evidence,
+            posterior_evidence=posterior_evidence,
+        )
+        target["signals"] = [dict(out_signals[s]) for s in signals.keys() if s in out_signals]
+        diagnostics["position_sizing"] = dict(ps_diag)
+        portfolio, shares_by_symbol = _build_fair_replay_portfolio_context(
+            source_plan=src,
+            account_config=account_config,
+        )
+        risk_hard_limits = (
+            source_diagnostics.get("risk_hard_limits")
+            if isinstance(source_diagnostics.get("risk_hard_limits"), dict)
+            else (
+                (source_diagnostics.get("portfolio") or {}).get("risk_hard_limits")
+                if isinstance(source_diagnostics.get("portfolio"), dict)
+                else None
+            )
+        )
+        seat_state_snapshot = None
+        if isinstance(account_config, dict):
+            try:
+                from zservices.trading.trading_plan_generation_service_modules import (
+                    trading_plan_generation_service_generate_plan_inputs as _plan_inputs,
+                )
+
+                seat_state_snapshot = _plan_inputs._build_order_builder_seat_state_snapshot(
+                    plan_inputs_payload=None,
+                    as_of_date=str(as_of_date),
+                    trader_type="default",
+                    account_config=account_config,
+                    diagnostics={
+                        "team_account_exposure": dict(source_diagnostics.get("team_account_exposure") or {}),
+                        "team_seat_budget": dict(source_diagnostics.get("team_seat_budget") or {}),
+                    },
+                    load_json=lambda path: _try_read_json(Path(str(path))) if str(path or "").strip() else None,
+                )
+            except Exception:
+                seat_state_snapshot = None
+        orders, exec_diag = _build_executable_orders_from_signals(
+            as_of_date=str(as_of_date),
+            cfg=cfg,
+            portfolio=portfolio,
+            shares_by_symbol=dict(shares_by_symbol),
+            signals=dict(out_signals or {}),
+            seat_state_snapshot=seat_state_snapshot,
+            risk_hard_limits=dict(risk_hard_limits or {}),
+            enable_rebalance=True,
+        )
+        diagnostics["executable_orders"] = dict(exec_diag or {})
+        fair_status = "success"
+        fair_reason = "same_trader_signals_repriced_and_orders_rebuilt_by_position_sizing_mode"
+    else:
+        target["signals"] = []
+        diagnostics.pop("position_sizing", None)
+        diagnostics["executable_orders"] = {
+            "status": "skipped",
+            "reason": "source_plan_has_no_signals",
+            "order_count": 0,
+            "facts_only": True,
+        }
+        orders = []
+        fair_status = "success"
+        fair_reason = "source_plan_has_no_signals"
+
+    diagnostics["position_sizing_compare_fair_replay"] = {
+        "status": fair_status,
+        "reason": fair_reason,
+        "mode_requested": str(mode),
+        "apply_mode_requested": str(apply_mode),
+        "source_plan_path": str(source_plan_path).replace("\\", "/"),
+        "claim_boundary": "same_trader_signals_position_sizing_and_orders_recomputed_v2",
+        "orders_rebuilt": True,
+        "order_count": int(len(orders)),
+        "offline_compare_paper_evidence_bridge": bool(
+            isinstance(calibration_evidence, dict)
+            and isinstance(calibration_evidence.get("diagnostics"), dict)
+            and bool(calibration_evidence["diagnostics"].get("offline_compare_paper_evidence_bridge"))
+        ),
+        "account_config_source": str((account_config or {}).get("source") or "") or None,
+        "facts_only": True,
+    }
+    plan = target.get("trading_plan") if isinstance(target.get("trading_plan"), dict) else {}
+    try:
+        orders_total_value = sum(float((row or {}).get("value") or 0.0) for row in orders)
+    except Exception:
+        orders_total_value = 0.0
+    target["trading_plan"] = {
+        **dict(plan),
+        "orders": list(orders),
+        "total_value": float(max(0.0, orders_total_value)),
+        "status": "position_sizing_compare_replayed_orders",
+        "reason": "orders_rebuilt_from_repriced_signals; offline_eval_replays_signals_and_orders",
+    }
+    _safe_write_json(target_plan_path, target)
 
 
 def _find_latest_history_for_window_end(window_end: str) -> Path | None:
@@ -407,6 +880,7 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
         same = True
         same = same and (_norm_str(inp.get("eval_horizon_trading_days")) == _norm_str(fp_obj.get("eval_horizon_trading_days")))
         same = same and (_norm_path(inp.get("snapshot_root")) == _norm_path(fp_obj.get("snapshot_root")))
+        same = same and (_norm_path(inp.get("account_snapshot_root")) == _norm_path(fp_obj.get("account_snapshot_root")))
         same = same and (_norm_path(inp.get("plan_root_a")) == _norm_path(fp_obj.get("plan_root_a")))
         same = same and (_norm_path(inp.get("plan_root_b")) == _norm_path(fp_obj.get("plan_root_b")))
         same = same and (_norm_str(inp.get("mode_a")) == _norm_str(fp_obj.get("mode_a")))
@@ -453,8 +927,11 @@ def _run_one(
 
     # Evidence preflight: bayes_kelly requires both calibration + posterior to be ready.
     pre = dict(preflight)
+    compare_calibration_evidence = _calibration_evidence_for_offline_compare()
+    compare_posterior_evidence = _try_read_json(Path("runtime_data/position_sizing_posterior_last.json"))
     if bool(args.require_evidence):
-        if mode_a == "bayes_kelly" or mode_b == "bayes_kelly":
+        bayes_modes = {"bayes_kelly", "bayes_kelly_sizing_overlay_v0"}
+        if mode_a in bayes_modes or mode_b in bayes_modes:
             if not bool(pre["calibration"]["ready_for_governed_enforce"]):
                 raise RuntimeError(f"calibration_not_ready:{pre['calibration']['status']}:{pre['calibration']['reason']}")
             if not bool(pre["posterior"]["ready_for_governed_enforce"]):
@@ -502,26 +979,41 @@ def _run_one(
             if not snap.exists():
                 # Skip: offline eval will carry-forward and record missing days (facts-only).
                 continue
-            plan_inputs = {
-                "default": {
-                    "as_of_date": str(d),
-                    "trader_type": None,
-                    "candidate_pool": {
-                        "stock_selection_snapshot_paths": {
-                            "runtime_history": str(snap).replace("\\", "/"),
-                            "runtime_latest": str(snap).replace("\\", "/"),
-                        }
-                    },
-                }
-            }
+            plan_inputs = _build_compare_default_plan_inputs(snapshot_root=snapshot_root, day=str(d))
             generate_trading_plan_for_date(
                 as_of_date=str(d),
                 trader_types=None,
-                account_config={},
+                account_config=_try_build_compare_account_config(
+                    day=str(d),
+                    account_snapshot_root=getattr(args, "account_snapshot_root", None),
+                ),
                 output_dir=str(out_dir).replace("\\", "/"),
                 plan_inputs=plan_inputs,
                 config=cfg_for_mode,
                 prefer_governed_output=False,
+            )
+
+    def _gen_fair_replay_root(*, source_plan_root: Path, plan_root: Path, mode: str, days_to_build: list[str]) -> None:
+        plan_root.mkdir(parents=True, exist_ok=True)
+        for d in days_to_build:
+            source_plan_path = _plan_path_for(source_plan_root, day=str(d))
+            if not source_plan_path.exists():
+                continue
+            out_dir = plan_root / str(d)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            _write_fair_replay_position_sizing_plan(
+                source_plan_path=source_plan_path,
+                target_plan_path=_plan_path_for(plan_root, day=str(d)),
+                mode=str(mode),
+                apply_mode=str(apply_mode),
+                cfg=cfg,
+                overwrite=bool(overwrite),
+                calibration_evidence=compare_calibration_evidence,
+                posterior_evidence=compare_posterior_evidence,
+                account_config=_try_build_compare_account_config(
+                    day=str(d),
+                    account_snapshot_root=getattr(args, "account_snapshot_root", None),
+                ),
             )
 
     def _plan_generation_cost_for_root(*, plan_root: Path, days_to_build: list[str]) -> dict[str, Any]:
@@ -579,7 +1071,12 @@ def _run_one(
 
     if not bool(skip_plan_generation):
         _gen_one_root(plan_root=plan_root_a, mode=mode_a, days_to_build=list(window_days))
-        _gen_one_root(plan_root=plan_root_b, mode=mode_b, days_to_build=list(window_days))
+        _gen_fair_replay_root(
+            source_plan_root=plan_root_a,
+            plan_root=plan_root_b,
+            mode=mode_b,
+            days_to_build=list(window_days),
+        )
 
     # Run offline-eval on both plan roots (write=False to avoid overwriting global SSOT last).
     rep_a = _load_or_build_offline_eval_report(
@@ -634,6 +1131,11 @@ def _run_one(
             "window_end": str(window_end),
             "eval_horizon_trading_days": int(hz),
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
+            "account_snapshot_root": (
+                str(Path(str(args.account_snapshot_root))).replace("\\", "/")
+                if str(getattr(args, "account_snapshot_root", "") or "").strip()
+                else None
+            ),
             "plan_root_a": str(plan_root_a).replace("\\", "/"),
             "plan_root_b": str(plan_root_b).replace("\\", "/"),
             "mode_a": str(mode_a),
@@ -683,6 +1185,8 @@ def _run_one(
 
 
 def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    _quiet_noisy_compare_loggers()
+
     window_ends = _parse_window_ends(args)
     if not window_ends:
         raise RuntimeError("window_ends_empty")
@@ -704,25 +1208,26 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
 
     fp_sha12, fp_obj = _inputs_fingerprint_sha1_12(args=args)
     off_eval_cache_key_a = {
-        "schema_version": 1,
-        "compare_inputs_sha1_12": str(fp_sha12),
-        "branch": "a",
-        "plan_root": str(args.plan_root_a).replace("\\", "/"),
-        "mode": str(args.mode_a),
-        "apply_mode": str(args.apply_mode),
-        "evidence_mode": "backfill",
-        "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
+        **_build_off_eval_cache_key(
+            plan_root=str(args.plan_root_a),
+            mode=str(args.mode_a),
+            apply_mode=str(args.apply_mode),
+            eval_horizon_trading_days=int(args.eval_horizon_trading_days),
+            max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+        )
     }
     off_eval_cache_key_b = {
-        "schema_version": 1,
-        "compare_inputs_sha1_12": str(fp_sha12),
-        "branch": "b",
-        "plan_root": str(args.plan_root_b).replace("\\", "/"),
-        "mode": str(args.mode_b),
-        "apply_mode": str(args.apply_mode),
-        "evidence_mode": "backfill",
-        "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
+        **_build_off_eval_cache_key(
+            plan_root=str(args.plan_root_b),
+            mode=str(args.mode_b),
+            apply_mode=str(args.apply_mode),
+            eval_horizon_trading_days=int(args.eval_horizon_trading_days),
+            max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+        )
     }
+    if bool(args.overwrite_plans):
+        off_eval_cache_key_a = None
+        off_eval_cache_key_b = None
     is_batch = len(window_ends) > 1
     preflight = _preflight_evidence()
     cal_svc = get_calendar_service()
@@ -784,6 +1289,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             cfg = _build_trading_plan_generation_config_with_overrides(
                 local_market_data_max_behind_symbols=10
             )
+            compare_calibration_evidence = _calibration_evidence_for_offline_compare()
+            compare_posterior_evidence = _try_read_json(Path("runtime_data/position_sizing_posterior_last.json"))
 
             def _gen_all_days(*, plan_root: Path, mode: str) -> None:
                 plan_root.mkdir(parents=True, exist_ok=True)
@@ -807,26 +1314,37 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     snap = _snapshot_path_for(snapshot_root, day=str(d))
                     if not snap.exists():
                         continue
-                    plan_inputs = {
-                        "default": {
-                            "as_of_date": str(d),
-                            "trader_type": None,
-                            "candidate_pool": {
-                                "stock_selection_snapshot_paths": {
-                                    "runtime_history": str(snap).replace("\\", "/"),
-                                    "runtime_latest": str(snap).replace("\\", "/"),
-                                }
-                            },
-                        }
-                    }
+                    plan_inputs = _build_compare_default_plan_inputs(snapshot_root=snapshot_root, day=str(d))
                     generate_trading_plan_for_date(
                         as_of_date=str(d),
                         trader_types=None,
-                        account_config={},
+                        account_config=_try_build_compare_account_config(
+                            day=str(d),
+                            account_snapshot_root=getattr(args, "account_snapshot_root", None),
+                        ),
                         output_dir=str(out_dir).replace("\\", "/"),
                         plan_inputs=plan_inputs,
                         config=cfg_for_mode,
                         prefer_governed_output=False,
+                    )
+
+            def _gen_all_days_fair_replay(*, source_plan_root: Path, plan_root: Path, mode: str) -> None:
+                plan_root.mkdir(parents=True, exist_ok=True)
+                for d in all_days or []:
+                    source_plan_path = _plan_path_for(source_plan_root, day=str(d))
+                    if not source_plan_path.exists():
+                        continue
+                    out_dir = plan_root / str(d)
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    _write_fair_replay_position_sizing_plan(
+                        source_plan_path=source_plan_path,
+                        target_plan_path=_plan_path_for(plan_root, day=str(d)),
+                        mode=str(mode),
+                        apply_mode=str(apply_mode),
+                        cfg=cfg,
+                        overwrite=bool(overwrite),
+                        calibration_evidence=compare_calibration_evidence,
+                        posterior_evidence=compare_posterior_evidence,
                     )
 
             def _batch_plan_build_count(*, plan_root: Path) -> int:
@@ -853,7 +1371,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 )
 
             _gen_all_days(plan_root=plan_root_a, mode=mode_a)
-            _gen_all_days(plan_root=plan_root_b, mode=mode_b)
+            _gen_all_days_fair_replay(source_plan_root=plan_root_a, plan_root=plan_root_b, mode=mode_b)
 
     for idx, we in enumerate(window_ends, start=1):
         we = str(we).strip()
@@ -918,8 +1436,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 preflight=preflight,
                 window_days_override=(window_days_by_end.get(str(we)) if is_batch else None),
                 skip_plan_generation=bool(getattr(args, "skip_plan_generation", False) or (is_batch and all_days)),
-                off_eval_cache_key_a=dict(off_eval_cache_key_a),
-                off_eval_cache_key_b=dict(off_eval_cache_key_b),
+                off_eval_cache_key_a=(dict(off_eval_cache_key_a) if isinstance(off_eval_cache_key_a, dict) else None),
+                off_eval_cache_key_b=(dict(off_eval_cache_key_b) if isinstance(off_eval_cache_key_b, dict) else None),
             )
             ended_at = _utc_now_iso()
             dur = float(_utc_now_ts() - t0)
@@ -992,6 +1510,11 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 "apply_mode": str(args.apply_mode).strip(),
                 "max_trade_fraction_per_day": float(args.max_trade_fraction_per_day),
                 "snapshot_root": str(Path(str(args.snapshot_root))).replace("\\", "/"),
+                "account_snapshot_root": (
+                    str(Path(str(args.account_snapshot_root))).replace("\\", "/")
+                    if str(getattr(args, "account_snapshot_root", "") or "").strip()
+                    else None
+                ),
                 "plan_root_a": str(Path(str(args.plan_root_a))).replace("\\", "/"),
                 "plan_root_b": str(Path(str(args.plan_root_b))).replace("\\", "/"),
                 "overwrite_plans": bool(args.overwrite_plans),
@@ -1029,6 +1552,7 @@ def generate_position_sizing_mode_offline_compare_report(
     window_ends_file: str | None = None,
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = "runtime_data/stock_selection_history",
+    account_snapshot_root: str | None = None,
     plan_root_a: str = "reports/position_sizing_mode_compare/plans_a",
     plan_root_b: str = "reports/position_sizing_mode_compare/plans_b",
     mode_a: str = "kelly_cap_only",
@@ -1050,6 +1574,9 @@ def generate_position_sizing_mode_offline_compare_report(
         window_ends_file=(str(window_ends_file).strip() if window_ends_file is not None and str(window_ends_file).strip() else None),
         eval_horizon_trading_days=int(eval_horizon_trading_days),
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=(
+            str(account_snapshot_root).strip() if account_snapshot_root is not None and str(account_snapshot_root).strip() else None
+        ),
         plan_root_a=str(plan_root_a),
         plan_root_b=str(plan_root_b),
         mode_a=str(mode_a),

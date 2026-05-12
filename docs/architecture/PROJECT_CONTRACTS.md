@@ -733,6 +733,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
               - 约束：必须 fail-closed（证据不足/SSOT 缺失 → 稳定回落到 `kelly_cap_only` 并写明原因；禁止 silent fallback）。
               - 允许：`bayes_kelly` 在“证据很强”时做 **受控的小幅放大**（例如 `posterior_scale` 最多 1.05）或缩小（例如桶/后验触发 shrink），但必须显式落盘 `posterior_scale` 与 `reason`。
               - Horizon 成熟口径（2026-05-11 起强约束）：`bayes_kelly` 只能消费已成熟、样本达标且未过期的 horizon；`60d` 证据缺失或未来收益未成熟不得阻断 `5d/20d` 的已成熟证据进入 shadow/paper 验证。若没有任何可用 horizon，必须 fail-closed 回落 `kelly_cap_only`。人话：不能偷看未来，但也不能因为 60 天结果今天还没有，就永远不让 5/20 天历史证据参与仓位缩放。
+              - `bayes_kelly_sizing_overlay_v0` 只允许作为显式请求的仓位缩放候选模式：先复用 `bayes_kelly` 的后验/校准缩放，再用 `market_breadth_daily_history` 与 `stock_daily` 的当日及历史事实做 `scale_up / keep_or_cap / scale_down / cash_cap / watch_only` 解释和候选目标仓位。它不得输出买入、卖出、止盈、清仓等 Trader/RL 动作，不得进入 `auto` 默认选择；若市场宽度或个股价格事实缺失，必须回退到原 `bayes_kelly` 结果并写明 `sizing_overlay_skipped:*`。人话：它是资金分配官的候选增强，不是第 5 个交易员。
               - 上限：总仓位仍受 `kelly_cap` 上限约束，禁止无限加仓。
               - schema：必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, per_symbol}`（可扩展但不得改变既有字段含义）。
               - 自 `2026-04-05` 起，若 `mode_requested=auto` 或 `mode_requested=bayes_kelly`，建议继续稳定补充两组 facts-only 透明化摘要：
@@ -2457,8 +2458,19 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - 单窗口 apply_candidate 验证允许显式使用 `--skip-plan-generation` 复用既有隔离计划，只跑 offline_eval 对照；报告必须留痕 `inputs.skip_plan_generation=true` 与 `plan_generation_cost.guard_status=skipped_plan_generation`。
         - `--overwrite-plans` 仍受 `--max-plan-build-count` 护栏约束；超过默认 40 个隔离计划重建必须 fail-fast，除非显式传入 `--allow-long-plan-rebuild`。
         - 人话：先把已有计划拿来算清楚，不要为了一个窗口反复重建几十上百份计划；这降低 I/O 成本，但不改变真钱仓位、订单或正式裁决。
+      - compare 公平性契约（2026-05-11 起写死）：
+        - `position_sizing_mode_offline_compare` 的 A/B 隔离计划必须共享同一批 Trader/RL 信号和同一批原始目标仓位；B 组不得重新选股或重新生成 Trader 动作，只允许在 A 组同源信号上重算 `position_sizing` 后写入 B 组 `signals.target_position` 与 `diagnostics.position_sizing`。
+        - 若 A 组当天无信号，B 组也必须保留无信号结果，并在报告中留痕，不得伪造信号。
+        - 人话：这个对照只回答“同一批股票用另一种仓位算法会不会更赚钱/更少回撤”，不能把“换了一批股票”冒充仓位算法改进。
+      - compare 成本治理（2026-05-11 起写死）：
+        - `position_sizing_mode_offline_compare` 的 offline-eval 缓存允许按“单臂计划根 + 仓位模式 + apply_mode + horizon + max_trade_fraction_per_day”复用，不得按某一次 A/B 批次指纹绑定死。人话：三臂对比时，第一组已经算过的 `bayes_kelly` 可以被第二组复用，减少重复回测。
+        - 若显式 `--overwrite-plans`，必须禁用该次 offline-eval 读缓存，避免覆盖计划后误读旧评估结果。
+        - 提交入口和 scheduler 允许透传 `skip_plan_generation / max_plan_build_count / allow_long_plan_rebuild`，但这些开关只影响隔离计划成本，不得绕过正式根目录保护、同源信号公平性或 evidence fail-closed。
+        - 只在 offline compare 的公平重放分支中，允许把 `score_return_calibration.ready_for_paper_enforce` 显式桥接为 `offline_compare_paper_evidence_bridge` 后供 `bayes_kelly` 计算使用；桥接产物必须写入诊断，且不得写回 `score_return_calibration_last.json`，不得让正式交易计划、`auto` 模式或 `position_sizing_mode_policy` 误认成 `ready_for_governed_enforce`。人话：研发对照可以先试算法，真钱接管不能因此放行。
+        - 研究扩窗允许显式传入隔离 `account_snapshot_root`，只读研究沙盒下的 `account_snapshot_history`；默认正式 compare 仍读取 `runtime_data/accounting`。该能力只用于 research/offline compare，不得把隔离账本产物写回正式 `runtime_data/accounting/*`，也不得把研究 compare 冒充 governed-safe 晋级证据。
       - 仓位模式自动选择策略（Gate，门禁=最低合格线；facts-only）：`runtime_data/position_sizing_mode_policy_last.json`（+ history；默认目标：扣费后净收益最大化，且平均回撤不得更差）
         - 周评审摘要：`results.position_sizing_mode_policy`
+        - 输入口径护栏：`position_sizing_mode_policy` 只能消费与自身 `mode_a/mode_b` 完全一致的 `position_sizing_mode_offline_compare_batch_last.json`；若 compare batch 的实际 A/B 模式不一致，必须输出 degraded/no_data 并 fail-closed 到 `mode_a`，不得把 overlay 或其他候选模式的对照结果冒充 `kelly_cap_only -> bayes_kelly` 结论。
         - schema 摘要（v1；字段语义一旦发布不得改写；只允许新增字段）
           - 必含元信息：`schema_version`、`generated_at`、`objective.*`、`gate.*`、`facts_only`
           - 证据（数字化，便于 UI/复盘直接看可靠性）：`evidence.window_end_min/max`、`evidence.n_valid_metrics`、`evidence.mean_delta_total_return`、`evidence.mean_delta_max_drawdown`、`evidence.win_rate_by_total_return`
@@ -2488,6 +2500,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 成本假设：`cost_assumptions`（commission/slippage proxy 的数值与来源）
       - 输入指针：`inputs.offline_eval_history_dir`（+ 可选 input_files 摘要/哈希），禁止 lookahead
       - 过期/样本不足策略：`stale_policy`（例如 max_age_days/min_samples）；必须 fail-closed（输出 `insufficient_calibration_data` 并要求消费者走降级路径）
+        - `min_total_samples` 只控制 `ready_for_governed_enforce`（生产/真钱级接管）；`paper_min_total_samples` 只控制 `ready_for_paper_enforce`（研发/纸面对照）。禁止为了让 paper 对照先跑起来而降低 governed 门槛。
       - 结果字段族：`results` 按 `trader_type × horizon × bucket` 输出 `expected_net_return_* / uncertainty / n_samples`
       - 纸面扩展（safe extension；不改变生产语义）：`paper`（包含 `paper.results` 与 `paper.diagnostics`，允许包含 backfill 证据，用于研发对照/阈值校准）
       - 诊断：`diagnostics`（覆盖率/失败原因/禁用原因；facts-only）
@@ -2510,6 +2523,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - 人话：可以用沙盒 replay 证明“链路能补样本”，但不能把沙盒计划的收益当成正式主链赚钱证据。
       - 过期/样本不足策略：`max_age_days` + `min_windows_per_trader`；必须 fail-closed（ready=false），并要求消费者走降级路径（例如回落到 `kelly_cap_only`）
         - Horizon 成熟口径：`ready_for_governed_enforce` 不再要求所有 `trader_type × horizon` 同时达标；只要存在至少一个 trader 在至少一个已成熟 horizon 上达到 `min_windows_per_trader`，即可作为可用后验证据。未达标 horizon 必须继续写入 `insufficient_windows` / `ready_horizons` 诊断，不得静默忽略。
+        - 同一 `window_end` 若存在多份正式/重放报告，posterior 必须按 `trader_type × horizon` 优先选择能提取有效 edge 样本的报告；较新的薄 replay 不得覆盖同窗口较早但有效的正式样本。人话：不能让“新但空”的报告把“旧但有收益结果”的证据抹掉。
       - 顶层 `diagnostics` 至少继续稳定输出：`status / reason / ready_for_governed_enforce / ready_for_paper_enforce / windows_used / traders_ready_count / min_windows_per_trader`
         - 人话：正式消费者不只要知道“posterior 没准备好”，还要一眼看到“当前到底积累了多少窗口、已经有几个 trader 达标、离门槛还差多少”。
       - 结果字段族：`posteriors[trader_type][horizon].{edge,p_win}`，其中 `edge` 至少含 `mean_shrunk / se / lcb`，`p_win` 至少含 `alpha / beta / mean`

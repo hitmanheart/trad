@@ -385,6 +385,16 @@ def generate_position_sizing_posterior_report(
             with_key = [
                 t for t in with_key if bool((t[1].get("_source_policy") or {}).get("formal_like"))
             ]
+        with_sample: list[tuple[Path, dict[str, Any], str]] = []
+        for item in with_key:
+            payload = item[1]
+            res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+            entry = res.get(str(result_key)) if isinstance(res.get(str(result_key)), dict) else None
+            if entry and _extract_edge_sample_from_result(entry, edge_definition=str(inputs.edge_definition)) is not None:
+                with_sample.append(item)
+        if with_sample:
+            with_key = with_sample
+        if kind == "governed":
             return _pick_best_payload_by_mode(candidates=list(with_key), prefer_modes=["real_weekly", "replay_weekly"])
         return _pick_best_payload_by_mode(candidates=list(with_key), prefer_modes=None)
 

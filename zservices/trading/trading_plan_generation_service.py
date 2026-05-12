@@ -23,6 +23,7 @@ from __future__ import annotations
 # - Orders 构建：trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py
 import json
 import os
+import weakref
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
@@ -123,6 +124,60 @@ class TradingPlanGenerationConfig:
         """Trading-plan combined cost rate (facts only; does not change semantics)."""
         commission, slippage, _ = _resolve_cost_model(self)
         return float(commission) + float(slippage)
+
+
+_SECTOR_FEATURE_PROVIDER_SHARED_CACHE: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+_LOCAL_OHLCV_SHARED_CACHE: weakref.WeakKeyDictionary[Any, dict[tuple[str, str, str], pd.DataFrame]] = weakref.WeakKeyDictionary()
+
+
+def _get_shared_sector_feature_provider(*, data_manager: Any) -> Any | None:
+    """复用同一 data_manager 的 SectorFeatureProvider，放大其内部内存缓存收益。"""
+    if data_manager is None:
+        return None
+    try:
+        cached = _SECTOR_FEATURE_PROVIDER_SHARED_CACHE.get(data_manager)
+        if cached is not None:
+            return cached
+    except TypeError:
+        # 某些 mock/临时对象不支持 weakref，回退为按次构造，保证兼容。
+        cached = None
+
+    from zservices.sector.sector_feature_provider import SectorFeatureProvider
+
+    provider = SectorFeatureProvider(data_manager)
+    try:
+        _SECTOR_FEATURE_PROVIDER_SHARED_CACHE[data_manager] = provider
+    except TypeError:
+        return provider
+    return provider
+
+
+def _get_cached_local_ohlcv(*, data_manager: Any, symbol: str, start_date: str, end_date: str) -> pd.DataFrame | None:
+    if data_manager is None:
+        return None
+    key = (str(symbol or "").strip(), str(start_date or "").strip(), str(end_date or "").strip())
+    try:
+        bucket = _LOCAL_OHLCV_SHARED_CACHE.get(data_manager)
+        if not isinstance(bucket, dict):
+            return None
+        cached = bucket.get(key)
+        return cached.copy() if isinstance(cached, pd.DataFrame) and not cached.empty else None
+    except TypeError:
+        return None
+
+
+def _set_cached_local_ohlcv(*, data_manager: Any, symbol: str, start_date: str, end_date: str, df: pd.DataFrame) -> None:
+    if data_manager is None or df is None or getattr(df, "empty", True):
+        return
+    key = (str(symbol or "").strip(), str(start_date or "").strip(), str(end_date or "").strip())
+    try:
+        bucket = _LOCAL_OHLCV_SHARED_CACHE.get(data_manager)
+        if not isinstance(bucket, dict):
+            bucket = {}
+            _LOCAL_OHLCV_SHARED_CACHE[data_manager] = bucket
+        bucket[key] = df.copy()
+    except TypeError:
+        return
 
 
 def _coerce_bool(value: Any, default: bool) -> bool:
@@ -1093,13 +1148,13 @@ def _try_attach_sector_features_best_effort(
         if all(col in columns for col in current_required_cols) or all(col in columns for col in legacy_required_cols):
             return df
 
-        from zservices.sector.sector_feature_provider import SectorFeatureProvider
-
         base_df = df
         overlapping = [col for col in (*current_required_cols, *legacy_required_cols) if col in columns]
         if overlapping:
             base_df = df.drop(columns=overlapping, errors="ignore")
-        provider = SectorFeatureProvider(data_manager)
+        provider = _get_shared_sector_feature_provider(data_manager=data_manager)
+        if provider is None:
+            return df
         enriched = provider.attach_sector_features_to_stock_df(
             stock_df=base_df,
             con_code=str(symbol),
@@ -1158,6 +1213,14 @@ def _try_load_local_ohlcv(
     end_date: str,
 ) -> Any | None:
     try:
+        cached = _get_cached_local_ohlcv(
+            data_manager=data_manager,
+            symbol=str(symbol),
+            start_date=str(start_date),
+            end_date=str(end_date),
+        )
+        if cached is not None and not cached.empty:
+            return cached
         df = data_manager.get_stock_data(
             str(symbol),
             start_date=str(start_date),
@@ -1174,11 +1237,20 @@ def _try_load_local_ohlcv(
         end_date=str(end_date),
         df=df,
     )
-    return _try_attach_cyq_features_best_effort(
+    df = _try_attach_cyq_features_best_effort(
         data_manager=data_manager,
         symbol=str(symbol),
         df=df,
     )
+    if df is not None and not getattr(df, "empty", True):
+        _set_cached_local_ohlcv(
+            data_manager=data_manager,
+            symbol=str(symbol),
+            start_date=str(start_date),
+            end_date=str(end_date),
+            df=df,
+        )
+    return df
 
 
 def _try_get_last_close_price(
@@ -1420,6 +1492,9 @@ def _apply_position_sizing_to_signals(
     vol_evidence: dict[str, Any] | None,
     mode_requested: str,
     apply_mode_requested: str,
+    calibration_evidence: dict[str, Any] | None = None,
+    posterior_evidence: dict[str, Any] | None = None,
+    mode_policy_evidence: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/.
 
@@ -1438,6 +1513,9 @@ def _apply_position_sizing_to_signals(
         vol_evidence=dict(vol_evidence) if isinstance(vol_evidence, dict) else None,
         mode_requested=str(mode_requested or "off"),
         apply_mode_requested=str(apply_mode_requested or "shadow"),
+        calibration_evidence=dict(calibration_evidence) if isinstance(calibration_evidence, dict) else None,
+        posterior_evidence=dict(posterior_evidence) if isinstance(posterior_evidence, dict) else None,
+        mode_policy_evidence=dict(mode_policy_evidence) if isinstance(mode_policy_evidence, dict) else None,
     )
 
 

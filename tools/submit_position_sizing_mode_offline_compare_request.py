@@ -36,6 +36,9 @@ def submit_position_sizing_mode_offline_compare_request(
     mode_b: str = 'bayes_kelly',
     apply_mode: str = 'enforce',
     overwrite_plans: bool = False,
+    skip_plan_generation: bool = False,
+    allow_long_plan_rebuild: bool = False,
+    max_plan_build_count: int = 40,
     resume: bool = False,
     continue_on_error: bool = False,
     max_trade_fraction_per_day: float = 0.5,
@@ -52,6 +55,9 @@ def submit_position_sizing_mode_offline_compare_request(
         'mode_b': str(mode_b),
         'apply_mode': str(apply_mode),
         'overwrite_plans': bool(overwrite_plans),
+        'skip_plan_generation': bool(skip_plan_generation),
+        'allow_long_plan_rebuild': bool(allow_long_plan_rebuild),
+        'max_plan_build_count': int(max_plan_build_count),
         'resume': bool(resume),
         'continue_on_error': bool(continue_on_error),
         'max_trade_fraction_per_day': float(max_trade_fraction_per_day),
@@ -84,10 +90,13 @@ def main() -> int:
     parser.add_argument('--snapshot-root', default='runtime_data/stock_selection_history')
     parser.add_argument('--plan-root-a', default='reports/position_sizing_mode_compare/plans_a')
     parser.add_argument('--plan-root-b', default='reports/position_sizing_mode_compare/plans_b')
-    parser.add_argument('--mode-a', default='kelly_cap_only')
-    parser.add_argument('--mode-b', default='bayes_kelly')
+    parser.add_argument('--mode-a', default='kelly_cap_only', help='off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0')
+    parser.add_argument('--mode-b', default='bayes_kelly', help='off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0')
     parser.add_argument('--apply-mode', default='enforce')
     parser.add_argument('--overwrite-plans', action='store_true')
+    parser.add_argument('--skip-plan-generation', action='store_true')
+    parser.add_argument('--allow-long-plan-rebuild', action='store_true')
+    parser.add_argument('--max-plan-build-count', type=int, default=40)
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--continue-on-error', action='store_true')
     parser.add_argument('--max-trade-fraction-per-day', type=float, default=0.5)
@@ -108,6 +117,9 @@ def main() -> int:
         mode_b=str(args.mode_b),
         apply_mode=str(args.apply_mode),
         overwrite_plans=bool(args.overwrite_plans),
+        skip_plan_generation=bool(args.skip_plan_generation),
+        allow_long_plan_rebuild=bool(args.allow_long_plan_rebuild),
+        max_plan_build_count=int(args.max_plan_build_count),
         resume=bool(args.resume),
         continue_on_error=bool(args.continue_on_error),
         max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),

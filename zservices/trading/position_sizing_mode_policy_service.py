@@ -27,7 +27,6 @@ from zservices.trading.position_sizing_mode_governance_contract import (
     get_position_sizing_mode_governance_contract,
 )
 
-
 RUNTIME_DIR = Path("runtime_data")
 
 OUT_LAST = RUNTIME_DIR / "position_sizing_mode_policy_last.json"
@@ -188,6 +187,39 @@ def generate_position_sizing_mode_policy_report(
     }
 
     if not isinstance(batch, dict):
+        if write:
+            OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+            hist = OUT_HIST_DIR / f"unknown_{run_id}_position_sizing_mode_policy.json"
+            out["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
+            out["artifacts"]["history"] = str(hist).replace("\\", "/")
+            _safe_write_json(OUT_LAST, out)
+            _safe_write_json(hist, out)
+        return out
+
+    batch_inputs = batch.get("inputs") if isinstance(batch.get("inputs"), dict) else {}
+    batch_mode_a = str(batch_inputs.get("mode_a") or "").strip()
+    batch_mode_b = str(batch_inputs.get("mode_b") or "").strip()
+    if (batch_mode_a and batch_mode_a != mode_a_eff) or (batch_mode_b and batch_mode_b != mode_b_eff):
+        out["status"] = "partial_error"
+        out["diagnostics"]["status"] = "degraded"
+        out["diagnostics"]["reason"] = "compare_batch_mode_mismatch"
+        out["diagnostics"]["ready_for_governed_enforce"] = False
+        out["diagnostics"]["compare_batch_modes"] = {
+            "mode_a": batch_mode_a or None,
+            "mode_b": batch_mode_b or None,
+        }
+        out["decision"]["reason"] = "compare_batch_mode_mismatch"
+        out["decision"]["reason_metrics"] = {
+            "expected_mode_a": str(mode_a_eff),
+            "expected_mode_b": str(mode_b_eff),
+            "actual_mode_a": batch_mode_a or None,
+            "actual_mode_b": batch_mode_b or None,
+        }
+        out["decision"]["reason_human"] = (
+            "compare batch mode mismatch; "
+            f"expected={mode_a_eff}->{mode_b_eff}; actual={batch_mode_a or 'unknown'}->{batch_mode_b or 'unknown'}; "
+            f"selected={mode_a_eff} (fail_closed)"
+        )
         if write:
             OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
             hist = OUT_HIST_DIR / f"unknown_{run_id}_position_sizing_mode_policy.json"

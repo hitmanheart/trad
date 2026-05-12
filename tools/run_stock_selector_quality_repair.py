@@ -4642,6 +4642,62 @@ def _build_selector_report_label_domain_input_fields(
     }
 
 
+def _build_selector_quality_repair_report_path_fields(
+    *,
+    runtime_dir: Path,
+    model_dir: Path,
+    as_of_date: str,
+    trader_types: list[str],
+    paths: dict[str, Path],
+    manifest_path: Path | None,
+) -> dict[str, Any]:
+    return {
+        "runtime_dir": runtime_dir.as_posix(),
+        "model_dir": model_dir.as_posix(),
+        "as_of_date": str(as_of_date),
+        "trader_types": list(trader_types),
+        "quality_path": paths["quality"].as_posix(),
+        "weekly_rollup_path": paths["weekly_rollup"].as_posix(),
+        "factor_governance_path": paths["factor_governance"].as_posix(),
+        "promotion_evidence_path": paths["promotion_evidence"].as_posix(),
+        "manifest_path": manifest_path.as_posix() if isinstance(manifest_path, Path) else "",
+    }
+
+
+def _build_selector_quality_repair_report_retrain_fields(
+    *,
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    retrain_context_parts: dict[str, Any],
+    retrain_new_feature_coverage_gate_mode: str,
+    retrain_max_date_yyyymmdd: str,
+    paired_control_history_keep_runs: int,
+    retrain_paired_control_run_id: str,
+) -> dict[str, Any]:
+    resolved_label_domain = retrain_context_parts["resolved_label_domain"]
+    resolved_feature_set_experiment = retrain_context_parts["resolved_feature_set_experiment"]
+    resolved_feature_scope_experiment = retrain_context_parts["resolved_feature_scope_experiment"]
+    merged_feature_scope_spec = retrain_context_parts["merged_feature_scope_spec"]
+    effective_feature_scope_spec = retrain_context_parts["effective_feature_scope_spec"]
+    return {
+        "retrain_exclude_feature_groups": list(retrain_exclude_feature_groups or []),
+        "retrain_exclude_features": list(retrain_exclude_features or []),
+        "retrain_feature_scope_spec_by_trader": dict(merged_feature_scope_spec or {}),
+        "retrain_feature_scope_experiment": str(resolved_feature_scope_experiment.get("experiment_code") or ""),
+        "retrain_feature_scope_experiment_note": str(resolved_feature_scope_experiment.get("experiment_note") or ""),
+        "retrain_feature_set_experiment": str(resolved_feature_set_experiment.get("experiment_code") or ""),
+        "retrain_feature_set_version": str(resolved_feature_set_experiment.get("feature_set_version") or ""),
+        "retrain_feature_set_experiment_note": str(resolved_feature_set_experiment.get("experiment_note") or ""),
+        "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
+        **_build_selector_report_label_domain_input_fields(resolved_label_domain=resolved_label_domain),
+        "retrain_paired_control_run_id": str(retrain_paired_control_run_id or ""),
+        "retrain_paired_control_role": str(retrain_context_parts["resolved_paired_control_role"]),
+        "retrain_new_feature_coverage_gate_mode": str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+        "retrain_max_date_yyyymmdd": str(retrain_max_date_yyyymmdd or ""),
+        "paired_control_history_keep_runs": int(paired_control_history_keep_runs),
+    }
+
+
 def _build_selector_quality_repair_report_inputs(
     *,
     runtime_dir: Path,
@@ -4658,36 +4714,24 @@ def _build_selector_quality_repair_report_inputs(
     retrain_paired_control_run_id: str,
     retrain_context_parts: dict[str, Any],
 ) -> dict[str, Any]:
-    resolved_label_domain = retrain_context_parts["resolved_label_domain"]
-    resolved_feature_set_experiment = retrain_context_parts["resolved_feature_set_experiment"]
-    resolved_feature_scope_experiment = retrain_context_parts["resolved_feature_scope_experiment"]
-    merged_feature_scope_spec = retrain_context_parts["merged_feature_scope_spec"]
-    effective_feature_scope_spec = retrain_context_parts["effective_feature_scope_spec"]
     return {
-        "runtime_dir": runtime_dir.as_posix(),
-        "model_dir": model_dir.as_posix(),
-        "as_of_date": str(as_of_date),
-        "trader_types": list(trader_types),
-        "quality_path": paths["quality"].as_posix(),
-        "weekly_rollup_path": paths["weekly_rollup"].as_posix(),
-        "factor_governance_path": paths["factor_governance"].as_posix(),
-        "promotion_evidence_path": paths["promotion_evidence"].as_posix(),
-        "manifest_path": manifest_path.as_posix() if isinstance(manifest_path, Path) else "",
-        "retrain_exclude_feature_groups": list(retrain_exclude_feature_groups or []),
-        "retrain_exclude_features": list(retrain_exclude_features or []),
-        "retrain_feature_scope_spec_by_trader": dict(merged_feature_scope_spec or {}),
-        "retrain_feature_scope_experiment": str(resolved_feature_scope_experiment.get("experiment_code") or ""),
-        "retrain_feature_scope_experiment_note": str(resolved_feature_scope_experiment.get("experiment_note") or ""),
-        "retrain_feature_set_experiment": str(resolved_feature_set_experiment.get("experiment_code") or ""),
-        "retrain_feature_set_version": str(resolved_feature_set_experiment.get("feature_set_version") or ""),
-        "retrain_feature_set_experiment_note": str(resolved_feature_set_experiment.get("experiment_note") or ""),
-        "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
-        **_build_selector_report_label_domain_input_fields(resolved_label_domain=resolved_label_domain),
-        "retrain_paired_control_run_id": str(retrain_paired_control_run_id or ""),
-        "retrain_paired_control_role": str(retrain_context_parts["resolved_paired_control_role"]),
-        "retrain_new_feature_coverage_gate_mode": str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
-        "retrain_max_date_yyyymmdd": str(retrain_max_date_yyyymmdd or ""),
-        "paired_control_history_keep_runs": int(paired_control_history_keep_runs),
+        **_build_selector_quality_repair_report_path_fields(
+            runtime_dir=runtime_dir,
+            model_dir=model_dir,
+            as_of_date=as_of_date,
+            trader_types=trader_types,
+            paths=paths,
+            manifest_path=manifest_path,
+        ),
+        **_build_selector_quality_repair_report_retrain_fields(
+            retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+            retrain_exclude_features=retrain_exclude_features,
+            retrain_context_parts=retrain_context_parts,
+            retrain_new_feature_coverage_gate_mode=retrain_new_feature_coverage_gate_mode,
+            retrain_max_date_yyyymmdd=retrain_max_date_yyyymmdd,
+            paired_control_history_keep_runs=paired_control_history_keep_runs,
+            retrain_paired_control_run_id=retrain_paired_control_run_id,
+        ),
     }
 
 
@@ -4748,7 +4792,7 @@ def _build_selector_quality_repair_decision(
     }
 
 
-def _build_selector_quality_repair_report_decision_context(
+def _build_selector_quality_repair_report_analysis_fields(
     *,
     runtime_dir: Path,
     as_of_date: str,
@@ -4756,14 +4800,8 @@ def _build_selector_quality_repair_report_decision_context(
     retrain_exclude_feature_groups: list[str] | None,
     retrain_exclude_features: list[str] | None,
     retrain_context_parts: dict[str, Any],
-    refresh_result: dict[str, Any],
-    retrain_result: dict[str, Any] | None,
-    adopt_result: dict[str, Any] | None,
     rootcause_payload: dict[str, Any] | None,
     factor_matrix_payload: dict[str, Any] | None,
-    profitability_gate: dict[str, Any] | None,
-    weak_traders: list[dict[str, Any]],
-    group_candidates: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
     resolved_label_domain = retrain_context_parts["resolved_label_domain"]
     resolved_feature_set_experiment = retrain_context_parts["resolved_feature_set_experiment"]
@@ -4771,23 +4809,7 @@ def _build_selector_quality_repair_report_decision_context(
     resolved_paired_control_role = str(retrain_context_parts["resolved_paired_control_role"])
     merged_feature_scope_spec = retrain_context_parts["merged_feature_scope_spec"]
     effective_feature_scope_spec = retrain_context_parts["effective_feature_scope_spec"]
-    intervention_summary = _build_intervention_summary(
-        profitability_gate=profitability_gate,
-        weak_traders=weak_traders,
-        group_candidates=group_candidates,
-        refresh_result=refresh_result,
-        retrain_result=retrain_result,
-        adopt_result=adopt_result,
-    )
     return {
-        "paired_control_plan": dict(retrain_context_parts["paired_control_plan"]),
-        "intervention_summary": intervention_summary,
-        "decision": _build_selector_quality_repair_decision(
-            intervention_summary=intervention_summary,
-            refresh_result=refresh_result,
-            profitability_gate=profitability_gate,
-            weak_traders=weak_traders,
-        ),
         "reference_classification": _build_reference_classification(
             paired_control_run_id=str(retrain_paired_control_run_id or ""),
             paired_control_role=str(resolved_paired_control_role or ""),
@@ -4808,6 +4830,53 @@ def _build_selector_quality_repair_report_decision_context(
         "priority_repair_plan": _build_priority_repair_plan(
             runtime_dir=runtime_dir,
             as_of_date=str(as_of_date),
+            rootcause_payload=rootcause_payload,
+            factor_matrix_payload=factor_matrix_payload,
+        ),
+    }
+
+
+def _build_selector_quality_repair_report_decision_context(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    retrain_paired_control_run_id: str,
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    retrain_context_parts: dict[str, Any],
+    refresh_result: dict[str, Any],
+    retrain_result: dict[str, Any] | None,
+    adopt_result: dict[str, Any] | None,
+    rootcause_payload: dict[str, Any] | None,
+    factor_matrix_payload: dict[str, Any] | None,
+    profitability_gate: dict[str, Any] | None,
+    weak_traders: list[dict[str, Any]],
+    group_candidates: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    intervention_summary = _build_intervention_summary(
+        profitability_gate=profitability_gate,
+        weak_traders=weak_traders,
+        group_candidates=group_candidates,
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
+        adopt_result=adopt_result,
+    )
+    return {
+        "paired_control_plan": dict(retrain_context_parts["paired_control_plan"]),
+        "intervention_summary": intervention_summary,
+        "decision": _build_selector_quality_repair_decision(
+            intervention_summary=intervention_summary,
+            refresh_result=refresh_result,
+            profitability_gate=profitability_gate,
+            weak_traders=weak_traders,
+        ),
+        **_build_selector_quality_repair_report_analysis_fields(
+            runtime_dir=runtime_dir,
+            as_of_date=as_of_date,
+            retrain_paired_control_run_id=retrain_paired_control_run_id,
+            retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+            retrain_exclude_features=retrain_exclude_features,
+            retrain_context_parts=retrain_context_parts,
             rootcause_payload=rootcause_payload,
             factor_matrix_payload=factor_matrix_payload,
         ),
@@ -4855,43 +4924,44 @@ def _selector_retrain_failed_without_fresh_quality(
     )
 
 
-def _build_selector_quality_repair_acceptance_context(
+def _build_selector_quality_repair_acceptance_summary_payload(
     *,
     runtime_dir: Path,
     manifest_path: Path | None,
-    refresh_result: dict[str, Any],
-    retrain_result: dict[str, Any],
     quality_payload: dict[str, Any] | None,
     profitability_gate: dict[str, Any] | None,
     run_retrain: bool,
-) -> tuple[dict[str, str], dict[str, Any], dict[str, Any]]:
+    refresh_result: dict[str, Any],
+    retrain_result: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     quality_evidence_paths = _resolve_selector_quality_repair_acceptance_evidence_paths(
         manifest_path=manifest_path,
         refresh_result=refresh_result,
-        retrain_result=retrain_result,
+        retrain_result=retrain_result or {},
         run_retrain=bool(run_retrain),
     )
     effective_quality_payload = _safe_read_json(
         Path(str(quality_evidence_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip())
     )
     if _selector_retrain_failed_without_fresh_quality(
-        retrain_result=retrain_result,
+        retrain_result=retrain_result or {},
         run_retrain=bool(run_retrain),
     ):
-        return (
-            quality_evidence_paths,
-            {},
-            _build_training_failed_acceptance_summary(retrain_result=retrain_result),
+        acceptance_summary = _build_training_failed_acceptance_summary(retrain_result=retrain_result or {})
+        effective_quality_payload = {}
+    else:
+        if not isinstance(effective_quality_payload, dict):
+            effective_quality_payload = quality_payload if isinstance(quality_payload, dict) else {}
+        acceptance_summary = _build_selector_acceptance_summary(
+            runtime_dir=runtime_dir,
+            manifest_path=manifest_path,
+            quality_payload=effective_quality_payload,
+            profitability_gate=profitability_gate,
         )
-    if not isinstance(effective_quality_payload, dict):
-        effective_quality_payload = quality_payload if isinstance(quality_payload, dict) else {}
-    acceptance_summary = _build_selector_acceptance_summary(
-        runtime_dir=runtime_dir,
-        manifest_path=manifest_path,
-        quality_payload=effective_quality_payload,
-        profitability_gate=profitability_gate,
-    )
-    return quality_evidence_paths, effective_quality_payload, acceptance_summary
+    return quality_evidence_paths, {
+        "effective_quality_payload": effective_quality_payload,
+        "acceptance_summary": acceptance_summary,
+    }
 
 
 def _build_selector_quality_repair_adopt_section(
@@ -4906,17 +4976,17 @@ def _build_selector_quality_repair_adopt_section(
     factor_matrix_payload: dict[str, Any] | None,
     paired_control_plan: dict[str, Any],
 ) -> dict[str, Any]:
-    quality_evidence_paths, effective_quality_payload, acceptance_summary = (
-        _build_selector_quality_repair_acceptance_context(
-            runtime_dir=runtime_dir,
-            manifest_path=manifest_path,
-            refresh_result=refresh_result,
-            retrain_result=retrain_result or {},
-            quality_payload=quality_payload,
-            profitability_gate=profitability_gate,
-            run_retrain=bool(run_retrain),
-        )
+    quality_evidence_paths, acceptance_payload = _build_selector_quality_repair_acceptance_summary_payload(
+        runtime_dir=runtime_dir,
+        manifest_path=manifest_path,
+        quality_payload=quality_payload,
+        profitability_gate=profitability_gate,
+        run_retrain=run_retrain,
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
     )
+    effective_quality_payload = dict(acceptance_payload["effective_quality_payload"] or {})
+    acceptance_summary = dict(acceptance_payload["acceptance_summary"] or {})
     adopt_readiness = _build_report_adopt_readiness(
         factor_matrix_payload=factor_matrix_payload,
         effective_quality_payload=effective_quality_payload,
@@ -4953,22 +5023,44 @@ def _build_selector_quality_repair_report_payload(
     retrain_result: dict[str, Any] | None,
     adopt_result: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    header_fields = _build_selector_quality_repair_report_header_fields(
+    core_fields = _build_selector_quality_repair_report_core_fields(
         run_id=run_id,
         run_retrain=bool(run_retrain),
         auto_adopt=bool(auto_adopt),
         report_inputs=report_inputs,
         decision_context=decision_context,
-    )
-    evidence_fields = _build_selector_quality_repair_report_evidence_fields(
         adopt_section=adopt_section,
         profitability_gate=profitability_gate,
         weekly_rollup_payload=weekly_rollup_payload,
         factor_governance_payload=factor_governance_payload,
     )
     return {
-        **header_fields,
-        **evidence_fields,
+        **core_fields,
+        **_build_selector_quality_repair_report_delivery_fields(
+            weak_traders=weak_traders,
+            global_group_candidates=global_group_candidates,
+            training_group_candidates=training_group_candidates,
+            group_candidates=group_candidates,
+            decision_context=decision_context,
+            refresh_result=refresh_result,
+            retrain_result=retrain_result,
+            adopt_result=adopt_result,
+        ),
+    }
+
+
+def _build_selector_quality_repair_report_delivery_fields(
+    *,
+    weak_traders: list[dict[str, Any]],
+    global_group_candidates: dict[str, list[dict[str, Any]]],
+    training_group_candidates: dict[str, list[dict[str, Any]]],
+    group_candidates: dict[str, list[dict[str, Any]]],
+    decision_context: dict[str, Any],
+    refresh_result: dict[str, Any],
+    retrain_result: dict[str, Any] | None,
+    adopt_result: dict[str, Any] | None,
+) -> dict[str, Any]:
+    return {
         "weak_traders": weak_traders,
         "global_group_candidates": global_group_candidates,
         "training_group_candidates": training_group_candidates,
@@ -4980,31 +5072,17 @@ def _build_selector_quality_repair_report_payload(
     }
 
 
-def _build_selector_quality_repair_report_evidence_fields(
-    *,
-    adopt_section: dict[str, Any],
-    profitability_gate: dict[str, Any] | None,
-    weekly_rollup_payload: dict[str, Any] | None,
-    factor_governance_payload: dict[str, Any] | None,
-) -> dict[str, Any]:
-    return {
-        "acceptance_protocol": _build_selector_acceptance_protocol(),
-        "adopt_readiness": adopt_section["adopt_readiness"],
-        "acceptance_summary": adopt_section["acceptance_summary"],
-        **dict(adopt_section["quality_evidence_paths"]),
-        "profitability_gate": profitability_gate,
-        "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
-        "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
-    }
-
-
-def _build_selector_quality_repair_report_header_fields(
+def _build_selector_quality_repair_report_core_fields(
     *,
     run_id: str,
     run_retrain: bool,
     auto_adopt: bool,
     report_inputs: dict[str, Any],
     decision_context: dict[str, Any],
+    adopt_section: dict[str, Any],
+    profitability_gate: dict[str, Any] | None,
+    weekly_rollup_payload: dict[str, Any] | None,
+    factor_governance_payload: dict[str, Any] | None,
 ) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
@@ -5018,48 +5096,14 @@ def _build_selector_quality_repair_report_header_fields(
         "experiment_accounting": decision_context["experiment_accounting"],
         "priority_repair_plan": decision_context["priority_repair_plan"],
         "paired_control_plan": decision_context["paired_control_plan"],
+        "acceptance_protocol": _build_selector_acceptance_protocol(),
+        "adopt_readiness": adopt_section["adopt_readiness"],
+        "acceptance_summary": adopt_section["acceptance_summary"],
+        **dict(adopt_section["quality_evidence_paths"]),
+        "profitability_gate": profitability_gate,
+        "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
+        "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
     }
-
-
-def _apply_selector_quality_repair_paired_control_retention(
-    *,
-    report: dict[str, Any],
-    paths: dict[str, Path],
-    runtime_dir: Path,
-    paired_control_history_keep_runs: int,
-) -> None:
-    report["paired_control_retention"] = _prune_paired_control_history(
-        runtime_dir=runtime_dir,
-        repair_history_dir=paths["repair_history"],
-        current_report=report,
-        keep_run_count=int(paired_control_history_keep_runs),
-    )
-
-
-def _apply_selector_quality_repair_recent_success_index(
-    *,
-    report: dict[str, Any],
-    paths: dict[str, Path],
-) -> None:
-    report["recent_success_index"] = _update_recent_success_index(
-        repair_history_dir=paths["repair_history"],
-        output_path=paths["recent_success_index"],
-        keep_count=3,
-    )
-
-
-def _apply_selector_quality_repair_factor_matrix_update(
-    *,
-    report: dict[str, Any],
-    paths: dict[str, Path],
-    runtime_dir: Path,
-) -> None:
-    report["factor_matrix_update"] = _update_stock_selector_factor_matrix(
-        matrix_path=paths["factor_matrix"],
-        runtime_dir=runtime_dir,
-        report=report,
-    )
-    report["factor_matrix_path"] = paths["factor_matrix"].as_posix()
 
 
 def _persist_selector_quality_repair_report(
@@ -5074,45 +5118,61 @@ def _persist_selector_quality_repair_report(
     if not bool(write):
         return report
     hist_name = f"{str(as_of_date or 'unknown')}__{str(report.get('run_id') or 'unknown')}.json"
-    _apply_selector_quality_repair_paired_control_retention(
-        report=report,
-        paths=paths,
+    report["paired_control_retention"] = _prune_paired_control_history(
         runtime_dir=runtime_dir,
-        paired_control_history_keep_runs=paired_control_history_keep_runs,
+        repair_history_dir=paths["repair_history"],
+        current_report=report,
+        keep_run_count=int(paired_control_history_keep_runs),
     )
-    _apply_selector_quality_repair_recent_success_index(report=report, paths=paths)
-    _apply_selector_quality_repair_factor_matrix_update(report=report, paths=paths, runtime_dir=runtime_dir)
+    report["recent_success_index"] = _update_recent_success_index(
+        repair_history_dir=paths["repair_history"],
+        output_path=paths["recent_success_index"],
+        keep_count=3,
+    )
+    report["factor_matrix_update"] = _update_stock_selector_factor_matrix(
+        matrix_path=paths["factor_matrix"],
+        runtime_dir=runtime_dir,
+        report=report,
+    )
+    report["factor_matrix_path"] = paths["factor_matrix"].as_posix()
     _safe_write_json(paths["repair_last"], report)
     _safe_write_json(paths["repair_history"] / hist_name, report)
     return report
 
 
-def _build_selector_quality_repair_report_sections(
+def _build_selector_quality_repair_report(
     *,
-    runtime_dir: Path,
+    run_id: str,
     as_of_date: str,
+    runtime_dir: Path,
     model_dir: Path,
     trader_types: list[str],
     paths: dict[str, Path],
     manifest_path: Path | None,
     run_retrain: bool,
+    auto_adopt: bool,
     retrain_exclude_feature_groups: list[str] | None,
     retrain_exclude_features: list[str] | None,
     retrain_new_feature_coverage_gate_mode: str,
     retrain_max_date_yyyymmdd: str,
     paired_control_history_keep_runs: int,
     retrain_paired_control_run_id: str,
-    retrain_context_parts: dict[str, Any],
+    retrain_context: dict[str, Any],
     refresh_result: dict[str, Any],
     retrain_result: dict[str, Any] | None,
     adopt_result: dict[str, Any] | None,
     quality_payload: dict[str, Any] | None,
+    weekly_rollup_payload: dict[str, Any] | None,
+    factor_governance_payload: dict[str, Any] | None,
     rootcause_payload: dict[str, Any] | None,
     factor_matrix_payload: dict[str, Any] | None,
-    profitability_gate: dict[str, Any] | None,
     weak_traders: list[dict[str, Any]],
+    global_group_candidates: dict[str, list[dict[str, Any]]],
+    training_group_candidates: dict[str, list[dict[str, Any]]],
     group_candidates: dict[str, list[dict[str, Any]]],
-) -> dict[str, dict[str, Any]]:
+    profitability_gate: dict[str, Any] | None,
+) -> dict[str, Any]:
+    retrain_context_parts = _resolve_selector_quality_repair_retrain_context_parts(retrain_context)
     decision_context = _build_selector_quality_repair_report_decision_context(
         runtime_dir=runtime_dir,
         as_of_date=str(as_of_date),
@@ -5149,82 +5209,12 @@ def _build_selector_quality_repair_report_sections(
         manifest_path=manifest_path,
         retrain_exclude_feature_groups=retrain_exclude_feature_groups,
         retrain_exclude_features=retrain_exclude_features,
-        retrain_new_feature_coverage_gate_mode=str(
-            retrain_new_feature_coverage_gate_mode or "repair_soft_drop"
-        ),
+        retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
         retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
         paired_control_history_keep_runs=int(paired_control_history_keep_runs),
         retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
         retrain_context_parts=retrain_context_parts,
     )
-    return {
-        "decision_context": decision_context,
-        "adopt_section": adopt_section,
-        "report_inputs": report_inputs,
-    }
-
-
-def _build_selector_quality_repair_report(
-    *,
-    run_id: str,
-    as_of_date: str,
-    runtime_dir: Path,
-    model_dir: Path,
-    trader_types: list[str],
-    paths: dict[str, Path],
-    manifest_path: Path | None,
-    run_retrain: bool,
-    auto_adopt: bool,
-    retrain_exclude_feature_groups: list[str] | None,
-    retrain_exclude_features: list[str] | None,
-    retrain_new_feature_coverage_gate_mode: str,
-    retrain_max_date_yyyymmdd: str,
-    paired_control_history_keep_runs: int,
-    retrain_paired_control_run_id: str,
-    retrain_context: dict[str, Any],
-    refresh_result: dict[str, Any],
-    retrain_result: dict[str, Any] | None,
-    adopt_result: dict[str, Any] | None,
-    quality_payload: dict[str, Any] | None,
-    weekly_rollup_payload: dict[str, Any] | None,
-    factor_governance_payload: dict[str, Any] | None,
-    rootcause_payload: dict[str, Any] | None,
-    factor_matrix_payload: dict[str, Any] | None,
-    weak_traders: list[dict[str, Any]],
-    global_group_candidates: dict[str, list[dict[str, Any]]],
-    training_group_candidates: dict[str, list[dict[str, Any]]],
-    group_candidates: dict[str, list[dict[str, Any]]],
-    profitability_gate: dict[str, Any] | None,
-) -> dict[str, Any]:
-    retrain_context_parts = _resolve_selector_quality_repair_retrain_context_parts(retrain_context)
-    report_sections = _build_selector_quality_repair_report_sections(
-        runtime_dir=runtime_dir,
-        as_of_date=str(as_of_date),
-        model_dir=model_dir,
-        trader_types=trader_types,
-        paths=paths,
-        manifest_path=manifest_path,
-        run_retrain=bool(run_retrain),
-        retrain_exclude_feature_groups=retrain_exclude_feature_groups,
-        retrain_exclude_features=retrain_exclude_features,
-        retrain_new_feature_coverage_gate_mode=retrain_new_feature_coverage_gate_mode,
-        retrain_max_date_yyyymmdd=retrain_max_date_yyyymmdd,
-        paired_control_history_keep_runs=paired_control_history_keep_runs,
-        retrain_paired_control_run_id=retrain_paired_control_run_id,
-        retrain_context_parts=retrain_context_parts,
-        refresh_result=refresh_result,
-        retrain_result=retrain_result,
-        adopt_result=adopt_result,
-        quality_payload=quality_payload,
-        rootcause_payload=rootcause_payload,
-        factor_matrix_payload=factor_matrix_payload,
-        profitability_gate=profitability_gate,
-        weak_traders=weak_traders,
-        group_candidates=group_candidates,
-    )
-    decision_context = report_sections["decision_context"]
-    adopt_section = report_sections["adopt_section"]
-    report_inputs = report_sections["report_inputs"]
     return _build_selector_quality_repair_report_payload(
         run_id=run_id,
         run_retrain=bool(run_retrain),

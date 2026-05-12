@@ -20,6 +20,9 @@ def test_scheduler_position_sizing_mode_offline_compare_task_writes_metadata(mon
 
     def _fake_report(**kwargs):
         assert kwargs['window_end'] == '2026-03-06'
+        assert kwargs['skip_plan_generation'] is True
+        assert kwargs['allow_long_plan_rebuild'] is True
+        assert kwargs['max_plan_build_count'] == 180
         return {
             'status': 'ok',
             'generated_at': '2026-03-10T12:00:00+00:00',
@@ -36,6 +39,9 @@ def test_scheduler_position_sizing_mode_offline_compare_task_writes_metadata(mon
         metadata={
             'window_end': '2026-03-06',
             'eval_horizon_trading_days': 60,
+            'skip_plan_generation': True,
+            'allow_long_plan_rebuild': True,
+            'max_plan_build_count': 180,
         },
     )
 

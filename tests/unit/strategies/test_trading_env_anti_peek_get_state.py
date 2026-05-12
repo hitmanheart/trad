@@ -30,6 +30,20 @@ def _make_ohlcv_df(n: int = 240) -> pd.DataFrame:
     return df
 
 
+def _with_technical_extension_features(data: pd.DataFrame) -> pd.DataFrame:
+    frame = data.copy()
+    volume = pd.to_numeric(frame["volume"], errors="coerce")
+    volume_ma10 = volume.rolling(window=10, min_periods=2).mean()
+    frame["volume_ratio_10d"] = (volume / volume_ma10.replace(0.0, np.nan)).astype(float)
+    close = pd.to_numeric(frame["close"], errors="coerce")
+    market_ret_20d = pd.to_numeric(
+        frame.get("market_index_ret_20d", pd.Series(0.0, index=frame.index)),
+        errors="coerce",
+    )
+    frame["relative_strength_20d"] = (close.pct_change(20) - market_ret_20d).astype(float)
+    return frame
+
+
 def _coerce_numeric_feature_frame(
     data: pd.DataFrame,
     cols: list[str] | tuple[str, ...],
@@ -113,7 +127,7 @@ def test_symbol_market_observation_view_is_not_affected_by_future_data_window_mo
 def test_symbol_market_observation_view_keeps_window_feature_semantics() -> None:
     """窗口特征加速不能改变 observation 语义。"""
 
-    df = _make_ohlcv_df(n=260)
+    df = _with_technical_extension_features(_make_ohlcv_df(n=260))
     df["sector_pct_change"] = np.linspace(-0.03, 0.05, len(df), dtype=float)
     df["sector_turnover_rate"] = np.linspace(1.0, 3.0, len(df), dtype=float)
     df["sector_count"] = np.full(len(df), 2.0, dtype=float)
@@ -178,7 +192,7 @@ def test_symbol_market_observation_view_keeps_window_feature_semantics() -> None
 def test_symbol_market_observation_view_keeps_market_env_probe_semantics() -> None:
     """market12 probe 加速不能改 observation 语义。"""
 
-    df = _make_ohlcv_df(n=260)
+    df = _with_technical_extension_features(_make_ohlcv_df(n=260))
     for idx, col in enumerate(D1_MARKET_ENV_PROBE_FEATURE_NAMES):
         df[col] = np.linspace(-0.2 + idx * 0.1, 0.3 + idx * 0.1, len(df), dtype=float)
 

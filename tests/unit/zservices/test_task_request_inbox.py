@@ -572,6 +572,9 @@ def test_task_request_inbox_accepts_position_sizing_mode_offline_compare(tmp_pat
             'mode_a': 'kelly_cap_only',
             'mode_b': 'bayes_kelly',
             'apply_mode': 'enforce',
+            'skip_plan_generation': True,
+            'allow_long_plan_rebuild': True,
+            'max_plan_build_count': 180,
             'resume': True,
             'continue_on_error': True,
         },
@@ -592,6 +595,9 @@ def test_task_request_inbox_accepts_position_sizing_mode_offline_compare(tmp_pat
     assert md.get('eval_horizon_trading_days') == 60
     assert md.get('mode_a') == 'kelly_cap_only'
     assert md.get('mode_b') == 'bayes_kelly'
+    assert md.get('skip_plan_generation') is True
+    assert md.get('allow_long_plan_rebuild') is True
+    assert md.get('max_plan_build_count') == 180
     assert md.get('resume') is True
     assert md.get('continue_on_error') is True
     assert md.get('execution_lane') == 'research_iofast'

@@ -414,6 +414,56 @@ def test_score_return_calibration_fail_closed_when_insufficient(tmp_path: Path, 
     assert bool(diag.get("ready_for_governed_enforce")) is False
 
 
+def test_score_return_calibration_paper_threshold_does_not_relax_governed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import score_return_calibration_service as m
+
+    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
+    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
+
+    hist_dir = tmp_path / "offline_eval_history"
+    plan_root = tmp_path / "plans"
+    _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01")
+    _write_default_plan(plan_root, window_end="2026-02-01")
+
+    import config.unified_config_v2 as uc
+
+    class _BT:
+        commission = 0.0
+        slippage = 0.0
+
+    monkeypatch.setattr(uc, "get_backtest_config", lambda: _BT())
+
+    rep = m.generate_score_return_calibration_report(
+        inputs=m.ScoreReturnCalibrationInputs(
+            offline_eval_history_dir=str(hist_dir),
+            plan_root=str(plan_root),
+            trader_types=["default"],
+            horizons_days=[5],
+            retention_days=365,
+            min_total_samples=10,
+            paper_min_total_samples=2,
+            min_samples_per_bucket=1,
+            max_age_days=9999,
+        ),
+        write=False,
+        calendar=_FakeCalendar(),
+        data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    stale_policy = rep.get("stale_policy") if isinstance(rep.get("stale_policy"), dict) else {}
+    assert str(diag.get("status")) == "insufficient_calibration_data"
+    assert bool(diag.get("ready_for_governed_enforce")) is False
+    assert diag.get("ready_horizons") == []
+    assert bool(diag.get("ready_for_paper_enforce")) is True
+    assert diag.get("paper_ready_horizons") == [5]
+    assert int(stale_policy.get("min_total_samples") or 0) == 10
+    assert int(stale_policy.get("paper_min_total_samples") or 0) == 2
+
+
 def test_score_return_calibration_ready_uses_mature_horizon_not_global_total(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

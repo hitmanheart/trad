@@ -116,6 +116,7 @@ def _run_calibration_step(args: argparse.Namespace) -> tuple[dict[str, Any], dic
             retention_days=int(args.calibration_retention_days),
             max_windows=int(args.calibration_max_windows),
             min_total_samples=int(args.calibration_min_total_samples),
+            paper_min_total_samples=int(args.calibration_paper_min_total_samples),
             min_samples_per_bucket=int(args.calibration_min_samples_per_bucket),
             max_age_days=int(args.calibration_max_age_days),
         ),
@@ -131,6 +132,10 @@ def _run_calibration_step(args: argparse.Namespace) -> tuple[dict[str, Any], dic
         "window_end_latest": str(inputs.get("window_end_latest") or "") or None,
         "n_samples_total": diag.get("n_samples_total"),
         "samples_by_horizon": dict(diag.get("samples_by_horizon")) if isinstance(diag.get("samples_by_horizon"), dict) else {},
+        "paper_ready_horizons": list(diag.get("paper_ready_horizons") or []),
+        "paper_samples_by_horizon": dict(diag.get("paper_samples_by_horizon"))
+        if isinstance(diag.get("paper_samples_by_horizon"), dict)
+        else {},
     }
     return rep, summary
 
@@ -247,6 +252,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--calibration-max-windows", type=int, default=52)
     ap.add_argument("--calibration-retention-days", type=int, default=400)
     ap.add_argument("--calibration-min-total-samples", type=int, default=200)
+    ap.add_argument("--calibration-paper-min-total-samples", type=int, default=80)
     ap.add_argument("--calibration-min-samples-per-bucket", type=int, default=20)
     ap.add_argument("--calibration-max-age-days", type=int, default=21)
     ap.add_argument("--calibration-as-of-date", default="")

@@ -1908,6 +1908,221 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 停止条件
   - 若后续发现 UI 仍有直接写 `reports/trader_plans`、官方账本或正式 latest 的路径，必须暂停并改为 scheduler request 边界治理。
 
+### `trading_plan_generation_service_generate.py` payload/snapshot 准备链治理结果（2026-05-11，北京时间）
+
+- 我们想做什么
+  - 继续低风险治理 `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py`，把 `payload -> snapshot -> exclusions -> local_market_data_preflight -> preseed plan_inputs` 这条前置准备链下沉到 `trading_plan_generation_service_generate_plan_inputs.py`。
+- 为什么要做
+  - 对炒股赚钱来说，这段代码不直接决定“买什么、卖什么”，但它决定正式交易计划入口前面读到哪些输入、带上哪些诊断。长期堆在主函数里，后续很容易在改输入准备时误碰团队信号、风控或订单生成主链。
+- 做完如何判断有没有用
+  - `generate_trading_plan_for_date()` 主函数长度从 `1812` 行降到 `1701` 行，减少 `111` 行；
+  - helper 新增针对 payload 合并、snapshot/preflight 准备、preflight 诊断裁剪的单测；
+  - Docker 口径相关回归通过，且不改变既有 payload 合并语义。
+
+- 当前结构 → 目标结构
+  - 当前结构：主函数内联处理 `plan_inputs.default/trader merge`、snapshot 加载、手工排除与 auto exclusion 合并、local preflight 错误整形、team diagnostics 裁剪写入。
+  - 目标结构：主函数只保留编排；`trading_plan_generation_service_generate_plan_inputs.py` 承担这批输入准备 helper；兄弟模块继续通过 runtime-bind 读取，避免新增模块顶层静态依赖。
+  - 迁移动线：只下沉 helper，不改订单生成、团队仲裁、risk hard limits 语义，不改输出 schema，不改正式计划落盘路径。
+
+- 检索关键词
+  - `generate_trading_plan_for_date`
+  - `payload`
+  - `snapshot`
+  - `local_market_data_preflight`
+  - `excluded_symbols`
+  - `seat_state_snapshot`
+  - `trading_plan_generation_service_generate_plan_inputs`
+  - `module_boundary_guard`
+
+- 关键命中摘要
+  - `trading_plan_generation_service_generate.py` 主函数仍是当前正式交易计划下沉入口，适合继续拆“纯准备链”。
+  - `trading_plan_generation_service_generate_plan_inputs.py` 已经承载 `seat_state_snapshot / plan_inputs` 纯 helper，复用这里最贴近现状。
+  - `tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py` 已有对应 helper 测试面，可直接扩展。
+  - `tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py` 要求子模块不得模块顶层互引，兄弟 helper 必须 runtime-bind。
+  - 本轮属于“扩展既有 helper 模块”，不是新建第二套交易计划主链。
+
+- 影响面结论
+  - 数据源：`plan_inputs` 请求载荷、`runtime_data/stock_selection_history/*` snapshot、`runtime_data/local_market_data_preflight_last.json` 及本地 auto exclusion 诊断。
+  - 消费者：
+    - 正式消费者：`generate_trading_plan_for_date()` 主函数与它产出的 team/per-trader 计划诊断。
+    - 测试消费者：`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py`、`tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py`、`tests/zservices/trading/test_trading_plan_generation_service_team_default.py`。
+  - 直接影响模块：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py`、`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate_plan_inputs.py`、新增/更新对应单测。
+  - 间接受影响模块：交易计划 UI/调度/正式落盘只会读到同一份计划结构与 diagnostics 字段；影响止于准备链，因为本轮不改 team coordinator、order builder、risk manager、RL serving。
+  - 确认不受影响：正式交易计划输出路径、订单结构、风险硬限制判定、RL reward/训练目标、latest/history/manifest 均不变。
+
+- 同步修订范围
+  - 代码：
+    - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py`
+    - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate_plan_inputs.py`
+  - 测试：
+    - `tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py`
+    - 关联回归：`tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py`
+    - 关联回归：`tests/zservices/trading/test_trading_plan_generation_service_team_default.py`
+  - 文档：`docs/tech_debt_governance.md`
+  - 不需要修订：`README.md`、`PROJECT_CONTRACTS.md`、`DESIGN.md`；原因是本轮没有新增入口、没有改对外契约，只是把主函数内联准备逻辑下沉。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate_plan_inputs.py tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/zservices/trading/test_trading_plan_generation_service_team_default.py"`
+  - 结果：`33 passed, 1 warning`；warning 是 requests 依赖版本提示，不是本轮逻辑失败。
+  - 额外说明：`tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py` 现仍因仓内既有 `trading_plan_generation_service_trader_rl_serving.py -> trading_plan_generation_service_rebalance_scheduler.py` 顶层 import 失败；本轮已把 `generate.py` 自身的 boundary 违规收掉，但没有顺手治理该历史遗留点，避免扩面。
+
+- 停止条件
+  - 若下一批治理需要改订单生成、risk hard limits、team coordinator 或 plan schema，就不再属于“纯准备链下沉”，必须暂停并升格为完整影响面评估任务。
+
+### `module_boundary_guard` 历史红项收口结果（2026-05-11，北京时间）
+
+- 我们想做什么
+  - 收掉 `tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py` 里遗留的最后一个历史红项：`trading_plan_generation_service_trader_rl_serving.py` 模块顶层静态导入 `trading_plan_generation_service_rebalance_scheduler.py`。
+- 为什么要做
+  - 对炒股赚钱来说，这不是收益逻辑本身，但它是正式交易计划/RL serving 代码不脑裂的工程护栏。继续保留兄弟模块顶层互引，后面很容易在 patch、迁移或拆分时把正式信号链悄悄绑死，增加误改正式链路的风险。
+- 做完如何判断有没有用
+  - `module_boundary_guard` 通过；
+  - `trading_plan_generation_rl_serving_switch` 相关回归仍通过；
+  - 说明这次只收工程边界，没有改坏 RL serving 到正式 signal 的映射行为。
+
+- 当前结构 → 目标结构
+  - 当前结构：`trading_plan_generation_service_trader_rl_serving.py` 在模块顶层直接导入 sibling module `trading_plan_generation_service_rebalance_scheduler.py` 的两个 helper。
+  - 目标结构：保留同样 helper 调用语义，但改成 runtime-bind（函数内动态导入），继续遵守 internal modules package 的边界规则。
+  - 迁移动线：只改 import 方式，不改 helper 参数、不改返回值、不改正式 signal 字段。
+
+- 影响面结论
+  - 数据源：无新增数据源；仍是 RL serving runtime row 和 local intent shadow sample 输入。
+  - 消费者：
+    - 正式消费者：`trading_plan_generation_service_trader_rl_serving.py` 生成的 per-trader signals。
+    - 测试消费者：`tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py`、`tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py`。
+  - 直接影响模块：
+    - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`
+  - 间接受影响模块：交易计划 team fusion / order builder 只会继续收到同样字段的 signal；影响止于 import 绑定方式。
+  - 确认不受影响：RL 训练、reward、manifest、registry、计划落盘路径、正式订单结构均不受影响。
+
+- 同步修订范围
+  - 代码：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`
+  - 测试：未改测试逻辑，只复用既有 guard 与 RL serving switch 回归
+  - 文档：`docs/tech_debt_governance.md`
+  - 不需要修订：`README.md`、`PROJECT_CONTRACTS.md`、`DESIGN.md`；原因是没有新增入口，也没有对外契约变化。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py"`
+  - 结果：`17 passed, 1 warning`；warning 是 requests 依赖版本提示，不是本轮逻辑失败。
+
+- 停止条件
+  - 若后续要继续拆 `trader_rl_serving.py` 的字段映射或 local intent 语义，就已经超出“边界红项收口”，必须先重新做正式 signal 字段消费者影响面评估。
+
+### `generate.py` 风控诊断重复块收口结果（2026-05-11，北京时间）
+
+- 我们想做什么
+  - 继续低风险治理 `trading_plan_generation_service_generate.py`，把主函数内重复出现的 `risk_hard_limits / risk_trade_permissions / risk_hard_limits_blocked_all_orders` 诊断填充块收口成共用 helper。
+- 为什么要做
+  - 对炒股赚钱来说，这些字段本身不是买卖信号，但它们是正式计划读板、风险解释和后续排障的重要事实。重复写 3 遍，后面很容易出现“某个分支少填一个字段”的静默漂移。
+- 做完如何判断有没有用
+  - 默认 team 分支、per-trader 分支、governed 分支都走同一个 helper；
+  - 相关 Docker 回归继续通过；
+  - 新增单测直接锁住 `risk_trade_permissions` 与 `blocked_all_orders` 的诊断行为。
+
+- 当前结构 → 目标结构
+  - 当前结构：3 个分支各自手写相同的风险诊断填充代码。
+  - 目标结构：统一由 `_attach_risk_context_to_plan_diagnostics(...)` 负责，主函数只保留编排。
+  - 迁移动线：只收口重复诊断写法，不改风控判定规则，不改 blocked 判断条件，不改订单生成行为。
+
+- 影响面结论
+  - 数据源：`risk_hard_limits` 运行态结构本身不变。
+  - 消费者：
+    - 正式消费者：交易计划 diagnostics 读板。
+    - 测试消费者：`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py`、`tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py`、`tests/zservices/trading/test_trading_plan_generation_service_team_default.py`、`tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py`。
+  - 直接影响模块：
+    - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py`
+    - `tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py`
+  - 间接受影响模块：UI / scheduler / governed artifact 仍读取同样字段名；影响止于 diagnostics 组装，不触发行为变化。
+  - 确认不受影响：RL reward、训练、plan schema、正式订单、risk hard limit 的判定来源都不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/zservices/trading/test_trading_plan_generation_service_team_default.py tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py"`
+  - 结果：`36 passed, 1 warning`；warning 是 requests 依赖版本提示，不是本轮逻辑失败。
+
+- 行数变化
+  - `generate_trading_plan_for_date()`：`1812 -> 1702`，较 HEAD 减少 `110` 行。
+  - 当前 `trading_plan_generation_service_generate.py` 总行数：`3289`。
+
+- 停止条件
+  - 若下一步要继续碰 `trading_policy / position_sizing / exit_policy / rebalance_scheduler` 的具体语义，就不再属于“重复块收口”，必须先重新做行为影响评估。
+
+### `generate.py` apply_mode diagnostics 壳层收口结果（2026-05-11，北京时间）
+
+- 我们想做什么
+  - 继续低风险治理 `trading_plan_generation_service_generate.py`，把 `trading_policy / position_sizing / exit_policy` 这几段重复的 diagnostics 写入壳层统一到共用 helper。
+- 为什么要做
+  - 对炒股赚钱来说，这些 diagnostics 是正式计划的解释层。若团队默认计划和 snapshot 派生默认计划在字段写入方式上慢慢漂移，后面排查“为什么这次没执行/降级了”会越来越难，且容易误判真钱链路。
+- 做完如何判断有没有用
+  - 重复的“确保 dict、写 bucket、必要时追加 degradation_events、记录 active source” 模式统一成 helper；
+  - 主函数继续缩短；
+  - Docker 相关回归通过且 diagnostics 字段名不变。
+
+- 当前结构 → 目标结构
+  - 当前结构：team/default 分支和 snapshot-derived default 分支都手写一遍 `trading_policy / position_sizing / exit_policy` diagnostics 写入。
+  - 目标结构：统一由 `_ensure_plan_diagnostics_dict(...)` 与 `_attach_apply_mode_diagnostics(...)` 处理，主函数只负责业务编排和“是否应用生效输出”。
+  - 迁移动线：不改策略执行条件、不改 apply_mode 判定、不改真正的 signal/order 结果。
+
+- 影响面结论
+  - 数据源：`policy_diag / ps_diag / ep_diag` 结构不变。
+  - 消费者：
+    - 正式消费者：交易计划 diagnostics 读板、UI 风险解释、人工排障。
+    - 测试消费者：`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py`、`tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py`、`tests/zservices/trading/test_trading_plan_generation_service_team_default.py`、`tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py`。
+  - 直接影响模块：
+    - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py`
+    - `tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py`
+  - 间接受影响模块：正式交易计划输出结构不变；只影响 diagnostics 组装代码复用方式。
+  - 确认不受影响：RL 训练、reward、registry、manifest、订单结构、risk hard limits 判定来源均不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/zservices/trading/test_trading_plan_generation_service_team_default.py tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py"`
+  - 结果：`37 passed, 1 warning`；warning 是 requests 依赖版本提示，不是本轮逻辑失败。
+
+- 行数变化
+  - `generate_trading_plan_for_date()`：`1812 -> 1659`，较 HEAD 减少 `153` 行。
+  - 当前 `trading_plan_generation_service_generate.py` 总行数：`3279`。
+
+- 停止条件
+  - 若下一步要碰 `trading_policy / position_sizing / exit_policy / rebalance_scheduler` 的业务语义、阈值或 apply 生效条件，就必须停止“壳层治理”，改为完整行为评估任务。
+
+### `generate.py` trading plan 结果壳层收口结果（2026-05-11，北京时间）
+
+- 我们想做什么
+  - 继续低风险治理 `trading_plan_generation_service_generate.py`，把 `no_signals / risk_blocked / success` 这三类交易计划结果壳层统一成共用 helper。
+- 为什么要做
+  - 对炒股赚钱来说，这些不是策略本身，但它们是正式计划外壳的最终形态。重复写 3 套外壳，后面一旦某个分支状态字段或默认理由漂移，就会让正式读板和问题排查误判“计划到底是不是同一种状态”。
+- 做完如何判断有没有用
+  - default、per-trader、held_add experiment、governed 等分支都能用同一套结果壳层 helper；
+  - 计划状态字段保持不变；
+  - Docker 回归通过；
+  - 主函数继续缩短。
+
+- 当前结构 → 目标结构
+  - 当前结构：多个分支各自手写 `orders / total_value / status / reason / source` 的计划壳层。
+  - 目标结构：统一由 `_build_trading_plan_result(...)` 与 `_build_success_trading_plan_result(...)` 负责。
+  - 迁移动线：只统一外壳字典，不改订单内容、不改 signal 生成、不改 risk 判定、不改 reward/训练任何语义。
+
+- 影响面结论
+  - 数据源：无新增数据源；仍是同一批 signals / orders / risk_hard_limits / cfg_effective。
+  - 消费者：
+    - 正式消费者：交易计划写盘产物、UI 读板、人工排障、offline eval / governed artifacts。
+    - 测试消费者：`tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py`、`tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py`、`tests/zservices/trading/test_trading_plan_generation_service_team_default.py`、`tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py`。
+  - 直接影响模块：
+    - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py`
+    - `tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py`
+  - 间接受影响模块：计划输出结构不变，仍保持同样的 `status/reason/source` 语义。
+  - 确认不受影响：RL 训练、reward、manifest、registry、风险判定来源、订单生成算法均不变。
+
+- 本轮验证命令
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py && python -m pytest -q -o addopts='' tests/unit/zservices/test_trading_plan_generation_service_generate_plan_inputs.py tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py tests/zservices/trading/test_trading_plan_generation_service_team_default.py tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py"`
+  - 结果：`38 passed, 1 warning`；warning 是 requests 依赖版本提示，不是本轮逻辑失败。
+
+- 行数变化
+  - `generate_trading_plan_for_date()`：`1812 -> 1643`，较 HEAD 减少 `169` 行。
+  - 当前 `trading_plan_generation_service_generate.py` 总行数：`3297`。
+
+- 停止条件
+  - 若下一步要继续拆 `trading_plan_generation_service_generate.py`，必须只选真正纯壳层/纯组装块；一旦开始改策略执行流程，就要重新做完整影响面评估，不再用轻治理口径。
+
 ### `formal_gap_fill_review_required` 治理结果（2026-04-27，北京时间）
 
 - 我们想做什么

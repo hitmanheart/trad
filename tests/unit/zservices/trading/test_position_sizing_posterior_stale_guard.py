@@ -280,6 +280,89 @@ def test_bayes_kelly_can_boost_a_bit_when_posterior_is_strongly_positive() -> No
     assert abs(float(out["AAA.SZ"]["target_position"]) - 0.105) < 1e-9
 
 
+def test_bayes_kelly_sizing_overlay_caps_overheated_boost(tmp_path: Path, monkeypatch) -> None:
+    """
+    人话：sizing overlay 不能变成新交易员；当 Bayes/Kelly 想小幅加仓但个股短期过热时，
+    它只能把仓位缩回基线，并在 diagnostics 里解释原因。
+    """
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_position_sizing as m,
+    )
+
+    daily_dir = tmp_path / "stock_daily" / "daily"
+    breadth_dir = tmp_path / "market_breadth_daily_history"
+    daily_dir.mkdir(parents=True)
+    breadth_dir.mkdir(parents=True)
+    monkeypatch.setattr(m, "STOCK_DAILY_DIR", daily_dir)
+    monkeypatch.setattr(m, "MARKET_BREADTH_HISTORY_DIR", breadth_dir)
+
+    start = 10.0
+    for i in range(21):
+        day = f"202602{10 + i:02d}" if i < 19 else f"202603{(i - 18):02d}"
+        close = start * (1.02 ** i)
+        (daily_dir / f"{day.replace('-', '')}_stock_daily.csv").write_text(
+            "trade_date,symbol,open,high,low,close,pct_chg,volume,amount\n"
+            f"{day[:4]}-{day[4:6]}-{day[6:]},AAA.SZ,{close:.4f},{close:.4f},{close * 0.99:.4f},{close:.4f},2.0,1000,100000\n",
+            encoding="utf-8",
+        )
+    (breadth_dir / "2026-03-02_test_market_breadth_daily.json").write_text(
+        json.dumps({"status": "ready", "as_of_date": "2026-03-02", "breadth": 0.65, "no_behavior_change": True}),
+        encoding="utf-8",
+    )
+
+    calibration = {
+        "inputs": {"bucket_edges": [0.0, 1.0], "window_end_latest": "2026-03-02", "max_age_days": 21},
+        "results": {
+            "default": {
+                "60": {
+                    "buckets": [
+                        {
+                            "bucket_id": "[0.00,1.00]",
+                            "n_samples": 999,
+                            "expected_net_return_mean": 0.05,
+                            "expected_net_return_p10": 0.03,
+                            "expected_net_return_p90": 0.20,
+                        }
+                    ]
+                }
+            }
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+    posterior = {
+        "inputs": {"max_age_days": 21},
+        "governed": {"window_end_latest": "2026-03-02", "posteriors": {"trend": {"60": {"edge": {"lcb": 0.06}}}}},
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=_Cfg(),
+        signals={
+            "AAA.SZ": {
+                "symbol": "AAA.SZ",
+                "target_position": 0.10,
+                "policy_entry_score": 0.92,
+                "confidence": 0.92,
+                "trader_weights": {"trend": 1.0},
+            }
+        },
+        vol_evidence=_vol_evidence(),
+        mode_requested="bayes_kelly_sizing_overlay_v0",
+        apply_mode_requested="enforce",
+        calibration_evidence=calibration,
+        posterior_evidence=posterior,
+    )
+
+    assert str(diag.get("mode_effective")) == "bayes_kelly_sizing_overlay_v0"
+    assert abs(float(out["AAA.SZ"]["target_position"]) - 0.10) < 1e-9
+    ps = (diag.get("per_symbol") or {}).get("AAA.SZ") or {}
+    overlay = ps.get("sizing_overlay_v0") or {}
+    assert overlay.get("decision") == "keep_or_cap"
+    assert overlay.get("not_trader_action_source") is True
+    assert "short_term_overheat" in (overlay.get("price_flags") or [])
+
+
 def test_position_sizing_posterior_adds_readonly_trader_regime_and_rebalance_evidence(
     tmp_path: Path,
     monkeypatch,
@@ -514,6 +597,77 @@ def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_with
     assert int(stable_n) == 2
     assert out["diagnostics"]["ready_for_governed_enforce"] is True
     assert out["diagnostics"]["traders_ready_count"] == 2
+
+
+def test_position_sizing_posterior_prefers_valid_result_over_newer_empty_result(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """
+    人话：同一个 window_end 的新 replay 可能只有周度薄样本，导致 candidate/equal_weight 为空。
+    posterior 不能因为它更新，就把较早但有效的正式样本盖掉。
+    """
+    from zservices.trading.position_sizing_posterior_service import (
+        PositionSizingPosteriorInputs,
+        generate_position_sizing_posterior_report,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    hist.mkdir(parents=True, exist_ok=True)
+
+    def _entry(trader: str, horizon: int, edge: float) -> dict[str, Any]:
+        return {
+            "trader_type": trader,
+            "horizon": horizon,
+            "candidate": {"metrics": {"success": True, "total_return": 0.10 + float(edge)}},
+            "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+        }
+
+    thick = {
+        "generated_at": "2026-04-01T01:00:00+00:00",
+        "window_end": "2026-04-01",
+        "inputs": {"evidence_mode": "replay_weekly", "plan_root": "reports/trader_plans"},
+        "results": {"stable__20": _entry("stable", 20, 0.03)},
+    }
+    thin = {
+        "generated_at": "2026-04-01T02:00:00+00:00",
+        "window_end": "2026-04-01",
+        "inputs": {"evidence_mode": "replay_weekly", "plan_root": "reports/trader_plans"},
+        "results": {
+            "stable__20": {
+                "trader_type": "stable",
+                "horizon": 20,
+                "candidate": {"metrics": {"success": False, "reason": "empty_universe"}},
+                "baselines": {"equal_weight": {"metrics": {"success": False, "reason": "empty_universe"}}},
+            }
+        },
+    }
+    (hist / "2026-04-01_thick_trading_plan_offline_eval.json").write_text(
+        json.dumps(thick, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (hist / "2026-04-01_thin_later_trading_plan_offline_eval.json").write_text(
+        json.dumps(thin, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    out = generate_position_sizing_posterior_report(
+        inputs=PositionSizingPosteriorInputs(
+            offline_eval_history_dir=hist.as_posix(),
+            max_windows=8,
+            retention_days=365,
+            horizons_days=[20],
+            trader_types=["stable"],
+            min_windows_per_trader=1,
+            max_age_days=60,
+        ),
+        write=False,
+    )
+
+    edge = out["governed"]["posteriors"]["stable"]["20"]["edge"]
+    assert int(edge["n"]) == 1
+    assert out["diagnostics"]["ready_for_governed_enforce"] is True
 
 
 def test_position_sizing_posterior_ready_when_any_mature_horizon_ready(

@@ -13,7 +13,10 @@
 
 from __future__ import annotations
 
+import csv
 import json
+import math
+import statistics
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,6 +28,9 @@ if TYPE_CHECKING:  # pragma: no cover
 CALIB_LAST = Path("runtime_data") / "score_return_calibration_last.json"
 POSTERIOR_LAST = Path("runtime_data") / "position_sizing_posterior_last.json"
 MODE_POLICY_LAST = Path("runtime_data") / "position_sizing_mode_policy_last.json"
+MARKET_BREADTH_HISTORY_DIR = Path("runtime_data") / "market_breadth_daily_history"
+STOCK_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+BAYES_KELLY_SIZING_OVERLAY_V0 = "bayes_kelly_sizing_overlay_v0"
 
 # 与校准层一致的默认下限（便于解释），并避免“样本太少时乱缩放”
 MIN_BUCKET_SAMPLES_FALLBACK = 20
@@ -53,6 +59,190 @@ def _try_float(v: Any) -> float | None:
         return float(v)
     except Exception:
         return None
+
+
+def _score_threshold_for_overlay_exposure(exposure: float) -> float:
+    if exposure >= 0.90:
+        return 0.90
+    if exposure >= 0.80:
+        return 0.85
+    if exposure >= 0.60:
+        return 0.75
+    return 0.70
+
+
+def _load_market_breadth_overlay_fact(as_of_date: str) -> dict[str, Any]:
+    matches = sorted(MARKET_BREADTH_HISTORY_DIR.glob(f"{str(as_of_date)}_*_market_breadth_daily.json"))
+    if not matches:
+        return {"status": "missing", "reason": "market_breadth_history_missing", "bucket": "missing", "breadth": None}
+    payload = _load_json_dict(matches[-1]) or {}
+    breadth = _try_float(payload.get("breadth"))
+    if breadth is None:
+        bucket = "missing"
+    elif breadth >= 0.60:
+        bucket = "strong"
+    elif breadth < 0.45:
+        bucket = "weak"
+    else:
+        bucket = "neutral"
+    return {
+        "status": str(payload.get("status") or "unknown"),
+        "reason": str(payload.get("reason") or ""),
+        "path": str(matches[-1]).replace("\\", "/"),
+        "breadth": breadth,
+        "bucket": str(bucket),
+        "health_state": payload.get("health_state"),
+        "no_behavior_change": payload.get("no_behavior_change"),
+    }
+
+
+def _stock_daily_paths_until(as_of_date: str, *, max_files: int = 70) -> list[Path]:
+    ymd = str(as_of_date).replace("-", "")
+    paths = [p for p in STOCK_DAILY_DIR.glob("*_stock_daily.csv") if p.name[:8] <= ymd]
+    paths.sort(key=lambda p: p.name[:8])
+    return paths[-int(max_files):]
+
+
+def _load_price_overlay_facts(*, as_of_date: str, symbols: set[str]) -> dict[str, dict[str, Any]]:
+    if not symbols:
+        return {}
+    rows_by_symbol: dict[str, list[dict[str, float | str]]] = {str(s): [] for s in symbols}
+    for path in _stock_daily_paths_until(str(as_of_date), max_files=70):
+        try:
+            with path.open("r", encoding="utf-8-sig", newline="") as fh:
+                reader = csv.DictReader(fh)
+                for row in reader:
+                    sym = str(row.get("symbol") or "").strip()
+                    if sym not in rows_by_symbol:
+                        continue
+                    close = _try_float(row.get("close"))
+                    if close is None:
+                        continue
+                    trade_date = str(row.get("trade_date") or "").strip()
+                    rows_by_symbol[sym].append(
+                        {
+                            "trade_date": trade_date,
+                            "close": float(close),
+                            "high": float(_try_float(row.get("high")) or close),
+                            "low": float(_try_float(row.get("low")) or close),
+                            "pct_chg": float(_try_float(row.get("pct_chg")) or 0.0),
+                            "amount": float(_try_float(row.get("amount")) or 0.0),
+                        }
+                    )
+        except Exception:
+            continue
+
+    out: dict[str, dict[str, Any]] = {}
+    for sym, rows in rows_by_symbol.items():
+        rows = [r for r in rows if str(r.get("trade_date") or "") <= str(as_of_date)]
+        rows.sort(key=lambda r: str(r.get("trade_date") or ""))
+        if not rows:
+            out[sym] = {"status": "missing", "reason": "stock_daily_symbol_history_missing"}
+            continue
+        close = float(rows[-1]["close"])
+
+        def _ret(days: int, *, _rows: list[dict[str, float | str]] = rows, _close: float = close) -> float | None:
+            if len(_rows) <= days:
+                return None
+            base = float(_rows[-days - 1]["close"])
+            return float(_close / base - 1.0) if base > 0 else None
+
+        def _vol(days: int, *, _rows: list[dict[str, float | str]] = rows) -> float | None:
+            if len(_rows) < days:
+                return None
+            vals = [float(r.get("pct_chg") or 0.0) / 100.0 for r in _rows[-days:]]
+            if len(vals) < 2:
+                return None
+            return float(statistics.stdev(vals) * math.sqrt(252.0))
+
+        sample20 = rows[-20:] if len(rows) >= 20 else rows
+        sample60 = rows[-60:] if len(rows) >= 60 else rows
+        high60 = max(float(r.get("high") or close) for r in sample60)
+        low20 = min(float(r.get("low") or close) for r in sample20)
+        ma20 = statistics.mean(float(r.get("close") or close) for r in sample20) if sample20 else close
+        out[sym] = {
+            "status": "ready",
+            "observations": int(len(rows)),
+            "close": float(close),
+            "ret_20d": _ret(20),
+            "rebound_20d": float(close / low20 - 1.0) if low20 > 0 else None,
+            "drawdown_60d": float(close / high60 - 1.0) if high60 > 0 else None,
+            "vol_20d_ann": _vol(20),
+            "ma20_deviation": float(close / ma20 - 1.0) if ma20 > 0 else None,
+            "avg_amount_20d": float(statistics.mean(float(r.get("amount") or 0.0) for r in sample20)) if sample20 else None,
+        }
+    return out
+
+
+def _price_overlay_flags(*, facts: dict[str, Any], breadth_bucket: str) -> list[str]:
+    if str(facts.get("status") or "") != "ready":
+        return ["price_missing"]
+    flags: list[str] = []
+    ret20 = _try_float(facts.get("ret_20d"))
+    rebound20 = _try_float(facts.get("rebound_20d"))
+    dd60 = _try_float(facts.get("drawdown_60d"))
+    vol20 = _try_float(facts.get("vol_20d_ann"))
+    avg_amount20 = _try_float(facts.get("avg_amount_20d"))
+    ma20_dev = _try_float(facts.get("ma20_deviation"))
+    if ret20 is not None and ret20 > 0.30:
+        flags.append("short_term_overheat")
+    if rebound20 is not None and rebound20 > 0.45:
+        flags.append("take_profit_watch_rebound")
+    if dd60 is not None and dd60 < -0.20:
+        flags.append("deep_drawdown_or_trend_broken")
+    if vol20 is not None and vol20 > 0.80:
+        flags.append("high_volatility")
+    if avg_amount20 is not None and avg_amount20 < 50000.0:
+        flags.append("low_liquidity")
+    if str(breadth_bucket) == "weak" and ma20_dev is not None and ma20_dev < 0:
+        flags.append("weak_market_below_ma20")
+    return flags
+
+
+def _apply_sizing_overlay_v0(
+    *,
+    base_target_position: float,
+    bayes_target_position: float,
+    policy_entry_score: float | None,
+    exposure_after_bayes: float,
+    breadth_fact: dict[str, Any],
+    price_fact: dict[str, Any],
+) -> tuple[str, float, list[str], list[str]]:
+    breadth = _try_float(breadth_fact.get("breadth"))
+    breadth_bucket = str(breadth_fact.get("bucket") or "missing")
+    if str(breadth_fact.get("status") or "") in {"missing", ""} or breadth is None:
+        return "watch_only", float(bayes_target_position), ["sizing_overlay_skipped:market_breadth_missing"], []
+    flags = _price_overlay_flags(facts=dict(price_fact or {}), breadth_bucket=str(breadth_bucket))
+    if "price_missing" in flags:
+        return "watch_only", float(bayes_target_position), ["sizing_overlay_skipped:price_missing"], list(flags)
+
+    threshold = _score_threshold_for_overlay_exposure(float(exposure_after_bayes))
+    score_ok = policy_entry_score is not None and float(policy_entry_score) >= float(threshold)
+    reasons: list[str] = []
+    if policy_entry_score is None:
+        reasons.append("score_missing")
+    elif not score_ok:
+        reasons.append(f"score_below_exposure_threshold:{float(policy_entry_score):.4f}<{float(threshold):.2f}")
+    reasons.extend(flags)
+
+    boost = float(bayes_target_position) > float(base_target_position) + 1e-12
+    shrink = float(bayes_target_position) + 1e-12 < float(base_target_position)
+    risk_off = breadth is not None and float(breadth) < 0.35
+    if risk_off and any(x in flags for x in ("deep_drawdown_or_trend_broken", "high_volatility", "weak_market_below_ma20")):
+        return "cash_cap", 0.0, reasons + ["breadth_risk_off"], list(flags)
+    if shrink:
+        return "scale_down", float(bayes_target_position), reasons + ["bayes_kelly_already_shrinks"], list(flags)
+    if any(x in flags for x in ("deep_drawdown_or_trend_broken", "high_volatility", "weak_market_below_ma20")):
+        return "scale_down", float(min(float(bayes_target_position), max(float(base_target_position) * 0.80, 0.0))), reasons, list(flags)
+    if any(x in flags for x in ("short_term_overheat", "take_profit_watch_rebound")):
+        if boost:
+            return "keep_or_cap", float(min(float(bayes_target_position), float(base_target_position))), reasons, list(flags)
+        return "watch_only", float(bayes_target_position), reasons, list(flags)
+    if boost:
+        if score_ok and breadth_bucket in {"strong", "neutral"} and not flags:
+            return "scale_up", float(bayes_target_position), reasons or ["boost_conditions_met"], list(flags)
+        return "keep_or_cap", float(min(float(bayes_target_position), float(base_target_position))), reasons, list(flags)
+    return "watch_only", float(bayes_target_position), reasons or ["no_bayes_target_increase"], list(flags)
 
 
 def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
@@ -516,7 +706,7 @@ def _apply_position_sizing_to_signals(
             auto_res["selected_mode_applied"] = "kelly_cap_only"
             auto_res["reason"] = "auto_policy_missing_default_kelly_cap_only"
 
-    if mode_req not in {"kelly_cap_only", "bayes_kelly", "learning_intent_successor_v1"}:
+    if mode_req not in {"kelly_cap_only", "bayes_kelly", BAYES_KELLY_SIZING_OVERLAY_V0, "learning_intent_successor_v1"}:
         diag["status"] = "degraded"
         diag["reason"] = f"unsupported_mode:{mode_req}"
         # Degrade to shadow: no behavior change.
@@ -721,10 +911,11 @@ def _apply_position_sizing_to_signals(
     bayes_degrade_reason: str | None = None
     calib = calibration_evidence if isinstance(calibration_evidence, dict) else None
     post = posterior_evidence if isinstance(posterior_evidence, dict) else None
+    bayes_family_requested = mode_req in {"bayes_kelly", BAYES_KELLY_SIZING_OVERLAY_V0}
 
-    if mode_req == "bayes_kelly":
+    if bayes_family_requested:
         bayes_gate = diag.get("bayes_gate") if isinstance(diag.get("bayes_gate"), dict) else {}
-        bayes_gate["selected_mode"] = "bayes_kelly"
+        bayes_gate["selected_mode"] = str(mode_req)
         bayes_gate["status"] = "checking"
         calib = calib if calib is not None else _load_json_dict(CALIB_LAST)
         post = post if post is not None else _load_json_dict(POSTERIOR_LAST)
@@ -810,7 +1001,9 @@ def _apply_position_sizing_to_signals(
         bayes_gate["reason"] = "ok" if bayes_ready else str(bayes_degrade_reason or "bayes_kelly_not_ready")
 
     # --- kelly_cap_only (volatility-based cap; bayes_kelly uses this cap + posterior shrink) ---
-    diag["cap_method"] = "volatility_cap_v1" if not (mode_req == "bayes_kelly" and bayes_ready) else "volatility_cap_v1+posterior_shrink_v1"
+    diag["cap_method"] = "volatility_cap_v1" if not (bayes_family_requested and bayes_ready) else "volatility_cap_v1+posterior_shrink_v1"
+    if mode_req == BAYES_KELLY_SIZING_OVERLAY_V0 and bayes_ready:
+        diag["cap_method"] = "volatility_cap_v1+posterior_shrink_v1+sizing_overlay_v0"
 
     vols_raw = (vol_evidence or {}).get("annualized_volatility_by_symbol")
     vols: dict[str, float] = {}
@@ -827,7 +1020,7 @@ def _apply_position_sizing_to_signals(
         # Evidence missing -> explicit degrade. Still return shadow result (no behavior change).
         diag["status"] = "degraded"
         diag["reason"] = "insufficient_vol_evidence"
-        diag["mode_effective"] = "kelly_cap_only" if mode_req == "bayes_kelly" else str(mode_req)
+        diag["mode_effective"] = "kelly_cap_only" if bayes_family_requested else str(mode_req)
         diag["apply_mode_effective"] = "shadow"
         # Provide a minimal per_symbol view (baseline == final) so UI still has something to show.
         per_symbol: dict[str, Any] = {}
@@ -874,7 +1067,7 @@ def _apply_position_sizing_to_signals(
     any_shrunk = False
 
     edge_horizon_days = int(DEFAULT_EDGE_HORIZON_DAYS)
-    if mode_req == "bayes_kelly" and bayes_ready and isinstance(calib, dict) and isinstance(post, dict):
+    if bayes_family_requested and bayes_ready and isinstance(calib, dict) and isinstance(post, dict):
         edge_horizon_days = _select_bayes_edge_horizon(calibration=calib, posterior=post)
         bayes_gate = diag.get("bayes_gate") if isinstance(diag.get("bayes_gate"), dict) else {}
         bayes_gate["selected_horizon_days"] = int(edge_horizon_days)
@@ -882,7 +1075,7 @@ def _apply_position_sizing_to_signals(
     # Calibration lookup (default trader_type; selected mature horizon).
     calib_edges: list[float] = []
     calib_buckets_by_id: dict[str, dict[str, Any]] = {}
-    if mode_req == "bayes_kelly" and bayes_ready and isinstance(calib, dict):
+    if bayes_family_requested and bayes_ready and isinstance(calib, dict):
         try:
             calib_edges = [float(x) for x in ((calib.get("inputs") or {}).get("bucket_edges") or [])]
         except Exception:
@@ -902,7 +1095,7 @@ def _apply_position_sizing_to_signals(
 
     # Posterior lookup (governed posteriors; selected mature horizon).
     post_by_trader: dict[str, dict[str, Any]] = {}
-    if mode_req == "bayes_kelly" and bayes_ready and isinstance(post, dict):
+    if bayes_family_requested and bayes_ready and isinstance(post, dict):
         try:
             gov = post.get("governed") if isinstance(post.get("governed"), dict) else {}
             posteriors = gov.get("posteriors") if isinstance(gov.get("posteriors"), dict) else {}
@@ -915,6 +1108,28 @@ def _apply_position_sizing_to_signals(
                     post_by_trader[str(t)] = dict(edge)
         except Exception:
             post_by_trader = {}
+
+    overlay_breadth_fact: dict[str, Any] | None = None
+    overlay_price_facts: dict[str, dict[str, Any]] = {}
+    overlay_base_exposure = 0.0
+    for _sym, _sig in (signals or {}).items():
+        if isinstance(_sig, dict):
+            overlay_base_exposure += float(max(0.0, _try_float(_sig.get("target_position")) or 0.0))
+    if mode_req == BAYES_KELLY_SIZING_OVERLAY_V0 and bayes_ready:
+        overlay_breadth_fact = _load_market_breadth_overlay_fact(str(as_of_date))
+        overlay_price_facts = _load_price_overlay_facts(
+            as_of_date=str(as_of_date),
+            symbols={str(s) for s in (signals or {}).keys()},
+        )
+        diag["sizing_overlay_v0"] = {
+            "status": "checking",
+            "mode": BAYES_KELLY_SIZING_OVERLAY_V0,
+            "claim_boundary": "position_sizing_overlay_not_trader_action_source",
+            "market_breadth": dict(overlay_breadth_fact),
+            "stock_daily_dir": str(STOCK_DAILY_DIR).replace("\\", "/"),
+            "base_exposure_for_score_threshold": float(overlay_base_exposure),
+            "formal_action_source_changed": False,
+        }
 
     for sym, sig in (signals or {}).items():
         if not isinstance(sig, dict):
@@ -946,7 +1161,7 @@ def _apply_position_sizing_to_signals(
         posterior_shrink: float | None = None
         bucket_shrink: float | None = None
 
-        if mode_req == "bayes_kelly" and bayes_ready:
+        if bayes_family_requested and bayes_ready:
             # (A) per-symbol edge (score bucket -> net return distribution)
             score = _try_float(sig.get("policy_entry_score"))
             score_src = "policy_entry_score"
@@ -1024,7 +1239,7 @@ def _apply_position_sizing_to_signals(
             elif effective_tp > float(base_tp0) + 1e-12:
                 reasons.append("boost_by_high_posterior")
 
-        elif mode_req == "bayes_kelly" and not bayes_ready:
+        elif bayes_family_requested and not bayes_ready:
             # 请求了 Bayes，但证据未就绪：按 kelly_cap_only 继续（仍可 enforce），并把原因写清楚。
             reasons.append(str(bayes_degrade_reason or "bayes_kelly_not_ready"))
 
@@ -1033,25 +1248,59 @@ def _apply_position_sizing_to_signals(
             any_capped = True
             reasons.append("cap_by_volatility")
 
-        per_symbol_out[str(sym)] = {
+        overlay_decision = None
+        overlay_flags: list[str] = []
+        overlay_reasons: list[str] = []
+        overlay_price_fact: dict[str, Any] | None = None
+        overlay_target_before = float(final_tp)
+        if mode_req == BAYES_KELLY_SIZING_OVERLAY_V0 and bayes_ready:
+            score_for_overlay = _try_float(sig.get("policy_entry_score"))
+            if score_for_overlay is None:
+                score_for_overlay = _try_float(sig.get("confidence"))
+            overlay_price_fact = dict(overlay_price_facts.get(str(sym)) or {})
+            overlay_decision, overlay_target, overlay_reasons, overlay_flags = _apply_sizing_overlay_v0(
+                base_target_position=float(base_tp0),
+                bayes_target_position=float(final_tp),
+                policy_entry_score=score_for_overlay,
+                exposure_after_bayes=float(overlay_base_exposure),
+                breadth_fact=dict(overlay_breadth_fact or {}),
+                price_fact=dict(overlay_price_fact),
+            )
+            final_tp = float(max(0.0, min(float(final_tp), float(overlay_target))))
+            if final_tp + 1e-12 < float(overlay_target_before):
+                any_shrunk = True
+            reasons.extend([r for r in overlay_reasons if r not in reasons])
+
+        per_symbol_payload = {
             "base_target_position": float(base_tp0),
             "kelly_cap": float(cap),
-                "bayes_edge": dict(bayes_edge) if isinstance(bayes_edge, dict) else None,
-                "final_target_position": float(final_tp),
-                "volatility_annualized": float(v) if v is not None else None,
-                "cap_multiplier": float(cap_mult) if cap_mult is not None else None,
-                "posterior_scale": float(posterior_scale) if posterior_scale is not None else None,
-                "posterior_shrink": float(posterior_shrink) if posterior_shrink is not None else None,
-                "bucket_shrink": float(bucket_shrink) if bucket_shrink is not None else None,
-                "reasons": list(reasons),
-                "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
-                "learning_intent_successor_candidate_readonly_trace": (
-                    _learning_intent_candidate_readonly_trace_from_signal(sig)
-                ),
-                "learning_intent_independent_producer_shadow_trace": (
-                    _learning_intent_independent_shadow_trace_from_signal(sig)
-                ),
+            "bayes_edge": dict(bayes_edge) if isinstance(bayes_edge, dict) else None,
+            "final_target_position": float(final_tp),
+            "volatility_annualized": float(v) if v is not None else None,
+            "cap_multiplier": float(cap_mult) if cap_mult is not None else None,
+            "posterior_scale": float(posterior_scale) if posterior_scale is not None else None,
+            "posterior_shrink": float(posterior_shrink) if posterior_shrink is not None else None,
+            "bucket_shrink": float(bucket_shrink) if bucket_shrink is not None else None,
+            "reasons": list(reasons),
+            "strength_explanation_contract": _strength_explanation_contract_from_signal(sig),
+            "learning_intent_successor_candidate_readonly_trace": (
+                _learning_intent_candidate_readonly_trace_from_signal(sig)
+            ),
+            "learning_intent_independent_producer_shadow_trace": (
+                _learning_intent_independent_shadow_trace_from_signal(sig)
+            ),
+        }
+        if mode_req == BAYES_KELLY_SIZING_OVERLAY_V0:
+            per_symbol_payload["sizing_overlay_v0"] = {
+                "decision": overlay_decision or "not_applicable",
+                "target_before_overlay": float(overlay_target_before),
+                "target_after_overlay": float(final_tp),
+                "reasons": list(overlay_reasons),
+                "price_flags": list(overlay_flags),
+                "price_facts": dict(overlay_price_fact or {}),
+                "not_trader_action_source": True,
             }
+        per_symbol_out[str(sym)] = per_symbol_payload
 
         row = dict(sig)
         if apply_req == "enforce":
@@ -1059,12 +1308,20 @@ def _apply_position_sizing_to_signals(
         out_signals[str(sym)] = row
 
     diag["per_symbol"] = per_symbol_out
-    if mode_req == "bayes_kelly":
+    if bayes_family_requested:
         if bayes_ready:
-            diag["mode_effective"] = "bayes_kelly"
+            diag["mode_effective"] = str(mode_req)
             diag["apply_mode_effective"] = apply_req
             diag["status"] = "success"
             diag["reason"] = "ok" if (any_capped or any_shrunk) else "ok_no_cap_triggered"
+            if mode_req == BAYES_KELLY_SIZING_OVERLAY_V0 and isinstance(diag.get("sizing_overlay_v0"), dict):
+                decisions: dict[str, int] = {}
+                for row in per_symbol_out.values():
+                    ov = row.get("sizing_overlay_v0") if isinstance(row, dict) else {}
+                    dec = str((ov or {}).get("decision") or "unknown")
+                    decisions[dec] = int(decisions.get(dec, 0)) + 1
+                diag["sizing_overlay_v0"]["status"] = "success"
+                diag["sizing_overlay_v0"]["decision_counts"] = dict(sorted(decisions.items()))
         else:
             diag["mode_effective"] = "kelly_cap_only"
             diag["apply_mode_effective"] = apply_req

@@ -1555,6 +1555,365 @@ def test_build_runtime_env_observation_uses_seat_native_market_state_full_vector
     np.testing.assert_allclose(helper_obs[: len(helper_market_state)], helper_market_state, rtol=1e-6, atol=1e-6)
 
 
+def test_training_and_serving_seat_env_snapshots_match_for_same_empty_seat_world() -> None:
+    from zservices.training import rl_serving_runtime as serving_mod
+    from zservices.training.rl_serving_runtime_observation import (
+        apply_live_state_to_seat_env,
+        build_live_seat_runtime_state,
+    )
+    from zservices.training.rl_training_runtime import (
+        _extract_runtime_risk_meta_from_env,
+        _SeatPortfolioEnv,
+    )
+
+    close_a = np.asarray([10.0 + i * 0.05 for i in range(80)], dtype=float)
+    close_b = np.asarray([20.0 + i * 0.08 for i in range(80)], dtype=float)
+    dates = pd.date_range("2026-01-01", periods=len(close_a), freq="B")
+    symbol_to_df = {
+        "AAA.SZ": pd.DataFrame(
+            {
+                "date": dates,
+                "open": close_a,
+                "high": close_a + 0.2,
+                "low": close_a - 0.2,
+                "close": close_a,
+                "volume": np.full(len(close_a), 1_000_000.0),
+                "ma5": close_a,
+                "ma10": close_a,
+                "ma20": close_a,
+                "ma60": close_a,
+                "macd": np.linspace(-0.1, 0.1, len(close_a)),
+                "macdsignal": np.zeros(len(close_a)),
+                "macdhist": np.zeros(len(close_a)),
+                "rsi14": np.full(len(close_a), 50.0),
+                "slowk": np.full(len(close_a), 50.0),
+                "slowd": np.full(len(close_a), 50.0),
+                "fastj": np.full(len(close_a), 50.0),
+                "upperband": close_a + 1.0,
+                "middleband": close_a,
+                "lowerband": close_a - 1.0,
+                "volume_ma5": np.full(len(close_a), 1_000_000.0),
+                "volume_ma10": np.full(len(close_a), 1_000_000.0),
+            }
+        ),
+        "BBB.SZ": pd.DataFrame(
+            {
+                "date": dates,
+                "open": close_b,
+                "high": close_b + 0.2,
+                "low": close_b - 0.2,
+                "close": close_b,
+                "volume": np.full(len(close_b), 1_000_000.0),
+                "ma5": close_b,
+                "ma10": close_b,
+                "ma20": close_b,
+                "ma60": close_b,
+                "macd": np.linspace(-0.05, 0.05, len(close_b)),
+                "macdsignal": np.zeros(len(close_b)),
+                "macdhist": np.zeros(len(close_b)),
+                "rsi14": np.full(len(close_b), 50.0),
+                "slowk": np.full(len(close_b), 50.0),
+                "slowd": np.full(len(close_b), 50.0),
+                "fastj": np.full(len(close_b), 50.0),
+                "upperband": close_b + 1.0,
+                "middleband": close_b,
+                "lowerband": close_b - 1.0,
+                "volume_ma5": np.full(len(close_b), 1_000_000.0),
+                "volume_ma10": np.full(len(close_b), 1_000_000.0),
+            }
+        ),
+    }
+    window_size = 20
+    seat_symbol_count = 2
+    initial_balance = 100_000.0
+    meta = {
+        "window_size": window_size,
+        "seed": 42,
+        "state_standardization_mode": "window",
+        "action_space_family": "continuous_target_position",
+    }
+    profile = serving_mod._resolve_observation_profile(dict(meta))
+    training_env = _SeatPortfolioEnv(
+        symbol_to_df=dict(symbol_to_df),
+        window_size=window_size,
+        initial_balance=initial_balance,
+        trader_id="stable_rl_serving",
+        seed=42,
+        seat_symbol_count=seat_symbol_count,
+        action_space_family="continuous_target_position",
+        disable_dynamic_risk_scaling=False,
+        enable_fundamental=bool(profile.get("enable_fundamental")),
+        enable_sector_features=bool(profile.get("enable_sector_features")),
+        enable_sector_weak_moneyflow_features=bool(profile.get("enable_sector_weak_moneyflow_features")),
+        enable_sector_raw_facts=bool(profile.get("enable_sector_raw_facts")),
+        enable_cyq_features=bool(profile.get("enable_cyq_features")),
+        enable_market_env_features=bool(profile.get("enable_market_env_features")),
+        enable_market_env_probe_features=bool(profile.get("enable_market_env_probe_features")),
+        enable_market_env_raw_facts=bool(profile.get("enable_market_env_raw_facts")),
+        enable_market_env_raw_breadth=bool(profile.get("enable_market_env_raw_breadth")),
+        enable_stock_behavior_features=bool(profile.get("enable_stock_behavior_features")),
+        reward_mode="net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+        risk_pressure_reward_scale=0.0,
+        target_position_buckets=[0.0, 0.25, 0.5, 0.75, 1.0],
+        state_standardization_mode="window",
+    )
+    _reset_obs, training_reset_info = training_env.reset(
+        seed=0,
+        options={"fixed_active_symbols": ["AAA.SZ", "BBB.SZ"]},
+    )
+    training_active_symbols = list(training_reset_info.get("symbols") or [])
+    training_latest_start = min(
+        max(0, int(len(training_env._get_or_create_symbol_env(sym).data)) - int(training_env._window_size))
+        for sym in training_env._active_symbols
+    )
+    training_env._current_step = int(training_latest_start)
+    training_obs = np.asarray(training_env._build_state(), dtype=np.float32)
+    training_risk_meta = _extract_runtime_risk_meta_from_env(training_env._get_or_create_symbol_env("AAA.SZ"))
+
+    signature = {
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": seat_symbol_count,
+    }
+    contract = serving_mod._resolve_observation_contract(meta=dict(meta), signature=dict(signature))
+    bundle = {
+        "entry": {"trader_type": "stable", "artifact_id": "artifact-snapshot"},
+        "meta": dict(meta),
+        "signature": dict(signature),
+        "observation_contract": dict(contract),
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": seat_symbol_count,
+        "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+        "model": object(),
+    }
+    live_state = build_live_seat_runtime_state(
+        trader_type="stable",
+        as_of_date="2026-04-03",
+        symbol_to_df=dict(symbol_to_df),
+        ranked_symbols=list(training_active_symbols),
+        owned_symbol_positions={},
+        portfolio_context={
+            "seat_state_snapshot": {
+                "seats": {
+                    "stable": {
+                        "deployable_cash": initial_balance,
+                        "reserved_cash": 0.0,
+                        "approved_buying_power": initial_balance,
+                        "committed_capital": 0.0,
+                    }
+                }
+            }
+        },
+        seat_symbol_count=seat_symbol_count,
+    )
+
+    assert live_state["status"] == "ready"
+    assert list(live_state.get("active_symbols") or []) == list(training_active_symbols)
+
+    serving_env = serving_mod._build_runtime_env(
+        bundle=dict(bundle),
+        active_symbols=list(training_active_symbols),
+        symbol_to_df=dict(symbol_to_df),
+        initial_balance=initial_balance,
+    )
+    apply_live_state_to_seat_env(env=serving_env, live_state=dict(live_state))
+    latest_start = min(
+        max(0, int(len(serving_env._get_or_create_symbol_env(sym).data)) - int(serving_env._window_size))
+        for sym in serving_env._active_symbols
+    )
+    serving_env._current_step = int(latest_start)
+    serving_obs = np.asarray(serving_env._build_state(), dtype=np.float32)
+    serving_risk_meta = _extract_runtime_risk_meta_from_env(serving_env._get_or_create_symbol_env("AAA.SZ"))
+
+    serving_mod._assert_observation_vector_matches_contract(
+        stage="rl_serving:test_snapshot_alignment",
+        observation_contract=dict(contract),
+        observation=serving_obs,
+        source="seat_portfolio_env_live_state",
+    )
+
+    assert serving_obs.shape == training_obs.shape
+    assert tuple(training_env.observation_space.shape) == tuple(training_obs.shape)
+    assert tuple(serving_env.observation_space.shape) == tuple(serving_obs.shape)
+    assert str(live_state.get("status") or "") == "ready"
+    assert live_state.get("positions") == {"AAA.SZ": 0.0, "BBB.SZ": 0.0}
+    assert live_state.get("avg_costs") == {"AAA.SZ": 0.0, "BBB.SZ": 0.0}
+    assert float(live_state.get("balance_cash") or 0.0) == initial_balance
+    assert serving_risk_meta == training_risk_meta
+    np.testing.assert_allclose(serving_obs, training_obs, rtol=1e-6, atol=1e-6)
+
+
+def test_training_and_serving_seat_env_snapshots_match_for_same_held_position_world() -> None:
+    from zservices.training import rl_serving_runtime as serving_mod
+    from zservices.training.rl_serving_runtime_observation import (
+        apply_live_state_to_seat_env,
+        build_live_seat_runtime_state,
+    )
+    from zservices.training.rl_training_runtime import _SeatPortfolioEnv
+
+    close = np.asarray([10.0] * 80, dtype=float)
+    dates = pd.date_range("2026-01-01", periods=len(close), freq="B")
+    symbol_to_df = {
+        "AAA.SZ": pd.DataFrame(
+            {
+                "date": dates,
+                "open": close,
+                "high": close,
+                "low": close,
+                "close": close,
+                "volume": np.full(len(close), 1_000_000.0),
+                "ma5": close,
+                "ma10": close,
+                "ma20": close,
+                "ma60": close,
+                "macd": np.zeros(len(close)),
+                "macdsignal": np.zeros(len(close)),
+                "macdhist": np.zeros(len(close)),
+                "rsi14": np.full(len(close), 50.0),
+                "slowk": np.full(len(close), 50.0),
+                "slowd": np.full(len(close), 50.0),
+                "fastj": np.full(len(close), 50.0),
+                "upperband": close,
+                "middleband": close,
+                "lowerband": close,
+                "volume_ma5": np.full(len(close), 1_000_000.0),
+                "volume_ma10": np.full(len(close), 1_000_000.0),
+            }
+        )
+    }
+    window_size = 20
+    initial_balance = 10_000.0
+    meta = {
+        "window_size": window_size,
+        "seed": 42,
+        "state_standardization_mode": "window",
+        "action_space_family": "continuous_target_position",
+    }
+    profile = serving_mod._resolve_observation_profile(dict(meta))
+    training_env = _SeatPortfolioEnv(
+        symbol_to_df=dict(symbol_to_df),
+        window_size=window_size,
+        initial_balance=initial_balance,
+        trader_id="stable_rl_serving",
+        seed=42,
+        seat_symbol_count=1,
+        action_space_family="continuous_target_position",
+        disable_dynamic_risk_scaling=False,
+        enable_fundamental=bool(profile.get("enable_fundamental")),
+        enable_sector_features=bool(profile.get("enable_sector_features")),
+        enable_sector_weak_moneyflow_features=bool(profile.get("enable_sector_weak_moneyflow_features")),
+        enable_sector_raw_facts=bool(profile.get("enable_sector_raw_facts")),
+        enable_cyq_features=bool(profile.get("enable_cyq_features")),
+        enable_market_env_features=bool(profile.get("enable_market_env_features")),
+        enable_market_env_probe_features=bool(profile.get("enable_market_env_probe_features")),
+        enable_market_env_raw_facts=bool(profile.get("enable_market_env_raw_facts")),
+        enable_market_env_raw_breadth=bool(profile.get("enable_market_env_raw_breadth")),
+        enable_stock_behavior_features=bool(profile.get("enable_stock_behavior_features")),
+        reward_mode="net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+        risk_pressure_reward_scale=0.0,
+        target_position_buckets=[0.0, 0.25, 0.5, 0.75, 1.0],
+        state_standardization_mode="window",
+    )
+    _obs, info = training_env.reset(seed=0, options={"fixed_active_symbols": ["AAA.SZ"]})
+    assert list(info.get("symbols") or []) == ["AAA.SZ"]
+
+    as_of_date = "2026-04-03"
+    training_env._balance = 8_000.0
+    training_env._positions = {"AAA.SZ": 200.0}
+    training_env._avg_costs = {"AAA.SZ": 9.0}
+    training_env._purchase_dates = {
+        "AAA.SZ": [
+            (pd.Timestamp("2026-03-27"), 120.0),
+            (pd.Timestamp(as_of_date), 80.0),
+        ]
+    }
+    latest_start = min(
+        max(0, int(len(training_env._get_or_create_symbol_env(sym).data)) - int(training_env._window_size))
+        for sym in training_env._active_symbols
+    )
+    training_env._current_step = int(latest_start)
+    training_obs = np.asarray(training_env._build_state(), dtype=np.float32)
+
+    signature = {
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 1,
+    }
+    contract = serving_mod._resolve_observation_contract(meta=dict(meta), signature=dict(signature))
+    bundle = {
+        "entry": {"trader_type": "stable", "artifact_id": "artifact-snapshot-held"},
+        "meta": dict(meta),
+        "signature": dict(signature),
+        "observation_contract": dict(contract),
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 1,
+        "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+        "model": object(),
+    }
+    live_state = build_live_seat_runtime_state(
+        trader_type="stable",
+        as_of_date=as_of_date,
+        symbol_to_df=dict(symbol_to_df),
+        ranked_symbols=["AAA.SZ"],
+        owned_symbol_positions={
+            "AAA.SZ": {
+                "shares_total": 200.0,
+                "sellable_shares": 120.0,
+                "locked_shares_today": 80.0,
+                "avg_cost": 9.0,
+            }
+        },
+        portfolio_context={
+            "seat_state_snapshot": {
+                "seats": {
+                    "stable": {
+                        "deployable_cash": 7_000.0,
+                        "reserved_cash": 1_000.0,
+                        "approved_buying_power": 8_000.0,
+                        "committed_capital": 2_000.0,
+                    }
+                }
+            }
+        },
+        seat_symbol_count=1,
+    )
+
+    assert live_state["status"] == "ready"
+    assert live_state.get("positions") == {"AAA.SZ": 200.0}
+    assert live_state.get("avg_costs") == {"AAA.SZ": 9.0}
+    assert float(live_state.get("balance_cash") or 0.0) == 8_000.0
+    assert list(live_state.get("purchase_dates", {}).get("AAA.SZ") or []) == [
+        (pd.Timestamp("2026-03-29"), 120.0),
+        (pd.Timestamp("2026-04-03"), 80.0),
+    ]
+
+    serving_env = serving_mod._build_runtime_env(
+        bundle=dict(bundle),
+        active_symbols=["AAA.SZ"],
+        symbol_to_df=dict(symbol_to_df),
+        initial_balance=10_000.0,
+    )
+    apply_live_state_to_seat_env(env=serving_env, live_state=dict(live_state))
+    latest_start = min(
+        max(0, int(len(serving_env._get_or_create_symbol_env(sym).data)) - int(serving_env._window_size))
+        for sym in serving_env._active_symbols
+    )
+    serving_env._current_step = int(latest_start)
+    serving_obs = np.asarray(serving_env._build_state(), dtype=np.float32)
+
+    assert serving_env._positions == training_env._positions
+    assert serving_env._avg_costs == training_env._avg_costs
+    assert float(serving_env._balance) == float(training_env._balance)
+    assert serving_obs.shape == training_obs.shape
+    np.testing.assert_allclose(serving_obs, training_obs, rtol=1e-6, atol=1e-6)
+
+
 def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None:
     from zservices.training import rl_serving_runtime as mod
 
@@ -1608,8 +1967,8 @@ def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None
 
 
 def test_load_serving_bundle_fail_closed_on_non_current_formal_observation_schema(tmp_path) -> None:
-    from zservices.training import rl_serving_runtime as mod
     from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    from zservices.training import rl_serving_runtime as mod
 
     manifest_path = tmp_path / "runtime_data" / "training_runs" / "rl_trend_demo" / "manifest.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)

@@ -24,6 +24,12 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--max-windows", type=int, default=16)
     ap.add_argument("--retention-days", type=int, default=180)
     ap.add_argument("--min-total-samples", type=int, default=200)
+    ap.add_argument(
+        "--paper-min-total-samples",
+        type=int,
+        default=0,
+        help="paper/dev readiness threshold; <=0 means reuse --min-total-samples",
+    )
     ap.add_argument("--min-samples-per-bucket", type=int, default=20)
     ap.add_argument("--max-age-days", type=int, default=21)
     ap.add_argument("--as-of-date", default="", help="YYYY-MM-DD；用于离线回放避免偷看未来（仅使用 window_end<=as_of 的证据）")
@@ -51,6 +57,9 @@ def main() -> int:
         retention_days=int(args.retention_days),
         max_windows=int(args.max_windows),
         min_total_samples=int(args.min_total_samples),
+        paper_min_total_samples=(
+            int(args.paper_min_total_samples) if int(args.paper_min_total_samples) > 0 else None
+        ),
         min_samples_per_bucket=int(args.min_samples_per_bucket),
         max_age_days=int(args.max_age_days),
     )

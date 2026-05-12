@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +22,6 @@ from zservices.training.rl_serving_runtime import (
     derive_effective_scores_rank_based_candidate_scores,
     derive_ranked_symbols_candidate_order,
     sanitize_portfolio_context_for_rl,
-)
-from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
-    build_learning_intent_independent_producer_shadow_sample,
-    build_rebalance_scheduler_intent_adapter_candidate_readonly_sample,
 )
 
 _CANDIDATE_PAYLOAD_SIGNAL_FORBIDDEN_KEYS = {
@@ -47,6 +44,13 @@ _SHARED_SIGNAL_STOP_CONDITION = (
 _RL_LEARNING_INTENT_STOP_CONDITION = (
     "runtime_outputs_migrated_to_local_learning_intent_fields"
 )
+
+
+def _rebalance_scheduler() -> Any:
+    return import_module(
+        "zservices.trading.trading_plan_generation_service_modules."
+        "trading_plan_generation_service_rebalance_scheduler"
+    )
 
 
 def _build_empty_learned_fields_summary() -> dict[str, Any]:
@@ -331,7 +335,7 @@ def build_trader_signals_from_rl_serving(
             "rl_manifest_path": str(row.get("rl_manifest_path") or rl_manifest_path or ""),
             "rl_artifact_id": str(row.get("rl_artifact_id") or rl_artifact_id or ""),
         }
-        learning_intent_sample = build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
+        learning_intent_sample = _rebalance_scheduler().build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
             signal={
                 "local_intended_target_position_before_position_sizing": float(rl_intended_target_position),
                 "local_urgency_before_rebalance_scheduler": float(
@@ -345,7 +349,7 @@ def build_trader_signals_from_rl_serving(
         )
         signals[sym]["learning_intent_successor_candidate_readonly_sample"] = dict(learning_intent_sample)
         learning_intent_candidate_samples[str(sym)] = dict(learning_intent_sample)
-        independent_shadow_sample = build_learning_intent_independent_producer_shadow_sample(
+        independent_shadow_sample = _rebalance_scheduler().build_learning_intent_independent_producer_shadow_sample(
             source={
                 "owner_trader": str(trader_type),
                 "seat_id": str(trader_type),

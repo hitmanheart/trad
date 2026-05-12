@@ -25,6 +25,7 @@
 - `README.md`
 - `docs/architecture/PROJECT_CONTRACTS.md`
 - `docs/architecture/RL_MAINLINE_GUIDE.md`
+- `docs/architecture/RL_ENV_SPLIT_PLAN.md`
 - `zservices/training/rl_training_runtime.py`
 - `tools/run_rl_training_from_schedule.py`
 

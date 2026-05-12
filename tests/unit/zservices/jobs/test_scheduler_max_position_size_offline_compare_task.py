@@ -21,6 +21,7 @@ def test_scheduler_max_position_size_offline_compare_task_writes_metadata(monkey
     def _fake_report(**kwargs):
         assert kwargs["window_end"] == "2026-03-06"
         assert kwargs["position_sizes"] == ["0.10", "0.15", "0.20", "0.25", "0.30"]
+        assert kwargs["account_snapshot_root"] == "runtime_data/accounting"
         return {
             "status": "ok",
             "generated_at": "2026-03-10T12:00:00+00:00",
@@ -38,6 +39,7 @@ def test_scheduler_max_position_size_offline_compare_task_writes_metadata(monkey
             "window_end": "2026-03-06",
             "eval_horizon_trading_days": 60,
             "position_sizes": ["0.10", "0.15", "0.20", "0.25", "0.30"],
+            "account_snapshot_root": "runtime_data/accounting",
         },
     )
 

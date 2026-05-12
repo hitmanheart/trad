@@ -10,7 +10,10 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
+
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
 
 def build_seat_ownership_summary_from_signals_list(
@@ -372,3 +375,344 @@ def without_held_add_experiment_flag_for_trader(
         default_payload["portfolio_context"] = portfolio_context
         out["default"] = default_payload
     return out
+
+
+def _build_generation_payload_for_target(
+    *,
+    plan_inputs_payload: dict[str, Any] | None,
+    trader_type: str | None,
+) -> dict[str, Any]:
+    payload_root = plan_inputs_payload if isinstance(plan_inputs_payload, dict) else {}
+    if trader_type is None:
+        default_payload = payload_root.get("default")
+        return dict(default_payload) if isinstance(default_payload, dict) else {}
+
+    default_payload = payload_root.get("default") if isinstance(payload_root.get("default"), dict) else {}
+    trader_payload = payload_root.get(trader_type) if isinstance(payload_root.get(trader_type), dict) else {}
+    out = dict(default_payload)
+    for nested_key in ("candidate_pool", "portfolio_context"):
+        if isinstance(default_payload.get(nested_key), dict) or isinstance(trader_payload.get(nested_key), dict):
+            out[nested_key] = {
+                **(default_payload.get(nested_key) if isinstance(default_payload.get(nested_key), dict) else {}),
+                **(trader_payload.get(nested_key) if isinstance(trader_payload.get(nested_key), dict) else {}),
+            }
+    out.update(trader_payload)
+    return out
+
+
+def _prepare_payload_snapshot_context(
+    *,
+    payload: dict[str, Any] | None,
+    snapshot_auto_exclusions_cache: dict[str, tuple[set[str], dict[str, Any]]],
+    as_of_date: str,
+    cfg: Any,
+    data_manager: Any,
+    extract_excluded_symbols_from_plan_inputs_payload,
+    extract_stock_selection_snapshot_path,
+    try_load_json,
+    filter_stock_selection_snapshot_excluding_symbols,
+    compute_auto_exclusions_for_snapshot,
+) -> dict[str, Any]:
+    payload_dict = payload if isinstance(payload, dict) else {}
+    excluded_symbols = extract_excluded_symbols_from_plan_inputs_payload(payload_dict)
+    excluded_info: dict[str, Any] | None = None
+    if excluded_symbols:
+        cp = payload_dict.get("candidate_pool") if isinstance(payload_dict.get("candidate_pool"), dict) else {}
+        excluded_info = {
+            "count": int(len(excluded_symbols)),
+            "preview": sorted(list(excluded_symbols))[:10],
+            "reason": cp.get("excluded_reason"),
+        }
+
+    snapshot_path = str(extract_stock_selection_snapshot_path(payload_dict) or "")
+    snapshot = try_load_json(snapshot_path)
+    snapshot_universe_exclusions: dict[str, Any] | None = None
+    local_market_data_preflight_diag: dict[str, Any] | None = None
+    if isinstance(snapshot, dict):
+        try:
+            ue = snapshot.get("universe_exclusions")
+            snapshot_universe_exclusions = dict(ue) if isinstance(ue, dict) else None
+        except Exception:
+            snapshot_universe_exclusions = None
+
+        if excluded_symbols:
+            snapshot = filter_stock_selection_snapshot_excluding_symbols(
+                snapshot,
+                excluded_symbols=excluded_symbols,
+            )
+
+        if snapshot_path and bool(getattr(cfg, "enable_local_market_data_preflight", True)):
+            cached = snapshot_auto_exclusions_cache.get(snapshot_path)
+            if cached is None:
+                auto_excluded, auto_diag = compute_auto_exclusions_for_snapshot(
+                    snapshot=snapshot,
+                    as_of_date=str(as_of_date),
+                    cfg=cfg,
+                    data_manager=data_manager,
+                )
+                snapshot_auto_exclusions_cache[snapshot_path] = (set(auto_excluded), dict(auto_diag))
+                cached = snapshot_auto_exclusions_cache.get(snapshot_path)
+            auto_excluded, auto_diag = cached if cached is not None else (set(), {})
+            if isinstance(auto_diag, dict) and auto_diag:
+                local_market_data_preflight_diag = dict(auto_diag)
+            if isinstance(auto_diag, dict) and str(auto_diag.get("status") or "") == "error":
+                reason = str(auto_diag.get("reason") or "local_market_data_preflight_failed")
+                detail = ""
+                pf = auto_diag.get("preflight_error")
+                if isinstance(pf, dict):
+                    for key in ("error", "reason", "message"):
+                        if pf.get(key):
+                            detail = str(pf.get(key))
+                            break
+                if detail:
+                    raise RuntimeError(f"local_market_data_preflight_failed: {reason}: {detail}")
+                raise RuntimeError(f"local_market_data_preflight_failed: {reason}")
+            if auto_excluded:
+                excluded_symbols |= set(auto_excluded)
+                snapshot = filter_stock_selection_snapshot_excluding_symbols(
+                    snapshot,
+                    excluded_symbols=excluded_symbols,
+                )
+                if excluded_info is None:
+                    excluded_info = {"count": 0, "preview": [], "reason": None}
+                excluded_info = dict(excluded_info)
+                excluded_info["auto_exclusions"] = {
+                    "count": int(len(auto_excluded)),
+                    "preview": sorted(list(auto_excluded))[:10],
+                    "diagnostics": dict(auto_diag),
+                }
+
+    return {
+        "excluded_symbols": set(excluded_symbols),
+        "excluded_info": dict(excluded_info) if isinstance(excluded_info, dict) else None,
+        "snapshot_path": snapshot_path,
+        "snapshot": dict(snapshot) if isinstance(snapshot, dict) else None,
+        "snapshot_universe_exclusions": (
+            dict(snapshot_universe_exclusions) if isinstance(snapshot_universe_exclusions, dict) else None
+        ),
+        "local_market_data_preflight_diag": (
+            dict(local_market_data_preflight_diag)
+            if isinstance(local_market_data_preflight_diag, dict)
+            else None
+        ),
+    }
+
+
+def _build_local_market_data_preflight_team_diagnostics(
+    local_market_data_preflight_diag: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    if not isinstance(local_market_data_preflight_diag, dict) or not local_market_data_preflight_diag:
+        return None
+    pf = (
+        local_market_data_preflight_diag.get("preflight")
+        if isinstance(local_market_data_preflight_diag.get("preflight"), dict)
+        else {}
+    )
+    pfe_obj = local_market_data_preflight_diag.get("preflight_error")
+    pfe: dict[str, Any] | None = dict(pfe_obj) if isinstance(pfe_obj, dict) else None
+    pfe_out: dict[str, Any] | None = None
+    if isinstance(pfe, dict):
+        pfe_out = {
+            k: pfe.get(k)
+            for k in (
+                "status",
+                "reason",
+                "error",
+                "missing_files",
+                "behind_count",
+                "insufficient_history",
+            )
+            if k in pfe
+        }
+    return {
+        "local_market_data_preflight": {
+            "status": local_market_data_preflight_diag.get("status"),
+            "reason": local_market_data_preflight_diag.get("reason"),
+            "as_of_date": local_market_data_preflight_diag.get("as_of_date"),
+            "candidate_symbols_checked": local_market_data_preflight_diag.get("candidate_symbols_checked"),
+            "excluded": {
+                "total": local_market_data_preflight_diag.get("excluded_total"),
+                "behind": local_market_data_preflight_diag.get("excluded_behind"),
+                "insufficient_history": local_market_data_preflight_diag.get("excluded_insufficient_history"),
+                "not_tradable_as_of": local_market_data_preflight_diag.get("excluded_not_tradable_as_of"),
+                "preview": list((local_market_data_preflight_diag.get("excluded_preview") or [])[:10]),
+            },
+            "preflight": {
+                k: pf.get(k)
+                for k in (
+                    "status",
+                    "need_start_yyyymmdd",
+                    "need_end_yyyymmdd",
+                    "window_start",
+                    "window_end_iso",
+                    "checked",
+                    "missing_files",
+                    "behind_count",
+                    "insufficient_history",
+                    "excluded_symbols_count",
+                    "max_date_global",
+                    "min_date_global",
+                    "degraded",
+                    "cache_hit",
+                )
+                if k in pf
+            },
+            "preflight_error": pfe_out,
+        },
+        "local_market_data_preflight_artifacts": {
+            "last": "runtime_data/local_market_data_preflight_last.json"
+        },
+    }
+
+
+def _extract_plan_input_seat_state_snapshot(
+    plan_inputs_payload: dict[str, Any] | None,
+    trader_type: str,
+) -> dict[str, Any] | None:
+    payload = plan_inputs_payload if isinstance(plan_inputs_payload, dict) else {}
+    trader_keys = [str(trader_type or "").strip(), "default"]
+    for key in trader_keys:
+        if not key:
+            continue
+        node = payload.get(key) if isinstance(payload.get(key), dict) else {}
+        portfolio_context = node.get("portfolio_context") if isinstance(node.get("portfolio_context"), dict) else {}
+        snapshot = portfolio_context.get("seat_state_snapshot")
+        if isinstance(snapshot, dict):
+            return dict(snapshot)
+    return None
+
+
+def _build_order_builder_seat_state_snapshot(
+    *,
+    plan_inputs_payload: dict[str, Any] | None,
+    as_of_date: str,
+    trader_type: str,
+    account_config: dict[str, Any] | None,
+    diagnostics: dict[str, Any] | None,
+    load_json,
+) -> dict[str, Any] | None:
+    enriched = with_plan_input_seat_state_snapshot(
+        plan_inputs=plan_inputs_payload,
+        as_of_date=str(as_of_date),
+        trader_type=str(trader_type or "default"),
+        account_config=account_config,
+        diagnostics=diagnostics,
+        load_json=load_json,
+    )
+    return _extract_plan_input_seat_state_snapshot(enriched, str(trader_type or "default"))
+
+
+def _build_default_order_builder_plan_inputs_with_live_team_budget(
+    *,
+    plan_inputs_payload: dict[str, Any] | None,
+    as_of_date: str,
+    trader_types: list[str] | None,
+    signals: dict[str, dict[str, Any]] | None,
+    account_config: dict[str, Any] | None,
+    cfg: Any,
+    risk_hard_limits: dict[str, Any] | None,
+    load_json,
+) -> dict[str, Any] | None:
+    if not isinstance(account_config, dict):
+        return plan_inputs_payload
+    signals_list = [
+        {"symbol": str(sym), **(row if isinstance(row, dict) else {})}
+        for sym, row in list((signals or {}).items())
+        if str(sym or "").strip()
+    ]
+    if not signals_list:
+        return plan_inputs_payload
+    try:
+        from zservices.trading.team_account_exposure_service import build_team_account_exposure_snapshot
+        from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+    except Exception:
+        return plan_inputs_payload
+
+    budget_trader_types = [str(x) for x in (trader_types or []) if str(x).strip()]
+    if not budget_trader_types:
+        budget_trader_types = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+
+    try:
+        live_account_exposure = build_team_account_exposure_snapshot(
+            as_of_date=str(as_of_date),
+            account_config=account_config,
+            signals_list=list(signals_list),
+        )
+        live_team_budget = build_team_seat_budget_snapshot(
+            as_of_date=str(as_of_date),
+            trader_types=list(budget_trader_types),
+            signals_list=list(signals_list),
+            account_config=account_config,
+            cfg=cfg,
+            risk_hard_limits=dict(risk_hard_limits or {}),
+            account_exposure=dict(live_account_exposure or {}),
+        )
+        return with_plan_input_seat_state_snapshot(
+            plan_inputs=plan_inputs_payload,
+            as_of_date=str(as_of_date),
+            trader_type="default",
+            account_config=account_config,
+            diagnostics={
+                "team_account_exposure": dict(live_account_exposure or {}),
+                "team_seat_budget": dict(live_team_budget or {}),
+            },
+            load_json=load_json,
+        )
+    except Exception:
+        return plan_inputs_payload
+
+
+def _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
+    *,
+    plan_inputs_payload: dict[str, Any] | None,
+    as_of_date: str,
+    trader_type: str | None,
+    trader_types: list[str] | None,
+    snapshot: dict[str, Any] | None,
+    account_config: dict[str, Any] | None,
+    cfg: Any,
+    risk_hard_limits: dict[str, Any] | None,
+    load_json,
+) -> dict[str, Any] | None:
+    target_label = str(trader_type or "default")
+    if not isinstance(account_config, dict):
+        return plan_inputs_payload
+    if isinstance(_extract_plan_input_seat_state_snapshot(plan_inputs_payload, target_label), dict):
+        return plan_inputs_payload
+
+    preview_trader_types: list[str] = []
+    by_trader = snapshot.get("stock_selection_by_trader") if isinstance(snapshot, dict) else {}
+    if isinstance(by_trader, dict):
+        preview_trader_types.extend(sorted(str(k) for k in by_trader.keys() if str(k).strip()))
+    if isinstance(trader_types, list):
+        preview_trader_types.extend(
+            str(x) for x in trader_types if str(x).strip() and str(x).strip() != "default"
+        )
+    if target_label != "default":
+        preview_trader_types.append(target_label)
+    if not preview_trader_types:
+        preview_trader_types = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+    preview_trader_types = list(dict.fromkeys(preview_trader_types))
+
+    try:
+        from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+        preview_budget = build_team_seat_budget_snapshot(
+            as_of_date=str(as_of_date),
+            trader_types=list(preview_trader_types),
+            signals_list=[],
+            account_config=account_config,
+            cfg=cfg,
+            risk_hard_limits=dict(risk_hard_limits or {}),
+            account_exposure={},
+        )
+        return with_plan_input_seat_state_snapshot(
+            plan_inputs=plan_inputs_payload,
+            as_of_date=str(as_of_date),
+            trader_type=str(target_label),
+            account_config=account_config,
+            diagnostics={"team_seat_budget": dict(preview_budget or {})},
+            load_json=load_json,
+        )
+    except Exception:
+        return plan_inputs_payload

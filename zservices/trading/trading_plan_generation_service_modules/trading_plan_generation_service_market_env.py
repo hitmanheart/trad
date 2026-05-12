@@ -5,9 +5,58 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
+
+
+def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
+    try:
+        p = Path(path)
+        if not p.exists():
+            return None
+        raw = p.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _norm_path(value: Any) -> str | None:
+    s = str(value or "").strip()
+    return s.replace("\\", "/") if s else None
+
+
+def _load_market_env_plan_metadata(*, market_env_evidence: dict[str, Any] | None) -> dict[str, Any]:
+    pointer_path = Path("runtime_data") / "market_env_daily_facts_last.json"
+    pointer = _try_read_json_dict(pointer_path) or {}
+    evidence = dict(market_env_evidence or {})
+    cache_diag = evidence.get("cache_diag") if isinstance(evidence.get("cache_diag"), dict) else {}
+    feature_profile = (
+        str(pointer.get("model_feature_profile") or "").strip()
+        or str(cache_diag.get("feature_profile") or "").strip()
+        or "unknown"
+    )
+    model_version = (
+        str(pointer.get("model_version_id") or "").strip()
+        or str(cache_diag.get("model_version_id") or "").strip()
+        or str(evidence.get("model_version") or "").strip()
+        or "unknown"
+    )
+    status = "ready" if pointer else ("partial" if evidence else "missing")
+    return {
+        "status": status,
+        "source": "runtime_data/market_env_daily_facts_last.json",
+        "feature_profile": feature_profile,
+        "model_version": model_version,
+        "pointer_generated_at": str(pointer.get("generated_at_utc") or "").strip() or None,
+        "pointer_path": _norm_path(pointer_path),
+        "pointer_status": str(pointer.get("status") or "").strip() or None,
+        "as_of_date": str(evidence.get("as_of_date") or "").strip() or None,
+    }
 
 
 def _parse_probability_distribution(value: Any) -> dict[str, float]:
