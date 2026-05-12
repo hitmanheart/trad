@@ -27,6 +27,7 @@ _HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST = (
 )
 _PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
 _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
+_RISK_MANAGER_SHARED_INSTANCE: Any | None = None
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -1180,6 +1181,8 @@ def _evaluate_market_recovery_evidence(
     *,
     market_env_evidence: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
+
     evidence = dict(market_env_evidence or {})
     status = str(evidence.get("status") or "").strip().lower()
     risk_level = str(evidence.get("risk_level") or "").strip().lower()
@@ -1187,6 +1190,7 @@ def _evaluate_market_recovery_evidence(
     trend_direction = str(evidence.get("trend_direction") or "").strip().lower()
     confidence = _safe_float(evidence.get("confidence"), 0.0)
     trend_strength = _safe_float(evidence.get("trend_strength"), 0.0)
+    behavior_gate = evaluate_market_env_behavior_gate(evidence)
     if status != "success":
         return {
             "status": "missing",
@@ -1195,6 +1199,18 @@ def _evaluate_market_recovery_evidence(
             "risk_level": risk_level or None,
             "environment": environment or None,
             "trend_direction": trend_direction or None,
+        }
+    if behavior_gate.get("allowed") is False:
+        return {
+            "status": "success",
+            "tier": "healing",
+            "reason": str(behavior_gate.get("reason") or "market_env_behavior_gate_noop"),
+            "risk_level": risk_level or None,
+            "environment": environment or None,
+            "trend_direction": trend_direction or None,
+            "confidence": float(confidence),
+            "trend_strength": float(trend_strength),
+            "market_env_behavior_gate": dict(behavior_gate),
         }
 
     hard_env_risk_off = (
@@ -1234,6 +1250,7 @@ def _evaluate_market_recovery_evidence(
         "trend_direction": trend_direction or None,
         "confidence": float(confidence),
         "trend_strength": float(trend_strength),
+        "market_env_behavior_gate": dict(behavior_gate),
         "hard_risk_off_thresholds": {
             "env_confidence_floor": 0.35,
             "env_trend_strength_floor": 0.03,
@@ -1547,6 +1564,16 @@ def _resolve_plan_generation_targets(trader_types: list[str] | None) -> list[str
     return targets
 
 
+def _get_shared_risk_manager() -> Any:
+    global _RISK_MANAGER_SHARED_INSTANCE
+    if _RISK_MANAGER_SHARED_INSTANCE is not None:
+        return _RISK_MANAGER_SHARED_INSTANCE
+    from strategies.risk.risk_manager import RiskManager
+
+    _RISK_MANAGER_SHARED_INSTANCE = RiskManager()
+    return _RISK_MANAGER_SHARED_INSTANCE
+
+
 def _resolve_base_risk_hard_limits(
     *,
     account_config: Any | None,
@@ -1558,9 +1585,7 @@ def _resolve_base_risk_hard_limits(
     if not isinstance(ri, dict) or not ri:
         return None
     try:
-        from strategies.risk.risk_manager import RiskManager
-
-        base_risk_hard_limits = RiskManager().get_hard_risk_limits(dict(ri))
+        base_risk_hard_limits = _get_shared_risk_manager().get_hard_risk_limits(dict(ri))
         portfolio_diag["risk_hard_limits"] = base_risk_hard_limits
         return base_risk_hard_limits
     except Exception as exc:
@@ -1746,7 +1771,10 @@ def generate_trading_plan_for_date(
     market_env_evidence = _try_get_market_env_evidence(as_of_date=str(as_of_date))
     market_env_cap_factor = _suggest_cap_factor_from_market_env_evidence(market_env_evidence)
     if isinstance(market_env_evidence, dict):
+        from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
+
         market_env_evidence = dict(market_env_evidence)
+        market_env_evidence["behavior_gate"] = evaluate_market_env_behavior_gate(market_env_evidence)
         market_env_evidence["suggested_cap_factor"] = float(market_env_cap_factor)
     market_env_trader_suggestions = _derive_market_env_trader_suggestions_from_evidence(
         as_of_date=str(as_of_date),

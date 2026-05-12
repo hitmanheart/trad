@@ -10,6 +10,8 @@ from typing import Any
 
 import pandas as pd
 
+from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
+
 
 def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
     try:
@@ -272,6 +274,9 @@ def _suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None
     """
     e = evidence or {}
     if str(e.get("status") or "").lower() != "success":
+        return 1.0
+    gate = evaluate_market_env_behavior_gate(e)
+    if gate.get("allowed") is False:
         return 1.0
     risk = str(e.get("risk_level") or "").lower()
     if risk == "high":

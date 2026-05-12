@@ -31,14 +31,17 @@ def submit_max_position_size_offline_compare_request(
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = "runtime_data/stock_selection_history",
     account_snapshot_root: str | None = None,
+    research_initial_cash: float | None = None,
     plan_root_prefix: str = "reports/max_position_size_compare",
     position_sizes: list[float] | list[str] | None = None,
     position_sizing_mode_requested: str = "auto",
     apply_mode: str = "enforce",
     overwrite_plans: bool = False,
+    skip_plan_generation: bool = False,
     resume: bool = False,
     continue_on_error: bool = False,
     max_trade_fraction_per_day: float = 0.5,
+    plan_generation_workers: int = 1,
     require_evidence: bool = False,
     source: str = "cli:max_position_size_offline_compare",
     base_dir: str = "runtime_data/task_requests",
@@ -51,13 +54,17 @@ def submit_max_position_size_offline_compare_request(
         "position_sizing_mode_requested": str(position_sizing_mode_requested),
         "apply_mode": str(apply_mode),
         "overwrite_plans": bool(overwrite_plans),
+        "skip_plan_generation": bool(skip_plan_generation),
         "resume": bool(resume),
         "continue_on_error": bool(continue_on_error),
         "max_trade_fraction_per_day": float(max_trade_fraction_per_day),
+        "plan_generation_workers": int(plan_generation_workers),
         "require_evidence": bool(require_evidence),
     }
     if account_snapshot_root is not None and str(account_snapshot_root).strip():
         payload["account_snapshot_root"] = str(account_snapshot_root).strip()
+    if research_initial_cash is not None:
+        payload["research_initial_cash"] = float(research_initial_cash)
     if window_end is not None and str(window_end).strip():
         payload["window_end"] = str(window_end).strip()
     if window_ends is not None and str(window_ends).strip():
@@ -84,14 +91,17 @@ def main() -> int:
     parser.add_argument("--eval-horizon-trading-days", type=int, default=60)
     parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
     parser.add_argument("--account-snapshot-root", default=None)
+    parser.add_argument("--research-initial-cash", type=float, default=None)
     parser.add_argument("--plan-root-prefix", default="reports/max_position_size_compare")
     parser.add_argument("--position-sizes", nargs="+", default=["0.10", "0.15", "0.20", "0.25", "0.30"])
     parser.add_argument("--position-sizing-mode-requested", default="auto")
     parser.add_argument("--apply-mode", default="enforce")
     parser.add_argument("--overwrite-plans", action="store_true")
+    parser.add_argument("--skip-plan-generation", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--continue-on-error", action="store_true")
     parser.add_argument("--max-trade-fraction-per-day", type=float, default=0.5)
+    parser.add_argument("--plan-generation-workers", type=int, default=1)
     parser.add_argument("--require-evidence", action="store_true")
     parser.add_argument("--source", default="cli:max_position_size_offline_compare")
     parser.add_argument("--task-request-base-dir", default="runtime_data/task_requests")
@@ -104,14 +114,17 @@ def main() -> int:
         eval_horizon_trading_days=int(args.eval_horizon_trading_days),
         snapshot_root=str(args.snapshot_root),
         account_snapshot_root=(str(args.account_snapshot_root) if args.account_snapshot_root else None),
+        research_initial_cash=(float(args.research_initial_cash) if args.research_initial_cash is not None else None),
         plan_root_prefix=str(args.plan_root_prefix),
         position_sizes=[str(x) for x in list(args.position_sizes or [])],
         position_sizing_mode_requested=str(args.position_sizing_mode_requested),
         apply_mode=str(args.apply_mode),
         overwrite_plans=bool(args.overwrite_plans),
+        skip_plan_generation=bool(args.skip_plan_generation),
         resume=bool(args.resume),
         continue_on_error=bool(args.continue_on_error),
         max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+        plan_generation_workers=int(args.plan_generation_workers),
         require_evidence=bool(args.require_evidence),
         source=str(args.source),
         base_dir=str(args.task_request_base_dir),

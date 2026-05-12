@@ -23,9 +23,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,8 @@ OUT_BATCH_LAST = RUNTIME_DIR / "max_position_size_offline_compare_batch_last.jso
 OUT_BATCH_HIST_DIR = RUNTIME_DIR / "max_position_size_offline_compare_batch_history"
 OFF_EVAL_CACHE_ROOT_ENV = "MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "max_position_size_offline_compare_off_eval_cache"
+
+logging.getLogger("trad_data.sources.local.local_loader").setLevel(logging.WARNING)
 
 
 def _off_eval_cache_dir() -> Path:
@@ -106,6 +110,12 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="研究 compare 可选：隔离账户快照根目录（accounting 或 account_snapshot_history）；默认读正式 runtime_data/accounting",
     )
+    ap.add_argument(
+        "--research-initial-cash",
+        type=float,
+        default=None,
+        help="研究 compare 可选：为历史窗口自动生成隔离现金账户快照；不得与 --account-snapshot-root 同时使用",
+    )
     ap.add_argument("--plan-root-prefix", default="reports/max_position_size_compare")
     ap.add_argument(
         "--position-sizes",
@@ -116,9 +126,16 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--position-sizing-mode-requested", default="auto", help="off|auto|kelly_cap_only|bayes_kelly")
     ap.add_argument("--apply-mode", default="enforce", help="shadow|enforce")
     ap.add_argument("--overwrite-plans", action="store_true", help="覆盖已存在的 plan 文件")
+    ap.add_argument("--skip-plan-generation", action="store_true", help="跳过计划生成，仅复用已有隔离 plan root")
     ap.add_argument("--resume", action="store_true", help="批量：若已存在同 fingerprint 的 history 结果则跳过")
     ap.add_argument("--continue-on-error", action="store_true", help="批量：单窗失败时继续跑下一个")
     ap.add_argument("--max-trade-fraction-per-day", type=float, default=0.5, help="RebalanceScheduler 每日最多推进比例（0~1）")
+    ap.add_argument(
+        "--plan-generation-workers",
+        type=int,
+        default=1,
+        help="研究加速：批量预生成计划的并行 worker 数；默认 1 保持旧串行语义",
+    )
     ap.add_argument("--require-evidence", action="store_true", help="若 position sizing 关键证据缺失/不就绪则直接失败")
     ap.add_argument("--print-json", action="store_true", help="打印完整 JSON（默认只打一行摘要）")
     return ap.parse_args()
@@ -230,6 +247,109 @@ def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], sou
             "summary": dict(snapshot.get("seat_ownership_summary") or {}),
         }
     return out
+
+
+def _build_research_account_snapshot(
+    *,
+    day: str,
+    initial_cash: float,
+    source: str,
+) -> dict[str, Any]:
+    cash = float(initial_cash)
+    return {
+        "schema_version": 1,
+        "as_of_date": str(day),
+        "timezone": "Asia/Shanghai",
+        "status": "ok",
+        "positions_schema_version": "account_positions_v1",
+        "cash": float(cash),
+        "positions": {},
+        "seat_cash_by_id": {"default": float(cash)},
+        "seat_reserved_cash_by_id": {"default": 0.0},
+        "seat_deployable_cash_by_id": {"default": float(cash)},
+        "current_portfolio_value": float(cash),
+        "peak_portfolio_value": float(cash),
+        "day_start_portfolio_value": float(cash),
+        "intraday_peak_portfolio_value": float(cash),
+        "evidence": {
+            "source": str(source),
+            "research_only": True,
+            "not_governed_safe": True,
+        },
+    }
+
+
+def _build_research_account_snapshots(
+    *,
+    days: list[str],
+    initial_cash: float | None,
+    fp_sha12: str,
+) -> dict[str, Any]:
+    if initial_cash is None:
+        return {
+            "enabled": False,
+            "account_snapshot_root": "",
+            "account_snapshot_history_dir": "",
+            "snapshot_count": 0,
+        }
+    cash = float(initial_cash)
+    if cash <= 0.0:
+        raise ValueError("research_initial_cash_must_be_positive")
+    unique_days = sorted({str(x).strip() for x in days if str(x).strip()})
+    if not unique_days:
+        raise RuntimeError("research_account_snapshot_days_empty")
+
+    account_root = (
+        RUNTIME_DIR
+        / "max_position_size_compare_research_accounts"
+        / f"cash_{int(round(cash))}_{str(fp_sha12)}"
+    )
+    hist_dir = account_root / "account_snapshot_history"
+    seat_hist_dir = account_root / "seat_ledger_history"
+    hist_dir.mkdir(parents=True, exist_ok=True)
+    seat_hist_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
+
+        seat_ledger_service = SeatLedgerService(paths=SeatLedgerPaths(base_dir=account_root))
+    except Exception:
+        seat_ledger_service = None
+
+    written = 0
+    first_day: str | None = None
+    last_day: str | None = None
+    for day in unique_days:
+        payload = _build_research_account_snapshot(
+            day=str(day),
+            initial_cash=float(cash),
+            source="max_position_size_offline_compare.research_initial_cash",
+        )
+        _safe_write_json(hist_dir / f"{day}_account_snapshot.json", payload)
+        if seat_ledger_service is not None:
+            seat_ledger = seat_ledger_service.build_and_persist_from_snapshot(
+                as_of_date=str(day),
+                snapshot=dict(payload),
+            )
+            payload = dict(payload)
+            payload["seat_ledger_path"] = str(seat_ledger_service.paths.history_path(as_of_date=str(day)).as_posix())
+            payload["seat_ownership_summary"] = dict((seat_ledger or {}).get("summary") or {})
+            _safe_write_json(hist_dir / f"{day}_account_snapshot.json", payload)
+        written += 1
+        first_day = first_day or str(day)
+        last_day = str(day)
+
+    return {
+        "enabled": True,
+        "research_only": True,
+        "not_governed_safe": True,
+        "initial_cash": float(cash),
+        "account_snapshot_root": str(account_root).replace("\\", "/"),
+        "account_snapshot_history_dir": str(hist_dir).replace("\\", "/"),
+        "snapshot_count": int(written),
+        "first_day": first_day,
+        "last_day": last_day,
+    }
 
 
 def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
@@ -501,6 +621,13 @@ def _load_or_build_offline_eval_report(
     return payload
 
 
+def _normalize_plan_generation_workers(value: Any) -> int:
+    try:
+        return max(1, min(8, int(value)))
+    except Exception:
+        return 1
+
+
 def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
     sizes = [_position_size_label(x) for x in _parse_position_sizes(getattr(args, "position_sizes", None))]
     fp = {
@@ -508,12 +635,14 @@ def _inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, dict[
         "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
         "snapshot_root": str(args.snapshot_root),
         "account_snapshot_root": str(getattr(args, "account_snapshot_root", "") or ""),
+        "research_initial_cash": getattr(args, "research_initial_cash", None),
         "plan_root_prefix": str(args.plan_root_prefix),
         "position_sizes": list(sizes),
         "position_sizing_mode_requested": str(args.position_sizing_mode_requested),
         "apply_mode": str(args.apply_mode),
         "max_trade_fraction_per_day": float(args.max_trade_fraction_per_day),
         "require_evidence": bool(args.require_evidence),
+        "skip_plan_generation": bool(getattr(args, "skip_plan_generation", False)),
         "apply_mode_note": "facts-only compare; ExitPolicy fixed off; RebalanceScheduler fixed static_urgency_v1(enforce)",
     }
     raw = json.dumps(fp, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -564,11 +693,13 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
         same = same and (_norm_str(inp.get("eval_horizon_trading_days")) == _norm_str(fp_obj.get("eval_horizon_trading_days")))
         same = same and (_norm_path(inp.get("snapshot_root")) == _norm_path(fp_obj.get("snapshot_root")))
         same = same and (_norm_path(inp.get("account_snapshot_root")) == _norm_path(fp_obj.get("account_snapshot_root")))
+        same = same and (_norm_str(inp.get("research_initial_cash")) == _norm_str(fp_obj.get("research_initial_cash")))
         same = same and (_norm_path(inp.get("plan_root_prefix")) == _norm_path(fp_obj.get("plan_root_prefix")))
         same = same and (_norm_str(inp.get("position_sizing_mode_requested")) == _norm_str(fp_obj.get("position_sizing_mode_requested")))
         same = same and (_norm_str(inp.get("apply_mode")) == _norm_str(fp_obj.get("apply_mode")))
         same = same and (_norm_f(inp.get("max_trade_fraction_per_day")) == _norm_f(fp_obj.get("max_trade_fraction_per_day")))
         same = same and (bool(inp.get("require_evidence")) == bool(fp_obj.get("require_evidence")))
+        same = same and (bool(inp.get("skip_plan_generation")) == bool(fp_obj.get("skip_plan_generation")))
         same = same and (list(inp.get("position_sizes") or []) == list(fp_obj.get("position_sizes") or []))
         if not same:
             return None
@@ -599,10 +730,12 @@ def _build_off_eval_cache_keys(
             "position_size": str(label),
             "plan_root": str(plan_root).replace("\\", "/"),
             "account_snapshot_root": str(getattr(args, "account_snapshot_root", "") or ""),
+            "research_initial_cash": getattr(args, "research_initial_cash", None),
             "position_sizing_mode_requested": str(args.position_sizing_mode_requested),
             "apply_mode": str(args.apply_mode),
             "evidence_mode": "backfill",
             "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
+            "skip_plan_generation": bool(getattr(args, "skip_plan_generation", False)),
         }
     return out
 
@@ -620,6 +753,7 @@ def _generate_plan_root_for_days(
     rebalance_scheduler_apply_mode_requested: str,
     rebalance_scheduler_max_trade_fraction_per_day: float,
     account_snapshot_root: str | Path | None = None,
+    plan_generation_workers: int = 1,
 ) -> None:
     plan_root.mkdir(parents=True, exist_ok=True)
     cfg_for_compare = TradingPlanGenerationConfig(
@@ -635,15 +769,17 @@ def _generate_plan_root_for_days(
             "exit_policy_apply_mode_requested_override": "off",
         }
     )
-    for d in days_to_build:
+    workers = _normalize_plan_generation_workers(plan_generation_workers)
+
+    def _generate_one(d: str) -> None:
         out_dir = plan_root / str(d)
         out_dir.mkdir(parents=True, exist_ok=True)
         plan_path = _plan_path_for(plan_root, day=str(d))
         if plan_path.exists() and not overwrite:
-            continue
+            return
         snap = _snapshot_path_for(snapshot_root, day=str(d))
         if not snap.exists():
-            continue
+            return
         plan_inputs = {
             "default": {
                 "as_of_date": str(d),
@@ -669,6 +805,16 @@ def _generate_plan_root_for_days(
             prefer_governed_output=False,
         )
 
+    if workers <= 1 or len(days_to_build) <= 1:
+        for d in days_to_build:
+            _generate_one(str(d))
+        return
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [executor.submit(_generate_one, str(d)) for d in days_to_build]
+        for fut in as_completed(futures):
+            fut.result()
+
 
 def _run_one(
     *,
@@ -686,9 +832,13 @@ def _run_one(
     hz = int(args.eval_horizon_trading_days)
     overwrite = bool(args.overwrite_plans)
     max_frac = float(args.max_trade_fraction_per_day)
+    plan_generation_workers = _normalize_plan_generation_workers(getattr(args, "plan_generation_workers", 1))
     snapshot_root = Path(str(args.snapshot_root))
     plan_root_prefix = Path(str(args.plan_root_prefix))
     account_snapshot_root = getattr(args, "account_snapshot_root", None)
+    research_account_snapshots = getattr(args, "research_account_snapshots", None)
+    if isinstance(research_account_snapshots, dict) and research_account_snapshots.get("account_snapshot_root"):
+        account_snapshot_root = str(research_account_snapshots.get("account_snapshot_root"))
     position_sizing_mode_requested = str(args.position_sizing_mode_requested).strip()
     apply_mode = str(args.apply_mode).strip()
 
@@ -729,6 +879,7 @@ def _run_one(
                 rebalance_scheduler_apply_mode_requested="enforce",
                 rebalance_scheduler_max_trade_fraction_per_day=float(max_frac),
                 account_snapshot_root=account_snapshot_root,
+                plan_generation_workers=plan_generation_workers,
             )
 
     trader_key = f"default__{int(hz)}"
@@ -811,11 +962,13 @@ def _run_one(
             "eval_horizon_trading_days": int(hz),
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
             "account_snapshot_root": str(account_snapshot_root or ""),
+            "research_account_snapshots": dict(research_account_snapshots or {}),
             "plan_root_prefix": str(plan_root_prefix).replace("\\", "/"),
             "position_sizes": [_position_size_label(x) for x in position_sizes],
             "position_sizing_mode_requested": str(position_sizing_mode_requested),
             "apply_mode": str(apply_mode),
             "overwrite_plans": bool(overwrite),
+            "skip_plan_generation": bool(skip_plan_generation),
             "max_trade_fraction_per_day": float(max_frac),
             "require_evidence": bool(args.require_evidence),
         },
@@ -958,6 +1111,10 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
     window_ends = _parse_window_ends(args)
     if not window_ends:
         raise RuntimeError("window_ends_empty")
+    if str(getattr(args, "account_snapshot_root", "") or "").strip() and getattr(args, "research_initial_cash", None) is not None:
+        raise ValueError("account_snapshot_root_and_research_initial_cash_are_mutually_exclusive")
+    if bool(getattr(args, "skip_plan_generation", False)) and bool(args.overwrite_plans):
+        raise RuntimeError("skip_plan_generation_conflicts_with_overwrite_plans")
 
     root_validation = _validate_max_position_size_compare_plan_root_prefix(
         plan_root_prefix=Path(str(args.plan_root_prefix)),
@@ -979,6 +1136,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
     is_batch = len(window_ends) > 1
     preflight = _preflight_evidence()
     cal_svc = get_calendar_service()
+    plan_generation_workers = _normalize_plan_generation_workers(getattr(args, "plan_generation_workers", 1))
 
     if bool(args.overwrite_plans) and bool(args.resume):
         args.resume = False
@@ -1012,7 +1170,16 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     union.add(str(d))
         all_days = sorted(list(union))
 
-        if all_days:
+        if all_days and getattr(args, "research_initial_cash", None) is not None:
+            research_account_snapshots = _build_research_account_snapshots(
+                days=list(all_days),
+                initial_cash=getattr(args, "research_initial_cash", None),
+                fp_sha12=str(fp_sha12),
+            )
+            args.research_account_snapshots = dict(research_account_snapshots)
+            args.account_snapshot_root = str(research_account_snapshots.get("account_snapshot_root") or "")
+
+        if all_days and not bool(getattr(args, "skip_plan_generation", False)):
             snapshot_root = Path(str(args.snapshot_root))
             plan_root_prefix = Path(str(args.plan_root_prefix))
             overwrite = bool(args.overwrite_plans)
@@ -1033,7 +1200,25 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     rebalance_scheduler_apply_mode_requested="enforce",
                     rebalance_scheduler_max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
                     account_snapshot_root=getattr(args, "account_snapshot_root", None),
+                    plan_generation_workers=plan_generation_workers,
                 )
+
+    if not is_batch and getattr(args, "research_initial_cash", None) is not None:
+        hz = int(args.eval_horizon_trading_days)
+        from datetime import timedelta
+
+        we0 = str(window_ends[0]).strip()
+        start_guess = (date.fromisoformat(str(we0)) - timedelta(days=400)).isoformat()
+        res = cal_svc.get_trading_days(start_date=str(start_guess), end_date=str(we0))
+        days = [str(x) for x in (res.trading_days or []) if str(x) and str(x) <= str(we0)]
+        single_window_days = days[-hz:] if len(days) > hz else list(days)
+        research_account_snapshots = _build_research_account_snapshots(
+            days=list(single_window_days),
+            initial_cash=getattr(args, "research_initial_cash", None),
+            fp_sha12=str(fp_sha12),
+        )
+        args.research_account_snapshots = dict(research_account_snapshots)
+        args.account_snapshot_root = str(research_account_snapshots.get("account_snapshot_root") or "")
 
     for idx, we in enumerate(window_ends, start=1):
         we = str(we).strip()
@@ -1080,7 +1265,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 position_sizes=position_sizes,
                 off_eval_cache_keys=off_eval_cache_keys,
                 window_days_override=(window_days_by_end.get(str(we)) if is_batch else None),
-                skip_plan_generation=bool(is_batch and all_days),
+                skip_plan_generation=bool(getattr(args, "skip_plan_generation", False) or (is_batch and all_days)),
             )
             ended_at = _utc_now_iso()
             dur = float(_utc_now_ts() - t0)
@@ -1147,15 +1332,18 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
                 "snapshot_root": str(Path(str(args.snapshot_root))).replace("\\", "/"),
                 "account_snapshot_root": str(getattr(args, "account_snapshot_root", "") or ""),
+                "research_account_snapshots": dict(getattr(args, "research_account_snapshots", {}) or {}),
                 "plan_root_prefix": str(Path(str(args.plan_root_prefix))).replace("\\", "/"),
                 "position_sizes": [_position_size_label(x) for x in position_sizes],
                 "position_sizing_mode_requested": str(args.position_sizing_mode_requested).strip(),
                 "apply_mode": str(args.apply_mode).strip(),
                 "overwrite_plans": bool(args.overwrite_plans),
+                "skip_plan_generation": bool(getattr(args, "skip_plan_generation", False)),
                 "require_evidence": bool(args.require_evidence),
                 "resume": bool(args.resume),
                 "continue_on_error": bool(args.continue_on_error),
                 "max_trade_fraction_per_day": float(args.max_trade_fraction_per_day),
+                "plan_generation_workers": int(plan_generation_workers),
             },
             "summary": _build_batch_summary(reports=reports_for_summary, baseline_label=baseline_label, position_sizes=position_sizes),
             "items": list(items),
@@ -1187,15 +1375,18 @@ def generate_max_position_size_offline_compare_report(
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = "runtime_data/stock_selection_history",
     account_snapshot_root: str | None = None,
+    research_initial_cash: float | None = None,
     plan_root_prefix: str = "reports/max_position_size_compare",
     position_sizes: list[float] | list[str] | None = None,
     position_sizing_mode_requested: str = "auto",
     apply_mode: str = "enforce",
     overwrite_plans: bool = False,
+    skip_plan_generation: bool = False,
     resume: bool = False,
     continue_on_error: bool = False,
     max_trade_fraction_per_day: float = 0.5,
     require_evidence: bool = False,
+    plan_generation_workers: int = 1,
     print_json: bool = False,
 ) -> dict[str, Any]:
     args = argparse.Namespace(
@@ -1205,15 +1396,19 @@ def generate_max_position_size_offline_compare_report(
         eval_horizon_trading_days=int(eval_horizon_trading_days),
         snapshot_root=str(snapshot_root),
         account_snapshot_root=(str(account_snapshot_root).strip() if account_snapshot_root is not None else None),
+        research_initial_cash=(float(research_initial_cash) if research_initial_cash is not None else None),
+        research_account_snapshots={},
         plan_root_prefix=str(plan_root_prefix),
         position_sizes=list(position_sizes or [0.10, 0.15, 0.20, 0.25, 0.30]),
         position_sizing_mode_requested=str(position_sizing_mode_requested),
         apply_mode=str(apply_mode),
         overwrite_plans=bool(overwrite_plans),
+        skip_plan_generation=bool(skip_plan_generation),
         resume=bool(resume),
         continue_on_error=bool(continue_on_error),
         max_trade_fraction_per_day=float(max_trade_fraction_per_day),
         require_evidence=bool(require_evidence),
+        plan_generation_workers=_normalize_plan_generation_workers(plan_generation_workers),
         print_json=bool(print_json),
     )
     return _run_compare_from_args(args)

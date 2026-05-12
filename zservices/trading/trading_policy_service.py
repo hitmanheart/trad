@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
+
 SSOT_POLICY_CONFIG_PATH = Path("config/system/trading_policy_config.json")
 
 
@@ -141,8 +143,15 @@ def _load_policy_config() -> tuple[dict[str, Any], dict[str, Any]]:
         return _default_policy_config(), diag
 
 
-def _infer_risk_level(market_env: dict[str, Any] | None) -> str:
+def _infer_risk_level(
+    market_env: dict[str, Any] | None,
+    *,
+    behavior_gate: dict[str, Any] | None = None,
+) -> str:
     e = market_env or {}
+    gate = behavior_gate if isinstance(behavior_gate, dict) else evaluate_market_env_behavior_gate(e)
+    if gate.get("allowed") is False:
+        return "medium"
     rl = _safe_str(e.get("risk_level"))
     if rl in {"low", "medium", "high"}:
         return rl
@@ -185,7 +194,8 @@ def derive_policy_params(
     else:
         cfg, cfg_diag = _load_policy_config()
     policy_version = _safe_str(cfg.get("policy_version"), "tp_policy_v1")
-    risk_level = _infer_risk_level(market_env_evidence)
+    behavior_gate = evaluate_market_env_behavior_gate(market_env_evidence)
+    risk_level = _infer_risk_level(market_env_evidence, behavior_gate=behavior_gate)
 
     defaults = cfg.get("risk_level_defaults") if isinstance(cfg.get("risk_level_defaults"), dict) else {}
     bucket = defaults.get(risk_level) if isinstance(defaults, dict) else None
@@ -219,6 +229,7 @@ def derive_policy_params(
         "schema_version": int(params.schema_version),
         "policy_version": str(params.policy_version),
         "risk_level": str(params.risk_level),
+        "market_env_behavior_gate": dict(behavior_gate),
         "turnover_definition": _safe_str(cfg.get("turnover_definition"), ""),
         "config": {
             "source": str(SSOT_POLICY_CONFIG_PATH).replace("\\", "/")

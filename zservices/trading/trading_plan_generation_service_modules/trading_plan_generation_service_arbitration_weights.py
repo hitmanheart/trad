@@ -133,6 +133,7 @@ def _load_trader_weights_from_offline_eval(
         *,
         trader_types2: list[str],
         env_key: str | None,
+        market_env_trader_suggestions2: dict[str, Any] | None,
     ) -> tuple[dict[str, float], dict[str, Any]]:
         """Apply MarketEnv->trader multipliers from calibrated SSOT (optional).
 
@@ -182,6 +183,24 @@ def _load_trader_weights_from_offline_eval(
             "multipliers_clipped": {},
         }
         if mode == "off":
+            return dict(weights_in), diag
+        try:
+            from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
+
+            behavior_gate = evaluate_market_env_behavior_gate(
+                market_env_trader_suggestions2
+                if isinstance(market_env_trader_suggestions2, dict)
+                else None
+            )
+        except Exception as exc:
+            behavior_gate = {
+                "allowed": False,
+                "reason": f"market_env_behavior_gate_error:{exc}",
+            }
+        diag["market_env_behavior_gate"] = dict(behavior_gate)
+        if behavior_gate.get("allowed") is False:
+            diag["status"] = "skipped"
+            diag["reason"] = str(behavior_gate.get("reason") or "market_env_behavior_gate_noop")
             return dict(weights_in), diag
 
         p = Path(str(diag.get("policy_path") or "").strip())
@@ -921,6 +940,11 @@ def _load_trader_weights_from_offline_eval(
             weights,
             trader_types2=trader_types,
             env_key=(str(env_key) if env_key is not None else None),
+            market_env_trader_suggestions2=(
+                dict(market_env_trader_suggestions)
+                if isinstance(market_env_trader_suggestions, dict)
+                else None
+            ),
         )
         out_diag["market_env_bias"] = dict(me_diag)
         weights = dict(weights2)

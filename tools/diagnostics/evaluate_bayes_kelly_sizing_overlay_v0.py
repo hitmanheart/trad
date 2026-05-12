@@ -259,6 +259,7 @@ def _classify_overlay(
     breadth: float | None,
     breadth_bucket: str,
     flags: list[str],
+    overlay_profile: str = "baseline",
 ) -> tuple[str, float, list[str]]:
     delta = target_b - target_a
     threshold = _score_threshold_for_exposure(exposure_b)
@@ -266,20 +267,60 @@ def _classify_overlay(
     boost = delta > 1e-9
     shrink = delta < -1e-9
     reasons: list[str] = []
+    profile = str(overlay_profile or "baseline").strip().lower()
 
     if score is None:
         reasons.append("score_missing")
     elif not score_ok:
         reasons.append(f"score_below_exposure_threshold:{score:.4f}<{threshold:.2f}")
     reasons.extend(flags)
+    hard_negative_flags = {"deep_drawdown_or_trend_broken", "weak_market_below_ma20"}
+    soft_momentum_flags = {"short_term_overheat", "take_profit_watch_rebound", "high_volatility"}
+    has_hard_negative = any(x in flags for x in hard_negative_flags)
+    has_soft_momentum = any(x in flags for x in soft_momentum_flags)
 
     risk_off = breadth is not None and breadth < 0.35
     if risk_off and any(x in flags for x in ("deep_drawdown_or_trend_broken", "high_volatility", "weak_market_below_ma20")):
         return "cash_cap", 0.0, reasons + ["breadth_risk_off"]
 
     if shrink:
+        if (
+            profile == "gentle_restore_v1"
+            and target_a > 1e-9
+            and target_b > 1e-9
+            and score is not None
+            and score >= max(threshold, 0.90)
+            and breadth is not None
+            and breadth >= 0.60
+            and breadth_bucket == "strong"
+            and not flags
+            and (target_b / target_a) >= 0.55
+        ):
+            restored = min(target_a, target_b + (target_a - target_b) * 0.35)
+            if restored > target_b + 1e-9:
+                return "scale_up", restored, reasons + ["gentle_restore_from_bayes_shrink"]
+        if (
+            profile == "regime_realign_v1"
+            and target_a > 1e-9
+            and target_b > 1e-9
+            and score is not None
+            and score >= max(threshold, 0.85)
+            and breadth_bucket in {"strong", "neutral"}
+            and not has_hard_negative
+            and (has_soft_momentum or breadth_bucket == "strong")
+        ):
+            restored = min(target_a, target_b + (target_a - target_b) * 0.50)
+            if restored > target_b + 1e-9:
+                return "scale_up", restored, reasons + ["regime_realign_restore_from_bayes_shrink"]
         return "scale_down", min(target_b, max(target_a, 0.0)), reasons + ["bayes_kelly_already_shrinks"]
 
+    if profile == "regime_realign_v1":
+        if has_hard_negative:
+            return "scale_down", min(target_b, max(target_a * 0.80, 0.0)), reasons
+        if has_soft_momentum:
+            if boost and score_ok and breadth_bucket in {"strong", "neutral"}:
+                return "scale_up", target_b, reasons + ["regime_realign_momentum_continuation"]
+            return "keep_or_cap", target_b, reasons + ["regime_realign_soft_momentum_hold"]
     if any(x in flags for x in ("deep_drawdown_or_trend_broken", "high_volatility", "weak_market_below_ma20")):
         return "scale_down", min(target_b, max(target_a * 0.80, 0.0)), reasons
 
@@ -368,6 +409,7 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
                 breadth=breadth,
                 breadth_bucket=breadth_bucket,
                 flags=flags,
+                overlay_profile=str(args.overlay_profile),
             )
             overlay_decision_counts[overlay_decision] += 1
             per_window_counts[overlay_decision] += 1
@@ -450,6 +492,7 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
             "plans_root": str(args.plans_root),
             "stock_daily_dir": str(args.stock_daily_dir),
             "breadth_history_dir": str(args.breadth_history_dir),
+            "overlay_profile": str(args.overlay_profile),
         },
         "thresholds": {
             "max_ret20_for_add": float(args.max_ret20_for_add),
@@ -465,6 +508,8 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
             "本报告只做仓位缩放解释和理论候选目标，不重算真实收益。",
             "overlay_decision 不是 Trader/RL 动作，不得读作买入、卖出、止盈或清仓信号。",
             "candidate_overlay_target 不是正式仓位指令；必须经过隔离 plan root 离线复评后才可讨论接线。",
+            "gentle_restore_v1 只用于回答“强势条件下是否值得部分恢复 bayes 缩仓”，不得跳过 TradingPolicy、kelly cap 或正式 compare 晋级流程。",
+            "regime_realign_v1 只用于回答“哪些市场/个股事实应保留为负信号，哪些应从硬缩仓降级”，不得直接接入正式仓位链。",
             "低置信 MarketEnv 牛熊/五轴标签、sector_env_validation、ths_daily 不作为本报告主输入。",
         ],
     }
@@ -477,6 +522,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stock-daily-dir", default=str(DEFAULT_STOCK_DAILY_DIR))
     parser.add_argument("--breadth-history-dir", default=str(DEFAULT_BREADTH_HISTORY_DIR))
     parser.add_argument("--output-path", default="", help="可选：写入 runtime_data/tmp 下的临时报告")
+    parser.add_argument(
+        "--overlay-profile",
+        default="baseline",
+        choices=["baseline", "gentle_restore_v1", "regime_realign_v1"],
+        help="只读实验档位；baseline 保持现状，gentle_restore_v1 试验部分恢复 Bayes 缩仓，regime_realign_v1 试验纠正强弱市信号语义。",
+    )
     parser.add_argument("--sample-rows", type=int, default=20)
     parser.add_argument("--max-ret20-for-add", type=float, default=0.30)
     parser.add_argument("--max-rebound20-watch", type=float, default=0.45)

@@ -1,0 +1,95 @@
+"""文件路径：zservices/trading/market_env_behavior_gate.py
+文件名：market_env_behavior_gate.py
+文件职责：集中判断 MarketEnv 证据是否允许影响正式交易行为。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from typing import Any
+
+MIN_BEHAVIOR_CONFIDENCE = 0.35
+MIN_BEHAVIOR_TOP2_MARGIN = 0.10
+
+
+def _safe_float(value: Any) -> float | None:
+    try:
+        if value in {None, ""}:
+            return None
+        out = float(value)
+    except Exception:
+        return None
+    if not math.isfinite(out):
+        return None
+    return float(out)
+
+
+def _parse_probability_distribution(value: Any) -> dict[str, float]:
+    raw = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, item in raw.items():
+        val = _safe_float(item)
+        if val is None:
+            continue
+        out[str(key)] = float(max(0.0, min(1.0, val)))
+    return out
+
+
+def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[str, Any]:
+    payload = evidence if isinstance(evidence, dict) else {}
+    status = str(payload.get("status") or "").strip().lower()
+    confidence = _safe_float(payload.get("confidence") or payload.get("market_env_confidence"))
+    distribution = _parse_probability_distribution(
+        payload.get("probability_distribution")
+        or payload.get("market_env_probability_distribution")
+        or payload.get("market_env_probability_distribution_json")
+    )
+    top2_margin: float | None = None
+    if distribution:
+        sorted_probs = sorted(distribution.values(), reverse=True)
+        top1 = float(sorted_probs[0]) if sorted_probs else 0.0
+        top2 = float(sorted_probs[1]) if len(sorted_probs) > 1 else 0.0
+        top2_margin = float(max(0.0, top1 - top2))
+    else:
+        top2_margin = _safe_float(
+            payload.get("probability_top2_margin")
+            or payload.get("market_env_probability_top2_margin")
+        )
+
+    out: dict[str, Any] = {
+        "allowed": True,
+        "reason": "ok",
+        "status": status or "unknown",
+        "confidence": confidence,
+        "probability_top2_margin": top2_margin,
+        "min_confidence": float(MIN_BEHAVIOR_CONFIDENCE),
+        "min_probability_top2_margin": float(MIN_BEHAVIOR_TOP2_MARGIN),
+        "mode": "behavior_gate",
+    }
+    if status and status != "success":
+        out["allowed"] = False
+        out["reason"] = f"market_env_status_not_success:{status}"
+        return out
+    if confidence is not None and confidence < float(MIN_BEHAVIOR_CONFIDENCE):
+        out["allowed"] = False
+        out["reason"] = "market_env_low_confidence_noop"
+        return out
+    if top2_margin is not None and top2_margin < float(MIN_BEHAVIOR_TOP2_MARGIN):
+        out["allowed"] = False
+        out["reason"] = "market_env_flat_probability_noop"
+        return out
+    if confidence is None and top2_margin is None:
+        out["reason"] = "gate_fields_missing_allow_compat"
+    return out
+
+
+def is_market_env_behavior_allowed(evidence: dict[str, Any] | None) -> bool:
+    return bool(evaluate_market_env_behavior_gate(evidence).get("allowed"))

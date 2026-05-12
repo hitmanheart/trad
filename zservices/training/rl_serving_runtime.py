@@ -94,6 +94,8 @@ _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS: dict[str, set[str]] = {
     "ranked_symbols": set(),
 }
 _EFFECTIVE_SCORES_RANK_BASED_POLICY = "rank_based_effective_score_v1"
+_SERVING_BUNDLE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+_SERVING_BUNDLE_CACHE_MAX_SIZE = 16
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -375,6 +377,35 @@ def _resolve_host_path(path: Path) -> Path:
     return path
 
 
+def _path_fingerprint(path: Path) -> tuple[str, int, int] | tuple[str, str]:
+    resolved = _resolve_host_path(path)
+    try:
+        stat = resolved.stat()
+        return (str(resolved.as_posix()), int(stat.st_mtime_ns), int(stat.st_size))
+    except OSError:
+        return (str(resolved.as_posix()), "missing")
+
+
+def _resolve_filesystem_model_path(*, artifact_id: str) -> Path:
+    persistence = ModelPersistenceFactory.get_filesystem_persistence()
+    if hasattr(persistence, "_get_model_path"):
+        return persistence._get_model_path(str(artifact_id))  # noqa: SLF001
+    return Path("models") / f"{str(artifact_id)}.zip"
+
+
+def _clone_serving_bundle_for_use(bundle: dict[str, Any], *, cache_hit: bool) -> dict[str, Any]:
+    cloned = dict(bundle)
+    cloned["entry"] = dict(bundle.get("entry") or {})
+    cloned["manifest"] = dict(bundle.get("manifest") or {})
+    cloned["meta"] = dict(bundle.get("meta") or {})
+    cloned["signature"] = dict(bundle.get("signature") or {})
+    cloned["signature_summary"] = dict(bundle.get("signature_summary") or {})
+    cloned["observation_contract"] = dict(bundle.get("observation_contract") or {})
+    cloned["seat_target_position_buckets"] = list(bundle.get("seat_target_position_buckets") or [])
+    cloned["serving_bundle_cache_hit"] = bool(cache_hit)
+    return cloned
+
+
 def _load_incumbent_entry(*, trader_type: str, registry_path: Path) -> dict[str, Any]:
     payload = _read_json_dict(registry_path)
     incumbents = payload.get("incumbents") if isinstance(payload.get("incumbents"), dict) else {}
@@ -506,6 +537,17 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
     artifact_id = str(entry.get("artifact_id") or "").strip()
     if not artifact_id:
         raise TraderRlServingRuntimeError(f"missing_artifact_id:{trader_type}")
+    model_path = _resolve_filesystem_model_path(artifact_id=artifact_id)
+    cache_key = (
+        str(trader_type),
+        _path_fingerprint(Path(registry_path)),
+        _path_fingerprint(manifest_path),
+        str(artifact_id),
+        _path_fingerprint(model_path),
+    )
+    cached = _SERVING_BUNDLE_CACHE.get(cache_key)
+    if isinstance(cached, dict):
+        return _clone_serving_bundle_for_use(cached, cache_hit=True)
     model = ModelPersistenceFactory.get_filesystem_persistence().load_model(artifact_id)
     observation_contract = _resolve_observation_contract(meta=dict(meta), signature=dict(signature))
     if signature.get("seat_symbol_count") is not None:
@@ -518,7 +560,7 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
         seat_symbol_count = int(_DEFAULT_SEAT_SYMBOL_COUNT)
         seat_symbol_count_source = "runtime_default_fallback"
     target_buckets = _normalize_seat_target_position_buckets(meta.get("seat_target_position_buckets"))
-    return {
+    bundle = {
         "entry": dict(entry),
         "manifest_path": str(manifest_path.as_posix()),
         "manifest": dict(manifest),
@@ -532,7 +574,12 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
         "seat_symbol_count_source": str(seat_symbol_count_source),
         "seat_target_position_buckets": list(target_buckets),
         "model": model,
+        "serving_bundle_cache_hit": False,
     }
+    if len(_SERVING_BUNDLE_CACHE) >= _SERVING_BUNDLE_CACHE_MAX_SIZE:
+        _SERVING_BUNDLE_CACHE.pop(next(iter(_SERVING_BUNDLE_CACHE)))
+    _SERVING_BUNDLE_CACHE[cache_key] = dict(bundle)
+    return _clone_serving_bundle_for_use(bundle, cache_hit=False)
 
 
 def _build_runtime_env(
@@ -796,6 +843,7 @@ def predict_trader_rl_target_rows(
             "action_space_family": str(bundle.get("action_space_family") or ""),
             "seat_symbol_count": int(bundle.get("seat_symbol_count") or 0),
             "seat_symbol_count_source": str(bundle.get("seat_symbol_count_source") or ""),
+            "serving_bundle_cache_hit": bool(bundle.get("serving_bundle_cache_hit")),
             "signature_summary": dict(bundle.get("signature_summary") or {}),
             "rl_signature_summary": dict(bundle.get("signature_summary") or {}),
             "projection": dict(projection),

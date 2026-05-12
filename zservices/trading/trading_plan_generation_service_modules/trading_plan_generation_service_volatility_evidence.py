@@ -20,9 +20,9 @@ def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dic
 
     diag: dict[str, Any] = {"status": "skipped", "as_of_date": str(as_of_date)}
     try:
-        from zservices.trading.calendar_service import TradingCalendarService
+        from zservices.trading.calendar_service import get_calendar_service
 
-        svc = TradingCalendarService()
+        calendar_service = get_calendar_service()
     except Exception as exc:
         diag["reason"] = f"calendar_service_load_error: {exc}"
         return None, diag
@@ -30,7 +30,7 @@ def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dic
     start_date = _date_minus_days(str(as_of_date), days=365)
     diag["start_date"] = str(start_date)
     try:
-        res = svc.get_trading_days(start_date=str(start_date), end_date=str(as_of_date))
+        res = calendar_service.get_trading_days(start_date=str(start_date), end_date=str(as_of_date))
         days = list(getattr(res, "trading_days", []) or [])
         if not days:
             diag["reason"] = str(getattr(res, "error_message", None) or "no_trading_days")

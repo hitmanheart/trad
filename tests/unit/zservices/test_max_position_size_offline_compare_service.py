@@ -91,6 +91,7 @@ def test_max_position_size_offline_compare_marks_null_metrics_invalid(tmp_path, 
         position_sizing_mode_requested="auto",
         apply_mode="enforce",
         require_evidence=False,
+        skip_plan_generation=False,
     )
     out = svc._run_one(
         args=args,
@@ -210,3 +211,217 @@ def test_max_position_size_plan_generation_uses_account_snapshot(tmp_path, monke
     assert isinstance(account_config, dict)
     assert account_config.get("available_cash") == 12345.0
     assert account_config.get("source") == f"isolated_account_snapshot_root({hist.as_posix()})"
+
+
+def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_path, monkeypatch) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+
+    out = svc._build_research_account_snapshots(  # noqa: SLF001
+        days=["2026-01-06", "2026-01-07"],
+        initial_cash=100000.0,
+        fp_sha12="abc123",
+    )
+
+    assert out.get("enabled") is True
+    assert out.get("research_only") is True
+    assert out.get("not_governed_safe") is True
+    assert out.get("snapshot_count") == 2
+    assert str(out.get("account_snapshot_root") or "").startswith(
+        "runtime_data/max_position_size_compare_research_accounts/"
+    )
+    assert not (tmp_path / "runtime_data" / "accounting").exists()
+
+    cfg = svc._try_build_compare_account_config(  # noqa: SLF001
+        day="2026-01-07",
+        account_snapshot_root=str(out.get("account_snapshot_root") or ""),
+    )
+    assert cfg.get("available_cash") == 100000.0
+    assert cfg.get("positions") == {}
+    assert "isolated_account_snapshot_root" in str(cfg.get("source") or "")
+    assert (cfg.get("seat_ledger") or {}).get("path")
+
+
+def test_max_position_size_research_initial_cash_rejects_existing_account_root(tmp_path, monkeypatch) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+
+    try:
+        svc.generate_max_position_size_offline_compare_report(
+            window_end="2026-03-06",
+            account_snapshot_root="runtime_data/research_accounts/demo",
+            research_initial_cash=100000.0,
+            print_json=False,
+        )
+    except ValueError as exc:
+        assert str(exc) == "account_snapshot_root_and_research_initial_cash_are_mutually_exclusive"
+    else:  # pragma: no cover - assertion branch
+        raise AssertionError("expected mutually exclusive account inputs to fail")
+
+
+def test_max_position_size_skip_plan_generation_rejects_overwrite(tmp_path, monkeypatch) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+
+    try:
+        svc.generate_max_position_size_offline_compare_report(
+            window_end="2026-03-06",
+            skip_plan_generation=True,
+            overwrite_plans=True,
+            print_json=False,
+        )
+    except RuntimeError as exc:
+        assert str(exc) == "skip_plan_generation_conflicts_with_overwrite_plans"
+    else:  # pragma: no cover - assertion branch
+        raise AssertionError("expected skip_plan_generation and overwrite_plans conflict")
+
+
+def test_max_position_size_plan_generation_workers_clamped() -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    assert svc._normalize_plan_generation_workers("bad") == 1  # noqa: SLF001
+    assert svc._normalize_plan_generation_workers(0) == 1  # noqa: SLF001
+    assert svc._normalize_plan_generation_workers(4) == 4  # noqa: SLF001
+    assert svc._normalize_plan_generation_workers(99) == 8  # noqa: SLF001
+
+
+def test_max_position_size_plan_generation_workers_passthrough(tmp_path, monkeypatch) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    seen: dict[str, object] = {}
+
+    def _fake_generate_root_for_days(**kwargs):
+        seen["plan_generation_workers"] = kwargs.get("plan_generation_workers")
+
+    monkeypatch.setattr(svc, "_generate_plan_root_for_days", _fake_generate_root_for_days)
+    monkeypatch.setattr(
+        svc,
+        "_load_or_build_offline_eval_report",
+        lambda **_kwargs: {
+            "results": {
+                "default__30": {
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.01,
+                            "max_drawdown": 0.02,
+                            "trade_count": 1,
+                        },
+                        "execution_diagnostics": {"cost": {"turnover": 0.1}},
+                    },
+                    "plan_coverage_ratio": 1.0,
+                    "plan_missing_days_count": 0,
+                }
+            }
+        },
+    )
+
+    args = Namespace(
+        eval_horizon_trading_days=30,
+        overwrite_plans=False,
+        max_trade_fraction_per_day=0.5,
+        plan_generation_workers=3,
+        snapshot_root="runtime_data/stock_selection_history",
+        plan_root_prefix="reports/max_position_size_compare",
+        position_sizing_mode_requested="auto",
+        apply_mode="enforce",
+        require_evidence=False,
+        skip_plan_generation=False,
+    )
+    out = svc._run_one(
+        args=args,
+        window_end="2026-03-31",
+        fp_sha12="abc123",
+        fp_obj={},
+        cal_svc=None,
+        preflight={
+            "calibration": {"ready_for_governed_enforce": False},
+            "posterior": {"ready_for_governed_enforce": True},
+        },
+        position_sizes=[0.10],
+        off_eval_cache_keys={"0.1": {}},
+        window_days_override=["2026-03-31"],
+        skip_plan_generation=False,
+    )
+
+    assert out.get("status") == "ok"
+    assert seen.get("plan_generation_workers") == 3
+
+
+def test_plan_generation_reuses_risk_manager_for_hard_limits(monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as mod,
+    )
+
+    class _FakeRiskManager:
+        created = 0
+
+        def __init__(self) -> None:
+            type(self).created += 1
+
+        def get_hard_risk_limits(self, market_data):  # noqa: ANN001
+            return {"status": "ok", "seen_value": market_data.get("current_portfolio_value")}
+
+    monkeypatch.setattr(mod, "_RISK_MANAGER_SHARED_INSTANCE", None)
+    monkeypatch.setattr("strategies.risk.risk_manager.RiskManager", _FakeRiskManager)
+    account_config = {
+        "risk_inputs": {
+            "current_portfolio_value": 100000.0,
+            "peak_portfolio_value": 100000.0,
+            "day_start_portfolio_value": 100000.0,
+        }
+    }
+
+    first_diag: dict[str, object] = {}
+    second_diag: dict[str, object] = {}
+    first = mod._resolve_base_risk_hard_limits(  # noqa: SLF001
+        account_config=account_config,
+        portfolio_diag=first_diag,
+    )
+    second = mod._resolve_base_risk_hard_limits(  # noqa: SLF001
+        account_config=account_config,
+        portfolio_diag=second_diag,
+    )
+
+    assert _FakeRiskManager.created == 1
+    assert first == second == {"status": "ok", "seen_value": 100000.0}
+
+
+def test_volatility_evidence_reuses_calendar_service(monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_volatility_evidence as mod,
+    )
+
+    class _Result:
+        trading_days = ["2025-01-02", "2025-01-03"]
+        source = None
+        error_message = None
+
+    class _Calendar:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get_trading_days(self, **_kwargs):  # noqa: ANN001
+            self.calls += 1
+            return _Result()
+
+    calendar = _Calendar()
+    get_calls = {"n": 0}
+
+    def _get_calendar_service():
+        get_calls["n"] += 1
+        return calendar
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", _get_calendar_service)
+
+    first, first_diag = mod._estimate_trading_days_per_year(as_of_date="2025-01-03")  # noqa: SLF001
+    second, second_diag = mod._estimate_trading_days_per_year(as_of_date="2025-01-03")  # noqa: SLF001
+
+    assert get_calls["n"] == 2
+    assert calendar.calls == 2
+    assert first == second == 2
+    assert first_diag["status"] == second_diag["status"] == "success"

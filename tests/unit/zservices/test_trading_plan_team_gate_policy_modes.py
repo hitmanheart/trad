@@ -420,6 +420,84 @@ def test_market_env_weight_policy_apply_changes_weights_when_policy_is_fresh(tmp
     assert me.get("weights_applied") == weights_apply
 
 
+def test_market_env_weight_policy_apply_noops_when_market_env_low_confidence(tmp_path, monkeypatch) -> None:
+    """Low-confidence MarketEnv must not alter Team Gate weights even when apply is configured."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    offline_path = tmp_path / "offline_eval.json"
+    offline = _make_offline_eval_payload(
+        window_end="2026-02-14",
+        results={
+            "stable__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.10, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+            "trend__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.02, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+        },
+    )
+    _write_json(offline_path, offline)
+
+    policy_path = tmp_path / "market_env_policy.json"
+    _write_json(
+        policy_path,
+        _make_policy_payload(
+            env_key="TREND_UP",
+            multipliers={"stable": 0.75, "trend": 1.25},
+            sample_count=999,
+        ),
+    )
+
+    cfg_off = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_path),
+        offline_eval_horizon=60,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=999,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+        market_env_weight_policy_mode="off",
+        market_env_weight_policy_path=str(policy_path),
+        market_env_weight_policy_min_samples=1,
+        market_env_weight_policy_clip=0.5,
+        market_env_weight_policy_max_window_end_lag_days=7,
+        enable_local_market_data_preflight=False,
+    )
+    weights_off, _diag_off = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg_off,
+        trader_types=["stable", "trend"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions={"environment": "TREND_UP", "confidence": 0.20},
+    )
+
+    cfg_apply = m.TradingPlanGenerationConfig(**{**cfg_off.__dict__, "market_env_weight_policy_mode": "apply"})
+    weights_apply, diag_apply = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg_apply,
+        trader_types=["stable", "trend"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions={"environment": "TREND_UP", "confidence": 0.20},
+    )
+
+    assert weights_apply == weights_off
+    me = (diag_apply or {}).get("market_env_bias") or {}
+    assert str(me.get("mode") or "") == "apply"
+    assert str(me.get("status") or "") == "skipped"
+    gate = me.get("market_env_behavior_gate") or {}
+    assert gate.get("allowed") is False
+
+
 def test_market_env_weight_policy_apply_noops_when_policy_is_stale(tmp_path, monkeypatch) -> None:
     """B1-3: apply mode must not apply stale evidence; it should behave like off (fail-safe)."""
     from zservices.trading import trading_plan_generation_service as m

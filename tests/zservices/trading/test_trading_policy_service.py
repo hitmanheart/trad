@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from zservices.trading.trading_policy_service import apply_trading_policy
+from zservices.trading.trading_policy_service import apply_trading_policy, derive_policy_params
 
 
 @dataclass(frozen=True)
@@ -330,3 +330,46 @@ def test_policy_preserves_trader_sell_as_seat_scope_when_target_unchanged() -> N
     assert diag.get('status') == 'success'
     assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
     assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
+
+
+def test_policy_low_confidence_market_env_falls_back_to_medium_risk() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'medium': {
+                'target_cash_ratio': 0.20,
+                'max_daily_turnover_buy': 0.30,
+                'max_daily_turnover_sell': 0.40,
+                'entry_delta_score': 0.05,
+            },
+            'high': {
+                'target_cash_ratio': 0.80,
+                'max_daily_turnover_buy': 0.05,
+                'max_daily_turnover_sell': 0.90,
+                'entry_delta_score': 0.50,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    params, diag, _cfg = derive_policy_params(
+        market_env_evidence={
+            'status': 'success',
+            'risk_level': 'high',
+            'confidence': 0.20,
+            'probability_distribution': {
+                'high_volatility': 0.24,
+                'low_volatility': 0.23,
+                'trend_up': 0.18,
+                'trend_down': 0.19,
+                'neutral': 0.16,
+            },
+        },
+        policy_config_override=policy_override,
+    )
+
+    assert params.risk_level == 'medium'
+    assert params.target_cash_ratio == 0.20
+    gate = diag.get('market_env_behavior_gate') or {}
+    assert gate.get('allowed') is False

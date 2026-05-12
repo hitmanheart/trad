@@ -858,11 +858,19 @@ def process_task_request_inbox(
                     "position_sizing_mode_requested": str(payload.get("position_sizing_mode_requested") or "auto"),
                     "apply_mode": str(payload.get("apply_mode") or "enforce"),
                     "overwrite_plans": bool(payload.get("overwrite_plans", False)),
+                    "skip_plan_generation": bool(payload.get("skip_plan_generation", False)),
                     "resume": bool(payload.get("resume", False)),
                     "continue_on_error": bool(payload.get("continue_on_error", False)),
                     "max_trade_fraction_per_day": float(payload.get("max_trade_fraction_per_day", 0.5) or 0.5),
+                    "plan_generation_workers": int(payload.get("plan_generation_workers", 1) or 1),
                     "require_evidence": bool(payload.get("require_evidence", False)),
                 }
+                account_snapshot_root = payload.get("account_snapshot_root")
+                if account_snapshot_root is not None and str(account_snapshot_root).strip():
+                    md5["account_snapshot_root"] = str(account_snapshot_root).strip()
+                research_initial_cash = payload.get("research_initial_cash")
+                if research_initial_cash is not None and str(research_initial_cash).strip():
+                    md5["research_initial_cash"] = float(research_initial_cash)
                 window_end = payload.get("window_end")
                 if window_end is not None and str(window_end).strip():
                     md5["window_end"] = str(window_end).strip()

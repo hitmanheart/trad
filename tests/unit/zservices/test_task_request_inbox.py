@@ -623,6 +623,9 @@ def test_task_request_inbox_accepts_max_position_size_offline_compare(tmp_path: 
             'position_sizes': ['0.10', '0.15', '0.20', '0.25', '0.30'],
             'position_sizing_mode_requested': 'auto',
             'apply_mode': 'enforce',
+            'research_initial_cash': 100000.0,
+            'skip_plan_generation': True,
+            'plan_generation_workers': 3,
             'resume': True,
             'continue_on_error': True,
         },
@@ -643,6 +646,9 @@ def test_task_request_inbox_accepts_max_position_size_offline_compare(tmp_path: 
     assert md.get('eval_horizon_trading_days') == 60
     assert md.get('position_sizes') == ['0.10', '0.15', '0.20', '0.25', '0.30']
     assert md.get('position_sizing_mode_requested') == 'auto'
+    assert md.get('research_initial_cash') == 100000.0
+    assert md.get('skip_plan_generation') is True
+    assert md.get('plan_generation_workers') == 3
     assert md.get('resume') is True
     assert md.get('continue_on_error') is True
     assert md.get('execution_lane') == 'research_iofast'

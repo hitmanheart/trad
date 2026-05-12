@@ -32,14 +32,22 @@ def _execute_max_position_size_offline_compare(self, task: DataUpdateTask, trace
                 str(task.metadata.get("account_snapshot_root") or "").strip()
                 or None
             ),
+            research_initial_cash=(
+                float(task.metadata.get("research_initial_cash"))
+                if task.metadata.get("research_initial_cash") is not None
+                and str(task.metadata.get("research_initial_cash")).strip()
+                else None
+            ),
             plan_root_prefix=str(task.metadata.get("plan_root_prefix") or "reports/max_position_size_compare"),
             position_sizes=list(task.metadata.get("position_sizes") or [0.10, 0.15, 0.20, 0.25, 0.30]),
             position_sizing_mode_requested=str(task.metadata.get("position_sizing_mode_requested") or "auto"),
             apply_mode=str(task.metadata.get("apply_mode") or "enforce"),
             overwrite_plans=bool(task.metadata.get("overwrite_plans", False)),
+            skip_plan_generation=bool(task.metadata.get("skip_plan_generation", False)),
             resume=bool(task.metadata.get("resume", False)),
             continue_on_error=bool(task.metadata.get("continue_on_error", False)),
             max_trade_fraction_per_day=float(task.metadata.get("max_trade_fraction_per_day", 0.5) or 0.5),
+            plan_generation_workers=int(task.metadata.get("plan_generation_workers", 1) or 1),
             require_evidence=bool(task.metadata.get("require_evidence", False)),
             print_json=False,
         )

@@ -255,7 +255,8 @@ def test_reentry_governance_low_confidence_trend_down_does_not_force_wait(tmp_pa
     assert permissions.get("allow_new_buy") is True
     assert permissions.get("permission_mode") == "capped_reentry_l1"
     assert market_recovery.get("tier") == "healing"
-    assert market_recovery.get("reason") == "risk_off_signal_low_confidence"
+    assert market_recovery.get("reason") == "market_env_low_confidence_noop"
+    assert ((market_recovery.get("market_env_behavior_gate") or {}).get("allowed")) is False
 
 
 def test_reentry_governance_softens_just_over_2x_peak_drawdown_when_stable(tmp_path, monkeypatch) -> None:

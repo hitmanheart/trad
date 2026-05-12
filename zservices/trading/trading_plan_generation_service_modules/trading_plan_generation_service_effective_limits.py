@@ -85,19 +85,25 @@ def _compute_effective_generation_config_for_day(
     try:
         from zservices.trading.trading_policy_service import derive_policy_params
 
-        params, _diag, _cfg_used = derive_policy_params(
+        params, policy_diag, _cfg_used = derive_policy_params(
             market_env_evidence=market_env_evidence,
             policy_config_override=policy_config_override,
         )
         target_cash_ratio = float(params.target_cash_ratio)
         risk_level = str(params.risk_level)
         policy_version = str(params.policy_version)
+        market_env_behavior_gate = (
+            dict(policy_diag.get("market_env_behavior_gate"))
+            if isinstance(policy_diag, dict) and isinstance(policy_diag.get("market_env_behavior_gate"), dict)
+            else {}
+        )
     except Exception as exc:
         out["status"] = "partial_error"
         out["reason"] = f"policy_params_error:{exc}"
         target_cash_ratio = None
         risk_level = None
         policy_version = None
+        market_env_behavior_gate = {}
 
     # Exposure cap for the day: base cap bounded by market_env_cap_factor.
     base_cap = float(min(float(cfg.target_gross_exposure), float(cfg.exposure_cap)))
@@ -131,6 +137,7 @@ def _compute_effective_generation_config_for_day(
         "risk_level": str(risk_level or ""),
         "policy_version": str(policy_version or ""),
         "target_cash_ratio": float(target_cash_ratio) if target_cash_ratio is not None else None,
+        "market_env_behavior_gate": dict(market_env_behavior_gate),
         "env_cap": float(env_cap),
         "target_gross_exposure_effective": float(target_exposure),
         "required_orders_to_fill_budget": int(required_orders),

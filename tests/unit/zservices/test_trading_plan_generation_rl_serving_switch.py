@@ -210,6 +210,123 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
     assert str(((diag.get("rl_serving_summary") or {}).get("decision_source")) or "") == "trader_rl_incumbent_serving"
 
 
+def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatch) -> None:
+    runtime = importlib.import_module("zservices.training.rl_serving_runtime")
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+
+    registry_path = tmp_path / "trader_rl_incumbent_registry.json"
+    manifest_path = tmp_path / "training_runs" / "run_001" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True)
+    artifact_id = "artifact-demo-cache"
+    signature = {
+        "observation_schema_version": str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL),
+        "feature_set_id": "demo_feature_set",
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 1,
+    }
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "model_compatibility_signature": signature,
+                    "env_family": "seat_portfolio_v1",
+                    "action_space_family": "continuous_target_position",
+                    "seat_symbol_count": 1,
+                    "window_size": 5,
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    registry_path.write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "explorer": {
+                        "manifest_path": str(manifest_path.as_posix()),
+                        "artifact_id": artifact_id,
+                        "signature": signature,
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    model_path = tmp_path / "models" / f"{artifact_id}.zip"
+    model_path.parent.mkdir()
+    model_path.write_text("fake model marker\n", encoding="utf-8")
+
+    class _FakeModel:
+        def predict(self, _obs, deterministic=True):  # noqa: ANN001
+            return [1.0], None
+
+    class _FakePersistence:
+        def __init__(self) -> None:
+            self.load_count = 0
+
+        def _get_model_path(self, model_id):  # noqa: ANN001
+            return tmp_path / "models" / f"{model_id}.zip"
+
+        def load_model(self, model_id):  # noqa: ANN001
+            self.load_count += 1
+            return _FakeModel()
+
+    fake_persistence = _FakePersistence()
+    monkeypatch.setattr(runtime.ModelPersistenceFactory, "get_filesystem_persistence", lambda: fake_persistence)
+    monkeypatch.setattr(
+        runtime,
+        "build_live_seat_runtime_state",
+        lambda **_kwargs: {
+            "status": "ready",
+            "active_symbols": ["AAA.SZ"],
+            "position_rows": {},
+            "approved_buying_power": 100000.0,
+            "deployable_cash": 100000.0,
+            "total_capital_estimate": 100000.0,
+            "balance_cash": 100000.0,
+            "projection": {},
+        },
+    )
+    monkeypatch.setattr(
+        runtime,
+        "_predict_live_target_position_ratios",
+        lambda **_kwargs: {
+            "slot_rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "slot_index": 0,
+                    "target_position": 0.05,
+                    "target_position_ratio_raw": 0.5,
+                    "runtime_max_position_size": 0.1,
+                }
+            ],
+            "observation_feature_count": 3,
+        },
+    )
+    runtime._SERVING_BUNDLE_CACHE.clear()  # noqa: SLF001
+
+    kwargs = {
+        "trader_type": "explorer",
+        "as_of_date": "2026-04-03",
+        "ranked_symbols": ["AAA.SZ"],
+        "effective_scores": {"AAA.SZ": 0.8},
+        "selection_scores_raw": {},
+        "symbol_to_df": {"AAA.SZ": _build_df()},
+        "portfolio_context": {"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        "owned_symbol_positions": {},
+        "registry_path": registry_path,
+    }
+    first = runtime.predict_trader_rl_target_rows(**kwargs)
+    second = runtime.predict_trader_rl_target_rows(**kwargs)
+
+    assert fake_persistence.load_count == 1
+    assert first["diagnostics"]["serving_bundle_cache_hit"] is False
+    assert second["diagnostics"]["serving_bundle_cache_hit"] is True
+
+
 def test_trader_rl_serving_drops_selection_scores_raw_before_runtime_but_preserves_signal_field(monkeypatch) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
