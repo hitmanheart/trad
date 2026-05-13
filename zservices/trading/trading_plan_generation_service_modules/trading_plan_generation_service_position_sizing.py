@@ -30,7 +30,17 @@ POSTERIOR_LAST = Path("runtime_data") / "position_sizing_posterior_last.json"
 MODE_POLICY_LAST = Path("runtime_data") / "position_sizing_mode_policy_last.json"
 MARKET_BREADTH_HISTORY_DIR = Path("runtime_data") / "market_breadth_daily_history"
 STOCK_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+INDEX_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "index" / "daily"
 BAYES_KELLY_SIZING_OVERLAY_V0 = "bayes_kelly_sizing_overlay_v0"
+MARKET_REGIME_POSITION_OVERLAY_V1 = "market_regime_position_overlay_v1"
+MARKET_REGIME_INDEX_SYMBOL = "399006.SZ"
+MARKET_REGIME_DEFAULT_CAP = 0.30
+MARKET_REGIME_SHORT_RISK_CAP = 0.20
+MARKET_REGIME_EXTREME_RISK_CAP = 0.15
+MARKET_REGIME_SHORT_3D_THRESHOLD = 0.0
+MARKET_REGIME_SHORT_10D_THRESHOLD = -0.03
+MARKET_REGIME_EXTREME_30D_THRESHOLD = -0.10
+MARKET_REGIME_EXTREME_60D_THRESHOLD = -0.15
 
 # 与校准层一致的默认下限（便于解释），并避免“样本太少时乱缩放”
 MIN_BUCKET_SAMPLES_FALLBACK = 20
@@ -456,6 +466,118 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _load_index_close_rows(symbol: str) -> list[tuple[str, float]]:
+    path = INDEX_DAILY_DIR / f"{str(symbol)}_daily.csv"
+    rows: list[tuple[str, float]] = []
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh)
+            for row in reader:
+                date_raw = str(row.get("date") or row.get("trade_date") or "").strip()[:10]
+                close = _try_float(row.get("close"))
+                if not date_raw or close is None or close <= 0.0:
+                    continue
+                rows.append((date_raw, float(close)))
+    except Exception:
+        return []
+    rows.sort(key=lambda x: x[0])
+    return rows
+
+
+def _market_regime_return_before_asof(*, rows: list[tuple[str, float]], as_of_date: str, days: int) -> float | None:
+    eligible = [(d, c) for d, c in rows if str(d) < str(as_of_date)]
+    if len(eligible) < int(days):
+        return None
+    start_close = float(eligible[-int(days)][1])
+    end_close = float(eligible[-1][1])
+    if start_close <= 0.0:
+        return None
+    return float(end_close / start_close - 1.0)
+
+
+def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
+    rows = _load_index_close_rows(MARKET_REGIME_INDEX_SYMBOL)
+    source_path = INDEX_DAILY_DIR / f"{MARKET_REGIME_INDEX_SYMBOL}_daily.csv"
+    facts: dict[str, Any] = {
+        "mode": MARKET_REGIME_POSITION_OVERLAY_V1,
+        "index_symbol": MARKET_REGIME_INDEX_SYMBOL,
+        "source_path": str(source_path).replace("\\", "/"),
+        "as_of_date": str(as_of_date),
+        "default_cap": float(MARKET_REGIME_DEFAULT_CAP),
+        "short_risk_cap": float(MARKET_REGIME_SHORT_RISK_CAP),
+        "extreme_risk_cap": float(MARKET_REGIME_EXTREME_RISK_CAP),
+        "thresholds": {
+            "short_risk_ret_3d_lte": float(MARKET_REGIME_SHORT_3D_THRESHOLD),
+            "short_risk_ret_10d_lte": float(MARKET_REGIME_SHORT_10D_THRESHOLD),
+            "extreme_risk_ret_30d_lte": float(MARKET_REGIME_EXTREME_30D_THRESHOLD),
+            "extreme_risk_ret_60d_lte": float(MARKET_REGIME_EXTREME_60D_THRESHOLD),
+        },
+        "not_rl_action_source": True,
+        "no_bayes_kelly_auto_override": True,
+    }
+    if not rows:
+        facts.update(
+            {
+                "status": "degraded",
+                "reason": "market_regime_index_daily_missing_or_empty",
+                "cap": float(MARKET_REGIME_DEFAULT_CAP),
+                "bucket": "unknown",
+                "returns": {},
+            }
+        )
+        return facts
+
+    returns = {
+        "ret_3d": _market_regime_return_before_asof(rows=rows, as_of_date=str(as_of_date), days=3),
+        "ret_10d": _market_regime_return_before_asof(rows=rows, as_of_date=str(as_of_date), days=10),
+        "ret_30d": _market_regime_return_before_asof(rows=rows, as_of_date=str(as_of_date), days=30),
+        "ret_60d": _market_regime_return_before_asof(rows=rows, as_of_date=str(as_of_date), days=60),
+    }
+    facts["returns"] = dict(returns)
+    if any(v is None for v in returns.values()):
+        facts.update(
+            {
+                "status": "degraded",
+                "reason": "insufficient_market_regime_index_history",
+                "cap": float(MARKET_REGIME_DEFAULT_CAP),
+                "bucket": "unknown",
+                "available_observations_before_asof": int(len([1 for d, _c in rows if str(d) < str(as_of_date)])),
+            }
+        )
+        return facts
+
+    extreme = bool(
+        float(returns["ret_30d"]) <= float(MARKET_REGIME_EXTREME_30D_THRESHOLD)
+        or float(returns["ret_60d"]) <= float(MARKET_REGIME_EXTREME_60D_THRESHOLD)
+    )
+    short_risk = bool(
+        float(returns["ret_3d"]) <= float(MARKET_REGIME_SHORT_3D_THRESHOLD)
+        and float(returns["ret_10d"]) <= float(MARKET_REGIME_SHORT_10D_THRESHOLD)
+    )
+    if extreme:
+        cap = float(MARKET_REGIME_EXTREME_RISK_CAP)
+        bucket = "extreme_risk"
+        reason = "ret30_or_ret60_extreme_weak"
+    elif short_risk:
+        cap = float(MARKET_REGIME_SHORT_RISK_CAP)
+        bucket = "short_risk"
+        reason = "ret3_nonpositive_and_ret10_weak"
+    else:
+        cap = float(MARKET_REGIME_DEFAULT_CAP)
+        bucket = "normal"
+        reason = "default_30pct"
+    facts.update(
+        {
+            "status": "success",
+            "reason": reason,
+            "cap": float(cap),
+            "bucket": str(bucket),
+            "latest_index_date_before_asof": str([d for d, _c in rows if str(d) < str(as_of_date)][-1]),
+        }
+    )
+    return facts
+
+
 def _bucket_id(lo: float, hi: float, *, is_last: bool) -> str:
     return f"[{lo:.2f},{hi:.2f}]" if is_last else f"[{lo:.2f},{hi:.2f})"
 
@@ -706,7 +828,13 @@ def _apply_position_sizing_to_signals(
             auto_res["selected_mode_applied"] = "kelly_cap_only"
             auto_res["reason"] = "auto_policy_missing_default_kelly_cap_only"
 
-    if mode_req not in {"kelly_cap_only", "bayes_kelly", BAYES_KELLY_SIZING_OVERLAY_V0, "learning_intent_successor_v1"}:
+    if mode_req not in {
+        "kelly_cap_only",
+        "bayes_kelly",
+        BAYES_KELLY_SIZING_OVERLAY_V0,
+        "learning_intent_successor_v1",
+        MARKET_REGIME_POSITION_OVERLAY_V1,
+    }:
         diag["status"] = "degraded"
         diag["reason"] = f"unsupported_mode:{mode_req}"
         # Degrade to shadow: no behavior change.
@@ -714,12 +842,51 @@ def _apply_position_sizing_to_signals(
         diag["apply_mode_effective"] = "shadow"
         return dict(signals), diag
 
-    if mode_req == "learning_intent_successor_v1":
+    if mode_req in {"learning_intent_successor_v1", MARKET_REGIME_POSITION_OVERLAY_V1}:
         out_signals: dict[str, dict[str, Any]] = {}
         per_symbol_out: dict[str, Any] = {}
         missing: list[str] = []
         guard_blocked = False
-        max_pos = float(max(0.0, min(1.0, float(getattr(cfg, "max_position_size", 0.0) or 0.0))))
+        cfg_max_pos = float(max(0.0, min(1.0, float(getattr(cfg, "max_position_size", 0.0) or 0.0))))
+        max_pos = float(cfg_max_pos)
+        market_regime_cap: float | None = None
+        market_regime: dict[str, Any] | None = None
+        if mode_req == MARKET_REGIME_POSITION_OVERLAY_V1:
+            market_regime = _resolve_market_regime_position_cap(str(as_of_date))
+            diag["market_regime_position_overlay_v1"] = dict(market_regime)
+            diag["constraints"]["no_amplify_above_baseline"] = False
+            diag["constraints"]["market_regime_cap"] = market_regime.get("cap")
+            if str(market_regime.get("status") or "") != "success":
+                diag["status"] = "degraded"
+                diag["reason"] = str(market_regime.get("reason") or "market_regime_unavailable")
+                diag["mode_effective"] = MARKET_REGIME_POSITION_OVERLAY_V1
+                diag["apply_mode_effective"] = "shadow"
+                diag["cap_method"] = "market_regime_position_overlay_v1"
+                diag["per_symbol"] = {
+                    str(sym): {
+                        "base_target_position": float(max(0.0, _try_float((sig or {}).get("target_position")) or 0.0)),
+                        "final_target_position": float(max(0.0, _try_float((sig or {}).get("target_position")) or 0.0)),
+                        "market_regime": dict(market_regime),
+                        "reasons": [str(market_regime.get("reason") or "market_regime_unavailable")],
+                        "protected_fields_unchanged": [
+                            "orders",
+                            "positions",
+                            "reward",
+                            "observation",
+                            "action_space",
+                            "training_label",
+                        ],
+                    }
+                    for sym, sig in (signals or {}).items()
+                    if isinstance(sig, dict)
+                }
+                return dict(signals), diag
+            market_regime_cap = float(
+                min(
+                    float(cfg_max_pos if cfg_max_pos > 0.0 else MARKET_REGIME_DEFAULT_CAP),
+                    float(market_regime.get("cap") or MARKET_REGIME_DEFAULT_CAP),
+                )
+            )
         for sym, sig in (signals or {}).items():
             if not isinstance(sig, dict):
                 continue
@@ -766,6 +933,9 @@ def _apply_position_sizing_to_signals(
             if max_pos > 0.0 and final_tp > max_pos:
                 final_tp = float(max_pos)
                 reasons.append("cap_by_max_position_size")
+            if market_regime_cap is not None and final_tp > float(market_regime_cap):
+                final_tp = float(market_regime_cap)
+                reasons.append("cap_by_market_regime_position_overlay_v1")
 
             per_symbol_out[s] = {
                 "base_target_position": float(max(0.0, base_tp)),
@@ -784,6 +954,10 @@ def _apply_position_sizing_to_signals(
                 "learning_intent_governed_apply_guard": dict(guard),
                 "learning_intent_successor_action_intent": str(candidate_action) or None,
                 "kelly_cap": float(max_pos),
+                "market_regime_position_cap": (
+                    float(market_regime_cap) if market_regime_cap is not None else None
+                ),
+                "market_regime_position_overlay": dict(market_regime or {}) if mode_req == MARKET_REGIME_POSITION_OVERLAY_V1 else None,
                 "bayes_edge": None,
                 "final_target_position": float(final_tp),
                 "volatility_annualized": None,
@@ -799,7 +973,7 @@ def _apply_position_sizing_to_signals(
                 "learning_intent_independent_producer_shadow_trace": (
                     _learning_intent_independent_shadow_trace_from_signal(sig)
                 ),
-                "behavior_source": "learning_intent_successor_v1",
+                "behavior_source": str(mode_req),
                 "protected_fields_unchanged": [
                     "orders",
                     "positions",
@@ -821,6 +995,15 @@ def _apply_position_sizing_to_signals(
                 row["local_intended_target_position_source"] = "learning_intent_successor_v1"
                 row["learning_intent_pre_bayes_target_position"] = float(final_tp)
                 row["learning_intent_behavior_source"] = "learning_intent_successor_v1"
+                if mode_req == MARKET_REGIME_POSITION_OVERLAY_V1:
+                    row["market_regime_position_overlay_mode"] = MARKET_REGIME_POSITION_OVERLAY_V1
+                    row["market_regime_position_cap"] = (
+                        float(market_regime_cap) if market_regime_cap is not None else None
+                    )
+                    row["market_regime_position_bucket"] = str((market_regime or {}).get("bucket") or "")
+                    row["position_sizing_behavior_chain"] = (
+                        "learning_intent_successor_v1_then_market_regime_position_overlay_v1"
+                    )
                 if candidate_action:
                     row["local_action_intent_before_h3_team_gate_orders"] = str(candidate_action)
                     row["local_action_intent_source"] = "learning_intent_successor_v1"
@@ -849,6 +1032,19 @@ def _apply_position_sizing_to_signals(
             diag["apply_mode_effective"] = "shadow"
             diag["degradation_events"] = ["learning_intent_governed_apply_guard_blocked"]
             diag["cap_method"] = "learning_intent_successor_target_v1"
+            return out_signals, diag
+
+        if mode_req == MARKET_REGIME_POSITION_OVERLAY_V1:
+            diag["status"] = "success"
+            diag["reason"] = "ok"
+            diag["mode_effective"] = MARKET_REGIME_POSITION_OVERLAY_V1
+            diag["apply_mode_effective"] = str(apply_req)
+            diag["cap_method"] = "learning_intent_successor_target_v1+market_regime_position_cap_v1"
+            diag["bayes_kelly_overlay"] = {
+                "status": "not_used",
+                "reason": "market_regime_position_overlay_v1_is_current_formal_mode",
+                "research_compare_only": True,
+            }
             return out_signals, diag
 
         bayes_out, bayes_diag = _apply_position_sizing_to_signals(

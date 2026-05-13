@@ -332,7 +332,7 @@ def test_policy_preserves_trader_sell_as_seat_scope_when_target_unchanged() -> N
     assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
 
 
-def test_policy_low_confidence_market_env_falls_back_to_medium_risk() -> None:
+def test_policy_below_65_confidence_market_env_falls_back_to_medium_risk() -> None:
     policy_override = {
         'schema_version': 1,
         'policy_version': 'tp_policy_v1',
@@ -357,13 +357,13 @@ def test_policy_low_confidence_market_env_falls_back_to_medium_risk() -> None:
         market_env_evidence={
             'status': 'success',
             'risk_level': 'high',
-            'confidence': 0.20,
+            'confidence': 0.60,
             'probability_distribution': {
-                'high_volatility': 0.24,
-                'low_volatility': 0.23,
-                'trend_up': 0.18,
-                'trend_down': 0.19,
-                'neutral': 0.16,
+                'high_volatility': 0.60,
+                'low_volatility': 0.10,
+                'trend_up': 0.10,
+                'trend_down': 0.10,
+                'neutral': 0.10,
             },
         },
         policy_config_override=policy_override,

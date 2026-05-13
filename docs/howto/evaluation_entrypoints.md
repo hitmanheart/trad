@@ -584,6 +584,8 @@
     - 离线对照（facts-only；不改生产配置）：`tools/submit_phase0_offline_compare_request.py`（经 scheduler canonical task 生成）
       - 你要看的“数字化原因”：`reason` / `reason_metrics.window_start|window_end|window_trading_days` + `metrics.delta.*`
       - 你要看的“模块是否真的触发”：`artifacts.phase0_effects_on_window_end_plan.position_sizing|rebalance_scheduler`
+      - RebalanceScheduler 隔离 A/B：允许显式固定 `position_sizing_mode_off/on=market_regime_position_overlay_v1`，再只切换 `rebalance_scheduler_mode_off/on=static_urgency_v1|learning_intent_successor_v1`；报告同时透传 `metrics.*.turnover / fees_total / slippage_cost_abs / avg_invested_ratio`。人话：只比较“今天推进多少”的执行节奏，不把仓位上限变化混进结论。
+      - 账户输入：默认只读正式账户快照；研究扩窗可显式传 `--account-snapshot-root` 指向隔离账户快照根。快照必须有有效资金或持仓上下文，`status=ok` 但现金/总资产/持仓全 0 的空快照不得用于生成研究计划。
   - Phase 1（卖出/减仓证据，先诊断版；不直接影响订单）：
     - `trading_plan_default.json.diagnostics.exit_policy`（人话：把“建议卖/不卖”的数字化证据先落盘；真正影响交易前必须先做离线对照验证）
     - 离线对照（facts-only；不改生产配置）：`tools/submit_exit_policy_offline_compare_request.py`（经 scheduler canonical task 生成）

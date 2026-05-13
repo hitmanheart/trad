@@ -7,14 +7,10 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
 
 
 def _execute_phase0_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
@@ -26,10 +22,22 @@ def _execute_phase0_offline_compare(self, task: DataUpdateTask, trace_id: str) -
             window_end=str(task.metadata.get('window_end') or '').strip(),
             eval_horizon_trading_days=int(task.metadata.get('eval_horizon_trading_days', 60) or 60),
             snapshot_root=str(task.metadata.get('snapshot_root') or 'runtime_data/stock_selection_history'),
+            account_snapshot_root=str(task.metadata.get('account_snapshot_root') or '').strip() or None,
             plan_root_off=str(task.metadata.get('plan_root_off') or 'reports/phase0_compare/plans_off'),
             plan_root_on=str(task.metadata.get('plan_root_on') or 'reports/phase0_compare/plans_on'),
             overwrite_plans=bool(task.metadata.get('overwrite_plans', False)),
+            skip_plan_generation=bool(task.metadata.get('skip_plan_generation', False)),
+            max_plan_build_count=int(task.metadata.get('max_plan_build_count', 40) or 40),
+            allow_long_plan_rebuild=bool(task.metadata.get('allow_long_plan_rebuild', False)),
             max_trade_fraction_per_day=float(task.metadata.get('max_trade_fraction_per_day', 0.5) or 0.5),
+            position_sizing_mode_off=task.metadata.get('position_sizing_mode_off'),
+            position_sizing_mode_on=task.metadata.get('position_sizing_mode_on'),
+            position_sizing_apply_mode_off=task.metadata.get('position_sizing_apply_mode_off'),
+            position_sizing_apply_mode_on=task.metadata.get('position_sizing_apply_mode_on'),
+            rebalance_scheduler_mode_off=task.metadata.get('rebalance_scheduler_mode_off'),
+            rebalance_scheduler_mode_on=task.metadata.get('rebalance_scheduler_mode_on'),
+            rebalance_scheduler_apply_mode_off=task.metadata.get('rebalance_scheduler_apply_mode_off'),
+            rebalance_scheduler_apply_mode_on=task.metadata.get('rebalance_scheduler_apply_mode_on'),
             print_json=False,
         )
         task.metadata['phase0_offline_compare'] = {

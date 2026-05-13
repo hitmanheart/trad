@@ -1215,12 +1215,12 @@ def _evaluate_market_recovery_evidence(
 
     hard_env_risk_off = (
         environment in {"trend_down", "panic", "crash"}
-        and confidence >= 0.35
+        and confidence >= 0.65
         and trend_strength >= 0.03
     )
     hard_trend_risk_off = (
         trend_direction in {"down", "downward"}
-        and confidence >= 0.30
+        and confidence >= 0.65
         and trend_strength >= 0.10
     )
     severe_down = (
@@ -1234,7 +1234,7 @@ def _evaluate_market_recovery_evidence(
     elif environment in {"trend_down", "panic", "crash"} or trend_direction in {"down", "downward"}:
         tier = "healing"
         reason = "risk_off_signal_low_confidence"
-    elif risk_level == "low" and environment not in {"trend_down", "panic", "crash"} and trend_direction not in {"down", "downward"} and confidence >= 0.35:
+    elif risk_level == "low" and environment not in {"trend_down", "panic", "crash"} and trend_direction not in {"down", "downward"} and confidence >= 0.65:
         tier = "strong"
         reason = "market_recovery_confirmed"
     else:
@@ -1252,9 +1252,9 @@ def _evaluate_market_recovery_evidence(
         "trend_strength": float(trend_strength),
         "market_env_behavior_gate": dict(behavior_gate),
         "hard_risk_off_thresholds": {
-            "env_confidence_floor": 0.35,
+            "env_confidence_floor": 0.65,
             "env_trend_strength_floor": 0.03,
-            "trend_confidence_floor": 0.30,
+            "trend_confidence_floor": 0.65,
             "trend_trend_strength_floor": 0.10,
         },
     }

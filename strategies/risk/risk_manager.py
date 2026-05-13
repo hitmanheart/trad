@@ -6,7 +6,6 @@ from typing import Any
 
 from config.unified_config_v2 import get_risk_management_config
 from share.exceptions import StrategyError as RiskException
-from zinfra.exception_handlers import ExceptionHandlingStrategy, exception_handler
 from zinfra.logging.log_config import get_audit_logger, get_logger
 
 
@@ -531,25 +530,41 @@ class RiskManager:
         except Exception:
             asset_params = {}
 
+        used_stop_loss_terminal_fallback = False
         try:
-            stop_loss_threshold = float(
-                asset_params.get(
-                    "stop_loss_threshold",
-                    self.config.get("stop_loss_threshold", 0.05),
-                )
-            )
+            stop_loss_raw = asset_params.get("stop_loss_threshold")
+            if stop_loss_raw is None:
+                raw_config = self.config if isinstance(self.config, dict) else {}
+                stop_loss_raw = raw_config.get("stop_loss_threshold")
+                if stop_loss_raw is None:
+                    used_stop_loss_terminal_fallback = True
+                    stop_loss_raw = 0.06
+            stop_loss_threshold = float(stop_loss_raw)
         except Exception:
-            stop_loss_threshold = 0.05
+            used_stop_loss_terminal_fallback = True
+            stop_loss_threshold = 0.06
 
+        used_take_profit_terminal_fallback = False
         try:
-            take_profit_threshold = float(
-                asset_params.get(
-                    "take_profit_threshold",
-                    self.config.get("take_profit_threshold", 0.1),
-                )
-            )
+            take_profit_raw = asset_params.get("take_profit_threshold")
+            if take_profit_raw is None:
+                raw_config = self.config if isinstance(self.config, dict) else {}
+                take_profit_raw = raw_config.get("take_profit_threshold")
+                if take_profit_raw is None:
+                    used_take_profit_terminal_fallback = True
+                    take_profit_raw = 0.15
+            take_profit_threshold = float(take_profit_raw)
         except Exception:
-            take_profit_threshold = 0.1
+            used_take_profit_terminal_fallback = True
+            take_profit_threshold = 0.15
+
+        if used_stop_loss_terminal_fallback or used_take_profit_terminal_fallback:
+            self.logger.warning(
+                "止损止盈阈值缺失，已触发最终兜底默认值 asset_id=%s stop_loss_fallback=%s take_profit_fallback=%s",
+                str(asset_id),
+                bool(used_stop_loss_terminal_fallback),
+                bool(used_take_profit_terminal_fallback),
+            )
 
         if price_change <= -stop_loss_threshold:
             self.logger.info(

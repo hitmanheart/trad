@@ -213,6 +213,25 @@ def test_max_position_size_plan_generation_uses_account_snapshot(tmp_path, monke
     assert account_config.get("source") == f"isolated_account_snapshot_root({hist.as_posix()})"
 
 
+def test_max_position_size_rejects_empty_isolated_account_snapshot(tmp_path) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    account_root = tmp_path / "accounting"
+    hist = account_root / "account_snapshot_history"
+    hist.mkdir(parents=True)
+    (hist / "2026-05-08_account_snapshot.json").write_text(
+        '{"status":"ok","as_of_date":"2026-05-08","cash":0.0,"current_portfolio_value":0.0,"positions":{}}\n',
+        encoding="utf-8",
+    )
+
+    out = svc._try_build_compare_account_config(  # noqa: SLF001
+        day="2026-05-08",
+        account_snapshot_root=account_root,
+    )
+
+    assert out == {}
+
+
 def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_path, monkeypatch) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 

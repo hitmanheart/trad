@@ -843,6 +843,13 @@ def test_task_request_inbox_accepts_phase0_offline_compare(tmp_path: Path, monke
             'window_end': '2026-03-06',
             'eval_horizon_trading_days': 60,
             'max_trade_fraction_per_day': 0.5,
+            'account_snapshot_root': 'runtime_data/research_accounts',
+            'position_sizing_mode_off': 'market_regime_position_overlay_v1',
+            'position_sizing_mode_on': 'market_regime_position_overlay_v1',
+            'rebalance_scheduler_mode_off': 'static_urgency_v1',
+            'rebalance_scheduler_mode_on': 'learning_intent_successor_v1',
+            'rebalance_scheduler_apply_mode_off': 'enforce',
+            'rebalance_scheduler_apply_mode_on': 'enforce',
         },
         source='test',
         paths=paths,
@@ -860,6 +867,13 @@ def test_task_request_inbox_accepts_phase0_offline_compare(tmp_path: Path, monke
     assert md.get('window_end') == '2026-03-06'
     assert md.get('eval_horizon_trading_days') == 60
     assert md.get('max_trade_fraction_per_day') == 0.5
+    assert md.get('account_snapshot_root') == 'runtime_data/research_accounts'
+    assert md.get('position_sizing_mode_off') == 'market_regime_position_overlay_v1'
+    assert md.get('position_sizing_mode_on') == 'market_regime_position_overlay_v1'
+    assert md.get('rebalance_scheduler_mode_off') == 'static_urgency_v1'
+    assert md.get('rebalance_scheduler_mode_on') == 'learning_intent_successor_v1'
+    assert md.get('rebalance_scheduler_apply_mode_off') == 'enforce'
+    assert md.get('rebalance_scheduler_apply_mode_on') == 'enforce'
     assert md.get('execution_lane') == 'research_iofast'
     assert md.get('preferred_container') == 'scheduler_iofast'
     assert md.get('resource_class') == 'heavy_research'

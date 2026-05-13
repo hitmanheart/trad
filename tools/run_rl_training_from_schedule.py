@@ -773,6 +773,7 @@ def _validate_selected_schedule_entries_for_mode(
     traders: list[str],
     mode: str,
     dry_run: bool,
+    inner_child_run: bool = False,
 ) -> None:
     lane_by_trader = _selected_schedule_lanes(sched=sched, traders=traders)
     shadow_reset_enabled_traders = _selected_shadow_reset_enabled_traders(sched=sched, traders=traders)
@@ -800,7 +801,7 @@ def _validate_selected_schedule_entries_for_mode(
             f" traders={joined}; regular formal/high_budget lanes must not auto-enter shadow reset; "
             "use tools/run_rl_shadow_reset_diagnostic.py to run observation-only reset diagnostics"
         )
-    if reward_candidate_traders and str(mode) != "regression" and not bool(dry_run):
+    if reward_candidate_traders and str(mode) != "regression" and not bool(dry_run) and not bool(inner_child_run):
         joined = ",".join(reward_candidate_traders)
         raise ValueError(
             "reward_candidate_requires_regression_mode:"
@@ -3891,6 +3892,7 @@ def _build_selected_schedule_validation_payload(
             traders=traders,
             mode=str(args.mode),
             dry_run=bool(args.dry_run),
+            inner_child_run=bool(args.inner_child_run),
         )
     except ValueError as exc:
         return _build_schedule_validation_block_payload(

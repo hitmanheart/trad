@@ -28,10 +28,22 @@ def submit_phase0_offline_compare_request(
     window_end: str,
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = 'runtime_data/stock_selection_history',
+    account_snapshot_root: str | None = None,
     plan_root_off: str = 'reports/phase0_compare/plans_off',
     plan_root_on: str = 'reports/phase0_compare/plans_on',
     overwrite_plans: bool = False,
+    skip_plan_generation: bool = False,
+    max_plan_build_count: int = 40,
+    allow_long_plan_rebuild: bool = False,
     max_trade_fraction_per_day: float = 0.5,
+    position_sizing_mode_off: str | None = None,
+    position_sizing_mode_on: str | None = None,
+    position_sizing_apply_mode_off: str | None = None,
+    position_sizing_apply_mode_on: str | None = None,
+    rebalance_scheduler_mode_off: str | None = None,
+    rebalance_scheduler_mode_on: str | None = None,
+    rebalance_scheduler_apply_mode_off: str | None = None,
+    rebalance_scheduler_apply_mode_on: str | None = None,
     source: str = 'cli:phase0_offline_compare',
     base_dir: str = 'runtime_data/task_requests',
 ) -> dict[str, Any]:
@@ -42,8 +54,26 @@ def submit_phase0_offline_compare_request(
         'plan_root_off': str(plan_root_off),
         'plan_root_on': str(plan_root_on),
         'overwrite_plans': bool(overwrite_plans),
+        'skip_plan_generation': bool(skip_plan_generation),
+        'max_plan_build_count': int(max_plan_build_count),
+        'allow_long_plan_rebuild': bool(allow_long_plan_rebuild),
         'max_trade_fraction_per_day': float(max_trade_fraction_per_day),
     }
+    if account_snapshot_root is not None and str(account_snapshot_root).strip():
+        payload['account_snapshot_root'] = str(account_snapshot_root).strip()
+    optional = {
+        'position_sizing_mode_off': position_sizing_mode_off,
+        'position_sizing_mode_on': position_sizing_mode_on,
+        'position_sizing_apply_mode_off': position_sizing_apply_mode_off,
+        'position_sizing_apply_mode_on': position_sizing_apply_mode_on,
+        'rebalance_scheduler_mode_off': rebalance_scheduler_mode_off,
+        'rebalance_scheduler_mode_on': rebalance_scheduler_mode_on,
+        'rebalance_scheduler_apply_mode_off': rebalance_scheduler_apply_mode_off,
+        'rebalance_scheduler_apply_mode_on': rebalance_scheduler_apply_mode_on,
+    }
+    for key, value in optional.items():
+        if value is not None and str(value).strip():
+            payload[key] = str(value).strip()
     if not payload['window_end']:
         raise ValueError('window_end_required')
     return submit_task_request(
@@ -59,10 +89,22 @@ def main() -> int:
     parser.add_argument('--window-end', required=True, help='YYYY-MM-DD')
     parser.add_argument('--eval-horizon-trading-days', type=int, default=60)
     parser.add_argument('--snapshot-root', default='runtime_data/stock_selection_history')
+    parser.add_argument('--account-snapshot-root', default=None)
     parser.add_argument('--plan-root-off', default='reports/phase0_compare/plans_off')
     parser.add_argument('--plan-root-on', default='reports/phase0_compare/plans_on')
     parser.add_argument('--overwrite-plans', action='store_true')
+    parser.add_argument('--skip-plan-generation', action='store_true')
+    parser.add_argument('--max-plan-build-count', type=int, default=40)
+    parser.add_argument('--allow-long-plan-rebuild', action='store_true')
     parser.add_argument('--max-trade-fraction-per-day', type=float, default=0.5)
+    parser.add_argument('--position-sizing-mode-off', default=None)
+    parser.add_argument('--position-sizing-mode-on', default=None)
+    parser.add_argument('--position-sizing-apply-mode-off', default=None)
+    parser.add_argument('--position-sizing-apply-mode-on', default=None)
+    parser.add_argument('--rebalance-scheduler-mode-off', default=None)
+    parser.add_argument('--rebalance-scheduler-mode-on', default=None)
+    parser.add_argument('--rebalance-scheduler-apply-mode-off', default=None)
+    parser.add_argument('--rebalance-scheduler-apply-mode-on', default=None)
     parser.add_argument('--source', default='cli:phase0_offline_compare')
     parser.add_argument('--task-request-base-dir', default='runtime_data/task_requests')
     args = parser.parse_args()
@@ -71,10 +113,22 @@ def main() -> int:
         window_end=str(args.window_end),
         eval_horizon_trading_days=int(args.eval_horizon_trading_days),
         snapshot_root=str(args.snapshot_root),
+        account_snapshot_root=args.account_snapshot_root,
         plan_root_off=str(args.plan_root_off),
         plan_root_on=str(args.plan_root_on),
         overwrite_plans=bool(args.overwrite_plans),
+        skip_plan_generation=bool(args.skip_plan_generation),
+        max_plan_build_count=int(args.max_plan_build_count),
+        allow_long_plan_rebuild=bool(args.allow_long_plan_rebuild),
         max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+        position_sizing_mode_off=args.position_sizing_mode_off,
+        position_sizing_mode_on=args.position_sizing_mode_on,
+        position_sizing_apply_mode_off=args.position_sizing_apply_mode_off,
+        position_sizing_apply_mode_on=args.position_sizing_apply_mode_on,
+        rebalance_scheduler_mode_off=args.rebalance_scheduler_mode_off,
+        rebalance_scheduler_mode_on=args.rebalance_scheduler_mode_on,
+        rebalance_scheduler_apply_mode_off=args.rebalance_scheduler_apply_mode_off,
+        rebalance_scheduler_apply_mode_on=args.rebalance_scheduler_apply_mode_on,
         source=str(args.source),
         base_dir=str(args.task_request_base_dir),
     )

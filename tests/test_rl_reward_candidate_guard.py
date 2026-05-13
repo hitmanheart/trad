@@ -58,3 +58,15 @@ def test_reward_candidate_allows_dry_run_preview() -> None:
         mode="formal",
         dry_run=True,
     )
+
+
+def test_reward_candidate_allows_regression_inner_child_run() -> None:
+    module = _load_runner_module()
+    sched = {"stable": {"optimization_lane": "reward_candidate"}}
+    module._validate_selected_schedule_entries_for_mode(
+        sched=sched,
+        traders=["stable"],
+        mode="formal",
+        dry_run=False,
+        inner_child_run=True,
+    )

@@ -1170,6 +1170,72 @@ def test_seat_portfolio_env_runtime_risk_meta_preserves_override_and_error_trace
     assert "risk_params_unavailable" in str(summary["per_symbol"]["000001.SZ"]["error"])
 
 
+def test_seat_portfolio_env_runtime_risk_meta_fails_closed_when_thresholds_missing() -> None:
+    import numpy as np
+
+    class _MissingThresholdRiskManager:
+        def get_trader_risk_params(self, _trader_id: str) -> dict:
+            return {"max_position_size": 0.8}
+
+        def check_stop_loss_take_profit(self, *_args, **_kwargs):
+            return "hold", None
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_manager=_MissingThresholdRiskManager(),
+        disable_dynamic_risk_scaling=False,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    runtime_meta = rl_runtime._extract_runtime_risk_meta_from_env(symbol_env)
+    assert runtime_meta["runtime_state_status"] == "error"
+    assert "missing_required_risk_thresholds" in str(runtime_meta["runtime_state_error"])
+
+    summary = env._build_runtime_risk_manager_state_summary()
+    assert bool(summary["has_error"]) is True
+    assert summary["per_symbol"]["000001.SZ"]["status"] == "error"
+    assert "missing_required_risk_thresholds" in str(summary["per_symbol"]["000001.SZ"]["error"])
+
+
 def test_seat_portfolio_env_continuous_target_ratio_uses_runtime_max_position_size() -> None:
     import numpy as np
 

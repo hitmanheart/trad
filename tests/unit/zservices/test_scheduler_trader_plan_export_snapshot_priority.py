@@ -1,0 +1,128 @@
+"""
+文件路径：tests/unit/zservices/test_scheduler_trader_plan_export_snapshot_priority.py
+文件名：test_scheduler_trader_plan_export_snapshot_priority.py
+文件职责：
+- 回归保护：当 TRADER_PLAN_EXPORT 已显式传入 stock_selection_snapshot_paths 时，
+  不得再回退到 completed_tasks/workflow 推断旧选股上下文。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from types import SimpleNamespace
+
+from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+
+class _Scheduler:
+    def __init__(self) -> None:
+        self.logger = logging.getLogger("test_scheduler_trader_plan_export_snapshot_priority")
+        self.completed_tasks = {
+            "legacy_stock_selection": {
+                "metadata": {
+                    "workflow_id": "wf-legacy",
+                    "as_of_date_effective": "2026-04-30",
+                }
+            }
+        }
+        self.config = SimpleNamespace(history_dir="runtime_data/history")
+
+
+def test_execute_trader_plan_export_prefers_explicit_snapshot_paths_over_completed_tasks(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    snapshot_path = tmp_path / "runtime_data" / "stock_selection_history" / "2026-05-08_stock_selection_by_trader.json"
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-05-08",
+                "stock_selector_version_id": "selector_new_v103",
+                "stock_selection_by_trader": {
+                    "stable": ["600000.SH"],
+                    "trend": ["300750.SZ"],
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
+        lambda **kwargs: {"status": "ok", "excluded_symbols": []},
+    )
+    monkeypatch.setattr(
+        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
+        lambda self, as_of_date: {"source": "test", "equity": 100000.0},
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.paper_trading_feedback_service.generate_paper_trading_feedback_report",
+        lambda **kwargs: {"status": "ok"},
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._persist_trader_plan_summary_snapshot",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._write_summary_csv",
+        lambda **kwargs: "reports/trader_plans/2026-05-08/summary.csv",
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._infer_unique_workflow_id_for_as_of_date",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should_not_infer_workflow")),
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._extract_stock_selection_from_completed_tasks",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should_not_extract_completed_tasks")),
+    )
+
+    captured: dict[str, object] = {}
+
+    def _fake_collect_plan_files(**kwargs):  # type: ignore[no-untyped-def]
+        captured.update(kwargs)
+        plan_dir = tmp_path / "reports" / "trader_plans" / "2026-05-08"
+        plan_dir.mkdir(parents=True, exist_ok=True)
+        plan_path = plan_dir / "trading_plan_default.json"
+        plan_path.write_text(
+            json.dumps(
+                {
+                    "plan_metadata": {"trader_type": "default"},
+                    "trading_plan": {"status": "no_signals", "orders": [], "total_value": 0.0},
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        return [str(plan_path)]
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._collect_plan_files",
+        _fake_collect_plan_files,
+    )
+
+    task = DataUpdateTask(
+        task_id="plan_snapshot_priority",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        metadata={
+            "as_of_date": "2026-05-08",
+            "plan_output_root": "reports/trader_plans",
+            "stock_selection_snapshot_paths": {"runtime_history": str(snapshot_path).replace("\\", "/")},
+        },
+    )
+
+    ok = execute_trader_plan_export(_Scheduler(), task, "trace-snapshot-priority")
+
+    assert ok is True
+    assert captured["stock_selection_snapshot_paths"] == {
+        "runtime_history": str(snapshot_path).replace("\\", "/")
+    }
+    assert task.metadata["stock_selection_snapshot_paths_source"] == "task_metadata"
+    assert task.metadata["workflow_id_source"] == "skipped_due_to_explicit_snapshot_paths"
+    assert task.metadata["as_of_date"] == "2026-05-08"

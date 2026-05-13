@@ -124,11 +124,15 @@ class TestUnifiedConfigManagerV2Contract:
         assert hasattr(config, "max_daily_drawdown")
         assert hasattr(config, "max_daily_loss")
         assert hasattr(config, "max_position_size")
+        assert hasattr(config, "stop_loss_threshold")
+        assert hasattr(config, "take_profit_threshold")
         assert hasattr(config, "max_consecutive_losses")
         assert isinstance(config.max_peak_drawdown, float)
         assert isinstance(config.max_daily_drawdown, float)
         assert isinstance(config.max_daily_loss, float)
         assert isinstance(config.max_position_size, float)
+        assert isinstance(config.stop_loss_threshold, float)
+        assert isinstance(config.take_profit_threshold, float)
         assert isinstance(config.max_consecutive_losses, int)
 
     def test_config_value_access(self):

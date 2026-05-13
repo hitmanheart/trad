@@ -20,6 +20,11 @@ def test_scheduler_phase0_offline_compare_task_writes_metadata(monkeypatch) -> N
 
     def _fake_report(**kwargs):
         assert kwargs['window_end'] == '2026-03-06'
+        assert kwargs['account_snapshot_root'] == 'runtime_data/research_accounts'
+        assert kwargs['position_sizing_mode_off'] == 'market_regime_position_overlay_v1'
+        assert kwargs['position_sizing_mode_on'] == 'market_regime_position_overlay_v1'
+        assert kwargs['rebalance_scheduler_mode_off'] == 'static_urgency_v1'
+        assert kwargs['rebalance_scheduler_mode_on'] == 'learning_intent_successor_v1'
         return {
             'status': 'ok',
             'generated_at': '2026-03-10T12:00:00+00:00',
@@ -32,7 +37,15 @@ def test_scheduler_phase0_offline_compare_task_writes_metadata(monkeypatch) -> N
         task_id='p01',
         task_type=DataUpdateTaskType.PHASE0_OFFLINE_COMPARE,
         priority=TaskPriority.LOW,
-        metadata={'window_end': '2026-03-06', 'eval_horizon_trading_days': 60},
+        metadata={
+            'window_end': '2026-03-06',
+            'eval_horizon_trading_days': 60,
+            'account_snapshot_root': 'runtime_data/research_accounts',
+            'position_sizing_mode_off': 'market_regime_position_overlay_v1',
+            'position_sizing_mode_on': 'market_regime_position_overlay_v1',
+            'rebalance_scheduler_mode_off': 'static_urgency_v1',
+            'rebalance_scheduler_mode_on': 'learning_intent_successor_v1',
+        },
     )
 
     ok = _Host()._execute_phase0_offline_compare(task, trace_id='t1')

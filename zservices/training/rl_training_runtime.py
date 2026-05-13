@@ -70,8 +70,8 @@ from strategies.ai_traders.trader_stable_observation import (
     FUNDAMENTAL_FEATURE_NAMES,
     PORTFOLIO_FEATURE_NAMES,
     build_portfolio_observation_features,
-    build_symbol_market_state_matrix,
     build_symbol_market_observation_view,
+    build_symbol_market_state_matrix,
     build_symbol_price_date_fast_view,
 )
 from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
@@ -79,12 +79,6 @@ from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model
 from zinfra.utils.process_lock import ProcessLockBusy, try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
-from zservices.training.rl_training_runtime_market_env import (
-    _attach_market_env_feature_frame_to_symbol_map,
-    _build_market_env_feature_frame_for_symbol_map,
-    _build_market_env_preflight_summary,
-    _reconcile_market_env_preflight_effective_state,
-)
 from zservices.training.rl_training_runtime_data import (
     _append_history,
     _build_curriculum_window_plan,
@@ -93,24 +87,24 @@ from zservices.training.rl_training_runtime_data import (
     _compute_symbol_set_overlap_ratio,
     _count_recent_streak,
     _filter_history_by_trader,
-    _filter_symbols_for_local_d1_features,
-    _get_rl_training_prepared_cache_dir,
-    _is_rl_training_prepared_cache_on_slow_filesystem,
-    _load_candidate_pool,
-    _load_candidate_snapshot_facts,
+    _filter_symbols_for_local_d1_features,  # noqa: F401
+    _get_rl_training_prepared_cache_dir,  # noqa: F401
+    _is_rl_training_prepared_cache_on_slow_filesystem,  # noqa: F401
+    _load_candidate_pool,  # noqa: F401
+    _load_candidate_snapshot_facts,  # noqa: F401
     _load_fixed_symbols_with_data,
     _load_history_entries,
-    _load_ohlcv_df,
-    _load_ohlcv_df_via_session_cache,
+    _load_ohlcv_df,  # noqa: F401
+    _load_ohlcv_df_via_session_cache,  # noqa: F401
     _load_selection_symbols_from_artifact,
-    _load_universe_symbols_from_local_daily_dir,
-    _load_universe_symbols_from_stock_pool,
+    _load_universe_symbols_from_local_daily_dir,  # noqa: F401
+    _load_universe_symbols_from_stock_pool,  # noqa: F401
     _pick_symbols_with_data,
     _resolve_selection_artifact_path,
     _resolve_symbol_daily_dir,
     _resolve_training_selection_pools,
     _restrict_symbols_to_formal_universe,
-    _write_rl_training_prepared_cache_pickle,
+    _write_rl_training_prepared_cache_pickle,  # noqa: F401
 )
 from zservices.training.rl_training_runtime_env import (
     _build_learning_env as _env_build_learning_env,
@@ -125,6 +119,12 @@ from zservices.training.rl_training_runtime_env import (
     _resolve_vector_env_runtime_config,
     _try_predict_action_probs,
     _try_predict_action_probs_for_slot,
+)
+from zservices.training.rl_training_runtime_market_env import (
+    _attach_market_env_feature_frame_to_symbol_map,
+    _build_market_env_feature_frame_for_symbol_map,
+    _build_market_env_preflight_summary,
+    _reconcile_market_env_preflight_effective_state,
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
@@ -185,6 +185,14 @@ from zservices.training.rl_training_runtime_promotion import (
     _evaluate_registry_write_gate,
     _resolve_compare_config,
 )
+from zservices.training.rl_training_runtime_schedule import (
+    build_training_schedule_arrangement_summary as _build_training_schedule_arrangement_summary,
+    normalize_training_schedule_mode as _normalize_training_schedule_mode,
+    resolve_training_repeat_runs as _resolve_training_repeat_runs,
+    resolve_training_repeat_seed_stride as _resolve_training_repeat_seed_stride,
+    resolve_training_repeat_selection_mode as _resolve_training_repeat_selection_mode,
+    summarize_training_repeat_results as _summarize_training_repeat_results,  # noqa: F401
+)
 from zservices.training.rl_training_runtime_seat_env_support import (
     _build_bucket_action_summary_payload,
     _build_buy_execution_summary_payload,
@@ -198,14 +206,6 @@ from zservices.training.rl_training_runtime_seat_env_support import (
     _build_live_risk_pressure_summary_from_symbol_views_payload,
     _build_risk_response_summary_payload,
     _build_sell_execution_summary_payload,
-)
-from zservices.training.rl_training_runtime_schedule import (
-    build_training_schedule_arrangement_summary as _build_training_schedule_arrangement_summary,
-    normalize_training_schedule_mode as _normalize_training_schedule_mode,
-    resolve_training_repeat_runs as _resolve_training_repeat_runs,
-    resolve_training_repeat_seed_stride as _resolve_training_repeat_seed_stride,
-    resolve_training_repeat_selection_mode as _resolve_training_repeat_selection_mode,
-    summarize_training_repeat_results as _summarize_training_repeat_results,  # noqa: F401
 )
 from zservices.training.serving_model_snapshots import sync_rl_serving_model_snapshots_for_trader
 
@@ -2156,6 +2156,22 @@ class _SeatPortfolioEnv(gym.Env):
         latest_risk_params, runtime_diag = self._resolve_runtime_risk_params(fallback=current_risk_params)
         env.risk_params = dict(latest_risk_params)
         env.risk_params.update(self._risk_params_override)
+        required_threshold_keys = ("stop_loss_threshold", "take_profit_threshold")
+        missing_threshold_keys = [
+            str(key)
+            for key in required_threshold_keys
+            if float(env.risk_params.get(str(key)) or 0.0) <= 0.0
+        ]
+        if missing_threshold_keys:
+            prev_error = runtime_diag.get("error")
+            missing_error = f"missing_required_risk_thresholds:{','.join(missing_threshold_keys)}"
+            merged_error = (
+                f"{prev_error};{missing_error}" if prev_error else missing_error
+            )
+            runtime_diag = {
+                "status": "error",
+                "error": str(merged_error),
+            }
         env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
         env.risk_manager_runtime_state_error = runtime_diag.get("error")
         env._seat_runtime_risk_meta = _build_runtime_risk_metadata_view(
@@ -2859,13 +2875,13 @@ class _SeatPortfolioEnv(gym.Env):
                 symbol=str(sym),
                 env_risk_params=env_risk_params,
                 key="stop_loss_threshold",
-                default=0.05,
+                default=0.06,
             )
             take_profit_threshold = self._resolve_symbol_risk_threshold(
                 symbol=str(sym),
                 env_risk_params=env_risk_params,
                 key="take_profit_threshold",
-                default=0.1,
+                default=0.15,
             )
             if stop_loss_threshold > 0.0:
                 stop_loss_progress_ratio = float(
@@ -2948,13 +2964,13 @@ class _SeatPortfolioEnv(gym.Env):
                     symbol=str(sym),
                     env_risk_params=env_risk_params,
                     key="stop_loss_threshold",
-                    default=0.05,
+                    default=0.06,
                 )
                 take_profit_threshold = self._resolve_symbol_risk_threshold(
                     symbol=str(sym),
                     env_risk_params=env_risk_params,
                     key="take_profit_threshold",
-                    default=0.1,
+                    default=0.15,
                 )
                 if stop_loss_threshold > 0.0:
                     stop_loss_progress_ratio = float(
@@ -5149,10 +5165,10 @@ def _build_post_eval_gate_and_compare_payloads(
         evidence_gate=dict(evidence_gate),
     )
     challenger_compare_summary["long_horizon_window_days"] = int(
-        ((curriculum_plan or {}).get("long_cycle_window_days") or 0)
+        (curriculum_plan or {}).get("long_cycle_window_days") or 0
     )
     challenger_compare_summary["recent_horizon_window_days"] = int(
-        ((curriculum_plan or {}).get("current_market_window_days") or 0)
+        (curriculum_plan or {}).get("current_market_window_days") or 0
     )
     challenger_compare_summary["recent_profitability_mean"] = recent_compare_summary.get("profitability_mean")
     challenger_compare_summary["recent_profitability_after_fee"] = recent_compare_summary.get("profitability_after_fee")

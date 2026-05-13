@@ -9,7 +9,7 @@ import json
 import math
 from typing import Any
 
-MIN_BEHAVIOR_CONFIDENCE = 0.35
+MIN_BEHAVIOR_CONFIDENCE = 0.65
 MIN_BEHAVIOR_TOP2_MARGIN = 0.10
 
 

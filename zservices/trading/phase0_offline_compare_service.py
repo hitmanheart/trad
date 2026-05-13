@@ -62,20 +62,58 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _try_float(v: Any) -> float | None:
+    try:
+        if v is None:
+            return None
+        return float(v)
+    except Exception:
+        return None
+
+
 def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--window-end", required=True, help="YYYY-MM-DD (must have stock_selection_history snapshot)")
     ap.add_argument("--eval-horizon-trading-days", type=int, default=60, help="offline-eval window length (trading days)")
     ap.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    ap.add_argument(
+        "--account-snapshot-root",
+        default=None,
+        help="研究 compare 可选：隔离账户快照根目录（accounting 或 account_snapshot_history）；默认只读正式账户快照",
+    )
     ap.add_argument("--plan-root-off", default="reports/phase0_compare/plans_off")
     ap.add_argument("--plan-root-on", default="reports/phase0_compare/plans_on")
     ap.add_argument("--overwrite-plans", action="store_true", help="overwrite existing plan files under plan roots")
+    ap.add_argument(
+        "--skip-plan-generation",
+        action="store_true",
+        help="只复用已有隔离计划并运行 offline_eval；不得与 --overwrite-plans 同用",
+    )
+    ap.add_argument(
+        "--max-plan-build-count",
+        type=int,
+        default=40,
+        help="不显式允许长跑时，最多允许新生成的 A/B 计划文件数",
+    )
+    ap.add_argument(
+        "--allow-long-plan-rebuild",
+        action="store_true",
+        help="允许超过 --max-plan-build-count 的长 I/O 计划生成",
+    )
     ap.add_argument(
         "--max-trade-fraction-per-day",
         type=float,
         default=0.5,
         help="RebalanceScheduler 每日最多推进比例（0~1）",
     )
+    ap.add_argument("--position-sizing-mode-off", default=None)
+    ap.add_argument("--position-sizing-mode-on", default=None)
+    ap.add_argument("--position-sizing-apply-mode-off", default=None)
+    ap.add_argument("--position-sizing-apply-mode-on", default=None)
+    ap.add_argument("--rebalance-scheduler-mode-off", default=None)
+    ap.add_argument("--rebalance-scheduler-mode-on", default=None)
+    ap.add_argument("--rebalance-scheduler-apply-mode-off", default=None)
+    ap.add_argument("--rebalance-scheduler-apply-mode-on", default=None)
     return ap.parse_args()
 
 
@@ -85,6 +123,97 @@ def _plan_path_for(plan_root: Path, *, day: str) -> Path:
 
 def _snapshot_path_for(snapshot_root: Path, *, day: str) -> Path:
     return snapshot_root / f"{str(day)}_stock_selection_by_trader.json"
+
+
+def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | None) -> Path | None:
+    text = str(account_snapshot_root or "").strip()
+    if not text:
+        return None
+    root = Path(text)
+    if root.name == "account_snapshot_history":
+        return root
+    if root.name == "accounting":
+        return root / "account_snapshot_history"
+    candidate = root / "account_snapshot_history"
+    return candidate if candidate.exists() else root
+
+
+def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
+    try:
+        cash = float(snapshot.get("cash") or 0.0)
+    except Exception:
+        cash = 0.0
+    try:
+        total_value = float(snapshot.get("current_portfolio_value") or 0.0)
+    except Exception:
+        total_value = 0.0
+    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    has_position = False
+    for row in positions.values():
+        try:
+            if isinstance(row, dict):
+                qty = max(float(row.get("shares") or 0.0), float(row.get("shares_total") or 0.0))
+            else:
+                qty = float(row or 0.0)
+        except Exception:
+            qty = 0.0
+        if qty > 0.0:
+            has_position = True
+            break
+    return bool(cash > 0.0 or total_value > 0.0 or has_position)
+
+
+def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], source: str) -> dict[str, Any]:
+    cash = float(snapshot.get("cash") or 0.0)
+    total_value = float(snapshot.get("current_portfolio_value") or 0.0)
+    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    out: dict[str, Any] = {
+        "as_of_date": str(snapshot.get("as_of_date") or ""),
+        "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
+        "source": str(source),
+        "positions_schema_version": "account_positions_v1",
+        "total_value": float(total_value),
+        "cash": float(cash),
+        "available_cash": float(cash),
+        "positions": dict(positions),
+        "risk_inputs": {
+            "current_portfolio_value": float(snapshot.get("current_portfolio_value") or 0.0),
+            "peak_portfolio_value": float(snapshot.get("peak_portfolio_value") or 0.0),
+            "day_start_portfolio_value": float(snapshot.get("day_start_portfolio_value") or 0.0),
+            "intraday_peak_portfolio_value": float(snapshot.get("intraday_peak_portfolio_value") or 0.0),
+        },
+    }
+    if isinstance(snapshot.get("seat_ownership_summary"), dict):
+        out["seat_ownership_summary"] = dict(snapshot.get("seat_ownership_summary") or {})
+    if snapshot.get("seat_ledger_path") is not None or isinstance(snapshot.get("seat_ownership_summary"), dict):
+        out["seat_ledger"] = {
+            "path": str(snapshot.get("seat_ledger_path") or ""),
+            "summary": dict(snapshot.get("seat_ownership_summary") or {}),
+        }
+    return out
+
+
+def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | Path | None = None) -> dict[str, Any]:
+    hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
+    if hist_dir is not None:
+        snap = _try_read_json(hist_dir / f"{str(day)}_account_snapshot.json")
+        if not isinstance(snap, dict):
+            return {}
+        if str(snap.get("status") or "").lower() != "ok":
+            return {}
+        if not _snapshot_has_effective_account_context(snap):
+            return {}
+        return _build_compare_account_config_from_snapshot(
+            snapshot=snap,
+            source=f"isolated_account_snapshot_root({hist_dir.as_posix()})",
+        )
+    try:
+        from zservices.accounting.account_snapshot_service import AccountSnapshotService
+
+        cfg = AccountSnapshotService().try_build_account_config(as_of_date=str(day))
+        return dict(cfg) if isinstance(cfg, dict) else {}
+    except Exception:
+        return {}
 
 
 def _is_path_equal_or_under(path: Path, root: Path) -> bool:
@@ -124,6 +253,10 @@ def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
     blk = res.get(trader_key) if isinstance(res.get(trader_key), dict) else {}
     cand = blk.get("candidate") if isinstance(blk.get("candidate"), dict) else {}
     m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
+    exec_diag = cand.get("execution_diagnostics") if isinstance(cand.get("execution_diagnostics"), dict) else {}
+    cost = exec_diag.get("cost") if isinstance(exec_diag.get("cost"), dict) else {}
+    cash_util = exec_diag.get("cash_utilization") if isinstance(exec_diag.get("cash_utilization"), dict) else {}
+    orders = exec_diag.get("orders") if isinstance(exec_diag.get("orders"), dict) else {}
     return {
         "success": bool(m.get("success")),
         "total_return": m.get("total_return"),
@@ -131,10 +264,46 @@ def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
         "sharpe_ratio": m.get("sharpe_ratio"),
         "volatility": m.get("volatility"),
         "trade_count": m.get("trade_count"),
+        "trade_days": exec_diag.get("trade_days"),
+        "idle_days": exec_diag.get("idle_days"),
+        "turnover": cost.get("turnover"),
+        "fees_total": cost.get("fees_total"),
+        "slippage_cost_abs": cost.get("slippage_cost_abs"),
+        "buy_trades": cost.get("buy_trades"),
+        "sell_trades": cost.get("sell_trades"),
+        "orders_total": orders.get("total"),
+        "orders_filled": orders.get("filled"),
+        "orders_rejected": orders.get("rejected"),
+        "avg_cash_ratio": cash_util.get("avg_cash_ratio"),
+        "avg_invested_ratio": cash_util.get("avg_invested_ratio"),
         "plan_coverage_ratio": blk.get("plan_coverage_ratio"),
         "window_start": blk.get("window_start"),
         "window_end": blk.get("window_end"),
         "plan_missing_days_count": blk.get("plan_missing_days_count"),
+    }
+
+
+def _resolve_side_config(
+    *,
+    side: str,
+    position_sizing_mode: str | None,
+    position_sizing_apply_mode: str | None,
+    rebalance_scheduler_mode: str | None,
+    rebalance_scheduler_apply_mode: str | None,
+) -> dict[str, str]:
+    """Keep legacy Phase0 defaults while allowing explicit A/B research overrides."""
+    legacy_off = str(side) == "off"
+    ps_mode_default = "off" if legacy_off else "kelly_cap_only"
+    ps_apply_default = "shadow" if legacy_off else "enforce"
+    rs_mode_default = "off" if legacy_off else "static_urgency_v1"
+    rs_apply_default = "shadow" if legacy_off else "enforce"
+    return {
+        "position_sizing_mode_requested": str(position_sizing_mode or ps_mode_default).strip(),
+        "position_sizing_apply_mode_requested": str(position_sizing_apply_mode or ps_apply_default).strip(),
+        "rebalance_scheduler_mode_requested": str(rebalance_scheduler_mode or rs_mode_default).strip(),
+        "rebalance_scheduler_apply_mode_requested": str(
+            rebalance_scheduler_apply_mode or rs_apply_default
+        ).strip(),
     }
 
 
@@ -145,6 +314,205 @@ def _delta(a: Any, b: Any) -> float | None:
         return float(b) - float(a)
     except Exception:
         return None
+
+
+def _summarize_rebalance_scheduler_diag(rs: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(rs, dict):
+        return None
+    per = rs.get("per_symbol") if isinstance(rs.get("per_symbol"), dict) else {}
+    nonzero = 0
+    total_abs_sched = 0.0
+    total_abs_desired = 0.0
+    for _sym, row in per.items():
+        if not isinstance(row, dict):
+            continue
+        try:
+            d = float(row.get("desired_delta_position", row.get("desired_delta")) or 0.0)
+            s = float(row.get("scheduled_delta_today") or 0.0)
+        except Exception:
+            continue
+        total_abs_desired += abs(d)
+        total_abs_sched += abs(s)
+        if abs(s) > 1e-9:
+            nonzero += 1
+    return {
+        "status": rs.get("status"),
+        "reason": rs.get("reason"),
+        "mode_requested": rs.get("mode_requested"),
+        "mode_effective": rs.get("mode_effective"),
+        "apply_mode_requested": rs.get("apply_mode_requested"),
+        "apply_mode_effective": rs.get("apply_mode_effective"),
+        "scheduled_nonzero_symbols_count": int(nonzero),
+        "per_symbol_count": int(len(per)),
+        "total_abs_desired_delta": float(total_abs_desired),
+        "total_abs_scheduled_delta": float(total_abs_sched),
+        "scheduled_vs_desired_ratio": float(total_abs_sched / total_abs_desired)
+        if total_abs_desired > 1e-12
+        else None,
+    }
+
+
+def _rebalance_scheduler_ab_diff(
+    *,
+    off_rs: dict[str, Any] | None,
+    on_rs: dict[str, Any] | None,
+) -> dict[str, Any]:
+    off_per = off_rs.get("per_symbol") if isinstance(off_rs, dict) and isinstance(off_rs.get("per_symbol"), dict) else {}
+    on_per = on_rs.get("per_symbol") if isinstance(on_rs, dict) and isinstance(on_rs.get("per_symbol"), dict) else {}
+    symbols = sorted({str(x) for x in off_per.keys()} | {str(x) for x in on_per.keys()})
+    scheduled_target_diff_count = 0
+    scheduled_delta_diff_count = 0
+    total_abs_scheduled_target_diff = 0.0
+    total_abs_scheduled_delta_diff = 0.0
+    max_abs_scheduled_target_diff = 0.0
+    max_abs_scheduled_delta_diff = 0.0
+    for sym in symbols:
+        off_row = off_per.get(sym) if isinstance(off_per.get(sym), dict) else {}
+        on_row = on_per.get(sym) if isinstance(on_per.get(sym), dict) else {}
+        off_target = _try_float(off_row.get("scheduled_target_today"))
+        on_target = _try_float(on_row.get("scheduled_target_today"))
+        off_delta = _try_float(off_row.get("scheduled_delta_today"))
+        on_delta = _try_float(on_row.get("scheduled_delta_today"))
+        target_diff = abs(float(on_target or 0.0) - float(off_target or 0.0))
+        delta_diff = abs(float(on_delta or 0.0) - float(off_delta or 0.0))
+        total_abs_scheduled_target_diff += float(target_diff)
+        total_abs_scheduled_delta_diff += float(delta_diff)
+        max_abs_scheduled_target_diff = max(max_abs_scheduled_target_diff, float(target_diff))
+        max_abs_scheduled_delta_diff = max(max_abs_scheduled_delta_diff, float(delta_diff))
+        if target_diff > 1e-9:
+            scheduled_target_diff_count += 1
+        if delta_diff > 1e-9:
+            scheduled_delta_diff_count += 1
+    return {
+        "symbol_union_count": int(len(symbols)),
+        "scheduled_target_diff_count": int(scheduled_target_diff_count),
+        "scheduled_delta_diff_count": int(scheduled_delta_diff_count),
+        "total_abs_scheduled_target_diff": float(total_abs_scheduled_target_diff),
+        "total_abs_scheduled_delta_diff": float(total_abs_scheduled_delta_diff),
+        "max_abs_scheduled_target_diff": float(max_abs_scheduled_target_diff),
+        "max_abs_scheduled_delta_diff": float(max_abs_scheduled_delta_diff),
+    }
+
+
+def _order_value_by_symbol(plan: dict[str, Any]) -> dict[str, float]:
+    tp = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}
+    orders = tp.get("orders") if isinstance(tp.get("orders"), list) else []
+    out: dict[str, float] = {}
+    for order in orders:
+        if not isinstance(order, dict):
+            continue
+        sym = str(order.get("symbol") or "").strip()
+        if not sym:
+            continue
+        value = _try_float(order.get("value"))
+        if value is None:
+            continue
+        action = str(order.get("action") or order.get("action_type") or "").strip().lower()
+        signed_value = -float(value) if action in {"sell", "reduce"} else float(value)
+        out[sym] = float(out.get(sym, 0.0)) + float(signed_value)
+    return out
+
+
+def _order_ab_diff(*, off_plan: dict[str, Any], on_plan: dict[str, Any]) -> dict[str, Any]:
+    off_values = _order_value_by_symbol(off_plan)
+    on_values = _order_value_by_symbol(on_plan)
+    symbols = sorted(set(off_values) | set(on_values))
+    diff_count = 0
+    total_abs_value_diff = 0.0
+    max_abs_value_diff = 0.0
+    for sym in symbols:
+        diff = abs(float(on_values.get(sym, 0.0)) - float(off_values.get(sym, 0.0)))
+        total_abs_value_diff += float(diff)
+        max_abs_value_diff = max(max_abs_value_diff, float(diff))
+        if diff > 1e-9:
+            diff_count += 1
+    return {
+        "off_order_count": int(len(off_values)),
+        "on_order_count": int(len(on_values)),
+        "symbol_union_count": int(len(symbols)),
+        "order_value_diff_count": int(diff_count),
+        "total_abs_order_value_diff": float(total_abs_value_diff),
+        "max_abs_order_value_diff": float(max_abs_value_diff),
+    }
+
+
+def _assess_phase0_compare_quality(
+    *,
+    metrics_off: dict[str, Any],
+    metrics_on: dict[str, Any],
+    effects: dict[str, Any],
+    requested_rebalance_mode_on: str,
+) -> dict[str, Any]:
+    reasons: list[str] = []
+    auxiliary_reasons: list[str] = []
+    required_metric_fields = [
+        "total_return",
+        "max_drawdown",
+        "trade_count",
+        "turnover",
+        "fees_total",
+        "slippage_cost_abs",
+    ]
+    for side, metrics in (("off", metrics_off), ("on", metrics_on)):
+        if metrics.get("success") is not True:
+            reasons.append(f"{side}_metrics_not_success")
+        if metrics.get("plan_coverage_ratio") != 1.0:
+            reasons.append(f"{side}_plan_coverage_not_full")
+        for field in required_metric_fields:
+            if metrics.get(field) is None:
+                reasons.append(f"{side}_{field}_missing")
+        try:
+            if float(metrics.get("trade_count") or 0.0) <= 0.0:
+                reasons.append(f"{side}_trade_count_zero")
+        except Exception:
+            reasons.append(f"{side}_trade_count_invalid")
+
+    rb_on = effects.get("rebalance_scheduler_on") or effects.get("rebalance_scheduler") or {}
+    requested_on = str(requested_rebalance_mode_on or "").strip()
+    if requested_on and str((rb_on or {}).get("mode_effective") or "") != requested_on:
+        reasons.append("rebalance_scheduler_on_not_effective_requested_mode")
+    if str((rb_on or {}).get("apply_mode_effective") or "") != "enforce":
+        reasons.append("rebalance_scheduler_on_not_enforced")
+
+    rb_diff = effects.get("rebalance_scheduler_ab_diff") if isinstance(effects.get("rebalance_scheduler_ab_diff"), dict) else {}
+    scheduled_target_diff = float(rb_diff.get("total_abs_scheduled_target_diff") or 0.0)
+    scheduled_delta_diff = float(rb_diff.get("total_abs_scheduled_delta_diff") or 0.0)
+    if scheduled_target_diff <= 1e-9 and scheduled_delta_diff <= 1e-9:
+        reasons.append("rebalance_scheduler_window_end_schedule_no_diff")
+
+    order_diff = effects.get("order_ab_diff") if isinstance(effects.get("order_ab_diff"), dict) else {}
+    downstream_order_diff_observable = float(order_diff.get("total_abs_order_value_diff") or 0.0) > 1e-9
+    if not downstream_order_diff_observable:
+        auxiliary_reasons.append("window_end_orders_no_diff_after_lot_cash_filters")
+
+    metrics_valid = not any(
+        x.endswith("_metrics_not_success")
+        or x.endswith("_plan_coverage_not_full")
+        or x.endswith("_missing")
+        or x.endswith("_trade_count_zero")
+        or x.endswith("_trade_count_invalid")
+        for x in reasons
+    )
+    scheduler_ab_useful = metrics_valid and not any(
+        x
+        in {
+            "rebalance_scheduler_on_not_effective_requested_mode",
+            "rebalance_scheduler_on_not_enforced",
+            "rebalance_scheduler_window_end_schedule_no_diff",
+        }
+        for x in reasons
+    )
+    return {
+        "metrics_valid": bool(metrics_valid),
+        "scheduler_ab_useful": bool(scheduler_ab_useful),
+        "downstream_order_diff_observable": bool(downstream_order_diff_observable),
+        "reasons": list(dict.fromkeys(reasons)),
+        "auxiliary_reasons": list(dict.fromkeys(auxiliary_reasons)),
+        "recommendation": "expand_window" if scheduler_ab_useful else "do_not_expand_until_window_or_chain_is_valid",
+        "primary_boundary": "rebalance_scheduler_module_output",
+        "auxiliary_boundary": "downstream_order_builder_lot_cash_filters",
+        "facts_only": True,
+    }
 
 
 def _summarize_phase0_effects(*, plan_off_path: Path, plan_on_path: Path) -> dict[str, Any]:
@@ -193,40 +561,22 @@ def _summarize_phase0_effects(*, plan_off_path: Path, plan_on_path: Path) -> dic
             "per_symbol_count": int(len(per)),
         }
 
-    # RebalanceScheduler: count how many symbols have non-zero scheduled_delta_today.
-    rs = on_diag.get("rebalance_scheduler") if isinstance(on_diag.get("rebalance_scheduler"), dict) else None
-    if isinstance(rs, dict):
-        per = rs.get("per_symbol") if isinstance(rs.get("per_symbol"), dict) else {}
-        nonzero = 0
-        total_abs_sched = 0.0
-        total_abs_desired = 0.0
-        for _sym, row in per.items():
-            if not isinstance(row, dict):
-                continue
-            try:
-                d = float(row.get("desired_delta") or 0.0)
-                s = float(row.get("scheduled_delta_today") or 0.0)
-            except Exception:
-                continue
-            total_abs_desired += abs(d)
-            total_abs_sched += abs(s)
-            if abs(s) > 1e-9:
-                nonzero += 1
-        out["rebalance_scheduler"] = {
-            "status": rs.get("status"),
-            "reason": rs.get("reason"),
-            "mode_requested": rs.get("mode_requested"),
-            "mode_effective": rs.get("mode_effective"),
-            "apply_mode_requested": rs.get("apply_mode_requested"),
-            "apply_mode_effective": rs.get("apply_mode_effective"),
-            "scheduled_nonzero_symbols_count": int(nonzero),
-            "per_symbol_count": int(len(per)),
-            "total_abs_desired_delta": float(total_abs_desired),
-            "total_abs_scheduled_delta": float(total_abs_sched),
-            "scheduled_vs_desired_ratio": float(total_abs_sched / total_abs_desired)
-            if total_abs_desired > 1e-12
-            else None,
-        }
+    # RebalanceScheduler: summarize both A/B sides and quantify whether the window-end plan changed.
+    off_rs = off_diag.get("rebalance_scheduler") if isinstance(off_diag.get("rebalance_scheduler"), dict) else None
+    on_rs = on_diag.get("rebalance_scheduler") if isinstance(on_diag.get("rebalance_scheduler"), dict) else None
+    off_rs_summary = _summarize_rebalance_scheduler_diag(off_rs)
+    on_rs_summary = _summarize_rebalance_scheduler_diag(on_rs)
+    if off_rs_summary is not None:
+        out["rebalance_scheduler_off"] = dict(off_rs_summary)
+    if on_rs_summary is not None:
+        out["rebalance_scheduler"] = dict(on_rs_summary)
+        out["rebalance_scheduler_on"] = dict(on_rs_summary)
+    if off_rs_summary is not None or on_rs_summary is not None:
+        out["rebalance_scheduler_ab_diff"] = _rebalance_scheduler_ab_diff(
+            off_rs=off_rs,
+            on_rs=on_rs,
+        )
+        out["order_ab_diff"] = _order_ab_diff(off_plan=off, on_plan=on)
 
     return out
 
@@ -236,27 +586,55 @@ def generate_phase0_offline_compare_report(
     window_end: str,
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = "runtime_data/stock_selection_history",
+    account_snapshot_root: str | None = None,
     plan_root_off: str = "reports/phase0_compare/plans_off",
     plan_root_on: str = "reports/phase0_compare/plans_on",
     overwrite_plans: bool = False,
+    skip_plan_generation: bool = False,
+    max_plan_build_count: int = 40,
+    allow_long_plan_rebuild: bool = False,
     max_trade_fraction_per_day: float = 0.5,
+    position_sizing_mode_off: str | None = None,
+    position_sizing_mode_on: str | None = None,
+    position_sizing_apply_mode_off: str | None = None,
+    position_sizing_apply_mode_on: str | None = None,
+    rebalance_scheduler_mode_off: str | None = None,
+    rebalance_scheduler_mode_on: str | None = None,
+    rebalance_scheduler_apply_mode_off: str | None = None,
+    rebalance_scheduler_apply_mode_on: str | None = None,
     print_json: bool = True,
 ) -> dict[str, Any]:
     args = argparse.Namespace(
         window_end=str(window_end),
         eval_horizon_trading_days=int(eval_horizon_trading_days),
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=account_snapshot_root,
         plan_root_off=str(plan_root_off),
         plan_root_on=str(plan_root_on),
         overwrite_plans=bool(overwrite_plans),
+        skip_plan_generation=bool(skip_plan_generation),
+        max_plan_build_count=int(max_plan_build_count),
+        allow_long_plan_rebuild=bool(allow_long_plan_rebuild),
         max_trade_fraction_per_day=float(max_trade_fraction_per_day),
+        position_sizing_mode_off=position_sizing_mode_off,
+        position_sizing_mode_on=position_sizing_mode_on,
+        position_sizing_apply_mode_off=position_sizing_apply_mode_off,
+        position_sizing_apply_mode_on=position_sizing_apply_mode_on,
+        rebalance_scheduler_mode_off=rebalance_scheduler_mode_off,
+        rebalance_scheduler_mode_on=rebalance_scheduler_mode_on,
+        rebalance_scheduler_apply_mode_off=rebalance_scheduler_apply_mode_off,
+        rebalance_scheduler_apply_mode_on=rebalance_scheduler_apply_mode_on,
     )
     window_end = str(args.window_end).strip()
     hz = int(args.eval_horizon_trading_days)
     overwrite = bool(args.overwrite_plans)
+    skip_plan_generation = bool(args.skip_plan_generation)
+    if skip_plan_generation and overwrite:
+        raise RuntimeError("skip_plan_generation_conflicts_with_overwrite_plans")
     max_frac = float(args.max_trade_fraction_per_day or 0.0)
 
     snapshot_root = Path(str(args.snapshot_root))
+    account_snapshot_root = args.account_snapshot_root
     plan_root_off = Path(str(args.plan_root_off))
     plan_root_on = Path(str(args.plan_root_on))
     root_validation = _validate_phase0_compare_plan_roots(
@@ -291,22 +669,93 @@ def generate_phase0_offline_compare_report(
     cfg = _build_trading_plan_generation_config_with_overrides(
         local_market_data_max_behind_symbols=10
     )
+    side_cfg_off = _resolve_side_config(
+        side="off",
+        position_sizing_mode=args.position_sizing_mode_off,
+        position_sizing_apply_mode=args.position_sizing_apply_mode_off,
+        rebalance_scheduler_mode=args.rebalance_scheduler_mode_off,
+        rebalance_scheduler_apply_mode=args.rebalance_scheduler_apply_mode_off,
+    )
+    side_cfg_on = _resolve_side_config(
+        side="on",
+        position_sizing_mode=args.position_sizing_mode_on,
+        position_sizing_apply_mode=args.position_sizing_apply_mode_on,
+        rebalance_scheduler_mode=args.rebalance_scheduler_mode_on,
+        rebalance_scheduler_apply_mode=args.rebalance_scheduler_apply_mode_on,
+    )
+
+    def _plan_generation_cost_for_root(*, plan_root: Path, days_to_build: list[str]) -> dict[str, Any]:
+        snapshot_days = 0
+        existing = 0
+        to_build = 0
+        missing_snapshot = 0
+        for d in days_to_build:
+            snap = _snapshot_path_for(snapshot_root, day=str(d))
+            if not snap.exists():
+                missing_snapshot += 1
+                continue
+            snapshot_days += 1
+            plan_path = _plan_path_for(plan_root, day=str(d))
+            if plan_path.exists():
+                existing += 1
+                if overwrite:
+                    to_build += 1
+            else:
+                to_build += 1
+        return {
+            "plan_root": str(plan_root).replace("\\", "/"),
+            "snapshot_days": int(snapshot_days),
+            "existing_plan_files": int(existing),
+            "missing_snapshot_days": int(missing_snapshot),
+            "planned_build_count": int(to_build),
+            "overwrite_plans": bool(overwrite),
+        }
+
+    cost_off = _plan_generation_cost_for_root(plan_root=plan_root_off, days_to_build=list(window_days))
+    cost_on = _plan_generation_cost_for_root(plan_root=plan_root_on, days_to_build=list(window_days))
+    plan_generation_cost = {
+        "off": dict(cost_off),
+        "on": dict(cost_on),
+        "total_planned_build_count": int(cost_off["planned_build_count"]) + int(cost_on["planned_build_count"]),
+        "max_plan_build_count": int(args.max_plan_build_count or 40),
+        "allow_long_plan_rebuild": bool(args.allow_long_plan_rebuild),
+        "skip_plan_generation": bool(skip_plan_generation),
+        "guard_status": "not_checked",
+    }
+    if not skip_plan_generation:
+        max_build = int(plan_generation_cost["max_plan_build_count"])
+        total_build = int(plan_generation_cost["total_planned_build_count"])
+        if total_build > max_build and not bool(plan_generation_cost["allow_long_plan_rebuild"]):
+            plan_generation_cost["guard_status"] = "blocked"
+            raise RuntimeError(
+                "phase0_compare_plan_rebuild_too_heavy:"
+                f"planned_build_count={total_build}>max_plan_build_count={max_build}; "
+                "rerun without --overwrite-plans to reuse existing isolation plans, "
+                "pass --skip-plan-generation to evaluate existing plans, "
+                "or pass --allow-long-plan-rebuild after accepting the long I/O cost"
+            )
+        plan_generation_cost["guard_status"] = "passed"
+    else:
+        plan_generation_cost["guard_status"] = "skipped_plan_generation"
 
     def _gen_one_root(*, plan_root: Path, mode: str) -> None:
         plan_root.mkdir(parents=True, exist_ok=True)
-        ps_mode = "off" if str(mode) == "off" else "kelly_cap_only"
-        ps_apply = "shadow" if str(mode) == "off" else "enforce"
+        side_cfg = side_cfg_off if str(mode) == "off" else side_cfg_on
         cfg_for_mode = type(cfg)(
             **{
                 **cfg.__dict__,
-                "position_sizing_mode_requested_override": str(ps_mode),
-                "position_sizing_apply_mode_requested_override": str(ps_apply),
-                "rebalance_scheduler_mode_requested_override": "off"
-                if str(mode) == "off"
-                else "static_urgency_v1",
-                "rebalance_scheduler_apply_mode_requested_override": "shadow"
-                if str(mode) == "off"
-                else "enforce",
+                "position_sizing_mode_requested_override": str(
+                    side_cfg["position_sizing_mode_requested"]
+                ),
+                "position_sizing_apply_mode_requested_override": str(
+                    side_cfg["position_sizing_apply_mode_requested"]
+                ),
+                "rebalance_scheduler_mode_requested_override": str(
+                    side_cfg["rebalance_scheduler_mode_requested"]
+                ),
+                "rebalance_scheduler_apply_mode_requested_override": str(
+                    side_cfg["rebalance_scheduler_apply_mode_requested"]
+                ),
                 "rebalance_scheduler_max_trade_fraction_per_day_override": float(max_frac),
                 "exit_policy_apply_mode_requested_override": "off",
             }
@@ -338,15 +787,19 @@ def generate_phase0_offline_compare_report(
             generate_trading_plan_for_date(
                 as_of_date=str(d),
                 trader_types=None,
-                account_config={},
+                account_config=_try_build_compare_account_config(
+                    day=str(d),
+                    account_snapshot_root=account_snapshot_root,
+                ),
                 output_dir=str(out_dir).replace("\\", "/"),
                 plan_inputs=plan_inputs,
                 config=cfg_for_mode,
                 prefer_governed_output=False,
             )
 
-    _gen_one_root(plan_root=plan_root_off, mode="off")
-    _gen_one_root(plan_root=plan_root_on, mode="on")
+    if not skip_plan_generation:
+        _gen_one_root(plan_root=plan_root_off, mode="off")
+        _gen_one_root(plan_root=plan_root_on, mode="on")
 
     # Run offline-eval on both plan roots (write=False to avoid overwriting global SSOT last).
     rep_off = generate_trading_plan_offline_evaluation_report(
@@ -374,18 +827,37 @@ def generate_phase0_offline_compare_report(
         plan_off_path=_plan_path_for(plan_root_off, day=str(window_end)),
         plan_on_path=_plan_path_for(plan_root_on, day=str(window_end)),
     )
+    compare_quality = _assess_phase0_compare_quality(
+        metrics_off=m_off,
+        metrics_on=m_on,
+        effects=effects,
+        requested_rebalance_mode_on=side_cfg_on["rebalance_scheduler_mode_requested"],
+    )
 
     delta_total = _delta(m_off.get("total_return"), m_on.get("total_return"))
     delta_dd = _delta(m_off.get("max_drawdown"), m_on.get("max_drawdown"))
     delta_trades = _delta(m_off.get("trade_count"), m_on.get("trade_count"))
+    delta_turnover = _delta(m_off.get("turnover"), m_on.get("turnover"))
+    delta_fees = _delta(m_off.get("fees_total"), m_on.get("fees_total"))
+    delta_slippage = _delta(m_off.get("slippage_cost_abs"), m_on.get("slippage_cost_abs"))
     window_td = int(len(window_days))
     reason_metrics = {
         "window_trading_days": window_td,
         "window_start": (str(window_days[0]) if window_days else None),
         "window_end": (str(window_days[-1]) if window_days else None),
+        "position_sizing_mode_off": side_cfg_off["position_sizing_mode_requested"],
+        "position_sizing_mode_on": side_cfg_on["position_sizing_mode_requested"],
+        "rebalance_scheduler_mode_off": side_cfg_off["rebalance_scheduler_mode_requested"],
+        "rebalance_scheduler_mode_on": side_cfg_on["rebalance_scheduler_mode_requested"],
         "delta_total_return": delta_total,
         "delta_max_drawdown": delta_dd,
         "delta_trade_count": delta_trades,
+        "delta_turnover": delta_turnover,
+        "delta_fees_total": delta_fees,
+        "delta_slippage_cost_abs": delta_slippage,
+        "scheduler_ab_metrics_valid": bool(compare_quality.get("metrics_valid")),
+        "scheduler_ab_useful": bool(compare_quality.get("scheduler_ab_useful")),
+        "scheduler_ab_recommendation": compare_quality.get("recommendation"),
     }
     reason = (
         f"window={reason_metrics['window_start']}→{reason_metrics['window_end']}({window_td} trading_days); "
@@ -403,10 +875,23 @@ def generate_phase0_offline_compare_report(
             "window_end": str(window_end),
             "eval_horizon_trading_days": int(hz),
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
+            "account_snapshot_root": (
+                str(Path(str(account_snapshot_root))).replace("\\", "/")
+                if str(account_snapshot_root or "").strip()
+                else None
+            ),
             "plan_root_off": str(plan_root_off).replace("\\", "/"),
             "plan_root_on": str(plan_root_on).replace("\\", "/"),
             "overwrite_plans": bool(overwrite),
+            "skip_plan_generation": bool(skip_plan_generation),
+            "max_plan_build_count": int(args.max_plan_build_count or 40),
+            "allow_long_plan_rebuild": bool(args.allow_long_plan_rebuild),
             "max_trade_fraction_per_day": float(max_frac),
+            "plan_generation_cost": dict(plan_generation_cost),
+            "side_configs": {
+                "off": dict(side_cfg_off),
+                "on": dict(side_cfg_on),
+            },
         },
         "metrics": {
             "off": dict(m_off),
@@ -417,6 +902,13 @@ def generate_phase0_offline_compare_report(
                 "sharpe_ratio": _delta(m_off.get("sharpe_ratio"), m_on.get("sharpe_ratio")),
                 "volatility": _delta(m_off.get("volatility"), m_on.get("volatility")),
                 "trade_count": delta_trades,
+                "trade_days": _delta(m_off.get("trade_days"), m_on.get("trade_days")),
+                "idle_days": _delta(m_off.get("idle_days"), m_on.get("idle_days")),
+                "turnover": delta_turnover,
+                "fees_total": delta_fees,
+                "slippage_cost_abs": delta_slippage,
+                "avg_cash_ratio": _delta(m_off.get("avg_cash_ratio"), m_on.get("avg_cash_ratio")),
+                "avg_invested_ratio": _delta(m_off.get("avg_invested_ratio"), m_on.get("avg_invested_ratio")),
                 "plan_coverage_ratio": _delta(m_off.get("plan_coverage_ratio"), m_on.get("plan_coverage_ratio")),
             },
         },
@@ -425,6 +917,8 @@ def generate_phase0_offline_compare_report(
             "window_start": (str(window_days[0]) if window_days else None),
             "window_end": (str(window_days[-1]) if window_days else None),
             "phase0_effects_on_window_end_plan": dict(effects),
+            "compare_quality": dict(compare_quality),
+            "plan_generation_cost": dict(plan_generation_cost),
         },
         "notes": [
             "本报告为 facts-only 离线对照：不触发下单、不改写生产配置。",
@@ -449,10 +943,22 @@ def main() -> int:
         window_end=str(args.window_end),
         eval_horizon_trading_days=int(args.eval_horizon_trading_days),
         snapshot_root=str(args.snapshot_root),
+        account_snapshot_root=args.account_snapshot_root,
         plan_root_off=str(args.plan_root_off),
         plan_root_on=str(args.plan_root_on),
         overwrite_plans=bool(args.overwrite_plans),
+        skip_plan_generation=bool(args.skip_plan_generation),
+        max_plan_build_count=int(args.max_plan_build_count),
+        allow_long_plan_rebuild=bool(args.allow_long_plan_rebuild),
         max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+        position_sizing_mode_off=args.position_sizing_mode_off,
+        position_sizing_mode_on=args.position_sizing_mode_on,
+        position_sizing_apply_mode_off=args.position_sizing_apply_mode_off,
+        position_sizing_apply_mode_on=args.position_sizing_apply_mode_on,
+        rebalance_scheduler_mode_off=args.rebalance_scheduler_mode_off,
+        rebalance_scheduler_mode_on=args.rebalance_scheduler_mode_on,
+        rebalance_scheduler_apply_mode_off=args.rebalance_scheduler_apply_mode_off,
+        rebalance_scheduler_apply_mode_on=args.rebalance_scheduler_apply_mode_on,
         print_json=True,
     )
     return 0

@@ -455,29 +455,59 @@ def _resolve_accounting_dir(*, account_snapshot_root: Path | None = None) -> Pat
     return RUNTIME_DIR / "accounting"
 
 
+def _resolve_account_snapshot_history_dir(*, account_snapshot_root: Path | None = None) -> Path:
+    if isinstance(account_snapshot_root, Path):
+        root = Path(account_snapshot_root)
+        if root.name == "account_snapshot_history":
+            return root
+        if root.name == "accounting":
+            return root / "account_snapshot_history"
+        candidate = root / "account_snapshot_history"
+        return candidate if candidate.exists() else root
+    return RUNTIME_DIR / "accounting" / "account_snapshot_history"
+
+
+def _to_float(value: Any, default: float = 0.0) -> float:
+    try:
+        if value is None or value == "":
+            return float(default)
+        return float(value)
+    except Exception:
+        return float(default)
+
+
+def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
+    cash = float(_to_float(snapshot.get("cash"), 0.0))
+    total_value = float(_to_float(snapshot.get("current_portfolio_value"), 0.0))
+    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    has_position = False
+    for row in positions.values():
+        if isinstance(row, dict):
+            qty = max(
+                _to_float(row.get("shares"), 0.0),
+                _to_float(row.get("shares_total"), 0.0),
+            )
+        else:
+            qty = _to_float(row, 0.0)
+        if qty > 0.0:
+            has_position = True
+            break
+    return bool(cash > 0.0 or total_value > 0.0 or has_position)
+
+
 def _build_historical_account_config_for_replay_day(
     *,
     as_of_date: str,
     account_snapshot_root: Path | None = None,
 ) -> dict[str, Any] | None:
     accounting_dir = _resolve_accounting_dir(account_snapshot_root=account_snapshot_root)
-    snapshot_history_dir = (
-        Path(account_snapshot_root)
-        if isinstance(account_snapshot_root, Path)
-        else accounting_dir / "account_snapshot_history"
-    )
+    snapshot_history_dir = _resolve_account_snapshot_history_dir(account_snapshot_root=account_snapshot_root)
     snapshot_path = snapshot_history_dir / f"{as_of_date}_account_snapshot.json"
     snapshot = _read_json_dict(snapshot_path)
     if str(snapshot.get("status") or "").strip().lower() != "ok":
         return None
-
-    def _to_float(value: Any, default: float = 0.0) -> float:
-        try:
-            if value is None or value == "":
-                return float(default)
-            return float(value)
-        except Exception:
-            return float(default)
+    if not _snapshot_has_effective_account_context(snapshot):
+        return None
 
     positions_raw = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
     positions: dict[str, Any] = {}
@@ -670,6 +700,22 @@ def _rebuild_all_plans_with_current_incumbents(
             )
             if not isinstance(account_config, dict):
                 days_with_missing_account_snapshot += 1
+                for trader_type in trader_types:
+                    missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
+                runtime_state["phase"] = "rebuild_all_with_current_incumbents"
+                runtime_state["progress"] = {
+                    "completed_days": int(index),
+                    "total_days": total_days,
+                    "current_day": str(trading_day),
+                    "generated_days": int(generated_days),
+                    "skipped_complete_days": int(skipped_complete_days),
+                    "days_with_missing_snapshot": int(days_with_missing_snapshot),
+                    "days_with_missing_account_snapshot": int(days_with_missing_account_snapshot),
+                    "errors": int(errors),
+                    "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
+                }
+                _write_runtime_state(runtime_state)
+                continue
             generate_trading_plan_for_date(
                 as_of_date=day.isoformat(),
                 trader_types=list(trader_types),

@@ -151,7 +151,7 @@ def test_reentry_governance_enters_l2_when_market_account_and_sector_are_stronge
             "risk_level": "low",
             "environment": "neutral",
             "trend_direction": "upward",
-            "confidence": 0.5,
+            "confidence": 0.8,
             "trend_strength": 0.12,
         },
         account_config={"risk_inputs": {"current_portfolio_value": 80.0}},

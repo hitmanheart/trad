@@ -12,6 +12,9 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+from pathlib import Path
+
 
 class _DummyCfg:
     def __init__(self, *, max_position_size: float = 0.1, target_gross_exposure: float = 1.0) -> None:
@@ -817,7 +820,7 @@ def test_trading_plan_contract_flags_incomplete_seat_ownership_fields() -> None:
 
 
 
-def test_rebalance_scheduler_dispatcher_learned_mode_fails_closed_without_fields() -> None:
+def test_rebalance_scheduler_dispatcher_retired_learned_mode_is_unsupported() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         apply_rebalance_scheduler,
     )
@@ -835,90 +838,9 @@ def test_rebalance_scheduler_dispatcher_learned_mode_fails_closed_without_fields
     )
     assert out == signals
     assert diag["status"] == "degraded"
-    assert diag["mode_effective"] == "static_urgency_v1"
+    assert diag["reason"] == "unsupported_mode:learned_urgency_v1"
+    assert diag["mode_effective"] == "off"
     assert diag["apply_mode_effective"] == "shadow"
-    assert "missing_local_intended_target_position_before_position_sizing" in diag["degradation_events"]
-    assert "missing_local_urgency_before_rebalance_scheduler" in diag["degradation_events"]
-
-
-def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_ready() -> None:
-    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
-        apply_rebalance_scheduler,
-    )
-
-    signals = {
-        "AAA": {
-            "target_position": 0.10,
-            "local_intended_target_position_before_position_sizing": 0.20,
-            "local_urgency_before_rebalance_scheduler": 0.8,
-            "local_action_intent_before_h3_team_gate_orders": "buy",
-            "policy_entry_score": 0.1,
-            "team_score": 1.0,
-            "learning_intent_successor_candidate_readonly_sample": {
-                "status": "readonly_candidate_sample_not_released",
-                "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
-                "release_allowed_now": False,
-                "candidate_sample_complete": True,
-                "candidate_outputs": {
-                    "local_intended_target_position_before_position_sizing": 0.20,
-                    "local_urgency_before_rebalance_scheduler": 0.8,
-                    "local_action_intent_before_h3_team_gate_orders": "buy",
-                },
-            },
-            "learning_intent_independent_producer_shadow_sample": {
-                "status": "independent_producer_shadow_sample_not_released",
-                "contract_id": "learning_intent_independent_producer_shadow_v1",
-                "release_allowed_now": False,
-                "used_for_behavior": False,
-                "candidate_sample_complete": True,
-                "candidate_outputs": {
-                    "local_intended_target_position_before_position_sizing": 0.16,
-                    "local_urgency_before_rebalance_scheduler": 0.64,
-                    "local_action_intent_before_h3_team_gate_orders": "increase",
-                },
-            },
-        },
-    }
-    out, diag = apply_rebalance_scheduler(
-        as_of_date="2026-03-02",
-        signals=signals,
-        current_position_by_symbol={"AAA": 0.00},
-        mode_requested="learned_urgency_v1",
-        apply_mode_requested="enforce",
-        max_trade_fraction_per_day=0.5,
-    )
-    assert diag["status"] == "success"
-    assert diag["mode_effective"] == "learned_urgency_v1"
-    assert diag["apply_mode_effective"] == "enforce"
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "local_intended_target_position_before_position_sizing"
-    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "local_urgency_before_rebalance_scheduler"
-    candidate_trace = diag["per_symbol"]["AAA"]["learning_intent_successor_candidate_readonly_trace"]
-    assert candidate_trace["status"] == "readable_not_released"
-    assert candidate_trace["consumer"] == "rebalance_scheduler"
-    assert candidate_trace["candidate_sample_complete"] is True
-    assert candidate_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.20
-    assert candidate_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.8
-    assert candidate_trace["used_for_behavior"] is False
-    shadow_trace = diag["per_symbol"]["AAA"]["learning_intent_independent_producer_shadow_trace"]
-    assert shadow_trace["status"] == "readable_shadow_not_released"
-    assert shadow_trace["consumer"] == "rebalance_scheduler"
-    assert shadow_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.16
-    assert shadow_trace["candidate_local_urgency_before_rebalance_scheduler"] == 0.64
-    assert shadow_trace["current_local_intended_target_position_before_position_sizing"] == 0.20
-    assert shadow_trace["current_local_urgency_before_rebalance_scheduler"] == 0.8
-    assert shadow_trace["used_for_behavior"] is False
-    assert shadow_trace["release_allowed_now"] is False
-    shadow_precheck = shadow_trace["behavior_release_precheck"]
-    assert shadow_precheck["status"] == "blocked_shadow_diff_detected"
-    assert shadow_precheck["behavior_source_switch_allowed_now"] is False
-    assert abs(shadow_precheck["target_position_delta_vs_current_local_intent"] + 0.04) < 1e-9
-    assert abs(shadow_precheck["urgency_delta_vs_current_local_intent"] + 0.16) < 1e-9
-    assert abs(shadow_precheck["target_position_delta_vs_current_formal_intent"] + 0.04) < 1e-9
-    assert abs(shadow_precheck["urgency_delta_vs_current_formal_intent"] + 0.16) < 1e-9
-    assert "training_label" in shadow_precheck["must_not_change"]
-    assert abs(diag["per_symbol"]["AAA"]["desired_delta_position"] - 0.10) < 1e-9
-    assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.20) < 1e-9
-    assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9
 
 
 def test_position_sizing_learning_intent_successor_enforce_uses_candidate_target_and_keeps_legacy_fields() -> None:
@@ -1108,6 +1030,212 @@ def test_position_sizing_learning_intent_successor_can_chain_bayes_kelly_overlay
     assert row["bayes_kelly_overlay"]["posterior_scale"] == 1.05
 
 
+def _write_index_daily(path: Path, closes: list[float], *, start_day: str = "2026-01-01") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["symbol,date,close,open,high,low,pre_close,change,pct_chg,volume,amount"]
+    cur = date.fromisoformat(start_day)
+    for i, close in enumerate(closes, start=1):
+        d = cur + timedelta(days=i - 1)
+        lines.append(f"399006.SZ,{d.isoformat()},{float(close):.4f},{float(close):.4f},{float(close):.4f},{float(close):.4f},{float(close):.4f},0,0,1,1")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_position_sizing_market_regime_overlay_caps_short_risk_to_20pct(tmp_path, monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
+
+    monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
+    # 10日跌超3%，最近3日不涨：触发短期风险 20%。
+    _write_index_daily(
+        tmp_path / "399006.SZ_daily.csv",
+        [100] * 60 + [100, 96, 95, 94, 94, 94, 94, 94, 94, 94],
+    )
+    signals = {
+        "AAA": {
+            "target_position": 0.30,
+            "learning_intent_independent_producer_shadow_sample": {
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.25,
+                    "local_urgency_before_rebalance_scheduler": 0.70,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        }
+    }
+
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-03-12",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="market_regime_position_overlay_v1",
+        apply_mode_requested="enforce",
+    )
+
+    assert diag["status"] == "success"
+    assert diag["mode_effective"] == "market_regime_position_overlay_v1"
+    assert diag["market_regime_position_overlay_v1"]["bucket"] == "short_risk"
+    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
+    row = diag["per_symbol"]["AAA"]
+    assert row["market_regime_position_cap"] == 0.20
+    assert "cap_by_market_regime_position_overlay_v1" in row["reasons"]
+    assert diag["bayes_kelly_overlay"]["research_compare_only"] is True
+
+
+def test_position_sizing_market_regime_overlay_caps_extreme_risk_to_15pct(tmp_path, monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
+
+    monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
+    closes = [100.0] * 35 + [90.0] * 20 + [84.0] * 10
+    _write_index_daily(tmp_path / "399006.SZ_daily.csv", closes)
+    signals = {
+        "AAA": {
+            "target_position": 0.30,
+            "learning_intent_independent_producer_shadow_sample": {
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.25,
+                    "local_urgency_before_rebalance_scheduler": 0.70,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        }
+    }
+
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-03-07",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="market_regime_position_overlay_v1",
+        apply_mode_requested="enforce",
+    )
+
+    assert diag["market_regime_position_overlay_v1"]["bucket"] == "extreme_risk"
+    assert abs(out["AAA"]["target_position"] - 0.15) < 1e-9
+
+
+def test_position_sizing_market_regime_overlay_normal_allows_30pct(tmp_path, monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
+
+    monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
+    _write_index_daily(tmp_path / "399006.SZ_daily.csv", [100 + i for i in range(70)])
+    signals = {
+        "AAA": {
+            "target_position": 0.20,
+            "learning_intent_independent_producer_shadow_sample": {
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.25,
+                    "local_urgency_before_rebalance_scheduler": 0.70,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        }
+    }
+
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-03-12",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="market_regime_position_overlay_v1",
+        apply_mode_requested="enforce",
+    )
+
+    assert diag["market_regime_position_overlay_v1"]["bucket"] == "normal"
+    assert abs(out["AAA"]["target_position"] - 0.25) < 1e-9
+    assert diag["per_symbol"]["AAA"]["market_regime_position_cap"] == 0.30
+    assert out["AAA"]["position_sizing_behavior_chain"] == (
+        "learning_intent_successor_v1_then_market_regime_position_overlay_v1"
+    )
+
+
+def test_position_sizing_market_regime_overlay_ssot_default_enforces_with_constructed_signals(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service import (
+        _try_build_trading_plan_generation_config_from_ssot,
+    )
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_position_sizing as m,
+    )
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_generate import (
+        _get_runtime_trading_plan_generation_config,
+    )
+
+    monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
+    _write_index_daily(tmp_path / "399006.SZ_daily.csv", [100 + i for i in range(70)])
+    cfg = _try_build_trading_plan_generation_config_from_ssot()
+    signals = {
+        "AAA": {
+            "target_position": 0.30,
+            "learning_intent_independent_producer_shadow_sample": {
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.30,
+                    "local_urgency_before_rebalance_scheduler": 0.70,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        }
+    }
+
+    mode_requested = _get_runtime_trading_plan_generation_config(
+        "position_sizing.mode_requested", "kelly_cap_only", cfg
+    )
+    apply_mode_requested = _get_runtime_trading_plan_generation_config(
+        "position_sizing.apply_mode_requested", "shadow", cfg
+    )
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-03-12",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=None,
+        mode_requested=str(mode_requested),
+        apply_mode_requested=str(apply_mode_requested),
+    )
+
+    assert mode_requested == "market_regime_position_overlay_v1"
+    assert apply_mode_requested == "enforce"
+    assert diag["status"] == "success"
+    assert diag["mode_effective"] == "market_regime_position_overlay_v1"
+    assert diag["apply_mode_effective"] == "enforce"
+    assert diag["constraints"]["max_position_size"] == 0.30
+    assert diag["market_regime_position_overlay_v1"]["bucket"] == "normal"
+    assert diag["per_symbol"]["AAA"]["market_regime_position_cap"] == 0.30
+    assert abs(out["AAA"]["target_position"] - 0.30) < 1e-9
+
+
+def test_position_sizing_market_regime_overlay_missing_index_degrades_shadow(tmp_path, monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
+
+    monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
+    signals = {"AAA": {"target_position": 0.30}}
+
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-01-21",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="market_regime_position_overlay_v1",
+        apply_mode_requested="enforce",
+    )
+
+    assert out == signals
+    assert diag["status"] == "degraded"
+    assert diag["apply_mode_effective"] == "shadow"
+    assert diag["reason"] == "market_regime_index_daily_missing_or_empty"
+
+
 def test_position_sizing_learning_intent_successor_guard_blocks_large_target_delta() -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
@@ -1201,13 +1329,14 @@ def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_ur
     assert "trader_local_action_intent" not in out["AAA"]
 
 
-def test_rebalance_scheduler_learning_intent_successor_respects_position_sizing_guard_block() -> None:
+def test_rebalance_scheduler_learning_intent_successor_uses_urgency_when_target_guard_blocked() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         apply_rebalance_scheduler,
     )
 
     signals = {
         "AAA": {
+            # PositionSizing has already kept the safe upstream target after target guard blocking.
             "target_position": 0.20,
             "local_intended_target_position_before_position_sizing": 0.20,
             "local_urgency_before_rebalance_scheduler": 0.8,
@@ -1236,10 +1365,15 @@ def test_rebalance_scheduler_learning_intent_successor_respects_position_sizing_
         max_trade_fraction_per_day=0.5,
     )
 
-    assert diag["status"] == "degraded"
-    assert diag["reason"] == "learning_intent_governed_apply_guard_blocked"
-    assert diag["apply_mode_effective"] == "shadow"
-    assert out == signals
+    assert diag["status"] == "success"
+    assert diag["reason"] == "ok_urgency_only_after_target_guard_blocked"
+    assert diag["apply_mode_effective"] == "enforce"
+    assert "learning_intent_target_guard_blocked_urgency_only" in diag["degradation_events"]
+    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
+    assert diag["per_symbol"]["AAA"]["final_target_position"] == 0.20
+    assert diag["per_symbol"]["AAA"]["learning_intent_successor_target_position"] == 0.31
+    assert abs(out["AAA"]["target_position"] - 0.09) < 1e-9
+    assert out["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
 
 
 def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None:
@@ -1410,7 +1544,7 @@ def test_rebalance_scheduler_not_team_plan_is_disabled() -> None:
     assert diag["reason"] == "not_team_plan_signals"
 
 
-def test_rebalance_scheduler_learned_mode_reduce_signal_without_local_intent_degrades() -> None:
+def test_rebalance_scheduler_successor_reduce_signal_without_local_intent_degrades() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         apply_rebalance_scheduler,
     )
@@ -1427,7 +1561,7 @@ def test_rebalance_scheduler_learned_mode_reduce_signal_without_local_intent_deg
         as_of_date="2026-03-02",
         signals=signals,
         current_position_by_symbol={"AAA": 0.10},
-        mode_requested="learned_urgency_v1",
+        mode_requested="learning_intent_successor_v1",
         apply_mode_requested="enforce",
         max_trade_fraction_per_day=0.5,
     )
@@ -1436,14 +1570,13 @@ def test_rebalance_scheduler_learned_mode_reduce_signal_without_local_intent_deg
     assert diag["status"] == "degraded"
     assert diag["mode_effective"] == "static_urgency_v1"
     assert diag["apply_mode_effective"] == "shadow"
-    assert "missing_local_urgency_before_rebalance_scheduler" in diag["degradation_events"]
-    assert "missing_local_intended_target_position_before_position_sizing" in diag["degradation_events"]
+    assert "missing_learning_intent_successor_urgency" in diag["degradation_events"]
     assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
     assert "legacy_trader_intended_target_position" not in diag["per_symbol"]["AAA"]
     assert diag["per_symbol"]["AAA"]["intended_delta_position"] is None
 
 
-def test_rebalance_scheduler_learned_mode_sell_to_zero_without_local_intent_degrades() -> None:
+def test_rebalance_scheduler_successor_sell_to_zero_without_local_intent_degrades() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         apply_rebalance_scheduler,
     )
@@ -1460,7 +1593,7 @@ def test_rebalance_scheduler_learned_mode_sell_to_zero_without_local_intent_degr
         as_of_date="2026-03-02",
         signals=signals,
         current_position_by_symbol={"AAA": 0.10},
-        mode_requested="learned_urgency_v1",
+        mode_requested="learning_intent_successor_v1",
         apply_mode_requested="enforce",
         max_trade_fraction_per_day=0.5,
     )
@@ -1469,8 +1602,7 @@ def test_rebalance_scheduler_learned_mode_sell_to_zero_without_local_intent_degr
     assert diag["status"] == "degraded"
     assert diag["mode_effective"] == "static_urgency_v1"
     assert diag["apply_mode_effective"] == "shadow"
-    assert "missing_local_urgency_before_rebalance_scheduler" in diag["degradation_events"]
-    assert "missing_local_intended_target_position_before_position_sizing" in diag["degradation_events"]
+    assert "missing_learning_intent_successor_urgency" in diag["degradation_events"]
     assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
     assert "legacy_trader_intended_target_position" not in diag["per_symbol"]["AAA"]
     assert diag["per_symbol"]["AAA"]["intended_delta_position"] is None

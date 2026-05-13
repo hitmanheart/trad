@@ -883,7 +883,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             task.metadata["workflow_id_source"] = "skipped_due_to_explicit_snapshot_paths"
 
         workflow_id = task.metadata.get("workflow_id") if not has_explicit_snapshot_paths else None
-        if not workflow_id:
+        if not has_explicit_snapshot_paths and not workflow_id:
             inferred = _infer_unique_workflow_id_for_as_of_date(
                 scheduler.completed_tasks,
                 as_of_date=str(as_of_date),
@@ -902,7 +902,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
 
         # Align as_of_date with upstream STOCK_SELECTION effective date (SSOT),
         # otherwise plan generation may see empty local market_data (intraday lag).
-        if workflow_id:
+        if not has_explicit_snapshot_paths and workflow_id:
             sel_meta = find_completed_task_metadata(
                 scheduler.completed_tasks,
                 workflow_id=str(workflow_id),
@@ -922,7 +922,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         # Try to extract stock selection snapshots/symbols as early as possible, so we can:
         # - align as_of_date to upstream effective date (SSOT);
         # - run local market data preflight before generating plans (fail-fast).
-        if workflow_id:
+        if not has_explicit_snapshot_paths and workflow_id:
             try:
                 (
                     selected_symbols,

@@ -221,6 +221,31 @@ def test_position_sizing_mode_compare_builds_account_config_from_isolated_snapsh
     assert (out.get("seat_ledger") or {}).get("summary") == {"seat_count": 1}
 
 
+def test_position_sizing_mode_compare_rejects_empty_isolated_account_snapshot(tmp_path) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    root = tmp_path / "sandbox" / "accounting" / "account_snapshot_history"
+    root.mkdir(parents=True)
+    svc._safe_write_json(  # noqa: SLF001
+        root / "2025-02-27_account_snapshot.json",
+        {
+            "as_of_date": "2025-02-27",
+            "timezone": "Asia/Shanghai",
+            "status": "ok",
+            "cash": 0.0,
+            "positions": {},
+            "current_portfolio_value": 0.0,
+        },
+    )
+
+    out = svc._try_build_compare_account_config(  # noqa: SLF001
+        day="2025-02-27",
+        account_snapshot_root=root.parent,
+    )
+
+    assert out == {}
+
+
 def test_position_sizing_mode_compare_fingerprint_marks_fair_replay_contract() -> None:
     from zservices.trading import position_sizing_mode_offline_compare_service as svc
 

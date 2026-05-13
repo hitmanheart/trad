@@ -196,6 +196,37 @@
   - 禁止把一次性研究目录、临时文档或手工通道包装成长期流程；若需要保留，只能先进入 `docs/tech_debt_governance.md` 的候选观察。
   - 禁止修改 `DESIGN.md` 或 `AGENTS.md` 来承载项目特定治理细节；除非用户另行逐条审核并明确同意。
 
+0.0F PositionSizing 正式单票仓位 overlay 口径（2026-05-12，强约束）
+
+- 当前正式语义
+  - `position_sizing` 是正式交易计划里的单票仓位管理层；它可以有多个模式，但不得新增第二套仓位主链。
+  - 当前正式默认模式为 `market_regime_position_overlay_v1`。
+  - 该模式先复用 `learning_intent_successor_v1` 的正式目标仓位接班语义，再按高置信指数价格给单票目标仓位设置上限。
+  - 人话：RL / 学习意图先说“想买到多少”，PositionSizing 再说“今天最多允许给这只票多少”。
+
+- 当前正式规则
+  - 数据源：`trad_data/unified/raw/index/daily/399006.SZ_daily.csv`（创业板指日线）。
+  - 计算口径：只使用 `as_of_date` 之前已经存在的交易日收盘价，禁止用回放窗口结束后的未来价格。
+  - 默认单票上限：`0.30`。
+  - 短期风险：`3` 个交易日收益 `<= 0` 且 `10` 个交易日收益 `<= -0.03`，单票上限 `0.20`。
+  - 极端风险：`30` 个交易日收益 `<= -0.10` 或 `60` 个交易日收益 `<= -0.15`，单票上限 `0.15`。
+  - 极端风险优先于短期风险。
+
+- 消费者边界
+  - 直接消费者：交易计划生成 `position_sizing` diagnostics 与后续订单构建。
+  - 下游仍可继续缩小仓位：TradingPolicy、RebalanceScheduler、risk hard limits、订单构建的一手/现金/风控约束。
+  - 下游不得把最终裁剪后的仓位回灌为 RL 原始意图；`local_intended_target_position_before_position_sizing` 仍代表 position_sizing 前的本地学习意图。
+  - 不接入低置信 MarketEnv 五轴标签，不改变 RL observation、reward、action_space、training label 或 serving 默认输入。
+
+- Bayes/Kelly 边界
+  - `bayes_kelly` 与 `bayes_kelly_sizing_overlay_v0` 保留为研究/对比链，不静默覆盖当前正式模式。
+  - 若未来申请替换当前正式模式，必须与 `market_regime_position_overlay_v1` 对比收益、最大回撤、闲置资金、换手、手续费/滑点，并保留回滚路径。
+  - 人话：当前 30/20/15 是正式上岗仓位规则；Bayes/Kelly 不是废弃，而是继续用成绩单竞争上岗。
+
+- 失败回退
+  - 指数文件缺失、字段缺失、历史不足或计算异常时，模式必须显式降级为 no-cap-change / shadow 语义，保留原目标仓位，并在 diagnostics 写明原因。
+  - 禁止静默切到 15% 或 20%，也禁止用低置信 MarketEnv 标签替代指数事实。
+
 0.1 `share/contracts` 当前正式治理口径（2026-04-10，强约束）
 
 - 当前正式语义
@@ -612,6 +643,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 边界：第 2 层当前只证明非 RL 层已接住“能看、能解释、能同方向辅助”的职责，不得直接改买卖主裁决。
     - `held_action_score` 的 replay 补样本只能走隔离账户快照：
       - 现有 `production_aligned_replay(rebuild_all_with_current_incumbents)` 只能读取 `runtime_data/accounting/account_snapshot_history` 中已有历史快照；如果该目录没有对应日期持仓，它不会凭空知道“那天手里拿着什么票”。
+      - 历史账户快照必须包含有效账户上下文：`cash/current_portfolio_value/positions` 至少一项为正。`status=ok` 但现金、总资产、持仓全为 0 的空快照只能视为缺失/无效上下文；回放和离线 compare 必须跳过该日或显式计入缺失，禁止继续生成 `rl_serving_no_actionable_signals` 伪空仓计划。
       - 现有 `paper_trading_last` 能从计划序列生成 `portfolio_history / trade_history`，但非 official plan root 只能做 evidence-only，禁止写官方账户账本。
       - 推荐新增或扩展一条隔离研究链：`replay plan root -> paper trading portfolio_history -> isolated account_snapshot_history -> replay rebuild with account_snapshot_root`；所有产物必须落在独立 trace 目录，不得覆盖 `runtime_data/accounting/*` 或 `reports/trader_plans/*`。
       - 边界：回放模拟历史持仓必须使用独立沙盒账户快照，禁止污染正式账户和正式交易历史。
@@ -741,13 +773,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
                 - `bayes_gate`：至少包含 `status / reason / selected_mode`，并在 `calibration / posterior` 子块内补 `status / reason / ready_for_governed_enforce`；若上游 SSOT 已有样本统计，还应尽量补 `n_samples_total / samples_by_horizon / skipped`
               - 验收：读板必须能区分策略未放行、校准样本不足、分数字段缺失、后验文件过期或不新鲜等降级原因。
           - `diagnostics.rebalance_scheduler`：分批执行器（今日推进多少/为何被约束卡住），必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, constraints, per_symbol}`。
-            - 模式（最小稳定集合）：`off | static_urgency_v1 | learned_urgency_v1`。
+            - 模式（最小稳定集合）：`off | static_urgency_v1 | learning_intent_successor_v1`；旧 `learned_urgency_v1` 已退役，不得作为正式或影子候选继续使用。
             - 当前正式语义（2026-05-02 收口）：学习层主读口为 `local_intended_target_position_before_position_sizing`（仓位器前的目标仓位）+ `local_urgency_before_rebalance_scheduler`（今天推进多快）+ `local_action_intent_before_h3_team_gate_orders`（H3/Team Gate 前局部动作意图）；旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback。上游仓位器/护栏先形成 `final_target_position`，执行层再派生 `desired_delta_position = final_target_position - current_position` 与 `scheduled_delta_today`；学习层 `intended_delta_position` 不得和执行层 `desired_delta_position` 混用。
             - 执行层职责边界（强约束）：Scheduler 只负责“把有效目标仓位拆成今天先做多少”，不得自行发明新的交易意图；若缺少学习层意图，可临时退化为基于 `final_target_position` 的静态调度，但必须显式写明 `target_position_source`。
+            - `learning_intent_successor_v1` 职责收口（2026-05-13）：RebalanceScheduler 只消费 successor 的 `local_urgency_before_rebalance_scheduler` 作为推进速度；目标仓位必须读取上游 PositionSizing 已输出的 `final_target_position/target_position`。若 PositionSizing 的 `learning_intent_governed_apply_guard` 阻断了 successor 目标仓位，RebalanceScheduler 不得继续使用被挡目标，但允许继续使用 successor urgency 推进上游安全目标，并在 diagnostics 写 `learning_intent_target_guard_blocked_urgency_only`。
             - 优先级（防误解）：`local_intended_target_position_before_position_sizing` 是交易员学习层的意图；`final_target_position` 是经过上游仓位器/护栏后的有效目标；`scheduled_target_today` 是执行层今天实际推进到的位置。三者不得混用为同一概念。
             - `per_symbol` 最小字段（字段语义一旦发布不得改写；只允许新增字段）：
               - `current_position`
-              - `local_intended_target_position_before_position_sizing`（可选；`learned_urgency_v1` 推荐必填；若缺失必须显式写 `target_position_source=upstream_final_target_position_fallback`）
+              - `local_intended_target_position_before_position_sizing`（可选；`learning_intent_successor_v1` 推荐必填；若缺失必须显式写 `target_position_source=upstream_final_target_position_fallback`）
               - `target_position_source`（例如 `local_intended_target_position_before_position_sizing` / `upstream_final_target_position_fallback`）
               - `final_target_position`
               - `desired_delta_position`（规范口径：`final_target_position - current_position`；执行层真正推进的目标差额）
@@ -757,7 +790,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
               - `scheduled_target_today`
               - `blocked_reasons`
               - `notes`
-            - 降级/待确认（强约束）：当 `mode_requested=learned_urgency_v1` 但输入证据不足、契约字段缺失、治理未放行时，必须 fail-closed 到 `shadow` 或回落 `static_urgency_v1`，并显式记录 `status/reason/degradation_events`；禁止 silent fallback。兼容期允许 `static_urgency_v1` 继续双写 legacy `desired_delta`，但新契约字段以 `desired_delta_position` 为准。
+            - 降级/待确认（强约束）：当 `mode_requested=learning_intent_successor_v1` 但 urgency 输入证据不足、契约字段缺失或治理未放行时，必须 fail-closed 到 `shadow` 或回落 `static_urgency_v1`，并显式记录 `status/reason/degradation_events`；禁止 silent fallback。若仅 successor 目标仓位被 `learning_intent_governed_apply_guard` 阻断，不得阻断本层 urgency-only 调度，但必须显式记录 `learning_intent_target_guard_blocked_urgency_only`。兼容期允许 `static_urgency_v1` 继续双写 legacy `desired_delta`，但新契约字段以 `desired_delta_position` 为准。
+            - 离线 A/B 验证（facts-only）：`phase0_offline_compare` 可显式固定两侧 `position_sizing.mode_requested=market_regime_position_overlay_v1`，只切换 `rebalance_scheduler.mode_requested=static_urgency_v1 / learning_intent_successor_v1`；该入口只写 compare 报告与隔离计划根，不得写 `reports/trader_plans` 或 `runtime_data/accounting`，也不得把 backfill 结果冒充 governed-safe。研究扩窗可显式传隔离 `account_snapshot_root`，但快照必须包含有效资金或持仓上下文；空账户快照不得生成伪空仓计划。
             - 护栏优先级（强约束）：ExitPolicy / `trading_policy_stop_loss` 对目标仓位拥有“只减不增”的最终裁决权；Scheduler 不得绕过护栏放大仓位。
           - `diagnostics.exit_policy`：卖出/减仓证据（Phase 1 先 diagnostics-only），必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, calibration_* , per_symbol}`。
         - `diagnostics.trading_policy`（schema_version=1，最小稳定口径建议）

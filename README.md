@@ -198,6 +198,8 @@
   - 2026-05-11 起，`idle_cash_deployment` 同时承担防满仓安全线：`min_cash_buffer_ratio` 给所有风险档保留最低现金，`max_gross_exposure_by_risk` 给 low/medium/high 设置总仓位上限，`max_daily_turnover_buy_cap_by_risk.high` 限制高风险日的扩仓速度；人话：牛市可以加仓，但不能因为连续买入把账户自然推到接近满仓；熊市或高风险状态下即使有信号，也只能慢慢买。
   - 2026-05-11 起，`reserve_release_extra_gross_exposure_by_risk` 允许在低风险且买入信号质量很高时释放一小段现金缓冲；默认只对 `low` 风险档开放 `5%` 额外总仓位，且要求至少 `3` 个买入候选、最高 `policy_entry_score >= 0.90`。人话：最后 10% 现金不是永远不动，但只有机会质量足够高时才动，而且不是直接满仓。
   - 2026-05-11 起，`exposure_entry_score_curve_by_risk` 对买入做“仓位越高、门槛越高”的阶梯控制；人话：不是 90% 以前都随便买，而是低仓位可正常部署，中高仓位必须由更高分信号推动，高风险市场更早收紧。
+  - 2026-05-12 起，PositionSizing 正式默认单票仓位模式切到 `market_regime_position_overlay_v1`，在复用 learning intent 正式目标仓位后，用创业板指 `399006.SZ` 的 3/10/30/60 交易日收益确定单票上限：默认 `30%`，`3日<=0 且 10日<=-3%` 时短期风险上限 `20%`，`30日<=-10% 或 60日<=-15%` 时极端风险上限 `15%`。人话：先让 RL/学习意图说想买多少，再用高置信指数价格决定这只票今天最多给多少仓位。
+  - Bayes/Kelly 当前保留为研究/对比链，不再静默接管正式仓位；后续若要替换 `market_regime_position_overlay_v1`，必须在收益、最大回撤、闲置资金、换手、手续费/滑点上对比胜出。人话：当前先用历史隔离回放里更稳、更可解释的 30/20/15 规则上岗，Bayes/Kelly 继续考试，考赢再上。
   - 换手率口径（统一）：单日换手率 = 当日成交额 / 组合净值；买入更严格、卖出稍宽松。
 - 数据更新（daily_workflow.data_collection）语义（发布级，确定性）
   - 交易日：默认只拉“今天”；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
@@ -327,7 +329,7 @@
   - `index_core_v2 / v3 / v4` 的 profile 定义仍保留给历史回放、对照验证和未来 challenger；但旧训练产物不再作为正式 active 入口。若要再试新候选，必须配合独立 pointer 路径（例如 `runtime_data/test/market_env_daily_facts_last__candidate.json`）与 `validation --pointer-path ... --no-write` 使用；禁止覆盖正式 `runtime_data/market_env_daily_facts_last.json`。
   - `index_core_v5_no_rsi_5d_change_shadow` 只允许作为 MarketEnv shadow-only 候选 profile，用于验证 `rsi_5d_change` 是否放大低置信 / 概率压平；它不得替换当前正式 active profile，不得写正式 registry/history/daily facts，也不得接 RL、交易、仓位或 Team Gate。
   - 当前训练链已经支持通过 `extra_metadata["model_feature_profile"]` 指定历史/候选 profile，并通过 `extra_metadata["market_env_daily_facts_pointer_path"]` 指定独立 pointer；禁止为 profile 对照再新造第二套训练脚本。人话：以后无论试 `V2 / V3 / V4 / 新候选`，都应复用正式训练入口，只换 profile 和 pointer。
-  - MarketEnv 低置信行为闸：`zservices/trading/market_env_behavior_gate.py` 是正式行为统一 no-op 护栏；当 `confidence < 0.35` 或概率 Top1-Top2 差距 `< 0.10` 时，MarketEnv 不得改变 TradingPolicy 风险档、生成限额 `cap_factor`、reentry 强弱恢复判断或 Team/default 权重 apply。人话：市场环境模型自己都不确定时，只能解释，不能替我们调仓。
+  - MarketEnv 低置信行为闸：`zservices/trading/market_env_behavior_gate.py` 是正式行为统一 no-op 护栏；当 `confidence < 0.65` 或概率 Top1-Top2 差距 `< 0.10` 时，MarketEnv 不得改变 TradingPolicy 风险档、生成限额 `cap_factor`、reentry 强弱恢复判断或 Team/default 权重 apply。新增交易行为消费者不得直接读取 MarketEnv 五轴改行为，必须先过该 gate；raw facts、概率分布和 daily facts 仍可只读展示/诊断/影子评估。人话：市场环境模型没有至少约六成半把握时，只能解释，不能替我们调仓。
   - 2026-05-12 起，`trading_plan_generation.market_env_weight_policy_mode` 默认从 `apply` 降级为 `shadow`；MarketEnv->trader 权重策略先只看会怎样改，不再默认改 Team/default 权重。若未来恢复 `apply`，必须先证明环境桶不是 `unknown`、样本够厚、低置信 no-op 护栏生效且多窗口收益/回撤/换手不劣。
   - `runtime_data/market_env_validation_last.json` 只允许读取 `market_env_daily_facts` 与本地指数日线，回答“语义一致率 / 转折点捕获率 / 未来 5/10/20 日收益回撤分层 / 多指数分歧率”，禁止反向改写训练或交易计划主链。
   - `market_env_validation` 的低置信度读法当前采用“组合证据”而不是只看单一比例：至少同时看 `low_confidence_rate_mean`（原始低置信度比例）、`low_confidence_harmful_rate_mean`（真正可疑的低置信度比例，人话：不在转折附近、还和长期 K 线代理不一致）、`low_confidence_turn_overlap_rate_mean`（低置信度里有多少发生在真实转折附近）。人话：以后不能只因为一个 challenger 更谨慎，就直接判它差。

@@ -934,11 +934,28 @@ def process_task_request_inbox(
                     "window_end": str(payload.get("window_end") or "").strip(),
                     "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
                     "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
+                    "account_snapshot_root": str(payload.get("account_snapshot_root") or "").strip(),
                     "plan_root_off": str(payload.get("plan_root_off") or "reports/phase0_compare/plans_off"),
                     "plan_root_on": str(payload.get("plan_root_on") or "reports/phase0_compare/plans_on"),
                     "overwrite_plans": bool(payload.get("overwrite_plans", False)),
+                    "skip_plan_generation": bool(payload.get("skip_plan_generation", False)),
+                    "max_plan_build_count": int(payload.get("max_plan_build_count", 40) or 40),
+                    "allow_long_plan_rebuild": bool(payload.get("allow_long_plan_rebuild", False)),
                     "max_trade_fraction_per_day": float(payload.get("max_trade_fraction_per_day", 0.5) or 0.5),
                 }
+                for key in (
+                    "position_sizing_mode_off",
+                    "position_sizing_mode_on",
+                    "position_sizing_apply_mode_off",
+                    "position_sizing_apply_mode_on",
+                    "rebalance_scheduler_mode_off",
+                    "rebalance_scheduler_mode_on",
+                    "rebalance_scheduler_apply_mode_off",
+                    "rebalance_scheduler_apply_mode_on",
+                ):
+                    value = payload.get(key)
+                    if value is not None and str(value).strip():
+                        md5[key] = str(value).strip()
                 if not md5["window_end"]:
                     raise RuntimeError("phase0_offline_compare_requires_window_end")
                 created_task_ids.append(

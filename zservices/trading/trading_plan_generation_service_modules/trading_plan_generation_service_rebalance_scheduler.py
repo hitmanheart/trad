@@ -3,13 +3,14 @@
 文件名：trading_plan_generation_service_rebalance_scheduler.py
 文件职责：
 - 负责 team/default signals 的分批执行调度。
-- 当前提供两种模式：`static_urgency_v1` 与 `learned_urgency_v1`。
+- 当前提供两种模式：`static_urgency_v1` 与 `learning_intent_successor_v1`。
 - 统一通过单一入口做模式分发，避免 order_builder 侧出现平行分支导致脑裂。
 
 设计约束（来自 DESIGN.md / PROJECT_CONTRACTS）：
 - 只做确定性、可回放的调度，并输出 facts-only diagnostics；
 - 执行层只负责“把有效目标仓位拆成今天先做多少”，不得发明新的交易意图；
-- 当 `learned_urgency_v1` 缺少学习层字段时，必须 fail-closed，显式降级到 `static_urgency_v1`。
+- `learning_intent_successor_v1` 在本层只消费 successor urgency；目标仓位必须来自上游
+  PositionSizing 的有效结果，避免执行层绕过仓位护栏。
 """
 
 from __future__ import annotations
@@ -489,92 +490,6 @@ def _apply_rebalance_scheduler_static_urgency_v1(
     return out_signals, diag
 
 
-def _apply_rebalance_scheduler_learned_urgency_v1(
-    *,
-    as_of_date: str,
-    signals: dict[str, dict[str, Any]],
-    current_position_by_symbol: dict[str, float],
-    mode_requested: str,
-    apply_mode_requested: str,
-    max_trade_fraction_per_day: float,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    mode_req = str(mode_requested or "off").strip().lower()
-    diag = _base_diag(
-        as_of_date=str(as_of_date),
-        signals=dict(signals or {}),
-        current_position_by_symbol=dict(current_position_by_symbol or {}),
-        mode_requested=str(mode_req),
-        apply_mode_requested=str(apply_mode_requested),
-        max_trade_fraction_per_day=float(max_trade_fraction_per_day),
-    )
-    apply_req = str(diag.get("apply_mode_requested") or "shadow")
-    max_frac = float((diag.get("constraints") or {}).get("max_trade_fraction_per_day") or 0.0)
-
-    if not signals:
-        diag["reason"] = "no_signals"
-        return {}, diag
-    if mode_req != "learned_urgency_v1":
-        diag["status"] = "degraded"
-        diag["reason"] = f"unsupported_mode:{mode_req}"
-        return dict(signals), diag
-    if max_frac <= 0.0:
-        diag["status"] = "degraded"
-        diag["reason"] = "max_trade_fraction_per_day_disabled"
-        diag["mode_effective"] = "learned_urgency_v1"
-        diag["apply_mode_effective"] = "shadow"
-        return dict(signals), diag
-
-    is_team = _is_team_plan_signals(signals)
-    diag["inputs"]["is_team_plan_signals"] = bool(is_team)
-    if not is_team:
-        diag["status"] = "disabled"
-        diag["reason"] = "not_team_plan_signals"
-        diag["mode_effective"] = "learned_urgency_v1"
-        diag["apply_mode_effective"] = "shadow"
-        return dict(signals), diag
-
-    missing_any = False
-
-    def _resolve_learned(**kw: Any) -> tuple[float, str, list[str]]:
-        nonlocal missing_any
-        sig = kw["sig"]
-        extra: list[str] = []
-        urgency_raw = _try_float(sig.get("local_urgency_before_rebalance_scheduler"))
-        intended_raw = _try_float(sig.get("local_intended_target_position_before_position_sizing"))
-        if intended_raw is None:
-            missing_any = True
-            extra.append("missing_local_intended_target_position_before_position_sizing")
-        if urgency_raw is None:
-            missing_any = True
-            extra.append("missing_local_urgency_before_rebalance_scheduler")
-            u2, src2 = _static_urgency_from_signal(sig, desired_delta=float(kw["final_target"]) - float(kw["current_pos"]))
-            return u2, src2, extra
-        return _clip01(float(urgency_raw)), "local_urgency_before_rebalance_scheduler", extra
-
-    out_signals, extra = _build_scheduled_output(
-        signals=dict(signals or {}),
-        current_position_by_symbol=dict(current_position_by_symbol or {}),
-        apply_req=str(apply_req),
-        max_frac=float(max_frac),
-        urgency_resolver=_resolve_learned,
-    )
-    diag["per_symbol"] = dict(extra.get("per_symbol") or {})
-    diag["degradation_events"] = list(extra.get("degradation_events") or [])
-
-    if missing_any:
-        diag["mode_effective"] = "static_urgency_v1"
-        diag["apply_mode_effective"] = "shadow"
-        diag["status"] = "degraded"
-        diag["reason"] = "fallback_to_static_urgency_v1_missing_learned_fields"
-        return dict(signals), diag
-
-    diag["mode_effective"] = "learned_urgency_v1"
-    diag["apply_mode_effective"] = str(apply_req)
-    diag["status"] = "success"
-    diag["reason"] = "ok"
-    return out_signals, diag
-
-
 def _apply_rebalance_scheduler_learning_intent_successor_v1(
     *,
     as_of_date: str,
@@ -627,11 +542,6 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
         sig = kw["sig"]
         if sig.get("learning_intent_governed_apply_allowed") is False:
             guard_blocked_any = True
-            u2, src2 = _static_urgency_from_signal(
-                sig,
-                desired_delta=float(kw["final_target"]) - float(kw["current_pos"]),
-            )
-            return u2, src2, ["learning_intent_governed_apply_guard_blocked"]
         outputs = _learning_intent_successor_outputs_from_signal(sig)
         urgency_raw = _try_float(outputs.get("local_urgency_before_rebalance_scheduler"))
         extra: list[str] = []
@@ -640,6 +550,8 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
             extra.append("missing_learning_intent_successor_urgency")
             u2, src2 = _static_urgency_from_signal(sig, desired_delta=float(kw["final_target"]) - float(kw["current_pos"]))
             return u2, src2, extra
+        if guard_blocked_any:
+            extra.append("learning_intent_target_guard_blocked_urgency_only")
         return _clip01(float(urgency_raw)), "learning_intent_successor_v1", extra
 
     out_signals, extra = _build_scheduled_output(
@@ -661,16 +573,6 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
         diag["apply_mode_effective"] = "shadow"
         diag["status"] = "degraded"
         diag["reason"] = "fallback_to_static_urgency_v1_missing_learning_intent_successor_fields"
-        return dict(signals), diag
-
-    if guard_blocked_any:
-        diag["mode_effective"] = "learning_intent_successor_v1"
-        diag["apply_mode_effective"] = "shadow"
-        diag["status"] = "degraded"
-        diag["reason"] = "learning_intent_governed_apply_guard_blocked"
-        diag["degradation_events"] = list(diag.get("degradation_events") or []) + [
-            "learning_intent_governed_apply_guard_blocked"
-        ]
         return dict(signals), diag
 
     if apply_req == "enforce":
@@ -696,7 +598,7 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
     diag["mode_effective"] = "learning_intent_successor_v1"
     diag["apply_mode_effective"] = str(apply_req)
     diag["status"] = "success"
-    diag["reason"] = "ok"
+    diag["reason"] = "ok_urgency_only_after_target_guard_blocked" if guard_blocked_any else "ok"
     return out_signals, diag
 
 
@@ -713,15 +615,6 @@ def apply_rebalance_scheduler(
     mode_req = str(mode_requested or "off").strip().lower()
     if mode_req == "learning_intent_successor_v1":
         return _apply_rebalance_scheduler_learning_intent_successor_v1(
-            as_of_date=str(as_of_date),
-            signals=dict(signals or {}),
-            current_position_by_symbol=dict(current_position_by_symbol or {}),
-            mode_requested=str(mode_req),
-            apply_mode_requested=str(apply_mode_requested),
-            max_trade_fraction_per_day=float(max_trade_fraction_per_day),
-        )
-    if mode_req == "learned_urgency_v1":
-        return _apply_rebalance_scheduler_learned_urgency_v1(
             as_of_date=str(as_of_date),
             signals=dict(signals or {}),
             current_position_by_symbol=dict(current_position_by_symbol or {}),
@@ -1123,7 +1016,6 @@ def build_learning_intent_independent_producer_shadow_sample(
 __all__ = [
     "apply_rebalance_scheduler",
     "_apply_rebalance_scheduler_static_urgency_v1",
-    "_apply_rebalance_scheduler_learned_urgency_v1",
     "_apply_rebalance_scheduler_learning_intent_successor_v1",
     "build_rebalance_scheduler_intent_adapter_candidate_contract",
     "build_rebalance_scheduler_intent_adapter_candidate_readonly_sample",

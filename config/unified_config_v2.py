@@ -166,6 +166,8 @@ class RiskManagementConfig:
     # - max_daily_drawdown: 日内最大回撤阈值（需要 intraday_peak_portfolio_value；缺失时不启用该硬线）
     # - max_daily_loss: 日内亏损阈值（权益口径，含浮盈浮亏）
     # - max_position_size: 单票最大目标仓位权重（0~1）
+    # - stop_loss_threshold: 单票止损阈值（亏损比例）
+    # - take_profit_threshold: 单票止盈阈值（盈利比例）
     max_peak_drawdown: float = 0.1
     max_daily_drawdown: float = 0.05
     max_daily_loss: float = 0.05
@@ -174,6 +176,8 @@ class RiskManagementConfig:
     # - 运行时应由 MarketEnv/offline-eval 的 cap_factor（仅影响 exposure）做收缩/扩张；
     # - drawdown 护栏不应随意缩放，避免在最需要刹车时失效。
     max_position_size: float = 0.4
+    stop_loss_threshold: float = 0.06
+    take_profit_threshold: float = 0.15
     max_consecutive_losses: int = 3
 
 
@@ -547,6 +551,8 @@ class UnifiedConfigManagerV2:
             max_daily_drawdown=float(rm_raw.get("max_daily_drawdown", 0.05)),
             max_daily_loss=float(rm_raw.get("max_daily_loss", 0.05)),
             max_position_size=float(rm_raw.get("max_position_size", 0.3)),
+            stop_loss_threshold=float(rm_raw.get("stop_loss_threshold", 0.06)),
+            take_profit_threshold=float(rm_raw.get("take_profit_threshold", 0.15)),
             max_consecutive_losses=int(rm_raw.get("max_consecutive_losses", 3)),
         )
 

@@ -298,12 +298,12 @@ def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior
     assert func("exit_policy.unknown", "fallback") == "fallback"
 
 
-def test_trading_plan_learning_intent_successor_is_default_governed_behavior_source() -> None:
+def test_trading_plan_market_regime_position_overlay_is_default_position_sizing_source() -> None:
     from config.unified_config_v2 import get_config_value
 
     assert (
         get_config_value("trading_plan_generation.position_sizing.mode_requested")
-        == "learning_intent_successor_v1"
+        == "market_regime_position_overlay_v1"
     )
     assert get_config_value("trading_plan_generation.position_sizing.apply_mode_requested") == "enforce"
     assert (

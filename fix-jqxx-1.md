@@ -850,7 +850,7 @@
 | 训练 manifest 解释 | 初版完成 | 无 manifest 不训练独立模型，但可自动评估 | 后续 Phase 1 产物稳定后再补 |
 | 市场变化适应机制 | 已修订 | 周期评估 + 全局 baseline + 只读上下文对照 + 人工 no-write 触发 | 暂不周期自动训练，不用五轴直接分桶 |
 | MarketEnv 可信度边界 | 已补齐 | 五轴仅 diagnostic-only，Phase 1 不参与参数选择 | 后续只看是否能证明上下文优于不分桶 |
-| MarketEnv 低置信行为闸 | 已实施 | `confidence < 0.35` 或概率 Top1-Top2 差距 `< 0.10` 时，TradingPolicy / cap_factor / reentry / Team 权重 apply no-op | 后续看 no-write 对照收益 |
+| MarketEnv 低置信行为闸 | 已实施 | `confidence < 0.65` 或概率 Top1-Top2 差距 `< 0.10` 时，TradingPolicy / cap_factor / reentry / Team 权重 apply no-op；raw facts / daily facts 不受影响，仍可只读诊断和 shadow 对照 | 后续看 no-write 对照收益 |
 | Team 权重 MarketEnv apply | 已降级 | `config/config.json::trading_plan_generation.market_env_weight_policy_mode` 从 `apply` 改为 `shadow` | 等环境桶、样本、多窗口收益证明后再考虑恢复 |
 | 方案合理性自评 | 初版完成 | Phase 0～1 合理，Phase 3+ 暂缓 | 人工评审 |
 | 扩展 facts-only tuning | 未开始 | 不改生产、不写 paper_active | 待单独任务推进 |

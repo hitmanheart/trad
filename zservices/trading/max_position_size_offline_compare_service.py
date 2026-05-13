@@ -219,6 +219,31 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
     return candidate if candidate.exists() else root
 
 
+def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
+    try:
+        cash = float(snapshot.get("cash") or 0.0)
+    except Exception:
+        cash = 0.0
+    try:
+        total_value = float(snapshot.get("current_portfolio_value") or 0.0)
+    except Exception:
+        total_value = 0.0
+    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    has_position = False
+    for row in positions.values():
+        try:
+            if isinstance(row, dict):
+                qty = max(float(row.get("shares") or 0.0), float(row.get("shares_total") or 0.0))
+            else:
+                qty = float(row or 0.0)
+        except Exception:
+            qty = 0.0
+        if qty > 0.0:
+            has_position = True
+            break
+    return bool(cash > 0.0 or total_value > 0.0 or has_position)
+
+
 def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], source: str) -> dict[str, Any]:
     cash = float(snapshot.get("cash") or 0.0)
     total_value = float(snapshot.get("current_portfolio_value") or 0.0)
@@ -359,6 +384,8 @@ def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | 
         if not isinstance(snap, dict):
             return {}
         if str(snap.get("status") or "").lower() != "ok":
+            return {}
+        if not _snapshot_has_effective_account_context(snap):
             return {}
         return _build_compare_account_config_from_snapshot(
             snapshot=snap,
