@@ -1036,7 +1036,11 @@ def _write_index_daily(path: Path, closes: list[float], *, start_day: str = "202
     cur = date.fromisoformat(start_day)
     for i, close in enumerate(closes, start=1):
         d = cur + timedelta(days=i - 1)
-        lines.append(f"399006.SZ,{d.isoformat()},{float(close):.4f},{float(close):.4f},{float(close):.4f},{float(close):.4f},{float(close):.4f},0,0,1,1")
+        close_value = float(close) * 30.0
+        lines.append(
+            f"399006.SZ,{d.isoformat()},{close_value:.4f},{close_value:.4f},{close_value:.4f},"
+            f"{close_value:.4f},{close_value:.4f},0,0,1,1"
+        )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -1077,9 +1081,13 @@ def test_position_sizing_market_regime_overlay_caps_short_risk_to_20pct(tmp_path
     assert diag["status"] == "success"
     assert diag["mode_effective"] == "market_regime_position_overlay_v1"
     assert diag["market_regime_position_overlay_v1"]["bucket"] == "short_risk"
+    assert diag["market_regime_position_overlay_v1"]["market_index_risk_facts_schema_version"] == "market_index_risk_facts_v1"
+    assert diag["market_regime_position_overlay_v1"]["market_index_risk_facts_no_behavior_change"] is True
     assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
     row = diag["per_symbol"]["AAA"]
-    assert row["market_regime_position_cap"] == 0.20
+    assert row["market_regime_position_cap_4_state"] == 0.20
+    assert "market_regime_position_cap" not in row
+    assert "market_regime_position_bucket" not in row
     assert "cap_by_market_regime_position_overlay_v1" in row["reasons"]
     assert diag["bayes_kelly_overlay"]["research_compare_only"] is True
 
@@ -1119,12 +1127,15 @@ def test_position_sizing_market_regime_overlay_caps_extreme_risk_to_15pct(tmp_pa
     assert abs(out["AAA"]["target_position"] - 0.15) < 1e-9
 
 
-def test_position_sizing_market_regime_overlay_normal_allows_30pct(tmp_path, monkeypatch) -> None:
+def test_position_sizing_market_regime_overlay_formal_4state_strong_allows_30pct(tmp_path, monkeypatch) -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
 
     monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
-    _write_index_daily(tmp_path / "399006.SZ_daily.csv", [100 + i for i in range(70)])
+    closes = [100 + i for i in range(70)]
+    _write_index_daily(tmp_path / "399006.SZ_daily.csv", closes)
+    _write_index_daily(tmp_path / "000300.SH_daily.csv", closes)
+    _write_index_daily(tmp_path / "000001.SH_daily.csv", closes)
     signals = {
         "AAA": {
             "target_position": 0.20,
@@ -1149,11 +1160,77 @@ def test_position_sizing_market_regime_overlay_normal_allows_30pct(tmp_path, mon
         apply_mode_requested="enforce",
     )
 
-    assert diag["market_regime_position_overlay_v1"]["bucket"] == "normal"
+    assert diag["market_regime_position_overlay_v1"]["bucket"] == "strong"
+    assert diag["position_cap_4_state_read"]["bucket_4_state"] == "strong"
+    assert diag["position_cap_4_state_read"]["used_for_behavior"] is True
+    assert diag["position_cap_4_state_read"]["cap_if_promoted"] == 0.30
     assert abs(out["AAA"]["target_position"] - 0.25) < 1e-9
-    assert diag["per_symbol"]["AAA"]["market_regime_position_cap"] == 0.30
+    assert "market_regime_position_bucket" not in diag["per_symbol"]["AAA"]
+    assert "market_regime_position_cap" not in diag["per_symbol"]["AAA"]
+    assert diag["per_symbol"]["AAA"]["market_regime_position_bucket_4_state"] == "strong"
+    assert diag["per_symbol"]["AAA"]["market_regime_position_cap_4_state"] == 0.30
+    assert diag["per_symbol"]["AAA"]["market_regime_position_cap_4_state_used_for_behavior"] is True
+    assert out["AAA"]["market_regime_position_bucket_4_state"] == "strong"
+    assert out["AAA"]["market_regime_position_cap_4_state"] == 0.30
+    assert out["AAA"]["market_regime_position_cap_4_state_used_for_behavior"] is True
     assert out["AAA"]["position_sizing_behavior_chain"] == (
         "learning_intent_successor_v1_then_market_regime_position_overlay_v1"
+    )
+
+
+def test_position_sizing_market_regime_overlay_4state_candidate_preserves_compat_normal_floor(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
+
+    monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
+    compat_normal = [100.0] * 60 + [100.0, 99.5, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0, 99.0]
+    broad_weak = [100.0] * 60 + [100.0, 96.0, 95.0, 94.0, 94.0, 94.0, 94.0, 94.0, 94.0, 94.0]
+    _write_index_daily(tmp_path / "399006.SZ_daily.csv", compat_normal)
+    _write_index_daily(tmp_path / "000300.SH_daily.csv", broad_weak)
+    _write_index_daily(tmp_path / "000001.SH_daily.csv", broad_weak)
+    signals = {
+        "AAA": {
+            "target_position": 0.20,
+            "learning_intent_independent_producer_shadow_sample": {
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.25,
+                    "local_urgency_before_rebalance_scheduler": 0.70,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        }
+    }
+
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-03-12",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="market_regime_position_overlay_4state_candidate_v1",
+        apply_mode_requested="enforce",
+    )
+
+    assert diag["mode_effective"] == "market_regime_position_overlay_4state_candidate_v1"
+    assert diag["market_regime_position_overlay_v1"]["bucket"] == "normal"
+    assert diag["position_cap_4_state_read"]["bucket_4_state"] == "normal"
+    assert diag["position_cap_4_state_read"]["used_for_behavior"] is True
+    assert diag["position_cap_4_state_read"]["cap_if_promoted"] == 0.30
+    assert diag["position_cap_4_state_candidate"]["used_for_behavior"] is True
+    assert diag["position_cap_4_state_candidate"]["cap_if_promoted"] == 0.30
+    assert abs(out["AAA"]["target_position"] - 0.25) < 1e-9
+    row = diag["per_symbol"]["AAA"]
+    assert "market_regime_position_bucket" not in row
+    assert "market_regime_position_cap" not in row
+    assert row["market_regime_position_bucket_4_state"] == "normal"
+    assert row["market_regime_position_cap_4_state"] == 0.30
+    assert row["market_regime_position_cap_4_state_used_for_behavior"] is True
+    assert "cap_by_market_regime_position_overlay_4state_candidate_v1" not in row["reasons"]
+    assert out["AAA"]["position_sizing_behavior_chain"] == (
+        "learning_intent_successor_v1_then_market_regime_position_overlay_4state_candidate_v1"
     )
 
 
@@ -1210,7 +1287,8 @@ def test_position_sizing_market_regime_overlay_ssot_default_enforces_with_constr
     assert diag["apply_mode_effective"] == "enforce"
     assert diag["constraints"]["max_position_size"] == 0.30
     assert diag["market_regime_position_overlay_v1"]["bucket"] == "normal"
-    assert diag["per_symbol"]["AAA"]["market_regime_position_cap"] == 0.30
+    assert diag["per_symbol"]["AAA"]["market_regime_position_cap_4_state"] == 0.30
+    assert "market_regime_position_cap" not in diag["per_symbol"]["AAA"]
     assert abs(out["AAA"]["target_position"] - 0.30) < 1e-9
 
 

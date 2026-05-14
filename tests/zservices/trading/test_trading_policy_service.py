@@ -127,7 +127,7 @@ def test_policy_entry_threshold_prefers_policy_entry_score_contract() -> None:
     )
 
     assert diag.get('status') == 'success'
-    assert float(((diag.get('thresholds') or {}).get('entry_threshold_effective') or 0.0)) == 0.07
+    assert float((diag.get('thresholds') or {}).get('entry_threshold_effective') or 0.0) == 0.07
 
     assert float(adjusted.get('AAA', {}).get('target_position') or 0.0) > 0.0
     assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) == 0.0
@@ -373,3 +373,137 @@ def test_policy_below_65_confidence_market_env_falls_back_to_medium_risk() -> No
     assert params.target_cash_ratio == 0.20
     gate = diag.get('market_env_behavior_gate') or {}
     assert gate.get('allowed') is False
+
+
+def test_policy_prefers_market_regime_4state_over_low_confidence_market_env() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 0.30,
+                'max_daily_turnover_sell': 0.40,
+                'entry_delta_score': 0.03,
+            },
+            'medium': {
+                'target_cash_ratio': 0.20,
+                'max_daily_turnover_buy': 0.15,
+                'max_daily_turnover_sell': 0.20,
+                'entry_delta_score': 0.07,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    params, diag, _cfg = derive_policy_params(
+        market_env_evidence={
+            'status': 'success',
+            'risk_level': 'high',
+            'confidence': 0.30,
+            'probability_distribution': {
+                'low_volatility': 0.30,
+                'trend_up': 0.28,
+                'neutral': 0.20,
+                'trend_down': 0.12,
+                'high_volatility': 0.10,
+            },
+        },
+        market_regime_evidence={
+            'position_cap_4_state_read': {
+                'bucket_4_state': 'strong',
+                'risk_floor_state': 'normal',
+                'cap_if_promoted': 0.30,
+                'reason': 'compat_normal_split_to_multi_index_strong',
+                'used_for_behavior': True,
+                'source': 'market_index_risk_facts.multi_index_read',
+            }
+        },
+        policy_config_override=policy_override,
+    )
+
+    assert params.risk_level == 'low'
+    assert params.target_cash_ratio == 0.10
+    assert diag.get('risk_level_source') == 'market_regime_4state'
+    regime = diag.get('market_regime_position') or {}
+    assert regime.get('bucket_4_state') == 'strong'
+
+
+def test_policy_keeps_behavior_gate_fallback_when_market_regime_4state_missing() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'medium': {
+                'target_cash_ratio': 0.20,
+                'max_daily_turnover_buy': 0.30,
+                'max_daily_turnover_sell': 0.40,
+                'entry_delta_score': 0.05,
+            },
+            'high': {
+                'target_cash_ratio': 0.80,
+                'max_daily_turnover_buy': 0.05,
+                'max_daily_turnover_sell': 0.90,
+                'entry_delta_score': 0.50,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    params, diag, _cfg = derive_policy_params(
+        market_env_evidence={
+            'status': 'success',
+            'risk_level': 'high',
+            'confidence': 0.60,
+            'probability_distribution': {
+                'high_volatility': 0.60,
+                'low_volatility': 0.10,
+                'trend_up': 0.10,
+                'trend_down': 0.10,
+                'neutral': 0.10,
+            },
+        },
+        market_regime_evidence={},
+        policy_config_override=policy_override,
+    )
+
+    assert params.risk_level == 'medium'
+    assert diag.get('risk_level_source') == 'market_env_behavior_gate_fallback'
+
+
+def test_policy_keeps_conservative_default_when_market_regime_and_behavior_gate_missing() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'medium': {
+                'target_cash_ratio': 0.20,
+                'max_daily_turnover_buy': 0.15,
+                'max_daily_turnover_sell': 0.20,
+                'entry_delta_score': 0.07,
+            },
+            'high': {
+                'target_cash_ratio': 0.80,
+                'max_daily_turnover_buy': 0.05,
+                'max_daily_turnover_sell': 0.90,
+                'entry_delta_score': 0.50,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    params, diag, _cfg = derive_policy_params(
+        market_env_evidence={
+            'status': 'success',
+            'risk_level': 'high',
+            'confidence': 0.90,
+            'environment': 'trend_up',
+            'trend_direction': 'upward',
+            'volatility_state': 'low',
+        },
+        market_regime_evidence={},
+        policy_config_override=policy_override,
+    )
+
+    assert params.risk_level == 'medium'
+    assert diag.get('risk_level_source') == 'market_regime_missing_conservative_default'

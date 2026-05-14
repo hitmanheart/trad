@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import math
 import pickle
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,11 +19,10 @@ from typing import Any
 import numpy as np
 
 from share.contracts.model_version_contracts import STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
-from zservices.training.style_fit_shadow_training_service import _build_style_fit_feature_row
+from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 from zservices.trading.trader_universe_policy import _role_contract_fields_for_trader
-from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-
+from zservices.training.style_fit_shadow_training_service import _build_style_fit_feature_row
 
 SCHEMA_VERSION = "style_fit_shadow_score_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -64,6 +64,53 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _load_structure_intent_candidate_map(input_root: Path) -> dict[str, dict[str, Any]]:
+    payload = _try_read_json(input_root / "tmp" / "structure_intent_report_last.json")
+    if not isinstance(payload, dict) or not payload:
+        return {}
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    windows = results.get("windows") if isinstance(results.get("windows"), list) else []
+    latest_window = windows[-1] if windows else {}
+    if not isinstance(latest_window, dict):
+        return {}
+    symbol_readout_map = (
+        latest_window.get("symbol_readout_map")
+        if isinstance(latest_window.get("symbol_readout_map"), dict)
+        else {}
+    )
+    rows: list[dict[str, Any]] = []
+    if symbol_readout_map:
+        rows = [dict(row, symbol=symbol) for symbol, row in symbol_readout_map.items() if isinstance(row, dict)]
+    else:
+        sample_rows = latest_window.get("sample_rows_preview")
+        rows = list(sample_rows) if isinstance(sample_rows, list) else []
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("symbol") or "").strip()
+        if not symbol:
+            continue
+        structure_scores = row.get("structure_scores") if isinstance(row.get("structure_scores"), dict) else {}
+        out[symbol] = {
+            "structure_intent_label": str(row.get("structure_label") or ""),
+            "structure_intent_risk_flags": list(row.get("risk_flags") or []),
+            "structure_intent_context_tags": list(row.get("context_tags") or []),
+            "structure_intent_label_confidence": row.get("label_confidence"),
+            "structure_intent_score_confidence": row.get("score_confidence"),
+            "structure_intent_pullback_quality": structure_scores.get("pullback_quality"),
+            "structure_intent_startup_strength": structure_scores.get("startup_strength"),
+            "structure_intent_distribution_risk_score": structure_scores.get("distribution_risk_score"),
+            "structure_intent_breakdown_risk_score": structure_scores.get("breakdown_risk_score"),
+            "structure_intent_rule_support_count": row.get("rule_support_count"),
+            "structure_intent_rule_conflict_count": row.get("rule_conflict_count"),
+            "structure_intent_source_trade_date": str(row.get("trade_date") or latest_window.get("window_trade_date") or ""),
+            "structure_intent_research_only": True,
+            "structure_intent_formal_use_allowed": False,
+        }
+    return out
+
+
 def _prune_history(history_dir: Path, keep: int) -> None:
     rows = sorted(history_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     for path in rows[int(max(0, keep)) :]:
@@ -81,6 +128,33 @@ def _bucket_from_score(score: float | None) -> str:
     if score >= 0.45:
         return "neutral"
     return "mismatch"
+
+
+def _structure_candidate_readout(
+    *,
+    style_fit_bucket: str,
+    structure_intent_row: dict[str, Any],
+) -> tuple[str, list[str]]:
+    if not structure_intent_row:
+        return "insufficient_structure_evidence", ["structure_candidate_readout_insufficient_structure_evidence"]
+    try:
+        pullback_quality = float(structure_intent_row.get("structure_intent_pullback_quality"))
+    except Exception:
+        pullback_quality = float("nan")
+    try:
+        distribution_risk = float(structure_intent_row.get("structure_intent_distribution_risk_score"))
+    except Exception:
+        distribution_risk = float("nan")
+    style_fit_is_good = str(style_fit_bucket or "") == "fit"
+    pullback_high = math.isfinite(pullback_quality) and pullback_quality >= 0.60
+    distribution_high = math.isfinite(distribution_risk) and distribution_risk >= 0.60
+    if style_fit_is_good and pullback_high and not distribution_high:
+        return "pullback_confirmed", ["structure_candidate_readout_pullback_confirmed"]
+    if style_fit_is_good and distribution_high:
+        return "distribution_risk_warning", ["structure_candidate_readout_distribution_risk_warning"]
+    if pullback_high or distribution_high:
+        return "mixed_structure", ["structure_candidate_readout_mixed_structure"]
+    return "insufficient_structure_evidence", ["structure_candidate_readout_insufficient_structure_evidence"]
 
 
 def _display_runtime_path(path: Path, *, input_root: Path) -> str:
@@ -194,7 +268,7 @@ def _normalise_supervised_prediction_with_calibration(
         quantiles = []
         raw_scores = []
     if len(quantiles) >= 2 and len(quantiles) == len(raw_scores):
-        pairs = sorted(zip(raw_scores, quantiles), key=lambda item: item[0])
+        pairs = sorted(zip(raw_scores, quantiles, strict=False), key=lambda item: item[0])
         raw_knots: list[float] = []
         quantile_knots: list[float] = []
         for raw_knot, quantile in pairs:
@@ -383,6 +457,7 @@ def _extract_trader_row(
     feature_scope_ref: str,
     as_of_date: str,
     shadow_models: dict[str, Any],
+    structure_intent_by_symbol: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     role_contract_version, role_identity, _divergence_seed_fields = _role_contract_fields_for_trader(trader_type)
     diagnostics = trader_payload.get("diagnostics") if isinstance(trader_payload.get("diagnostics"), dict) else {}
@@ -392,6 +467,12 @@ def _extract_trader_row(
     candidate_scores: list[float] = []
     calibration_mode_counts: dict[str, int] = {}
     bucket_counts = {"fit": 0, "neutral": 0, "mismatch": 0, "unknown": 0}
+    structure_candidate_readout_counts = {
+        "pullback_confirmed": 0,
+        "distribution_risk_warning": 0,
+        "mixed_structure": 0,
+        "insufficient_structure_evidence": 0,
+    }
     base_source_refs = _candidate_source_refs(
         snapshot_display_path=snapshot_display_path,
         trader_type=trader_type,
@@ -431,6 +512,38 @@ def _extract_trader_row(
         bucket_counts[bucket] += 1
         if score is not None:
             candidate_scores.append(score)
+        structure_intent_row = (
+            dict(structure_intent_by_symbol.get(symbol) or {})
+            if isinstance(structure_intent_by_symbol.get(symbol), dict)
+            else {}
+        )
+        reason_codes = [
+            "style_fit_supervised_inference" if score_source == "supervised_shadow_model" else "style_fit_supervised_missing",
+            f"top_candidate_rank_{idx}",
+            f"bucket_{bucket}",
+        ]
+        structure_candidate_readout, readout_reason_codes = _structure_candidate_readout(
+            style_fit_bucket=bucket,
+            structure_intent_row=structure_intent_row,
+        )
+        structure_candidate_readout_counts[structure_candidate_readout] = (
+            int(structure_candidate_readout_counts.get(structure_candidate_readout) or 0) + 1
+        )
+        reason_codes.extend(readout_reason_codes)
+        if structure_intent_row:
+            reason_codes.append("structure_intent_available")
+            pullback_quality = structure_intent_row.get("structure_intent_pullback_quality")
+            distribution_risk = structure_intent_row.get("structure_intent_distribution_risk_score")
+            try:
+                if pullback_quality is not None and float(pullback_quality) >= 0.60:
+                    reason_codes.append("structure_pullback_quality_high")
+            except Exception:
+                pass
+            try:
+                if distribution_risk is not None and float(distribution_risk) >= 0.60:
+                    reason_codes.append("structure_distribution_risk_high")
+            except Exception:
+                pass
         candidate_rows.append(
             {
                 "symbol": symbol,
@@ -444,13 +557,11 @@ def _extract_trader_row(
                 "style_fit_score_calibration_mode": calibration_mode,
                 "style_fit_model_path": model_path,
                 "style_fit_label_version": label_version,
-                "reason_codes": [
-                    "style_fit_supervised_inference" if score_source == "supervised_shadow_model" else "style_fit_supervised_missing",
-                    f"top_candidate_rank_{idx}",
-                    f"bucket_{bucket}",
-                ],
+                "structure_intent_candidate_readout": structure_candidate_readout,
+                "reason_codes": reason_codes,
                 "source_refs": dict(base_source_refs),
                 "formal_use_allowed": False,
+                **structure_intent_row,
             }
         )
 
@@ -475,6 +586,7 @@ def _extract_trader_row(
         "style_fit_score_0_1": mean_score,
         "style_fit_bucket": trader_bucket,
         "bucket_counts": bucket_counts,
+        "structure_candidate_readout_counts": structure_candidate_readout_counts,
         "style_fit_score_calibration_modes": calibration_mode_counts,
         "reason_codes": reason_codes,
         "source_refs": dict(base_source_refs),
@@ -495,11 +607,10 @@ def generate_style_fit_shadow_report(
 ) -> dict[str, Any]:
     snapshot_root = input_root / "stock_selection_history"
     snapshot_paths = _collect_snapshot_paths(snapshot_root, limit=scan_limit)
-    registry_path = input_root / "stock_selector_registry__global.json"
-    quality_path = input_root / "stock_selection_quality_last.json"
     registry_meta = _load_registry_metadata(input_root)
     quality_meta = _load_quality_metadata(input_root)
     shadow_models = _load_supervised_shadow_models(input_root=input_root, registry_meta=registry_meta)
+    structure_intent_by_symbol = _load_structure_intent_candidate_map(input_root)
 
     latest_snapshot = snapshot_paths[0] if snapshot_paths else None
     latest_display_path = _display_runtime_path(latest_snapshot, input_root=input_root) if latest_snapshot is not None else ""
@@ -530,6 +641,7 @@ def generate_style_fit_shadow_report(
             feature_scope_ref=feature_scope_ref,
             as_of_date=as_of_date,
             shadow_models=shadow_models,
+            structure_intent_by_symbol=structure_intent_by_symbol,
         )
         history_by_trader[trader_type] = {
             "sample_count": 0,
@@ -571,7 +683,7 @@ def generate_style_fit_shadow_report(
             if not hist.get("latest_snapshot_path"):
                 hist["latest_snapshot_path"] = snapshot_display
 
-    for trader_type, hist in history_by_trader.items():
+    for _trader_type, hist in history_by_trader.items():
         hist["style_fit_score_0_1_mean"] = _mean(list(hist.get("_score_rows") or []))
         hist.pop("_score_rows", None)
 

@@ -65,6 +65,17 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
         {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T12:21:00+00:00", "status": "ok"},
     )
     _write_json(
+        input_root / "tmp" / "structure_intent_manifest_last.json",
+        {
+            "generated_at": "2026-04-03T12:22:00+00:00",
+            "status": "ready",
+            "mode": "phase1b_scores",
+            "latest_trade_date": "2026-04-03",
+            "data_window_end": "2026-04-03",
+            "phase1c_allowed": True,
+        },
+    )
+    _write_json(
         input_root / "stock_selection_quality_last.json",
         {
             "as_of_date": "2026-04-03",
@@ -131,7 +142,7 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
     data_quality_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "data_quality")
     assert training_index["available_asset_count"] == 7
     assert policy_index["available_asset_count"] == 1
-    assert selector_index["available_asset_count"] == 3
+    assert selector_index["available_asset_count"] == 4
     assert data_quality_index["available_asset_count"] == 1
     assert training_index["latest_asset_updated_at"]
     training_asset = next(item for item in manifest["assets"] if item["key"] == "training_history")
@@ -144,6 +155,7 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
     selector_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selector_registry")
     style_fit_asset = next(item for item in manifest["assets"] if item["key"] == "style_fit_shadow_report")
     held_action_asset = next(item for item in manifest["assets"] if item["key"] == "held_action_score_report")
+    structure_intent_asset = next(item for item in manifest["assets"] if item["key"] == "structure_intent_report")
     policy_asset = next(item for item in manifest["assets"] if item["key"] == "trading_policy_tuning")
     assert training_asset["payload_kind"] == "list"
     assert training_asset["file_size_bytes"] > 0
@@ -170,6 +182,8 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
     assert style_fit_asset["rootcause_layers"] == ["upstream_selection"]
     assert held_action_asset["as_of_date"] == "2026-04-03"
     assert held_action_asset["rootcause_layers"] == ["upstream_selection", "execution_constraints"]
+    assert structure_intent_asset["as_of_date"] == "2026-04-03"
+    assert structure_intent_asset["rootcause_layers"] == ["upstream_selection"]
     assert policy_asset["window_end"] == "2026-04-03"
     assert (output_root / "manifest" / "context_hub_last.json").exists()
     assert (output_root / "review" / "review_index_last.json").exists()

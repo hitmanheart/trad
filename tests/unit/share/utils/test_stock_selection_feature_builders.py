@@ -17,12 +17,14 @@ from share.contracts.sector_moneyflow_feature_contracts import (
 from share.utils.stock_selection_feature_builders import (
     LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
+    STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES,
     build_stock_selection_features_v2,
     build_stock_selection_features_v3,
     build_stock_selection_features_v5,
     build_stock_selection_features_v6,
     build_stock_selection_features_v7_sector_resonance_candidate,
     build_stock_selection_features_v8_large_order_flow_candidate,
+    build_stock_selection_features_v9_structure_intent_candidate,
 )
 
 
@@ -274,4 +276,25 @@ def test_build_stock_selection_features_v8_large_order_flow_candidate_adds_s4_fi
     assert out["large_order_net_buy_ratio"] == 35.0 / 125.0
     assert out["large_order_net_buy_amount"] == 35.0
     for name in LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES:
+        assert name in out
+
+
+def test_build_stock_selection_features_v9_structure_intent_candidate_adds_research_scores() -> None:
+    df = _mk_df()
+
+    out = build_stock_selection_features_v9_structure_intent_candidate(
+        ohlcv_df=df,
+        as_of_date="2025-03-20",
+        structure_intent_row={
+            "structure_scores": {
+                "pullback_quality": 0.74,
+                "distribution_risk_score": 0.18,
+            }
+        },
+    )
+
+    assert isinstance(out, dict)
+    assert out["structure_pullback_quality"] == 0.74
+    assert out["structure_distribution_risk_score"] == 0.18
+    for name in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES:
         assert name in out

@@ -56,6 +56,8 @@ from share.utils.stock_selection_feature_builders import (
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE,
+    STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES,
     build_stock_selection_features_v2,
 )
 from share.utils.stock_selection_supervised_features import (
@@ -188,6 +190,12 @@ def _resolve_lgbm_ranker_feature_contract(
             "feature_set_version": feature_set_version,
             "feature_cols": [*base_feature_cols, *list(LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES)],
             "feature_contract_source": "candidate_v8_large_order_flow_preset",
+        }
+    if feature_set_version == STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE:
+        return {
+            "feature_set_version": feature_set_version,
+            "feature_cols": [*base_feature_cols, *list(STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES)],
+            "feature_contract_source": "candidate_v9_structure_intent_preset",
         }
     if feature_set_version != STOCK_SELECTION_LGBM_FEATURE_SET_VERSION:
         raise ValueError(f"unsupported_lgbm_feature_set_version:{feature_set_version}")
@@ -500,58 +508,52 @@ def _try_load_paired_control_shared_dataset_cache(
         / _safe_path_segment(run_id)
         / f"{cache_key}.pkl"
     )
-    if not cache_path.exists():
+    if cache_path.exists():
+        try:
+            payload = pickle.loads(cache_path.read_bytes())
+        except Exception:
+            payload = None
+        if isinstance(payload, dict):
+            resolved = _try_resolve_paired_control_shared_dataset_cache_payload(
+                payload=payload,
+                cache_key=cache_key,
+                cache_path=cache_path,
+                key_payload=key_payload,
+                request_signatures=request_signatures,
+                requests=requests,
+                allow_feature_projection=False,
+            )
+            if resolved is not None:
+                return resolved
+
+    cache_dir = _paired_control_shared_dataset_cache_root(runtime_dir) / _safe_path_segment(run_id)
+    if not cache_dir.exists():
         return None
-    try:
-        payload = pickle.loads(cache_path.read_bytes())
-    except Exception:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    if dict(payload.get("cache_group_key_payload") or {}) != dict(key_payload):
-        return None
-    cached_request_signatures = dict(payload.get("request_signatures_by_trader") or {})
-    cached_parts_by_trader = dict(payload.get("parts_by_trader") or {})
-    cached_stats_by_trader = dict(payload.get("stats_by_trader") or {})
-    requested_traders = [str(req.trader_type) for req in requests]
-    resolved_parts_by_trader: dict[str, Any] = {}
-    resolved_stats_by_trader: dict[str, Any] = {}
-    reencoded_traders: list[str] = []
-    request_by_trader = {str(req.trader_type): req for req in requests}
-    for trader_type, expected_signature in request_signatures.items():
-        if trader_type not in cached_parts_by_trader or trader_type not in cached_stats_by_trader:
-            return None
-        if str(cached_request_signatures.get(trader_type) or "") == str(expected_signature):
-            resolved_parts_by_trader[trader_type] = cached_parts_by_trader[trader_type]
-            resolved_stats_by_trader[trader_type] = cached_stats_by_trader[trader_type]
+    for candidate_path in sorted(cache_dir.glob("*.pkl")):
+        if candidate_path == cache_path:
             continue
-        reencoded = _try_reencode_cached_multi_horizon_dataset_parts(
-            request=request_by_trader[trader_type],
-            cached_parts=dict(cached_parts_by_trader.get(trader_type) or {}),
-            cached_stats=dict(cached_stats_by_trader.get(trader_type) or {}),
+        try:
+            payload = pickle.loads(candidate_path.read_bytes())
+        except Exception:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        candidate_cache_key = str(payload.get("cache_group_key") or candidate_path.stem)
+        resolved = _try_resolve_paired_control_shared_dataset_cache_payload(
+            payload=payload,
+            cache_key=candidate_cache_key,
+            cache_path=candidate_path,
+            key_payload=key_payload,
+            request_signatures=request_signatures,
+            requests=requests,
+            allow_feature_projection=True,
         )
-        if reencoded is None:
-            return None
-        resolved_parts_by_trader[trader_type], resolved_stats_by_trader[trader_type] = reencoded
-        reencoded_traders.append(str(trader_type))
-    integrity = _validate_shared_dataset_stats_integrity(
-        stats_by_trader={trader_type: resolved_stats_by_trader.get(trader_type) for trader_type in requested_traders},
-        trader_types=list(requested_traders),
-    )
-    if isinstance(integrity, dict):
-        return None
-    return (
-        {trader_type: resolved_parts_by_trader[trader_type] for trader_type in requested_traders},
-        {trader_type: resolved_stats_by_trader[trader_type] for trader_type in requested_traders},
-        {
-            "status": "hit_reencoded" if reencoded_traders else "hit",
-            "paired_control_run_id": run_id,
-            "cache_key": cache_key,
-            "cache_path": str(cache_path.as_posix()),
-            "requested_traders": requested_traders,
-            "reencoded_traders": list(reencoded_traders),
-        },
-    )
+        if resolved is not None:
+            parts_by_trader, stats_by_trader, event = resolved
+            event["requested_cache_key"] = cache_key
+            event["requested_cache_path"] = str(cache_path.as_posix())
+            return parts_by_trader, stats_by_trader, event
+    return None
 
 
 def _label_distribution_from_values(values_by_split: dict[str, list[float]]) -> dict[str, Any]:
@@ -593,11 +595,24 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
     request: Any,
     cached_parts: dict[str, Any],
     cached_stats: dict[str, Any],
+    output_feature_cols: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
     cfg = getattr(request, "cfg", None)
     label_family = str(getattr(cfg, "label_family", "") or "").strip()
     if not label_family or not is_multi_horizon_ranker_label_family(label_family):
         return None
+    cached_feature_cols = [str(col) for col in list(cached_parts.get("feature_cols") or []) if str(col).strip()]
+    requested_feature_cols = [
+        str(col)
+        for col in list(output_feature_cols if output_feature_cols is not None else getattr(cfg, "feature_cols", []) or [])
+        if str(col).strip()
+    ]
+    if not requested_feature_cols:
+        requested_feature_cols = list(cached_feature_cols)
+    feature_index = {str(col): int(idx) for idx, col in enumerate(cached_feature_cols)}
+    if not cached_feature_cols or any(str(col) not in feature_index for col in requested_feature_cols):
+        return None
+    feature_indices = [int(feature_index[str(col)]) for col in requested_feature_cols]
     parts_X = cached_parts.get("parts_X") if isinstance(cached_parts.get("parts_X"), dict) else {}
     group_symbols = cached_parts.get("group_symbols") if isinstance(cached_parts.get("group_symbols"), dict) else {}
     group_as_of_dates = (
@@ -617,7 +632,7 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
     if bool(getattr(cfg, "industry_neutral_label", False)) and not industry_by_symbol:
         return None
     new_parts: dict[str, Any] = {
-        "feature_cols": list(cached_parts.get("feature_cols") or getattr(cfg, "feature_cols", []) or []),
+        "feature_cols": list(requested_feature_cols),
         "parts_X": {"train": [], "val": [], "test": []},
         "parts_y": {"train": [], "val": [], "test": []},
         "group_symbols": {"train": [], "val": [], "test": []},
@@ -638,6 +653,8 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
     new_stats["config"] = dict(new_stats.get("config") or {})
     new_stats["config"]["label_family"] = str(label_family)
     new_stats["config"]["label_version"] = str(getattr(cfg, "label_version", "") or "")
+    new_stats["config"]["feature_set_version"] = str(getattr(cfg, "feature_set_version", "") or "")
+    new_stats["config"]["feature_cols"] = list(requested_feature_cols)
     new_stats["splits"] = {"train": 0, "val": 0, "test": 0}
     new_stats["dropped_groups"] = {"purged": 0, "unknown_split": 0, "too_small": 0, "max_groups": 0}
     new_stats["dropped_rows"] = {"not_tradable": 0, "missing_features": 0, "missing_label": 0}
@@ -711,7 +728,7 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
             if len(y_int) != len(kept_indices):
                 new_stats["dropped_groups"]["too_small"] += 1
                 continue
-            X2 = X_group[kept_indices, :]
+            X2 = X_group[kept_indices, :][:, feature_indices]
             new_parts["parts_X"][split].append(X2)
             new_parts["parts_y"][split].append(np.asarray([int(item) for item in y_int], dtype=int))
             new_parts["group_symbols"][split].append(list(kept_symbols))
@@ -735,6 +752,103 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
         return None
     new_stats["label_distribution_by_split"] = _label_distribution_from_values(label_values_by_split)
     return new_parts, new_stats
+
+
+def _shared_dataset_cache_payload_compatible_except_features(
+    *,
+    cached_key_payload: dict[str, Any],
+    requested_key_payload: dict[str, Any],
+    cached_feature_cols: list[str],
+    requested_feature_cols: list[str],
+) -> bool:
+    cached_payload = dict(cached_key_payload or {})
+    requested_payload = dict(requested_key_payload or {})
+    for key in ("feature_set_version", "feature_cols"):
+        cached_payload.pop(key, None)
+        requested_payload.pop(key, None)
+    if cached_payload != requested_payload:
+        return False
+    cached_set = {str(col) for col in list(cached_feature_cols or [])}
+    return bool(requested_feature_cols) and all(str(col) in cached_set for col in list(requested_feature_cols or []))
+
+
+def _try_resolve_paired_control_shared_dataset_cache_payload(
+    *,
+    payload: dict[str, Any],
+    cache_key: str,
+    cache_path: Path,
+    key_payload: dict[str, Any],
+    request_signatures: dict[str, str],
+    requests: list[Any],
+    allow_feature_projection: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
+    cached_key_payload = dict(payload.get("cache_group_key_payload") or {})
+    exact_key_match = cached_key_payload == dict(key_payload)
+    first_cfg = requests[0].cfg
+    requested_feature_cols = [str(col) for col in list(first_cfg.feature_cols or []) if str(col).strip()]
+    cached_feature_cols = [str(col) for col in list(cached_key_payload.get("feature_cols") or []) if str(col).strip()]
+    projected_feature_view = False
+    if not exact_key_match:
+        if not allow_feature_projection:
+            return None
+        if not _shared_dataset_cache_payload_compatible_except_features(
+            cached_key_payload=cached_key_payload,
+            requested_key_payload=key_payload,
+            cached_feature_cols=cached_feature_cols,
+            requested_feature_cols=requested_feature_cols,
+        ):
+            return None
+        projected_feature_view = True
+    cached_request_signatures = dict(payload.get("request_signatures_by_trader") or {})
+    cached_parts_by_trader = dict(payload.get("parts_by_trader") or {})
+    cached_stats_by_trader = dict(payload.get("stats_by_trader") or {})
+    requested_traders = [str(req.trader_type) for req in requests]
+    resolved_parts_by_trader: dict[str, Any] = {}
+    resolved_stats_by_trader: dict[str, Any] = {}
+    reencoded_traders: list[str] = []
+    request_by_trader = {str(req.trader_type): req for req in requests}
+    for trader_type, expected_signature in request_signatures.items():
+        if trader_type not in cached_parts_by_trader or trader_type not in cached_stats_by_trader:
+            return None
+        if (
+            exact_key_match
+            and str(cached_request_signatures.get(trader_type) or "") == str(expected_signature)
+        ):
+            resolved_parts_by_trader[trader_type] = cached_parts_by_trader[trader_type]
+            resolved_stats_by_trader[trader_type] = cached_stats_by_trader[trader_type]
+            continue
+        reencoded = _try_reencode_cached_multi_horizon_dataset_parts(
+            request=request_by_trader[trader_type],
+            cached_parts=dict(cached_parts_by_trader.get(trader_type) or {}),
+            cached_stats=dict(cached_stats_by_trader.get(trader_type) or {}),
+            output_feature_cols=list(getattr(request_by_trader[trader_type].cfg, "feature_cols", []) or []),
+        )
+        if reencoded is None:
+            return None
+        resolved_parts_by_trader[trader_type], resolved_stats_by_trader[trader_type] = reencoded
+        reencoded_traders.append(str(trader_type))
+    integrity = _validate_shared_dataset_stats_integrity(
+        stats_by_trader={trader_type: resolved_stats_by_trader.get(trader_type) for trader_type in requested_traders},
+        trader_types=list(requested_traders),
+    )
+    if isinstance(integrity, dict):
+        return None
+    status = "hit_projected_feature_view" if projected_feature_view else ("hit_reencoded" if reencoded_traders else "hit")
+    return (
+        {trader_type: resolved_parts_by_trader[trader_type] for trader_type in requested_traders},
+        {trader_type: resolved_stats_by_trader[trader_type] for trader_type in requested_traders},
+        {
+            "status": status,
+            "paired_control_run_id": str(payload.get("paired_control_run_id") or ""),
+            "cache_key": cache_key,
+            "cache_path": str(cache_path.as_posix()),
+            "requested_traders": requested_traders,
+            "reencoded_traders": list(reencoded_traders),
+            "projected_feature_view": bool(projected_feature_view),
+            "source_feature_cols_count": int(len(cached_feature_cols)),
+            "requested_feature_cols_count": int(len(requested_feature_cols)),
+        },
+    )
 
 
 def _persist_paired_control_shared_dataset_cache(

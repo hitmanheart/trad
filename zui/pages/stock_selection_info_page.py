@@ -17,6 +17,7 @@ import streamlit as st
 
 from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
 from zui.base import ZBasePage
+from zui.pages.structure_intent_display import render_structure_intent_summary
 from zui.pages.system_overview_page import (
     _load_latest_stock_selection_snapshot,
     _load_stock_selector_registry,
@@ -73,6 +74,94 @@ def _load_style_fit_artifact_summary(current_meta: dict[str, Any]) -> dict[str, 
     }
 
 
+def _load_structure_intent_summary() -> dict[str, Any]:
+    path = Path("runtime_data") / "tmp" / "structure_intent_report_last.json"
+    payload = _try_read_json_dict(path)
+    if not isinstance(payload, dict) or not payload:
+        return {}
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    score_acceptance = (
+        results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
+    )
+    score_rows = score_acceptance.get("score_rows") if isinstance(score_acceptance.get("score_rows"), dict) else {}
+    return {
+        "path": path.as_posix(),
+        "status": str(payload.get("status") or ""),
+        "mode": str(payload.get("mode") or ""),
+        "generated_at": str(payload.get("generated_at") or ""),
+        "research_only": bool(payload.get("research_only", True)),
+        "phase1c_allowed": bool(score_acceptance.get("phase1c_allowed", False)),
+        "score_acceptance_status": str(score_acceptance.get("status") or ""),
+        "window_count_ready": int(results.get("window_count_ready") or 0),
+        "window_count_requested": int(results.get("window_count_requested") or 0),
+        "coverage_ratio": payload.get("coverage_ratio"),
+        "missing_required_features": list(payload.get("missing_required_features") or []),
+        "quality_status": str(payload.get("quality_status") or ("ready" if bool(score_acceptance.get("phase1c_allowed", False)) else "degraded")),
+        "score_rows": dict(score_rows),
+    }
+
+
+def _load_style_fit_shadow_candidates() -> dict[str, list[dict[str, Any]]]:
+    path = Path("runtime_data") / "tmp" / "style_fit_shadow_report_last.json"
+    payload = _try_read_json_dict(path)
+    if not isinstance(payload, dict) or not payload:
+        return {}
+    per_trader = payload.get("per_trader") if isinstance(payload.get("per_trader"), dict) else {}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for trader_type, row in per_trader.items():
+        if not isinstance(row, dict):
+            continue
+        candidates = row.get("top_candidates") if isinstance(row.get("top_candidates"), list) else []
+        clean_rows: list[dict[str, Any]] = []
+        for item in candidates:
+            if not isinstance(item, dict):
+                continue
+            clean_rows.append(dict(item))
+        if clean_rows:
+            out[str(trader_type)] = clean_rows
+    return out
+
+
+def _safe_float_text(value: Any, *, digits: int = 2) -> str:
+    try:
+        return f"{float(value):.{digits}f}"
+    except Exception:
+        return "N/A"
+
+
+def _build_structure_candidate_rows(top_candidates_by_trader: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    trader_name_map = {
+        "stable": "stable 稳健",
+        "trend": "trend 趋势",
+        "opportunistic": "opportunistic 进攻",
+        "explorer": "explorer 修复探索",
+    }
+    for trader_type in ("stable", "trend", "opportunistic", "explorer"):
+        for item in top_candidates_by_trader.get(trader_type, []):
+            if not any(key.startswith("structure_intent_") for key in item.keys()):
+                continue
+            rows.append(
+                {
+                    "trader": trader_name_map.get(trader_type, trader_type),
+                    "symbol": str(item.get("symbol") or ""),
+                    "style_fit_bucket": str(item.get("style_fit_bucket") or ""),
+                    "style_fit_score_0_1": item.get("style_fit_score_0_1"),
+                    "structure_label": str(item.get("structure_intent_label") or ""),
+                    "pullback_quality": item.get("structure_intent_pullback_quality"),
+                    "startup_strength": item.get("structure_intent_startup_strength"),
+                    "distribution_risk_score": item.get("structure_intent_distribution_risk_score"),
+                    "breakdown_risk_score": item.get("structure_intent_breakdown_risk_score"),
+                    "candidate_readout": str(item.get("structure_intent_candidate_readout") or ""),
+                    "label_confidence": item.get("structure_intent_label_confidence"),
+                    "score_confidence": item.get("structure_intent_score_confidence"),
+                    "risk_flags": ",".join(str(x) for x in list(item.get("structure_intent_risk_flags") or [])),
+                    "source_trade_date": str(item.get("structure_intent_source_trade_date") or ""),
+                }
+            )
+    return rows
+
+
 class StockSelectionInfoPage(ZBasePage):
     """正式选股主链信息页（只读事实）"""
 
@@ -89,12 +178,10 @@ class StockSelectionInfoPage(ZBasePage):
         return
 
     def render_content(self) -> None:
-        st.caption(
-            "这页专门看正式选股主链。人话：先看这里，就能知道今天系统拿哪版选股模型、最近选股快照有没有出来、当前配置口径是什么。"
+        st.info(
+            "这页专门看正式选股主链：先确认今天系统在用哪版选股模型、最近选股快照有没有出来、当前配置口径是什么。"
         )
-        st.caption(
-            "边界：只展示 `runtime_data` / `config` 的真实落盘事实；不触发训练、不触发切换、不猜测缺失数据。"
-        )
+        st.write("边界：只展示 `runtime_data` / `config` 的真实落盘事实；不触发训练、不触发切换、不猜测缺失数据。")
 
         meta_universe = _try_read_json_dict(Path("runtime_data") / "stock_pool_last.json") or {}
         selection_last = _load_latest_stock_selection_snapshot() or {}
@@ -160,11 +247,11 @@ class StockSelectionInfoPage(ZBasePage):
             if refreshed_at:
                 st.caption(f"refreshed_at: `{refreshed_at}`")
 
-        st.caption(
+        st.write(
             "人话：当前正式选股已经把监督式 style_fit 以小权重混入 LGBM 主分；"
             "它不是新的下单主脑，但也不再只是纯解释层。"
         )
-        st.caption(
+        st.write(
             "当前来源说明："
             f"{_style_fit_source_human(current_meta.get('style_fit_source_mode'))}；"
             "当前状态说明："
@@ -195,6 +282,64 @@ class StockSelectionInfoPage(ZBasePage):
                     f"`explorer={explorer_weight_policy}`。"
                     "人话：修复探索型现在会更重点学习“错杀后修复”的历史样本。"
                 )
+
+        structure_intent = _load_structure_intent_summary()
+        st.subheader("🧠 结构意图 / Structure Intent（research-only）")
+        if structure_intent:
+            render_structure_intent_summary(
+                structure_intent,
+                source_label="structure_intent_report",
+                source_path_key="path",
+            )
+        else:
+            st.caption(
+                "结构意图 / Structure Intent：当前还没有 latest research-only 快照。"
+                "人话：通常表示今天的 canonical 选股快照还没触发自动刷新，或本地尚未手动生成过这份研究结果。"
+            )
+
+        st.subheader("🔎 候选结构解释 / Candidate Structure Readout（research-only）")
+        top_candidates_by_trader = _load_style_fit_shadow_candidates()
+        candidate_rows = _build_structure_candidate_rows(top_candidates_by_trader)
+        if candidate_rows:
+            st.write(
+                "人话：这里把 `style_fit`（像不像某个 trader 风格）和 `structure_intent`（当前结构更像启动、回踩还是派发风险）放在一起看。"
+                "它只用于候选解释，不改变正式排序、不改变下单。"
+            )
+            st.write(
+                "读法：`高质量回踩(pullback_quality)` 越高越像强趋势中的健康回踩；"
+                "`派发风险(distribution_risk_score)` 越高越像高位资金出货；"
+                "`置信度(confidence)` 越高表示这次结构判断更有把握。"
+            )
+            show_rows: list[dict[str, Any]] = []
+            for row in candidate_rows:
+                show_rows.append(
+                    {
+                        "交易员(trader)": row["trader"],
+                        "股票(symbol)": row["symbol"],
+                        "风格贴合(style_fit_bucket)": row["style_fit_bucket"],
+                        "风格分(style_fit_score_0_1)": _safe_float_text(row["style_fit_score_0_1"]),
+                        "结构标签(structure_label)": row["structure_label"] or "N/A",
+                        "回踩质量(pullback_quality)": _safe_float_text(row["pullback_quality"]),
+                        "启动强度(startup_strength)": _safe_float_text(row["startup_strength"]),
+                        "派发风险(distribution_risk_score)": _safe_float_text(row["distribution_risk_score"]),
+                        "破位风险(breakdown_risk_score)": _safe_float_text(row["breakdown_risk_score"]),
+                        "候选读法(candidate_readout)": row["candidate_readout"] or "N/A",
+                        "标签置信度(label_confidence)": _safe_float_text(row["label_confidence"]),
+                        "分数置信度(score_confidence)": _safe_float_text(row["score_confidence"]),
+                        "风险标记(risk_flags)": row["risk_flags"] or "N/A",
+                        "结构样本日(source_trade_date)": row["source_trade_date"] or "N/A",
+                    }
+                )
+            st.dataframe(pd.DataFrame(show_rows), use_container_width=True, hide_index=True)
+            st.caption(
+                "研究边界：`structure_intent_research_only=true`、`structure_intent_formal_use_allowed=false`。"
+                "人话：这是解释层，不是正式交易裁判。"
+            )
+        else:
+            st.caption(
+                "当前 `style_fit shadow` 候选里还没有可展示的结构解释。"
+                "人话：可能是最新 `style_fit_shadow_report_last.json` 尚未刷新，或这批候选没有命中最新结构研究样本。"
+            )
 
         stock_by_trader = selection_last.get("stock_selection_by_trader")
         if isinstance(stock_by_trader, dict):

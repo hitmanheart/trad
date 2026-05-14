@@ -440,6 +440,42 @@ def _resolve_observation_contract(*, meta: dict[str, Any], signature: dict[str, 
     )
 
 
+def _resolve_serving_observation_switches(*, meta: dict[str, Any], observation_contract: dict[str, Any]) -> dict[str, bool]:
+    profile = _resolve_observation_profile(meta)
+    contract = dict(observation_contract or {})
+    group_counts = contract.get("feature_group_counts") if isinstance(contract.get("feature_group_counts"), dict) else {}
+
+    def _contract_or_profile_bool(key: str, *, group_count_key: str | None = None) -> bool:
+        if key in contract:
+            return bool(contract.get(key))
+        if group_count_key:
+            try:
+                if int((group_counts or {}).get(group_count_key) or 0) > 0:
+                    return True
+            except Exception:
+                pass
+        return bool(profile.get(key))
+
+    return {
+        "enable_fundamental": _contract_or_profile_bool("enable_fundamental", group_count_key="fundamental"),
+        "enable_sector_features": _contract_or_profile_bool("enable_sector_features", group_count_key="sector"),
+        "enable_sector_weak_moneyflow_features": _contract_or_profile_bool("enable_sector_weak_moneyflow_features"),
+        "enable_sector_raw_facts": _contract_or_profile_bool("enable_sector_raw_facts"),
+        "enable_cyq_features": _contract_or_profile_bool("enable_cyq_features", group_count_key="cyq"),
+        "enable_market_env_features": _contract_or_profile_bool("enable_market_env_features", group_count_key="market_env"),
+        "enable_market_env_probe_features": _contract_or_profile_bool(
+            "enable_market_env_probe_features",
+            group_count_key="market_env_probe",
+        ),
+        "enable_market_env_raw_facts": _contract_or_profile_bool("enable_market_env_raw_facts"),
+        "enable_market_env_raw_breadth": _contract_or_profile_bool("enable_market_env_raw_breadth"),
+        "enable_stock_behavior_features": _contract_or_profile_bool(
+            "enable_stock_behavior_features",
+            group_count_key="stock_behavior",
+        ),
+    }
+
+
 def _normalize_signature_value(key: str, value: Any) -> Any:
     if key == "seat_symbol_count":
         try:
@@ -590,7 +626,10 @@ def _build_runtime_env(
     initial_balance: float,
 ) -> _SeatPortfolioEnv:
     meta = dict(bundle.get("meta") or {})
-    profile = _resolve_observation_profile(meta)
+    observation_switches = _resolve_serving_observation_switches(
+        meta=dict(meta),
+        observation_contract=dict(bundle.get("observation_contract") or {}),
+    )
     env = _SeatPortfolioEnv(
         symbol_to_df={str(sym): symbol_to_df[str(sym)] for sym in active_symbols},
         window_size=max(1, int(meta.get("window_size") or 30)),
@@ -600,16 +639,16 @@ def _build_runtime_env(
         seat_symbol_count=int(bundle.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT),
         action_space_family=str(bundle.get("action_space_family") or ""),
         disable_dynamic_risk_scaling=bool(meta.get("disable_dynamic_risk_scaling", False)),
-        enable_fundamental=bool(profile.get("enable_fundamental")),
-        enable_sector_features=bool(profile.get("enable_sector_features")),
-        enable_sector_weak_moneyflow_features=bool(profile.get("enable_sector_weak_moneyflow_features")),
-        enable_sector_raw_facts=bool(profile.get("enable_sector_raw_facts")),
-        enable_cyq_features=bool(profile.get("enable_cyq_features")),
-        enable_market_env_features=bool(profile.get("enable_market_env_features")),
-        enable_market_env_probe_features=bool(profile.get("enable_market_env_probe_features")),
-        enable_market_env_raw_facts=bool(profile.get("enable_market_env_raw_facts")),
-        enable_market_env_raw_breadth=bool(profile.get("enable_market_env_raw_breadth")),
-        enable_stock_behavior_features=bool(profile.get("enable_stock_behavior_features")),
+        enable_fundamental=bool(observation_switches.get("enable_fundamental")),
+        enable_sector_features=bool(observation_switches.get("enable_sector_features")),
+        enable_sector_weak_moneyflow_features=bool(observation_switches.get("enable_sector_weak_moneyflow_features")),
+        enable_sector_raw_facts=bool(observation_switches.get("enable_sector_raw_facts")),
+        enable_cyq_features=bool(observation_switches.get("enable_cyq_features")),
+        enable_market_env_features=bool(observation_switches.get("enable_market_env_features")),
+        enable_market_env_probe_features=bool(observation_switches.get("enable_market_env_probe_features")),
+        enable_market_env_raw_facts=bool(observation_switches.get("enable_market_env_raw_facts")),
+        enable_market_env_raw_breadth=bool(observation_switches.get("enable_market_env_raw_breadth")),
+        enable_stock_behavior_features=bool(observation_switches.get("enable_stock_behavior_features")),
         reward_mode=str(meta.get("reward_mode") or "net_fee"),
         turnover_penalty_coef=float(meta.get("turnover_penalty_coef") or 0.0),
         invalid_action_penalty=float(meta.get("invalid_action_penalty") or 0.0),

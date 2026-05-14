@@ -14,6 +14,13 @@ import pandas as pd
 import streamlit as st
 
 
+def _metric_text(value: Any) -> str:
+    if value is None:
+        return "N/A"
+    text = str(value).strip()
+    return text if text else "N/A"
+
+
 def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
     """市场环境解读：把 facts-only 证据变成“人能看懂”的解释。
 
@@ -38,10 +45,6 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
     except Exception:
         confidence = None
 
-    risk_key = str(market_env.get("risk_level") or "").strip().lower()
-    risk_map = {"low": "低", "medium": "中", "high": "高"}
-    risk_label = risk_map.get(risk_key, f"未知({risk_key})" if risk_key else "未知")
-
     idx = str(market_env.get("index_symbol") or "").strip() or "N/A"
     rows = market_env.get("input_rows")
     try:
@@ -51,7 +54,7 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("模型置信度", f"{confidence:.0%}" if isinstance(confidence, float) else "N/A")
-    c2.metric("风险等级(用于控仓)", risk_label)
+    c2.metric("市场环境状态", _metric_text(market_env.get("environment")))
     c3.metric("指数样本", idx)
     c4.metric("输入行数", rows_s)
 
@@ -135,21 +138,24 @@ def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, A
     with c1:
         st.metric("as_of_date", as_of or "N/A")
     with c2:
-        st.metric("候选检查数", str(preflight.get("candidate_symbols_checked") or "N/A"))
+        st.metric("候选检查数", _metric_text(preflight.get("candidate_symbols_checked")))
     with c3:
-        st.metric("剔除(总)", str((excluded or {}).get("total") or 0))
+        st.metric(
+            "剔除(总)",
+            _metric_text((excluded or {}).get("total")) if (excluded or {}).get("total") is not None else "N/A",
+        )
     with c4:
-        st.metric("缺文件", str(pre.get("missing_files") or 0))
+        st.metric("缺文件", _metric_text(pre.get("missing_files")))
 
     c5, c6, c7, c8 = st.columns(4)
     with c5:
-        st.metric("数据落后", str(pre.get("behind_count") or 0))
+        st.metric("数据落后", _metric_text(pre.get("behind_count")))
     with c6:
-        st.metric("短股", str(pre.get("insufficient_history") or 0))
+        st.metric("短股", _metric_text(pre.get("insufficient_history")))
     with c7:
-        st.metric("窗口起点", str(pre.get("window_start") or "N/A"))
+        st.metric("窗口起点", _metric_text(pre.get("window_start")))
     with c8:
-        st.metric("窗口终点", str(pre.get("window_end_iso") or "N/A"))
+        st.metric("窗口终点", _metric_text(pre.get("window_end_iso")))
 
     preview = (excluded or {}).get("preview")
     if isinstance(preview, list) and preview:

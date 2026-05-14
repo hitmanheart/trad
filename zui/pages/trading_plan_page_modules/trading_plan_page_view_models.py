@@ -12,6 +12,58 @@ from datetime import datetime
 from typing import Any
 
 
+def _build_portfolio_view_from_raw_plan(raw_plan: dict[str, Any]) -> dict[str, Any]:
+    """从正式落盘计划里提取可展示的账户事实。"""
+    portfolio = raw_plan.get("portfolio") if isinstance(raw_plan.get("portfolio"), dict) else {}
+    diagnostics = raw_plan.get("diagnostics") if isinstance(raw_plan.get("diagnostics"), dict) else {}
+    team_budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
+    budget_inputs = team_budget.get("inputs") if isinstance(team_budget.get("inputs"), dict) else {}
+
+    total_value = portfolio.get("total_value")
+    if total_value is None:
+        total_value = budget_inputs.get("total_value")
+
+    available_cash = portfolio.get("available_cash")
+    if available_cash is None:
+        available_cash = budget_inputs.get("available_cash")
+    if available_cash is None:
+        available_cash = portfolio.get("cash")
+
+    try:
+        total_value_f = float(total_value) if total_value is not None else None
+    except Exception:
+        total_value_f = None
+    try:
+        available_cash_f = float(available_cash) if available_cash is not None else None
+    except Exception:
+        available_cash_f = None
+
+    position_value_f = None
+    if total_value_f is not None and available_cash_f is not None:
+        position_value_f = float(max(total_value_f - available_cash_f, 0.0))
+
+    current_position_ratio_f = None
+    if total_value_f is not None and total_value_f > 0.0 and position_value_f is not None:
+        current_position_ratio_f = float(position_value_f / total_value_f)
+
+    snapshot_available = bool(
+        total_value_f is not None
+        and available_cash_f is not None
+        and str(portfolio.get("source") or budget_inputs.get("account_source") or "").strip()
+    )
+
+    return {
+        "total_value": total_value_f,
+        "available_cash": available_cash_f,
+        "cash": available_cash_f,
+        "position_value": position_value_f,
+        "current_position_ratio": current_position_ratio_f,
+        "_snapshot_available": snapshot_available,
+        "_snapshot_status": "ok" if snapshot_available else "missing",
+        "source": str(portfolio.get("source") or budget_inputs.get("account_source") or "raw_plan(portfolio)"),
+    }
+
+
 def _build_view_plan_from_raw_plan(
     *,
     as_of_date: str,
@@ -40,7 +92,7 @@ def _build_view_plan_from_raw_plan(
         "market_env": _market_env_display_from_diagnostics(diagnostics),
         "trading_policy": _trading_policy_display_from_diagnostics(diagnostics),
         "local_market_data_preflight": _local_market_data_preflight_display_from_diagnostics(diagnostics),
-        "portfolio": {},
+        "portfolio": _build_portfolio_view_from_raw_plan(raw_plan),
         "trading_plan": raw_plan.get("trading_plan") or {},
         "signals": raw_plan.get("signals") or [],
         "diagnostics": diagnostics,

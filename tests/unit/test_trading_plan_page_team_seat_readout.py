@@ -12,26 +12,26 @@ import pytest
 
 from zui.pages.trading_plan_page import (
     _build_d1_observation_contract_brief,
-    _build_signal_observation_brief,
-    _build_position_sizing_reason_sheet,
-    _build_team_seat_risk_readout,
-    _build_trader_team_seat_feedback_rows,
-    _build_seat_state_snapshot_readout,
     _build_explicit_sell_readout,
+    _build_learned_fields_verify_readout,
+    _build_order_policy_scope_readout,
+    _build_phase25_verify_readout,
+    _build_position_sizing_reason_sheet,
     _build_reduce_readout,
+    _build_seat_state_snapshot_readout,
+    _build_signal_observation_brief,
+    _build_signal_top_line,
+    _build_single_trader_seat_state_action_readout,
+    _build_team_seat_risk_readout,
+    _build_team_trader_held_add_summary_line,
+    _build_team_trader_held_reasoning_alert_summary_line,
+    _build_team_trader_held_reasoning_comparison_rows,
+    _build_team_trader_held_reasoning_comparison_summary_line,
+    _build_team_trader_seat_state_action_evidence_rows,
+    _build_trader_team_seat_feedback_rows,
     _humanize_executable_orders_reason,
     _humanize_explicit_sell_execution_reason,
     _sell_readout_scope_caption,
-    _build_learned_fields_verify_readout,
-    _build_phase25_verify_readout,
-    _build_single_trader_seat_state_action_readout,
-    _build_team_trader_held_add_summary_line,
-    _build_team_trader_held_reasoning_comparison_rows,
-    _build_team_trader_held_reasoning_comparison_summary_line,
-    _build_team_trader_held_reasoning_alert_summary_line,
-    _build_team_trader_seat_state_action_evidence_rows,
-    _build_order_policy_scope_readout,
-    _build_signal_top_line,
 )
 
 
@@ -71,7 +71,7 @@ def test_build_order_policy_scope_readout_distinguishes_seat_vs_global() -> None
     assert "seat=1" in str(out.get("summary_line") or "")
     assert "global=2" in str(out.get("summary_line") or "")
     assert "行业过于集中=2" in str(out.get("note") or "")
-    assert int(((out.get("override_reason_counts_human") or {}).get("行业过于集中") or 0)) == 2
+    assert int((out.get("override_reason_counts_human") or {}).get("行业过于集中") or 0) == 2
     assert str(out.get("override_reason_summary_line") or "") == "行业过于集中=2"
 
 
@@ -340,6 +340,56 @@ def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scal
     assert any(row["字段"] == "Bayes 未通过原因" and "缺少 score→return 校准证据" in row["值"] for row in out["bayes_rows"])
     assert out["per_symbol_rows"][0]["symbol"] == "000001.SZ"
     assert out["per_symbol_rows"][0]["final"] == "10.00%"
+
+
+def test_build_position_sizing_reason_sheet_surfaces_market_regime_overlay(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    out = _build_position_sizing_reason_sheet(
+        {
+            "diagnostics": {
+                "position_sizing": {
+                    "mode_requested": "market_regime_position_overlay_v1",
+                    "mode_effective": "market_regime_position_overlay_v1",
+                    "apply_mode_requested": "enforce",
+                    "apply_mode_effective": "enforce",
+                    "status": "success",
+                    "reason": "ok",
+                    "position_cap_4_state_read": {
+                        "bucket_4_state": "strong",
+                        "cap_if_promoted": 0.30,
+                        "cap_policy": "strong_equals_normal_30pct_no_auto_boost",
+                        "used_for_behavior": True,
+                    },
+                    "market_regime_position_overlay_v1": {
+                        "status": "success",
+                        "bucket": "short_risk",
+                        "index_symbol": "399006.SZ",
+                        "source_path": "trad_data/unified/raw/index/daily/399006.SZ_daily.csv",
+                        "cap": 0.20,
+                        "returns": {
+                            "ret_3d": -0.01,
+                            "ret_10d": -0.04,
+                            "ret_30d": -0.02,
+                            "ret_60d": 0.01,
+                        },
+                        "multi_index_readonly_state": {
+                            "bucket_4_state": "normal",
+                            "cap_if_promoted": 0.20,
+                            "cap_policy": "strong_equals_normal_30pct_no_auto_boost",
+                        },
+                    },
+                }
+            }
+        }
+    )
+
+    rows = out.get("market_regime_rows") if isinstance(out.get("market_regime_rows"), list) else []
+    assert rows
+    assert rows[0]["字段"] == "市场四档状态"
+    assert "强势" in rows[0]["值"]
+    assert any(row["字段"] == "四档正式上限" and row["值"] == "30.00%" for row in rows)
+    assert any(row["字段"] == "边界说明" and "不读取低置信 MarketEnv" in row["值"] for row in rows)
 
 
 def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_path, monkeypatch) -> None:

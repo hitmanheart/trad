@@ -352,6 +352,62 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
         },
     )
     _write_json(
+        tmp_path / "runtime_data" / "test" / "tmp" / "structure_intent_report_last.json",
+        {
+            "status": "ready",
+            "mode": "phase1b_scores",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "coverage_ratio": 0.75,
+            "quality_status": "degraded",
+            "missing_required_features": ["stock_behavior_missing_for_trade_date"],
+            "producer_task_type": "structure_intent_report_refresh",
+            "producer_trace_id": "trace-structure-1",
+            "artifacts": {
+                "report_last": "runtime_data/tmp/structure_intent_report_last.json",
+                "manifest_last": "runtime_data/tmp/structure_intent_manifest_last.json",
+            },
+            "results": {
+                "window_count_requested": 8,
+                "window_count_ready": 6,
+                "score_acceptance_read": {
+                    "status": "passed",
+                    "phase1c_allowed": True,
+                    "score_rows": {
+                        "pullback_quality": {
+                            "high_bucket_sample_count": 22,
+                            "very_low_bucket_sample_count": 18,
+                            "mean_return_spread_5d_pct": 3.2,
+                            "path_stat_confidence": 0.88,
+                            "path_stat_confidence_bucket": "high",
+                        },
+                        "startup_strength": {
+                            "high_bucket_sample_count": 20,
+                            "very_low_bucket_sample_count": 16,
+                            "mean_return_spread_5d_pct": 2.1,
+                            "path_stat_confidence": 0.62,
+                            "path_stat_confidence_bucket": "medium",
+                        },
+                        "distribution_risk_score": {
+                            "high_bucket_sample_count": 19,
+                            "very_low_bucket_sample_count": 21,
+                            "mean_return_spread_5d_pct": -2.4,
+                            "path_stat_confidence": 0.73,
+                            "path_stat_confidence_bucket": "medium",
+                        },
+                        "breakdown_risk_score": {
+                            "high_bucket_sample_count": 17,
+                            "very_low_bucket_sample_count": 20,
+                            "mean_return_spread_5d_pct": -1.8,
+                            "path_stat_confidence": 0.31,
+                            "path_stat_confidence_bucket": "low",
+                        },
+                    },
+                },
+            },
+        },
+    )
+    _write_json(
         tmp_path / "runtime_data" / "test" / "stock_selection_quality_last.json",
         {
             "quality_run_id": "selector_quality_demo",
@@ -637,6 +693,25 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert stable_shadow["no_behavior_change"] is True
     assert "orders" in stable_shadow["forbidden_uses"]
     assert str(out["input_sources"]["sector_env_validation"]).endswith("runtime_data/test/sector_env_validation_last.json")
+    structure_intent = out["structure_intent_research_summary"]
+    assert structure_intent["status"] == "ready"
+    assert structure_intent["mode"] == "phase1b_scores"
+    assert structure_intent["research_only"] is True
+    assert structure_intent["formal_use_allowed"] is False
+    assert structure_intent["phase1c_allowed"] is True
+    assert structure_intent["window_count_ready"] == 6
+    assert structure_intent["window_count_requested"] == 8
+    assert structure_intent["coverage_ratio"] == 0.75
+    assert structure_intent["quality_status"] == "degraded"
+    assert structure_intent["missing_required_features"] == ["stock_behavior_missing_for_trade_date"]
+    assert structure_intent["score_rows"]["pullback_quality"]["high_bucket_sample_count"] == 22
+    assert structure_intent["score_rows"]["distribution_risk_score"]["mean_return_spread_5d_pct"] == -2.4
+    assert structure_intent["score_rows"]["pullback_quality"]["path_stat_confidence"] == 0.88
+    assert structure_intent["score_rows"]["breakdown_risk_score"]["path_stat_confidence_bucket"] == "low"
+    assert "orders" in structure_intent["forbidden_uses"]
+    assert str(out["input_sources"]["structure_intent_report"]).endswith(
+        "runtime_data/tmp/structure_intent_report_last.json"
+    )
     repair_priority = out["upstream_selection_repair_priority_summary"]
     assert repair_priority["status"] == "ready"
     assert repair_priority["priority_rows"][0]["trader_type"] == "trend"
@@ -1073,6 +1148,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
     assert "market_env_regime_similarity_history" in str(out["input_sources"]["market_env_regime_similarity"])
     assert "market_breadth_daily_history" in str(out["input_sources"]["market_breadth_daily"])
     assert "review_memory_history" in str(out["input_sources"]["review_memory_last"])
+    assert out["structure_intent_research_summary"]["status"] == "missing"
 
 
 def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missing(tmp_path: Path, monkeypatch) -> None:
@@ -1125,3 +1201,4 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
     assert out["active_experience_warnings"][0]["evidence_mode"] == "formal_candidate"
     assert str(out["input_sources"]["market_env_regime_similarity"]).endswith("market_env_regime_similarity_last.json")
     assert str(out["input_sources"]["review_memory_last"]).endswith("review_memory_last.json")
+    assert out["structure_intent_research_summary"]["status"] == "missing"

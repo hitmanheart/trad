@@ -256,6 +256,15 @@ def _format_ratio_metric(value: Any) -> str:
         return "N/A"
 
 
+def _format_money_metric(value: Any) -> str:
+    try:
+        if value is None:
+            return "N/A"
+        return f"¥{float(value):,.2f}"
+    except Exception:
+        return "N/A"
+
+
 def _first_present(*values: Any) -> Any:
     for value in values:
         if value is not None and value != "":
@@ -364,7 +373,7 @@ def _build_sector_env_status_readout(sector_env_validation: dict[str, Any] | Non
         "status": str(payload.get("status") or "missing"),
         "ready_for_governed_reference": bool(summary.get("ready_for_governed_reference")),
         "claim_boundary": str(summary.get("claim_boundary") or ""),
-        "member_snapshot_effective_date": str(summary.get("member_snapshot_effective_date") or "N/A"),
+        "member_snapshot_effective_date": str(summary.get("member_snapshot_effective_date") or "未接入/缺快照"),
         "member_snapshot_proxy_window_used": bool(summary.get("member_snapshot_proxy_window_used")),
         "resonance_status": str(resonance.get("status") or "N/A"),
         "sector_heat_resonance_score": str(latest.get("sector_heat_resonance_score") if latest.get("sector_heat_resonance_score") is not None else "N/A"),
@@ -420,6 +429,29 @@ def _build_view_plan_from_raw_plan(
     return _impl(as_of_date=as_of_date, raw_plan=raw_plan, plan_path=plan_path)
 
 
+def _refresh_view_plan_if_stale(view_plan: dict[str, Any]) -> dict[str, Any]:
+    """对 session 中旧的 current_plan 做一次轻量刷新，避免继续展示空 portfolio。"""
+    if not isinstance(view_plan, dict):
+        return view_plan
+
+    portfolio = view_plan.get("portfolio") if isinstance(view_plan.get("portfolio"), dict) else {}
+    if bool(portfolio.get("_snapshot_available")):
+        return view_plan
+
+    source = view_plan.get("_source") if isinstance(view_plan.get("_source"), dict) else {}
+    plan_path = str(source.get("plan_path") or "").strip()
+    plan_meta = source.get("plan_metadata") if isinstance(source.get("plan_metadata"), dict) else {}
+    as_of_date = str(view_plan.get("date") or plan_meta.get("as_of_date") or "").strip()
+    if not plan_path or not as_of_date:
+        return view_plan
+
+    raw_plan = _try_read_json_dict(Path(plan_path))
+    if not isinstance(raw_plan, dict) or not raw_plan:
+        return view_plan
+
+    return _build_view_plan_from_raw_plan(as_of_date=as_of_date, raw_plan=raw_plan, plan_path=plan_path)
+
+
 def _call_trading_plan_evidence_renderer(name: str, /, *args: Any, **kwargs: Any) -> Any:
     """Canonical thin wrapper: keep external imports on trading_plan_page.py."""
     from zui.pages.trading_plan_page_modules import trading_plan_page_evidence_renderers as _mod
@@ -458,7 +490,7 @@ def _build_opening_overview_readout(
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    market_env = payload.get("market_env") if isinstance(payload.get("market_env"), dict) else {}
+    market_env_raw = payload.get("market_env") if isinstance(payload.get("market_env"), dict) else {}
     position_budget = diagnostics.get("position_budget") if isinstance(diagnostics.get("position_budget"), dict) else {}
     generation_limits = diagnostics.get("generation_limits") if isinstance(diagnostics.get("generation_limits"), dict) else {}
     derived_limits = generation_limits.get("derived") if isinstance(generation_limits.get("derived"), dict) else {}
@@ -482,12 +514,19 @@ def _build_opening_overview_readout(
     if not seat_rows:
         seat_rows = _build_trader_team_seat_feedback_rows(diagnostics)
     sector_env = _build_sector_env_status_readout(sector_env_validation)
+    market_env = (
+        market_env_raw
+        if isinstance(market_env_raw, dict) and str(market_env_raw.get("status") or "").strip()
+        else _market_env_display_from_diagnostics(diagnostics)
+    )
 
     return {
         "market": {
             "environment": str(market_env.get("environment") or "未知"),
             "volatility": str(market_env.get("volatility") or "未知"),
             "trend": str(market_env.get("trend") or "未知"),
+            "status": str(market_env.get("status") or "unknown"),
+            "reason": str(market_env.get("reason") or ""),
             "breadth_signal": str(breadth.get("crosscheck_signal") or "N/A"),
             "breadth": _format_ratio_metric(breadth.get("breadth")),
             "directions": "/".join(
@@ -732,7 +771,7 @@ class TradingPlanPage(ZBasePage):
 
         selected = st.radio(
             "交易计划主分区",
-            options=["new_plan", "history_plan"],
+            options=["history_plan", "new_plan"],
             format_func=lambda key: {
                 "new_plan": "📝 生成新计划",
                 "history_plan": "📚 历史计划",
@@ -856,6 +895,7 @@ class TradingPlanPage(ZBasePage):
 
         # 显示历史计划(如果session中有)
         elif "current_plan" in st.session_state:
+            st.session_state["current_plan"] = _refresh_view_plan_if_stale(st.session_state["current_plan"])
             st.markdown("---")
             st.subheader("📊 当前计划")
             self._render_plan(st.session_state["current_plan"])
@@ -898,9 +938,12 @@ class TradingPlanPage(ZBasePage):
         with c2:
             st.metric("账户快照状态", status.upper() if status else "N/A")
         with c3:
-            st.metric("现金", f"¥{float(snap.get('cash') or 0.0):,.2f}")
+            st.metric("现金", _format_money_metric(snap.get("cash")) if status == "ok" else "N/A")
         with c4:
-            st.metric("组合总资产", f"¥{float(snap.get('current_portfolio_value') or 0.0):,.2f}")
+            st.metric(
+                "组合总资产",
+                _format_money_metric(snap.get("current_portfolio_value")) if status == "ok" else "N/A",
+            )
 
         st.caption(f"持仓股票数：{len(positions)}｜快照文件：{snap_path.as_posix()}")
 
@@ -1144,6 +1187,8 @@ class TradingPlanPage(ZBasePage):
             "cash": float(available_cash),
             "position_value": float(position_value),
             "current_position_ratio": float(current_position_ratio),
+            "_snapshot_status": status,
+            "_snapshot_available": bool(status == "ok"),
             "positions": {},
             "source": "ssot(runtime_data/accounting/account_snapshot_last.json)",
         }
@@ -1507,7 +1552,13 @@ class TradingPlanPage(ZBasePage):
 
         # 市场环境
         st.markdown("### 🌍 市场环境")
-        market_env = full_plan.get("market_env", {})
+        diagnostics = full_plan.get("diagnostics") if isinstance(full_plan.get("diagnostics"), dict) else {}
+        market_env_raw = full_plan.get("market_env", {})
+        market_env = (
+            market_env_raw
+            if isinstance(market_env_raw, dict) and str(market_env_raw.get("status") or "").strip()
+            else _market_env_display_from_diagnostics(diagnostics)
+        )
 
         col1, col2, col3 = st.columns(3)
         with col1:
@@ -1517,15 +1568,12 @@ class TradingPlanPage(ZBasePage):
         with col3:
             st.metric("趋势", market_env.get("trend", "未知"))
 
-        if str(market_env.get("status") or "").strip().lower() == "success":
-            st.caption("注：显示“震荡（无明显趋势）”代表无明显趋势，不是缺数据。")
-
         status = str(market_env.get("status") or "").strip().lower()
         if status and status != "success":
             reason = market_env.get("reason")
-            st.caption(f"说明：当前市场环境状态={status}（原因：{reason or '未提供'}）；缺数据时不会用“中性”冒充结果。")
+            st.warning(f"市场环境主证据当前不可用：status={status}，reason={reason or '未提供'}。这不是中性/震荡，而是缺证据或失败。")
         else:
-            st.caption("说明：中性/震荡 = 无明显趋势；它不是“缺数据/无法判断”。（本页展示 SSOT 证据）")
+            st.write("中性/震荡代表无明显趋势，不是缺数据。")
 
         # TradingPolicy（仓位/现金/换手约束）用于解释“轻仓/空仓是否合理”，而不是强行追求满仓。
         tp = full_plan.get("trading_policy", {})
@@ -1533,7 +1581,15 @@ class TradingPlanPage(ZBasePage):
             st.markdown("### 🧭 交易政策（仓位/换手/现金约束，facts-only）")
             c1, c2, c3, c4 = st.columns(4)
             with c1:
-                st.metric("风险等级(用于控仓)", str(tp.get("risk_level") or "未知"))
+                market_regime = tp.get("market_regime_position") if isinstance(tp.get("market_regime_position"), dict) else {}
+                regime_label_map = {
+                    "strong": "强势",
+                    "normal": "普通",
+                    "short_risk": "偏弱",
+                    "extreme_risk": "极弱",
+                }
+                bucket_4_state = str(market_regime.get("bucket_4_state") or "").strip().lower()
+                st.metric("市场四档状态(正式控仓)", regime_label_map.get(bucket_4_state, "未知"))
             with c2:
                 try:
                     tcr = float(tp.get("target_cash_ratio")) if tp.get("target_cash_ratio") is not None else None
@@ -1552,7 +1608,7 @@ class TradingPlanPage(ZBasePage):
                 except Exception:
                     ms = None
                 st.metric("卖出最大日换手", f"{ms:.0%}" if isinstance(ms, float) else "N/A")
-            st.caption("说明：熊市/高风险/缺好标的时，轻仓甚至空仓是合理策略；这里展示的是系统当日统一口径的约束。")
+            st.write("熊市、高风险、缺好标的时，轻仓甚至空仓是合理策略；这里展示的是系统当日统一约束。")
 
         market_env_warnings = market_env.get('warnings') if isinstance(market_env, dict) else None
         if isinstance(market_env_warnings, list) and market_env_warnings:
@@ -1586,7 +1642,7 @@ class TradingPlanPage(ZBasePage):
                 )
             risk_note = str(market_breadth_crosscheck.get("risk_note") or "").strip()
             if risk_note:
-                st.caption(f"市场广度提醒：{risk_note}；只读展示，不改变订单、仓位、权重或 RL 输入。")
+                st.write(f"市场广度提醒：{risk_note}")
             st.caption(_format_readonly_source_caption(market_breadth_crosscheck, label="S1"))
 
         if stable_env_shadow:
@@ -1603,10 +1659,7 @@ class TradingPlanPage(ZBasePage):
                 st.metric("resonance连续分", str(sector_resonance.get("sector_heat_resonance_score") or "N/A"))
             with s3:
                 st.metric("no_behavior_change", str(stable_env_shadow.get("no_behavior_change", True)))
-            st.caption(
-                "说明：S3 只合并市场广度和板块共振连续事实给人工复盘看；"
-                "resonance_level / trend_phase 仅为历史诊断，不改变订单、仓位、权重、selector 或 RL 输入。"
-            )
+            st.write("S3 只给人工复盘看，不改变订单、仓位、权重、selector 或 RL 输入。")
             st.caption(_format_readonly_source_caption(stable_env_shadow, label="S3"))
 
         # 本地行情覆盖预检（用于解释“缺数据/短股/落后导致 fail-fast”）
@@ -1621,17 +1674,27 @@ class TradingPlanPage(ZBasePage):
         # 资金状况
         st.markdown("### 💰 资金状况")
         portfolio = full_plan.get("portfolio", {})
+        portfolio_snapshot_available = bool(portfolio.get("_snapshot_available"))
 
         col1, col2, col3 = st.columns(3)
         with col1:
-            st.metric("总资产", f"¥{portfolio.get('total_value', 0):,.2f}")
+            st.metric("总资产", _format_money_metric(portfolio.get("total_value")) if portfolio_snapshot_available else "N/A")
         with col2:
-            st.metric("可用现金", f"¥{portfolio.get('available_cash', 0):,.2f}")
+            st.metric(
+                "可用现金",
+                _format_money_metric(portfolio.get("available_cash")) if portfolio_snapshot_available else "N/A",
+            )
         with col3:
-            st.metric("持仓市值", f"¥{portfolio.get('position_value', 0):,.2f}")
+            st.metric(
+                "持仓市值",
+                _format_money_metric(portfolio.get("position_value")) if portfolio_snapshot_available else "N/A",
+            )
 
         current_ratio = portfolio.get("current_position_ratio", 0)
-        st.progress(current_ratio, text=f"当前仓位: {current_ratio:.1%}")
+        if portfolio_snapshot_available:
+            st.progress(current_ratio, text=f"当前仓位: {current_ratio:.1%}")
+        else:
+            st.warning("当前仓位：N/A。账户快照缺失或状态异常，不能把缺快照误读成空仓或零资金。")
 
         st.markdown("---")
 
@@ -1700,7 +1763,7 @@ class TradingPlanPage(ZBasePage):
         sector_env = readout.get("sector_env") if isinstance(readout.get("sector_env"), dict) else {}
 
         st.markdown("### 🧭 开盘前总览")
-        st.caption("只读汇总：帮助快速判断今天市场强弱、板块共振、整体还能用多少仓位，以及各 trader 席位是否受限。")
+        st.info("先看这块：快速判断今天市场强弱、板块共振、整体还能用多少仓位，以及各 trader 席位是否受限。")
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:
@@ -1712,12 +1775,20 @@ class TradingPlanPage(ZBasePage):
         with c4:
             st.metric("板块共振", str(market.get("sector_resonance") or "N/A"))
 
-        st.caption(
+        st.write(
             "市场方向(index/sector/stock)="
             + str(market.get("directions") or "-/-/-")
             + "；个股上涨占比="
             + str(market.get("breadth") or "N/A")
         )
+        market_status = str(market.get("status") or "").strip().lower()
+        market_reason = str(market.get("reason") or "").strip()
+        if market_status and market_status != "success":
+            st.warning(
+                f"市场环境主证据不可用：status={market_status}"
+                + (f"；reason={market_reason}" if market_reason else "")
+                + "。这不是震荡/中性，而是缺证据或失败。"
+            )
 
         b1, b2, b3 = st.columns(3)
         with b1:
@@ -1741,10 +1812,9 @@ class TradingPlanPage(ZBasePage):
             boundary = str(sector_env.get("claim_boundary") or "").strip()
             effective_date = str(sector_env.get("member_snapshot_effective_date") or "N/A")
             proxy_used = bool(sector_env.get("member_snapshot_proxy_window_used"))
-            st.caption(
+            st.write(
                 f"板块成员快照={effective_date}；proxy_window_used={proxy_used}；"
-                f"边界={boundary or '未声明'}；只读展示，不改变订单、仓位或 trader 权重。"
-                "低置信度状态码已从主读板退役，只保留 resonance 连续分。"
+                f"边界={boundary or '未声明'}。只读展示，不改变订单、仓位或 trader 权重；低置信度状态码已从主读板退役。"
             )
 
         if trader_rows:
@@ -2054,7 +2124,7 @@ class TradingPlanPage(ZBasePage):
 
         selected = st.radio(
             "历史计划分区",
-            options=["manual_history", "workflow_history"],
+            options=["workflow_history", "manual_history"],
             format_func=lambda key: {
                 "manual_history": "🧑‍💻 手动生成（本页）",
                 "workflow_history": "🤖 每日工作流（落盘）",
@@ -2200,7 +2270,10 @@ class TradingPlanPage(ZBasePage):
         with c3:
             st.metric("decision（决策）", str(decision_code) if decision_code else "N/A")
         with c4:
-            st.metric("trade_enabled（是否允许交易）", str(bool(trade_enabled)))
+            st.metric(
+                "trade_enabled（是否允许交易）",
+                str(bool(trade_enabled)) if trade_enabled is not None else "N/A",
+            )
 
         if workflow_id:
             st.caption(f"workflow_id：{workflow_id}")

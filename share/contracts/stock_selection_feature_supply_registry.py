@@ -17,6 +17,8 @@ from share.utils.stock_selection_feature_builders import (
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE,
+    STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES,
 )
 
 SupplyMode = Literal["derived", "shared_scan", "on_the_fly"]
@@ -48,6 +50,7 @@ class StockSelectionFeatureSupplySpec:
 _V6: str = "stock_selection_features_v6_sector_top3"
 _V7: str = STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE
 _V8: str = STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE
+_V9: str = STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE
 
 
 def _spec(
@@ -979,6 +982,26 @@ _LGBM_V8_LARGE_ORDER_FLOW_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFe
     for feature_name in LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES
 )
 
+_LGBM_V9_STRUCTURE_INTENT_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = tuple(
+    _spec(
+        feature_name=str(feature_name),
+        feature_set_version=_V9,
+        supply_mode="shared_scan",
+        owner_layer="day-level",
+        source_provider="structure_intent_report",
+        readiness_status="partial",
+        status="candidate",
+        enabled_by_default=False,
+        coverage_gate_required=False,
+        refresh_requirement="structure_intent_phase1c_report_refresh_required",
+        consumers=("lgbm", "research"),
+        local_source_hint="runtime_data/tmp/structure_intent_report_last.json + runtime_data/tmp/structure_intent_report_history/*.json",
+        business_purpose="候选结构意图特征，用于 paired-control 验证高质量回踩和派发风险读数是否改善选股前排质量。",
+        notes=("candidate_only", "research_only", "no_formal_registry_adopt_without_paired_control"),
+    )
+    for feature_name in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES
+)
+
 
 def get_stock_selection_feature_supply_specs(
     *,
@@ -994,6 +1017,11 @@ def get_stock_selection_feature_supply_specs(
             replace(spec, feature_set_version=_V8)
             for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
         ] + list(_LGBM_V8_LARGE_ORDER_FLOW_CANDIDATE_FEATURE_SUPPLY_SPECS)
+    if str(feature_set_version) == _V9:
+        return [
+            replace(spec, feature_set_version=_V9)
+            for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
+        ] + list(_LGBM_V9_STRUCTURE_INTENT_CANDIDATE_FEATURE_SUPPLY_SPECS)
     if str(feature_set_version) != _V6:
         return []
     return list(_LGBM_V6_FEATURE_SUPPLY_SPECS)

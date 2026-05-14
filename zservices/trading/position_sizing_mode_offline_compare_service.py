@@ -321,8 +321,22 @@ def _parse_args() -> argparse.Namespace:
     )
     ap.add_argument("--plan-root-a", default="reports/position_sizing_mode_compare/plans_a")
     ap.add_argument("--plan-root-b", default="reports/position_sizing_mode_compare/plans_b")
-    ap.add_argument("--mode-a", default="kelly_cap_only", help="off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0")
-    ap.add_argument("--mode-b", default="bayes_kelly", help="off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0")
+    ap.add_argument(
+        "--mode-a",
+        default="kelly_cap_only",
+        help=(
+            "off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0|"
+            "market_regime_position_overlay_v1|market_regime_position_overlay_4state_candidate_v1"
+        ),
+    )
+    ap.add_argument(
+        "--mode-b",
+        default="bayes_kelly",
+        help=(
+            "off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0|"
+            "market_regime_position_overlay_v1|market_regime_position_overlay_4state_candidate_v1"
+        ),
+    )
     ap.add_argument("--apply-mode", default="enforce", help="shadow|enforce")
     ap.add_argument("--overwrite-plans", action="store_true", help="overwrite existing plan files under plan roots")
     ap.add_argument(
@@ -429,12 +443,14 @@ def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
     m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
     return {
         "success": bool(m.get("success")),
+        "reason": m.get("reason"),
         "total_return": m.get("total_return"),
         "max_drawdown": m.get("max_drawdown"),
         "sharpe_ratio": m.get("sharpe_ratio"),
         "volatility": m.get("volatility"),
         "trade_count": m.get("trade_count"),
         "plan_coverage_ratio": blk.get("plan_coverage_ratio"),
+        "universe_size": blk.get("universe_size"),
         "window_start": blk.get("window_start"),
         "window_end": blk.get("window_end"),
         "plan_missing_days_count": blk.get("plan_missing_days_count"),
@@ -605,6 +621,10 @@ def _baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dic
         out_row = dict(row)
         if base is not None:
             out_row["target_position"] = float(max(0.0, base))
+            out_row.setdefault("local_intended_target_position_before_position_sizing", float(max(0.0, base)))
+            out_row.setdefault("local_intended_target_position_semantic", "position_sizing_compare_archive_replay_local_intent")
+            out_row.setdefault("local_intended_target_position_role", "successor_local_intent_for_position_sizing")
+            out_row.setdefault("local_intended_target_position_source", "position_sizing_mode_offline_compare_fair_replay_adapter")
         out[sym] = out_row
     return out
 
@@ -1425,6 +1445,18 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                         "success_b": ((prev.get("metrics") or {}).get("b") or {}).get("success")
                         if isinstance(prev.get("metrics"), dict)
                         else None,
+                        "reason_a": ((prev.get("metrics") or {}).get("a") or {}).get("reason")
+                        if isinstance(prev.get("metrics"), dict)
+                        else None,
+                        "reason_b": ((prev.get("metrics") or {}).get("b") or {}).get("reason")
+                        if isinstance(prev.get("metrics"), dict)
+                        else None,
+                        "universe_size_a": ((prev.get("metrics") or {}).get("a") or {}).get("universe_size")
+                        if isinstance(prev.get("metrics"), dict)
+                        else None,
+                        "universe_size_b": ((prev.get("metrics") or {}).get("b") or {}).get("universe_size")
+                        if isinstance(prev.get("metrics"), dict)
+                        else None,
                         "plan_coverage_ratio_a": ((prev.get("metrics") or {}).get("a") or {}).get("plan_coverage_ratio")
                         if isinstance(prev.get("metrics"), dict)
                         else None,
@@ -1497,6 +1529,10 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     # 质量诊断（DataQuality）：用于解释“为何部分窗口 delta_* 为 null”，而不是一句笼统的“样本不足”。
                     "success_a": ((out.get("metrics") or {}).get("a") or {}).get("success") if isinstance(out.get("metrics"), dict) else None,
                     "success_b": ((out.get("metrics") or {}).get("b") or {}).get("success") if isinstance(out.get("metrics"), dict) else None,
+                    "reason_a": ((out.get("metrics") or {}).get("a") or {}).get("reason") if isinstance(out.get("metrics"), dict) else None,
+                    "reason_b": ((out.get("metrics") or {}).get("b") or {}).get("reason") if isinstance(out.get("metrics"), dict) else None,
+                    "universe_size_a": ((out.get("metrics") or {}).get("a") or {}).get("universe_size") if isinstance(out.get("metrics"), dict) else None,
+                    "universe_size_b": ((out.get("metrics") or {}).get("b") or {}).get("universe_size") if isinstance(out.get("metrics"), dict) else None,
                     "plan_coverage_ratio_a": ((out.get("metrics") or {}).get("a") or {}).get("plan_coverage_ratio") if isinstance(out.get("metrics"), dict) else None,
                     "plan_coverage_ratio_b": ((out.get("metrics") or {}).get("b") or {}).get("plan_coverage_ratio") if isinstance(out.get("metrics"), dict) else None,
                     "plan_missing_days_count_a": ((out.get("metrics") or {}).get("a") or {}).get("plan_missing_days_count") if isinstance(out.get("metrics"), dict) else None,

@@ -113,6 +113,25 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
             "label_version": "style_fit_shadow_label_trader_aligned_v1",
         },
     )
+    monkeypatch.setattr(
+        "zservices.preflight.structure_intent_phase1a_probe_service.generate_structure_intent_phase1a_probe_report",
+        lambda **kwargs: {
+            "status": "ready",
+            "mode": "phase1b_scores",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "producer_task_type": kwargs.get("producer_task_type"),
+            "producer_trace_id": kwargs.get("producer_trace_id"),
+            "results": {
+                "window_count_ready": 6,
+                "score_acceptance_read": {"status": "passed", "phase1c_allowed": True},
+            },
+            "artifacts": {
+                "report_last": "runtime_data/tmp/structure_intent_report_last.json",
+                "manifest_last": "runtime_data/tmp/structure_intent_manifest_last.json",
+            },
+        },
+    )
     _write_json(
         runtime_dir / "stock_selector_registry__global.json",
         {
@@ -166,11 +185,16 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
     )
 
     refresh = task.metadata.get("style_fit_shadow_refresh") or {}
+    structure_refresh = task.metadata.get("structure_intent_refresh") or {}
     assert refresh.get("status") == "ok"
     assert refresh.get("producer_task_type") == "stock_selection"
     assert refresh.get("producer_trace_id") == "trace-stock-selection-1"
     assert refresh.get("fit_trader_count") == 2
     assert refresh.get("mismatch_trader_count") == 2
+    assert structure_refresh.get("status") == "ready"
+    assert structure_refresh.get("producer_task_type") == "stock_selection"
+    assert structure_refresh.get("producer_trace_id") == "trace-stock-selection-1"
+    assert structure_refresh.get("phase1c_allowed") is True
     assert (runtime_dir / "tmp" / "style_fit_shadow_report_last.json").exists()
     snapshot = json.loads(
         (runtime_dir / "stock_selection_history" / "2026-04-17_stock_selection_by_trader.json").read_text(
@@ -209,8 +233,11 @@ def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_pa
     )
 
     refresh = task.metadata.get("style_fit_shadow_refresh") or {}
+    structure_refresh = task.metadata.get("structure_intent_refresh") or {}
     assert refresh.get("status") == "skipped_partial_stock_selection_snapshot"
     assert refresh.get("latest_update_allowed") is False
+    assert structure_refresh.get("status") == "skipped_partial_stock_selection_snapshot"
+    assert structure_refresh.get("latest_update_allowed") is False
     assert not (tmp_path / "runtime_data" / "tmp" / "style_fit_shadow_report_last.json").exists()
 
 

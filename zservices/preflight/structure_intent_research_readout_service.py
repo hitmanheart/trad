@@ -1,0 +1,191 @@
+"""
+文件路径：zservices/preflight/structure_intent_research_readout_service.py
+文件名：structure_intent_research_readout_service.py
+文件职责：汇总结构意图 research-only 当前读法与历史分层证据，评估是否值得进入更深 stock_selection/LGBM 候选研究。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+DEFAULT_INPUT_ROOT = Path("runtime_data")
+DEFAULT_OUTPUT_ROOT = Path("runtime_data")
+DEFAULT_HISTORY_KEEP = 10
+
+READOUT_LABELS = {
+    "pullback_confirmed": "高质量回踩候选",
+    "distribution_risk_warning": "派发风险警示",
+    "mixed_structure": "混合结构",
+    "insufficient_structure_evidence": "结构证据不足",
+}
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _prune_history(history_dir: Path, keep: int) -> None:
+    rows = sorted(history_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in rows[int(max(0, keep)) :]:
+        try:
+            path.unlink()
+        except OSError:
+            continue
+
+
+def _score_rows_from_structure(payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    raw = payload if isinstance(payload, dict) else {}
+    results = raw.get("results") if isinstance(raw.get("results"), dict) else {}
+    acceptance = results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
+    score_rows = acceptance.get("score_rows") if isinstance(acceptance.get("score_rows"), dict) else {}
+    return {str(k): dict(v) for k, v in score_rows.items() if isinstance(v, dict)}
+
+
+def _current_candidate_readout(style_fit: dict[str, Any] | None) -> dict[str, Any]:
+    raw = style_fit if isinstance(style_fit, dict) else {}
+    per_trader = raw.get("per_trader") if isinstance(raw.get("per_trader"), dict) else {}
+    total_counts = {key: 0 for key in READOUT_LABELS}
+    trader_rows: list[dict[str, Any]] = []
+    for trader, row in per_trader.items():
+        if not isinstance(row, dict):
+            continue
+        counts = row.get("structure_candidate_readout_counts")
+        counts = counts if isinstance(counts, dict) else {}
+        clean_counts = {key: int(counts.get(key) or 0) for key in READOUT_LABELS}
+        for key, value in clean_counts.items():
+            total_counts[key] += int(value)
+        top_candidates = row.get("top_candidates") if isinstance(row.get("top_candidates"), list) else []
+        trader_rows.append(
+            {
+                "trader_type": str(trader),
+                "top_candidate_count": int(row.get("top_candidate_count") or len(top_candidates)),
+                "readout_counts": clean_counts,
+            }
+        )
+    total = sum(total_counts.values())
+    high_signal_count = total_counts["pullback_confirmed"] + total_counts["distribution_risk_warning"]
+    return {
+        "status": "ready" if total > 0 else "missing_candidate_readout",
+        "candidate_count": int(total),
+        "high_signal_candidate_count": int(high_signal_count),
+        "readout_counts": total_counts,
+        "readout_labels": dict(READOUT_LABELS),
+        "by_trader": trader_rows,
+    }
+
+
+def _score_value(row: dict[str, Any], key: str) -> float | None:
+    value = row.get(key)
+    try:
+        return float(value)
+    except Exception:
+        return None
+
+
+def _score_recommendation(score_rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    pullback = score_rows.get("pullback_quality") if isinstance(score_rows.get("pullback_quality"), dict) else {}
+    distribution = (
+        score_rows.get("distribution_risk_score")
+        if isinstance(score_rows.get("distribution_risk_score"), dict)
+        else {}
+    )
+    pullback_conf = _score_value(pullback, "path_stat_confidence")
+    distribution_conf = _score_value(distribution, "path_stat_confidence")
+    pullback_spread = _score_value(pullback, "high_minus_low_return_diff")
+    distribution_spread = _score_value(distribution, "high_minus_low_return_diff")
+    pullback_ok = pullback_conf is not None and pullback_conf >= 0.65 and pullback_spread is not None and pullback_spread > 0
+    distribution_ok = (
+        distribution_conf is not None
+        and distribution_conf >= 0.65
+        and distribution_spread is not None
+        and distribution_spread < 0
+    )
+    if pullback_ok and distribution_ok:
+        status = "worth_lgbm_stock_selection_research_candidate"
+        next_step = "evaluate_research_only_feature_candidate_for_stock_selection"
+    elif pullback_ok or distribution_ok:
+        status = "watch_one_score_before_deeper_candidate"
+        next_step = "keep_research_readout_and_collect_more_windows"
+    else:
+        status = "not_ready_for_deeper_candidate"
+        next_step = "do_not_expand_consumers_until_score_separation_improves"
+    return {
+        "status": status,
+        "pullback_quality_ready": bool(pullback_ok),
+        "distribution_risk_score_ready": bool(distribution_ok),
+        "next_step": next_step,
+        "must_not_read_as": [
+            "selector_adopt_decision",
+            "formal_lgbm_feature_enabled",
+            "trading_signal",
+            "position_sizing_input",
+        ],
+    }
+
+
+def generate_structure_intent_research_readout(
+    *,
+    input_root: Path = DEFAULT_INPUT_ROOT,
+    output_root: Path = DEFAULT_OUTPUT_ROOT,
+    write: bool = True,
+    history_keep: int = DEFAULT_HISTORY_KEEP,
+) -> dict[str, Any]:
+    structure_path = input_root / "tmp" / "structure_intent_report_last.json"
+    style_fit_path = input_root / "tmp" / "style_fit_shadow_report_last.json"
+    structure = _try_read_json(structure_path)
+    style_fit = _try_read_json(style_fit_path)
+    score_rows = _score_rows_from_structure(structure)
+    current_readout = _current_candidate_readout(style_fit)
+    recommendation = _score_recommendation(score_rows)
+    payload = {
+        "schema_version": "structure_intent_research_readout_v1",
+        "generated_at": _utc_now_iso(),
+        "status": "ready" if score_rows else "missing_structure_score_rows",
+        "research_only": True,
+        "formal_use_allowed": False,
+        "inputs": {
+            "structure_intent_report_last": structure_path.as_posix(),
+            "style_fit_shadow_report_last": style_fit_path.as_posix(),
+        },
+        "score_rows": score_rows,
+        "current_candidate_readout": current_readout,
+        "deeper_candidate_recommendation": recommendation,
+    }
+    if write:
+        out_last = output_root / "tmp" / "structure_intent_research_readout_last.json"
+        history_dir = output_root / "tmp" / "structure_intent_research_readout_history"
+        _safe_write_json(out_last, payload)
+        history_name = f"{datetime.now(timezone.utc).strftime('%Y-%m-%d')}_structure_intent_research_readout.json"
+        _safe_write_json(history_dir / history_name, payload)
+        _prune_history(history_dir, history_keep)
+        payload["artifacts"] = {
+            "last_path": out_last.as_posix(),
+            "history_dir": history_dir.as_posix(),
+        }
+    return payload
+
+
+__all__ = [
+    "DEFAULT_HISTORY_KEEP",
+    "DEFAULT_INPUT_ROOT",
+    "DEFAULT_OUTPUT_ROOT",
+    "generate_structure_intent_research_readout",
+]

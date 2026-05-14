@@ -594,6 +594,67 @@ def _build_position_sizing_posterior_brief(posterior: dict[str, Any] | None) -> 
     }
 
 
+def _build_structure_intent_research_summary(report: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(report, dict):
+        return {
+            "status": "missing",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "trading_plan_brief_readonly_display_only",
+        }
+
+    results = report.get("results") if isinstance(report.get("results"), dict) else {}
+    score_acceptance = (
+        results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
+    )
+    score_rows = (
+        score_acceptance.get("score_rows") if isinstance(score_acceptance.get("score_rows"), dict) else {}
+    )
+    artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
+    summary_rows: dict[str, dict[str, Any]] = {}
+    for score_name in (
+        "pullback_quality",
+        "startup_strength",
+        "distribution_risk_score",
+        "breakdown_risk_score",
+    ):
+        row = score_rows.get(score_name) if isinstance(score_rows.get(score_name), dict) else {}
+        summary_rows[score_name] = {
+            "high_bucket_sample_count": int(row.get("high_bucket_sample_count") or 0),
+            "very_low_bucket_sample_count": int(row.get("very_low_bucket_sample_count") or 0),
+            "mean_return_spread_5d_pct": row.get("mean_return_spread_5d_pct"),
+            "path_stat_confidence": row.get("path_stat_confidence"),
+            "path_stat_confidence_bucket": str(row.get("path_stat_confidence_bucket") or "unknown"),
+        }
+    return {
+        "status": str(report.get("status") or ""),
+        "mode": str(report.get("mode") or ""),
+        "research_only": bool(report.get("research_only", True)),
+        "formal_use_allowed": bool(report.get("formal_use_allowed", False)),
+        "phase1c_allowed": bool(score_acceptance.get("phase1c_allowed", False)),
+        "score_acceptance_status": str(score_acceptance.get("status") or ""),
+        "window_count_ready": int(results.get("window_count_ready") or 0),
+        "window_count_requested": int(results.get("window_count_requested") or 0),
+        "coverage_ratio": report.get("coverage_ratio"),
+        "missing_required_features": list(report.get("missing_required_features") or []),
+        "quality_status": str(report.get("quality_status") or ("ready" if bool(score_acceptance.get("phase1c_allowed", False)) else "degraded")),
+        "producer_task_type": str(report.get("producer_task_type") or ""),
+        "producer_trace_id": str(report.get("producer_trace_id") or ""),
+        "report_last": str(artifacts.get("report_last") or ""),
+        "manifest_last": str(artifacts.get("manifest_last") or ""),
+        "score_rows": summary_rows,
+        "usage_boundary": "trading_plan_brief_readonly_display_only",
+        "forbidden_uses": [
+            "orders",
+            "positions",
+            "trading_policy",
+            "position_sizing",
+            "rebalance_scheduler",
+            "rl_reward_observation_action_label_serving",
+        ],
+    }
+
+
 def generate_trading_plan_briefing_report(
     *,
     as_of_date: str | None = None,
@@ -683,6 +744,10 @@ def generate_trading_plan_briefing_report(
     )
     held_action_score_report = _try_read_runtime_json(
         relative_path=Path("tmp") / "held_action_score_report_last.json",
+        preferred_root=out_root,
+    )
+    structure_intent_report = _try_read_runtime_json(
+        relative_path=Path("tmp") / "structure_intent_report_last.json",
         preferred_root=out_root,
     )
     held_action_formal_candidate_evidence = _try_read_runtime_json(
@@ -928,6 +993,11 @@ def generate_trading_plan_briefing_report(
                 if isinstance(held_action_formal_candidate_evidence, dict)
                 else None
             ),
+            "structure_intent_report": (
+                (Path("runtime_data") / "tmp" / "structure_intent_report_last.json").as_posix()
+                if isinstance(structure_intent_report, dict)
+                else None
+            ),
             "held_action_same_direction_assist_apply_candidate_compare": (
                 (
                     Path("runtime_data")
@@ -984,6 +1054,7 @@ def generate_trading_plan_briefing_report(
         ),
         "market_breadth_crosscheck": market_breadth_crosscheck,
         "stable_env_shadow_summary": stable_env_shadow_summary,
+        "structure_intent_research_summary": _build_structure_intent_research_summary(structure_intent_report),
         "active_experience_warnings": _build_active_experience_warnings(review_memory),
         "posterior_evidence": _build_position_sizing_posterior_brief(posterior_evidence),
         "team_gate_context": team_gate_context if isinstance(team_gate_context, dict) else {"status": "missing"},

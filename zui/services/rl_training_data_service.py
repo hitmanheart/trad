@@ -77,6 +77,13 @@ def _format_eta_compact(seconds: Any) -> str:
     return f"{minutes}m"
 
 
+def _path_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except Exception:
+        return False
+
+
 def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, dict[str, Any]]:
     path = runtime_root / "training_history.json"
     items = [item for item in _read_json_list(path) if str(item.get("trainer") or "") == "trader_rl_runtime"]
@@ -159,7 +166,7 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
         rows.append(
             {
                 "交易员": trader_type,
-                "状态": str(summary.get("status") or "ready"),
+                "状态": str(summary.get("status") or "未知"),
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
                 "收益均值": _format_pct(summary.get("profitability_mean")),
                 "最大回撤均值": _format_pct(summary.get("max_drawdown_mean")),
@@ -240,9 +247,23 @@ def _build_training_window_rows(
         metadata = entry.get("metadata") if isinstance(entry, dict) and isinstance(entry.get("metadata"), dict) else {}
         compare_summary = _extract_compare_summary_from_training_entry(entry)
         short_window_days, short_return = _extract_20d_training_result(results, trader_type)
+        has_training_entry = isinstance(entry, dict) and bool(entry)
+        has_long_result = compare_summary.get("profitability_mean") is not None or compare_summary.get("profitability_after_fee") is not None
+        has_recent_result = (
+            compare_summary.get("recent_profitability_mean") is not None
+            or compare_summary.get("recent_profitability_after_fee") is not None
+        )
+        has_20d_result = short_return is not None
+        if not has_training_entry:
+            data_status = "缺训练记录"
+        elif has_long_result or has_recent_result or has_20d_result:
+            data_status = "已评估"
+        else:
+            data_status = "训练有记录但窗口结果缺失"
         rows.append(
             {
                 "交易员": trader_type,
+                "数据状态": data_status,
                 "run_id": str((entry or {}).get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
                 "730天收益": _format_pct(compare_summary.get("profitability_after_fee")),
@@ -294,7 +315,11 @@ def _build_offline_eval_rows(offline_eval_payload: dict[str, Any] | None) -> lis
                 "超额收益": _format_pct(delta),
                 "夏普": _format_float(cand_metrics.get("sharpe_ratio"), digits=3),
                 "最大回撤": _format_pct(cand_metrics.get("max_drawdown")),
-                "交易次数": int(cand_metrics.get("trade_count") or 0) if cand_metrics.get("success") else 0,
+                "交易次数": (
+                    int(cand_metrics.get("trade_count") or 0)
+                    if cand_metrics.get("success")
+                    else "未评估"
+                ),
             }
         )
     return rows
@@ -379,6 +404,26 @@ def _extract_training_post_eval_summary(payload: dict[str, Any] | None) -> dict[
     }
 
 
+def _build_workspace_status(
+    *,
+    runtime_root_path: Path,
+    incumbent_registry: dict[str, Any] | None,
+    latest_training_entries: dict[str, dict[str, Any]],
+    offline_eval_payload: dict[str, Any] | None,
+) -> str:
+    registry_path = runtime_root_path / "trader_rl_incumbent_registry.json"
+    history_path = runtime_root_path / "training_history.json"
+    offline_eval_path = runtime_root_path / "trading_plan_offline_eval_last.json"
+    has_registry = _path_exists(registry_path) and isinstance(incumbent_registry, dict) and bool(incumbent_registry)
+    has_history = _path_exists(history_path) and bool(latest_training_entries)
+    has_offline_eval = _path_exists(offline_eval_path) and isinstance(offline_eval_payload, dict) and bool(offline_eval_payload)
+    if has_registry and has_history and has_offline_eval:
+        return "ready"
+    if has_registry or has_history or has_offline_eval:
+        return "partial"
+    return "missing"
+
+
 def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_data") -> dict[str, Any]:
     runtime_root_path = Path(runtime_root)
     review_root = runtime_root_path / "review"
@@ -404,9 +449,16 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         if isinstance(promotion_payload, dict) and isinstance(promotion_payload.get("recommendation"), dict)
         else {}
     )
+    high_budget_report_path = runtime_root_path / "tmp" / "rl_high_budget_training_last.json"
+    high_budget_progress_path = runtime_root_path / "tmp" / "rl_high_budget_training_progress_last.json"
 
     return {
-        "status": "ready",
+        "status": _build_workspace_status(
+            runtime_root_path=runtime_root_path,
+            incumbent_registry=incumbent_registry,
+            latest_training_entries=latest_training_entries,
+            offline_eval_payload=offline_eval_payload,
+        ),
         "runtime_root": str(runtime_root_path.as_posix()),
         "incumbent_registry_path": str((runtime_root_path / "trader_rl_incumbent_registry.json").as_posix()),
         "incumbent_registry_updated_at": _normalize_iso_text((incumbent_registry or {}).get("updated_at_utc")),
@@ -417,6 +469,12 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         "high_budget": {
             "status": str(high_budget_progress.get("status") or high_budget_report.get("status") or "missing"),
             "report_path": str(high_budget_progress.get("_progress_path") or high_budget_report.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"),
+            "report_exists": bool(
+                _path_exists(Path(str(high_budget_progress.get("_progress_path") or "")))
+                or _path_exists(Path(str(high_budget_report.get("_report_path") or "")))
+                or _path_exists(high_budget_progress_path)
+                or _path_exists(high_budget_report_path)
+            ),
             "started_at": _normalize_iso_text(high_budget_progress.get("started_at_utc") or high_budget_report.get("started_at_utc")),
             "finished_at": _normalize_iso_text(high_budget_progress.get("finished_at_utc") or high_budget_report.get("finished_at_utc")),
             "progress_pct": f"{float(high_budget_progress.get('progress_pct')):.1f}%" if high_budget_progress.get("progress_pct") is not None else "-",
@@ -438,9 +496,11 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         "rl_attribution": {
             "path": str((runtime_root_path / "rl_attribution_last.json").as_posix()),
             "status": str((rl_attribution_payload or {}).get("status") or "missing"),
-            "headline": str((((rl_attribution_payload or {}).get("global_summary") or {}).get("headline") or "")),
-            "claim_boundary": str((((rl_attribution_payload or {}).get("global_summary") or {}).get("claim_boundary") or "")),
-            "next_focus": str((((rl_attribution_payload or {}).get("global_summary") or {}).get("next_focus") or "")),
+            "headline": str(((rl_attribution_payload or {}).get("global_summary") or {}).get("headline") or ""),
+            "claim_boundary": str(
+                ((rl_attribution_payload or {}).get("global_summary") or {}).get("claim_boundary") or ""
+            ),
+            "next_focus": str(((rl_attribution_payload or {}).get("global_summary") or {}).get("next_focus") or ""),
             "root_cause_rows": _build_rl_root_cause_rows(rl_attribution_payload),
             "trader_hint_rows": _build_rl_trader_hint_rows(rl_attribution_payload),
         },

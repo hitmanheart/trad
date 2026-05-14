@@ -156,6 +156,37 @@ def test_position_sizing_mode_compare_fair_replay_reprices_b_from_a_plan(tmp_pat
     assert ((out.get("trading_plan") or {}).get("status")) == "position_sizing_compare_replayed_orders"
 
 
+def test_position_sizing_mode_compare_baseline_signals_adapt_archive_learning_intent() -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    out = svc._baseline_signals_for_position_sizing(  # noqa: SLF001
+        {
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "target_position": 0.05,
+                    "policy_original_target_position": 0.40,
+                }
+            ],
+            "diagnostics": {
+                "position_sizing": {
+                    "per_symbol": {
+                        "000001.SZ": {
+                            "base_target_position": 0.40,
+                            "final_target_position": 0.15,
+                        }
+                    }
+                }
+            },
+        }
+    )
+
+    row = out["000001.SZ"]
+    assert row["target_position"] == 0.40
+    assert row["local_intended_target_position_before_position_sizing"] == 0.40
+    assert row["local_intended_target_position_source"] == "position_sizing_mode_offline_compare_fair_replay_adapter"
+
+
 def test_position_sizing_compare_builds_paper_evidence_bridge(tmp_path, monkeypatch) -> None:
     from zservices.trading import position_sizing_mode_offline_compare_service as svc
 
@@ -385,12 +416,14 @@ def test_position_sizing_mode_offline_compare_skip_plan_generation_reuses_existi
                     "candidate": {
                         "metrics": {
                             "success": True,
+                            "reason": "ok",
                             "total_return": 0.01 if str(plan_root).endswith("plans_a") else 0.02,
                             "max_drawdown": -0.01,
                             "trade_count": 3,
                         }
                     },
                     "plan_coverage_ratio": 1.0,
+                    "universe_size": 2,
                     "window_start": "2026-03-04",
                     "window_end": str(window_end),
                     "plan_missing_days_count": 0,
@@ -422,6 +455,8 @@ def test_position_sizing_mode_offline_compare_skip_plan_generation_reuses_existi
     assert cost.get("guard_status") == "skipped_plan_generation"
     assert cost.get("skip_plan_generation") is True
     assert ((out.get("metrics") or {}).get("delta") or {}).get("total_return") == 0.01
+    assert ((out.get("metrics") or {}).get("a") or {}).get("reason") == "ok"
+    assert ((out.get("metrics") or {}).get("a") or {}).get("universe_size") == 2
 
 
 def test_position_sizing_mode_batch_prebuild_fair_replay_uses_compare_evidence(
@@ -455,12 +490,14 @@ def test_position_sizing_mode_batch_prebuild_fair_replay_uses_compare_evidence(
                     "candidate": {
                         "metrics": {
                             "success": True,
+                            "reason": "ok",
                             "total_return": 0.01 if str(plan_root).endswith("plans_a") else 0.02,
                             "max_drawdown": -0.01,
                             "trade_count": 3,
                         }
                     },
                     "plan_coverage_ratio": 1.0,
+                    "universe_size": 2,
                     "window_start": "2026-03-04",
                     "window_end": str(window_end),
                     "plan_missing_days_count": 0,
@@ -499,6 +536,8 @@ def test_position_sizing_mode_batch_prebuild_fair_replay_uses_compare_evidence(
 
     assert out.get("status") == "ok"
     assert len(out.get("items") or []) == 2
+    assert ((out.get("items") or [])[0] or {}).get("reason_a") == "ok"
+    assert ((out.get("items") or [])[0] or {}).get("universe_size_a") == 2
     assert (tmp_path / "reports" / "position_sizing_mode_compare" / "plans_b" / "2026-03-06" / "trading_plan_default.json").exists()
 
 

@@ -143,32 +143,49 @@ def _load_policy_config() -> tuple[dict[str, Any], dict[str, Any]]:
         return _default_policy_config(), diag
 
 
+def _infer_risk_level_from_market_regime(
+    market_regime_evidence: dict[str, Any] | None,
+) -> tuple[str | None, str | None, dict[str, Any]]:
+    evidence = market_regime_evidence if isinstance(market_regime_evidence, dict) else {}
+    read = (
+        dict(evidence.get("position_cap_4_state_read") or {})
+        if isinstance(evidence.get("position_cap_4_state_read"), dict)
+        else {}
+    )
+    bucket_4_state = _safe_str(read.get("bucket_4_state")).lower()
+    if bucket_4_state not in {"strong", "normal", "short_risk", "extreme_risk"}:
+        return None, None, {}
+    risk_level = {
+        "strong": "low",
+        "normal": "low",
+        "short_risk": "medium",
+        "extreme_risk": "high",
+    }.get(bucket_4_state)
+    diag = {
+        "bucket_4_state": str(bucket_4_state),
+        "risk_floor_state": _safe_str(read.get("risk_floor_state")),
+        "cap_if_promoted": _safe_float(read.get("cap_if_promoted"), 0.0),
+        "reason": _safe_str(read.get("reason")),
+        "used_for_behavior": bool(read.get("used_for_behavior")),
+        "source": _safe_str(read.get("source"), "position_cap_4_state_read"),
+    }
+    return risk_level, "market_regime_4state", diag
+
+
 def _infer_risk_level(
     market_env: dict[str, Any] | None,
     *,
     behavior_gate: dict[str, Any] | None = None,
-) -> str:
+    market_regime_evidence: dict[str, Any] | None = None,
+) -> tuple[str, str, dict[str, Any]]:
     e = market_env or {}
     gate = behavior_gate if isinstance(behavior_gate, dict) else evaluate_market_env_behavior_gate(e)
+    regime_risk_level, regime_source, regime_diag = _infer_risk_level_from_market_regime(market_regime_evidence)
+    if regime_risk_level in {"low", "medium", "high"}:
+        return str(regime_risk_level), str(regime_source or "market_regime_4state"), dict(regime_diag)
     if gate.get("allowed") is False:
-        return "medium"
-    rl = _safe_str(e.get("risk_level"))
-    if rl in {"low", "medium", "high"}:
-        return rl
-
-    env = _safe_str(e.get("environment"))
-    trend = _safe_str(e.get("trend_direction"))
-    vol = _safe_str(e.get("volatility_state"))
-
-    if env in {"bear_market", "trend_down", "high_volatility", "volatile_sideways"}:
-        return "high"
-    if trend in {"downward"} or vol in {"high", "extreme"}:
-        return "high"
-    if env in {"bull_market", "trend_up", "low_volatility", "calm_sideways"}:
-        return "low"
-    if trend in {"upward"} or vol in {"low"}:
-        return "low"
-    return "medium"
+        return "medium", "market_env_behavior_gate_fallback", {}
+    return "medium", "market_regime_missing_conservative_default", {}
 
 
 @dataclass(frozen=True)
@@ -186,6 +203,7 @@ class TradingPolicyParams:
 def derive_policy_params(
     *,
     market_env_evidence: dict[str, Any] | None,
+    market_regime_evidence: dict[str, Any] | None = None,
     policy_config_override: dict[str, Any] | None = None,
 ) -> tuple[TradingPolicyParams, dict[str, Any], dict[str, Any]]:
     if isinstance(policy_config_override, dict) and policy_config_override:
@@ -195,7 +213,11 @@ def derive_policy_params(
         cfg, cfg_diag = _load_policy_config()
     policy_version = _safe_str(cfg.get("policy_version"), "tp_policy_v1")
     behavior_gate = evaluate_market_env_behavior_gate(market_env_evidence)
-    risk_level = _infer_risk_level(market_env_evidence, behavior_gate=behavior_gate)
+    risk_level, risk_level_source, market_regime_diag = _infer_risk_level(
+        market_env_evidence,
+        behavior_gate=behavior_gate,
+        market_regime_evidence=market_regime_evidence,
+    )
 
     defaults = cfg.get("risk_level_defaults") if isinstance(cfg.get("risk_level_defaults"), dict) else {}
     bucket = defaults.get(risk_level) if isinstance(defaults, dict) else None
@@ -229,7 +251,9 @@ def derive_policy_params(
         "schema_version": int(params.schema_version),
         "policy_version": str(params.policy_version),
         "risk_level": str(params.risk_level),
+        "risk_level_source": str(risk_level_source),
         "market_env_behavior_gate": dict(behavior_gate),
+        "market_regime_position": dict(market_regime_diag),
         "turnover_definition": _safe_str(cfg.get("turnover_definition"), ""),
         "config": {
             "source": str(SSOT_POLICY_CONFIG_PATH).replace("\\", "/")
@@ -298,6 +322,7 @@ def apply_trading_policy(
     cfg: Any,
     signals: dict[str, dict[str, Any]],
     market_env_evidence: dict[str, Any] | None,
+    market_regime_evidence: dict[str, Any] | None = None,
     portfolio: dict[str, Any],
     shares_by_symbol: dict[str, float],
     cost_price_by_symbol: dict[str, float] | None = None,
@@ -327,6 +352,7 @@ def apply_trading_policy(
 
     params, params_diag, raw_cfg = derive_policy_params(
         market_env_evidence=market_env_evidence,
+        market_regime_evidence=market_regime_evidence,
         policy_config_override=policy_config_override,
     )
     out_diag.update(params_diag)

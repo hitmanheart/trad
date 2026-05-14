@@ -34,9 +34,9 @@ class ManualReviewPage(ZBasePage):
         pass
 
     def render_content(self) -> None:
-        st.caption(
-            "说明: 本页只做'提示与跳转', 不在此处自动切换版本/自动执行拦截; "
-            "所有行为影响必须先有离线对照证据, 再走发布级版本演进."
+        st.info(
+            "本页只做提示与跳转，不在这里自动切换版本或自动执行拦截；"
+            "所有行为影响都应先有离线对照证据，再走发布级版本演进。"
         )
 
         show_ack = st.checkbox("显示已确认（仅表示已阅/已知悉）", value=False)
@@ -71,7 +71,7 @@ class ManualReviewPage(ZBasePage):
                 with cols[0]:
                     st.write(it.summary)
                     if it.action_hint:
-                        st.caption(f"建议：{it.action_hint}")
+                        st.write(f"建议：{it.action_hint}")
                     if it.updated_at_utc:
                         st.caption(f"更新时间(UTC): {it.updated_at_utc}")
                     if it.detail_hint:
@@ -83,12 +83,12 @@ class ManualReviewPage(ZBasePage):
                         st.session_state.current_page = it.page_key
                         st.rerun()
                 with cols[2]:
-                    st.caption("在详情页完成确认/记录；确认仅表示人已查看/知悉，不代表系统自动切换。")
+                    st.write("在详情页完成确认或记录；确认仅表示人已查看或知悉，不代表系统自动切换。")
 
                 st.divider()
 
         st.subheader("自动治理快照(建议复核, 可选)")
-        st.caption("这些条目通常不需要人工批准, 但建议定期复核其结论与原因。")
+        st.write("这些条目通常不需要人工批准，但建议定期复核其结论与原因。")
         opt = list_optional_review_snapshots()
         if not opt:
             st.info("暂无可复核快照(或尚未生成)。")

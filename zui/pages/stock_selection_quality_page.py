@@ -12,6 +12,7 @@ import pandas as pd
 import streamlit as st
 
 from zui.base import ZBasePage
+from zui.pages.structure_intent_display import render_structure_intent_summary
 from zui.services.system_tools_data_service import build_stock_selection_quality_view_model
 
 
@@ -29,8 +30,8 @@ class StockSelectionQualityPage(ZBasePage):
         pass
 
     def render_content(self) -> None:
-        st.caption(
-            "这页回答的是：候选股排序本身有没有信息含量。人话：先看这里，能更快判断是上游选股弱，还是下游执行弱。"
+        st.info(
+            "这页回答的是：候选股排序本身有没有信息含量。先看这里，能更快判断是上游选股弱，还是下游执行弱。"
         )
         view = build_stock_selection_quality_view_model()
         status = str(view.get("status") or "")
@@ -93,6 +94,7 @@ class StockSelectionQualityPage(ZBasePage):
         factor_governance_details = list(view.get("factor_governance_details") or [])
         factor_governance_summary = dict(view.get("factor_governance_summary") or {})
         factor_governance_human_summary = dict(view.get("factor_governance_human_summary") or {})
+        structure_intent_summary = dict(view.get("structure_intent_summary") or {})
         selector_acceptance_protocol = dict(view.get("selector_acceptance_protocol") or {})
         selector_acceptance_summary = dict(view.get("selector_acceptance_summary") or {})
         selector_acceptance_rows = list(view.get("selector_acceptance_rows") or [])
@@ -127,7 +129,7 @@ class StockSelectionQualityPage(ZBasePage):
             st.write(f"- **验收状态**：`{str(selector_acceptance_summary.get('status') or '')}`")
             st.write(f"- **验收摘要**：{str(selector_acceptance_summary.get('summary_line') or '')}")
             if selector_acceptance_protocol:
-                st.caption(
+                st.write(
                     "这块回答的是：这轮 selector 改动对哪个 trader 真有帮助。"
                     f" 当前协议：`{str(selector_acceptance_protocol.get('version') or '')}`"
                 )
@@ -241,9 +243,9 @@ class StockSelectionQualityPage(ZBasePage):
 
         if homogeneity_summary:
             st.markdown("### Trader 风格差异收口")
-            st.caption(
+            st.write(
                 "这块回答的是：4 个 trader 到正式计划层是否还保留了差异。"
-                " 人话：这里只要确认“有一定差异”即可，不追求把重合度压到极低。"
+                "这里只要确认“有一定差异”即可，不追求把重合度压到极低。"
             )
             st.write(f"- **根因读板文件**：`{str(homogeneity_summary.get('path') or '')}`")
             st.write(f"- **收口状态**：`{str(homogeneity_summary.get('review_readiness_status') or '')}`")
@@ -268,6 +270,14 @@ class StockSelectionQualityPage(ZBasePage):
             next_focus = str(homogeneity_summary.get("next_focus") or "").strip()
             if next_focus:
                 st.info(f"下一步建议：{next_focus}")
+
+        if structure_intent_summary:
+            st.markdown("### Structure Intent / 结构意图（research-only）")
+            render_structure_intent_summary(
+                structure_intent_summary,
+                source_label="structure_intent_report",
+                source_path_key="path",
+            )
 
         if traders:
             st.markdown("### Trader 摘要")

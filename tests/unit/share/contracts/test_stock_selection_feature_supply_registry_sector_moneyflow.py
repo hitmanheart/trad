@@ -53,3 +53,21 @@ def test_large_order_flow_candidate_registry_is_candidate_only() -> None:
         assert spec["enabled_by_default"] is False
         assert tuple(spec["consumers"]) == ("lgbm", "research")
         assert "candidate_only" in tuple(spec["notes"])
+
+
+def test_structure_intent_candidate_registry_is_research_only() -> None:
+    registry = get_stock_selection_feature_supply_registry(
+        feature_set_version="stock_selection_features_v9_structure_intent_candidate",
+    )
+
+    for name in (
+        "structure_pullback_quality",
+        "structure_distribution_risk_score",
+    ):
+        spec = registry[name]
+        assert spec["feature_set_version"] == "stock_selection_features_v9_structure_intent_candidate"
+        assert spec["source_provider"] == "structure_intent_report"
+        assert spec["status"] == "candidate"
+        assert spec["enabled_by_default"] is False
+        assert tuple(spec["consumers"]) == ("lgbm", "research")
+        assert "research_only" in tuple(spec["notes"])

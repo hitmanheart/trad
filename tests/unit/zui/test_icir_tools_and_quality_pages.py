@@ -29,6 +29,7 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     snapshot_path = tmp_path / "runtime_data" / "stock_selection_quality_last.json"
     weekly_rollup_path = tmp_path / "runtime_data" / "stock_selection_quality_weekly_rollup_last.json"
     regime_slice_path = tmp_path / "runtime_data" / "stock_selection_quality_regime_slice_last.json"
+    structure_intent_path = tmp_path / "runtime_data" / "tmp" / "structure_intent_report_last.json"
     factor_governance_path = tmp_path / "runtime_data" / "stock_selection_factor_governance_last.json"
     selector_quality_repair_path = tmp_path / "runtime_data" / "stock_selector_quality_repair_last.json"
     fix_jiaqiang_rootcause_path = tmp_path / "runtime_data" / "review" / "fix_jiaqiang_stage1_rootcause_last.json"
@@ -141,6 +142,66 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                         "rank_ic_mean": 0.3,
                     }
                 ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    structure_intent_path.parent.mkdir(parents=True, exist_ok=True)
+    structure_intent_path.write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "mode": "phase1b_scores",
+                "research_only": True,
+                "formal_use_allowed": False,
+                "coverage_ratio": 0.75,
+                "quality_status": "degraded",
+                "missing_required_features": ["stock_behavior_missing_for_trade_date"],
+                "producer_task_type": "structure_intent_report_refresh",
+                "producer_trace_id": "trace-icir-1",
+                "artifacts": {
+                    "report_last": "runtime_data/tmp/structure_intent_report_last.json",
+                    "manifest_last": "runtime_data/tmp/structure_intent_manifest_last.json",
+                },
+                "results": {
+                    "window_count_requested": 8,
+                    "window_count_ready": 6,
+                    "score_acceptance_read": {
+                        "status": "passed",
+                        "phase1c_allowed": True,
+                        "score_rows": {
+                            "pullback_quality": {
+                                "high_bucket_sample_count": 22,
+                                "very_low_bucket_sample_count": 18,
+                                "mean_return_spread_5d_pct": 3.2,
+                                "path_stat_confidence": 0.88,
+                                "path_stat_confidence_bucket": "high",
+                            },
+                            "startup_strength": {
+                                "high_bucket_sample_count": 20,
+                                "very_low_bucket_sample_count": 16,
+                                "mean_return_spread_5d_pct": 2.1,
+                                "path_stat_confidence": 0.62,
+                                "path_stat_confidence_bucket": "medium",
+                            },
+                            "distribution_risk_score": {
+                                "high_bucket_sample_count": 19,
+                                "very_low_bucket_sample_count": 21,
+                                "mean_return_spread_5d_pct": -2.4,
+                                "path_stat_confidence": 0.73,
+                                "path_stat_confidence_bucket": "medium",
+                            },
+                            "breakdown_risk_score": {
+                                "high_bucket_sample_count": 17,
+                                "very_low_bucket_sample_count": 20,
+                                "mean_return_spread_5d_pct": -1.8,
+                                "path_stat_confidence": 0.31,
+                                "path_stat_confidence_bucket": "low",
+                            },
+                        },
+                    },
+                },
             },
             ensure_ascii=False,
         ),
@@ -304,6 +365,8 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
         "_resolve_project_file",
         lambda _path: selector_quality_repair_path
         if "stock_selector_quality_repair" in str(_path)
+        else structure_intent_path
+        if "structure_intent_report_last" in str(_path)
         else fix_jiaqiang_rootcause_path
         if "fix_jiaqiang_stage1_rootcause_last" in str(_path)
         else factor_governance_path
@@ -334,6 +397,17 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert out["regime_slice_status"] == "ok"
     assert out["regime_slice_kinds"][0]["slice_kind_label"] == "市场环境"
     assert out["regime_slice_rows"][0]["slice_value"] == "trend_up"
+    assert out["structure_intent_summary"]["status"] == "ready"
+    assert out["structure_intent_summary"]["mode"] == "phase1b_scores"
+    assert out["structure_intent_summary"]["phase1c_allowed"] is True
+    assert out["structure_intent_summary"]["window_count_requested"] == 8
+    assert out["structure_intent_summary"]["coverage_ratio"] == 0.75
+    assert out["structure_intent_summary"]["quality_status"] == "degraded"
+    assert out["structure_intent_summary"]["missing_required_features"] == ["stock_behavior_missing_for_trade_date"]
+    assert out["structure_intent_summary"]["score_rows"]["pullback_quality"]["high_bucket_sample_count"] == 22
+    assert out["structure_intent_summary"]["score_rows"]["distribution_risk_score"]["mean_return_spread_5d_pct"] == -2.4
+    assert out["structure_intent_summary"]["score_rows"]["pullback_quality"]["path_stat_confidence"] == 0.88
+    assert out["structure_intent_summary"]["score_rows"]["breakdown_risk_score"]["path_stat_confidence_bucket"] == "low"
     assert out["factor_governance_status"] == "ok"
     assert out["factor_governance_groups"][0]["group_name"] == "stock_daily_state"
     assert out["factor_governance_details"][0]["readonly_governance_code"] == "keep_observe"
@@ -358,6 +432,34 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert out["homogeneity_summary"]["review_readiness_status"] == "fallback_to_latest_informative_sample"
     assert out["homogeneity_summary"]["selector_divergence_status"] == "diverged"
     assert out["homogeneity_summary"]["latest_informative_sample_as_of_date"] == "2026-04-03"
+
+
+def test_factor_governance_hides_missing_market_context_without_affecting_groups() -> None:
+    payload = {
+        "status": "ok",
+        "summary": {"group_rollup_count": 1},
+        "current_market_context": {
+            "probability_market_top1": "",
+            "probability_market_top1_probability": 0.0,
+            "probability_market_top2_margin": 0.0,
+        },
+        "group_rollups": [
+            {
+                "group_name": "stock_daily_state",
+                "readonly_governance_code": "keep_observe",
+                "avg_rank_ic_mean": 0.04,
+                "avg_ic_ir": 0.8,
+                "latest_as_of_date": "2026-04-05",
+            }
+        ],
+    }
+
+    out = data_service._build_factor_governance_human_summary(payload)
+
+    assert out["market_context_summary"] == ""
+    assert "低置信" in out["market_context_hidden_reason"]
+    assert out["keep_observe_groups"][0]["group_name"] == "stock_daily_state"
+    assert not any("市场上下文" in str(item) for item in out["quick_takeaways"])
 
 
 def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tmp_path, monkeypatch) -> None:

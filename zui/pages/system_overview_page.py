@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -24,7 +24,6 @@ from zui.services.manual_review_data_service import (
     is_acknowledged,
 )
 from zui.services.system_tools_data_service import (
-    get_active_connections_count,
     get_background_services_status,
     get_data_update_history_entries,
     get_data_update_schedule_config,
@@ -1446,14 +1445,12 @@ class SystemOverviewPage(ZBasePage):
 
     def render_content(self) -> None:
         st.markdown("---")
+        st.info("系统概览现在只保留首页驾驶舱摘要。详细排障、系统工具、配置和后台服务，请转到对应专题页。")
 
-        # 去重：资源/磁盘等信息集中到“后台服务”页；本页聚焦“运行状态 + 定时任务 + 配置事实”。
+        # 去重：本页只保留首页驾驶舱摘要；详细排障和工具入口转到专题页。
         sections = {
             "system_status": "📊 系统状态",
             "periodic_workbench": "🗂️ 周期工作台",
-            "scheduled_tasks": "⏰ 定时任务",
-            "service_management": "🔧 服务管理",
-            "system_config": "⚙️ 系统配置",
         }
         selected = st.radio(
             "系统概览分区",
@@ -1467,35 +1464,11 @@ class SystemOverviewPage(ZBasePage):
 
         if selected == "periodic_workbench":
             self._render_periodic_workbench()
-        elif selected == "scheduled_tasks":
-            self._render_scheduled_tasks()
-        elif selected == "service_management":
-            self._render_service_management()
-        elif selected == "system_config":
-            self._render_system_config()
         else:
             self._render_system_status()
 
     def _render_system_status(self) -> None:
         st.subheader("📊 系统状态")
-
-        runtime = get_runtime_info()
-        conn_count = get_active_connections_count()
-
-        uptime_text = "N/A"
-        try:
-            started = runtime.get("process_create_time_utc")
-            if isinstance(started, str) and started:
-                dt = datetime.fromisoformat(started)
-                now = datetime.now(tz=timezone.utc)
-                delta = now - dt
-                seconds = int(delta.total_seconds())
-                uptime_text = _format_uptime(seconds)
-        except Exception:
-            pass
-
-        module_status_text = "未接入"
-        module_status_help = "健康模块数量/总模块数量"
         all_status: object | None = None
         if self.service_orchestrator is not None:
             try:
@@ -1505,46 +1478,14 @@ class SystemOverviewPage(ZBasePage):
                 all_status = None
 
         service_states = _coerce_service_states_from_orchestration_status(all_status)
-        healthy_modules = 0
-        total_modules = 0
         orch_enabled = bool(service_states)
         bad_modules_preview: list[str] = []
         if orch_enabled:
-            total_modules = int(len(service_states))
-            healthy_modules = int(sum(1 for s in service_states.values() if str(s).lower() == "running"))
-            module_status_text = f"{healthy_modules}/{total_modules}"
-            module_status_help = "ServiceOrchestrator 内服务状态：运行中/总数"
             bad_modules_preview = [
                 str(name)
                 for name, state in service_states.items()
                 if str(state).lower() != "running"
             ][:10]
-        elif isinstance(all_status, dict) and all_status:
-            # Orchestrator status exists but service_states is empty -> treat as not enabled, not as an error.
-            module_status_text = "未启用"
-            module_status_help = "ServiceOrchestrator 未启用或暂无服务状态；不影响 scheduler 容器的 daily_workflow"
-
-        services = get_background_services_status()
-        running = sum(1 for s in services if str(s.get("status", "")).lower() == "running")
-        error = sum(1 for s in services if str(s.get("status", "")).lower() == "error")
-        stopped = sum(1 for s in services if str(s.get("status", "")).lower() == "stopped")
-
-        overall = "未知"
-        if services:
-            overall = "异常" if error > 0 else "运行中"
-        if orch_enabled and total_modules > 0:
-            # Only let orchestrator influence overall when it is actually enabled (has service_states).
-            overall = "健康" if (error == 0 and healthy_modules == total_modules) else "部分异常"
-        if not services and not orch_enabled:
-            overall = "未接入"
-
-        metrics = [
-            {"label": "系统状态", "value": overall, "help": "基于模块健康与后台服务状态的汇总"},
-            {"label": "运行时间", "value": uptime_text, "help": "进程启动到当前的时长（UTC）"},
-            {"label": "模块状态", "value": module_status_text, "help": module_status_help},
-            {"label": "活跃连接", "value": str(conn_count) if conn_count is not None else "N/A", "help": "当前 inet 连接数（采集失败则 N/A）"},
-        ]
-        _render_metrics_grid(metrics, num_columns=4)
         if bad_modules_preview:
             st.warning("编排器内存在未运行服务（预览）：" + "、".join(bad_modules_preview))
         if orch_enabled and service_states:
@@ -1558,8 +1499,9 @@ class SystemOverviewPage(ZBasePage):
 
         st.divider()
         st.subheader("🎯 选股信息入口")
-        st.caption(
-            "原来的 `选股链路摘要` 和 `StockSelector 配置` 已迁到导航 `数据 -> 选股信息`。人话：系统概览不再堆这两块，想看正式选股版本、最近快照、effective_config，请去新页。"
+        st.write(
+            "原来的 `选股链路摘要` 和 `StockSelector 配置` 已迁到导航 `选股与模型 -> 选股总览`。"
+            "想看正式选股版本、最近快照、effective_config，请去新页。"
         )
         if st.button("打开选股信息页（推荐）", use_container_width=True):
             st.session_state.current_page = "stock_selection_info"
@@ -1572,8 +1514,8 @@ class SystemOverviewPage(ZBasePage):
             rl_high_budget_last=rl_high_budget_last,
         )
         st.markdown("### 🧠 RL 摘要入口")
-        st.caption(
-            "这里只保留 RL 的全局摘要。人话：想看正式冠军、最近训练、正式赚钱证据、RL归因、训练后云端复盘，请转到导航 `RL训练总览`。"
+        st.write(
+            "这里只保留 RL 的全局摘要。想看正式冠军、最近训练、正式赚钱证据、RL归因、训练后云端复盘，请转到导航 `选股与模型 -> RL训练总览`。"
         )
         rr1, rr2, rr3, rr4 = st.columns(4)
         with rr1:
@@ -1588,7 +1530,23 @@ class SystemOverviewPage(ZBasePage):
         promoted_traders = list(rl_workspace_summary.get("promoted_traders") or [])
         if promoted_traders:
             st.write(f"- **最近晋升交易员**：`{','.join(str(item) for item in promoted_traders)}`")
-        st.info("需要深入看 RL 时，请转到左侧导航 `训练 -> RL训练总览`。")
+        st.info("需要深入看 RL 时，请转到左侧导航 `选股与模型 -> RL训练总览`。")
+
+        st.divider()
+        st.subheader("🧰 系统工具入口")
+        t1, t2, t3 = st.columns(3)
+        with t1:
+            if st.button("打开系统工具页", use_container_width=True, key="system_overview_jump_tools_catalog"):
+                st.session_state.current_page = "tools_catalog"
+                st.rerun()
+        with t2:
+            if st.button("打开后台服务页", use_container_width=True, key="system_overview_jump_background_service"):
+                st.session_state.current_page = "background_service"
+                st.rerun()
+        with t3:
+            if st.button("打开系统内省页", use_container_width=True, key="system_overview_jump_system_introspection"):
+                st.session_state.current_page = "system_introspection"
+                st.rerun()
 
         st.divider()
         st.subheader("📈 交易计划离线评估摘要（只读事实）")
@@ -1705,6 +1663,7 @@ class SystemOverviewPage(ZBasePage):
                     st.caption("批准后席位状态口径：" + seat_state_summary_line)
                 order_policy_scope_summary = team_readout.get("order_policy_scope_summary") if isinstance(team_readout.get("order_policy_scope_summary"), dict) else {}
                 if order_policy_scope_summary:
+                    override_summary_line = str(order_policy_scope_summary.get("override_reason_summary_line") or "").strip()
                     bits = [
                         f"seat={int(order_policy_scope_summary.get('seat_count') or 0)}",
                         f"global={int(order_policy_scope_summary.get('global_count') or 0)}",
@@ -1946,8 +1905,9 @@ class SystemOverviewPage(ZBasePage):
 
         # Promotion evidence + paper lane auto actions (facts-only).
         st.subheader("🧠 经验与复盘摘要（只读事实）")
-        st.caption(
-            "说明：这里现在只保留本地长期记忆/质量摘要与 RL 归因。云端归因正文已收口到导航 `系统工具 -> 云端归因`，避免同一结论在两页重复出现。"
+        st.info(
+            "这里只保留本地长期记忆、质量摘要和 RL 归因；"
+            "云端归因正文统一收口到 `系统工具 -> 云端归因`，避免两页重复。"
         )
         review_memory = _load_review_memory_snapshot()
         strategy_quality = _load_strategy_quality_snapshot()
@@ -1987,7 +1947,7 @@ class SystemOverviewPage(ZBasePage):
                 st.write(str(display_blocks.get("rl_attribution_claim_boundary_line") or ""))
             if str(display_blocks.get("rl_attribution_next_focus_line") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_next_focus_line") or ""))
-                st.caption("更细的 RL 根因优先级与按 trader 提示，统一转到 `RL训练总览` 查看。")
+                st.write("更细的 RL 根因优先级与按 trader 提示，统一到 `RL训练总览` 查看。")
             st.info("云端归因正式正文、按场景结果和手工补触发入口，统一转到左侧导航 `系统工具 -> 云端归因`。")
             if str(display_blocks.get("source_caption") or "").strip():
                 st.caption(str(display_blocks.get("source_caption") or ""))
@@ -2015,19 +1975,19 @@ class SystemOverviewPage(ZBasePage):
                 st.error("存在阻塞项（建议先排查，再谈晋升/自动化）： " + "、".join([str(x) for x in blockers if str(x)]))
             reason = str(rec.get("reason") or "").strip()
             if reason:
-                st.caption("原因: " + reason)
+                st.write("原因: " + reason)
 
         # Paper lane receipts
         c5, c8 = st.columns(2)
         with c5:
             st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
-            st.caption("只影响 paper：runtime_data/paper_active/trading_policy_config.json")
+            st.write("只影响 paper：runtime_data/paper_active/trading_policy_config.json")
         with c8:
             st.metric("paper_risk_promotion", str(prp.get("status") or "N/A"))
             decision = prp.get("decision") if isinstance(prp.get("decision"), dict) else {}
             eff = decision.get("effective_max_position_size") if isinstance(decision, dict) else None
             if eff is not None:
-                st.caption("max_position_size: " + str(eff))
+                st.write("max_position_size: " + str(eff))
 
         st.divider()
         st.subheader("🧾 PaperTrading 虚拟组合摘要（只读事实）")
@@ -2042,7 +2002,7 @@ class SystemOverviewPage(ZBasePage):
             except Exception:
                 dropped_count = 0
 
-            st.caption(
+            st.write(
                 f"generated_at(UTC): {paper_last.get('generated_at')}; "
                 f"window: {paper_last.get('window_start')} ~ {paper_last.get('window_end')}; "
                 f"status={status}"
@@ -2221,12 +2181,13 @@ class SystemOverviewPage(ZBasePage):
                         except Exception:
                             tcr = None
                         env = str(me.get("environment") or "").strip()
-                        rl = str(pol.get("risk_level") or me.get("risk_level") or "").strip()
+                        market_regime = pol.get("market_regime_position") if isinstance(pol.get("market_regime_position"), dict) else {}
+                        bucket_4_state = str(market_regime.get("bucket_4_state") or "").strip()
                         parts = []
                         if env:
                             parts.append(f"environment={env}")
-                        if rl:
-                            parts.append(f"risk_level={rl}")
+                        if bucket_4_state:
+                            parts.append(f"market_regime_4state={bucket_4_state}")
                         if isinstance(tcr, float):
                             parts.append(f"target_cash_ratio={tcr:.0%}")
                         if parts:

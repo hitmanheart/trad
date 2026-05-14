@@ -83,6 +83,91 @@ def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_histo
         {"as_of_date": "2026-04-16", "generated_at": "2026-04-16T22:00:00+00:00", "status": "ok"},
     )
     _write_json(
+        input_root / "tmp" / "structure_intent_report_last.json",
+        {
+            "status": "ready",
+            "mode": "phase1b_scores",
+            "formal_use_allowed": False,
+            "results": {
+                "windows": [
+                    {
+                        "window_trade_date": "2026-04-16",
+                        "symbol_readout_map": {
+                            "600002.SH": {
+                                "trade_date": "2026-04-16",
+                                "structure_label": "pullback_continuation",
+                                "risk_flags": [],
+                                "context_tags": ["trend_resume"],
+                                "label_confidence": 0.79,
+                                "score_confidence": 0.73,
+                                "rule_support_count": 2,
+                                "rule_conflict_count": 0,
+                                "structure_scores": {
+                                    "pullback_quality": 0.66,
+                                    "startup_strength": 0.37,
+                                    "distribution_risk_score": 0.21,
+                                    "breakdown_risk_score": 0.11,
+                                },
+                            },
+                            "300002.SZ": {
+                                "trade_date": "2026-04-16",
+                                "structure_label": "distribution_risk",
+                                "risk_flags": ["distribution_risk"],
+                                "context_tags": ["high_position"],
+                                "label_confidence": 0.74,
+                                "score_confidence": 0.71,
+                                "rule_support_count": 2,
+                                "rule_conflict_count": 1,
+                                "structure_scores": {
+                                    "pullback_quality": 0.22,
+                                    "startup_strength": 0.16,
+                                    "distribution_risk_score": 0.69,
+                                    "breakdown_risk_score": 0.33,
+                                },
+                            },
+                        },
+                        "sample_rows_preview": [
+                            {
+                                "trade_date": "2026-04-16",
+                                "symbol": "600001.SH",
+                                "structure_label": "pullback_continuation",
+                                "risk_flags": [],
+                                "context_tags": ["trend_resume"],
+                                "label_confidence": 0.81,
+                                "score_confidence": 0.76,
+                                "rule_support_count": 3,
+                                "rule_conflict_count": 0,
+                                "structure_scores": {
+                                    "pullback_quality": 0.72,
+                                    "startup_strength": 0.41,
+                                    "distribution_risk_score": 0.18,
+                                    "breakdown_risk_score": 0.09,
+                                },
+                            },
+                            {
+                                "trade_date": "2026-04-16",
+                                "symbol": "300002.SZ",
+                                "structure_label": "distribution_risk",
+                                "risk_flags": ["distribution_risk"],
+                                "context_tags": ["high_position"],
+                                "label_confidence": 0.74,
+                                "score_confidence": 0.71,
+                                "rule_support_count": 2,
+                                "rule_conflict_count": 1,
+                                "structure_scores": {
+                                    "pullback_quality": 0.22,
+                                    "startup_strength": 0.16,
+                                    "distribution_risk_score": 0.69,
+                                    "breakdown_risk_score": 0.33,
+                                },
+                            },
+                        ],
+                    }
+                ]
+            },
+        },
+    )
+    _write_json(
         input_root / "stock_selection_history" / "2026-04-15_stock_selection_by_trader.json",
         {
             "as_of_date": "2026-04-15",
@@ -204,12 +289,28 @@ def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_histo
     assert stable["style_fit_bucket"] == "fit"
     assert stable["formal_use_allowed"] is False
     assert stable["top_candidates"][0]["style_fit_bucket"] == "fit"
+    assert "structure_intent_label" not in stable["top_candidates"][0]
+    assert stable["top_candidates"][1]["structure_intent_label"] == "pullback_continuation"
+    assert stable["top_candidates"][1]["structure_intent_pullback_quality"] == 0.66
+    assert stable["top_candidates"][0]["structure_intent_candidate_readout"] == "insufficient_structure_evidence"
+    assert stable["top_candidates"][1]["structure_intent_candidate_readout"] == "pullback_confirmed"
+    assert stable["top_candidates"][1]["structure_intent_research_only"] is True
+    assert stable["top_candidates"][1]["structure_intent_formal_use_allowed"] is False
+    assert "structure_intent_available" in stable["top_candidates"][1]["reason_codes"]
+    assert "structure_pullback_quality_high" in stable["top_candidates"][1]["reason_codes"]
+    assert "structure_candidate_readout_pullback_confirmed" in stable["top_candidates"][1]["reason_codes"]
     assert stable["top_candidates"][0]["source_refs"]["stock_selection_snapshot"].endswith("2026-04-16_stock_selection_by_trader.json")
     assert stable["top_candidates"][0]["formal_use_allowed"] is False
+    assert stable["structure_candidate_readout_counts"]["pullback_confirmed"] == 1
+    assert stable["structure_candidate_readout_counts"]["insufficient_structure_evidence"] == 1
     trend = out["per_trader"]["trend"]
     assert trend["feature_scope_by_trader_ref"] == "trend_scope_v2"
     assert trend["style_fit_bucket"] == "fit"
     assert out["per_trader"]["opportunistic"]["style_fit_bucket"] == "mismatch"
+    assert out["per_trader"]["opportunistic"]["top_candidates"][0]["structure_intent_distribution_risk_score"] == 0.69
+    assert out["per_trader"]["opportunistic"]["top_candidates"][0]["structure_intent_candidate_readout"] == "mixed_structure"
+    assert "structure_distribution_risk_high" in out["per_trader"]["opportunistic"]["top_candidates"][0]["reason_codes"]
+    assert "structure_candidate_readout_mixed_structure" in out["per_trader"]["opportunistic"]["top_candidates"][0]["reason_codes"]
     assert out["per_trader"]["explorer"]["style_fit_bucket"] == "neutral"
     assert out["recent_history_summary"]["per_trader"]["stable"]["sample_count"] == 2
     assert (output_root / "tmp" / "style_fit_shadow_report_last.json").exists()

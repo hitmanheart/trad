@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 SCHEMA_VERSION = "context_hub_manifest_v1"
 TOPIC_SCHEMA_VERSION = "context_hub_topic_index_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -413,6 +412,18 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "rootcause_layers": ["upstream_selection", "execution_constraints"],
     },
     {
+        "key": "structure_intent_report",
+        "topic": "selector",
+        "snapshot_path": Path("tmp") / "structure_intent_manifest_last.json",
+        "history_dir": Path("tmp") / "structure_intent_report_history",
+        "required": False,
+        "priority": 17,
+        "summary": "结构意图 research-only 读板快照。",
+        "tags": ["selector", "structure_intent", "research", "shadow"],
+        "upstream_ssot": ["structure_intent_report", "stock_selection_history", "stock_behavior"],
+        "rootcause_layers": ["upstream_selection"],
+    },
+    {
         "key": "stock_selector_auto_promotion",
         "topic": "selector",
         "snapshot_path": Path("stock_selector_auto_promotion_last.json"),
@@ -736,6 +747,10 @@ def _extract_as_of_date(payload: Any | None) -> str:
             return str(metadata.get("manifest_as_of_date") or "")
     if payload.get("manifest_as_of_date"):
         return str(payload.get("manifest_as_of_date") or "")
+    if payload.get("latest_trade_date"):
+        return str(payload.get("latest_trade_date") or "")
+    if payload.get("data_window_end"):
+        return str(payload.get("data_window_end") or "")
     paper = payload.get("paper")
     if isinstance(paper, dict) and paper.get("window_end"):
         return str(paper.get("window_end") or "")

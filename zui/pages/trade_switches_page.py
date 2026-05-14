@@ -190,8 +190,11 @@ class TradeSwitchesPage(ZBasePage):
         return None
 
     def render_content(self) -> None:
-        st.caption("只读页面：展示真实 SSOT 配置与运行落盘事实（缺失则空态），避免“靠人记开关”。这里展示的是当前固定策略状态，不是人工日常切换入口。")
-        st.info("当前固定路线：`market_env_weight_policy_mode=apply`、`enable_local_market_data_preflight=True`；其余阈值项是固定配置，不是给人每天开/关的操作项。`off/shadow` 仅保留给离线回放/测试对照。")
+        st.info("这是只读页面：展示真实 SSOT 配置与运行落盘事实，避免靠人记开关；这里只展示当前固定策略状态，不是人工日常切换入口。")
+        st.info(
+            "当前固定路线：`market_env_weight_policy_mode=apply`、`enable_local_market_data_preflight=True`；"
+            "其余阈值项是固定配置，不是给人每天开/关的操作项。`off/shadow` 仅保留给离线回放/测试对照。"
+        )
 
         raw_cfg = _get_raw_config()
         rows = _build_switch_rows(raw_cfg)
@@ -242,7 +245,7 @@ class TradeSwitchesPage(ZBasePage):
 
         st.markdown("---")
         st.subheader("🧾 最近一次 default plan（事实快照）")
-        st.caption("这里主要用来核对 Team Gate / Trade Gate 是否真的落到默认团队计划；团队席位预算与总账户拥挤度请结合交易计划页或系统概览页的人话读板查看。")
+        st.write("这里主要用来核对 Team Gate / Trade Gate 是否真的落到默认团队计划；团队席位预算与总账户拥挤度请结合交易计划页或系统概览页的人话读板查看。")
         day, plan = _load_latest_default_plan()
         if day is None or plan is None:
             st.info("未找到 reports/trader_plans/<day>/trading_plan_default.json")
@@ -250,7 +253,7 @@ class TradeSwitchesPage(ZBasePage):
 
         diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
         team_gate = diag.get("team_gate") if isinstance(diag.get("team_gate"), dict) else {}
-        st.caption(f"最近计划日期：{day}")
+        st.write(f"最近计划日期：{day}")
         st.json(
             {
                 "plan_status": (plan.get("trading_plan") or {}).get("status") if isinstance(plan.get("trading_plan"), dict) else plan.get("status"),

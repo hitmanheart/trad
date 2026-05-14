@@ -9,7 +9,6 @@ from share.utils.runtime_parse_utils import _TRADER_CANONICAL
 from .context_utils import dedup_keep_order
 from .snapshot_utils import get_runtime_dir, write_json
 from .state_store import DataUpdateTask
-from .task_defs import DataUpdateTaskType
 
 if TYPE_CHECKING:
     pass
@@ -1064,6 +1063,40 @@ def _persist_stock_selection_snapshots(
 
     if update_latest:
         try:
+            from zservices.preflight.structure_intent_phase1a_probe_service import (
+                build_structure_intent_refresh_summary,
+                generate_structure_intent_phase1a_probe_report,
+            )
+            from zservices.preflight.style_fit_shadow_report_service import (
+                build_style_fit_shadow_refresh_summary,
+                generate_style_fit_shadow_report,
+            )
+
+            structure_report = generate_structure_intent_phase1a_probe_report(
+                snapshot_root=runtime_dir / "stock_selection_history",
+                output_root=runtime_dir / "tmp",
+                latest_n=12,
+                horizons=[5, 10],
+                mode="phase1b_scores",
+                symbol_scope="snapshot_candidates",
+                write=True,
+                producer_task_type="stock_selection",
+                producer_trace_id=str(trace_id or ""),
+            )
+            structure_summary = build_structure_intent_refresh_summary(structure_report)
+            structure_summary["trigger_reason"] = "canonical_stock_selection_snapshot_persisted"
+            task.metadata["structure_intent_refresh"] = structure_summary
+        except Exception as exc:  # pragma: no cover - defensive
+            task.metadata["structure_intent_refresh"] = {
+                "status": "structure_intent_refresh_failed",
+                "trigger_reason": "canonical_stock_selection_snapshot_persisted",
+                "producer_task_type": "stock_selection",
+                "producer_trace_id": str(trace_id or ""),
+                "formal_use_allowed": False,
+                "error": str(exc),
+            }
+
+        try:
             from zservices.preflight.style_fit_shadow_report_service import (
                 build_style_fit_shadow_refresh_summary,
                 generate_style_fit_shadow_report,
@@ -1090,6 +1123,15 @@ def _persist_stock_selection_snapshots(
                 "formal_use_allowed": False,
             }
     else:
+        task.metadata["structure_intent_refresh"] = {
+            "status": "skipped_partial_stock_selection_snapshot",
+            "trigger_reason": "canonical_latest_not_updated",
+            "producer_task_type": "stock_selection",
+            "producer_trace_id": str(trace_id or ""),
+            "requested_trader_types": list(requested_trader_types),
+            "latest_update_allowed": bool(latest_policy.get("latest_update_allowed")),
+            "formal_use_allowed": False,
+        }
         task.metadata["style_fit_shadow_refresh"] = {
             "status": "skipped_partial_stock_selection_snapshot",
             "trigger_reason": "canonical_latest_not_updated",
@@ -1293,13 +1335,13 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         # 以减少后续无效分析，并把剔除统计写入 facts-only 证据。
         tradable_symbols: set[str] | None = None
         try:
-            from zservices.trading.stock_selection_service import (
-                coerce_market_snapshot_df,
-                filter_universe_tradable_as_of_snapshot,
-            )
             from share.utils.tradability_snapshot_loaders import (
                 load_stk_limit_snapshot,
                 load_suspend_snapshot,
+            )
+            from zservices.trading.stock_selection_service import (
+                coerce_market_snapshot_df,
+                filter_universe_tradable_as_of_snapshot,
             )
 
             snap = coerce_market_snapshot_df(market_data)

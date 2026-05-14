@@ -17,15 +17,24 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from zservices.preflight.cloud_review_payload_service import describe_cloud_review_scene
-from zservices.trading.promotion_evidence_service import OUT_LAST, describe_execution_sanity_scope_caption, humanize_rejection_reason_category
 from zservices.governance.manual_review_item_ids import (
     paper_auto_evolution_item_id,
     promotion_evidence_item_id,
     stock_selector_auto_promotion_item_id,
 )
+from zservices.preflight.cloud_review_payload_service import describe_cloud_review_scene
+from zservices.trading.promotion_evidence_service import (
+    OUT_LAST,
+    describe_execution_sanity_scope_caption,
+    humanize_rejection_reason_category,
+)
 from zui.base import ZBasePage
-from zui.services.manual_review_data_service import acknowledge, format_ack_status_caption, get_ack_info, is_acknowledged
+from zui.services.manual_review_data_service import (
+    acknowledge,
+    format_ack_status_caption,
+    get_ack_info,
+    is_acknowledged,
+)
 
 PAPER_AUTO_EVOLUTION_LAST = Path("runtime_data/paper_active/paper_auto_evolution_last.json")
 STOCK_SELECTOR_AUTO_PROMOTION_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
@@ -930,8 +939,20 @@ class PromotionReviewPage(ZBasePage):
                 st.write("- 订单动作归因：" + "；".join(bits))
                 override_summary_line = str(order_policy_scope_summary.get("override_reason_summary_line") or "").strip()
                 if not override_summary_line:
-                    override_counts_human = order_policy_scope_summary.get("override_reason_counts_human") if isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict) else {}
-                    override_counts = override_counts_human if override_counts_human else (order_policy_scope_summary.get("override_reason_counts") if isinstance(order_policy_scope_summary.get("override_reason_counts"), dict) else {})
+                    override_counts_human = (
+                        order_policy_scope_summary.get("override_reason_counts_human")
+                        if isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict)
+                        else {}
+                    )
+                    override_counts = (
+                        override_counts_human
+                        if override_counts_human
+                        else (
+                            order_policy_scope_summary.get("override_reason_counts")
+                            if isinstance(order_policy_scope_summary.get("override_reason_counts"), dict)
+                            else {}
+                        )
+                    )
                     if override_counts:
                         ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
                         override_summary_line = "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])
@@ -1021,10 +1042,14 @@ class PromotionReviewPage(ZBasePage):
         )
 
         st.subheader("🧠 复盘案卷与长期记忆（只读）")
-        st.caption("这块用于集中回答：这次为什么没赚钱、是不是在重复犯同一种错、云端只读归因怎么看；只读展示，不自动改策略。")
+        st.info("这里集中回答：这次为什么没赚钱、是不是在重复犯同一种错、云端只读归因怎么看；只读展示，不自动改策略。")
         if not review_case_pack and not review_memory and not strategy_quality and not cloud_review and not rl_attribution:
             st.info("暂无复盘案卷/长期记忆摘要。")
-            st.caption("期望路径：`runtime_data/review/review_case_pack_last.json` / `review_memory_last.json` / `strategy_quality_last.json` / `cloud_review_last.json` / `runtime_data/rl_attribution_last.json`")
+            st.caption(
+                "期望路径：`runtime_data/review/review_case_pack_last.json` / "
+                "`review_memory_last.json` / `strategy_quality_last.json` / "
+                "`cloud_review_last.json` / `runtime_data/rl_attribution_last.json`"
+            )
         else:
             cc1, cc2, cc3, cc4 = st.columns(4)
             with cc1:
@@ -1069,7 +1094,7 @@ class PromotionReviewPage(ZBasePage):
             if str(display_blocks.get("governance_market_env_metric_line") or "").strip():
                 st.write(str(display_blocks.get("governance_market_env_metric_line") or ""))
             if str(display_blocks.get("governance_market_env_boundary_line") or "").strip():
-                st.caption(str(display_blocks.get("governance_market_env_boundary_line") or ""))
+                st.write(str(display_blocks.get("governance_market_env_boundary_line") or ""))
             if str(display_blocks.get("governance_market_env_source_line") or "").strip():
                 st.caption(str(display_blocks.get("governance_market_env_source_line") or ""))
             if str(display_blocks.get("rl_attribution_header") or "").strip():
@@ -1112,7 +1137,7 @@ class PromotionReviewPage(ZBasePage):
         st.json(payload)
 
         st.subheader("人工确认(ack)")
-        st.caption("说明：ack 只记录“人已审核/已知悉”，不会触发任何自动切换/晋升。")
+        st.write("ack 只记录“人已审核/已知悉”，不会触发任何自动切换或晋升。")
 
         c1, c2 = st.columns(2)
         with c1:
@@ -1120,7 +1145,7 @@ class PromotionReviewPage(ZBasePage):
             ack_info = get_ack_info(item_id=item_id) or {}
             ack_at = str(ack_info.get("ack_at") or "").strip()
             st.write(f"主线晋升证据 item_id: `{item_id}`")
-            st.caption(format_ack_status_caption(acked=acked, ack_at=ack_at))
+            st.write(format_ack_status_caption(acked=acked, ack_at=ack_at))
             note = st.text_input("备注(可选)-主线", value="", key="ack_note_promotion_main")
             if st.button("记录主线为已审核", type="primary", use_container_width=True, key="ack_btn_promotion_main"):
                 ok = acknowledge(item_id=item_id, note=note)

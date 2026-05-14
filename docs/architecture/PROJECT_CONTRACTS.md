@@ -217,6 +217,8 @@
   - 下游仍可继续缩小仓位：TradingPolicy、RebalanceScheduler、risk hard limits、订单构建的一手/现金/风控约束。
   - 下游不得把最终裁剪后的仓位回灌为 RL 原始意图；`local_intended_target_position_before_position_sizing` 仍代表 position_sizing 前的本地学习意图。
   - 不接入低置信 MarketEnv 五轴标签，不改变 RL observation、reward、action_space、training label 或 serving 默认输入。
+  - 2026-05-13 起，`position_sizing` 正式市场仓位口径升级为四档：顶层 `position_cap_4_state_read` 以及每票 `market_regime_position_bucket_4_state / market_regime_position_cap_4_state / market_regime_position_cap_4_state_used_for_behavior=true` 是正式字段。旧 `market_regime_position_bucket / market_regime_position_cap` 已从新计划产物退役，不得继续写入；历史计划读取可做 UI fallback，但禁止下游继续把旧字段理解为正式入口。四档必须采用 split-only 口径，`short_risk / extreme_risk` 风险 floor 不得被多指数 raw 读法放松，`normal` 风险 floor 也不得被多指数 raw 读法收紧。
+  - `market_regime_position_overlay_4state_candidate_v1` 退为历史/隔离兼容入口，不是另一套风险裁决；只能在显式 `position_sizing_mode_offline_compare` 或隔离计划根中请求。该 candidate 使用与正式 `market_regime_position_overlay_v1` 相同的 split-only 四档 cap，并必须写出 `position_cap_4_state_candidate.used_for_behavior=true` 与每票 `market_regime_position_cap_4_state_used_for_behavior=true`；由于 split-only 继承风险 floor，当前不允许用多指数 raw 风险重判制造收益差异。正式 `config/config.json`、auto policy、scheduler 默认任务不得引用该 candidate。
 
 - Bayes/Kelly 边界
   - `bayes_kelly` 与 `bayes_kelly_sizing_overlay_v0` 保留为研究/对比链，不静默覆盖当前正式模式。
@@ -226,6 +228,46 @@
 - 失败回退
   - 指数文件缺失、字段缺失、历史不足或计算异常时，模式必须显式降级为 no-cap-change / shadow 语义，保留原目标仓位，并在 diagnostics 写明原因。
   - 禁止静默切到 15% 或 20%，也禁止用低置信 MarketEnv 标签替代指数事实。
+  - `zservices/market_env/market_index_risk_facts_service.py` 可作为市场层 facts-only 事实生产者，输出与当前 `399006.SZ` 30/20/15 行为等价的风险 floor，以及 `399006.SZ / 000300.SH / 000001.SH` 多指数正式四档读法；`PositionSizing` 正式消费 split-only 后的四档 cap，并把四档写入诊断、UI 和报告。四档必须先应用 `compat_3state_first_then_split_normal_to_strong_or_normal`：风险 floor 原样继承，`normal` 风险 floor 只允许被多指数确认成 `strong` 或保持 `normal`；多指数 raw 风险读法只能留在 `raw_multi_index_read` 诊断，不得自动放大/收缩仓位。cap 行为仍必须保持 `strong=normal=0.30 / short_risk=0.20 / extreme_risk=0.15`。旧三档公开字段不得在新计划产物中继续写入，历史读取只允许 UI fallback；隔离 candidate 可临时让同一套 split-only 四档 cap 生效以生成字段迁移和对照证据，但产物必须落在隔离计划根，不得覆盖正式 `reports/trader_plans` 或正式账本。`strong` 的正式仓位上限必须等同 `normal=0.30`，不得因 strong 自动加仓。第一阶段不得写正式 latest/history/manifest，不得接调度，不得反向改变订单、仓位、RL observation/reward/action、训练 label 或 selector registry。若未来要让多指数 raw 风险重判接管正式 cap，必须另起迁移任务并证明多窗口收益、回撤、换手和手续费/滑点证据胜出。
+
+0.0G `fix-learn-1` 结构意图 research-only 产物口径（2026-05-13，强约束）
+
+- 当前正式语义
+  - `fix-learn-1` 当前定位是 research-only 结构数据服务，不是正式交易信号、仓位输入或 RL 输入。
+  - 当前 Phase 1c 只允许把 `Phase 1b` 已验证过的结构研究结果，写入 `runtime_data/tmp` 下的 latest/history/manifest。
+  - 人话：这是把“股票结构看得更清楚”的研究结果固定存档，方便后续复盘和只读消费，但还不能直接拿来下单。
+
+- 生产者
+  - 服务：`zservices/preflight/structure_intent_phase1a_probe_service.py`
+  - CLI：`tools/diagnostics/build_structure_intent_phase1a_probe.py --mode phase1b_scores --write`
+
+- 产物位置
+  - latest：`runtime_data/tmp/structure_intent_report_last.json`
+  - history：`runtime_data/tmp/structure_intent_report_history/*.json`
+  - manifest：`runtime_data/tmp/structure_intent_manifest_last.json`
+
+- 当前字段语义
+  - `label_spec_version / score_spec_version`：本轮结构标签和连续分数口径版本。
+  - `score_acceptance_read`：连续结构分数在历史窗口上的收益/回撤分层结论。
+  - `bucket_mode / bucket_thresholds`：当前研究分桶方式；若为 `adaptive_quantile_v1`，表示按该分数自己的历史分布做四分位分桶。
+  - `phase1c_allowed`：当前研究结论是否允许进入 Phase 1c 产物沉淀，不代表正式交易放行。
+
+  - 消费者边界
+  - 允许：命令行诊断、后续 research-only 读板、style_fit/LGBM/RebalanceScheduler 的候选研究评估。
+  - LGBM 候选边界：允许显式 `tools/run_stock_selector_quality_repair.py --retrain-feature-set-experiment v9_structure_intent_candidate` 把 `structure_pullback_quality / structure_distribution_risk_score` 作为 `stock_selection_features_v9_structure_intent_candidate` research-only 候选特征进入 paired-control；只能读取同日 `symbol_readout_map[*].structure_scores`，缺日期或缺单票时保留 `NaN`，不得用未来收益/回撤补值。结构意图报告默认 `symbol_scope=snapshot_candidates`，只服务 UI/解释层轻量读法；LGBM 训练覆盖率验证必须显式使用 `symbol_scope=stock_daily_symbols` 生成历史窗口，避免只覆盖前排候选导致训练样本大面积缺值。
+  - 禁止：RL observation/reward/action/label、TradingPolicy、PositionSizing、RebalanceScheduler 正式裁决、订单、计划生成、selector registry、正式 LGBM 默认特征。
+  - 自动刷新：允许复用正式 `stock_selection` canonical 快照成功后的 best-effort refresh 挂点，自动刷新 `runtime_data/tmp/structure_intent_report_last.json`、history 与 manifest；该刷新必须保持 `research_only=true / formal_use_allowed=false`，失败时只能写 task metadata 或 research-only 状态，不得阻断正式 `stock_selection` 主链。
+  - UI/AI 展示：允许 `StockSelectionInfoPage`、`TradingPlan diagnostics`、`context_hub` 只读展示该 research-only 产物；展示时必须同时给出中文名、英文字段名和人话解释，避免页面读法与底层字段脱节。
+  - `trading_plan_brief` 摘要边界：允许 `trading_plan_brief_last.json.structure_intent_research_summary` 只读复制 `status / mode / phase1c_allowed / window_count_ready / score_acceptance_status / producer_task_type / producer_trace_id / report_last / manifest_last`，以及 `pullback_quality / startup_strength / distribution_risk_score / breakdown_risk_score` 的最小样本数与 5 日收益差摘要；不得在 `trading_plan_brief` 内重算第二套结构结论，不得改变订单、仓位、Team Gate、PositionSizing、TradingPolicy 或 RL 字段。
+  - `ICIR / 选股质量` 摘要边界：允许 `build_stock_selection_quality_view_model()` 与 `StockSelectionQualityPage` 只读复制同一份 `structure_intent` research 摘要，作为“解释为什么候选质量强/弱”的补充证据；不得改写 `stock_selection_quality_last.json` 主评分、不得影响 selector adopt、不得变成自动删因子或自动切正式模型的裁决输入。
+  - `style_fit shadow / 选股信息` 候选解释边界：允许 `zservices/preflight/style_fit_shadow_report_service.py` 只读复用 `runtime_data/tmp/structure_intent_report_last.json` 最新窗口的 `symbol_readout_map`，缺字段时才回退 `sample_rows_preview`，把单票 `structure_intent_label / structure_intent_risk_flags / structure_intent_label_confidence / structure_intent_score_confidence / structure_intent_pullback_quality / structure_intent_startup_strength / structure_intent_distribution_risk_score / structure_intent_breakdown_risk_score / structure_intent_candidate_readout / structure_intent_source_trade_date` 挂到 `runtime_data/tmp/style_fit_shadow_report_last.json.per_trader[*].top_candidates[*]`；允许 `StockSelectionInfoPage` 只读展示这些字段，回答“候选股票当前结构更像高质量回踩还是派发风险”。`symbol_readout_map` 只是完整候选股票索引，用于避免 `sample_rows_preview` 20 条预览造成覆盖不足，不得被解释成正式排序、selector adopt、订单、仓位、TradingPolicy、PositionSizing、RebalanceScheduler 或 RL 输入。`structure_intent_candidate_readout` 只允许作为候选级研究读法，例如 `pullback_confirmed / distribution_risk_warning / mixed_structure / insufficient_structure_evidence`；这些字段固定 `structure_intent_research_only=true / structure_intent_formal_use_allowed=false`，不得回写正式 style_fit 主分、正式排序、selector registry、订单、仓位、TradingPolicy、PositionSizing、RebalanceScheduler 或 RL 输入。
+  - `structure_intent research readout` 边界：允许 `zservices/preflight/structure_intent_research_readout_service.py` 与 `tools/diagnostics/build_structure_intent_research_readout.py` 只读汇总 `runtime_data/tmp/structure_intent_report_last.json.score_rows` 和 `runtime_data/tmp/style_fit_shadow_report_last.json.structure_candidate_readout_counts`，写入 `runtime_data/tmp/structure_intent_research_readout_last.json` 与 history；该产物只能回答“是否值得进入更深 LGBM/stock_selection research-only 候选”，不得读作正式 LGBM 特征已启用、selector adopt、交易信号、仓位或订单依据。UI 复用 `zui/pages/structure_intent_display.py` 统一展示结构意图摘要；独立专题 UI 是后续工作项，不得用临时入口替代正式页面治理。
+  - `structure_intent` 质量层边界：允许 `zservices/preflight/structure_intent_phase1a_probe_service.py` 在 report/manifest/sample_rows_preview 中补充 research-only 质量字段，例如 `coverage_ratio / missing_required_features / freshness_days / row_status / forward_path_stability_score / path_stat_confidence / path_stat_confidence_bucket`，回答“这次结构判断的数据覆盖率、缺字段、新鲜度、历史稳定性，以及这类路径统计证据本身靠不靠谱”。这些字段只允许被 `TradingPlan diagnostics`、`ICIR / 选股质量`、`StockSelectionInfoPage`、`context_hub` 只读展示；禁止把它们解释成正式交易放行、正式排序晋升、订单放宽或仓位提升依据。
+
+- 失败回退
+  - `write=false` 时必须保持完全 no-write。
+  - 缺快照、缺日线、样本不足或验收未通过时，允许写出 research-only 状态和原因，但不得覆盖任何正式 latest/history/manifest。
+  - 不得写 `reports/trader_plans/**`、`runtime_data/accounting/**`、`selector_registry`、`rl_serving_current`。
 
 0.1 `share/contracts` 当前正式治理口径（2026-04-10，强约束）
 
@@ -375,7 +417,9 @@
     - 研究型临时日志
     - 例如：
       - `RL_TRAINING_PREPARED_CACHE_ROOT`
-      - `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT`
+  - `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT`
+    - 共享数据集缓存支持两层复用：第一层保留完整扫描生成的宽特征矩阵；第二层允许把宽特征矩阵按请求特征列投影成窄特征视图并重算/复用标签。该能力只用于 paired-control / research training 加速，不改变正式 manifest、quality history 或 selector registry。
+    - 复用方向必须是“宽到窄”：例如 v9 缓存可投影给 v6；v6 缓存不能反向生成 v9 缺失列。命中事件必须显式留痕 `hit_projected_feature_view`，正式 adopt 仍只能看 manifest / frozen quality snapshot / repair history。
       - `SECTOR_FEATURE_PROVIDER_CACHE_ROOT`
       - `POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
       - `MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
@@ -711,10 +755,11 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - 该诊断报告可以列出 candidate 新增票、baseline 被挤出票的 `symbol / as_of_date / score / future_return / future_max_drawdown / profile_features`；它不写 selector registry，不更新 latest/history，不改变订单、Team Gate 权重或 held 主裁决。
             - 边界：正式上线仍看 manifest / frozen quality snapshot / repair history；该工具只服务只读差异解释。
           - 自 `2026-05-01` 起，selector 特征集候选允许进入“共享 feature set 公平配对实验”：
-            - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；当前唯一显式预设为 `--retrain-feature-set-experiment v7_sector_resonance_candidate`，对应 `feature_set_version=stock_selection_features_v7_sector_resonance_candidate` 与 `paired_control_role=shared_feature_set_delta`；
-            - 这类实验只允许回答“在同一批考题里，新增 S2 板块共振连续事实是否改善 4 个 trader 的真钱前排质量”；不得同时混入 label preset、feature scope preset、正式 registry adopt、RL observation schema、订单或仓位变化；`sector_heat_resonance_level_code / sector_heat_trend_phase_code` 不得作为 v7 候选特征；
-            - 默认正式 LGBM 训练、正式 selector registry、正式推理 fallback 仍必须保持 `stock_selection_features_v6_sector_top3`；V7 manifest / repair 报告必须留痕候选 `feature_set_version`、`feature_cols`、`paired_control_run_id`、`paired_control_role` 与 frozen quality snapshot；
-            - V7 候选即使 paired-control 正向，也只能进入人工复核或后续 contract-first 晋级讨论；未完成材料性正向、非目标 trader 未被带坏、回滚路径和 registry/manifest 契约前，禁止写入生产默认。
+            - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；显式预设包括 `--retrain-feature-set-experiment v7_sector_resonance_candidate`（`feature_set_version=stock_selection_features_v7_sector_resonance_candidate`）与 `--retrain-feature-set-experiment v9_structure_intent_candidate`（`feature_set_version=stock_selection_features_v9_structure_intent_candidate`），二者均使用 `paired_control_role=shared_feature_set_delta`；
+            - 这类实验只允许回答“在同一批考题里，新增候选事实是否改善 4 个 trader 的真钱前排质量”；不得同时混入 label preset、feature scope preset、正式 registry adopt、RL observation schema、订单或仓位变化；`sector_heat_resonance_level_code / sector_heat_trend_phase_code` 不得作为 v7 候选特征；
+            - v9 只允许回答“同日结构意图 `structure_pullback_quality / structure_distribution_risk_score` 是否改善 4 个 trader 的真钱前排质量”；只能读取 `runtime_data/tmp/structure_intent_report_last.json` 与 history 的 `symbol_readout_map[*].structure_scores`，缺失保留 `NaN`，禁止用未来收益/回撤补值；用于训练覆盖率验证的结构意图历史必须显式 `symbol_scope=stock_daily_symbols`，默认 `snapshot_candidates` 只保留给 UI/解释层；
+            - 默认正式 LGBM 训练、正式 selector registry、正式推理 fallback 仍必须保持 `stock_selection_features_v6_sector_top3`；候选 manifest / repair 报告必须留痕候选 `feature_set_version`、`feature_cols`、`paired_control_run_id`、`paired_control_role` 与 frozen quality snapshot；
+            - 候选即使 paired-control 正向，也只能进入人工复核或后续 contract-first 晋级讨论；未完成材料性正向、非目标 trader 未被带坏、回滚路径和 registry/manifest 契约前，禁止写入生产默认。
             - 边界：该入口只验证共享 feature set 候选，不直接切换正式选股默认。
           - 自 `2026-04-14` 起，selector 共享基线允许进入“标签域公平配对实验”：
             - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；
@@ -757,6 +802,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 推荐包含：`diagnostics.market_env`（MarketEnvJudge 概率输出摘要）与 `diagnostics.data_freshness`（本地 OHLCV 覆盖/最新日期）。
         - 行为变更只允许通过显式 policy 字段驱动（例如 `diagnostics.trading_policy`），并且必须落盘：`version` + 参数快照 + 触发原因；禁止隐式“兜底/猜测”改变 orders。
         - `diagnostics.market_env` 可以作为 TradingPolicy 的输入证据之一；其映射必须 deterministic 且可回放，避免“中性=缺数据”的误解。
+        - 自 2026-05-14 起，若正式 `position_sizing.position_cap_4_state_read` 可用，TradingPolicy 的正式风险档推导必须优先复用该四档事实；若四档事实缺失，则只允许走 `market_env_behavior_gate` 的保守回退或 `market_regime_missing_conservative_default`，不得再把 `diagnostics.market_env.risk_level` 当正式回退来源。必须在 `diagnostics.trading_policy` 落盘 `risk_level_source` 与 `market_regime_position`，避免把低置信旧字段误读成真实中风险。人话：强/普通/弱/极端弱这条正式市场强弱线，优先级要高于旧 `risk_level`，缺正式事实时宁可保守，也不再信低置信风险标签。
         - TradingPolicy 仅允许作用于 default/team plan；各 trader 单独计划（per-trader artifacts）保持 evidence-only（避免重复换手/重复清仓）。
         - `market_env` 的 `cap_factor` 仍保留为 governed artifacts 建议来源；当 TradingPolicy 启用时，风险预算以 `diagnostics.trading_policy` 的落盘参数快照为准（而非隐式推断）。
         - Phase 0/1 可观测（facts-only，强约束：禁止静默降级）

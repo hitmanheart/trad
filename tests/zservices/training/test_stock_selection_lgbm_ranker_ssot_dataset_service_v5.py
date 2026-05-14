@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +27,45 @@ def test_ssot_ranker_dataset_config_default_feature_version_matches_formal_contr
 
     cfg = SSOTRankerDatasetConfig()
     assert str(cfg.feature_set_version) == str(STOCK_SELECTION_LGBM_FEATURE_SET_VERSION)
+
+
+def test_load_structure_intent_symbol_readout_by_date_reads_same_day_scores(tmp_path: Path) -> None:
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        _load_structure_intent_symbol_readout_by_date,
+    )
+
+    history_dir = tmp_path / "structure_intent_report_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    (history_dir / "demo.json").write_text(
+        json.dumps(
+            {
+                "research_only": True,
+                "formal_use_allowed": False,
+                "results": {
+                    "windows": [
+                        {
+                            "trade_date": "2026-05-12",
+                            "symbol_readout_map": {
+                                "000001.SZ": {
+                                    "structure_scores": {
+                                        "pullback_quality": 0.71,
+                                        "distribution_risk_score": 0.22,
+                                    }
+                                }
+                            },
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    out = _load_structure_intent_symbol_readout_by_date(tmp_dir=tmp_path)
+
+    assert out["2026-05-12"]["000001.SZ"]["structure_scores"]["pullback_quality"] == 0.71
+    assert out["2026-05-12"]["000001.SZ"]["structure_scores"]["distribution_risk_score"] == 0.22
 
 
 def _write_csv(path: Path, df: pd.DataFrame) -> None:

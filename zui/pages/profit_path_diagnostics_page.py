@@ -29,7 +29,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
         pass
 
     def render_content(self) -> None:
-        st.caption("这页回答的是：到底是谁在赚钱、谁在吃利润。人话：先看这里，能更快决定该改 team、仓位、执行还是 seat。")
+        st.info("这页回答的是：到底是谁在赚钱、谁在吃利润。先看这里，能更快决定该改 team、仓位、执行还是 seat。")
         scene_options = {
             "official_offline_eval_latest": "正式离线评估",
             "production_aligned_replay": "生产对齐回放",
@@ -55,7 +55,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
         st.write(f"- **场景**：`{str(view.get('scene_type') or '')}`")
         st.write(f"- **窗口终点**：`{str(view.get('window_end') or '')}`")
         st.write(f"- **快照时间**：`{str(view.get('generated_at') or '')}`")
-        st.caption("阅读顺序：先看“快照时间”判断文件是不是刚生成，再看“窗口终点”判断它评估的是哪段交易窗口。窗口终点较早，通常表示上游正式离线评估或计划历史还没推进到更近日期，不代表 UI 读错了旧文件。")
+        st.write("阅读顺序：先看“快照时间”判断文件是不是刚生成，再看“窗口终点”判断它评估的是哪段交易窗口。窗口终点较早，通常表示上游正式离线评估或计划历史还没推进到更近日期，不代表 UI 读错了旧文件。")
         source_refs = dict(view.get("source_refs") or {})
         if source_refs:
             st.write(f"- **上游离线评估**：`{str(source_refs.get('scene_ref') or '')}`")
@@ -88,10 +88,10 @@ class ProfitPathDiagnosticsPage(ZBasePage):
             st.write(f"- **最强单 Trader**：`{str(best_single.get('role') or best_single.get('status') or '')}`")
             st.write(f"- **相对最强单 Trader 差值**：`{best_single.get('delta_vs_default')}`")
             st.write(f"- **相对 EqualWeight 差值**：`{equal_weight.get('delta_vs_default')}`")
-            st.caption("相对最强单 Trader 只作机会成本观察：提示可能错过当期强势 trader，不是 Team Gate 硬失败门槛；正式判断优先看 baseline / EqualWeight、回撤、换手、费用和稳定性。")
+            st.write("相对最强单 Trader 只作机会成本观察：提示可能错过当期强势 trader，不是 Team Gate 硬失败门槛；正式判断优先看 baseline / EqualWeight、回撤、换手、费用和稳定性。")
             eq_committee = dict(team_value_add.get("equal_weight_committee") or {})
             if str(eq_committee.get("status") or "") == "missing_research_comparator":
-                st.caption("equal_weight_committee 当前仍是研究占位，不是正式现成资产。")
+                st.write("equal_weight_committee 当前仍是研究占位，不是正式现成资产。")
 
         style = dict(view.get("trader_style_authenticity") or {})
         if list(style.get("rows") or []):

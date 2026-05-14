@@ -58,9 +58,20 @@ class ToolsCatalogPage(ZBasePage):
         st.markdown("---")
 
     def render_content(self) -> None:
-        st.caption(
-            "这里展示项目工具总目录的正式说明。人话：先看这里，再决定用哪条命令，避免同一问题写出第二套脚本。"
+        st.info(
+            "这里集中放系统工具入口和正式工具目录。"
+            "人话：先看这里，再决定去后台服务、系统内省，还是直接查工具说明。"
         )
+        quick1, quick2 = st.columns(2)
+        with quick1:
+            if st.button("打开系统内省", use_container_width=True, key="tools_jump_system_introspection"):
+                st.session_state.current_page = "system_introspection"
+                st.rerun()
+        with quick2:
+            if st.button("打开后台服务", use_container_width=True, key="tools_jump_background_service"):
+                st.session_state.current_page = "background_service"
+                st.rerun()
+        st.write("工具页职责：集中查看系统工具入口和 `tools/readme-tools.md` 正式目录，避免工具入口分散。")
         self._render_latest_production_replay_summary()
         snapshot = get_tools_readme_snapshot()
         status = str(snapshot.get("status") or "")

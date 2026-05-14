@@ -6,8 +6,15 @@
 
 from __future__ import annotations
 
+import json
+from contextlib import nullcontext
+from pathlib import Path
+
+import zui.pages.structure_intent_display as structure_display
+import zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers as page
 from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
     _build_h2_soft_gate_ui_readout,
+    render_plan_evidence,
 )
 
 
@@ -51,3 +58,123 @@ def test_build_h2_soft_gate_ui_readout_marks_profitability_advisory_as_soft_prom
     assert out["rows"][1]["阻断当前阶段完成"] == "否"
     assert "promotion_recommendation_blocked" in out["must_not_read_as"]
     assert "h2_readonly_completion_failed" in out["must_not_read_as"]
+
+
+class _FakeStreamlit:
+    def __init__(self) -> None:
+        self.markdowns: list[str] = []
+        self.captions: list[str] = []
+        self.metric_calls: list[tuple[str, str]] = []
+        self.tables: list[object] = []
+        self.dataframes: list[object] = []
+        self.writes: list[str] = []
+        self.codes: list[str] = []
+
+    def expander(self, *_args, **_kwargs):
+        return nullcontext()
+
+    def markdown(self, message, *_args, **_kwargs) -> None:  # noqa: ANN001
+        self.markdowns.append(str(message))
+
+    def caption(self, message, *_args, **_kwargs) -> None:  # noqa: ANN001
+        self.captions.append(str(message))
+
+    def metric(self, label, value, *_args, **_kwargs) -> None:  # noqa: ANN001
+        self.metric_calls.append((str(label), str(value)))
+
+    def columns(self, count: int):  # noqa: ANN001
+        return [nullcontext() for _ in range(count)]
+
+    def table(self, payload, *_args, **_kwargs) -> None:  # noqa: ANN001
+        self.tables.append(payload)
+
+    def dataframe(self, payload, *_args, **_kwargs) -> None:  # noqa: ANN001
+        self.dataframes.append(payload)
+
+    def write(self, message="", *_args, **_kwargs) -> None:  # noqa: ANN001
+        self.writes.append(str(message))
+
+    def code(self, message="", *_args, **_kwargs) -> None:  # noqa: ANN001
+        self.codes.append(str(message))
+
+    def checkbox(self, *_args, **_kwargs) -> bool:
+        return False
+
+    def success(self, *_args, **_kwargs) -> None:
+        return None
+
+    def error(self, *_args, **_kwargs) -> None:
+        return None
+
+    def info(self, *_args, **_kwargs) -> None:
+        return None
+
+
+def test_render_plan_evidence_shows_structure_intent_research_summary(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    brief_path = tmp_path / "runtime_data" / "trading_plan_brief_last.json"
+    brief_path.parent.mkdir(parents=True, exist_ok=True)
+    brief_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-05-12",
+                "generated_at": "2026-05-12T16:00:00+08:00",
+                "structure_intent_research_summary": {
+                    "status": "ready",
+                    "mode": "phase1b_scores",
+                    "research_only": True,
+                    "formal_use_allowed": False,
+                    "phase1c_allowed": True,
+                    "score_acceptance_status": "passed",
+                    "window_count_ready": 6,
+                    "producer_task_type": "structure_intent_report_refresh",
+                    "score_rows": {
+                        "pullback_quality": {
+                            "high_bucket_sample_count": 22,
+                            "very_low_bucket_sample_count": 18,
+                            "mean_return_spread_5d_pct": 3.2,
+                        },
+                        "startup_strength": {
+                            "high_bucket_sample_count": 20,
+                            "very_low_bucket_sample_count": 16,
+                            "mean_return_spread_5d_pct": 2.1,
+                        },
+                        "distribution_risk_score": {
+                            "high_bucket_sample_count": 19,
+                            "very_low_bucket_sample_count": 21,
+                            "mean_return_spread_5d_pct": -2.4,
+                        },
+                        "breakdown_risk_score": {
+                            "high_bucket_sample_count": 17,
+                            "very_low_bucket_sample_count": 20,
+                            "mean_return_spread_5d_pct": -1.8,
+                        },
+                    },
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    fake_st = _FakeStreamlit()
+    monkeypatch.setattr(page, "st", fake_st, raising=True)
+    monkeypatch.setattr(structure_display, "st", fake_st, raising=True)
+
+    render_plan_evidence(
+        full_plan={
+            "_source": {"plan_path": "reports/trader_plans/2026-05-12/trading_plan_default.json"},
+            "diagnostics": {"contract_validation": {"ok": True, "issues": []}},
+            "signals": [],
+            "trading_plan": {"orders": []},
+        },
+        expected_trader_types=("stable", "trend", "opportunistic", "explorer"),
+    )
+
+    assert any("Structure Intent" in item for item in fake_st.markdowns)
+    assert any("结构意图（Structure Intent）" in item and "状态 `ready`" in item for item in fake_st.writes)
+    assert any("高质量回踩（pullback_quality）" in item for item in fake_st.writes)
+    assert any("派发风险（distribution_risk_score）" in item for item in fake_st.writes)
+    assert fake_st.tables == []
+    assert fake_st.dataframes
+    assert any("research_only=True" in item for item in fake_st.captions)

@@ -1,0 +1,107 @@
+"""文件路径：tests/unit/zservices/market_env/test_market_index_risk_facts_service.py
+文件名：test_market_index_risk_facts_service.py
+文件职责：验证多指数市场价格风险 facts-only 服务。
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
+
+
+def _write_index_csv(root: Path, symbol: str, closes: list[float], *, start: date = date(2026, 1, 1)) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    lines = ["symbol,date,close,open,high,low,pre_close,change,pct_chg,volume,amount"]
+    for idx, close in enumerate(closes):
+        day = start + timedelta(days=idx)
+        lines.append(f"{symbol},{day.isoformat()},{close},{close},{close},{close},{close},0,0,1,1")
+    (root / f"{symbol}_daily.csv").write_text("\n".join(lines), encoding="utf-8")
+
+
+def test_build_market_index_risk_facts_surfaces_strong_readonly_state(tmp_path: Path) -> None:
+    root = tmp_path / "index" / "daily"
+    closes = [2000.0 + idx * 10.0 for idx in range(90)]
+    for symbol in ("399006.SZ", "000300.SH", "000001.SH"):
+        _write_index_csv(root, symbol, closes)
+
+    out = build_market_index_risk_facts(as_of_date="2026-04-15", index_daily_dir=root)
+
+    assert out["status"] == "ready"
+    assert out["formal_consumers"] == []
+    assert out["formal_latest_written"] is False
+    assert out["multi_index_read"]["bucket_4_state"] == "strong"
+    assert out["multi_index_read"]["risk_floor_state"] == "normal"
+    assert out["multi_index_read"]["cap_if_promoted"] == 0.30
+    assert out["multi_index_read"]["cap_policy"] == "strong_equals_normal_30pct_no_auto_boost"
+    assert out["multi_index_read"]["strong_confirmations"]["ret60_gt_5pct_count"] == 3
+    assert out["risk_floor_read"]["bucket"] == "normal"
+    assert out["no_behavior_change"] is True
+
+
+def test_build_market_index_risk_facts_keeps_position_sizing_compat_short_risk(tmp_path: Path) -> None:
+    root = tmp_path / "index" / "daily"
+    closes = [3000.0] * 70 + [2990.0, 2980.0, 2970.0, 2960.0, 2950.0, 2940.0, 2930.0, 2920.0, 2910.0, 2900.0]
+    _write_index_csv(root, "399006.SZ", closes)
+    _write_index_csv(root, "000300.SH", [4000.0 + idx for idx in range(80)])
+    _write_index_csv(root, "000001.SH", [3200.0 + idx for idx in range(80)])
+
+    out = build_market_index_risk_facts(as_of_date="2026-03-30", index_daily_dir=root)
+
+    compat = out["risk_floor_read"]
+    assert compat["bucket"] == "short_risk"
+    assert compat["cap"] == 0.20
+    assert compat["reason"] == "ret3_nonpositive_and_ret10_weak"
+    assert compat["facts_only"] is True
+    assert out["multi_index_read"]["bucket_4_state"] == "short_risk"
+    assert out["multi_index_read"]["cap_if_promoted"] == 0.20
+    assert out["multi_index_read"]["split_only_floor"]["compat_bucket"] == "short_risk"
+
+
+def test_build_market_index_risk_facts_split_only_floor_prevents_risk_relax(tmp_path: Path) -> None:
+    root = tmp_path / "index" / "daily"
+    choppy_weak = [3000.0] * 65 + [2950.0, 2900.0, 2850.0, 2800.0, 2750.0, 2700.0, 2700.0, 2700.0, 2700.0, 2700.0]
+    broad_normal = [4000.0 + idx for idx in range(75)]
+    _write_index_csv(root, "399006.SZ", choppy_weak)
+    _write_index_csv(root, "000300.SH", broad_normal)
+    _write_index_csv(root, "000001.SH", broad_normal)
+
+    out = build_market_index_risk_facts(as_of_date="2026-03-30", index_daily_dir=root)
+
+    assert out["risk_floor_read"]["bucket"] == "short_risk"
+    multi = out["multi_index_read"]
+    assert multi["bucket_4_state"] == "short_risk"
+    assert multi["cap_if_promoted"] == 0.20
+    assert multi["reason"] == "position_sizing_compat_short_risk_preserved_split_only_floor"
+    assert (multi["raw_multi_index_read"] or {})["bucket_4_state"] != "short_risk"
+
+
+def test_build_market_index_risk_facts_split_only_floor_does_not_tighten_compat_normal(tmp_path: Path) -> None:
+    root = tmp_path / "index" / "daily"
+    compat_normal = [3000.0 + idx * 2.0 for idx in range(90)]
+    broad_weak = [4000.0] * 80 + [3980.0, 3960.0, 3940.0, 3920.0, 3900.0, 3880.0, 3860.0, 3840.0, 3820.0, 3800.0]
+    _write_index_csv(root, "399006.SZ", compat_normal)
+    _write_index_csv(root, "000300.SH", broad_weak)
+    _write_index_csv(root, "000001.SH", broad_weak)
+
+    out = build_market_index_risk_facts(as_of_date="2026-04-15", index_daily_dir=root)
+
+    assert out["risk_floor_read"]["bucket"] == "normal"
+    multi = out["multi_index_read"]
+    assert (multi["raw_multi_index_read"] or {})["bucket_4_state"] == "short_risk"
+    assert multi["bucket_4_state"] == "normal"
+    assert multi["cap_if_promoted"] == 0.30
+    assert multi["reason"] == "compat_normal_preserved_multi_index_risk_readonly"
+
+
+def test_build_market_index_risk_facts_degrades_without_required_indices(tmp_path: Path) -> None:
+    root = tmp_path / "index" / "daily"
+    _write_index_csv(root, "399006.SZ", [3000.0 + idx for idx in range(80)])
+
+    out = build_market_index_risk_facts(as_of_date="2026-03-30", index_daily_dir=root)
+
+    assert out["status"] == "degraded"
+    assert out["multi_index_read"]["bucket_4_state"] == "unknown"
+    assert out["index_facts"]["000300.SH"]["status"] == "degraded"
+    assert out["risk_floor_read"]["bucket"] == "normal"

@@ -2982,6 +2982,19 @@ def test_run_stock_selector_quality_repair_applies_feature_set_experiment_preset
     assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
 
 
+def test_feature_set_experiment_preset_resolves_v9_structure_intent_candidate() -> None:
+    from tools.stock_selector_quality_repair_presets import _resolve_feature_set_experiment
+
+    out = _resolve_feature_set_experiment(
+        experiment_code="v9_structure_intent_candidate",
+    )
+
+    assert out["experiment_kind"] == "candidate_feature_set"
+    assert out["paired_control_role"] == "shared_feature_set_delta"
+    assert out["feature_set_version"] == "stock_selection_features_v9_structure_intent_candidate"
+    assert out["candidate_only"] is True
+
+
 def test_run_stock_selector_quality_repair_blocks_mixing_feature_scope_and_label_presets(tmp_path: Path) -> None:
     import pytest
 

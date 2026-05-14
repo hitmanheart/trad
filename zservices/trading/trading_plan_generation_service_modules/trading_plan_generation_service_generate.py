@@ -54,6 +54,13 @@ def _market_env() -> Any:
     )
 
 
+def _position_sizing() -> Any:
+    return import_module(
+        "zservices.trading.trading_plan_generation_service_modules."
+        "trading_plan_generation_service_position_sizing"
+    )
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
@@ -2050,11 +2057,20 @@ def generate_trading_plan_for_date(
                             if per_name_cap is not None and per_name_cap < 0.0:
                                 per_name_cap = None
 
+                        market_regime_evidence_for_policy: dict[str, Any] | None = None
+                        try:
+                            market_regime_evidence_for_policy = _position_sizing().resolve_market_regime_position_cap_for_trading_policy(
+                                str(as_of_date)
+                            )
+                        except Exception:
+                            market_regime_evidence_for_policy = None
+
                         signals, policy_diag = apply_trading_policy(
                             as_of_date=str(as_of_date),
                             cfg=cfg_effective,
                             signals=dict(signals or {}),
                             market_env_evidence=dict(market_env_evidence or {}),
+                            market_regime_evidence=dict(market_regime_evidence_for_policy or {}),
                             portfolio=dict(portfolio),
                             shares_by_symbol=dict(shares_by_symbol),
                             cost_price_by_symbol=dict(cost_price_by_symbol),
@@ -2387,11 +2403,20 @@ def generate_trading_plan_for_date(
                                 if per_name_cap is not None and per_name_cap < 0.0:
                                     per_name_cap = None
 
+                            market_regime_evidence_for_policy: dict[str, Any] | None = None
+                            try:
+                                market_regime_evidence_for_policy = _position_sizing().resolve_market_regime_position_cap_for_trading_policy(
+                                    str(as_of_date)
+                                )
+                            except Exception:
+                                market_regime_evidence_for_policy = None
+
                             signals, policy_diag = apply_trading_policy(
                                 as_of_date=str(as_of_date),
                                 cfg=cfg_effective,
                                 signals=dict(signals or {}),
                                 market_env_evidence=dict(market_env_evidence or {}),
+                                market_regime_evidence=dict(market_regime_evidence_for_policy or {}),
                                 portfolio=dict(portfolio),
                                 shares_by_symbol=dict(shares_by_symbol),
                                 cost_price_by_symbol=dict(cost_price_by_symbol),

@@ -482,6 +482,7 @@ def _build_factor_governance_human_summary(
     data_names = "、".join(item["group_name"] for item in data_attention_groups)
     risk_names = "、".join(item["group_name"] for item in risk_groups)
     market_context_summary = ""
+    market_context_hidden_reason = ""
     if market_context:
         probability_top1 = market_context.get("probability_top1") or market_context.get("probability_market_top1")
         probability_top1_prob = (
@@ -491,13 +492,30 @@ def _build_factor_governance_human_summary(
         )
         top2_margin = market_context.get("probability_top2_margin") or market_context.get("market_env_probability_top2_margin")
         entropy = market_context.get("probability_entropy") or market_context.get("market_env_probability_entropy")
-        market_context_summary = (
-            f"概率Top1=`{str(probability_top1 or 'unknown')}`，"
-            f"Top1强度=`{str(probability_top1_prob or 'unknown')}`，"
-            f"Top2差距=`{str(top2_margin or 'unknown')}`，"
-            f"entropy=`{str(entropy or 'unknown')}`；"
-            "旧 market_environment / trend / risk 只作历史兼容，不作为当前市场答案。"
-        )
+        try:
+            top1_prob_float = float(probability_top1_prob) if probability_top1_prob not in {None, ""} else None
+        except Exception:
+            top1_prob_float = None
+        try:
+            top2_margin_float = float(top2_margin) if top2_margin not in {None, ""} else None
+        except Exception:
+            top2_margin_float = None
+        if (
+            not str(probability_top1 or "").strip()
+            or top1_prob_float is None
+            or top1_prob_float <= 0.0
+            or top2_margin_float is None
+            or top2_margin_float <= 0.0
+        ):
+            market_context_hidden_reason = "市场上下文缺失或低置信，已隐藏；它只服务只读复盘，不参与选股、训练或删因子。"
+        else:
+            market_context_summary = (
+                f"概率Top1=`{str(probability_top1)}`，"
+                f"Top1强度=`{str(probability_top1_prob)}`，"
+                f"Top2差距=`{str(top2_margin)}`，"
+                f"entropy=`{str(entropy or 'unknown')}`；"
+                "旧 market_environment / trend / risk 只作历史兼容，不作为当前市场答案。"
+            )
 
     quick_takeaways: list[str] = []
     if keep_names:
@@ -523,6 +541,7 @@ def _build_factor_governance_human_summary(
         "data_attention_groups": data_attention_groups,
         "risk_groups": risk_groups,
         "market_context_summary": market_context_summary,
+        "market_context_hidden_reason": market_context_hidden_reason,
     }
 
 
@@ -1113,11 +1132,13 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
     path = _resolve_project_file("runtime_data/stock_selection_quality_last.json")
     weekly_rollup_path = _resolve_project_file("runtime_data/stock_selection_quality_weekly_rollup_last.json")
     regime_slice_path = _resolve_project_file("runtime_data/stock_selection_quality_regime_slice_last.json")
+    structure_intent_path = _resolve_project_file("runtime_data/tmp/structure_intent_report_last.json")
     factor_governance_path = _resolve_project_file("runtime_data/stock_selection_factor_governance_last.json")
     selector_quality_repair_path = _resolve_project_file("runtime_data/stock_selector_quality_repair_last.json")
     payload = _read_json_file(path)
     weekly_rollup_payload = _read_json_file(weekly_rollup_path)
     regime_slice_payload = _read_json_file(regime_slice_path)
+    structure_intent_payload = _read_json_file(structure_intent_path)
     factor_governance_payload = _read_json_file(factor_governance_path)
     selector_quality_repair_payload = _read_json_file(selector_quality_repair_path)
     fix_jiaqiang_rootcause_path = _resolve_project_file("runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json")
@@ -1297,6 +1318,54 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         else 0.0,
         "trader_count": int(latest_signal_homogeneity.get("trader_count") or 0),
     }
+
+    def _build_structure_intent_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            return {"status": "missing", "research_only": True, "formal_use_allowed": False}
+        results = raw.get("results") if isinstance(raw.get("results"), dict) else {}
+        score_acceptance = (
+            results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
+        )
+        score_rows = (
+            score_acceptance.get("score_rows") if isinstance(score_acceptance.get("score_rows"), dict) else {}
+        )
+        artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
+        summary_rows: dict[str, dict[str, Any]] = {}
+        for score_name in (
+            "pullback_quality",
+            "startup_strength",
+            "distribution_risk_score",
+            "breakdown_risk_score",
+        ):
+            row = score_rows.get(score_name) if isinstance(score_rows.get(score_name), dict) else {}
+            summary_rows[score_name] = {
+                "high_bucket_sample_count": int(row.get("high_bucket_sample_count") or 0),
+                "very_low_bucket_sample_count": int(row.get("very_low_bucket_sample_count") or 0),
+                "mean_return_spread_5d_pct": row.get("mean_return_spread_5d_pct"),
+                "path_stat_confidence": row.get("path_stat_confidence"),
+                "path_stat_confidence_bucket": str(row.get("path_stat_confidence_bucket") or "unknown"),
+            }
+        return {
+            "status": str(raw.get("status") or ""),
+            "mode": str(raw.get("mode") or ""),
+            "research_only": bool(raw.get("research_only", True)),
+            "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
+            "phase1c_allowed": bool(score_acceptance.get("phase1c_allowed", False)),
+            "score_acceptance_status": str(score_acceptance.get("status") or ""),
+            "window_count_ready": int(results.get("window_count_ready") or 0),
+            "window_count_requested": int(results.get("window_count_requested") or 0),
+            "coverage_ratio": raw.get("coverage_ratio"),
+            "missing_required_features": list(raw.get("missing_required_features") or []),
+            "quality_status": str(raw.get("quality_status") or ("ready" if bool(score_acceptance.get("phase1c_allowed", False)) else "degraded")),
+            "producer_task_type": str(raw.get("producer_task_type") or ""),
+            "producer_trace_id": str(raw.get("producer_trace_id") or ""),
+            "report_last": str(artifacts.get("report_last") or ""),
+            "manifest_last": str(artifacts.get("manifest_last") or ""),
+            "score_rows": summary_rows,
+            "path": str(structure_intent_path.as_posix()),
+        }
+
+    structure_intent_summary = _build_structure_intent_summary(structure_intent_payload)
     if not isinstance(payload, dict):
         return {
             "status": "missing",
@@ -1319,6 +1388,7 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
             "factor_governance_groups": list((factor_governance_payload or {}).get("group_rollups") or []),
             "factor_governance_details": list((factor_governance_payload or {}).get("detail_rows") or []),
             "factor_governance_human_summary": factor_governance_human_summary,
+            "structure_intent_summary": structure_intent_summary,
             "selector_quality_repair_path": str(selector_quality_repair_path.as_posix()),
             "selector_quality_repair_status": str((selector_quality_repair_payload or {}).get("status") or "missing"),
             "selector_acceptance_protocol": dict(selector_acceptance_protocol or {}),
@@ -1513,6 +1583,7 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         "factor_governance_groups": list((factor_governance_payload or {}).get("group_rollups") or []),
         "factor_governance_details": list((factor_governance_payload or {}).get("detail_rows") or []),
         "factor_governance_human_summary": factor_governance_human_summary,
+        "structure_intent_summary": structure_intent_summary,
         "selector_quality_repair_path": str(selector_quality_repair_path.as_posix()),
         "selector_quality_repair_status": str((selector_quality_repair_payload or {}).get("status") or "missing"),
         "selector_acceptance_protocol": dict(selector_acceptance_protocol or {}),

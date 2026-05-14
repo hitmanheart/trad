@@ -284,29 +284,27 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
     def get_available_pages(self) -> dict[str, Any]:
         """Get available pages"""
         return {
-            # 交易业务
-            "trading_plan": {"title": "交易计划", "icon": "📋", "category": "交易"},
-            "trade_switches": {"title": "交易开关", "icon": "🎛️", "category": "交易"},
-            # 数据
+            # 今日交易
+            "trading_plan": {"title": "交易计划", "icon": "📋", "category": "今日交易"},
+            "profit_path_diagnostics": {"title": "赚钱诊断", "icon": "💰", "category": "今日交易"},
+            "trade_switches": {"title": "交易固定策略", "icon": "🎛️", "category": "今日交易"},
+            # 选股与模型
+            "stock_selection_info": {"title": "选股总览", "icon": "🧾", "category": "选股与模型"},
+            "stock_selection_quality": {"title": "ICIR选股质量", "icon": "🧪", "category": "选股与模型"},
+            "rl_training_workspace": {"title": "RL训练总览", "icon": "🧠", "category": "选股与模型"},
+            "evolution_monitoring": {"title": "策略监控", "icon": "📡", "category": "选股与模型"},
+            "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "选股与模型"},
+            # 人工介入
+            "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "人工介入"},
+            "cloud_review_settings": {"title": "云端归因", "icon": "☁️", "category": "人工介入"},
+            # 数据与事实
             "data_management": {"title": "数据管理", "icon": "📊", "category": "数据"},
             "stock_pool_stats": {"title": "基础股票池", "icon": "📈", "category": "数据"},
-            "stock_selection_info": {"title": "选股信息", "icon": "🧾", "category": "数据"},
-            # 训练 / 分析
-            "rl_training_workspace": {"title": "RL训练总览", "icon": "🧠", "category": "训练"},
-            "evolution_monitoring": {"title": "策略监控", "icon": "📡", "category": "训练"},
-            "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "训练"},
-            # 诊断
-            "stock_selection_quality": {"title": "ICIR选股质量", "icon": "🧪", "category": "诊断"},
-            "profit_path_diagnostics": {"title": "赚钱诊断", "icon": "💰", "category": "诊断"},
-            "cloud_review_settings": {"title": "云端归因", "icon": "☁️", "category": "诊断"},
+            "alert_center": {"title": "告警中心", "icon": "🔔", "category": "数据"},
             "production_replay": {"title": "生产对齐回放", "icon": "🎬", "category": "诊断"},
-            # 人工介入（只提示是否有待审核的新事件/新报告）
             # 系统工具
             "system_overview": {"title": "系统概览", "icon": "🖥️", "category": "系统工具"},
-            "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "系统工具"},
-            "tools_catalog": {"title": "工具总览", "icon": "🧰", "category": "系统工具"},
-            "system_introspection": {"title": "系统内省", "icon": "🔍", "category": "系统工具"},
-            "alert_center": {"title": "告警中心", "icon": "🔔", "category": "系统工具"},
+            "tools_catalog": {"title": "系统工具", "icon": "🧰", "category": "系统工具"},
             "background_service": {"title": "后台服务", "icon": "⚙️", "category": "系统工具"},
         }
 
@@ -314,28 +312,30 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         """Render navigation"""
         available_pages = self.get_available_pages()
         category_page_order = {
-            "交易": ["trading_plan", "trade_switches"],
-            "数据": ["data_management", "stock_pool_stats", "stock_selection_info"],
-            "训练": ["rl_training_workspace", "evolution_monitoring", "backtest_training"],
-            "诊断": [
+            "今日交易": ["trading_plan", "profit_path_diagnostics", "trade_switches"],
+            "选股与模型": [
+                "stock_selection_info",
                 "stock_selection_quality",
-                "profit_path_diagnostics",
-                "cloud_review_settings",
-                "production_replay",
+                "rl_training_workspace",
+                "evolution_monitoring",
+                "backtest_training",
             ],
+            "人工介入": ["manual_review", "cloud_review_settings"],
+            "数据": ["data_management", "stock_pool_stats", "alert_center"],
             "系统工具": [
                 "system_overview",
-                "manual_review",
                 "tools_catalog",
-                "system_introspection",
-                "alert_center",
                 "background_service",
+            ],
+            "诊断": [
+                "profit_path_diagnostics",
+                "production_replay",
             ],
         }
         with st.sidebar:
             st.markdown("## 导航")
             current = self.get_current_page()
-            categories_order = ["交易", "数据", "训练", "诊断", "系统工具"]
+            categories_order = ["今日交易", "选股与模型", "人工介入", "数据", "系统工具", "诊断"]
             for category in categories_order:
                 st.markdown(f"### {category}")
                 ordered_keys = [

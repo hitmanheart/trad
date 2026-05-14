@@ -9,8 +9,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,10 @@ from zservices.preflight.cloud_review_payload_service import (
     humanize_cloud_review_scene,
     resolve_cloud_review_producer_task_type,
 )
-from zservices.review.cloud_review_auto_service import run_cloud_review_auto, test_cloud_review_provider_connection
+from zservices.review.cloud_review_auto_service import (
+    run_cloud_review_auto,
+    test_cloud_review_provider_connection,
+)
 from zservices.review.cloud_review_provider_config_service import (
     CONFIG_PATH,
     build_cloud_review_provider_config_summary,
@@ -383,9 +386,9 @@ class CloudReviewSettingsPage(ZBasePage):
     def render_content(self) -> None:
         runtime_root = Path("runtime_data")
         review_root = runtime_root / "review"
-        st.caption(
-            "说明：本页只负责配置“云端只读归因”的 provider、测试连接、测试态完整归因，以及正式人工补跑入口。"
-            " 云端结果默认只读，不自动改正式交易计划 / 晋级 / 参数。"
+        st.info(
+            "本页只负责云端只读归因的 provider、测试连接、测试态完整归因，以及正式人工补跑入口；"
+            "云端结果默认只读，不自动改正式交易计划、晋级或参数。"
         )
 
         scene_values = _scene_options()
@@ -393,7 +396,7 @@ class CloudReviewSettingsPage(ZBasePage):
 
         st.subheader("全局最近一次正式云端归因")
         if isinstance(formal_cloud_review, dict):
-            st.caption(
+            st.write(
                 " / ".join(
                     [
                         f"scene={_humanize_scene(str(formal_cloud_review.get('review_scene') or ''))}",
@@ -405,7 +408,7 @@ class CloudReviewSettingsPage(ZBasePage):
             )
             scene_desc = _describe_scene(str(formal_cloud_review.get("review_scene") or ""))
             if scene_desc:
-                st.caption(f"场景说明：{scene_desc}")
+                st.write(f"场景说明：{scene_desc}")
             primary = formal_cloud_review.get("primary_cause") if isinstance(formal_cloud_review.get("primary_cause"), dict) else {}
             if str(primary.get("summary") or "").strip():
                 st.write(f"- 主因：{str(primary.get('summary') or '')}")
@@ -423,13 +426,11 @@ class CloudReviewSettingsPage(ZBasePage):
             st.info("暂无正式云端归因正文。")
 
         st.subheader("场景工作台（按场景看、按场景补触发）")
-        st.caption(
-            "这块回答 4 件事：每个场景最近有没有正式结果、上游数据是否已更新、现在是否建议补触发、以及独立的手动触发入口。"
-        )
+        st.write("这块回答 4 件事：每个场景最近有没有正式结果、上游数据是否已更新、现在是否建议补触发、以及独立的手动触发入口。")
         workbench_rows = _build_scene_workbench_rows(runtime_root=runtime_root, review_root=review_root)
         header_cols = st.columns([1.5, 1.6, 2.4, 1.2, 2.0, 1.8, 2.4, 1.2])
         header_titles = ["场景代号", "中文名称", "一句话说明", "触发方式", "最近正式结果", "上游最新数据", "是否建议触发", "操作"]
-        for col, title in zip(header_cols, header_titles):
+        for col, title in zip(header_cols, header_titles, strict=False):
             col.markdown(f"**{title}**")
 
         for row in workbench_rows:
@@ -469,7 +470,7 @@ class CloudReviewSettingsPage(ZBasePage):
             index=0,
             key="cloud_review_history_scene",
         )
-        st.caption(f"场景说明：{_describe_scene(selected_history_scene)}")
+        st.write(f"场景说明：{_describe_scene(selected_history_scene)}")
         st.caption(f"场景 latest：`runtime_data/review/cloud_review_scene_last/{selected_history_scene}.json`")
         st.caption(f"场景 history：`runtime_data/review/cloud_review_scene_history/{selected_history_scene}/*.json`")
         scene_last = _read_json(review_root / "cloud_review_scene_last" / f"{selected_history_scene}.json")
@@ -490,14 +491,14 @@ class CloudReviewSettingsPage(ZBasePage):
 
         scene_history_rows = _list_scene_history_rows(review_root=review_root, scene=selected_history_scene, limit=5)
         if scene_history_rows:
-            st.caption("最近 5 次场景归因摘要")
+            st.write("最近 5 次场景归因摘要")
             st.dataframe(scene_history_rows, use_container_width=True, hide_index=True)
         else:
             st.info("该场景还没有历史记录。")
 
         receipt = _read_json(review_root / "cloud_review_auto_scene_receipts" / f"{selected_history_scene}.json")
         if isinstance(receipt, dict):
-            st.caption(
+            st.write(
                 "自动触发回执："
                 + " / ".join(
                     [
@@ -508,7 +509,7 @@ class CloudReviewSettingsPage(ZBasePage):
                 )
             )
         else:
-            st.caption("自动触发回执：该场景暂未形成自动触发回执，可能还没自动跑过。")
+            st.write("自动触发回执：该场景暂未形成自动触发回执，可能还没自动跑过。")
 
         config = load_cloud_review_provider_config()
         summary = build_cloud_review_provider_config_summary(config=config)
@@ -624,13 +625,13 @@ class CloudReviewSettingsPage(ZBasePage):
                     st.error(f"删除失败：{exc}")
         with mg7:
             if not len(profile_ids) > 1:
-                st.caption("至少保留 1 个 provider profile，最后一个不能删除。")
+                st.write("至少保留 1 个 provider profile，最后一个不能删除。")
             elif selected_profile_id == active_profile:
-                st.caption("删除当前正式使用的 profile 后，会自动切换到其余可用 profile。")
+                st.write("删除当前正式使用的 profile 后，会自动切换到其余可用 profile。")
             else:
-                st.caption("删除非当前正式 profile，不影响 active_profile。")
+                st.write("删除非当前正式 profile，不影响 active_profile。")
 
-        st.caption(
+        st.write(
             f"当前正式使用：`{active_profile}`；当前编辑：`{selected_profile_id}`。"
             " 保存编辑不会自动切换正式使用的 provider。"
         )
@@ -642,7 +643,7 @@ class CloudReviewSettingsPage(ZBasePage):
                 value=bool(config.get("auto_send_enabled", False)),
                 help=_build_auto_send_help_text(),
             )
-            st.caption(_build_auto_send_help_text())
+            st.write(_build_auto_send_help_text())
         with c2:
             history_keep_limit = st.number_input(
                 "归因历史保留条数",
@@ -652,7 +653,7 @@ class CloudReviewSettingsPage(ZBasePage):
                 step=1,
             )
         with c3:
-            st.caption("配置文件")
+            st.write("配置文件")
             st.code(str(summary.get("config_path") or CONFIG_PATH.as_posix()))
 
         enabled = st.checkbox(
@@ -713,7 +714,7 @@ class CloudReviewSettingsPage(ZBasePage):
             )
         elif source == "env_ref_invalid" and str(api_key_env or "").strip():
             st.error(f"当前环境变量名 `{str(api_key_env).strip()}` 非法，请改成标准 env 名称。")
-        st.caption("这里填写环境变量名，不填写真实 API Key；真实值应放 `.env` 或容器环境变量。")
+        st.write("这里填写环境变量名，不填写真实 API Key；真实值应放 `.env` 或容器环境变量。")
         if bool(selected_profile.get("api_key")):
             st.warning(
                 "检测到旧版明文 `api_key` 历史配置。请把真实值迁到 `.env`，"
@@ -738,7 +739,7 @@ class CloudReviewSettingsPage(ZBasePage):
                 },
             )
             st.success("当前 profile 配置已保存。")
-            st.caption(f"active_profile={saved.get('active_profile')} auto_send_enabled={saved.get('auto_send_enabled')}")
+            st.write(f"active_profile={saved.get('active_profile')} auto_send_enabled={saved.get('auto_send_enabled')}")
 
         tc1, tc2 = st.columns(2)
         scene_values = _scene_options()
@@ -749,7 +750,7 @@ class CloudReviewSettingsPage(ZBasePage):
             index=0,
             key="cloud_review_test_scene",
         )
-        st.caption(f"测试场景说明：{_describe_scene(selected_test_scene)}")
+        st.write(f"测试场景说明：{_describe_scene(selected_test_scene)}")
         with tc1:
             if st.button("测试连接", use_container_width=True):
                 result = test_cloud_review_provider_connection(force_profile_id=selected_profile_id)
@@ -785,15 +786,13 @@ class CloudReviewSettingsPage(ZBasePage):
         test_status_rows = _build_delivery_status_rows(test_delivery)
         cc1, cc2 = st.columns(2)
         with cc1:
-            st.caption("正式态最近状态")
-            st.caption("这张表回答：最近一次正式云端归因到底是谁触发的、看哪类业务、结果成功还是跳过。")
+            st.write("正式态最近状态：最近一次正式云端归因到底是谁触发的、看哪类业务、结果成功还是跳过。")
             if formal_status_rows:
                 st.dataframe(formal_status_rows, use_container_width=True, hide_index=True)
             else:
                 st.info("暂无正式态 delivery 状态。")
         with cc2:
-            st.caption("测试态最近状态")
-            st.caption("这张表回答：最近一次测试态云端归因有没有真正发出，以及失败/跳过原因是什么。")
+            st.write("测试态最近状态：最近一次测试态云端归因有没有真正发出，以及失败或跳过原因是什么。")
             if test_status_rows:
                 st.dataframe(test_status_rows, use_container_width=True, hide_index=True)
             else:

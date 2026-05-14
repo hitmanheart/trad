@@ -17,6 +17,7 @@ from share.contracts.model_version_contracts import (
 )
 from share.utils.stock_selection_feature_builders import (
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE,
 )
 
 DEFAULT_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
@@ -43,6 +44,14 @@ FEATURE_SET_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
         "feature_set_version": STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
         "experiment_note": (
             "V7-S2: candidate-only sector resonance feature set; paired-control compare only, "
+            "no registry adopt or formal model promotion by itself."
+        ),
+    },
+    "v9_structure_intent_candidate": {
+        "paired_control_role": "shared_feature_set_delta",
+        "feature_set_version": STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE,
+        "experiment_note": (
+            "V9: candidate-only structure_intent scores; paired-control compare only, "
             "no registry adopt or formal model promotion by itself."
         ),
     },
