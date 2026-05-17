@@ -165,10 +165,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
                 "status": "ready",
                 "latest": {
                     "sector_heat_resonance_score": 0.6,
-                    "sector_heat_resonance_level_code": 1.0,
-                    "sector_heat_trend_phase_code": 2.0,
                 },
-                "switch_counts": {"sector_heat_resonance_level_code": 3},
                 "no_behavior_change": True,
                 "formal_consumers_changed": False,
             },
@@ -692,6 +689,8 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert stable_shadow["stable_env_shadow_hint"] == "mixed_or_divergent"
     assert stable_shadow["no_behavior_change"] is True
     assert "orders" in stable_shadow["forbidden_uses"]
+    assert "sector_heat_resonance_level_code" not in (stable_shadow.get("sector_resonance") or {})
+    assert "sector_heat_trend_phase_code" not in (stable_shadow.get("sector_resonance") or {})
     assert str(out["input_sources"]["sector_env_validation"]).endswith("runtime_data/test/sector_env_validation_last.json")
     structure_intent = out["structure_intent_research_summary"]
     assert structure_intent["status"] == "ready"
@@ -1105,10 +1104,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
                 "status": "ready",
                 "latest": {
                     "sector_heat_resonance_score": -0.7,
-                    "sector_heat_resonance_level_code": -1.0,
-                    "sector_heat_trend_phase_code": -1.0,
                 },
-                "switch_counts": {"sector_heat_resonance_level_code": 2},
                 "no_behavior_change": True,
             },
         },

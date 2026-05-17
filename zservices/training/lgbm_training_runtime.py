@@ -53,10 +53,20 @@ from share.contracts.model_version_contracts import (
 )
 from share.utils.stock_selection_feature_builders import (
     LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
+    MARKET_HEAT_CANDIDATE_FEATURE_NAMES,
+    MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES,
+    MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES,
+    ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE,
     STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
     STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES,
     build_stock_selection_features_v2,
 )
@@ -80,6 +90,7 @@ _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {
 }
 _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
 _STYLE_FIT_SHADOW_PENDING_STATUS = "supervised_shadow_pending_refresh"
+_STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES = ("relative_strength_20d", "volume_ratio_10d")
 
 
 def _default_lgbm_trader_horizon_days() -> dict[str, int]:
@@ -197,6 +208,43 @@ def _resolve_lgbm_ranker_feature_contract(
             "feature_cols": [*base_feature_cols, *list(STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES)],
             "feature_contract_source": "candidate_v9_structure_intent_preset",
         }
+    if feature_set_version == STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE:
+        return {
+            "feature_set_version": feature_set_version,
+            "feature_cols": [*base_feature_cols, *list(MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES)],
+            "feature_contract_source": "candidate_v10_1_market_heat_plus_structure_preset",
+        }
+    if feature_set_version == STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE:
+        return {
+            "feature_set_version": feature_set_version,
+            "feature_cols": [*base_feature_cols, *list(MARKET_HEAT_CANDIDATE_FEATURE_NAMES)],
+            "feature_contract_source": "candidate_v10_2a_market_heat_preset",
+        }
+    if feature_set_version == STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE:
+        return {
+            "feature_set_version": feature_set_version,
+            "feature_cols": [*base_feature_cols, *list(STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES)],
+            "feature_contract_source": "candidate_v10_2b_structure_preset",
+        }
+    if feature_set_version == STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT:
+        return {
+            "feature_set_version": feature_set_version,
+            "feature_cols": [*base_feature_cols, *list(MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES)],
+            "feature_contract_source": "formal_v11_structure_stable_heat",
+        }
+    if feature_set_version in {
+        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
+        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+    }:
+        return {
+            "feature_set_version": feature_set_version,
+            "feature_cols": [*base_feature_cols, *list(MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES)],
+            "feature_contract_source": (
+                "formal_v11_1_energy_profile_trader_specific"
+                if feature_set_version == STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC
+                else "candidate_v11_1_energy_profile_preset"
+            ),
+        }
     if feature_set_version != STOCK_SELECTION_LGBM_FEATURE_SET_VERSION:
         raise ValueError(f"unsupported_lgbm_feature_set_version:{feature_set_version}")
     return {
@@ -247,6 +295,17 @@ def _paired_control_shared_dataset_cache_root(runtime_dir: Path) -> Path:
     if override_root:
         return Path(override_root).expanduser()
     return Path("/tmp/selector_quality_repair/shared_dataset_build_cache")
+
+
+_SHARED_DATASET_GLOBAL_CACHE_DIRNAME = "__global_content__"
+
+
+def _shared_dataset_cache_run_dir(runtime_dir: Path, paired_control_run_id: str) -> Path:
+    return _paired_control_shared_dataset_cache_root(runtime_dir) / _safe_path_segment(paired_control_run_id)
+
+
+def _shared_dataset_global_cache_dir(runtime_dir: Path) -> Path:
+    return _paired_control_shared_dataset_cache_root(runtime_dir) / _SHARED_DATASET_GLOBAL_CACHE_DIRNAME
 
 
 def _safe_read_json_dict(path: Path | None) -> dict[str, Any] | None:
@@ -503,56 +562,68 @@ def _try_load_paired_control_shared_dataset_cache(
     if not run_id or not requests:
         return None
     cache_key, key_payload, request_signatures = _build_shared_dataset_cache_group_payload(requests)
-    cache_path = (
-        _paired_control_shared_dataset_cache_root(runtime_dir)
-        / _safe_path_segment(run_id)
-        / f"{cache_key}.pkl"
-    )
-    if cache_path.exists():
+    run_cache_dir = _shared_dataset_cache_run_dir(runtime_dir, run_id)
+    global_cache_dir = _shared_dataset_global_cache_dir(runtime_dir)
+    exact_candidates = [
+        ("paired_control_run", run_cache_dir / f"{cache_key}.pkl"),
+        ("global_content", global_cache_dir / f"{cache_key}.pkl"),
+    ]
+    for cache_scope, cache_path in exact_candidates:
+        if not cache_path.exists():
+            continue
         try:
             payload = pickle.loads(cache_path.read_bytes())
         except Exception:
             payload = None
-        if isinstance(payload, dict):
-            resolved = _try_resolve_paired_control_shared_dataset_cache_payload(
-                payload=payload,
-                cache_key=cache_key,
-                cache_path=cache_path,
-                key_payload=key_payload,
-                request_signatures=request_signatures,
-                requests=requests,
-                allow_feature_projection=False,
-            )
-            if resolved is not None:
-                return resolved
-
-    cache_dir = _paired_control_shared_dataset_cache_root(runtime_dir) / _safe_path_segment(run_id)
-    if not cache_dir.exists():
-        return None
-    for candidate_path in sorted(cache_dir.glob("*.pkl")):
-        if candidate_path == cache_path:
-            continue
-        try:
-            payload = pickle.loads(candidate_path.read_bytes())
-        except Exception:
-            continue
         if not isinstance(payload, dict):
             continue
-        candidate_cache_key = str(payload.get("cache_group_key") or candidate_path.stem)
         resolved = _try_resolve_paired_control_shared_dataset_cache_payload(
             payload=payload,
-            cache_key=candidate_cache_key,
-            cache_path=candidate_path,
+            cache_key=cache_key,
+            cache_path=cache_path,
             key_payload=key_payload,
             request_signatures=request_signatures,
             requests=requests,
-            allow_feature_projection=True,
+            allow_feature_projection=False,
         )
         if resolved is not None:
             parts_by_trader, stats_by_trader, event = resolved
-            event["requested_cache_key"] = cache_key
-            event["requested_cache_path"] = str(cache_path.as_posix())
+            event["cache_scope"] = str(cache_scope)
             return parts_by_trader, stats_by_trader, event
+
+    scan_dirs = [
+        ("paired_control_run", run_cache_dir),
+        ("global_content", global_cache_dir),
+    ]
+    requested_cache_path = global_cache_dir / f"{cache_key}.pkl"
+    for cache_scope, cache_dir in scan_dirs:
+        if not cache_dir.exists():
+            continue
+        for candidate_path in sorted(cache_dir.glob("*.pkl")):
+            if any(candidate_path == exact_path for _scope, exact_path in exact_candidates):
+                continue
+            try:
+                payload = pickle.loads(candidate_path.read_bytes())
+            except Exception:
+                continue
+            if not isinstance(payload, dict):
+                continue
+            candidate_cache_key = str(payload.get("cache_group_key") or candidate_path.stem)
+            resolved = _try_resolve_paired_control_shared_dataset_cache_payload(
+                payload=payload,
+                cache_key=candidate_cache_key,
+                cache_path=candidate_path,
+                key_payload=key_payload,
+                request_signatures=request_signatures,
+                requests=requests,
+                allow_feature_projection=True,
+            )
+            if resolved is not None:
+                parts_by_trader, stats_by_trader, event = resolved
+                event["requested_cache_key"] = cache_key
+                event["requested_cache_path"] = str(requested_cache_path.as_posix())
+                event["cache_scope"] = str(cache_scope)
+                return parts_by_trader, stats_by_trader, event
     return None
 
 
@@ -863,7 +934,7 @@ def _persist_paired_control_shared_dataset_cache(
     if not run_id or not requests:
         return None
     cache_key, key_payload, request_signatures = _build_shared_dataset_cache_group_payload(requests)
-    cache_dir = _paired_control_shared_dataset_cache_root(runtime_dir) / _safe_path_segment(run_id)
+    cache_dir = _shared_dataset_global_cache_dir(runtime_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_path = cache_dir / f"{cache_key}.pkl"
 
@@ -886,6 +957,7 @@ def _persist_paired_control_shared_dataset_cache(
     payload = {
         "cache_schema_version": "paired_control_shared_dataset_build_v2",
         "paired_control_run_id": run_id,
+        "cache_scope": "global_content",
         "cache_group_key": cache_key,
         "cache_group_key_payload": key_payload,
         "request_signatures_by_trader": merged_request_signatures,
@@ -920,6 +992,7 @@ def _persist_paired_control_shared_dataset_cache(
     return {
         "status": "written",
         "paired_control_run_id": run_id,
+        "cache_scope": "global_content",
         "cache_key": cache_key,
         "cache_path": str(cache_path.as_posix()),
         "requested_traders": [str(req.trader_type) for req in requests],
@@ -935,7 +1008,7 @@ def _recover_paired_control_shared_dataset_cache_capacity(
 ) -> dict[str, Any]:
     cache_root = _paired_control_shared_dataset_cache_root(runtime_dir)
     cache_root.mkdir(parents=True, exist_ok=True)
-    current_run_dir = cache_root / _safe_path_segment(paired_control_run_id)
+    current_run_dir = _shared_dataset_cache_run_dir(runtime_dir, paired_control_run_id)
     try:
         root_resolved = cache_root.resolve(strict=False)
     except Exception:
@@ -960,6 +1033,8 @@ def _recover_paired_control_shared_dataset_cache_capacity(
     pruned_run_cache_dirs: list[str] = []
     for candidate in sorted(cache_root.iterdir(), key=lambda item: item.stat().st_mtime if item.exists() else 0.0):
         if not candidate.is_dir():
+            continue
+        if candidate.name == _SHARED_DATASET_GLOBAL_CACHE_DIRNAME:
             continue
         try:
             resolved = candidate.resolve(strict=False)
@@ -1482,6 +1557,67 @@ def _normalize_feature_scope_spec_by_trader(
         "scope_decision_note": str(payload.get("scope_decision_note") or "").strip(),
         "paired_control_run_id": str(payload.get("paired_control_run_id") or "").strip(),
         "paired_control_role": str(payload.get("paired_control_role") or "").strip(),
+    }
+
+
+def _default_formal_v11_feature_scope_spec_by_trader(
+    *,
+    trader_types: list[str],
+    feature_set_version: str = STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+) -> dict[str, Any]:
+    normalized_traders = _normalize_feature_scope_items(trader_types)
+    if not normalized_traders:
+        normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+    is_v11_1_formal = str(feature_set_version) == STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC
+    by_trader: dict[str, dict[str, Any]] = {}
+    for trader_type in normalized_traders:
+        if str(trader_type) == "stable" and is_v11_1_formal:
+            by_trader[str(trader_type)] = {
+                "scope_id": "stable_v11_1_structure_plus_market_heat_no_energy_v1",
+                "excluded_features": list(ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES),
+                "fit_reason": "v11.1 shared paired-control 显示 energy profile 明显伤害 stable，因此 stable 保留 v11 结构 + 热度个性边界并排除 energy 字段。",
+                "expected_money_improvement": "保留 stable 已验证的 relative_strength_20d / volume_ratio_10d 收益，同时避免 energy profile 对 stable 前排质量的负向扰动。",
+                "risk_guardrail": "stable 不消费 amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality。",
+            }
+        elif str(trader_type) == "stable":
+            by_trader[str(trader_type)] = {
+                "scope_id": "stable_v11_structure_plus_market_heat_v1",
+                "excluded_features": [],
+                "fit_reason": "stable paired-control 证据显示 relative_strength_20d / volume_ratio_10d 大幅改善前排真钱质量，并明显降低 60d 伤害。",
+                "expected_money_improvement": "stable 在共享结构字段基础上额外使用热度/量能事实，优先改善 5/10/20d 前排收益，并减少 60d 严重负向暴露。",
+                "risk_guardrail": "该热度增强只给 stable，避免共享接入伤害 explorer。",
+            }
+        elif is_v11_1_formal:
+            by_trader[str(trader_type)] = {
+                "scope_id": f"{trader_type}_v11_1_structure_plus_energy_v1",
+                "excluded_features": list(_STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES),
+                "fit_reason": "v11.1 shared paired-control 已显示 energy profile 对 trend/opportunistic/explorer 为正向信号，按 trader-specific 个性因子接入。",
+                "expected_money_improvement": "保留 B 组结构字段收益，并让非 stable trader 使用放量确认、放量滞涨风险、缩量回调质量等量能画像字段。",
+                "risk_guardrail": "trend/opportunistic/explorer 仍不消费 stable 专用 relative_strength_20d / volume_ratio_10d，避免重放 v10.2A 共享伤害。",
+            }
+        else:
+            by_trader[str(trader_type)] = {
+                "scope_id": f"{trader_type}_v11_structure_only_v1",
+                "excluded_features": list(_STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES),
+                "fit_reason": "v10.2A 共享实验显示热度/量能字段伤害 explorer；非 stable 默认只使用 v10.2B 已验证的结构字段。",
+                "expected_money_improvement": "保留 B 组共享结构字段收益，避免把 stable 专用热度增强扩散到其他 trader。",
+                "risk_guardrail": "trend/opportunistic/explorer 不应消费 relative_strength_20d / volume_ratio_10d，除非后续单独 paired-control 证明有效。",
+            }
+    return {
+        "by_trader": by_trader,
+        "scope_evidence_run_ids": [
+            "selector_quality_repair__20260515T180157Z",
+            "selector_quality_repair__20260515T203719Z",
+        ],
+        "scope_decision_note": (
+            "formal_v11_1: B structure fields are shared for all traders; "
+            "A market heat fields are stable-only; energy profile fields are trend/opportunistic/explorer-only."
+            if is_v11_1_formal
+            else (
+                "formal_v11: B structure fields are shared for all traders; "
+                "A market heat fields are stable-only based on paired-control evidence."
+            )
+        ),
     }
 
 
@@ -2243,6 +2379,21 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     feature_supply_registry = get_stock_selection_feature_supply_registry(
         feature_set_version=feature_set_version,
     )
+    effective_feature_scope_spec_by_trader = feature_scope_spec_by_trader
+    if (
+        feature_set_version in {
+            STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+            STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
+            STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+        }
+        and not excluded_feature_groups
+        and not excluded_features
+        and not feature_scope_spec_by_trader
+    ):
+        effective_feature_scope_spec_by_trader = _default_formal_v11_feature_scope_spec_by_trader(
+            trader_types=list(trader_types),
+            feature_set_version=str(feature_set_version),
+        )
     try:
         feature_scope_tracking = _resolve_feature_scope_plan_for_traders(
             trader_types=list(trader_types),
@@ -2250,7 +2401,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             feature_supply_registry=feature_supply_registry,
             excluded_feature_groups=excluded_feature_groups,
             excluded_features=excluded_features,
-            feature_scope_spec_by_trader=feature_scope_spec_by_trader,
+            feature_scope_spec_by_trader=effective_feature_scope_spec_by_trader,
         )
     except Exception as exc:
         return {"success": False, "error": f"invalid_feature_scope:{exc}", "models": []}
@@ -3085,6 +3236,30 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             quality_inputs_by_trader[str(tt)] = dict(quality_inputs)
     label_distribution_by_trader = _extract_label_distribution_by_trader(ds_by_trader)
     market_state_slice_diagnostics_by_trader = _extract_market_state_slice_diagnostics_by_trader(models)
+    data_quality_alerts: list[dict[str, Any]] = []
+    for model_entry in models:
+        if not isinstance(model_entry, dict):
+            continue
+        data_quality = model_entry.get("data_quality")
+        if not isinstance(data_quality, dict):
+            continue
+        soft_dropped_features = [
+            str(item)
+            for item in list(data_quality.get("soft_dropped_features") or [])
+            if str(item).strip()
+        ]
+        if not soft_dropped_features:
+            continue
+        data_quality_alerts.append(
+            {
+                "alert_code": "repair_soft_drop_applied",
+                "severity": "warning",
+                "trader_type": str(model_entry.get("trader_type") or ""),
+                "reason": str(data_quality.get("soft_drop_reason") or "new_features_insufficient_coverage"),
+                "soft_dropped_features": list(soft_dropped_features),
+                "action_required": "review_missing_feature_coverage_before_adopt_or_rerun",
+            }
+        )
 
     quality_artifact_paths: dict[str, str] = {}
     quality_summary_by_trader: dict[str, Any] = {}
@@ -3274,6 +3449,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
                 },
                 "market_state_slice_diagnostics_by_trader": dict(market_state_slice_diagnostics_by_trader),
+                "data_quality_alerts": list(data_quality_alerts),
                 "stock_selection_quality_snapshot_path": str(quality_last_path or ""),
                 "stock_selection_quality_frozen_snapshot_path": str(frozen_quality_snapshot_path or ""),
                 "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),
@@ -3355,6 +3531,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
         "stock_selection_quality_summary_by_trader": dict(quality_summary_by_trader),
         "market_state_slice_diagnostics_by_trader": dict(market_state_slice_diagnostics_by_trader),
+        "data_quality_alerts": list(data_quality_alerts),
         "stock_selection_quality_snapshot_path": str(quality_last_path or ""),
         "stock_selection_quality_frozen_snapshot_path": str(frozen_quality_snapshot_path or ""),
         "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),

@@ -466,6 +466,149 @@ def test_lgbm_ranker_infers_v5_from_unique_marker_cols_when_version_missing(tmp_
     assert len(scored) == 1
 
 
+def test_lgbm_ranker_accepts_v11_structure_stable_heat_serving(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    as_of = "2026-01-26"
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+    dm = _StubDataManager(
+        {
+            "AAA": pd.DataFrame(
+                {
+                    "open": 10.0 + np.linspace(0, 1, len(dates)),
+                    "high": 11.0 + np.linspace(0, 1, len(dates)),
+                    "low": 9.0 + np.linspace(0, 1, len(dates)),
+                    "close": 10.0 + np.linspace(0, 1, len(dates)),
+                    "volume": np.full(len(dates), 1000.0),
+                },
+                index=dates,
+            )
+        }
+    )
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    scored, diag = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA"],
+        as_of_date=as_of,
+        payload={
+            "model": _DummyRanker(),
+            "feature_cols": [
+                "avg_amount_60d",
+                "return_20d",
+                "relative_strength_20d",
+                "volume_ratio_10d",
+                "structure_pullback_quality",
+                "structure_distribution_risk_score",
+            ],
+            "feature_set_version": "stock_selection_features_v11_structure_stable_heat",
+            "label_version": "label_v7_industry_neutral_quality_guard_v2_h12",
+        },
+        trader_type="stable",
+    )
+
+    assert diag.get("status") == "success"
+    assert diag.get("feature_set_version") == "stock_selection_features_v11_structure_stable_heat"
+    assert diag.get("feature_set_lifecycle") == "history_only"
+    assert len(scored) == 1
+
+
+def test_lgbm_ranker_accepts_v11_1_energy_profile_trader_specific_serving(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    as_of = "2026-01-26"
+    as_of_ymd = "20260126"
+    root = Path("trad_data") / "unified"
+    (root / "raw" / "stock" / "fundamental" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "raw" / "stock" / "margin" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "raw" / "stock" / "basic").mkdir(parents=True, exist_ok=True)
+    (root / "raw" / "stock" / "stock_daily" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "derived" / "stock_behavior" / "daily").mkdir(parents=True, exist_ok=True)
+
+    pd.DataFrame([{"ts_code": "AAA", "industry": "电子"}]).to_csv(
+        root / "raw" / "stock" / "basic" / f"stock_basic_{as_of_ymd}.csv",
+        index=False,
+    )
+    pd.DataFrame(
+        [{"ts_code": "AAA", "pe_ttm": 10.0, "pb": 1.2, "ps_ttm": 2.3, "dv_ttm": 0.5, "total_mv": 1000.0, "circ_mv": 100.0, "turnover_rate_f": 3.0}]
+    ).to_csv(root / "raw" / "stock" / "fundamental" / "daily" / f"{as_of_ymd}_fundamental.csv", index=False)
+    for i, ymd in enumerate(["20260119", "20260120", "20260121", "20260122", "20260123", "20260126"]):
+        pd.DataFrame([{"trade_date": int(ymd), "symbol": "AAA", "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1, "amount": 1}]).to_csv(
+            root / "raw" / "stock" / "stock_daily" / "daily" / f"{ymd}_stock_daily.csv",
+            index=False,
+        )
+        pd.DataFrame([{"symbol": "AAA", "margin_balance": 10.0, "margin_buy": 100.0 + i}]).to_csv(
+            root / "raw" / "stock" / "margin" / "daily" / f"{ymd}_margin.csv",
+            index=False,
+        )
+    pd.DataFrame(
+        [
+            {
+                "trade_date": as_of,
+                "symbol": "AAA",
+                "feature_version": "stock_behavior_features_v2",
+                "relative_strength_20d": 0.4,
+                "volume_ratio_10d": 1.1,
+                "amount_ratio_10v10": 1.6,
+                "volume_ratio_10v10": 1.5,
+                "energy_confirm_uptrend": 0.8,
+                "energy_stall_risk": 0.1,
+                "quiet_pullback_quality": 0.7,
+                "ready_flag": 1,
+                "missing_reason": "",
+                "source_window_start": "2025-10-01",
+                "source_window_end": as_of,
+            }
+        ]
+    ).to_csv(root / "derived" / "stock_behavior" / "daily" / f"{as_of_ymd}_stock_behavior.csv", index=False)
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.load_active_market_env_daily_fact",
+        lambda **kwargs: (
+            {"market_env_probability_distribution_json": '{"trend_up":0.65,"neutral":0.35}', "market_env_confidence": 0.8},
+            {"status": "ready"},
+        ),
+    )
+
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+    dm = _StubDataManager(
+        {
+            "AAA": pd.DataFrame(
+                {
+                    "open": 10.0 + np.linspace(0, 1, len(dates)),
+                    "high": 11.0 + np.linspace(0, 1, len(dates)),
+                    "low": 9.0 + np.linspace(0, 1, len(dates)),
+                    "close": 10.0 + np.linspace(0, 1, len(dates)),
+                    "volume": np.full(len(dates), 1000.0),
+                },
+                index=dates,
+            )
+        }
+    )
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    scored, diag = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA"],
+        as_of_date=as_of,
+        payload={
+            "model": _DummyRanker(),
+            "feature_cols": ["avg_amount_60d", "return_20d", "amount_ratio_10v10", "energy_stall_risk"],
+            "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+            "industry_code_map": {"电子": 0},
+            "label_version": "label_v7_industry_neutral_quality_guard_v2_h5",
+        },
+        trader_type="trend",
+    )
+
+    assert diag.get("status") == "success"
+    assert diag.get("feature_set_version") == "stock_selection_features_v11_1_energy_profile_trader_specific"
+    assert diag.get("feature_set_lifecycle") == "formal"
+    assert len(scored) == 1
+
+
 def test_lgbm_ranker_rejects_missing_feature_set_version_when_no_unique_marker_cols(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 

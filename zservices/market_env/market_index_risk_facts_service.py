@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import csv
+import math
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ DEFAULT_INDEX_SYMBOLS: dict[str, str] = {
 }
 
 RETURNS_DAYS = (3, 10, 20, 30, 60)
+RISK_FACT_WINDOWS = (20, 60)
 FORMAL_COMPAT_INDEX_SYMBOL = "399006.SZ"
 FORMAL_DEFAULT_CAP = 0.30
 FORMAL_SHORT_RISK_CAP = 0.20
@@ -48,57 +50,66 @@ def _safe_float(value: Any) -> float | None:
     return float(out)
 
 
-def _load_index_close_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple[list[tuple[str, float]], dict[str, Any]]:
+def _load_index_daily_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     source_path = index_daily_dir / f"{index_symbol}_daily.csv"
     diag: dict[str, Any] = {
         "source_path": str(source_path).replace("\\", "/"),
         "raw_rows": 0,
         "invalid_rows": 0,
         "invalid_close_rows": 0,
+        "invalid_amount_rows": 0,
         "duplicate_date_rows": 0,
     }
     if not source_path.exists():
         diag["status"] = "missing"
         return [], diag
 
-    by_date: dict[str, float] = {}
+    by_date: dict[str, dict[str, Any]] = {}
     with source_path.open("r", encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
         for row in reader:
             diag["raw_rows"] += 1
             date_key = _date_key(row.get("date"))
             close = _safe_float(row.get("close"))
+            amount = _safe_float(row.get("amount"))
             if not date_key or close is None:
                 diag["invalid_rows"] += 1
                 continue
             if close <= 1000.0:
                 diag["invalid_close_rows"] += 1
                 continue
+            if amount is None or amount < 0.0:
+                diag["invalid_amount_rows"] += 1
+                amount = None
             if date_key in by_date:
                 diag["duplicate_date_rows"] += 1
-            by_date[date_key] = float(close)
-    rows = sorted(by_date.items(), key=lambda item: item[0])
+            by_date[date_key] = {"date": date_key, "close": float(close), "amount": amount}
+    rows = sorted(by_date.values(), key=lambda item: str(item.get("date") or ""))
     diag["status"] = "ready" if rows else "empty"
     diag["valid_rows"] = len(rows)
     if rows:
-        diag["trade_date_min"] = rows[0][0]
-        diag["trade_date_max"] = rows[-1][0]
+        diag["trade_date_min"] = str(rows[0].get("date") or "")
+        diag["trade_date_max"] = str(rows[-1].get("date") or "")
     return rows, diag
 
 
-def _return_before_asof(rows: list[tuple[str, float]], *, as_of_date: str, days: int) -> float | None:
-    before = [(date_key, close) for date_key, close in rows if str(date_key) < str(as_of_date)]
+def _rows_before_asof(rows: list[dict[str, Any]], *, as_of_date: str) -> list[dict[str, Any]]:
+    return [row for row in rows if str(row.get("date") or "") < str(as_of_date)]
+
+
+def _return_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: int) -> float | None:
+    before = _rows_before_asof(rows, as_of_date=str(as_of_date))
     if len(before) < int(days):
         return None
-    latest_close = float(before[-1][1])
-    base_close = float(before[-int(days)][1])
+    latest_close = float(before[-1]["close"])
+    base_close = float(before[-int(days)]["close"])
     if base_close <= 0.0:
         return None
     return float(latest_close / base_close - 1.0)
 
 
-def _ma60_gap_before_asof(rows: list[tuple[str, float]], *, as_of_date: str) -> float | None:
-    before = [float(close) for date_key, close in rows if str(date_key) < str(as_of_date)]
+def _ma60_gap_before_asof(rows: list[dict[str, Any]], *, as_of_date: str) -> float | None:
+    before = [float(row["close"]) for row in _rows_before_asof(rows, as_of_date=str(as_of_date))]
     if len(before) < 60:
         return None
     latest_close = float(before[-1])
@@ -106,6 +117,67 @@ def _ma60_gap_before_asof(rows: list[tuple[str, float]], *, as_of_date: str) -> 
     if ma60 <= 0.0:
         return None
     return float(latest_close / ma60 - 1.0)
+
+
+def _drawdown_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: int) -> float | None:
+    closes = [float(row["close"]) for row in _rows_before_asof(rows, as_of_date=str(as_of_date))]
+    if len(closes) < int(days):
+        return None
+    window = closes[-int(days) :]
+    peak = max(window) if window else 0.0
+    if peak <= 0.0:
+        return None
+    return float(window[-1] / peak - 1.0)
+
+
+def _volatility_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: int) -> float | None:
+    closes = [float(row["close"]) for row in _rows_before_asof(rows, as_of_date=str(as_of_date))]
+    if len(closes) < int(days) + 1:
+        return None
+    window = closes[-(int(days) + 1) :]
+    daily_returns = [
+        float(window[idx] / window[idx - 1] - 1.0)
+        for idx in range(1, len(window))
+        if float(window[idx - 1]) > 0.0
+    ]
+    if not daily_returns:
+        return None
+    mean = sum(daily_returns) / float(len(daily_returns))
+    variance = sum((value - mean) ** 2 for value in daily_returns) / float(len(daily_returns))
+    return float(math.sqrt(max(0.0, variance)))
+
+
+def _amount_percentile_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: int) -> float | None:
+    amounts = [
+        _safe_float(row.get("amount"))
+        for row in _rows_before_asof(rows, as_of_date=str(as_of_date))
+        if _safe_float(row.get("amount")) is not None
+    ]
+    if len(amounts) < int(days):
+        return None
+    window = [float(value) for value in amounts[-int(days) :]]
+    latest = float(window[-1])
+    if latest < 0.0:
+        return None
+    return float(sum(1 for value in window if value <= latest) / float(len(window)))
+
+
+def _latest_amount_before_asof(rows: list[dict[str, Any]], *, as_of_date: str) -> float | None:
+    amounts = [
+        _safe_float(row.get("amount"))
+        for row in _rows_before_asof(rows, as_of_date=str(as_of_date))
+        if _safe_float(row.get("amount")) is not None
+    ]
+    if not amounts:
+        return None
+    return float(amounts[-1])
+
+
+def _avg_optional(values: list[float | None]) -> float | None:
+    valid = [float(value) for value in values if value is not None]
+    if len(valid) != len(values) or not valid:
+        return None
+    return float(sum(valid) / float(len(valid)))
 
 
 def _formal_compat_bucket(returns: dict[str, float | None]) -> tuple[str, float, str]:
@@ -142,6 +214,19 @@ def _multi_index_read(index_rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
         avg_returns[f"ret_{days}d"] = float(
             sum(float(row["returns"][f"ret_{days}d"]) for row in required) / float(len(required))
         )
+    avg_drawdowns: dict[str, float | None] = {}
+    avg_volatility: dict[str, float | None] = {}
+    avg_amount_percentiles: dict[str, float | None] = {}
+    for days in RISK_FACT_WINDOWS:
+        avg_drawdowns[f"drawdown_{days}d"] = _avg_optional(
+            [row.get("drawdowns", {}).get(f"drawdown_{days}d") for row in required]
+        )
+        avg_volatility[f"volatility_{days}d"] = _avg_optional(
+            [row.get("volatility", {}).get(f"volatility_{days}d") for row in required]
+        )
+        avg_amount_percentiles[f"amount_percentile_{days}d"] = _avg_optional(
+            [row.get("amount", {}).get(f"amount_percentile_{days}d") for row in required]
+        )
     ma60_positive_count = sum(1 for row in required if float(row.get("ma60_gap") or 0.0) > 0.0)
     ret20_strong_count = sum(1 for row in required if float(row["returns"]["ret_20d"]) > MULTI_INDEX_STRONG_20D_THRESHOLD)
     ret60_strong_count = sum(1 for row in required if float(row["returns"]["ret_60d"]) > MULTI_INDEX_STRONG_60D_THRESHOLD)
@@ -175,6 +260,9 @@ def _multi_index_read(index_rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "cap_policy": "strong_equals_normal_30pct_no_auto_boost",
         "reason": reason,
         "avg_returns": avg_returns,
+        "avg_drawdowns": avg_drawdowns,
+        "avg_volatility": avg_volatility,
+        "avg_amount_percentiles": avg_amount_percentiles,
         "strong_confirmations": {
             "ret20_gt_3pct_count": int(ret20_strong_count),
             "ret60_gt_5pct_count": int(ret60_strong_count),
@@ -246,8 +334,28 @@ def build_market_index_risk_facts(
     root = Path(index_daily_dir)
     index_rows: dict[str, dict[str, Any]] = {}
     for symbol, label in symbols.items():
-        rows, diag = _load_index_close_rows(symbol, index_daily_dir=root)
+        rows, diag = _load_index_daily_rows(symbol, index_daily_dir=root)
         returns = {f"ret_{days}d": _return_before_asof(rows, as_of_date=str(as_of_date), days=days) for days in RETURNS_DAYS}
+        drawdowns = {
+            f"drawdown_{days}d": _drawdown_before_asof(rows, as_of_date=str(as_of_date), days=days)
+            for days in RISK_FACT_WINDOWS
+        }
+        volatility = {
+            f"volatility_{days}d": _volatility_before_asof(rows, as_of_date=str(as_of_date), days=days)
+            for days in RISK_FACT_WINDOWS
+        }
+        amount = {
+            "latest_amount": _latest_amount_before_asof(rows, as_of_date=str(as_of_date)),
+            **{
+                f"amount_percentile_{days}d": _amount_percentile_before_asof(
+                    rows,
+                    as_of_date=str(as_of_date),
+                    days=days,
+                )
+                for days in RISK_FACT_WINDOWS
+            },
+        }
+        dates_before_asof = [str(row.get("date") or "") for row in rows if str(row.get("date") or "") < str(as_of_date)]
         status = "ready" if rows and all(returns.get(f"ret_{days}d") is not None for days in (3, 10, 30, 60)) else "degraded"
         index_rows[symbol] = {
             "symbol": str(symbol),
@@ -255,11 +363,12 @@ def build_market_index_risk_facts(
             "status": status,
             "source_path": diag.get("source_path"),
             "data_quality": diag,
-            "latest_index_date_before_asof": str([date_key for date_key, _close in rows if str(date_key) < str(as_of_date)][-1])
-            if [date_key for date_key, _close in rows if str(date_key) < str(as_of_date)]
-            else "",
+            "latest_index_date_before_asof": str(dates_before_asof[-1]) if dates_before_asof else "",
             "returns": returns,
             "ma60_gap": _ma60_gap_before_asof(rows, as_of_date=str(as_of_date)),
+            "drawdowns": drawdowns,
+            "volatility": volatility,
+            "amount": amount,
         }
 
     compat_source = index_rows.get(FORMAL_COMPAT_INDEX_SYMBOL, {})
@@ -295,6 +404,14 @@ def build_market_index_risk_facts(
         "index_facts": index_rows,
         "risk_floor_read": risk_floor_read,
         "multi_index_read": multi_index_read,
+        "shadow_fact_fields": [
+            "drawdowns.drawdown_20d",
+            "drawdowns.drawdown_60d",
+            "volatility.volatility_20d",
+            "volatility.volatility_60d",
+            "amount.amount_percentile_20d",
+            "amount.amount_percentile_60d",
+        ],
         "claim_boundary": (
             "facts-only 市场价格事实；第一阶段不写 latest/history/manifest，不接调度，"
             "不改变 PositionSizing 正式 cap、订单、仓位、RL、训练或选股。"

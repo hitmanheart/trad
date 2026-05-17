@@ -38,17 +38,18 @@
 
 - 状态：`formal`
 - 当前设计版本：`stock_selection_lgbm_fix_lgbm_2_v1`
-- 当前特征版本：`stock_selection_features_v6_sector_top3`
+- 当前特征版本：`stock_selection_features_v11_1_energy_profile_trader_specific`
 - 当前训练标签族：`label_v7`
 - 当前训练 profile：以 `runtime_data/stock_selector_registry__global.json::current.metadata.training_profile_id` 为准。
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准。
+- 生效说明：代码契约与下一轮正式训练默认已切到 v11.1 trader-specific；若 registry `current` 仍指向旧 manifest，则线上 serving 仍按旧 manifest 解释，必须等下一次正式训练/adopt 或 auto-promotion 写入新 manifest 后才算运行时 current 完全切换。
 - 当前 trader 边界：
-  - `stable`：共享 feature scope `shared_scope_all_traders`，个性标签为 `label_v7_industry_neutral_quality_guard_v2_h12`。
-  - `trend`：共享 feature scope `shared_scope_all_traders`，个性标签为 `label_v7_industry_neutral_trend_retention_v2_h10`。
-  - `opportunistic`：共享 feature scope `shared_scope_all_traders`，个性标签为 `label_v7_industry_neutral_asymmetric_offense_v2_h5`。
-  - `explorer`：共享 feature scope `shared_scope_all_traders`，个性标签为 `label_v7_industry_neutral_structural_repair_v1_h5`。
+  - `stable`：feature scope `stable_v11_1_structure_plus_market_heat_no_energy_v1`，输入为 `v6 + structure_pullback_quality / structure_distribution_risk_score + relative_strength_20d / volume_ratio_10d`，默认排除 5 个 energy profile 字段。
+  - `trend`：feature scope `trend_v11_1_structure_plus_energy_v1`，输入为 `v6 + structure_pullback_quality / structure_distribution_risk_score + amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality`，默认排除 `relative_strength_20d / volume_ratio_10d`。
+  - `opportunistic`：feature scope `opportunistic_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`。
+  - `explorer`：feature scope `explorer_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`。
 - 当前读法：
   - 看“系统现在读哪版”：先看 registry。
   - 看“4 个 trader 各吃哪些因子/标签”：看 factor matrix。
@@ -163,7 +164,9 @@
   - `stock_selection_features_v3`：增加基本面、行业、融资融券。
   - `stock_selection_features_v4`：增加财务 PIT、更多正式 SSOT 特征。
   - `stock_selection_features_v5`：历史正式版本，加入市场阶段、板块热度、股性、风险收益比和旧弱板块资金流字段。
-  - `stock_selection_features_v6_sector_top3`：当前正式版本，移除旧弱板块资金流字段，加入 Top3 板块资金流主干。
+  - `stock_selection_features_v6_sector_top3`：历史正式版本，移除旧弱板块资金流字段，加入 Top3 板块资金流主干。
+  - `stock_selection_features_v11_structure_stable_heat`：历史正式版本；四个 trader 共享 `structure_pullback_quality / structure_distribution_risk_score`，`stable` 额外启用 `relative_strength_20d / volume_ratio_10d`。
+  - `stock_selection_features_v11_1_energy_profile_trader_specific`：当前正式版本；stable 保留 v11 边界并排除 energy profile，trend/opportunistic/explorer 在结构底座上启用 5 个 energy profile 字段。
 - selector 标签版本：
   - `label_v6`：历史标签族，`explorer=discovery_balance_v2`。
   - `label_v7`：当前标签族，`explorer=structural_repair_v1`，其余 trader 标签族在同一主线内按个性标签版本继续演进。

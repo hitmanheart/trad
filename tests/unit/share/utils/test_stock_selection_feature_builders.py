@@ -16,6 +16,7 @@ from share.contracts.sector_moneyflow_feature_contracts import (
 )
 from share.utils.stock_selection_feature_builders import (
     LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
+    MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES,
     build_stock_selection_features_v2,
@@ -25,6 +26,7 @@ from share.utils.stock_selection_feature_builders import (
     build_stock_selection_features_v7_sector_resonance_candidate,
     build_stock_selection_features_v8_large_order_flow_candidate,
     build_stock_selection_features_v9_structure_intent_candidate,
+    build_stock_selection_features_v10_1_market_heat_plus_structure_candidate,
 )
 
 
@@ -234,7 +236,6 @@ def test_build_stock_selection_features_v7_sector_resonance_candidate_adds_shado
     out = build_stock_selection_features_v7_sector_resonance_candidate(
         ohlcv_df=df,
         as_of_date="2025-03-20",
-        sector_heat_level_code=1.0,
         sector_heat_strength=0.7,
         sector_heat_persistence=0.6,
         sector_breadth_ratio=0.55,
@@ -244,7 +245,7 @@ def test_build_stock_selection_features_v7_sector_resonance_candidate_adds_shado
 
     assert isinstance(out, dict)
     assert out["sector_heat_resonance_score"] == 0.55
-    assert out["sector_heat_level_code"] == 1.0
+    assert "sector_heat_level_code" not in out
     assert "sector_heat_resonance_level_code" not in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES
     assert "sector_heat_trend_phase_code" not in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES
     assert "sector_heat_resonance_level_code" not in out
@@ -297,4 +298,31 @@ def test_build_stock_selection_features_v9_structure_intent_candidate_adds_resea
     assert out["structure_pullback_quality"] == 0.74
     assert out["structure_distribution_risk_score"] == 0.18
     for name in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES:
+        assert name in out
+
+
+def test_build_stock_selection_features_v10_1_market_heat_plus_structure_candidate_adds_heat_location_and_structure() -> None:
+    df = _mk_df()
+
+    out = build_stock_selection_features_v10_1_market_heat_plus_structure_candidate(
+        ohlcv_df=df,
+        as_of_date="2025-03-20",
+        stock_behavior_row={
+            "relative_strength_20d": 0.22,
+            "volume_ratio_10d": 1.41,
+        },
+        structure_intent_row={
+            "structure_scores": {
+                "pullback_quality": 0.61,
+                "distribution_risk_score": 0.12,
+            }
+        },
+    )
+
+    assert isinstance(out, dict)
+    assert out["relative_strength_20d"] == 0.22
+    assert out["volume_ratio_10d"] == 1.41
+    assert out["structure_pullback_quality"] == 0.61
+    assert out["structure_distribution_risk_score"] == 0.12
+    for name in MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES:
         assert name in out

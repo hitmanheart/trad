@@ -2691,6 +2691,18 @@ def _resolve_paired_control_target_traders(pair_plan: dict[str, Any]) -> list[st
     single_target = str(pair_plan.get("target_trader") or "").strip()
     if single_target:
         return [_normalize_trader_key(single_target)]
+    role = str(pair_plan.get("paired_control_role") or "").strip()
+    if role in PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES or role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES:
+        effective_scope_ids = (
+            pair_plan.get("effective_scope_ids_by_trader")
+            if isinstance(pair_plan.get("effective_scope_ids_by_trader"), dict)
+            else {}
+        )
+        return [
+            _normalize_trader_key(str(trader_type))
+            for trader_type in effective_scope_ids.keys()
+            if str(trader_type or "").strip()
+        ]
     return []
 
 

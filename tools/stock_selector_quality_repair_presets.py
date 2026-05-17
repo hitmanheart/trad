@@ -18,6 +18,12 @@ from share.contracts.model_version_contracts import (
 from share.utils.stock_selection_feature_builders import (
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
 )
 
 DEFAULT_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
@@ -53,6 +59,54 @@ FEATURE_SET_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
         "experiment_note": (
             "V9: candidate-only structure_intent scores; paired-control compare only, "
             "no registry adopt or formal model promotion by itself."
+        ),
+    },
+    "v10_1_market_heat_plus_structure_candidate": {
+        "paired_control_role": "shared_feature_set_delta",
+        "feature_set_version": STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+        "experiment_note": (
+            "V10.1: candidate-only market heat + location + structure features; paired-control compare only, "
+            "no registry adopt or formal model promotion by itself."
+        ),
+    },
+    "v10_2a_market_heat_candidate": {
+        "paired_control_role": "shared_feature_set_delta",
+        "feature_set_version": STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE,
+        "experiment_note": (
+            "V10.2A: candidate-only market heat/location features; paired-control compare only, "
+            "no registry adopt or formal model promotion by itself."
+        ),
+    },
+    "v10_2b_structure_candidate": {
+        "paired_control_role": "shared_feature_set_delta",
+        "feature_set_version": STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+        "experiment_note": (
+            "V10.2B: candidate-only structure quality/risk features; paired-control compare only, "
+            "no registry adopt or formal model promotion by itself."
+        ),
+    },
+    "v11_structure_stable_heat_formal": {
+        "paired_control_role": "shared_feature_set_delta",
+        "feature_set_version": STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+        "experiment_note": (
+            "V11 formal target: shared structure quality/risk features plus stable-only market heat/location facts; "
+            "paired-control compare only unless explicitly adopted."
+        ),
+    },
+    "v11_1_energy_profile_candidate": {
+        "paired_control_role": "shared_feature_set_delta",
+        "feature_set_version": STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
+        "experiment_note": (
+            "V11.1: candidate-only energy_profile_v1 fields on top of v11; paired-control compare only, "
+            "no registry adopt or formal model promotion by itself."
+        ),
+    },
+    "v11_1_energy_profile_trader_specific_formal": {
+        "paired_control_role": "shared_feature_set_delta",
+        "feature_set_version": STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+        "experiment_note": (
+            "V11.1 formal target: stable excludes energy_profile_v1 while trend/opportunistic/explorer consume it; "
+            "paired-control/retrain entry only unless explicitly adopted."
         ),
     },
 }

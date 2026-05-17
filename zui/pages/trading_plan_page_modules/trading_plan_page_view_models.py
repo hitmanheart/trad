@@ -114,3 +114,116 @@ def _build_view_plan_from_raw_plan(
             "strategy_quality_path": str(strategy_quality.get("_snapshot_path") or "") if isinstance(strategy_quality, dict) else "",
         },
     }
+
+
+def _to_float(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except Exception:
+        return None
+
+
+def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, Any]:
+    """构造交易计划页“两层计划”只读对照视图。"""
+    signals = full_plan.get("signals") if isinstance(full_plan.get("signals"), list) else []
+    trading_plan = full_plan.get("trading_plan") if isinstance(full_plan.get("trading_plan"), dict) else {}
+    portfolio = full_plan.get("portfolio") if isinstance(full_plan.get("portfolio"), dict) else {}
+
+    total_value = _to_float(portfolio.get("total_value"))
+    if total_value is None or total_value <= 0.0:
+        total_value = 100000.0
+
+    raw_rows: list[dict[str, Any]] = []
+    raw_target_gross = 0.0
+    raw_symbol_count = 0
+    trader_target_map: dict[str, float] = {}
+    trader_symbol_count_map: dict[str, int] = {}
+
+    for row in signals:
+        if not isinstance(row, dict):
+            continue
+        raw_target = _to_float(row.get("local_intended_target_position_before_position_sizing"))
+        if raw_target is None:
+            raw_target = _to_float(row.get("policy_original_target_position"))
+        if raw_target is None:
+            continue
+        if raw_target <= 0.0:
+            continue
+
+        symbol = str(row.get("symbol") or "").strip()
+        owner_trader = str(row.get("owner_trader") or "unknown").strip() or "unknown"
+        source_traders = row.get("source_traders") if isinstance(row.get("source_traders"), list) else []
+        implied_value = float(total_value * raw_target)
+
+        raw_rows.append(
+            {
+                "symbol": symbol,
+                "owner_trader": owner_trader,
+                "source_traders": ",".join(str(item) for item in source_traders if str(item).strip()),
+                "raw_target_position": float(raw_target),
+                "formal_target_position": float(_to_float(row.get("target_position")) or 0.0),
+                "implied_value": implied_value,
+                "override_reason": str(row.get("override_reason") or ""),
+            }
+        )
+        raw_target_gross += float(raw_target)
+        raw_symbol_count += 1
+        trader_target_map[owner_trader] = float(trader_target_map.get(owner_trader, 0.0) + float(raw_target))
+        trader_symbol_count_map[owner_trader] = int(trader_symbol_count_map.get(owner_trader, 0) + 1)
+
+    raw_target_gross = float(min(max(raw_target_gross, 0.0), 1.0))
+    raw_position_value = float(total_value * raw_target_gross)
+    raw_cash = float(max(total_value - raw_position_value, 0.0))
+
+    formal_total_value = _to_float(portfolio.get("total_value"))
+    formal_available_cash = _to_float(portfolio.get("available_cash"))
+    formal_position_value = _to_float(portfolio.get("position_value"))
+    formal_ratio = _to_float(portfolio.get("current_position_ratio"))
+    if formal_position_value is None and formal_total_value is not None and formal_available_cash is not None:
+        formal_position_value = float(max(formal_total_value - formal_available_cash, 0.0))
+    if formal_ratio is None and formal_total_value and formal_total_value > 0.0 and formal_position_value is not None:
+        formal_ratio = float(formal_position_value / formal_total_value)
+
+    formal_orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    formal_total_order_value = _to_float(trading_plan.get("total_value")) or 0.0
+    raw_total_order_value = float(sum(float(item.get("implied_value") or 0.0) for item in raw_rows))
+
+    per_trader_rows = [
+        {
+            "trader": trader,
+            "raw_target_gross": float(trader_target_map.get(trader, 0.0)),
+            "raw_symbol_count": int(trader_symbol_count_map.get(trader, 0)),
+        }
+        for trader in sorted(trader_target_map.keys())
+    ]
+
+    return {
+        "available": bool(raw_rows),
+        "raw_layer": {
+            "title": "Trader 原始层",
+            "account_mode": "shared_virtual_account_same_total_asset",
+            "total_value": float(total_value),
+            "available_cash": raw_cash,
+            "position_value": raw_position_value,
+            "position_ratio": raw_target_gross,
+            "signal_count": raw_symbol_count,
+            "order_count": raw_symbol_count,
+            "total_order_value": raw_total_order_value,
+            "rows": raw_rows,
+            "per_trader_rows": per_trader_rows,
+            "scope_note": "4个trader共享同一总资产视角；只保留原始目标仓位，不叠加后续控仓、席位、执行约束。",
+        },
+        "formal_layer": {
+            "title": "正式系统层",
+            "total_value": formal_total_value,
+            "available_cash": formal_available_cash,
+            "position_value": formal_position_value,
+            "position_ratio": formal_ratio,
+            "signal_count": len(signals),
+            "order_count": len(formal_orders),
+            "total_order_value": formal_total_order_value,
+            "scope_note": "当前正式交易计划，已经过交易政策、仓位预算、席位与可执行约束处理。",
+        },
+    }

@@ -54,10 +54,7 @@ def test_weekly_s1_s3_readonly_probe_uses_existing_latest_only(tmp_path: Path) -
                 "status": "ready",
                 "latest": {
                     "sector_heat_resonance_score": 0.0,
-                    "sector_heat_resonance_level_code": 0.0,
-                    "sector_heat_trend_phase_code": -1.0,
                 },
-                "switch_counts": {"sector_heat_resonance_level_code": 20},
                 "no_behavior_change": True,
                 "formal_consumers_changed": False,
             },
@@ -84,8 +81,6 @@ def test_weekly_s1_s3_readonly_probe_uses_existing_latest_only(tmp_path: Path) -
                 "sector_resonance": {
                     "status": "ready",
                     "sector_heat_resonance_score": 0.0,
-                    "sector_heat_resonance_level_code": 0.0,
-                    "sector_heat_trend_phase_code": -1.0,
                 },
                 "facts_only": True,
                 "no_behavior_change": True,
@@ -114,6 +109,12 @@ def test_weekly_s1_s3_readonly_probe_uses_existing_latest_only(tmp_path: Path) -
     assert report["results"]["weekly_latest_status"]["needs_full_weekly_refresh_for_formal_latest"] is True
     assert report["results"]["market_breadth_crosscheck"]["crosscheck_signal"] == "YELLOW"
     assert report["results"]["stable_env_shadow_summary"]["stable_env_shadow_hint"] == "mixed_or_divergent"
+    assert "sector_heat_resonance_level_code" not in (
+        report["results"]["stable_env_shadow_summary"].get("sector_resonance") or {}
+    )
+    assert "sector_heat_trend_phase_code" not in (
+        report["results"]["stable_env_shadow_summary"].get("sector_resonance") or {}
+    )
     assert "orders" in report["forbidden_uses"]
     assert report["write_scope"]["status"] == "tmp_only"
     assert "runtime_data/weekly_governance_review_last.json" in report["write_scope"]["forbidden_outputs"]

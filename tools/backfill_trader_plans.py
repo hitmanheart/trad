@@ -27,6 +27,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plan-root", default="reports/trader_plans")
     parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    parser.add_argument(
+        "--account-snapshot-root",
+        default="runtime_data/accounting",
+        help="历史账户快照根目录；用于给 RL serving 注入研究口径账户上下文。",
+    )
+    parser.add_argument("--start-date", default=None, help="YYYY-MM-DD (optional explicit start day)")
     parser.add_argument("--end-date", default=None, help="YYYY-MM-DD (default: latest day under plan_root)")
     parser.add_argument("--horizon-trading-days", type=int, default=60)
     parser.add_argument(
@@ -47,6 +53,8 @@ def main() -> None:
     res = backfill_missing_trader_plans(
         plan_root=str(args.plan_root),
         snapshot_root=str(args.snapshot_root),
+        account_snapshot_root=str(args.account_snapshot_root) if args.account_snapshot_root else None,
+        start_date=str(args.start_date) if args.start_date else None,
         end_date=str(args.end_date) if args.end_date else None,
         horizon_trading_days=int(args.horizon_trading_days),
         trader_types=traders,
@@ -66,6 +74,8 @@ def main() -> None:
             "finished_at": finished_at,
             "plan_root": str(args.plan_root),
             "snapshot_root": str(args.snapshot_root),
+            "account_snapshot_root": str(args.account_snapshot_root),
+            "start_date": str(args.start_date),
             "considered_days": res.considered_days,
             "days_with_missing_snapshot": res.days_with_missing_snapshot,
             "missing_files_total": res.missing_files_total,

@@ -71,3 +71,93 @@ def test_structure_intent_candidate_registry_is_research_only() -> None:
         assert spec["enabled_by_default"] is False
         assert tuple(spec["consumers"]) == ("lgbm", "research")
         assert "research_only" in tuple(spec["notes"])
+
+
+def test_market_heat_plus_structure_candidate_registry_is_research_only() -> None:
+    registry = get_stock_selection_feature_supply_registry(
+        feature_set_version="stock_selection_features_v10_1_market_heat_plus_structure_candidate",
+    )
+
+    for name, source_provider in (
+        ("relative_strength_20d", "stock_behavior_snapshot"),
+        ("volume_ratio_10d", "stock_behavior_snapshot"),
+        ("structure_pullback_quality", "structure_intent_report"),
+        ("structure_distribution_risk_score", "structure_intent_report"),
+    ):
+        spec = registry[name]
+        assert spec["feature_set_version"] == "stock_selection_features_v10_1_market_heat_plus_structure_candidate"
+        assert spec["source_provider"] == source_provider
+        assert spec["status"] == "candidate"
+        assert spec["enabled_by_default"] is False
+        assert tuple(spec["consumers"]) == ("lgbm", "research")
+        assert "research_only" in tuple(spec["notes"])
+
+
+def test_v11_structure_stable_heat_registry_marks_formal_shared_and_stable_only_fields() -> None:
+    registry = get_stock_selection_feature_supply_registry(
+        feature_set_version="stock_selection_features_v11_structure_stable_heat",
+    )
+
+    for name in ("structure_pullback_quality", "structure_distribution_risk_score"):
+        spec = registry[name]
+        assert spec["feature_set_version"] == "stock_selection_features_v11_structure_stable_heat"
+        assert spec["source_provider"] == "structure_intent_fullscope_report"
+        assert spec["status"] == "active"
+        assert spec["enabled_by_default"] is True
+        assert "formal_shared" in tuple(spec["notes"])
+
+    for name in ("relative_strength_20d", "volume_ratio_10d"):
+        spec = registry[name]
+        assert spec["feature_set_version"] == "stock_selection_features_v11_structure_stable_heat"
+        assert spec["source_provider"] == "stock_behavior_snapshot"
+        assert spec["status"] == "active"
+        assert spec["enabled_by_default"] is False
+        assert "formal_stable_only" in tuple(spec["notes"])
+
+
+def test_v11_1_energy_profile_candidate_registry_marks_energy_fields_candidate_only() -> None:
+    registry = get_stock_selection_feature_supply_registry(
+        feature_set_version="stock_selection_features_v11_1_energy_profile_candidate",
+    )
+
+    for name in (
+        "amount_ratio_10v10",
+        "volume_ratio_10v10",
+        "energy_confirm_uptrend",
+        "energy_stall_risk",
+        "quiet_pullback_quality",
+    ):
+        spec = registry[name]
+        assert spec["feature_set_version"] == "stock_selection_features_v11_1_energy_profile_candidate"
+        assert spec["source_provider"] == "stock_behavior_snapshot"
+        assert spec["status"] == "candidate"
+        assert spec["enabled_by_default"] is True
+        assert tuple(spec["consumers"]) == ("lgbm", "research")
+        assert "candidate_energy_profile_v1" in tuple(spec["notes"])
+
+
+def test_v11_1_energy_profile_trader_specific_registry_marks_energy_fields_formal() -> None:
+    registry = get_stock_selection_feature_supply_registry(
+        feature_set_version="stock_selection_features_v11_1_energy_profile_trader_specific",
+    )
+
+    for name in (
+        "amount_ratio_10v10",
+        "volume_ratio_10v10",
+        "energy_confirm_uptrend",
+        "energy_stall_risk",
+        "quiet_pullback_quality",
+    ):
+        spec = registry[name]
+        assert spec["feature_set_version"] == "stock_selection_features_v11_1_energy_profile_trader_specific"
+        assert spec["source_provider"] == "stock_behavior_snapshot"
+        assert spec["status"] == "active"
+        assert spec["enabled_by_default"] is True
+        assert tuple(spec["consumers"]) == ("lgbm", "research")
+        assert "formal_trader_specific" in tuple(spec["notes"])
+        assert "enabled_for_trend_opportunistic_explorer" in tuple(spec["notes"])
+
+    for name in ("relative_strength_20d", "volume_ratio_10d"):
+        spec = registry[name]
+        assert spec["status"] == "active"
+        assert "formal_stable_only" in tuple(spec["notes"])

@@ -611,6 +611,7 @@
     - 汇总 SSOT：`runtime_data/max_position_size_offline_compare_batch_last.json`（+ history）
     - 账户输入：默认按 `AccountSnapshotService` 读取当天账户/席位资金；研究扩窗可显式传 `--account-snapshot-root` 指向隔离账户快照根，避免可用资金被空配置误判为 0。
       - 若历史正式账户快照本身是 0 资金，可显式传 `--research-initial-cash 100000`，服务会在 `runtime_data/max_position_size_compare_research_accounts/...` 下生成隔离研究账户快照，再用于计划生成；该路径不得覆盖 `runtime_data/accounting`，也不得冒充 governed-safe。
+      - 若已存在长期研究账户资产，优先复用既有 `account_snapshot_root`，避免每次 compare 重复生成。当前 2024-01-02 至 2026-05-15 可复用示例见 `docs/research/raw_vs_formal_research_account_2024_2026.md`。
       - 若已确认隔离计划根完整，可显式传 `--skip-plan-generation` 只复用已有 plan root 做离线评估；不得与 `--overwrite-plans` 同时使用。
       - 加速边界：计划生成仍走正式 RL incumbent serving；同一进程内会复用未变化的 serving bundle，避免多窗口/多档研究回放反复从磁盘加载同一模型。该缓存只减少 I/O，不改变模型版本、交易语义、plan root 或 offline-eval 口径。
       - 批量研究加速：可显式传 `--plan-generation-workers 3` 或 `4`，只并行预生成隔离 plan root；默认 `1` 保持旧串行语义，不改变 fingerprint、仓位比较口径或正式计划根。

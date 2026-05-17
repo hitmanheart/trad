@@ -4,6 +4,14 @@
 
 # 结构意图研究链设计记录
 
+## 结论小结（北京时间 2026-05-17 14:36）
+
+- 本文档与当前代码/产物状态此前存在一处明显不匹配：旧口径仍把 `structure_pullback_quality / structure_distribution_risk_score` 主要写成 v9 research-only 候选和“LGBM 更深一层未完成”，但当前正式选股链已进入 `stock_selection_features_v11_1_energy_profile_trader_specific`。
+- 当前真实状态：`runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json` 已作为 full-scope 结构分数来源；`runtime_data/stock_selection_by_trader.json` 当前 `feature_set_version=stock_selection_features_v11_1_energy_profile_trader_specific`，四个 trader 的特征留痕均包含 `structure_pullback_quality / structure_distribution_risk_score`。
+- 结论修订：v9 当时“不适合全体共享正式采用”的结论仍成立，但它不是最终状态；后续 v10/v11/v11.1 已通过更合适的组合方式，把这两个结构字段晋级为当前正式 LGBM selector 的共享结构特征。
+- 仍需保持边界：该晋级只授权 LGBM 选股特征，不授权 RL observation、订单、仓位、TradingPolicy 或 PositionSizing 直接读取整套结构研究产物。
+- 当前不推荐继续扩写 `fix-learn-1` 的第一阶段方案，也不推荐把 TradingPolicy / RebalanceScheduler / RL 作为下一步主线；更推荐做 v11.1 上线后的只读赚钱闭环复核，例如正式 top20 与人工关注票差异、feature importance / trader 分层归因、近期窗口稳定性和后续真实表现跟踪。
+
 ## 结论小结（北京时间 2026-05-13 14:01）
 
 - 当前生产仓位控制继续保持 `PositionSizing 30/20/15 + TradingPolicy 阶梯`。
@@ -257,6 +265,178 @@
 ### 3.5 后继路径统计
 
 按标签统计未来路径：
+
+## 附录：v3.2 held-specific continuation 当前状态（2026-05-16）
+
+### A. 当前主线定位
+
+本附录服务于当前主线：
+
+- 判断 downstream 是否压缩过头；
+- 为 `仓位管理 / 持仓续航 / 止盈节奏` 提供方向性证据；
+- 不扩自动加仓，不扩仓位上限，不新建第二套主链。
+
+当前推荐的 `v3.2` 下一阶段方向仍是：
+
+- `normal-only`
+- held-specific
+- continuation / take-profit slowdown
+
+但这个方向目前还停留在“字段方向合理”，不等于“当前阈值已成熟”。
+
+### B. 字段角色判断没有变化
+
+到目前为止，字段职责判断仍然成立：
+
+- `pullback_quality`
+  - 最适合描述“强趋势持仓是否值得继续拿一拿”
+- `distribution_risk_score`
+  - 最适合作为 continuation 的反向约束，避免拿到高位派发风险票
+- `startup_strength`
+  - 更偏买点/转强语义，不是当前 held continuation 主字段
+- `breakdown_risk_score`
+  - 目前信号强度不够，不建议作为本轮正式主字段
+
+### C. held-aware pilot 新证据
+
+已完成真实 held-aware 隔离 pilot：
+
+- sandbox：
+  - `runtime_data/held_action_replay_sandboxes/normal_only_held_pilot_20240507_20240628`
+
+统计口径：
+
+- 真实历史持仓快照
+- 正式 `4` 档市场环境
+- 本地 breadth 历史
+- 本地结构分数
+- 未来 `5/10` 交易日收益与最大回撤
+
+结果：
+
+- held observation：`103`
+- held date：`38`
+- `normal-only` 触发：`1`
+- `strong-only` 触发：`0`
+
+唯一一次 `normal-only` 触发：
+
+- `2024-06-18 / 688702.SH`
+- `breadth=0.7464`
+- `pullback_quality=0.5137`
+- `distribution_risk_score=0.2169`
+- 未来 `5` 日收益：`-16.88%`
+- 未来 `5` 日最大回撤：`-17.61%`
+
+### D. 当前应如何解释
+
+不能把这次结果解释成：
+
+- `pullback_quality` 无效；
+- `normal-only` 方向错误；
+- continuation 一定不该做。
+
+更准确的解释是：
+
+1. held-aware 正确证据链已经打通。
+2. 当前规则在真实 held 场景里几乎不触发。
+3. 因而当前风险主要是“过稀”，不是“过多错误触发”。
+4. 所以现在还不能把现阈值原样写成正式 `v3.2` 行为。
+
+### E. 对 v3.2 的直接指导
+
+当前推荐不变，但语气需要更精确：
+
+- `v3.2` 的主线仍应锁定：
+  - `normal-only`
+  - held-specific
+  - `持仓续航 / 止盈节奏`
+- 但要先做阈值再校准，再决定是否接正式行为。
+
+当前不建议推进：
+
+- `strong-only` 直接扩正式
+- 自动加仓
+- 四档多套行为参数
+- 把 `startup_strength` / `breakdown_risk_score` 一起塞进正式 continuation
+
+### F. 当前最值得验证的点
+
+优先验证：
+
+1. breadth 阈值是否压得过高；
+2. `pullback_quality` 是否更适合做分层/打分，而不是硬阈值；
+3. 阈值放松后，触发频率是否进入“真实会动作”的量级；
+4. 放松后收益分布与回撤分布是否仍能接受。
+
+如果这些点验证不成立，再考虑回退到：
+
+- 仅保留 `v3.2 strong-only take-profit slowdown`
+- 不继续扩 held continuation 正式行为
+
+### G. 当前状态收敛（2026-05-16）
+
+本轮 held-aware pilot 与阈值敏感性扫描完成后，当前状态应收敛为：
+
+1. `normal-only held continuation` 当前降回候选研究项。
+2. 该分支当前不进入正式 `v3.2` 行为接线。
+3. `pullback_quality + distribution_risk_score` 仍保留为后续候选字段，不删除研究价值。
+4. 主线注意力回到更稳的：
+   - `仓位管理`
+   - `止盈节奏`
+   - 已有 diagnostics / shadow 证据整理
+
+当前不建议再做的事：
+
+- 继续围绕这条分支反复调小阈值硬推上线
+- 为候选 continuation 新增正式代码路径
+- 扩成 `strong / normal / short_risk / extreme_risk` 四套正式参数
+
+当前建议的项目口径：
+
+- `v3.2` 不应再被描述为“即将接入 normal-only held continuation”
+- 更准确的说法应是：
+  - 该方向已完成真实 held-aware 验证；
+  - 当前证据不足以支持正式接线；
+  - 暂保留为候选研究结论
+
+### H. 厚窗复核后的进一步收敛（2026-05-17）
+
+本轮又补了两段 held-aware 厚窗的“历史当天原始数据重算”：
+
+- `2025-04-01 ~ 2025-05-30`
+- `2024-05-07 ~ 2024-06-28`
+
+关键补充结论：
+
+1. 这两段窗口里，真实 held continuation 候选都没有表现出“只差一个条件、放宽就会明显转好”的结构。
+2. `fail_multi` 在两段窗口里都占主导。
+3. 因此，当前问题不能再主要理解成：
+   - `pullback_quality` 阈值太严；
+   - `breadth` 阈值太严；
+   - 或 `distribution_risk_score` 阈值太严。
+4. 更接近的解释是：
+   - 真实 held continuation 候选本身质量不稳；
+   - continuation 这条业务面当前不是近期最容易出正结果的正式增强方向。
+
+因此当前必须进一步收口为：
+
+- `pullback_quality / distribution_risk_score / breadth` 的字段方向仍然保留；
+- 但近期更适合服务：
+  - `止盈节奏`
+  - `减仓节奏`
+  - 少一点过早卖错
+- 不适合继续作为“held continuation 正式接线”的近期主攻方向。
+
+额外注意：
+
+- `round2` 计划内嵌的 `continuation_shadow_v1.structure_readout` 与 `market_breadth_read` 已发现 latest 污染风险；
+- 后续如再做 held-aware 研究，必须继续坚持：
+  - 真实 held symbol
+  - 历史当天 structure
+  - 历史当天 breadth
+  - 本地真实后续收益/回撤
+  这条原始只读重算链路。
 
 - 未来 1/3/5/10 交易日收益。
 - 未来 1/3/5/10 交易日最大回撤。
@@ -1064,9 +1244,9 @@ Phase 1a 建议同时跑一个简单基线：
     - 独立专题 UI（若后续仍认为有必要）
     - 监督学习候选训练与周训闭环
     - `RebalanceScheduler shadow` 接线
-    - `LGBM / stock_selection` 更深一层 research-only 特征候选长跑对比
+    - `LGBM / stock_selection` 更深一层 research-only 特征候选长跑对比（2026-05-17 修订：该项已不再是完全未完成；v9 的全体共享候选结论为不推荐，但后续 v10/v11/v11.1 已把 `structure_pullback_quality / structure_distribution_risk_score` 通过 full-scope 数据源晋级为当前正式 LGBM selector 共享结构字段。未完成的是更宽结构读板、其他结构字段、RL/仓位/订单等消费者的证据评估，不是这两个字段的 LGBM 正式接线。）
     - 远期 `RL training / observation` 候选评估
-  - 当前结论：`fix-learn-1` 已完成“research-only 数据服务层 + 第一批读板消费者 + 第一阶段质量层”的最小可用闭环，但还没有完成第二阶段训练候选与更深层消费者扩展，不应误读为“已全面生产化”。
+  - 当前结论：`fix-learn-1` 已完成“research-only 数据服务层 + 第一批读板消费者 + 第一阶段质量层”的最小可用闭环；截至 2026-05-17，`structure_pullback_quality / structure_distribution_risk_score` 已进一步进入当前正式 LGBM selector 特征集，但这不等于整套结构意图研究链已全面生产化。
   - 当前结论补充：第二阶段最小可信度层也已完成，不再停留在方案建议阶段。
   - 下一阶段推荐收口：不要再继续扩第一阶段覆盖率层，也不要平均推进全部结构分数；后续只优先深挖 `pullback_quality / distribution_risk_score` 的消费者利用方式。
   - 2026-05-13 UI/统计补充：
@@ -1079,7 +1259,15 @@ Phase 1a 建议同时跑一个简单基线：
     - 数据读取边界：只读 `runtime_data/tmp/structure_intent_report_last.json` 与 history 的同日 `symbol_readout_map[*].structure_scores`；缺日期或缺单票保留 `NaN`，不得用未来收益/回撤补值。
     - 覆盖率修订：结构意图报告默认 `symbol_scope=snapshot_candidates`，只覆盖选股候选池，适合 UI/解释层；若要给 LGBM v9 做训练覆盖率验证，必须显式使用 `tools/diagnostics/build_structure_intent_phase1a_probe.py --mode phase1b_scores --symbol-scope stock_daily_symbols --write` 补历史窗口，避免训练样本大面积缺值。
     - 加速修订：LGBM paired-control 共享缓存允许把宽特征集缓存投影成窄特征视图，方向只允许“宽到窄”，例如先跑 v9 后跑 v6 可复用扫描结果；窄到宽不允许，因为缺少新增列。
-    - 状态：代码接线完成后仍需跑 paired-control 长对比，未完成长跑前不得宣称已改善正式选股收益。
+    - 2026-05-14 长跑结论：已完成 `pair_20260514_v9_structure_intent_20w_v1` 的 v6 baseline vs v9 structure-intent candidate paired-control。v9 训练成功，但不建议推进为全体共享正式候选：
+      - v6 baseline：`stock_selection_features_v6_sector_top3`，报告 `runtime_data/stock_selector_quality_repair_history/2026-05-13__selector_quality_repair__20260514T053625Z.json`，manifest `runtime_data/stock_selection_lgbm_ranker/2026-05-13_lgbm_ranker_manifest__selector_quality_repair__lgbm_train_20260514_133626.json`。
+      - v9 candidate：`stock_selection_features_v9_structure_intent_candidate`，报告 `runtime_data/stock_selector_quality_repair_history/2026-05-13__selector_quality_repair__20260514T062437Z.json`，manifest `runtime_data/stock_selection_lgbm_ranker/2026-05-13_lgbm_ranker_manifest__selector_quality_repair__lgbm_train_20260514_142438.json`。
+      - 输入差异：v9 仅新增 `structure_pullback_quality / structure_distribution_risk_score` 两列；这是同日结构分数，不是未来收益字段，也不是完整置信度字段。
+      - 对比结论：`opportunistic` 加权前排收益改善约 `+0.0117`，但 `stable / trend / explorer` 分别恶化约 `-0.0115 / -0.0667 / -0.0233`，其中 `trend` 从正收益基准被拉到负收益；因此不得把 v9 作为全体共享特征集推进正式 adopt。
+      - 工程结论：首次 v6/v9 训练集构建仍是主要 ETA 来源；本轮缓存均为 `miss_rebuilt`。宽到窄投影缓存仍有效，但只有“先有宽缓存再跑窄特征”时才省时。
+      - 报告层修订：`shared_feature_set_delta` 的 adopt_readiness 目标 trader 解析已修正为按全部有效 trader 展开，避免误报 `not_paired_control_candidate`。
+      - 2026-05-14 加速修订：后续 LGBM shared_dataset_build 缓存从“只按 paired_control_run_id 复用”升级为“内容寻址全局缓存 + 旧批次目录兼容读取”。人话：v10/v11 只要走同一训练集构建链路，第一次新增宽特征仍要构建，之后它自己和更窄版本可跨实验复用；不需要每个版本重新开发一套加速。
+      - 2026-05-17 状态修订：上述 v9 失败结论只说明“单独把两个结构字段作为 v6 的全体共享增量”不适合直接采用；后续 v10/v11/v11.1 已结合市场热度、energy profile 与 trader-specific scope 完成正式晋级。当前正式口径以 README / `PROJECT_CONTRACTS.md` / `stock_selection_features_v11_1_energy_profile_trader_specific` 为准。
 
 ### 15.2 这个新能力现在怎么利用
 
@@ -1336,6 +1524,8 @@ Phase 1a 建议同时跑一个简单基线：
     - 根因判断：当前更像“更新机制 / 调度接线问题”，即 market breadth 有手工工具和回填工具，但没有稳定挂到每日正式数据更新链；5 月 8 日后的缺口不是数据不可得，而是没有持续自动刷新。
     - 风险：若直接把当前广度接入 TradingPolicy，会出现“事实本身可靠，但 latest 过期”的行为风险。
     - 处理建议：先补自动刷新或在 TradingPolicy shadow 前强制做 freshness 检查；未恢复日更前，广度只做候选，不做第一批硬依赖。
+    - 2026-05-14 实施进展：已选择最小接线方案，复用每日工作流 `MARKET_ENV_TRAINING` 的 `facts_refresh_only` 节点，在 `market_env_daily_facts` 刷新成功后 best-effort 刷新 `market_breadth_daily_last/history`；不新增任务类型、不新增第二套调度链，刷新失败只写 task metadata，不阻断主链、不清空上一版可用产物。
+    - 2026-05-14 回填进展：已真实回填 `20260509~20260513`，其中开市日 `2026-05-11 / 2026-05-12 / 2026-05-13` 全部 `ready`；`runtime_data/market_breadth_daily_last.json` 已指向 `source_trade_date=2026-05-13`，`breadth≈0.5853`，`symbol_count=5493`，`no_behavior_change=true`。
 - 当前 TradingPolicy 已有接入口：
   - `TradingPolicy` 已通过 `market_regime_evidence.position_cap_4_state_read` 消费四档市场事实，并映射为 `risk_level`：
     - `strong / normal` -> `low`
@@ -1368,18 +1558,18 @@ Phase 1a 建议同时跑一个简单基线：
   - 提升能力：判断市场是否处于中期趋势上方或下方。
   - 使用方式：与收益组合判断 `strong / normal / short_risk / extreme_risk` 的稳定性，不单独做硬开关。
 - `multi_index_drawdown_20d / 60d`
-  - 数据源：现有指数日线可复算，但当前 service 尚未显式输出。
-  - 覆盖判断：数据具备，需补 facts-only 输出字段。
+  - 数据源：现有指数日线可复算，已在 `market_index_risk_facts_service.py` 显式输出 `index_facts.*.drawdowns.drawdown_20d / drawdown_60d` 与 `multi_index_read.avg_drawdowns`。
+  - 覆盖判断：数据具备；缺少足够 20/60 日历史时字段为 `null`，不改变四档 bucket 行为。
   - 提升能力：识别“指数还没大跌但已明显回撤”的风险。
   - 使用方式：只在多指数共振回撤时建议提高现金比例或限制买入预算。
 - `multi_index_volatility_20d / 60d`
-  - 数据源：现有指数 `pct_chg` 可复算，但当前 service 尚未显式输出。
-  - 覆盖判断：数据具备，需补 facts-only 输出字段。
+  - 数据源：现有指数收盘价可复算，已在 `market_index_risk_facts_service.py` 显式输出 `index_facts.*.volatility.volatility_20d / volatility_60d` 与 `multi_index_read.avg_volatility`。
+  - 覆盖判断：数据具备；口径为窗口内收盘到收盘日收益的实现波动，只读事实，不直接清仓。
   - 提升能力：识别高波动风险期。
   - 使用方式：用于限制扩仓速度，不用于直接清仓。
 - `index_amount_percentile_20d / 60d`
-  - 数据源：现有指数 `amount` 可复算，但需确认不同指数 amount 口径一致性。
-  - 覆盖判断：数据具备，口径需审计。
+  - 数据源：现有指数 `amount` 可复算，已在 `market_index_risk_facts_service.py` 显式输出 `index_facts.*.amount.amount_percentile_20d / amount_percentile_60d` 与 `multi_index_read.avg_amount_percentiles`。
+  - 覆盖判断：数据具备；不同指数成交额绝对值不直接横比，只用各指数自身历史分位，降低口径差异风险。
   - 提升能力：识别无量反弹或放量恢复。
   - 使用方式：只作为辅助证据，不作为第一批硬条件。
 
@@ -1392,15 +1582,130 @@ Phase 1a 建议同时跑一个简单基线：
 - 结构意图单票字段：
   - 原因：它解释个股结构，不是账户级市场风险事实。
 - 广度字段：
-  - 原因：当前本地 latest 偏旧；先修复和验证自动更新，再纳入。
+  - 原因：自动刷新刚接入，需先观察 latest/history 是否连续更新，再纳入 TradingPolicy shadow；短期仍不做正式硬依赖。
 
 本工作项下一步最小闭环：
 
-1. 在现有 `market_index_risk_facts_service.py` 上扩展 facts-only 字段，不新建第二套市场事实服务。
-2. 生成只读覆盖率报告，确认字段覆盖、缺失、最新日期和可回放。
+1. 在现有 `market_index_risk_facts_service.py` 上扩展 facts-only 字段，不新建第二套市场事实服务。（2026-05-14 已完成代码与单测，仍需看覆盖率报告）
+2. 生成只读覆盖率报告，确认字段覆盖、缺失、最新日期和可回放。（2026-05-14 已完成 no-write 统计，结论见下）
 3. 生成 TradingPolicy shadow 建议，不改正式 `apply_trading_policy` 行为。
 4. 用现有离线对比能力评估是否减少回撤和极弱市场错误加仓。
 5. 若无收益或风险改善，停止，不进入正式接线。
+
+2026-05-14 覆盖率报告结论：
+
+- 统计口径：
+  - 数据窗口：`2022-11-16` 到 `2026-05-13`。
+  - 交易日数：`844`。
+  - 指数范围：`399006.SZ` 创业板指、`000300.SH` 沪深300、`000001.SH` 上证指数。
+  - 执行方式：Docker 内 no-write 逐交易日调用 `build_market_index_risk_facts`，不写产物、不改变交易行为。
+- 指数 facts 覆盖：
+  - `ret_3d`：`842/844`，覆盖率约 `99.76%`，缺失只来自最早 2 天窗口不足。
+  - `ret_10d`：`835/844`，覆盖率约 `98.93%`，缺失只来自最早 9 天窗口不足。
+  - `ret_20d / drawdown_20d / amount_percentile_20d`：`825/844`，覆盖率约 `97.75%`，缺失只来自最早 19 天窗口不足。
+  - `volatility_20d`：`824/844`，覆盖率约 `97.63%`，因波动率需要 21 个收盘点，比 20 日字段多缺 1 天。
+  - `ret_30d`：`815/844`，覆盖率约 `96.56%`，缺失只来自最早 29 天窗口不足。
+  - `ret_60d / ma60_gap / drawdown_60d / amount_percentile_60d`：`785/844`，覆盖率约 `93.01%`，缺失只来自最早 59 天窗口不足。
+  - `volatility_60d`：`784/844`，覆盖率约 `92.89%`，因波动率需要 61 个收盘点，比 60 日字段多缺 1 天。
+  - 三个指数覆盖率一致，最新有效日均到 `2026-05-13`，未发现中间断档。
+- 最新样本：
+  - `as_of_date=2026-05-14`，`status=ready`，`bucket_4_state=strong`。
+  - `avg_drawdowns.drawdown_20d=0.0`，`avg_drawdowns.drawdown_60d=0.0`。
+  - `avg_volatility.volatility_20d≈0.0091`，`avg_volatility.volatility_60d≈0.0128`。
+  - `avg_amount_percentiles.amount_percentile_20d=0.90`，`amount_percentile_60d≈0.9667`。
+- market breadth 覆盖：
+  - 近期开市窗口 `2026-05-06` 到 `2026-05-13` 共 `6` 个交易日，history 已覆盖 `6/6`。
+  - `runtime_data/market_breadth_daily_last.json`：`status=ready`，`source_trade_date=2026-05-13`，`breadth≈0.5853`，`symbol_count=5493`。
+- 结论：
+  - 新增指数回撤、波动、成交额分位字段自身可回放、覆盖连续、可信度高，适合作为下一步 TradingPolicy shadow 输入候选。
+  - 早期缺失是滚动窗口自然不足，不是数据质量问题。
+  - 广度 latest/history 已补齐近期缺口，但建议先观察下一次每日 workflow 是否能自动延续，再作为 TradingPolicy shadow 的辅助字段。
+
+2026-05-14 TradingPolicy shadow 建议草案与实现进展：
+
+- 接入位置：
+  - 复用 `zservices/trading/trading_policy_service.py::derive_policy_params` 的 diagnostics 输出。
+  - 新增字段：`diagnostics.trading_policy.market_fact_shadow_advice`。
+  - 不修改 `TradingPolicyParams`，不参与真实预算、换手、入场阈值、目标仓位计算。
+- 输入来源：
+  - 只读 `market_regime_evidence.multi_index_readonly_state`。
+  - 只消费 `market_index_risk_facts` 已有/新增的原始聚合事实：`avg_returns`、`avg_drawdowns`、`avg_volatility`、`avg_amount_percentiles`。
+  - 不消费 MarketEnv 五轴语义标签、低置信 `risk_level / trend_direction / volatility_state / probability_distribution / confidence`。
+- shadow 输出：
+  - `advice_level`：`neutral_shadow / recovery_support_shadow / watch_shadow / caution_shadow / risk_reduce_shadow`。
+  - `risk_score` 与 `risk_reasons`：解释为什么建议观察、谨慎或减风险。
+  - `shadow_suggestions`：只读建议值，包括 `target_cash_ratio_shadow`、`max_daily_turnover_buy_shadow`、`max_gross_exposure_shadow`、`entry_delta_score_add_shadow`。
+  - 固定 `used_for_behavior=false`、`no_behavior_change=true`。
+- 当前启发式规则：
+  - 多指数 `ret_3d<=0 且 ret_10d<=-2%`：短期走弱，风险加分。
+  - 多指数 `ret_20d<=-3% 或 ret_60d<=-5%`：中期走弱，风险加分。
+  - 多指数 `drawdown_20d<=-5% 或 drawdown_60d<=-8%`：回撤压力，风险加分。
+  - 多指数 `volatility_20d>=1.8% 或 volatility_60d>=2.0%`：高波动，风险加分。
+  - 多指数 `amount_percentile_20d<=25% 且 ret_20d<=0`：无量弱势，风险加分。
+  - 多指数 `ret_20d>=3% 且 drawdown_20d>=-2% 且 amount_percentile_20d>=60%`：恢复支持，只读记录，不自动加仓。
+- 行为边界：
+  - 禁止用于订单、仓位、RL observation、selector registry。
+  - 正式接线前必须用离线对比证明减少最大回撤或弱市错误加仓，且不能造成不可接受收益损失。
+  - 若 shadow 不能改善 `max_drawdown / return_drawdown_ratio / wrong_add_in_weak_market_count`，停止，不进入正式行为。
+
+2026-05-14 TradingPolicy 对比 smoke 耗时与卡点：
+
+- 执行方式：
+  - 容器：`scheduler_iofast`。
+  - 命令口径：Docker 内 no-write 调用现有 `generate_trading_policy_tuning_report`。
+  - 窗口：`window_end=2026-04-03`，`window_start=2025-12-31`，`horizon=60`。
+  - 候选：`2` 路最小候选，用于观察回测 I/O 和执行耗时；这一步是测速 smoke，不是最终 market_fact_shadow 正式对比报告。
+- 结果：
+  - 总耗时：约 `11.8` 秒。
+  - universe：原始 `130`，过滤后 `121`。
+  - 两路候选均 `ok`。
+  - 回测引擎单路耗时约 `1.8~2.8` 秒，其余时间主要是初始化、读计划、过滤 universe、重复加载股票日线和日志输出。
+- 观察到的卡点：
+  - `local_loader` 对同一窗口、同一 universe 在每个候选里重复加载 `stock_daily`。
+  - debug 日志非常多，放大前台输出成本，但不是业务计算瓶颈。
+  - 当前 `2` 路候选约 `12` 秒，说明近 `12` 个窗口如果仍是双路，大致可控；若跑 27 候选网格，重复 I/O 会快速放大。
+- 加速判断：
+  - 最低风险加速是继续用 `scheduler_iofast`、限制为 `baseline vs shadow` 两路、开启窗口级 resume。
+  - 中等风险加速是给最终 shadow compare 增加窗口内 OHLCV 内存缓存，让 baseline/shadow 共用同一批价格数据；需要小心不改变回测语义。
+  - 暂不建议多进程并行全量跑，避免把慢盘 I/O 打满。
+
+2026-05-14 TradingPolicy market_fact_shadow 真正 baseline 对比 smoke：
+
+- 执行方式：
+  - 容器：`scheduler_iofast`。
+  - 写盘：`write=false`，不写正式 SSOT，不改变交易行为。
+  - 窗口：`2025-12-31` 到 `2026-04-03`，`60` 个交易日。
+  - universe：原始 `130`，过滤后 `121`，过滤 `9`。
+  - 对比：同一窗口、同一 pre-policy signals、同一价格数据、同一成本模型；只比较 `baseline TradingPolicy` 与“应用 `market_fact_shadow_advice` 建议后的 shadow TradingPolicy”。
+- 耗时：
+  - 总耗时：约 `11.8` 秒。
+  - 准备阶段：列日目录约 `4.77` 秒，读计划约 `0.44` 秒，过滤 universe 约 `1.64` 秒，生成 market facts 约 `0.44` 秒。
+  - 回测阶段：baseline 约 `2.54` 秒，shadow 约 `1.86` 秒。
+  - 卡点仍是初始化 / 列目录 / 重复加载日线 / 日志输出，不是核心策略计算。
+- baseline：
+  - `total_return≈-1.95%`
+  - `max_drawdown≈-17.54%`
+  - `volatility≈2.29%`
+  - `trade_count=106`
+  - `turnover≈323234.62`
+- shadow：
+  - `total_return≈-1.41%`
+  - `max_drawdown≈-17.08%`
+  - `volatility≈2.28%`
+  - `trade_count=104`
+  - `turnover≈318649.29`
+  - `shadow_days_ready=48`
+  - `shadow_days_applied=14`
+  - 动作次数：提高现金 `2` 天、降低买入预算 `2` 天、限制总仓位 `2` 天、提高高仓位买入门槛 `14` 天。
+- 差异：
+  - `total_return` 改善约 `+0.54` 个百分点。
+  - `max_drawdown` 改善约 `+0.46` 个百分点（回撤绝对值变小）。
+  - `volatility` 小幅下降约 `0.013` 个百分点。
+  - 换手和交易次数略降。
+- 结论边界：
+  - 这是 `1` 个窗口 smoke，只能说明链路能跑、指标能对齐、该窗口 shadow 方向没有明显负面效果。
+  - 不能据此宣布正式有效，下一步至少需要 `3` 窗口 pilot，再看 `12` 窗口近窗证据。
+  - 若多窗口中收益改善只来自个别窗口，或回撤改善不稳定，不得推进正式接线。
 
 这一步是不是“为 TradingPolicy 增加新字段”：
 
@@ -1513,7 +1818,685 @@ Phase 1a 建议同时跑一个简单基线：
 - `distribution_risk_score`：继续推进风险解释和 paired-control，但禁止单字段硬排除。
 - `startup_strength`：保留观察，不作为下一优先。
 - `breakdown_risk_score`：暂停推进。
-- 所有结构意图字段：不得进入 `TradingPolicy / PositionSizing / 订单 / RL serving` 正式行为。
+- 所有结构意图字段：不得无边界进入 `TradingPolicy / PositionSizing / 订单 / RL serving` 正式行为；若未来进入业务主线，必须限制在“已持仓的续航 / 止盈节奏”这一窄边界，并先由隔离历史分析证明正向。
+
+### 15.5 补充结论：v3.2 下一阶段的推荐收口
+
+这一步基于后续补齐的隔离研究链路：
+
+- `2024-01-02` 至 `2026-05-15` 的 research account 快照；
+- 隔离 formal plan root；
+- `raw trader layer vs formal downstream layer` 的跨年只读对照；
+- 正式 `4` 档市场环境分桶：
+  - `strong`
+  - `normal`
+  - `short_risk`
+  - `extreme_risk`
+
+得到的补充业务判断：
+
+- `downstream` 不是“全面压缩过头”。
+- `normal` 是最稳定的有限放权档。
+- `strong` 跨年份分歧明显，不能直接读作“强市就该更激进”。
+- `short_risk / extreme_risk` 默认继续保守更合理。
+
+对 4 个结构字段的推进优先级进一步收口为：
+
+- `pullback_quality`
+  - 最适合作为“已持仓是否仍像高质量续航”的主证据。
+- `distribution_risk_score`
+  - 最适合作为“是否存在派发走弱风险”的反向约束。
+- `startup_strength`
+  - 更偏买点/转强解释，不是当前 `v3.2` 主线优先消费者。
+- `breakdown_risk_score`
+  - 当前证据仍弱，不进入下一阶段正式行为。
+
+因此，`v3.2` 下一阶段推荐定义为：
+
+- 只在 `normal` 档研究 downstream 放松；
+- 只影响：
+  - `持仓续航`
+  - `止盈节奏`
+- 不影响：
+  - 新开仓
+  - 自动加仓
+  - 仓位上限
+  - `PositionSizing`
+  - `RL target position`
+
+推荐的 `normal-only` 候选条件：
+
+- `bucket_4_state == normal`
+- `pullback_quality >= 0.45`
+- `distribution_risk_score <= 0.30`
+- `breadth >= 0.70`
+
+推荐的正式业务语义：
+
+- 只允许减弱“过早止盈 / 过早减仓”；
+- 不得覆盖显式 `sell`、`stop_loss_policy`、`risk_hard_limits`、`exit_policy`；
+- 不得放大买入、不得提高仓位上限、不得演变成 `4` 档参数切换器。
+
+当前推荐推进顺序：
+
+1. 先把 `normal-only` 收敛成可执行规则。
+2. 先看 `TradingPlan diagnostics` 的触发频率、收益分布、回撤分布。
+3. 证据稳定后，再决定是否从方案推进到正式代码。
+
+### 15.6 TradingPolicy 高置信市场事实 shadow 的 3 窗口 pilot 结果
+
+这一步是对前面 `1` 窗口 smoke 的扩展验证，仍然满足以下边界：
+
+- 只读对比，不写正式产物。
+- 使用 `scheduler_iofast`。
+- 只比较 `baseline TradingPolicy` 与 `market_fact_shadow`。
+- 仍然不消费低置信 MarketEnv 语义标签。
+
+执行口径：
+
+- 窗口 `1`：`2026-04-03`，回看 `60` 个交易日，窗口起点 `2025-12-31`。
+- 窗口 `2`：`2026-03-27`，回看 `60` 个交易日，窗口起点 `2025-12-24`。
+- 窗口 `3`：`2026-03-20`，回看 `60` 个交易日，窗口起点 `2025-12-17`。
+- 三个窗口都复用同一套 `plan_root=reports/position_sizing_mode_compare/plans_b`、同一套 pre-policy signals、同一套价格与成本模型。
+
+3 窗口结果摘要：
+
+- 总耗时：`32.805s`。
+- 窗口 `1`（`2026-04-03`）：
+  - baseline：`total_return=-1.9483%`，`max_drawdown=-17.5381%`，`volatility=2.2908%`，`trade_count=106`，`turnover≈323234.62`
+  - shadow：`total_return=-1.4059%`，`max_drawdown=-17.0819%`，`volatility=2.2776%`，`trade_count=104`，`turnover≈318649.29`
+  - delta：`return +0.5425pp`，`drawdown +0.4562pp`，`volatility -0.0132pp`
+- 窗口 `2`（`2026-03-27`）：
+  - baseline：`total_return=4.3586%`，`max_drawdown=-16.2204%`，`volatility=2.4920%`，`trade_count=131`，`turnover≈410654.69`
+  - shadow：`total_return=3.0025%`，`max_drawdown=-16.8541%`，`volatility=2.4980%`，`trade_count=134`，`turnover≈420365.89`
+  - delta：`return -1.3561pp`，`drawdown -0.6338pp`，`volatility +0.0060pp`
+- 窗口 `3`（`2026-03-20`）：
+  - baseline：`total_return=6.4126%`，`max_drawdown=-18.4549%`，`volatility=2.8183%`，`trade_count=118`，`turnover≈373551.91`
+  - shadow：与 baseline 完全一致
+  - delta：`0`
+
+解释与判断：
+
+- 这是 `1` 胜 `1` 负 `1` 平，不是稳定正向。
+- `window 1` 说明 shadow 规则在弱市/修复市里有机会减少回撤并少量改善收益。
+- `window 2` 说明同样的规则在更强市场里会压掉一部分收益，且最大回撤也变差，当前阈值存在误伤风险。
+- `window 3` 说明在某些窗口里，shadow 即使有触发记录，也可能不改变最终回测指标，当前规则对全市场的有效作用还不够一致。
+- 结论：当前 `market_fact_shadow` 还不具备正式接线条件，只能继续做研究与分层调优。
+
+当前可执行结论：
+
+- 不正式接入 `TradingPolicy`。
+- 不把 shadow 结果升级为硬门禁。
+- 下一步如果继续，只应该先分析 `watch_shadow / caution_shadow / recovery_support_shadow` 的分层效果，再决定是否要调整阈值，而不是直接扩大接线面。
+
+这一步对项目的真实帮助：
+
+- 帮我们排除了“1 个窗口偶然有效就正式上线”的风险。
+- 帮我们确认了当前规则更像“弱市保护器”，不是“全市场普适增益器”。
+- 帮我们知道后续要继续优化的重点，不是再加字段，而是把 shadow 触发条件分层做细，避免在强势窗口牺牲收益。
+
+### 15.7 TradingPolicy 高置信市场事实 shadow 的 20 窗口长期验证与负贡献归因
+
+执行口径：
+
+- 容器：`scheduler_iofast`。
+- 写盘：只写临时诊断 `runtime_data/tmp/trading_policy_market_fact_shadow_20w_pilot.json`，不写正式 SSOT，不改变正式交易行为。
+- 窗口：近 `20` 个周度窗口，`2025-11-07` 到 `2026-04-03`。
+- 每个窗口：回看 `60` 个交易日，比较 `baseline TradingPolicy` 与 `market_fact_shadow`。
+- 归因方式：对负贡献窗口额外做 advice level 隔离回测，只分别启用 `watch_shadow / caution_shadow / risk_reduce_shadow`。
+
+长期验证结果：
+
+- 总耗时：`251.242s`。
+- 样本：`20` 个窗口。
+- 胜负：`win=4`，`loss=12`，`flat=4`。
+- 平均收益差：`-1.6508pp`。
+- 平均最大回撤差：`+0.1409pp`，即回撤平均略改善，但不足以覆盖收益损失。
+- 平均波动差：`-0.0631pp`。
+- 平均交易次数变化：`+4.6`。
+- 平均换手变化：`+2976.75`。
+
+最差收益窗口：
+
+- `2026-02-27`：收益 `-13.3068pp`，回撤 `+4.6601pp`。
+- `2026-02-13`：收益 `-9.7481pp`，回撤 `+1.0410pp`。
+- `2026-03-06`：收益 `-5.1146pp`，回撤 `+0.6047pp`。
+- `2026-01-09`：收益 `-5.0954pp`，回撤 `-1.3700pp`。
+- `2025-11-28`：收益 `-1.8287pp`，回撤 `-0.0596pp`。
+
+最差回撤窗口：
+
+- `2026-01-23`：收益 `+1.3710pp`，回撤 `-1.4259pp`。
+- `2026-01-09`：收益 `-5.0954pp`，回撤 `-1.3700pp`。
+- `2026-03-27`：收益 `-1.3561pp`，回撤 `-0.6338pp`。
+- `2026-01-16`：收益 `-1.2337pp`，回撤 `-0.4426pp`。
+- `2025-12-12`：收益 `+0.3133pp`，回撤 `-0.2466pp`。
+
+负贡献归因：
+
+- 全部窗口 advice 出现次数：
+  - `neutral_shadow=539`
+  - `recovery_support_shadow=304`
+  - `watch_shadow=124`
+  - `caution_shadow=92`
+  - `risk_reduce_shadow=51`
+- 真正改变行为的 advice：
+  - `watch_shadow=124`
+  - `caution_shadow=92`
+  - `risk_reduce_shadow=51`
+- 行为动作总次数：
+  - `raise_high_position_score_threshold_shadow=267`
+  - `raise_target_cash_ratio_shadow=143`
+  - `reduce_buy_budget_shadow=143`
+  - `cap_total_position_shadow=143`
+
+负贡献窗口隔离归因结论：
+
+- `caution_shadow` 是第一优先问题：
+  - 在 `12` 个负贡献窗口中隔离启用时，平均收益差 `-2.9318pp`。
+  - 收益负贡献窗口 `10/12`。
+  - 平均回撤差 `+0.2708pp`，说明它有时能减回撤，但收益损失明显更大。
+  - 典型误伤：`2026-02-27` 单独 `caution_shadow` 即造成收益 `-13.3068pp`。
+- `risk_reduce_shadow` 是第二优先问题：
+  - 在 `12` 个负贡献窗口中隔离启用时，平均收益差 `-1.4708pp`。
+  - 收益负贡献窗口 `7/12`。
+  - 平均回撤差 `-0.0326pp`，几乎没有稳定降低回撤，且部分窗口加重回撤。
+- `watch_shadow` 暂不是主要问题：
+  - 隔离启用时，`12/12` 个负贡献窗口指标变化均为 `0`。
+  - 人话：当前 `watch_shadow` 虽有触发记录，但单独看没有改变最终回测结果，不是这轮收益误伤的主因。
+
+业务判断：
+
+- 当前 shadow 规则不具备正式接入 `TradingPolicy` 的条件。
+- `20` 窗口结果已经触发停止条件：收益明显下降，回撤改善不稳定且不足以补偿收益损失。
+- 当前事实证明，问题不是“字段不够多”，而是 `caution_shadow / risk_reduce_shadow` 的触发阈值和动作强度过粗，容易在修复或强势窗口压掉收益。
+- 后续若继续，只能作为研究路线做阈值收缩和分层重测，不能接正式仓位、订单、RL、selector。
+
+下一步建议：
+
+- 暂停正式接线。
+- 不新增更多字段。
+- 优先只改 shadow 规则研究版：
+  - 缩窄 `caution_shadow` 触发条件；
+  - 降低 `caution_shadow` 的现金/买入预算/总仓位动作强度；
+  - 对 `risk_reduce_shadow` 增加更严格的多指数共振确认；
+  - 保留 `watch_shadow` 观察，不作为优先优化点。
+- 所有调整必须继续用同一 `20` 窗口回测，且至少满足：收益不显著下降、最大回撤稳定改善、换手不异常增加。
+
+### 15.8 TradingPolicy 高置信市场事实 shadow v2 设计与 20 窗口验证
+
+v2 设计目标：
+
+- 解决 v1 的主要问题：`caution_shadow / risk_reduce_shadow` 把高置信市场事实过早、过重地转成减风险行为。
+- 不新增字段，不新增训练链，不新建第二套主链。
+- 仍然只消费高置信 facts-only 市场事实：多指数收益、回撤、波动、成交额分位。
+- 仍然不消费低置信 MarketEnv 五轴语义标签。
+- 固定 `used_for_behavior=false / no_behavior_change=true`，只做研究诊断，不改正式计划。
+
+v2 规则变化：
+
+- 新增诊断字段：`diagnostics.trading_policy.market_fact_shadow_advice_v2`。
+- `caution` 降级：
+  - `caution_shadow_v2_diagnostic` 只记录诊断，不改现金、不改买入预算、不 cap 总仓位、不提高入场门槛。
+- `watch` 保持诊断：
+  - `watch_shadow_v2_diagnostic` 不改行为。
+- `risk_reduce` 收紧：
+  - 只有多指数短期、中期、长期走弱，且回撤确认，且波动或缩量压力确认，且不处于修复期时，才允许 `risk_reduce_shadow_v2_action`。
+  - v2 行为也只允许轻量降低新增买入预算，不允许提高目标现金、不允许 cap 总仓位、不允许提高入场门槛。
+- 修复期否决：
+  - 如果 `ret60 > 3%` 且波动不高，或出现恢复支持条件，则禁止减风险，只记录 `recovery_support_shadow_v2`。
+
+v2 20 窗口验证：
+
+- 执行容器：`scheduler_iofast`。
+- 临时报告：`runtime_data/tmp/trading_policy_market_fact_shadow_v2_20w_pilot.json`。
+- 窗口：同 v1，`2025-11-07` 到 `2026-04-03`，共 `20` 个周度窗口。
+- 总耗时：`197.772s`。
+- 结果：
+  - `flat=20`，`win=0`，`loss=0`。
+  - 平均收益差：`0.0pp`。
+  - 平均最大回撤差：`0.0pp`。
+  - 平均波动差：`0.0pp`。
+  - 平均交易次数变化：`0.0`。
+  - 平均换手变化：`0.0`。
+- advice 分布：
+  - `recovery_support_shadow_v2=919`
+  - `neutral_shadow_v2=121`
+  - `caution_shadow_v2_diagnostic=35`
+  - `watch_shadow_v2_diagnostic=35`
+  - `risk_reduce_shadow_v2_action=0`
+- 行为动作：
+  - `applied_by_level={}`。
+  - `action_counts={}`。
+
+v2 结论：
+
+- v2 成功解决 v1 的收益拖累问题：从 v1 平均收益 `-1.6508pp` 改为 `0.0pp`。
+- 但 v2 在这 `20` 个窗口没有触发任何行为动作，也没有带来回撤改善。
+- 因此 v2 只能作为“安全诊断版”保留，不能作为正式 TradingPolicy 行为接线依据。
+- 当前最重要的结论不是“v2 已经有效”，而是“v1 过重，v2 安全但保护能力尚未被证明”。
+
+后续建议：
+
+- 不接正式行为。
+- 保留 `market_fact_shadow_advice_v2` 诊断，让后续窗口继续积累极端市场样本。
+- 若要继续研究行为能力，需要找更长历史或更极端风险窗口验证 `risk_reduce_shadow_v2_action` 是否能在真正极端市场触发并改善回撤。
+- 禁止为了让 v2 产生动作而放宽阈值；任何放宽都必须先解释会防止什么真实风险，并用同一 `20` 窗口 + 更长历史窗口复测收益误伤。
+
+### 15.9 V3 前置统计：从“减风险”改为“进攻质量许可”
+
+本节是 V3 设计前的统计判断，不是实现结论。
+
+用户关键提醒：
+
+- 极端弱势后可能继续跌，也可能长期看赚钱。
+- 极端弱势持续时间不固定。
+- 因此不能只因为市场极端弱，就简单减仓或禁止买入。
+
+数据可用性：
+
+- `reports/position_sizing_mode_compare/plans_b`：
+  - 计划日：`642`。
+  - 范围：`2023-09-06` 到 `2026-05-08`。
+- 周度窗口：
+  - 总周五窗口：`126`。
+  - 到 `2026-04-03` 前可用周五窗口：`122`。
+  - 可做近 `50` 个周度窗口，范围约 `2025-03-21` 到 `2026-04-03`。
+- 抽样 universe 覆盖：
+  - `2025-03-21`：`110 -> 108`。
+  - `2025-06-13`：`119 -> 117`。
+  - `2025-08-22`：`104 -> 98`。
+  - `2025-11-07`：`108 -> 103`。
+  - `2026-01-23`：`96 -> 87`。
+  - `2026-04-03`：`130 -> 121`。
+- 结论：
+  - 50 个周度窗口评估具备数据条件。
+  - 但不建议先拿 v2 跑 50 窗口，因为 v2 在 20 窗口内没有行为动作，扩窗大概率只证明“无动作仍无变化”。
+
+更长历史市场事实统计：
+
+- 本次统计口径：
+  - 使用全部 `642` 个计划日，不只看 `50` 个周度窗口。
+  - 市场事实来自 `market_index_risk_facts_service` 的三指数 facts-only 输出：创业板指、沪深300、上证指数。
+  - 未来收益使用三指数后续 `5 / 10 / 20 / 40 / 60` 个交易日平均收益；人话：不是只看短线一天涨跌，而是看不同持有周期下大盘事实有没有方向价值。
+- 全样本后续收益基线：
+  - 后续 `5` 日平均 `+0.37%`。
+  - 后续 `10` 日平均 `+0.72%`。
+  - 后续 `20` 日平均 `+1.45%`。
+  - 后续 `40` 日平均 `+2.88%`。
+  - 后续 `60` 日平均 `+4.47%`。
+- 四档市场状态后续 `20` 日多指数平均收益：
+  - `strong`：约 `+2.87%`，平均后续 `20` 日回撤约 `-2.41%`。
+  - `normal`：约 `+0.95%`，平均后续 `20` 日回撤约 `-3.26%`。
+  - `short_risk`：约 `+0.07%`，平均后续 `20` 日回撤约 `-3.54%`。
+  - `extreme_risk`：约 `+4.44%`，平均后续 `20` 日回撤约 `-1.52%`。
+- 四档市场状态后续 `60` 日多指数平均收益：
+  - `strong`：约 `+4.06%`。
+  - `normal`：约 `+3.93%`。
+  - `short_risk`：约 `+3.57%`。
+  - `extreme_risk`：约 `+10.03%`。
+- 解释：
+  - `strong` 确实偏适合进攻。
+  - `short_risk` 短期最弱，应限制“额外加速”，但不应该砍基础买入，因为 `40 / 60` 日仍可能修复。
+  - `extreme_risk` 不是天然看空，反而经常出现在跌完后的修复段，不能简单减仓。
+  - 用户提醒是正确的：极端弱势买入后可能继续跌，也可能长期赚钱；本项目不能把 `extreme_risk` 设计成“自动看空 / 自动禁止买入”。
+
+极端弱势专项统计：
+
+- 全样本共有 `17` 段 `extreme_risk` 连续区间，持续长度从 `1` 个计划日到 `18` 个计划日不等。
+- 确认“可能继续跌”的例子：
+  - `2023-09-15 ~ 2023-09-18`：首日后续 `20` 日约 `-5.42%`，后续 `60` 日约 `-8.17%`。
+  - `2023-09-20 ~ 2023-09-22`：首日后续 `20` 日约 `-5.86%`，后续 `60` 日约 `-9.49%`。
+- 确认“可能长期赚钱”的例子：
+  - `2024-01-30 ~ 2024-02-08`：首日后续 `20` 日约 `+8.85%`，后续 `60` 日约 `+12.15%`。
+  - `2025-04-08 ~ 2025-05-06`：首日后续 `20` 日约 `+9.30%`，后续 `60` 日约 `+14.13%`。
+- 极端弱势内部分层：
+  - `extreme_risk + amount_percentile_20d >= 0.60`：样本 `16`，后续 `20` 日约 `+9.35%`，后续 `20` 日平均回撤约 `-0.20%`。
+  - `extreme_risk + amount_percentile_20d < 0.60`：样本 `38`，后续 `20` 日约 `+2.37%`，后续 `20` 日平均回撤约 `-2.08%`。
+- 结论：
+  - 极端弱势不能作为减仓开关。
+  - 极端弱势也不能直接作为抄底加速开关，因为连续下跌段真实存在。
+  - 如果未来要利用极端弱势，只能做 `extreme_repair_probe_v3`：必须有成交额回升等修复证据，先做 shadow 观察，不直接正式放大仓位。
+
+v1/v2 advice 的未来收益统计：
+
+- v1：
+  - `risk_reduce_shadow` 后续 20 日约 `+2.96%`。
+  - `caution_shadow` 后续 20 日约 `+1.93%`。
+  - `watch_shadow` 后续 20 日约 `-1.10%`。
+  - `recovery_support_shadow` 后续 20 日约 `+3.81%`。
+- v2：
+  - `recovery_support_shadow_v2` 后续 20 日约 `+2.56%`。
+  - `caution_shadow_v2_diagnostic` 后续 20 日约 `+3.02%`。
+  - `watch_shadow_v2_diagnostic` 后续 20 日约 `+0.28%`。
+- 解释：
+  - v1 的 `risk_reduce / caution` 并不是“未来会跌”的高胜率信号。
+  - v1 最大错误是把“过去已经弱”误当成“未来一定还弱”。
+  - `recovery_support` 比减风险类 advice 更有价值。
+
+单字段边际价值：
+
+- `amount_percentile_20d`：
+  - 高分位后续 `20` 日约 `+3.25%`。
+  - 低分位后续 `20` 日约 `+0.13%`。
+  - 高分位后续 `20` 日平均回撤约 `-2.17%`，低分位约 `-3.40%`。
+- `amount_percentile_60d`：
+  - 高分位后续 `20` 日约 `+2.99%`。
+  - 低分位后续 `20` 日约 `+1.57%`。
+  - 高分位后续 `20` 日平均回撤约 `-1.90%`，低分位约 `-3.20%`。
+- `volatility_20d`：
+  - 低分位后续 `20` 日约 `+4.03%`。
+  - 高分位后续 `20` 日约 `+2.33%`。
+  - 低分位后续 `60` 日约 `+11.29%`，高分位约 `+3.07%`。
+- `ret_20d`：
+  - 高分位后续 `20` 日约 `+2.34%`。
+  - 低分位后续 `20` 日约 `+2.97%`。
+  - 这说明“过去跌得多”常有修复，不能把 `ret_20d` 低直接读成未来更差。
+- 解释：
+  - 成交额分位是最适合做 V3 的核心字段：它同时改善未来收益和未来回撤。
+  - 低波动适合做辅助字段：它尤其改善 `60` 日长期结果，但单独不能决定是否进攻。
+  - 正收益趋势只能做确认字段，不能单独做买入加速，因为弱后修复同样真实存在。
+  - 它们不适合直接作为“看到弱就减仓”的开关。
+
+组合阈值统计：
+
+- `strong/normal + ret20 > 0 + 成交额分位 >= 0.80`：
+  - 样本 `165`。
+  - 后续 `20` 日约 `+2.74%`，高于全样本 `+1.45%`。
+  - 后续 `20` 日平均回撤约 `-1.89%`，好于全样本 `-3.01%`。
+- `strong/normal + ret10 或 ret20 为正 + 成交额分位 >= 0.80 + volatility_20d <= 0.018`：
+  - 样本 `157`。
+  - 后续 `20` 日约 `+2.72%`。
+  - 后续 `60` 日约 `+6.49%`。
+  - 后续 `20` 日平均回撤约 `-1.81%`。
+- `short_risk + ret10 <= 0 + ret20 <= 0 + amount_percentile_20d <= 0.35`：
+  - 样本 `38`。
+  - 后续 `20` 日约 `-0.03%`。
+  - 后续 `20` 日平均回撤约 `-3.53%`。
+  - 结论：这是“不要额外加速买入”的有效负面条件，但不是卖出条件。
+- `pullback_in_uptrend` 原草案：
+  - 样本 `21`。
+  - 后续 `20` 日约 `+1.18%`，低于全样本。
+  - 结论：不适合作为进攻许可，只适合作为“别误判成减仓”的诊断。
+
+V3 方向判断：
+
+- 放弃：
+  - 放弃 v1/v2 这种“市场弱势事实 -> 降仓 / 限买 / 提高入场门槛”的主方向。
+  - 不再尝试用这些字段做常规减仓开关。
+- 保留：
+  - 保留高置信市场事实作为“进攻质量许可”。
+  - 用于判断是否允许 TradingPolicy 的现有现金部署能力更积极一点，而不是新建第二套仓位控制。
+
+V3 推荐定位：
+
+- 名称建议：`market_fact_attack_quality_shadow_v3`。
+- 职责：只回答“当前市场事实是否支持更积极部署现金”。
+- 不做：
+  - 不卖出。
+  - 不降低现有仓位。
+  - 不提高入场门槛。
+  - 不 cap 总仓位。
+  - 不替代 PositionSizing 四档。
+  - 不绕过 TradingPolicy 现有现金、单票、风险、费用和订单约束。
+- 只做：
+  - 允许或禁止“额外买入加速 / 现金缓冲释放 / idle cash deployment 增量”。
+  - 所有动作必须以已有高质量买入信号为前提，不允许无信号主动加仓。
+
+V3 初版规则建议：
+
+- `attack_support_v3`（推荐作为 V3 主信号）：
+  - `bucket_4_state in {strong, normal}`。
+  - `ret_20d > 0`。
+  - `max(amount_percentile_20d, amount_percentile_60d) >= 0.80`。
+  - `volatility_20d <= 0.018`。
+  - 用途：允许 shadow 记录“可考虑释放一小段额外买入预算 / idle cash deployment 增量”，但仍必须由高质量买入信号触发。
+  - 人话：大盘不是只涨，而是“涨得有量、波动不过分乱”，才允许研究多踩一点油门。
+- `attack_probe_v3`（次级观察信号，不建议第一批正式行为使用）：
+  - `bucket_4_state in {strong, normal}`。
+  - `ret_20d > 0`。
+  - `max(amount_percentile_20d, amount_percentile_60d) >= 0.70`。
+  - `volatility_20d <= 0.014`。
+  - 用途：用于观察较稳市场中的次级加速机会；若与主信号冲突，以主信号为准。
+- `recovery_support_v3`（从行为候选降级为诊断）：
+  - 原草案 `ret_20d >= 0.03 + drawdown_20d >= -0.02 + amount_percentile_20d >= 0.60` 的样本后续 `20` 日不明显优于全样本。
+  - 第一阶段只输出诊断，不允许作为额外加速买入的依据。
+- `pullback_in_uptrend_v3`：
+  - `ret_60d > 0.03`。
+  - `ret_20d < -0.02`。
+  - `drawdown_20d > -0.07`。
+  - `volatility_20d < 0.018`。
+  - 用途：明确“上升趋势里的回调不等于减风险信号”，但也不自动加速买入。
+- `weak_no_accelerate_v3`：
+  - `bucket_4_state == short_risk`。
+  - `ret_10d <= 0` 且 `ret_20d <= 0`。
+  - `amount_percentile_20d <= 0.35`。
+  - 用途：不砍基础买入，只禁止额外买入加速和现金缓冲释放。
+- `extreme_repair_probe_v3`：
+  - `bucket_4_state == extreme_risk`。
+  - `amount_percentile_20d >= 0.60`。
+  - 可选加强：`ret_3d > 0` 或 `volatility_20d > 0.014` 代表恐慌后有修复交易活跃度。
+  - 用途：只做 shadow probe，不直接正式放大仓位；如果后续 `20/50` 窗口回测确认，才考虑极小幅释放现金缓冲。
+- `extreme_observe_v3`：
+  - `bucket_4_state == extreme_risk`。
+  - 不直接减仓。
+  - 不因为长期修复均值好就直接抄底加速。
+  - 没有 `amount_percentile_20d >= 0.60` 这类修复证据时，只保持观察。
+  - 用途：解决“极端弱势可能继续跌，也可能长期赚钱”的不确定性。
+
+V3 的关键业务收益假设：
+
+- 不是靠大盘事实直接预测个股涨跌。
+- 而是用大盘事实决定“账户层面是否值得更积极部署已有好信号”。
+- 人话：好股票信号已经出现时，市场事实决定“油门踩多少”，而不是决定“方向盘往哪打”。
+
+V3 验收建议：
+
+- 第一阶段只实现 shadow-only 诊断，不改正式行为。
+- 先跑近 `20` 周度窗口 smoke：
+  - 必须有实际 shadow 建议分布，不再是 v2 的全零动作。
+  - `attack_support_v3` 必须覆盖足够样本，且不能主要集中在事后弱窗口。
+  - `extreme_repair_probe_v3` 只统计，不作为正式行为通过依据。
+- 再跑近 `50` 周度窗口：
+  - 对比 baseline / V3 shadow。
+  - 指标：收益、最大回撤、收益回撤比、换手、买入预算使用率、闲置现金、错误加速买入次数。
+- 通过条件：
+  - 平均收益不下降。
+  - 最大回撤不显著恶化。
+  - 闲置现金减少或买入预算使用更合理。
+  - 换手不异常增加。
+  - `attack_support_v3` 触发窗口的收益 / 回撤表现必须优于 baseline 或至少不伤害 baseline；不能只靠少数极端反弹窗口拉高均值。
+- 停止条件：
+  - 如果 V3 仍不能产生真实差异，停止行为增强。
+  - 如果 V3 提高收益但显著放大回撤，停止正式接线。
+  - 如果 V3 只在少数窗口有效、大多数窗口无效，继续保持诊断，不接正式行为。
+  - 如果 `extreme_repair_probe_v3` 在回测中带来明显“接飞刀”亏损，极端弱势只保留 `observe` 诊断，不进入任何现金释放逻辑。
+
+### 15.10 V3 shadow-only 实施与 50 周窗口验证结果
+
+实施边界：
+
+- 已实现字段：`diagnostics.trading_policy.market_fact_attack_quality_shadow_v3`。
+- 实现位置：`zservices/trading/trading_policy_service.py`。
+- 文档契约：`README.md` 与 `docs/architecture/PROJECT_CONTRACTS.md` 已同步写明边界。
+- 测试覆盖：`tests/zservices/trading/test_trading_policy_service.py` 已覆盖：
+  - `attack_support_v3` 只允许 shadow 进攻许可；
+  - `weak_no_accelerate_v3` 只禁止额外加速，不减仓；
+  - `extreme_repair_probe_v3` 只观察，不正式抄底；
+  - 缺少必要 market facts 时降级为 `degraded`。
+- 固定边界：
+  - `used_for_behavior=false`。
+  - `no_behavior_change=true`。
+  - 不改正式订单、仓位、RL、selector、PositionSizing 四档。
+
+Docker 验证：
+
+- 命令：
+  - `docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/zservices/trading/test_trading_policy_service.py"`
+- 结果：
+  - `16 passed in 2.78s`。
+
+50 周隔离长跑口径：
+
+- 容器：`scheduler_iofast`。
+- 窗口：`runtime_data/window_ends_position_sizing_52.txt` 前 `50` 个窗口。
+- 计划根：`reports/position_sizing_mode_compare/plans_b`。
+- 每窗口：`60` 个交易日。
+- 对比：baseline TradingPolicy vs V3 shadow 行为模拟。
+- 写盘：只写临时报告 `runtime_data/tmp/trading_policy_market_fact_attack_quality_v3_50w_pilot.json`，不写正式 SSOT，不改变正式交易行为。
+- V3 shadow 行为模拟说明：
+  - `attack_support_v3` 时，仅把当日买入预算上限小幅提高到诊断建议值，并提高 idle cash deployment 的释放比例。
+  - `weak_no_accelerate_v3` 时，仅关闭额外 idle cash 加速，不砍基础买入。
+  - `extreme_repair_probe_v3` 只统计，不产生行为。
+
+50 周结果：
+
+- 总耗时：约 `487.86s`。
+- 样本：`50` 个窗口。
+- 胜负：`win=22 / loss=26 / flat=2`。
+- 平均收益差：`-0.1379pp`。
+- 平均最大回撤差：`-0.0302pp`，即回撤略差。
+- 平均波动差：`-0.0143pp`。
+- 平均交易次数变化：`+2.64`。
+- 平均换手变化：`+9198.73`。
+
+触发分布：
+
+- `attack_support_v3=1041`。
+- `neutral_shadow_v3=1207`。
+- `attack_probe_v3_diagnostic=113`。
+- `weak_no_accelerate_v3=72`。
+- `pullback_in_uptrend_v3_diagnostic=91`。
+- `recovery_support_v3_diagnostic=83`。
+- `extreme_observe_v3=112`。
+- `extreme_repair_probe_v3=38`。
+
+关键归因：
+
+- `attack_support_v3` 在 `50/50` 个窗口都有触发，说明初版阈值仍然太宽；它不再是“少数高质量进攻许可”，而变成了接近常态的加速器。
+- 按窗口内 `attack_support_v3` 触发次数分层：
+  - `1~19` 次：`24` 个窗口，平均收益约 `+0.1148pp`，平均回撤约 `+0.1274pp`。
+  - `20~39` 次：`19` 个窗口，平均收益约 `-0.3478pp`，平均回撤约 `-0.3043pp`。
+  - `>=40` 次：`7` 个窗口，平均收益约 `-0.4347pp`，平均回撤约 `+0.1734pp`。
+- 解释：
+  - V3 的高置信字段方向没有被否定；短促出现的进攻信号是有正价值的。
+  - 初版失败的核心是“持续高频加速”，容易在已经上涨较久或窗口后段继续加仓，导致收益被吃掉或回撤变差。
+  - 人话：看到市场好，可以考虑踩油门；但不能一直踩，踩久了就容易追高。
+
+极端弱势成交量理解：
+
+- 用户提出“极端弱势成交量放大可能是最后下跌的疯狂”是合理风险。
+- 本次方案不把放量直接读成抄底信号：
+  - `extreme_repair_probe_v3` 只做观察；
+  - 不产生正式加仓；
+  - 不纳入本次 50 周行为通过依据。
+- 当前更稳的读法：
+  - 极端弱势放量可能是恐慌出清，也可能是修复起点；
+  - 单靠成交额放大无法区分两者；
+  - 需要等趋势/价格修复确认，或者至少用 shadow 多窗口证明“等确认后再买”优于“见放量就买”。
+
+V3 当前结论：
+
+- 不通过正式接线。
+- 不建议把 `attack_support_v3` 直接作为现金释放行为。
+- 保留 V3 只读诊断字段，因为它能提供有价值的市场事实分层。
+- 后续若继续优化，不应加更多字段，而应把行为从“每天满足就加速”改为“短促许可 + 冷却 / 去追高”。
+
+下一版建议：
+
+- 推荐方向：`V3.1 stateful attack permission`。
+- 最小规则：
+  - 仍使用高成交额、正 `ret20`、低波动事实。
+  - 新增“连续 attack_support 过久则不再加速”的冷却条件。
+  - 降低单日加速幅度，优先测试 `+1pp` 或 `+10%` 买入预算上限，而不是当前最多约 `+3pp`。
+  - 极端弱势继续只做 `probe/observe`，不行为。
+- 停止条件：
+  - 若 V3.1 仍不能让 `50` 周平均收益不下降、回撤不恶化、换手不异常增加，则 TradingPolicy 不再推进市场事实行为增强，只保留诊断。
+
+### 15.11 V3.1 本地数据预判、参数调优与停止结论
+
+本节记录 2026-05-14 的 V3.1 调优结论，目的不是继续堆规则，而是回答一个关键问题：高置信市场事实到底能不能让 TradingPolicy 通过“释放买入预算 / 加快现金部署”真实改善交易。
+
+本次目标：
+
+- 业务目标：提高账户交易能力，优先看收益是否改善，同时不能明显放大回撤、换手和追高风险。
+- 技术目标：只使用高置信 facts-only 市场事实，不接低置信 MarketEnv 五轴语义标签。
+- 验证目标：先用本地指数事实做统计预判，再用 50 周隔离窗口验证候选参数。
+
+本地事实统计结论：
+
+- `attack_support_v3` 使用的市场事实本身没有被否定：
+  - 在 2025-01-02 到 2026-04-10 的本地三指数事实样本中，V3 attack 条件命中约 `100` 个交易日。
+  - 命中日后三指数平均未来 `20` 日收益约 `+3.51pp`，胜率约 `73%`。
+  - `ret20` 位于 `4%~8%` 的子样本，未来 `20` 日平均约 `+5.27pp`，胜率约 `76%`。
+  - `amount_best >= 0.90` 的子样本，未来 `20` 日平均约 `+4.16pp`，胜率约 `70%`。
+  - `drawdown_20d > -1%` 的子样本，未来 `20` 日平均约 `+3.92pp`，胜率约 `77%`。
+- 人话：这些字段能比较好地看出“大盘环境是不是顺风”，不是噪音字段。
+- 但这些字段只证明“市场顺风概率更高”，不能证明“此时多买一批股票一定比继续持有原组合更赚钱”。
+
+V3.1 50 周隔离网格结果：
+
+- 报告路径：`runtime_data/tmp/trading_policy_market_fact_attack_quality_v31_design_grid_50w.json`。
+- 候选 `v31_first3_add1pp_deploy055`：
+  - 平均收益差 `-0.4296pp`，胜/负/平 `13/25/12`，平均换手增加约 `5146.93`。
+- 候选 `v31_first5_add1pp_deploy055`：
+  - 平均收益差 `-0.2872pp`，胜/负/平 `17/23/10`，平均回撤差 `-0.0878pp`。
+- 候选 `v31_first5_add05pp_deploy052`：
+  - 平均收益差 `-0.1057pp`，胜/负/平 `9/15/26`，平均回撤差 `+0.0866pp`。
+  - 这是本轮最接近可接受的候选，但收益仍为负，且仍增加换手约 `4863.17`。
+- 候选 `v31_first5_near_high_add1pp`：
+  - 平均收益差 `-0.3316pp`，胜/负/平 `6/14/30`，平均换手增加约 `4323.74`。
+
+根因判断：
+
+- 失败的不是高置信市场事实，而是“行为使用方式”。
+- 市场事实擅长回答：大盘顺风、缩量、波动、回撤和趋势状态。
+- 这批事实不擅长单独回答：今天新增买入的股票是否会跑赢当前持仓、是否会稀释已有强势持仓收益、是否值得提高当日买入预算。
+- V3 / V3.1 直接把市场顺风转换成“额外买入预算”，容易产生两个负面后果：
+  - 在已有持仓很强时，新买入会稀释原组合收益；
+  - 在连续顺风期里反复加速，容易把买入动作推到趋势中后段，产生追高。
+- 人话：大盘好不等于“今天应该多买”；更可能意味着“好股票可以多拿一会儿，普通新票不能随便追”。
+
+V3.1 最终结论：
+
+- 不建议正式接线任何 V3.1 买入加速候选。
+- 不建议继续用 `attack_support_v3` 直接提高 `max_daily_turnover_buy` 或 `deployment_fraction`。
+- 当前最优参数也只能作为反例留档：
+  - 若未来必须做极小 shadow 复验，只能从 `max_streak <= 5`、单日买入预算最多 `+0.5pp`、`deployment_fraction <= 0.52` 起步；
+  - 但该组合已经在 50 周结果中平均收益为负，默认不得正式接线。
+- 保留 `market_fact_attack_quality_shadow_v3` 只读诊断字段，用于说明市场事实方向和后续研究，不得影响正式订单、仓位、RL、selector 或 PositionSizing。
+
+输入字段调整建议：
+
+- 继续保留：
+  - `bucket_4_state`：四档市场事实状态；
+  - `ret_10d / ret_20d / ret_60d`：短中期趋势；
+  - `drawdown_20d`：是否接近近期高位或仍在回撤；
+  - `volatility_20d`：波动是否异常；
+  - `amount_percentile_20d / amount_percentile_60d`：成交额是否支持行情。
+- 不建议新增：
+  - 低置信 MarketEnv `risk_level / trend_direction / volatility_state / probability_distribution / confidence`；
+  - 不可回放的主观标签；
+  - 与仓位、买入预算、止盈节奏无直接关系的宽泛宏观字段。
+- 若后续要继续增强 TradingPolicy，应新增或复用更贴近交易动作的高置信内部事实：
+  - `best_policy_entry_score`：当日最高买入质量；
+  - `qualified_buy_signal_count`：高质量买入数量；
+  - `current_gross_exposure / cash_ratio`：当前仓位和现金；
+  - `take_profit_applied_symbols` 与持仓浮盈分布：判断是否应延迟止盈，而不是盲目加买。
+
+后续更合理的方向：
+
+- 推荐方向：从“买入加速”改成“持仓续航 / 止盈节奏 shadow”。
+- 原因：
+  - 本地市场事实证明顺风环境有价值；
+  - 回测证明把顺风环境直接变成额外买入预算不赚钱；
+  - 更合理的用法是：市场顺风且成交额确认时，先评估是否少卖一点强势持仓，而不是多追一批新买入。
+- 最小候选：
+  - 只在 `bucket_4_state in {strong, normal}`、`ret20` 约 `4%~12%`、`amount_best >= 0.90`、`drawdown_20d > -1%`、`volatility_20d <= 0.014` 时启用 shadow；
+  - 只观察“把第一档止盈卖出比例从 `1/3` 降到 `1/4` 或延后一档阈值”的影响；
+  - 不改变止损，不增加买入预算，不提高总仓位上限。
+- 停止条件：
+  - 如果持仓续航 shadow 在 50 周窗口不能同时做到平均收益不下降、最大回撤不恶化、换手不异常上升，则 TradingPolicy 市场事实行为增强停止，只保留诊断。
 
 ### 15.3 当前明确不做的接线
 

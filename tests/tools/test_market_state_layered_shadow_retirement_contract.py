@@ -14,7 +14,7 @@ def test_market_state_layered_shadow_retirement_contract_is_documented() -> None
         [
             Path("README.md").read_text(encoding="utf-8"),
             Path("docs/architecture/PROJECT_CONTRACTS.md").read_text(encoding="utf-8"),
-            Path("fix-menv-2.md").read_text(encoding="utf-8"),
+            Path("docs/archive/fix-menv-2-archive.md").read_text(encoding="utf-8"),
         ]
     )
 

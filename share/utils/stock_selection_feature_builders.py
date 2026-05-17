@@ -4,7 +4,7 @@
 文件职责：
 - 中性命名正式实现入口：为“截面选股（含 LGBMRanker）”提供当前正式特征构建函数；
 - 当前正式特征集版本由 `share/contracts/model_version_contracts.py` 中
-  `STOCK_SELECTION_LGBM_FEATURE_SET_VERSION=stock_selection_features_v6_sector_top3` 定义；
+  `STOCK_SELECTION_LGBM_FEATURE_SET_VERSION=stock_selection_features_v11_1_energy_profile_trader_specific` 定义；
 - 只基于已有 SSOT 行情字段（OHLCV），不引入外部数据源，不做假数据兜底；
 - 缺关键字段/数据不足则返回 None（由上游丢弃或降级）。
 """
@@ -23,6 +23,24 @@ from share.utils.stock_selection_supervised_features import normalise_ohlcv_df
 STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
 STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE = "stock_selection_features_v8_large_order_flow_candidate"
 STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE = "stock_selection_features_v9_structure_intent_candidate"
+STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE = (
+    "stock_selection_features_v10_1_market_heat_plus_structure_candidate"
+)
+STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE = (
+    "stock_selection_features_v10_2a_market_heat_candidate"
+)
+STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE = (
+    "stock_selection_features_v10_2b_structure_candidate"
+)
+STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT = (
+    "stock_selection_features_v11_structure_stable_heat"
+)
+STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE = (
+    "stock_selection_features_v11_1_energy_profile_candidate"
+)
+STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC = (
+    "stock_selection_features_v11_1_energy_profile_trader_specific"
+)
 SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_persistence_3d",
     "sector_heat_persistence_7d",
@@ -43,6 +61,27 @@ LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
 STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "structure_pullback_quality",
     "structure_distribution_risk_score",
+)
+MARKET_HEAT_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    "relative_strength_20d",
+    "volume_ratio_10d",
+)
+MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    "relative_strength_20d",
+    "volume_ratio_10d",
+    "structure_pullback_quality",
+    "structure_distribution_risk_score",
+)
+ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    "amount_ratio_10v10",
+    "volume_ratio_10v10",
+    "energy_confirm_uptrend",
+    "energy_stall_risk",
+    "quiet_pullback_quality",
+)
+MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    *MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES,
+    *ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
 )
 
 
@@ -546,7 +585,6 @@ def build_stock_selection_features_v7_sector_resonance_candidate(
     industry_net_amount_per_company: float | None = None,
     concept_net_amount: float | None = None,
     concept_flow_balance_ratio: float | None = None,
-    sector_heat_level_code: float | None = None,
     sector_heat_strength: float | None = None,
     sector_heat_persistence: float | None = None,
     sector_breadth_ratio: float | None = None,
@@ -578,7 +616,6 @@ def build_stock_selection_features_v7_sector_resonance_candidate(
         industry_net_amount_per_company=industry_net_amount_per_company,
         concept_net_amount=concept_net_amount,
         concept_flow_balance_ratio=concept_flow_balance_ratio,
-        sector_heat_level_code=sector_heat_level_code,
         sector_heat_strength=sector_heat_strength,
         sector_heat_persistence=sector_heat_persistence,
         sector_breadth_ratio=sector_breadth_ratio,
@@ -588,6 +625,7 @@ def build_stock_selection_features_v7_sector_resonance_candidate(
     )
     if feats is None:
         return None
+    feats.pop("sector_heat_level_code", None)
     row = dict(sector_resonance_row or {})
     for key in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES:
         feats[key] = _safe_float(row.get(key))
@@ -697,6 +735,32 @@ def _resolve_structure_intent_features(structure_intent_row: dict[str, Any] | No
     }
 
 
+def _resolve_market_heat_plus_structure_candidate_features(
+    *,
+    stock_behavior_row: dict[str, Any] | None,
+    market_env_row: dict[str, Any] | None,
+    structure_intent_row: dict[str, Any] | None,
+) -> dict[str, float]:
+    sbr = dict(stock_behavior_row or {})
+    out = {
+        "relative_strength_20d": _safe_float(sbr.get("relative_strength_20d")),
+        "volume_ratio_10d": _safe_float(sbr.get("volume_ratio_10d")),
+    }
+    out.update(_resolve_structure_intent_features(structure_intent_row))
+    return out
+
+
+def _resolve_energy_profile_candidate_features(stock_behavior_row: dict[str, Any] | None) -> dict[str, float]:
+    sbr = dict(stock_behavior_row or {})
+    return {
+        "amount_ratio_10v10": _safe_float(sbr.get("amount_ratio_10v10")),
+        "volume_ratio_10v10": _safe_float(sbr.get("volume_ratio_10v10")),
+        "energy_confirm_uptrend": _safe_float(sbr.get("energy_confirm_uptrend")),
+        "energy_stall_risk": _safe_float(sbr.get("energy_stall_risk")),
+        "quiet_pullback_quality": _safe_float(sbr.get("quiet_pullback_quality")),
+    }
+
+
 def build_stock_selection_features_v9_structure_intent_candidate(
     *,
     ohlcv_df: pd.DataFrame,
@@ -759,10 +823,162 @@ def build_stock_selection_features_v9_structure_intent_candidate(
     return feats
 
 
+def build_stock_selection_features_v10_1_market_heat_plus_structure_candidate(
+    *,
+    ohlcv_df: pd.DataFrame,
+    as_of_date: str,
+    fundamental_row: dict[str, Any] | None = None,
+    industry_code: int | float | None = None,
+    margin_balance: float | None = None,
+    circ_mv: float | None = None,
+    margin_buy_hist: list[float] | None = None,
+    sector_code: int | float | None = None,
+    sector_pct_change: float | None = None,
+    sector_turnover_rate: float | None = None,
+    sector_count: int | float | None = None,
+    fina_indicator_row: dict[str, Any] | None = None,
+    industry_net_amount: float | None = None,
+    industry_flow_balance_ratio: float | None = None,
+    industry_net_amount_per_company: float | None = None,
+    concept_net_amount: float | None = None,
+    concept_flow_balance_ratio: float | None = None,
+    sector_heat_level_code: float | None = None,
+    sector_heat_strength: float | None = None,
+    sector_heat_persistence: float | None = None,
+    sector_breadth_ratio: float | None = None,
+    sector_concentration_hhi: float | None = None,
+    structure_intent_row: dict[str, Any] | None = None,
+    market_env_row: dict[str, Any] | None = None,
+    stock_behavior_row: dict[str, Any] | None = None,
+) -> dict[str, float] | None:
+    """v10 candidate = v6 formal base + market heat/location facts + structure candidate scores."""
+
+    feats = build_stock_selection_features_v6(
+        ohlcv_df=ohlcv_df,
+        as_of_date=as_of_date,
+        fundamental_row=fundamental_row,
+        industry_code=industry_code,
+        margin_balance=margin_balance,
+        circ_mv=circ_mv,
+        margin_buy_hist=margin_buy_hist,
+        sector_code=sector_code,
+        sector_pct_change=sector_pct_change,
+        sector_turnover_rate=sector_turnover_rate,
+        sector_count=sector_count,
+        fina_indicator_row=fina_indicator_row,
+        industry_net_amount=industry_net_amount,
+        industry_flow_balance_ratio=industry_flow_balance_ratio,
+        industry_net_amount_per_company=industry_net_amount_per_company,
+        concept_net_amount=concept_net_amount,
+        concept_flow_balance_ratio=concept_flow_balance_ratio,
+        sector_heat_level_code=sector_heat_level_code,
+        sector_heat_strength=sector_heat_strength,
+        sector_heat_persistence=sector_heat_persistence,
+        sector_breadth_ratio=sector_breadth_ratio,
+        sector_concentration_hhi=sector_concentration_hhi,
+        market_env_row=market_env_row,
+        stock_behavior_row=stock_behavior_row,
+    )
+    if feats is None:
+        return None
+    feats.update(
+        _resolve_market_heat_plus_structure_candidate_features(
+            stock_behavior_row=stock_behavior_row,
+            market_env_row=market_env_row,
+            structure_intent_row=structure_intent_row,
+        )
+    )
+    return feats
+
+
+def build_stock_selection_features_v11_1_energy_profile_candidate(
+    *,
+    ohlcv_df: pd.DataFrame,
+    as_of_date: str,
+    fundamental_row: dict[str, Any] | None = None,
+    industry_code: int | float | None = None,
+    margin_balance: float | None = None,
+    circ_mv: float | None = None,
+    margin_buy_hist: list[float] | None = None,
+    sector_code: int | float | None = None,
+    sector_pct_change: float | None = None,
+    sector_turnover_rate: float | None = None,
+    sector_count: int | float | None = None,
+    fina_indicator_row: dict[str, Any] | None = None,
+    industry_net_amount: float | None = None,
+    industry_flow_balance_ratio: float | None = None,
+    industry_net_amount_per_company: float | None = None,
+    concept_net_amount: float | None = None,
+    concept_flow_balance_ratio: float | None = None,
+    sector_heat_level_code: float | None = None,
+    sector_heat_strength: float | None = None,
+    sector_heat_persistence: float | None = None,
+    sector_breadth_ratio: float | None = None,
+    sector_concentration_hhi: float | None = None,
+    structure_intent_row: dict[str, Any] | None = None,
+    market_env_row: dict[str, Any] | None = None,
+    stock_behavior_row: dict[str, Any] | None = None,
+) -> dict[str, float] | None:
+    """v11.1 candidate = current v11 feature surface + stock_behavior energy profile candidates."""
+
+    feats = build_stock_selection_features_v10_1_market_heat_plus_structure_candidate(
+        ohlcv_df=ohlcv_df,
+        as_of_date=as_of_date,
+        fundamental_row=fundamental_row,
+        industry_code=industry_code,
+        margin_balance=margin_balance,
+        circ_mv=circ_mv,
+        margin_buy_hist=margin_buy_hist,
+        sector_code=sector_code,
+        sector_pct_change=sector_pct_change,
+        sector_turnover_rate=sector_turnover_rate,
+        sector_count=sector_count,
+        fina_indicator_row=fina_indicator_row,
+        industry_net_amount=industry_net_amount,
+        industry_flow_balance_ratio=industry_flow_balance_ratio,
+        industry_net_amount_per_company=industry_net_amount_per_company,
+        concept_net_amount=concept_net_amount,
+        concept_flow_balance_ratio=concept_flow_balance_ratio,
+        sector_heat_level_code=sector_heat_level_code,
+        sector_heat_strength=sector_heat_strength,
+        sector_heat_persistence=sector_heat_persistence,
+        sector_breadth_ratio=sector_breadth_ratio,
+        sector_concentration_hhi=sector_concentration_hhi,
+        structure_intent_row=structure_intent_row,
+        market_env_row=market_env_row,
+        stock_behavior_row=stock_behavior_row,
+    )
+    if feats is None:
+        return None
+    feats.update(_resolve_energy_profile_candidate_features(stock_behavior_row))
+    return feats
+
+
+def build_stock_selection_features_v11_1_energy_profile_trader_specific(
+    **kwargs: Any,
+) -> dict[str, float] | None:
+    """v11.1 formal surface; per-trader enable/disable is handled by feature scope."""
+
+    return build_stock_selection_features_v11_1_energy_profile_candidate(**kwargs)
+
+
 __all__ = [
+    "ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES",
     "LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES",
+    "MARKET_HEAT_CANDIDATE_FEATURE_NAMES",
+    "MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES",
+    "MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES",
     "SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES",
+    "STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE",
+    "STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE",
+    "STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE",
+    "STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT",
+    "STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE",
+    "STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC",
     "STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES",
     "build_stock_selection_features_v6",
+    "build_stock_selection_features_v10_1_market_heat_plus_structure_candidate",
+    "build_stock_selection_features_v11_1_energy_profile_candidate",
+    "build_stock_selection_features_v11_1_energy_profile_trader_specific",
     "build_stock_selection_features_v9_structure_intent_candidate",
 ]

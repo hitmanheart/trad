@@ -992,10 +992,34 @@ def _persist_stock_selection_snapshots(
     by_trader_v2 = _normalize_by_trader_v2(by_trader)
     shadow_by_trader_v2 = _normalize_by_trader_v2(shadow_by_trader)
     report = selector.get_performance_report()
+    selector_config_meta = (
+        task.metadata.get("stock_selector_config")
+        if isinstance(task.metadata.get("stock_selector_config"), dict)
+        else {}
+    )
+    feature_scope_by_trader = (
+        dict(selector_config_meta.get("feature_scope_by_trader") or {})
+        if isinstance(selector_config_meta.get("feature_scope_by_trader"), dict)
+        else {}
+    )
+    feature_set_version = str(selector_config_meta.get("feature_set_version") or "")
+    if feature_set_version or feature_scope_by_trader:
+        for trader_type, payload in list(by_trader_v2.items()):
+            if not isinstance(payload, dict):
+                continue
+            payload.setdefault("stock_selector_version_id", selector_version_id)
+            if feature_set_version:
+                payload.setdefault("feature_set_version", feature_set_version)
+            scope_id = str(feature_scope_by_trader.get(str(trader_type)) or "").strip()
+            if scope_id:
+                payload.setdefault("feature_scope_id", scope_id)
+                payload.setdefault("feature_scope_signature", scope_id)
     status_snapshot = {
         "as_of_date": as_of_date,
         "env_tag": task.metadata.get("stock_selector_env_tag") or "global",
         "selector_version_id": selector_version_id,
+        "feature_set_version": feature_set_version,
+        "feature_scope_by_trader": dict(feature_scope_by_trader),
         "performance_stats": report.get("performance_stats", {}),
     }
 
@@ -1008,6 +1032,10 @@ def _persist_stock_selection_snapshots(
         "universe_source": universe_source,
         "candidate_generation_version_id": candidate_generation_version_id,
         "stock_selector_version_id": selector_version_id,
+        "feature_set_version": feature_set_version,
+        "feature_scope_by_trader": dict(feature_scope_by_trader),
+        "stock_selector_manifest_path": str(selector_config_meta.get("manifest_path") or ""),
+        "stock_selector_registry_env_tag": str(task.metadata.get("stock_selector_env_tag") or "global"),
         # Facts-only: candidate universe used to load market snapshot (for ranker training / replay).
         "candidate_universe": task.metadata.get("stock_selection_candidate_universe"),
         "candidate_universe_tradable": task.metadata.get("stock_selection_candidate_universe_tradable"),
@@ -1085,6 +1113,26 @@ def _persist_stock_selection_snapshots(
             )
             structure_summary = build_structure_intent_refresh_summary(structure_report)
             structure_summary["trigger_reason"] = "canonical_stock_selection_snapshot_persisted"
+            fullscope_report = generate_structure_intent_phase1a_probe_report(
+                snapshot_root=runtime_dir / "stock_selection_history",
+                output_root=runtime_dir / "tmp" / "structure_intent_fullscope",
+                latest_n=12,
+                horizons=[5, 10],
+                mode="phase1b_scores",
+                symbol_scope="stock_daily_symbols",
+                write=True,
+                producer_task_type="stock_selection",
+                producer_trace_id=str(trace_id or ""),
+            )
+            fullscope_summary = build_structure_intent_refresh_summary(fullscope_report)
+            fullscope_artifacts = fullscope_report.get("artifacts") if isinstance(fullscope_report.get("artifacts"), dict) else {}
+            structure_summary["fullscope"] = {
+                **fullscope_summary,
+                "trigger_reason": "canonical_stock_selection_snapshot_persisted",
+                "symbol_scope": "stock_daily_symbols",
+                "report_last": str(fullscope_artifacts.get("report_last") or ""),
+                "manifest_last": str(fullscope_artifacts.get("manifest_last") or ""),
+            }
             task.metadata["structure_intent_refresh"] = structure_summary
         except Exception as exc:  # pragma: no cover - defensive
             task.metadata["structure_intent_refresh"] = {
@@ -1186,16 +1234,37 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         # 如配置版本注册表中存在“当前生产版本”，在基础配置上叠加该版本配置。
         try:
             from zservices.trading.stock_selector_config_registry import (
+                get_stock_selector_config_registry,
                 load_effective_stock_selector_config,
             )
 
+            env_tag = task.metadata.get("stock_selector_env_tag")
             selector_cfg, selector_version_id = load_effective_stock_selector_config(
                 selector_cfg,
-                env_tag=task.metadata.get("stock_selector_env_tag"),
+                env_tag=env_tag,
             )
             if selector_version_id:
+                current_entry = (
+                    get_stock_selector_config_registry(bootstrap=True).get_current(str(env_tag or "global"))
+                    or {}
+                )
+                current_metadata = (
+                    current_entry.get("metadata")
+                    if isinstance(current_entry.get("metadata"), dict)
+                    else {}
+                )
                 task.metadata.setdefault("stock_selector_config", {})
                 task.metadata["stock_selector_config"]["version_id"] = selector_version_id
+                task.metadata["stock_selector_config"]["feature_set_version"] = str(
+                    current_metadata.get("feature_set_version") or ""
+                )
+                if isinstance(current_metadata.get("feature_scope_by_trader"), dict):
+                    task.metadata["stock_selector_config"]["feature_scope_by_trader"] = dict(
+                        current_metadata.get("feature_scope_by_trader") or {}
+                    )
+                task.metadata["stock_selector_config"]["manifest_path"] = str(
+                    current_metadata.get("manifest_path") or ""
+                )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "[%s] 加载 StockSelector 配置版本失败，将继续使用基础配置: %s",

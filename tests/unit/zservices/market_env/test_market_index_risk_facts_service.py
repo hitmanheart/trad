@@ -11,12 +11,20 @@ from pathlib import Path
 from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 
 
-def _write_index_csv(root: Path, symbol: str, closes: list[float], *, start: date = date(2026, 1, 1)) -> None:
+def _write_index_csv(
+    root: Path,
+    symbol: str,
+    closes: list[float],
+    *,
+    start: date = date(2026, 1, 1),
+    amounts: list[float] | None = None,
+) -> None:
     root.mkdir(parents=True, exist_ok=True)
     lines = ["symbol,date,close,open,high,low,pre_close,change,pct_chg,volume,amount"]
     for idx, close in enumerate(closes):
         day = start + timedelta(days=idx)
-        lines.append(f"{symbol},{day.isoformat()},{close},{close},{close},{close},{close},0,0,1,1")
+        amount = amounts[idx] if amounts is not None else 1.0
+        lines.append(f"{symbol},{day.isoformat()},{close},{close},{close},{close},{close},0,0,1,{amount}")
     (root / f"{symbol}_daily.csv").write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -105,3 +113,27 @@ def test_build_market_index_risk_facts_degrades_without_required_indices(tmp_pat
     assert out["multi_index_read"]["bucket_4_state"] == "unknown"
     assert out["index_facts"]["000300.SH"]["status"] == "degraded"
     assert out["risk_floor_read"]["bucket"] == "normal"
+
+
+def test_build_market_index_risk_facts_adds_drawdown_volatility_and_amount_shadow_fields(tmp_path: Path) -> None:
+    root = tmp_path / "index" / "daily"
+    closes = [2000.0 + idx * 9.0 + (3.0 if idx % 2 == 0 else -3.0) for idx in range(90)]
+    amounts = [1000.0 + idx * 10.0 for idx in range(90)]
+    for symbol in ("399006.SZ", "000300.SH", "000001.SH"):
+        _write_index_csv(root, symbol, closes, amounts=amounts)
+
+    out = build_market_index_risk_facts(as_of_date="2026-04-15", index_daily_dir=root)
+
+    facts = out["index_facts"]["399006.SZ"]
+    assert facts["drawdowns"]["drawdown_20d"] is not None
+    assert facts["drawdowns"]["drawdown_60d"] is not None
+    assert facts["volatility"]["volatility_20d"] is not None
+    assert facts["volatility"]["volatility_60d"] is not None
+    assert facts["amount"]["latest_amount"] == amounts[-1]
+    assert facts["amount"]["amount_percentile_20d"] == 1.0
+    assert facts["amount"]["amount_percentile_60d"] == 1.0
+    assert out["multi_index_read"]["avg_drawdowns"]["drawdown_20d"] is not None
+    assert out["multi_index_read"]["avg_volatility"]["volatility_20d"] is not None
+    assert out["multi_index_read"]["avg_amount_percentiles"]["amount_percentile_20d"] == 1.0
+    assert "amount.amount_percentile_60d" in out["shadow_fact_fields"]
+    assert out["multi_index_read"]["bucket_4_state"] in {"strong", "normal"}

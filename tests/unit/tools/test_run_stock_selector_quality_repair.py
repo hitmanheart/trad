@@ -1930,6 +1930,74 @@ def test_build_report_adopt_readiness_returns_missing_baseline_pair_when_baselin
     assert out["reasons"] == ["missing_baseline_shared_record"]
 
 
+def test_build_report_adopt_readiness_treats_shared_feature_delta_as_all_traders(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    baseline_path = runtime_dir / "stock_selection_quality_history" / "baseline.json"
+    candidate_quality = {
+        "by_trader": {
+            "stable": {"topk_quality_by_horizon": {"20d": {"avg_return": 0.04}, "60d": {"avg_return": 0.05}}},
+            "trend": {"topk_quality_by_horizon": {"20d": {"avg_return": 0.05}, "60d": {"avg_return": 0.06}}},
+        }
+    }
+    _write_json(
+        baseline_path,
+        {
+            "by_trader": {
+                "stable": {"topk_quality_by_horizon": {"20d": {"avg_return": 0.01}, "60d": {"avg_return": 0.02}}},
+                "trend": {"topk_quality_by_horizon": {"20d": {"avg_return": 0.02}, "60d": {"avg_return": 0.03}}},
+            }
+        },
+    )
+
+    out = repair_tool._build_report_adopt_readiness(
+        factor_matrix_payload={
+            "experiment_records": [
+                {
+                    "run_id": "baseline",
+                    "paired_control_run_id": "pair_shared_feature",
+                    "paired_control_role": "baseline_shared",
+                    "manifest_path": (runtime_dir / "manifest.json").as_posix(),
+                    "stock_selection_quality_history_path": baseline_path.as_posix(),
+                    "final_score_layer": {
+                        "by_trader": [
+                            {"trader_type": "stable", "weighted_total_score": 0.01},
+                            {"trader_type": "trend", "weighted_total_score": 0.02},
+                        ]
+                    },
+                }
+            ]
+        },
+        effective_quality_payload=candidate_quality,
+        acceptance_summary={
+            "final_score_layer": {
+                "by_trader": [
+                    {"trader_type": "stable", "weighted_total_score": 0.04},
+                    {"trader_type": "trend", "weighted_total_score": 0.05},
+                ]
+            }
+        },
+        retrain_result={
+            "success": True,
+            "paired_control_run_id": "pair_shared_feature",
+            "paired_control_role": "shared_feature_set_delta",
+        },
+        paired_control_plan={
+            "paired_control_run_id": "pair_shared_feature",
+            "paired_control_role": "shared_feature_set_delta",
+            "effective_scope_ids_by_trader": {
+                "stable": "stock_selection_lgbm_shared_scope_v1",
+                "trend": "stock_selection_lgbm_shared_scope_v1",
+            },
+        },
+    )
+
+    assert out["status"] == "manual_adopt_candidate"
+    assert out["target_traders"] == ["stable", "trend"]
+    assert [row["trader_type"] for row in out["by_trader"]] == ["stable", "trend"]
+
+
 def test_build_selector_quality_repair_report_inputs_groups_path_and_retrain_fields(tmp_path: Path) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
@@ -2992,6 +3060,71 @@ def test_feature_set_experiment_preset_resolves_v9_structure_intent_candidate() 
     assert out["experiment_kind"] == "candidate_feature_set"
     assert out["paired_control_role"] == "shared_feature_set_delta"
     assert out["feature_set_version"] == "stock_selection_features_v9_structure_intent_candidate"
+    assert out["candidate_only"] is True
+
+
+def test_feature_set_experiment_preset_resolves_v10_1_market_heat_plus_structure_candidate() -> None:
+    from tools.stock_selector_quality_repair_presets import _resolve_feature_set_experiment
+
+    out = _resolve_feature_set_experiment(
+        experiment_code="v10_1_market_heat_plus_structure_candidate",
+    )
+
+    assert out["experiment_kind"] == "candidate_feature_set"
+    assert out["paired_control_role"] == "shared_feature_set_delta"
+    assert out["feature_set_version"] == "stock_selection_features_v10_1_market_heat_plus_structure_candidate"
+    assert out["candidate_only"] is True
+
+
+def test_feature_set_experiment_preset_resolves_v10_2a_market_heat_candidate() -> None:
+    from tools.stock_selector_quality_repair_presets import _resolve_feature_set_experiment
+
+    out = _resolve_feature_set_experiment(
+        experiment_code="v10_2a_market_heat_candidate",
+    )
+
+    assert out["experiment_kind"] == "candidate_feature_set"
+    assert out["paired_control_role"] == "shared_feature_set_delta"
+    assert out["feature_set_version"] == "stock_selection_features_v10_2a_market_heat_candidate"
+    assert out["candidate_only"] is True
+
+
+def test_feature_set_experiment_preset_resolves_v10_2b_structure_candidate() -> None:
+    from tools.stock_selector_quality_repair_presets import _resolve_feature_set_experiment
+
+    out = _resolve_feature_set_experiment(
+        experiment_code="v10_2b_structure_candidate",
+    )
+
+    assert out["experiment_kind"] == "candidate_feature_set"
+    assert out["paired_control_role"] == "shared_feature_set_delta"
+    assert out["feature_set_version"] == "stock_selection_features_v10_2b_structure_candidate"
+    assert out["candidate_only"] is True
+
+
+def test_feature_set_experiment_preset_resolves_v11_structure_stable_heat_formal() -> None:
+    from tools.stock_selector_quality_repair_presets import _resolve_feature_set_experiment
+
+    out = _resolve_feature_set_experiment(
+        experiment_code="v11_structure_stable_heat_formal",
+    )
+
+    assert out["experiment_kind"] == "candidate_feature_set"
+    assert out["paired_control_role"] == "shared_feature_set_delta"
+    assert out["feature_set_version"] == "stock_selection_features_v11_structure_stable_heat"
+    assert out["candidate_only"] is True
+
+
+def test_feature_set_experiment_preset_resolves_v11_1_energy_profile_trader_specific_formal() -> None:
+    from tools.stock_selector_quality_repair_presets import _resolve_feature_set_experiment
+
+    out = _resolve_feature_set_experiment(
+        experiment_code="v11_1_energy_profile_trader_specific_formal",
+    )
+
+    assert out["experiment_kind"] == "candidate_feature_set"
+    assert out["paired_control_role"] == "shared_feature_set_delta"
+    assert out["feature_set_version"] == "stock_selection_features_v11_1_energy_profile_trader_specific"
     assert out["candidate_only"] is True
 
 

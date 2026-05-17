@@ -1355,6 +1355,22 @@ def test_train_lgbm_runtime_repair_soft_drop_can_continue_experiment(tmp_path, m
         "limit_up_like_freq_60d",
         "crash_tail_ratio_20d",
     ]
+    expected_alerts = [
+        {
+            "alert_code": "repair_soft_drop_applied",
+            "severity": "warning",
+            "trader_type": "stable",
+            "reason": "new_features_insufficient_coverage",
+            "soft_dropped_features": [
+                "amplitude_mean_20d",
+                "limit_up_like_freq_60d",
+                "crash_tail_ratio_20d",
+            ],
+            "action_required": "review_missing_feature_coverage_before_adopt_or_rerun",
+        }
+    ]
+    assert manifest["data_quality_alerts"] == expected_alerts
+    assert res["data_quality_alerts"] == expected_alerts
 
 
 def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, monkeypatch) -> None:
@@ -1491,6 +1507,137 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
     assert "20d/60d top10 avg_return" in manifest["feature_scope_details_by_trader"]["stable"]["expected_money_improvement"]
     assert "不敢参与" in manifest["feature_scope_details_by_trader"]["stable"]["risk_guardrail"]
     assert manifest["feature_scope_details_by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
+
+
+def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(tmp_path, monkeypatch) -> None:
+    import zservices.data.stock_behavior_runtime as stock_behavior_runtime
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    monkeypatch.setattr(
+        runtime_mod,
+        "get_default_lgbm_ranker_label_spec",
+        lambda **kwargs: {
+            "label_version": f"label_v7_{kwargs.get('trader_type')}",
+            "label_family": "quality_guard_v2",
+            "label_epsilon": 0.005,
+            "tail_risk_threshold": 0.08,
+            "industry_neutral_label": True,
+        },
+    )
+    monkeypatch.setattr(
+        stock_behavior_runtime,
+        "ensure_stock_behavior_range_ready",
+        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
+    )
+    monkeypatch.setattr(
+        dataset_service,
+        "evaluate_new_feature_coverage_gate",
+        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
+    )
+    build_calls: list[dict[str, object]] = []
+
+    def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
+        requests = list(kwargs["requests"])
+        feature_cols = list(requests[0].cfg.feature_cols)
+        trader_names = [str(req.trader_type) for req in requests]
+        build_calls.append({"traders": trader_names, "feature_cols": feature_cols})
+
+        def _group() -> np.ndarray:
+            arr = np.zeros((2, len(feature_cols)), dtype=float)
+            _set_market_probability_state(arr, feature_cols, env=1.0, conf=1.0, risk=1.0, trend=1.0)
+            return arr
+
+        shared_parts: dict[str, object] = {}
+        shared_stats: dict[str, object] = {}
+        for req in requests:
+            trader_type = str(req.trader_type)
+            shared_parts[trader_type] = {
+                "parts_X": {"train": [_group(), _group()], "val": [_group()], "test": [_group()]},
+                "parts_y": {
+                    "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
+                    "val": [np.asarray([4, 1], dtype=int)],
+                    "test": [np.asarray([4, 1], dtype=int)],
+                },
+                "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+                "group_as_of_dates": {
+                    "train": ["2026-02-03", "2025-02-03"],
+                    "val": ["2026-03-03"],
+                    "test": ["2026-03-10"],
+                },
+                "future_return_parts": {
+                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": [], "60d": []},
+                    "val": {"5d": [np.asarray([0.10, 0.02])], "10d": [], "20d": [], "60d": []},
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": []},
+                },
+            }
+            shared_stats[trader_type] = {
+                "success": True,
+                "industry_code_map": {},
+                "config": {},
+                "future_return_diagnostics": {
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
+                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                },
+            }
+        return shared_parts, shared_stats
+
+    monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
+
+    res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_formal_v11_default_scopes",
+        trader_types=["stable", "trend"],
+    )
+
+    assert res["success"] is True
+    stable_call = next(call for call in build_calls if call["traders"] == ["stable"])
+    trend_call = next(call for call in build_calls if call["traders"] == ["trend"])
+    for name in ("structure_pullback_quality", "structure_distribution_risk_score"):
+        assert name in stable_call["feature_cols"]
+        assert name in trend_call["feature_cols"]
+    for name in ("relative_strength_20d", "volume_ratio_10d"):
+        assert name in stable_call["feature_cols"]
+        assert name not in trend_call["feature_cols"]
+    for name in (
+        "amount_ratio_10v10",
+        "volume_ratio_10v10",
+        "energy_confirm_uptrend",
+        "energy_stall_risk",
+        "quiet_pullback_quality",
+    ):
+        assert name not in stable_call["feature_cols"]
+        assert name in trend_call["feature_cols"]
+    assert res["feature_set_version"] == "stock_selection_features_v11_1_energy_profile_trader_specific"
+    assert res["feature_scope_by_trader"]["stable"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
+    assert res["feature_scope_by_trader"]["trend"] == "trend_v11_1_structure_plus_energy_v1"
+    manifest = json.loads(Path(str(res["manifest_path"])).read_text(encoding="utf-8"))
+    assert manifest["feature_scope_details_by_trader"]["stable"]["excluded_features"] == [
+        "amount_ratio_10v10",
+        "volume_ratio_10v10",
+        "energy_confirm_uptrend",
+        "energy_stall_risk",
+        "quiet_pullback_quality",
+    ]
+    assert manifest["feature_scope_details_by_trader"]["trend"]["excluded_features"] == [
+        "relative_strength_20d",
+        "volume_ratio_10d",
+    ]
 
 
 def test_train_lgbm_runtime_supports_explicit_v7_sector_resonance_candidate_feature_set(tmp_path, monkeypatch) -> None:
@@ -1641,6 +1788,104 @@ def test_lgbm_ranker_feature_contract_supports_v9_structure_intent_candidate() -
     assert "structure_distribution_risk_score" in contract["feature_cols"]
     assert "sector_heat_resonance_score" not in contract["feature_cols"]
     assert "large_order_buy_ratio" not in contract["feature_cols"]
+
+
+def test_lgbm_ranker_feature_contract_supports_v10_1_market_heat_plus_structure_candidate() -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    contract = runtime_mod._resolve_lgbm_ranker_feature_contract(
+        requested_feature_set_version="stock_selection_features_v10_1_market_heat_plus_structure_candidate",
+    )
+
+    assert contract["feature_set_version"] == "stock_selection_features_v10_1_market_heat_plus_structure_candidate"
+    assert contract["feature_contract_source"] == "candidate_v10_1_market_heat_plus_structure_preset"
+    assert "relative_strength_20d" in contract["feature_cols"]
+    assert "volume_ratio_10d" in contract["feature_cols"]
+    assert "structure_pullback_quality" in contract["feature_cols"]
+    assert "structure_distribution_risk_score" in contract["feature_cols"]
+
+
+def test_lgbm_ranker_feature_contract_supports_v10_2a_market_heat_candidate() -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    contract = runtime_mod._resolve_lgbm_ranker_feature_contract(
+        requested_feature_set_version="stock_selection_features_v10_2a_market_heat_candidate",
+    )
+
+    assert contract["feature_set_version"] == "stock_selection_features_v10_2a_market_heat_candidate"
+    assert contract["feature_contract_source"] == "candidate_v10_2a_market_heat_preset"
+    assert "relative_strength_20d" in contract["feature_cols"]
+    assert "volume_ratio_10d" in contract["feature_cols"]
+    assert "structure_pullback_quality" not in contract["feature_cols"]
+    assert "structure_distribution_risk_score" not in contract["feature_cols"]
+
+
+def test_lgbm_ranker_feature_contract_supports_v10_2b_structure_candidate() -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    contract = runtime_mod._resolve_lgbm_ranker_feature_contract(
+        requested_feature_set_version="stock_selection_features_v10_2b_structure_candidate",
+    )
+
+    assert contract["feature_set_version"] == "stock_selection_features_v10_2b_structure_candidate"
+    assert contract["feature_contract_source"] == "candidate_v10_2b_structure_preset"
+    assert "structure_pullback_quality" in contract["feature_cols"]
+    assert "structure_distribution_risk_score" in contract["feature_cols"]
+    assert "relative_strength_20d" not in contract["feature_cols"]
+    assert "volume_ratio_10d" not in contract["feature_cols"]
+
+
+def test_lgbm_ranker_feature_contract_defaults_to_v11_1_energy_profile_trader_specific() -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    contract = runtime_mod._resolve_lgbm_ranker_feature_contract()
+
+    assert contract["feature_set_version"] == "stock_selection_features_v11_1_energy_profile_trader_specific"
+    assert contract["feature_contract_source"] == "formal_v11_1_energy_profile_trader_specific"
+    assert "structure_pullback_quality" in contract["feature_cols"]
+    assert "structure_distribution_risk_score" in contract["feature_cols"]
+    assert "relative_strength_20d" in contract["feature_cols"]
+    assert "volume_ratio_10d" in contract["feature_cols"]
+    assert "amount_ratio_10v10" in contract["feature_cols"]
+    assert "energy_stall_risk" in contract["feature_cols"]
+
+
+def test_lgbm_ranker_feature_contract_supports_v11_1_energy_profile_candidate() -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    contract = runtime_mod._resolve_lgbm_ranker_feature_contract(
+        requested_feature_set_version="stock_selection_features_v11_1_energy_profile_candidate",
+    )
+
+    assert contract["feature_set_version"] == "stock_selection_features_v11_1_energy_profile_candidate"
+    assert contract["feature_contract_source"] == "candidate_v11_1_energy_profile_preset"
+    for name in (
+        "amount_ratio_10v10",
+        "volume_ratio_10v10",
+        "energy_confirm_uptrend",
+        "energy_stall_risk",
+        "quiet_pullback_quality",
+    ):
+        assert name in contract["feature_cols"]
+
+
+def test_lgbm_ranker_feature_contract_supports_v11_1_energy_profile_trader_specific() -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    contract = runtime_mod._resolve_lgbm_ranker_feature_contract(
+        requested_feature_set_version="stock_selection_features_v11_1_energy_profile_trader_specific",
+    )
+
+    assert contract["feature_set_version"] == "stock_selection_features_v11_1_energy_profile_trader_specific"
+    assert contract["feature_contract_source"] == "formal_v11_1_energy_profile_trader_specific"
+    for name in (
+        "amount_ratio_10v10",
+        "volume_ratio_10v10",
+        "energy_confirm_uptrend",
+        "energy_stall_risk",
+        "quiet_pullback_quality",
+    ):
+        assert name in contract["feature_cols"]
 
 
 def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_batch(tmp_path, monkeypatch) -> None:
@@ -2054,6 +2299,70 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
     assert loaded_stats["stable"]["config"]["feature_set_version"] == "narrow_feature_set"
 
 
+def test_paired_control_shared_dataset_cache_reuses_global_content_across_pair_ids(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        SharedTraderDatasetRequest,
+        SSOTRankerDatasetConfig,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+
+    cfg = SSOTRankerDatasetConfig(
+        label_version="label_v7_raw_return_v1_h5",
+        label_family="raw_return_v1",
+        industry_neutral_label=False,
+        feature_set_version="feature_set_demo",
+        feature_cols=("return_5d", "total_mv_log"),
+        train_month_start=202501,
+        train_month_end=202501,
+        val_month_start=202502,
+        val_month_end=202502,
+        test_month_start=202503,
+        test_month_end=202503,
+        start_yyyymmdd="20250101",
+        end_yyyymmdd="20250331",
+    )
+
+    def _encode(values):  # noqa: ANN001
+        return [4 if float(value) > 0.0 else 0 for value in values]
+
+    request = SharedTraderDatasetRequest(trader_type="stable", cfg=cfg, encode_relevance=_encode)
+    parts_by_trader = {
+        "stable": {
+            "feature_cols": ["return_5d", "total_mv_log"],
+            "parts_X": {"train": [np.asarray([[0.01, 10.0]], dtype=float)], "val": [], "test": []},
+            "parts_y": {"train": [np.asarray([4], dtype=int)], "val": [], "test": []},
+        }
+    }
+    stats_by_trader = {"stable": {"success": True, "config": {"feature_set_version": "feature_set_demo"}}}
+
+    written = runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="pair_a",
+        requests=[request],
+        parts_by_trader=parts_by_trader,
+        stats_by_trader=stats_by_trader,
+    )
+    assert written is not None
+    assert written["cache_scope"] == "global_content"
+
+    loaded = runtime_mod._try_load_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="pair_b",
+        requests=[request],
+    )
+
+    assert loaded is not None
+    loaded_parts, _loaded_stats, event = loaded
+    assert event["status"] == "hit"
+    assert event["cache_scope"] == "global_content"
+    assert event["paired_control_run_id"] == "pair_a"
+    np.testing.assert_allclose(loaded_parts["stable"]["parts_X"]["train"][0], [[0.01, 10.0]])
+
+
 def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_path, monkeypatch) -> None:
     import zservices.data.stock_behavior_runtime as stock_behavior_runtime
     import zservices.training.lgbm_training_runtime as runtime_mod
@@ -2369,6 +2678,9 @@ def test_recover_paired_control_shared_dataset_cache_capacity_prunes_other_runs_
     old_run_dir = cache_root / runtime_mod._safe_path_segment("pair_old")
     old_run_dir.mkdir(parents=True, exist_ok=True)
     (old_run_dir / "old.pkl").write_bytes(b"legacy")
+    global_cache_dir = cache_root / runtime_mod._SHARED_DATASET_GLOBAL_CACHE_DIRNAME
+    global_cache_dir.mkdir(parents=True, exist_ok=True)
+    (global_cache_dir / "global.pkl").write_bytes(b"global")
 
     current_run_dir = cache_root / runtime_mod._safe_path_segment("pair_current")
     current_run_dir.mkdir(parents=True, exist_ok=True)
@@ -2385,6 +2697,7 @@ def test_recover_paired_control_shared_dataset_cache_capacity_prunes_other_runs_
     assert current_run_dir.exists() is True
     assert current_cache_path.exists() is False
     assert old_run_dir.exists() is False
+    assert global_cache_dir.exists() is True
     assert any(path.endswith(runtime_mod._safe_path_segment("pair_old")) for path in result["pruned_run_cache_dirs"])
 
 
@@ -2426,8 +2739,7 @@ def test_persist_paired_control_shared_dataset_cache_retries_after_enospc(tmp_pa
     parts_by_trader = {"stable": {"parts_X": {"train": [np.zeros((1, 2), dtype=float)]}}}
     stats_by_trader = {"stable": {"snapshot_days": 1, "lookahead_trading_days": 0}}
 
-    current_dir = cache_root / runtime_mod._safe_path_segment("pair_current")
-    current_dir.mkdir(parents=True, exist_ok=True)
+    global_cache_dir = cache_root / runtime_mod._SHARED_DATASET_GLOBAL_CACHE_DIRNAME
     stale_dir = cache_root / runtime_mod._safe_path_segment("pair_old")
     stale_dir.mkdir(parents=True, exist_ok=True)
     (stale_dir / "stale.pkl").write_bytes(b"legacy")
@@ -2436,7 +2748,7 @@ def test_persist_paired_control_shared_dataset_cache_retries_after_enospc(tmp_pa
     call_counter = {"count": 0}
 
     def _fake_write_bytes(path_obj: Path, data: bytes) -> int:
-        if path_obj.parent == current_dir and call_counter["count"] == 0:
+        if path_obj.parent == global_cache_dir and call_counter["count"] == 0:
             call_counter["count"] += 1
             original_write_bytes(path_obj, b"partial-cache")
             raise OSError(errno.ENOSPC, "No space left on device")

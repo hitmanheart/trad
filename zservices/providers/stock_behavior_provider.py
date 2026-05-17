@@ -15,7 +15,7 @@ from typing import Any
 import pandas as pd
 
 from zservices.data.stock_behavior_runtime import (
-    STOCK_BEHAVIOR_FEATURE_COLUMNS,
+    STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS,
     load_stock_behavior_daily_frame,
 )
 
@@ -41,6 +41,13 @@ class StockBehaviorFeatures:
     turnover_spike_freq_20d: float | None = None
     return_skew_20d: float | None = None
     crash_tail_ratio_20d: float | None = None
+    volume_ratio_10d: float | None = None
+    relative_strength_20d: float | None = None
+    amount_ratio_10v10: float | None = None
+    volume_ratio_10v10: float | None = None
+    energy_confirm_uptrend: float | None = None
+    energy_stall_risk: float | None = None
+    quiet_pullback_quality: float | None = None
     ready_flag: int = 0
     missing_reason: str = ""
 
@@ -121,7 +128,7 @@ class StockBehaviorProvider:
             end_date=pd.Timestamp(end).strftime("%Y%m%d"),
         )
         out = stock_df.copy()
-        required_cols = list(STOCK_BEHAVIOR_FEATURE_COLUMNS) + ["ready_flag", "missing_reason"]
+        required_cols = list(STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS) + ["ready_flag", "missing_reason"]
         if feat.empty:
             for col in required_cols:
                 if col not in out.columns:
@@ -156,7 +163,7 @@ class StockBehaviorProvider:
             return StockBehaviorFeatures()
         last = row.tail(1).iloc[0]
         payload = {}
-        for col in STOCK_BEHAVIOR_FEATURE_COLUMNS:
+        for col in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS:
             value = last.get(col)
             payload[col] = float(value) if pd.notna(value) else None
         payload["ready_flag"] = int(last.get("ready_flag") or 0)

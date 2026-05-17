@@ -1698,12 +1698,7 @@ def _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_re
                     sector_summary.get("member_snapshot_proxy_window_used")
                 ),
                 "resonance_status": sector_resonance.get("status"),
-                "sector_heat_resonance_level_code": sector_latest.get(
-                    "sector_heat_resonance_level_code"
-                ),
-                "sector_heat_trend_phase_code": sector_latest.get(
-                    "sector_heat_trend_phase_code"
-                ),
+                "sector_heat_resonance_score": sector_latest.get("sector_heat_resonance_score"),
                 "no_behavior_change": bool(sector_resonance.get("no_behavior_change", True)),
             },
             "crosscheck_read": {

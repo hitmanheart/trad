@@ -13,11 +13,21 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any, Literal
 
 from share.utils.stock_selection_feature_builders import (
+    ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
     LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
+    MARKET_HEAT_CANDIDATE_FEATURE_NAMES,
+    MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES,
+    MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE,
     STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
     STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES,
 )
 
@@ -51,6 +61,12 @@ _V6: str = "stock_selection_features_v6_sector_top3"
 _V7: str = STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE
 _V8: str = STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE
 _V9: str = STOCK_SELECTION_FEATURES_V9_STRUCTURE_INTENT_CANDIDATE
+_V10_1: str = STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE
+_V10_2A: str = STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE
+_V10_2B: str = STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE
+_V11: str = STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT
+_V11_1: str = STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE
+_V11_1_FORMAL: str = STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC
 
 
 def _spec(
@@ -995,11 +1011,244 @@ _LGBM_V9_STRUCTURE_INTENT_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFe
         coverage_gate_required=False,
         refresh_requirement="structure_intent_phase1c_report_refresh_required",
         consumers=("lgbm", "research"),
-        local_source_hint="runtime_data/tmp/structure_intent_report_last.json + runtime_data/tmp/structure_intent_report_history/*.json",
+        local_source_hint=(
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + "
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json; "
+            "fallback runtime_data/tmp/structure_intent_report_last.json + history"
+        ),
         business_purpose="候选结构意图特征，用于 paired-control 验证高质量回踩和派发风险读数是否改善选股前排质量。",
         notes=("candidate_only", "research_only", "no_formal_registry_adopt_without_paired_control"),
     )
     for feature_name in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES
+)
+
+_LGBM_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = tuple(
+    _spec(
+        feature_name=str(feature_name),
+        feature_set_version=_V10_1,
+        supply_mode="shared_scan",
+        owner_layer="day-level",
+        source_provider=(
+            "stock_behavior_snapshot"
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else "structure_intent_report"
+        ),
+        readiness_status=(
+            "ready"
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else "partial"
+        ),
+        status="candidate",
+        enabled_by_default=False,
+        coverage_gate_required=False,
+        refresh_requirement=(
+            "stock_behavior_daily_ready"
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else "structure_intent_phase1c_report_refresh_required"
+        ),
+        consumers=("lgbm", "research"),
+        local_source_hint=(
+            "trad_data/unified/derived/stock_behavior/daily"
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else (
+                "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + "
+                "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json; "
+                "fallback runtime_data/tmp/structure_intent_report_last.json + history"
+            )
+        ),
+        business_purpose=(
+            "候选热门强度字段，用于 paired-control 验证是否更会识别强势主线票。"
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else "候选结构质量字段，用于 paired-control 验证是否更会识别高质量回踩。"
+        ),
+        notes=("candidate_only", "research_only", "no_formal_registry_adopt_without_paired_control"),
+    )
+    for feature_name in MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES
+)
+
+_LGBM_V10_2A_MARKET_HEAT_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = tuple(
+    _spec(
+        feature_name=str(feature_name),
+        feature_set_version=_V10_2A,
+        supply_mode="shared_scan",
+        owner_layer="day-level",
+        source_provider="stock_behavior_snapshot",
+        readiness_status="ready",
+        status="candidate",
+        enabled_by_default=False,
+        coverage_gate_required=False,
+        refresh_requirement="stock_behavior_daily_ready",
+        consumers=("lgbm", "research"),
+        local_source_hint="trad_data/unified/derived/stock_behavior/daily",
+        business_purpose="候选热门强度字段，用于 paired-control 单独验证热门强度是否改善选股前排质量。",
+        notes=("candidate_only", "research_only", "no_formal_registry_adopt_without_paired_control"),
+    )
+    for feature_name in MARKET_HEAT_CANDIDATE_FEATURE_NAMES
+)
+
+_LGBM_V10_2B_STRUCTURE_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = tuple(
+    _spec(
+        feature_name=str(feature_name),
+        feature_set_version=_V10_2B,
+        supply_mode="shared_scan",
+        owner_layer="day-level",
+        source_provider="structure_intent_report",
+        readiness_status="ready",
+        status="candidate",
+        enabled_by_default=False,
+        coverage_gate_required=False,
+        refresh_requirement="structure_intent_fullscope_daily_ready",
+        consumers=("lgbm", "research"),
+        local_source_hint=(
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + "
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json; "
+            "fallback runtime_data/tmp/structure_intent_report_last.json + history"
+        ),
+        business_purpose="候选结构质量字段，用于 paired-control 单独验证回踩质量和派发风险读数是否改善选股前排质量。",
+        notes=("candidate_only", "research_only", "no_formal_registry_adopt_without_paired_control"),
+    )
+    for feature_name in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES
+)
+
+_LGBM_V11_STRUCTURE_STABLE_HEAT_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = tuple(
+    _spec(
+        feature_name=str(feature_name),
+        feature_set_version=_V11,
+        supply_mode="shared_scan",
+        owner_layer="day-level",
+        source_provider=(
+            "stock_behavior_snapshot"
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else "structure_intent_fullscope_report"
+        ),
+        readiness_status="ready",
+        status="active",
+        enabled_by_default=(str(feature_name) not in {"relative_strength_20d", "volume_ratio_10d"}),
+        coverage_gate_required=False,
+        refresh_requirement=(
+            "stock_behavior_daily_ready"
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else "structure_intent_fullscope_daily_ready"
+        ),
+        consumers=("lgbm", "research"),
+        local_source_hint=(
+            "trad_data/unified/derived/stock_behavior/daily"
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else (
+                "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + "
+                "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json"
+            )
+        ),
+        business_purpose=(
+            "stable 专用正式热度/量能增强字段，用于降低弱势票暴露并改善 stable 前排真钱质量。"
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else "正式共享结构质量字段，用于识别高质量回踩并规避派发风险，改善 LGBM 前排真钱质量。"
+        ),
+        notes=(
+            ("formal_stable_only", "excluded_by_default_for_non_stable", "paired_control_promoted_20260516")
+            if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+            else ("formal_shared", "paired_control_promoted_20260516")
+        ),
+    )
+    for feature_name in MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES
+)
+
+_LGBM_V11_1_ENERGY_PROFILE_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = tuple(
+    _spec(
+        feature_name=str(feature_name),
+        feature_set_version=_V11_1,
+        supply_mode="shared_scan",
+        owner_layer="day-level",
+        source_provider=(
+            "structure_intent_fullscope_report"
+            if str(feature_name) in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES
+            else "stock_behavior_snapshot"
+        ),
+        readiness_status="ready",
+        status="candidate" if str(feature_name) in ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES else "active",
+        enabled_by_default=(str(feature_name) not in {"relative_strength_20d", "volume_ratio_10d"}),
+        coverage_gate_required=False,
+        refresh_requirement=(
+            "structure_intent_fullscope_daily_ready"
+            if str(feature_name) in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES
+            else "stock_behavior_daily_ready"
+        ),
+        consumers=("lgbm", "research"),
+        local_source_hint=(
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + "
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json"
+            if str(feature_name) in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES
+            else "trad_data/unified/derived/stock_behavior/daily"
+        ),
+        business_purpose=(
+            "候选量能画像字段，用于 paired-control 验证放量确认、放量滞涨和缩量回调质量是否改善 LGBM 前排真钱质量。"
+            if str(feature_name) in ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES
+            else (
+                "stable 专用正式热度/量能增强字段，v11.1 中沿用 v11 个性因子边界。"
+                if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+                else "正式共享结构质量字段，v11.1 中沿用 v11 共享底座。"
+            )
+        ),
+        notes=(
+            ("candidate_energy_profile_v1", "paired_control_only", "no_formal_registry_adopt_without_review")
+            if str(feature_name) in ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES
+            else (
+                ("formal_stable_only", "excluded_by_default_for_non_stable", "inherited_from_v11")
+                if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+                else ("formal_shared", "inherited_from_v11")
+            )
+        ),
+    )
+    for feature_name in MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES
+)
+
+_LGBM_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = tuple(
+    _spec(
+        feature_name=str(feature_name),
+        feature_set_version=_V11_1_FORMAL,
+        supply_mode="shared_scan",
+        owner_layer="day-level",
+        source_provider=(
+            "structure_intent_fullscope_report"
+            if str(feature_name) in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES
+            else "stock_behavior_snapshot"
+        ),
+        readiness_status="ready",
+        status="active",
+        enabled_by_default=True,
+        coverage_gate_required=False,
+        refresh_requirement=(
+            "structure_intent_fullscope_daily_ready"
+            if str(feature_name) in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES
+            else "stock_behavior_daily_ready"
+        ),
+        consumers=("lgbm", "research"),
+        local_source_hint=(
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + "
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json"
+            if str(feature_name) in STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES
+            else "trad_data/unified/derived/stock_behavior/daily"
+        ),
+        business_purpose=(
+            "trend/opportunistic/explorer 正式个性量能画像字段，用于放量确认、放量滞涨风险与缩量回调质量识别。"
+            if str(feature_name) in ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES
+            else (
+                "stable 专用正式热度/量能增强字段，v11.1 formal 中由 per-trader scope 排除给非 stable。"
+                if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+                else "正式共享结构质量字段，v11.1 formal 中沿用 v11 共享底座。"
+            )
+        ),
+        notes=(
+            ("formal_trader_specific", "enabled_for_trend_opportunistic_explorer", "excluded_for_stable_by_scope")
+            if str(feature_name) in ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES
+            else (
+                ("formal_stable_only", "excluded_for_non_stable_by_scope", "inherited_from_v11")
+                if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
+                else ("formal_shared", "inherited_from_v11")
+            )
+        ),
+    )
+    for feature_name in MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES
 )
 
 
@@ -1022,6 +1271,36 @@ def get_stock_selection_feature_supply_specs(
             replace(spec, feature_set_version=_V9)
             for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
         ] + list(_LGBM_V9_STRUCTURE_INTENT_CANDIDATE_FEATURE_SUPPLY_SPECS)
+    if str(feature_set_version) == _V10_1:
+        return [
+            replace(spec, feature_set_version=_V10_1)
+            for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
+        ] + list(_LGBM_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_SUPPLY_SPECS)
+    if str(feature_set_version) == _V10_2A:
+        return [
+            replace(spec, feature_set_version=_V10_2A)
+            for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
+        ] + list(_LGBM_V10_2A_MARKET_HEAT_CANDIDATE_FEATURE_SUPPLY_SPECS)
+    if str(feature_set_version) == _V10_2B:
+        return [
+            replace(spec, feature_set_version=_V10_2B)
+            for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
+        ] + list(_LGBM_V10_2B_STRUCTURE_CANDIDATE_FEATURE_SUPPLY_SPECS)
+    if str(feature_set_version) == _V11:
+        return [
+            replace(spec, feature_set_version=_V11)
+            for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
+        ] + list(_LGBM_V11_STRUCTURE_STABLE_HEAT_FEATURE_SUPPLY_SPECS)
+    if str(feature_set_version) == _V11_1:
+        return [
+            replace(spec, feature_set_version=_V11_1)
+            for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
+        ] + list(_LGBM_V11_1_ENERGY_PROFILE_CANDIDATE_FEATURE_SUPPLY_SPECS)
+    if str(feature_set_version) == _V11_1_FORMAL:
+        return [
+            replace(spec, feature_set_version=_V11_1_FORMAL)
+            for spec in _LGBM_V6_FEATURE_SUPPLY_SPECS
+        ] + list(_LGBM_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC_FEATURE_SUPPLY_SPECS)
     if str(feature_set_version) != _V6:
         return []
     return list(_LGBM_V6_FEATURE_SUPPLY_SPECS)

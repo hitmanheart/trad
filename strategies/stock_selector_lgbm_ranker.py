@@ -84,15 +84,37 @@ _V6_MARKER_FEATURES = {
 _V7_MARKER_FEATURES = {
     "sector_heat_resonance_score",
 }
+_V9_STRUCTURE_MARKER_FEATURES = {
+    "structure_pullback_quality",
+    "structure_distribution_risk_score",
+}
+_V10_MARKET_HEAT_MARKER_FEATURES = {
+    "relative_strength_20d",
+    "volume_ratio_10d",
+}
+_V11_1_ENERGY_MARKER_FEATURES = {
+    "amount_ratio_10v10",
+    "volume_ratio_10v10",
+    "energy_confirm_uptrend",
+    "energy_stall_risk",
+    "quiet_pullback_quality",
+}
 
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_feature_builders import (
+    STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+    STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
     build_stock_selection_features_v2,
     build_stock_selection_features_v3,
     build_stock_selection_features_v4,
     build_stock_selection_features_v5,
     build_stock_selection_features_v6,
+    build_stock_selection_features_v10_1_market_heat_plus_structure_candidate,
+    build_stock_selection_features_v11_1_energy_profile_trader_specific,
     build_stock_selection_features_v7_sector_resonance_candidate,
+    build_stock_selection_features_v9_structure_intent_candidate,
 )
 from share.utils.stock_selection_supervised_features import parse_date_ymd
 
@@ -131,6 +153,55 @@ class _ZServicesStyleFitShadowAdapter:
             symbol=symbol,
             as_of_date=as_of_date,
         )
+
+    def predict_from_ohlcv(
+        self,
+        *,
+        shadow_models: dict[str, Any],
+        trader_type: str,
+        symbol: str,
+        as_of_date: str,
+        ohlcv_df: pd.DataFrame,
+    ) -> dict[str, Any] | None:
+        service_module = importlib.import_module("zservices.preflight.style_fit_shadow_report_service")
+        training_module = importlib.import_module("zservices.training.style_fit_shadow_training_service")
+        build_feature_row = training_module._build_style_fit_feature_row
+        normalize_score = service_module._normalise_supervised_prediction_with_calibration
+
+        model_payload = dict((shadow_models.get("models") or {}).get(str(trader_type).strip().lower()) or {})
+        pipeline = model_payload.get("pipeline")
+        feature_cols = [str(col) for col in list(model_payload.get("feature_cols") or []) if str(col)]
+        if pipeline is None or not feature_cols:
+            return None
+        features = build_feature_row(ohlcv_df=ohlcv_df, as_of_date=str(as_of_date))
+        if not isinstance(features, dict):
+            return None
+        values: list[float] = []
+        for col in feature_cols:
+            try:
+                values.append(float(features.get(col)))
+            except Exception:
+                values.append(float("nan"))
+        try:
+            raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
+        except Exception:
+            return None
+        score_payload = normalize_score(
+            raw_score,
+            score_calibration=dict(model_payload.get("score_calibration") or {}),
+        )
+        if not isinstance(score_payload, dict):
+            return None
+        return {
+            "score": float(score_payload.get("score")),
+            "raw_score": float(raw_score),
+            "raw_percentile": score_payload.get("raw_percentile"),
+            "score_calibration_mode": str(score_payload.get("calibration_mode") or ""),
+            "score_source": "supervised_shadow_model",
+            "model_path": str(model_payload.get("model_path") or ""),
+            "label_version": str(model_payload.get("label_version") or ""),
+            "symbol": str(symbol),
+        }
 
 
 def _get_style_fit_shadow_adapter() -> Any:
@@ -230,6 +301,26 @@ def _predict_current_supervised_style_fit(
         return None
 
 
+def _predict_current_supervised_style_fit_from_ohlcv(
+    *,
+    shadow_models: dict[str, Any],
+    trader_type: str,
+    symbol: str,
+    as_of_date: str,
+    ohlcv_df: pd.DataFrame,
+) -> dict[str, Any] | None:
+    try:
+        return _get_style_fit_shadow_adapter().predict_from_ohlcv(
+            shadow_models=shadow_models,
+            trader_type=trader_type,
+            symbol=symbol,
+            as_of_date=as_of_date,
+            ohlcv_df=ohlcv_df,
+        )
+    except Exception:
+        return None
+
+
 def _resolve_feature_set_version_from_payload(payload: dict[str, Any]) -> tuple[str | None, str]:
     explicit = str(payload.get("feature_set_version") or "").strip()
     if explicit:
@@ -240,6 +331,11 @@ def _resolve_feature_set_version_from_payload(payload: dict[str, Any]) -> tuple[
             "stock_selection_features_v5",
             "stock_selection_features_v6_sector_top3",
             "stock_selection_features_v7_sector_resonance_candidate",
+            "stock_selection_features_v9_structure_intent_candidate",
+            STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+            STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+            STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+            STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
         }:
             return explicit, "payload_explicit"
         return None, f"unsupported_feature_set_version:{explicit}"
@@ -253,6 +349,12 @@ def _resolve_feature_set_version_from_payload(payload: dict[str, Any]) -> tuple[
         return None, "missing_feature_set_version_and_feature_cols"
     if cols & _V7_MARKER_FEATURES:
         return "stock_selection_features_v7_sector_resonance_candidate", "inferred_from_v7_marker_cols"
+    if cols & _V11_1_ENERGY_MARKER_FEATURES:
+        return STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC, "inferred_from_v11_1_marker_cols"
+    if cols & _V9_STRUCTURE_MARKER_FEATURES and cols & _V10_MARKET_HEAT_MARKER_FEATURES:
+        return STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT, "inferred_from_v11_marker_cols"
+    if cols & _V9_STRUCTURE_MARKER_FEATURES:
+        return "stock_selection_features_v9_structure_intent_candidate", "inferred_from_v9_marker_cols"
     if cols & _V6_MARKER_FEATURES:
         return "stock_selection_features_v6_sector_top3", "inferred_from_v6_marker_cols"
     if cols & _V5_MARKER_FEATURES:
@@ -290,6 +392,18 @@ def _resolve_style_fit_formal_blend_weight(payload: dict[str, Any]) -> float:
     if not np.isfinite(value):
         value = DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT
     return float(np.clip(value, 0.0, MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT))
+
+
+def _build_structure_intent_row_from_ohlcv(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, Any]:
+    try:
+        svc = importlib.import_module("zservices.preflight.structure_intent_phase1a_probe_service")
+        features = svc._build_features_for_symbol(ohlcv_df, trade_date=str(as_of_date))
+        if features is None:
+            return {}
+        scored = svc._score_symbol(features)
+        return dict(scored) if isinstance(scored, dict) else {}
+    except Exception:
+        return {}
 
 
 def resolve_lgbm_ranker_model_path(*, config: dict[str, Any], trader_type: str) -> Path | None:
@@ -416,21 +530,54 @@ def score_candidates_with_lgbm_ranker(
     sector_feature_adapter = _get_sector_feature_adapter()
     sector_provider = None
     sector_diag = {"sector_count_nonzero": 0, "sector_pct_nonnull": 0, "sector_turnover_nonnull": 0}
-    if feature_set_version in {
+    uses_v6_base_sources = feature_set_version in {
         "stock_selection_features_v3",
         "stock_selection_features_v4",
         "stock_selection_features_v5",
         "stock_selection_features_v6_sector_top3",
         "stock_selection_features_v7_sector_resonance_candidate",
-    }:
+        "stock_selection_features_v9_structure_intent_candidate",
+        STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+        STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+        STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+    }
+    uses_sector_summary = feature_set_version in {
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+        "stock_selection_features_v7_sector_resonance_candidate",
+        "stock_selection_features_v9_structure_intent_candidate",
+        STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+        STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+        STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+    }
+    uses_fina_pit = feature_set_version in {
+        "stock_selection_features_v4",
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+        "stock_selection_features_v7_sector_resonance_candidate",
+        "stock_selection_features_v9_structure_intent_candidate",
+        STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+        STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+        STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+    }
+    uses_market_env_and_behavior = feature_set_version in {
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+        "stock_selection_features_v7_sector_resonance_candidate",
+        "stock_selection_features_v9_structure_intent_candidate",
+        STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+        STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+        STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+        STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+    }
+    if uses_v6_base_sources:
         try:
             sector_provider = sector_feature_adapter.create_provider()
             sector_feature_adapter.warmup_day(provider=sector_provider, as_of_date=as_of_date)
-            if feature_set_version in {
-                "stock_selection_features_v5",
-                "stock_selection_features_v6_sector_top3",
-                "stock_selection_features_v7_sector_resonance_candidate",
-            }:
+            if uses_sector_summary:
                 sector_summary_row = sector_feature_adapter.build_summary_row(
                     provider=sector_provider,
                     as_of_yyyymmdd=as_of_yyyymmdd,
@@ -461,13 +608,7 @@ def score_candidates_with_lgbm_ranker(
         days = sorted(set(days))
         return days[-int(n) :] if days else []
 
-    if feature_set_version in {
-        "stock_selection_features_v3",
-        "stock_selection_features_v4",
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        "stock_selection_features_v7_sector_resonance_candidate",
-    }:
+    if uses_v6_base_sources:
         # Fundamental snapshot (daily_basic)
         fpath = Path("trad_data") / "unified" / "raw" / "stock" / "fundamental" / "daily" / f"{as_of_yyyymmdd}_fundamental.csv"
         df_f = _try_load_csv(
@@ -527,12 +668,7 @@ def score_candidates_with_lgbm_ranker(
                 margin_buy_by_day[str(ymd)] = {str(k): float(v) for k, v in (mb_map or {}).items() if str(k).strip()}
 
     fina_pit_map: dict[str, dict[str, Any]] = {}
-    if feature_set_version in {
-        "stock_selection_features_v4",
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        "stock_selection_features_v7_sector_resonance_candidate",
-    }:
+    if uses_fina_pit:
         try:
             from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
 
@@ -544,11 +680,7 @@ def score_candidates_with_lgbm_ranker(
         except Exception:
             fina_pit_map = {}
 
-    if feature_set_version in {
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        "stock_selection_features_v7_sector_resonance_candidate",
-    }:
+    if uses_market_env_and_behavior:
         try:
             market_env_row, market_env_diag = _get_market_env_daily_facts_adapter().load_active(
                 as_of_date=str(as_of_date),
@@ -572,15 +704,135 @@ def score_candidates_with_lgbm_ranker(
     rows: list[dict[str, Any]] = []
     syms: list[str] = []
     drop_reasons: dict[str, int] = {}
-    for sym in [str(s).strip() for s in (candidates or []) if str(s).strip()]:
+    raw_by_symbol: dict[str, pd.DataFrame | None] = {}
+    structure_row_by_symbol: dict[str, dict[str, Any]] = {}
+    local_loader = None
+    if uses_v6_base_sources:
         try:
-            raw = data_manager.get_stock_data(symbol=str(sym), start_date=start, end_date=end)
+            from trad_data.sources.local.local_loader import LocalLoader
+
+            local_loader = LocalLoader()
         except Exception:
-            raw = None
+            local_loader = None
+
+    def _load_raw_symbol(sym: str) -> pd.DataFrame | None:
+        key = str(sym)
+        if key not in raw_by_symbol:
+            raw_frame = None
+            if local_loader is not None:
+                try:
+                    raw_frame = local_loader.load_stock_daily(
+                        symbol=key,
+                        start_date=start,
+                        end_date=end,
+                    )
+                except Exception:
+                    raw_frame = None
+            if raw_frame is None or getattr(raw_frame, "empty", True):
+                try:
+                    raw_frame = data_manager.get_stock_data(
+                        symbol=key,
+                        start_date=start,
+                        end_date=end,
+                    )
+                except Exception:
+                    raw_frame = None
+            raw_by_symbol[key] = raw_frame
+        return raw_by_symbol.get(key)
+
+    def _structure_row_for_symbol(sym: str, raw_frame: pd.DataFrame) -> dict[str, Any]:
+        key = str(sym)
+        if key not in structure_row_by_symbol:
+            structure_row_by_symbol[key] = _build_structure_intent_row_from_ohlcv(
+                ohlcv_df=raw_frame,
+                as_of_date=as_of_date,
+            )
+        return structure_row_by_symbol.get(key) or {}
+
+    for sym in [str(s).strip() for s in (candidates or []) if str(s).strip()]:
+        raw = _load_raw_symbol(str(sym))
         if raw is None or getattr(raw, "empty", True):
             drop_reasons["missing_data"] = drop_reasons.get("missing_data", 0) + 1
             continue
-        if feature_set_version == "stock_selection_features_v7_sector_resonance_candidate":
+        if feature_set_version in {
+            "stock_selection_features_v9_structure_intent_candidate",
+            STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+            STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
+            STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+            STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+        }:
+            fr = fund_map.get(str(sym))
+            ind_str = normalize_industry_name(industry_map.get(str(sym)))
+            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
+            mr = margin_today.get(str(sym)) or {}
+            mb_hist: list[float] = []
+            for ymd in sorted(margin_buy_by_day.keys()):
+                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
+
+            sf = None
+            if sector_provider is not None:
+                try:
+                    sf = sector_feature_adapter.get_stock_sector_features(
+                        provider=sector_provider,
+                        symbol=str(sym),
+                        as_of_date=as_of_date,
+                    )
+                except Exception:
+                    sf = None
+            if sf is not None:
+                if int(sf.sector_count) > 0:
+                    sector_diag["sector_count_nonzero"] += 1
+                if sf.sector_pct_change is not None:
+                    sector_diag["sector_pct_nonnull"] += 1
+                if sf.sector_turnover_rate is not None:
+                    sector_diag["sector_turnover_nonnull"] += 1
+            stock_behavior_row = {}
+            if stock_behavior_provider is not None:
+                try:
+                    stock_behavior_row = stock_behavior_adapter.get_stock_behavior_row(
+                        provider=stock_behavior_provider,
+                        symbol=str(sym),
+                        as_of_date=as_of_date,
+                    )
+                except Exception:
+                    stock_behavior_row = {}
+            structure_intent_row = _structure_row_for_symbol(str(sym), raw)
+            common_kwargs = {
+                "ohlcv_df": raw,
+                "as_of_date": as_of_date,
+                "fundamental_row": fr,
+                "industry_code": ind_code,
+                "margin_balance": float(mr.get("margin_balance")) if mr else None,
+                "circ_mv": float((fr or {}).get("circ_mv")) if fr else None,
+                "margin_buy_hist": mb_hist if mb_hist else None,
+                "fina_indicator_row": fina_pit_map.get(str(sym)),
+                "sector_pct_change": sf.sector_pct_change if sf is not None else None,
+                "sector_turnover_rate": sf.sector_turnover_rate if sf is not None else None,
+                "sector_count": sf.sector_count if sf is not None else None,
+                "industry_net_amount": sf.industry_net_amount if sf is not None else None,
+                "industry_flow_balance_ratio": sf.industry_flow_balance_ratio if sf is not None else None,
+                "industry_net_amount_per_company": sf.industry_net_amount_per_company if sf is not None else None,
+                "concept_net_amount": sf.concept_net_amount if sf is not None else None,
+                "concept_flow_balance_ratio": sf.concept_flow_balance_ratio if sf is not None else None,
+                "sector_heat_level_code": sector_summary_row.get("sector_heat_level_code"),
+                "sector_heat_strength": sector_summary_row.get("sector_heat_strength"),
+                "sector_heat_persistence": sector_summary_row.get("sector_heat_persistence"),
+                "sector_breadth_ratio": sector_summary_row.get("sector_breadth_ratio"),
+                "sector_concentration_hhi": sector_summary_row.get("sector_concentration_hhi"),
+                "structure_intent_row": structure_intent_row,
+                "market_env_row": market_env_row,
+                "stock_behavior_row": stock_behavior_row,
+            }
+            if feature_set_version in {
+                STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
+                STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
+            }:
+                feats = build_stock_selection_features_v10_1_market_heat_plus_structure_candidate(**common_kwargs)
+            elif feature_set_version == STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC:
+                feats = build_stock_selection_features_v11_1_energy_profile_trader_specific(**common_kwargs)
+            else:
+                feats = build_stock_selection_features_v9_structure_intent_candidate(**common_kwargs)
+        elif feature_set_version == "stock_selection_features_v7_sector_resonance_candidate":
             fr = fund_map.get(str(sym))
             ind_str = normalize_industry_name(industry_map.get(str(sym)))
             ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
@@ -638,7 +890,6 @@ def score_candidates_with_lgbm_ranker(
                 industry_net_amount_per_company=sector_row.get("industry_net_amount_per_company"),
                 concept_net_amount=sector_row.get("concept_net_amount"),
                 concept_flow_balance_ratio=sector_row.get("concept_flow_balance_ratio"),
-                sector_heat_level_code=sector_row.get("sector_heat_level_code"),
                 sector_heat_strength=sector_row.get("sector_heat_strength"),
                 sector_heat_persistence=sector_row.get("sector_heat_persistence"),
                 sector_breadth_ratio=sector_row.get("sector_breadth_ratio"),
@@ -916,12 +1167,22 @@ def score_candidates_with_lgbm_ranker(
     style_fit_by_symbol: dict[str, dict[str, Any]] = {}
     if style_fit_blend_enabled:
         for sym in raw_score_by_symbol.keys():
-            style_fit_prediction = _predict_current_supervised_style_fit(
-                shadow_models=style_fit_shadow_models,
-                trader_type=str(trader_type or ""),
-                symbol=str(sym),
-                as_of_date=str(as_of_date),
-            )
+            raw_for_style_fit = raw_by_symbol.get(str(sym))
+            if isinstance(raw_for_style_fit, pd.DataFrame) and not raw_for_style_fit.empty:
+                style_fit_prediction = _predict_current_supervised_style_fit_from_ohlcv(
+                    shadow_models=style_fit_shadow_models,
+                    trader_type=str(trader_type or ""),
+                    symbol=str(sym),
+                    as_of_date=str(as_of_date),
+                    ohlcv_df=raw_for_style_fit,
+                )
+            else:
+                style_fit_prediction = _predict_current_supervised_style_fit(
+                    shadow_models=style_fit_shadow_models,
+                    trader_type=str(trader_type or ""),
+                    symbol=str(sym),
+                    as_of_date=str(as_of_date),
+                )
             style_fit_by_symbol[str(sym)] = dict(style_fit_prediction) if isinstance(style_fit_prediction, dict) else {}
 
     scored: list[tuple[str, float]] = []
@@ -1026,14 +1287,15 @@ def score_candidates_with_lgbm_ranker(
 
     diag["status"] = "success"
     diag["sector_features"] = dict(sector_diag)
-    if feature_set_version in {
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        "stock_selection_features_v7_sector_resonance_candidate",
-    }:
+    if uses_market_env_and_behavior:
         diag["market_env_row"] = dict(market_env_row or {})
     diag["drop_reasons"] = drop_reasons
     diag["dropped_count"] = int(sum(drop_reasons.values()))
+    diag["serving_cache"] = {
+        "raw_symbol_cache_size": int(len(raw_by_symbol)),
+        "structure_row_cache_size": int(len(structure_row_by_symbol)),
+        "local_loader_fast_path": bool(local_loader is not None),
+    }
     return scored, diag
 
 

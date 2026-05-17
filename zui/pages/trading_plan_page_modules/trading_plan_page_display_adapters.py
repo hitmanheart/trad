@@ -178,6 +178,28 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
     }
     budgets = pol.get("budgets") if isinstance(pol.get("budgets"), dict) else {}
     thresholds = pol.get("thresholds") if isinstance(pol.get("thresholds"), dict) else {}
+    continuation = pol.get("continuation_shadow_v1") if isinstance(pol.get("continuation_shadow_v1"), dict) else {}
+    continuation_summary = (
+        continuation.get("summary") if isinstance(continuation.get("summary"), dict) else {}
+    )
+    continuation_effects = pol.get("effects") if isinstance(pol.get("effects"), dict) else {}
+    held_symbol_count = int(continuation_summary.get("held_symbol_count") or 0)
+    strong_count = int(continuation_summary.get("strong_confirmed_count") or 0)
+    watch_count = int(continuation_summary.get("candidate_watch_count") or 0)
+    slowdown_applied = int(continuation_effects.get("take_profit_slowdown_applied_symbols") or 0)
+    slowdown_symbols = [
+        str(item)
+        for item in (continuation_effects.get("take_profit_slowdown_symbol_list") or [])
+        if str(item).strip()
+    ]
+    continuation_summary_line = None
+    if continuation or continuation_effects:
+        continuation_summary_line = (
+            f"v3.2续航摘要：held={held_symbol_count}｜strong={strong_count}｜watch={watch_count}"
+            f"｜slowdown_applied={slowdown_applied}"
+        )
+        if slowdown_symbols:
+            continuation_summary_line += f"｜symbols={','.join(slowdown_symbols)}"
     return {
         "status": "success",
         "policy_version": pol.get("policy_version"),
@@ -188,6 +210,9 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
         "max_daily_turnover_sell": budgets.get("max_daily_turnover_sell"),
         "entry_delta_score": (thresholds.get("entry_delta_score") if isinstance(thresholds, dict) else None),
         "take_profit_ladder": thresholds.get("take_profit_ladder"),
+        "continuation_summary_line": continuation_summary_line,
+        "continuation_summary": continuation_summary,
+        "continuation_effects": continuation_effects,
         "source": "diagnostics.trading_policy",
     }
 

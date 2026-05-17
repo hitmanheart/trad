@@ -122,13 +122,22 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
             "formal_use_allowed": False,
             "producer_task_type": kwargs.get("producer_task_type"),
             "producer_trace_id": kwargs.get("producer_trace_id"),
+            "inputs": {"symbol_scope": kwargs.get("symbol_scope")},
             "results": {
                 "window_count_ready": 6,
                 "score_acceptance_read": {"status": "passed", "phase1c_allowed": True},
             },
             "artifacts": {
-                "report_last": "runtime_data/tmp/structure_intent_report_last.json",
-                "manifest_last": "runtime_data/tmp/structure_intent_manifest_last.json",
+                "report_last": (
+                    "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json"
+                    if kwargs.get("symbol_scope") == "stock_daily_symbols"
+                    else "runtime_data/tmp/structure_intent_report_last.json"
+                ),
+                "manifest_last": (
+                    "runtime_data/tmp/structure_intent_fullscope/structure_intent_manifest_last.json"
+                    if kwargs.get("symbol_scope") == "stock_daily_symbols"
+                    else "runtime_data/tmp/structure_intent_manifest_last.json"
+                ),
             },
         },
     )
@@ -195,6 +204,8 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
     assert structure_refresh.get("producer_task_type") == "stock_selection"
     assert structure_refresh.get("producer_trace_id") == "trace-stock-selection-1"
     assert structure_refresh.get("phase1c_allowed") is True
+    assert (structure_refresh.get("fullscope") or {}).get("phase1c_allowed") is True
+    assert (structure_refresh.get("fullscope") or {}).get("symbol_scope") == "stock_daily_symbols"
     assert (runtime_dir / "tmp" / "style_fit_shadow_report_last.json").exists()
     snapshot = json.loads(
         (runtime_dir / "stock_selection_history" / "2026-04-17_stock_selection_by_trader.json").read_text(

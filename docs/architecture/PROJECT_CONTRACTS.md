@@ -233,7 +233,7 @@
 0.0G `fix-learn-1` 结构意图 research-only 产物口径（2026-05-13，强约束）
 
 - 当前正式语义
-  - `fix-learn-1` 当前定位是 research-only 结构数据服务，不是正式交易信号、仓位输入或 RL 输入。
+  - `fix-learn-1` 当前定位仍是结构数据服务；除已明确晋级的 LGBM v11 两个结构字段外，默认仍按 research-only 读法处理，不是正式交易信号、仓位输入或 RL 输入。
   - 当前 Phase 1c 只允许把 `Phase 1b` 已验证过的结构研究结果，写入 `runtime_data/tmp` 下的 latest/history/manifest。
   - 人话：这是把“股票结构看得更清楚”的研究结果固定存档，方便后续复盘和只读消费，但还不能直接拿来下单。
 
@@ -253,16 +253,46 @@
   - `phase1c_allowed`：当前研究结论是否允许进入 Phase 1c 产物沉淀，不代表正式交易放行。
 
   - 消费者边界
-  - 允许：命令行诊断、后续 research-only 读板、style_fit/LGBM/RebalanceScheduler 的候选研究评估。
-  - LGBM 候选边界：允许显式 `tools/run_stock_selector_quality_repair.py --retrain-feature-set-experiment v9_structure_intent_candidate` 把 `structure_pullback_quality / structure_distribution_risk_score` 作为 `stock_selection_features_v9_structure_intent_candidate` research-only 候选特征进入 paired-control；只能读取同日 `symbol_readout_map[*].structure_scores`，缺日期或缺单票时保留 `NaN`，不得用未来收益/回撤补值。结构意图报告默认 `symbol_scope=snapshot_candidates`，只服务 UI/解释层轻量读法；LGBM 训练覆盖率验证必须显式使用 `symbol_scope=stock_daily_symbols` 生成历史窗口，避免只覆盖前排候选导致训练样本大面积缺值。
-  - 禁止：RL observation/reward/action/label、TradingPolicy、PositionSizing、RebalanceScheduler 正式裁决、订单、计划生成、selector registry、正式 LGBM 默认特征。
+  - 允许：命令行诊断、后续 research-only 读板、style_fit/RebalanceScheduler 的候选研究评估，以及 LGBM selector 明确晋级字段消费。
+  - LGBM 正式边界：自 `2026-05-17` 起，当前正式特征集为 `stock_selection_features_v11_1_energy_profile_trader_specific`；`structure_pullback_quality / structure_distribution_risk_score` 仍是四个 trader 共享正式结构字段，stable 继续使用 `relative_strength_20d / volume_ratio_10d` 并排除 5 个 energy profile 字段，trend/opportunistic/explorer 启用 `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality` 并排除 stable 专用热度字段。结构字段训练读取优先使用 `runtime_data/tmp/structure_intent_fullscope/` 下同日 `symbol_readout_map[*].structure_scores`，缺 fullscope 时才兼容旧 `runtime_data/tmp/structure_intent_report_last.json` 与 history；缺日期或缺单票时保留 `NaN`，不得用未来收益/回撤补值。该授权只覆盖 LGBM selector 特征，不等于结构报告或 energy profile 可进入订单、仓位、TradingPolicy、PositionSizing、RebalanceScheduler 正式裁决或 RL。
+  - 禁止：RL observation/reward/action/label、TradingPolicy、PositionSizing、RebalanceScheduler 正式裁决、订单、计划生成；结构意图除 v11 明确字段外不得被解释为正式 LGBM 默认特征。
   - 自动刷新：允许复用正式 `stock_selection` canonical 快照成功后的 best-effort refresh 挂点，自动刷新 `runtime_data/tmp/structure_intent_report_last.json`、history 与 manifest；该刷新必须保持 `research_only=true / formal_use_allowed=false`，失败时只能写 task metadata 或 research-only 状态，不得阻断正式 `stock_selection` 主链。
+  - full-scope 自动刷新：自 `2026-05-15` 起，允许在同一挂点 best-effort 追加 full-scope 刷新，固定写 `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json`、`runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json`、`runtime_data/tmp/structure_intent_fullscope/structure_intent_manifest_last.json`，并固定 `symbol_scope=stock_daily_symbols`。该链服务 LGBM v11 两个正式结构字段、持仓续航 / 止盈节奏 shadow 历史分析、单票结构联动研究与只读读板；若正式 `stock_selection` 只是 partial snapshot，则必须与默认候选池版一起跳过 latest 更新。失败时只能写 task metadata 或 research-only 状态，不得阻断正式 `stock_selection` 主链，不得清空上一版 latest/history/manifest。实现状态：2026-05-15 已完成路径契约收口，调度挂点与消费路径已统一到 `structure_intent_fullscope/` 子目录。
   - UI/AI 展示：允许 `StockSelectionInfoPage`、`TradingPlan diagnostics`、`context_hub` 只读展示该 research-only 产物；展示时必须同时给出中文名、英文字段名和人话解释，避免页面读法与底层字段脱节。
   - `trading_plan_brief` 摘要边界：允许 `trading_plan_brief_last.json.structure_intent_research_summary` 只读复制 `status / mode / phase1c_allowed / window_count_ready / score_acceptance_status / producer_task_type / producer_trace_id / report_last / manifest_last`，以及 `pullback_quality / startup_strength / distribution_risk_score / breakdown_risk_score` 的最小样本数与 5 日收益差摘要；不得在 `trading_plan_brief` 内重算第二套结构结论，不得改变订单、仓位、Team Gate、PositionSizing、TradingPolicy 或 RL 字段。
   - `ICIR / 选股质量` 摘要边界：允许 `build_stock_selection_quality_view_model()` 与 `StockSelectionQualityPage` 只读复制同一份 `structure_intent` research 摘要，作为“解释为什么候选质量强/弱”的补充证据；不得改写 `stock_selection_quality_last.json` 主评分、不得影响 selector adopt、不得变成自动删因子或自动切正式模型的裁决输入。
   - `style_fit shadow / 选股信息` 候选解释边界：允许 `zservices/preflight/style_fit_shadow_report_service.py` 只读复用 `runtime_data/tmp/structure_intent_report_last.json` 最新窗口的 `symbol_readout_map`，缺字段时才回退 `sample_rows_preview`，把单票 `structure_intent_label / structure_intent_risk_flags / structure_intent_label_confidence / structure_intent_score_confidence / structure_intent_pullback_quality / structure_intent_startup_strength / structure_intent_distribution_risk_score / structure_intent_breakdown_risk_score / structure_intent_candidate_readout / structure_intent_source_trade_date` 挂到 `runtime_data/tmp/style_fit_shadow_report_last.json.per_trader[*].top_candidates[*]`；允许 `StockSelectionInfoPage` 只读展示这些字段，回答“候选股票当前结构更像高质量回踩还是派发风险”。`symbol_readout_map` 只是完整候选股票索引，用于避免 `sample_rows_preview` 20 条预览造成覆盖不足，不得被解释成正式排序、selector adopt、订单、仓位、TradingPolicy、PositionSizing、RebalanceScheduler 或 RL 输入。`structure_intent_candidate_readout` 只允许作为候选级研究读法，例如 `pullback_confirmed / distribution_risk_warning / mixed_structure / insufficient_structure_evidence`；这些字段固定 `structure_intent_research_only=true / structure_intent_formal_use_allowed=false`，不得回写正式 style_fit 主分、正式排序、selector registry、订单、仓位、TradingPolicy、PositionSizing、RebalanceScheduler 或 RL 输入。
   - `structure_intent research readout` 边界：允许 `zservices/preflight/structure_intent_research_readout_service.py` 与 `tools/diagnostics/build_structure_intent_research_readout.py` 只读汇总 `runtime_data/tmp/structure_intent_report_last.json.score_rows` 和 `runtime_data/tmp/style_fit_shadow_report_last.json.structure_candidate_readout_counts`，写入 `runtime_data/tmp/structure_intent_research_readout_last.json` 与 history；该产物只能回答“是否值得进入更深 LGBM/stock_selection research-only 候选”，不得读作正式 LGBM 特征已启用、selector adopt、交易信号、仓位或订单依据。UI 复用 `zui/pages/structure_intent_display.py` 统一展示结构意图摘要；独立专题 UI 是后续工作项，不得用临时入口替代正式页面治理。
   - `structure_intent` 质量层边界：允许 `zservices/preflight/structure_intent_phase1a_probe_service.py` 在 report/manifest/sample_rows_preview 中补充 research-only 质量字段，例如 `coverage_ratio / missing_required_features / freshness_days / row_status / forward_path_stability_score / path_stat_confidence / path_stat_confidence_bucket`，回答“这次结构判断的数据覆盖率、缺字段、新鲜度、历史稳定性，以及这类路径统计证据本身靠不靠谱”。这些字段只允许被 `TradingPlan diagnostics`、`ICIR / 选股质量`、`StockSelectionInfoPage`、`context_hub` 只读展示；禁止把它们解释成正式交易放行、正式排序晋升、订单放宽或仓位提升依据。
+
+0.0H 板块日级 resonance facts-only 链（2026-05-15，强约束）
+
+- 当前正式语义
+  - `sector_resonance_daily` 是 research-only 的板块连续事实底座，不是 `sector_env_validation_last` 的替代物，也不是正式交易、仓位、RL 或 selector 输入。
+  - 该链只回答“当天板块热度共振、广度、集中度这些连续事实是什么”，用于后续持仓续航 / 止盈节奏 shadow、research-only LGBM 候选与只读诊断联动分析。
+
+- 生产者
+  - 服务：`zservices/sector/sector_resonance_daily_service.py`
+  - 底层事实来源：`zservices/sector/sector_feature_provider.py::SectorFeatureProvider.build_global_sector_summary_feature_frame()`
+  - 调度挂点：`zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_market_env_training.py` 的 `facts_refresh_only` sidecar
+
+- 产物位置
+  - latest：`runtime_data/sector_resonance_daily_last.json`
+  - history：`runtime_data/sector_resonance_daily_history/<date>_sector_resonance_daily.json`
+  - manifest：`runtime_data/sector_resonance_daily_manifest_last.json`
+
+- 当前字段语义
+  - 核心连续事实：`sector_heat_resonance_score / sector_breadth_ratio / sector_concentration_hhi`
+  - 数据留痕：`source_trade_date / as_of_date / freshness / coverage / source_path`
+  - 固定边界：`research_only=true / facts_only=true / no_behavior_change=true / formal_use_allowed=false`
+
+- 消费者边界
+  - 允许：持仓续航 / 止盈节奏 shadow 设计、research-only LGBM 候选、只读诊断、后续板块+个股联动研究
+  - 禁止：正式订单、仓位、TradingPolicy、PositionSizing、selector registry、RL observation/reward/action/label/serving、正式 `sector_env` active pointer
+
+- 失败回退
+  - sidecar 刷新失败时只能写 task metadata 或 research-only 状态，不得阻断 `daily_workflow` 主链
+  - 不得清空上一版 latest，不得覆盖 `sector_env_validation_last.json`
 
 - 失败回退
   - `write=false` 时必须保持完全 no-write。
@@ -418,8 +448,8 @@
     - 例如：
       - `RL_TRAINING_PREPARED_CACHE_ROOT`
   - `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT`
-    - 共享数据集缓存支持两层复用：第一层保留完整扫描生成的宽特征矩阵；第二层允许把宽特征矩阵按请求特征列投影成窄特征视图并重算/复用标签。该能力只用于 paired-control / research training 加速，不改变正式 manifest、quality history 或 selector registry。
-    - 复用方向必须是“宽到窄”：例如 v9 缓存可投影给 v6；v6 缓存不能反向生成 v9 缺失列。命中事件必须显式留痕 `hit_projected_feature_view`，正式 adopt 仍只能看 manifest / frozen quality snapshot / repair history。
+    - 共享数据集缓存支持两层复用：第一层用内容寻址全局缓存保留完整扫描生成的宽特征矩阵；第二层允许把宽特征矩阵按请求特征列投影成窄特征视图并重算/复用标签。该能力只用于 paired-control / research training 加速，不改变正式 manifest、quality history 或 selector registry。
+    - 复用方向必须是“宽到窄”：例如 v9/v10.1.1/v11 宽缓存可投影给 v6；v6 缓存不能反向生成 v9/v10.1.1/v11 缺失列。命中事件必须显式留痕 `hit_projected_feature_view` 或 `cache_scope=global_content`，正式 adopt 仍只能看 manifest / frozen quality snapshot / repair history。
       - `SECTOR_FEATURE_PROVIDER_CACHE_ROOT`
       - `POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
       - `MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
@@ -432,7 +462,7 @@
     - `/tmp/selector_quality_repair/shared_dataset_build_cache`
     - `/tmp/rl_training_prepared`
     - 禁止直接把整个 `/tmp` 作为正式 `tmpfs` 主链
-  - 当 `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT` 落在受限 `tmpfs` 时，运行时允许在写缓存遇到 `ENOSPC` 后，自动清理“当前 `paired_control_run_id` 以外”的旧批次临时目录，并仅重试一次；禁止清理正式 `manifest / history / frozen snapshot`
+  - 当 `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT` 落在受限 `tmpfs` 时，运行时允许在写缓存遇到 `ENOSPC` 后，自动清理“当前 `paired_control_run_id` 以外”的旧批次临时目录，并仅重试一次；禁止清理正式 `manifest / history / frozen snapshot`。全局内容缓存仍是可重建临时缓存，不得作为正式证据源；若空间不足，优先调大 cache root 或迁到 Docker named volume。
   - 新增重 I/O 功能优先写容器本地快层；只有正式审计结果回写慢盘。
   - 项目默认不把超大内存盘或宿主机 `D:` bind mount 作为正式主链前提；长期复用且文件多的 cache 优先评估 Docker named volume。
 
@@ -744,23 +774,24 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
           - 自 `2026-04-23` 起，正式 selector registry / 因子矩阵必须按“共享底座 + trader 个性覆盖”表达：`shared_selector_base` 记录共同训练底座，`per_trader_overrides` 只记录发生个性覆盖的 trader，`selector_model_matrix_by_trader` 逐 trader 写清 `model_path / feature_scope_id / label_version / override_kinds`。
           - 单 trader 正向结果进入生产时，registry adopt 必须支持 `target_trader_types` 或等价 targeted manifest；非目标 trader 的 `model_path / feature_scope_by_trader / label_version_by_trader` 必须从当前生产版本继承，禁止被 candidate manifest 里的同名字段误覆盖。验收看 targeted adopt 单测和 registry history 回滚记录。
           - 若当前 selector / repair 实验进入正式公平配对口径，相关 manifest / repair 报告必须继续留痕 `paired_control_run_id / paired_control_role / stock_selection_quality_frozen_snapshot_path`，禁止只看会被覆盖的 `last.json`；
-          - 自 `2026-04-14` 起，同批正式公平配对实验允许复用 `shared_dataset_build` 临时缓存，但必须同时满足：
+          - 自 `2026-04-14` 起，同批正式公平配对实验允许复用 `shared_dataset_build` 临时缓存；自 `2026-05-14` 起，允许升级为内容寻址全局缓存以复用跨批次相同训练窗口 / feature_set / feature_cols / label split 参数的训练集构建结果，但必须同时满足：
             - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；
-            - 同一批 `Run A / Run B / Run B2...` 必须显式共用同一个 `paired_control_run_id`；
-            - 复用只允许命中 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/` 下该批次临时缓存，禁止扩成跨批次全局缓存；
-            - 若 `tmpfs` 空间不足，允许自动删掉“当前批次以外”的旧 run 缓存目录后重试一次；不得删除当前批次目录，也不得碰正式留痕；
+            - 同一批 `Run A / Run B / Run B2...` 仍必须显式共用同一个 `paired_control_run_id`，用于 paired-control 身份留痕；缓存复用本身按内容 key 判断，不按实验名放行；
+            - 复用允许命中 `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT/__global_content__/` 下的内容缓存，也允许读取旧批次目录作为兼容回退；命中必须记录 `cache_scope`、`cache_key`、`requested_cache_key`；
+            - 若 `tmpfs` 空间不足，允许自动删掉旧 run 缓存目录后重试一次；不得碰正式留痕；全局内容缓存是可重建临时缓存，空间策略后续以 named volume / 显式 cache root 为主，不得把它当正式证据；
             - 正式读板 / adopt 判断仍只能看 manifest、`stock_selection_quality_frozen_snapshot_path`、repair history，禁止把临时 cache 目录当成正式证据；
-            - 边界：只允许复用同一批实验的重复备料，禁止复用别批次或别条件旧数据。
+            - 边界：只允许复用内容 key 完全兼容的旧数据；宽到窄投影允许，窄到宽不允许。
             - paired-control 失败或混合信号需要解释“为什么少赚钱”时，允许使用只读诊断入口 `tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 比较两份 manifest 的同一 trader topK 差异；工具必须优先读取 paired-control 共享数据缓存里的 `group_symbols / parts_X / future_return_parts / future_max_drawdown_parts`，命中后不得重建 SSOT；缓存不存在或旧缓存缺 symbol 时才允许回退重建。同一报告输出只能落到 `temp/` 或显式 `--output` 指定路径，默认消费者是研究复盘 / 人工评审，不得作为正式 adopt 证据替代 `manifest / frozen quality snapshot / repair history`。
             - 该诊断报告可以列出 candidate 新增票、baseline 被挤出票的 `symbol / as_of_date / score / future_return / future_max_drawdown / profile_features`；它不写 selector registry，不更新 latest/history，不改变订单、Team Gate 权重或 held 主裁决。
             - 边界：正式上线仍看 manifest / frozen quality snapshot / repair history；该工具只服务只读差异解释。
           - 自 `2026-05-01` 起，selector 特征集候选允许进入“共享 feature set 公平配对实验”：
-            - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；显式预设包括 `--retrain-feature-set-experiment v7_sector_resonance_candidate`（`feature_set_version=stock_selection_features_v7_sector_resonance_candidate`）与 `--retrain-feature-set-experiment v9_structure_intent_candidate`（`feature_set_version=stock_selection_features_v9_structure_intent_candidate`），二者均使用 `paired_control_role=shared_feature_set_delta`；
+            - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；显式预设包括 `--retrain-feature-set-experiment v7_sector_resonance_candidate`（`feature_set_version=stock_selection_features_v7_sector_resonance_candidate`）、`--retrain-feature-set-experiment v9_structure_intent_candidate`（`feature_set_version=stock_selection_features_v9_structure_intent_candidate`）、`--retrain-feature-set-experiment v10_1_market_heat_plus_structure_candidate`（`feature_set_version=stock_selection_features_v10_1_market_heat_plus_structure_candidate`）、`--retrain-feature-set-experiment v10_2a_market_heat_candidate`、`--retrain-feature-set-experiment v10_2b_structure_candidate`、`--retrain-feature-set-experiment v11_structure_stable_heat_formal` 与 `--retrain-feature-set-experiment v11_1_energy_profile_trader_specific_formal`；
             - 这类实验只允许回答“在同一批考题里，新增候选事实是否改善 4 个 trader 的真钱前排质量”；不得同时混入 label preset、feature scope preset、正式 registry adopt、RL observation schema、订单或仓位变化；`sector_heat_resonance_level_code / sector_heat_trend_phase_code` 不得作为 v7 候选特征；
-            - v9 只允许回答“同日结构意图 `structure_pullback_quality / structure_distribution_risk_score` 是否改善 4 个 trader 的真钱前排质量”；只能读取 `runtime_data/tmp/structure_intent_report_last.json` 与 history 的 `symbol_readout_map[*].structure_scores`，缺失保留 `NaN`，禁止用未来收益/回撤补值；用于训练覆盖率验证的结构意图历史必须显式 `symbol_scope=stock_daily_symbols`，默认 `snapshot_candidates` 只保留给 UI/解释层；
-            - 默认正式 LGBM 训练、正式 selector registry、正式推理 fallback 仍必须保持 `stock_selection_features_v6_sector_top3`；候选 manifest / repair 报告必须留痕候选 `feature_set_version`、`feature_cols`、`paired_control_run_id`、`paired_control_role` 与 frozen quality snapshot；
-            - 候选即使 paired-control 正向，也只能进入人工复核或后续 contract-first 晋级讨论；未完成材料性正向、非目标 trader 未被带坏、回滚路径和 registry/manifest 契约前，禁止写入生产默认。
-            - 边界：该入口只验证共享 feature set 候选，不直接切换正式选股默认。
+            - v9 只允许回答“同日结构意图 `structure_pullback_quality / structure_distribution_risk_score` 是否改善 4 个 trader 的真钱前排质量”；训练读取优先使用 `runtime_data/tmp/structure_intent_fullscope/` 下同日 `symbol_readout_map[*].structure_scores`，缺 fullscope 时才兼容旧 `runtime_data/tmp/structure_intent_report_last.json` 与 history；缺失保留 `NaN`，禁止用未来收益/回撤补值；用于训练覆盖率验证的结构意图历史必须显式 `symbol_scope=stock_daily_symbols`，默认 `snapshot_candidates` 只保留给 UI/解释层；
+            - v10 只允许回答“共享股票级强弱/量能事实 `relative_strength_20d / volume_ratio_10d`，以及结构质量候选 `structure_pullback_quality / structure_distribution_risk_score`，是否改善同一批考题下的真钱前排质量”；市场级公共背景事实不得混入 v10 截面主排序层；缺失字段保留 `NaN`，禁止补假值；
+            - v11.1 当前是正式 LGBM 特征集：四个 trader 共享 `structure_pullback_quality / structure_distribution_risk_score`，`stable` 额外启用 `relative_strength_20d / volume_ratio_10d` 并排除 energy profile，`trend/opportunistic/explorer` 启用 5 个 energy profile 字段并默认排除这两个 stable 热度字段；manifest / repair 报告必须留痕 `feature_set_version=stock_selection_features_v11_1_energy_profile_trader_specific`、`feature_scope_by_trader`、`feature_cols`、`paired_control_run_id`、`paired_control_role` 与 frozen quality snapshot；
+            - 正式默认 LGBM 训练、正式 selector registry、正式推理 fallback 必须对齐 `stock_selection_features_v11_1_energy_profile_trader_specific`；v9/v10/v11 系列只保留为候选/历史对照，不得覆盖 v11.1 正式契约。
+            - 边界：该入口验证或复现 selector feature set，不直接授权订单、仓位、RL observation 或 Team Gate 行为变化。
           - 自 `2026-04-14` 起，selector 共享基线允许进入“标签域公平配对实验”：
             - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；
             - 当前最小预设只允许 `l1_raw_return_all / l2_industry_neutral_off_all / l3_time_decay_half_life_42 / l4_raw_return_plus_no_industry_neutral`；
@@ -850,6 +881,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - 防满仓安全线（2026-05-11 起）：`idle_cash_deployment.min_cash_buffer_ratio` 是最低留现金比例，`idle_cash_deployment.max_gross_exposure_by_risk` 是 low/medium/high 风险档总仓位上限，`idle_cash_deployment.max_daily_turnover_buy_cap_by_risk` 是分风险档的当日买入上限；必须在 `diagnostics.trading_policy.budgets` 落盘 `target_cash_ratio_effective / min_cash_buffer_ratio / max_gross_exposure_cap_by_risk / target_gross_exposure_after_policy_cash`，在 `budgets/effects.cash_deployment` 落盘分风险档有效买入 cap。人话：现金闲置时允许加仓，但不能连续自然推到满仓；高风险状态下即使有买入信号，也要降速扩仓。
             - 现金缓冲动态释放（2026-05-11 起）：`idle_cash_deployment.reserve_release_extra_gross_exposure_by_risk` 只允许在风险档允许、买入候选数量达到 `reserve_release_min_buy_signals`、最高 `policy_entry_score` 达到 `reserve_release_min_score` 时，把常规总仓位上限小幅上移；必须在 `diagnostics.trading_policy.budgets.reserve_release` 落盘 `status/reason/extra_gross_exposure_applied/best_buy_score/qualified_buy_signals`。人话：最后一段现金可以用，但必须由高质量机会触发，不能无条件把账户推满。
             - 高仓位买入门槛曲线（2026-05-11 起）：`idle_cash_deployment.exposure_entry_score_curve_by_risk` 按风险档定义 `{from,to,min_score}` 阶梯；TradingPolicy 必须先把卖出/减仓后的基础仓位算清，再按 `policy_entry_score` 从高到低分配新增买入，只有分数达到当前仓位阶梯的 `min_score` 才允许继续向上买；必须在 `diagnostics.trading_policy.budgets.exposure_entry_score_curve` 落盘 `status/risk_level/bands/applied_buy_delta/blocked_buy_delta/base_exposure_after_sells/final_exposure_after_curve`。人话：越接近高仓位，越不能靠普通信号继续买；但特别强的信号仍允许把仓位推高。
+            - 高置信市场事实 shadow（2026-05-14 起）：`diagnostics.trading_policy.market_fact_shadow_advice`、`market_fact_shadow_advice_v2` 与 `market_fact_attack_quality_shadow_v3` 只允许记录基于 `market_index_risk_facts` 的多指数收益、回撤、波动、成交额分位 facts-only 建议，不得消费低置信 MarketEnv 五轴语义标签，不得改变订单、正式仓位、RL observation、selector registry 或正式计划。`market_fact_shadow_advice_v2` 是更保守研究版：`caution` 只诊断，极端共振时才给轻量降低新增买入预算的 shadow 建议；`market_fact_attack_quality_shadow_v3` 从“弱势减风险”改为“进攻质量许可”，只评估高成交额确认下是否值得释放额外买入加速，`extreme_risk` 默认观察且不得直接抄底或减仓。50 周 pilot 已证明初版行为模拟收益与回撤均略差，禁止正式接线；V3.1 “短促许可 + 冷却 / 去追高”网格仍未通过，最佳候选平均收益约 `-0.1057pp`，因此禁止把市场事实直接接成买入加速；后续若继续，只能研究“持仓续航 / 止盈节奏 shadow”，并重新通过 50 周收益、回撤、闲置现金和换手综合验证。
+            - `continuation_shadow_v1`（2026-05-15 起）允许作为 `diagnostics.trading_policy` 下的续航 / 止盈节奏读板；当前业务版本统一定义为 `v3.2`：即 `v3.1` 的高置信字段从“买入加速”重定向到“仓位管理 / 持仓续航 / 止盈节奏”的收敛版。它固定读取 `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json` 的同日 `symbol_readout_map[*].structure_scores`、`runtime_data/market_breadth_daily_last.json` 的 breadth 事实，以及正式 `position_cap_4_state_read` 的四档上下文。当前采用双层稳定阈值：实现状态：`v3.2 strong-only` 已在 `trading_policy_service` 正式接线并通过 Docker/app 测试；当前只允许止盈减速，不扩新行为。
+              - `strong_confirmed_continuation`：`pullback_quality >= 0.45`、`distribution_risk_score <= 0.30`、`breadth >= 0.72`
+              - `candidate_continuation_watch`：`pullback_quality >= 0.45`、`distribution_risk_score <= 0.30`、`breadth >= 0.70`
+              - 当前正式行为只允许 `strong_confirmed_continuation` 生效：它可降低已持仓的“过早止盈 / 过早减仓”倾向，业务语义必须与前期正向验证口径一致。`candidate_continuation_watch` 当前只允许作为诊断和后续候选证据，不得接正式行为。
+              - 正式生效边界（强约束）：`strong_confirmed_continuation` 不得覆盖显式 `sell` 信号、`stop_loss_policy`、`risk_hard_limits`、`exit_policy` 或其他更高优先级正式减仓裁决；它只能在“原本会部分止盈/减仓”的情况下保留更多持仓续航，不得放大买入、不得提高仓位上限、不得直接变成市场 4 档参数开关。
+              - 2026-05-15 只读统计复核（本地真实历史数据；来源：`runtime_data/tmp/structure_intent_report_last.json + market_breadth_daily_history + trad_data/unified/raw/stock/stock_daily/symbol`）：20 个 structure windows、全市场 `108,988` 条样本中，`strong_confirmed_continuation` 命中 `1,223` 条（约 `1.12%`），属于低频强过滤。5 日前瞻画像：`avg_return=+5.05% / avg_max_drawdown=-3.64% / win_rate=66.34%`，优于非命中样本的 `+1.52% / -3.76% / 54.38%`；10 日画像：`+3.17% / -6.95% / 55.58%`，收益优势收敛且回撤加深。更贴近真实候选/持仓语境的 `trader_hit` 子样本仅 `59` 条，但 5 日画像为 `+9.18% / -4.12% / 72.88%`。结论固定为：当前证据足以支持 `strong-only -> take_profit slowdown`，不足以支持自动加仓、显著延长持仓或按市场四档拆正式参数。
+              允许输出 `hold_extension_shadow / take_profit_slowdown_shadow / continuation_shadow_status / shadow_reason_codes / continuation_shadow_tier / continuation_shadow_tier_label / continuation_shadow_tier_thresholds / structure_readout / market_breadth_read / market_regime_4state_context`，并允许在 `summary` 中新增 `strong_confirmed_symbols / candidate_watch_symbols` 顶层清单，只回答“哪些已持仓更像高质量续航、哪些只是接近高质量、值得继续观察、哪些止盈节奏可以放慢”。正式四档 `strong / normal / short_risk / extreme_risk` 当前只允许作为上下文和后续参数分层候选证据，不得直接拆成四套不同阈值；若未来要做市场环境适配参数，必须重新证明跨年份收益、胜率、回撤和样本稳定性。
           - `thresholds`: `entry_delta_score`, `take_profit_ladder`（规则版止盈分批卖）
           - `signals[*].policy_entry_score`（强约束，口径防脑裂）：
             - TradingPolicy 的入场阈值比较必须优先使用 `policy_entry_score`（可比较、稳定标尺；通常在 `[0,1]`）。
@@ -964,11 +1003,11 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 若需追历史样本，只允许从对应 `*_history/*.json` 读取
 
   - 只读复用现有 SSOT（强约束）
-  - `fix-menv-2.md` 是 MarketEnv / SectorEnv 状态分类路线停止后的新设计入口：后续环境输入增强默认转向“原始准确事实喂给 RL”，优先复用指数 OHLCV、市场广度、板块行情、资金流、成分数量、组合/执行事实，以及 MarketEnv 概率分布和 entropy 这类连续不确定性事实；不得继续把 `MarketStateLayeredShadow`、趋势 override、SectorEnv governed-safe samples、五轴候选状态、板块生命周期状态或同类规则状态包装成正式 RL observation、reward、action、label、serving、订单、仓位、Team Gate 或 selector registry 输入。若要实现新 observation，必须先补版本契约、feature_set_id、manifest、消费者边界、失败回退和 Docker 测试。
-  - `fix-menv-1.md` 仅作为旧 MarketEnv / SectorEnv 状态路线停止证据的压缩归档：它不再承担执行计划，不得被用作恢复旧五轴、分层 shadow、趋势 override 或 SectorEnv 状态主链的依据。
+  - `docs/archive/fix-menv-2-archive.md` 是 MarketEnv / SectorEnv 状态分类路线停止后的新设计入口：后续环境输入增强默认转向“原始准确事实喂给 RL”，优先复用指数 OHLCV、市场广度、板块行情、资金流、成分数量、组合/执行事实，以及 MarketEnv 概率分布和 entropy 这类连续不确定性事实；不得继续把 `MarketStateLayeredShadow`、趋势 override、SectorEnv governed-safe samples、五轴候选状态、板块生命周期状态或同类规则状态包装成正式 RL observation、reward、action、label、serving、订单、仓位、Team Gate 或 selector registry 输入。若要实现新 observation，必须先补版本契约、feature_set_id、manifest、消费者边界、失败回退和 Docker 测试。
+  - `docs/archive/fix-menv-1-archive.md` 仅作为旧 MarketEnv / SectorEnv 状态路线停止证据的压缩归档：它不再承担执行计划，不得被用作恢复旧五轴、分层 shadow、趋势 override 或 SectorEnv 状态主链的依据。
   - `d1_observation_v10_raw_env_facts` 是 fix-menv-2 的 RL observation candidate：`d1_observation_v10_3_raw_env_sector_facts` 继续保持 formal/rollback；v10 只在显式 schema/profile 请求时启用，MarketEnv 输入为 9 维概率核心 + 6 维 raw index facts，不读取五轴 candidate、硬标签、板块生命周期状态或 UI 状态结论；market breadth 历史 reader 第一期暂缓时必须在 manifest/coverage 写明 `raw_breadth_deferred_reason`。2026-05-07 最小 smoke 只能证明 v10 raw facts 可被训练链路吃入、candidate lifecycle 护栏可阻断晋级，不得读作 v10 已经正式赚钱或可替换当前正式。v10.1 是否接入 raw breadth / sector raw facts，必须先读取 `runtime_data/raw_snapshot_coverage_last.json` 的 `market_breadth_history / sector_global_snapshots / rl_raw_env_facts_readiness` facts-only 覆盖证据；该证据只允许回答“覆盖是否足够”，不得改变训练、交易、仓位、Team Gate 或正式 registry。
   - `d1_observation_v10_1_raw_env_facts` 是 v10.1 raw breadth RL observation candidate：只在显式 schema/profile 请求时启用，MarketEnv 输入为 9 维概率核心 + 6 维 raw index facts + 5 维 market breadth raw facts；`market_breadth_ratio / market_breadth_5d_avg / market_breadth_up_count / market_breadth_down_count / market_breadth_missing_flag` 只能从 `runtime_data/market_breadth_daily_history/` 的 facts-only 历史按交易日读取，禁止 silent fallback 成 latest。2026-05-08 stable smoke（batch=`4edafd20ecec`）证明链路能吃 raw breadth 且 registry 护栏生效，但最低佣金费后收益仍为负；该 schema 生命周期仍为 `candidate`，不得写正式 registry/current/serving，不得直接影响 RL 正式 incumbent、订单、仓位或 Team Gate。
-  - `d1_observation_v10_2_raw_env_sector_raw` 是 v10.2 sector raw no-state RL observation candidate：只在显式 schema/profile 请求时启用，MarketEnv 沿用 v10.1 `market21`，sector 从 v9/v10.1 的 `sector13` 收缩为 `sector7`，字段只允许来自 `ths_daily` 与 `SectorFeatureProvider` 既有连续事实：`sector_pct_change / sector_turnover_rate / sector_count / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi`；禁止读取 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code`，也禁止把 `moneyflow_ind_ths / moneyflow_cnt_ths` 的 2 年缺口字段强行接入 730 日训练。2026-05-08 四 trader 最小 smoke（stable/trend batch=`1a7aef1f3387`，opportunistic/explorer batch=`86dd3582c2fb`）已通过，manifest 写出 `sector7 / market21 / feature_count=565` 且 `learning_fields_shadow.status=success`；v10.2 继续保留为 candidate / 历史对照，长训产物仍必须过质量门禁和证据门禁后才允许写正式 registry/current/serving。
+  - `d1_observation_v10_2_raw_env_sector_raw` 是 v10.2 sector raw no-state RL observation candidate：只在显式 schema/profile 请求时启用，MarketEnv 沿用 v10.1 `market21`，sector 从 v9/v10.1.1 的 `sector13` 收缩为 `sector7`，字段只允许来自 `ths_daily` 与 `SectorFeatureProvider` 既有连续事实：`sector_pct_change / sector_turnover_rate / sector_count / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi`；禁止读取 `sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code`，也禁止把 `moneyflow_ind_ths / moneyflow_cnt_ths` 的 2 年缺口字段强行接入 730 日训练。2026-05-08 四 trader 最小 smoke（stable/trend batch=`1a7aef1f3387`，opportunistic/explorer batch=`86dd3582c2fb`）已通过，manifest 写出 `sector7 / market21 / feature_count=565` 且 `learning_fields_shadow.status=success`；v10.2 继续保留为 candidate / 历史对照，长训产物仍必须过质量门禁和证据门禁后才允许写正式 registry/current/serving。
   - `sector_heat_resonance_score` 只允许作为连续事实候选读取：来源必须是 `sector_heat_strength -> rolling persistence -> 3/5/7/10/20d signal -> weighted score` 的单向链路；`sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 属于低置信度状态码，不得进入新 LGBM 训练默认特征、v7 候选特征、v10 RL observation、交易暗示、订单、仓位、Team Gate 或 selector registry，只能保留旧模型/历史诊断兼容。
   - 新增产物只能读取现有正式 SSOT，禁止自己再算一套 `offline_eval / promotion_evidence / market_env`。
   - `review_case_pack.market_plan_summary.market_env` 只允许保存“计划生成当时”的历史市场环境快照，禁止用后验治理结果回写覆盖。

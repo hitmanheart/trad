@@ -14,6 +14,7 @@ import zui.pages.structure_intent_display as structure_display
 import zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers as page
 from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
     _build_h2_soft_gate_ui_readout,
+    _build_position_sizing_reason_sheet,
     render_plan_evidence,
 )
 
@@ -178,3 +179,31 @@ def test_render_plan_evidence_shows_structure_intent_research_summary(tmp_path: 
     assert fake_st.tables == []
     assert fake_st.dataframes
     assert any("research_only=True" in item for item in fake_st.captions)
+
+
+def test_position_sizing_reason_sheet_includes_v32_continuation_summary() -> None:
+    out = _build_position_sizing_reason_sheet(
+        {
+            "trading_policy": {
+                "market_regime_position": {"bucket_4_state": "strong"},
+                "target_cash_ratio": 0.18,
+                "continuation_summary_line": (
+                    "v3.2续航摘要：held=5｜strong=2｜watch=1｜slowdown_applied=1｜symbols=AAA"
+                ),
+            },
+            "diagnostics": {
+                "generation_limits": {"derived": {"target_gross_exposure_effective": 0.82}},
+                "position_budget": {"total_exposure_after": 0.76, "remaining_unallocated": 0.06},
+                "rebalance_scheduler": {
+                    "mode_effective": "shadow",
+                    "status": "ready",
+                    "reason": "diagnostic_only",
+                },
+            },
+        }
+    )
+
+    downstream_rows = out.get("downstream_rows") if isinstance(out.get("downstream_rows"), list) else []
+    trading_policy_row = next((row for row in downstream_rows if row.get("层") == "交易政策"), {})
+    assert "v3.2续航摘要" in str(trading_policy_row.get("说明") or "")
+    assert "slowdown_applied=1" in str(trading_policy_row.get("说明") or "")

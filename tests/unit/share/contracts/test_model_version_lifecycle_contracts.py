@@ -15,7 +15,7 @@ from share.contracts.model_version_contracts import (
 )
 
 
-def test_stock_selection_feature_set_lifecycle_marks_v5_history_only_and_v6_formal() -> None:
+def test_stock_selection_feature_set_lifecycle_marks_v6_and_v11_history_and_v11_1_formal() -> None:
     assert get_stock_selection_feature_set_lifecycle("stock_selection_features_v5") == {
         "feature_set_version": "stock_selection_features_v5",
         "lifecycle": "history_only",
@@ -25,6 +25,22 @@ def test_stock_selection_feature_set_lifecycle_marks_v5_history_only_and_v6_form
     }
     assert get_stock_selection_feature_set_lifecycle("stock_selection_features_v6_sector_top3") == {
         "feature_set_version": "stock_selection_features_v6_sector_top3",
+        "lifecycle": "history_only",
+        "history_only": True,
+        "is_candidate": False,
+        "is_formal": False,
+    }
+    assert get_stock_selection_feature_set_lifecycle("stock_selection_features_v11_structure_stable_heat") == {
+        "feature_set_version": "stock_selection_features_v11_structure_stable_heat",
+        "lifecycle": "history_only",
+        "history_only": True,
+        "is_candidate": False,
+        "is_formal": False,
+    }
+    assert get_stock_selection_feature_set_lifecycle(
+        "stock_selection_features_v11_1_energy_profile_trader_specific"
+    ) == {
+        "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
         "lifecycle": "formal",
         "history_only": False,
         "is_candidate": False,

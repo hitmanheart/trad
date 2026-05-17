@@ -1533,6 +1533,9 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert isinstance(auxiliary.get("market_sector_state_framework"), dict)
     sector_boundary = auxiliary.get("sector_env_validation_boundary") or {}
     assert "ready_for_governed_reference" in sector_boundary
+    assert "sector_heat_resonance_score" in sector_boundary
+    assert "sector_heat_resonance_level_code" not in sector_boundary
+    assert "sector_heat_trend_phase_code" not in sector_boundary
     crosscheck_read = auxiliary.get("crosscheck_read") or {}
     assert "sector_env_can_be_used_as_historical_truth" in crosscheck_read
     assert "sector_env_historical_truth_join" in (

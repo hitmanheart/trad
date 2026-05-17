@@ -28,6 +28,47 @@ def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
     assert not hasattr(page, "_generate_trading_plan")
 
 
+def test_trading_plan_page_stock_selection_summary_shows_top20_table() -> None:
+    page = TradingPlanPage()
+    symbols = [f"000{i:03d}.SZ" for i in range(1, 22)]
+    snapshot = {
+        "as_of_date": "2026-05-15",
+        "generated_at": "2026-05-15T15:30:00+08:00",
+        "trace_id": "trace_demo",
+        "_snapshot_path": "runtime_data/stock_selection_history/2026-05-15_stock_selection_by_trader.json",
+        "stock_selection_by_trader": {
+            "stable": {
+                "trader_type": "stable",
+                "selection_count": 21,
+                "selected_symbols": symbols,
+                "scores": [0.9 - i * 0.01 for i in range(21)],
+            },
+            "trend": {"trader_type": "trend", "selection_count": 0, "selected_symbols": []},
+            "opportunistic": {"trader_type": "opportunistic", "selection_count": 0, "selected_symbols": []},
+            "explorer": {"trader_type": "explorer", "selection_count": 0, "selected_symbols": []},
+        },
+    }
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._load_latest_stock_selection_snapshot", return_value=snapshot),
+        patch("zui.pages.trading_plan_page._load_stock_name_map_for_ui", return_value={"000001.SZ": "平安银行"}),
+    ):
+        mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
+        mock_st.expander.return_value = nullcontext()
+        page._render_latest_stock_selection_summary()
+
+    assert mock_st.dataframe.called
+    top20_df = mock_st.dataframe.call_args.args[0]
+    rows = top20_df.to_dict(orient="records")
+    assert len(rows) == 20
+    assert rows[0]["trader_type"] == "stable"
+    assert rows[0]["rank"] == 1
+    assert rows[0]["symbol"] == "000001.SZ"
+    assert rows[0]["股票名称"] == "平安银行"
+    assert rows[-1]["rank"] == 20
+
+
 def test_trading_plan_page_availability_probe_does_not_import_generator() -> None:
     """UI availability probe must not touch the plan-generation function."""
 
@@ -233,7 +274,7 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
             "stock_direction": "up",
         },
         stable_env_shadow={
-            "sector_resonance": {"sector_heat_resonance_score": 0.45, "sector_heat_resonance_level_code": "medium"},
+            "sector_resonance": {"sector_heat_resonance_score": 0.45},
         },
         sector_env_validation={
             "status": "research_only",
@@ -245,10 +286,7 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
             },
             "resonance_shadow_summary": {
                 "latest": {
-                    "sector_heat_level_code": 0.0,
                     "sector_heat_resonance_score": 0.65,
-                    "sector_heat_resonance_level_code": 1.0,
-                    "sector_heat_trend_phase_code": -1.0,
                 },
                 "no_behavior_change": True,
             },
@@ -271,6 +309,8 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
     assert out["sector_env"]["sector_heat_resonance_score"] == "0.65"
     assert out["sector_env"]["sector_resonance_read_as"] == "continuous_fact_only"
     assert out["sector_env"]["legacy_state_fields_display"] == "diagnostic_only"
+    assert "sector_heat_resonance_level_code" not in (out["sector_env"] or {})
+    assert "sector_heat_trend_phase_code" not in (out["sector_env"] or {})
 
 
 def test_trading_plan_page_render_plan_shows_opening_overview() -> None:

@@ -1332,7 +1332,6 @@ def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tm
             out["industry_net_amount_rate"] = 0.1
             out["concept_net_amount"] = 0.5
             out["concept_net_amount_rate"] = 0.05
-            out["sector_heat_level_code"] = 0.0
             out["sector_heat_strength"] = 0.2
             out["sector_heat_persistence"] = 0.2
             out["sector_breadth_ratio"] = 0.6

@@ -12,14 +12,72 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
+def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> dict[str, Any]:
+    try:
+        from zservices.market_env.market_breadth_service import generate_market_breadth_daily_report
+
+        report = generate_market_breadth_daily_report(
+            as_of_date=str(as_of_date or "") or None,
+            write=True,
+        )
+        artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
+        return {
+            "generated": str(report.get("status") or "") in {"ready", "partial"},
+            "status": str(report.get("status") or ""),
+            "reason": str(report.get("reason") or ""),
+            "as_of_date": str(report.get("as_of_date") or ""),
+            "source_trade_date": str(report.get("source_trade_date") or ""),
+            "last_path": str(artifacts.get("last_path") or ""),
+            "history_path": str(artifacts.get("history_path") or ""),
+            "facts_only": True,
+            "no_behavior_change": True,
+        }
+    except Exception as exc:  # pragma: no cover
+        return {
+            "generated": False,
+            "status": "error",
+            "reason": str(exc),
+            "facts_only": True,
+            "no_behavior_change": True,
+        }
+
+
+def _refresh_sector_resonance_daily_facts(*, as_of_date: object) -> dict[str, Any]:
+    try:
+        from zservices.sector.sector_resonance_daily_service import generate_sector_resonance_daily_report
+
+        report = generate_sector_resonance_daily_report(
+            as_of_date=str(as_of_date or "") or None,
+            write=True,
+        )
+        artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
+        return {
+            "generated": str(report.get("status") or "") == "ready",
+            "status": str(report.get("status") or ""),
+            "reason": str(report.get("reason") or ""),
+            "as_of_date": str(report.get("as_of_date") or ""),
+            "source_trade_date": str(report.get("source_trade_date") or ""),
+            "last_path": str(artifacts.get("last_path") or ""),
+            "history_path": str(artifacts.get("history_path") or ""),
+            "manifest_last": str(artifacts.get("manifest_last") or ""),
+            "facts_only": True,
+            "no_behavior_change": True,
+        }
+    except Exception as exc:  # pragma: no cover
+        return {
+            "generated": False,
+            "status": "error",
+            "reason": str(exc),
+            "facts_only": True,
+            "no_behavior_change": True,
+        }
+
 
 def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
     """执行 MarketEnv 环境模型训练任务。
@@ -66,6 +124,36 @@ def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str)
             if not ok:
                 logger.warning("[%s] MarketEnv 日级事实刷新未完成，但不阻断 daily_workflow: %s", trace_id, result)
                 return True
+            breadth_refresh = _refresh_market_breadth_daily_facts(as_of_date=refresh_as_of_date)
+            task.metadata["market_breadth_daily_refresh"] = breadth_refresh
+            if bool(breadth_refresh.get("generated")):
+                logger.info(
+                    "[%s] Market breadth 日级事实刷新完成 [status=%s, source_trade_date=%s]",
+                    trace_id,
+                    breadth_refresh.get("status"),
+                    breadth_refresh.get("source_trade_date"),
+                )
+            else:
+                logger.warning(
+                    "[%s] Market breadth 日级事实刷新未完成，但不阻断 daily_workflow: %s",
+                    trace_id,
+                    breadth_refresh,
+                )
+            sector_refresh = _refresh_sector_resonance_daily_facts(as_of_date=refresh_as_of_date)
+            task.metadata["sector_resonance_daily_refresh"] = sector_refresh
+            if bool(sector_refresh.get("generated")):
+                logger.info(
+                    "[%s] Sector resonance 日级事实刷新完成 [status=%s, source_trade_date=%s]",
+                    trace_id,
+                    sector_refresh.get("status"),
+                    sector_refresh.get("source_trade_date"),
+                )
+            else:
+                logger.warning(
+                    "[%s] Sector resonance 日级事实刷新未完成，但不阻断 daily_workflow: %s",
+                    trace_id,
+                    sector_refresh,
+                )
             logger.info(
                 "[%s] MarketEnv 日级事实刷新完成 [version_id=%s, source=%s]",
                 trace_id,

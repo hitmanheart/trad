@@ -794,6 +794,11 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
                 "说明": (
                     f"market_regime_4state={((trading_policy.get('market_regime_position') or {}).get('bucket_4_state') or '未知')}；"
                     f"target_cash_ratio={_fmt_pct_text(trading_policy.get('target_cash_ratio'))}"
+                    + (
+                        f"；{str(trading_policy.get('continuation_summary_line') or '').strip()}"
+                        if str(trading_policy.get("continuation_summary_line") or "").strip()
+                        else ""
+                    )
                 ),
             },
             {

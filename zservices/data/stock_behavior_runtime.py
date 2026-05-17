@@ -20,7 +20,7 @@ import pandas as pd
 from config.path_manager import get_path_manager
 
 STOCK_BEHAVIOR_SCHEMA_VERSION = "stock_behavior_v1"
-STOCK_BEHAVIOR_FEATURE_VERSION = "stock_behavior_features_v1"
+STOCK_BEHAVIOR_FEATURE_VERSION = "stock_behavior_features_v2"
 STOCK_BEHAVIOR_FEATURE_COLUMNS: tuple[str, ...] = (
     "amplitude_mean_20d",
     "gap_up_freq_20d",
@@ -30,6 +30,16 @@ STOCK_BEHAVIOR_FEATURE_COLUMNS: tuple[str, ...] = (
     "turnover_spike_freq_20d",
     "return_skew_20d",
     "crash_tail_ratio_20d",
+)
+STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS: tuple[str, ...] = (
+    *STOCK_BEHAVIOR_FEATURE_COLUMNS,
+    "volume_ratio_10d",
+    "relative_strength_20d",
+    "amount_ratio_10v10",
+    "volume_ratio_10v10",
+    "energy_confirm_uptrend",
+    "energy_stall_risk",
+    "quiet_pullback_quality",
 )
 _DEFAULT_LOOKBACK_DAYS = 70
 
@@ -123,28 +133,45 @@ def _list_stock_behavior_days_in_range(*, start_date: str, end_date: str) -> lis
     )
 
 
+def _has_required_stock_behavior_columns(frame: pd.DataFrame) -> bool:
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return False
+    cols = {str(col) for col in frame.columns}
+    return all(str(col) in cols for col in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS)
+
+
 def _load_stock_daily_snapshot(yyyymmdd: str) -> pd.DataFrame:
     path = _stock_daily_dir() / f"{_normalize_yyyymmdd(yyyymmdd)}_stock_daily.csv"
     if not path.exists():
         return pd.DataFrame()
     try:
-        df = pd.read_csv(
-            path,
-            usecols=["trade_date", "symbol", "open", "high", "low", "close", "volume"],
-        )
+        df = pd.read_csv(path)
     except Exception:
         return pd.DataFrame()
     if df.empty or "symbol" not in df.columns:
         return pd.DataFrame()
     out = df.copy()
     out["symbol"] = out["symbol"].astype(str)
-    out["trade_date"] = pd.to_datetime(
-        out.get("trade_date", _yyyymmdd_to_iso(yyyymmdd)),
-        errors="coerce",
-    ).dt.normalize()
+    trade_date_raw = out.get("trade_date", _yyyymmdd_to_iso(yyyymmdd))
+    trade_date_text = pd.Series(trade_date_raw, index=out.index).astype(str).str.strip()
+    yyyymmdd_mask = trade_date_text.str.fullmatch(r"\d{8}")
+    parsed_trade_date = pd.to_datetime(trade_date_text, errors="coerce")
+    if bool(yyyymmdd_mask.any()):
+        parsed_trade_date.loc[yyyymmdd_mask] = pd.to_datetime(
+            trade_date_text.loc[yyyymmdd_mask],
+            format="%Y%m%d",
+            errors="coerce",
+        )
+    out["trade_date"] = parsed_trade_date.dt.normalize()
     if out["trade_date"].isna().all():
         out["trade_date"] = pd.Timestamp(_yyyymmdd_to_iso(yyyymmdd))
-    for col in ("open", "high", "low", "close", "volume"):
+    required_cols = ["trade_date", "symbol", "open", "high", "low", "close", "volume"]
+    for col in required_cols:
+        if col not in out.columns:
+            return pd.DataFrame()
+    keep_cols = [*required_cols, *(["amount"] if "amount" in out.columns else [])]
+    out = out[keep_cols].copy()
+    for col in ("open", "high", "low", "close", "volume", "amount"):
         if col in out.columns:
             out[col] = pd.to_numeric(out[col], errors="coerce")
     return out.dropna(subset=["symbol", "trade_date"]).reset_index(drop=True)
@@ -155,11 +182,20 @@ def _safe_ratio(num: pd.Series, den: pd.Series) -> pd.Series:
     return num / safe_den
 
 
+def _clip_unit_series(values: pd.Series) -> pd.Series:
+    return pd.to_numeric(values, errors="coerce").clip(lower=0.0, upper=1.0)
+
+
 def _empty_behavior_feature_payload() -> dict[str, float]:
-    return {col: float("nan") for col in STOCK_BEHAVIOR_FEATURE_COLUMNS}
+    return {col: float("nan") for col in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS}
 
 
-def _compute_symbol_behavior(symbol_df: pd.DataFrame, *, target_ts: pd.Timestamp) -> dict[str, Any]:
+def _compute_symbol_behavior(
+    symbol_df: pd.DataFrame,
+    *,
+    target_ts: pd.Timestamp,
+    market_return_20d_by_date: dict[pd.Timestamp, float] | None = None,
+) -> dict[str, Any]:
     work = symbol_df.copy()
     work = work.sort_values("trade_date").drop_duplicates(subset=["trade_date"], keep="last").reset_index(drop=True)
     if work.empty:
@@ -188,9 +224,15 @@ def _compute_symbol_behavior(symbol_df: pd.DataFrame, *, target_ts: pd.Timestamp
                 "source_window_start": "",
                 "source_window_end": "",
             }
+    if "amount" not in work.columns:
+        work["amount"] = np.nan
 
-    work["prev_close"] = pd.to_numeric(work["close"], errors="coerce").shift(1)
-    work["daily_ret"] = pd.to_numeric(work["close"], errors="coerce").pct_change()
+    close_numeric = pd.to_numeric(work["close"], errors="coerce")
+    volume_numeric = pd.to_numeric(work["volume"], errors="coerce")
+    amount_numeric = pd.to_numeric(work["amount"], errors="coerce")
+    work["amount_eff"] = amount_numeric.where(amount_numeric.notna(), close_numeric * volume_numeric)
+    work["prev_close"] = close_numeric.shift(1)
+    work["daily_ret"] = close_numeric.pct_change()
     amp_base = work["prev_close"].where(work["prev_close"] > 0.0, other=work["close"])
     work["amplitude"] = _safe_ratio(
         pd.to_numeric(work["high"], errors="coerce") - pd.to_numeric(work["low"], errors="coerce"),
@@ -212,8 +254,29 @@ def _compute_symbol_behavior(symbol_df: pd.DataFrame, *, target_ts: pd.Timestamp
     ).min(axis=1)
     work["upper_shadow_ratio"] = _safe_ratio(pd.to_numeric(work["high"], errors="coerce") - max_oc, spread)
     work["lower_shadow_ratio"] = _safe_ratio(min_oc - pd.to_numeric(work["low"], errors="coerce"), spread)
-    vol_ma20 = pd.to_numeric(work["volume"], errors="coerce").rolling(20, min_periods=10).mean()
-    work["turnover_spike_ratio"] = _safe_ratio(pd.to_numeric(work["volume"], errors="coerce"), vol_ma20)
+    vol_ma20 = volume_numeric.rolling(20, min_periods=10).mean()
+    work["turnover_spike_ratio"] = _safe_ratio(volume_numeric, vol_ma20)
+    vol_ma10 = volume_numeric.rolling(10, min_periods=5).mean()
+    work["volume_ratio_10d"] = _safe_ratio(volume_numeric, vol_ma10)
+    amount_cur10 = pd.to_numeric(work["amount_eff"], errors="coerce").rolling(10, min_periods=8).mean()
+    amount_prev10 = pd.to_numeric(work["amount_eff"], errors="coerce").shift(10).rolling(10, min_periods=8).mean()
+    volume_cur10 = volume_numeric.rolling(10, min_periods=8).mean()
+    volume_prev10 = volume_numeric.shift(10).rolling(10, min_periods=8).mean()
+    work["amount_ratio_10v10"] = _safe_ratio(amount_cur10, amount_prev10)
+    work["volume_ratio_10v10"] = _safe_ratio(volume_cur10, volume_prev10)
+    amount_confirm = _clip_unit_series((work["amount_ratio_10v10"] - 0.85) / 1.15)
+    volume_confirm = _clip_unit_series((work["volume_ratio_10v10"] - 0.85) / 1.15)
+    work["energy_confirm_raw"] = (0.75 * amount_confirm) + (0.25 * volume_confirm)
+    close_series = close_numeric
+    work["stock_return_20d"] = close_series.pct_change(20)
+    work["stock_return_10d"] = close_series.pct_change(10)
+    work["energy_confirm_uptrend"] = work["energy_confirm_raw"] * _clip_unit_series((work["stock_return_10d"] + 0.03) / 0.15)
+    work["energy_stall_risk"] = work["energy_confirm_raw"] * _clip_unit_series((0.03 - work["stock_return_10d"]) / 0.08)
+    work["quiet_pullback_quality"] = (
+        _clip_unit_series((1.05 - work["amount_ratio_10v10"]) / 0.45)
+        * _clip_unit_series((-work["stock_return_10d"]) / 0.08)
+        * _clip_unit_series((work["stock_return_20d"] + 0.05) / 0.25)
+    )
 
     recent20 = work.tail(20).copy()
     recent60 = work.tail(60).copy()
@@ -238,6 +301,10 @@ def _compute_symbol_behavior(symbol_df: pd.DataFrame, *, target_ts: pd.Timestamp
     ret_mean = float(ret20.mean()) if not ret20.empty else 0.0
     ret_std = float(ret20.std(ddof=0)) if len(ret20) >= 2 else 0.0
     crash_threshold = min(-0.05, float(ret_mean - 1.5 * ret_std))
+    market_return_now = float("nan")
+    if isinstance(market_return_20d_by_date, dict):
+        market_return_now = float(market_return_20d_by_date.get(target_ts, float("nan")))
+    stock_return_now = float(pd.to_numeric(work["stock_return_20d"], errors="coerce").iloc[-1])
 
     feats = {
         "amplitude_mean_20d": float(pd.to_numeric(recent20["amplitude"], errors="coerce").mean()),
@@ -248,6 +315,17 @@ def _compute_symbol_behavior(symbol_df: pd.DataFrame, *, target_ts: pd.Timestamp
         "turnover_spike_freq_20d": float((pd.to_numeric(recent20["turnover_spike_ratio"], errors="coerce") >= 1.8).mean()),
         "return_skew_20d": float(skew),
         "crash_tail_ratio_20d": float((ret20 <= float(crash_threshold)).mean()) if not ret20.empty else float("nan"),
+        "volume_ratio_10d": float(pd.to_numeric(work["volume_ratio_10d"], errors="coerce").iloc[-1]),
+        "relative_strength_20d": (
+            float(stock_return_now - market_return_now)
+            if np.isfinite(stock_return_now) and np.isfinite(market_return_now)
+            else float("nan")
+        ),
+        "amount_ratio_10v10": float(pd.to_numeric(work["amount_ratio_10v10"], errors="coerce").iloc[-1]),
+        "volume_ratio_10v10": float(pd.to_numeric(work["volume_ratio_10v10"], errors="coerce").iloc[-1]),
+        "energy_confirm_uptrend": float(pd.to_numeric(work["energy_confirm_uptrend"], errors="coerce").iloc[-1]),
+        "energy_stall_risk": float(pd.to_numeric(work["energy_stall_risk"], errors="coerce").iloc[-1]),
+        "quiet_pullback_quality": float(pd.to_numeric(work["quiet_pullback_quality"], errors="coerce").iloc[-1]),
     }
     ready = all(np.isfinite(float(v)) for v in feats.values())
     return {
@@ -293,6 +371,15 @@ def build_stock_behavior_frame_for_date(
     panel = pd.concat(frames, ignore_index=True)
     panel["symbol"] = panel["symbol"].astype(str)
     panel = panel.sort_values(["symbol", "trade_date"]).reset_index(drop=True)
+    close_panel = panel[["trade_date", "symbol", "close"]].copy()
+    close_panel["close"] = pd.to_numeric(close_panel["close"], errors="coerce")
+    close_wide = close_panel.pivot_table(index="trade_date", columns="symbol", values="close", aggfunc="last").sort_index()
+    stock_return_20d_wide = close_wide.pct_change(20)
+    market_return_20d_by_date = {
+        pd.Timestamp(idx).normalize(): float(value)
+        for idx, value in stock_return_20d_wide.mean(axis=1, skipna=True).dropna().items()
+        if np.isfinite(float(value))
+    }
 
     rows: list[dict[str, Any]] = []
     grouped = {str(sym): grp.copy() for sym, grp in panel.groupby("symbol", sort=False)}
@@ -307,7 +394,7 @@ def build_stock_behavior_frame_for_date(
             rows.append(
                 {
                     **base,
-                    **{col: float("nan") for col in STOCK_BEHAVIOR_FEATURE_COLUMNS},
+                    **{col: float("nan") for col in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS},
                     "ready_flag": 0,
                     "missing_reason": "symbol_history_missing",
                     "source_window_start": "",
@@ -315,19 +402,28 @@ def build_stock_behavior_frame_for_date(
                 }
             )
             continue
-        rows.append({**base, **_compute_symbol_behavior(grp, target_ts=target_ts)})
+        rows.append(
+            {
+                **base,
+                **_compute_symbol_behavior(
+                    grp,
+                    target_ts=target_ts,
+                    market_return_20d_by_date=market_return_20d_by_date,
+                ),
+            }
+        )
 
     out = pd.DataFrame(rows)
     if out.empty:
         return out, {"status": "empty_behavior_rows", "trade_date": str(target_ymd)}
-    for col in STOCK_BEHAVIOR_FEATURE_COLUMNS:
+    for col in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS:
         if col not in out.columns:
             out[col] = float("nan")
 
     ready_count = int(pd.to_numeric(out["ready_flag"], errors="coerce").fillna(0).sum())
     total = int(len(out))
     ratios = {}
-    for col in STOCK_BEHAVIOR_FEATURE_COLUMNS:
+    for col in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS:
         ratios[col] = float(pd.to_numeric(out[col], errors="coerce").notna().mean()) if total > 0 else 0.0
     manifest = {
         "status": "ready",
@@ -342,7 +438,7 @@ def build_stock_behavior_frame_for_date(
         "symbol_count_ready": int(ready_count),
         "ready_ratio": float(ready_count / total) if total > 0 else 0.0,
         "non_null_ratio_by_feature": ratios,
-        "feature_columns": list(STOCK_BEHAVIOR_FEATURE_COLUMNS),
+        "feature_columns": list(STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS),
     }
     return out, manifest
 
@@ -436,11 +532,13 @@ def load_stock_behavior_daily_frame(
         }
     out = frame.copy()
     out["symbol"] = out["symbol"].astype(str)
+    has_required_columns = _has_required_stock_behavior_columns(out)
     return out, {
-        "status": "ready",
+        "status": "ready" if has_required_columns else "stale_schema",
         "trade_date": str(target_ymd),
         "path": str(path).replace("\\", "/"),
         "row_count": int(len(out)),
+        "has_required_columns": bool(has_required_columns),
     }
 
 
@@ -512,7 +610,18 @@ def ensure_stock_behavior_range_ready(
             "missing_days": 0,
         }
 
-    ready_days = set(_list_stock_behavior_days_in_range(start_date=start_ymd, end_date=end_ymd))
+    cached_days = set(_list_stock_behavior_days_in_range(start_date=start_ymd, end_date=end_ymd))
+    stale_days: list[str] = []
+    ready_days_filtered: list[str] = []
+    for ymd in expected_days:
+        if ymd not in cached_days:
+            continue
+        frame, diag = load_stock_behavior_daily_frame(trade_date=ymd)
+        if not frame.empty and str(diag.get("status") or "") == "ready":
+            ready_days_filtered.append(ymd)
+        else:
+            stale_days.append(ymd)
+    ready_days = set(ready_days_filtered)
     missing_days = [ymd for ymd in expected_days if ymd not in ready_days]
     if not missing_days:
         return {
@@ -538,6 +647,7 @@ def ensure_stock_behavior_range_ready(
             "ready_days": int(len(expected_days) - len(missing_days)),
             "missing_days": int(len(missing_days)),
             "missing_day_examples": list(missing_days[:20]),
+            "stale_schema_days": int(len(stale_days)),
         }
 
     refresh_success_days = 0
@@ -568,6 +678,7 @@ def ensure_stock_behavior_range_ready(
         "ready_days": int(len(ready_days_after_refresh)),
         "missing_days": int(len(remaining_missing_days)),
         "missing_day_examples": list(remaining_missing_days[:20]),
+        "stale_schema_days": int(len(stale_days)),
         "refreshed_days": int(len(missing_days)),
         "refresh_success_days": int(refresh_success_days),
         "refresh_failed_days": int(refresh_failed_days),
@@ -622,6 +733,7 @@ __all__ = [
     "STOCK_BEHAVIOR_SCHEMA_VERSION",
     "STOCK_BEHAVIOR_FEATURE_VERSION",
     "STOCK_BEHAVIOR_FEATURE_COLUMNS",
+    "STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS",
     "build_stock_behavior_frame_for_date",
     "refresh_stock_behavior_for_date",
     "load_stock_behavior_daily_frame",

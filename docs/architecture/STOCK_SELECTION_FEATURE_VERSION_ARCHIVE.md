@@ -19,11 +19,15 @@
 
 - 当前正式实现入口：`share/utils/stock_selection_feature_builders.py`
 - 历史 + 候选实现入口：`share/utils/stock_selection_feature_builders_archive.py`
-- 当前正式版本：`stock_selection_features_v6_sector_top3`
-- 历史兼容版本：`stock_selection_features_v2`、`v3`、`v4`、`v5`
+- 当前正式版本：`stock_selection_features_v11_structure_stable_heat`
+- 历史兼容版本：`stock_selection_features_v2`、`v3`、`v4`、`v5`、`v6`
 - 当前候选版本：
   - `stock_selection_features_v7_sector_resonance_candidate`
   - `stock_selection_features_v8_large_order_flow_candidate`
+  - `stock_selection_features_v9_structure_intent_candidate`
+  - `stock_selection_features_v10_1_market_heat_plus_structure_candidate`
+  - `stock_selection_features_v10_2a_market_heat_candidate`
+  - `stock_selection_features_v10_2b_structure_candidate`
 
 ## 3）版本总表
 
@@ -33,9 +37,14 @@
 | `stock_selection_features_v3` | `history_only` | 在 v2 基础上增加基本面、行业、融资融券 | `stock_selection_feature_builders_archive.py` | 暂时保留 |
 | `stock_selection_features_v4` | `history_only` | 在 v3 基础上增加财务 PIT | `stock_selection_feature_builders_archive.py` | 暂时保留 |
 | `stock_selection_features_v5` | `history_only` | 在 v4 基础上增加市场环境、股性、旧弱板块资金流字段 | `stock_selection_feature_builders_archive.py` | 需要保留 |
-| `stock_selection_features_v6_sector_top3` | `formal` | 在 v5 基础上移除旧弱板块资金流字段，收口到 Top3 板块资金流正式主干 | `stock_selection_feature_builders.py` | 必须保留 |
+| `stock_selection_features_v6_sector_top3` | `history_only` | 在 v5 基础上移除旧弱板块资金流字段，收口到 Top3 板块资金流正式主干 | `stock_selection_feature_builders.py` | 必须保留，作为 v11 历史底座 |
 | `stock_selection_features_v7_sector_resonance_candidate` | `candidate` | 在 v6 基础上增加 S2 板块共振候选字段 | `stock_selection_feature_builders_archive.py` | 需要保留 |
 | `stock_selection_features_v8_large_order_flow_candidate` | `candidate` | 在 v6 基础上增加 S4 大单资金流候选字段 | `stock_selection_feature_builders_archive.py` | 需要保留 |
+| `stock_selection_features_v9_structure_intent_candidate` | `candidate` | 在 v6 基础上增加结构意图候选字段 | `stock_selection_feature_builders.py` | 需要保留 |
+| `stock_selection_features_v10_1_market_heat_plus_structure_candidate` | `candidate` | 在 v6 基础上增加强弱/量能与结构质量候选字段 | `stock_selection_feature_builders.py` | 需要保留 |
+| `stock_selection_features_v10_2a_market_heat_candidate` | `candidate` | 单独验证 `relative_strength_20d / volume_ratio_10d` | `stock_selection_lgbm_ranker_ssot_dataset_service.py` | 需要保留 |
+| `stock_selection_features_v10_2b_structure_candidate` | `candidate` | 单独验证 `structure_pullback_quality / structure_distribution_risk_score` | `stock_selection_lgbm_ranker_ssot_dataset_service.py` | 需要保留 |
+| `stock_selection_features_v11_structure_stable_heat` | `formal` | 四个 trader 共享结构质量字段，stable 额外启用强弱/量能个性字段 | `stock_selection_feature_builders.py` + `lgbm_training_runtime.py` scope 投影 | 必须保留 |
 
 ## 4）各版本保留理由
 

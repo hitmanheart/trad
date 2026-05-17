@@ -34,8 +34,13 @@ def _write_snapshot(root: Path, ymd: str, prices: list[float]) -> None:
                 "low": price * 0.98,
                 "close": price * 1.01,
                 "volume": 1000 + idx * 10,
+                "amount": price * 1.01 * (1000 + idx * 10),
             }
         )
+    pd.DataFrame(rows).to_csv(root / f"{ymd}_stock_daily.csv", index=False)
+
+
+def _write_snapshot_rows(root: Path, ymd: str, rows: list[dict]) -> None:
     pd.DataFrame(rows).to_csv(root / f"{ymd}_stock_daily.csv", index=False)
 
 
@@ -68,6 +73,62 @@ def test_stock_behavior_runtime_writes_daily_manifest_and_pointer(tmp_path, monk
     assert diag["status"] == "ready"
     assert not frame.empty
     assert "amplitude_mean_20d" in frame.columns
+    assert "volume_ratio_10d" in frame.columns
+    assert "relative_strength_20d" in frame.columns
+    assert "amount_ratio_10v10" in frame.columns
+    assert "energy_confirm_uptrend" in frame.columns
+    assert "energy_stall_risk" in frame.columns
+    assert "quiet_pullback_quality" in frame.columns
+
+
+def test_stock_behavior_relative_strength_uses_cross_section_market_return(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+    reset_path_manager()
+    daily_root = get_path_manager().get_data_dir("raw/stock/stock_daily/daily")
+    days = pd.date_range("2026-01-01", periods=70, freq="D")
+    for i, day in enumerate(days):
+        ymd = day.strftime("%Y%m%d")
+        _write_snapshot_rows(
+            daily_root,
+            ymd,
+            [
+                {
+                    "trade_date": ymd,
+                    "symbol": "S001",
+                    "open": 10.0 + i * 0.20,
+                    "high": (10.0 + i * 0.20) * 1.02,
+                    "low": (10.0 + i * 0.20) * 0.98,
+                    "close": 10.0 + i * 0.20,
+                    "volume": 1000 + i,
+                    "amount": (10.0 + i * 0.20) * (1000 + i),
+                },
+                {
+                    "trade_date": ymd,
+                    "symbol": "S002",
+                    "open": 20.0 + i * 0.02,
+                    "high": (20.0 + i * 0.02) * 1.02,
+                    "low": (20.0 + i * 0.02) * 0.98,
+                    "close": 20.0 + i * 0.02,
+                    "volume": 2000 + i,
+                    "amount": (20.0 + i * 0.02) * (2000 + i),
+                },
+            ],
+        )
+
+    out = ensure_stock_behavior_ready(
+        required_end_date="2026-03-11",
+        allow_refresh=True,
+        refresh_reason="unit_test_relative_strength",
+    )
+    assert out.get("status") == "ready"
+
+    frame, diag = load_stock_behavior_daily_frame(trade_date="20260311")
+    assert diag["status"] == "ready"
+    by_symbol = frame.set_index("symbol")["relative_strength_20d"].astype(float).to_dict()
+    assert by_symbol["S001"] > 0.0
+    assert by_symbol["S002"] < 0.0
+    assert len({round(value, 8) for value in by_symbol.values()}) > 1
 
 
 def test_stock_behavior_provider_attachs_features(tmp_path, monkeypatch) -> None:
@@ -94,8 +155,14 @@ def test_stock_behavior_provider_attachs_features(tmp_path, monkeypatch) -> None
     )
     out = provider.attach_stock_behavior_features_to_stock_df(stock_df=stock_df, symbol="S001")
     assert "amplitude_mean_20d" in out.columns
+    assert "volume_ratio_10d" in out.columns
+    assert "relative_strength_20d" in out.columns
+    assert "amount_ratio_10v10" in out.columns
+    assert "energy_confirm_uptrend" in out.columns
     feat = provider.get_stock_behavior_features(symbol="S001", trade_date="2026-03-11")
     assert feat.ready_flag in {0, 1}
+    assert hasattr(feat, "amount_ratio_10v10")
+    assert hasattr(feat, "quiet_pullback_quality")
 
 
 def test_stock_behavior_range_ready_only_refreshes_missing_days(tmp_path, monkeypatch) -> None:
@@ -135,6 +202,49 @@ def test_stock_behavior_range_ready_only_refreshes_missing_days(tmp_path, monkey
     assert out_second["missing_days"] == 0
     assert out_second["refreshed_days"] == 1
     assert missing_path.exists() is True
+
+
+def test_stock_behavior_range_ready_refreshes_stale_schema_days(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+    reset_path_manager()
+    pm = get_path_manager()
+    daily_root = pm.get_data_dir("raw/stock/stock_daily/daily")
+    days = pd.date_range("2026-01-01", periods=80, freq="D")
+    for i, day in enumerate(days):
+        _write_snapshot(
+            daily_root,
+            day.strftime("%Y%m%d"),
+            [10.0 + i * 0.1, 20.0 + i * 0.1],
+        )
+
+    out_first = ensure_stock_behavior_range_ready(
+        start_date="2026-03-01",
+        end_date="2026-03-05",
+        allow_refresh=True,
+        refresh_reason="unit_test_stale_schema_first",
+    )
+    assert out_first["success"] is True
+
+    stale_path = pm.get_data_dir("derived/stock_behavior/daily") / "20260303_stock_behavior.csv"
+    stale = pd.read_csv(stale_path)
+    stale = stale.drop(columns=["volume_ratio_10d", "relative_strength_20d", "amount_ratio_10v10"])
+    stale.to_csv(stale_path, index=False)
+
+    out_second = ensure_stock_behavior_range_ready(
+        start_date="2026-03-01",
+        end_date="2026-03-05",
+        allow_refresh=True,
+        refresh_reason="unit_test_stale_schema_second",
+    )
+    assert out_second["success"] is True
+    assert out_second["stale_schema_days"] >= 1
+    refreshed, diag = load_stock_behavior_daily_frame(trade_date="20260303")
+    assert diag["status"] == "ready"
+    assert "volume_ratio_10d" in refreshed.columns
+    assert "relative_strength_20d" in refreshed.columns
+    assert "amount_ratio_10v10" in refreshed.columns
+    assert "energy_stall_risk" in refreshed.columns
 
 
 def test_stock_behavior_runtime_resolves_unified_root_without_cwd_dependency(tmp_path, monkeypatch) -> None:

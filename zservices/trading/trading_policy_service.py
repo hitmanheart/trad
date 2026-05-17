@@ -15,6 +15,10 @@ from typing import Any
 from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
 
 SSOT_POLICY_CONFIG_PATH = Path("config/system/trading_policy_config.json")
+STRUCTURE_INTENT_FULLSCOPE_LAST_PATH = (
+    Path("runtime_data") / "tmp" / "structure_intent_fullscope" / "structure_intent_report_last.json"
+)
+MARKET_BREADTH_LAST_PATH = Path("runtime_data") / "market_breadth_daily_last.json"
 
 
 def _safe_float(value: Any, default: float) -> float:
@@ -33,6 +37,26 @@ def _safe_str(value: Any, default: str = "") -> str:
         return default
     s = s.strip()
     return s if s else default
+
+
+def _safe_float_or_none(value: Any) -> float | None:
+    try:
+        out = float(value)
+    except Exception:
+        return None
+    if out != out:
+        return None
+    return float(out)
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
 
 
 def _pick_score(meta: dict[str, Any] | None) -> float:
@@ -183,6 +207,9 @@ def _infer_risk_level(
     regime_risk_level, regime_source, regime_diag = _infer_risk_level_from_market_regime(market_regime_evidence)
     if regime_risk_level in {"low", "medium", "high"}:
         return str(regime_risk_level), str(regime_source or "market_regime_4state"), dict(regime_diag)
+    explicit_risk_level = _safe_str(e.get("risk_level")).lower()
+    if explicit_risk_level in {"low", "medium", "high"} and _safe_str(gate.get("reason")) == "gate_fields_missing_allow_compat":
+        return str(explicit_risk_level), "market_env_explicit_risk_level", {}
     if gate.get("allowed") is False:
         return "medium", "market_env_behavior_gate_fallback", {}
     return "medium", "market_regime_missing_conservative_default", {}
@@ -198,6 +225,720 @@ class TradingPolicyParams:
     risk_level: str
     policy_version: str
     schema_version: int = 1
+
+
+def _build_market_fact_shadow_advice(
+    *,
+    market_regime_evidence: dict[str, Any] | None,
+    params: TradingPolicyParams,
+) -> dict[str, Any]:
+    evidence = market_regime_evidence if isinstance(market_regime_evidence, dict) else {}
+    multi = (
+        dict(evidence.get("multi_index_readonly_state") or {})
+        if isinstance(evidence.get("multi_index_readonly_state"), dict)
+        else {}
+    )
+    if not multi and isinstance(evidence.get("multi_index_read"), dict):
+        multi = dict(evidence.get("multi_index_read") or {})
+    base: dict[str, Any] = {
+        "schema_version": "trading_policy_market_fact_shadow_advice_v1",
+        "status": "skipped",
+        "reason": "market_index_risk_facts_missing",
+        "source": "market_regime_evidence.multi_index_readonly_state",
+        "facts_only": True,
+        "used_for_behavior": False,
+        "no_behavior_change": True,
+        "forbidden_uses": ["orders", "positions", "rl_observation", "selector_registry"],
+    }
+    if not multi:
+        return base
+
+    avg_returns = dict(multi.get("avg_returns") or {}) if isinstance(multi.get("avg_returns"), dict) else {}
+    avg_drawdowns = (
+        dict(multi.get("avg_drawdowns") or {})
+        if isinstance(multi.get("avg_drawdowns"), dict)
+        else {}
+    )
+    avg_volatility = (
+        dict(multi.get("avg_volatility") or {})
+        if isinstance(multi.get("avg_volatility"), dict)
+        else {}
+    )
+    avg_amount_percentiles = (
+        dict(multi.get("avg_amount_percentiles") or {})
+        if isinstance(multi.get("avg_amount_percentiles"), dict)
+        else {}
+    )
+    fact_values = {
+        "ret_3d": _safe_float_or_none(avg_returns.get("ret_3d")),
+        "ret_10d": _safe_float_or_none(avg_returns.get("ret_10d")),
+        "ret_20d": _safe_float_or_none(avg_returns.get("ret_20d")),
+        "ret_60d": _safe_float_or_none(avg_returns.get("ret_60d")),
+        "drawdown_20d": _safe_float_or_none(avg_drawdowns.get("drawdown_20d")),
+        "drawdown_60d": _safe_float_or_none(avg_drawdowns.get("drawdown_60d")),
+        "volatility_20d": _safe_float_or_none(avg_volatility.get("volatility_20d")),
+        "volatility_60d": _safe_float_or_none(avg_volatility.get("volatility_60d")),
+        "amount_percentile_20d": _safe_float_or_none(avg_amount_percentiles.get("amount_percentile_20d")),
+        "amount_percentile_60d": _safe_float_or_none(avg_amount_percentiles.get("amount_percentile_60d")),
+    }
+    missing = sorted([key for key, value in fact_values.items() if value is None])
+    if missing:
+        base.update(
+            {
+                "status": "degraded",
+                "reason": "required_market_fact_missing",
+                "missing_fields": missing,
+                "input_facts": fact_values,
+            }
+        )
+        return base
+
+    risk_score = 0
+    risk_reasons: list[str] = []
+    recovery_reasons: list[str] = []
+    ret3 = float(fact_values["ret_3d"])
+    ret10 = float(fact_values["ret_10d"])
+    ret20 = float(fact_values["ret_20d"])
+    ret60 = float(fact_values["ret_60d"])
+    drawdown20 = float(fact_values["drawdown_20d"])
+    drawdown60 = float(fact_values["drawdown_60d"])
+    volatility20 = float(fact_values["volatility_20d"])
+    volatility60 = float(fact_values["volatility_60d"])
+    amount20 = float(fact_values["amount_percentile_20d"])
+
+    if ret3 <= 0.0 and ret10 <= -0.02:
+        risk_score += 2
+        risk_reasons.append("multi_index_short_term_weak")
+    elif ret20 <= -0.03 or ret60 <= -0.05:
+        risk_score += 1
+        risk_reasons.append("multi_index_medium_term_weak")
+    if drawdown20 <= -0.05 or drawdown60 <= -0.08:
+        risk_score += 1
+        risk_reasons.append("multi_index_drawdown_pressure")
+    if volatility20 >= 0.018 or volatility60 >= 0.020:
+        risk_score += 1
+        risk_reasons.append("multi_index_high_volatility")
+    if amount20 <= 0.25 and ret20 <= 0.0:
+        risk_score += 1
+        risk_reasons.append("weak_return_with_low_amount_percentile")
+    if ret20 >= 0.03 and drawdown20 >= -0.02 and amount20 >= 0.60:
+        recovery_reasons.append("multi_index_recovery_with_amount_support")
+
+    if risk_score >= 3:
+        advice_level = "risk_reduce_shadow"
+        shadow_cash = max(float(params.target_cash_ratio), 0.35)
+        shadow_buy = min(float(params.max_daily_turnover_buy), 0.10)
+        shadow_exposure = 0.65
+        shadow_entry_delta_add = 0.05
+    elif risk_score >= 2:
+        advice_level = "caution_shadow"
+        shadow_cash = max(float(params.target_cash_ratio), 0.25)
+        shadow_buy = min(float(params.max_daily_turnover_buy), 0.12)
+        shadow_exposure = 0.75
+        shadow_entry_delta_add = 0.03
+    elif risk_score == 1:
+        advice_level = "watch_shadow"
+        shadow_cash = float(params.target_cash_ratio)
+        shadow_buy = float(params.max_daily_turnover_buy)
+        shadow_exposure = None
+        shadow_entry_delta_add = 0.01
+    elif recovery_reasons:
+        advice_level = "recovery_support_shadow"
+        shadow_cash = float(params.target_cash_ratio)
+        shadow_buy = float(params.max_daily_turnover_buy)
+        shadow_exposure = None
+        shadow_entry_delta_add = 0.0
+    else:
+        advice_level = "neutral_shadow"
+        shadow_cash = float(params.target_cash_ratio)
+        shadow_buy = float(params.max_daily_turnover_buy)
+        shadow_exposure = None
+        shadow_entry_delta_add = 0.0
+
+    return {
+        **base,
+        "status": "ready",
+        "reason": advice_level,
+        "advice_level": advice_level,
+        "risk_score": int(risk_score),
+        "risk_reasons": risk_reasons,
+        "recovery_reasons": recovery_reasons,
+        "input_facts": fact_values,
+        "current_policy_params": {
+            "risk_level": str(params.risk_level),
+            "target_cash_ratio": float(params.target_cash_ratio),
+            "max_daily_turnover_buy": float(params.max_daily_turnover_buy),
+            "entry_delta_score": float(params.entry_delta_score),
+        },
+        "shadow_suggestions": {
+            "target_cash_ratio_shadow": float(shadow_cash),
+            "max_daily_turnover_buy_shadow": float(shadow_buy),
+            "max_gross_exposure_shadow": None if shadow_exposure is None else float(shadow_exposure),
+            "entry_delta_score_add_shadow": float(shadow_entry_delta_add),
+            "actions": {
+                "raise_target_cash_ratio_shadow": bool(shadow_cash > float(params.target_cash_ratio) + 1e-12),
+                "reduce_buy_budget_shadow": bool(shadow_buy < float(params.max_daily_turnover_buy) - 1e-12),
+                "cap_total_position_shadow": shadow_exposure is not None,
+                "raise_high_position_score_threshold_shadow": bool(shadow_entry_delta_add > 0.0),
+            },
+        },
+        "evaluation_required": {
+            "must_compare_before_formal_use": True,
+            "primary_metrics": ["max_drawdown", "return_drawdown_ratio", "wrong_add_in_weak_market_count"],
+            "stop_condition": "shadow_cannot_reduce_drawdown_or_wrong_adds_without_unacceptable_return_loss",
+        },
+    }
+
+
+def _build_market_fact_shadow_advice_v2(
+    *,
+    market_fact_shadow_advice_v1: dict[str, Any] | None,
+    params: TradingPolicyParams,
+) -> dict[str, Any]:
+    v1 = market_fact_shadow_advice_v1 if isinstance(market_fact_shadow_advice_v1, dict) else {}
+    base: dict[str, Any] = {
+        "schema_version": "trading_policy_market_fact_shadow_advice_v2",
+        "status": "skipped",
+        "reason": "market_index_risk_facts_missing",
+        "source": "diagnostics.trading_policy.market_fact_shadow_advice.input_facts",
+        "facts_only": True,
+        "used_for_behavior": False,
+        "no_behavior_change": True,
+        "forbidden_uses": ["orders", "positions", "rl_observation", "selector_registry"],
+        "design_goal": "reduce_v1_return_drag_by_demoting_caution_and_requiring_extreme_risk_confluence",
+    }
+    if v1.get("status") != "ready":
+        base.update(
+            {
+                "status": _safe_str(v1.get("status"), "skipped"),
+                "reason": _safe_str(v1.get("reason"), "market_index_risk_facts_missing"),
+            }
+        )
+        if isinstance(v1.get("missing_fields"), list):
+            base["missing_fields"] = list(v1.get("missing_fields") or [])
+        if isinstance(v1.get("input_facts"), dict):
+            base["input_facts"] = dict(v1.get("input_facts") or {})
+        return base
+
+    fact_values = dict(v1.get("input_facts") or {}) if isinstance(v1.get("input_facts"), dict) else {}
+    required = {
+        "ret_3d",
+        "ret_10d",
+        "ret_20d",
+        "ret_60d",
+        "drawdown_20d",
+        "drawdown_60d",
+        "volatility_20d",
+        "volatility_60d",
+        "amount_percentile_20d",
+        "amount_percentile_60d",
+    }
+    missing = sorted([key for key in required if _safe_float_or_none(fact_values.get(key)) is None])
+    if missing:
+        base.update(
+            {
+                "status": "degraded",
+                "reason": "required_market_fact_missing",
+                "missing_fields": missing,
+                "input_facts": fact_values,
+            }
+        )
+        return base
+
+    ret3 = float(fact_values["ret_3d"])
+    ret10 = float(fact_values["ret_10d"])
+    ret20 = float(fact_values["ret_20d"])
+    ret60 = float(fact_values["ret_60d"])
+    drawdown20 = float(fact_values["drawdown_20d"])
+    drawdown60 = float(fact_values["drawdown_60d"])
+    volatility20 = float(fact_values["volatility_20d"])
+    volatility60 = float(fact_values["volatility_60d"])
+    amount20 = float(fact_values["amount_percentile_20d"])
+    amount60 = float(fact_values["amount_percentile_60d"])
+
+    recovery_support = bool(ret20 >= 0.03 and drawdown20 >= -0.02 and amount20 >= 0.60)
+    repair_guard = bool(recovery_support or (ret60 > 0.03 and volatility20 < 0.018 and volatility60 < 0.020))
+    severe_trend = bool(ret3 <= -0.01 and ret10 <= -0.03 and ret20 <= -0.04 and ret60 <= 0.0)
+    severe_drawdown = bool(drawdown20 <= -0.06 or drawdown60 <= -0.10)
+    high_stress = bool(volatility20 >= 0.022 or volatility60 >= 0.024)
+    liquidity_weak = bool(amount20 <= 0.20 and amount60 <= 0.35 and ret20 <= -0.02)
+    caution_diagnostic = bool((ret10 <= -0.025 and ret20 <= -0.03 and drawdown20 <= -0.05) or liquidity_weak)
+
+    v1_level = _safe_str(v1.get("advice_level"), _safe_str(v1.get("reason"), "unknown"))
+    reasons: list[str] = []
+    if repair_guard:
+        advice_level = "recovery_support_shadow_v2"
+        reasons.append("repair_guard_blocks_risk_reduction")
+    elif severe_trend and severe_drawdown and (high_stress or liquidity_weak):
+        advice_level = "risk_reduce_shadow_v2_action"
+        reasons.extend(["multi_index_severe_trend_confirmed", "drawdown_confirmed"])
+        if high_stress:
+            reasons.append("high_volatility_confirmed")
+        if liquidity_weak:
+            reasons.append("low_amount_confirmed")
+    elif caution_diagnostic:
+        advice_level = "caution_shadow_v2_diagnostic"
+        reasons.append("caution_demoted_to_diagnostic")
+    elif v1_level in {"watch_shadow", "caution_shadow", "risk_reduce_shadow"}:
+        advice_level = "watch_shadow_v2_diagnostic"
+        reasons.append("v1_risk_signal_not_confirmed_for_action")
+    else:
+        advice_level = "neutral_shadow_v2"
+        reasons.append("no_confirmed_market_fact_risk")
+
+    action_enabled = advice_level == "risk_reduce_shadow_v2_action"
+    shadow_buy = float(params.max_daily_turnover_buy)
+    if action_enabled:
+        shadow_buy = float(max(0.0, min(float(params.max_daily_turnover_buy), float(params.max_daily_turnover_buy) * 0.80)))
+
+    return {
+        **base,
+        "status": "ready",
+        "reason": advice_level,
+        "advice_level": advice_level,
+        "v1_advice_level": v1_level,
+        "risk_reasons": reasons,
+        "input_facts": fact_values,
+        "condition_readout": {
+            "repair_guard": repair_guard,
+            "recovery_support": recovery_support,
+            "severe_trend": severe_trend,
+            "severe_drawdown": severe_drawdown,
+            "high_stress": high_stress,
+            "liquidity_weak": liquidity_weak,
+            "caution_diagnostic": caution_diagnostic,
+        },
+        "current_policy_params": {
+            "risk_level": str(params.risk_level),
+            "target_cash_ratio": float(params.target_cash_ratio),
+            "max_daily_turnover_buy": float(params.max_daily_turnover_buy),
+            "entry_delta_score": float(params.entry_delta_score),
+        },
+        "shadow_suggestions": {
+            "target_cash_ratio_shadow": float(params.target_cash_ratio),
+            "max_daily_turnover_buy_shadow": float(shadow_buy),
+            "max_gross_exposure_shadow": None,
+            "entry_delta_score_add_shadow": 0.0,
+            "actions": {
+                "raise_target_cash_ratio_shadow": False,
+                "reduce_buy_budget_shadow": bool(action_enabled and shadow_buy < float(params.max_daily_turnover_buy) - 1e-12),
+                "cap_total_position_shadow": False,
+                "raise_high_position_score_threshold_shadow": False,
+            },
+        },
+        "evaluation_required": {
+            "must_compare_before_formal_use": True,
+            "primary_metrics": ["total_return", "max_drawdown", "return_drawdown_ratio", "turnover"],
+            "stop_condition": "v2_must_not_repeat_v1_return_drag",
+        },
+    }
+
+
+def _build_market_fact_attack_quality_shadow_v3(
+    *,
+    market_regime_evidence: dict[str, Any] | None,
+    market_fact_shadow_advice_v1: dict[str, Any] | None,
+    params: TradingPolicyParams,
+) -> dict[str, Any]:
+    evidence = market_regime_evidence if isinstance(market_regime_evidence, dict) else {}
+    v1 = market_fact_shadow_advice_v1 if isinstance(market_fact_shadow_advice_v1, dict) else {}
+    base: dict[str, Any] = {
+        "schema_version": "trading_policy_market_fact_attack_quality_shadow_v3",
+        "status": "skipped",
+        "reason": "market_index_risk_facts_missing",
+        "source": "diagnostics.trading_policy.market_fact_shadow_advice.input_facts",
+        "facts_only": True,
+        "used_for_behavior": False,
+        "no_behavior_change": True,
+        "forbidden_uses": ["orders", "positions", "rl_observation", "selector_registry"],
+        "design_goal": "evaluate_attack_quality_permission_without_reducing_existing_positions",
+    }
+    if v1.get("status") != "ready":
+        base.update(
+            {
+                "status": _safe_str(v1.get("status"), "skipped"),
+                "reason": _safe_str(v1.get("reason"), "market_index_risk_facts_missing"),
+            }
+        )
+        if isinstance(v1.get("missing_fields"), list):
+            base["missing_fields"] = list(v1.get("missing_fields") or [])
+        if isinstance(v1.get("input_facts"), dict):
+            base["input_facts"] = dict(v1.get("input_facts") or {})
+        return base
+
+    fact_values = dict(v1.get("input_facts") or {}) if isinstance(v1.get("input_facts"), dict) else {}
+    required = {
+        "ret_3d",
+        "ret_10d",
+        "ret_20d",
+        "ret_60d",
+        "drawdown_20d",
+        "volatility_20d",
+        "amount_percentile_20d",
+        "amount_percentile_60d",
+    }
+    missing = sorted([key for key in required if _safe_float_or_none(fact_values.get(key)) is None])
+    if missing:
+        base.update(
+            {
+                "status": "degraded",
+                "reason": "required_market_fact_missing",
+                "missing_fields": missing,
+                "input_facts": fact_values,
+            }
+        )
+        return base
+
+    position_read = (
+        dict(evidence.get("position_cap_4_state_read") or {})
+        if isinstance(evidence.get("position_cap_4_state_read"), dict)
+        else {}
+    )
+    multi = (
+        dict(evidence.get("multi_index_readonly_state") or {})
+        if isinstance(evidence.get("multi_index_readonly_state"), dict)
+        else {}
+    )
+    if not multi and isinstance(evidence.get("multi_index_read"), dict):
+        multi = dict(evidence.get("multi_index_read") or {})
+    bucket_4_state = _safe_str(position_read.get("bucket_4_state"), _safe_str(multi.get("bucket_4_state"), "unknown")).lower()
+    if bucket_4_state not in {"strong", "normal", "short_risk", "extreme_risk"}:
+        bucket_4_state = "unknown"
+
+    ret3 = float(fact_values["ret_3d"])
+    ret10 = float(fact_values["ret_10d"])
+    ret20 = float(fact_values["ret_20d"])
+    ret60 = float(fact_values["ret_60d"])
+    drawdown20 = float(fact_values["drawdown_20d"])
+    volatility20 = float(fact_values["volatility_20d"])
+    amount20 = float(fact_values["amount_percentile_20d"])
+    amount60 = float(fact_values["amount_percentile_60d"])
+    amount_best = float(max(amount20, amount60))
+
+    attack_support = bool(
+        bucket_4_state in {"strong", "normal"}
+        and ret20 > 0.0
+        and amount_best >= 0.80
+        and volatility20 <= 0.018
+    )
+    attack_probe = bool(
+        not attack_support
+        and bucket_4_state in {"strong", "normal"}
+        and ret20 > 0.0
+        and amount_best >= 0.70
+        and volatility20 <= 0.014
+    )
+    recovery_support = bool(ret20 >= 0.03 and drawdown20 >= -0.02 and amount20 >= 0.60)
+    pullback_in_uptrend = bool(ret60 > 0.03 and ret20 < -0.02 and drawdown20 > -0.07 and volatility20 < 0.018)
+    weak_no_accelerate = bool(bucket_4_state == "short_risk" and ret10 <= 0.0 and ret20 <= 0.0 and amount20 <= 0.35)
+    extreme_repair_probe = bool(
+        bucket_4_state == "extreme_risk"
+        and amount20 >= 0.60
+        and (ret3 > 0.0 or volatility20 > 0.014)
+    )
+    extreme_observe = bool(bucket_4_state == "extreme_risk" and not extreme_repair_probe)
+
+    reasons: list[str] = []
+    if attack_support:
+        advice_level = "attack_support_v3"
+        reasons.extend(["positive_ret20", "high_amount_percentile", "volatility_not_excessive"])
+    elif attack_probe:
+        advice_level = "attack_probe_v3_diagnostic"
+        reasons.extend(["positive_ret20", "moderate_high_amount_with_low_volatility"])
+    elif weak_no_accelerate:
+        advice_level = "weak_no_accelerate_v3"
+        reasons.extend(["short_risk_weak_trend", "low_amount_percentile"])
+    elif extreme_repair_probe:
+        advice_level = "extreme_repair_probe_v3"
+        reasons.extend(["extreme_risk_with_amount_repair_evidence"])
+    elif extreme_observe:
+        advice_level = "extreme_observe_v3"
+        reasons.extend(["extreme_risk_without_enough_repair_evidence"])
+    elif pullback_in_uptrend:
+        advice_level = "pullback_in_uptrend_v3_diagnostic"
+        reasons.extend(["uptrend_pullback_not_a_reduce_risk_signal"])
+    elif recovery_support:
+        advice_level = "recovery_support_v3_diagnostic"
+        reasons.extend(["recovery_support_demoted_to_diagnostic"])
+    else:
+        advice_level = "neutral_shadow_v3"
+        reasons.extend(["no_attack_quality_permission"])
+
+    max_buy_shadow = float(params.max_daily_turnover_buy)
+    extra_buy_budget_add = 0.0
+    if attack_support:
+        max_buy_shadow = float(min(1.0, max_buy_shadow + min(0.03, max_buy_shadow * 0.15)))
+        extra_buy_budget_add = float(max(0.0, max_buy_shadow - float(params.max_daily_turnover_buy)))
+
+    return {
+        **base,
+        "status": "ready",
+        "reason": advice_level,
+        "advice_level": advice_level,
+        "risk_reasons": reasons,
+        "input_facts": fact_values,
+        "condition_readout": {
+            "bucket_4_state": str(bucket_4_state),
+            "amount_percentile_best": float(amount_best),
+            "attack_support": bool(attack_support),
+            "attack_probe": bool(attack_probe),
+            "recovery_support_diagnostic": bool(recovery_support),
+            "pullback_in_uptrend_diagnostic": bool(pullback_in_uptrend),
+            "weak_no_accelerate": bool(weak_no_accelerate),
+            "extreme_repair_probe": bool(extreme_repair_probe),
+            "extreme_observe": bool(extreme_observe),
+        },
+        "current_policy_params": {
+            "risk_level": str(params.risk_level),
+            "target_cash_ratio": float(params.target_cash_ratio),
+            "max_daily_turnover_buy": float(params.max_daily_turnover_buy),
+            "entry_delta_score": float(params.entry_delta_score),
+        },
+        "shadow_suggestions": {
+            "target_cash_ratio_shadow": float(params.target_cash_ratio),
+            "max_daily_turnover_buy_shadow": float(max_buy_shadow),
+            "max_daily_turnover_buy_add_shadow": float(extra_buy_budget_add),
+            "max_gross_exposure_shadow": None,
+            "entry_delta_score_add_shadow": 0.0,
+            "actions": {
+                "allow_extra_buy_acceleration_shadow": bool(attack_support),
+                "release_idle_cash_buffer_shadow": bool(attack_support),
+                "block_extra_buy_acceleration_shadow": bool(weak_no_accelerate),
+                "probe_extreme_repair_shadow": bool(extreme_repair_probe),
+                "reduce_existing_position_shadow": False,
+                "raise_target_cash_ratio_shadow": False,
+                "reduce_buy_budget_shadow": False,
+                "cap_total_position_shadow": False,
+                "raise_high_position_score_threshold_shadow": False,
+            },
+        },
+        "evaluation_required": {
+            "must_compare_before_formal_use": True,
+            "primary_metrics": [
+                "total_return",
+                "max_drawdown",
+                "idle_cash",
+                "buy_budget_usage",
+                "turnover",
+                "wrong_accelerated_buy_count",
+            ],
+            "stop_condition": "v3_must_improve_cash_deployment_without_material_drawdown_or_turnover_harm",
+        },
+    }
+
+
+def _load_structure_intent_fullscope_map() -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    payload = _try_read_json(STRUCTURE_INTENT_FULLSCOPE_LAST_PATH)
+    if not isinstance(payload, dict):
+        return {}, {
+            "status": "missing",
+            "reason": "structure_intent_fullscope_missing",
+            "source_path": str(STRUCTURE_INTENT_FULLSCOPE_LAST_PATH).replace("\\", "/"),
+        }
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    windows = results.get("windows") if isinstance(results.get("windows"), list) else []
+    if not windows:
+        return {}, {
+            "status": "missing",
+            "reason": "structure_intent_fullscope_windows_missing",
+            "source_path": str(STRUCTURE_INTENT_FULLSCOPE_LAST_PATH).replace("\\", "/"),
+        }
+    latest = windows[-1] if isinstance(windows[-1], dict) else {}
+    symbol_map = latest.get("symbol_readout_map") if isinstance(latest.get("symbol_readout_map"), dict) else {}
+    return (
+        {str(sym): dict(row) for sym, row in symbol_map.items() if isinstance(row, dict)},
+        {
+            "status": str(latest.get("status") or payload.get("status") or ""),
+            "trade_date": str(latest.get("trade_date") or ""),
+            "symbol_scope": "stock_daily_symbols",
+            "source_path": str(STRUCTURE_INTENT_FULLSCOPE_LAST_PATH).replace("\\", "/"),
+            "research_only": bool(payload.get("research_only", True)),
+            "formal_use_allowed": bool(payload.get("formal_use_allowed", False)),
+        },
+    )
+
+
+def _load_market_breadth_read() -> dict[str, Any]:
+    payload = _try_read_json(MARKET_BREADTH_LAST_PATH)
+    if not isinstance(payload, dict):
+        return {
+            "status": "missing",
+            "reason": "market_breadth_missing",
+            "source_path": str(MARKET_BREADTH_LAST_PATH).replace("\\", "/"),
+            "breadth": None,
+        }
+    return {
+        "status": str(payload.get("status") or ""),
+        "reason": str(payload.get("reason") or ""),
+        "source_trade_date": str(payload.get("source_trade_date") or ""),
+        "source_path": str(MARKET_BREADTH_LAST_PATH).replace("\\", "/"),
+        "breadth": _safe_float_or_none(payload.get("breadth")),
+        "health_state": str(payload.get("health_state") or ""),
+        "no_behavior_change": bool(payload.get("no_behavior_change", True)),
+    }
+
+
+def _build_continuation_shadow_v1(
+    *,
+    as_of_date: str,
+    signals: dict[str, dict[str, Any]],
+    shares_by_symbol: dict[str, float],
+    market_regime_evidence: dict[str, Any] | None,
+) -> dict[str, Any]:
+    structure_map, structure_meta = _load_structure_intent_fullscope_map()
+    breadth_read = _load_market_breadth_read()
+    bucket_read = (
+        dict((market_regime_evidence or {}).get("position_cap_4_state_read") or {})
+        if isinstance((market_regime_evidence or {}).get("position_cap_4_state_read"), dict)
+        else {}
+    )
+    breadth_value = _safe_float_or_none(breadth_read.get("breadth"))
+    held_symbols = {str(sym) for sym, qty in (shares_by_symbol or {}).items() if _safe_float(qty, 0.0) > 0.0}
+    out: dict[str, Any] = {
+        "schema_version": "trading_policy_continuation_shadow_v1",
+        "business_strategy_version": "v3.2",
+        "business_strategy_definition": (
+            "v3.1 高置信字段从买入加速重定向到仓位管理 / 持仓续航 / 止盈节奏的收敛版"
+        ),
+        "status": "ready",
+        "as_of_date": str(as_of_date or ""),
+        "used_for_behavior": False,
+        "no_behavior_change": True,
+        "research_only": True,
+        "formal_use_allowed": False,
+        "design_mode": "stable_dual_threshold_watch_version",
+        "parameterization_mode": "stable_not_market_4state_specific",
+        "thresholds": {
+            "strong_confirmed_continuation": {
+                "pullback_quality_gte": 0.45,
+                "distribution_risk_score_lte": 0.30,
+                "breadth_gte": 0.72,
+            },
+            "normal_watch_continuation": {
+                "pullback_quality_gte": 0.45,
+                "distribution_risk_score_lte": 0.30,
+                "breadth_gte": 0.70,
+            },
+        },
+        "market_regime_4state_context": {
+            "bucket_4_state": _safe_str(bucket_read.get("bucket_4_state"), "unknown"),
+            "risk_floor_state": _safe_str(bucket_read.get("risk_floor_state"), ""),
+            "source": _safe_str(bucket_read.get("source"), "position_cap_4_state_read"),
+            "used_for_behavior": bool(bucket_read.get("used_for_behavior")),
+            "parameter_override_applied": False,
+        },
+        "market_breadth_read": dict(breadth_read),
+        "structure_source": dict(structure_meta),
+        "per_symbol": {},
+    }
+    if structure_meta.get("status") not in {"ready", "partial"}:
+        out["status"] = "degraded"
+        out["reason"] = "structure_intent_fullscope_unavailable"
+    if breadth_value is None:
+        out["status"] = "degraded"
+        out["reason"] = "market_breadth_unavailable"
+
+    strong_confirmed_count = 0
+    candidate_watch_count = 0
+    hold_extension_count = 0
+    take_profit_slowdown_count = 0
+    reduce_slowdown_count = 0
+    strong_confirmed_symbols: list[str] = []
+    candidate_watch_symbols: list[str] = []
+    for sym in held_symbols:
+        structure_row = structure_map.get(sym) if isinstance(structure_map.get(sym), dict) else {}
+        scores = structure_row.get("structure_scores") if isinstance(structure_row.get("structure_scores"), dict) else {}
+        pullback = _safe_float_or_none(scores.get("pullback_quality"))
+        distribution = _safe_float_or_none(scores.get("distribution_risk_score"))
+        reasons: list[str] = []
+        status = "blocked"
+        hold_extension = False
+        take_profit_slowdown = False
+        reduce_slowdown = False
+        tier = "not_ready"
+        tier_label = "not_ready"
+        tier_thresholds: dict[str, float] | None = None
+        if pullback is None or distribution is None or breadth_value is None:
+            status = "insufficient_evidence"
+            reasons.append("missing_structure_or_market_fact")
+        else:
+            if pullback >= 0.45:
+                reasons.append("pullback_quality_strong")
+            else:
+                reasons.append("pullback_quality_not_enough")
+            if distribution <= 0.30:
+                reasons.append("distribution_risk_low")
+            else:
+                reasons.append("distribution_risk_too_high")
+            if breadth_value >= 0.72:
+                reasons.append("market_breadth_strong_confirmed")
+            elif breadth_value >= 0.70:
+                reasons.append("market_breadth_candidate_watch")
+            else:
+                reasons.append("market_breadth_not_supportive")
+            if pullback >= 0.45 and distribution <= 0.30 and breadth_value >= 0.72:
+                status = "ready"
+                hold_extension = True
+                take_profit_slowdown = True
+                reduce_slowdown = True
+                tier = "strong_confirmed_continuation"
+                tier_label = "strong_confirmed"
+                tier_thresholds = {
+                    "pullback_quality_gte": 0.45,
+                    "distribution_risk_score_lte": 0.30,
+                    "breadth_gte": 0.72,
+                }
+                reasons.append("continuation_strong_confirmed")
+                strong_confirmed_count += 1
+                hold_extension_count += 1
+                take_profit_slowdown_count += 1
+                reduce_slowdown_count += 1
+                strong_confirmed_symbols.append(str(sym))
+            elif pullback >= 0.45 and distribution <= 0.30 and breadth_value >= 0.70:
+                status = "watch"
+                take_profit_slowdown = True
+                reduce_slowdown = True
+                tier = "normal_watch_continuation"
+                tier_label = "normal_watch"
+                tier_thresholds = {
+                    "pullback_quality_gte": 0.45,
+                    "distribution_risk_score_lte": 0.30,
+                    "breadth_gte": 0.70,
+                }
+                reasons.append("continuation_normal_watch")
+                candidate_watch_count += 1
+                take_profit_slowdown_count += 1
+                reduce_slowdown_count += 1
+                candidate_watch_symbols.append(str(sym))
+        out["per_symbol"][sym] = {
+            "symbol": str(sym),
+            "hold_extension_shadow": bool(hold_extension),
+            "take_profit_slowdown_shadow": bool(take_profit_slowdown),
+            "reduce_slowdown_shadow": bool(reduce_slowdown),
+            "continuation_shadow_status": str(status),
+            "shadow_reason_codes": reasons,
+            "continuation_shadow_tier": str(tier),
+            "continuation_shadow_tier_label": str(tier_label),
+            "continuation_shadow_tier_thresholds": dict(tier_thresholds or {}),
+            "structure_readout": {
+                "pullback_quality": pullback,
+                "distribution_risk_score": distribution,
+                "source_trade_date": str(structure_row.get("trade_date") or structure_meta.get("trade_date") or ""),
+            },
+            "current_signal_score": _pick_score(signals.get(sym) if isinstance(signals.get(sym), dict) else {}),
+        }
+    out["summary"] = {
+        "held_symbol_count": int(len(held_symbols)),
+        "continuation_ready_count": int(strong_confirmed_count),
+        "strong_confirmed_count": int(strong_confirmed_count),
+        "candidate_watch_count": int(candidate_watch_count),
+        "hold_extension_ready_count": int(hold_extension_count),
+        "take_profit_slowdown_count": int(take_profit_slowdown_count),
+        "reduce_slowdown_count": int(reduce_slowdown_count),
+        "strong_confirmed_symbols": sorted(strong_confirmed_symbols),
+        "candidate_watch_symbols": sorted(candidate_watch_symbols),
+    }
+    return out
 
 
 def derive_policy_params(
@@ -271,6 +1012,19 @@ def derive_policy_params(
             "take_profit_ladder": list(params.take_profit_ladder),
         },
     }
+    diag["market_fact_shadow_advice"] = _build_market_fact_shadow_advice(
+        market_regime_evidence=market_regime_evidence,
+        params=params,
+    )
+    diag["market_fact_shadow_advice_v2"] = _build_market_fact_shadow_advice_v2(
+        market_fact_shadow_advice_v1=diag.get("market_fact_shadow_advice"),
+        params=params,
+    )
+    diag["market_fact_attack_quality_shadow_v3"] = _build_market_fact_attack_quality_shadow_v3(
+        market_regime_evidence=market_regime_evidence,
+        market_fact_shadow_advice_v1=diag.get("market_fact_shadow_advice"),
+        params=params,
+    )
     return params, diag, cfg
 
 
@@ -356,6 +1110,17 @@ def apply_trading_policy(
         policy_config_override=policy_config_override,
     )
     out_diag.update(params_diag)
+    out_diag["continuation_shadow_v1"] = _build_continuation_shadow_v1(
+        as_of_date=str(as_of_date),
+        signals=signals,
+        shares_by_symbol=shares_by_symbol,
+        market_regime_evidence=market_regime_evidence,
+    )
+    continuation_per_symbol = (
+        dict((out_diag.get("continuation_shadow_v1") or {}).get("per_symbol") or {})
+        if isinstance((out_diag.get("continuation_shadow_v1") or {}).get("per_symbol"), dict)
+        else {}
+    )
 
     # Current portfolio weights (facts-only).
     cur_w: dict[str, float] = {}
@@ -449,6 +1214,8 @@ def apply_trading_policy(
     # Take-profit ladder (rule-based).
     missing_cost = 0
     tp_applied = 0
+    tp_slowdown_applied = 0
+    tp_slowdown_symbols: list[str] = []
     cp_map = cost_price_by_symbol or {}
     for sym, cur_weight in cur_w.items():
         if not params.take_profit_ladder:
@@ -465,14 +1232,29 @@ def apply_trading_policy(
                 best_sf = max(best_sf, float(rule.get("sell_fraction", 0.0)))
         if best_sf <= 0.0:
             continue
+        continuation_row = (
+            dict(continuation_per_symbol.get(sym) or {})
+            if isinstance(continuation_per_symbol.get(sym), dict)
+            else {}
+        )
+        continuation_tier = _safe_str(continuation_row.get("continuation_shadow_tier"), "not_ready")
+        take_profit_slowdown_shadow = bool(continuation_row.get("take_profit_slowdown_shadow"))
+        best_sf_effective = float(best_sf)
+        if continuation_tier == "strong_confirmed_continuation" and take_profit_slowdown_shadow:
+            best_sf_effective = float(max(0.0, min(best_sf, best_sf * 0.5)))
         desired_target = float(desired.get(sym, cur_weight))
-        reduced = float(cur_weight) * float(max(0.0, 1.0 - best_sf))
+        reduced = float(cur_weight) * float(max(0.0, 1.0 - best_sf_effective))
         if reduced < desired_target - 1e-12:
             desired[sym] = float(max(0.0, reduced))
             tp_applied += 1
+            if best_sf_effective < best_sf - 1e-12:
+                tp_slowdown_applied += 1
+                tp_slowdown_symbols.append(str(sym))
 
     out_diag["effects"]["take_profit_applied_symbols"] = int(tp_applied)
     out_diag["effects"]["take_profit_missing_cost_price_symbols"] = int(missing_cost)
+    out_diag["effects"]["take_profit_slowdown_applied_symbols"] = int(tp_slowdown_applied)
+    out_diag["effects"]["take_profit_slowdown_symbol_list"] = sorted(tp_slowdown_symbols)
 
     # Stop-loss ladder (rule-based, deterministic). Stop-loss sells are treated as
     # "forced sells" and are NOT limited by the max_daily_turnover_sell budget.

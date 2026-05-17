@@ -168,12 +168,8 @@ def test_sector_env_validation_display_reads_research_boundary(tmp_path: Path, m
                 "resonance_shadow_summary": {
                     "status": "ready",
                     "latest": {
-                        "sector_heat_level_code": 0.0,
                         "sector_heat_resonance_score": 0.65,
-                        "sector_heat_resonance_level_code": 1.0,
-                        "sector_heat_trend_phase_code": -1.0,
                     },
-                    "switch_counts": {"sector_heat_resonance_level_code": 20},
                     "no_behavior_change": True,
                 },
             },

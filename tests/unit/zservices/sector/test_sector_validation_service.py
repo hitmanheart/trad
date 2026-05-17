@@ -147,6 +147,9 @@ def test_sector_env_validation_marks_proxy_window_as_research_only(monkeypatch) 
     assert resonance.get("status") == "ready"
     assert resonance.get("no_behavior_change") is True
     assert "rl_observation_input" in resonance.get("must_not_read_as")
+    assert "sector_heat_level_code_replacement" not in (resonance.get("must_not_read_as") or [])
+    assert "sector_heat_level_code" not in (resonance.get("switch_counts") or {})
+    assert "sector_heat_level_code" not in (resonance.get("latest") or {})
 
 
 def test_sector_env_validation_can_mark_ready_when_boundary_is_clean(monkeypatch) -> None:
@@ -179,3 +182,4 @@ def test_sector_env_validation_can_mark_ready_when_boundary_is_clean(monkeypatch
     resonance = out.get("resonance_shadow_summary") or {}
     assert resonance.get("formal_consumers_changed") is False
     assert "sector_heat_resonance_level_code" in resonance.get("switch_counts")
+    assert "sector_heat_level_code" not in resonance.get("switch_counts")

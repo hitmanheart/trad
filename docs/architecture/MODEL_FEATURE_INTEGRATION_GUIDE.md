@@ -214,9 +214,12 @@
 
 - 当前正式特征口径
   - `design_version=stock_selection_lgbm_fix_lgbm_2_v1`
-  - `feature_set_version=stock_selection_features_v6_sector_top3`
-  - `label_family_version=label_v6`
+  - `feature_set_version=stock_selection_features_v11_structure_stable_heat`
+  - `label_family_version=label_v7`
   - `training_profile_id=stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
+  - 共享正式字段：`structure_pullback_quality / structure_distribution_risk_score`
+  - `stable` 个性正式字段：`relative_strength_20d / volume_ratio_10d`
+  - `trend / opportunistic / explorer` 默认排除 `relative_strength_20d / volume_ratio_10d`
 
 - 共享扫描能力（必须知道它存在）
   - 当前核心函数
@@ -230,6 +233,9 @@
     - 差异主要在标签、持有期、相关性编码
   - 什么时候不要硬用
     - 不同 `trader` 需要完全不同的特征列
+  - 当前 v11 口径
+    - 共享扫描仍构建 `v6 + B + A` 的宽特征底座。
+    - 训练运行时按 `feature_scope_by_trader` 投影：`stable` 吃完整 v11，其他 trader 只吃结构共享字段。
 
 - 训练前置纪律（2026-03-26 起正式收口）
   - `stock_behavior` 不再允许“等 provider 读取时才发现没文件”

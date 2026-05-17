@@ -182,13 +182,9 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
                 "status": "ready",
                 "latest": {
                     "sector_heat_resonance_score": -0.55,
-                    "sector_heat_resonance_level_code": -1.0,
-                    "sector_heat_trend_phase_code": -1.0,
                 },
                 "switch_counts": {
-                    "sector_heat_level_code": 18,
                     "sector_heat_persistence_state": 8,
-                    "sector_heat_resonance_level_code": 4,
                 },
                 "no_behavior_change": True,
                 "formal_consumers_changed": False,
@@ -321,6 +317,8 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert stable_shadow.get("stable_env_shadow_hint") == "risk_off_confirmed"
     assert stable_shadow.get("no_behavior_change") is True
     assert "orders" in stable_shadow.get("forbidden_uses", [])
+    assert "sector_heat_resonance_level_code" not in (stable_shadow.get("sector_resonance") or {})
+    assert "sector_heat_trend_phase_code" not in (stable_shadow.get("sector_resonance") or {})
     snap = res.get("team_arbitration_weight_policy_compare") if isinstance(res, dict) else None
     assert isinstance(snap, dict)
     assert snap.get("status") == "ok"

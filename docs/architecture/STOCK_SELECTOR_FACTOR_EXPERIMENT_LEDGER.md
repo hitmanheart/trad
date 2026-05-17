@@ -59,7 +59,17 @@
 
 - 共享底座：`shared_scope_all_traders`
   - 当前职责：所有 trader 默认共享的基础因子范围。
-  - 当前状态：`stable / opportunistic / explorer` 默认继承共享 feature scope；`opportunistic / stable / explorer` 另有各自已验证的个性标签版本。
+  - 当前状态：已作为历史底座保留；当前正式输入不再是纯 `shared_scope_all_traders`，而是 `v6` 底座上叠加结构共享字段与 trader 个性字段。
+- `stock_selection_features_v11_structure_stable_heat`
+  - 类型：历史正式 feature set。
+  - 共享改动：四个 trader 共享 `structure_pullback_quality / structure_distribution_risk_score`。
+  - 个性改动：仅 `stable` 启用 `relative_strength_20d / volume_ratio_10d`，其他 trader 默认排除。
+  - 当前状态：已被 v11.1 trader-specific 正式特征集取代，保留为历史对照和回滚参照。
+- `stock_selection_features_v11_1_energy_profile_trader_specific`
+  - 类型：当前正式 feature set。
+  - 共享改动：沿用 v11 的 `structure_pullback_quality / structure_distribution_risk_score` 共享结构底座。
+  - 个性改动：`stable` 继续启用 `relative_strength_20d / volume_ratio_10d` 并排除 5 个 energy profile 字段；`trend/opportunistic/explorer` 启用 `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality`，并排除 stable 专用热度字段。
+  - 当前状态：已进入代码契约、训练默认、供给 registry 与 serving 识别；运行时 current 仍以 selector registry manifest 为准，需正式训练/adopt 后才算线上模型吃到。
 - `trend_minus_legacy_noise_keep_core_v1`
   - 类型：`trend` 个性 feature scope。
   - 核心改动：排除 `gap_up_freq_20d / long_upper_shadow_freq_20d / long_lower_shadow_freq_20d / turnover_spike_freq_20d / return_skew_20d`，保留趋势骨架。
@@ -101,7 +111,9 @@
 | `pair_20260426_selector_stable_s7_return_first_compounding_v1` | `stable` 收益优先复利标签 | `targeted_adopted` | 已 targeted adopt 到 `stable` |
 | `pair_20260426_selector_stable_s8_mid_short_return_confirmation_v1` | `stable` 10d/20d 中短期确认标签 | `observe_not_primary_candidate` | 不 adopt；可作 S7 风险对照 |
 | `pair_20260426_selector_stable_s9_profit_capture_no_cap_v1` | `stable` 不封顶收益捕获标签 | `engineering_incomplete_not_business_negative` | 暂停；未形成业务结论 |
-| `v7_sector_resonance_candidate` | 共享 feature set 候选 | `tested_no_material_improvement_do_not_adopt` | 不 adopt；默认正式仍是 V6 |
+| `v7_sector_resonance_candidate` | 共享 feature set 候选 | `tested_no_material_improvement_do_not_adopt` | 不 adopt；当前正式为 v11，v6 仅作历史底座 |
+| `selector_quality_repair__20260515T180157Z` | A 组 `relative_strength_20d / volume_ratio_10d` | `per_trader_scope_stable_only` | 只进入 `stable` 个性因子；其他 trader 禁用 |
+| `selector_quality_repair__20260515T203719Z` | B 组 `structure_pullback_quality / structure_distribution_risk_score` | `shared_scope` | 进入 v11 正式共享因子 |
 | `pair_s4_large_order_flow_stable_only_v1_20260423` | `stable` S4 大单资金流候选 | `positive_but_impure_factor_adopt_blocked` | 不 adopt；manifest 会回退 stable 标签 |
 | `pair_s4_large_order_flow_stable_s7_pure_v1_20260423` | `stable` S4 pure-factor 复验 | `long_horizon_positive_short_mid_negative_do_not_adopt` | 不 adopt；不得继续包装 S4 材料/UI/门禁 |
 

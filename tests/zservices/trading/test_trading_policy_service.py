@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 from zservices.trading.trading_policy_service import apply_trading_policy, derive_policy_params
@@ -177,6 +178,194 @@ def test_policy_take_profit_ladder_reduces_target() -> None:
     assert tgt < 0.6
     assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
     assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_target_reduced'
+
+
+def test_policy_v32_strong_confirmed_slows_take_profit_reduction(tmp_path, monkeypatch) -> None:
+    import zservices.trading.trading_policy_service as m
+
+    structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
+    structure_dir.mkdir(parents=True, exist_ok=True)
+    structure_path = structure_dir / 'structure_intent_report_last.json'
+    structure_path.write_text(
+        json.dumps(
+            {
+                'status': 'ready',
+                'research_only': True,
+                'formal_use_allowed': False,
+                'results': {
+                    'windows': [
+                        {
+                            'status': 'ready',
+                            'trade_date': '2026-05-13',
+                            'symbol_readout_map': {
+                                'AAA': {
+                                    'trade_date': '2026-05-13',
+                                    'structure_scores': {
+                                        'pullback_quality': 0.52,
+                                        'distribution_risk_score': 0.21,
+                                    },
+                                },
+                            },
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding='utf-8',
+    )
+    breadth_path = tmp_path / 'runtime_data' / 'market_breadth_daily_last.json'
+    breadth_path.parent.mkdir(parents=True, exist_ok=True)
+    breadth_path.write_text(
+        json.dumps(
+            {
+                'status': 'ready',
+                'source_trade_date': '2026-05-13',
+                'breadth': 0.75,
+                'no_behavior_change': True,
+            },
+            ensure_ascii=False,
+        ),
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(m, 'STRUCTURE_INTENT_FULLSCOPE_LAST_PATH', structure_path)
+    monkeypatch.setattr(m, 'MARKET_BREADTH_LAST_PATH', breadth_path)
+
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+    portfolio = {
+        'cash': 10000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.6},
+        'market_data': {'AAA': {'close': 12.0, 'last_price': 12.0}},
+    }
+    signals = {'AAA': {'target_position': 0.6, 'policy_entry_score': 0.90}}
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [{'profit_pct': 0.15, 'sell_fraction': 0.3333333333}],
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-05-13',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        market_regime_evidence={'position_cap_4_state_read': {'bucket_4_state': 'strong', 'used_for_behavior': True}},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
+    # Base ladder would reduce 0.6 -> 0.4; v3.2 strong-only keeps more continuation (sell fraction halved).
+    assert abs(tgt - 0.5) < 1e-6
+    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert int(effects.get('take_profit_slowdown_applied_symbols') or 0) == 1
+    assert effects.get('take_profit_slowdown_symbol_list') == ['AAA']
+
+
+def test_policy_v32_strong_confirmed_does_not_override_explicit_sell(tmp_path, monkeypatch) -> None:
+    import zservices.trading.trading_policy_service as m
+
+    structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
+    structure_dir.mkdir(parents=True, exist_ok=True)
+    structure_path = structure_dir / 'structure_intent_report_last.json'
+    structure_path.write_text(
+        json.dumps(
+            {
+                'status': 'ready',
+                'research_only': True,
+                'formal_use_allowed': False,
+                'results': {
+                    'windows': [
+                        {
+                            'status': 'ready',
+                            'trade_date': '2026-05-13',
+                            'symbol_readout_map': {
+                                'AAA': {
+                                    'trade_date': '2026-05-13',
+                                    'structure_scores': {
+                                        'pullback_quality': 0.52,
+                                        'distribution_risk_score': 0.21,
+                                    },
+                                },
+                            },
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding='utf-8',
+    )
+    breadth_path = tmp_path / 'runtime_data' / 'market_breadth_daily_last.json'
+    breadth_path.parent.mkdir(parents=True, exist_ok=True)
+    breadth_path.write_text(
+        json.dumps(
+            {
+                'status': 'ready',
+                'source_trade_date': '2026-05-13',
+                'breadth': 0.75,
+                'no_behavior_change': True,
+            },
+            ensure_ascii=False,
+        ),
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(m, 'STRUCTURE_INTENT_FULLSCOPE_LAST_PATH', structure_path)
+    monkeypatch.setattr(m, 'MARKET_BREADTH_LAST_PATH', breadth_path)
+
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+    portfolio = {
+        'cash': 10000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.6},
+        'market_data': {'AAA': {'close': 12.0, 'last_price': 12.0}},
+    }
+    signals = {'AAA': {'target_position': 0.0, 'policy_entry_score': 0.90, 'signal_action': 'sell'}}
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [{'profit_pct': 0.15, 'sell_fraction': 0.3333333333}],
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-05-13',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        market_regime_evidence={'position_cap_4_state_read': {'bucket_4_state': 'strong', 'used_for_behavior': True}},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
+    assert tgt == 0.0
+    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert int(effects.get('take_profit_slowdown_applied_symbols') or 0) == 0
 
 
 def test_policy_stop_loss_caps_to_mild_without_trend_evidence() -> None:
@@ -507,3 +696,589 @@ def test_policy_keeps_conservative_default_when_market_regime_and_behavior_gate_
 
     assert params.risk_level == 'medium'
     assert diag.get('risk_level_source') == 'market_regime_missing_conservative_default'
+
+
+def test_policy_records_market_fact_shadow_advice_without_changing_risk_level() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 0.30,
+                'max_daily_turnover_sell': 0.40,
+                'entry_delta_score': 0.03,
+            },
+            'medium': {
+                'target_cash_ratio': 0.20,
+                'max_daily_turnover_buy': 0.15,
+                'max_daily_turnover_sell': 0.20,
+                'entry_delta_score': 0.07,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    params, diag, _cfg = derive_policy_params(
+        market_env_evidence={'status': 'success'},
+        market_regime_evidence={
+            'position_cap_4_state_read': {
+                'bucket_4_state': 'strong',
+                'risk_floor_state': 'normal',
+                'cap_if_promoted': 0.30,
+                'used_for_behavior': True,
+            },
+            'multi_index_readonly_state': {
+                'status': 'ready',
+                'avg_returns': {
+                    'ret_3d': -0.01,
+                    'ret_10d': -0.03,
+                    'ret_20d': -0.04,
+                    'ret_60d': -0.06,
+                },
+                'avg_drawdowns': {
+                    'drawdown_20d': -0.06,
+                    'drawdown_60d': -0.09,
+                },
+                'avg_volatility': {
+                    'volatility_20d': 0.02,
+                    'volatility_60d': 0.021,
+                },
+                'avg_amount_percentiles': {
+                    'amount_percentile_20d': 0.20,
+                    'amount_percentile_60d': 0.30,
+                },
+            },
+        },
+        policy_config_override=policy_override,
+    )
+
+    assert params.risk_level == 'low'
+    shadow = diag.get('market_fact_shadow_advice') or {}
+    assert shadow.get('status') == 'ready'
+    assert shadow.get('advice_level') == 'risk_reduce_shadow'
+    assert shadow.get('used_for_behavior') is False
+    assert shadow.get('no_behavior_change') is True
+    assert shadow['shadow_suggestions']['target_cash_ratio_shadow'] == 0.35
+    assert shadow['shadow_suggestions']['max_daily_turnover_buy_shadow'] == 0.10
+    assert shadow['shadow_suggestions']['actions']['reduce_buy_budget_shadow'] is True
+    shadow_v2 = diag.get('market_fact_shadow_advice_v2') or {}
+    assert shadow_v2.get('status') == 'ready'
+    assert shadow_v2.get('advice_level') == 'risk_reduce_shadow_v2_action'
+    assert shadow_v2.get('used_for_behavior') is False
+    assert shadow_v2.get('no_behavior_change') is True
+    assert shadow_v2['shadow_suggestions']['target_cash_ratio_shadow'] == params.target_cash_ratio
+    assert shadow_v2['shadow_suggestions']['max_gross_exposure_shadow'] is None
+    assert shadow_v2['shadow_suggestions']['entry_delta_score_add_shadow'] == 0.0
+    assert shadow_v2['shadow_suggestions']['actions']['reduce_buy_budget_shadow'] is True
+    assert shadow_v2['shadow_suggestions']['actions']['cap_total_position_shadow'] is False
+    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    assert shadow_v3.get('status') == 'ready'
+    assert shadow_v3.get('advice_level') == 'neutral_shadow_v3'
+    assert shadow_v3.get('used_for_behavior') is False
+    assert shadow_v3.get('no_behavior_change') is True
+    assert shadow_v3['shadow_suggestions']['actions']['reduce_existing_position_shadow'] is False
+
+
+def test_policy_market_fact_shadow_v2_demotes_caution_when_long_trend_is_repairing() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 0.30,
+                'max_daily_turnover_sell': 0.40,
+                'entry_delta_score': 0.03,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    _params, diag, _cfg = derive_policy_params(
+        market_env_evidence={'status': 'success'},
+        market_regime_evidence={
+            'position_cap_4_state_read': {'bucket_4_state': 'normal'},
+            'multi_index_readonly_state': {
+                'status': 'ready',
+                'avg_returns': {
+                    'ret_3d': 0.004,
+                    'ret_10d': -0.026,
+                    'ret_20d': -0.032,
+                    'ret_60d': 0.060,
+                },
+                'avg_drawdowns': {
+                    'drawdown_20d': -0.043,
+                    'drawdown_60d': -0.052,
+                },
+                'avg_volatility': {
+                    'volatility_20d': 0.011,
+                    'volatility_60d': 0.014,
+                },
+                'avg_amount_percentiles': {
+                    'amount_percentile_20d': 0.18,
+                    'amount_percentile_60d': 0.13,
+                },
+            },
+        },
+        policy_config_override=policy_override,
+    )
+
+    shadow = diag.get('market_fact_shadow_advice') or {}
+    assert shadow.get('advice_level') == 'caution_shadow'
+    shadow_v2 = diag.get('market_fact_shadow_advice_v2') or {}
+    assert shadow_v2.get('advice_level') == 'recovery_support_shadow_v2'
+    assert shadow_v2['condition_readout']['repair_guard'] is True
+    assert shadow_v2['shadow_suggestions']['actions']['reduce_buy_budget_shadow'] is False
+    assert shadow_v2['shadow_suggestions']['actions']['cap_total_position_shadow'] is False
+
+
+def test_policy_market_fact_attack_quality_v3_allows_only_shadow_attack_permission() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 0.30,
+                'max_daily_turnover_sell': 0.40,
+                'entry_delta_score': 0.03,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    params, diag, _cfg = derive_policy_params(
+        market_env_evidence={'status': 'success'},
+        market_regime_evidence={
+            'position_cap_4_state_read': {'bucket_4_state': 'strong'},
+            'multi_index_readonly_state': {
+                'status': 'ready',
+                'avg_returns': {
+                    'ret_3d': 0.01,
+                    'ret_10d': 0.02,
+                    'ret_20d': 0.04,
+                    'ret_60d': 0.08,
+                },
+                'avg_drawdowns': {
+                    'drawdown_20d': -0.01,
+                    'drawdown_60d': -0.02,
+                },
+                'avg_volatility': {
+                    'volatility_20d': 0.015,
+                    'volatility_60d': 0.014,
+                },
+                'avg_amount_percentiles': {
+                    'amount_percentile_20d': 0.82,
+                    'amount_percentile_60d': 0.78,
+                },
+            },
+        },
+        policy_config_override=policy_override,
+    )
+
+    assert params.risk_level == 'low'
+    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    assert shadow_v3.get('status') == 'ready'
+    assert shadow_v3.get('advice_level') == 'attack_support_v3'
+    assert shadow_v3['condition_readout']['attack_support'] is True
+    assert shadow_v3['shadow_suggestions']['actions']['allow_extra_buy_acceleration_shadow'] is True
+    assert shadow_v3['shadow_suggestions']['actions']['release_idle_cash_buffer_shadow'] is True
+    assert shadow_v3['shadow_suggestions']['actions']['reduce_existing_position_shadow'] is False
+    assert shadow_v3['shadow_suggestions']['max_daily_turnover_buy_shadow'] > params.max_daily_turnover_buy
+    assert shadow_v3.get('used_for_behavior') is False
+    assert shadow_v3.get('no_behavior_change') is True
+
+
+def test_policy_market_fact_attack_quality_v3_blocks_extra_acceleration_in_weak_short_risk() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'medium': {
+                'target_cash_ratio': 0.20,
+                'max_daily_turnover_buy': 0.15,
+                'max_daily_turnover_sell': 0.20,
+                'entry_delta_score': 0.07,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    _params, diag, _cfg = derive_policy_params(
+        market_env_evidence={'status': 'success'},
+        market_regime_evidence={
+            'position_cap_4_state_read': {'bucket_4_state': 'short_risk'},
+            'multi_index_readonly_state': {
+                'status': 'ready',
+                'avg_returns': {
+                    'ret_3d': -0.005,
+                    'ret_10d': -0.02,
+                    'ret_20d': -0.03,
+                    'ret_60d': 0.02,
+                },
+                'avg_drawdowns': {
+                    'drawdown_20d': -0.04,
+                    'drawdown_60d': -0.06,
+                },
+                'avg_volatility': {
+                    'volatility_20d': 0.013,
+                    'volatility_60d': 0.014,
+                },
+                'avg_amount_percentiles': {
+                    'amount_percentile_20d': 0.30,
+                    'amount_percentile_60d': 0.40,
+                },
+            },
+        },
+        policy_config_override=policy_override,
+    )
+
+    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    assert shadow_v3.get('advice_level') == 'weak_no_accelerate_v3'
+    assert shadow_v3['condition_readout']['weak_no_accelerate'] is True
+    assert shadow_v3['shadow_suggestions']['actions']['block_extra_buy_acceleration_shadow'] is True
+    assert shadow_v3['shadow_suggestions']['actions']['allow_extra_buy_acceleration_shadow'] is False
+    assert shadow_v3['shadow_suggestions']['actions']['reduce_existing_position_shadow'] is False
+
+
+def test_policy_market_fact_attack_quality_v3_keeps_extreme_as_probe_or_observe() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'high': {
+                'target_cash_ratio': 0.35,
+                'max_daily_turnover_buy': 0.10,
+                'max_daily_turnover_sell': 0.15,
+                'entry_delta_score': 0.10,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    _params, diag, _cfg = derive_policy_params(
+        market_env_evidence={'status': 'success'},
+        market_regime_evidence={
+            'position_cap_4_state_read': {'bucket_4_state': 'extreme_risk'},
+            'multi_index_readonly_state': {
+                'status': 'ready',
+                'avg_returns': {
+                    'ret_3d': 0.01,
+                    'ret_10d': -0.05,
+                    'ret_20d': -0.10,
+                    'ret_60d': -0.12,
+                },
+                'avg_drawdowns': {
+                    'drawdown_20d': -0.08,
+                    'drawdown_60d': -0.12,
+                },
+                'avg_volatility': {
+                    'volatility_20d': 0.02,
+                    'volatility_60d': 0.022,
+                },
+                'avg_amount_percentiles': {
+                    'amount_percentile_20d': 0.70,
+                    'amount_percentile_60d': 0.45,
+                },
+            },
+        },
+        policy_config_override=policy_override,
+    )
+
+    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    assert shadow_v3.get('advice_level') == 'extreme_repair_probe_v3'
+    assert shadow_v3['condition_readout']['extreme_repair_probe'] is True
+    assert shadow_v3['shadow_suggestions']['actions']['probe_extreme_repair_shadow'] is True
+    assert shadow_v3['shadow_suggestions']['actions']['allow_extra_buy_acceleration_shadow'] is False
+    assert shadow_v3['shadow_suggestions']['actions']['reduce_existing_position_shadow'] is False
+
+
+def test_policy_market_fact_shadow_degrades_when_required_fields_missing() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 0.30,
+                'max_daily_turnover_sell': 0.40,
+                'entry_delta_score': 0.03,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    _params, diag, _cfg = derive_policy_params(
+        market_env_evidence={'status': 'success'},
+        market_regime_evidence={
+            'position_cap_4_state_read': {'bucket_4_state': 'normal'},
+            'multi_index_readonly_state': {
+                'status': 'ready',
+                'avg_returns': {'ret_3d': 0.01},
+            },
+        },
+        policy_config_override=policy_override,
+    )
+
+    shadow = diag.get('market_fact_shadow_advice') or {}
+    assert shadow.get('status') == 'degraded'
+    assert shadow.get('reason') == 'required_market_fact_missing'
+    assert 'drawdown_20d' in shadow.get('missing_fields', [])
+    assert shadow.get('used_for_behavior') is False
+    shadow_v2 = diag.get('market_fact_shadow_advice_v2') or {}
+    assert shadow_v2.get('status') == 'degraded'
+    assert shadow_v2.get('reason') == 'required_market_fact_missing'
+    assert shadow_v2.get('used_for_behavior') is False
+    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    assert shadow_v3.get('status') == 'degraded'
+    assert shadow_v3.get('reason') == 'required_market_fact_missing'
+    assert shadow_v3.get('used_for_behavior') is False
+
+
+def test_policy_records_continuation_shadow_v1_without_changing_behavior(tmp_path, monkeypatch) -> None:
+    import zservices.trading.trading_policy_service as m
+
+    structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
+    structure_dir.mkdir(parents=True, exist_ok=True)
+    structure_path = structure_dir / 'structure_intent_report_last.json'
+    structure_path.write_text(
+        json.dumps(
+            {
+                'status': 'ready',
+                'research_only': True,
+                'formal_use_allowed': False,
+                'results': {
+                    'windows': [
+                        {
+                            'status': 'ready',
+                            'trade_date': '2026-05-13',
+                            'symbol_readout_map': {
+                                'AAA': {
+                                    'trade_date': '2026-05-13',
+                                    'structure_scores': {
+                                        'pullback_quality': 0.52,
+                                        'distribution_risk_score': 0.21,
+                                    },
+                                },
+                                'BBB': {
+                                    'trade_date': '2026-05-13',
+                                    'structure_scores': {
+                                        'pullback_quality': 0.30,
+                                        'distribution_risk_score': 0.18,
+                                    },
+                                },
+                                'CCC': {
+                                    'trade_date': '2026-05-13',
+                                    'structure_scores': {
+                                        'pullback_quality': 0.50,
+                                        'distribution_risk_score': 0.22,
+                                    },
+                                },
+                            },
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding='utf-8',
+    )
+    breadth_path = tmp_path / 'runtime_data' / 'market_breadth_daily_last.json'
+    breadth_path.parent.mkdir(parents=True, exist_ok=True)
+    breadth_path.write_text(
+        json.dumps(
+            {
+                'status': 'ready',
+                'source_trade_date': '2026-05-13',
+                'breadth': 0.75,
+                'no_behavior_change': True,
+            },
+            ensure_ascii=False,
+        ),
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(m, 'STRUCTURE_INTENT_FULLSCOPE_LAST_PATH', structure_path)
+    monkeypatch.setattr(m, 'MARKET_BREADTH_LAST_PATH', breadth_path)
+
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+    portfolio = {
+        'cash': 10000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.4, 'BBB': 0.3, 'CCC': 0.2},
+        'market_data': {
+            'AAA': {'close': 12.0, 'last_price': 12.0},
+            'BBB': {'close': 11.0, 'last_price': 11.0},
+            'CCC': {'close': 10.5, 'last_price': 10.5},
+        },
+    }
+    signals = {
+        'AAA': {'target_position': 0.4, 'policy_entry_score': 0.90},
+        'BBB': {'target_position': 0.3, 'policy_entry_score': 0.70},
+        'CCC': {'target_position': 0.2, 'policy_entry_score': 0.82},
+    }
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-05-13',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        market_regime_evidence={'position_cap_4_state_read': {'bucket_4_state': 'strong', 'used_for_behavior': True}},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0, 'BBB': 800.0, 'CCC': 500.0},
+        cost_price_by_symbol={'AAA': 10.0, 'BBB': 10.0, 'CCC': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert float(adjusted['AAA']['target_position']) == 0.4
+    assert float(adjusted['BBB']['target_position']) == 0.3
+    assert float(adjusted['CCC']['target_position']) == 0.2
+    shadow = diag.get('continuation_shadow_v1') or {}
+    assert shadow.get('business_strategy_version') == 'v3.2'
+    assert '买入加速重定向到仓位管理' in str(shadow.get('business_strategy_definition') or '')
+    assert shadow.get('used_for_behavior') is False
+    assert shadow.get('no_behavior_change') is True
+    assert shadow.get('parameterization_mode') == 'stable_not_market_4state_specific'
+    thresholds = shadow.get('thresholds') or {}
+    assert (thresholds.get('strong_confirmed_continuation') or {}).get('breadth_gte') == 0.72
+    assert (thresholds.get('normal_watch_continuation') or {}).get('breadth_gte') == 0.70
+    aaa = (shadow.get('per_symbol') or {}).get('AAA', {})
+    bbb = (shadow.get('per_symbol') or {}).get('BBB', {})
+    ccc = (shadow.get('per_symbol') or {}).get('CCC', {})
+    assert aaa.get('hold_extension_shadow') is True
+    assert aaa.get('take_profit_slowdown_shadow') is True
+    assert aaa.get('reduce_slowdown_shadow') is True
+    assert aaa.get('continuation_shadow_status') == 'ready'
+    assert aaa.get('continuation_shadow_tier') == 'strong_confirmed_continuation'
+    assert aaa.get('continuation_shadow_tier_label') == 'strong_confirmed'
+    assert bbb.get('continuation_shadow_status') == 'blocked'
+    assert bbb.get('continuation_shadow_tier') == 'not_ready'
+    assert ccc.get('continuation_shadow_status') == 'ready'
+    assert ccc.get('continuation_shadow_tier') == 'strong_confirmed_continuation'
+    assert ccc.get('reduce_slowdown_shadow') is True
+    summary = shadow.get('summary') or {}
+    assert summary.get('strong_confirmed_count') == 2
+    assert summary.get('candidate_watch_count') == 0
+    assert summary.get('reduce_slowdown_count') == 2
+    assert summary.get('strong_confirmed_symbols') == ['AAA', 'CCC']
+    assert summary.get('candidate_watch_symbols') == []
+
+
+def test_policy_records_continuation_shadow_v1_candidate_watch_without_behavior_change(tmp_path, monkeypatch) -> None:
+    import zservices.trading.trading_policy_service as m
+
+    structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
+    structure_dir.mkdir(parents=True, exist_ok=True)
+    structure_path = structure_dir / 'structure_intent_report_last.json'
+    structure_path.write_text(
+        json.dumps(
+            {
+                'status': 'ready',
+                'research_only': True,
+                'formal_use_allowed': False,
+                'results': {
+                    'windows': [
+                        {
+                            'status': 'ready',
+                            'trade_date': '2026-05-13',
+                            'symbol_readout_map': {
+                                'AAA': {
+                                    'trade_date': '2026-05-13',
+                                    'structure_scores': {
+                                        'pullback_quality': 0.50,
+                                        'distribution_risk_score': 0.22,
+                                    },
+                                },
+                            },
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding='utf-8',
+    )
+    breadth_path = tmp_path / 'runtime_data' / 'market_breadth_daily_last.json'
+    breadth_path.parent.mkdir(parents=True, exist_ok=True)
+    breadth_path.write_text(
+        json.dumps(
+            {
+                'status': 'ready',
+                'source_trade_date': '2026-05-13',
+                'breadth': 0.71,
+                'no_behavior_change': True,
+            },
+            ensure_ascii=False,
+        ),
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(m, 'STRUCTURE_INTENT_FULLSCOPE_LAST_PATH', structure_path)
+    monkeypatch.setattr(m, 'MARKET_BREADTH_LAST_PATH', breadth_path)
+
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+    portfolio = {
+        'cash': 10000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.4},
+        'market_data': {'AAA': {'close': 12.0, 'last_price': 12.0}},
+    }
+    signals = {
+        'AAA': {'target_position': 0.4, 'policy_entry_score': 0.90},
+    }
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.10,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-05-13',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        market_regime_evidence={'position_cap_4_state_read': {'bucket_4_state': 'strong', 'used_for_behavior': True}},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert float(adjusted['AAA']['target_position']) == 0.4
+    shadow = diag.get('continuation_shadow_v1') or {}
+    assert shadow.get('business_strategy_version') == 'v3.2'
+    per_symbol = shadow.get('per_symbol') or {}
+    aaa = per_symbol.get('AAA') or {}
+    assert aaa.get('hold_extension_shadow') is False
+    assert aaa.get('take_profit_slowdown_shadow') is True
+    assert aaa.get('reduce_slowdown_shadow') is True
+    assert aaa.get('continuation_shadow_status') == 'watch'
+    assert aaa.get('continuation_shadow_tier') == 'normal_watch_continuation'
+    assert aaa.get('continuation_shadow_tier_label') == 'normal_watch'
+    assert (aaa.get('continuation_shadow_tier_thresholds') or {}).get('breadth_gte') == 0.70
+    summary = shadow.get('summary') or {}
+    assert summary.get('strong_confirmed_count') == 0
+    assert summary.get('candidate_watch_count') == 1
+    assert summary.get('reduce_slowdown_count') == 1
+    assert summary.get('strong_confirmed_symbols') == []
+    assert summary.get('candidate_watch_symbols') == ['AAA']

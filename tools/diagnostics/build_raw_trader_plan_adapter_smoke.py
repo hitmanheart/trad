@@ -1,0 +1,199 @@
+"""
+文件路径：tools/diagnostics/build_raw_trader_plan_adapter_smoke.py
+文件名：build_raw_trader_plan_adapter_smoke.py
+文件职责：
+- 将正式历史 default 计划中的原始 trader 意图导出为 sandbox 下可回放的原始层 default 计划；
+- 仅用于短窗 smoke / 隔离研究，不接正式主链、不覆盖正式产物。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from copy import deepcopy
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    _plan_path_for,
+    _try_read_json_dict,
+    generate_paper_trading_last_report,
+)
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _to_float(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except Exception:
+        return None
+
+
+def _build_raw_signal_row(row: dict[str, Any]) -> dict[str, Any] | None:
+    symbol = str(row.get("symbol") or "").strip()
+    if not symbol:
+        return None
+
+    raw_target = _to_float(row.get("local_intended_target_position_before_position_sizing"))
+    if raw_target is None:
+        raw_target = _to_float(row.get("policy_original_target_position"))
+    if raw_target is None:
+        raw_target = _to_float(row.get("target_position"))
+    if raw_target is None:
+        return None
+
+    out = deepcopy(row)
+    out["target_position"] = float(max(0.0, raw_target))
+    out["signal_strength"] = float(max(0.0, _to_float(row.get("signal_strength")) or 0.0))
+    out["confidence"] = float(max(0.0, min(1.0, _to_float(row.get("confidence")) or 0.0)))
+    out["policy_scope"] = "raw_trader_shared_capital"
+    out["override_reason"] = "raw_trader_adapter_no_formal_downstream_constraints"
+    out["raw_trader_adapter_applied"] = True
+    return out
+
+
+def _build_raw_orders(signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    orders: list[dict[str, Any]] = []
+    for row in signals:
+        target_position = float(_to_float(row.get("target_position")) or 0.0)
+        if target_position <= 0.0:
+            continue
+        orders.append(
+            {
+                "symbol": str(row.get("symbol") or ""),
+                "action": "buy",
+                "action_type": "buy",
+                "quantity": 0,
+                "price": 0.0,
+                "value": 0.0,
+                "lot_size": 100,
+                "transaction_cost_estimate": 0.0,
+                "source": "raw_trader_plan_adapter",
+                "owner_trader": str(row.get("owner_trader") or ""),
+                "seat_id": str(row.get("seat_id") or row.get("owner_trader") or ""),
+                "policy_scope": "raw_trader_shared_capital",
+            }
+        )
+    return orders
+
+
+def _convert_one_plan(payload: dict[str, Any]) -> dict[str, Any]:
+    signals_in = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    signals_out = []
+    for item in signals_in:
+        if not isinstance(item, dict):
+            continue
+        converted = _build_raw_signal_row(item)
+        if isinstance(converted, dict):
+            signals_out.append(converted)
+
+    out = deepcopy(payload)
+    out.setdefault("plan_metadata", {})
+    if isinstance(out["plan_metadata"], dict):
+        out["plan_metadata"]["plan_type"] = "raw_trader_adapter_default_plan"
+        out["plan_metadata"]["generator_id"] = "raw_trader_plan_adapter_smoke_v1"
+
+    out["signals"] = signals_out
+    out["trading_plan"] = {
+        "orders": _build_raw_orders(signals_out),
+        "total_value": 0.0,
+        "status": "generated",
+        "source": "raw_trader_plan_adapter",
+    }
+    diagnostics = out.get("diagnostics") if isinstance(out.get("diagnostics"), dict) else {}
+    diagnostics["raw_trader_adapter"] = {
+        "status": "ok",
+        "scope": "shared_total_capital_no_formal_team_gate_or_seat_budget",
+        "raw_signal_count": int(len(signals_out)),
+        "facts_only": True,
+    }
+    out["diagnostics"] = diagnostics
+    return out
+
+
+def build_raw_trader_plan_sandbox(
+    *,
+    source_plan_root: str,
+    sandbox_plan_root: str,
+    start_date: str,
+    end_date: str,
+) -> dict[str, Any]:
+    src_root = Path(source_plan_root)
+    dst_root = Path(sandbox_plan_root)
+    d0 = date.fromisoformat(start_date)
+    d1 = date.fromisoformat(end_date)
+    counts = {"days_total": 0, "written": 0, "missing_source": 0, "empty_signals": 0}
+
+    cur = d0
+    while cur <= d1:
+        counts["days_total"] += 1
+        src_path = _plan_path_for(plan_root=src_root, as_of=cur, trader_type="default")
+        payload = _try_read_json_dict(src_path)
+        if not isinstance(payload, dict):
+            counts["missing_source"] += 1
+            cur = date.fromordinal(cur.toordinal() + 1)
+            continue
+        converted = _convert_one_plan(payload)
+        if not (converted.get("signals") if isinstance(converted.get("signals"), list) else []):
+            counts["empty_signals"] += 1
+        dst_path = _plan_path_for(plan_root=dst_root, as_of=cur, trader_type="default")
+        _safe_write_json(dst_path, converted)
+        counts["written"] += 1
+        cur = date.fromordinal(cur.toordinal() + 1)
+
+    return {
+        "status": "ok",
+        "source_plan_root": str(src_root).replace("\\", "/"),
+        "sandbox_plan_root": str(dst_root).replace("\\", "/"),
+        "start_date": start_date,
+        "end_date": end_date,
+        "counts": counts,
+        "facts_only": True,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source-plan-root", default="reports/trader_plans")
+    parser.add_argument("--sandbox-root", default="temp/raw_trader_plan_adapter_smoke")
+    parser.add_argument("--start-date", required=True)
+    parser.add_argument("--end-date", required=True)
+    parser.add_argument("--window-end", required=True)
+    parser.add_argument("--horizon", type=int, default=5)
+    args = parser.parse_args()
+
+    sandbox_root = Path(str(args.sandbox_root))
+    sandbox_plan_root = sandbox_root / "reports" / "trader_plans_raw"
+    adapter_summary = build_raw_trader_plan_sandbox(
+        source_plan_root=str(args.source_plan_root),
+        sandbox_plan_root=str(sandbox_plan_root),
+        start_date=str(args.start_date),
+        end_date=str(args.end_date),
+    )
+    replay_report = generate_paper_trading_last_report(
+        plan_root=str(sandbox_plan_root).replace("\\", "/"),
+        trader_type="default",
+        window_end=str(args.window_end),
+        horizon=int(args.horizon),
+        retention_days=9999,
+        write=False,
+        apply_epoch_reset=False,
+    )
+    out = {
+        "status": "ok",
+        "adapter_summary": adapter_summary,
+        "replay_report": replay_report if isinstance(replay_report, dict) else {"status": "error", "reason": "invalid_replay_report"},
+    }
+    _safe_write_json(sandbox_root / "raw_trader_plan_adapter_smoke_last.json", out)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

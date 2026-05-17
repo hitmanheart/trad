@@ -110,6 +110,34 @@ def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
     return _impl()
 
 
+def _load_stock_name_map_for_ui() -> dict[str, str]:
+    """Best-effort load stock code -> Chinese name for read-only UI display."""
+    basic_dir = Path("trad_data") / "unified" / "raw" / "stock" / "basic"
+    candidates = sorted(basic_dir.glob("stock_basic_*.csv"), reverse=True) if basic_dir.exists() else []
+    if not candidates:
+        fallback = Path("trad_data") / "unified" / "stock_basic.csv"
+        candidates = [fallback] if fallback.exists() else []
+    for path in candidates:
+        try:
+            df = pd.read_csv(path, usecols=lambda col: str(col) in {"ts_code", "symbol", "name"})
+        except Exception:
+            continue
+        if df is None or df.empty or "name" not in df.columns:
+            continue
+        code_col = "ts_code" if "ts_code" in df.columns else "symbol" if "symbol" in df.columns else ""
+        if not code_col:
+            continue
+        out: dict[str, str] = {}
+        for row in df[[code_col, "name"]].dropna(subset=[code_col]).itertuples(index=False):
+            code = str(getattr(row, code_col) or "").strip()
+            name = str(row.name or "").strip()
+            if code:
+                out[code] = name
+        if out:
+            return out
+    return {}
+
+
 def _load_trade_gate_pre_execution_snapshot() -> dict[str, Any] | None:
     """Read latest TradeGate pre-execution snapshot (facts-only)."""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
@@ -427,6 +455,14 @@ def _build_view_plan_from_raw_plan(
     )
 
     return _impl(as_of_date=as_of_date, raw_plan=raw_plan, plan_path=plan_path)
+
+
+def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, Any]:
+    from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
+        _build_trader_raw_plan_compare_view as _impl,
+    )
+
+    return _impl(full_plan)
 
 
 def _refresh_view_plan_if_stale(view_plan: dict[str, Any]) -> dict[str, Any]:
@@ -1675,6 +1711,97 @@ class TradingPlanPage(ZBasePage):
         st.markdown("### 💰 资金状况")
         portfolio = full_plan.get("portfolio", {})
         portfolio_snapshot_available = bool(portfolio.get("_snapshot_available"))
+        compare_view = _build_trader_raw_plan_compare_view(full_plan)
+
+        if isinstance(compare_view, dict) and compare_view.get("available"):
+            st.caption(
+                "两层读法：左边是 4 个 Trader 的原始计划意图（共享同一总资产视角，只读对照）；"
+                "右边是当前正式系统实际采用的计划。"
+            )
+            raw_layer = compare_view.get("raw_layer") if isinstance(compare_view.get("raw_layer"), dict) else {}
+            formal_layer = compare_view.get("formal_layer") if isinstance(compare_view.get("formal_layer"), dict) else {}
+            left, right = st.columns(2)
+
+            with left:
+                st.markdown("#### Trader 原始层")
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    st.metric("总资产", _format_money_metric(raw_layer.get("total_value")))
+                with c2:
+                    st.metric("可用现金", _format_money_metric(raw_layer.get("available_cash")))
+                with c3:
+                    st.metric("持仓市值", _format_money_metric(raw_layer.get("position_value")))
+                raw_ratio = float(raw_layer.get("position_ratio") or 0.0)
+                st.progress(raw_ratio, text=f"原始目标仓位: {raw_ratio:.1%}")
+                c4, c5, c6 = st.columns(3)
+                with c4:
+                    st.metric("原始标的数", str(raw_layer.get("signal_count") or 0))
+                with c5:
+                    st.metric("原始计划金额", _format_money_metric(raw_layer.get("total_order_value")))
+                with c6:
+                    st.metric("账户语义", "共享10万" if raw_layer.get("account_mode") else "N/A")
+                scope_note = str(raw_layer.get("scope_note") or "").strip()
+                if scope_note:
+                    st.caption(scope_note)
+                per_trader_rows = raw_layer.get("per_trader_rows") if isinstance(raw_layer.get("per_trader_rows"), list) else []
+                if per_trader_rows:
+                    st.table(
+                        [
+                            {
+                                "Trader": str(row.get("trader") or ""),
+                                "原始目标总仓位": _format_ratio_metric(row.get("raw_target_gross")),
+                                "原始标的数": int(row.get("raw_symbol_count") or 0),
+                            }
+                            for row in per_trader_rows
+                            if isinstance(row, dict)
+                        ]
+                    )
+
+            with right:
+                st.markdown("#### 正式系统层")
+                f1, f2, f3 = st.columns(3)
+                with f1:
+                    st.metric("总资产", _format_money_metric(formal_layer.get("total_value")) if portfolio_snapshot_available else "N/A")
+                with f2:
+                    st.metric("可用现金", _format_money_metric(formal_layer.get("available_cash")) if portfolio_snapshot_available else "N/A")
+                with f3:
+                    st.metric("持仓市值", _format_money_metric(formal_layer.get("position_value")) if portfolio_snapshot_available else "N/A")
+                formal_ratio = float(formal_layer.get("position_ratio") or 0.0)
+                if portfolio_snapshot_available:
+                    st.progress(formal_ratio, text=f"正式当前仓位: {formal_ratio:.1%}")
+                else:
+                    st.warning("正式系统层账户快照缺失，当前只显示计划层事实。")
+                f4, f5, f6 = st.columns(3)
+                with f4:
+                    st.metric("正式信号数", str(formal_layer.get("signal_count") or 0))
+                with f5:
+                    st.metric("正式订单数", str(formal_layer.get("order_count") or 0))
+                with f6:
+                    st.metric("正式计划金额", _format_money_metric(formal_layer.get("total_order_value")))
+                formal_scope_note = str(formal_layer.get("scope_note") or "").strip()
+                if formal_scope_note:
+                    st.caption(formal_scope_note)
+
+            raw_rows = raw_layer.get("rows") if isinstance(raw_layer.get("rows"), list) else []
+            if raw_rows:
+                st.markdown("#### Trader 原始计划明细")
+                st.table(
+                    [
+                        {
+                            "symbol": str(row.get("symbol") or ""),
+                            "owner_trader": str(row.get("owner_trader") or ""),
+                            "source_traders": str(row.get("source_traders") or ""),
+                            "原始目标仓位": _format_ratio_metric(row.get("raw_target_position")),
+                            "正式目标仓位": _format_ratio_metric(row.get("formal_target_position")),
+                            "原始计划金额": _format_money_metric(row.get("implied_value")),
+                            "正式压缩原因": str(row.get("override_reason") or ""),
+                        }
+                        for row in raw_rows
+                        if isinstance(row, dict)
+                    ]
+                )
+
+            st.markdown("---")
 
         col1, col2, col3 = st.columns(3)
         with col1:
@@ -2371,6 +2498,8 @@ class TradingPlanPage(ZBasePage):
         with st.expander("查看摘要表格与样例（只读）", expanded=False):
             st.table(rows)
 
+            name_map = _load_stock_name_map_for_ui()
+            top20_rows: list[dict[str, Any]] = []
             for tt in _EXPECTED_TRADER_TYPES:
                 item = by_trader.get(tt)
                 if not isinstance(item, dict):
@@ -2378,8 +2507,23 @@ class TradingPlanPage(ZBasePage):
                 sel = item.get("selected_symbols")
                 if not isinstance(sel, list) or not sel:
                     continue
-                sample = ", ".join(str(x) for x in sel[:10])
-                st.caption(f"{tt} 样例(前10): `{sample}`")
+                scores = item.get("scores") if isinstance(item.get("scores"), list) else []
+                for rank, symbol in enumerate([str(x) for x in sel[:20] if str(x).strip()], start=1):
+                    score_value = scores[rank - 1] if rank - 1 < len(scores) else None
+                    top20_rows.append(
+                        {
+                            "trader_type": tt,
+                            "rank": rank,
+                            "symbol": symbol,
+                            "股票名称": name_map.get(symbol, ""),
+                            "score": f"{float(score_value):.6f}" if isinstance(score_value, (int, float)) else "",
+                        }
+                    )
+            if top20_rows:
+                st.markdown("**4 个 trader 正式选股 top20（只读）**")
+                st.dataframe(pd.DataFrame(top20_rows), use_container_width=True, hide_index=True)
+                if not name_map:
+                    st.caption("提示：未读取到 stock_basic 名称映射，本表仅展示代码。")
 
 
 

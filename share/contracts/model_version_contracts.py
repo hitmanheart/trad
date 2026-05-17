@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 STOCK_SELECTION_LGBM_DESIGN_VERSION = "stock_selection_lgbm_fix_lgbm_2_v1"
-STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v6_sector_top3"
+STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v11_1_energy_profile_trader_specific"
 STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION = "label_v7"
 STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID = "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
 STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
@@ -78,10 +78,16 @@ _STOCK_SELECTION_FEATURE_SET_LIFECYCLE: dict[str, str] = {
     "stock_selection_features_v3": "history_only",
     "stock_selection_features_v4": "history_only",
     "stock_selection_features_v5": "history_only",
-    STOCK_SELECTION_LGBM_FEATURE_SET_VERSION: "formal",
+    "stock_selection_features_v6_sector_top3": "history_only",
     "stock_selection_features_v7_sector_resonance_candidate": "candidate",
     "stock_selection_features_v8_large_order_flow_candidate": "candidate",
     "stock_selection_features_v9_structure_intent_candidate": "candidate",
+    "stock_selection_features_v10_1_market_heat_plus_structure_candidate": "candidate",
+    "stock_selection_features_v10_2a_market_heat_candidate": "candidate",
+    "stock_selection_features_v10_2b_structure_candidate": "candidate",
+    "stock_selection_features_v11_structure_stable_heat": "history_only",
+    "stock_selection_features_v11_1_energy_profile_candidate": "candidate",
+    STOCK_SELECTION_LGBM_FEATURE_SET_VERSION: "formal",
 }
 
 _RL_OBSERVATION_SCHEMA_LIFECYCLE: dict[str, str] = {
@@ -153,6 +159,18 @@ def get_stock_selection_lgbm_version_contract() -> dict[str, Any]:
                 "保留 v5 的市场环境/股性/板块热度主干，但正式撤出 4 个弱板块资金流字段，"
                 "改为接入 industry_flow_balance_ratio / concept_flow_balance_ratio / "
                 "industry_net_amount_per_company 三个经 research-only 验证后的 Top3 板块资金流字段。"
+            ),
+            (
+                "自 2026-05-16 起，LGBM 正式特征主线升级为 v11_structure_stable_heat："
+                "四个 trader 共享接入 structure_pullback_quality / structure_distribution_risk_score；"
+                "stable 额外启用 relative_strength_20d / volume_ratio_10d，其他 trader 默认排除这两个热度字段。"
+            ),
+            (
+                "自 2026-05-17 起，LGBM 正式特征主线升级为 v11_1_energy_profile_trader_specific："
+                "stable 继续沿用 v11 的结构 + 热度个性边界并默认排除 5 个 energy profile 字段；"
+                "trend/opportunistic/explorer 在结构底座上启用 amount_ratio_10v10 / volume_ratio_10v10 / "
+                "energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality，"
+                "同时继续排除 stable 专用 relative_strength_20d / volume_ratio_10d。"
             ),
             "运行时已 adopted 的 selector_version_id 仍可能指向旧 label_v6 产物；必须重训并 adopt 新 manifest 后，生产才会吃到 label_v7。",
             "自 2026-03-31 起，正式训练实现入口固定为 zservices/training/lgbm_training_runtime.py；旧 MOE 命名训练入口已删除，不得再作为正式实现说明。",

@@ -200,7 +200,6 @@ def _build_resonance_shadow_summary(
     calibration = calibration_snapshot.get("calibration") if isinstance(calibration_snapshot.get("calibration"), dict) else {}
     high_thr = float(calibration.get("heat_strength_high", 0.2) or 0.2)
     low_thr = float(calibration.get("heat_strength_low", -0.2) or -0.2)
-    raw_state = pd.to_numeric(frame.get("sector_heat_level_code"), errors="coerce").fillna(0.0)
     persistence_state = _threshold_state(
         pd.to_numeric(frame.get("sector_heat_persistence"), errors="coerce"),
         high_thr=high_thr,
@@ -219,12 +218,10 @@ def _build_resonance_shadow_summary(
             "resonance_low": -0.40,
         },
         "switch_counts": {
-            "sector_heat_level_code": _switch_count(raw_state),
             "sector_heat_persistence_state": _switch_count(persistence_state),
             "sector_heat_resonance_level_code": _switch_count(resonance_state),
         },
         "latest": {
-            "sector_heat_level_code": _safe_float(latest.get("sector_heat_level_code")),
             "sector_heat_persistence": _safe_float(latest.get("sector_heat_persistence")),
             "sector_heat_resonance_score": _safe_float(latest.get("sector_heat_resonance_score")),
             "sector_heat_resonance_level_code": _safe_float(latest.get("sector_heat_resonance_level_code")),
@@ -234,7 +231,6 @@ def _build_resonance_shadow_summary(
         "formal_consumers_changed": False,
         "usage_boundary": "sector_env_validation_shadow_summary_only",
         "must_not_read_as": [
-            "sector_heat_level_code_replacement",
             "lgbm_formal_feature",
             "rl_observation_input",
             "market_env_active_pointer_change",
