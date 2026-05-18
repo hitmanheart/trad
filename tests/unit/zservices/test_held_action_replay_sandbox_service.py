@@ -35,6 +35,26 @@ def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_
                 "positions": {"000001.SZ": 1000.0, "000002.SZ": 500.0},
             },
         ],
+        order_history=[
+            {
+                "asset_id": "000001.SZ",
+                "side": "buy",
+                "executed_quantity": 1000.0,
+                "executed_price": 10.5,
+                "engine_trading_date": "2026-01-05",
+                "timestamp": "2026-01-05T09:30:00",
+                "order_id": "o1",
+            },
+            {
+                "asset_id": "000002.SZ",
+                "side": "buy",
+                "executed_quantity": 500.0,
+                "executed_price": 20.0,
+                "engine_trading_date": "2026-01-06",
+                "timestamp": "2026-01-06T09:31:00",
+                "order_id": "o2",
+            },
+        ],
         snapshot_root=snapshot_root,
         trace_id="demo_trace",
         paper_payload_path="runtime_data/demo/paper_trading_last.json",
@@ -49,10 +69,13 @@ def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_
     assert latest["positions_schema_version"] == "account_positions_v1"
     assert latest["positions"]["000002.SZ"]["shares"] == 500.0
     assert latest["positions"]["000002.SZ"]["seat_holdings"][0]["seat_id"] == "trend"
+    assert latest["positions"]["000002.SZ"]["seat_holdings"][0]["purchase_lots"][0]["buy_date"] == "2026-01-06"
+    assert latest["positions"]["000002.SZ"]["seat_holdings"][0]["locked_shares_today"] == 500.0
     seat_ledger = json.loads(
         (snapshot_root.parent / "seat_ledger_history" / "2026-01-06_seat_ledger.json").read_text(encoding="utf-8")
     )
     assert seat_ledger["seats"]["trend"]["positions"]["000002.SZ"]["shares_total"] == 500.0
+    assert seat_ledger["seats"]["trend"]["positions"]["000002.SZ"]["purchase_lots"][0]["buy_date"] == "2026-01-06"
 
 
 def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, monkeypatch) -> None:
@@ -102,7 +125,17 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
                     },
                 ],
                 "trade_history": [{"symbol": "000001.SZ", "action": "buy"}],
-                "order_history": [{"symbol": "000001.SZ", "action": "buy"}],
+                "order_history": [
+                    {
+                        "asset_id": "000001.SZ",
+                        "side": "buy",
+                        "executed_quantity": 1000.0,
+                        "executed_price": 10.5,
+                        "engine_trading_date": "2026-01-05",
+                        "timestamp": "2026-01-05T09:30:00",
+                        "order_id": "o1",
+                    }
+                ],
                 "execution_diagnostics": {
                     "signals_window": {
                         "days_total": 2,
@@ -157,6 +190,7 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
     assert calls["replay"][0]["replay_mode"] == "historical_artifacts_only"
     assert calls["replay"][1]["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert calls["replay"][1]["account_snapshot_root"].endswith("account_snapshot_history")
+    assert calls["replay"][1]["research_experiment_flags"] == {"opportunistic_research_candidate_a": True}
     assert calls["paper"][0]["trader_type"] == "trend"
     assert calls["paper"][0]["apply_epoch_reset"] is False
     assert calls["evidence"][0]["reports_root_contexts"]

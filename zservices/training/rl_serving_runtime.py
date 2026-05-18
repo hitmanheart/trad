@@ -734,10 +734,16 @@ def predict_trader_rl_target_rows(
     symbol_to_df: dict[str, pd.DataFrame],
     portfolio_context: dict[str, Any] | None,
     owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    research_experiment_flags: dict[str, Any] | None = None,
     registry_path: str | Path,
 ) -> dict[str, Any]:
     safe_symbol_to_df = _clone_symbol_to_df_frames(symbol_to_df)
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
+    safe_research_experiment_flags = (
+        dict(research_experiment_flags)
+        if isinstance(research_experiment_flags, dict)
+        else {}
+    )
     portfolio_context_guard = build_portfolio_context_guard_summary(
         portfolio_context=portfolio_context,
         sanitized_portfolio_context=safe_portfolio_context,
@@ -824,6 +830,63 @@ def predict_trader_rl_target_rows(
             delta_target=float(delta_target),
             target_position=float(target_position),
         )
+        research_candidate_a_enabled = bool(
+            str(trader_type).strip().lower() == "opportunistic"
+            and bool(safe_research_experiment_flags.get("opportunistic_research_candidate_a"))
+            and has_position
+            and action_hint == "hold"
+            and sellable_shares > 0.0
+        )
+        held_days_estimate = 0
+        candidate_a_hit = False
+        candidate_b_hit = False
+        if research_candidate_a_enabled:
+            try:
+                purchase_lots = list((position_row or {}).get("purchase_lots") or [])
+            except Exception:
+                purchase_lots = []
+            held_days_estimate = 10**9
+            from datetime import date as _date
+
+            try:
+                as_of_dt = _date.fromisoformat(str(as_of_date))
+            except Exception:
+                as_of_dt = None
+            for lot in purchase_lots:
+                try:
+                    buy_date = _date.fromisoformat(str((lot or {}).get("buy_date") or ""))
+                except Exception:
+                    continue
+                if as_of_dt is None:
+                    continue
+                held_days_estimate = min(held_days_estimate, max(0, int((as_of_dt - buy_date).days)))
+            if held_days_estimate == 10**9:
+                held_days_estimate = 0
+            behavior_provider = None
+            try:
+                from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+
+                behavior_provider = StockBehaviorProvider()
+                behavior = behavior_provider.get_stock_behavior_features(symbol=sym, trade_date=as_of_date)
+                amount_ratio_10v10 = float(behavior.amount_ratio_10v10 or 0.0)
+                return_skew_20d = float(behavior.return_skew_20d or 0.0)
+                turnover_spike_freq_20d = float(behavior.turnover_spike_freq_20d or 0.0)
+            except Exception:
+                amount_ratio_10v10 = 0.0
+                return_skew_20d = 1.0
+                turnover_spike_freq_20d = 0.0
+            candidate_a_hit = bool(
+                held_days_estimate >= 5
+                and amount_ratio_10v10 >= 8.0
+                and return_skew_20d < 0.5
+            )
+            candidate_b_hit = bool(candidate_a_hit and turnover_spike_freq_20d >= 0.35)
+            if candidate_b_hit or candidate_a_hit:
+                action_hint = "reduce" if target_position > 0.0 and sellable_shares > 0.0 else "sell"
+                seat_action_mode = "held_reduce" if target_position > 0.0 and sellable_shares > 0.0 else "held_exit"
+                delta_target = float(min(delta_target, -abs(delta_target) if delta_target != 0.0 else -0.01))
+                confidence = float(max(confidence, 0.7 if candidate_b_hit else 0.6))
+                raw_strength = float(max(raw_strength, confidence * max(0.2, abs(delta_target))))
         urgency = _derive_urgency(
             action_hint=str(action_hint),
             delta_target=float(delta_target),
@@ -862,6 +925,10 @@ def predict_trader_rl_target_rows(
                 "training_run_id": str(training_run_id or ""),
                 "training_manifest_path": str(manifest_path or ""),
                 "decision_source": "trader_rl_incumbent_serving",
+                "research_experiment_candidate_a_applied": bool(research_candidate_a_enabled and (candidate_a_hit or candidate_b_hit)),
+                "research_experiment_candidate_a_hit": bool(research_candidate_a_enabled and candidate_a_hit),
+                "research_experiment_candidate_b_hit": bool(research_candidate_a_enabled and candidate_b_hit),
+                "research_experiment_candidate_a_held_days_estimate": int(held_days_estimate if research_candidate_a_enabled else 0),
             }
         )
     return {
@@ -887,6 +954,7 @@ def predict_trader_rl_target_rows(
             "rl_signature_summary": dict(bundle.get("signature_summary") or {}),
             "projection": dict(projection),
             "portfolio_context_guard": dict(portfolio_context_guard),
+            "research_experiment_flags": dict(safe_research_experiment_flags),
             "active_symbols": list(active_symbols),
             "live_total_capital_estimate": float(live_state.get("total_capital_estimate") or 0.0),
             "live_balance_cash": float(live_state.get("balance_cash") or 0.0),
@@ -905,6 +973,11 @@ def predict_trader_rl_target_rows(
                 "held_keep": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_keep")),
                 "held_reduce": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_reduce")),
                 "held_exit": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_exit")),
+            },
+            "research_experiment_candidate_a_counts": {
+                "enabled": int(sum(1 for row in rows if bool(row.get("research_experiment_candidate_a_applied")))),
+                "hit": int(sum(1 for row in rows if bool(row.get("research_experiment_candidate_a_hit")))),
+                "candidate_b_hit": int(sum(1 for row in rows if bool(row.get("research_experiment_candidate_b_hit")))),
             },
         },
     }

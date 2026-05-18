@@ -435,14 +435,23 @@ def _build_request_fingerprint(
     return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
-def _build_plan_inputs_for_snapshot(snapshot_path: Path, trader_types: list[str]) -> dict[str, Any]:
-    payload = {
+def _build_plan_inputs_for_snapshot(
+    snapshot_path: Path,
+    trader_types: list[str],
+    *,
+    research_experiment_flags: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "candidate_pool": {
             "stock_selection_snapshot_paths": {
                 "runtime_history": str(snapshot_path).replace("\\", "/"),
             }
         }
     }
+    if isinstance(research_experiment_flags, dict) and research_experiment_flags:
+        payload["research_experiment_flags"] = {
+            str(key): value for key, value in research_experiment_flags.items()
+        }
     return {str(trader_type): dict(payload) for trader_type in trader_types}
 
 
@@ -646,6 +655,7 @@ def _rebuild_all_plans_with_current_incumbents(
     started_monotonic: float,
     runtime_state: dict[str, Any],
     readonly_candidate_shadow_field: str = "off",
+    research_experiment_flags: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     files_written = 0
     days_with_missing_snapshot = 0
@@ -721,7 +731,11 @@ def _rebuild_all_plans_with_current_incumbents(
                 trader_types=list(trader_types),
                 account_config=account_config,
                 output_dir=str(day_dir).replace("\\", "/"),
-                plan_inputs=_build_plan_inputs_for_snapshot(snapshot_path, trader_types),
+                plan_inputs=_build_plan_inputs_for_snapshot(
+                    snapshot_path,
+                    trader_types,
+                    research_experiment_flags=research_experiment_flags,
+                ),
                 config=_build_replay_plan_generation_config(
                     readonly_candidate_shadow_field=readonly_candidate_shadow_field
                 ),
@@ -811,6 +825,7 @@ class ProductionAlignedReplayRequest:
     request_source: str = "cli"
     runtime_channel: str = DEFAULT_RUNTIME_CHANNEL
     readonly_candidate_shadow_field: str = "off"
+    research_experiment_flags: dict[str, Any] | None = None
     trace_id: str = ""
     parent_trace_id: str = ""
 
@@ -1018,6 +1033,11 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                     started_monotonic=started_monotonic,
                     runtime_state=runtime_state,
                     readonly_candidate_shadow_field=readonly_candidate_shadow_field,
+                    research_experiment_flags=(
+                        dict(request.research_experiment_flags)
+                        if isinstance(request.research_experiment_flags, dict)
+                        else None
+                    ),
                 )
         else:
             backfill_summary = _summarize_backfill_result(

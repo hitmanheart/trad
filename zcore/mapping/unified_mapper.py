@@ -570,7 +570,7 @@ class UnifiedMapper:
         confidence_raw = market_state_result.get("confidence", 0.0)
         try:
             confidence = float(confidence_raw)
-        except Exception:
+        except (TypeError, ValueError):
             confidence = 0.0
 
         state_probabilities = self._normalize_state_probabilities(
@@ -643,7 +643,7 @@ class UnifiedMapper:
         """将统一状态字符串映射到新闻模块状态"""
         try:
             enum_state = UnifiedMarketState(unified_state)
-        except Exception:
+        except ValueError:
             return "stable"
         return self.unified_to_news(enum_state)
 
@@ -659,7 +659,7 @@ class UnifiedMapper:
                 key_str = str(key)
             try:
                 normalized[key_str] = float(value)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
         return normalized
 

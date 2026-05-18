@@ -39,6 +39,26 @@ def _require_columns(df: pd.DataFrame, cols: list[str]) -> tuple[bool, list[str]
     return (len(missing) == 0), missing
 
 
+def _is_log_scaled_feature(col: str) -> bool:
+    key = str(col or "").strip().lower()
+    return key in {"avg_amount_60d", "float_mv_billion", "float_mv_wan"} or "amount" in key or "float_mv" in key
+
+
+def _coerce_numeric_series(df: pd.DataFrame, col: str) -> pd.Series | None:
+    if str(col) not in df.columns:
+        return None
+    return pd.to_numeric(df[str(col)], errors="coerce")
+
+
+def _weight_component(series: pd.Series | None, *, col: str, weight: float) -> pd.Series | None:
+    if series is None or float(weight or 0.0) == 0.0:
+        return None
+    work = series.fillna(0.0)
+    if _is_log_scaled_feature(col):
+        work = work.clip(lower=0.0).map(log1p)
+    return float(weight) * work
+
+
 def _role_contract_fields_for_trader(trader_type: str) -> tuple[str, str, list[str]]:
     tt = str(trader_type or "").strip().lower()
     if tt == "stable":
@@ -231,9 +251,11 @@ def rank_universe_for_trader(
             except Exception:
                 continue
 
-    used_fields = sorted([k for k, w in weights.items() if isinstance(w, (int, float)) and float(w) != 0.0])
-    if "avg_amount_60d" not in used_fields:
-        used_fields.insert(0, "avg_amount_60d")
+    configured_weight_fields = [
+        str(k)
+        for k, w in weights.items()
+        if isinstance(w, (int, float)) and float(w) != 0.0
+    ]
 
     degrade_reasons: list[str] = []
 
@@ -280,27 +302,24 @@ def rank_universe_for_trader(
 
     scored = filtered.copy()
 
-    # 可用性：缺列则把对应权重置零并记录
-    for col in list(weights.keys()):
-        if col not in scored.columns:
-            if float(weights.get(col, 0.0) or 0.0) != 0.0:
-                degrade_reasons.append(f"missing_column_for_weight:{col}")
-            weights[col] = 0.0
-
-    mv = pd.to_numeric(scored.get("float_mv_billion"), errors="coerce") if "float_mv_billion" in scored.columns else None
-    amt = pd.to_numeric(scored.get("avg_amount_60d"), errors="coerce")
-    vol = pd.to_numeric(scored.get("volatility_20d"), errors="coerce") if "volatility_20d" in scored.columns else None
-    ret = pd.to_numeric(scored.get("return_20d"), errors="coerce") if "return_20d" in scored.columns else None
-
     score = pd.Series(0.0, index=scored.index, dtype=float)
-    if mv is not None and float(weights.get("float_mv_billion", 0.0) or 0.0) != 0.0:
-        score = score + float(weights["float_mv_billion"]) * mv.fillna(0.0).clip(lower=0.0).map(log1p)
-    if float(weights.get("avg_amount_60d", 0.0) or 0.0) != 0.0:
-        score = score + float(weights["avg_amount_60d"]) * amt.fillna(0.0).clip(lower=0.0).map(log1p)
-    if vol is not None and float(weights.get("volatility_20d", 0.0) or 0.0) != 0.0:
-        score = score + float(weights["volatility_20d"]) * vol.fillna(0.0).clip(lower=0.0)
-    if ret is not None and float(weights.get("return_20d", 0.0) or 0.0) != 0.0:
-        score = score + float(weights["return_20d"]) * ret.fillna(0.0)
+    actual_used_fields: list[str] = []
+    series_by_col: dict[str, pd.Series] = {}
+    for col in configured_weight_fields:
+        weight = float(weights.get(col, 0.0) or 0.0)
+        series = _coerce_numeric_series(scored, col)
+        if series is None:
+            degrade_reasons.append(f"missing_column_for_weight:{col}")
+            continue
+        series_by_col[col] = series
+        component = _weight_component(series, col=col, weight=weight)
+        if component is None:
+            continue
+        score = score + component
+        if bool(series.notna().any()):
+            actual_used_fields.append(str(col))
+
+    ret = series_by_col.get("return_20d")
     if ret is not None and tt == "opportunistic":
         positive_ret = ret.fillna(0.0).clip(lower=0.0)
         negative_ret_abs = (-ret.fillna(0.0)).clip(lower=0.0)
@@ -321,7 +340,7 @@ def rank_universe_for_trader(
             degrade_reason = "policy_score_all_nan"
         scored["_policy_score"] = pd.to_numeric(scored["avg_amount_60d"], errors="coerce")
         score_field = "avg_amount_60d"
-        used_fields = ["avg_amount_60d"]
+        actual_used_fields = ["avg_amount_60d"]
 
     scored = scored.sort_values(
         by=["_policy_score", "symbol"],
@@ -330,7 +349,7 @@ def rank_universe_for_trader(
     return scored, TraderUniversePolicyDecision(
         trader_type=tt,
         score_field=score_field,
-        used_fields=used_fields,
+        used_fields=sorted(dict.fromkeys(actual_used_fields)),
         role_contract_version=role_contract_version,
         role_identity=role_identity,
         divergence_seed_fields=divergence_seed_fields,

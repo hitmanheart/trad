@@ -99,3 +99,56 @@ def test_opportunistic_prefers_elastic_winner_while_explorer_can_surface_reversa
     assert explorer_decision.role_contract_version == "explorer_repair_v1"
     assert "return_20d(asymmetric_positive_preference_v2)" in opp_decision.divergence_seed_fields
     assert "return_20d(repair_zone_preference)" in explorer_decision.divergence_seed_fields
+
+
+def test_custom_policy_weight_field_actually_changes_ranking() -> None:
+    from zservices.trading.trader_universe_policy import rank_universe_for_trader
+
+    df = pd.DataFrame(
+        {
+            "symbol": ["BASE", "BOOST"],
+            "avg_amount_60d": [1000.0, 1000.0],
+            "return_20d": [0.10, 0.10],
+            "volatility_20d": [0.20, 0.20],
+            "amount_ratio_10v10": [0.5, 5.0],
+        }
+    )
+
+    ranked, decision = rank_universe_for_trader(
+        df,
+        trader_type="opportunistic",
+        policy_config={"policy_weights": {"amount_ratio_10v10": 2.0}},
+    )
+
+    assert ranked["symbol"].tolist()[0] == "BOOST"
+    assert "amount_ratio_10v10" in decision.used_fields
+
+
+def test_used_fields_only_reports_actual_scored_columns_and_missing_columns_degrade() -> None:
+    from zservices.trading.trader_universe_policy import rank_universe_for_trader
+
+    df = pd.DataFrame(
+        {
+            "symbol": ["A", "B"],
+            "avg_amount_60d": [1000.0, 1000.0],
+            "return_20d": [0.10, 0.10],
+            "volatility_20d": [0.20, 0.20],
+            "energy_confirm_uptrend": [0.0, 1.0],
+        }
+    )
+
+    ranked, decision = rank_universe_for_trader(
+        df,
+        trader_type="trend",
+        policy_config={
+            "policy_weights": {
+                "energy_confirm_uptrend": 3.0,
+                "relative_strength_20d": 2.0,
+            }
+        },
+    )
+
+    assert ranked["symbol"].tolist()[0] == "B"
+    assert "energy_confirm_uptrend" in decision.used_fields
+    assert "relative_strength_20d" not in decision.used_fields
+    assert "missing_column_for_weight:relative_strength_20d" in decision.degrade_reason

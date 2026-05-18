@@ -107,6 +107,7 @@ class SeatLedgerService:
                         "sellable_shares": 0.0,
                         "locked_shares_today": 0.0,
                         "avg_cost": 0.0,
+                        "purchase_lots": [],
                     },
                 )
                 prev_shares = _to_float(pos_row.get("shares_total"))
@@ -119,6 +120,28 @@ class SeatLedgerService:
                     _to_float(pos_row.get("locked_shares_today")) + locked_shares_today
                 )
                 pos_row["avg_cost"] = float(weighted_cost / new_total_shares) if new_total_shares > 0 else 0.0
+                purchase_lots = holding.get("purchase_lots")
+                if isinstance(purchase_lots, list) and purchase_lots:
+                    existing_lots = (
+                        list(pos_row.get("purchase_lots"))
+                        if isinstance(pos_row.get("purchase_lots"), list)
+                        else []
+                    )
+                    for lot in purchase_lots:
+                        if not isinstance(lot, dict):
+                            continue
+                        qty = _to_float(lot.get("quantity"))
+                        if qty <= 0.0:
+                            continue
+                        existing_lots.append(
+                            {
+                                "buy_date": str(lot.get("buy_date") or ""),
+                                "quantity": float(qty),
+                                "cost_price": float(_to_float(lot.get("cost_price"), avg_cost)),
+                            }
+                        )
+                    if existing_lots:
+                        pos_row["purchase_lots"] = existing_lots
 
                 symbol_ownership.setdefault(symbol, {})[seat_id] = {
                     "owner_trader": str(owner_trader),
@@ -251,6 +274,11 @@ class SeatLedgerService:
             "sellable_shares": float(max(0.0, min(shares_total, sellable_shares))),
             "locked_shares_today": float(max(0.0, locked_shares_today)),
             "avg_cost": float(avg_cost),
+            "purchase_lots": (
+                list(row.get("purchase_lots"))
+                if isinstance(row.get("purchase_lots"), list)
+                else []
+            ),
         }
 
 

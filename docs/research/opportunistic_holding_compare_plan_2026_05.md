@@ -12,16 +12,16 @@
    - `TradingPolicy`
    - `ExitPolicy`
    - `order builder`
-3. `fix-celue-1.md` 的历史结论是：opportunistic 更像 `5-10` 天短打。
+3. `fix-celue-1.md` 的早期历史结论曾写成：opportunistic 更像 `5-10` 天短打；但这条表述后续已被补充只读统计收紧。
 4. 当前正式系统却主要用统一账户层止盈/止损与卖出预算约束管理 opportunistic，天然更偏“统一治理”，不是“机会席位单独快进快出”。
-5. 因此第一轮不该直接改 trader 类，也不该同时混改 RL、TradingPolicy、ExitPolicy。最小 compare 应先只动 **TradingPolicy 的 opportunistic 卖出节奏解释层 / 候选层**，验证“短持有是否真的更优”。
+5. 因此第一轮不该直接改 trader 类，也不该同时混改 RL、TradingPolicy、ExitPolicy。最小 compare 应先只动 **TradingPolicy 的 opportunistic 卖出节奏解释层 / 候选层**，验证“哪些票真的适合更快兑现”，而不是先假设“统一短持有更优”。
 
 ## 1. 本次要解决什么问题
 
 不是泛泛地问“opportunistic 怎么加强”，而是具体问：
 
 - 当前正式 opportunistic 的持有/止盈是谁决定的；
-- 它为什么和 `fix-celue-1.md` 的 `5-10` 天结论不一致；
+- 它为什么和 `fix-celue-1.md` 早期“`5-10` 天短打”表述不一致；
 - 下一步最小 compare 应该落在哪一层。
 
 ## 2. 反脑裂调研结论
@@ -114,13 +114,13 @@ RL 信号出来后，至少还会过两层：
 
 这套语义不等于：
 
-- opportunistic 独立按 `5-10` 天短打；
+- opportunistic 独立按统一 `5-10` 天短打；
 - opportunistic 独立按更快兑现节奏运行；
 - opportunistic 有单独的短持有正式策略。
 
 ## 4. 与 fix-celue-1 的关键冲突
 
-`fix-celue-1.md` 的历史只读结论是：
+`fix-celue-1.md` 的早期历史只读结论曾写成：
 
 - opportunistic 最适合：
   - `hold_5`
@@ -128,6 +128,14 @@ RL 信号出来后，至少还会过两层：
 - 不适合：
   - 长拿 20 天
   - 幻想每只票都走大主升
+
+但在补完 `candidate_generation` 前段真实生效修正，并对 `v4_guard_heavier front-row top10` 用本地统一行情逐票补齐 `5d / 10d / 20d / 60d` 后，这个表述已经不够准确。
+
+当前更接近事实的结论是：
+
+- baseline 老前排里，确实有一部分票更像 `5-10` 天冲高后衰减；
+- 但当前更值得保留研究的 `v4_guard_heavier front-row`，并不支持“统一更早止盈”；
+- 一旦 front-row 选对，`20d / 60d` 经常继续优于过早兑现。
 
 而当前正式链路的核心特征却是：
 
@@ -149,12 +157,14 @@ RL 信号出来后，至少还会过两层：
 
 真正差异是：
 
-- 历史分析支持的是“机会席位应更短、更快、更少拖”；
+- 早期历史分析曾支持“机会席位应更短、更快、更少拖”；
 - 正式系统实现的是“先统一账户治理，再让机会席位跟着统一治理走”。
 
 所以问题不在“有没有止盈止损”，而在：
 
-- 止盈止损的语义是不是 opportunistic 该要的语义。
+- 止盈止损的语义是不是 opportunistic 该要的语义；
+- 以及更关键的一点：
+  - opportunistic 该要的语义，也不能再粗暴理解成“统一 `5-10` 天短打”。
 
 ## 5. 为什么第一轮不能直接改 trader 类
 
@@ -185,7 +195,7 @@ RL 信号出来后，至少还会过两层：
 第一轮只做一件事：
 
 - 把 opportunistic 已持仓票的“分层止盈/止损”读法，
-- 对照成一套 `5-10` 天快节奏候选卖出纪律，
+- 对照成一套“只对少数短爆发画像更快兑现”的候选卖出纪律，
 - 只做离线 compare。
 
 ### 第一轮只允许比较的抓手
@@ -198,15 +208,65 @@ RL 信号出来后，至少还会过两层：
 或
 
 2. opportunistic 专属 `max holding horizon` 候选
-   - 例如 `5-10` 天到期后更积极降仓
+   - 例如只对“极端爆量、续航弱”的画像，在 `5-10` 天后更积极降仓
 
 当前更推荐先做第 `2` 类。
 
 原因：
 
-- 它最贴近 `fix-celue-1.md` 的历史结论；
+- 它最贴近当前收紧后的研究边界；
 - 也最容易解释 compare 结果；
 - 不会一下子改动太多阈值。
+
+### 当前只读统计支持的最小画像候选
+
+基于 `v4_guard_heavier front-row top10` 的 40 个样本，当前最值得保留的短兑现候选，不是“统一更早止盈”，而是下面这种更窄的画像组合：
+
+1. `amount_ratio_10v10 >= 8.0`
+2. 同时 `return_skew_20d < 0.5`
+
+补强版候选还可以再加：
+
+3. `turnover_spike_freq_20d >= 0.35`
+
+当前这两条组合的只读结果大致是：
+
+- 组合 1：
+  - 命中 `7` 个样本
+  - `short_best_ratio ≈ 85.7%`
+  - `10d` 平均明显优于 `20d / 60d`
+- 组合 2：
+  - 命中 `6` 个样本
+  - `short_best_ratio ≈ 83.3%`
+  - `10d` 优势更强，但样本更少
+
+继续看“值不值得进 compare”时，当前结论也比较清楚：
+
+- 值得做下一轮单 lane compare；
+- 但不值得升级成 opportunistic 整体统一卖出规则。
+
+原因是：
+
+- precision 高：
+  - 组合 1 的 `false_positive_ratio ≈ 14.3%`
+  - 组合 2 的 `false_positive_ratio ≈ 16.7%`
+  - 且都没有出现 `20d/60d` 明显多赚 `15%+` 的大误杀样本
+- recall 低：
+  - 组合 1 仍漏掉约 `64.7%` 的 short-best 样本
+  - 组合 2 仍漏掉约 `70.6%` 的 short-best 样本
+
+所以这组规则更像：
+
+- “一小类 opportunistic 持仓的快兑现候选”
+
+而不是：
+
+- “整个 opportunistic 都该照这个规则卖”
+
+人话：
+
+- 真正更像“该快兑现”的，并不是所有高爆发票；
+- 更像是“极端放量，但近 20 日收益结构不够顺、不是平滑主升”的那一小类。
 
 ## 8. 最小 compare 设计
 
@@ -214,8 +274,8 @@ RL 信号出来后，至少还会过两层：
 
 验证：
 
-- opportunistic 如果更接近 `5-10` 天兑现，
-- 是否优于当前更统一、更拖的账户层卖出节奏。
+- opportunistic 是否存在一小类“更接近 `5-10` 天兑现”才更优的画像；
+- 而不是先假设 opportunistic 整体都优于当前更统一、更拖的账户层卖出节奏。
 
 ### 8.2 baseline
 
@@ -230,7 +290,7 @@ baseline 用当前正式链路：
 candidate 只做一条候选：
 
 - opportunistic held position 超过 `5` 或 `10` 个交易日后，
-- 若没有继续显著走强，就更主动 reduce/exit。
+- 若命中“极端爆量 + 非平滑收益结构”的画像，且没有继续显著走强，就更主动 reduce/exit。
 
 注意：
 
@@ -258,6 +318,15 @@ candidate 只做一条候选：
 - return_drawdown_ratio
 - 平均持有天数
 - 利润回吐
+
+补充：
+
+- 命中样本数不能小到只剩个案；
+- 被规则命中的样本，`10d` 必须稳定优于 `20d / 60d`；
+- 误杀成本要单列：
+  - 也就是这些被提前卖出的票里，有多少本来在 `20d / 60d` 会继续明显更赚钱。
+- 同时要单列漏检成本：
+  - 也就是还有多少 short-best 样本根本没被规则抓到。
 - sell trade count
 - turnover
 
@@ -285,17 +354,100 @@ candidate 只做一条候选：
 - 直接写回 `fix-celue-1.md` 为正式规则
 - 直接把 opportunistic 改成新的正式卖出语义
 
+### 9.1 当前最推荐的最小落地入口
+
+基于现有仓库结构，当前最推荐复用的不是新 compare 脚本，而是：
+
+- `tools/diagnostics/build_held_action_replay_sandbox.py`
+- `zservices/trading/held_action_replay_sandbox_service.py`
+
+原因：
+
+1. 它已经具备最小研究闭环：
+   - 隔离 replay
+   - 隔离 paper
+   - 隔离账户快照
+   - 第二轮 replay
+   - held formal_candidate 证据输出
+2. 它天然落在 sandbox 根：
+   - 不覆盖正式 `reports/trader_plans/`
+   - 不覆盖正式 `runtime_data/accounting/*`
+   - 不写正式 offline_eval latest
+3. 它更贴合这轮问题：
+   - 当前我们研究的是“拿进来以后怎么卖”
+   - 不是“正式主链今天直接该怎么改”
+
+### 9.2 最小 compare 设计稿
+
+当前最小 compare 应明确收敛成下面这套：
+
+1. **入口**
+   - 用 `build_held_action_replay_sandbox.py`
+   - 容器口径走 `scheduler_iofast`
+
+2. **baseline**
+   - 当前 held replay sandbox 默认链路
+   - 不加 opportunistic 专属快兑现候选
+
+3. **candidate**
+   - 只对 `opportunistic` 生效
+   - 只在 held 阶段追加一条研究候选：
+     - 若命中 `amount_ratio_10v10 >= 8.0`
+     - 且 `return_skew_20d < 0.5`
+     - 可选再叠加 `turnover_spike_freq_20d >= 0.35`
+     - 且超过 `5` 或 `10` 个交易日后没有继续显著走强
+     - 则更主动 `reduce / exit`
+
+4. **固定不动项**
+   - `stable / trend / explorer`
+   - RL serving 输出
+   - ExitPolicy
+   - PositionSizing
+   - Team Gate
+   - 账户现金与买卖预算主逻辑
+   - selector / candidate_generation
+
+5. **输出产物**
+   - sandbox `round1_plan_root`
+   - sandbox `paper_payload_path`
+   - sandbox `round2_plan_root`
+   - `held_action_formal_candidate_evidence_last.json`
+   - compare 摘要卡，至少要能读：
+     - headline
+     - baseline vs candidate
+     - opportunistic 命中样本数
+     - 提前兑现收益差
+     - 误杀成本
+     - 漏检成本
+
+### 9.3 第一轮 compare 的推荐阈值顺序
+
+为避免一上来就把样本打得过窄，推荐按下面顺序做：
+
+1. 先跑候选 A：
+   - `amount_ratio_10v10 >= 8.0`
+   - `return_skew_20d < 0.5`
+
+2. 若 A 有正价值，再跑候选 B：
+   - A
+   - 再加 `turnover_spike_freq_20d >= 0.35`
+
+原因：
+
+- A 的 recall 略高一些；
+- B 更激进、precision 更强，但漏检更多；
+- 先看 A，比较适合做第一轮“是否值得继续研究”的门槛。
+
 ## 10. 下一步建议
 
 推荐顺序：
 
-1. 先定位当前 offline compare / tuning 能否只覆盖 opportunistic
-2. 若已有现成 compare 服务，优先复用
-3. 若没有，再补一个最小 opportunistic-only compare 方案
+1. 直接复用 `held_action_replay_sandbox` 车道做 opportunistic holding compare
+2. 第一轮先只跑候选 A
+3. 若 A 价值明确，再补候选 B
 4. 第一轮只输出对照证据，不改正式配置
 
 人话：
 
 - 现在先别急着“改机会席位”；
-- 先把“机会席位是不是该 5-10 天更积极兑现”这件事，做成一轮干净对照。
-
+- 先把“这小类票提早卖，到底值不值”做成一轮干净对照。

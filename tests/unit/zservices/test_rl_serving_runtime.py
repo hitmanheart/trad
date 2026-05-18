@@ -591,8 +591,8 @@ def test_rl_serving_runtime_does_not_mutate_input_symbol_frames(monkeypatch) -> 
                 {
                     "symbol": "AAA.SZ",
                     "slot_index": 0,
-                    "target_position_ratio_raw": 0.5,
-                    "target_position": 0.05,
+                    "target_position_ratio_raw": 0.99,
+                    "target_position": 0.099,
                     "runtime_max_position_size": 0.1,
                     "target_bucket_id": None,
                 }
@@ -863,8 +863,8 @@ def test_selection_scores_raw_shadow_summary_stays_stable_when_predictor_mutates
                 {
                     "symbol": "AAA.SZ",
                     "slot_index": 0,
-                    "target_position_ratio_raw": 0.5,
-                    "target_position": 0.05,
+                    "target_position_ratio_raw": 0.99,
+                    "target_position": 0.099,
                     "runtime_max_position_size": 0.1,
                     "target_bucket_id": None,
                 }
@@ -2088,3 +2088,118 @@ def test_load_serving_bundle_fail_closed_on_non_current_formal_observation_schem
             trader_type="trend",
             registry_path=registry_path,
         )
+
+
+def test_rl_serving_runtime_opportunistic_research_candidate_a_can_override_hold(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_load_serving_bundle",
+        lambda **kwargs: {
+            "manifest_path": "runtime_data/training_runs/rl_opp_demo/manifest.json",
+            "entry": {"artifact_id": "artifact-opp-demo"},
+            "signature": {
+                "observation_schema_version": "demo",
+                "feature_set_id": "demo",
+                "seat_symbol_count": 1,
+            },
+            "signature_summary": {"status": "ok"},
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "continuous_target_position",
+            "seat_symbol_count": 1,
+            "seat_symbol_count_source": "incumbent_signature",
+            "serving_bundle_cache_hit": False,
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_predict_live_target_position_ratios",
+        lambda **kwargs: {
+            "status": "ready",
+            "observation_feature_count": 10,
+            "slot_rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "slot_index": 0,
+                    "target_position_ratio_raw": 0.99,
+                    "target_position": 0.099,
+                    "runtime_max_position_size": 0.1,
+                    "target_bucket_id": None,
+                }
+            ],
+        },
+    )
+
+    class _Behavior:
+        amount_ratio_10v10 = 8.5
+        return_skew_20d = 0.2
+        turnover_spike_freq_20d = 0.4
+
+    class _Provider:
+        def get_stock_behavior_features(self, *, symbol: str, trade_date: str):
+            _ = (symbol, trade_date)
+            return _Behavior()
+
+    import zservices.providers.stock_behavior_provider as behavior_mod
+
+    monkeypatch.setattr(behavior_mod, "StockBehaviorProvider", _Provider)
+
+    kwargs = {
+        "trader_type": "opportunistic",
+        "as_of_date": "2026-04-03",
+        "ranked_symbols": ["AAA.SZ"],
+        "effective_scores": {"AAA.SZ": 0.9},
+        "selection_scores_raw": {"AAA.SZ": 0.3},
+        "symbol_to_df": {
+            "AAA.SZ": _build_price_df([10.0] * 80),
+        },
+        "portfolio_context": {
+            "seat_state_snapshot": {
+                "seats": {
+                    "opportunistic": {
+                        "deployable_cash": 0.0,
+                        "reserved_cash": 0.0,
+                        "approved_buying_power": 0.0,
+                        "committed_capital": 10_000.0,
+                    }
+                }
+            }
+        },
+        "owned_symbol_positions": {
+            "AAA.SZ": {
+                "shares_total": 100.0,
+                "sellable_shares": 100.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 9.0,
+                "purchase_lots": [
+                    {
+                        "buy_date": "2026-03-20",
+                        "quantity": 100.0,
+                        "cost_price": 9.0,
+                    }
+                ],
+            }
+        },
+        "registry_path": "runtime_data/trader_rl_incumbent_registry.json",
+    }
+
+    baseline = mod.predict_trader_rl_target_rows(**kwargs)
+    baseline_row = baseline["rows"][0]
+    assert baseline_row["action_hint"] == "hold"
+    assert baseline_row["research_experiment_candidate_a_applied"] is False
+
+    candidate = mod.predict_trader_rl_target_rows(
+        **kwargs,
+        research_experiment_flags={"opportunistic_research_candidate_a": True},
+    )
+    row = candidate["rows"][0]
+    assert row["action_hint"] == "reduce"
+    assert row["seat_action_mode"] == "held_reduce"
+    assert row["research_experiment_candidate_a_applied"] is True
+    assert row["research_experiment_candidate_a_hit"] is True
+    assert row["research_experiment_candidate_b_hit"] is True
+    assert row["research_experiment_candidate_a_held_days_estimate"] >= 5
+    assert candidate["diagnostics"]["research_experiment_flags"] == {
+        "opportunistic_research_candidate_a": True
+    }

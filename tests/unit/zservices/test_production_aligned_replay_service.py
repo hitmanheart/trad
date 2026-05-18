@@ -1076,3 +1076,20 @@ def test_production_aligned_replay_research_channel_uses_isolated_runtime_paths(
     assert runtime_state["runtime_channel"] == "research_demo"
     assert runtime_state["trace_id"] == "trace-demo"
     assert runtime_state["parent_trace_id"] == "parent-demo"
+
+
+def test_build_plan_inputs_for_snapshot_includes_research_flags_only_when_provided() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_path = Path("runtime_data/stock_selection_history/2026-01-07_stock_selection_by_trader.json")
+    baseline = svc._build_plan_inputs_for_snapshot(snapshot_path, ["opportunistic"])
+    assert "research_experiment_flags" not in baseline["opportunistic"]
+
+    flagged = svc._build_plan_inputs_for_snapshot(
+        snapshot_path,
+        ["opportunistic"],
+        research_experiment_flags={"opportunistic_research_candidate_a": True},
+    )
+    assert flagged["opportunistic"]["research_experiment_flags"] == {
+        "opportunistic_research_candidate_a": True
+    }

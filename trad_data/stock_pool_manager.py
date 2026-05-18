@@ -550,6 +550,35 @@ class StockPoolManager(UnifiedBaseManager):
             except Exception:
                 pass
 
+        # 合并正式 stock_behavior 日级派生层，供 candidate_generation / selector 前段直接消费。
+        # 这里仅做只读 merge，不触发隐式刷新；缺列时保守跳过并保持已有字段不变。
+        try:
+            from zservices.data.stock_behavior_runtime import (
+                STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS,
+                load_stock_behavior_daily_frame,
+            )
+
+            behavior_frame, behavior_diag = load_stock_behavior_daily_frame(trade_date=end)
+            if isinstance(behavior_frame, pd.DataFrame) and not behavior_frame.empty:
+                behavior = behavior_frame.copy()
+                if "symbol" in behavior.columns:
+                    behavior["symbol"] = behavior["symbol"].astype(str)
+                    keep_cols = [
+                        c
+                        for c in ("symbol", *STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS)
+                        if c in behavior.columns
+                    ]
+                    behavior = behavior.loc[:, keep_cols]
+                    feats = feats.merge(behavior, on="symbol", how="left")
+                    self.logger.info(
+                        "stock_behavior特征已合并进核心股票池，trade_date=%s, ready=%s, rows=%s",
+                        end,
+                        behavior_diag.get("ready_ratio"),
+                        len(behavior),
+                    )
+        except Exception as exc:
+            self.logger.warning("stock_behavior特征合并失败，将继续使用基础股票池字段: %s", exc)
+
         # 缓存全市场特征，供 UI/工作流复用
         self._local_market_features_cache[end] = feats.copy()
 

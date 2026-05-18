@@ -1,5 +1,5 @@
-# 文件路径：docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md
-# 文件名：LEGACY_AUTOGEN_CACHE_ARCHIVE.md
+# 文件路径：docs/archive/AUTOGEN_CACHE_RETIREMENT_ARCHIVE.md
+# 文件名：AUTOGEN_CACHE_RETIREMENT_ARCHIVE.md
 # 文件职责：归档旧 AutoGen 回测/训练缓存加速方案的有效结论、已落地优化与冻结边界，替代根目录历史文档。
 
 # 旧 AutoGen 缓存加速归档

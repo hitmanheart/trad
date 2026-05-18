@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -177,9 +178,80 @@ def _build_paper_diagnostics_summary(paper_payload: dict[str, Any]) -> dict[str,
     }
 
 
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        if value in {None, ""}:
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _build_remaining_purchase_lots_by_date(
+    *,
+    order_history: list[dict[str, Any]],
+    owner_trader: str,
+) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    lots_by_symbol: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    lots_by_date: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    rows = sorted(
+        [row for row in order_history if isinstance(row, dict)],
+        key=lambda row: (
+            str(row.get("engine_trading_date") or ""),
+            str(row.get("timestamp") or ""),
+            str(row.get("order_id") or ""),
+        ),
+    )
+    for row in rows:
+        side = str(row.get("side") or "").strip().lower()
+        symbol = str(row.get("asset_id") or row.get("symbol") or "").strip()
+        trade_date = str(row.get("engine_trading_date") or "").strip()
+        qty = float(max(0.0, _safe_float(row.get("executed_quantity"), _safe_float(row.get("quantity"), 0.0))))
+        price = float(max(0.0, _safe_float(row.get("executed_price"), _safe_float(row.get("limit_price"), 0.0))))
+        if not symbol or not trade_date or side not in {"buy", "sell"} or qty <= 0.0:
+            continue
+        if side == "buy":
+            lots_by_symbol[str(symbol)].append(
+                {
+                    "buy_date": str(trade_date),
+                    "quantity": float(qty),
+                    "cost_price": float(price),
+                    "owner_trader": str(owner_trader),
+                    "seat_id": str(owner_trader),
+                }
+            )
+        else:
+            remaining = float(qty)
+            lots = lots_by_symbol.get(str(symbol)) or []
+            idx = 0
+            while remaining > 1e-9 and idx < len(lots):
+                lot = lots[idx]
+                lot_qty = float(max(0.0, _safe_float(lot.get("quantity"), 0.0)))
+                if lot_qty <= 1e-9:
+                    idx += 1
+                    continue
+                consumed = min(float(remaining), float(lot_qty))
+                lot["quantity"] = float(max(0.0, lot_qty - consumed))
+                remaining -= float(consumed)
+                if float(max(0.0, _safe_float(lot.get("quantity"), 0.0))) <= 1e-9:
+                    idx += 1
+            lots_by_symbol[str(symbol)] = [
+                dict(lot)
+                for lot in lots
+                if float(max(0.0, _safe_float(lot.get("quantity"), 0.0))) > 1e-9
+            ]
+        lots_by_date[str(trade_date)] = {
+            str(sym): [dict(lot) for lot in lots]
+            for sym, lots in lots_by_symbol.items()
+            if lots
+        }
+    return lots_by_date
+
+
 def build_isolated_account_snapshots_from_portfolio_history(
     *,
     portfolio_history: list[dict[str, Any]],
+    order_history: list[dict[str, Any]] | None = None,
     snapshot_root: Path,
     trace_id: str,
     paper_payload_path: str,
@@ -193,6 +265,10 @@ def build_isolated_account_snapshots_from_portfolio_history(
     latest_path: Path | None = None
     peak_value = 0.0
     dates: list[str] = []
+    purchase_lots_by_date = _build_remaining_purchase_lots_by_date(
+        order_history=list(order_history or []),
+        owner_trader=str(owner_trader),
+    )
     for row in portfolio_history or []:
         if not isinstance(row, dict):
             continue
@@ -202,7 +278,7 @@ def build_isolated_account_snapshots_from_portfolio_history(
         try:
             portfolio_value = float(row.get("portfolio_value") or 0.0)
             cash = float(row.get("cash") or 0.0)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         peak_value = max(float(peak_value), float(portfolio_value))
         positions_raw = row.get("positions") if isinstance(row.get("positions"), dict) else {}
@@ -213,21 +289,54 @@ def build_isolated_account_snapshots_from_portfolio_history(
                 continue
             try:
                 shares = float(qty or 0.0)
-            except Exception:
+            except (TypeError, ValueError):
                 shares = 0.0
             if shares <= 0.0:
                 continue
+            purchase_lots = [
+                dict(lot)
+                for lot in ((purchase_lots_by_date.get(as_of_date) or {}).get(symbol_text) or [])
+                if float(max(0.0, _safe_float((lot or {}).get("quantity"), 0.0))) > 1e-9
+            ]
+            if purchase_lots:
+                shares = float(
+                    sum(float(max(0.0, _safe_float((lot or {}).get("quantity"), 0.0))) for lot in purchase_lots)
+                )
+            avg_cost = 0.0
+            if purchase_lots:
+                total_qty = float(
+                    sum(float(max(0.0, _safe_float((lot or {}).get("quantity"), 0.0))) for lot in purchase_lots)
+                )
+                total_cost = float(
+                    sum(
+                        float(max(0.0, _safe_float((lot or {}).get("quantity"), 0.0)))
+                        * float(max(0.0, _safe_float((lot or {}).get("cost_price"), 0.0)))
+                        for lot in purchase_lots
+                    )
+                )
+                avg_cost = float(total_cost / total_qty) if total_qty > 0.0 else 0.0
+            sellable_shares = float(
+                sum(
+                    float(max(0.0, _safe_float((lot or {}).get("quantity"), 0.0)))
+                    for lot in purchase_lots
+                    if str((lot or {}).get("buy_date") or "").strip() < as_of_date
+                )
+            )
+            locked_shares_today = float(max(0.0, shares - sellable_shares))
+            if not purchase_lots:
+                sellable_shares = float(shares)
             positions[symbol_text] = {
                 "shares": float(shares),
-                "cost_price": 0.0,
+                "cost_price": float(avg_cost),
                 "seat_holdings": [
                     {
                         "owner_trader": str(owner_trader),
                         "seat_id": str(owner_trader),
                         "shares_total": float(shares),
-                        "sellable_shares": float(shares),
-                        "locked_shares_today": 0.0,
-                        "avg_cost": 0.0,
+                        "sellable_shares": float(max(0.0, min(shares, sellable_shares))),
+                        "locked_shares_today": float(max(0.0, locked_shares_today)),
+                        "avg_cost": float(avg_cost),
+                        "purchase_lots": list(purchase_lots),
                     }
                 ],
             }
@@ -356,6 +465,11 @@ def run_held_action_replay_sandbox(
     )
     snapshots = build_isolated_account_snapshots_from_portfolio_history(
         portfolio_history=portfolio_history,
+        order_history=(
+            (((paper_payload.get("result") or {}).get("order_history")))
+            if isinstance((paper_payload.get("result") or {}).get("order_history"), list)
+            else []
+        ),
         snapshot_root=snapshots_dir,
         trace_id=normalized_trace_id,
         paper_payload_path=paper_payload_path.as_posix(),
@@ -378,6 +492,7 @@ def run_held_action_replay_sandbox(
         write_history=False,
         runtime_channel=f"held_action_replay_{normalized_trace_id[:24]}_r2",
         trace_id=f"{normalized_trace_id}__round2",
+        research_experiment_flags={"opportunistic_research_candidate_a": True},
     )
     round2_plan_root = Path(str((round2.get("results") or {}).get("effective_plan_root") or "")).resolve()
 
@@ -416,6 +531,9 @@ def run_held_action_replay_sandbox(
             "paper_horizon": int(paper_horizon),
             "max_dates_per_root": int(max_dates_per_root),
             "paper_trader_type": str(paper_trader_type_resolved),
+            "round2_research_experiment_flags": {
+                "opportunistic_research_candidate_a": True,
+            },
         },
         "artifacts": {
             "sandbox_root": sandbox_root.as_posix(),

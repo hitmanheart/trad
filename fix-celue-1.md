@@ -211,7 +211,7 @@
 - **先验证什么**：进入实现前必须先做的 paired / shadow / 只读对照
 - **暂不做什么**：当前明确先不要跳过去做的事
 
-1. **`opportunistic` 上游送池补强**
+1. **`opportunistic` 上游送池补强（当前进行中）**
    - 先补什么：
      - 强化 `amount_ratio_10v10 / volume_ratio_10d / volume_ratio_10v10 / energy_confirm_uptrend`
      - 补右侧确认
@@ -272,6 +272,10 @@
    - 先补什么：
      - 单独核对 `feature_scope_signature_by_trader`
      - 对齐 registry / manifest / 文档里的 trader 特征说明
+     - 当前已确认优先冲突点：
+       - `opportunistic` 在正式 SSOT manifest 中，实际 `effective_feature_cols` 已包含 `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality`
+       - 但部分顶层 `feature_scope_signature_by_trader` / `training_profile_id` 仍把它写成更像 `relative_strength_20d / volume_ratio_10d`
+       - 这更像解释层/留痕不一致，不应直接误判成行为层没生效
    - 先验证什么：
      - 确认真实 `effective_feature_cols` 与文本说明一致
      - 确认修正只影响解释层，不误改行为层
@@ -301,6 +305,86 @@
 
 - 这 8 项是当前唯一推荐的工程化入口；
 - 后文若出现更细任务，默认都是它们的展开。
+
+#### 0.6.1 总工作项状态台账（唯一总追踪入口）
+
+这一张表只服务一个目的：
+
+- 后续实施时，只追这一张总表就能知道当前主线走到哪里；
+- `fix-jiaqiang-1 / fix-jiaqiang-2` 的子表继续保留，但任一状态变化都必须同步回写这里。
+
+说明：
+
+- 状态只允许使用：
+  - `未实施`
+  - `进行中`
+  - `完成`
+  - `冻结`
+- `冻结` 表示当前已有明确方向性否定，或不再作为近期主线推进，但保留历史参考价值。
+- 若子方案状态有变化，必须同轮同步更新本文这张总表。
+
+| 工作项 | 所属文档 / 入口 | 状态 | 当前判断 | 下一步入口 |
+|---|---|---|---|---|
+| `fix-celue-1` 总主线收口与优先级维护 | 本文 `0.* / 11.*` | 进行中 | 当前总顺序、总入口、回写关系已明确，后续继续作为唯一总追踪入口 | 持续回写本文 |
+| `opportunistic` 上游送池补强 | 本文 `0.6` | 进行中 | 第一轮只读对照已确认主损失先在候选池漏失，不是先在排序；进一步核对 `candidate_history` 后，前段前排还存在“少数高流动性常驻票长期占坑”的现象；本轮已修正 `candidate_generation` 前段实现口径：配置声明的数值字段现在会真实进入 `_policy_score`，`used_fields` 也已改成只报告实际参与打分的字段，从机制上避免后续新字段“看起来生效、其实没进分数”；修正后重跑历史窗口又确认：当前 challenger 已从“轻微换位”变成“大幅换票”，但跨窗口收益/回撤分裂明显，暂不能 formal promote | 本文 `0.6 / 0.7 / 0.9` |
+| `explorer` 上游送池补强 | 本文 `0.6` | 未实施 | 当前第一优先，需继续按修复成功/二次确认路线推进 | 本文 `0.6 / 0.7` |
+| `stable` 上游送池 + 排序补强 | 本文 `0.6` | 未实施 | 当前第一优先，重点是利润保留型强票的送池率与前排率 | 本文 `0.6 / 0.7` |
+| `trend` 上游送池 + 排序补强 | 本文 `0.6` | 未实施 | 当前第一优先，重点是真趋势延续与假突破区分 | 本文 `0.6 / 0.7` |
+| 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 未实施 | 当前只完成研究收口与实施边界定义，正式小步改动尚未开启 | `fix-celue-1 0.3` 第三阶段后转 `fix-jiaqiang-1` |
+| 非 downstream 能力线队列（selector / Team Gate / RL / posterior） | `fix-jiaqiang-2` | 进行中 | selector / observation / calibration 等 lane 已进入方案收口或证据累积，正式改动仍服从总顺序 | 本文 `0.3 / 0.6`，需要时转 `fix-jiaqiang-2` |
+| 解释层元数据留痕修正 | 本文 `0.6` | 进行中 | 已发现 `opportunistic` 的 `feature_scope_signature_by_trader` 与实际 `effective_feature_cols` 留痕不一致；应先修正解释层，避免按错口径推进 | 本文 `0.6` |
+| 真实持有链归因补证据 | 本文 `0.6` | 进行中 | 已有 held / shadow / replay 证据；本轮再补 `opportunistic front-row top10` 的 `5d/10d/20d/60d` 逐票只读统计后，已确认不支持“统一更早止盈”，但仍不足以直接升格为第一主线实现 | 本文 `0.6` |
+| `RL / reward` 正式修题 | 本文 `0.6` + `fix-jiaqiang-2` | 未实施 | 当前排位靠后，必须等上游与持有链证据更充分后再开 | 本文 `0.6`，后续转 `fix-jiaqiang-2` |
+
+#### 0.6.2 统一最小验证包（避免重复验证）
+
+这一节只服务一个目的：
+
+- 后续各条实施线尽量复用同一套最小对照和验收口径；
+- 除非任务目标不同，否则不再为每条线单独新建一套重验证流程。
+
+统一原则：
+
+1. **先复用现有 evidence，再决定是否补新验证**
+   - 能直接复用 `oracle top` 覆盖率、平均排名、分状态命中率、`weighted_top10_avg_return`、真钱层 tail 的，不再另起新报表。
+2. **先做最小只读对照，再决定是否进入实现**
+   - 先回答主矛盾在哪一层，再决定改哪一层。
+3. **同一轮只允许一个主问题进入正式改动**
+   - 避免 selector、downstream、RL、held 同轮混改，导致 attribution 失真。
+4. **子方案复用总入口的状态和验收口径**
+   - `fix-jiaqiang-1 / fix-jiaqiang-2` 只有在目标明显不同或现有指标无法回答问题时，才补充额外验证。
+
+默认复用的最小验证包：
+
+- 上游送池 / 排序问题：
+  - `oracle top` 覆盖率
+  - 命中后平均排名
+  - 4 档状态分层命中率
+  - `weighted_top10_avg_return`
+  - 真钱层 tail 是否恶化
+- downstream 问题：
+  - `raw vs formal` 配对收益差
+  - final-vs-raw 压缩率
+  - 回撤保护是否显著恶化
+  - 主抑制层归因是否清楚
+- 持有链 / held 问题：
+  - 是否真实持仓命中过 oracle 强票
+  - 持仓后的收益兑现 vs 卖飞/卖晚差异
+  - 是否存在 trader 级稳定偏差
+
+默认禁止：
+
+- 为了“更完整”重复做一套口径相同的新报表
+- 同一问题在总入口、子方案、实现卡里分别定义三套通过标准
+- 还没回答主问题在哪一层，就先跑大规模重算或长回测
+- 已能用现有只读数据回答的问题，再额外设计高成本验证链
+
+只有以下情况，才允许补新验证：
+
+- 现有口径无法区分“没送进池”和“进池排太后”
+- 现有口径无法区分 guard / Team Gate / crowding 谁是主抑制层
+- 现有口径无法判断真实持仓是否兑现收益
+- 当前改动触碰了正式主链安全边界，必须补最小 compare / rollback 验证
 
 ### 0.7 前 1~5 项的实现前检查表与数据验收指标
 
@@ -488,10 +572,214 @@
   - `position_sizing`
   - `held_action`
   - 正式账户 / 正式 latest 指针
+- 第一轮只允许做的写入范围：
+  - `stock_behavior` 相关特征构建
+  - selector 可读入的现有特征组合或排序使用方式
+  - 与上述改动直接相关的最小测试
+- 第一轮建议先做的 3 件事：
+  1. 核对 `amount_ratio_10v10 / volume_ratio_10d / volume_ratio_10v10 / energy_confirm_uptrend` 当前是否已稳定进入 `opportunistic` 实际生效特征链
+  2. 补一轮只读对照，确认历史最强爆发票当前究竟是“没送进候选池”还是“进池但排位太后”
+  3. 只在不引入未来字段的前提下，补强右侧确认与真爆发过滤代理
+- 第一轮只读对照当前结论：
+  - 现有文档内已可复用证据显示：
+    - `candidate_miss` 约 `86.55%`
+    - `ranking_miss` 约 `7.85%`
+    - `hit` 约 `5.61%`
+  - 对应总表口径：
+    - 候选池覆盖率约 `7.61%`
+    - 候选池漏失率约 `92.39%`
+    - 命中后平均排名约 `87.48`
+  - 当前应先把它理解为：
+    - **主损失先在候选池漏失**
+    - 排序也有问题，但不是第一轮主矛盾
+  - 当前链路补充判断：
+    - `candidate_generation` 前段主要仍由 trader universe policy 的基础字段收敛候选池，核心更像 `avg_amount_60d / volatility_20d / return_20d` 一类前段治理
+    - `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend` 已进入正式 LGBM ranker 的实际生效列，但这更像候选池内的后段打分能力
+    - 曾做过一轮最小 `per_trader` 配置试挂，最早容器只读对照显示：当前 candidate_generation 读取到的 stock pool 阶段缺少 `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / relative_strength_20d`
+    - 后续已补通 `stock_behavior -> stock_pool_manager -> candidate_generation` 的前段供数链路；当前容器复核已确认这些字段现在已经“可供读取”
+    - 但进一步做实现级只读验证后，当前又确认了一个更关键的事实：
+      - `trader_universe_policy.py` 的 `opportunistic` 前段真实打分实现，实际只显式消费 `avg_amount_60d / volatility_20d / return_20d`（以及通用分支下可选的 `float_mv_billion`）
+      - 把 `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / relative_strength_20d / energy_stall_risk / quiet_pullback_quality` 在配置里权重拉到极高，前段 top50 排名与 `_policy_score` 仍完全不变
+      - 这说明这些字段当前在 `opportunistic` candidate_generation 前段里属于“配置已声明、实现未真正消费”的状态
+    - 本轮已完成最小机制修正：
+      - `candidate_generation` 前段打分已改成按配置通用消费数值字段，不再依赖手工给每个新字段补 `if col == ...`
+      - `used_fields` 已从“配置里声明的字段”改成“实际进入 `_policy_score` 的字段”
+      - 缺失列仍显式写入 `missing_column_for_weight:*`，避免静默假生效
+      - 针对性 Docker 测试已通过：`tests/unit/zservices/test_trader_universe_policy_thresholds.py`
+    - 在实现口径修正后重新跑 `2025-11-26 / 2025-12-01 / 2025-12-19 / 2025-12-23` 四个历史窗口，当前 challenger 已出现本质变化：
+      - `used_fields` 已明确包含 `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / relative_strength_20d`
+      - top10 不再只是轻微换位，而是多个窗口接近全量换票
+      - 说明新增爆发字段现在已经真实进入前段排序
+    - 但修正后的真实结果并不支持立即晋级：
+      - `2025-11-26`：top10 / top20 的 `10d / 20d / 60d` 收益都明显转弱，回撤也没有同步改善
+      - `2025-12-01`：top10 / top20 的中短期收益基本不占优，但 `60d` 有一定改善
+      - `2025-12-19`：top10 / top20 的 `10d / 60d` 明显转弱，只有 `20d top10` 略好于 baseline
+      - `2025-12-23`：top10 的 `10d / 20d` 显著改善且回撤更好，但 `60d` 仍不占优；top20 改善幅度也不稳定
+      - 综上，这版 challenger 更像“更激进、更分裂”，而不是“稳定更优”
+    - 因此，前面那版 challenger 的历史窗口差异，不能解释成“新增爆发字段已经把票抬进来了”；更准确的解释应是：
+      - challenger 当前真实生效的，仍主要只是 `avg_amount_60d / return_20d / volatility_20d` 三字段权重变化
+      - 新增爆发字段更多是相关性共现，而不是当前前段排序变化的直接成因
+    - 但最新历史窗口前瞻对照（`2025-11-26 / 2025-12-01 / 2025-12-19 / 2025-12-23`）显示：
+      - top10 层面经常只是轻微换位，收益改善不稳定
+      - top20 层面在部分窗口能抬高 `10d / 20d / 60d` 平均收益
+      - 但多数改善伴随更深的 `20d / 60d` 平均回撤
+    - 进一步把这 4 个窗口里 challenger 新增票 vs baseline 被替票做逐票配对后，已由数据支持的结论是：
+      - challenger 新进票整体明显更像“强放量 + 强右侧确认 + 更高波动”的票：相对被替票，`amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend` 平均都更高，`volatility_20d` 也更高
+      - 但这里应明确区分“共现”与“因果”：在当前实现里，这些字段更像被换票后的伴随画像，不是当前前段排序差异的直接打分来源
+      - 当前真正直接驱动前段换票的，仍主要是三字段权重变化；而这些变化带来的结果，更像“放松了部分高流动性/高波动弹性票的进入方式”，不是“新增爆发字段已被前段精确消费”
+      - 因此，当前问题已经从“字段没供上来”升级成“字段供上来了，但前段实现没真正用上”
+    - 因此该配置当前仍只应保留为 challenger 研究候选，不能误读成已经具备 formal current 的晋级证据
+    - `candidate_history` 的 78 期正式快照里，`opportunistic` 生效 policy 始终只有 `avg_amount_60d / return_20d / volatility_20d`，没有出现额外前段爆发代理字段，也没有 degrade
+    - 同一批快照里，前排存在明显“常驻票占坑”现象：`300308.SZ` 在 78/78 期都进入 top10，且有 61/78 期直接排在 top1；`300502.SZ` 在 77/78 期进入 top10
+    - 更关键的是，这种前排常驻并不等于真爆发前置：top1 股票里约 `55.13%` 的样本当日 `return_20d` 仍为负，说明前段当前更像“高流动性 + 可交易波动优先”，而不是“右侧确认后的真爆发优先”
+    - 但这也不支持“把常驻高流动性票一刀切踢掉”：已有 `opportunistic` 前排 diff 样本显示，某些换票试验虽然把旧前排票换掉了，却把更多后续 `20d/60d` 更差、回撤更大的票换进来；例如 `2025-12-01 / 2025-12-03 / 2025-12-08 / 2025-12-22 / 2025-12-23` 这些样本里，`300308.SZ` 被换出后，候选新增票整体并没有更强，甚至更差
+    - 因此，第一轮正确方向不是“去高流动性化”，而是**减少低质量常驻占坑，同时只把真正更像爆发右侧确认的票抬进前段前排**
+    - 因此不能把“ranker 已接入 energy 字段”误读成“前段送池问题已经解决”
+- 第一轮禁止扩写项：
+  - 不新增第二套 selector 主链
+  - 不把“爆发”直接写成未来收益标签
+  - 不顺手混改 `explorer / stable / trend`
+- 完成前必须回答：
+  - 这次改动主要修的是候选池漏失，还是排序落后
+  - 新增或调整的字段，是否全部来自当前可实时获得数据
+  - 是否已经看到至少一项核心验收指标改善，而不是只多了说明材料
 - 通过标准：
   - `oracle top` 覆盖率提升
   - 命中后平均排名前移
   - `strong / normal` 与 `short_risk / extreme_risk` 分层命中率不恶化
+- 停止扩改条件：
+  - 如果第一轮对照发现主问题并不在 `opportunistic` 上游送池
+  - 或者补强后覆盖率/排位都没有改善
+  - 则先回写 `fix-celue-1` 总表，不继续顺手扩成更大改动
+
+#### `opportunistic` 第一轮最小落地建议
+
+- 保留：
+  - `avg_amount_60d` 作为流动性底座
+- 追加：
+  - `return_20d` 的轻度正向偏置
+- 已供前段读取、但当前 `opportunistic` 实现尚未真实消费：
+  - `amount_ratio_10v10`
+  - `volume_ratio_10v10`
+  - `energy_confirm_uptrend`
+  - `relative_strength_20d`
+- 暂不动：
+  - `amplitude_mean_20d` 这类纯弹性观察项先不作为第一轮主抓手
+  - `limit_up_like_freq_60d / crash_tail_ratio_20d` 先保留为观察项，不做一刀切删除
+- 解释：
+  - 先减少低质量常驻占坑，再把真右侧确认票抬到前排
+  - 不做“去高流动性化”，只做“去低质量占坑化”
+  - 当前不是“字段还没供上来”，也不是“这版权重已经真实证明不稳”，而是：
+    - 字段已经供上来；
+    - 且本轮已修正 `opportunistic` 前段实现，使这些字段后续可被真实纳入 `_policy_score`
+  - 本轮完成真实历史窗口复核后，当前最优先动作已从“验证字段是否生效”切换为“收缩 challenger 激进度”
+  - 此时再做第二版 challenger，优先方向应是：
+    - 不是继续加大爆发权重；
+    - 而是引入 `energy_stall_risk / quiet_pullback_quality` 这类反假爆发 guard，或整体下调爆发字段权重，减少全量换票
+  - 已完成一轮小样本只读权重网格后，当前最值得保留的收缩版候选是：
+    - **`v4_guard_heavier`**：在收缩爆发权重的同时，适度加强 `energy_stall_risk` 惩罚与 `quiet_pullback_quality` 奖励
+  - 但这仍只是研究候选，不支持直接晋级：
+    - 按 4 个历史窗口汇总，`v4_guard_heavier` 的 `top10` 平均 `20d / 60d` 收益改善最好
+    - `top20` 的 `20d / 60d` 收益也优于当前 `v1 challenger`
+    - 但 `top20` 的 `20d / 60d` 平均回撤仍比 baseline 更深
+  - 因此当前更准确的结论是：
+    - 收缩 + guard 的方向是对的；
+    - 但还没收敛到“稳定更优、可 formal promote”的程度
+  - 进一步按“收益增量是否值得接受回撤增量”来看，本地数据当前支持的边界是：
+    - `top10 / front-row`：
+      - 以 `v4_guard_heavier` 为代表的收缩版候选，平均 `20d / 60d` 收益增量为正，且新增回撤幅度相对可控
+      - 这说明对 `opportunistic` 这类高波动角色，front-row 的更强进攻是**可以研究接受**的
+    - `top20`：
+      - 虽然收益也有提升，但新增回撤仍偏大，当前还不足以证明“更赚钱到值得接受”
+      - 因此更宽的 candidate 深度暂不适合一起放大进攻
+  - 这给当前职责边界一个更清晰的约束：
+    - `candidate_generation / selector`：
+      - 负责把“更值得冒险的高波动票”限制在更窄的 front-row，而不是整段 top20 一起激进化
+    - `held / 止盈 / 持股周期判断 / 交易控制`：
+      - 更适合处理“高波动票回撤难免，但是否应更早止盈、缩短持有周期”的问题
+      - 这一层可以作为后续 RL / held / execution 线的研究边界，但本轮不强塞进前段评分逻辑
+  - 但这条 holding 边界也要避免被过度简化：
+    - 本轮继续用本地统一行情对 `baseline / v4_guard_heavier` 的 `top10 / front-row` 逐票补齐 `5d / 10d / 20d / 60d` 后，
+    - `baseline` 的最佳持有期落在 `5d / 10d` 的比例约 `55%`
+    - `v4_guard_heavier` 的最佳持有期落在 `5d / 10d` 的比例只约 `42.5%`
+    - 同时 `v4_guard_heavier` 的平均收益表现是：
+      - `ret_10d_mean ≈ 11.83%`
+      - `ret_20d_mean ≈ 9.26%`
+      - `ret_60d_mean ≈ 10.44%`
+      - 明显强于 baseline 的 `ret_60d_mean ≈ -0.01%`
+  - 因此当前不能再把 `opportunistic front-row` 简化成“默认统一 `5-10` 天兑现”：
+    - 更准确的高置信边界应是：
+      - **front-row 强票默认不支持统一更早止盈**
+      - **只有少数极端爆量后续航接不上的票，才适合研究更快兑现**
+  - 当前逐票画像上，真正更偏短兑现的样本，更像：
+    - `energy_confirm_uptrend` 很高
+    - `amount_ratio_10v10 / volume_ratio_10v10` 极高
+    - 但 `20d / 60d` 接续明显变差
+    - 人话：更像“短线爆量冲一下”的票，而不是“选对后可以继续拿的 front-row 强票”
+  - 进一步用 `v4_guard_heavier top10/front-row` 的 40 个样本做最小规则穷举后，当前最值得保留的**短兑现研究候选**不是单因子，而是更窄的组合：
+    - 候选 A：`amount_ratio_10v10 >= 8.0` 且 `return_skew_20d < 0.5`
+      - 命中 `7` 个样本
+      - `short_best_ratio ≈ 85.7%`
+      - `ret_10d_mean ≈ 17.63%`
+      - `ret_20d_mean ≈ 1.21%`
+      - `ret_60d_mean ≈ 2.37%`
+    - 候选 B：`amount_ratio_10v10 >= 8.0` 且 `turnover_spike_freq_20d >= 0.35` 且 `return_skew_20d < 0.5`
+      - 命中 `6` 个样本
+      - `short_best_ratio ≈ 83.3%`
+      - `ret_10d_mean ≈ 22.81%`
+      - `ret_20d_mean ≈ 4.09%`
+      - `ret_60d_mean ≈ 5.01%`
+  - 这组结果说明：
+    - **单看爆量不够**
+    - 更像要同时满足：
+      - 已经极端放量
+      - 且近 20 日收益结构并不平顺，存在“偏左尾 / 非持续抬升”的味道
+    - 人话：不是所有强爆发票都该快卖，而是“冲得很猛、但走势结构不够顺”的那一小类，更像短兑现对象
+  - 再往前看“这组规则值不值得进入 offline compare”，当前只读统计给出的判断是：
+    - **值得进入下一轮单 lane compare**
+    - 但**只适合作为少数样本触发的卖出候选，不适合做 opportunistic 全局 held 规则**
+  - 原因是它的 precision 明显高于 recall：
+    - 候选 A（`amount_ratio_10v10 >= 8.0` 且 `return_skew_20d < 0.5`）：
+      - 命中 `7` 个样本
+      - `10d` 相比 `20d` 的平均收益优势约 `+16.42%`
+      - `10d` 相比 `60d` 的平均收益优势约 `+15.26%`
+      - `false_positive_ratio ≈ 14.3%`
+      - 但漏掉的短兑现样本仍约占全部 short-best 的 `64.7%`
+    - 候选 B（再叠加 `turnover_spike_freq_20d >= 0.35`）：
+      - 命中 `6` 个样本
+      - `10d` 相比 `20d` 的平均收益优势约 `+18.72%`
+      - `10d` 相比 `60d` 的平均收益优势约 `+17.81%`
+      - `false_positive_ratio ≈ 16.7%`
+      - 漏掉的短兑现样本约占全部 short-best 的 `70.6%`
+  - 这说明：
+    - 它很适合回答“哪一小类票该快兑现”
+    - 不适合回答“opportunistic 整体该怎么卖”
+  - 所以后续若做 `RL / held / execution`，建议也收紧成：
+    - 不是把 opportunistic 整体改成统一短打
+    - 而是只对这类“极端爆量、后续续航弱”的少数画像，研究更快兑现规则
+  - 当前职责归位建议：
+    - `selector / candidate_generation`：
+      - 不要因为这组规则存在，就反过来把它做成前段扣分硬过滤
+      - 因为它回答的是“拿进来以后怎么卖”，不是“这票一开始就不该进 front-row”
+    - `RL / holding / execution`：
+      - 更适合把这组规则作为下一轮 replay / shadow compare 的最小候选
+      - compare 时优先看：
+        - `10d` 提前兑现相对 `20d / 60d` 的真实收益优势
+        - 回撤改善是否稳定
+        - `false_positive_ratio`
+        - 被漏掉的 short-best 样本比例
+    - `业务读板`：
+      - 可以先只做只读提示，例如 `opportunistic_take_profit_hurry_hint`
+      - 但不要直接冒充正式自动卖出规则
+  - 当前最推荐的实施入口也已经收敛：
+    - 不新建 compare 框架
+    - 直接复用 `held_action_replay_sandbox` 研究车道
+    - 第一轮只做 `opportunistic` 的 holding candidate compare
+    - baseline 保持当前链路，candidate 先从候选 A 开始
+  - 这样做的好处是：
+    - 复用现有“隔离 replay -> 隔离 paper -> 第二轮 replay -> held evidence”闭环
+    - 不污染正式 `reports/trader_plans`、正式 `runtime_data/accounting/*`、正式 offline_eval latest
+    - 不会为了一条 holding 研究线再发明第二套执行流程
 
 #### 卡片 B：`explorer` 上游送池补强
 

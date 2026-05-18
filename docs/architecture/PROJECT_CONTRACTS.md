@@ -2766,7 +2766,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 14.2 历史 AutoGen champions/evidence lane：已从当前正式主链删除
 
 - 当前契约只保留结论：AutoGen champions / gate_report / gate_calibration / warm-start / 研究诊断链已退出当前正式主链；RL 训练主路不再读取 AutoGen 老师/冠军，也不再生成 warm-start 数据集。
-- 若需要追溯历史运行期文件、退役原因和清理标准，读取 `docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md`；不要把历史 AutoGen 产物恢复为当前正式训练、读板或验收依据。
+- 若需要追溯历史运行期文件、退役原因和清理标准，读取 `docs/archive/AUTOGEN_CACHE_RETIREMENT_ARCHIVE.md`；不要把历史 AutoGen 产物恢复为当前正式训练、读板或验收依据。
 
 - Explorer held_add experiment SSOT（C2 证据 lane，按日落盘，facts-only）
   - 路径：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_held_add_experiment_explorer.json`

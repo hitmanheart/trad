@@ -70,7 +70,7 @@
 
 - 本轮对象：`docs/archive/` 下 10 个 Git 跟踪归档文件。
 - 处理结论：不删除归档文件；修正 `fix-learn-1-archive.md` 与 `fix-yinzi-1-archive.md` 的文件头路径/文件名，避免误读为根目录活跃文档。
-- 保留原因：`FIX_HUICE_1_ARCHIVE.md`、`fix-menv-1/2`、`LEGACY_AUTOGEN_CACHE_ARCHIVE.md` 等仍被 README、PROJECT_CONTRACTS、tools/readme-tools 或测试引用；其余归档文件已经明确“不作为当前执行计划”或“归档/summary”边界。
+- 保留原因：`FIX_HUICE_1_ARCHIVE.md`、`fix-menv-1/2`、`AUTOGEN_CACHE_RETIREMENT_ARCHIVE.md` 等仍被 README、PROJECT_CONTRACTS、tools/readme-tools 或测试引用；其余归档文件已经明确“不作为当前执行计划”或“归档/summary”边界。
 - 验证口径：只改文档头和治理记录，不影响代码、配置、schema、latest/history/manifest、模型训练或正式消费者。
 
 ### 已退役删除：`zcore/interfaces/i_indicator_calculator.py`（2026-05-17，北京时间）
@@ -197,6 +197,27 @@
 - 回滚方式：`git restore -- zservices/market_env/validation_report_probability_confidence.py zservices/market_env/validation_report_service.py`，并删除 `zservices/market_env/validation_report_probability_boundary_helpers.py`。
 - 验证口径：Docker/app 跑 py_compile、定向 ruff 与 MarketEnv validation 相关单测子集；若失败，不得宣称拆分完成。
 
+### 已退役删除：无消费者迁移监控旧入口（2026-05-18，北京时间）
+
+- 对象：`zinfra/monitoring/migration_monitor.py`、`zservices/monitoring/migration_monitor.py`。
+- 分类：`readonly_or_zero_behavior`。
+- 原用途：历史迁移过程监控与兼容性错误计数抽象。
+- 删除原因：仓内未发现生产、测试、文档消费者；`zinfra/monitoring/` 无公开 `__init__.py` 导出，`zservices/monitoring/__init__.py` 为空；当前正式监控仍走 `zservices/monitoring/data_status_checker.py` 与相关调度/数据状态链。
+- 替代入口：若未来需要迁移治理证据，继续使用 `tools/diagnostics/compat_surface_inventory.py`、`compat_migration_top10_report.py`、`compat_shim_surface_report.py` 和 `docs/tech_debt_governance.md`；若需要数据状态监控，使用 `zservices/monitoring/data_status_checker.py`。
+- 影响边界：不改生产调度、数据源、schema、配置、latest/history/manifest、模型训练、reward、observation、交易计划、订单或仓位；只删除无消费者旧迁移监控实现。
+- 回滚方式：`git restore -- zinfra/monitoring/migration_monitor.py zservices/monitoring/migration_monitor.py`。
+- 验证命令：Docker/app 跑 py_compile、`no_scripts_imports_gate`、`compat_surface_inventory`，并用 `rg migration_monitor` 确认无孤立引用；若失败，不得宣称删除完成。
+
+### 命名降噪：`test_migration_monitor.py` 改为性能指标类型测试名（2026-05-18，北京时间）
+
+- 对象：`tests/core/monitoring/test_migration_monitor.py`。
+- 分类：`tests_only_rename`。
+- 原用途：实际只测试 `zinfra.web_performance.contracts.i_performance_monitor.MetricType` 枚举值、无效访问和完整性，不测试迁移监控。
+- 处理结论：改名为 `tests/core/monitoring/test_performance_monitor_metric_type.py`；保留原测试断言，不删除覆盖。
+- 影响边界：不改生产代码、配置、schema、latest/history/manifest、模型训练、交易计划、订单或仓位；只降低测试文件名误导。
+- 回滚方式：将文件名改回 `tests/core/monitoring/test_migration_monitor.py`。
+- 验证命令：Docker/app 跑该测试文件与 ruff；若失败，不得宣称改名完成。
+
 ## 快速命令（容器内执行）
 
 ~~~bash
@@ -246,11 +267,11 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 为什么要做
   - 对炒股赚钱来说，项目契约应该回答“今天规则是什么”，不应让新 AI 在历史 AutoGen 流水里误以为旧 warm-start / champions 仍是正式训练证据。
 - 做完如何判断有没有用
-  - `PROJECT_CONTRACTS.md` 只保留 AutoGen 已退出正式主链的结论和归档入口；历史运行期文件细节转看 `docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md`；`BaseEnvTrader` 仍按冻结保留处理。
+  - `PROJECT_CONTRACTS.md` 只保留 AutoGen 已退出正式主链的结论和归档入口；历史运行期文件细节转看 `docs/archive/AUTOGEN_CACHE_RETIREMENT_ARCHIVE.md`；`BaseEnvTrader` 仍按冻结保留处理。
 
 | 对象 | 分类 | 证据 | 结论 | 下一步 |
 | --- | --- | --- | --- | --- |
-| `PROJECT_CONTRACTS.md::14.2 历史 AutoGen champions/evidence lane` | `docs_only_update` | README 与 `docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md` 已有历史退役入口；本文件内容边界要求只保留稳定规则和入口 | 压缩为当前结论 + 归档指针，不保留历史运行期流水 | 后续继续按小批次找“已有归档承接 + 对当前新 AI 无执行价值”的段落 |
+| `PROJECT_CONTRACTS.md::14.2 历史 AutoGen champions/evidence lane` | `docs_only_update` | README 与 `docs/archive/AUTOGEN_CACHE_RETIREMENT_ARCHIVE.md` 已有历史退役入口；本文件内容边界要求只保留稳定规则和入口 | 压缩为当前结论 + 归档指针，不保留历史运行期流水 | 后续继续按小批次找“已有归档承接 + 对当前新 AI 无执行价值”的段落 |
 | `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader` | `freeze_keep` | 仍有 `strategies.__init__` 公开导出、契约测试、runtime 边界测试、README 与 PROJECT_CONTRACTS 边界引用 | 不删除、不编码；保持历史兼容基类 / 边界护栏 | 若未来要删除，先迁移公开导出和测试，再补 Docker 边界验证 |
 
 ### `PROJECT_CONTRACTS.md` 第二批瘦身：held_action 动态研究结果压缩（2026-05-01，北京时间）

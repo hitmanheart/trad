@@ -57,15 +57,38 @@ def _build_position_row(
         "market_value": float(market_value),
         "current_position_ratio": float(max(0.0, min(1.0, current_position_ratio))),
         "has_position": bool(shares_total > 0.0),
+        "purchase_lots": (
+            list(payload.get("purchase_lots"))
+            if isinstance(payload.get("purchase_lots"), list)
+            else []
+        ),
     }
 
 
 def _build_purchase_lots(
     *,
     as_of_date: str,
+    purchase_lots: list[dict[str, Any]] | None = None,
     sellable_shares: float,
     locked_shares_today: float,
 ) -> list[tuple[pd.Timestamp, float]]:
+    normalized_lots: list[tuple[pd.Timestamp, float]] = []
+    if isinstance(purchase_lots, list) and purchase_lots:
+        for lot in purchase_lots:
+            if not isinstance(lot, dict):
+                continue
+            qty = float(max(0.0, _safe_float(lot.get("quantity"), 0.0)))
+            if qty <= 0.0:
+                continue
+            try:
+                buy_ts = pd.Timestamp(str(lot.get("buy_date") or ""))
+            except Exception:
+                continue
+            if pd.isna(buy_ts):
+                continue
+            normalized_lots.append((buy_ts.normalize(), float(qty)))
+        if normalized_lots:
+            return normalized_lots
     lots: list[tuple[pd.Timestamp, float]] = []
     base_ts = pd.Timestamp(str(as_of_date))
     sellable_qty = float(max(0.0, float(sellable_shares or 0.0)))
@@ -209,6 +232,11 @@ def build_live_seat_runtime_state(
     purchase_dates = {
         str(sym): _build_purchase_lots(
             as_of_date=str(as_of_date),
+            purchase_lots=(
+                list((normalized_positions.get(str(sym)) or {}).get("purchase_lots") or [])
+                if isinstance((normalized_positions.get(str(sym)) or {}).get("purchase_lots"), list)
+                else None
+            ),
             sellable_shares=float((normalized_positions.get(str(sym)) or {}).get("sellable_shares") or 0.0),
             locked_shares_today=float((normalized_positions.get(str(sym)) or {}).get("locked_shares_today") or 0.0),
         )

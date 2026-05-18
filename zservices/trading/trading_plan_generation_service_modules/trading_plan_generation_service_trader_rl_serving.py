@@ -197,6 +197,7 @@ def build_trader_signals_from_rl_serving(
     symbol_to_df: dict[str, Any],
     portfolio_context: dict[str, Any] | None,
     owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    research_experiment_flags: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
     original_selection_scores_raw = dict(selection_scores_raw or {})
@@ -222,6 +223,9 @@ def build_trader_signals_from_rl_serving(
         symbol_to_df=dict(symbol_to_df or {}),
         portfolio_context=dict(safe_portfolio_context),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
+        research_experiment_flags=(
+            dict(research_experiment_flags) if isinstance(research_experiment_flags, dict) else None
+        ),
         registry_path=str(getattr(cfg, "trader_rl_serving_registry_path", "runtime_data/trader_rl_incumbent_registry.json")),
     )
     rows = list(result.get("rows") or [])

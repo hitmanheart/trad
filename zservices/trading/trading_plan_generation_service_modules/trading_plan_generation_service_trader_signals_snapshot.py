@@ -1153,6 +1153,11 @@ def _build_trader_signals_from_stock_selection_snapshot(
                 "sellable_shares": float(_try_float_or_none(row.get("sellable_shares")) or 0.0),
                 "locked_shares_today": float(_try_float_or_none(row.get("locked_shares_today")) or 0.0),
                 "avg_cost": float(_try_float_or_none(row.get("avg_cost")) or 0.0),
+                "purchase_lots": (
+                    list(row.get("purchase_lots"))
+                    if isinstance(row.get("purchase_lots"), list)
+                    else []
+                ),
                 "has_position": bool(float(_try_float_or_none(row.get("shares_total")) or 0.0) > 0.0),
             }
         return out
@@ -1222,6 +1227,11 @@ def _build_trader_signals_from_stock_selection_snapshot(
 
     default_plan_payload = plan_inputs.get("default") if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict) else {}
     portfolio_context = default_plan_payload.get("portfolio_context") if isinstance(default_plan_payload.get("portfolio_context"), dict) else {}
+    research_experiment_flags = (
+        default_plan_payload.get("research_experiment_flags")
+        if isinstance(default_plan_payload.get("research_experiment_flags"), dict)
+        else {}
+    )
     owned_symbol_positions = _load_owned_symbol_positions()
     effective_scores, effective_score_diag = _build_effective_selection_scores(
         symbols=list(symbols),
@@ -1289,5 +1299,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
         symbol_to_df=dict(rl_symbol_to_df),
         portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
+        research_experiment_flags=(
+            dict(research_experiment_flags) if isinstance(research_experiment_flags, dict) else None
+        ),
     )
     return rl_signals, rl_diag
