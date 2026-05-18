@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-
 LEGACY_UNASSIGNED_SEAT = "legacy_unassigned"
 
 
@@ -25,7 +24,7 @@ class SeatLedgerPaths:
     base_dir: Path
 
     @staticmethod
-    def default() -> "SeatLedgerPaths":
+    def default() -> SeatLedgerPaths:
         return SeatLedgerPaths(base_dir=Path("runtime_data") / "accounting")
 
     @property
@@ -61,7 +60,7 @@ def _to_float(v: Any, default: float = 0.0) -> float:
         if v is None or v == "":
             return float(default)
         return float(v)
-    except Exception:
+    except (TypeError, ValueError):
         return float(default)
 
 
@@ -169,7 +168,7 @@ class SeatLedgerService:
             if _to_float(legacy_row.get("deployable_cash")) <= 0.0:
                 legacy_row["deployable_cash"] = float(legacy_row.get("cash") or 0.0)
 
-        for seat_id, seat_row in seats.items():
+        for _seat_id, seat_row in seats.items():
             if _to_float(seat_row.get("deployable_cash")) <= 0.0 and _to_float(seat_row.get("cash")) > 0.0:
                 seat_row["deployable_cash"] = float(_to_float(seat_row.get("cash")) - _to_float(seat_row.get("reserved_cash")))
             if _to_float(seat_row.get("deployable_cash")) < 0.0:

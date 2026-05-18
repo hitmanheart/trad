@@ -61,7 +61,7 @@ def snapshot_path_for(*, snapshot_root: Path, as_of: date) -> Path:
 def _to_float(value: Any, default: float = 0.0) -> float:
     try:
         return float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return float(default)
 
 

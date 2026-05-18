@@ -104,7 +104,7 @@ def _extract_generated_at(payload: dict[str, Any]) -> datetime:
     if raw:
         try:
             return datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        except Exception:
+        except ValueError:
             pass
     return datetime.fromtimestamp(0, tz=timezone.utc)
 
@@ -132,7 +132,7 @@ def _to_float(value: Any) -> float | None:
         if not math.isfinite(out):
             return None
         return float(out)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 

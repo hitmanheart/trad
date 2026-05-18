@@ -67,7 +67,7 @@ def _encode_rank_labels_0_4(values: list[float]) -> list[int]:
 def _safe_float(value: Any) -> float | None:
     try:
         x = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return None
     if not math.isfinite(x):
         return None
@@ -208,7 +208,7 @@ def _calc_topk_returns(
 
 def _build_ic_decay_summary(rank_ic_by_horizon: dict[str, HorizonICSummary]) -> str:
     ordered: list[tuple[int, float]] = []
-    for key, value in (rank_ic_by_horizon or {}).items():
+    for _key, value in (rank_ic_by_horizon or {}).items():
         horizon = int(getattr(value, "horizon_days", 0) or 0)
         ordered.append((horizon, float(getattr(value, "rank_ic_mean", 0.0) or 0.0)))
     ordered.sort(key=lambda item: item[0])
@@ -477,8 +477,8 @@ def _build_shared_requests_from_manifest(
     trader_filter: set[str] | None,
 ) -> tuple[list[Any], dict[str, dict[str, Any]], list[str]]:
     from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
-        SSOTRankerDatasetConfig,
         SharedTraderDatasetRequest,
+        SSOTRankerDatasetConfig,
     )
 
     feature_cols = [str(col) for col in list(manifest.get("feature_cols") or []) if str(col)]

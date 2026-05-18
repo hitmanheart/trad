@@ -23,7 +23,6 @@ from share.contracts.model_version_contracts import (
 )
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
-
 DEFAULT_HELD_ACTION_SOURCE_MODE_RULE = "rule_shadow"
 DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED = "supervised_shadow"
 DEFAULT_HELD_ACTION_SHADOW_STATUS_PENDING = "supervised_shadow_pending_training"
@@ -118,7 +117,7 @@ _SCORE_CALIBRATION_QUANTILES = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0]
 def _safe_float(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return None
     return float(out) if np.isfinite(out) else None
 
@@ -247,11 +246,11 @@ def normalise_shadow_score_with_calibration(
     try:
         quantiles = [float(item) for item in list(calibration.get("quantiles") or [])]
         raw_scores = [float(item) for item in list(calibration.get("raw_scores") or [])]
-    except Exception:
+    except (TypeError, ValueError):
         quantiles = []
         raw_scores = []
     if len(quantiles) >= 2 and len(quantiles) == len(raw_scores):
-        pairs = sorted(zip(raw_scores, quantiles), key=lambda item: item[0])
+        pairs = sorted(zip(raw_scores, quantiles, strict=False), key=lambda item: item[0])
         raw_knots: list[float] = []
         quantile_knots: list[float] = []
         for raw_knot, quantile in pairs:

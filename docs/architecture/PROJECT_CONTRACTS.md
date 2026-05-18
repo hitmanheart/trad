@@ -2429,7 +2429,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 - 硬约束(业务+安全)
   - A-share long-only: `target_position >= 0` 且不得产生做空语义
   - CandidatePool is NOT an order list: 禁止把候选 symbol 列表静默等权变订单
-  - Default/team plan rebalance (execution semantics): may emit sell-to-zero orders for holdings not in the new target; buy sizing may use simulated sell proceeds. Per-trader artifacts keep this disabled to avoid duplicated liquidation.
+  - Default/team plan rebalance (execution semantics): order builder must not emit sell-to-zero orders merely because a holding is absent from the new target. Holding liquidation must come from explicit upstream sell/reduce intent, such as `signal_action=sell` or `target_position=0`; explicit sell-to-zero orders may use simulated sell proceeds for subsequent buy sizing. Per-trader artifacts keep this same explicit-intent boundary to avoid duplicated liquidation.
   - 影响交易行为的 gate enforce 必须先有离线对照证据(参见 TradeGate 进化路径); Phase B3 默认仍以 facts/preview 为主
 
 - B3-2 实施约束(强约束, 防脑裂)

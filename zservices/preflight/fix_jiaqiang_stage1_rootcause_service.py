@@ -253,7 +253,7 @@ def _signal_symbol_count_total(signal_h: dict[str, Any]) -> int:
 def _safe_iso_date(value: str) -> datetime.date | None:
     try:
         return datetime.strptime(str(value), "%Y-%m-%d").date()
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -329,7 +329,7 @@ def _build_selector_money_first_summary(
                 decile_spread_by_horizon[horizon] = float(decile_spread)
             try:
                 sample_days_by_horizon[horizon] = int(rank_payload.get("sample_days") or 0)
-            except Exception:
+            except (TypeError, ValueError):
                 sample_days_by_horizon[horizon] = 0
 
         weighted_top10 = _weighted_metric_from_map(top10_by_horizon, weights)

@@ -673,7 +673,7 @@ def _to_float(value: Any, default: float = 0.0) -> float:
         if value is None or value == "":
             return float(default)
         return float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return float(default)
 
 
@@ -1556,7 +1556,7 @@ def _build_decision_fast_report(
 def _compare_side_for_metric(delta: float | None, *, better_when: str) -> str:
     try:
         dv = float(delta)
-    except Exception:
+    except (TypeError, ValueError):
         return "unknown"
     if abs(dv) <= 1e-12:
         return "tie"
@@ -1568,7 +1568,7 @@ def _compare_side_for_metric(delta: float | None, *, better_when: str) -> str:
 def _delta_direction(delta: float | None) -> str:
     try:
         dv = float(delta)
-    except Exception:
+    except (TypeError, ValueError):
         return "unknown"
     if abs(dv) <= 1e-12:
         return "flat"
@@ -1582,11 +1582,11 @@ def _orders_signature(orders: list[Any]) -> list[dict[str, Any]]:
             continue
         try:
             quantity = int(float(item.get("quantity") or 0))
-        except Exception:
+        except (TypeError, ValueError):
             quantity = 0
         try:
             price = round(float(item.get("price") or 0.0), 6)
-        except Exception:
+        except (TypeError, ValueError):
             price = 0.0
         out.append(
             {
@@ -1615,7 +1615,7 @@ def _float_or_none(value: Any) -> float | None:
         if value is None or value == "":
             return None
         return float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -2671,7 +2671,7 @@ def generate_team_gate_long_window_compare_report(
             cur = cur.get(k)
         try:
             return float(cur)
-        except Exception:
+        except (TypeError, ValueError):
             return default
 
     def _extract_paper_replay_summary(report: dict[str, Any]) -> dict[str, Any]:

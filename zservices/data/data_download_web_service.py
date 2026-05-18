@@ -106,7 +106,7 @@ class DataDownloadWebService:
         raw = str(os.getenv("ZSERVICES_CYQ_HISTORY_BOOTSTRAP_YEARS", "")).strip()
         try:
             years = float(raw) if raw else float(cls._CYQ_HISTORY_BOOTSTRAP_YEARS_DEFAULT)
-        except Exception:
+        except (TypeError, ValueError):
             years = float(cls._CYQ_HISTORY_BOOTSTRAP_YEARS_DEFAULT)
         return max(0.25, min(5.0, years))
 
@@ -1197,7 +1197,7 @@ class DataDownloadWebService:
         try:
             end_iso = str(end_date).strip()
             end_dt = _dt.strptime(end_iso, "%Y-%m-%d")
-        except Exception as exc:
+        except ValueError as exc:
             diag["status"] = "failed"
             diag["error"] = f"invalid end_date: {exc}"
             return diag
@@ -1469,7 +1469,7 @@ class DataDownloadWebService:
             diag["missing_required_total_before"] = int(
                 ((audit or {}).get("summary") or {}).get("missing_required_total", 0) or 0
             )
-        except Exception:
+        except (TypeError, ValueError):
             diag["missing_required_total_before"] = None
 
         if not isinstance(audit, dict) or not audit:
@@ -1575,7 +1575,7 @@ class DataDownloadWebService:
             diag["missing_required_total_after"] = int(
                 ((audit2 or {}).get("summary") or {}).get("missing_required_total", 0) or 0
             )
-        except Exception:
+        except (TypeError, ValueError):
             diag["missing_required_total_after"] = None
 
         missing_end_keys: list[str] = []

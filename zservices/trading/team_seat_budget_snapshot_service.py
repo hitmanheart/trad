@@ -20,7 +20,7 @@ class TeamSeatBudgetPaths:
     base_dir: Path
 
     @staticmethod
-    def default() -> "TeamSeatBudgetPaths":
+    def default() -> TeamSeatBudgetPaths:
         return TeamSeatBudgetPaths(base_dir=Path("runtime_data"))
 
     @property
@@ -59,7 +59,7 @@ def _to_float(value: Any, default: float = 0.0) -> float:
         if value is None or value == "":
             return float(default)
         return float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return float(default)
 
 
@@ -229,11 +229,11 @@ def build_team_seat_budget_snapshot(
         account_source = str(account_config.get("source") or "").strip() or None
         try:
             total_value = float(account_config.get("total_value")) if account_config.get("total_value") is not None else None
-        except Exception:
+        except (TypeError, ValueError):
             total_value = None
         try:
             available_cash = float(account_config.get("available_cash")) if account_config.get("available_cash") is not None else None
-        except Exception:
+        except (TypeError, ValueError):
             available_cash = None
 
     try:
@@ -241,15 +241,15 @@ def build_team_seat_budget_snapshot(
             max(0.0, float(getattr(cfg, "target_gross_exposure", 1.0) or 0.0)),
             max(0.0, float(getattr(cfg, "exposure_cap", 1.0) or 0.0)),
         )
-    except Exception:
+    except (TypeError, ValueError):
         total_gross_budget = 0.0
     try:
         max_orders = max(1, int(getattr(cfg, "max_orders_per_trader", 1) or 1))
-    except Exception:
+    except (TypeError, ValueError):
         max_orders = 1
     try:
         max_position_size = max(0.0, float(getattr(cfg, "max_position_size", 0.0) or 0.0))
-    except Exception:
+    except (TypeError, ValueError):
         max_position_size = 0.0
 
     seat_count = max(1, len(seat_ids))
@@ -288,7 +288,7 @@ def build_team_seat_budget_snapshot(
         and (
             _to_float((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("cash"), 0.0) > 0.0
             or _to_float((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("deployable_cash"), 0.0) > 0.0
-            or bool(((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("positions") or {}))
+            or bool((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("positions") or {})
         )
     )
 

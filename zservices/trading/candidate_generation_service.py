@@ -12,7 +12,7 @@ def _safe_float(value: Any) -> float | None:
         if value is None:
             return None
         return float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -106,7 +106,7 @@ def generate_candidates_by_trader(
         if raw_limit is not None:
             try:
                 limit = int(raw_limit)
-            except Exception:
+            except (TypeError, ValueError):
                 limit = None
 
         ranked = base_ranked

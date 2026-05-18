@@ -47,7 +47,7 @@ class DateUtils:
         # 尝试使用pandas的通用日期解析
         try:
             return pd.to_datetime(date_str).to_pydatetime()
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return None
 
     @classmethod
@@ -125,7 +125,7 @@ class DateUtils:
                         date_obj = cls.parse_date(date_str)
                         if date_obj:
                             return (date_obj, date_obj)
-                except Exception:
+                except (TypeError, ValueError):
                     continue
 
         return None

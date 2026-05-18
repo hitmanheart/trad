@@ -50,7 +50,7 @@ def _safe_float(x: Any) -> float | None:
         if x is None:
             return None
         return float(x)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -59,7 +59,7 @@ def _safe_int(x: Any) -> int | None:
         if x is None:
             return None
         return int(x)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -86,7 +86,7 @@ def _try_compute_recent_plan_coverage(
 
         try:
             end_d = date.fromisoformat(we)
-        except Exception:
+        except ValueError:
             return None
 
         # calendar_service 仅用于“交易日列表”（本地、确定性）；若不可用则直接降级不计算。

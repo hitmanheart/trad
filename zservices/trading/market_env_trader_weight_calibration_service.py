@@ -20,7 +20,6 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "market_env_trader_weight_policy_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "market_env_trader_weight_policy_history"
@@ -40,7 +39,7 @@ def _parse_day_prefix(name: str) -> date | None:
         # expected: YYYY-MM-DD_<runid>_*.json
         d = str(name).split("_", 1)[0]
         return date.fromisoformat(d)
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -71,7 +70,7 @@ def _safe_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -340,7 +339,7 @@ def generate_market_env_trader_weight_policy_report(
             from datetime import timedelta
 
             cutoff = date.today() - timedelta(days=int(retention_days))
-        except Exception:
+        except (TypeError, ValueError):
             cutoff = None
         try:
             if cutoff and OUT_HIST_DIR.exists():

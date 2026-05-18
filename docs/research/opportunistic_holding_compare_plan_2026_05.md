@@ -451,3 +451,158 @@ candidate 只做一条候选：
 
 - 现在先别急着“改机会席位”；
 - 先把“这小类票提早卖，到底值不值”做成一轮干净对照。
+
+## 11. 当前已落地的最小 research-only 接线
+
+## 结论小结（北京时间 2026-05-18 15:00）
+
+1. 本文第 `9.*` 提到的最小 compare 入口，已经按 research-only 方式接进现有主车道。
+2. 当前不是新建第二套 compare 框架，而是继续复用：
+   - `held_action_replay_sandbox`
+   - `production_aligned_replay`
+   - `RL incumbent serving`
+3. 当前已落地的最小能力有 3 件：
+   - sandbox 会从 `paper_trading_last.json.result.order_history` 恢复最小 `purchase_lots / buy_date`
+   - round2 replay 可注入 research-only `research_experiment_flags`
+   - `opportunistic` 的 candidate A 会在 RL row 生成前侧、且仅在 research flag 开启时，对少数 held 样本做更早 `reduce`
+4. 当前这条线仍然是 research-only：
+   - 不改正式默认请求
+   - 不改正式 `reports/trader_plans`
+   - 不改正式 `runtime_data/accounting/*`
+   - 不改正式 offline_eval latest
+
+### 11.1 已落地的实现点
+
+1. `zservices/trading/held_action_replay_sandbox_service.py`
+   - sandbox 账户快照现在会基于 `order_history` 恢复最小 `purchase_lots`
+   - `seat_holdings` 会带：
+     - `buy_date`
+     - `quantity`
+     - `cost_price`
+   - round2 默认注入：
+     - `research_experiment_flags.opportunistic_research_candidate_a = true`
+
+2. `zservices/accounting/seat_ledger_service.py`
+   - `seat_ledger` 已支持透传 `purchase_lots`
+   - 这样 round2 replay 读 seat ledger 时，不会再把 lot 信息丢掉
+
+3. `zservices/trading/production_aligned_replay_service.py`
+   - `_build_plan_inputs_for_snapshot(...)` 已支持 research-only `research_experiment_flags`
+   - 仅在调用方显式传入时才带上
+
+4. `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py`
+   - 已从 `seat_ledger` 把 `purchase_lots` 继续带到 `owned_symbol_positions`
+   - 已把 `research_experiment_flags` 显式传给 RL serving
+
+5. `zservices/training/rl_serving_runtime_observation.py`
+   - 若 position row 已带真实 `purchase_lots`，serving env 会优先使用真实 lot
+   - 不再只用“sellable 给 5 天前、locked 给当天”的粗略兜底
+
+6. `zservices/training/rl_serving_runtime.py`
+   - 新增 research-only 参数：
+     - `research_experiment_flags`
+   - 当前仅实现：
+     - `opportunistic_research_candidate_a`
+   - 生效边界：
+     - 只对 `opportunistic`
+     - 只对 held 且 baseline 原本 `hold` 的样本
+     - 只对 `sellable_shares > 0`
+     - 命中：
+       - `held_days >= 5`
+       - `amount_ratio_10v10 >= 8.0`
+       - `return_skew_20d < 0.5`
+     - 若再满足：
+       - `turnover_spike_freq_20d >= 0.35`
+       - 会记为 candidate B hit
+   - 当前动作：
+     - 优先改成更主动 `reduce`
+     - 并在 row diagnostics 留痕：
+       - `research_experiment_candidate_a_applied`
+       - `research_experiment_candidate_a_hit`
+       - `research_experiment_candidate_b_hit`
+       - `research_experiment_candidate_a_held_days_estimate`
+
+### 11.2 当前验证口径
+
+已通过的 focused 验证：
+
+1. `tests/unit/zservices/test_held_action_replay_sandbox_service.py`
+   - sandbox 快照会写出 `purchase_lots / buy_date`
+   - round2 replay 会收到 `research_experiment_flags`
+
+2. `tests/unit/zservices/test_production_aligned_replay_service.py -k research_flags`
+   - replay 只在显式传入时带 research flag
+
+3. `tests/unit/zservices/accounting/test_seat_ledger_service.py`
+   - seat ledger 可继续稳定承接 `purchase_lots`
+
+4. `tests/unit/zservices/test_rl_serving_runtime.py -k opportunistic_research_candidate_a_can_override_hold`
+   - baseline 为 `hold`
+   - 开启 research flag 后，candidate A 可把样本改成更早 `reduce`
+
+### 11.3 当前边界
+
+1. 还没有直接改正式交易语义
+2. 第一轮 baseline vs candidate A sandbox compare 已完成短窗口真实对照，但当前还没有形成“candidate A 有收益优势”的证据
+3. 当前只是把：
+   - 真实持有 lot
+   - research flag
+   - opportunistic 候选 A
+   这 3 件基础设施接通
+
+### 11.4 下一步
+
+1. 第一轮真实对照结论已经明确：
+   - 直接用当前 `held_action_replay_sandbox` 默认入口跑 baseline 是无效的
+   - 原因不是 candidate A 无效，而是 sandbox 默认 `round1_replay_mode=rebuild_all_with_current_incumbents` 且不给 `round1` 提供 `account_snapshot_root`
+   - 这会导致 `round1` `effective_plan_days=0`，后续 `paper_trading_last` 只是对空计划目录做空回放，得到 `trade_count=0 / portfolio_nonzero_days=0`
+2. 当前可用的最小 compare 入口已经确认：
+   - `plan_root` 必须直接指向一个真实可成交的历史 per-trader 计划根
+   - 第一轮使用：
+     - `runtime_data/held_action_replay_sandboxes/held_pilot_20250421_20250430_overcompressed_peak/round2/generated_plans/a6a8f86623587c29`
+   - `round1_replay_mode` 使用：
+     - `historical_artifacts_only`
+   - `paper_trader_type` 必须显式设为：
+     - `opportunistic`
+3. 第一轮真实结果（窗口：`2025-04-21 -> 2025-04-30`）：
+   - baseline：
+     - `held_action_count=3`
+     - `same_direction_count=0`
+     - `formal_candidate_allowed_count=0`
+   - candidate A：
+     - `held_action_count=3`
+     - `same_direction_count=0`
+     - `formal_candidate_allowed_count=0`
+   - 结论：
+     - candidate A 在这轮样本里没有一次触发有效改写
+     - 这不是“触发后输钱”，而是“压根没有命中画像”
+4. 逐条样本归因（同一只票：`300757.SZ`）：
+   - `2025-04-23`
+     - baseline 已经是 `reduce / held_reduce`
+     - `purchase_lot.buy_date=2025-04-22`
+     - `held_days` 明显不足 `>=5`
+   - `2025-04-29`
+     - baseline 是 `buy / held_add`
+     - `purchase_lot.buy_date=2025-04-28`
+     - `held_days` 仍不足 `>=5`
+   - `2025-04-30`
+     - baseline 仍是 `buy / held_add`
+     - `purchase_lot.buy_date=2025-04-28`
+     - `held_days` 仍不足 `>=5`
+   - 所以当前 candidate A 没生效的主因不是 amount/turnover 条件，而是这轮 held 样本都处于过短持有阶段
+5. 当前收口判断：
+   - candidate A 不应直接推进正式链路
+   - 也不应仅凭这轮结果删除
+   - 更合理的下一步是换到更长窗口，优先验证：
+     - `held_days >= 5` 的样本是否足够
+     - A 命中后能否稳定把 `held_add / keep` 改成更早 `reduce`
+     - 提前兑现收益差 / 误杀成本 / 回撤改善是否真正存在
+6. 推荐下一步：
+   - 先按相同入口跑更长窗口：
+     - `2025-04-01 -> 2025-05-30`
+   - 若长窗口仍几乎不命中，则 candidate A 应降级为“过窄画像，不值得继续投入”
+   - 若长窗口开始命中，再补：
+     - 命中样本数
+     - 提前兑现收益差
+     - 误杀成本
+     - 回撤改善幅度

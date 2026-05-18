@@ -18,7 +18,7 @@ def _safe_float(value: Any) -> float | None:
             return None
         out = float(value)
         return out if math.isfinite(out) else None
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 

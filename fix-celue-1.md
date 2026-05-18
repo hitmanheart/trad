@@ -776,10 +776,41 @@
     - 直接复用 `held_action_replay_sandbox` 研究车道
     - 第一轮只做 `opportunistic` 的 holding candidate compare
     - baseline 保持当前链路，candidate 先从候选 A 开始
+  - 截至 `2026-05-18`，这条 research-only 基础接线已经落地：
+    - sandbox 会从 `paper_trading_last.json.result.order_history` 恢复最小 `purchase_lots / buy_date`
+    - round2 replay 已支持显式注入 `research_experiment_flags`
+    - `opportunistic` 的 candidate A 已前挂到 RL row 生成前侧，只在 research flag 开启时生效
+    - 当前仍然不改正式默认请求、不污染正式 `reports/trader_plans`、正式 `runtime_data/accounting/*`、正式 offline_eval latest
+  - 这意味着后续 holding compare 不再停在“理论建议”，而是已经具备最小可跑的 baseline / candidate A 对照基础设施
   - 这样做的好处是：
     - 复用现有“隔离 replay -> 隔离 paper -> 第二轮 replay -> held evidence”闭环
     - 不污染正式 `reports/trader_plans`、正式 `runtime_data/accounting/*`、正式 offline_eval latest
     - 不会为了一条 holding 研究线再发明第二套执行流程
+  - 截至 `2026-05-18`，第一轮真实对照也已经补上了一个关键纠偏：
+    - `held_action_replay_sandbox` 不能直接用默认 `round1_replay_mode=rebuild_all_with_current_incumbents` 去做 baseline
+    - 因为默认 `round1` 没有历史 `account_snapshot_root`，会导致 `effective_plan_days=0`
+    - 后续 `paper_trading_last` 只是对空计划目录做空回放，得到 `trade_count=0 / portfolio_nonzero_days=0`
+  - 当前已确认的正确入口口径是：
+    - `plan_root` 指向真实可成交的历史 per-trader 计划根
+    - `round1_replay_mode=historical_artifacts_only`
+    - `paper_trader_type=opportunistic`
+  - 第一轮短窗口真实结果（`2025-04-21 -> 2025-04-30`）是：
+    - baseline `held_action_count=3`
+    - candidate A `held_action_count=3`
+    - 两边 `same_direction_count=0`
+    - 两边 `formal_candidate_allowed_count=0`
+  - 这说明：
+    - candidate A 目前不是“触发后输钱”
+    - 而是“在这轮样本里根本没有命中画像”
+  - 逐条归因后，主因也已经明确：
+    - 3 条 opportunistic held 样本都集中在同一只票 `300757.SZ`
+    - `2025-04-23 / 2025-04-29 / 2025-04-30` 的 lot `buy_date` 分别只对应 `2025-04-22 / 2025-04-28`
+    - 当前 candidate A 的首个硬条件是 `held_days >= 5`
+    - 所以这轮没有触发，不是 amount/turnover 条件不对，而是持有天数还不够
+  - 当前最合理的收口是：
+    - 不直接推进 candidate A
+    - 也不直接删除
+    - 先把下一轮窗口切到更长区间，优先验证 `held_days>=5` 样本充足时 A 是否真的能改善赚钱/回撤
 
 #### 卡片 B：`explorer` 上游送池补强
 

@@ -190,7 +190,7 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
     assert calls["replay"][0]["replay_mode"] == "historical_artifacts_only"
     assert calls["replay"][1]["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert calls["replay"][1]["account_snapshot_root"].endswith("account_snapshot_history")
-    assert calls["replay"][1]["research_experiment_flags"] == {"opportunistic_research_candidate_a": True}
+    assert calls["replay"][1]["research_experiment_flags"] == {"opportunistic_research_candidate_a": False}
     assert calls["paper"][0]["trader_type"] == "trend"
     assert calls["paper"][0]["apply_epoch_reset"] is False
     assert calls["evidence"][0]["reports_root_contexts"]
@@ -204,9 +204,63 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
     assert out["paper_trading"]["root_cause_tags"] == []
     assert out["inputs"]["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
     assert out["inputs"]["round1_replay_mode"] == "historical_artifacts_only"
+    assert out["inputs"]["round2_research_experiment_flags"] == {
+        "opportunistic_research_candidate_a": False
+    }
     assert (tmp_path / "sandbox" / "trace_demo" / "paper" / "paper_trading_last.json").exists()
     assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json").exists()
     assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "seat_ledger_history" / "2026-01-06_seat_ledger.json").exists()
+
+
+def test_run_held_action_replay_sandbox_can_enable_candidate_a(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.held_action_replay_sandbox_service as svc
+
+    calls: dict[str, list[dict]] = {"replay": []}
+
+    def _fake_replay(**kwargs):
+        calls["replay"].append(dict(kwargs))
+        trace_id = str(kwargs.get("trace_id") or "")
+        root = tmp_path / "sandbox" / "trace_demo" / ("round1" if trace_id.endswith("__round1") else "round2")
+        root.mkdir(parents=True, exist_ok=True)
+        return {
+            "status": "prepare_only",
+            "results": {
+                "effective_plan_root": root.as_posix(),
+                "selected_window_ends": ["2026-01-06"],
+            },
+        }
+
+    monkeypatch.setattr(svc, "generate_production_aligned_replay_report", _fake_replay)
+    monkeypatch.setattr(
+        svc,
+        "generate_paper_trading_last_report",
+        lambda **kwargs: {
+            "status": "ok",
+            "window_end": "2026-01-06",
+            "inputs": {"plan_root": str(kwargs.get("plan_root") or "")},
+            "result": {"portfolio_history": [], "order_history": [], "trade_history": []},
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "generate_held_action_formal_candidate_evidence",
+        lambda **kwargs: {"status": "ok", "summary": {}, "artifacts": {}},
+    )
+
+    out = svc.run_held_action_replay_sandbox(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        sandbox_root_base=str(tmp_path / "sandbox"),
+        trace_id="trace_demo",
+        enable_opportunistic_research_candidate_a=True,
+    )
+
+    assert calls["replay"][1]["research_experiment_flags"] == {
+        "opportunistic_research_candidate_a": True
+    }
+    assert out["inputs"]["round2_research_experiment_flags"] == {
+        "opportunistic_research_candidate_a": True
+    }
 
 
 @pytest.mark.parametrize(

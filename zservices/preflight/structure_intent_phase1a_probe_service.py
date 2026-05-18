@@ -97,7 +97,7 @@ def _iso_to_ymd(value: str) -> str:
 def _safe_float(value: Any, default: float = float("nan")) -> float:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return default
     return out if math.isfinite(out) else default
 
@@ -120,7 +120,7 @@ def _days_between_iso(start: str | None, end: str | None) -> int | None:
         s = datetime.fromisoformat(_normalize_iso(str(start)))
         e = datetime.fromisoformat(_normalize_iso(str(end)))
         return int((e - s).days)
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -129,7 +129,7 @@ def _bucket_for_ratio(value: float | None) -> str:
         return "unknown"
     try:
         ratio = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return "unknown"
     if not math.isfinite(ratio):
         return "unknown"
@@ -147,7 +147,7 @@ def _bucket_for_confidence(value: float | None) -> str:
         return "unknown"
     try:
         ratio = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return "unknown"
     if not math.isfinite(ratio):
         return "unknown"
@@ -165,7 +165,7 @@ def _path_stat_confidence(sample_count: int, stability_ratio: float | None) -> t
     if stability_ratio is not None:
         try:
             stability = float(stability_ratio)
-        except Exception:
+        except (TypeError, ValueError):
             stability = 0.0
     if not math.isfinite(stability):
         stability = 0.0
@@ -1333,7 +1333,7 @@ def _build_report_quality_summary(
                 val = float(row.get("coverage_ratio"))
                 if math.isfinite(val):
                     row_coverage_values.append(val)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
     report_coverage_ratio = _pct(window_count_ready, window_count_requested)
     avg_row_coverage_ratio = _mean(row_coverage_values)

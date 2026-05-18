@@ -18,7 +18,7 @@ def _safe_float(value: Any) -> float | None:
         if value in {None, ""}:
             return None
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return None
     if not math.isfinite(out):
         return None
@@ -30,7 +30,7 @@ def _parse_probability_distribution(value: Any) -> dict[str, float]:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except Exception:
+        except (TypeError, json.JSONDecodeError):
             return {}
     if not isinstance(raw, dict):
         return {}

@@ -61,7 +61,7 @@ def _safe_float(value: Any) -> float | None:
         if value is None:
             return None
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return None
     return out if np.isfinite(out) else None
 
@@ -456,7 +456,7 @@ def generate_sector_env_validation_report(
     if governed_candidate_start_compact:
         try:
             governed_candidate_rows = int((working.index >= pd.to_datetime(governed_candidate_start_compact)).sum())
-        except Exception:
+        except (TypeError, ValueError):
             governed_candidate_rows = 0
     data_end_compact = data_end_date.replace("-", "") if data_end_date else ""
     member_history_audit = _build_member_history_audit(

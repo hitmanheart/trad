@@ -26,7 +26,7 @@ def _safe_float(x: Any) -> float | None:
         if not math.isfinite(v):
             return None
         return v
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 

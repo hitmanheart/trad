@@ -44,6 +44,35 @@ def test_build_held_action_replay_sandbox_cli_defaults_and_output(capsys, monkey
     assert captured_kwargs["plan_root"] == "reports/trader_plans"
     assert captured_kwargs["round1_replay_mode"] == "rebuild_all_with_current_incumbents"
     assert captured_kwargs["paper_trader_type"] == "default"
+    assert captured_kwargs["enable_opportunistic_research_candidate_a"] is False
     assert "build_held_action_replay_sandbox ok" in captured
     assert "trace_id demo_trace" in captured
     assert "sandbox_root runtime_data/held_action_replay_sandboxes/demo_trace" in captured
+
+
+def test_build_held_action_replay_sandbox_cli_can_enable_candidate_a(monkeypatch) -> None:
+    module = _load_module()
+    captured_kwargs: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        module,
+        "run_held_action_replay_sandbox",
+        lambda **kwargs: captured_kwargs.update(kwargs) or {
+            "trace_id": "demo_trace",
+            "artifacts": {},
+            "evidence": {"summary": {}},
+        },
+    )
+
+    rc = module.main(
+        [
+            "--start-date",
+            "2026-01-05",
+            "--end-date",
+            "2026-01-06",
+            "--enable-opportunistic-research-candidate-a",
+        ]
+    )
+
+    assert rc == 0
+    assert captured_kwargs["enable_opportunistic_research_candidate_a"] is True

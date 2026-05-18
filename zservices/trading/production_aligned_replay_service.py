@@ -136,7 +136,7 @@ def _normalize_horizons(horizons: list[int] | None) -> list[int]:
     for item in raw:
         try:
             value = int(item)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if value <= 0 or value in seen:
             continue
@@ -481,7 +481,7 @@ def _to_float(value: Any, default: float = 0.0) -> float:
         if value is None or value == "":
             return float(default)
         return float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return float(default)
 
 

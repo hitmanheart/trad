@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -19,7 +19,7 @@ def _apply_inverse_vol_governance_to_signals(
     *,
     signals: dict[str, dict[str, Any]],
     vol_evidence: dict[str, Any],
-    cfg: "TradingPlanGenerationConfig",
+    cfg: TradingPlanGenerationConfig,
     cap: float,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Apply a deterministic inverse-vol sizing governance to signals (governed artifacts only).
@@ -28,11 +28,11 @@ def _apply_inverse_vol_governance_to_signals(
     """
     try:
         max_pos_after_cap = float(cfg.max_position_size) * float(cap)
-    except Exception:
+    except (TypeError, ValueError):
         max_pos_after_cap = float(cfg.max_position_size)
     try:
         target_exposure_after_cap = float(cfg.target_gross_exposure) * float(cap)
-    except Exception:
+    except (TypeError, ValueError):
         target_exposure_after_cap = float(cfg.target_gross_exposure)
 
     diag: dict[str, Any] = {

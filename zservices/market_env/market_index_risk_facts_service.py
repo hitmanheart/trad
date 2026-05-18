@@ -43,7 +43,7 @@ def _date_key(value: Any) -> str:
 def _safe_float(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return None
     if out != out:
         return None

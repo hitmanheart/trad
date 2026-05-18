@@ -31,6 +31,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--paper-horizon", type=int, default=120)
     parser.add_argument("--example-limit", type=int, default=20)
     parser.add_argument("--paper-trader-type", default="default")
+    parser.add_argument(
+        "--enable-opportunistic-research-candidate-a",
+        action="store_true",
+        help="为 round2 opportunistic held 样本启用 candidate A research-only override",
+    )
     parser.add_argument("--trace-id", default="")
     return parser.parse_args(argv)
 
@@ -51,6 +56,9 @@ def main(argv: list[str] | None = None) -> int:
         paper_horizon=int(args.paper_horizon),
         example_limit=int(args.example_limit),
         paper_trader_type=str(args.paper_trader_type or "default"),
+        enable_opportunistic_research_candidate_a=bool(
+            args.enable_opportunistic_research_candidate_a
+        ),
         trace_id=str(args.trace_id or ""),
     )
     artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}

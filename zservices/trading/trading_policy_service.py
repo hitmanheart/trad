@@ -24,7 +24,7 @@ MARKET_BREADTH_LAST_PATH = Path("runtime_data") / "market_breadth_daily_last.jso
 def _safe_float(value: Any, default: float) -> float:
     try:
         return float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return float(default)
 
 
@@ -42,7 +42,7 @@ def _safe_str(value: Any, default: str = "") -> str:
 def _safe_float_or_none(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError):
         return None
     if out != out:
         return None

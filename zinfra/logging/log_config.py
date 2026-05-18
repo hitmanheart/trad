@@ -387,7 +387,7 @@ def purge_log_artifacts(base_dir: str | Path | None = None) -> dict[str, int]:
         raw = os.getenv(env_key)
         try:
             value = int(str(raw).strip()) if raw is not None else default
-        except Exception:
+        except (TypeError, ValueError):
             value = default
         return max(value, 1)
 

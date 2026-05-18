@@ -407,6 +407,7 @@ def run_held_action_replay_sandbox(
     paper_horizon: int = 120,
     example_limit: int = 20,
     paper_trader_type: str = "default",
+    enable_opportunistic_research_candidate_a: bool = False,
     trace_id: str | None = None,
 ) -> dict[str, Any]:
     normalized_trace_id = _normalize_trace_id(trace_id)
@@ -492,7 +493,9 @@ def run_held_action_replay_sandbox(
         write_history=False,
         runtime_channel=f"held_action_replay_{normalized_trace_id[:24]}_r2",
         trace_id=f"{normalized_trace_id}__round2",
-        research_experiment_flags={"opportunistic_research_candidate_a": True},
+        research_experiment_flags={
+            "opportunistic_research_candidate_a": bool(enable_opportunistic_research_candidate_a),
+        },
     )
     round2_plan_root = Path(str((round2.get("results") or {}).get("effective_plan_root") or "")).resolve()
 
@@ -532,7 +535,7 @@ def run_held_action_replay_sandbox(
             "max_dates_per_root": int(max_dates_per_root),
             "paper_trader_type": str(paper_trader_type_resolved),
             "round2_research_experiment_flags": {
-                "opportunistic_research_candidate_a": True,
+                "opportunistic_research_candidate_a": bool(enable_opportunistic_research_candidate_a),
             },
         },
         "artifacts": {

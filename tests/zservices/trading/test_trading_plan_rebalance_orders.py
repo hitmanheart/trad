@@ -5,7 +5,7 @@ import pytest
 import zservices.trading.trading_plan_generation_service as tpg
 
 
-def test_build_executable_orders_enable_rebalance_sells_then_buys_using_proceeds(
+def test_build_executable_orders_explicit_sell_then_buys_using_proceeds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Patch SSOT data manager + price lookup so the test is deterministic and local-only.
@@ -32,10 +32,14 @@ def test_build_executable_orders_enable_rebalance_sells_then_buys_using_proceeds
         max_position_size=1.0,
     )
 
-    # No cash, but we hold AAA. Target wants to rotate into BBB.
+    # No cash, but we hold AAA. Upstream must emit an explicit sell-to-zero target
+    # before order builder may rotate proceeds into BBB.
     portfolio = {"cash": 0.0, "total_value": 10_000.0}
     shares_by_symbol = {"AAA": 1000.0}
-    signals = {"BBB": {"target_position": 0.9}}
+    signals = {
+        "AAA": {"target_position": 0.0, "signal_action": "sell"},
+        "BBB": {"target_position": 0.9},
+    }
 
     orders, diag = tpg._build_executable_orders_from_signals(
         as_of_date="2026-01-26",
@@ -49,6 +53,8 @@ def test_build_executable_orders_enable_rebalance_sells_then_buys_using_proceeds
 
     assert isinstance(diag, dict)
     assert diag.get("rebalance_enabled") is True
+    assert int(diag.get("auto_sell_skipped_unmentioned_holdings") or 0) == 0
+    assert diag.get("auto_sell_unmentioned_holdings_policy") == "disabled_requires_explicit_sell_signal"
     assert diag.get("order_count") == 2
 
     by = {(o.get("symbol"), o.get("action")): o for o in orders}
@@ -56,6 +62,49 @@ def test_build_executable_orders_enable_rebalance_sells_then_buys_using_proceeds
     assert ("BBB", "buy") in by
     assert int(by[("AAA", "sell")]["quantity"]) == 1000
     assert int(by[("BBB", "buy")]["quantity"]) == 900
+
+
+def test_build_executable_orders_rebalance_does_not_auto_sell_unmentioned_holdings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
+
+    def _fake_last_close_price(
+        *,
+        data_manager: object,
+        symbol: str,
+        as_of_date: str,
+        lookback_days: int = 30,
+    ) -> float:
+        _ = data_manager
+        _ = symbol
+        _ = as_of_date
+        _ = lookback_days
+        return 10.0
+
+    monkeypatch.setattr(tpg, "_try_get_last_close_price", _fake_last_close_price)
+
+    cfg = tpg.TradingPlanGenerationConfig(
+        total_value_default=10_000.0,
+        max_position_size=1.0,
+    )
+
+    orders, diag = tpg._build_executable_orders_from_signals(
+        as_of_date="2026-01-26",
+        cfg=cfg,
+        portfolio={"cash": 0.0, "total_value": 10_000.0},
+        shares_by_symbol={"AAA": 1000.0},
+        signals={"BBB": {"target_position": 0.9}},
+        risk_hard_limits=None,
+        enable_rebalance=True,
+    )
+
+    assert orders == []
+    assert diag.get("rebalance_enabled") is True
+    assert diag.get("order_count") == 0
+    assert int(diag.get("auto_sell_added") or 0) == 0
+    assert int(diag.get("auto_sell_skipped_unmentioned_holdings") or 0) == 1
+    assert diag.get("auto_sell_unmentioned_holdings_policy") == "disabled_requires_explicit_sell_signal"
 
 
 def test_build_executable_orders_buy_is_cash_feasible_with_transaction_cost(monkeypatch: pytest.MonkeyPatch) -> None:

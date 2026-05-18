@@ -62,7 +62,7 @@ def _to_float(v: Any, default: float = 0.0) -> float:
         if v is None:
             return float(default)
         return float(v)
-    except Exception:
+    except (TypeError, ValueError):
         return float(default)
 
 
@@ -189,7 +189,7 @@ def _build_seat_holdings_from_events(
             continue
         try:
             dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
-        except Exception as exc:
+        except ValueError as exc:
             raise ValueError("invalid_event_time") from exc
         if dt.date() > as_of_date:
             continue
@@ -229,7 +229,7 @@ def _build_seat_holdings_from_events(
 def _try_parse_date(s: str) -> date | None:
     try:
         return date.fromisoformat(str(s))
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -369,7 +369,7 @@ class AccountSnapshotService:
         try:
             cash = float(picked.get("cash") or 0.0)
             current_value = float(picked.get("portfolio_value") or 0.0)
-        except Exception:
+        except (TypeError, ValueError):
             return None
 
         pos_raw = picked.get("positions") if isinstance(picked.get("positions"), dict) else {}
@@ -377,7 +377,7 @@ class AccountSnapshotService:
         for sym, qty in pos_raw.items():
             try:
                 q = float(qty or 0.0)
-            except Exception:
+            except (TypeError, ValueError):
                 q = 0.0
             if q <= 0.0:
                 continue
@@ -413,7 +413,7 @@ class AccountSnapshotService:
         if isinstance(existing, dict) and existing.get("as_of_date") == str(as_of_date):
             try:
                 day_start = float(existing.get("day_start_portfolio_value") or day_start)
-            except Exception:
+            except (TypeError, ValueError):
                 day_start = current_value
             try:
                 prev_intraday = float(
@@ -421,7 +421,7 @@ class AccountSnapshotService:
                     or existing.get("current_portfolio_value")
                     or intraday_peak
                 )
-            except Exception:
+            except (TypeError, ValueError):
                 prev_intraday = intraday_peak
             intraday_peak = max(float(prev_intraday), float(current_value))
 
@@ -431,7 +431,7 @@ class AccountSnapshotService:
         if isinstance(last, dict):
             try:
                 prev_peak = float(last.get("peak_portfolio_value") or 0.0)
-            except Exception:
+            except (TypeError, ValueError):
                 prev_peak = 0.0
             peak = max(prev_peak, current_value)
 
@@ -501,7 +501,7 @@ class AccountSnapshotService:
         for ev in events:
             try:
                 dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
-            except Exception:
+            except ValueError:
                 out["status"] = "error"
                 out["reasons"].append("invalid_event_time")
                 return out
@@ -587,7 +587,7 @@ class AccountSnapshotService:
             if isinstance(existing, dict) and existing.get("as_of_date") == str(as_of_date):
                 try:
                     day_start = float(existing.get("day_start_portfolio_value") or day_start)
-                except Exception:
+                except (TypeError, ValueError):
                     day_start = current_value
                 try:
                     prev_intraday = float(
@@ -595,7 +595,7 @@ class AccountSnapshotService:
                         or existing.get("current_portfolio_value")
                         or intraday_peak
                     )
-                except Exception:
+                except (TypeError, ValueError):
                     prev_intraday = intraday_peak
                 intraday_peak = max(float(prev_intraday), float(current_value))
 
@@ -605,7 +605,7 @@ class AccountSnapshotService:
             if isinstance(last, dict):
                 try:
                     prev_peak = float(last.get("peak_portfolio_value") or 0.0)
-                except Exception:
+                except (TypeError, ValueError):
                     prev_peak = 0.0
                 peak = max(prev_peak, current_value)
 
@@ -648,7 +648,7 @@ class AccountSnapshotService:
                     v = df["close"].iloc[-1]
                     p = float(v)
                     return p if p > 0 else None
-            except Exception:
+            except (TypeError, ValueError):
                 return None
             return None
 
@@ -672,7 +672,7 @@ class AccountSnapshotService:
         for sym, row in positions.items():
             try:
                 sh = float((row or {}).get("shares") or 0.0)
-            except Exception:
+            except (TypeError, ValueError):
                 sh = 0.0
             px = float(prices.get(sym) or 0.0)
             if sh > 0 and px > 0:
@@ -687,7 +687,7 @@ class AccountSnapshotService:
         if isinstance(existing, dict) and existing.get("as_of_date") == str(as_of_date):
             try:
                 day_start = float(existing.get("day_start_portfolio_value") or day_start)
-            except Exception:
+            except (TypeError, ValueError):
                 day_start = current_value
             try:
                 prev_intraday = float(
@@ -695,7 +695,7 @@ class AccountSnapshotService:
                     or existing.get("current_portfolio_value")
                     or intraday_peak
                 )
-            except Exception:
+            except (TypeError, ValueError):
                 prev_intraday = intraday_peak
             intraday_peak = max(float(prev_intraday), float(current_value))
 
@@ -705,7 +705,7 @@ class AccountSnapshotService:
         if isinstance(last, dict):
             try:
                 prev_peak = float(last.get("peak_portfolio_value") or 0.0)
-            except Exception:
+            except (TypeError, ValueError):
                 prev_peak = 0.0
             peak = max(prev_peak, current_value)
 
