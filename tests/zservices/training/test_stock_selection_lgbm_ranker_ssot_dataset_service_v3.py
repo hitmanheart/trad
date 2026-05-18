@@ -143,7 +143,7 @@ def test_iter_ssot_cross_section_ranker_groups_v3_builds_features(monkeypatch, t
 
     assert bool(stats.get("success", True)) is True
     assert isinstance(stats.get("industry_code_map"), dict)
-    assert str(((stats.get("config") or {}).get("label_family") or "")) == "controlled_offensive_v1"
+    assert str((stats.get("config") or {}).get("label_family") or "") == "controlled_offensive_v1"
 
     g = next(iter(it))
     X = g["X"]

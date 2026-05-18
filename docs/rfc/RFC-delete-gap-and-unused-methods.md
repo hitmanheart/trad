@@ -1,8 +1,14 @@
 Title: RFC - Stage C deletion plan for legacy gap analysis and unused download methods
 ID: fix-8-deletion-phaseC
 Owner: Data Services Team
-Status: Draft (ready for review)
+Status: Superseded historical draft (do not execute)
 Trace: stage=rebalance_signals
+
+Current status (2026-05-18)
+- This RFC is retained only as historical context.
+- Do not execute the deletion plan in this file.
+- Current code and contracts show `zservices/data/gap_analysis_service.py` and `zservices/data/core/unified_download_core.py` are still active data-chain entry points.
+- Current governance source of truth is `docs/tech_debt_governance.md`, `README.md`, and `docs/architecture/PROJECT_CONTRACTS.md`.
 
 Summary
 - Goal: Safely delete legacy gap analysis files and unused methods identified in fix-8, while preserving backward compatibility via DI Factory and minimal stubs until removal.

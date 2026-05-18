@@ -1,13 +1,16 @@
 # 文件路径：fix-jiaqiang-1.md
 # 文件名：fix-jiaqiang-1.md
-# 文件职责：定义“保留完整交易主链，持续削弱 downstream 过度压制”的后续主线方案，作为后续仓位管理 / 持仓续航 / 止盈节奏工作的根目录执行入口。
+# 文件职责：定义“保留完整交易主链，持续削弱 downstream 过度压制”的 downstream 实施子方案，作为 `fix-celue-1.md` 第三阶段的执行入口。
 
-# fix-jiaqiang-1 主线方案
+# fix-jiaqiang-1 downstream 实施子方案
 
-## 结论小结（北京时间 2026-05-17 15:45）
+## 结论小结（北京时间 2026-05-18 10:30）
 
-- 当前项目后续最合理的主线，不是退回 `raw trader layer only`，也不是立即做“不同市场环境切不同主链”。
-- 推荐主线是：
+- 本文档不再承担“当前总主线”职责。
+- 当前推荐读法是：
+  - `fix-celue-1.md` 负责总优先级与总入口；
+  - 本文档只负责 downstream 正式实施子方案。
+- 当 `fix-celue-1` 进入“分 trader / 分状态处理 downstream”的阶段时，推荐主线是：
   - 保留完整交易主链；
   - 持续降低 downstream 对赚钱能力的过度压制；
   - 只做窄边界、可回滚、证据充分的小修正。
@@ -28,16 +31,31 @@
 
 ## 0. 优先级与冲突处理
 
-- 本文档是后续主线执行入口，但不是高于正式契约的 SSOT。
+- 本文档是 downstream 子方案执行入口，但不是当前总入口，也不是高于正式契约的 SSOT。
 - 若本文档与以下内容冲突，优先级按顺序处理：
   1. `README.md`
   2. `docs/architecture/PROJECT_CONTRACTS.md`
   3. 当前正式代码实现
   4. 研究文档与历史归档
 - 人话：
-  - 本文档负责把主线收口；
+  - 当前总顺序先看 `fix-celue-1`；
+  - 本文档只负责 downstream 那一段怎么安全落地；
   - 真正的正式口径仍以 README、项目契约和当前代码为准；
   - 如果后续发现本文档与正式口径不一致，应先修本文档，不要让文档脑裂继续扩散。
+
+### 0.1 与 `fix-celue-1 / fix-jiaqiang-2` 的关系
+
+1. `fix-celue-1`
+   - 当前总入口
+   - 决定先修上游、再修排序、再做 downstream、最后才看 holding / reward
+2. `fix-jiaqiang-1`
+   - 只负责第三阶段的 downstream 实施
+3. `fix-jiaqiang-2`
+   - 负责非 downstream lane
+   - 不应与本文档同轮混改正式行为
+4. 本文档任一阶段完成后
+   - 必须回写 `fix-celue-1` 的当前状态与结论
+   - 再由 `fix-celue-1` 决定是否继续 downstream，还是切回其它主线
 
 ## 1. 目标
 

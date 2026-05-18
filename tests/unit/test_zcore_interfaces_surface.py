@@ -8,24 +8,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from zcore.interfaces.i_indicator_calculator import IIndicatorCalculator
 from zcore.interfaces.i_strategy_service import IStrategyService, StrategyType
 from zcore.kernel.interfaces.indicator_calculator import (
-    IIndicatorCalculator as KernelIIndicatorCalculator,
+    IIndicatorCalculator,
 )
 
 
 def test_zcore_interfaces_keep_current_formal_minimum_surfaces() -> None:
-    assert IIndicatorCalculator is not None
-    assert IIndicatorCalculator is KernelIIndicatorCalculator
     assert IStrategyService is not None
     assert StrategyType is not None
+    assert IIndicatorCalculator is not None
 
 
 def test_zcore_interfaces_retired_zero_consumer_files_do_not_return() -> None:
     retired_paths = [
         "zcore/interfaces/i_command_bus.py",
         "zcore/interfaces/i_dependency_container.py",
+        "zcore/interfaces/i_indicator_calculator.py",
         "zcore/interfaces/i_news_data_service.py",
         "zcore/interfaces/i_unified_data_downloader.py",
     ]

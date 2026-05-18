@@ -17,6 +17,7 @@ from share.contracts.reward_function_contracts import (
 )
 
 from .enhanced_reward_mechanism import EnhancedRewardMechanism
+from .fitness_policy import FitnessPolicyConfig, FitnessScoreResult, compute_trading_fitness
 from .reward_factory import RewardFunctionFactory
 
 # 奖励函数抽象层
@@ -32,7 +33,6 @@ from .reward_functions import (
 )
 from .reward_registry import RewardFunctionRegistry
 from .ssot_evaluator import SSOTEvaluator
-from .fitness_policy import FitnessPolicyConfig, FitnessScoreResult, compute_trading_fitness
 
 __all__ = [
     # 原有接口

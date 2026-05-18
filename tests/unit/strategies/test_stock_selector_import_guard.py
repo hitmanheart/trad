@@ -2,22 +2,36 @@
 文件路径：tests/unit/strategies/test_stock_selector_import_guard.py
 文件名：test_stock_selector_import_guard.py
 文件职责：
-- 防止后续新代码继续把 `strategies.stock_selector_moe` 当作正式入口；
-- 允许历史命名兼容层自身和极少数边界说明保留旧名。
+- 防止后续新代码继续把已删除的 `strategies.stock_selector_moe` 当作入口；
+- 锁定历史 MoE 命名兼容层不再回流。
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+RETIRED_STOCK_SELECTOR_MOE_PATHS = {
+    "strategies/stock_selector_moe.py",
+    "strategies/stock_selector_moe_modules/__init__.py",
+    "strategies/stock_selector_moe_modules/stock_selector_moe_trader_lane_selectors.py",
+    "strategies/stock_selector_moe_modules/stock_selector_moe_fundamental_filters.py",
+    "strategies/stock_selector_moe_modules/DOMAIN_BOUNDARIES.md",
+}
+
+
+def test_stock_selector_moe_compat_layers_stay_deleted() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    existing = [
+        relpath
+        for relpath in sorted(RETIRED_STOCK_SELECTOR_MOE_PATHS)
+        if (repo_root / relpath).exists()
+    ]
+    assert existing == []
+
 
 def test_production_code_prefers_stock_selector_canonical_import() -> None:
     repo_root = Path(__file__).resolve().parents[3]
     allowed_relpaths = {
-        "strategies/stock_selector_moe.py",
-        "strategies/stock_selector_moe_modules/__init__.py",
-        "strategies/stock_selector_moe_modules/stock_selector_moe_trader_lane_selectors.py",
-        "strategies/stock_selector_moe_modules/stock_selector_moe_fundamental_filters.py",
         "tests/unit/strategies/test_stock_selector_import_guard.py",
         "tests/test_rl_mainline_boundary_guard.py",
     }
@@ -29,6 +43,10 @@ def test_production_code_prefers_stock_selector_canonical_import() -> None:
             if relpath in allowed_relpaths:
                 continue
             text = path.read_text(encoding="utf-8")
-            if "from strategies.stock_selector_moe import" in text:
+            if (
+                "from strategies.stock_selector_moe import" in text
+                or "import strategies.stock_selector_moe" in text
+                or "strategies.stock_selector_moe_modules" in text
+            ):
                 offenders.append(relpath)
     assert offenders == []

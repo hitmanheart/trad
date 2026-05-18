@@ -1,12 +1,13 @@
 # 文件路径：fix-jiaqiang-2.md
 # 文件名：fix-jiaqiang-2.md
-# 文件职责：定义“影响盈利、但不应混入 downstream 主线”的后续增强方案，承接 selector / Team Gate / RL / posterior 等 5 条能力线，作为 `fix-jiaqiang-1.md` 的并行高层规划入口。
+# 文件职责：定义“影响盈利、但不应混入 downstream 主线”的非 downstream 能力线队列，承接 selector / Team Gate / RL / posterior 等 5 条能力线，作为 `fix-celue-1.md` 的并行子方案入口。
 
 # fix-jiaqiang-2 非强相关盈利增强方案
 
-## 结论小结（北京时间 2026-05-17 15:45）
+## 结论小结（北京时间 2026-05-18 10:30）
 
-- `fix-jiaqiang-1` 继续只管 downstream 主线，不再把其它盈利模块混进同一轮正式改动。
+- `fix-celue-1` 当前负责总入口与总顺序。
+- `fix-jiaqiang-1` 只管 downstream 主线，不再把其它盈利模块混进同一轮正式改动。
 - 本文档承接另外 5 条会影响盈利、但不应与 downstream 主线同轮混改的能力线：
   1. `LGBM / selector` 正式主线
   2. `Team Gate / trader 权重仲裁`
@@ -16,7 +17,7 @@
 - 本轮基于本地 runtime 证据的判断是：
   - 这些方向都可能影响项目盈利；
   - 但它们都不适合与 `fix-jiaqiang-1` 的正式仓位/止盈/预算层改动混在同一轮推进；
-  - 正确做法是先用本地数据、只读 evidence 和现有测试落点把方案收口，再按顺序分 lane 推进。
+  - 正确做法是先用本地数据、只读 evidence 和现有测试落点把方案收口，再按 `fix-celue-1` 的总顺序分 lane 推进。
 
 ## 0. 优先级与冲突处理
 
@@ -27,9 +28,11 @@
   3. 当前正式代码实现
   4. 研究文档与 runtime 产物
 - 本文档与 `fix-jiaqiang-1.md` 的关系：
+  - `fix-celue-1` 负责当前总入口；
   - `fix-jiaqiang-1` 负责 downstream 主线；
   - 本文档负责其他盈利能力线；
   - 同一轮正式改动，不应同时跨这两份方案一起推进。
+  - 本文档任一 lane 阶段完成后，必须回写 `fix-celue-1`，由总入口重新确认下一步，而不是在本文内继续扩成新总顺序。
 
 ## 1. 目标
 
@@ -38,8 +41,11 @@
 - 明确哪些 lane 值得继续做，哪些 lane 现在应保持 diagnostics-only / compare-first。
 - 在方案阶段先利用本地数据和现有 runtime 证据做优化，减少后续无效开发。
 
-## 2. 与 `fix-jiaqiang-1` 的边界
+## 2. 与 `fix-celue-1 / fix-jiaqiang-1` 的边界
 
+- `fix-celue-1` 解决的是：
+  - 现在最先做什么；
+  - 当前总顺序怎么排。
 - `fix-jiaqiang-1` 解决的是：
   - 上游已有交易能力；
   - 但 downstream 对赚钱能力压制过头。
@@ -58,6 +64,7 @@
 
 - `fix-jiaqiang-1` 管“后处理别压得太狠”；
 - `fix-jiaqiang-2` 管“前面和旁边的其它能力，怎么把赚钱底子变强”。
+- 当前若涉及 selector lane 的先后顺序，以 `fix-celue-1` 的 `0.*` 为准，而不是以本文单独定义另一套总顺序。
 
 ## 3. 本轮已确认的只读证据
 
@@ -204,12 +211,17 @@
 ## 5. 推荐推进顺序
 
 - 推荐顺序不是“谁最酷先做谁”，而是按 attribution 清晰度和依赖关系推进：
-  1. `fix-jiaqiang-1` 继续完成 downstream 主线小修；
-  2. `Lane A selector` 先看候选质量是否在系统性拖后腿；
-  3. `Lane D observation` 再看 RL 输入事实质量是否是上游根因；
-  4. `Lane C RL training` 再做 reward / 学习参数修复；
-  5. `Lane B Team Gate` 在上游相对稳定后再做资金分配 compare；
-  6. `Lane E posterior / calibration` 继续累样本，暂不抢正式优先级。
+  1. 先服从 `fix-celue-1` 的当前总顺序：
+     - 上游 selector / candidate_generation
+     - selector 排序
+     - downstream
+     - holding / reward
+  2. 本文档内部 lane 的推荐顺序为：
+     - `Lane A selector`
+     - `Lane D observation`
+     - `Lane C RL training`
+     - `Lane B Team Gate`
+     - `Lane E posterior / calibration`
 
 人话：
 

@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from zcore.interfaces.i_indicator_calculator import IIndicatorCalculator
+from zcore.kernel.interfaces.indicator_calculator import IIndicatorCalculator
 
 
 class TestIIndicatorCalculatorInterface:

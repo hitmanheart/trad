@@ -79,7 +79,7 @@
     - `share.interfaces`：共享抽象正式入口；已收掉一批零消费者顶层导出
     - `zservices.interfaces`：只保留运行态服务注册表 + 数据验证最小接口
     - `zinfra.interfaces`：只保留正式底层接口；`i_cache_manager.py` 兼容 shim 已退役，缓存契约统一从 `share.interfaces.i_cache_manager` 导入
-    - `zcore.interfaces`：主要保留策略接口 + 指标 shim；真正指标标准在 `zcore.kernel.interfaces`
+    - `zcore.interfaces`：主要保留策略接口；指标 shim 已退役删除，真正指标标准在 `zcore.kernel.interfaces`
   - 5 分钟固定交接清单：`README.md` 中的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`
   - 轻量治理入口（2026-05-01 收口）：不新建第二套 `QUICKSTART.md` / `docs/governance` / `docs/history` 入口；新人上手继续只认本段快速入口与 `2.0.1`，具体技术债、兼容层、依赖瘦身记录统一写入 `docs/tech_debt_governance.md`。人话：入口越多越容易看错，先把现有入口维护准。
 
@@ -1077,7 +1077,7 @@
   - `my/fix-rl-2.md`
   - `my/fix-wanshan.md`
   - `my/fix-liucheng.md`
-- 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/implementation/*）
+- 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/howto/*、docs/quality/*）
   - MarketEnv→Trader 权重影响（证据闭环校准，monitoring-only）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
   - 新增数据类型工作清单（防漏频控/漏日更/漏消费者）：`docs/howto/add_new_data_type_checklist.md`
 

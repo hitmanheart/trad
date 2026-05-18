@@ -10,7 +10,6 @@ import pandas as pd
 
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationResult
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
-
 from zcore.evaluation import compute_trading_fitness
 
 logger = logging.getLogger(__name__)

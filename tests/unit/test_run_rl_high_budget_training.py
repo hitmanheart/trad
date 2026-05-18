@@ -1323,7 +1323,7 @@ def test_build_new_standard_precheck_summary_reads_manifest_snapshot() -> None:
     meta = {
         "new_standard_precheck": True,
         "new_standard_precheck_summary_line": "新统一标准预检：只验证角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论",
-        "new_standard_precheck_source": "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤",
+        "new_standard_precheck_source": "docs/architecture/RL_TRAINING_GOVERNANCE.md#6-3-1-new-standard-precheck",
     }
 
     batch_summary = build_batch_new_standard_precheck_summary(meta)
@@ -1331,7 +1331,7 @@ def test_build_new_standard_precheck_summary_reads_manifest_snapshot() -> None:
 
     assert "new_standard_precheck=on" in batch_summary
     assert "不作为正式赚钱结论" in batch_summary
-    assert "source=docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤" in batch_summary
+    assert "source=docs/architecture/RL_TRAINING_GOVERNANCE.md#6-3-1-new-standard-precheck" in batch_summary
     assert handoff_summary.startswith("status=on｜")
     assert "不作为正式赚钱结论" in handoff_summary
 
@@ -1358,7 +1358,7 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
                     "selection_reuse_summary_line": "选股池=复用",
                     "role_contract_version": "stable_income_v1",
                     "role_identity": "稳健质量持有",
-                    "role_source": "docs/howto/rl_role_contracts_and_style_divergence.md",
+                    "role_source": "docs/architecture/RL_TRAINING_GOVERNANCE.md",
                     "role_profit_style_summary_line": "赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿",
                     "registry_write_gate": {
                         "allowed": False,
@@ -1437,7 +1437,7 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
     assert "behavior.stable role=stable_income_v1" in out
     assert "role_note=稳健质量持有" in out
     assert "style_card=赚稳健质量持有的钱" in out
-    assert "source=docs/howto/rl_role_contracts_and_style_divergence.md" in out
+    assert "source=docs/architecture/RL_TRAINING_GOVERNANCE.md" in out
     assert "gate=限制独立腿宣称" in out
     assert "behavior=低换手｜耐心持有｜回撤先收缩" in out
     assert "context.stable opt=优化类型=基线续训｜优化包=baseline__stable__2026-03-17" in out
@@ -1457,7 +1457,7 @@ def test_show_rl_training_batch_summary_prints_reward_candidate_context(monkeypa
                     "selection_reuse_summary_line": "选股池=复用",
                     "role_contract_version": "trend_follow_v1",
                     "role_identity": "趋势跟随",
-                    "role_source": "docs/howto/rl_role_contracts_and_style_divergence.md",
+                    "role_source": "docs/architecture/RL_TRAINING_GOVERNANCE.md",
                     "role_profit_style_summary_line": "赚趋势延续的钱｜禁逆势抢反弹和过早卖飞｜节奏=顺势拿住失效快撤",
                     "style_divergence_report": {
                         "own_metrics": {
@@ -1550,7 +1550,7 @@ def test_show_rl_training_batch_summary_prints_new_standard_precheck_context(mon
                     "selection_reuse_summary_line": "选股池=独立采样",
                     "role_contract_version": "explorer_repair_v1",
                     "role_identity": "修复探索型",
-                    "role_source": "docs/howto/rl_role_contracts_and_style_divergence.md",
+                    "role_source": "docs/architecture/RL_TRAINING_GOVERNANCE.md",
                     "role_profit_style_summary_line": "赚结构修复确认的钱｜禁宽撒网乱试和追远端趋势｜节奏=等修复确认再做",
                     "style_divergence_report": {
                         "own_metrics": {
@@ -1563,7 +1563,7 @@ def test_show_rl_training_batch_summary_prints_new_standard_precheck_context(mon
                     },
                     "new_standard_precheck": True,
                     "new_standard_precheck_summary_line": "新统一标准预检：只验证角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论",
-                    "new_standard_precheck_source": "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤",
+                    "new_standard_precheck_source": "docs/architecture/RL_TRAINING_GOVERNANCE.md#6-3-1-new-standard-precheck",
                     "execution_friction_summary": {
                         "status": "friction_visible",
                         "summary_line": "执行摩擦可见：blocked=1｜partial_fill_mean=0.50",
@@ -1635,7 +1635,7 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
                 "metadata": {
                     "role_contract_version": "stable_income_v1",
                     "role_identity": "稳健质量持有",
-                    "role_source": "docs/howto/rl_role_contracts_and_style_divergence.md",
+                    "role_source": "docs/architecture/RL_TRAINING_GOVERNANCE.md",
                     "role_profit_style_summary_line": "赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿",
                     "registry_write_gate": {
                         "allowed": False,
@@ -1667,7 +1667,7 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
                     },
                     "new_standard_precheck": True,
                     "new_standard_precheck_summary_line": "新统一标准预检：只验证角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论",
-                    "new_standard_precheck_source": "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤",
+                    "new_standard_precheck_source": "docs/architecture/RL_TRAINING_GOVERNANCE.md#6-3-1-new-standard-precheck",
                     "execution_friction_summary": {
                         "status": "friction_visible",
                         "summary_line": "执行摩擦可见：blocked=1｜partial_fill_mean=0.50｜top_reasons=buy:insufficient_cash=1",
@@ -1764,7 +1764,7 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
     assert "## 执行摩擦摘要（训练动作为什么落地会被打折）" in handoff_text
     assert "执行摩擦可见：blocked=1｜partial_fill_mean=0.50" in handoff_text
     assert "| trader | role_contract | role_identity | style_card | role_source | behavior_profile |" in handoff_text
-    assert "| stable | stable_income_v1 | 稳健质量持有 | 赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿 | docs/howto/rl_role_contracts_and_style_divergence.md | 低换手｜耐心持有｜回撤先收缩 |" in handoff_text
+    assert "| stable | stable_income_v1 | 稳健质量持有 | 赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿 | docs/architecture/RL_TRAINING_GOVERNANCE.md | 低换手｜耐心持有｜回撤先收缩 |" in handoff_text
     assert "| trader | behavior_profile | stage_fit |" in handoff_text
     assert "| stable | 低换手｜耐心持有｜回撤先收缩 | 当前阶段顺风｜跨seed=stable |" in handoff_text
 

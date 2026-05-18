@@ -222,6 +222,18 @@
   - 人话：
     - 这是“冒烟和候选输入验证”，不是业务训练。
 
+<a id="6-3-1-new-standard-precheck"></a>
+
+### 6.3.1 new standard precheck
+
+- 当前正式来源：`tools/run_rl_training_from_schedule.py` 的 `new_standard_precheck` metadata。
+- 当前语义：只验证角色语义、读板链路和最小训练行为是否装反；不作为正式赚钱结论。
+- 当前角色契约来源：本文统一承接 4 个 trader 的角色契约、利润风格卡、去同质化训练边界与训练归因口径。
+- 禁止事项：
+  - 不得把 `new_standard_precheck=true` 解释成正式收益改善。
+  - 不得把 smoke / candidate schema 试训写成正式冠军链。
+  - 不得恢复已被本文吸收的分散 howto 作为第二套治理入口。
+
 ### 6.4 当前不建议新增的 RL 训练家族
 
 - 不新增第四条正式 RL 训练主链。

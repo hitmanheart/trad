@@ -96,17 +96,19 @@ class ValidationConfig:
 
 
 
-from zservices.market_env.validation_report_utils import install_validation_report_utils
-from zservices.market_env.validation_report_semantic import install_validation_report_semantic
 from zservices.market_env.validation_report_low_volatility import install_validation_report_low_volatility
-from zservices.market_env.validation_report_probability_confidence import install_validation_report_probability_confidence
-from zservices.market_env.validation_report_multi_index_axis import install_validation_report_multi_index_axis
 from zservices.market_env.validation_report_market_env_core import install_validation_report_market_env_core
+from zservices.market_env.validation_report_multi_index_axis import install_validation_report_multi_index_axis
+from zservices.market_env.validation_report_probability_boundary_helpers import install_validation_report_probability_boundary_helpers
+from zservices.market_env.validation_report_probability_confidence import install_validation_report_probability_confidence
+from zservices.market_env.validation_report_semantic import install_validation_report_semantic
+from zservices.market_env.validation_report_utils import install_validation_report_utils
 
 install_validation_report_utils(globals())
 install_validation_report_semantic(globals())
 install_validation_report_low_volatility(globals())
 install_validation_report_probability_confidence(globals())
+install_validation_report_probability_boundary_helpers(globals())
 install_validation_report_multi_index_axis(globals())
 install_validation_report_market_env_core(globals())
 
@@ -2819,8 +2821,6 @@ __all__ = [
     "write_market_env_shadow_training_manifest_artifact",
     "write_low_volatility_shadow_candidate_research_artifact",
 ]
-
-
 
 
 

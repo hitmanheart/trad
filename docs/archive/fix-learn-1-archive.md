@@ -1,6 +1,6 @@
-# 文件路径：fix-learn-1.md
-# 文件名：fix-learn-1.md
-# 文件职责：记录结构意图标签、后继路径统计与 learning intent 后续改进的只读研究设计，防止误接生产仓位主链。
+# 文件路径：docs/archive/fix-learn-1-archive.md
+# 文件名：fix-learn-1-archive.md
+# 文件职责：归档结构意图标签、后继路径统计与 learning intent 后续改进的只读研究设计，防止误接生产仓位主链。
 
 # 结构意图研究链设计记录
 

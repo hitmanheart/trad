@@ -34,8 +34,168 @@
 | 对象 | 当前分类 | 当前用途 | 生产消费者 | 测试/文档消费者 | 替代正式入口 | 当前动作 | 停止条件 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader` | 历史兼容基类 / 边界护栏 | 仅允许作为 `legacy_compatibility_base` 与兼容预测结构留痕；不承担正式训练协调职责 | `strategies.__init__` 仍保留懒加载导出；非正式历史残留类/本地契约可引用 | README、`PROJECT_CONTRACTS.md`、RL 边界测试、trader runtime contract 测试 | 正式训练入口：`zservices/training/rl_training_runtime.py`；正式 trader 运行契约：`strategies/ai_traders/trader_runtime_contracts.py` 与 `trader_runtime_support.py` | 保留并冻结；不得恢复训练协调壳 | 若要删除，必须先移除公开导出与边界测试，并证明不会改变 4 trader 正式 runtime 口径 |
-| `zcore/interfaces/i_indicator_calculator.py` | 迁移 shim | 保持历史 `zcore.interfaces.i_indicator_calculator` import surface；转发到 kernel canonical | 历史导入面与接口 surface 消费 | `PROJECT_CONTRACTS.md`、`share/README-share-layer.md`、indicator surface/contract 测试 | `zcore.kernel.interfaces.indicator_calculator`，以及正式服务消费侧的 `share.interfaces.IIndicatorCalculator` | 保留并冻结；不得扩张新业务逻辑 | 若要删除，必须先迁移所有测试和历史导入面，并补跑 indicator contract/surface 测试 |
+| `strategies/ai_traders/trader_explorer.py::ExplorerTrader` | runtime contract 兼容壳 / 边界样本 | 保留 explorer 的确定性 `generate_signals(...)` 与学习字段最小读取器，用于历史兼容、局部诊断和 4 trader runtime contract 测试；不代表 explorer 今日正式生产主脑 | `strategies.__init__` 懒加载导出、`strategies/ai_role_registry.py` 角色登记仍指向该类；当前 `compat_surface_inventory` 只看到测试 import，但不能据此删除 | trader runtime contract、held position、buy-side seat、learning fields、deterministic 单测；README/PROJECT_CONTRACTS 约束 4 trader 不再共同继承 `BaseEnvTrader` | 正式今日主链为 `RL incumbent serving -> team fusion -> final plan`；runtime 契约入口为 `strategies/ai_traders/trader_runtime_base.py`、`trader_runtime_contracts.py` 与 `trader_runtime_support.py` | 保留并冻结；不得因 tests-only 统计直接删除 | 若要删除，必须先迁移 `strategies.__init__` / `ai_role_registry` / 全部 4 trader runtime contract 测试，并证明 explorer 正式回放、学习字段与持仓动作边界已有替代入口 |
 | `zservices/training/sector_moneyflow_feature_research_service.py` | research-only 正式研究入口 | 评估板块资金流候选字段和已退役旧弱字段，只生成 research-only 证据 | `tools/build_sector_moneyflow_feature_research.py` | README、`PROJECT_CONTRACTS.md`、`STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`、工具/服务单测 | 正式 LGBM/RL 主链不消费该服务；字段是否进入正式主链仍看 LGBM 训练与正式证据链 | 保留为 research-only，不进入删除池 | 若字段研究入口退役，必须先改 README / tools 索引 / PROJECT_CONTRACTS，并迁移或删除对应测试 |
+
+### `compat_surface_inventory` tests-only 复核（2026-05-18，北京时间）
+
+- 本轮对象：`strategies.ai_traders.ai_base_trader`、`strategies.ai_traders.trader_explorer`、`zservices.training.sector_moneyflow_feature_research_service`。
+- 复核结论：三者均不进入删除池；`BaseEnvTrader` 是历史兼容边界护栏，`ExplorerTrader` 是 4 trader runtime contract 的 explorer 边界样本，板块资金流 research service 是 README / PROJECT_CONTRACTS 明确的 research-only 字段研究入口。
+- 验证口径：Docker/app 运行 `compat_surface_inventory` 仍为 `delete_candidate=0`、`tests_only=3`；本段用于把 `tests_only` 从“待删候选”改读为“需冻结复核对象”。
+- 后续规则：只要 `strategies.__init__`、`ai_role_registry`、README/PROJECT_CONTRACTS 或工具索引仍消费这些边界，禁止按 import 计数直接删除。
+
+### `docs/` 空入口复核（2026-05-18，北京时间）
+
+- 本轮对象：`docs/reports/` 空目录、README 中已不存在的 `docs/implementation/*` 当前入口提示。
+- 处理结论：删除未被 Git 跟踪且无文件的 `docs/reports/` 本地空目录；README 当前入口改为现存 `docs/architecture/*`、`docs/howto/*`、`docs/quality/*`。
+- 不处理对象：`docs/research/COMPLETE_RESEARCH_AND_FINAL_RECOMMENDATION.md` 内的 `docs/implementation/*`、`docs/summary/*` 引用属于历史研究材料；`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md` 中列出的旧 `docs/data/*` 属于历史追溯说明，不作为当前目录入口。
+- 验证口径：`git ls-files docs/reports docs/implementation docs/summary docs/data` 无跟踪文件；不影响代码、配置、schema、latest/history/manifest 或正式消费者。
+
+### `docs/rfc/` 复核（2026-05-18，北京时间）
+
+- 本轮对象：`docs/rfc/0001-unified-evaluation-contracts.md`、`0002-risk-manager-drawdown-semantics.md`、`0004-market-env-trader-weight-calibration.md`、`0005-evaluation-mechanisms-consolidation.md`、`RFC-delete-gap-and-unused-methods.md`。
+- 复核结论：不删除。`0004` 仍被 README 作为 MarketEnv→Trader monitoring-only 当前入口引用；`0002` 与 `0005` 对应当前 RiskManager / FitnessPolicy 口径；`0001` 对应仍存在的 UnifiedTrainingEvaluator / EvaluationConfig / EvaluationResult 兼容面；`RFC-delete-gap-and-unused-methods.md` 改标为历史草案、不得执行。
+- 风险说明：`RFC-delete-gap-and-unused-methods.md` 旧文案提到删除 `gap_analysis_service` / `unified_download_core`，但当前代码、README 和 PROJECT_CONTRACTS 均证明这两个入口仍服务正式数据主链；只能保留为历史来路，不得作为删除依据。
+- 验证口径：`rg` 复核 README 只直接引用 `0004`；代码/测试/契约仍大量消费 evaluation、RiskManager、FitnessPolicy、GapAnalysis 和 UnifiedDownloadCore 相关入口。
+
+### `docs/research/` 复核（2026-05-18，北京时间）
+
+- 本轮对象：`docs/research/COMPLETE_RESEARCH_AND_FINAL_RECOMMENDATION.md`、`bayes_kelly_position_sizing_research_archive_2026_05.md`、`position_management_mainline_status_2026_05_16.md`、`raw_vs_formal_research_account_2024_2026.md`、`market12_probe/market12_factor_probe_last.md`。
+- 处理结论：不删除研究材料；`COMPLETE_RESEARCH_AND_FINAL_RECOMMENDATION.md` 顶部补“历史研究归档，不得作为当前实施入口或删除依据”状态。
+- 不处理对象：未跟踪的 `docs/research/opportunistic_holding_compare_plan_2026_05.md` 属于用户侧文件，本轮只读复核，不修改。
+- 保留原因：`bayes_kelly`、`position_management`、`raw_vs_formal` 已明确 research-only / 归档边界；`market12_probe` 是 `tools/run_market12_factor_probe.py` 的 docs latest 输出；`COMPLETE_RESEARCH...` 虽然标题像“最终方案”，但当前代码仍保留 TaskQueueManager、session_state 与 scheduler 相关实现，必须降级为历史追溯材料。
+- 验证口径：只改文档状态，不影响代码、配置、schema、latest/history/manifest、模型训练或正式消费者。
+
+### `docs/archive/` 复核（2026-05-18，北京时间）
+
+- 本轮对象：`docs/archive/` 下 10 个 Git 跟踪归档文件。
+- 处理结论：不删除归档文件；修正 `fix-learn-1-archive.md` 与 `fix-yinzi-1-archive.md` 的文件头路径/文件名，避免误读为根目录活跃文档。
+- 保留原因：`FIX_HUICE_1_ARCHIVE.md`、`fix-menv-1/2`、`LEGACY_AUTOGEN_CACHE_ARCHIVE.md` 等仍被 README、PROJECT_CONTRACTS、tools/readme-tools 或测试引用；其余归档文件已经明确“不作为当前执行计划”或“归档/summary”边界。
+- 验证口径：只改文档头和治理记录，不影响代码、配置、schema、latest/history/manifest、模型训练或正式消费者。
+
+### 已退役删除：`zcore/interfaces/i_indicator_calculator.py`（2026-05-17，北京时间）
+
+- 对象：`zcore/interfaces/i_indicator_calculator.py`
+- 分类：`readonly_or_zero_behavior`
+- 原用途：迁移 shim，保持历史 `zcore.interfaces.i_indicator_calculator` import surface。
+- 替代入口：`zcore.kernel.interfaces.indicator_calculator`；正式服务消费侧继续使用 `share.interfaces.IIndicatorCalculator`。
+- 处理结论：删除 shim，测试引用迁移到 canonical 入口；`zcore/interfaces` 只保留当前正式策略接口，不再保留指标 shim。
+- 验证命令：Docker/app 跑 indicator interface/surface/contract 子集；若失败，不得宣称删除完成。
+
+### 已退役删除：`strategies/strategy_manager.py`（2026-05-18，北京时间）
+
+- 对象：`strategies/strategy_manager.py`
+- 分类：`readonly_or_zero_behavior`
+- 原用途：旧策略管理器，包含已退役 `strategy_type=rl` 与 challenger registry 写入口的 fail-fast 护栏。
+- 替代入口：正式策略注册事实使用 `strategies/strategy_registry.py` 与 `strategies/strategy_registry.json`；正式 RL 主线使用 trader runtime / `zservices/training/rl_training_runtime.py`。
+- 处理结论：删除只有测试消费者的旧管理器本体；保留测试锁定模块不得回流，且不得重新生成 `config/strategy_registry.json`。
+- 验证命令：Docker/app 跑 retired StrategyManager guard 子集；若失败，不得宣称删除完成。
+
+### 已退役删除：`scripts/margin_feature_validation.py`（2026-05-18，北京时间）
+
+- 对象：`scripts/margin_feature_validation.py`
+- 分类：`readonly_or_zero_behavior`
+- 原用途：一次性 margin 特征有效性验证实验脚本，手工读取 margin / stock_daily / fundamental 本地快照并写 `runtime_data/margin_validation_result.csv`。
+- 删除原因：未发现外部消费者或正式入口；脚本说明仍建议接入 MoE，与当前 MoE 已退出正式主链口径不一致；当前 margin 特征能力已由正式 stock selection feature builder / LGBM 数据集测试覆盖。
+- 替代入口：正式特征构造看 `share/utils/stock_selection_feature_builders.py` 与 LGBM 数据集服务；研究结论应进入 docs/research 或 runtime 读板，不再保留 `scripts/` 孤立实验入口。
+- 回滚方式：`git restore -- scripts/margin_feature_validation.py`。
+- 验证命令：Docker/app 跑 no-scripts import gate 与 margin feature 相关单测；若失败，不得宣称删除完成。
+
+### 已退役删除：`strategies/stock_selector_moe.py` 与 `stock_selector_moe_modules/`（2026-05-18，北京时间）
+
+- 对象：`strategies/stock_selector_moe.py`、`strategies/stock_selector_moe_modules/`。
+- 分类：`readonly_or_zero_behavior`。
+- 原用途：历史 MoE 命名兼容层，把旧 `strategies.stock_selector_moe` 与 `strategies.stock_selector_moe_modules` 导入转发到当前 StockSelector canonical 实现。
+- 删除原因：仓内未发现正式生产消费者；兼容层只保留旧路径，不承载独立业务逻辑；继续保留会让新 AI 误以为 MoE selector 仍是可用主链入口。
+- 替代入口：正式选股入口统一为 `strategies/stock_selector.py`；内部模块统一为 `strategies/stock_selector_modules/`。
+- 影响边界：不改输入输出字段、配置、schema、latest/history/manifest、训练目标、交易计划或仓位逻辑；只删除历史 import surface。
+- 回滚方式：`git restore -- strategies/stock_selector_moe.py strategies/stock_selector_moe_modules`；恢复后必须先补消费者迁移计划、契约说明和 Docker/app 子集验证，不得把 MoE 历史路径恢复为正式主链。
+- 验证命令：Docker/app 跑 stock selector import guard、RL mainline boundary guard、stock selector scoring 子集；若失败，不得宣称删除完成。
+
+### 已退役删除：`tools/experimental/monte_carlo_simulator.py`（2026-05-18，北京时间）
+
+- 对象：`tools/experimental/monte_carlo_simulator.py`。
+- 分类：`readonly_or_zero_behavior`。
+- 原用途：孤立 Monte Carlo 统计模拟器实验类，未接入正式回测、评估、训练、报告或调度入口。
+- 删除原因：仓内只剩文件自身定义和历史 mypy 报告命中；无生产消费者、无测试消费者、无 README / PROJECT_CONTRACTS 正式入口。继续保留会让 `tools/experimental/` 看起来像仍有可用研究入口。
+- 替代入口：正式评估与回测证据继续走 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)`、offline eval、promotion evidence 和正式 review 读板；若未来需要 Monte Carlo 统计显著性，必须先写入 README / PROJECT_CONTRACTS 或正式 howto，再新增可验证入口。
+- 影响边界：不改数据源、schema、配置、latest/history/manifest、模型训练、reward、observation、交易计划、订单或仓位；只删除无消费者实验代码。
+- 回滚方式：`git restore -- tools/experimental/monte_carlo_simulator.py`。
+- 验证命令：Docker/app 跑 `ruff`、`py_compile` 评估包、reward / evaluation 相关契约测试；若失败，不得宣称删除完成。
+
+### 已退役删除：`zcore/evaluation` 旧策略评估旁支接口（2026-05-18，北京时间）
+
+- 对象：`zcore/evaluation/trader_evaluator.py`、`zcore/evaluation/trend_strategy.py`、`zcore/evaluation/volatility_strategy.py`。
+- 分类：`readonly_or_zero_behavior`。
+- 原用途：旧单 trader reward 聚合器与趋势/波动抽象接口；未由 `zcore/evaluation/__init__.py` 导出，也未接入当前 UnifiedTrainingEvaluator / reward registry / fitness policy 主链。
+- 删除原因：仓内无生产消费者、无测试消费者；`docs/ai_roles/ai_collaboration_guide.md` 只历史性提到 `TraderEvaluator`，不能作为当前正式入口。继续保留会制造“zcore/evaluation 还有另一套 trader 评估入口”的误读。
+- 替代入口：当前正式评估入口为 `strategies/ai_traders/unified_training_evaluator.py` + `share/contracts/evaluation_contracts.py`；fitness 口径看 `zcore/evaluation/fitness_policy.py`；reward 口径看 `reward_factory.py` / `reward_registry.py` / `reward_functions.py`。
+- 影响边界：不改统一评估契约、reward 函数、FitnessPolicy、模型比较、训练 latest/history/manifest 或正式交易行为；只删除孤立旧接口。
+- 回滚方式：`git restore -- zcore/evaluation/trader_evaluator.py zcore/evaluation/trend_strategy.py zcore/evaluation/volatility_strategy.py`。
+- 验证命令：Docker/app 跑 `ruff`、`py_compile zcore/evaluation/*.py`、reward/evaluation 契约与 e2e 子集；若失败，不得宣称删除完成。
+
+### 已退役删除：`tools/analysis/` 一次性分析脚本与旧输出（2026-05-18，北京时间）
+
+- 对象：`tools/analysis/*.py`、被 Git 忽略的 `tools/analysis/mypy_report.txt` 与 `tools/analysis/retry_failed_today_output.json`。
+- 分类：`readonly_or_zero_behavior`。
+- 原用途：历史一次性导入成本、复杂度、重复代码、循环依赖、编码、文件行数、数据一致性、MetricType 映射、ruff 统计等排查脚本与旧输出。
+- 删除原因：
+  - `tools/readme-tools.md` 未登记 `tools/analysis/` 为当前工具入口；
+  - 仓内无生产消费者、无测试消费者；
+  - 多个脚本仍引用旧路径、旧模块名或历史 schema，容易被误读为当前治理入口；
+  - 两个大型输出文件是被 Git 忽略的历史生成物，不应长期留在工作区。
+- 替代入口：
+  - 技术债扫描：`tools/checks/track_debt_code.py`；
+  - 复杂度与重复代码原始报告：`tools/checks/complexity_analyzer.py`；
+  - 大文件扫描：`tools/checks/scan_large_py.py`；
+  - 编码检查：`tools/checks/check_file_encoding.py`；
+  - 依赖/循环依赖：`tools/dependency_analyzer.py`、`tools/architecture/architecture_validator.py`、对应当前测试；
+  - 数据一致性：`tools/diagnostics/unified_metadata_recent_consistency_check.py`、GapAnalysis / UnifiedDownload 正式诊断链；
+  - evaluation 字段契约：`share/contracts/evaluation_contracts.py` 与 `tests/contracts/test_evaluation_contracts.py`。
+- 影响边界：不改生产代码、调度、配置、schema、latest/history/manifest、模型训练、reward、observation、交易计划、订单或仓位；只删除未登记工具脚本和历史本地输出。
+- 回滚方式：跟踪脚本可用 `git restore -- tools/analysis` 恢复；被忽略的旧输出若需要，只能从本地备份或重新生成，不作为项目契约资产。
+- 验证命令：Docker/app 跑 `no_scripts_imports_gate`、`compat_surface_inventory`、相关 checks/diagnostics 静态检查与契约测试；若失败，不得宣称删除完成。
+
+### 已清理本地旧备份：`tools/backups/`（2026-05-18，北京时间）
+
+- 对象：`tools/backups/` 下的本地旧日志、zip、tar.gz、manifest/summary 与 fix8 trace 子目录。
+- 分类：`local_ignored_artifact_cleanup`。
+- Git 状态：无 Git 跟踪文件；全部为 `.gitignore` 命中的本地生成物。
+- 清理原因：仓内没有当前 README / docs / tools / tests 对这些具体备份文件的消费者；保留在 `tools/` 下会让旧备份误读为当前工具资产或可执行材料。
+- 替代入口：正式备份继续使用 `tools/create_backup_v2.py` 与 `docs/backup_restore.md`；历史设计追溯放在 `docs/archive/` 或 Git 历史，不放在 `tools/backups/`。
+- 影响边界：不改代码、测试、配置、schema、latest/history/manifest、模型产物、交易计划、订单或仓位；只清理本地忽略文件。
+- 回滚方式：这些文件不受 Git 管理；如确需恢复，只能从外部备份或重新生成，不作为项目契约资产。
+
+### 已清理本地工具缓存（2026-05-18，北京时间）
+
+- 对象：`.import_linter_cache/`、`.pytest_cache/`、`.ruff_cache/`、`zservices/visualization/.mypy_cache/`、`zui/utils/.mypy_cache/`。
+- 分类：`local_ignored_artifact_cleanup`。
+- Git 状态：均为被 Git 忽略的可再生工具缓存。
+- 清理原因：这些缓存不是项目契约、不是正式运行产物、不是模型/报告/latest/history/manifest；长期留在仓库目录会放大本地扫描噪音。
+- 不处理对象：`.env`、编辑器配置、根 `backups/` 正式备份、`logs/`、`cache/`、`data_cache/`、`temp/`、`runtime_data/`、`trad_data/` 等运行态或用户/环境状态目录，本轮不按废弃代码处理。
+- 回滚方式：无需 Git 回滚；相关工具下次运行会自动重建缓存。
+
+### 体积治理：`formal_evidence_summary_payload.py` compact builder 拆分（2026-05-18，北京时间）
+
+- 对象：`zservices/preflight/formal_evidence_summary_payload.py`。
+- 分类：`readonly_or_zero_behavior`。
+- 原用途：通过 `_SOURCE` 注入 formal evidence summary 的 payload 构建函数；文件过长且混合 offline_eval、promotion_evidence、stock_selection_quality、style_fit 等只读摘要 builder。
+- 处理结论：迁出核心 compact builder 到 `zservices/preflight/formal_evidence_summary_core_compacts.py`，并由 `formal_evidence_summary_service.py` 在 payload 安装前安装同一批函数；保留原函数名、调用方式和摘要字段语义。
+- 影响边界：只读报告摘要层；不改输入数据源、配置、schema、latest/history/manifest、调度入口、模型训练、reward、observation、交易计划、订单或仓位。
+- 治理收益：`formal_evidence_summary_payload.py` 从约 3954 行降到 3642 行，核心 compact builder 独立成约 325 行文件，后续排查只读摘要字段时更容易定位。
+- 回滚方式：`git restore -- zservices/preflight/formal_evidence_summary_payload.py zservices/preflight/formal_evidence_summary_service.py`，并删除 `zservices/preflight/formal_evidence_summary_core_compacts.py`。
+- 验证口径：Docker/app 跑 py_compile 与 `tests/unit/test_formal_evidence_summary_service.py`；若失败，不得宣称拆分完成。
+
+### 体积治理：`validation_report_probability_confidence.py` 概率边界 helper 拆分（2026-05-18，北京时间）
+
+- 对象：`zservices/market_env/validation_report_probability_confidence.py`。
+- 分类：`readonly_or_zero_behavior`。
+- 原用途：通过 `_SOURCE` 注入 MarketEnv validation report 的 probability confidence 函数簇；文件同时承载置信度摘要、概率分布形状、边界样本行和 flatness 小修复候选读法。
+- 处理结论：迁出 `_first_probability_columns`、`_probability_boundary_rows_for_frame`、`_build_probability_flatness_confidence_small_repair_candidate` 到 `zservices/market_env/validation_report_probability_boundary_helpers.py`，并由 `validation_report_service.py` 在 probability confidence 安装后安装；保留原函数名、调用方式和只读报告字段语义。
+- 影响边界：只读 MarketEnv validation 报告层；不改输入数据源、配置、schema、latest/history/manifest、调度入口、模型训练、reward、observation、交易计划、订单或仓位。
+- 治理收益：`validation_report_probability_confidence.py` 从约 4671 行降到 4234 行，概率边界 helper 独立成约 450 行文件，后续排查低波/趋势下行/neutral 概率边界时更集中。
+- 回滚方式：`git restore -- zservices/market_env/validation_report_probability_confidence.py zservices/market_env/validation_report_service.py`，并删除 `zservices/market_env/validation_report_probability_boundary_helpers.py`。
+- 验证口径：Docker/app 跑 py_compile、定向 ruff 与 MarketEnv validation 相关单测子集；若失败，不得宣称拆分完成。
 
 ## 快速命令（容器内执行）
 
@@ -122,15 +282,15 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 ### `PROJECT_CONTRACTS.md` 第四批瘦身：RL bootstrap / shadow reset 动态读法压缩（2026-05-01，北京时间）
 
 - 我们想做什么
-  - 把 `PROJECT_CONTRACTS.md` 中 RL bootstrap incumbent 与训练模式的动态读法压缩成稳定规则 + howto 指针。
+  - 把 `PROJECT_CONTRACTS.md` 中 RL bootstrap incumbent 与训练模式的动态读法压缩成稳定规则 + RL 训练治理母文档指针。
 - 为什么要做
   - 对炒股赚钱来说，契约文档必须保留“旧 bootstrap registry 不得参与正式续训、shadow reset 只能低频观察”的规则；但具体怎么判读 `scratch / self_bootstrap_continue / shadow_reset_candidate` 已有专门 howto 承接，不应在契约里重复扩写。
 - 做完如何判断有没有用
-  - 新 AI 仍能在契约里看到正式续训来源和禁止事项；需要详细诊断时转读 `docs/howto/rl_self_bootstrap_shadow_reset.md`。
+  - 新 AI 仍能在契约里看到正式续训来源和禁止事项；需要详细诊断时转读 `docs/architecture/RL_TRAINING_GOVERNANCE.md`。
 
 | 对象 | 分类 | 证据 | 结论 | 下一步 |
 | --- | --- | --- | --- | --- |
-| `PROJECT_CONTRACTS.md::bootstrap incumbent / training_budget_effective` | `docs_only_update` | README 和 `docs/howto/rl_self_bootstrap_shadow_reset.md` 已承接 shadow reset 与 self-bootstrap 详细读法 | 压缩“当前状态/本轮到底是”表述，保留旧 registry 不参与正式续训与训练模式字段要求 | 后续继续找已有 howto 承接的动态解释段，避免重复维护 |
+| `PROJECT_CONTRACTS.md::bootstrap incumbent / training_budget_effective` | `docs_only_update` | README 和 `docs/architecture/RL_TRAINING_GOVERNANCE.md` 已承接 shadow reset 与 self-bootstrap 详细读法 | 压缩“当前状态/本轮到底是”表述，保留旧 registry 不参与正式续训与训练模式字段要求 | 后续继续找已有治理母文档承接的动态解释段，避免重复维护 |
 
 ### `PROJECT_CONTRACTS.md` 第五批瘦身：回滚命令与结果样例压缩（2026-05-01，北京时间）
 
@@ -2178,7 +2338,7 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 | `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_portfolio_snapshot.py` | `account_config.positions` 支持 float share count 的 backward-compatible 注释 | `zservices.trading.trading_plan_generation_service._build_portfolio_snapshot` → `trading_plan_generation_service_generate.generate_trading_plan_for_date` → 计划 orders / diagnostics | 通过交易计划生成页、计划生成服务相关测试间接覆盖；新增 `account_positions_schema_v1` 诊断回归保护 | README 与 `PROJECT_CONTRACTS.md` 明确交易计划正式主链为 `trader -> team fusion -> final plan`；README 已补 `account_config.positions` 长期统一契约 | 影响账户现金、总资产、持仓权重、last close 价格、可执行订单 annotation；影响订单/仓位读板，不影响 RL reward/训练目标 | 无替代入口；该模块是当前交易计划组合快照构建实现；长期正式 schema 为 `positions.{symbol}.shares / cost_price`，裸 float 只允许 legacy 兼容并写 diagnostics 计数 | 明确保留：仍服务正式交易计划主链 | 保留并记录；当前只补 `positions_schema_version / legacy_float_positions_count` 可观测诊断，不删除 float 兼容分支；若未来收口必须先确认所有 account_config producer 均输出 dict positions 且 legacy 计数长期为 0 | `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/unit/zservices/accounting/test_account_snapshot_service.py tests/unit/zservices/test_production_aligned_replay_service.py tests/unit/zservices/test_held_action_replay_sandbox_service.py tests/unit/zservices/test_account_positions_schema.py tests/unit/zservices/test_trading_plan_order_builder.py tests/zservices/trading/test_trading_plan_rebalance_orders.py tests/unit/zservices/test_trading_plan_generation_module_boundary_guard.py"` | 若 account_config 生产者尚未统一、或 `legacy_float_positions_count` 仍在正式链路出现，禁止删除 float 兼容读取 |
 | `zservices/training/rl_training_runtime_metadata.py` | `legacy_injected_analyzer`、`legacy_mode_name_retained_for_manifest_compatibility`、warm_start 兼容留痕 | `zservices.training.rl_training_runtime.py` 正式训练入口导入大量 metadata helper；写 manifest、history、progress、run receipt、registry payload | `tests/zservices/training/test_rl_training_runtime_runs.py` | README、`PROJECT_CONTRACTS.md`、`MODEL_VERSION_REGISTRY.md`、`RL_MAINLINE_GUIDE.md` 明确 incumbent、compatibility signature、manifest 字段 | 影响模型 manifest、latest/history、incumbent registry payload、训练解释；涉及模型治理但不在本轮改 reward/observation/action/评估目标 | 正式入口仍是 `zservices/training/rl_training_runtime.py`；该文件是 helper，不是旧入口 | 明确保留：仍服务正式 RL 训练主链 | 保留并记录；不得删除；仅可在未来单独迁移历史字段读板口径 | `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/zservices/training/test_rl_training_runtime_runs.py"` | 若不能回答模型在学什么、谁生产、谁消费、失败如何回退、版本与产物如何追踪，禁止修改 |
 | `zinfra/base/service_governance_base.py` | 文件头声明 legacy compatibility surface | 生产运行时消费者为零；`visualization_service_factory.py` 仅 TYPE_CHECKING 类型注解引用 | `tests/unit/zservices/visualization/test_visualization_service.py` 仅用它做 `isinstance` 结构兼容断言 | 无 README/PROJECT_CONTRACTS 正式入口定义 | 不影响输入/输出字段、latest/history/manifest、调度、schema、UI 展示、模型训练；只影响旧 import surface | `zcore.rules.governance.service_base.ServiceGovernanceBase` 是 `VisualizationService` 真实继承基类 | 整条链路废弃：无正式生产消费者、无正式文档护栏、测试可迁移 | 已删除文件；测试改用真实基类；工厂类型注解改为 `Any` | `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/unit/zservices/visualization/test_visualization_service.py"` | 若出现新的正式消费者，必须恢复前先写入 README/PROJECT_CONTRACTS 并说明为何真实基类不可用 |
-| `zinfra/persistence/model_artifact_utils.py` | `model_compatibility_signature` 兼容签名读取 | `zservices.training.rl_training_runtime.py::_resolve_incumbent_candidate` 调用 `find_best_incumbent_model`；正式读取顺序为 incumbent registry → 历史兼容兜底 → scratch | `tests/zinfra/persistence/test_model_artifact_utils.py` 与 RL runtime tests patch | README、`PROJECT_CONTRACTS.md`、`docs/howto/rl_self_bootstrap_shadow_reset.md` 明确 `find_best_incumbent_model(...)` 是历史兼容兜底 | 影响 incumbent 选择、签名硬校验、quality/evidence gate、训练失败回退；影响模型产物解释，不改 reward/observation/action 本身 | 正式首选是 `runtime_data/trader_rl_incumbent_registry.json`；本工具是无 registry 时的兼容兜底 | 冻结保留：只保留历史 incumbent 兜底与签名护栏，不扩张 | 保留并记录；不得轻删；后续只允许加强签名/门禁测试 | `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/zinfra/persistence/test_model_artifact_utils.py tests/zservices/training/test_rl_training_runtime_runs.py"` | 若没有 registry-only 替代并证明历史兼容兜底不再被正式训练读取，禁止删除 |
+| `zinfra/persistence/model_artifact_utils.py` | `model_compatibility_signature` 兼容签名读取 | `zservices.training.rl_training_runtime.py::_resolve_incumbent_candidate` 调用 `find_best_incumbent_model`；正式读取顺序为 incumbent registry → 历史兼容兜底 → scratch | `tests/zinfra/persistence/test_model_artifact_utils.py` 与 RL runtime tests patch | README、`PROJECT_CONTRACTS.md`、`docs/architecture/RL_TRAINING_GOVERNANCE.md` 明确 `find_best_incumbent_model(...)` 是历史兼容兜底 | 影响 incumbent 选择、签名硬校验、quality/evidence gate、训练失败回退；影响模型产物解释，不改 reward/observation/action 本身 | 正式首选是 `runtime_data/trader_rl_incumbent_registry.json`；本工具是无 registry 时的兼容兜底 | 冻结保留：只保留历史 incumbent 兜底与签名护栏，不扩张 | 保留并记录；不得轻删；后续只允许加强签名/门禁测试 | `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/zinfra/persistence/test_model_artifact_utils.py tests/zservices/training/test_rl_training_runtime_runs.py"` | 若没有 registry-only 替代并证明历史兼容兜底不再被正式训练读取，禁止删除 |
 | `zcore/evaluation/dynamic_parameter_adjuster.py` + `zcore/evaluation/optimization_loop.py` | tuple/list legacy market env shape；旧动态参数调整器与旧优化循环 | `DynamicParameterAdjuster` 唯一生产 import 是 `zcore/evaluation/optimization_loop.py`；`OptimizationLoop` 无生产代码消费者、无调度入口、无 README/PROJECT_CONTRACTS 正式护栏 | `tests/unit/zcore/evaluation/test_dynamic_parameter_adjuster_market_env_score.py` 只保活旧 MarketEnvScore 兼容输入 | `docs/architecture/CONFIG_INVENTORY.md` 已记录 `adjustment_rules.json/gating_rules.json` 删除；`docs/ai_roles/ai_collaboration_guide.md` 仅历史性提到 `OptimizationLoop` | 不影响正式训练 latest/history/manifest、RL reward、observation、action、promotion evidence 或交易计划；只影响旧研究支线显式参数调整入口 | 正式自进化/优化以 README/PROJECT_CONTRACTS 点名的 RL runtime、offline_eval、promotion_evidence、review 证据链为准 | 整条链路废弃：无正式生产消费者、无正式文档护栏、测试仅保活旧入口 | 已删除两个旧入口与保活测试；文档改为正式证据链口径 | `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zcore/evaluation/ssot_evaluator.py tests/contracts/test_reward_function_contracts.py tests/e2e/test_reward_system_integration.py"`；`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m py_compile zcore/evaluation/*.py"`；`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/contracts/test_reward_function_contracts.py tests/e2e/test_reward_system_integration.py"` | 若未来要恢复动态参数调整，必须先写入 README/PROJECT_CONTRACTS，说明门禁类型、回滚方式、正式消费者和 Docker 验证 |
 | `zinfra/interfaces/i_cache_manager.py` | 文件头声明迁移 shim，保持历史 `zinfra.interfaces.i_cache_manager` import surface | 唯一生产引用是 `zinfra/adapters/service_factory_adapter.py` 的 `ICacheManager` 类型注解；已迁移到 `share.interfaces.i_cache_manager` | `tests/unit/test_zinfra_interfaces_surface.py` 仅保活 zinfra shim；缓存正式契约测试已直接覆盖 `share.interfaces.i_cache_manager` | README 与 `PROJECT_CONTRACTS.md` 已同步改为缓存契约统一从 `share.interfaces.i_cache_manager` 导入 | 不影响输入/输出字段、文件路径、latest/history/manifest、配置项、调度入口、schema、报告/UI、模型训练/reward/评估目标；只影响旧 import surface | `share.interfaces.i_cache_manager` 是正式缓存契约 SSOT | 迁移后可删：有明确替代入口，消费者已迁移 | 已删除 shim；生产类型注解改直接导入 share；接口 surface 测试把旧路径列入退役清单 | `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zinfra/adapters/service_factory_adapter.py tests/unit/test_zinfra_interfaces_surface.py"`；`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m py_compile zinfra/adapters/service_factory_adapter.py"`；`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/unit/test_zinfra_interfaces_surface.py tests/contracts/test_cache_unification_contract.py tests/core/interfaces/test_i_cache_manager.py"` | 若出现仓内生产消费者仍从 `zinfra.interfaces.i_cache_manager` 导入，必须停止并重新冻结 |
 | `zservices/data/gap_analysis/mixins/api_mixin.py` | `_convert_accurate_coverage_to_legacy_format` 支持旧覆盖率对象转换，命中 legacy；文件本体是 `GapAnalysisService` 对外 API mixin | `zservices.data.gap_analysis.service.GapAnalysisService` 组合；下游包括 `zservices/data/core/unified_download_core.py`、`zservices/data/data_operation_service_orchestration_mixin.py`、`zservices/data/unified_data_status_service.py`、`zservices/data/download_facade.py`、诊断脚本和 UI shared resources | `tests/unit/zservices/test_gap_analysis_sampling_deterministic.py` 保护确定性抽样；`tests/zservices/services/test_coverage_field_consistency.py` 保护覆盖率字段 `start/end` 合约；GapAnalysis 服务测试覆盖 `analyze_gaps` 与 `_analyze_gaps_for_symbols` | README 与 `PROJECT_CONTRACTS.md` 明确 GapAnalysis 正式入口为 `share/interfaces/i_gap_analysis_service.py` + `zservices/data/gap_analysis/types.py`；本文件是正式服务实现拆分，不是第二套入口 | 影响缺口分析 API、抽样外推、baseline fail-fast、covered_ranges 解析和 UI/下载前置缺口报告口径；不改 latest/history/manifest、调度入口、模型训练、reward 或评估目标 | 正式对外入口仍是 `zservices.data.gap_analysis_service.GapAnalysisService`；内部实现由 `zservices/data/gap_analysis/service.py` 组合 | 明确保留：仍服务正式数据补齐/缺口分析主链；局部 legacy 转换仅作为覆盖率字段兼容护栏 | 保留并记录；不删除；后续若收口 legacy 转换，必须先证明 AccurateCoverage 生产者已统一输出合约字段并同步字段一致性测试 | `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m ruff check zservices/data/gap_analysis/mixins/api_mixin.py tests/unit/zservices/test_gap_analysis_sampling_deterministic.py tests/zservices/services/test_coverage_field_consistency.py"`；`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m py_compile zservices/data/gap_analysis/mixins/api_mixin.py"`；`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/unit/zservices/test_gap_analysis_sampling_deterministic.py tests/zservices/services/test_coverage_field_consistency.py tests/zservices/services/test_gap_analysis_no_fallback.py tests/zservices/services/test_gap_analysis_health.py"` | 若无法证明 coverage producer 已统一字段或 GapAnalysisService 下游不再消费 `analyze_gaps`，禁止删除 |

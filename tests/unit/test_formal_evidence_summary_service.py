@@ -21,8 +21,8 @@ from zservices.preflight.formal_evidence_summary_service import (
     build_responsibility_layer_4_completion_summary,
     build_responsibility_layer_5_completion_summary,
     build_responsibility_layers_completion_overview,
-    build_team_gate_context_summary,
     build_rl_step_c_next_apply_candidate_summary,
+    build_team_gate_context_summary,
 )
 
 

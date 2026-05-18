@@ -235,7 +235,7 @@ def test_build_trader_plan_context_marks_new_standard_precheck() -> None:
 
     assert meta["new_standard_precheck"] is True
     assert "不作为正式赚钱结论" in str(meta.get("new_standard_precheck_summary_line") or "")
-    assert "新统一标准小烟雾预检" in str(meta.get("new_standard_precheck_source") or "")
+    assert meta["new_standard_precheck_source"] == "docs/architecture/RL_TRAINING_GOVERNANCE.md#6-3-1-new-standard-precheck"
     assert planned["meta"]["new_standard_precheck"] is True
 
 
@@ -1570,14 +1570,14 @@ def test_role_contract_fields_for_trader_returns_documented_identity() -> None:
     assert opp["role_contract_version"] == "controlled_offensive_v2"
     assert "受控进攻型" in opp["role_identity"]
     assert "逆风更快收手" in opp["role_identity"]
-    assert opp["role_source"] == "docs/howto/rl_role_contracts_and_style_divergence.md"
+    assert opp["role_source"] == "docs/architecture/RL_TRAINING_GOVERNANCE.md"
     assert "高赔率机会窗口" in opp["role_profit_style_summary_line"]
     assert "轻仓乱试" in opp["role_profit_style_card"]["forbidden_pattern"]
 
     explorer = _role_contract_fields_for_trader("explorer")
     assert explorer["role_contract_version"] == "explorer_repair_v1"
     assert "修复探索型" in explorer["role_identity"]
-    assert explorer["role_source"] == "docs/howto/rl_role_contracts_and_style_divergence.md"
+    assert explorer["role_source"] == "docs/architecture/RL_TRAINING_GOVERNANCE.md"
     assert "结构修复确认" in explorer["role_profit_style_summary_line"]
 
 
@@ -1622,12 +1622,12 @@ def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tm
     meta = payload["metadata"]
     assert meta["role_contract_version"] == "controlled_offensive_v2"
     assert "受控进攻型" in meta["role_identity"]
-    assert meta["role_source"] == "docs/howto/rl_role_contracts_and_style_divergence.md"
+    assert meta["role_source"] == "docs/architecture/RL_TRAINING_GOVERNANCE.md"
     assert "高赔率机会窗口" in meta["role_profit_style_summary_line"]
     assert "profit_source" in meta["role_profit_style_card"]
     assert meta["training_schedule_profile"]["ent_coef"] == 0.015
     assert meta["homogeneity_report"]["role_contract_version"] == "controlled_offensive_v2"
-    assert meta["homogeneity_report"]["role_source"] == "docs/howto/rl_role_contracts_and_style_divergence.md"
+    assert meta["homogeneity_report"]["role_source"] == "docs/architecture/RL_TRAINING_GOVERNANCE.md"
     assert "高赔率机会窗口" in meta["homogeneity_report"]["role_profit_style_summary_line"]
     assert meta["homogeneity_report"]["training_schedule_profile"]["turnover_penalty_coef"] == 0.00018
     assert meta["research_divergence_gate"]["status"] == "review_required"

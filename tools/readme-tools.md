@@ -323,7 +323,6 @@
       - 主要回答“字段有没有信号、是不是空壳、是不是和已有字段高度重复”。
   - `tools/run_rl_shadow_reset_diagnostic.py`
   - `tools/run_market12_factor_probe.py`
-  - `tools/experimental/*`
 
 ## 6. 当前重点工具：单票仓位上限离线对照
 

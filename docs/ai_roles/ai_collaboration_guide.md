@@ -107,7 +107,7 @@
   - 周期性训练编排外壳：`tools/run_rl_training_from_schedule.py`；
   - 训练与协调：正式入口以 `README.md` 与 `docs/architecture/PROJECT_CONTRACTS.md` 点名的 runtime / shadow training service 为准；
   - 回测：`backtest/engine/real_daily_backtest.py`（逐日回测，T+1 开盘成交，强防 lookahead）；
-  - 评估：`zcore/evaluation/*`（RewardFactory、TraderEvaluator、ModelComparator 等）。
+  - 评估：`zcore/evaluation/*`（RewardFunctionFactory、FitnessPolicy、ModelComparator、SSOTEvaluator 等）。
 - **边界提醒**：
   - 正式 `RL` 夜跑入口以本节列出的 runtime / schedule runner 为准。
 - **主要职责**：

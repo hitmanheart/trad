@@ -168,8 +168,8 @@ share/
   - 用途：基础设施层当前正式底层接口
   - 当前口径：目录、下载、完整性、数据管理、数据操作为正式接口；`zinfra/interfaces/i_cache_manager.py` 已退役删除，缓存契约统一从 `share.interfaces.i_cache_manager` 导入
 - `zcore.interfaces`
-  - 用途：核心层少量历史兼容接口入口
-  - 当前口径：策略接口仍保留；`i_indicator_calculator.py` 只是转发到 `zcore.kernel.interfaces.indicator_calculator` 的 shim
+  - 用途：核心层少量正式接口入口
+  - 当前口径：策略接口仍保留；指标接口 shim 已退役删除，正式入口为 `zcore.kernel.interfaces.indicator_calculator`
 - 人话：
   - 以后要找“正式接口从哪里接”，先看 `docs/architecture/PROJECT_CONTRACTS.md` 的 `0.2 ~ 0.5`，再看这份速记；不要凭目录名猜标准。
 

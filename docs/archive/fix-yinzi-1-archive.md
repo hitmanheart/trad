@@ -1,6 +1,6 @@
-# 文件路径：fix-yinzi-1.md
-# 文件名：fix-yinzi-1.md
-# 文件职责：记录量能统一因子 energy_profile_v1 的设计、数据预判、消费者边界与后续验证路线。
+# 文件路径：docs/archive/fix-yinzi-1-archive.md
+# 文件名：fix-yinzi-1-archive.md
+# 文件职责：归档量能统一因子 energy_profile_v1 的设计、数据预判、消费者边界与后续验证路线。
 
 # 量能统一因子设计记录（fix-yinzi-1）
 

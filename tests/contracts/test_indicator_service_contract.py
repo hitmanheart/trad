@@ -42,21 +42,16 @@ class TestIndicatorServiceContract:
         with patch("importlib.import_module") as mock_import:
             # 模拟技术指标模块
             mock_indicators_module = Mock()
-            mock_interface_module = Mock()
 
             mock_tech_calc = Mock()
             mock_cached_calc = Mock()
-            mock_interface = Mock()
 
             mock_indicators_module.TechnicalIndicatorCalculator = mock_tech_calc
             mock_indicators_module.CachedIndicatorCalculator = mock_cached_calc
-            mock_interface_module.IIndicatorCalculator = mock_interface
 
             def mock_import_side_effect(module_name):
                 if module_name == "zcore.indicators":
                     return mock_indicators_module
-                if module_name == "zcore.interfaces.i_indicator_calculator":
-                    return mock_interface_module
                 raise ImportError(f"No module named '{module_name}'")
 
             mock_import.side_effect = mock_import_side_effect

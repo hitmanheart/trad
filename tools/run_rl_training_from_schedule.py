@@ -87,8 +87,8 @@ _STYLE_DIVERGENCE_SUMMARY_KEYS: tuple[str, ...] = (
     "take_profit_de_risk_rate_diff",
     "take_profit_adding_risk_rate_diff",
 )
-_ROLE_CONTRACT_SOURCE_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md"
-_NEW_STANDARD_PRECHECK_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤"
+_ROLE_CONTRACT_SOURCE_DOC = "docs/architecture/RL_TRAINING_GOVERNANCE.md"
+_NEW_STANDARD_PRECHECK_DOC = "docs/architecture/RL_TRAINING_GOVERNANCE.md#6-3-1-new-standard-precheck"
 _ROLE_PROFIT_STYLE_CARDS: dict[str, dict[str, Any]] = {
     "stable": {
         "profit_source": "质量更稳、回撤更小、拿几天也不容易崩的中短周期稳健收益",

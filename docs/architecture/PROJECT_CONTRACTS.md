@@ -422,12 +422,11 @@
   - 历史命令总线、依赖容器、新闻服务、统一下载器空壳不得继续误导核心策略、规则、下载抽象入口；零正式消费者文件退役后，Docker 相关测试必须继续通过。
 
 - 当前正式保留
-  - `zcore/interfaces/i_indicator_calculator.py`
-    - 当前作为迁移 shim 保留；正式指标 canonical 为 `zcore.kernel.interfaces.indicator_calculator`
   - `zcore/interfaces/i_strategy_service.py`
 
 - 边界
-  - `zcore/interfaces` 正式保留策略接口与指标 shim；指标标准入口收口到 `zcore.kernel.interfaces`。
+  - `zcore/interfaces` 正式保留策略接口；指标标准入口收口到 `zcore.kernel.interfaces`。
+  - `zcore/interfaces/i_indicator_calculator.py` 迁移 shim 已退役删除；历史路径不得恢复，测试与消费者必须改读 `zcore.kernel.interfaces.indicator_calculator` 或 `share.interfaces.IIndicatorCalculator`。
 
 0.6 重 I/O 默认落盘纪律（2026-04-16，强约束）
 
@@ -1997,7 +1996,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 允许复用本地行情 date snapshot 派生特征（avg_amount_60d/return_20d/volatility_20d/close_latest）；
     - 禁止生成随机/假字段作为兜底；
     - 必须在 diagnostics 中显式标记 fundamental_data_mode（例如 daily_basic/comprehensive）。
-    - `strategies/moe/*` 旧训练残留已退出当前正式运行依赖；`strategies/stock_selector_moe.py` 当前仅保留历史命名兼容层，正式选股 canonical 入口为 `strategies/stock_selector.py`；历史路径只按背景理解，不得反向恢复为正式主链依赖，详细退役边界见本文件 RL 训练闭环与 `docs/architecture/MODEL_VERSION_REGISTRY.md`。
+    - `strategies/moe/*` 旧训练残留已退出当前正式运行依赖；`strategies/stock_selector_moe.py` 与 `strategies/stock_selector_moe_modules/` 历史命名兼容层已退役删除，正式选股 canonical 入口为 `strategies/stock_selector.py` 与 `strategies/stock_selector_modules/`；历史路径只按背景理解，不得反向恢复为正式主链依赖，详细退役边界见本文件 RL 训练闭环与 `docs/architecture/MODEL_VERSION_REGISTRY.md`。
   - `StockSelector` 的 explorer 传统选股 lane 当前契约：
     - 必须服务 `explorer=structural_repair_v1` 语义，默认候选池/最终池配额对齐 `200/20`；
     - 允许使用“基本面先筛 + 轻量技术加减分”作为最小正式实现；
