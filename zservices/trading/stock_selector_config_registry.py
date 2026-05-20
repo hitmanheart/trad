@@ -36,6 +36,9 @@ _STYLE_FIT_SHADOW_METADATA_KEYS = (
     "style_fit_shadow_status",
     "style_fit_shadow_refreshed_at",
 )
+_RUNTIME_SELECTOR_OVERRIDE_CONFIG_KEYS = (
+    "stable_selector_rerank_v4",
+)
 
 
 def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
@@ -79,9 +82,19 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         if not path.exists() or not path.is_file():
             return {}
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
+
+
+def _extract_runtime_selector_override_config(config: dict[str, Any] | None) -> dict[str, Any]:
+    cfg = dict(config or {})
+    out: dict[str, Any] = {}
+    for key in _RUNTIME_SELECTOR_OVERRIDE_CONFIG_KEYS:
+        value = cfg.get(key)
+        if isinstance(value, dict):
+            out[str(key)] = dict(value)
+    return out
 
 
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -113,7 +126,7 @@ def _runtime_relative_path(*, base_dir: str | Path, path: Path) -> str:
     runtime_root = base if base.name == "runtime_data" else (base / "runtime_data")
     try:
         return (Path("runtime_data") / path.relative_to(runtime_root)).as_posix()
-    except Exception:
+    except ValueError:
         return path.as_posix()
 
 
@@ -629,6 +642,7 @@ class StockSelectorConfigRegistry:
             "lgbm_ranker_enabled": True,
             "lgbm_ranker_model_paths": dict(adopted_paths),
         }
+        config.update(_extract_runtime_selector_override_config(current_config))
         selector_matrix_metadata = _build_selector_model_matrix_metadata(
             model_paths_by_trader=adopted_paths,
             feature_scope_by_trader=feature_scope_by_trader,

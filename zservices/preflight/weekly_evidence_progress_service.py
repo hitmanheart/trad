@@ -46,7 +46,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -56,7 +56,7 @@ def _parse_iso_date(s: str) -> date | None:
         if not v:
             return None
         return date.fromisoformat(v)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -107,7 +107,7 @@ def _iter_offline_eval_window_ends(*, hist_dir: Path) -> list[str]:
             if _parse_iso_date(we) is None:
                 continue
             out.append(we)
-    except Exception:
+    except (OSError, TypeError, ValueError):
         return out
     return out
 
@@ -134,7 +134,7 @@ def _iter_offline_eval_window_ends_with_mode(*, hist_dir: Path) -> list[tuple[st
             md = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
             em = str(md.get("evidence_mode") or "").strip() or "real_weekly"
             out.append((we, em))
-    except Exception:
+    except (OSError, TypeError, ValueError):
         return out
     return out
 
@@ -178,10 +178,7 @@ def generate_weekly_evidence_progress_report(
         if "backfill" in ms:
             return "backfill"
         if len(ms) == 1:
-            try:
-                return list(ms)[0]
-            except Exception:
-                return "unknown"
+            return list(ms)[0]
         if ms:
             return "mixed"
         return "unknown"

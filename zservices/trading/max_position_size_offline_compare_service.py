@@ -51,6 +51,18 @@ OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "max_position_size_offline_compare_off_eval_c
 logging.getLogger("trad_data.sources.local.local_loader").setLevel(logging.WARNING)
 
 
+def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+    return {
+        "result_usage_scope": "historical_attribution_only",
+        "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+        "usage_note": (
+            f"{compare_name} 默认只回答历史归因/反事实对照，不直接构成当前生产更优证据；"
+            "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
+        ),
+        "facts_only": True,
+    }
+
+
 def _off_eval_cache_dir() -> Path:
     override_root = str(os.getenv(OFF_EVAL_CACHE_ROOT_ENV, "") or "").strip()
     root = Path(override_root) if override_root else OFF_EVAL_CACHE_DIR
@@ -80,7 +92,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
 
 
@@ -184,7 +196,7 @@ def _parse_position_sizes(raw_values: list[Any] | tuple[Any, ...] | None) -> lis
             continue
         try:
             value = float(token)
-        except Exception as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"invalid_position_size:{token}") from exc
         if value <= 0.0:
             raise ValueError(f"invalid_position_size_non_positive:{token}")
@@ -222,11 +234,11 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
 def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     try:
         cash = float(snapshot.get("cash") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         cash = 0.0
     try:
         total_value = float(snapshot.get("current_portfolio_value") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         total_value = 0.0
     positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
     has_position = False
@@ -236,7 +248,7 @@ def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
                 qty = max(float(row.get("shares") or 0.0), float(row.get("shares_total") or 0.0))
             else:
                 qty = float(row or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             qty = 0.0
         if qty > 0.0:
             has_position = True
@@ -338,7 +350,7 @@ def _build_research_account_snapshots(
         from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
 
         seat_ledger_service = SeatLedgerService(paths=SeatLedgerPaths(base_dir=account_root))
-    except Exception:
+    except (ImportError, OSError, TypeError, ValueError, AttributeError):
         seat_ledger_service = None
 
     written = 0
@@ -396,7 +408,7 @@ def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | 
 
         cfg = AccountSnapshotService().try_build_account_config(as_of_date=str(day))
         return dict(cfg) if isinstance(cfg, dict) else {}
-    except Exception:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return {}
 
 
@@ -463,7 +475,7 @@ def _delta(a: Any, b: Any) -> float | None:
         if a is None or b is None:
             return None
         return float(b) - float(a)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -474,7 +486,7 @@ def _mean(values: list[Any]) -> float | None:
             if v is None:
                 continue
             nums.append(float(v))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     if not nums:
         return None
@@ -489,7 +501,7 @@ def _sorted_valid_metric_pairs(metric_map: dict[str, dict[str, Any]], metric_nam
             if raw is None:
                 continue
             vals.append((str(cap_label), float(raw)))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     vals.sort(key=lambda x: x[1], reverse=bool(reverse))
     return vals
@@ -506,7 +518,7 @@ def _is_effective_metric_sample(metrics: dict[str, Any]) -> bool:
             return False
     try:
         return float(metrics.get("trade_count") or 0.0) > 0.0
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return False
 
 
@@ -551,7 +563,7 @@ def _summarize_plan_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
         sym = str(row.get("symbol") or "").strip()
         try:
             target_position = float(row.get("target_position") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             target_position = 0.0
         if target_position > 0.0:
             positive_count += 1
@@ -651,7 +663,7 @@ def _load_or_build_offline_eval_report(
 def _normalize_plan_generation_workers(value: Any) -> int:
     try:
         return max(1, min(8, int(value)))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return 1
 
 
@@ -713,7 +725,7 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
         def _norm_f(x: Any) -> float:
             try:
                 return float(x)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 return float("nan")
 
         same = True
@@ -1021,6 +1033,7 @@ def _run_one(
             "本报告为 facts-only 离线对照：不触发下单、不改写生产配置。",
             "本工具固定 ExitPolicy=off、RebalanceScheduler=static_urgency_v1(enforce)，并固定 PositionSizing mode 为显式请求值，避免把别的变量混进仓位上限对照。",
         ],
+        "usage_contract": _compare_usage_contract(compare_name="max_position_size_offline_compare"),
     }
 
     OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
@@ -1378,6 +1391,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 "batch 汇总仅用于提速与可观测性；单窗口事实口径以 history JSON 为准。",
                 "若要断点续跑，建议同时使用 --resume，并保持相同参数（fingerprint 相同才会跳过）。",
             ],
+            "usage_contract": _compare_usage_contract(compare_name="max_position_size_offline_compare_batch"),
         }
         OUT_BATCH_HIST_DIR.mkdir(parents=True, exist_ok=True)
         out_hist = OUT_BATCH_HIST_DIR / f"{batch_started_at.replace(':', '').replace('-', '')}_{batch_id}_max_position_size_offline_compare_batch.json"

@@ -21,7 +21,7 @@ from typing import Any
 def _clip01(x: float) -> float:
     try:
         return float(max(0.0, min(1.0, float(x))))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return 0.0
 
 
@@ -30,7 +30,7 @@ def _try_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -265,7 +265,7 @@ def _static_urgency_from_signal(sig: dict[str, Any], *, desired_delta: float) ->
                 try:
                     base = float(sig.get(k) or 0.0)
                     break
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     base = None
         if base is None:
             base = 1.0
@@ -335,13 +335,13 @@ def _build_scheduled_output(
         s = str(sym)
         try:
             final_target = float(sig.get("target_position") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             final_target = 0.0
         final_target = float(max(0.0, final_target))
 
         try:
             current_pos = float(current_position_by_symbol.get(s, 0.0) or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             current_pos = 0.0
         current_pos = float(max(0.0, current_pos))
 

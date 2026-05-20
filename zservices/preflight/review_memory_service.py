@@ -61,7 +61,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 

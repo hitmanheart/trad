@@ -442,7 +442,7 @@ class CacheMonitor:
                 custom_metrics = collector()
                 if isinstance(custom_metrics, dict):
                     metrics[f"custom_{name}"] = custom_metrics
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"自定义收集器 {name} 执行失败: {e}")
 
         return metrics

@@ -15,7 +15,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-
 CALIB_LAST = Path("runtime_data") / "score_return_calibration_last.json"
 
 # --- 默认阈值（可回放、可解释；后续再用离线对照调参） ---
@@ -31,7 +30,7 @@ def _try_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -46,7 +45,7 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -107,7 +106,7 @@ def apply_exit_policy_to_signals(
             "ack_item_id": str(ack_item_id or "").strip() or None,
             "as_of_date": str(as_of_date),
             "horizon_days": int(horizon_days),
-            "calibration_path": str((Path(str(calibration_path)) if calibration_path else CALIB_LAST)).replace("\\", "/"),
+            "calibration_path": str(Path(str(calibration_path)) if calibration_path else CALIB_LAST).replace("\\", "/"),
             "calibration_status": "skipped",
             "calibration_reason": "disabled",
             "calibration_window_end": None,
@@ -155,7 +154,7 @@ def apply_exit_policy_to_signals(
         if isinstance(wes, list) and wes:
             try:
                 cal_window_start = str(sorted([str(x) for x in wes if str(x)])[0])
-            except Exception:
+            except (TypeError, ValueError):
                 cal_window_start = None
 
     effective = "shadow"

@@ -16,7 +16,7 @@ def _try_float(x: Any) -> float | None:
         if x is None:
             return None
         return float(x)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -75,7 +75,7 @@ def _build_hints(
 
     try:
         avg_cash_ratio = float(cash_utilization.get("avg_cash_ratio"))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         avg_cash_ratio = None
 
     if isinstance(avg_cash_ratio, float) and avg_cash_ratio >= 0.60:
@@ -83,12 +83,12 @@ def _build_hints(
 
     try:
         avg_sum_target = float(signals_window.get("avg_sum_target_position"))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         avg_sum_target = None
     try:
         days_total = int(signals_window.get("days_total") or 0)
         days_with_any = int(signals_window.get("days_with_any_signal") or 0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         days_total, days_with_any = 0, 0
 
     # 轻仓/空仓提示：用于解释“指标看起来很差但其实是计划本身就不打算投入”的情况。
@@ -181,17 +181,17 @@ def extract_execution_diagnostics(
                 qty = float(row.get("executed_quantity") or 0.0)
                 px = float(row.get("executed_price") or 0.0)
                 turnover += abs(qty * px)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             try:
                 fee_total += float(row.get("fees") or row.get("fee") or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             try:
                 slip = float(row.get("slippage") or 0.0)
                 qty = float(row.get("executed_quantity") or 0.0)
                 slippage_cost_abs += abs(slip) * abs(qty)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
 
             ts = row.get("execution_time") or row.get("timestamp") or row.get("ts")
@@ -216,7 +216,7 @@ def extract_execution_diagnostics(
                 continue
             try:
                 w = float(row.get("target_position") or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 w = 0.0
             if w > 0.0:
                 nonzero += 1
@@ -243,7 +243,7 @@ def extract_execution_diagnostics(
                 continue
             try:
                 w = float(row.get("target_position") or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 w = 0.0
             if w > 0.0:
                 last_day_nonzero += 1

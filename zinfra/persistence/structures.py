@@ -10,7 +10,6 @@ import pandas as pd
 # 统一异常：Share 层提供零依赖异常类型（避免同名重复定义漂移；不引入 zcore 依赖）
 from share.exceptions import InsufficientPositionError
 
-
 # 先此处直接导入会造成循环依赖:
 # from zcore.position_sizing.sizer_engines import AbstractPositionSizer
 # 调整为仅在类型检查时导入, 运行时不引入依赖, 避免循环导入
@@ -62,7 +61,7 @@ class MarketData:
         if isinstance(window.columns, pd.MultiIndex):
             try:
                 return window.xs(symbol, axis=1, level=0, drop_level=True)
-            except Exception:
+            except (KeyError, TypeError, ValueError):
                 return None
 
         if symbol in window.columns:
@@ -86,7 +85,7 @@ class MarketData:
             for symbol in self.assets:
                 try:
                     fields = row[symbol]
-                except Exception:
+                except (KeyError, TypeError, ValueError):
                     continue
                 if isinstance(fields, pd.Series):
                     snapshot[symbol] = {str(k): fields[k] for k in fields.index}

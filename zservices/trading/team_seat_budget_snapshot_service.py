@@ -49,7 +49,7 @@ def _read_json_dict(path: Path | None) -> dict[str, Any] | None:
     try:
         with path.open("r", encoding="utf-8") as f:
             raw = json.load(f)
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
     return dict(raw) if isinstance(raw, dict) else None
 
@@ -59,7 +59,7 @@ def _to_float(value: Any, default: float = 0.0) -> float:
         if value is None or value == "":
             return float(default)
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return float(default)
 
 
@@ -120,7 +120,7 @@ def _load_offline_eval_performance_evidence(
             try:
                 if metrics.get("total_return") is not None and eq_metrics.get("total_return") is not None:
                     row["delta_vs_equal_weight"] = round(float(metrics.get("total_return")) - float(eq_metrics.get("total_return")), 10)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             horizons_out[str(horizon)] = row
             available.append(int(horizon))
@@ -229,11 +229,11 @@ def build_team_seat_budget_snapshot(
         account_source = str(account_config.get("source") or "").strip() or None
         try:
             total_value = float(account_config.get("total_value")) if account_config.get("total_value") is not None else None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             total_value = None
         try:
             available_cash = float(account_config.get("available_cash")) if account_config.get("available_cash") is not None else None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             available_cash = None
 
     try:
@@ -241,15 +241,15 @@ def build_team_seat_budget_snapshot(
             max(0.0, float(getattr(cfg, "target_gross_exposure", 1.0) or 0.0)),
             max(0.0, float(getattr(cfg, "exposure_cap", 1.0) or 0.0)),
         )
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         total_gross_budget = 0.0
     try:
         max_orders = max(1, int(getattr(cfg, "max_orders_per_trader", 1) or 1))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         max_orders = 1
     try:
         max_position_size = max(0.0, float(getattr(cfg, "max_position_size", 0.0) or 0.0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         max_position_size = 0.0
 
     seat_count = max(1, len(seat_ids))

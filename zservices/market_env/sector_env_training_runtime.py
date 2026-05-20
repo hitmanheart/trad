@@ -107,7 +107,7 @@ def run_scheduled_sector_env_training_job(
     if history_path.exists():
         try:
             history = json.loads(history_path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             history = []
     history = [x for x in history if isinstance(x, dict)]
     history.append(

@@ -47,7 +47,7 @@ def _parse_day_prefix(name: str) -> date | None:
     try:
         d = str(name).split("_", 1)[0]
         return date.fromisoformat(d)
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -72,7 +72,7 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -81,7 +81,7 @@ def _try_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -157,7 +157,7 @@ def _is_policy_hold_carry_forward_without_score(
         return False
     try:
         original_target = float(signal.get("policy_original_target_position") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         original_target = 0.0
     return abs(float(original_target)) <= 1e-12
 
@@ -166,7 +166,7 @@ def _resolve_next_trading_day(*, cal: Any, day: str) -> str | None:
     """Return the next trading day after `day` (T+1)."""
     try:
         d0 = date.fromisoformat(str(day))
-    except Exception:
+    except ValueError:
         return None
     # Search a small forward window; trading calendar is local-file only.
     end = (d0 + timedelta(days=45)).isoformat()
@@ -190,7 +190,7 @@ def _add_trading_days(*, cal: Any, day: str, n: int) -> str | None:
         return str(day)
     try:
         d0 = date.fromisoformat(str(day))
-    except Exception:
+    except (TypeError, ValueError):
         return None
     # Avoid overshooting calendar coverage: try progressively larger windows until we have enough trading days.
     # Typical rules of thumb:
@@ -244,7 +244,7 @@ def _extract_price_row(df: pd.DataFrame, *, day: str) -> pd.Series | None:
             if isinstance(row, pd.DataFrame):
                 return row.iloc[-1]
             return row
-    except Exception:
+    except (KeyError, TypeError, ValueError, AttributeError):
         return None
 
     return None
@@ -273,7 +273,7 @@ def _ready_horizons_from_samples(*, samples_by_horizon: dict[str, int], min_tota
         try:
             horizon = int(k)
             n = int(v or 0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if n >= threshold:
             ready.append(int(horizon))
@@ -382,7 +382,7 @@ def generate_score_return_calibration_report(
     if inp.as_of_date:
         try:
             today = date.fromisoformat(str(inp.as_of_date))
-        except Exception:
+        except ValueError:
             today = datetime.now(tz=timezone.utc).date()
     else:
         today = datetime.now(tz=timezone.utc).date()
@@ -444,7 +444,7 @@ def generate_score_return_calibration_report(
             if not exit_day:
                 return False
             return str(exit_day) <= str(cutoff_day)
-        except Exception:
+        except (TypeError, ValueError):
             return False
 
     long_paper = [we for we in window_ends_all if _eligible_for_max_horizon(str(we))][:max_windows]
@@ -473,7 +473,7 @@ def generate_score_return_calibration_report(
         if len(modes) == 1:
             try:
                 return list(modes)[0]
-            except Exception:
+            except (IndexError, TypeError):
                 return "unknown"
         if modes:
             return "mixed"
@@ -599,7 +599,7 @@ def generate_score_return_calibration_report(
             "round_trip_cost_rate": float(2.0 * (commission + slippage)),
             "source": "ssot(config.backtest)",
         }
-    except Exception as exc:
+    except (RuntimeError, TypeError, ValueError, AttributeError) as exc:
         out["cost_assumptions"] = {"source": "unknown", "error": str(exc)}
 
     if data_manager is None:
@@ -704,7 +704,7 @@ def generate_score_return_calibration_report(
 
                     try:
                         df = data_manager.load_stock_data(sym, start_date=str(entry_day), end_date=str(exit_day))
-                    except Exception:
+                    except (RuntimeError, OSError, KeyError, TypeError, ValueError, AttributeError):
                         df = None
                     if df is None or getattr(df, "empty", True):
                         skipped["missing_price"] += 1
@@ -727,11 +727,11 @@ def generate_score_return_calibration_report(
     latest_we_paper = (window_ends_paper[0] if window_ends_paper else None)
     try:
         age_days = int((today - date.fromisoformat(str(latest_we_governed))).days) if latest_we_governed else None
-    except Exception:
+    except ValueError:
         age_days = None
     try:
         paper_age_days = int((today - date.fromisoformat(str(latest_we_paper))).days) if latest_we_paper else None
-    except Exception:
+    except ValueError:
         paper_age_days = None
 
     out["diagnostics"]["age_days"] = age_days
@@ -792,7 +792,7 @@ def generate_score_return_calibration_report(
                 overall = (blk.get("overall") if isinstance(blk, dict) else None) if blk else None
                 n_h = int((overall or {}).get("n_samples") or 0) if isinstance(overall, dict) else 0
                 samples_by_horizon[str(int(h))] = int(n_h)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
         return dict(results), int(total_samples), dict(samples_by_horizon)
 
@@ -895,7 +895,7 @@ def generate_score_return_calibration_report(
         out_p = out.get("paper") if isinstance(out.get("paper"), dict) else None
         if isinstance(out_p, dict) and isinstance(out_p.get("diagnostics"), dict):
             out_p["diagnostics"]["insufficient_buckets_count"] = _count_insufficient_buckets(results=dict(results_paper))
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         pass
 
     # Backward-compatible fields: status/reason/ready_for_governed_enforce reflect "production governed readiness".

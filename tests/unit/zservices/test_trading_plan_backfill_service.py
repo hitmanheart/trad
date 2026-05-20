@@ -58,6 +58,8 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(tmp_path, monke
     result = svc.backfill_missing_trader_plans(
         plan_root=str(plan_root),
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=None,
+        start_date=None,
         end_date="2026-01-08",
         horizon_trading_days=60,
         trader_types=["default", "stable", "trend"],
@@ -107,6 +109,8 @@ def test_backfill_missing_trader_plans_does_not_rewrite_existing_no_signals(tmp_
     result = svc.backfill_missing_trader_plans(
         plan_root=str(plan_root),
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=None,
+        start_date=None,
         end_date="2026-01-08",
         horizon_trading_days=1,
         trader_types=["stable"],

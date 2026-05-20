@@ -97,7 +97,7 @@ def write_alert_fact(
     # Timestamp token for file ordering (UTC).
     try:
         dt = datetime.fromisoformat(ts)
-    except Exception:
+    except (TypeError, ValueError):
         dt = datetime.now(tz=timezone.utc)
     ts_token = dt.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
@@ -128,7 +128,7 @@ def write_alert_fact(
             backup=False,
         )
         return out_path
-    except Exception:  # noqa: BLE001
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         logger.exception("alert_ssot_write_failed")
         return None
 
@@ -156,7 +156,7 @@ def purge_alerts_older_than(
             continue
         try:
             dt = datetime.fromisoformat(name).replace(tzinfo=timezone.utc)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if dt < cutoff.replace(hour=0, minute=0, second=0, microsecond=0):
             try:
@@ -164,7 +164,7 @@ def purge_alerts_older_than(
                     p.unlink(missing_ok=True)
                 child.rmdir()
                 deleted += 1
-            except Exception:
+            except (OSError, RuntimeError):
                 logger.debug("alert_ssot_purge_failed", exc_info=True)
                 continue
     return deleted

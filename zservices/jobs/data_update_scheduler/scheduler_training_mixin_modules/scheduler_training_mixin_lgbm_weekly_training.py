@@ -45,6 +45,34 @@ def _to_iso_date(yyyymmdd: str) -> str:
     return datetime.strptime(str(yyyymmdd), "%Y%m%d").date().isoformat()
 
 
+def _reconcile_trad_data_asset_index_best_effort() -> dict[str, Any]:
+    try:
+        from zservices.data.trad_data_asset_index_service import (
+            get_trad_data_asset_index_collection,
+            reconcile_trad_data_asset_index,
+        )
+
+        pm = get_path_manager()
+        client, collection = get_trad_data_asset_index_collection(server_selection_timeout_ms=1000)
+        try:
+            result = reconcile_trad_data_asset_index(
+                collection=collection,
+                unified_root=pm.get_trad_data_dir() / "unified",
+                include_raw=True,
+                include_derived=True,
+            )
+        finally:
+            client.close()
+        return dict(result)
+    except Exception as exc:  # pragma: no cover - best-effort
+        return {
+            "status": "skipped",
+            "error": f"{type(exc).__name__}:{exc}",
+            "source_of_truth": "trad_data_unified_files",
+            "formal_consumer_changed": False,
+        }
+
+
 def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id: str) -> bool:
     try:
         from zservices.data.stock_behavior_runtime import ensure_stock_behavior_range_ready
@@ -79,6 +107,7 @@ def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id:
             )
             logger.error("[%s] %s", trace_id, task.error_message)
             return False
+        task.metadata["trad_data_asset_index_reconcile"] = _reconcile_trad_data_asset_index_best_effort()
         logger.info(
             "[%s] stock_behavior_weekly_prepare 完成: %s~%s refreshed=%s missing=%s",
             trace_id,

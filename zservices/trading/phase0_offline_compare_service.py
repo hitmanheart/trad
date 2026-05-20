@@ -40,6 +40,18 @@ OUT_LAST = RUNTIME_DIR / "phase0_offline_compare_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "phase0_offline_compare_history"
 
 
+def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+    return {
+        "result_usage_scope": "historical_attribution_only",
+        "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+        "usage_note": (
+            f"{compare_name} 默认只回答历史归因/反事实对照，不直接构成当前生产更优证据；"
+            "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
+        ),
+        "facts_only": True,
+    }
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
@@ -58,7 +70,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
 
 
@@ -67,7 +79,7 @@ def _try_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -141,11 +153,11 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
 def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     try:
         cash = float(snapshot.get("cash") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         cash = 0.0
     try:
         total_value = float(snapshot.get("current_portfolio_value") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         total_value = 0.0
     positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
     has_position = False
@@ -155,7 +167,7 @@ def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
                 qty = max(float(row.get("shares") or 0.0), float(row.get("shares_total") or 0.0))
             else:
                 qty = float(row or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             qty = 0.0
         if qty > 0.0:
             has_position = True
@@ -212,7 +224,7 @@ def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | 
 
         cfg = AccountSnapshotService().try_build_account_config(as_of_date=str(day))
         return dict(cfg) if isinstance(cfg, dict) else {}
-    except Exception:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return {}
 
 
@@ -312,7 +324,7 @@ def _delta(a: Any, b: Any) -> float | None:
         if a is None or b is None:
             return None
         return float(b) - float(a)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -329,7 +341,7 @@ def _summarize_rebalance_scheduler_diag(rs: dict[str, Any] | None) -> dict[str, 
         try:
             d = float(row.get("desired_delta_position", row.get("desired_delta")) or 0.0)
             s = float(row.get("scheduled_delta_today") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         total_abs_desired += abs(d)
         total_abs_sched += abs(s)
@@ -464,7 +476,7 @@ def _assess_phase0_compare_quality(
         try:
             if float(metrics.get("trade_count") or 0.0) <= 0.0:
                 reasons.append(f"{side}_trade_count_zero")
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             reasons.append(f"{side}_trade_count_invalid")
 
     rb_on = effects.get("rebalance_scheduler_on") or effects.get("rebalance_scheduler") or {}
@@ -546,7 +558,7 @@ def _summarize_phase0_effects(*, plan_off_path: Path, plan_on_path: Path) -> dic
             try:
                 base = float(row.get("base_target_position") or 0.0)
                 fin = float(row.get("final_target_position") or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
             if fin + 1e-9 < base:
                 capped += 1
@@ -924,6 +936,7 @@ def generate_phase0_offline_compare_report(
             "本报告为 facts-only 离线对照：不触发下单、不改写生产配置。",
             "若 plan_missing_days_count > 0，说明计划文件缺口会被 carry-forward；指标解释需结合 coverage。",
         ],
+        "usage_contract": _compare_usage_contract(compare_name="phase0_offline_compare"),
     }
 
     # Write SSOT (last + history) for audit.

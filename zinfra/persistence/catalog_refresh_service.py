@@ -61,7 +61,7 @@ class CatalogRefreshService:
             thread = threading.Thread(target=self._refresh_loop)
             thread.daemon = True
             thread.start()
-        except Exception as e:
+        except RuntimeError as e:
             self._is_running = False
             raise e
 

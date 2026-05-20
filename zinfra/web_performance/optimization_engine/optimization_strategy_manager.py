@@ -10,7 +10,6 @@ from enum import Enum
 from typing import Any
 
 from zinfra.logging import get_logger
-
 from zinfra.web_performance.contracts.optimization_types import OptimizationResult, OptimizationType
 
 
@@ -154,7 +153,7 @@ class UIRenderingOptimizationStrategy(OptimizationStrategy):
                 metrics={"ui_render_time_before": metrics.ui_render_time},
             )
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             execution_time = time.time() - start_time
             return OptimizationResult(
                 optimization_name=self.config.name,
@@ -248,7 +247,7 @@ class DataLoadingOptimizationStrategy(OptimizationStrategy):
                 },
             )
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             execution_time = time.time() - start_time
             return OptimizationResult(
                 optimization_name=self.config.name,
@@ -332,7 +331,7 @@ class MemoryOptimizationStrategy(OptimizationStrategy):
                 metrics={"memory_usage_before": metrics.memory_usage},
             )
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             execution_time = time.time() - start_time
             return OptimizationResult(
                 optimization_name=self.config.name,
@@ -428,7 +427,7 @@ class ContainerOptimizationStrategy(OptimizationStrategy):
                 },
             )
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             execution_time = time.time() - start_time
             return OptimizationResult(
                 optimization_name=self.config.name,
@@ -603,7 +602,7 @@ class OptimizationStrategyManager:
         for config in default_configs:
             try:
                 self.register_strategy(config)
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"注册默认策略失败 {config.name}: {e}")
 
     def initialize_default_strategies(self) -> None:

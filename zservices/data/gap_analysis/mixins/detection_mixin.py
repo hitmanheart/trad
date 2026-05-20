@@ -69,7 +69,7 @@ class GapAnalysisDetectionMixin:
             try:
                 symbol_gaps = self._detect_symbol_gaps(symbol, data_type, start_date, end_date, trace_id)
                 gaps.extend(symbol_gaps)
-            except Exception as e:
+            except (GapAnalysisException, RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"检测标的{symbol}缺口失败: {e}", extra={"trace_id": trace_id})
 
         # ===== 临时调试日志 START =====
@@ -143,7 +143,7 @@ class GapAnalysisDetectionMixin:
                             "detection_method": "file_based"
                         }
                     ))
-        except Exception as e:
+        except (GapAnalysisException, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"检测标的{symbol}缺口时出错: {e}", extra={"trace_id": trace_id})
         return gaps
 
@@ -247,7 +247,7 @@ class GapAnalysisDetectionMixin:
                 return list(out)
 
             return None
-        except Exception as e:
+        except (RuntimeError, KeyError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"SSOT 获取已有日期失败: {e}")
             return None
 
@@ -335,7 +335,7 @@ class GapAnalysisDetectionMixin:
 
             return tuple(dates)  # 返回tuple以支持LRU缓存
 
-        except Exception:
+        except (TypeError, ValueError):
             # 解析失败，返回空元组
             return tuple()
 
@@ -421,7 +421,7 @@ class GapAnalysisDetectionMixin:
             # 未匹配到
             return None
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.debug(f"从路径提取标的失败 {file_path}: {e}")
             return None
 

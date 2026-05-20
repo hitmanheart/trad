@@ -10,8 +10,10 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from config.path_manager import get_path_manager, reset_path_manager
+import zservices.data.stock_behavior_runtime as stock_behavior_runtime
 from zservices.data.stock_behavior_runtime import (
     _list_snapshot_days_in_range,
     backfill_stock_behavior_range,
@@ -20,6 +22,20 @@ from zservices.data.stock_behavior_runtime import (
     load_stock_behavior_daily_frame,
 )
 from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+
+
+@pytest.fixture(autouse=True)
+def _stub_stock_behavior_asset_index_refresh(monkeypatch):
+    def _fake_refresh(*, daily_path: Path, manifest_path: Path) -> dict:
+        return {
+            "status": "ok",
+            "upserted_count": 2,
+            "indexed_files": 2,
+            "collection": "trad_data_asset_index",
+            "formal_consumer_changed": False,
+        }
+
+    monkeypatch.setattr(stock_behavior_runtime, "_refresh_stock_behavior_asset_index_best_effort", _fake_refresh)
 
 
 def _write_snapshot(root: Path, ymd: str, prices: list[float]) -> None:
@@ -65,6 +81,7 @@ def test_stock_behavior_runtime_writes_daily_manifest_and_pointer(tmp_path, monk
     )
     assert out.get("status") == "ready"
     assert out.get("success") is True
+    assert out.get("trad_data_asset_index_refresh", {}).get("upserted_count") == 2
 
     pointer = json.loads((pm.get_runtime_dir() / "stock_behavior_last.json").read_text(encoding="utf-8"))
     assert pointer["trade_date"] == "20260311"

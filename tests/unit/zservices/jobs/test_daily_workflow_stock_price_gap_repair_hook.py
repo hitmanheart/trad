@@ -11,6 +11,20 @@ from dataclasses import dataclass
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _stub_post_stock_price_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
+        lambda **kwargs: {"status": "ready", "success": True},
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin.DataUpdateSchedulerHandlersMixin._refresh_trad_data_asset_index_after_stock_price_update",
+        lambda self, task, today: task.metadata.update(
+            {"trad_data_asset_index_refresh": {"status": "ok", "upserted_count": 0}}
+        ),
+    )
+
+
 @dataclass
 class _DummyStatus:
     value: str

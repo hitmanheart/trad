@@ -8,6 +8,9 @@
 
 - `fix-celue-1` 当前负责总入口与总顺序。
 - `fix-jiaqiang-1` 只管 downstream 主线，不再把其它盈利模块混进同一轮正式改动。
+- 当前若准备真正开工，必须先回看：
+  - `fix-celue-1` 的 `0.3 / 0.6 / 0.6.1`
+  - 先确认总入口是否真的允许当前 lane 进入实施
 - 本文档承接另外 5 条会影响盈利、但不应与 downstream 主线同轮混改的能力线：
   1. `LGBM / selector` 正式主线
   2. `Team Gate / trader 权重仲裁`
@@ -33,6 +36,37 @@
   - 本文档负责其他盈利能力线；
   - 同一轮正式改动，不应同时跨这两份方案一起推进。
   - 本文档任一 lane 阶段完成后，必须回写 `fix-celue-1`，由总入口重新确认下一步，而不是在本文内继续扩成新总顺序。
+
+### 0.1 当前阶段读法
+
+- 本文档当前默认读法不是“现在就要开工这些 lane 的正式实现”。
+- 当前更准确的定位是：
+  - **为 `fix-celue-1` 后续阶段预先收口 lane 入口**
+  - **补充只读证据、状态和实施边界**
+  - **避免后面真正进入对应阶段时再临时发散**
+
+固定要求：
+
+1. 若 `fix-celue-1` 仍停留在“先修上游 / 再修排序 / 再做 downstream”阶段，
+   - 则本文大多数 lane 只允许停留在：
+     - 方案收口
+     - 只读对照
+     - 状态维护
+2. 只有当 `fix-celue-1` 明确进入对应阶段，
+   - 本文对应 lane 才能从“方案收口”升级到“实施入口”
+3. 新人或新 AI 若只看本文，
+   - 必须先回看 `fix-celue-1` 的 `0.3 / 0.6.1`
+   - 再决定本文哪一条 lane 是否真的能开工
+
+### 0.2 开工前最小检查
+
+新人或新 AI 若只打开本文，开工前最少先确认 3 件事：
+
+1. 当前 lane 是否已经在 `fix-celue-1 0.6.1` 登记
+2. 本轮是否会与 `fix-jiaqiang-1` 的 downstream 正式改动混轮
+3. 当前 lane 是“方案收口/只读对照”还是“正式实施入口”
+
+若以上任一项答案不清楚，先回到 `fix-celue-1`，不要直接在本文内扩成新主线。
 
 ## 1. 目标
 
@@ -157,6 +191,9 @@
   - README 已明确正式训练主线只有一套：
     - `reward_mode=log_return_net_fee`
     - 正式 runtime 以 `zservices/training/rl_training_runtime.py` 为准
+  - `reward_candidate` 训练车道真实存在，但 `2026-05-12` 已跑版本仍很浅：
+    - 4 个 trader 真实变化主要还是 `risk_pressure_reward_scale: 0.30 -> 0.00`
+    - 还不是“分 trader 多周期收益 reward 已正式开跑”
   - 当前不应该因为 downstream 主线在修，就同时去重做 RL 默认训练主脑。
 - 当前不该做的事：
   - 不把 reward candidate 直接替换正式 baseline；
@@ -165,9 +202,197 @@
 - 推荐推进方式：
   1. 只有当 selector / downstream 主线阶段性稳定后，才值得重开 RL 主脑收益修复；
   2. 优先修“怎么学”，例如 `algo_overrides` 白名单内的学习参数，而不是偷换业务语义；
-  3. 正式切换前，必须回到 `offline_eval + promotion_evidence + training runtime` 统一证据链。
+  3. reward candidate 先按 `fix-celue-1` 的 `18.4A / 18.4B / 18.4C` 开第一轮 regression，不直接改正式 baseline；
+  4. 正式切换前，必须回到 `offline_eval + promotion_evidence + training runtime` 统一证据链。
 - 当前状态：
-  - `未实施`
+  - `进行中`
+
+#### 4.3.1 第一轮 reward regression：`opportunistic`
+
+- 目标：
+  - 验证偏 `10d > 5d > 20d` 的多周期收益表达，是否比当前单步主线更贴近机会型 trader 的真实强票节奏。
+- 为什么先做它：
+  - 本地 oracle 研究显示，`opportunistic` 是 4 个 trader 里唯一应显著偏短节奏的角色；
+  - 当前真实持仓又明显过短，说明“上游票质量 + RL 续航表达 + 下游压缩”之间至少有一处失真，最值得先验证。
+- 候选改动边界：
+  - `base_reward` 继续保持 `log_return_net_fee`；
+  - 只在 reward candidate 内增加或增强：
+    - `multi_horizon_return`，权重偏 `10d > 5d > 20d`
+    - `retrace_penalty`，显著强于当前浅层版本
+    - `extension_gate`，只在高置信续航时允许少一点过早兑现
+  - 不写固定持有天数奖励；
+  - 不在这一轮同时改 selector、downstream、正式 observation 主线。
+- 重点观察指标：
+  - `profitability_mean`
+  - `profitability_after_fee_estimate.net5`
+  - `buy_rate / sell_rate / executed_total`
+  - 持仓行为是否仍停留在异常短切，还是更接近“抓爆发后自然兑现”
+  - `20d / 60d` 真钱证据是否相对当前主线出现明显劣化
+- 停止条件：
+  - 收益没改善，但回撤、费用或无效动作明显变差；
+  - 行为只是变成更频繁乱切，而不是更好兑现强票；
+  - 明显把真正强龙头过早砍掉。
+
+#### 4.3.2 第二轮 reward regression：`explorer`
+
+- 目标：
+  - 验证偏 `20d > 10d > 5d` 的多周期收益表达，是否能更好保留修复确认后的中期续航。
+- 为什么第二个做它：
+  - 本地 oracle 研究显示，`explorer` 的强票更像修复后继续走，而不是短打试错；
+  - 它比 `stable / trend` 更容易在 reward 层单独识别“修复确认后给时间”的增益，因此适合作为第二个 trader。
+- 候选改动边界：
+  - `base_reward` 继续保持 `log_return_net_fee`；
+  - 只在 reward candidate 内增加或增强：
+    - `multi_horizon_return`，权重偏 `20d > 10d > 5d`
+    - 中等强度 `retrace_penalty`
+    - 更强调修复确认后的 `extension_gate`
+  - 不奖励乱试错；
+  - 不在这一轮同步改 observation 字段集合或 downstream。
+- 重点观察指标：
+  - 中期收益保留是否改善；
+  - `profitability_after_fee_estimate.net5`
+  - 动作是否从“试一下就切”变成“修复后持有更自然”
+  - `20d / 60d` 真钱证据是否保持不差于当前主线
+- 停止条件：
+  - 收益没有增益；
+  - 只是延长错误持仓，没有带来修复后续航收益；
+  - 风险和回撤明显上升。
+
+#### 4.3.3 `stable / trend` 暂缓原则
+
+- 当前不建议先开 `stable / trend` 的 reward regression。
+- 原因不是它们不重要，而是：
+  - 本地 oracle 研究已经明确支持它们也需要分 trader 的多周期 reward，而不是沿用统一表达；
+  - 本地 oracle 结果更像“利润保留与回吐控制”问题；
+  - 这两类更容易和 upstream 票质量、downstream 止盈节奏互相缠绕；
+  - 在 `opportunistic / explorer` 没先压出更清楚的 reward regression 证据前，过早并行只会降低归因质量。
+- 重新进入条件：
+  - 前两轮 reward regression 至少有一轮给出清晰正反结论；
+  - selector / downstream 当前轮次没有继续大改；
+  - 能明确区分“持有表达问题”与“候选票本身不够强”。
+
+补充当前最新读法（北京时间 2026-05-20）：
+
+- `stable` 的这条“暂缓”现在要更精确地理解：
+  - **不是说 `stable` 的 RL / reward 不重要**；
+  - 而是说 **在 `stable selector v4` 刚确认可进生产时，不应和 selector promote 同轮混改**。
+- 当前本地数据已进一步支持：
+  - `stable` 真实更强的票，不是最低波动防守票；
+  - 而是 **中等波动、趋势转强、利润保留更好** 的稳健续航票。
+- 因此 `stable` 的 reward lane 后续要跟进，但顺序应是：
+  1. 先让 `stable selector v4` 作为上游正式口径落地；
+  2. 再单独进入 `stable` 第三轮 reward regression；
+  3. 不与本轮 selector promote 混成一次改动。
+
+#### 4.3.4 第三轮 reward regression：`stable`
+
+- 目标：
+  - 验证偏 `20d > 10d > 5d` 的利润保留型表达，是否能减少对稳健续航票的过早止盈。
+- 为什么放第三轮：
+  - 本地数据已显示 `stable` 的强票核心不是短爆发，而是 `retention_20d / retention_60d` 更好、`mae_20d / retrace_20d` 更低；
+  - `stable selector v4` 已于 `2026-05-20` 作为正式 runtime override promote 进 selector current，当前 reward regression 不再和 selector promote 混轮；
+  - 下一步只允许在新 selector current 稳定口径上单独验证 reward，避免把“上游已修正”和“持有表达变化”混成一个结论。
+- 候选改动边界：
+  - `base_reward` 继续保持 `log_return_net_fee`；
+  - 只在 reward candidate 内增加或增强：
+    - `multi_horizon_return`，权重偏 `20d > 10d > 5d`
+    - 中高强度 `retrace_penalty`
+    - 面向“利润保留质量持续良好”放行的 `extension_gate`
+  - 不做短打化 reward；
+  - 不把未来路径字段直接硬塞进实时 selector 主链。
+- 选股风格对齐后的 reward 设计补充：
+  - 当前 `stable` 已不是“越低波动越好”的防守票读法；
+  - 更接近的正式业务目标应是：
+    - 先选到“利润留得住、回撤更浅、续航更自然”的强票；
+    - 再让 RL 少做“刚有浮盈就提前兑现”的动作；
+  - 因此 reward regression 的核心不是奖励更久持有本身，而是奖励：
+    - 中期利润保留；
+    - 较低的中途利润回吐；
+    - 在续航未破坏时不过早卖出；
+  - 同时明确不奖励：
+    - 单纯拖久弱票；
+    - 只靠高波动制造账面波动的伪稳健票；
+    - 与 `stable selector v4` 已确认风格相反的短爆发快兑现行为。
+- 建议纳入 candidate reward 的最小组件：
+  - `multi_horizon_return`
+    - 推荐初始权重：`5d=0.15 / 10d=0.35 / 20d=0.50`
+    - 目的：把主奖励重心放在“利润最终有没有留下来”，不是只看短期浮盈。
+  - `retrace_penalty`
+    - 优先惩罚 `mfe` 之后的大幅回吐，而不是惩罚正常震荡；
+    - 目标是让模型少接受“拿到浮盈又吐回去”的路径。
+  - `extension_gate`
+    - 只在“利润保留质量仍好、趋势未明显破坏、回吐风险未显著上升”时放行少一点过早卖出；
+    - 不允许写成统一最短持有天数。
+  - `risk_guard`
+    - 保留当前正式风险底线；
+    - `stable` reward lane 不负责替代 risk / downstream / final target 的职责。
+- 数据支持与只读证据来源：
+  - 本地 `oracle-first` 跨 2024/2025/2026 的全量研究已支持：
+    - `stable` top 股票更像“利润保留型强票”；
+    - 相比中位样本，`retention_20d / retention_60d` 更强；
+    - `mae_20d / retrace_20d` 更低；
+    - 最优持有读法更接近 `20d > 10d > 5d`，不是短打。
+  - 本轮 `stable selector v4` 正式 promote 后，也进一步支持：
+    - selector 上游正在向“利润保留型强票”收敛；
+    - reward lane 应顺着这个风格继续放大，而不是改成另一种交易哲学。
+- 实施前前置条件：
+  1. `stable selector v4` 以正式 current 单独稳定一段；
+  2. 不与 `stable` downstream 放权、小步 execution 调整、其他 trader reward 改动混轮；
+  3. replay / compare 口径固定使用新的 `stable` selector current，避免把旧上游噪音带回 reward 归因。
+- 最小验证设计：
+  - 验证对象：
+    - `stable` 单 trader reward candidate
+  - 对照基线：
+    - 当前正式 `reward_mode=log_return_net_fee`
+  - 重点看：
+    - `profitability_mean`
+    - `profitability_after_fee_estimate.net5`
+    - `20d / 60d` 真钱层是否改善
+    - 卖出分布是否减少“刚有小浮盈就走”
+    - 弱票持有拖长是否显著增多
+  - 通过读法：
+    - 允许轻度压缩短期兑现；
+    - 但必须换来更好的中期利润保留，且不能明显放大无效持有。
+- 本轮先不实施的明确边界：
+  - 不改正式 reward baseline；
+  - 不改 `stable` selector current；
+  - 不改 downstream / Team Gate / final target；
+  - 不写统一最短持有天数规则；
+  - 不把这轮方案外溢成 `trend / explorer / opportunistic` 的通用模板。
+- 重点观察指标：
+  - `profitability_after_fee_estimate.net5`
+  - 中期收益保留是否改善
+  - 动作是否从“拿到小利润就走”变成“对稳健强票更自然续航”
+  - `20d / 60d` 真钱证据是否优于统一单步主线
+- 停止条件：
+  - 收益没有改善；
+  - 只是把弱票拖久了；
+  - 回撤明显加深且没有对应收益补偿。
+
+#### 4.3.5 第四轮 reward regression：`trend`
+
+- 目标：
+  - 验证偏 `20d ~= 10d > 5d` 的趋势保留表达，是否能更好区分“真趋势延续”与“假突破回吐”。
+- 为什么放第四轮：
+  - 本地 oracle 研究支持 `trend` 也需要分 trader 的多周期 reward；
+  - 但 `trend` 当前同时受上游漏送池、排序偏差、假突破过滤不足影响，reward 层单独推进的归因难度最高。
+- 候选改动边界：
+  - `base_reward` 继续保持 `log_return_net_fee`；
+  - 只在 reward candidate 内增加或增强：
+    - `multi_horizon_return`，权重偏 `20d ~= 10d > 5d`
+    - 高强度 `retrace_penalty`
+    - 面向“趋势未破坏、回吐风险未显著上升”放行的 `extension_gate`
+  - 不把 `trend` 误做成 `opportunistic` 式快兑现；
+  - 不在这一轮同时补 selector 和 downstream 正式规则。
+- 重点观察指标：
+  - `profitability_after_fee_estimate.net5`
+  - 趋势票终点收益保留是否改善
+  - 冲高回落后的无效持有是否下降
+  - `20d / 60d` 真钱证据是否至少不差于当前主线
+- 停止条件：
+  - 没有带来更好的趋势保留；
+  - 只是延长了假突破后的错误持仓；
+  - 风险和回撤升幅明显大于收益增量。
 
 ### 4.4 Lane D: `RL observation / 市场事实输入质量`
 
@@ -260,7 +485,11 @@
 |---|---|---|---|
 | `LGBM / selector` 正式主线收益归因与修复 | 进行中 | 当前有正式 quality reference，可继续沿正式 registry 主线推进 | README / `promotion_evidence_last` |
 | `Team Gate / trader 权重` 长窗 compare 后再决定是否放权 | 未实施 | 影响盈利，但不应与 downstream 主线同轮混改 | README / Team Gate tests |
-| `RL reward / algo_overrides` 正式主脑修复 | 未实施 | 当前不宜与 downstream 主线并行正式推进 | README / RL tests |
+| `RL reward / algo_overrides` 正式主脑修复 | 进行中 | 当前先不动正式 baseline，且仍停留在方案收口与进入条件明确阶段 | README / RL tests / `fix-celue-1` `18.4A~18.4C` |
+| `opportunistic` 多周期 reward regression（第一轮） | 未实施 | 已明确为未来第一轮 reward regression 入口，但当前尚未满足正式开工条件 | 本地 oracle 研究 / `runtime_data/tmp/rl_reward_regression_last.json` |
+| `explorer` 多周期 reward regression（第二轮） | 未实施 | 当前先让 `fix-celue-1` 已 formal 的 `v5+50` 上游口径单独稳定；待第一轮结论更清楚后，再验证修复后续航表达。该项已同步登记到 `fix-celue-1 0.6.1 / 0.6.1A`，后续状态变化必须双向回写 | 本地 oracle 研究 / `fix-celue-1` `18.4A` / `fix-celue-1 0.6.1A` |
+| `stable` 多周期 reward regression（第三轮） | 未实施 | 已有本地数据依据，且 `stable selector v4` 已进一步支持“利润保留型稳健续航票”读法；当前不与 selector promote 同轮混改，待 `stable v4` 正式口径稳定后，作为下一条独立能力线进入 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` / `fix-celue-1 0.6` |
+| `trend` 多周期 reward regression（第四轮） | 未实施 | 已有本地数据依据，但当前与上游漏票、假突破过滤缠绕最深 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` |
 | `RL observation / raw env facts` 输入质量修复 | 进行中 | 当前正式 schema 已明确，应先做质量与收益归因 | README / observation tests |
 | `Score->Return calibration` 样本增厚与 readiness 复核 | 进行中 | 当前仍 `insufficient_calibration_data`，先累证据 | `score_return_calibration_last.json` |
 | `PositionSizing posterior` 保持 diagnostics-only，不静默接管正式仓位 | 进行中 | 当前 governed 仍只认 `official_like` | `position_sizing_posterior_last.json` |
@@ -292,9 +521,19 @@
 ## 10. 下一步建议
 
 - 近期真正值得继续做的，仍是：
-  - 让 `fix-jiaqiang-1` 先按单变量方式推进 downstream 主线；
-  - 同时把本方案作为“下一阶段盈利增强”的分 lane 入口保留下来。
+  - 让 `fix-celue-1` 继续维持总顺序，不要跳过上游 / 排序主线；
+  - 让 `fix-jiaqiang-1` 只作为 downstream 第三阶段实施入口；
+  - 让本文继续作为“后续阶段 lane 入口 + 状态维护 + 实施前收口”保留下来。
 - 若下一轮要从本方案里选一条开工，推荐顺序是：
   1. `selector` 真钱层收益归因；
   2. `observation` 输入质量与收益归因；
   3. `RL reward / algo_overrides` 候选修复。
+- 若下一轮明确进入 `Lane C`，推荐顺序固定为：
+  1. `opportunistic` 第一轮 reward regression；
+  2. `explorer` 第二轮 reward regression；
+  3. `stable` 第三轮 reward regression；
+  4. `trend` 第四轮 reward regression；
+  5. 不并行推进 4 个 trader，保持单轮单主因归因。
+- 当前固定禁止误读：
+  - 不把上面这条 `Lane C` 顺序误读成“现在立刻先做 opportunistic 多周期 reward”
+  - 不把本文任一 lane 误读成高于 `fix-celue-1` 总顺序

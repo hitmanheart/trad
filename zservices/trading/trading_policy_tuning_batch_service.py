@@ -25,7 +25,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_policy_tuning_batch_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_policy_tuning_batch_history"
@@ -47,7 +46,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
 
 
@@ -56,7 +55,7 @@ def _try_float(x: Any) -> float | None:
         if x is None:
             return None
         return float(x)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -319,18 +318,18 @@ def generate_trading_policy_tuning_batch_report(
             dd = None
             dc = None
             if best_m and base_m:
-                br = _try_float(((best_m.get("metrics_basic") or {}).get("total_return")))
-                ar = _try_float(((base_m.get("metrics_basic") or {}).get("total_return")))
+                br = _try_float((best_m.get("metrics_basic") or {}).get("total_return"))
+                ar = _try_float((base_m.get("metrics_basic") or {}).get("total_return"))
                 if br is not None and ar is not None:
                     dr = float(br - ar)
 
-                bd = _try_float(((best_m.get("metrics_basic") or {}).get("max_drawdown")))
-                ad = _try_float(((base_m.get("metrics_basic") or {}).get("max_drawdown")))
+                bd = _try_float((best_m.get("metrics_basic") or {}).get("max_drawdown"))
+                ad = _try_float((base_m.get("metrics_basic") or {}).get("max_drawdown"))
                 if bd is not None and ad is not None:
                     dd = float(bd - ad)
 
-                bc = _try_float(((best_m.get("cash_utilization") or {}).get("avg_cash_ratio")))
-                ac = _try_float(((base_m.get("cash_utilization") or {}).get("avg_cash_ratio")))
+                bc = _try_float((best_m.get("cash_utilization") or {}).get("avg_cash_ratio"))
+                ac = _try_float((base_m.get("cash_utilization") or {}).get("avg_cash_ratio"))
                 if bc is not None and ac is not None:
                     dc = float(bc - ac)
 
@@ -383,7 +382,7 @@ def generate_trading_policy_tuning_batch_report(
                 d_cash.append(float(dc))
 
             print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=run", f"delta_return={dr}")
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             items.append({"window_end": we, "status": "error", "error": repr(exc)})
             print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=error", f"error={repr(exc)}")
             if not bool(args.continue_on_error):

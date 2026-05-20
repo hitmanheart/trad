@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-import json
+import json  # noqa: F401
 import math
 import pickle
 import uuid
@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame
+from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame  # noqa: F401
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4,
@@ -170,7 +170,7 @@ def _resolve_scaler_source(model_version_id: str) -> str:
     try:
         with model_path.open("rb") as fh:
             state = pickle.load(fh)
-    except Exception as exc:
+    except (OSError, pickle.PickleError, TypeError, ValueError, AttributeError) as exc:
         return f"load_failed:{model_path.as_posix()}:{exc}"
     scaler = state.get("scaler") if isinstance(state, dict) else None
     if scaler is None:
@@ -2455,7 +2455,7 @@ def generate_market_env_validation_report(
             )
             by_index_symbol[str(symbol)] = symbol_report
             frames_by_symbol[str(symbol)] = merged_frame
-        except Exception as exc:
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
             by_index_symbol[str(symbol)] = {"status": "failed", "reason": str(exc)}
             errors.append({"index_symbol": str(symbol), "reason": str(exc)})
 
@@ -2816,11 +2816,7 @@ __all__ = [
     "build_market_env_shadow_training_manifest_payload",
     "build_low_volatility_shadow_candidate_research_payload",
     "generate_market_env_validation_report",
-    "write_market_env_boundary_candidate_pointer_artifact",
     "write_rl_observation_probability_candidate_export_artifact",
     "write_market_env_shadow_training_manifest_artifact",
     "write_low_volatility_shadow_candidate_research_artifact",
 ]
-
-
-

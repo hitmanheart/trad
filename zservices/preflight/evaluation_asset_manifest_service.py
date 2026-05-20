@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 SCHEMA_VERSION = "evaluation_asset_manifest_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
@@ -391,7 +390,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 

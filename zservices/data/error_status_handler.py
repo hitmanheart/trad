@@ -22,6 +22,15 @@ from zcore.error_response import ErrorCategory, ErrorSeverity
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
+_ERROR_STATUS_RECOVERABLE_ERRORS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    KeyError,
+)
+
 
 @dataclass
 class ErrorStatistics:
@@ -112,7 +121,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
                 "analysis_timestamp": datetime.now().isoformat(),
                 "trace_id": trace_id,
             }
-        except Exception as e:
+        except _ERROR_STATUS_RECOVERABLE_ERRORS as e:
             self.logger.error(f"ERROR 状态分析失败: {e}")
             audit_logger.log(
                 stage="error_status_analysis",
@@ -148,7 +157,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
                 "has_critical_errors": statistics.critical_count > 0,
                 "summary_timestamp": datetime.now().isoformat(),
             }
-        except Exception as e:
+        except _ERROR_STATUS_RECOVERABLE_ERRORS as e:
             self.logger.error(f"获取错误摘要失败: {e}")
             return {"status": "failed", "error": str(e)}
 
@@ -179,7 +188,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
                     file_status = int(self.metadata_manager.get_file_count(data_type))
                 else:
                     raise FileNotFoundError(str(meta_path))
-            except Exception as e:
+            except (FileNotFoundError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(
                     f"[{trace_id}] SSOT 读取 file_count 失败: data_type={data_type.value}, error={e}"
                 )
@@ -199,7 +208,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
                     "suggestion": "重新下载数据",
                     "timestamp": datetime.now().isoformat(),
                 })
-        except Exception as e:
+        except _ERROR_STATUS_RECOVERABLE_ERRORS as e:
             self.logger.error(f"收集 {data_type.value} 类型错误信息失败: {e}")
             errors.append({
                 "symbol": "N/A",

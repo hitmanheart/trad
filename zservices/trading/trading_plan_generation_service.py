@@ -198,7 +198,7 @@ def _coerce_bool(value: Any, default: bool) -> bool:
 def _coerce_int(value: Any, default: int, *, min_value: int | None = None) -> int:
     try:
         out = int(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         out = int(default)
     if min_value is not None:
         out = max(int(min_value), out)
@@ -208,7 +208,7 @@ def _coerce_int(value: Any, default: int, *, min_value: int | None = None) -> in
 def _coerce_float(value: Any, default: float, *, min_value: float | None = None) -> float:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         out = float(default)
     if min_value is not None:
         out = max(float(min_value), out)
@@ -314,7 +314,7 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
         )
         try:
             me_clip = float(raw_me_clip)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             me_clip = float(getattr(cfg, "market_env_weight_policy_clip", 0.25))
         me_clip = float(max(0.0, min(1.0, me_clip)))
 
@@ -525,7 +525,7 @@ def _date_minus_days(date_str: str, *, days: int) -> str:
     try:
         dt = datetime.strptime(str(date_str), "%Y-%m-%d")
         return (dt - timedelta(days=int(days))).strftime("%Y-%m-%d")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return str(date_str)
 
 
@@ -541,7 +541,7 @@ def _normalize_iso_ymd(date_str: str) -> str | None:
         return f"{y[:4]}-{y[4:6]}-{y[6:8]}"
     try:
         return pd.to_datetime(s, errors="coerce").date().isoformat()
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -617,7 +617,7 @@ def _try_read_json_dict(path: str) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -711,7 +711,7 @@ def _redistribute_target_positions(
             continue
         try:
             ww = float(w or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             ww = 0.0
         if ww > 0.0:
             weights[s] = float(ww)
@@ -847,7 +847,7 @@ def _build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[st
     for _sym, sig in sigs.items():
         try:
             tp = float((sig or {}).get("target_position") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             tp = 0.0
         if tp < 0.0:
             neg_count += 1
@@ -871,7 +871,7 @@ def _build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
     orders = p.get("orders") or []
     try:
         order_count = int(len(orders)) if isinstance(orders, list) else 0
-    except Exception:
+    except TypeError:
         order_count = 0
     status = str(p.get("status") or "")
     return {
@@ -949,7 +949,7 @@ def _build_signals_from_candidates(
     for sym in symbols:
         try:
             raw_weights.append(max(0.0, float(scores_by_symbol.get(sym, 0.0))))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             raw_weights.append(0.0)
 
     total_w = float(sum(raw_weights))
@@ -1025,6 +1025,30 @@ def with_plan_input_seat_state_snapshot(
     )
 
 
+def build_order_builder_seat_state_snapshot(
+    *,
+    plan_inputs_payload: dict[str, Any] | None,
+    as_of_date: str,
+    trader_type: str | None,
+    account_config: dict[str, Any] | None,
+    diagnostics: dict[str, Any] | None,
+    load_json: Any,
+) -> dict[str, Any] | None:
+    """Thin wrapper: keep order-builder seat snapshot helper on the canonical import surface."""
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate_plan_inputs as _m,
+    )
+
+    return _m._build_order_builder_seat_state_snapshot(
+        plan_inputs_payload=plan_inputs_payload,
+        as_of_date=str(as_of_date),
+        trader_type=trader_type,
+        account_config=account_config,
+        diagnostics=diagnostics,
+        load_json=load_json,
+    )
+
+
 def _filter_stock_selection_snapshot_excluding_symbols(
     snapshot: dict[str, Any],
     *,
@@ -1055,7 +1079,7 @@ def _filter_stock_selection_snapshot_excluding_symbols(
                 new_syms.append(s)
                 try:
                     new_scores.append(float(sc))
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     new_scores.append(0.0)
             p2["selected_symbols"] = new_syms
             p2["scores"] = new_scores
@@ -1283,9 +1307,9 @@ def _try_get_last_close_price(
                 v = df["close"].iloc[-1]
                 p = float(v)
                 return p if p > 0 else None
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 return None
-    except Exception:
+    except (TypeError, ValueError):
         return None
     return None
 
@@ -1355,7 +1379,7 @@ def _as_yyyymmdd(dt: Any) -> str | None:
             return None
         if hasattr(dt, "strftime"):
             return dt.strftime("%Y%m%d")
-    except Exception:
+    except (TypeError, ValueError):
         return None
     return None
 
@@ -1428,7 +1452,7 @@ def _compute_local_ohlcv_freshness(
 
     try:
         out["max_date_global"] = max(max_dates.values()) if max_dates else None
-    except Exception:
+    except ValueError:
         out["max_date_global"] = None
     return out
 
@@ -1742,7 +1766,7 @@ def _try_load_json(path: str) -> dict[str, Any] | None:
         with open(path, encoding="utf-8") as f:
             obj = json.load(f)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -1806,7 +1830,7 @@ def _extract_scores_from_stock_selection_snapshot(
                 if not s:
                     continue
                 out[s] = float(score)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
         return out
 
@@ -1869,7 +1893,7 @@ def _rank_and_cap_symbols_for_orders(
     for sym in symbols:
         try:
             scored.append((sym, float(scores_by_symbol.get(sym, 0.0))))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             scored.append((sym, 0.0))
     scored.sort(key=lambda x: x[1], reverse=True)
     return [sym for sym, _ in scored[:cap]]

@@ -197,12 +197,12 @@ class UnifiedQueueProcessor:
                     with open(file_path, "rb") as f:
                         content = f.read()
                         fingerprint.hash_sha256 = hashlib.sha256(content).hexdigest()
-                except Exception:
+                except OSError:
                     pass  # hash computation failure does not block main flow
 
             return fingerprint
 
-        except Exception:
+        except (OSError, TypeError, ValueError):
             return None
 
     def _schedule_batch_processing(self):
@@ -292,7 +292,7 @@ class UnifiedQueueProcessor:
             os.makedirs(os.path.dirname(self.wal_file_path), exist_ok=True)
             with open(self.wal_file_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             print(f"WAL write failed: {e}")
 
     def _clear_wal_entry(self, batch_id: str):
@@ -313,7 +313,7 @@ class UnifiedQueueProcessor:
             with open(self.wal_file_path, "w", encoding="utf-8") as f:
                 f.writelines(remaining_entries)
 
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             print(f"WAL clear failed: {e}")
 
     def _recover_from_wal(self):
@@ -340,7 +340,7 @@ class UnifiedQueueProcessor:
                             etype_value = t.get("event_type")
                             try:
                                 event_type = EventType(etype_value)
-                            except Exception:
+                            except (TypeError, ValueError):
                                 continue
 
                             if event_type == EventType.DATA_SAVE:
@@ -363,7 +363,7 @@ class UnifiedQueueProcessor:
                                     f"({len(recovered_events)} events)"
                                 )
 
-                    except Exception as entry_error:
+                    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as entry_error:
                         print(f"WAL recovery entry failed: {entry_error}")
 
             # Clear WAL file (recovery completed)
@@ -371,7 +371,7 @@ class UnifiedQueueProcessor:
                 open(self.wal_file_path, "w").close()
                 print(f"WAL recovery completed, recovered {recovered_count} batches")
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             print(f"WAL recovery failed: {e}")
 
         return recovered_count

@@ -54,7 +54,7 @@ class AppConfigManager:
 
         except json.JSONDecodeError as e:
             raise ConfigurationError(f"配置文件格式错误: {e}") from e
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             raise ConfigurationError(f"加载配置文件失败: {e}") from e
 
     def save_config(self, config_file: str | None = None) -> None:
@@ -74,7 +74,7 @@ class AppConfigManager:
             with open(file_path, "w", encoding="utf-8") as f:
                 json.dump(self._config, f, indent=2, ensure_ascii=False)
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             raise ConfigurationError(f"保存配置文件失败: {e}") from e
 
     def get(self, key: str, default: Any | None = None, required: bool = False) -> Any:

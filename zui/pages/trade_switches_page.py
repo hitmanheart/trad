@@ -176,6 +176,267 @@ def _load_latest_default_plan() -> tuple[str | None, dict[str, Any] | None]:
     return latest.name, payload
 
 
+def _load_stock_name_map_for_ui() -> dict[str, str]:
+    """Best-effort load stock code -> Chinese name for read-only UI display."""
+    basic_dir = Path("trad_data") / "unified" / "raw" / "stock" / "basic"
+    candidates = sorted(basic_dir.glob("stock_basic_*.csv"), reverse=True) if basic_dir.exists() else []
+    if not candidates:
+        fallback = Path("trad_data") / "unified" / "stock_basic.csv"
+        candidates = [fallback] if fallback.exists() else []
+    for path in candidates:
+        try:
+            df = pd.read_csv(path, usecols=lambda col: str(col) in {"ts_code", "symbol", "name"})
+        except Exception:
+            continue
+        if df is None or df.empty or "name" not in df.columns:
+            continue
+        code_col = "ts_code" if "ts_code" in df.columns else "symbol" if "symbol" in df.columns else ""
+        if not code_col:
+            continue
+        out: dict[str, str] = {}
+        for row in df[[code_col, "name"]].dropna(subset=[code_col]).itertuples(index=False):
+            code = str(getattr(row, code_col) or "").strip()
+            name = str(row.name or "").strip()
+            if code:
+                out[code] = name
+        if out:
+            return out
+    return {}
+
+
+def _format_money(value: Any) -> str:
+    try:
+        number = float(value or 0)
+    except Exception:
+        number = 0.0
+    return f"{number:,.2f}"
+
+
+def _format_pct(value: Any) -> str:
+    try:
+        number = float(value)
+    except Exception:
+        return "-"
+    return f"{number * 100:.1f}%"
+
+
+def _humanize_plan_status(status: Any) -> str:
+    mapping = {
+        "ready": "已生成可读计划",
+        "success": "已生成可读计划",
+        "ok": "已生成可读计划",
+        "no_signals": "没有新的交易信号",
+        "risk_blocked": "被风险规则阻止",
+        "failed": "生成失败",
+        "error": "生成失败",
+    }
+    text = str(status or "").strip()
+    return mapping.get(text, text or "未知")
+
+
+def _humanize_runtime_status(status: Any) -> str:
+    mapping = {
+        "ok": "正常",
+        "ready": "已就绪",
+        "success": "成功",
+        "completed": "已完成",
+        "missing": "缺失",
+        "failed": "失败",
+        "error": "错误",
+    }
+    text = str(status or "").strip()
+    return mapping.get(text, text or "未知")
+
+
+def _build_runtime_fact_rows(
+    *,
+    policy: dict[str, Any] | None,
+    offline_eval: dict[str, Any] | None,
+    weights: dict[str, Any] | None,
+) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    if isinstance(policy, dict):
+        rows.append(
+            {
+                "事实项": "MarketEnv 权重策略",
+                "状态": _humanize_runtime_status(policy.get("status")),
+                "关键日期/窗口": str(policy.get("window_end_latest") or policy.get("window_end") or "-"),
+                "生成时间": str(policy.get("generated_at") or "-"),
+                "人话说明": "市场环境对各 trader 融合权重的建议来源；过旧或样本不足时应自动 no-op。",
+                "SSOT": "runtime_data/market_env_trader_weight_policy_last.json",
+            }
+        )
+    else:
+        rows.append(
+            {
+                "事实项": "MarketEnv 权重策略",
+                "状态": "未生成",
+                "关键日期/窗口": "-",
+                "生成时间": "-",
+                "人话说明": "未找到 policy_last，说明该辅助证据当前不可用或尚未生成。",
+                "SSOT": "runtime_data/market_env_trader_weight_policy_last.json",
+            }
+        )
+
+    if isinstance(offline_eval, dict):
+        rows.append(
+            {
+                "事实项": "离线评估",
+                "状态": _humanize_runtime_status(offline_eval.get("status")),
+                "关键日期/窗口": str(offline_eval.get("window_end") or offline_eval.get("as_of_date") or "-"),
+                "生成时间": str(offline_eval.get("generated_at") or "-"),
+                "人话说明": "用于回看交易计划在历史窗口中的表现；不是实时下单指令。",
+                "SSOT": "runtime_data/trading_plan_offline_eval_last.json",
+            }
+        )
+    else:
+        rows.append(
+            {
+                "事实项": "离线评估",
+                "状态": "未生成",
+                "关键日期/窗口": "-",
+                "生成时间": "-",
+                "人话说明": "未找到 offline_eval_last，说明近期没有可展示的离线评估摘要。",
+                "SSOT": "runtime_data/trading_plan_offline_eval_last.json",
+            }
+        )
+
+    if isinstance(weights, dict):
+        rows.append(
+            {
+                "事实项": "当前融合权重",
+                "状态": _humanize_runtime_status(weights.get("status")),
+                "关键日期/窗口": str(weights.get("window_end") or weights.get("as_of_date") or "-"),
+                "生成时间": str(weights.get("generated_at") or "-"),
+                "人话说明": "展示最近一次团队融合权重快照；用于解释 default plan 的信号融合口径。",
+                "SSOT": "runtime_data/trading_plan_arbitration_weights_last.json",
+            }
+        )
+    else:
+        rows.append(
+            {
+                "事实项": "当前融合权重",
+                "状态": "未生成",
+                "关键日期/窗口": "-",
+                "生成时间": "-",
+                "人话说明": "未找到 weights_last，页面只能显示配置和计划文件里已有的权重字段。",
+                "SSOT": "runtime_data/trading_plan_arbitration_weights_last.json",
+            }
+        )
+    return rows
+
+
+def _build_default_plan_readable_snapshot(
+    day: str,
+    plan: dict[str, Any],
+    *,
+    stock_name_map: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    trading_plan = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}
+    diagnostics = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
+    team_gate = diagnostics.get("team_gate") if isinstance(diagnostics.get("team_gate"), dict) else {}
+    trade_gate = plan.get("trade_gate") if isinstance(plan.get("trade_gate"), dict) else {}
+    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+
+    status_raw = trading_plan.get("status", plan.get("status"))
+    total_value = trading_plan.get("total_value", plan.get("total_value", 0))
+    weights = team_gate.get("weights_by_trader") if isinstance(team_gate.get("weights_by_trader"), dict) else {}
+    weights_text = "；".join([f"{str(k)}={_format_pct(v)}" for k, v in sorted(weights.items())]) if weights else "-"
+
+    summary_rows = [
+        {
+            "项目": "计划日期",
+            "当前事实": day,
+            "人话说明": "最近一次落盘的 default 团队计划日期。",
+        },
+        {
+            "项目": "计划状态",
+            "当前事实": _humanize_plan_status(status_raw),
+            "人话说明": f"原始状态码：{status_raw or '-'}。",
+        },
+        {
+            "项目": "订单数量",
+            "当前事实": f"{len([row for row in orders if isinstance(row, dict)])} 条",
+            "人话说明": "本次计划真正准备执行/展示的订单条数。",
+        },
+        {
+            "项目": "计划金额",
+            "当前事实": _format_money(total_value),
+            "人话说明": "计划内订单金额合计；不是账户总资产。",
+        },
+        {
+            "项目": "Team Gate 作用范围",
+            "当前事实": str(team_gate.get("scope") or "-"),
+            "人话说明": "Team Gate 主要约束团队席位/融合口径，不等同于最终收益保证。",
+        },
+        {
+            "项目": "权重来源模式",
+            "当前事实": str(team_gate.get("weights_source_mode") or "-"),
+            "人话说明": "说明本次 default/team 融合权重的主来源；offline_eval_applied 表示来自离线评估权重。",
+        },
+        {
+            "项目": "Trader 权重",
+            "当前事实": weights_text,
+            "人话说明": "各 trader 在 default 团队信号融合中的相对权重；当前权重先由离线评估表现生成，再做平滑和单次变化上限约束。",
+        },
+        {
+            "项目": "Trade Gate",
+            "当前事实": str(trade_gate.get("status") or trade_gate.get("decision") or "-"),
+            "人话说明": "交易执行前的门禁状态；缺失表示当前计划未提供该摘要字段。",
+        },
+    ]
+    market_env_bias = team_gate.get("market_env_bias") if isinstance(team_gate.get("market_env_bias"), dict) else {}
+    if market_env_bias:
+        mode = str(market_env_bias.get("mode") or "-")
+        status = str(market_env_bias.get("status") or "-")
+        reason = str(market_env_bias.get("reason") or market_env_bias.get("apply_candidate_reason") or "-")
+        summary_rows.append(
+            {
+                "项目": "MarketEnv 是否改权重",
+                "当前事实": f"mode={mode}；status={status}",
+                "人话说明": f"MarketEnv 权重策略当前只在 apply 且门禁通过时才会改权重；本次原因：{reason}。",
+            }
+        )
+
+    order_rows: list[dict[str, Any]] = []
+    name_map = stock_name_map if isinstance(stock_name_map, dict) else {}
+    for row in orders[:12]:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("symbol") or row.get("code") or "-")
+        order_rows.append(
+            {
+                "股票代码": symbol,
+                "股票名称": name_map.get(symbol, ""),
+                "动作": str(row.get("action") or row.get("side") or "-"),
+                "数量": row.get("quantity") or row.get("shares") or "-",
+                "价格": row.get("price") or row.get("limit_price") or "-",
+                "金额": _format_money(row.get("value") or row.get("amount") or row.get("order_value")),
+                "原因": str(row.get("reason") or row.get("note") or row.get("signal_reason") or "-"),
+            }
+        )
+
+    raw_snapshot = {
+        "plan_status": status_raw,
+        "team_gate": {
+            k: team_gate.get(k)
+            for k in [
+                "scope",
+                "weights_source_mode",
+                "weights_by_trader",
+                "market_env_bias",
+            ]
+            if k in team_gate
+        },
+        "trade_gate": trade_gate if trade_gate else plan.get("trade_gate"),
+    }
+    return {
+        "summary_rows": summary_rows,
+        "order_rows": order_rows,
+        "raw_snapshot": raw_snapshot,
+    }
+
+
 class TradeSwitchesPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="trade_switches", title="🎛️ 交易固定策略状态（只读）")
@@ -215,33 +476,31 @@ class TradeSwitchesPage(ZBasePage):
         st.markdown("---")
         st.subheader("📌 运行时事实（用来判断开关是否“真在起作用”）")
 
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            pol = _try_read_json_dict(Path("runtime_data") / "market_env_trader_weight_policy_last.json")
-            st.markdown("**MarketEnv 权重策略**")
-            st.caption("SSOT: runtime_data/market_env_trader_weight_policy_last.json")
-            if pol is None:
-                st.warning("未找到 policy_last（可能尚未生成）")
-            else:
-                st.json({k: pol.get(k) for k in ["generated_at", "window_end_latest", "status", "facts_only"] if k in pol})
-
-        with c2:
-            off = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json")
-            st.markdown("**离线评估（offline_eval）**")
-            st.caption("SSOT: runtime_data/trading_plan_offline_eval_last.json")
-            if off is None:
-                st.warning("未找到 offline_eval_last（可能尚未生成）")
-            else:
-                st.json({k: off.get(k) for k in ["generated_at", "window_end", "status", "facts_only"] if k in off})
-
-        with c3:
-            w = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
-            st.markdown("**当前融合权重（last）**")
-            st.caption("SSOT: runtime_data/trading_plan_arbitration_weights_last.json")
-            if w is None:
-                st.warning("未找到 weights_last（可能尚未生成）")
-            else:
-                st.json({k: w.get(k) for k in ["generated_at", "window_end", "status", "facts_only"] if k in w})
+        pol = _try_read_json_dict(Path("runtime_data") / "market_env_trader_weight_policy_last.json")
+        off = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json")
+        w = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
+        runtime_rows = _build_runtime_fact_rows(policy=pol, offline_eval=off, weights=w)
+        st.dataframe(pd.DataFrame(runtime_rows), use_container_width=True, hide_index=True)
+        with st.expander("开发用原始运行时字段（保留事实追溯）", expanded=False):
+            st.json(
+                {
+                    "market_env_trader_weight_policy_last": {
+                        k: pol.get(k)
+                        for k in ["generated_at", "window_end_latest", "window_end", "status", "facts_only"]
+                        if isinstance(pol, dict) and k in pol
+                    },
+                    "trading_plan_offline_eval_last": {
+                        k: off.get(k)
+                        for k in ["generated_at", "window_end", "as_of_date", "status", "facts_only"]
+                        if isinstance(off, dict) and k in off
+                    },
+                    "trading_plan_arbitration_weights_last": {
+                        k: w.get(k)
+                        for k in ["generated_at", "window_end", "as_of_date", "status", "facts_only"]
+                        if isinstance(w, dict) and k in w
+                    },
+                }
+            )
 
         st.markdown("---")
         st.subheader("🧾 最近一次 default plan（事实快照）")
@@ -251,22 +510,14 @@ class TradeSwitchesPage(ZBasePage):
             st.info("未找到 reports/trader_plans/<day>/trading_plan_default.json")
             return
 
-        diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
-        team_gate = diag.get("team_gate") if isinstance(diag.get("team_gate"), dict) else {}
         st.write(f"最近计划日期：{day}")
-        st.json(
-            {
-                "plan_status": (plan.get("trading_plan") or {}).get("status") if isinstance(plan.get("trading_plan"), dict) else plan.get("status"),
-                "team_gate": {
-                    k: team_gate.get(k)
-                    for k in [
-                        "scope",
-                        "weights_source_mode",
-                        "weights_by_trader",
-                        "market_env_bias",
-                    ]
-                    if k in team_gate
-                },
-                "trade_gate": plan.get("trade_gate"),
-            }
-        )
+        readable = _build_default_plan_readable_snapshot(day, plan, stock_name_map=_load_stock_name_map_for_ui())
+        st.dataframe(pd.DataFrame(readable["summary_rows"]), use_container_width=True, hide_index=True)
+        order_rows = readable.get("order_rows") if isinstance(readable.get("order_rows"), list) else []
+        if order_rows:
+            st.markdown("**订单预览（最多 12 条）**")
+            st.dataframe(pd.DataFrame(order_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("本次 default plan 没有可展示订单，可能是没有新信号、被门禁阻止，或计划字段未包含订单明细。")
+        with st.expander("开发用原始字段（保留事实追溯）", expanded=False):
+            st.json(readable["raw_snapshot"])

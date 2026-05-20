@@ -6,18 +6,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-import hashlib
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from config.path_manager import PathManager
-
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "local_data_coverage_last.json"
@@ -103,7 +102,7 @@ def _read_local_trading_calendar_open_dates() -> list[str]:
         s = df["cal_date"].astype(str).str.replace("-", "", regex=False)
         s = s[s.str.len() >= 8]
         return sorted({str(x)[:8] for x in s.tolist()})
-    except Exception:
+    except (KeyError, TypeError, ValueError):
         return []
 
 
@@ -131,7 +130,7 @@ def _read_local_index_daily_open_dates(*, symbol: str = "000300.SH") -> list[str
         if s.empty:
             return []
         return sorted({str(x)[:8] for x in s.tolist()})
-    except Exception:
+    except (KeyError, TypeError, ValueError):
         return []
 
 
@@ -181,7 +180,7 @@ def _resolve_open_day_range_by_calendar_lookback(
     try:
         end_dt = datetime.strptime(end_ymd, "%Y%m%d")
         start_min = (end_dt - pd.Timedelta(days=lb)).strftime("%Y%m%d")
-    except Exception:
+    except (TypeError, ValueError):
         start_min = end_ymd
 
     open_days = _read_local_trading_calendar_open_dates()
@@ -214,7 +213,7 @@ def _read_local_stock_basic_symbols(*, sample_limit: int) -> list[str]:
             return []
         syms = [str(x).strip() for x in df["symbol"].astype(str).tolist() if str(x).strip()]
         return syms[: int(sample_limit)]
-    except Exception:
+    except (KeyError, TypeError, ValueError):
         return []
 
 
@@ -292,7 +291,15 @@ def preflight_local_stock_daily_coverage(
                 continue
 
             ok_count += 1
-        except Exception as exc:
+        except (
+            OSError,
+            UnicodeDecodeError,
+            pd.errors.EmptyDataError,
+            pd.errors.ParserError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ) as exc:
             insufficient_range.append({"symbol": sym, "reason": f"read_failed:{exc}", "path": str(fp)})
 
     total = len(checked)
@@ -408,7 +415,7 @@ def _try_read_csv_last_trade_date(path: Path) -> str | None:
         last = lines[-1]
         trade_date = last.split(",", 1)[0].strip()
         return _normalize_trade_date(trade_date)
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return None
 
 
@@ -434,7 +441,7 @@ def _try_read_csv_first_trade_date(path: Path) -> str | None:
             if ymd is not None:
                 return ymd
         return None
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return None
 
 
@@ -524,7 +531,7 @@ def classify_symbols_by_local_stock_daily_history_window(
         out["excluded_symbols_count"] = int(len(excluded_union))
 
         return out
-    except Exception as exc:  # pragma: no cover
+    except (OSError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
         out["status"] = "error"
         out["reason"] = f"classifier_error:{exc}"
         return out
@@ -589,7 +596,7 @@ def resolve_effective_as_of_date_from_snapshot_paths(
         p = Path(str(raw))
         try:
             obj = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, json.JSONDecodeError):
             continue
         if not isinstance(obj, dict):
             continue
@@ -824,7 +831,7 @@ def ensure_local_stock_daily_covers_trading_day_window(
                     cached = dict(cached)
                     cached["cache_hit"] = True
                     return cached
-        except Exception:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             pass
 
     def _try_write_market_preflight_report(*, payload: dict[str, Any], end_ymd2: str, cache_hit: bool) -> None:
@@ -846,7 +853,7 @@ def ensure_local_stock_daily_covers_trading_day_window(
                 OUT_MARKET_PREFLIGHT_HIST_DIR / f"{suffix}_{run_id}_local_market_data_preflight.json",
                 diag2,
             )
-        except Exception:
+        except (OSError, TypeError, ValueError):
             # Facts-only artifact writing must not affect scheduler semantics.
             pass
 

@@ -6,10 +6,9 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import logging
-import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -26,10 +25,18 @@ from zservices.trading.trade_gate_offline_compare_service import (
     ReplaySignalsStrategy,
     compute_basic_metrics,
 )
+
 from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_policy_tuning_support import (
     TradingPolicyTuningConfig,
     avg_nav as _avg_nav_impl,
     try_load_trading_policy_config_ssot as _try_load_trading_policy_config_ssot_impl,
+)
+
+_REPORT_GENERATOR_REEXPORTS = (
+    EvaluationMode,
+    EvaluatorType,
+    ReplaySignalsStrategy,
+    compute_basic_metrics,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,7 +70,7 @@ def _run_backtest_via_unified(
         market_data=market_data,
     )
     resp = ue.evaluate(req)
-    if not hasattr(resp, "is_success") or not callable(getattr(resp, "is_success")):
+    if not hasattr(resp, "is_success") or not callable(resp.is_success):
         raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse for EvaluationRequest input")
     if not resp.is_success():
         raise ValueError(getattr(resp.result, "error_message", "") or "unified_backtest_failed")
@@ -81,7 +88,7 @@ def _extract_engine_facts(v: Any) -> dict[str, Any]:
 def _try_parse_iso_date(value: Any) -> date | None:
     try:
         return date.fromisoformat(str(value))
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -130,7 +137,7 @@ def _load_cash_events_by_date(
     """
     try:
         from zservices.accounting.account_ledger import AccountLedger
-    except Exception:
+    except ImportError:
         return {}
 
     sd = _try_parse_iso_date(start_date)
@@ -141,7 +148,7 @@ def _load_cash_events_by_date(
     ledger = AccountLedger()
     try:
         events = ledger.load_events()
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return {}
 
     out: dict[str, list[dict[str, Any]]] = {}
@@ -163,7 +170,7 @@ def _load_cash_events_by_date(
             out.setdefault(key, []).append(
                 {"type": typ, "amount": float(amt), "event_id": ev.get("event_id")}
             )
-        except Exception:
+        except (AttributeError, TypeError, ValueError, OverflowError):
             continue
     return out
 
@@ -293,7 +300,7 @@ def _build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> d
         try:
             if row.get("local_intended_target_position_before_position_sizing") is not None:
                 target_position = float(row.get("local_intended_target_position_before_position_sizing"))
-        except Exception:
+        except (TypeError, ValueError):
             target_position = None
         if sym:
             reduce_signal_symbols.append(sym)
@@ -719,13 +726,13 @@ def _shrink_team_seat_budget(v: Any) -> dict[str, Any] | None:
             d20 = ((horizons_map.get("20") or {}).get("delta_vs_equal_weight"))
             if d20 is not None and float(d20) > 0:
                 positive_delta_20_count += 1
-        except Exception:
+        except (TypeError, ValueError):
             pass
         try:
             d60 = ((horizons_map.get("60") or {}).get("delta_vs_equal_weight"))
             if d60 is not None and float(d60) > 0:
                 positive_delta_60_count += 1
-        except Exception:
+        except (TypeError, ValueError):
             pass
 
     top_constraints = sorted(
@@ -766,10 +773,26 @@ def _shrink_team_seat_budget(v: Any) -> dict[str, Any] | None:
             "legacy_unassigned_present": bool(change_reason_summary.get("legacy_unassigned_present") is True),
         },
         "evidence_source_summary": {
-            "seat_ledger_status": ((evidence_source_summary.get("seat_ledger") or {}).get("status") if isinstance(evidence_source_summary.get("seat_ledger"), dict) else None),
-            "account_exposure_status": ((evidence_source_summary.get("account_exposure") or {}).get("status") if isinstance(evidence_source_summary.get("account_exposure"), dict) else None),
-            "performance_evidence_status": ((evidence_source_summary.get("performance_evidence") or {}).get("status") if isinstance(evidence_source_summary.get("performance_evidence"), dict) else None),
-            "risk_hard_limits_status": ((evidence_source_summary.get("risk_hard_limits") or {}).get("status") if isinstance(evidence_source_summary.get("risk_hard_limits"), dict) else None),
+            "seat_ledger_status": (
+                (evidence_source_summary.get("seat_ledger") or {}).get("status")
+                if isinstance(evidence_source_summary.get("seat_ledger"), dict)
+                else None
+            ),
+            "account_exposure_status": (
+                (evidence_source_summary.get("account_exposure") or {}).get("status")
+                if isinstance(evidence_source_summary.get("account_exposure"), dict)
+                else None
+            ),
+            "performance_evidence_status": (
+                (evidence_source_summary.get("performance_evidence") or {}).get("status")
+                if isinstance(evidence_source_summary.get("performance_evidence"), dict)
+                else None
+            ),
+            "risk_hard_limits_status": (
+                (evidence_source_summary.get("risk_hard_limits") or {}).get("status")
+                if isinstance(evidence_source_summary.get("risk_hard_limits"), dict)
+                else None
+            ),
         },
     }
     return out
@@ -1042,7 +1065,7 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
 def _parse_day_dirname(name: str) -> date | None:
     try:
         return date.fromisoformat(str(name))
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -1075,16 +1098,16 @@ def get_latest_plan_window_end(*, plan_root: str = "reports/trader_plans") -> st
         # (e.g., manual runs on weekends) silently becoming "window_end".
         try:
             cal = get_calendar_service()
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             cal = None
         for d in reversed(days):
             try:
                 if cal is not None and cal.is_trading_day(d.isoformat()):
                     return d.isoformat()
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, AttributeError):
                 continue
         return days[-1].isoformat()
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -1106,7 +1129,7 @@ def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, d
     }
     try:
         cal = get_calendar_service()
-    except Exception as exc:
+    except (RuntimeError, TypeError, ValueError, AttributeError) as exc:
         diag["reason"] = f"calendar_unavailable:{exc}"
         return requested, diag
 
@@ -1117,7 +1140,7 @@ def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, d
                 diag["status"] = "success"
                 diag["reason"] = "latest_trading_day_in_dirs"
                 return d, diag
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             continue
 
     diag["reason"] = "no_trading_day_confirmed_in_dirs"
@@ -1232,7 +1255,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -1342,7 +1365,7 @@ def _build_trader_plan_export_history_diagnostics(
 
     try:
         files = sorted(history_dir.glob("*.json"))
-    except Exception:
+    except (OSError, ValueError):
         files = []
 
     scanned = 0
@@ -1434,7 +1457,7 @@ def _extract_cost_model_from_plan_payload(plan_payload: dict[str, Any]) -> Resol
             slippage=float(s),
             source="plan_metadata.cost_model",
         )
-    except Exception:
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return None
 
 
@@ -1480,7 +1503,7 @@ def _resolve_cost_model_for_report(
                         source="mixed(plan_metadata.cost_model + explicit_slippage)",
                     )
                 return cm
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         pass
 
     ssot = _get_ssot_default_cost_model()
@@ -1541,7 +1564,7 @@ def _signals_summary_for_day(signals: list[dict[str, Any]]) -> dict[str, Any]:
     for row in signals or []:
         try:
             w = float(row.get("target_position") or 0.0)
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             w = 0.0
         if w > 0.0:
             weights.append(w)
@@ -1588,7 +1611,7 @@ def _signals_summary_for_window(signals_by_date: dict[str, list[dict[str, Any]]]
                     continue
                 try:
                     w = float(row.get("target_position") or 0.0)
-                except Exception:
+                except (TypeError, ValueError):
                     w = 0.0
                 if w > 0.0:
                     weights.append(w)
@@ -1693,7 +1716,7 @@ def _signals_to_engine_format(signals_list: list[dict[str, Any]]) -> list[dict[s
             continue
         try:
             w = float(row.get("target_position") or 0.0)
-        except Exception:
+        except (TypeError, ValueError):
             w = 0.0
         if w <= 0.0:
             continue
@@ -1737,7 +1760,7 @@ def _build_signal_owner_snapshots(
 def _normalize_identity_path(value: Path | str) -> str:
     try:
         return str(Path(value).resolve(strict=False)).replace("\\", "/")
-    except Exception:
+    except (OSError, RuntimeError):
         return str(Path(value)).replace("\\", "/")
 
 
@@ -1825,7 +1848,7 @@ def _append_paper_trade_fills_to_account_ledger(
         try:
             quantity = float(row.get("executed_quantity") or row.get("quantity") or 0.0)
             price = float(row.get("executed_price") or row.get("price") or 0.0)
-        except Exception:
+        except (TypeError, ValueError):
             invalid_rows += 1
             continue
         if not symbol or side not in {"buy", "sell"} or not event_time or quantity <= 0.0 or price <= 0.0:
@@ -1853,7 +1876,7 @@ def _append_paper_trade_fills_to_account_ledger(
         ])
         occ = int(seen_occurrence.get(signature, 0)) + 1
         seen_occurrence[signature] = occ
-        event_id = "paper_fill:" + hashlib.sha1(f"{signature}|{occ}".encode("utf-8")).hexdigest()[:24]
+        event_id = "paper_fill:" + hashlib.sha1(f"{signature}|{occ}".encode()).hexdigest()[:24]
         if event_id in existing_ids:
             skipped_existing += 1
             continue
@@ -1878,7 +1901,7 @@ def _append_paper_trade_fills_to_account_ledger(
         }
         try:
             payload["fees_total"] = float(fees_total or 0.0)
-        except Exception:
+        except (TypeError, ValueError):
             payload["fees_total"] = 0.0
         if override_reason:
             payload["override_reason"] = override_reason
@@ -1975,8 +1998,8 @@ def _filter_universe_for_calendar_alignment(
     kept: set[str] = set(uni)
 
     try:
-        from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
         from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+        from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
 
         cal_days = ensure_trading_calendar_ready(
             start_date=str(window_start),
@@ -1990,7 +2013,7 @@ def _filter_universe_for_calendar_alignment(
         for sym in list(uni):
             try:
                 df = mgr.get_stock_data(symbol=str(sym), start_date=str(window_start), end_date=str(window_end))
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 df = None
 
             if df is None or not isinstance(df, pd.DataFrame) or df.empty:
@@ -2013,7 +2036,7 @@ def _filter_universe_for_calendar_alignment(
             try:
                 d.index = pd.to_datetime(d.index, errors="coerce").normalize()
                 d = d[~d.index.isna()]
-            except Exception:
+            except (TypeError, ValueError, AttributeError):
                 pass
 
             available = {x.strftime("%Y-%m-%d") for x in d.index.to_list()}
@@ -2028,7 +2051,7 @@ def _filter_universe_for_calendar_alignment(
                         "missing_sample": missing[:10],
                     }
                 )
-    except Exception as exc:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         # Best-effort: if filtering fails, keep universe unchanged and let the engine
         # surface a fail-fast error (facts-only).
         dropped = [{"reason": f"universe_filter_error:{exc}"}]
@@ -2094,7 +2117,7 @@ def _compute_index_baseline_metrics(
             "final_value": float(closes.iloc[-1]),
             "trade_count": 0,
         }
-    except Exception as exc:
+    except (RuntimeError, OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
         return {"success": False, "reason": f"index_baseline_error: {exc}"}
 
 
@@ -2116,9 +2139,9 @@ def _cleanup_history(*, retention_days: int) -> None:
             if d < cutoff:
                 try:
                     p.unlink()
-                except Exception:
+                except OSError:
                     continue
-    except Exception:
+    except OSError:
         return
 
 
@@ -2141,9 +2164,9 @@ def _cleanup_paper_history(*, retention_days: int) -> None:
             if d < cutoff:
                 try:
                     p.unlink()
-                except Exception:
+                except OSError:
                     continue
-    except Exception:
+    except OSError:
         return
 
 
@@ -2171,7 +2194,7 @@ def _compute_periodic_return_summaries_from_portfolio_history(
             continue
         try:
             v = float(item.get("portfolio_value") or 0.0)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         rows.append({"date": d, "portfolio_value": v})
 
@@ -2216,7 +2239,7 @@ def _compute_periodic_return_summaries_from_portfolio_history(
             if x != x:  # NaN
                 return None
             return x
-        except Exception:
+        except (TypeError, ValueError):
             return None
 
     def _safe_latest(series_df: pd.DataFrame, col: str) -> float | None:
@@ -2253,7 +2276,7 @@ def _compute_periodic_return_summaries_from_portfolio_history(
                     b = _safe_float(prev_rows.iloc[-1].get("period_return"))
                     if a is not None and b is not None:
                         yoy_delta = a - b
-            except Exception:
+            except (TypeError, ValueError):
                 yoy_delta = None
 
     latest_day = df.iloc[-1]
@@ -2361,7 +2384,23 @@ def generate_trading_plan_offline_evaluation_report(
         generate_trading_plan_offline_evaluation_report as _impl,
     )
 
-    return _impl(plan_root=plan_root, window_end=window_end, trader_types=trader_types, horizons=horizons, initial_capital=initial_capital, commission=commission, slippage=slippage, equal_weight=equal_weight, index_symbol=index_symbol, retention_days=retention_days, write=write, write_last=write_last, write_history=write_history, cleanup_history=cleanup_history, evidence_mode=evidence_mode)
+    return _impl(
+        plan_root=plan_root,
+        window_end=window_end,
+        trader_types=trader_types,
+        horizons=horizons,
+        initial_capital=initial_capital,
+        commission=commission,
+        slippage=slippage,
+        equal_weight=equal_weight,
+        index_symbol=index_symbol,
+        retention_days=retention_days,
+        write=write,
+        write_last=write_last,
+        write_history=write_history,
+        cleanup_history=cleanup_history,
+        evidence_mode=evidence_mode,
+    )
 
 
 def _avg_nav(portfolio_history: list[dict[str, Any]]) -> float | None:
@@ -2460,7 +2499,7 @@ class ReplaySignalsWithTradingPolicyStrategy:
                 continue
             try:
                 tp = float(row.get("target_position") or 0.0)
-            except Exception:
+            except (TypeError, ValueError):
                 tp = 0.0
             meta = dict(row)
             meta["target_position"] = float(max(0.0, tp))
@@ -2480,7 +2519,7 @@ class ReplaySignalsWithTradingPolicyStrategy:
                     continue
                 try:
                     q = float(qty or 0.0)
-                except Exception:
+                except (TypeError, ValueError):
                     q = 0.0
                 if q > 0.0:
                     shares_by_symbol[s] = float(q)
@@ -2494,7 +2533,7 @@ class ReplaySignalsWithTradingPolicyStrategy:
                     continue
                 try:
                     px = float(bar.get("close") or bar.get("last_price") or 0.0)
-                except Exception:
+                except (TypeError, ValueError):
                     px = 0.0
                 if px <= 0.0:
                     continue
@@ -2532,7 +2571,7 @@ class ReplaySignalsWithTradingPolicyStrategy:
         for sym, meta in (adjusted or {}).items():
             try:
                 tp = float((meta or {}).get("target_position") or 0.0)
-            except Exception:
+            except (TypeError, ValueError):
                 tp = 0.0
             if tp <= 0.0:
                 continue

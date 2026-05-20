@@ -343,7 +343,18 @@ def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None
     assert all(row["job_key"] != "daily_fundamental_analysis" for row in rows)
 
 
-def test_build_periodic_non_training_workbench_rows_surfaces_offline_eval_downstream_refresh() -> None:
+def test_build_periodic_non_training_workbench_rows_surfaces_offline_eval_downstream_refresh(monkeypatch) -> None:
+    monkeypatch.setattr(
+        page,
+        "_load_context_hub_index_readout",
+        lambda: {
+            "source": "mongo",
+            "status": "ok",
+            "asset_count": 61,
+            "topic_count": 10,
+            "missing_required_count": 0,
+        },
+    )
     rows = page._build_periodic_non_training_workbench_rows(
         schedule={
             "trading_plan_offline_eval": "10 4 * * sun",
@@ -379,8 +390,160 @@ def test_build_periodic_non_training_workbench_rows_surfaces_offline_eval_downst
 
     offline_eval = next(row for row in rows if row["job_key"] == "trading_plan_offline_eval")
     assert "证据刷新=profit:ok/rootcause:ok/context:ok" in offline_eval["last_result_summary"]
+    assert "context_mongo=mongo/ok/assets=61/topics=10/missing_required=0" in offline_eval["last_result_summary"]
     assert "split=prefer_3B_supervised" in offline_eval["last_result_summary"]
     assert "homogeneity=fallback_to_latest_informative_sample" in offline_eval["last_result_summary"]
+
+
+def test_format_context_hub_index_readout_file_fallback_summary() -> None:
+    out = page._format_context_hub_index_readout(
+        {
+            "source": "file",
+            "status": "missing_required_assets",
+            "asset_count": 51,
+            "topic_count": 10,
+            "missing_required_count": 2,
+        }
+    )
+
+    assert out == "file/missing_required_assets/assets=51/topics=10/missing_required=2"
+
+
+def test_load_context_hub_index_readout_uses_redis_cache(monkeypatch) -> None:
+    from zservices.preflight import (
+        context_hub_mongo_index_service,
+        redis_readout_cache_service,
+    )
+
+    monkeypatch.setattr(
+        redis_readout_cache_service,
+        "readout_cache_get_json",
+        lambda key: {
+            "source": "mongo",
+            "status": "ok",
+            "asset_count": 3,
+            "topic_count": 2,
+            "missing_required_count": 0,
+        },
+    )
+    monkeypatch.setattr(
+        context_hub_mongo_index_service,
+        "get_context_hub_mongo_collection",
+        lambda: (_ for _ in ()).throw(AssertionError("should not query mongo on redis hit")),
+    )
+
+    assert page._load_context_hub_index_readout()["asset_count"] == 3
+
+
+def test_load_context_hub_index_readout_sets_redis_cache_after_file_fallback(monkeypatch) -> None:
+    from zservices.preflight import (
+        context_hub_manifest_service,
+        context_hub_mongo_index_service,
+        redis_readout_cache_service,
+    )
+
+    writes = []
+    monkeypatch.setattr(redis_readout_cache_service, "readout_cache_get_json", lambda key: None)
+    monkeypatch.setattr(
+        redis_readout_cache_service,
+        "readout_cache_set_json",
+        lambda key, payload: writes.append((key, payload)) or True,
+    )
+    monkeypatch.setattr(
+        context_hub_mongo_index_service,
+        "get_context_hub_mongo_collection",
+        lambda: (_ for _ in ()).throw(RuntimeError("mongo unavailable")),
+    )
+    monkeypatch.setattr(
+        context_hub_manifest_service,
+        "generate_context_hub_manifest",
+        lambda write=False: {
+            "status": "ok",
+            "topic_order": ["review"],
+            "missing_required_assets": [],
+            "assets": [{"name": "review"}],
+        },
+    )
+
+    out = page._load_context_hub_index_readout()
+
+    assert out["source"] == "file"
+    assert writes[0][1]["asset_count"] == 1
+
+
+def test_format_trad_data_asset_index_readout_summary() -> None:
+    out = page._format_trad_data_asset_index_readout(
+        {
+            "source": "mongo",
+            "status": "ok",
+            "asset_count": 1694,
+            "dataset_count": 2,
+            "latest_trade_date": "20260519",
+        }
+    )
+
+    assert out == "mongo/ok/assets=1694/datasets=2/latest=20260519"
+
+
+def test_load_trad_data_asset_index_readout_uses_redis_cache(monkeypatch) -> None:
+    from zservices.data import trad_data_asset_index_service
+    from zservices.preflight import redis_readout_cache_service
+
+    monkeypatch.setattr(
+        redis_readout_cache_service,
+        "readout_cache_get_json",
+        lambda key: {
+            "source": "mongo",
+            "status": "ok",
+            "asset_count": 5,
+            "dataset_count": 2,
+            "latest_trade_date": "20260520",
+        },
+    )
+    monkeypatch.setattr(
+        trad_data_asset_index_service,
+        "get_trad_data_asset_index_collection",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("should not query mongo on redis hit")),
+    )
+
+    assert page._load_trad_data_asset_index_readout()["asset_count"] == 5
+
+
+def test_build_periodic_non_training_workbench_rows_surfaces_daily_trad_data_index(monkeypatch) -> None:
+    monkeypatch.setattr(
+        page,
+        "_load_trad_data_asset_index_readout",
+        lambda: {
+            "source": "mongo",
+            "status": "ok",
+            "asset_count": 1694,
+            "dataset_count": 2,
+            "latest_trade_date": "20260519",
+        },
+    )
+    rows = page._build_periodic_non_training_workbench_rows(
+        schedule={"daily_workflow": "30 17 * * mon-fri"},
+        history_entries=[
+            {
+                "task_type": "stock_price",
+                "status": "completed",
+                "started_at": "2026-05-19T17:30:00",
+                "completed_at": "2026-05-19T17:40:00",
+                "task_id": "daily_stock_price_1",
+                "_file": "daily_stock_price_1.json",
+                "metadata": {
+                    "workflow_id": "daily_workflow_20260519",
+                    "step_name": "data_collection",
+                    "download_mode": "daily",
+                    "data_collection": {"date": "2026-05-19", "success": True},
+                },
+            },
+        ],
+    )
+
+    daily = next(row for row in rows if row["job_key"] == "daily_data_collection")
+    assert "date=2026-05-19" in daily["last_result_summary"]
+    assert "trad_data_index=mongo/ok/assets=1694/datasets=2/latest=20260519" in daily["last_result_summary"]
 
 
 def test_build_periodic_non_training_workbench_rows_surfaces_candidate_governance_and_trade_gate_summary() -> None:

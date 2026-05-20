@@ -80,7 +80,7 @@ class SystemIntrospector:
                 "registry_summary": summary,
             }
 
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             # 约束：内省/工具类接口不得返回演示/硬编码的“看起来合理”的数据，避免误导。
             logger.warning(f"无法从AI角色注册中心获取角色信息: {e}")
             return {
@@ -105,7 +105,7 @@ class SystemIntrospector:
                 "coverage_status": "operational",
                 "timestamp": datetime.now().isoformat(),
             }
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             logger.warning(f"获取数据消费关系失败: {e}")
             return {
                 "data_types": 0,
@@ -150,7 +150,7 @@ class SystemIntrospector:
                 try:
                     coverage_info = self.data_service.get_data_coverage_info(data_type.value)
                     coverage_by_type[data_type.value] = coverage_info
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     logger.debug(f"无法获取 {data_type.value} 的覆盖信息: {e}")
                     coverage_by_type[data_type.value] = {"status": "unknown", "error": str(e)}
 
@@ -160,7 +160,7 @@ class SystemIntrospector:
                 "total_types": len(coverage_by_type),
                 "timestamp": datetime.now().isoformat(),
             }
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"获取数据覆盖状态失败: {e}")
             return {
                 "status": "error",
@@ -188,7 +188,7 @@ class SystemIntrospector:
             try:
                 status = check_func()
                 report["components"].append({"name": name, "status": status, "health": "ok"})
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 report["components"].append(
                     {"name": name, "status": "error", "health": "degraded", "error": str(e)}
                 )
@@ -218,5 +218,5 @@ class SystemIntrospector:
         try:
             summary = self.governance_manager.get_data_governance_summary()
             return f"{summary.get('data_types_count', 0)} data types managed"
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             return "not initialized"

@@ -157,7 +157,7 @@ class StockBasicInfoService(IStockBasicInfoService):
             self._update_response_time(start_time)
             return pd.DataFrame()
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f": {e}")
             return pd.DataFrame()
 
@@ -183,7 +183,7 @@ class StockBasicInfoService(IStockBasicInfoService):
                 status=str(row.get("status", "L")),
             )
 
-        except Exception as e:
+        except (KeyError, TypeError, AttributeError) as e:
             self.logger.error(f" {symbol}: {e}")
             return None
 
@@ -197,7 +197,7 @@ class StockBasicInfoService(IStockBasicInfoService):
                 else pd.DataFrame()
             )
 
-        except Exception as e:
+        except (KeyError, TypeError, AttributeError) as e:
             self.logger.error(f" {exchange}: {e}")
             return pd.DataFrame()
 
@@ -214,7 +214,7 @@ class StockBasicInfoService(IStockBasicInfoService):
 
             return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f": {e}")
             return False
 
@@ -231,11 +231,7 @@ class StockBasicInfoService(IStockBasicInfoService):
 
     def validate_data_consistency(self) -> bool:
         """"""
-        try:
-            return True
-        except Exception as e:
-            self.logger.error(f": {e}")
-            return False
+        return True
 
     def _get_from_cache(self, cache_key: str) -> pd.DataFrame | None:
         """"""
@@ -252,7 +248,7 @@ class StockBasicInfoService(IStockBasicInfoService):
             self._memory_cache[cache_key] = data.copy()
             self._cache_timestamp[cache_key] = datetime.now()
 
-        except Exception as e:
+        except (AttributeError, TypeError) as e:
             self.logger.error(f": {e}")
 
     def _get_from_data_source(

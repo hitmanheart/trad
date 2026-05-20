@@ -102,7 +102,7 @@ def _collect_trading_calendar_diag(*, unified_root: Path) -> dict[str, Any]:
             }
         )
         return out
-    except Exception as exc:
+    except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as exc:
         out["error"] = str(exc)
         return out
 
@@ -402,7 +402,7 @@ def ensure_snapshot_ready(
     finally:
         try:
             lock.release()
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             pass
 
 

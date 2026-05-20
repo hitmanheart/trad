@@ -36,7 +36,7 @@ def _resolve_sector_feature_provider_cache_root() -> Path:
     else:
         try:
             root = get_path_manager().get_cache_dir("sector_feature_provider")
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             root = Path("runtime_data/cache/sector_feature_provider")
     root.mkdir(parents=True, exist_ok=True)
     return root
@@ -75,7 +75,7 @@ def _try_read_cached_frame(path: Path | None) -> pd.DataFrame | None:
         return None
     try:
         obj = pd.read_pickle(path)
-    except Exception:
+    except (OSError, ValueError, TypeError, AttributeError):
         return None
     return obj if isinstance(obj, pd.DataFrame) and not obj.empty else None
 
@@ -88,7 +88,7 @@ def _best_effort_write_cached_frame(path: Path | None, df: pd.DataFrame | None) 
         tmp = path.with_suffix(path.suffix + ".tmp")
         df.to_pickle(tmp)
         tmp.replace(path)
-    except Exception:
+    except (OSError, ValueError, TypeError, AttributeError):
         return
 
 
@@ -109,7 +109,7 @@ def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> di
         return dict(default_payload)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         return {
             **default_payload,
             "status": "error",
@@ -186,7 +186,7 @@ SECTOR_SUMMARY_FEATURE_NAMES: tuple[str, ...] = (
 def _clip_unit(value: float | None) -> float:
     try:
         v = float(value or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         v = 0.0
     if not np.isfinite(v):
         return 0.0
@@ -336,7 +336,7 @@ def _build_sector_type_map(index_df: pd.DataFrame | None) -> dict[str, str]:
             for _, row in rows.iterrows()
             if str(row["ts_code"]).strip() and str(row["type"]).strip()
         }
-    except Exception:
+    except (KeyError, TypeError, ValueError, AttributeError):
         return {}
 
 
@@ -362,7 +362,7 @@ def _build_moneyflow_metrics(df: pd.DataFrame | None) -> dict[str, dict[str, flo
         return {}
     try:
         last = df.dropna(subset=["ts_code"]).groupby("ts_code").tail(1)
-    except Exception:
+    except (KeyError, TypeError, ValueError, AttributeError):
         return {}
     out: dict[str, dict[str, float]] = {}
     for _, row in last.iterrows():
@@ -494,7 +494,7 @@ class SectorFeatureProvider:
             return []
         try:
             out = getter()
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             return []
         if not isinstance(out, list):
             return []
@@ -522,7 +522,7 @@ class SectorFeatureProvider:
 
         try:
             member = self._udm.load_sector_member(date=day)
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("load_sector_member failed: %s", exc)
             member = pd.DataFrame()
         if isinstance(member, pd.DataFrame) and not member.empty:
@@ -534,7 +534,7 @@ class SectorFeatureProvider:
             loader = getattr(self._udm, "load_sector_member_earliest", None)
             try:
                 anchored = loader() if callable(loader) else pd.DataFrame()
-            except Exception as exc:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
                 logger.debug("load_sector_member_earliest failed: %s", exc)
                 anchored = pd.DataFrame()
             if isinstance(anchored, pd.DataFrame) and not anchored.empty:
@@ -544,7 +544,7 @@ class SectorFeatureProvider:
 
         try:
             latest = self._udm.load_sector_member(date=None)
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("load_sector_member(latest) failed: %s", exc)
             latest = pd.DataFrame()
         if isinstance(latest, pd.DataFrame) and not latest.empty:
@@ -588,19 +588,19 @@ class SectorFeatureProvider:
                 m["ts_code"] = m["ts_code"].astype(str)
                 grouped = m.groupby("con_code")["ts_code"].apply(list)
                 self._stock_to_sectors = {str(k): [str(x) for x in v if str(x).strip()] for k, v in grouped.items()}
-            except Exception as exc:
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 logger.debug("warmup_day build stock_to_sectors failed: %s", exc)
 
         try:
             sector_index = self._udm.load_sector_index()
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("warmup_day load_sector_index failed: %s", exc)
             sector_index = pd.DataFrame()
         self._sector_type_map = _build_sector_type_map(sector_index)
 
         try:
             daily = self._udm.load_sector_daily(start_date=day, end_date=day)
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("warmup_day load_sector_daily failed: %s", exc)
             daily = pd.DataFrame()
 
@@ -625,13 +625,13 @@ class SectorFeatureProvider:
                         "pct_change": float(r[pct_col]) if pct_col and np.isfinite(r.get(pct_col, np.nan)) else float("nan"),
                         "turnover_rate": float(r[to_col]) if to_col and np.isfinite(r.get(to_col, np.nan)) else float("nan"),
                     }
-            except Exception as exc:
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
                 logger.debug("warmup_day build sector_metrics failed: %s", exc)
 
         try:
             load_ind = getattr(self._udm, "load_sector_moneyflow_ind", None)
             ind_df = load_ind(start_date=day, end_date=day) if callable(load_ind) else pd.DataFrame()
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("warmup_day load_sector_moneyflow_ind failed: %s", exc)
             ind_df = pd.DataFrame()
         self._industry_moneyflow_metrics = _build_moneyflow_metrics(_normalize_sector_moneyflow_df(ind_df))
@@ -639,7 +639,7 @@ class SectorFeatureProvider:
         try:
             load_cnt = getattr(self._udm, "load_sector_moneyflow_cnt", None)
             cnt_df = load_cnt(start_date=day, end_date=day) if callable(load_cnt) else pd.DataFrame()
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("warmup_day load_sector_moneyflow_cnt failed: %s", exc)
             cnt_df = pd.DataFrame()
         self._concept_moneyflow_metrics = _build_moneyflow_metrics(_normalize_sector_moneyflow_df(cnt_df))
@@ -683,27 +683,27 @@ class SectorFeatureProvider:
 
         try:
             self._daily_df = self._udm.load_sector_daily(start_date=start, end_date=end)
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("prepare_range load_sector_daily failed: %s", exc)
             self._daily_df = pd.DataFrame()
 
         try:
             self._sector_index_df = self._udm.load_sector_index()
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("prepare_range load_sector_index failed: %s", exc)
             self._sector_index_df = pd.DataFrame()
 
         try:
             load_ind = getattr(self._udm, "load_sector_moneyflow_ind", None)
             self._industry_moneyflow_df = load_ind(start_date=start, end_date=end) if callable(load_ind) else pd.DataFrame()
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("prepare_range load_sector_moneyflow_ind failed: %s", exc)
             self._industry_moneyflow_df = pd.DataFrame()
 
         try:
             load_cnt = getattr(self._udm, "load_sector_moneyflow_cnt", None)
             self._concept_moneyflow_df = load_cnt(start_date=start, end_date=end) if callable(load_cnt) else pd.DataFrame()
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("prepare_range load_sector_moneyflow_cnt failed: %s", exc)
             self._concept_moneyflow_df = pd.DataFrame()
 
@@ -797,7 +797,7 @@ class SectorFeatureProvider:
         if isinstance(cached_disk, pd.DataFrame) and not cached_disk.empty:
             try:
                 self._load_member_snapshot_with_policy(md)
-            except Exception:
+            except TypeError:
                 pass
             self._stock_feature_frame_mem_cache[mem_key] = cached_disk
             return cached_disk.copy()
@@ -902,7 +902,7 @@ class SectorFeatureProvider:
                 df0.index = pd.to_datetime(df0.index, errors="coerce")
                 df0 = df0[~df0.index.isna()]
                 stock_df = df0
-            except Exception:
+            except (TypeError, ValueError, AttributeError):
                 return stock_df
 
         orig_index = stock_df.index
@@ -963,7 +963,7 @@ class SectorFeatureProvider:
         try:
             if len(out.index) == len(orig_index):
                 out.index = orig_index
-        except Exception:
+        except (TypeError, ValueError):
             pass
         return out
 

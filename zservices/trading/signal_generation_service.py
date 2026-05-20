@@ -103,15 +103,15 @@ def export_signals_dataframe_from_trading_plan(
                 continue
             try:
                 pos = float(item.get("target_position", 0.0) or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pos = 0.0
             try:
                 strength = float(item.get("signal_strength", 0.0) or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 strength = 0.0
             try:
                 conf = float(item.get("confidence", 0.0) or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 conf = 0.0
 
             rows.append(

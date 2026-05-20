@@ -51,6 +51,18 @@ OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "position_sizing_mode_offline_compare_off_eva
 VERBOSE_IO_LOGS_ENV = "POSITION_SIZING_MODE_COMPARE_VERBOSE_IO_LOGS"
 
 
+def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+    return {
+        "result_usage_scope": "historical_attribution_only",
+        "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+        "usage_note": (
+            f"{compare_name} 默认只回答历史归因/反事实对照，不直接构成当前生产更优证据；"
+            "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
+        ),
+        "facts_only": True,
+    }
+
+
 def _quiet_noisy_compare_loggers() -> None:
     """Reduce high-volume I/O debug logs during long offline compare runs."""
     if str(os.getenv(VERBOSE_IO_LOGS_ENV, "") or "").strip().lower() in {"1", "true", "yes", "on"}:
@@ -83,7 +95,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
 
 
@@ -146,11 +158,11 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
 def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
     try:
         cash = float(snapshot.get("cash") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         cash = 0.0
     try:
         total_value = float(snapshot.get("current_portfolio_value") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         total_value = 0.0
     positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
     has_position = False
@@ -160,7 +172,7 @@ def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
                 qty = max(float(row.get("shares") or 0.0), float(row.get("shares_total") or 0.0))
             else:
                 qty = float(row or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             qty = 0.0
         if qty > 0.0:
             has_position = True
@@ -217,7 +229,7 @@ def _try_build_compare_account_config(*, day: str, account_snapshot_root: str | 
 
         cfg = AccountSnapshotService().try_build_account_config(as_of_date=str(day))
         return dict(cfg) if isinstance(cfg, dict) else {}
-    except Exception:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return {}
 
 
@@ -463,7 +475,7 @@ def _delta(a: Any, b: Any) -> float | None:
         if a is None or b is None:
             return None
         return float(b) - float(a)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -486,7 +498,7 @@ def _summarize_sizer_effects_on_day(plan_path: Path) -> dict[str, Any] | None:
         try:
             base_f = float(base or 0.0)
             fin_f = float(fin or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if base_f <= 1e-12:
             continue
@@ -616,7 +628,7 @@ def _baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dic
                 if candidate is not None:
                     base = float(candidate)
                     break
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
         out_row = dict(row)
         if base is not None:
@@ -643,7 +655,7 @@ def _vol_evidence_from_plan(plan: dict[str, Any]) -> dict[str, Any] | None:
             continue
         try:
             v = float(row.get("volatility_annualized") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if v > 0.0:
             vols[str(sym)] = float(v)
@@ -665,7 +677,7 @@ def _extract_shares_by_symbol_from_account_config(account_config: dict[str, Any]
         for candidate in (row.get("shares"), row.get("shares_total"), row_raw):
             try:
                 shares = float(candidate or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
             if shares > 0.0:
                 out[sym] = float(shares)
@@ -683,11 +695,11 @@ def _extract_shares_by_symbol_from_signals(signals: list[dict[str, Any]] | None)
             continue
         try:
             sellable = float(row.get("sellable_shares") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             sellable = 0.0
         try:
             locked = float(row.get("locked_shares_today") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             locked = 0.0
         shares = float(max(0.0, sellable) + max(0.0, locked))
         if shares > 0.0:
@@ -708,7 +720,7 @@ def _build_fair_replay_portfolio_context(
         total_value = account_config.get("total_value")
     try:
         total_value_f = float(total_value or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         total_value_f = 0.0
 
     cash_value = None
@@ -720,7 +732,7 @@ def _build_fair_replay_portfolio_context(
         cash_value = total_value_f
     try:
         cash_value_f = float(cash_value or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         cash_value_f = 0.0
 
     shares_by_symbol = _extract_shares_by_symbol_from_account_config(account_config)
@@ -803,11 +815,11 @@ def _write_fair_replay_position_sizing_plan(
         seat_state_snapshot = None
         if isinstance(account_config, dict):
             try:
-                from zservices.trading.trading_plan_generation_service_modules import (
-                    trading_plan_generation_service_generate_plan_inputs as _plan_inputs,
+                from zservices.trading.trading_plan_generation_service import (
+                    build_order_builder_seat_state_snapshot,
                 )
 
-                seat_state_snapshot = _plan_inputs._build_order_builder_seat_state_snapshot(
+                seat_state_snapshot = build_order_builder_seat_state_snapshot(
                     plan_inputs_payload=None,
                     as_of_date=str(as_of_date),
                     trader_type="default",
@@ -818,7 +830,7 @@ def _write_fair_replay_position_sizing_plan(
                     },
                     load_json=lambda path: _try_read_json(Path(str(path))) if str(path or "").strip() else None,
                 )
-            except Exception:
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 seat_state_snapshot = None
         orders, exec_diag = _build_executable_orders_from_signals(
             as_of_date=str(as_of_date),
@@ -866,7 +878,7 @@ def _write_fair_replay_position_sizing_plan(
     plan = target.get("trading_plan") if isinstance(target.get("trading_plan"), dict) else {}
     try:
         orders_total_value = sum(float((row or {}).get("value") or 0.0) for row in orders)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         orders_total_value = 0.0
     target["trading_plan"] = {
         **dict(plan),
@@ -921,7 +933,7 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
         def _norm_f(x: Any) -> float:
             try:
                 return float(x)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 return float("nan")
 
         same = True
@@ -1220,6 +1232,7 @@ def _run_one(
             "本报告为 facts-only 离线对照：不触发下单、不改写生产配置。",
             "本工具默认固定 RebalanceScheduler=static_urgency_v1(enforce)，并禁用 ExitPolicy，避免引入隐藏变量。",
         ],
+        "usage_contract": _compare_usage_contract(compare_name="position_sizing_mode_offline_compare"),
     }
 
     OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)

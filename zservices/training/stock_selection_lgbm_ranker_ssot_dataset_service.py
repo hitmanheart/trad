@@ -437,7 +437,7 @@ def _append_roll_sum(q: deque[float], *, x: float, current_sum: float) -> float:
     if q.maxlen is not None and len(q) >= int(q.maxlen):
         try:
             current_sum -= float(q[0])
-        except Exception:
+        except (IndexError, TypeError, ValueError, OverflowError):
             pass
     q.append(float(x))
     return float(current_sum + float(x))
@@ -456,7 +456,7 @@ def _append_roll_sum_sq(
             old = float(q[0])
             current_sum -= old
             current_sq_sum -= old * old
-        except Exception:
+        except (IndexError, TypeError, ValueError, OverflowError):
             pass
     q.append(float(x))
     current_sum += float(x)
@@ -528,7 +528,7 @@ def _calc_features_from_state(st: _SymbolState) -> dict[str, float] | None:
 def _safe_float(v: Any) -> float:
     try:
         x = float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return float("nan")
     return float(x) if math.isfinite(x) else float("nan")
 
@@ -536,7 +536,7 @@ def _safe_float(v: Any) -> float:
 def _read_structure_intent_report(path: Path) -> dict[str, Any] | None:
     try:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -675,7 +675,7 @@ def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> di
         if isinstance(raw_json, str):
             try:
                 probability_distribution = json.loads(raw_json)
-            except Exception:
+            except json.JSONDecodeError:
                 probability_distribution = None
     values = build_market_env_probability_observation_features(
         probability_distribution=probability_distribution if isinstance(probability_distribution, dict) else None,
@@ -1197,7 +1197,7 @@ def _calc_r1_future_returns_from_open_hist(
         try:
             open_entry = float(hist[-lookahead])
             open_exit = float(hist[-1])
-        except Exception:
+        except (IndexError, TypeError, ValueError, OverflowError):
             out[int(horizon)] = float("nan")
             continue
         y = _calc_open_to_open_label(
@@ -1229,7 +1229,7 @@ def _calc_r1_future_max_drawdowns_from_window(
                 highs=[float(x) for x in highs[-lookahead:]],
                 lows=[float(x) for x in lows[-lookahead:]],
             )
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             max_dd = None
         out[int(horizon)] = float(max_dd) if max_dd is not None and math.isfinite(float(max_dd)) else float("nan")
     return out
@@ -1356,7 +1356,7 @@ def _coerce_feature_value_as_float(value: Any) -> float:
         return float("nan")
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return float("nan")
     return float(out) if math.isfinite(out) else float("nan")
 
@@ -1908,7 +1908,7 @@ def build_ssot_ranker_datasets_shared_scan(
         for row in df_day.itertuples(index=False):
             try:
                 sym = str(row.symbol)
-            except Exception:
+            except (AttributeError, TypeError, ValueError):
                 continue
             if not sym:
                 continue
@@ -1929,7 +1929,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 lo = float(row.low)
                 c = float(row.close)
                 v = float(row.volume)
-            except Exception:
+            except (AttributeError, TypeError, ValueError, OverflowError):
                 o = float("nan")
                 h = float("nan")
                 lo = float("nan")
@@ -1938,15 +1938,15 @@ def build_ssot_ranker_datasets_shared_scan(
 
             try:
                 st.open_hist.append(float(o))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             try:
                 st.high_hist.append(float(h))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 st.high_hist.append(float("nan"))
             try:
                 st.low_hist.append(float(lo))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 st.low_hist.append(float("nan"))
 
             for tt, req in req_by_trader.items():
@@ -1958,7 +1958,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 try:
                     open_entry = float(st.open_hist[-lookahead])
                     open_exit = float(st.open_hist[-1])
-                except Exception:
+                except (IndexError, TypeError, ValueError, OverflowError):
                     open_entry = 0.0
                     open_exit = 0.0
                 highs = [float(x) for x in list(st.high_hist)[-lookahead:]]
@@ -1986,14 +1986,14 @@ def build_ssot_ranker_datasets_shared_scan(
                         eps = float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005)
                         try:
                             max_dd = calc_max_intraday_drawdown(highs=highs, lows=lows)
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             max_dd = None
                         if max_dd is not None and math.isfinite(float(max_dd)):
                             denom = max(float(max_dd), float(eps))
                             if denom > 0.0:
                                 try:
                                     y2 = float(float(y) / float(denom))
-                                except Exception:
+                                except (TypeError, ValueError, OverflowError):
                                     y2 = None
                                 y = y2 if (y2 is not None and math.isfinite(float(y2))) else None
                 elif is_multi_horizon_ranker_label_family(label_family):
@@ -2305,7 +2305,7 @@ def build_ssot_ranker_datasets_shared_scan(
                     neutral = neutralize_labels_by_industry(labels=labels_by_sym, industry_map=industry_by_symbol)
                     if neutral:
                         group_y_float = [float(neutral.get(str(s), float(y))) for s, y in zip(group_symbols, group_y_float, strict=True)]
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
             y_int = req.encode_relevance(list(group_y_float))
             if len(y_int) != len(group_rows):
@@ -2747,7 +2747,7 @@ def iter_ssot_cross_section_ranker_groups(
             for row in df_day.itertuples(index=False):
                 try:
                     sym = str(row.symbol)
-                except Exception:
+                except (AttributeError, TypeError, ValueError):
                     continue
                 if not sym:
                     continue
@@ -2769,7 +2769,7 @@ def iter_ssot_cross_section_ranker_groups(
                     lo = float(row.low)
                     c = float(row.close)
                     v = float(row.volume)
-                except Exception:
+                except (AttributeError, TypeError, ValueError, OverflowError):
                     o = float("nan")
                     h = float("nan")
                     lo = float("nan")
@@ -2779,17 +2779,17 @@ def iter_ssot_cross_section_ranker_groups(
                 # --- label emission (uses open at t+1 and t+1+H; when at exit day, emit as_of day) ---
                 try:
                     st.open_hist.append(float(o))
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     # keep moving; label will be treated as missing
                     pass
                 # Keep high/low windows aligned with open_hist for risk-adjusted labels (facts-only).
                 try:
                     st.high_hist.append(float(h))
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     st.high_hist.append(float("nan"))
                 try:
                     st.low_hist.append(float(lo))
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     st.low_hist.append(float("nan"))
 
                 if emit_date is not None and len(st.open_hist) >= lookahead and len(st.pending) >= lookahead:
@@ -2798,7 +2798,7 @@ def iter_ssot_cross_section_ranker_groups(
                     try:
                         open_entry = float(st.open_hist[0])
                         open_exit = float(st.open_hist[-1])
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError, IndexError):
                         open_entry = 0.0
                         open_exit = 0.0
                     label_family = str(getattr(cfg, "label_family", "raw_return_v1") or "raw_return_v1")
@@ -2835,7 +2835,7 @@ def iter_ssot_cross_section_ranker_groups(
                                 if denom > 0.0:
                                     try:
                                         y2 = float(float(y) / float(denom))
-                                    except Exception:
+                                    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
                                         y2 = None
                                     y = y2 if (y2 is not None and math.isfinite(float(y2))) else None
                     elif is_multi_horizon_ranker_label_family(label_family):
@@ -3298,7 +3298,7 @@ def calc_feature_non_nan_ratio_by_col(*, X: np.ndarray, feature_cols: tuple[str,
     for c, r in zip(feature_cols, ratios.tolist(), strict=True):
         try:
             out[str(c)] = float(r)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             out[str(c)] = 0.0
     return out
 

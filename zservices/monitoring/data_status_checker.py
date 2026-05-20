@@ -94,7 +94,7 @@ class DataStatusChecker:
                         status["last_update"] = info.get("last_update", status["last_update"])
                         status["data_range"] = info.get("date_range")
             return status
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             audit_logger.log(
                 action=AuditAction.EXECUTE,
                 resource="data_status_checker",
@@ -128,7 +128,7 @@ class DataStatusChecker:
                 return f" 错误:{symbol} 数据已过期{days_diff}天，需要更新"
             else:
                 return f" 正常:{symbol} 数据最新的"
-        except Exception:
+        except (TypeError, ValueError):
             return f" 错误:{symbol} 数据未知"
 
     def check(self) -> dict[str, Any]:
@@ -190,7 +190,7 @@ class DataStatusChecker:
                             status["message"] = f" 数据有滞后{days_diff}天，建议更新"
                         else:
                             status["message"] = " 数据最新的"
-                    except Exception:
+                    except (TypeError, ValueError):
                         status["message"] = " 无法解析日期"
                 else:
                     status["message"] = " 数据不完整，缺少日期信息"
@@ -200,7 +200,7 @@ class DataStatusChecker:
             if len(stock_files) < 10:  # 假设至少应有10只股票
                 status["message"] = f" 数据不完整，仅有{len(stock_files)}只"
             return status
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             audit_logger.log(
                 action=AuditAction.EXECUTE,
                 resource="data_status_checker",

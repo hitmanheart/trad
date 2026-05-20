@@ -132,6 +132,15 @@ class SchedulerWorkflowFactory:
                     "explorer": 20,
                 },
                 "max_candidate_symbols": 200,
+                "max_candidates_by_trader": {
+                    "stable": 200,
+                    "trend": 200,
+                    "opportunistic": 200,
+                    "explorer": 50,
+                },
+                "candidate_generation_buffer_multiplier_by_trader": {
+                    "explorer": 2.5,
+                },
             },
             depends_on=[task_stock_pool.task_id],
             dependent_tasks=[],

@@ -101,12 +101,12 @@ def _build_member_history_audit(
     earliest_member = pd.DataFrame()
     try:
         latest_member = udm.load_sector_member(date=str(normalized_dates[-1])) if normalized_dates else pd.DataFrame()
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         latest_member = pd.DataFrame()
     try:
         loader = getattr(udm, "load_sector_member_earliest", None)
         earliest_member = loader() if callable(loader) else pd.DataFrame()
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         earliest_member = pd.DataFrame()
 
     columns = list(latest_member.columns) if isinstance(latest_member, pd.DataFrame) and not latest_member.empty else []
@@ -400,7 +400,7 @@ def generate_sector_env_validation_report(
         getter = getattr(udm, "get_sector_member_snapshot_dates", None)
         if callable(getter):
             snapshot_dates = [str(x).strip() for x in getter() if str(x).strip()]
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         snapshot_dates = []
     if frame.empty:
         member_history_audit = _build_member_history_audit(

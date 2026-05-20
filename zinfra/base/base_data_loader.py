@@ -200,7 +200,7 @@ class BaseDataLoader(ABC):
         self._config.update(config)
         try:
             self._on_config_updated(config_updates=config)
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             pass
         self._logger.info(f"更新数据加载器 {self._name} 的配置")
 
@@ -283,7 +283,7 @@ class BaseDataLoader(ABC):
         try:
             result = self._perform_health_check()
             return result if isinstance(result, dict) else {"status": "unknown"}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             return {"status": "error", "error": str(e)}
 
     # Hooks expected by tests/derived loaders (optional overrides)
@@ -343,7 +343,7 @@ class BaseDataLoader(ABC):
             # 默认返回1
             return 1
 
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             return 1
 
     def __str__(self) -> str:

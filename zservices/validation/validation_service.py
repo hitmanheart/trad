@@ -72,7 +72,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                 return ValidationReport(1, 0, 0, 1, issues, 0.0)
 
             return ValidationReport(1, 1, 0, 0, issues, 0.0)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._logger.error("validate_dataframe failed: %s", e)
             issues.append(
                 ValidationIssue(
@@ -118,7 +118,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                 pass
 
             return ValidationReport(1, 1, 0, 0, issues, 0.0)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self._logger.error("validate_file failed: %s", e)
             issues.append(
                 ValidationIssue(
@@ -179,7 +179,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                 issues.extend(r.issues)
 
             return ValidationReport(len(files), passed, warnings, errors, issues, 0.0)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self._logger.error("validate_directory failed: %s", e)
             issues.append(
                 ValidationIssue(

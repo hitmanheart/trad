@@ -68,7 +68,7 @@ def _scan_file_for_target_calls(*, path: Path) -> list[ScanFinding]:
     """Scan a single python file for direct calls/imports of TARGET_FUNC."""
     try:
         src = path.read_text(encoding="utf-8")
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return []
 
     try:

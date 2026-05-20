@@ -73,10 +73,10 @@
 
 - 为什么现在要新增 `canonical latest` 门禁
   - `runtime_data/candidate_symbols_by_trader.json` 和 `runtime_data/stock_selection_by_trader.json` 是下游训练会直接读取的“最新正式快照”。
-  - 自 `2026-03-27` 起，这两份 latest 的正式默认配额口径固定为：
-    - 候选池：`stable/trend/opportunistic/explorer = 200/200/200/200`
+  - 截至 `2026-05-19`，daily / startup-gap 这两条正式选股入口的当前默认配额口径是：
+    - 候选池：`stable/trend/opportunistic/explorer = 200/200/200/50`
     - 最终池：`stable/trend/opportunistic/explorer = 20/20/20/20`
-  - 人话：后续 RL 周训、高预算训练、人工复核都应直接消费这份统一快照，不再把 explorer 当成默认超宽特殊池。
+  - 人话：后续 RL 周训、高预算训练、人工复核都应直接消费这份统一快照，但不能再假定 4 个 trader 的候选池一定对称；当前 explorer 已是正式窄池。
   - 如果单 trader smoke 也去覆盖这两个 latest，下游会误以为“今天正式全量股票池只剩一个 trader”，直接把 `RL fine`、人工复核、后续训练输入带偏。
   - 所以从这次修复起：
     - 只有覆盖 `stable/trend/opportunistic/explorer` 四个 trader 的正式任务，才允许刷新 root latest；

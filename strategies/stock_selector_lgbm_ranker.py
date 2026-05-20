@@ -121,6 +121,7 @@ from share.utils.stock_selection_supervised_features import parse_date_ymd
 DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.10
 MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.25
 STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION = "lgbm_ranker_style_fit_formal_blend_v1"
+STABLE_SELECTOR_RERANK_V4_RULE_ID = "stable_selector_boundary_rerank_v4"
 
 
 class _ZServicesStyleFitShadowAdapter:
@@ -258,6 +259,17 @@ def _get_market_env_daily_facts_adapter() -> Any:
     return _ZServicesMarketEnvDailyFactsAdapter()
 
 
+class _ZServicesMarketIndexRiskFactsAdapter:
+    def build(self, *, as_of_date: str) -> dict[str, Any]:
+        service_module = importlib.import_module("zservices.market_env.market_index_risk_facts_service")
+        build_market_index_risk_facts = service_module.build_market_index_risk_facts
+        return build_market_index_risk_facts(as_of_date=str(as_of_date))
+
+
+def _get_market_index_risk_facts_adapter() -> Any:
+    return _ZServicesMarketIndexRiskFactsAdapter()
+
+
 class _ZServicesStockBehaviorAdapter:
     def create_provider(self) -> Any | None:
         provider_module = importlib.import_module("zservices.providers.stock_behavior_provider")
@@ -383,6 +395,16 @@ def _clip01(value: float | int | None) -> float | None:
     return float(np.clip(v, 0.0, 1.0))
 
 
+def _safe_float_or_none(value: Any) -> float | None:
+    try:
+        v = float(value)
+    except Exception:
+        return None
+    if not np.isfinite(v):
+        return None
+    return float(v)
+
+
 def _resolve_style_fit_formal_blend_weight(payload: dict[str, Any]) -> float:
     raw = payload.get("style_fit_formal_blend_weight", DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT)
     try:
@@ -392,6 +414,162 @@ def _resolve_style_fit_formal_blend_weight(payload: dict[str, Any]) -> float:
     if not np.isfinite(value):
         value = DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT
     return float(np.clip(value, 0.0, MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT))
+
+
+def _resolve_stable_selector_rerank_v4_config(payload: dict[str, Any]) -> dict[str, Any]:
+    raw = payload.get("_runtime_selector_config")
+    if not isinstance(raw, dict):
+        return {}
+    cfg = raw.get("stable_selector_rerank_v4")
+    if not isinstance(cfg, dict):
+        return {}
+    out = dict(cfg)
+    if not bool(out.get("enabled")):
+        return {}
+    if str(out.get("rule_id") or "").strip() != STABLE_SELECTOR_RERANK_V4_RULE_ID:
+        return {}
+    return out
+
+
+def _resolve_stable_selector_formal_bucket_4_state(*, as_of_date: str) -> tuple[str, dict[str, Any]]:
+    try:
+        facts = _get_market_index_risk_facts_adapter().build(as_of_date=str(as_of_date))
+    except Exception as exc:
+        return "unknown", {"status": "load_failed", "reason": str(exc)}
+    multi = dict(facts.get("multi_index_read") or {}) if isinstance(facts.get("multi_index_read"), dict) else {}
+    bucket = str(multi.get("bucket_4_state") or "unknown").strip().lower()
+    if bucket not in {"strong", "normal", "short_risk", "extreme_risk"}:
+        bucket = "unknown"
+    return bucket, {
+        "status": str(multi.get("status") or facts.get("status") or "unknown"),
+        "bucket_4_state": str(bucket),
+        "reason": str(multi.get("reason") or ""),
+        "cap_if_promoted": _safe_float_or_none(multi.get("cap_if_promoted")),
+        "source": "market_index_risk_facts.multi_index_read",
+        "facts_only": bool(multi.get("facts_only", True)),
+        "no_behavior_change": bool(multi.get("no_behavior_change", True)),
+    }
+
+
+def _build_stable_selector_rerank_v4_applied_scores(
+    *,
+    as_of_date: str,
+    candidates: list[str],
+    feature_rows_by_symbol: dict[str, dict[str, Any]],
+    final_score_by_symbol: dict[str, float],
+    config: dict[str, Any],
+) -> tuple[dict[str, float], dict[str, Any]]:
+    cfg = dict(config or {})
+    selection_topn = int(cfg.get("selection_topn") or 12)
+    candidate_rank_max = int(cfg.get("candidate_rank_max") or 20)
+    final_rank_min = int(cfg.get("final_rank_min") or (selection_topn + 1))
+    final_rank_max = int(cfg.get("final_rank_max") or 120)
+    rel_min = float(cfg.get("relative_strength_20d_min") or 0.03)
+    ret20_min = float(cfg.get("return_20d_min") or 0.02)
+    ma_spread_min = float(cfg.get("ma_spread_5_20_min") or 0.0)
+    trend_persist_min = float(cfg.get("trend_persistence_10d_min") or 0.5)
+    atr20_max = float(cfg.get("atr_20d_max") or 4.0)
+    pb_max = float(cfg.get("pb_max") or 10.0)
+    ps_ttm_max = float(cfg.get("ps_ttm_max") or 15.0)
+    normal_vol20_min = float(cfg.get("normal_volatility_20d_min") or 0.02)
+    lift_base = float(cfg.get("lift_base") or 0.0015)
+    lift_strength_coef = float(cfg.get("lift_strength_coef") or 0.0040)
+    lift_slot_coef = float(cfg.get("lift_slot_coef") or 0.0008)
+
+    bucket_4_state, market_diag = _resolve_stable_selector_formal_bucket_4_state(as_of_date=as_of_date)
+    score_pairs = sorted(final_score_by_symbol.items(), key=lambda item: float(item[1]), reverse=True)
+    if len(score_pairs) < selection_topn:
+        return dict(final_score_by_symbol), {
+            "enabled": True,
+            "applied": False,
+            "rule_id": STABLE_SELECTOR_RERANK_V4_RULE_ID,
+            "reason": "insufficient_ranked_candidates",
+            "selection_topn": int(selection_topn),
+            "market_bucket_4_state": str(bucket_4_state),
+            "market_bucket_diagnostics": market_diag,
+            "eligible_candidate_count": 0,
+            "promoted_symbols": [],
+            "demoted_symbols": [],
+        }
+    threshold_score = float(score_pairs[selection_topn - 1][1])
+    final_rank_by_symbol = {str(sym): idx + 1 for idx, (sym, _score) in enumerate(score_pairs)}
+    candidate_rank_by_symbol = {
+        str(sym): idx + 1
+        for idx, sym in enumerate([str(item).strip() for item in list(candidates or []) if str(item).strip()])
+    }
+    current_selected = [str(sym) for sym, _score in score_pairs[:selection_topn]]
+    repaired_scores = dict(final_score_by_symbol)
+    eligible_candidates: list[dict[str, Any]] = []
+    for sym, candidate_rank in candidate_rank_by_symbol.items():
+        final_rank = final_rank_by_symbol.get(str(sym))
+        if final_rank is None:
+            continue
+        row = dict(feature_rows_by_symbol.get(str(sym)) or {})
+        rel = _safe_float_or_none(row.get("relative_strength_20d"))
+        ret20 = _safe_float_or_none(row.get("return_20d"))
+        ma_spread = _safe_float_or_none(row.get("ma_spread_5_20"))
+        trend_persist = _safe_float_or_none(row.get("trend_persistence_10d"))
+        atr20 = _safe_float_or_none(row.get("atr_20d"))
+        pb = _safe_float_or_none(row.get("pb"))
+        ps_ttm = _safe_float_or_none(row.get("ps_ttm"))
+        vol20 = _safe_float_or_none(row.get("volatility_20d"))
+        checks = {
+            "candidate_rank_le_max": bool(int(candidate_rank) <= int(candidate_rank_max)),
+            "final_rank_in_boundary": bool(int(final_rank_min) <= int(final_rank) <= int(final_rank_max)),
+            "relative_strength_ge_min": bool(rel is not None and float(rel) >= float(rel_min)),
+            "return_20d_ge_min": bool(ret20 is not None and float(ret20) >= float(ret20_min)),
+            "ma_spread_5_20_ge_min": bool(ma_spread is not None and float(ma_spread) >= float(ma_spread_min)),
+            "trend_persistence_ge_min": bool(
+                trend_persist is not None and float(trend_persist) >= float(trend_persist_min)
+            ),
+            "atr_20d_le_max": bool(atr20 is not None and float(atr20) <= float(atr20_max)),
+            "pb_le_max": bool(pb is not None and float(pb) <= float(pb_max)),
+            "ps_ttm_le_max": bool(ps_ttm is not None and float(ps_ttm) <= float(ps_ttm_max)),
+        }
+        if bucket_4_state == "normal":
+            checks["normal_volatility_20d_ge_min"] = bool(
+                vol20 is not None and float(vol20) >= float(normal_vol20_min)
+            )
+        if not all(checks.values()):
+            continue
+        strength_score = (
+            0.40 * float(_clip01((rel or 0.0) / 0.30) or 0.0)
+            + 0.35 * float(_clip01((ret20 or 0.0) / 0.25) or 0.0)
+            + 0.15 * float(_clip01((ma_spread or 0.0) / 0.06) or 0.0)
+            + 0.10 * float(_clip01((trend_persist or 0.0) / 0.60) or 0.0)
+        )
+        slot_offset = float(lift_slot_coef) * float(max(0, candidate_rank_max + 1 - int(candidate_rank)))
+        lift = float(lift_base) + (float(lift_strength_coef) * float(strength_score)) + float(slot_offset)
+        repaired_scores[str(sym)] = max(float(repaired_scores.get(str(sym), 0.0)), float(threshold_score + lift))
+        eligible_candidates.append(
+            {
+                "symbol": str(sym),
+                "candidate_rank": int(candidate_rank),
+                "final_rank_before": int(final_rank),
+                "final_score_before": float(final_score_by_symbol.get(str(sym), 0.0)),
+                "repaired_score": float(repaired_scores[str(sym)]),
+                "strength_score": float(strength_score),
+                "eligibility_checks": checks,
+            }
+        )
+    reranked_pairs = sorted(repaired_scores.items(), key=lambda item: float(item[1]), reverse=True)
+    reranked_selected = [str(sym) for sym, _score in reranked_pairs[:selection_topn]]
+    current_set = set(current_selected)
+    reranked_set = set(reranked_selected)
+    return repaired_scores, {
+        "enabled": True,
+        "applied": bool(current_set != reranked_set),
+        "rule_id": STABLE_SELECTOR_RERANK_V4_RULE_ID,
+        "selection_topn": int(selection_topn),
+        "market_bucket_4_state": str(bucket_4_state),
+        "market_bucket_diagnostics": market_diag,
+        "eligible_candidate_count": int(len(eligible_candidates)),
+        "eligible_candidates": eligible_candidates,
+        "current_selected_topn": current_selected,
+        "reranked_selected_topn": reranked_selected,
+        "promoted_symbols": [sym for sym in reranked_selected if sym not in current_set],
+        "demoted_symbols": [sym for sym in current_selected if sym not in reranked_set],
+    }
 
 
 def _build_structure_intent_row_from_ohlcv(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, Any]:
@@ -465,6 +643,7 @@ def load_lgbm_ranker_payload(*, config: dict[str, Any], trader_type: str) -> dic
         return None
     out = dict(payload)
     out["_model_path"] = str(path)
+    out["_runtime_selector_config"] = dict(config or {})
     return out
 
 
@@ -1177,6 +1356,8 @@ def score_candidates_with_lgbm_ranker(
                     ohlcv_df=raw_for_style_fit,
                 )
             else:
+                style_fit_prediction = None
+            if not isinstance(style_fit_prediction, dict) or not style_fit_prediction:
                 style_fit_prediction = _predict_current_supervised_style_fit(
                     shadow_models=style_fit_shadow_models,
                     trader_type=str(trader_type or ""),
@@ -1210,7 +1391,23 @@ def score_candidates_with_lgbm_ranker(
                 style_fit_blend_missing_count += 1
         final_score = float(np.clip(final_score, 0.0, 1.0))
         final_score_by_symbol[str(sym)] = final_score
-        scored.append((str(sym), final_score))
+    stable_selector_rerank_v4 = _resolve_stable_selector_rerank_v4_config(payload)
+    stable_selector_rerank_v4_diag: dict[str, Any] = {
+        "enabled": False,
+        "applied": False,
+        "rule_id": STABLE_SELECTOR_RERANK_V4_RULE_ID,
+    }
+    applied_score_by_symbol = dict(final_score_by_symbol)
+    if str(trader_type or "").strip().lower() == "stable" and stable_selector_rerank_v4:
+        applied_score_by_symbol, stable_selector_rerank_v4_diag = _build_stable_selector_rerank_v4_applied_scores(
+            as_of_date=str(as_of_date),
+            candidates=[str(item).strip() for item in list(candidates or []) if str(item).strip()],
+            feature_rows_by_symbol=feature_rows_by_symbol,
+            final_score_by_symbol=final_score_by_symbol,
+            config=stable_selector_rerank_v4,
+        )
+    for sym, final_score in applied_score_by_symbol.items():
+        scored.append((str(sym), float(final_score)))
     scored.sort(key=lambda x: x[1], reverse=True)
 
     diag["score_contract_version"] = STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION
@@ -1224,6 +1421,7 @@ def score_candidates_with_lgbm_ranker(
     diag["style_fit_shadow_model_load_status"] = str(style_fit_shadow_models.get("status") or "")
     diag["style_fit_shadow_loaded_trader_count"] = int(len(style_models))
     diag["style_fit_shadow_trader_model_loaded"] = bool(trader_style_model_loaded)
+    diag["stable_selector_rerank_v4"] = stable_selector_rerank_v4_diag
 
     if scored:
         diagnostics_rows: list[dict[str, Any]] = []
@@ -1271,6 +1469,14 @@ def score_candidates_with_lgbm_ranker(
                     "score_lgbm_percentile": float(lgbm_percentile),
                     "score_up_prob": float(lgbm_percentile),
                     "score_downside_risk": float(np.clip(downside_risk if np.isfinite(downside_risk) else 0.0, 0.0, 1.0)),
+                    "score_before_stable_selector_rerank_v4": float(final_score_by_symbol.get(str(sym), final_score)),
+                    "stable_selector_rerank_v4_applied": bool(
+                        stable_selector_rerank_v4_diag.get("applied")
+                        and str(sym) in {
+                            str(item)
+                            for item in list(stable_selector_rerank_v4_diag.get("promoted_symbols") or [])
+                        }
+                    ),
                     "score_style_fit": float(style_fit_score) if style_fit_score is not None else None,
                     "score_style_fit_source": style_fit_source,
                     "score_style_fit_raw_model_score": style_fit_raw_model_score,

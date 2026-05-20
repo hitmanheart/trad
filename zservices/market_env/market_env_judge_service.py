@@ -143,7 +143,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                 if env in normalized:
                     try:
                         normalized[env] = max(0.0, float(value))
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         normalized[env] = 0.0
 
         total = float(sum(normalized.values()))
@@ -698,7 +698,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                 env = mapping.get(cluster_label)
                 if isinstance(env, ShareMarketEnvironment):
                     return env
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             pass
 
         # 回退：历史硬编码映射（迁移期兜底）

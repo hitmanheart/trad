@@ -174,7 +174,7 @@ def _read_open_days_upto(*, calendar_ssot: Path, end_day: str) -> list[str]:
         day = parts[0].replace("-", "")[:8]
         try:
             is_open = int(parts[1])
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if is_open != 1:
             continue
@@ -236,7 +236,7 @@ def _audit_macro(*, root_dir: Path, end_day: str) -> dict[str, Any]:
     if latest:
         try:
             lag_days = (datetime.strptime(end_day, "%Y%m%d") - datetime.strptime(latest, "%Y%m%d")).days
-        except Exception:
+        except ValueError:
             lag_days = None
     return {
         "key": "macro_global_versioned",
@@ -253,7 +253,7 @@ def _days_between(*, end_day: str, latest_day: str | None) -> int | None:
         return None
     try:
         return (datetime.strptime(end_day, "%Y%m%d") - datetime.strptime(str(latest_day), "%Y%m%d")).days
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -335,7 +335,7 @@ def _audit_market_breadth_history(
         try:
             latest_payload = json.loads(last_path.read_text(encoding="utf-8"))
             latest_last_as_of = str(latest_payload.get("as_of_date") or latest_payload.get("source_trade_date") or "")
-        except Exception:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             latest_last_as_of = None
     present_count = len([d for d in window if d in present])
     coverage_ratio = float(present_count / len(window)) if window else 0.0
@@ -434,7 +434,7 @@ def _audit_adj_factor_dual_storage(*, root_dir: Path, end_day: str) -> dict[str,
         # Count current symbol files (best-effort).
         try:
             out["symbol_files_count"] = int(len(list(symbol_dir.glob("*_adj_factor.csv"))))
-        except Exception:
+        except (OSError, ValueError, OverflowError):
             out["symbol_files_count"] = 0
 
         # Sample a few symbols from snapshot to validate conversion.
@@ -464,7 +464,7 @@ def _audit_adj_factor_dual_storage(*, root_dir: Path, end_day: str) -> dict[str,
         else:
             out["status"] = "snapshot_empty_or_no_symbols"
         return out
-    except Exception as exc:  # pragma: no cover - best effort
+    except (OSError, UnicodeDecodeError, csv.Error, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover - best effort
         out["status"] = "error"
         out["error"] = str(exc)
         return out

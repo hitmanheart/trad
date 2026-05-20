@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -50,6 +52,10 @@ def test_universe_filter_uses_local_features_and_keeps_nans() -> None:
             "close_latest": [10.0, 10.0, None],
             "return_20d": [0.1, 0.1, None],
             "volatility_20d": [0.2, 0.2, None],
+            "trend_persistence_10d": [0.7, 0.6, None],
+            "pullback_from_20d_high": [-0.05, -0.08, None],
+            "structure_pullback_quality": [0.61, 0.45, None],
+            "structure_distribution_risk_score": [0.12, 0.28, None],
             # 000003 < 12，应被剔除；None 视为未知保留
             "float_mv_billion": [20.0, 5.0, None],
         }
@@ -65,7 +71,15 @@ def test_universe_filter_uses_local_features_and_keeps_nans() -> None:
     assert isinstance(filtered, pd.DataFrame)
     assert not filtered.empty
     assert set(filtered["symbol"].astype(str).tolist()) == {"000001.SZ", "000005.SZ"}
-    for col in ("avg_amount_60d", "close_latest", "float_mv_billion"):
+    for col in (
+        "avg_amount_60d",
+        "close_latest",
+        "float_mv_billion",
+        "trend_persistence_10d",
+        "pullback_from_20d_high",
+        "structure_pullback_quality",
+        "structure_distribution_risk_score",
+    ):
         assert col in filtered.columns
 
     assert isinstance(report, list)
@@ -102,3 +116,87 @@ def test_universe_filter_skips_local_features_when_unavailable() -> None:
     lm = [x for x in report if isinstance(x, dict) and x.get("step") == "local_market_features"]
     assert lm, "report should include local_market_features step"
     assert any((not bool(x.get("executed"))) or x.get("skip_reason") or x.get("error") for x in lm)
+
+
+def test_compute_local_market_features_adds_trend_pullback_and_structure_fields(tmp_path: Path) -> None:
+    stock_pool_cfg = {
+        "st_threshold": True,
+        "loss_threshold": 2,
+        "float_cap_threshold": 12,
+        "avg_volume_threshold": 5000,
+        "price_threshold": 1,
+        "delisting_risk": True,
+        "update_frequency": 30,
+    }
+    spm = _make_spm(stock_pool_cfg)
+
+    daily_dir = tmp_path / "stock_daily"
+    share_dir = tmp_path / "share_capital"
+    fullscope_dir = tmp_path / "structure_intent_fullscope"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    share_dir.mkdir(parents=True, exist_ok=True)
+    fullscope_dir.mkdir(parents=True, exist_ok=True)
+
+    closes = [10 + i for i in range(21)] + [28]
+    for idx, close in enumerate(closes, start=1):
+        ymd = f"202601{idx:02d}"
+        pd.DataFrame(
+            {
+                "symbol": ["000001.SZ"],
+                "close": [float(close)],
+                "amount": [1000.0 + idx],
+            }
+        ).to_csv(daily_dir / f"{ymd}_stock_daily.csv", index=False)
+
+    pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"],
+            "float_market_value": [200000.0],
+        }
+    ).to_csv(share_dir / "20260122_share_capital.csv", index=False)
+
+    report_payload = {
+        "results": {
+            "windows": [
+                {
+                    "status": "ready",
+                    "trade_date": "2026-01-22",
+                    "symbol_readout_map": {
+                        "000001.SZ": {
+                            "structure_scores": {
+                                "pullback_quality": 0.74,
+                                "distribution_risk_score": 0.18,
+                            }
+                        }
+                    },
+                }
+            ]
+        }
+    }
+    (fullscope_dir / "structure_intent_report_last.json").write_text(
+        json.dumps(report_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    with (
+        patch.object(spm, "_get_unified_stock_daily_dir", return_value=daily_dir),
+        patch.object(spm, "_get_unified_share_capital_daily_dir", return_value=share_dir),
+        patch.object(spm, "_get_structure_intent_fullscope_dir", return_value=fullscope_dir),
+        patch(
+            "zservices.data.stock_behavior_runtime.load_stock_behavior_daily_frame",
+            return_value=(pd.DataFrame(), {}),
+        ),
+    ):
+        feats = spm._compute_local_market_features(
+            symbols=["000001.SZ"],
+            as_of_yyyymmdd="20260122",
+        )
+
+    assert isinstance(feats, pd.DataFrame)
+    assert len(feats) == 1
+    row = feats.iloc[0]
+    assert row["symbol"] == "000001.SZ"
+    assert row["trend_persistence_10d"] == 0.9
+    assert abs(float(row["pullback_from_20d_high"]) - (28.0 / 30.0 - 1.0)) < 1e-9
+    assert row["structure_pullback_quality"] == 0.74
+    assert row["structure_distribution_risk_score"] == 0.18

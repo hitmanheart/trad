@@ -126,7 +126,7 @@ class CatalogService:
 
             self.logger.info(f"快照已保存: {snapshot_file}")
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"保存快照失败: {e}")
 
     def get_current_snapshot(self) -> CatalogSnapshot | None:

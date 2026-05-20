@@ -56,6 +56,11 @@ def test_mode_policy_selects_mode_a_when_mode_b_loses_return(tmp_path: Path, mon
     obj = json.loads((tmp_path / "position_sizing_mode_policy_last.json").read_text(encoding="utf-8"))
     assert obj.get("schema_id") == "position_sizing_mode_policy_v1"
     assert obj.get("facts_only") is True
+    assert obj.get("usage_contract", {}).get("result_usage_scope") == "position_sizing_mode_auto_policy_only"
+    assert (
+        ((obj.get("usage_contract") or {}).get("source_compare_usage_contract") or {}).get("result_usage_scope")
+        == "historical_attribution_only"
+    )
     assert obj.get("decision", {}).get("mode_selected") == "kelly_cap_only"
 
 

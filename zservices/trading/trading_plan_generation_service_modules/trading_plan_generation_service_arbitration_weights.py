@@ -25,7 +25,7 @@ def _as_yyyymmdd(v: Any) -> str:
             return ""
         # Accept YYYY-MM-DD / ISO datetime; keep date part only.
         return s[:10].replace("-", "")
-    except Exception:
+    except (TypeError, ValueError):
         return ""
 
 
@@ -84,7 +84,7 @@ def _load_trader_weights_from_offline_eval(
                 return None
             obj = json.loads(path.read_text(encoding="utf-8"))
             return obj if isinstance(obj, dict) else None
-        except Exception:
+        except (OSError, json.JSONDecodeError):
             return None
 
     def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -118,7 +118,7 @@ def _load_trader_weights_from_offline_eval(
         for tr in traders:
             try:
                 base[str(tr)] = float((weights_raw or {}).get(str(tr), 0.0) or 0.0)
-            except Exception:
+            except (AttributeError, TypeError, ValueError, OverflowError):
                 base[str(tr)] = 0.0
         total = float(sum(base.values()))
         if total <= 0.0:
@@ -151,7 +151,7 @@ def _load_trader_weights_from_offline_eval(
                 if not ss:
                     return None
                 return date.fromisoformat(ss[:10])
-            except Exception:
+            except ValueError:
                 return None
 
         def _parse_iso_dt(s: Any) -> datetime | None:
@@ -162,7 +162,7 @@ def _load_trader_weights_from_offline_eval(
                 if ss.endswith("Z"):
                     ss = ss[:-1] + "+00:00"
                 return datetime.fromisoformat(ss)
-            except Exception:
+            except ValueError:
                 return None
 
         diag: dict[str, Any] = {
@@ -215,7 +215,7 @@ def _load_trader_weights_from_offline_eval(
 
         try:
             obj = json.loads(p.read_text(encoding="utf-8"))
-        except Exception as exc:
+        except (OSError, json.JSONDecodeError) as exc:
             diag["status"] = "skipped"
             diag["reason"] = f"policy_load_error:{exc}"
             return dict(weights_in), diag
@@ -230,7 +230,7 @@ def _load_trader_weights_from_offline_eval(
 
         try:
             by_env = ((obj.get("policy") or {}).get("by_environment") or {}) if isinstance(obj.get("policy"), dict) else {}
-        except Exception:
+        except AttributeError:
             by_env = {}
         env = str(env_key or "").strip() or "unknown"
         bucket = by_env.get(env)
@@ -253,12 +253,12 @@ def _load_trader_weights_from_offline_eval(
             tr2 = str(tr)
             try:
                 m = float(multipliers_raw.get(tr2, 1.0) or 1.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 m = 1.0
             # Sample gate (evidence-driven): low sample -> no-op.
             try:
-                sc = int(((traders_meta.get(tr2) or {}).get("sample_count") or 0))
-            except Exception:
+                sc = int((traders_meta.get(tr2) or {}).get("sample_count") or 0)
+            except (AttributeError, TypeError, ValueError, OverflowError):
                 sc = 0
             if min_samples > 0 and sc < min_samples:
                 m = 1.0
@@ -266,7 +266,7 @@ def _load_trader_weights_from_offline_eval(
             if clip > 0.0:
                 m2 = float(min(hi, max(lo, float(m))))
             else:
-                m2 = float(1.0) if float(m) != 1.0 else float(m)
+                m2 = 1.0 if float(m) != 1.0 else float(m)
             mult_clipped[tr2] = float(m2)
 
         diag["multipliers"] = dict(mult)
@@ -327,11 +327,11 @@ def _load_trader_weights_from_offline_eval(
         try:
             deltas = [abs(float(adjusted.get(tr, 0.0)) - float(base.get(tr, 0.0))) for tr in trader_types2]
             delta_max = float(max(deltas)) if deltas else 0.0
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             delta_max = 0.0
         try:
             eff = [tr for tr in trader_types2 if abs(float(mult_clipped.get(tr, 1.0)) - 1.0) > 1e-9]
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             eff = []
         apply_candidate = bool(
             mode == "shadow"
@@ -461,7 +461,7 @@ def _load_trader_weights_from_offline_eval(
     # Motivation: a stale offline_eval report can silently bias weights away from current market regime.
     try:
         rep_end = payload.get("window_end") or (payload.get("inputs") or {}).get("window_end")
-    except Exception:
+    except AttributeError:
         rep_end = None
     out_diag["window_end"] = rep_end
     rep_end_ymd = _as_yyyymmdd(rep_end)
@@ -488,13 +488,13 @@ def _load_trader_weights_from_offline_eval(
             if "is_open" in df.columns:
                 try:
                     df = df[df["is_open"].astype(int) == 1]
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
             s = df[col].astype(str).str.replace("-", "", regex=False)
             s = s[s.str.len() >= 8]
             days = sorted({str(x)[:8] for x in s.tolist() if str(x)[:8].isdigit()})
             return [d for d in days if d <= str(end_ymd)[:8]]
-        except Exception:
+        except (ImportError, OSError, KeyError, TypeError, ValueError):
             return []
 
     def _trading_day_gap(start_ymd: str, end_ymd2: str) -> int | None:
@@ -567,7 +567,7 @@ def _load_trader_weights_from_offline_eval(
     horizon_weights: dict[int, float] = {60: 0.5, 20: 0.3, 5: 0.2}
     try:
         preferred_h = int(cfg.offline_eval_horizon)
-    except Exception:
+    except (TypeError, ValueError):
         preferred_h = 60
     if preferred_h not in horizon_weights:
         # 若用户配置了非标准 horizon（例如 90），也允许参与，但权重保持保守。
@@ -577,7 +577,7 @@ def _load_trader_weights_from_offline_eval(
     for h in [preferred_h, 60, 20, 5]:
         try:
             hh = int(h)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if hh not in horizons_to_try:
             horizons_to_try.append(hh)
@@ -592,7 +592,7 @@ def _load_trader_weights_from_offline_eval(
             if v is None:
                 return None
             return float(v)
-        except Exception:
+        except (TypeError, ValueError):
             return None
 
     # MarketEnv suggestions are still recorded for explainability.
@@ -619,7 +619,7 @@ def _load_trader_weights_from_offline_eval(
     for h in horizons_to_try:
         try:
             hh = int(h)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if hh not in horizon_weights:
             continue
@@ -629,8 +629,8 @@ def _load_trader_weights_from_offline_eval(
         ):
             available_horizons.append(hh)
     out_diag["available_horizons"] = list(available_horizons)
-    # Evidence quality baseline is computed per-trader (below). We keep a global baseline for diagnostics.
-    attempted_weight_baseline = float(
+    # Evidence quality baseline is computed per-trader (below). Keep a global baseline for diagnostics.
+    out_diag["attempted_weight_baseline"] = float(
         sum(float(horizon_weights.get(int(h), 0.0)) for h in available_horizons)
     )
 
@@ -720,7 +720,7 @@ def _load_trader_weights_from_offline_eval(
             # Prefer report-provided data quality (if present); otherwise assume 1.0.
             try:
                 drop_ratio = float(per.get("universe_drop_ratio") or 0.0)
-            except Exception:
+            except (AttributeError, TypeError, ValueError, OverflowError):
                 drop_ratio = 0.0
             dq = float(max(0.0, min(1.0, 1.0 - drop_ratio)))
             data_quality_sum += dq * w_h
@@ -731,7 +731,7 @@ def _load_trader_weights_from_offline_eval(
             # and should not be treated as fully evidenced performance.
             try:
                 cov = float(per.get("plan_coverage_ratio"))
-            except Exception:
+            except (AttributeError, TypeError, ValueError, OverflowError):
                 cov = 1.0
             cov = float(max(0.0, min(1.0, cov)))
             coverage_quality_sum += cov * w_h
@@ -814,7 +814,7 @@ def _load_trader_weights_from_offline_eval(
                 if v is None:
                     return float(default)
                 return float(v)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 return float(default)
 
         per_trader_quality: dict[str, dict[str, float]] = {}
@@ -961,7 +961,7 @@ def _load_trader_weights_from_offline_eval(
             me = out_diag.get("market_env_bias")
             if isinstance(me, dict) and str(me.get("mode") or "").lower() == "apply" and str(me.get("status") or "") == "ok":
                 mode = "offline_eval_applied_market_env_policy"
-        except Exception:
+        except AttributeError:
             mode = "offline_eval_applied"
         artifacts = _persist_weights(
             mode=str(mode),
@@ -1016,13 +1016,13 @@ def _try_carry_forward_last_weights(
             if "is_open" in df.columns:
                 try:
                     df = df[df["is_open"].astype(int) == 1]
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
             s = df[col].astype(str).str.replace("-", "", regex=False)
             s = s[s.str.len() >= 8]
             days = sorted({str(x)[:8] for x in s.tolist() if str(x)[:8].isdigit()})
             return [d for d in days if d <= str(end_ymd)[:8]]
-        except Exception:
+        except (ImportError, OSError, KeyError, TypeError, ValueError):
             return []
 
     def _trading_day_gap(start_ymd: str, end_ymd2: str) -> int | None:
@@ -1049,7 +1049,7 @@ def _try_carry_forward_last_weights(
         for tr in trader_types:
             try:
                 base[str(tr)] = float(weights_raw.get(str(tr), 0.0) or 0.0)
-            except Exception:
+            except (AttributeError, TypeError, ValueError, OverflowError):
                 base[str(tr)] = 0.0
         total = float(sum(base.values()))
         if total <= 0.0:

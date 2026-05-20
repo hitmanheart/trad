@@ -79,6 +79,14 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
         "000001.SH",
         "000852.SH",
     ]
+    selection_task = next(
+        task for task in pending.values() if task.task_type == DataUpdateTaskType.STOCK_SELECTION
+    )
+    assert selection_task.metadata["max_candidates_by_trader"]["explorer"] == 50
+    assert (
+        float(selection_task.metadata["candidate_generation_buffer_multiplier_by_trader"]["explorer"])
+        == 2.5
+    )
 
 
 def test_workflow_factory_builds_weekly_env_workflow_serial_chain() -> None:

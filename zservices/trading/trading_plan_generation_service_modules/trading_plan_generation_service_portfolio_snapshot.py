@@ -52,14 +52,14 @@ def _build_portfolio_snapshot(
         try:
             total_value_raw = account_config.get("total_value")
             total_value = float(total_value if total_value_raw is None else total_value_raw)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             total_value = float(cfg.total_value_default)
         try:
             cash_raw = account_config.get("available_cash")
             if cash_raw is None:
                 cash_raw = account_config.get("cash")
             cash = float(cash if cash_raw is None else cash_raw)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             cash = float(cfg.total_value_default)
 
         pos = account_config.get("positions")
@@ -76,12 +76,12 @@ def _build_portfolio_snapshot(
                     if "shares" in row:
                         try:
                             shares_by_symbol[sym_text] = float(row.get("shares") or 0.0)
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             shares_by_symbol[sym_text] = 0.0
                     if "cost_price" in row:
                         try:
                             cost_by_symbol[sym_text] = float(row.get("cost_price") or 0.0)
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             pass
                 elif isinstance(row, (int, float)):
                     # Legacy compatibility only: bare numeric positions are share counts, not weights.
@@ -113,7 +113,7 @@ def _build_portfolio_snapshot(
     try:
         dm = _get_unified_data_manager()
         dm_reason = "ok"
-    except Exception as exc:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         dm = None
         dm_reason = f"data_manager_load_error: {exc}"
     diag["data_manager"] = {"reason": dm_reason}
@@ -121,7 +121,7 @@ def _build_portfolio_snapshot(
     for sym, shares in shares_by_symbol.items():
         try:
             qty = float(shares or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             qty = 0.0
         if qty <= 0.0:
             continue

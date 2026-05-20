@@ -71,7 +71,7 @@ class FileUtils:
             self.logger.debug(f"成功读取文件: {file_path}")
             return content
 
-        except Exception as e:
+        except (ValidationError, OSError, UnicodeError, TypeError, ValueError) as e:
             self.logger.error(f"读取文件失败: {file_path}: {e}")
             raise FileOperationError(f"读取文件失败: {file_path}") from e
 
@@ -112,7 +112,7 @@ class FileUtils:
             self.logger.debug(f"成功写入文件: {file_path}")
             return True
 
-        except Exception as e:
+        except (ValidationError, OSError, UnicodeError, TypeError, ValueError) as e:
             self.logger.error(f"写入文件失败: {file_path}: {e}")
             raise FileOperationError(f"写入文件失败: {file_path}") from e
 
@@ -132,7 +132,7 @@ class FileUtils:
         except json.JSONDecodeError as e:
             self.logger.error(f"JSON解析失败: {file_path}: {e}")
             raise FileOperationError(f"JSON解析失败: {file_path}") from e
-        except Exception as e:
+        except (FileOperationError, ValidationError, OSError, TypeError, ValueError) as e:
             self.logger.error(f"读取JSON文件失败: {file_path}: {e}")
             raise FileOperationError(f"读取JSON文件失败: {file_path}") from e
 
@@ -158,7 +158,7 @@ class FileUtils:
             content = json.dumps(data, indent=indent, ensure_ascii=ensure_ascii)
             return self.write_file(file_path, content)
 
-        except Exception as e:
+        except (FileOperationError, TypeError, ValueError) as e:
             self.logger.error(f"写入JSON文件失败: {file_path}: {e}")
             raise FileOperationError(f"写入JSON文件失败: {file_path}") from e
 
@@ -178,7 +178,7 @@ class FileUtils:
         except yaml.YAMLError as e:
             self.logger.error(f"YAML解析失败: {file_path}: {e}")
             raise FileOperationError(f"YAML解析失败: {file_path}") from e
-        except Exception as e:
+        except (FileOperationError, ValidationError, OSError, TypeError, ValueError) as e:
             self.logger.error(f"读取YAML文件失败: {file_path}: {e}")
             raise FileOperationError(f"读取YAML文件失败: {file_path}") from e
 
@@ -199,7 +199,7 @@ class FileUtils:
             content = yaml.dump(data, default_flow_style=default_flow_style)
             return self.write_file(file_path, content)
 
-        except Exception as e:
+        except (FileOperationError, TypeError, ValueError, yaml.YAMLError) as e:
             self.logger.error(f"写入YAML文件失败: {file_path}: {e}")
             raise FileOperationError(f"写入YAML文件失败: {file_path}") from e
 
@@ -229,7 +229,7 @@ class FileUtils:
             self.logger.debug(f"成功复制文件: {source_path} -> {target_path}")
             return True
 
-        except Exception as e:
+        except (ValidationError, OSError, TypeError, ValueError, shutil.Error) as e:
             self.logger.error(f"复制文件失败: {source_path} -> {target_path}: {e}")
             raise FileOperationError(f"复制文件失败: {source_path} -> {target_path}") from e
 
@@ -259,7 +259,7 @@ class FileUtils:
             self.logger.debug(f"成功移动文件: {source_path} -> {target_path}")
             return True
 
-        except Exception as e:
+        except (ValidationError, OSError, TypeError, ValueError, shutil.Error) as e:
             self.logger.error(f"移动文件失败: {source_path} -> {target_path}: {e}")
             raise FileOperationError(f"移动文件失败: {source_path} -> {target_path}") from e
 
@@ -286,7 +286,7 @@ class FileUtils:
             self.logger.debug(f"成功删除文件: {file_path}")
             return True
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"删除文件失败: {file_path}: {e}")
             raise FileOperationError(f"删除文件失败: {file_path}") from e
 
@@ -317,7 +317,7 @@ class FileUtils:
                 self.logger.debug(f"成功创建临时文件: {temp_path}")
                 return temp_path
 
-        except Exception as e:
+        except (OSError, UnicodeError, TypeError, ValueError) as e:
             self.logger.error(f"创建临时文件失败: {e}")
             raise FileOperationError("创建临时文件失败") from e
 
@@ -355,7 +355,7 @@ class FileUtils:
 
             return file_info
 
-        except Exception as e:
+        except (ValidationError, OSError, TypeError, ValueError) as e:
             self.logger.error(f"获取文件信息失败: {file_path}: {e}")
             raise FileOperationError(f"获取文件信息失败: {file_path}") from e
 
@@ -389,7 +389,7 @@ class FileUtils:
             self.logger.warning(f"无法检测文件编码: {file_path}")
             return None
 
-        except Exception as e:
+        except (FileOperationError, ValidationError, OSError, UnicodeError, TypeError, ValueError) as e:
             self.logger.error(f"检测文件编码失败: {file_path}: {e}")
             return None
 
@@ -418,7 +418,7 @@ class FileUtils:
             self.logger.warning(f"不支持的文件格式: {file_path}")
             return None
 
-        except Exception as e:
+        except (ValidationError, OSError, TypeError, ValueError) as e:
             self.logger.error(f"验证文件格式失败: {file_path}: {e}")
             return None
 

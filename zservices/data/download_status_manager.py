@@ -48,7 +48,7 @@ class DownloadStatusManager:
         if self.retention_days is not None:
             try:
                 self.purge_older_than(self.retention_days)
-            except Exception as e:
+            except (sqlite3.Error, OSError, TypeError, ValueError) as e:
                 logger.warning(f"下载状态清理失败（忽略，不影响主流程）: {e}")
 
     def _init_database(self):
@@ -168,7 +168,7 @@ class DownloadStatusManager:
             conn.commit()
             logger.debug(f"记录下载尝试: {date} {data_type.value} {status}")
 
-        except Exception as e:
+        except (sqlite3.Error, TypeError, ValueError) as e:
             logger.error(f"记录下载尝试失败: {e}")
             conn.rollback()
         finally:
@@ -479,7 +479,7 @@ class DownloadStatusManager:
             }
         try:
             end_dt = datetime.fromisoformat(latest)
-        except Exception:
+        except (TypeError, ValueError):
             end_dt = datetime.now()
         start_dt = end_dt - timedelta(minutes=int(window_minutes))
         summary = self.get_download_batch_summary(

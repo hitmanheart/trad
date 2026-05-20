@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from share.interfaces.i_cache_manager import ICacheManager
+
 from ..contracts.i_optimizer import IOptimizer, OptimizationType
 from ..contracts.i_performance_monitor import IPerformanceMonitor
 from ..contracts.i_refresh_manager import IRefreshManager
@@ -227,7 +228,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                             cache_opt_result = self._cache_manager.optimize_cache()
                             if asyncio.iscoroutine(cache_opt_result):
                                 await cache_opt_result
-                        except Exception:
+                        except (RuntimeError, TypeError, ValueError, AttributeError):
                             pass  # 忽略优化错误
                     self.logger.debug("执行定期缓存清理")
 
@@ -401,7 +402,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                     status="ok",
                 )
                 any_ok = True
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
                 refresh_stats = _merge_status({}, status="error", reason=str(e))
 
         if self._cache_manager:
@@ -421,7 +422,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                         reason=None if info else "cache_manager_has_no_stats",
                     )
                 any_ok = any_ok or cache_stats.get("status") == "ok"
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
                 cache_stats = _merge_status({}, status="error", reason=str(e))
 
         if self._optimizer:
@@ -444,7 +445,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                     status="ok",
                 )
                 any_ok = True
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
                 optimization_stats = _merge_status({}, status="error", reason=str(e))
 
         if self._performance_monitor:
@@ -463,7 +464,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                         status="ok",
                     )
                 any_ok = True
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
                 monitor_stats = _merge_status({}, status="error", reason=str(e))
 
         # 计算整体性能分数（facts-only；无数据则返回 None，避免误触发优化/告警）
@@ -553,7 +554,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                         if asyncio.iscoroutine(cache_opt_result):
                             await cache_opt_result
                         optimization_results.append("缓存优化完成")
-                    except Exception as e:
+                    except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                         self.logger.warning(f"缓存优化失败: {e}")
 
             # 刷新优化
@@ -583,11 +584,11 @@ class WebPerformanceManager(IWebPerformanceManager):
                                 f"{opt_type.value}优化失败: "
                                 f"{getattr(opt_result, 'error_message', None) or '未知错误'}"
                             )
-                    except Exception as e:
+                    except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                         self.logger.error(f"{opt_type.value}优化异常: {e}")
 
             self.logger.info(f"全面优化完成: {', '.join(optimization_results)}")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"全面优化失败: {e}")
 
     def clear_all_caches(self) -> None:
@@ -614,9 +615,9 @@ class WebPerformanceManager(IWebPerformanceManager):
                         if asyncio.iscoroutine(result):
                             await result
                         self.logger.info("所有缓存已清除")
-                    except Exception as e:
+                    except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                         self.logger.error(f"清除缓存失败: {e}")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"清除缓存失败: {e}")
 
     def shutdown(self) -> None:
@@ -660,7 +661,7 @@ class WebPerformanceManager(IWebPerformanceManager):
 
             self._initialized = False
             self.logger.info("Web性能管理器已关闭")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"关闭性能管理器失败: {e}")
 
 

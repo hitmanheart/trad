@@ -59,7 +59,7 @@ class DataLoaderImpl(IDataManager):
                     self._cache_manager = get_container().try_resolve(ICacheManager)
                 else:
                     self._cache_manager = None
-            except Exception:
+            except (ImportError, AttributeError, TypeError):
                 self._cache_manager = None
 
         # 设置验证服务提供者
@@ -154,7 +154,7 @@ class DataLoaderImpl(IDataManager):
                     pattern = f"{data_type}:*:*"
 
                 return self._cache_manager.clear_cache(pattern)
-            except Exception as e:
+            except (AttributeError, TypeError, ValueError) as e:
                 self._logger.error(f"清理缓存失败: {e}")
                 return False
         return True
@@ -169,7 +169,7 @@ class DataLoaderImpl(IDataManager):
         if self._cache_manager:
             try:
                 return self._cache_manager.get_cache_info()
-            except Exception as e:
+            except (AttributeError, TypeError, ValueError) as e:
                 self._logger.error(f"获取缓存统计信息失败: {e}")
                 return {}
         return {"status": "no_cache_manager"}
@@ -199,7 +199,7 @@ class DataLoaderImpl(IDataManager):
             if pd is not None:
                 return pd.DataFrame()
             return None
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError) as e:
             self._logger.error(f"获取财务数据失败: {e}")
             return None
 
@@ -230,7 +230,7 @@ class DataLoaderImpl(IDataManager):
                 data = self.get_stock_data(symbol, start_date, end_date, frequency, **kwargs)
                 if data is not None:
                     result[symbol] = data
-            except Exception as e:
+            except (AttributeError, TypeError, ValueError) as e:
                 self._logger.error(f"获取股票数据失败: {symbol}, 错误: {e}")
                 result[symbol] = None
         return result
@@ -244,7 +244,7 @@ class DataLoaderImpl(IDataManager):
                 validator = getattr(self._validation_provider, "validate_data", None)
                 if callable(validator):
                     return bool(validator(data, data_type=data_type))
-            except Exception as e:
+            except (AttributeError, TypeError, ValueError) as e:
                 self._logger.warning(f"验证服务执行失败: {e}")
 
         # Minimal built-in validation (keeps production behavior non-blocking).

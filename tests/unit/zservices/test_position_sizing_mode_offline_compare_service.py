@@ -457,6 +457,8 @@ def test_position_sizing_mode_offline_compare_skip_plan_generation_reuses_existi
     assert ((out.get("metrics") or {}).get("delta") or {}).get("total_return") == 0.01
     assert ((out.get("metrics") or {}).get("a") or {}).get("reason") == "ok"
     assert ((out.get("metrics") or {}).get("a") or {}).get("universe_size") == 2
+    assert ((out.get("usage_contract") or {}).get("result_usage_scope")) == "historical_attribution_only"
+    assert ((out.get("usage_contract") or {}).get("current_promote_guidance")) == "not_valid_for_current_promote_without_formal_current_pair"
 
 
 def test_position_sizing_mode_batch_prebuild_fair_replay_uses_compare_evidence(

@@ -78,7 +78,7 @@ class GapAnalysisCacheMixin:
                   cached_data["gaps"] = gaps
                   cached_data["gate_decision"] = GateDecision(cached_data["gate_decision"])
                   return GapAnalysisResult(**cached_data)
-          except Exception as e:
+          except (RuntimeError, KeyError, TypeError, ValueError, AttributeError) as e:
               self.logger.warning(f"缓存读取失败: {e}", extra={"trace_id": trace_id})
           return None
 
@@ -102,7 +102,7 @@ class GapAnalysisCacheMixin:
               cache_data = result.to_dict()
               # 缓存1小时
               cache_manager.set(cache_key, cache_data, ttl=3600)
-          except Exception as e:
+          except (RuntimeError, TypeError, ValueError, AttributeError) as e:
               self.logger.warning(f"缓存写入失败: {e}", extra={"trace_id": trace_id})
 
     def _generate_metadata_integrity_cache_key(
@@ -141,7 +141,7 @@ class GapAnalysisCacheMixin:
                 if isinstance(cached, dict):
                     cached = {**cached, "cache_used": True}
                     return cached
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"元数据完整性缓存读取失败: {e}", extra={"trace_id": trace_id})
 
         # 计算/刷新元数据
@@ -182,7 +182,7 @@ class GapAnalysisCacheMixin:
                 "missing_symbols_count": len(missing_symbols),
                 "metadata_mode": mode,
             }
-        except Exception as e:
+        except (RuntimeError, KeyError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"元数据完整性检查失败: {e}", extra={"trace_id": trace_id})
             result = {"status": "unknown", "cache_used": False, "reason": "exception"}
 
@@ -191,7 +191,7 @@ class GapAnalysisCacheMixin:
             try:
                 # 允许短 TTL，避免长期绑定过时元数据状态
                 cache_manager.set(cache_key, result, ttl=600)
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"元数据完整性缓存写入失败: {e}", extra={"trace_id": trace_id})
 
         return result

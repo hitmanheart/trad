@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _SOURCE = r'''\
 \
 \
@@ -27,7 +26,7 @@ def _load_json(path: Path) -> dict[str, Any] | None:
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -39,7 +38,7 @@ def _safe_float(value: Any) -> float | None:
         if not math.isfinite(out):
             return None
         return out
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -66,7 +65,7 @@ def _parse_probability_distribution_for_label(value: Any) -> dict[str, float]:
             return {}
         try:
             raw = json.loads(text)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             return {}
     if not isinstance(raw, dict):
         return {}
@@ -74,7 +73,7 @@ def _parse_probability_distribution_for_label(value: Any) -> dict[str, float]:
     for label, prob in raw.items():
         try:
             number = float(prob)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if math.isfinite(number) and number >= 0.0:
             parsed[str(label)] = float(number)
@@ -224,7 +223,7 @@ def _parse_probability_distribution(value: Any) -> dict[str, float] | None:
             return None
         try:
             raw = json.loads(text)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             return None
     if not isinstance(raw, dict):
         return None
@@ -232,7 +231,7 @@ def _parse_probability_distribution(value: Any) -> dict[str, float] | None:
     for label, prob in raw.items():
         try:
             number = float(prob)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if not math.isfinite(number) or number < 0.0:
             continue

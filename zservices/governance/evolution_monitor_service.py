@@ -15,7 +15,7 @@ from typing import Any
 import pandas as pd
 
 from share.types.business_types import TraderType
-from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float
+from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict
 
 PAPER_FEEDBACK_LAST = Path("runtime_data/paper_trading_feedback_last.json")
 
@@ -178,7 +178,7 @@ class EvolutionMonitorService:
 
         try:
             gens = sorted({int(x) for x in df["generation"].dropna().tolist()})
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             gens = []
         if gens:
             keep = set(gens[-int(max(1, generations)) :])
@@ -228,7 +228,7 @@ class EvolutionMonitorService:
                 first = float(by_gen["fitness"].iloc[0])
                 last = float(by_gen["fitness"].iloc[-1])
                 improvement_rate = (last - first) / abs(first) if first != 0 else 0.0
-            except Exception:
+            except (IndexError, TypeError, ValueError, ZeroDivisionError):
                 improvement_rate = 0.0
 
             # stability_score: 0~1，std 越小越稳定（监控口径，不参与生产决策）
@@ -278,14 +278,14 @@ class EvolutionMonitorService:
                 df.groupby("trader_type")["fitness"].mean().sort_values(ascending=False).index[0]
             )
             best_tribe = str(best_tribe)
-        except Exception:
+        except (IndexError, TypeError, ValueError):
             best_tribe = None
 
         # diversity_index: 用活跃部落占比做简易可观测指标（不作为决策规则）
         try:
             total_known = max(1, len(list(TraderType)))
             diversity_index = float(len(active_tribes)) / float(total_known)
-        except Exception:
+        except (TypeError, ValueError, ZeroDivisionError):
             diversity_index = 0.0
 
         # convergence_status: 基于最近 5 代的平均适应度方差（监控口径）
@@ -303,7 +303,7 @@ class EvolutionMonitorService:
             else:
                 var = float(recent.var(ddof=0))
                 convergence_status = "converging" if var < 1e-4 else "evolving"
-        except Exception:
+        except (TypeError, ValueError):
             convergence_status = "unknown"
 
         # last_update: 取最后一条记录的 timestamp（若为字符串直接透传）
@@ -312,7 +312,7 @@ class EvolutionMonitorService:
             ts = df["timestamp"].dropna().tolist()
             if ts:
                 last_update = ts[-1]
-        except Exception:
+        except (KeyError, TypeError, ValueError):
             last_update = None
 
         out = {
@@ -353,7 +353,7 @@ class EvolutionMonitorService:
             return
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, json.JSONDecodeError):
             return
         if not isinstance(raw, dict):
             return
@@ -372,7 +372,7 @@ class EvolutionMonitorService:
             for gen_str, recs in gen_map.items():
                 try:
                     gen = int(gen_str)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     continue
                 if not isinstance(recs, list):
                     continue

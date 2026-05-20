@@ -593,16 +593,47 @@ candidate 只做一条候选：
 5. 当前收口判断：
    - candidate A 不应直接推进正式链路
    - 也不应仅凭这轮结果删除
-   - 更合理的下一步是换到更长窗口，优先验证：
-     - `held_days >= 5` 的样本是否足够
-     - A 命中后能否稳定把 `held_add / keep` 改成更早 `reduce`
-     - 提前兑现收益差 / 误杀成本 / 回撤改善是否真正存在
+   - 但截至 `2026-05-18`，为避免继续无效长跑，已先补做只读长窗口预估：
+     - `smoke_held_opportunistic_archive_20260420_b`（`2025-03-10 -> 2025-05-20`）：
+       - `held_action_count=10`
+       - `held_days >= 5` 命中数 `0`
+       - `held_days >= 3` 命中数也只有 `1`
+       - 样本仅分布在 `300548.SZ / 688048.SH / 688205.SH`
+     - `smoke_held_opportunistic_archive_20260420`（`2025-06-10 -> 2025-07-04`）：
+       - `held_action_count=1`
+       - `held_days=1`
+     - 合并两个真实 `opportunistic` archive 窗口后，`67` 个交易日内共 `11` 条 held 动作，但 `held_days >= 5` 仍为 `0`
+   - 但这里还要加一个关键口径说明：
+     - `candidate A` 当前代码并不是对所有 held/exit 样本生效
+     - 它只在 `has_position=true` 且 `action_hint == hold` 的样本上评估，目的是把“本来准备继续拿”的票改成更早 `reduce/sell`
+     - 因此前述 archive 里的 `held_exit` 样本，只能说明当前真实链路很少把 opportunistic 持仓拖久，不能单独作为 candidate A 方向被全面证伪的证据
+   - 同时，再向上追到 `reset_archive` 的更原始 opportunistic seat ledger 后，得到更强的只读结论：
+     - `2025-03-11 -> 2026-04-17` 共 `186` 个交易日
+     - opportunistic 连续持有 run 最长只有 `3` 天
+     - `>=5` 天 run 数仍是 `0`
+   - 再补“真实买后若机械多拿”的只读对照后，也要同步收紧结论：
+     - 用 `reset_archive` 的 opportunistic 真实持仓 run，结合本地 `stock_daily` 日线，对每次真实买入做“实际退出 vs 多持到 `5/10/15` 个交易日开盘”的对照
+     - 在当前已买到的样本里：
+       - `2025` 年样本 `10` 条，`hold_5/10/15` 相对实际退出的平均超额收益约为 `-3.1% / -4.9% / -3.7%`
+       - `2026` 年样本 `6` 条，`hold_5/10/15` 相对实际退出的平均超额收益约为 `-6.9% / -6.1% / +4.8%`
+     - 这说明“历史最强 opportunistic 股票更适合 `5-10` 天”并不等价于“当前系统已经买到的票应该机械多拿到 `5-10` 天”
+     - 当前系统真实买到的票若质量不够，简单延长持有平均并不会更赚钱
+   - 再对 `reports__trader_plans` 的已有持仓信号做只读归因，当前更多是：
+     - `learning_fields_ready_override` 已直接把 `intended_target_position` 压低
+     - 计划自然落成 `held_reduce`
+     - 所以当前 `1-3` 天过短持有，更像 RL/持仓续航意图本身偏短，而不是单纯“每天重做计划导致被动换股”
+   - 因此当前更准确的收口不是“方向无效”，而是：
+     - 当前 `candidate A(held_days>=5)` 阈值与真实样本结构失配
+     - 应保留 held compare 基础设施与 research flag
+     - 但若继续做这条线，下一步应先重定义更贴近真实样本的画像，而不是直接再开长窗口 compare
+     - 且第一修题点不应理解成“直接强行最短持有 `>=5` 天”，而应优先：
+       - 提升 opportunistic 选到真爆发/真续航票的概率
+       - 再修 RL 对已命中强票的续航意图
 6. 推荐下一步：
-   - 先按相同入口跑更长窗口：
-     - `2025-04-01 -> 2025-05-30`
-   - 若长窗口仍几乎不命中，则 candidate A 应降级为“过窄画像，不值得继续投入”
-   - 若长窗口开始命中，再补：
-     - 命中样本数
-     - 提前兑现收益差
-     - 误杀成本
-     - 回撤改善幅度
+   - 不直接继续为当前 `candidate A(held_days>=5)` 新开长窗口 compare
+   - 若继续这条方向，优先重定义候选口径，例如：
+     - 改成更贴近真实样本分布的 `held_days >= 2/3`
+     - 或改成“高波动票在第 2/3 天出现量价衰减时更早 reduce”
+   - 当前研发优先级仍应切回：
+     - `opportunistic` 上游送池补强
+     - `trend / opportunistic @ strong / normal` downstream 压缩归因

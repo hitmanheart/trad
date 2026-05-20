@@ -370,7 +370,7 @@ class UnifiedPerformanceEngine:
             self.logger.info(f"性能模式已切换到: {mode.value}")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"设置性能模式失败: {e}")
             return False
 
@@ -414,7 +414,7 @@ class UnifiedPerformanceEngine:
 
             return report
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"生成性能报告失败: {e}")
             return PerformanceReport()
 
@@ -464,7 +464,7 @@ class UnifiedPerformanceEngine:
             self.logger.info("性能优化任务已提交")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"性能优化失败: {e}")
             return False
 
@@ -500,7 +500,7 @@ class UnifiedPerformanceEngine:
             for callback in self.state_change_callbacks:
                 try:
                     callback(old_state, new_state)
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     self.logger.error(f"状态变更回调执行失败: {e}")
 
     def _update_stats(self):
@@ -598,7 +598,7 @@ class UnifiedPerformanceEngine:
                         for callback in self.performance_callbacks:
                             try:
                                 callback(report)
-                            except Exception as e:
+                            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                                 self.logger.error(f"性能报告回调执行失败: {e}")
 
                 time.sleep(1.0)
@@ -633,7 +633,7 @@ class UnifiedPerformanceEngine:
 
             self.logger.info("配置变更已应用")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"应用配置变更失败: {e}")
 
     def _collect_current_metrics(self) -> dict[str, float]:
@@ -654,7 +654,7 @@ class UnifiedPerformanceEngine:
                 opt_stats = self.optimization_engine.get_engine_stats()
                 metrics["optimization_efficiency"] = float(opt_stats.get("efficiency", 0.0))
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"收集性能指标失败: {e}")
 
         return metrics
@@ -714,7 +714,7 @@ class UnifiedPerformanceEngine:
                     "resource_usage": "stable",
                 }
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"性能分析失败: {e}")
 
         return analysis
@@ -740,7 +740,7 @@ class UnifiedPerformanceEngine:
             if self.mode == PerformanceMode.POWER_SAVING:
                 recommendations.append("当前为节能模式，可考虑切换到平衡模式以提升性能")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"生成建议失败: {e}")
 
         return recommendations

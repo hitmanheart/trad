@@ -95,5 +95,5 @@ def best_effort_write_run_receipt(
         tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         tmp.replace(path)
         return str(path).replace("\\", "/")
-    except Exception:
+    except (OSError, TypeError, ValueError):
         return None

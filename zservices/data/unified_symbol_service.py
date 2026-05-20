@@ -92,7 +92,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             exch = parts[1] if len(parts) > 1 else ""
             exch = exch.upper()[:2] if exch else "SZ"
             return f"{code}.{exch}"
-        except Exception:
+        except (IndexError, TypeError, ValueError):
             return str(symbol)
 
     def _get_index_symbols_from_source(self, config: SymbolServiceConfig | None) -> list[str]:
@@ -336,7 +336,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 name_upper = name.upper()
                 return "ST" in name_upper or "*ST" in name_upper
             return False
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             return False
 
     def _filter_st_stocks(self, symbols: list[str], stock_pool: Any) -> list[str]:

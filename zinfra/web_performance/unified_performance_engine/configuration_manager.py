@@ -243,7 +243,7 @@ class ConfigurationManager:
             self.logger.info("配置已更新")
             return True
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"更新配置失败: {e}")
             return False
 
@@ -364,7 +364,7 @@ class ConfigurationManager:
             self.logger.info(f"配置已从文件加载: {self.config_path}")
             return True
 
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"加载配置失败: {e}")
             return False
 
@@ -383,43 +383,38 @@ class ConfigurationManager:
             self.logger.info(f"配置已保存到文件: {self.config_path}")
             return True
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"保存配置失败: {e}")
             return False
 
     def validate_config(self, config: PerformanceConfig) -> bool:
         """验证配置"""
-        try:
-            # 基本类型检查
-            if not isinstance(config, PerformanceConfig):
-                self.logger.error("配置类型错误")
-                return False
-
-            # 缓存配置验证
-            if not self._validate_cache_config(config.cache):
-                return False
-
-            # 优化配置验证
-            if not self._validate_optimization_config(config.optimization):
-                return False
-
-            # 刷新配置验证
-            if not self._validate_refresh_config(config.refresh):
-                return False
-
-            # 监控配置验证
-            if not self._validate_monitoring_config(config.monitoring):
-                return False
-
-            # 协调配置验证
-            if not self._validate_coordination_config(config.coordination):
-                return False
-
-            return True
-
-        except Exception as e:
-            self.logger.error(f"配置验证失败: {e}")
+        # 基本类型检查
+        if not isinstance(config, PerformanceConfig):
+            self.logger.error("配置类型错误")
             return False
+
+        # 缓存配置验证
+        if not self._validate_cache_config(config.cache):
+            return False
+
+        # 优化配置验证
+        if not self._validate_optimization_config(config.optimization):
+            return False
+
+        # 刷新配置验证
+        if not self._validate_refresh_config(config.refresh):
+            return False
+
+        # 监控配置验证
+        if not self._validate_monitoring_config(config.monitoring):
+            return False
+
+        # 协调配置验证
+        if not self._validate_coordination_config(config.coordination):
+            return False
+
+        return True
 
     def add_change_callback(self, callback: Callable[[PerformanceConfig], None]):
         """添加配置变更回调"""
@@ -465,19 +460,14 @@ class ConfigurationManager:
             self.logger.info(f"配置已回滚{steps}步")
             return True
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"配置回滚失败: {e}")
             return False
 
     def reset_to_defaults(self) -> bool:
         """重置为默认配置"""
-        try:
-            default_config = PerformanceConfig()
-            return self.update_config(default_config)
-
-        except Exception as e:
-            self.logger.error(f"重置配置失败: {e}")
-            return False
+        default_config = PerformanceConfig()
+        return self.update_config(default_config)
 
     def export_config(self, export_path: str) -> bool:
         """导出配置"""
@@ -496,7 +486,7 @@ class ConfigurationManager:
             self.logger.info(f"配置已导出到: {export_path}")
             return True
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"导出配置失败: {e}")
             return False
 
@@ -515,7 +505,7 @@ class ConfigurationManager:
 
             return self.update_config(config)
 
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"导入配置失败: {e}")
             return False
 
@@ -595,7 +585,7 @@ class ConfigurationManager:
             for callback in self.change_callbacks:
                 try:
                     callback(new_config)
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     self.logger.error(f"配置变更回调执行失败: {e}")
 
     def _dict_to_config(self, config_data: dict) -> PerformanceConfig:

@@ -52,11 +52,11 @@ from share.contracts.model_version_contracts import (
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
 from share.utils.stock_selection_feature_builders import (
+    ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
     LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
     MARKET_HEAT_CANDIDATE_FEATURE_NAMES,
     MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_NAMES,
     MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES,
-    ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
     SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES,
     STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE,
@@ -64,9 +64,9 @@ from share.utils.stock_selection_feature_builders import (
     STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V10_2A_MARKET_HEAT_CANDIDATE,
     STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
-    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
     STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
     STRUCTURE_INTENT_CANDIDATE_FEATURE_NAMES,
     build_stock_selection_features_v2,
 )
@@ -497,7 +497,7 @@ def _compact_numeric_array_for_cache(arr: np.ndarray) -> np.ndarray:
         try:
             min_val = int(np.min(arr))
             max_val = int(np.max(arr))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return np.asarray(arr, dtype=np.int32)
         if 0 <= min_val and max_val <= 255:
             return np.asarray(arr, dtype=np.uint8)
@@ -758,7 +758,7 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
                         continue
                     try:
                         future_returns_by_horizon[str(horizon_key)] = float(np.asarray(horizon_list[group_index], dtype=float)[row_index])
-                    except Exception:
+                    except (IndexError, TypeError, ValueError, OverflowError):
                         future_returns_by_horizon[str(horizon_key)] = float("nan")
                 future_max_drawdowns_by_horizon = {}
                 for horizon_key, horizon_groups in dict(split_dd or {}).items():
@@ -767,7 +767,7 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
                         continue
                     try:
                         future_max_drawdowns_by_horizon[str(horizon_key)] = float(np.asarray(horizon_list[group_index], dtype=float)[row_index])
-                    except Exception:
+                    except (IndexError, TypeError, ValueError, OverflowError):
                         future_max_drawdowns_by_horizon[str(horizon_key)] = float("nan")
                 label_value = build_ranker_label_from_multi_horizon_outcomes(
                     label_family=label_family,
@@ -793,7 +793,7 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
                     neutral = neutralize_labels_by_industry(labels=labels_by_symbol, industry_map=industry_by_symbol)
                     if neutral:
                         label_values = [float(neutral.get(str(symbol), raw_value)) for symbol, raw_value in zip(kept_symbols, raw_labels, strict=True)]
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     label_values = list(raw_labels)
             y_int = request.encode_relevance(list(label_values))
             if len(y_int) != len(kept_indices):
@@ -1069,7 +1069,7 @@ def _extract_shared_dataset_phase_call_count(*, stats: dict[str, Any] | None, ph
             continue
         try:
             calls = int(row.get("calls") or 0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             calls = 0
         if calls > 0:
             return calls
@@ -1221,7 +1221,7 @@ def _safe_market_code(value: Any) -> int | None:
         if not math.isfinite(x):
             return None
         return int(round(x))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -1243,7 +1243,7 @@ def _extract_group_market_state(*, X_group: np.ndarray, feature_index: dict[str,
                 return None
             try:
                 value = float(row[feature_index[name]])
-            except Exception:
+            except (IndexError, TypeError, ValueError, OverflowError):
                 value = 0.0
             probs.append(float(value) if math.isfinite(value) else 0.0)
         if not any(value > 0.0 for value in probs):
@@ -1252,7 +1252,7 @@ def _extract_group_market_state(*, X_group: np.ndarray, feature_index: dict[str,
         if "market_env_probability_top2_margin" in feature_index:
             try:
                 top2_margin = float(row[feature_index["market_env_probability_top2_margin"]])
-            except Exception:
+            except (IndexError, TypeError, ValueError, OverflowError):
                 top2_margin = 0.0
         confidence = float(max(0.0, min(1.0, top2_margin if math.isfinite(top2_margin) else 0.0)))
         return {
@@ -1302,7 +1302,7 @@ def _calc_time_decay_multiplier(
         base_dt = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
         anchor_dt = datetime.strptime(str(anchor_as_of_date), "%Y-%m-%d").date()
         age_days = max(0, int((anchor_dt - base_dt).days))
-    except Exception:
+    except ValueError:
         return 1.0
     hl = max(1, int(half_life_days))
     raw = float(2.0 * math.exp(-math.log(2.0) * float(age_days) / float(hl)))
@@ -2170,7 +2170,7 @@ def _apply_lgbm_label_spec_overrides(
             continue
         try:
             value = float(raw_label_overrides.get(raw_key))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         label_spec[target_key] = value
         normalized_label_overrides[target_key] = value
@@ -3577,7 +3577,7 @@ def _load_selection_samples(*, runtime_dir: Path, window_days: int) -> tuple[lis
         as_of = path.name.split("_", 1)[0]
         try:
             as_of_dt = datetime.strptime(as_of, "%Y-%m-%d").date()
-        except Exception:
+        except ValueError:
             continue
         if as_of_dt < cutoff:
             continue
@@ -3651,7 +3651,7 @@ def _normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
     try:
         work.index = pd.to_datetime(work.index, errors="coerce").normalize()
         work = work[~work.index.isna()]
-    except Exception:
+    except (TypeError, ValueError):
         return pd.DataFrame()
 
     for col in ("close", "volume"):

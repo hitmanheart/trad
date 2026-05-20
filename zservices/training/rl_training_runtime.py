@@ -79,7 +79,9 @@ from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model
 from zinfra.utils.process_lock import ProcessLockBusy, try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
+from zservices.training import rl_training_runtime_data as _runtime_data_helpers
 from zservices.training.rl_training_runtime_data import (
+    _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT,  # noqa: F401
     _append_history,
     _build_curriculum_window_plan,
     _build_session_ohlcv_window_loader,
@@ -100,11 +102,11 @@ from zservices.training.rl_training_runtime_data import (
     _load_universe_symbols_from_local_daily_dir,  # noqa: F401
     _load_universe_symbols_from_stock_pool,  # noqa: F401
     _pick_symbols_with_data,
+    _prune_rl_training_prepared_cache_dir,  # noqa: F401
     _resolve_selection_artifact_path,
     _resolve_symbol_daily_dir,
     _resolve_training_selection_pools,
     _restrict_symbols_to_formal_universe,
-    _write_rl_training_prepared_cache_pickle,  # noqa: F401
 )
 from zservices.training.rl_training_runtime_env import (
     _build_learning_env as _env_build_learning_env,
@@ -210,6 +212,26 @@ from zservices.training.rl_training_runtime_seat_env_support import (
 from zservices.training.serving_model_snapshots import sync_rl_serving_model_snapshots_for_trader
 
 logger = logging.getLogger(__name__)
+
+
+def _write_rl_training_prepared_cache_pickle(
+    *,
+    cache_path: Path,
+    payload: pd.DataFrame,
+    kind: str,
+) -> None:
+    """Keep the historical rl_training_runtime patch surface for prepared-cache tests."""
+
+    original_prune = _runtime_data_helpers._prune_rl_training_prepared_cache_dir
+    _runtime_data_helpers._prune_rl_training_prepared_cache_dir = _prune_rl_training_prepared_cache_dir
+    try:
+        _runtime_data_helpers._write_rl_training_prepared_cache_pickle(
+            cache_path=cache_path,
+            payload=payload,
+            kind=kind,
+        )
+    finally:
+        _runtime_data_helpers._prune_rl_training_prepared_cache_dir = original_prune
 
 _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP = 0.30
 _ALGO_OVERRIDE_ALLOWED_KEYS = (
@@ -971,7 +993,7 @@ def _write_training_run_manifest(*, manifest: TraderRLTrainingRunManifest, manif
 def _elapsed_seconds_since(started_at_dt: datetime) -> int | None:
     try:
         return int(max(0.0, (datetime.utcnow() - started_at_dt).total_seconds()))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -1433,7 +1455,7 @@ def _should_replace_bootstrap_incumbent(
         return True
     try:
         existing_score = float(existing_bootstrap_candidate.get("compare_score"))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return True
     return float(challenger_compare_score) >= float(existing_score)
 
@@ -1865,12 +1887,12 @@ class _SeatSymbolRuntimeView:
             try:
                 idx = max(0, min(int(row_idx), int(len(data.index)) - 1))
                 return pd.Timestamp(data.iloc[idx]["date"])
-            except Exception:
+            except (IndexError, TypeError, ValueError):
                 return pd.Timestamp.min
         try:
             idx = max(0, min(int(row_idx), int(len(data.index)) - 1))
             return pd.Timestamp(data.index[idx])
-        except Exception:
+        except (IndexError, TypeError, ValueError):
             return pd.Timestamp.min
 
     def _get_fundamental_analysis_for_trade_date(
@@ -1900,7 +1922,7 @@ class _SeatSymbolRuntimeView:
         if trade_date is not None:
             try:
                 cache_date = pd.Timestamp(trade_date).strftime("%Y%m%d")
-            except Exception:
+            except (TypeError, ValueError):
                 cache_date = "latest"
         cache_key = f"fundamental_{self.symbol}_{cache_date}"
         now = time.time()
@@ -2102,7 +2124,7 @@ class _SeatPortfolioEnv(gym.Env):
         for raw_lot_date, raw_lot_shares in lots:
             try:
                 lot_ts = pd.Timestamp(raw_lot_date)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             lot_shares = float(raw_lot_shares or 0.0)
             if lot_shares <= 0.0:
@@ -2134,7 +2156,7 @@ class _SeatPortfolioEnv(gym.Env):
         for raw_lot_date, raw_lot_shares in lots:
             try:
                 lot_ts = pd.Timestamp(raw_lot_date)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             lot_shares = float(raw_lot_shares or 0.0)
             if lot_shares <= 0.0:
@@ -2230,7 +2252,7 @@ class _SeatPortfolioEnv(gym.Env):
         )
         try:
             value = float(raw_value or default)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             value = float(default)
         return float(value if value > 0.0 else default)
 
@@ -4255,7 +4277,7 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
             return
         try:
             val = float(raw)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             _reject_override(key, reason="not_a_float", requested_value=raw)
             return
         if min_exclusive is not None and not (val > float(min_exclusive)):
@@ -4287,7 +4309,7 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
             return
         try:
             val = int(raw)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             _reject_override(key, reason="not_an_int", requested_value=raw)
             return
         if min_inclusive is not None and val < int(min_inclusive):
@@ -5334,7 +5356,7 @@ def _build_reward_knob_influence_audit_payload(
                 if val is None:
                     continue
                 vals.append(float(val))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
         return float(np.mean(vals)) if vals else None
 
@@ -5350,7 +5372,7 @@ def _build_reward_knob_influence_audit_payload(
             return "-"
         try:
             return f"{float(value):.3f}x"
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return "-"
 
     profitability_mean_anchor = float(eval_metrics.get("profitability_mean") or 0.0)

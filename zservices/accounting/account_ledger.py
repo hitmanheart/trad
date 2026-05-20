@@ -16,7 +16,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-
 AccountEventType = Literal["deposit", "withdraw", "fill"]
 
 
@@ -27,7 +26,7 @@ class AccountLedgerPaths:
     base_dir: Path
 
     @staticmethod
-    def default() -> "AccountLedgerPaths":
+    def default() -> AccountLedgerPaths:
         return AccountLedgerPaths(base_dir=Path("runtime_data") / "accounting")
 
     @property
@@ -61,7 +60,7 @@ class AccountLedger:
                     continue
                 try:
                     obj = json.loads(s)
-                except Exception as exc:  # noqa: BLE001
+                except (json.JSONDecodeError, TypeError, ValueError) as exc:
                     raise ValueError(f"invalid jsonl line: {p}:{idx}: {exc}") from exc
                 if not isinstance(obj, dict):
                     raise ValueError(f"invalid event type: {p}:{idx}: expected dict")
@@ -82,7 +81,7 @@ class AccountLedger:
         # Validate format early for fail-fast.
         try:
             datetime.fromisoformat(event_time.replace("Z", "+00:00"))
-        except Exception as exc:  # noqa: BLE001
+        except ValueError as exc:
             raise ValueError(f"invalid event_time: {event_time}") from exc
 
         typ = str(event.get("type") or "").strip()
@@ -107,7 +106,7 @@ class AccountLedger:
                 raise ValueError("payload.amount is required for deposit/withdraw")
             try:
                 normalized["payload"]["amount"] = float(payload.get("amount") or 0.0)
-            except Exception as exc:  # noqa: BLE001
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError("payload.amount must be a number") from exc
 
         if typ == "fill":
@@ -123,7 +122,7 @@ class AccountLedger:
             try:
                 qty = float(payload.get("quantity") or 0.0)
                 px = float(payload.get("price") or 0.0)
-            except Exception as exc:  # noqa: BLE001
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError("payload.quantity/price must be numbers") from exc
             if qty <= 0 or px <= 0:
                 raise ValueError("payload.quantity/price must be > 0")
@@ -138,7 +137,7 @@ class AccountLedger:
             if "fees_total" in payload and payload.get("fees_total") is not None:
                 try:
                     normalized["payload"]["fees_total"] = float(payload.get("fees_total") or 0.0)
-                except Exception as exc:  # noqa: BLE001
+                except (TypeError, ValueError, OverflowError) as exc:
                     raise ValueError("payload.fees_total must be a number") from exc
 
             # Phase A seat fields (optional during compatibility period).

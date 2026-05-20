@@ -42,7 +42,7 @@ class DataValidationServiceImpl(IDataValidationService):
             if status is None:
                 return True
             return str(status).lower() in {"healthy", "ok", "true"}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"健康检查失败: {e}")
             return False
 
@@ -82,7 +82,7 @@ class DataValidationServiceImpl(IDataValidationService):
                     context={"data_type": data_type_str},
                 )
             return self._convert_validation_result(result)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"数据验证失败: {e}")
             return {
                 "is_valid": False,
@@ -104,7 +104,7 @@ class DataValidationServiceImpl(IDataValidationService):
             report = self._unified_service.validate_dataframe(data, data_type, **kwargs)
             result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"DataFrame验证失败: {e}")
             return {
                 "is_valid": False,
@@ -126,7 +126,7 @@ class DataValidationServiceImpl(IDataValidationService):
             report = self._unified_service.validate_file(file_path, data_type, **kwargs)
             result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"文件验证失败: {e}")
             return {
                 "is_valid": False,
@@ -152,7 +152,7 @@ class DataValidationServiceImpl(IDataValidationService):
             )
             result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"目录验证失败: {e}")
             return {
                 "is_valid": False,

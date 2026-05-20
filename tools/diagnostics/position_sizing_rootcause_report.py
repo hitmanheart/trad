@@ -32,6 +32,18 @@ OUT_LAST = RUNTIME_DIR / "position_sizing_rootcause_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "position_sizing_rootcause_history"
 
 
+def _default_compare_usage_contract() -> dict[str, Any]:
+    return {
+        "result_usage_scope": "historical_attribution_only",
+        "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+        "usage_note": (
+            "position_sizing_mode_offline_compare_batch 默认只回答历史归因/反事实对照；"
+            "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
+        ),
+        "facts_only": True,
+    }
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
@@ -285,6 +297,11 @@ def generate_position_sizing_rootcause_report(
 ) -> dict[str, Any]:
     batch_path = Path(compare_batch_last_path)
     batch = _load_json_dict(batch_path) or {}
+    source_compare_usage_contract = (
+        dict(batch.get("usage_contract"))
+        if isinstance(batch.get("usage_contract"), dict)
+        else _default_compare_usage_contract()
+    )
 
     fp = batch.get("inputs_fingerprint") if isinstance(batch.get("inputs_fingerprint"), dict) else {}
     fp_inputs = fp.get("inputs") if isinstance(fp.get("inputs"), dict) else {}
@@ -477,6 +494,16 @@ def generate_position_sizing_rootcause_report(
         "generated_at": _utc_now_iso(),
         "facts_only": True,
         "monitoring_only": True,
+        "usage_contract": {
+            "result_usage_scope": "rootcause_readonly_diagnostics_only",
+            "current_promote_guidance": "not_general_current_promote_evidence",
+            "usage_note": (
+                "本 rootcause 报告只用于解释 PositionSizing compare 的限制因素与收益归因；"
+                "不能单独替代 formal-current 或 current-aligned replay。"
+            ),
+            "source_compare_usage_contract": dict(source_compare_usage_contract),
+            "facts_only": True,
+        },
         "inputs": {
             "compare_batch_last_path": str(batch_path).replace("\\", "/"),
             "plan_root_a": str(plan_root_a).replace("\\", "/"),

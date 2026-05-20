@@ -171,7 +171,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
                     result = future.result()
                     if result:
                         results[symbol] = result
-                except Exception:
+                except (RuntimeError, ValueError, TypeError, KeyError, AttributeError):
                     # 记录错误但继续处理其他标的
                     results[symbol] = {config["name"]: pd.DataFrame() for config in configs}
 

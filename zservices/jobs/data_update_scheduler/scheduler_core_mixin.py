@@ -192,6 +192,15 @@ class DataUpdateSchedulerCoreMixin:
                         "trader_types": list(_FORMAL_TRADER_TYPES),
                         "max_selections_by_trader": {trader_type: 20 for trader_type in _FORMAL_TRADER_TYPES},
                         "max_candidate_symbols": 200,
+                        "max_candidates_by_trader": {
+                            "stable": 200,
+                            "trend": 200,
+                            "opportunistic": 200,
+                            "explorer": 50,
+                        },
+                        "candidate_generation_buffer_multiplier_by_trader": {
+                            "explorer": 2.5,
+                        },
                         "startup_gap_repair": True,
                         "startup_gap_repair_reason": "scheduler_startup_recent_plan_gap",
                     },

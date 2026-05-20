@@ -41,6 +41,18 @@ from zinfra.logging import get_logger
 logger = get_logger(__name__)
 
 
+def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+    return {
+        "result_usage_scope": "historical_attribution_only",
+        "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+        "usage_note": (
+            f"{compare_name} 默认只回答历史归因/反事实对照，不直接构成当前生产更优证据；"
+            "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
+        ),
+        "facts_only": True,
+    }
+
+
 def _utc_now_iso() -> str:
     return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
 
@@ -125,7 +137,7 @@ def _load_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -170,7 +182,7 @@ def _build_selection_runner_context(*, trace_id: str) -> _SelectionRunnerContext
         if not spm.is_initialized:
             spm.initialize()
         stock_pool = spm.get_stock_pool()
-    except Exception as exc:  # pragma: no cover
+    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
         logger.warning("Team Gate stock pool 初始化失败，回退到 SSOT universe 截断: %s [trace_id=%s]", exc, trace_id)
 
     selector_config = get_config_value("stock_selector", {})
@@ -185,7 +197,7 @@ def _build_selection_runner_context(*, trace_id: str) -> _SelectionRunnerContext
             env_tag="global",
         )
         selector_version_id = str(resolved_version_id or "")
-    except Exception as exc:  # noqa: BLE001
+    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
         logger.warning(
             "Team Gate replay 加载 StockSelector 配置版本失败，将继续使用基础配置: %s [trace_id=%s]",
             exc,
@@ -225,7 +237,7 @@ def _try_get_local_stock_daily_max_date_yyyymmdd() -> str | None:
                 mx = raw.get("max_date_global")
                 if isinstance(mx, str) and len(mx) >= 8 and mx[:8].isdigit():
                     return mx[:8]
-        except Exception:
+        except (OSError, json.JSONDecodeError):
             pass
 
     try:
@@ -240,7 +252,7 @@ def _try_get_local_stock_daily_max_date_yyyymmdd() -> str | None:
         if not snaps:
             return None
         return snaps[-1].name[:8]
-    except Exception:
+    except (ImportError, OSError, TypeError, ValueError):
         return None
 
 
@@ -262,7 +274,7 @@ def _run_sl_selection(
             filter_universe_tradable_as_of_snapshot,
             run_stock_selection,
         )
-    except Exception as exc:  # pragma: no cover
+    except ImportError as exc:  # pragma: no cover
         return {"success": False, "error": f"import_error:{exc}", "selected_symbols": []}
 
     ctx = runner_ctx or _build_selection_runner_context(trace_id=str(trace_id))
@@ -289,7 +301,7 @@ def _run_sl_selection(
             cand = by_tt.get(str(trader_type)) or by_tt.get(str(trader_type).lower())
             if isinstance(cand, list):
                 candidate_universe = [str(x) for x in cand if str(x).strip()]
-    except Exception:
+    except (RuntimeError, TypeError, ValueError, AttributeError):
         candidate_universe = []
 
     if not candidate_universe:
@@ -300,7 +312,7 @@ def _run_sl_selection(
             as_of_date=str(as_of_date),
             universe=list(candidate_universe),
         )
-    except Exception as exc:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         return {"success": False, "error": f"load_market_data_failed:{exc}", "selected_symbols": []}
 
     candidate_universe_raw = [str(x) for x in list(candidate_universe or []) if str(x).strip()]
@@ -323,7 +335,7 @@ def _run_sl_selection(
         )
         candidate_universe = list(kept)
         universe_exclusions = dict(excl_diag)
-    except Exception as exc:  # pragma: no cover
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
         universe_exclusions = {
             "status": "error",
             "as_of_date": str(as_of_date),
@@ -360,7 +372,7 @@ def _run_sl_selection(
     if full_scores and len(full_scores) == len(full_syms):
         try:
             scores = [float(x) for x in full_scores[:topk]]
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             scores = []
 
     diagnostics = dict(res.diagnostics or {})
@@ -512,12 +524,12 @@ def _replay_stock_selection_history_for_days(
             if "universe_size_raw" in trader_res:
                 try:
                     row["universe_size_raw"] = int(trader_res.get("universe_size_raw") or 0)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
             if "universe_excluded_not_tradable" in trader_res:
                 try:
                     row["universe_excluded_not_tradable"] = int(trader_res.get("universe_excluded_not_tradable") or 0)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
             if "universe_exclusions" in trader_res and isinstance(trader_res.get("universe_exclusions"), dict):
                 row["universe_exclusions"] = dict(trader_res.get("universe_exclusions") or {})
@@ -551,7 +563,7 @@ def _replay_stock_selection_history_for_days(
                         "by_trader": ue_by_trader,
                         "source": "zservices.trading.team_gate_long_window_compare_service",
                     }
-            except Exception:
+            except (TypeError, ValueError):
                 pass
             sl_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             res["written"]["sl"] = int((res.get("written") or {}).get("sl") or 0) + 1
@@ -1241,7 +1253,7 @@ def _extract_progress_entry(path: Path) -> dict[str, Any]:
 def _latest_existing_path(root: Path, pattern: str) -> str | None:
     try:
         matches = sorted(root.glob(pattern))
-    except Exception:
+    except (OSError, ValueError):
         matches = []
     if not matches:
         return None
@@ -1251,7 +1263,7 @@ def _latest_existing_path(root: Path, pattern: str) -> str | None:
 def _count_existing_paths(root: Path, pattern: str) -> int:
     try:
         return int(sum(1 for _ in root.glob(pattern)))
-    except Exception:
+    except (OSError, ValueError):
         return 0
 
 
@@ -1439,7 +1451,7 @@ def _derive_decision_fast_conclusion(*, offline_item: dict[str, Any], promotion_
         try:
             if delta is not None and float(delta) <= 0.0:
                 return "pause_for_performance", "当前收益没有跑赢equal_weight，继续重研究性价比不高"
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
     return "observe_only", "当前证据不足以支持继续加大投入，建议先看轻量读板再决定"
 
@@ -2761,6 +2773,7 @@ def generate_team_gate_long_window_compare_report(
             "invalid_policy_windows": list(invalid_policy_windows),
             "facts_only": True,
         },
+        "usage_contract": _compare_usage_contract(compare_name="team_gate_long_window_compare"),
         "facts_only": True,
     }
     if full_research_profile.compare_required:

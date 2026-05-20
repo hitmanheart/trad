@@ -290,6 +290,8 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
     assert payload.get("inputs", {}).get("start_date") == "2026-03-03"
     assert captured_days["args"] == ["2026-03-03", "2026-03-06"]
     assert payload.get("inputs", {}).get("request_source") == "cli:team_gate_long_window_compare"
+    assert payload.get("usage_contract", {}).get("result_usage_scope") == "historical_attribution_only"
+    assert payload.get("usage_contract", {}).get("current_promote_guidance") == "not_valid_for_current_promote_without_formal_current_pair"
     assert payload.get("results", {}).get("apply", {}).get("final_value") == 101000.0
     assert payload.get("results", {}).get("apply", {}).get("net_total_return_after_cost") == 0.01
     assert payload.get("results", {}).get("apply", {}).get("sharpe_ratio") == 1.4

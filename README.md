@@ -134,9 +134,9 @@
     - `LGBM` 当前 paired control 复跑纪律（2026-04-23 补强）：若 baseline 已固定、只允许重跑 candidate，则必须把 candidate 的最大交易日锁回 baseline 同窗口；统一入口为 `tools/run_stock_selector_quality_repair.py --retrain-max-date-yyyymmdd <YYYYMMDD>`。人话：这样才能保证“还是同一批考题”，否则今天多出一天数据，就会把 candidate 和旧 baseline 变成不公平比较。
     - `LGBM` 当前 selector 修题评价纪律（2026-04-21 收口）：不再要求“每轮都把某个分数继续抬高”。正式口径改为三阶段：先修复弱点，再看稳定增强，最后允许进入维护/平台期；统一通过标准是“修复当前主要弱点 + 超过噪音 + 独立确认仍成立 + 没有带来新伤害”。人话：不是一直刷分，而是修到够用、修到稳定、到了平台期就先停。
     - `promotion_evidence.profitability_gate` 当前正式语义（2026-04-23 收口）：README 只保留醒目入口，权威契约集中在 `docs/architecture/PROJECT_CONTRACTS.md` 的“晋升证据 / profitability_gate 当前正式语义”。核心口径：`status=fail` 只代表整体赚钱健康信号偏弱，必须继续看 `advisory_level / release_mode_guidance / attribution_status`；`profitability_gate` 不再单独写入 `blockers / capital_action_blockers`，也不再单独决定正式资金行为是否允许。人话：赚钱门禁是仪表盘和刹车提醒，不是发布法官；硬挡只能来自数据、风控、执行、回滚、人工确认等更底层安全门。
-    - `LGBM` 当前正式 selector 状态：正式读法以 `runtime_data/stock_selector_registry__global.json` 和 `runtime_data/stock_selector_factor_matrix.json.current_production` 为准；工程表达必须按“共享底座 + trader 个性覆盖”理解，`stable` 使用 `stable_v11_1_structure_plus_market_heat_no_energy_v1`，其余 trader 使用各自 `*_v11_1_structure_plus_energy_v1`。人话：共享结构质量是共同底座，stable 吃强弱/量能热度个性因子，其他 3 个 trader 吃新的量能画像个性因子。
+    - `LGBM` 当前正式 selector 状态：正式读法以 `runtime_data/stock_selector_registry__global.json` 和 `runtime_data/stock_selector_factor_matrix.json.current_production` 为准；工程表达必须按“共享底座 + trader 个性覆盖”理解，`stable` 使用 `stable_v11_1_structure_plus_market_heat_no_energy_v1`，其余 trader 使用各自 `*_v11_1_structure_plus_energy_v1`。自 `2026-05-20` 起，正式 current 额外允许一个 `stable` 专属 runtime override：`stable_selector_boundary_rerank_v4`，只在 selector 最终排序层、只复用正式四档市场事实、只在显式开启配置时对 `stable` 边界候选做小范围提排，不改模型文件、不改其他 trader。人话：共享结构质量是共同底座，stable 吃强弱/量能热度个性因子，另外当前还多了一层很薄的 stable-only 排序修正。
     - `LGBM` 当前上游修题入口：README 只保留当前正式口径和入口；所有 trader 选股实验历史、证伪路线、已 adopt 路线和不得重复测试规则统一记录在 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`，机器可读矩阵为 `runtime_data/stock_selector_factor_matrix.json`。
-    - `LGBM` 当前运行时正式 selector 仍以 `runtime_data/stock_selector_registry__global.json` 为准；自 `2026-03-27` 起，周度正式训练成功后应自动把新 manifest 写入 registry，并在 `runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照。人话：以后不再靠人手工切正式版本，但 UI 仍会提醒你“这周已经换了哪版模型”。
+    - `LGBM` 当前运行时正式 selector 仍以 `runtime_data/stock_selector_registry__global.json` 为准；自 `2026-03-27` 起，周度正式训练成功后应自动把新 manifest 写入 registry，并在 `runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照。若 current 里存在已审核的 runtime override（如 `stable_selector_rerank_v4`），auto-promotion 必须保留，不得被新 manifest 静默冲掉。人话：以后不再靠人手工切正式版本，但 UI 仍会提醒你“这周已经换了哪版模型”，而且已审核的小型运行时修正不能被周训自动覆盖。
     - `LGBM` v11.1 生效说明：代码契约、训练默认和供给注册表已经指向 `stock_selection_features_v11_1_energy_profile_trader_specific`；但运行时正式 selector 仍以 registry current manifest 为准。若 registry current 还指向旧 manifest，线上 serving 会继续读旧模型，直到下一次正式训练/adopt 或 auto-promotion 写入 v11.1 manifest。
     - `LGBM` 当前 `style_fit shadow` 追踪纪律：正式 selector manifest / registry metadata 必须继续带 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_status`，registry 还要补 `style_fit_shadow_refreshed_at`；当前正式读板已绑定到 `supervised` 监督式 shadow，最新标签版本为 `style_fit_shadow_label_trader_aligned_v1`。从 `2026-04-19` 下午起，监督式 artifact 还必须显式带 `sample_weight_policy_by_trader / sample_weight_summary_by_trader`；其中 `explorer` 默认权重策略为 `explorer_repair_focus_v1`，用于把“修复型样本”权重提上来、把“纯强票/过热追涨/过于平滑的稳健大票”权重压下去。人话：现在正式选股版本和可读风格影子证据已经绑死，而且机会型/修复探索型不再被同一张普通涨跌考卷训练；修复探索型还会更重点学习真正像“错杀后修复”的历史样本。
     - `LGBM` 当前 `style_fit shadow` 结构纪律：`style_fit` 不是 1 个共享模型，而是 `4` 个 trader 各自 `1` 个监督式影子模型；允许共享基础特征主干，但可以按 trader 增加个性特征列，相关信息必须写进 artifact 的 `feature_cols_by_trader / label_spec_by_trader`。其中 `explorer` 的监督式特征必须显式带“修复区间”与“止跌回稳”变换，不得只喂一条线性的 `return_20d`。人话：风格不同的人，要学不同题目；修复探索型还得看懂“已经开始修复”，不能只看涨跌单值。
@@ -439,6 +439,10 @@
     - 不复制已有正文
     - 不重算任何指标
     - 不新增第二套 memory / promotion / evaluation SSOT
+    - Mongo 镜像索引入口：`tools/diagnostics/mirror_context_hub_to_mongo.py --write-mongo`；只写 `context_hub_asset_index` 可重建查询索引，文件仍是 SSOT，不改变正式消费者。
+    - Mongo 查询验证入口：`tools/diagnostics/query_context_hub_index.py`；默认 Mongo 优先、无索引或不可用时回退文件 SSOT。当前 `context_hub` 文件索引已在 offline_eval 下游证据刷新中 best-effort 自动生成；Mongo 镜像仍先保持手动 / 诊断入口，待证明读板收益后再接自动刷新。
+    - 系统概览页“周期工作台”的 `trading_plan_offline_eval` 行会只读展示 `context_mongo` 状态；该读板只用于确认索引可查，不改变调度、评估、订单、仓位或正式消费者。
+    - `trad_data` Mongo 文件资产索引试点：`tools/diagnostics/rebuild_trad_data_asset_index.py`；默认 dry-run，显式 `--write-mongo` 才全量写 `trad_data_asset_index`。当前只作为可重建查询索引，文件仍是 SSOT；`stock_behavior` daily/manifest 写盘成功后会 best-effort 单日 upsert 对应两条索引，失败不阻断派生层；`tools/diagnostics/query_trad_data_asset_index.py` 只读查询 Mongo 索引并在不可用时回退文件 SSOT；`--reconcile` 用于校验 Mongo 索引与文件目录是否一致。
     - 不负责分析决策；后续若要分析，交由云端 AI 基于这里的资料再处理
     - 当前建议优先收口的主题：
       - `evaluation`：正式离线评估、晋级证据
@@ -1004,6 +1008,10 @@
     - 用途：只验通路，只写 `runtime_data`，不改生产交易语义。
     - 边界：默认 `enable_fundamental=false`；如需基本面训练，先补数据与 loader，不在 smoke 里硬开。
   - 训练加速与缓存：
+    - 缓存治理只读盘点入口：`tools/diagnostics/cache_governance_inventory.py`。该工具只扫描源码与依赖可用性，用于识别内存/文件/历史三层缓存/Redis 候选入口；不连接 Redis/Mongo，不改变缓存状态。Redis 默认只适合短 TTL、小对象、可重建、跨进程共享缓存；禁止把大 DataFrame、训练样本主数据、模型产物、latest/history/manifest 或正式裁决输入直接放进 Redis 当事实源。
+    - 缓存治理清单按四类登记：`keep_local` 保留本地缓存；`connect_redis` 可作为 Redis 小试点候选；`forbid_redis` 禁止直接接 Redis；`watch` 先观察并补 key/TTL/失效规则。默认只从 `connect_redis` 里挑短 TTL 小对象做扩展，不做全局迁移。
+    - `trad_data.data_cache.DataCache` 仅保留历史 KV 门面兼容，已退役 `cacheout / redis_cache / mongo_cache` 未声明三层后端；不要通过补装这些包恢复旧链路。Redis 试点入口为 `zservices/preflight/redis_readout_cache_service.py`，当前只缓存系统概览里的 `context_hub`、`trad_data_asset_index` 只读摘要，以及数据管理页的 Catalog UI 摘要模型；均为短 TTL、可丢弃、失败自动回退 Mongo / 文件 / CatalogService SSOT。
+    - Redis 试点只读诊断入口：`tools/diagnostics/read_redis_readout_cache_status.py`。该工具只读取试点 key 的 hit/miss、TTL 与 JSON 可解析状态，用于开发验收页面是否真的使用 Redis；不写 Redis，不作为正式业务读板。
     - 长跑优先使用 `scheduler_iofast`；它主要加速 `/app/trad_data/unified` 快照读取，不代表 `/app/cache / runtime_data / logs` 全部自动变快。
     - 当前 RL 正式训练与高预算训练的默认并发口径都是 `4 trader`，推荐命令都应显式写成 `docker compose exec -T scheduler_iofast sh -lc "cd /app && <rl command>"`。人话：以后 RL 长任务默认按 4 并发理解，也默认放在 `scheduler_iofast` 跑，避免有人在别的容器里误跑导致资源画像不一致。
     - 容器边界别混：`scheduler` 继续负责正式下载和日常调度写盘；`scheduler_iofast` 负责 RL 训练这类长任务。人话：不要为了省事把正式下载也挪到 `scheduler_iofast`，也不要把 RL 长训塞回普通 `scheduler`。

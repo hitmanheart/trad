@@ -70,4 +70,5 @@ def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper
     assert captured.get("snapshot_out_dir") == Path("runtime_data") / "stock_selection_history"
     out = capsys.readouterr().out
     assert "picked_days=2" in out
-    assert "replay_done success=True failed_days=0 written_sl=2" in out
+    assert '"alignment_mode": "formal-current"' in out
+    assert '"success": true' in out

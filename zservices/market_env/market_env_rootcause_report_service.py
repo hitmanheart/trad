@@ -75,7 +75,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 

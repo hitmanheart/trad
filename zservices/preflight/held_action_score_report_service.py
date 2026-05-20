@@ -35,7 +35,6 @@ from zservices.training.held_action_shadow_shared import (
     normalise_shadow_score_with_calibration,
 )
 
-
 SCHEMA_VERSION = "held_action_score_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
@@ -76,7 +75,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -94,7 +93,7 @@ def _clamp01(value: Any) -> float | None:
         if value is None:
             return None
         return float(max(0.0, min(1.0, float(value))))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -109,7 +108,7 @@ def _safe_feature_value(value: Any) -> float:
         if value is None:
             return 0.0
         out = float(np.nan_to_num(value, nan=0.0))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     return out if np.isfinite(out) else 0.0
 
@@ -119,7 +118,7 @@ def _safe_float(value: Any) -> float | None:
         if value is None:
             return None
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     return out if np.isfinite(out) else None
 
@@ -354,7 +353,7 @@ def _load_supervised_shadow_models(*, input_root: Path, training_meta: dict[str,
         try:
             with model_path.open("rb") as f:
                 payload = pickle.load(f)
-        except Exception as exc:
+        except (OSError, pickle.PickleError, EOFError, AttributeError, TypeError, ValueError) as exc:
             errors[trader_type] = f"model_load_failed:{exc}"
             continue
         if not isinstance(payload, dict):
@@ -416,7 +415,7 @@ def _predict_supervised_held_action_score(
     values = [_safe_feature_value(features.get(col)) for col in feature_cols]
     try:
         raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
-    except Exception:
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return None
     score_payload = normalise_shadow_score_with_calibration(
         raw_score,
@@ -442,7 +441,7 @@ def _display_report_path(path: Path, *, reports_root: Path) -> str:
     try:
         relative = path.relative_to(reports_root)
         return (Path("reports") / "trader_plans" / relative).as_posix()
-    except Exception:
+    except ValueError:
         return path.as_posix()
 
 

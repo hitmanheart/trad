@@ -216,6 +216,7 @@ def _run_mode_policy_step(
     diagnostics = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
     decision = rep.get("decision") if isinstance(rep.get("decision"), dict) else {}
     evidence = rep.get("evidence") if isinstance(rep.get("evidence"), dict) else {}
+    usage_contract = rep.get("usage_contract") if isinstance(rep.get("usage_contract"), dict) else {}
     return {
         "status": str(rep.get("status") or diagnostics.get("status") or "unknown"),
         "reason": str(decision.get("reason_human") or decision.get("reason") or diagnostics.get("reason") or "") or None,
@@ -225,6 +226,7 @@ def _run_mode_policy_step(
         "compare_batch_last_path": str(compare_path).replace("\\", "/"),
         "as_of_date": str(as_of_date) if as_of_date else None,
         "policy_defaults": policy_defaults,
+        "usage_contract": dict(usage_contract) if usage_contract else None,
     }
 
 

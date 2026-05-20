@@ -68,11 +68,11 @@ def _close_and_remove_handlers(logger: logging.Logger, handlers: list[logging.Ha
     for handler in handlers:
         try:
             logger.removeHandler(handler)
-        except Exception:
+        except (AttributeError, ValueError):
             pass
         try:
             handler.close()
-        except Exception:
+        except (OSError, ValueError):
             pass
 
 
@@ -186,7 +186,15 @@ class LogConfig:
                 "level": level_name,
             }
             return True
-        except Exception as exc:
+        except (
+            ConfigurationError,
+            OSError,
+            json.JSONDecodeError,
+            yaml.YAMLError,
+            TypeError,
+            ValueError,
+            AttributeError,
+        ) as exc:
             print(f"日志配置失败: {exc}")
             return False
 
@@ -212,7 +220,7 @@ class LogConfig:
             logger = logging.getLogger(logger_name)
             logger.setLevel(getattr(logging, _coerce_level_name(level)))
             return True
-        except Exception as exc:
+        except (OSError, TypeError, ValueError, AttributeError) as exc:
             print(f"设置日志级别失败: {logger_name} -> {level}: {exc}")
             return False
 
@@ -242,7 +250,7 @@ class LogConfig:
                 )
             logger.addHandler(handler)
             return True
-        except Exception as exc:
+        except (OSError, TypeError, ValueError, AttributeError) as exc:
             print(f"添加文件处理器失败: {logger_name} -> {file_path}: {exc}")
             return False
 
@@ -269,7 +277,7 @@ class LogConfig:
                 )
             logger.addHandler(handler)
             return True
-        except Exception as exc:
+        except (OSError, TypeError, ValueError, AttributeError) as exc:
             print(f"添加控制台处理器失败: {logger_name}: {exc}")
             return False
 
@@ -419,7 +427,7 @@ def purge_log_artifacts(base_dir: str | Path | None = None) -> dict[str, int]:
                 reclaimed_bytes += int(path.stat().st_size)
                 path.unlink()
                 removed += 1
-            except Exception:
+            except OSError:
                 continue
     return {"removed_files": removed, "reclaimed_bytes": reclaimed_bytes}
 

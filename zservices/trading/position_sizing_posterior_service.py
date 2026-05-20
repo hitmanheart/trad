@@ -44,7 +44,7 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -53,7 +53,7 @@ def _parse_day_prefix(filename: str) -> datetime.date | None:
         # Example: 2026-03-02_xxx_trading_plan_offline_eval.json
         day = str(filename).split("_", 1)[0].strip()
         return datetime.strptime(day, "%Y-%m-%d").date()
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -64,7 +64,7 @@ def _list_offline_eval_history_files(history_dir: Path) -> list[Path]:
         files = [p for p in Path(history_dir).glob("*_trading_plan_offline_eval.json") if p.is_file()]
         files.sort(key=lambda p: p.name, reverse=True)
         return files
-    except Exception:
+    except (OSError, TypeError, ValueError):
         return []
 
 
@@ -160,7 +160,7 @@ def _extract_edge_sample_from_result(entry: dict[str, Any], *, edge_definition: 
             return float(c_ret)
         # Unknown definition -> be conservative (no sample).
         return None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -192,7 +192,7 @@ def _extract_market_regime_label(payload: dict[str, Any]) -> str | None:
             label = str(market_env.get("environment") or "").strip()
             if label:
                 return label
-    except Exception:
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None
     return None
 
@@ -205,7 +205,7 @@ def _safe_posterior_float(row: dict[str, Any], *path: str) -> float | None:
         cur = cur.get(key)
     try:
         return float(cur)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -498,7 +498,7 @@ def generate_position_sizing_posterior_report(
             try:
                 d = datetime.strptime(str(latest_we), "%Y-%m-%d").date()
                 age_days = int((today - d).days)
-            except Exception:
+            except ValueError:
                 age_days = None
 
         posteriors: dict[str, Any] = {}
@@ -668,7 +668,7 @@ def write_position_sizing_posterior_ssot(*, payload: dict[str, Any]) -> None:
     OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
     try:
         window_end = str(payload.get("governed", {}).get("window_end_latest") or payload.get("paper", {}).get("window_end_latest") or "")
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         window_end = ""
     run_id = str(payload.get("generated_at") or "na").replace(":", "").replace("-", "")[:12]
     out_hist = OUT_HIST_DIR / f"{window_end}_{run_id}_position_sizing_posterior.json"

@@ -377,7 +377,7 @@ class EnhancedDataLoader(ABC):
             # 默认返回1
             return 1
 
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             return 1
 
     def __str__(self) -> str:

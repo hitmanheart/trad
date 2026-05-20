@@ -232,17 +232,17 @@ class MetadataManager:
                 f.flush()
                 try:
                     os.fsync(f.fileno())
-                except Exception:
+                except OSError:
                     # Best-effort: some FS/drivers do not support fsync.
                     pass
             os.replace(tmp_path, file_path)
             logger.debug(f"✅ Saved metadata (atomic): {file_path}")
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             logger.error(f"❌ Failed to save metadata {file_path}: {e}")
             try:
                 if tmp_path.exists():
                     tmp_path.unlink()
-            except Exception:
+            except OSError:
                 pass
 
     def load(self, data_type: DataType, force_reload: bool = False):
@@ -274,7 +274,7 @@ class MetadataManager:
                 self._cache[data_type.value] = json.load(f)
             self._cache_timestamps[data_type.value] = datetime.now()
             logger.debug(f"✅ Loaded metadata: {file_path}")
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             logger.error(f"❌ Failed to load metadata {file_path}: {e}")
             self._cache[data_type.value] = self._create_empty_metadata(data_type)
 
@@ -385,7 +385,7 @@ class MetadataManager:
                 return datetime.strptime(s[:10], "%Y-%m-%d")
             if len(s) >= 8 and s[:8].isdigit():
                 return datetime.strptime(s[:8], "%Y%m%d")
-        except Exception:
+        except (TypeError, ValueError):
             return None
         return None
 
@@ -400,7 +400,7 @@ class MetadataManager:
             try:
                 if v is not None:
                     return int(v)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
 
         if data_type.value not in self._cache:

@@ -160,6 +160,12 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--write-last", action="store_true", help="Also overwrite trading_plan_offline_eval_last.json (NOT recommended for replay)")
     ap.add_argument("--cleanup-history", action="store_true", help="Enable history cleanup (default: off for replay)")
     ap.add_argument(
+        "--alignment-mode",
+        default="formal-current",
+        choices=["formal-current", "historical-baseline", "research-compare"],
+        help="默认按当前正式系统口径刷新 replay_weekly 证据；历史归因时才允许 historical-baseline",
+    )
+    ap.add_argument(
         "--refresh-derived",
         action="store_true",
         help=(
@@ -241,7 +247,7 @@ def main() -> int:
     print(
         f"plan_root={plan_root.as_posix()} range={sd.isoformat()}..{ed.isoformat()} "
         f"selected_window_ends={len(window_ends)} trader_types={','.join(trader_types)} horizons={','.join([str(h) for h in horizons])} "
-        f"allow_missing_weeks={bool(args.allow_missing_weeks)}"
+        f"allow_missing_weeks={bool(args.allow_missing_weeks)} alignment_mode={args.alignment_mode}"
     )
     for d in window_ends:
         print(f"window_end={d.isoformat()}")
@@ -266,7 +272,11 @@ def main() -> int:
                 write_last=bool(args.write_last),
                 write_history=True,
                 cleanup_history=bool(args.cleanup_history),
-                evidence_mode="replay_weekly",
+                evidence_mode=(
+                    "replay_weekly"
+                    if str(args.alignment_mode) == "formal-current"
+                    else f"replay_weekly__{str(args.alignment_mode).replace('-', '_')}"
+                ),
             )
             status = str(rep.get("summary") or "")
             print(f"ok window_end={d.isoformat()} summary={status}")

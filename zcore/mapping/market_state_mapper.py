@@ -78,7 +78,7 @@ class MarketStateMapper:
             )
             return default_state
 
-        except Exception as e:
+        except (MappingNotFoundError, KeyError, AttributeError, TypeError, ValueError) as e:
             logger.error(f"映射市场状态失败: {e}")
             raise MappingError(f"映射市场状态失败: {e}", source=market) from e
 
@@ -189,7 +189,7 @@ class MarketStateMapper:
             # 不在任何交易时段内, 返回CLOSED
             return "CLOSED"
 
-        except Exception as e:
+        except (MappingNotFoundError, KeyError, TypeError, ValueError) as e:
             logger.error(f"映射交易时段失败: {e}")
             return "未知时段"
 
@@ -284,6 +284,6 @@ class MarketStateMapper:
 
             return to_state in transitions[from_state]
 
-        except Exception as e:
+        except (MappingNotFoundError, KeyError, TypeError, ValueError) as e:
             logger.warning(f"检查状态转换失败: {e}")
             return True  # 默认允许转换

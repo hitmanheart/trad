@@ -73,7 +73,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -93,7 +93,7 @@ def _read_raw_snapshot_coverage_gate(*, path: Path) -> dict[str, Any]:
     try:
         if isinstance(summ, dict) and "missing_required_total" in summ:
             missing_required_total = int(summ.get("missing_required_total", 0) or 0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         missing_required_total = None
 
     return {
@@ -210,11 +210,11 @@ def _read_paper_equivalent_release_evidence_gate(
     plan_coverage = summary.get("plan_coverage_ratio", obj.get("plan_coverage_ratio"))
     try:
         portfolio_days_int = int(portfolio_days or 0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         portfolio_days_int = 0
     try:
         plan_coverage_float = float(plan_coverage) if plan_coverage is not None else None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         plan_coverage_float = None
 
     allowed_status = status in {"ready", "ok", "pass", "ready_for_release_gate"}
@@ -258,7 +258,7 @@ def _safe_float(x: Any) -> float | None:
         if x is None:
             return None
         return float(x)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -267,7 +267,7 @@ def _safe_int(x: Any) -> int | None:
         if x is None:
             return None
         return int(x)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -276,7 +276,7 @@ def _fmt_pct_short(value: Any) -> str:
         if value is None:
             return "N/A"
         return f"{float(value) * 100.0:.1f}%"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 
@@ -738,7 +738,7 @@ def _describe_compare_delta(label: str, value: float | None) -> str:
         if value is None:
             return f"{label}=N/A"
         delta = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return f"{label}=N/A"
     if abs(delta) < 1e-12:
         return f"{label}持平0.0%"
@@ -1068,7 +1068,7 @@ def _select_latest_reports_by_window_end(reports: list[dict[str, Any]]) -> list[
             if not s:
                 return None
             return datetime.fromisoformat(s.replace("Z", "+00:00"))
-        except Exception:
+        except ValueError:
             return None
 
     raw_ordered = sorted([r for r in reports if isinstance(r, dict)], key=_sort_key)
@@ -1567,7 +1567,7 @@ def _iter_offline_eval_history_reports(
                 r = dict(obj)
                 r["_path"] = str(p).replace("\\", "/")
                 out.append(r)
-    except Exception:
+    except OSError:
         return out
     return out
 
@@ -1584,7 +1584,7 @@ def _evidence_mode_of_offline_eval_report(rep: dict[str, Any]) -> str:
         inputs = rep.get("inputs") if isinstance(rep.get("inputs"), dict) else {}
         mode = str(inputs.get("evidence_mode") or "").strip().lower()
         return mode or "real_weekly"
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         return "real_weekly"
 
 
@@ -1607,7 +1607,7 @@ def _summarize_weekly_evidence_sources(reports: list[dict[str, Any]]) -> dict[st
             else:
                 # Future-proof: treat other modes as "unknown", but do NOT count them as backfill.
                 unknown.add(we)
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             continue
 
     # Note: sets may overlap if inconsistent mode markers exist across reruns. We keep it simple:
@@ -1666,7 +1666,7 @@ def _compute_profitability_gate(
             # Be tolerant: allow both "Z" and "+00:00"
             s2 = s.replace("Z", "+00:00")
             return datetime.fromisoformat(s2)
-        except Exception:
+        except (TypeError, ValueError):
             return None
 
     # IMPORTANT: offline-eval history can contain multiple reports for the same
@@ -1833,7 +1833,7 @@ def _compute_profitability_gate(
                 continue
             try:
                 trade_count_total += max(0, int(w.get("candidate_trade_count_total") or 0))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             avg_invested_ratio = _safe_float(w.get("candidate_avg_invested_ratio_mean"))
             if avg_invested_ratio is not None:
@@ -2267,7 +2267,7 @@ def generate_promotion_evidence_report(
     paper_equivalent_days = 0
     try:
         paper_equivalent_days = int(paper_equivalent_gate.get("portfolio_days") or 0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         paper_equivalent_days = 0
     paper_equivalent_coverage = paper_equivalent_gate.get("plan_coverage_ratio")
     paper_equivalent_days_ready = bool(paper_equivalent_usable and paper_equivalent_days >= int(pf_min_days))
@@ -2278,11 +2278,11 @@ def generate_promotion_evidence_report(
             and paper_equivalent_coverage is not None
             and float(paper_equivalent_coverage) >= float(pf_min_cov)
         )
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         paper_equivalent_coverage_ready = False
     try:
         paper_feedback_days_for_readout = int(paper_feedback_gate.get("portfolio_days") or 0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         paper_feedback_days_for_readout = 0
 
     # Apply trader evidence completeness override (most conservative): missing evidence means
@@ -2311,7 +2311,7 @@ def generate_promotion_evidence_report(
         try:
             if mrt is not None and int(mrt) > 0:
                 blockers.append("raw_snapshot_coverage_missing_required")
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             # ignore parse errors: evidence file exists but is malformed; treat as error
             blockers.append("raw_snapshot_coverage_error")
     elif raw_gate_status not in {"missing"}:
@@ -2330,7 +2330,7 @@ def generate_promotion_evidence_report(
     elif p_status == "ok":
         try:
             pdays = int(paper_feedback_gate.get("portfolio_days") or 0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pdays = 0
         if pdays < int(pf_min_days) and not paper_equivalent_days_ready:
             blockers.append("paper_trading_feedback_insufficient_days")
@@ -2345,7 +2345,7 @@ def generate_promotion_evidence_report(
                 blockers.append("paper_plan_chain_gap")
             elif cov is not None and float(cov) < float(pf_min_cov) and paper_equivalent_coverage_ready:
                 recommendation["paper_plan_chain_gap_cleared_by"] = "paper_equivalent_release_evidence"
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             blockers.append("paper_trading_feedback_invalid_coverage")
     elif p_status not in {"missing", "no_data", ""}:
         blockers.append("paper_trading_feedback_unknown_status")

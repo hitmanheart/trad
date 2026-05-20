@@ -23,7 +23,7 @@ def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -66,7 +66,7 @@ def _parse_probability_distribution(value: Any) -> dict[str, float]:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except Exception:
+        except json.JSONDecodeError:
             raw = None
     if not isinstance(raw, dict):
         return {}
@@ -74,7 +74,7 @@ def _parse_probability_distribution(value: Any) -> dict[str, float]:
     for key, item in raw.items():
         try:
             val = float(item)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if pd.notna(val):
             out[str(key)] = float(max(0.0, min(1.0, val)))
@@ -203,7 +203,7 @@ def _try_get_market_env_evidence(
                 warnings.append(f"short_history:{len(df)}<{warn_bars}")
             if warnings:
                 out['warnings'] = warnings
-        except Exception:
+        except (KeyError, TypeError, ValueError):
             # Never block plan generation on observability-only fields.
             pass
 
@@ -223,7 +223,7 @@ def _try_get_market_env_evidence(
         risk_level = None
         try:
             risk_level = svc._assess_risk_level(state)  # noqa: SLF001
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             risk_level = None
 
         prob = {}
@@ -231,7 +231,7 @@ def _try_get_market_env_evidence(
             for env, p in (state.probability_distribution or {}).items():
                 key = getattr(env, "value", None) or str(env)
                 prob[str(key)] = float(p)
-        except Exception:
+        except (AttributeError, TypeError, ValueError, OverflowError):
             prob = {}
         top1_label = ""
         top1_probability = 0.0
@@ -293,11 +293,11 @@ def _suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None
 def _merge_cap_factor(*, base: float, extra: float) -> float:
     try:
         b = float(base)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         b = 1.0
     try:
         x = float(extra)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         x = 1.0
     if b <= 0.0:
         b = 1.0
@@ -340,7 +340,7 @@ def _derive_market_env_trader_suggestions_from_evidence(
     if e.get("confidence") is not None:
         try:
             out["confidence"] = float(e.get("confidence"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
     prob_raw = e.get("probability_distribution")
     prob = prob_raw if isinstance(prob_raw, dict) else {}
@@ -348,7 +348,7 @@ def _derive_market_env_trader_suggestions_from_evidence(
     def _p(key: str) -> float:
         try:
             return float(prob.get(key, 0.0) or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return 0.0
 
     # Preference weights (business-owned, minimal, deterministic):

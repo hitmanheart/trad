@@ -79,7 +79,7 @@ class GapAnalysisMappingMixin:
                 if callable(get_universe):
                     return get_universe(asset_type)
                 raise BusinessLogicError("Target symbol resolution error: resolver method unavailable")
-            except Exception as e:
+            except (BusinessLogicError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(
                     f"获取全市场标的失败: {e}",
                     extra={"trace_id": trace_id},
@@ -115,7 +115,7 @@ class GapAnalysisMappingMixin:
             baseline = self._get_data_baseline(data_type)
             if baseline:
                 return baseline.start_date, baseline.end_date
-        except Exception as e:
+        except (BusinessLogicError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"获取数据基线失败: {e}", extra={"trace_id": trace_id})
         # 默认范围:过去一年到今天
         start_date = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
@@ -129,7 +129,7 @@ class GapAnalysisMappingMixin:
                 return None
             baseline_type = self._map_gap_to_baseline_type(data_type)
             return self.data_baseline_service.get_baseline(baseline_type)
-        except Exception:
+        except (BusinessLogicError, RuntimeError, TypeError, ValueError, AttributeError):
             return None
 
     def _map_gap_to_baseline_type(self, data_type: GapDataType) -> BaselineDataType:

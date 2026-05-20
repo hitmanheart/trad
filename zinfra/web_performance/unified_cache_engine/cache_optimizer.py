@@ -190,7 +190,7 @@ class CacheOptimizer:
                     ):
                         optimizations.append(result)
                         self.logger.info(f"应用优化规则 {rule.name} 到缓存 {cache_name}")
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
                 self.logger.warning(f"优化规则 {rule.name} 执行失败: {e}")
 
         # 按预期改进排序

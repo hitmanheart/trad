@@ -49,7 +49,7 @@ class BusinessRuleValidator:
                     if min_v is not None and numeric_value < min_v:
                         errors.append("최소값 미만")
                         continue
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     errors.append("범위 검증 실패")
             elif rule_type == "pattern_match":
                 field = rule.get("field")

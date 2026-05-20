@@ -36,7 +36,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -92,7 +92,7 @@ def _try_compute_recent_plan_coverage(
         # calendar_service 仅用于“交易日列表”（本地、确定性）；若不可用则直接降级不计算。
         try:
             from zservices.trading.calendar_service import get_calendar_service
-        except Exception:
+        except (ImportError, AttributeError):
             return None
 
         cal = get_calendar_service()
@@ -124,7 +124,7 @@ def _try_compute_recent_plan_coverage(
             "plan_missing_days_count_recent": int(missing),
             "plan_coverage_ratio_recent": float(cov),
         }
-    except Exception:
+    except (OSError, AttributeError, TypeError, ValueError):
         return None
 
 
@@ -207,12 +207,12 @@ def generate_paper_trading_feedback_report(
     try:
         inputs = paper_last.get("inputs") if isinstance(paper_last.get("inputs"), dict) else {}
         plan_root = str(inputs.get("plan_root") or "").strip() or None
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         plan_root = None
     try:
         epoch = paper_last.get("epoch") if isinstance(paper_last.get("epoch"), dict) else {}
         epoch_reset_day = str(epoch.get("reset_day") or "").strip() or None
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         epoch_reset_day = None
 
     gate_cfg = load_paper_feedback_gate_config()

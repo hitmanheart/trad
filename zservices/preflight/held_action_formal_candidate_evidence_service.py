@@ -22,7 +22,6 @@ from zservices.training.held_action_shadow_shared import (
     HELD_ACTION_MODEL_READINESS_TRAINED,
 )
 
-
 SCHEMA_VERSION = "held_action_formal_candidate_evidence_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
@@ -207,7 +206,7 @@ def discover_formal_candidate_reports_roots(
         for candidate in replay_candidates:
             try:
                 payload = json.loads(candidate.read_text(encoding="utf-8"))
-            except Exception:
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 continue
             if not isinstance(payload, dict):
                 continue
@@ -237,7 +236,7 @@ def _date_dirs(root: Path, max_dates: int) -> list[Path]:
             continue
         try:
             datetime.fromisoformat(item.name)
-        except Exception:
+        except ValueError:
             continue
         rows.append(item)
     return sorted(rows, key=lambda item: item.name, reverse=True)[: int(max(1, max_dates))]

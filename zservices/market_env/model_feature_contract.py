@@ -123,7 +123,7 @@ def _coerce_float(value: Any) -> float:
         if not np.isfinite(out):
             return 0.0
         return float(out)
-    except Exception:
+    except (TypeError, ValueError):
         return 0.0
 
 

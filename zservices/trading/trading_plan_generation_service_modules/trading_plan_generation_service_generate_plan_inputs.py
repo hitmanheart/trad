@@ -113,7 +113,7 @@ def build_plan_input_seat_state_snapshot(
             if value is None or value == "":
                 return float(default)
             return float(value)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return float(default)
 
     seats_out: dict[str, Any] = {}
@@ -286,7 +286,7 @@ def build_plan_input_seat_state_snapshot(
     seat_schema_version = None
     try:
         seat_schema_version = int(seat_ledger.get("schema_version")) if seat_ledger.get("schema_version") is not None else None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         seat_schema_version = None
     seat_ledger_version = f"seat_ledger_v{seat_schema_version}" if seat_schema_version is not None else None
 
@@ -432,7 +432,7 @@ def _prepare_payload_snapshot_context(
         try:
             ue = snapshot.get("universe_exclusions")
             snapshot_universe_exclusions = dict(ue) if isinstance(ue, dict) else None
-        except Exception:
+        except (TypeError, ValueError):
             snapshot_universe_exclusions = None
 
         if excluded_symbols:

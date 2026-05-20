@@ -40,6 +40,18 @@ OUT_LAST = RUNTIME_DIR / "trade_gate_offline_compare_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trade_gate_offline_compare_history"
 
 
+def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+    return {
+        "result_usage_scope": "historical_attribution_only",
+        "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+        "usage_note": (
+            f"{compare_name} 默认只回答历史归因/反事实对照，不直接构成当前生产更优证据；"
+            "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
+        ),
+        "facts_only": True,
+    }
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
@@ -49,7 +61,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -100,7 +112,7 @@ def _load_signals_for_day(csv_path: str) -> list[dict[str, Any]]:
             continue
         try:
             w = float(row.get("position_size") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             w = 0.0
         if w <= 0.0:
             continue
@@ -152,7 +164,7 @@ def compute_basic_metrics(results: Any) -> dict[str, Any]:
             if isinstance(ph, list) and ph:
                 try:
                     final_value = float((ph[-1] or {}).get("portfolio_value") or 0.0)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     final_value = 0.0
             return {
                 "success": True,
@@ -165,7 +177,7 @@ def compute_basic_metrics(results: Any) -> dict[str, Any]:
                 "final_value": float(final_value),
                 "trade_count": int(trade_count),
             }
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             # fall back to payload-derived metrics
             pass
 
@@ -181,7 +193,7 @@ def compute_basic_metrics(results: Any) -> dict[str, Any]:
     for row in ph:
         try:
             values.append(float(row.get("portfolio_value") or 0.0))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             values.append(0.0)
     if len(values) < 2 or values[0] <= 0.0:
         return {"success": False, "reason": "invalid_portfolio_values"}
@@ -255,7 +267,7 @@ def _join_days_internal(
         if isinstance(gov, dict) and "cap_factor" in gov:
             try:
                 cap_factor = float(gov.get("cap_factor"))  # type: ignore[arg-type]
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 cap_factor = None
         post[(as_of, wid)] = (csv_path, str(p).replace("\\", "/"), cap_factor)
 
@@ -310,7 +322,7 @@ def _join_days_internal(
 
     post_dates = set(post_by_date.keys())
     pre_dates = set(pre_by_date.keys())
-    missing_counterpart = int(len((post_dates ^ pre_dates)))
+    missing_counterpart = int(len(post_dates ^ pre_dates))
 
     exact_by_date: dict[str, int] = {}
     for d in joined:
@@ -374,7 +386,7 @@ def _join_days_internal(
                 try:
                     csv_path, post_path, cap_factor = post[(as_of, post_wid)]
                     block, pre_path = pre[(as_of, pre_wid)]
-                except Exception:
+                except (KeyError, TypeError, ValueError):
                     continue
                 joined.append(
                     JoinedDay(
@@ -467,7 +479,7 @@ def _expand_eval_window_if_too_short(
                 "min_trading_days": int(min_trading_days),
             }
             return str(new_start), str(window_end), meta
-    except Exception as exc:
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
         meta = {"adjusted": False, "error": str(exc)}
     return window_start, window_end, meta
 
@@ -477,7 +489,7 @@ def _scale_signals(signals: list[dict[str, Any]], *, cap_factor: float | None) -
         return list(signals)
     try:
         cap = float(cap_factor)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return list(signals)
     if cap >= 0.999999:
         return list(signals)
@@ -490,7 +502,7 @@ def _scale_signals(signals: list[dict[str, Any]], *, cap_factor: float | None) -
             continue
         try:
             w = float(s.get("target_position") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             w = 0.0
         w2 = w * cap
         if w2 <= 0.0:
@@ -542,6 +554,7 @@ def generate_trade_gate_offline_compare_report(
             "review_status": "insufficient_evidence",
             "summary": "insufficient_evidence: no joined A/B history within window",
             "recommendation": {"status": "insufficient_evidence"},
+            "usage_contract": _compare_usage_contract(compare_name="trade_gate_offline_compare"),
         }
         if write:
             _write_compare_report_snapshot(
@@ -563,7 +576,7 @@ def generate_trade_gate_offline_compare_report(
         slippage = float(bt.slippage) if slippage is None else float(slippage)
         if any_explicit_cost and not both_explicit_cost:
             cost_model_source = "mixed(explicit + ssot(config.backtest))"
-    except Exception:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
         # 保持“尽量产出报告”的语义：异常时降级为 0 成本（并在输出中留痕）。
         cost_model_source = "degraded:cost_model_ssot_unavailable"
         commission = 0.0 if commission is None else float(commission)
@@ -575,7 +588,7 @@ def generate_trade_gate_offline_compare_report(
     def _safe_load_signals(path: str) -> list[dict[str, Any]]:
         try:
             return _load_signals_for_day(path)
-        except Exception:
+        except (OSError, UnicodeDecodeError, FileNotFoundError, ValueError, TypeError, KeyError, AttributeError, pd.errors.EmptyDataError, pd.errors.ParserError):
             return []
 
     chosen_days: list[JoinedDay] = []
@@ -587,7 +600,7 @@ def generate_trade_gate_offline_compare_report(
 
     priority = {"exact": 0, "date_only_unique": 1, "prefix_latest": 2}
     filtered_empty = 0
-    for as_of, items in sorted(by_date_candidates.items()):
+    for _as_of, items in sorted(by_date_candidates.items()):
         non_empty = [(d, s) for d, s in items if s]
         filtered_empty += int(len(items) - len(non_empty))
         if not non_empty:
@@ -625,6 +638,7 @@ def generate_trade_gate_offline_compare_report(
             "review_status": "insufficient_evidence",
             "summary": "insufficient_evidence: joined candidates exist but all signals are empty/unreadable",
             "recommendation": {"status": "insufficient_evidence"},
+            "usage_contract": _compare_usage_contract(compare_name="trade_gate_offline_compare"),
         }
         if write:
             _write_compare_report_snapshot(history_key=str(window_end), run_id=str(out["run_id"]), payload=out)
@@ -684,6 +698,7 @@ def generate_trade_gate_offline_compare_report(
             "review_status": "insufficient_evidence",
             "summary": "insufficient_evidence: universe empty after loading signals",
             "recommendation": {"status": "insufficient_evidence"},
+            "usage_contract": _compare_usage_contract(compare_name="trade_gate_offline_compare"),
         }
         if write:
             _write_compare_report_snapshot(history_key=str(window_end), run_id=str(out["run_id"]), payload=out)
@@ -755,6 +770,7 @@ def generate_trade_gate_offline_compare_report(
         "delta": {},
         "review_status": "pending",
         "summary": "",
+        "usage_contract": _compare_usage_contract(compare_name="trade_gate_offline_compare"),
     }
 
     # Record calendar source for audit (do not silently treat fallback calendar as strong evidence)
@@ -766,7 +782,7 @@ def generate_trade_gate_offline_compare_report(
             "cache_hit": bool(cal_result.cache_hit),
             "error_message": cal_result.error_message,
         }
-    except Exception as exc:  # pragma: no cover
+    except (RuntimeError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
         out["calendar"] = {"error": str(exc)}
 
     try:
@@ -776,7 +792,7 @@ def generate_trade_gate_offline_compare_report(
                 strategy_instance=ReplaySignalsStrategy(signals_by_date=signals_by_date, name=name),
             )
             resp = ue.evaluate(req)
-            if not hasattr(resp, "is_success") or not callable(getattr(resp, "is_success")):
+            if not hasattr(resp, "is_success") or not callable(resp.is_success):
                 raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse for EvaluationRequest input")
             if not resp.is_success():
                 raise ValueError(getattr(resp.result, "error_message", "") or "unified_backtest_failed")

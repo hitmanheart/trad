@@ -77,6 +77,11 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
                     },
                 },
                 "inputs": {"window_ends": ["2026-02-06", "2026-01-30"], "resume": True, "continue_on_error": False},
+                "usage_contract": {
+                    "result_usage_scope": "historical_attribution_only",
+                    "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+                    "facts_only": True,
+                },
                 "items": [
                     {
                         "window_end": "2026-02-06",
@@ -328,6 +333,7 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert isinstance(ps, dict)
     assert ps.get("facts_only") is True
     assert ps.get("status") in {"ok", "partial", "partial_error", "missing", "error"}  # tolerate future expansions
+    assert (ps.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
     rm = ps.get("reason_metrics") if isinstance(ps.get("reason_metrics"), dict) else {}
     assert int(rm.get("n_total") or 0) >= 0
 
@@ -335,6 +341,11 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert isinstance(pol, dict)
     assert pol.get("facts_only") is True
     assert pol.get("status") in {"ok", "partial_error", "error"}
+    assert (pol.get("usage_contract") or {}).get("result_usage_scope") == "position_sizing_mode_auto_policy_only"
+    assert (
+        ((pol.get("usage_contract") or {}).get("source_compare_usage_contract") or {}).get("result_usage_scope")
+        == "historical_attribution_only"
+    )
     auto_review = res.get("position_sizing_auto_review") if isinstance(res, dict) else None
     assert isinstance(auto_review, dict)
     assert auto_review.get("facts_only") is True

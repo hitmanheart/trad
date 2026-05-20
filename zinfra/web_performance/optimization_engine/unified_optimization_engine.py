@@ -390,7 +390,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                 ]
             )
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"获取优化建议失败: {e}")
             return [f"获取建议失败: {e}"]
 
@@ -470,7 +470,7 @@ class UnifiedOptimizationEngine(IOptimizer):
 
             self.logger.info("性能基线已建立")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"建立性能基线失败: {e}")
 
     def _get_current_performance_metrics(self) -> PerformanceMetrics:
@@ -491,7 +491,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             memory_usage = float(psutil.virtual_memory().percent)
             sources["cpu_usage"] = "psutil"
             sources["memory_usage"] = "psutil"
-        except Exception as e:
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             missing.extend(["cpu_usage", "memory_usage"])
             if not self._metrics_warning_emitted:
                 # 只提示一次，避免刷屏；同时确保不会用模拟指标“冒充真实能力”。
@@ -612,7 +612,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         for callback in self._optimization_callbacks:
             try:
                 callback(result)
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"优化回调执行失败: {e}")
 
     def _execute_session_callbacks(self, session: OptimizationSession) -> None:
@@ -620,7 +620,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         for callback in self._session_callbacks:
             try:
                 callback(session)
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"会话回调执行失败: {e}")
 
     # ========== 性能装饰器方法 ==========
@@ -854,7 +854,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             try:
                 result = self.optimize(opt_type)
                 results.append(result)
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"优化失败 {opt_type}: {e}")
                 results.append(
                     OptimizationResult(

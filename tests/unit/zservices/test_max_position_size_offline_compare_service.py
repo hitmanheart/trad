@@ -369,6 +369,11 @@ def test_max_position_size_plan_generation_workers_passthrough(tmp_path, monkeyp
 
     assert out.get("status") == "ok"
     assert seen.get("plan_generation_workers") == 3
+    assert (out.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
+    assert (
+        (out.get("usage_contract") or {}).get("current_promote_guidance")
+        == "not_valid_for_current_promote_without_formal_current_pair"
+    )
 
 
 def test_plan_generation_reuses_risk_manager_for_hard_limits(monkeypatch) -> None:

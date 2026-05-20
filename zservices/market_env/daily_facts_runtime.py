@@ -50,7 +50,7 @@ def _load_pointer_payload(pointer_path: str | Path | None = None) -> dict[str, A
         return {}
     try:
         payload = json.loads(resolved.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -196,7 +196,7 @@ def _serialize_market_env_probability_distribution(probability_distribution: Any
         key = str(getattr(env, "value", env))
         try:
             parsed = float(value)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if not np.isfinite(parsed):
             continue
@@ -747,7 +747,7 @@ def load_market_env_daily_facts_frame(
         return pd.DataFrame(), {"status": "missing_pointer"}
     try:
         payload = json.loads(MARKET_ENV_DAILY_FACTS_LAST_PATH.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         return pd.DataFrame(), {"status": "invalid_pointer", "reason": str(exc)}
     if str(payload.get("status") or "").lower() != "ready":
         return pd.DataFrame(), {"status": "pointer_not_ready"}
@@ -772,7 +772,7 @@ def load_market_env_daily_facts_frame(
         return pd.DataFrame(), {"status": "data_file_missing", "path": str(path)}
     try:
         frame = pd.read_csv(path)
-    except Exception as exc:
+    except (OSError, pd.errors.ParserError, UnicodeDecodeError, TypeError, ValueError) as exc:
         return pd.DataFrame(), {"status": "data_file_read_error", "reason": str(exc), "path": str(path)}
     if "trade_date" not in frame.columns:
         return pd.DataFrame(), {"status": "data_file_missing_trade_date", "path": str(path)}

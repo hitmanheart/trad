@@ -108,33 +108,28 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             bool: 注销是否成功
 
         """
-        try:
-            with self._lock:
-                if service_id not in self._services:
-                    logger.warning(f"尝试注销不存在的服务: {service_id}")
-                    return False
+        with self._lock:
+            if service_id not in self._services:
+                logger.warning(f"尝试注销不存在的服务: {service_id}")
+                return False
 
-                # 更新服务状态为停止
-                registration = self._services[service_id]
-                registration.state = ServiceLifecycleState.STOPPED
+            # 更新服务状态为停止
+            registration = self._services[service_id]
+            registration.state = ServiceLifecycleState.STOPPED
 
-                # 移除服务
-                del self._services[service_id]
+            # 移除服务
+            del self._services[service_id]
 
-                # 移除健康检查器
-                if service_id in self._health_checkers:
-                    del self._health_checkers[service_id]
+            # 移除健康检查器
+            if service_id in self._health_checkers:
+                del self._health_checkers[service_id]
 
-                logger.info(f"成功注销服务: {service_id}")
+            logger.info(f"成功注销服务: {service_id}")
 
-                # 发送事件通知
-                self._notify_state_change(service_id, "unregister", ServiceLifecycleState.STOPPED)
+            # 发送事件通知
+            self._notify_state_change(service_id, "unregister", ServiceLifecycleState.STOPPED)
 
-                return True
-
-        except Exception as e:
-            logger.error(f"注销服务 {service_id} 失败: {e!s}")
-            return False
+            return True
 
     def get_service(self, service_id: str) -> ServiceRegistration[Any] | None:
         """获取服务注册信息
@@ -194,7 +189,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
 
                 return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"更新服务 {service_id} 状态失败: {e!s}")
             return False
 
@@ -234,16 +229,12 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             bool: 操作是否成功
 
         """
-        try:
-            with self._lock:
-                service_count = len(self._services)
-                self._services.clear()
-                self._health_checkers.clear()
-                logger.info(f"清空了 {service_count} 个服务注册信息")
-                return True
-        except Exception as e:
-            logger.error(f"清空服务注册信息失败: {e!s}")
-            return False
+        with self._lock:
+            service_count = len(self._services)
+            self._services.clear()
+            self._health_checkers.clear()
+            logger.info(f"清空了 {service_count} 个服务注册信息")
+            return True
 
     def get_service_count(self) -> int:
         """获取已注册服务数量
@@ -266,18 +257,14 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             bool: 注册是否成功
 
         """
-        try:
-            with self._lock:
-                if service_id not in self._services:
-                    logger.warning(f"尝试为不存在的服务注册健康检查器: {service_id}")
-                    return False
+        with self._lock:
+            if service_id not in self._services:
+                logger.warning(f"尝试为不存在的服务注册健康检查器: {service_id}")
+                return False
 
-                self._health_checkers[service_id] = checker
-                logger.info(f"为服务 {service_id} 注册了健康检查器")
-                return True
-        except Exception as e:
-            logger.error(f"注册健康检查器失败 {service_id}: {e!s}")
-            return False
+            self._health_checkers[service_id] = checker
+            logger.info(f"为服务 {service_id} 注册了健康检查器")
+            return True
 
     def add_event_listener(
         self,
@@ -292,14 +279,10 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             bool: 添加是否成功
 
         """
-        try:
-            with self._lock:
-                self._event_listeners.append(listener)
-                logger.info("添加了事件监听器")
-                return True
-        except Exception as e:
-            logger.error(f"添加事件监听器失败: {e!s}")
-            return False
+        with self._lock:
+            self._event_listeners.append(listener)
+            logger.info("添加了事件监听器")
+            return True
 
     def remove_event_listener(
         self,
@@ -314,16 +297,12 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             bool: 移除是否成功
 
         """
-        try:
-            with self._lock:
-                if listener in self._event_listeners:
-                    self._event_listeners.remove(listener)
-                    logger.info("移除了事件监听器")
-                    return True
-                logger.warning("尝试移除不存在的事件监听器")
-                return False
-        except Exception as e:
-            logger.error(f"移除事件监听器失败: {e!s}")
+        with self._lock:
+            if listener in self._event_listeners:
+                self._event_listeners.remove(listener)
+                logger.info("移除了事件监听器")
+                return True
+            logger.warning("尝试移除不存在的事件监听器")
             return False
 
     def _notify_state_change(
@@ -340,17 +319,14 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             state: 服务状态
 
         """
-        try:
-            # 创建事件监听器副本以避免在迭代时修改列表
-            listeners = self._event_listeners.copy()
+        # 创建事件监听器副本以避免在迭代时修改列表
+        listeners = self._event_listeners.copy()
 
-            for listener in listeners:
-                try:
-                    listener(service_id, event_type, state)
-                except Exception as e:
-                    logger.error(f"事件监听器执行失败: {e!s}")
-        except Exception as e:
-            logger.error(f"通知状态变更失败: {e!s}")
+        for listener in listeners:
+            try:
+                listener(service_id, event_type, state)
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
+                logger.error(f"事件监听器执行失败: {e!s}")
 
     def get_stats(self) -> dict[str, Any]:
         """获取注册表统计信息

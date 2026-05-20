@@ -60,6 +60,42 @@ class DataUpdateSchedulerHandlersMixin:
             )
         return sync_meta
 
+    def _refresh_trad_data_asset_index_after_stock_price_update(
+        self,
+        *,
+        task: DataUpdateTask,
+        today: str,
+    ) -> dict[str, Any]:
+        try:
+            from zservices.data.trad_data_asset_index_service import (
+                get_trad_data_asset_index_collection,
+                upsert_trad_data_asset_index_for_trade_date,
+            )
+
+            client, collection = get_trad_data_asset_index_collection(server_selection_timeout_ms=1000)
+            try:
+                refresh_result = upsert_trad_data_asset_index_for_trade_date(
+                    collection=collection,
+                    trade_date=str(today),
+                    unified_root=Path("trad_data") / "unified",
+                    include_raw=True,
+                    include_derived=True,
+                )
+            finally:
+                client.close()
+            refresh_meta = dict(refresh_result)
+        except Exception as exc:  # pragma: no cover - best-effort
+            refresh_meta = {
+                "status": "skipped",
+                "trade_date": str(today).replace("-", ""),
+                "upserted_count": 0,
+                "indexed_files": 0,
+                "error": f"{type(exc).__name__}:{exc}",
+                "formal_consumer_changed": False,
+            }
+        task.metadata["trad_data_asset_index_refresh"] = refresh_meta
+        return refresh_meta
+
     def _sync_trad_data_snapshot_after_trading_calendar_update(
         self,
         *,
@@ -681,6 +717,10 @@ class DataUpdateSchedulerHandlersMixin:
                     today=str(today),
                 )
                 self._sync_trad_data_snapshot_after_stock_price_update(
+                    task=task,
+                    today=str(today),
+                )
+                self._refresh_trad_data_asset_index_after_stock_price_update(
                     task=task,
                     today=str(today),
                 )

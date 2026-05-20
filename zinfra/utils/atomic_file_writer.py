@@ -120,7 +120,7 @@ class AtomicFileWriter:
         if self.temp_file and self.temp_file.exists():
             try:
                 self.temp_file.unlink()
-            except Exception:
+            except OSError:
                 pass  # 忽略清理错误
 
     def _restore_backup(self):
@@ -128,7 +128,7 @@ class AtomicFileWriter:
         if self.backup_file and self.backup_file.exists():
             try:
                 shutil.copy2(self.backup_file, self.target_path)
-            except Exception:
+            except OSError:
                 pass  # 忽略恢复错误
 
     @staticmethod
@@ -242,7 +242,7 @@ class AtomicFileWriter:
             # 原子性写入
             return self.write_atomic(file_path, json_content, "utf-8", backup)
 
-        except Exception as e:
+        except (TypeError, ValueError, ValidationError) as e:
             raise ValidationError(f"JSON原子写入失败: {file_path}: {e}") from e
 
     def _validate_write_params(self, file_path: str, content: str, encoding: str):
@@ -339,7 +339,7 @@ class AtomicFileWriter:
             try:
                 os.remove(temp_path)
                 self.logger.debug(f"已清理临时文件: {temp_path}")
-            except Exception as e:
+            except OSError as e:
                 self.logger.warning(f"清理临时文件失败: {temp_path}: {e}")
 
     def get_file_info(self, file_path: str) -> dict[str, Any]:
@@ -390,7 +390,7 @@ class AtomicFileWriter:
                 with open(file_path, encoding="utf-8") as f:
                     actual_content = f.read()
                 return actual_content == expected_content
-            except Exception:
+            except (OSError, UnicodeDecodeError):
                 return False
 
         return True

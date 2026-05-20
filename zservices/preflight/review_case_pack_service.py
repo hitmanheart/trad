@@ -242,7 +242,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -634,7 +634,7 @@ def _pick_preferred_horizon(results: dict[str, Any]) -> int:
     for key in results:
         try:
             available.add(int(str(key).split("__")[-1]))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     for candidate in (60, 20, 5):
         if candidate in available:

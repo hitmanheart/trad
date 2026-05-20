@@ -87,7 +87,7 @@ def _load_stock_trade_dates(
         if date_col is None:
             return set()
         df = pd.read_csv(fp, usecols=[date_col])
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return set()
     if df is None or df.empty or date_col not in df.columns:
         return set()
@@ -126,7 +126,7 @@ def _normalize_sector_code(value: Any) -> str | None:
     try:
         if pd.isna(value):
             return None
-    except Exception:
+    except (TypeError, ValueError):
         pass
     s = str(value or "").strip()
     if not s:
@@ -195,7 +195,7 @@ def _check_sector_mapping_for_trade_date(
             cnt_missing = [code for code in sorted(cnt_codes) if index_map.get(code) != "N"]
             missing_sector_codes = list(ind_missing[:10]) + list(cnt_missing[:10])
             return (not ind_missing and not cnt_missing), missing_sector_codes, diag
-    except Exception as exc:
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
         diag["error"] = str(exc)
         pass
     return False, [], diag

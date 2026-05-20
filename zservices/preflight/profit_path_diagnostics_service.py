@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 SCHEMA_VERSION = "profit_path_diagnostics_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
@@ -33,7 +32,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         raw = json.loads(path.read_text(encoding="utf-8"))
         return raw if isinstance(raw, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -54,7 +53,7 @@ def _is_number(value: Any) -> bool:
 def _f(value: Any) -> float | None:
     try:
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -165,7 +164,7 @@ def _pick_eval_node(results: dict[str, Any], role: str, preferred_horizon: int =
         suffix = str(key).split("__", 1)[1]
         try:
             horizon = int(suffix)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             horizon = preferred_horizon
         matched.append((horizon, value))
     if not matched:
@@ -1388,7 +1387,7 @@ def generate_profit_path_diagnostics(
         for old_path in history_files[5:]:
             try:
                 old_path.unlink()
-            except Exception:
+            except OSError:
                 pass
         payload["artifacts"] = {
             "last_path": out_last.as_posix() if bool(write_global_last) else None,

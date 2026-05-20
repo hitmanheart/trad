@@ -113,7 +113,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                         v = index_data["trade_date"].iloc[-1]
                         s = str(v).strip()
                         trade_date = s.replace("-", "") if len(s) >= 8 else None
-                    except Exception:
+                    except (IndexError, TypeError, ValueError, AttributeError):
                         trade_date = None
                 udm = get_local_unified_data_manager()
                 if trade_date:
@@ -383,7 +383,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                 # 返回空的特征对象
                 return MarketStateFeatures()
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"特征提取失败: {e}")
             return MarketStateFeatures()
 

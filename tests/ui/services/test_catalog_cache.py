@@ -58,6 +58,34 @@ def test_get_catalog_ui_model_caches_calls(catalog_cache_module):
     stub_service.get_ui_data_model.assert_called_once()
 
 
+def test_get_catalog_ui_model_uses_redis_before_service(catalog_cache_module, monkeypatch):
+    module, stub_service = catalog_cache_module
+    monkeypatch.setattr(module, "readout_cache_get_json", lambda _key: {"catalog": {"status": "active"}})
+
+    out = module.get_catalog_ui_model(include_detailed=False)
+
+    assert out == {"catalog": {"status": "active"}}
+    stub_service.get_ui_data_model.assert_not_called()
+
+
+def test_get_catalog_ui_model_sets_redis_after_service(catalog_cache_module, monkeypatch):
+    module, stub_service = catalog_cache_module
+    writes = []
+    stub_service.get_ui_data_model.return_value = {"catalog": {"status": "active"}}
+    monkeypatch.setattr(module, "readout_cache_get_json", lambda _key: None)
+    monkeypatch.setattr(
+        module,
+        "readout_cache_set_json",
+        lambda key, payload, ttl_seconds: writes.append((key, payload, ttl_seconds)) or True,
+    )
+
+    out = module.get_catalog_ui_model(include_detailed=True)
+
+    assert out == {"catalog": {"status": "active"}}
+    assert writes[0][1] == {"catalog": {"status": "active"}}
+    assert writes[0][2] == 120
+
+
 def test_force_refresh_triggers_reload(catalog_cache_module):
     module, stub_service = catalog_cache_module
 
@@ -79,3 +107,14 @@ def test_clear_catalog_ui_model_cache_resets_store(catalog_cache_module):
     module.get_catalog_ui_model(cache_key_suffix="demo")
 
     stub_service.get_ui_data_model.assert_called_once()
+
+
+def test_clear_catalog_ui_model_cache_deletes_default_redis_keys(catalog_cache_module, monkeypatch):
+    module, _stub_service = catalog_cache_module
+    deleted = []
+    monkeypatch.setattr(module, "readout_cache_delete", lambda key: deleted.append(key) or True)
+
+    module.clear_catalog_ui_model_cache()
+
+    assert len(deleted) == 2
+    assert all("catalog_ui_model" in key for key in deleted)

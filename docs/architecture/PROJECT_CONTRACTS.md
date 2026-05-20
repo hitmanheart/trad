@@ -1998,7 +1998,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 必须在 diagnostics 中显式标记 fundamental_data_mode（例如 daily_basic/comprehensive）。
     - `strategies/moe/*` 旧训练残留已退出当前正式运行依赖；`strategies/stock_selector_moe.py` 与 `strategies/stock_selector_moe_modules/` 历史命名兼容层已退役删除，正式选股 canonical 入口为 `strategies/stock_selector.py` 与 `strategies/stock_selector_modules/`；历史路径只按背景理解，不得反向恢复为正式主链依赖，详细退役边界见本文件 RL 训练闭环与 `docs/architecture/MODEL_VERSION_REGISTRY.md`。
   - `StockSelector` 的 explorer 传统选股 lane 当前契约：
-    - 必须服务 `explorer=structural_repair_v1` 语义，默认候选池/最终池配额对齐 `200/20`；
+    - 必须服务 `explorer=structural_repair_v1` 语义，候选池/最终池配额以正式运行配置为准；
+    - 截至 `2026-05-19`，正式 daily workflow 与 startup gap repair 已收口为 `50/20`，且 explorer 单独配置 `candidate_generation_buffer_multiplier=2.5`，避免被通用 guardrail 自动抬回 `60`；
+    - 不得恢复旧 `200/20` 宽池口径冒充当前正式默认；
     - 允许使用“基本面先筛 + 轻量技术加减分”作为最小正式实现；
     - 轻量技术打分必须显式抑制“高位过热追涨”和“弱势继续下跌接飞刀”两类标的，避免 explorer 退化回宽撒网泛探索。
   - 基本面旧分析链路当前收口规则：
@@ -2252,6 +2254,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
             - `MODEL_VERSION_REGISTRY.md`
             - `README.md` 与本契约中引用到的正式入口
           - 禁止“机器状态已切换，但总表仍是旧版本”或“总表已写新版本，但机器状态仍未真正切换”。
+          - selector current 若新增已审核 runtime override（例如 `stable_selector_rerank_v4` 这类不换模型的最终排序层修正），也视为正式 current 变化；必须同轮同步更新 registry current、`stock_selector_factor_matrix.json.current_production`、`MODEL_VERSION_REGISTRY.md`、`README.md` 与本契约入口。禁止只改代码或只改 registry，不改人读入口。
         - 训练入口的 canonical 选择器改为 `extra_metadata.observation_schema_version`
           - 当前正式允许值先只保留一个：`d1_observation_v10_3_raw_env_sector_facts`
           - 人话：以后要表达“训练到底吃哪套输入”，先看这个内部版本号，再看实际落盘的 `feature_set_id`，不再靠脚本名或零散开关猜。

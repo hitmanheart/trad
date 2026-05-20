@@ -72,6 +72,39 @@ def _stock_behavior_last_path() -> Path:
     return get_path_manager().get_runtime_dir() / "stock_behavior_last.json"
 
 
+def _refresh_stock_behavior_asset_index_best_effort(*, daily_path: Path, manifest_path: Path) -> dict[str, Any]:
+    try:
+        from zservices.data.trad_data_asset_index_service import (
+            get_trad_data_asset_index_collection,
+            upsert_trad_data_asset_index_for_paths,
+        )
+
+        client, collection = get_trad_data_asset_index_collection()
+        try:
+            result = upsert_trad_data_asset_index_for_paths(
+                collection=collection,
+                paths=[daily_path, manifest_path],
+                unified_root=_unified_root(),
+            )
+        finally:
+            client.close()
+        return {
+            "status": str(result.get("status") or "ok"),
+            "upserted_count": int(result.get("upserted_count") or 0),
+            "indexed_files": int(result.get("indexed_files") or 0),
+            "collection": str(result.get("collection") or ""),
+            "formal_consumer_changed": False,
+        }
+    except Exception as exc:  # pragma: no cover - best-effort guard for optional Mongo path
+        return {
+            "status": "skipped",
+            "upserted_count": 0,
+            "indexed_files": 0,
+            "error": f"{type(exc).__name__}:{exc}",
+            "formal_consumer_changed": False,
+        }
+
+
 def _normalize_yyyymmdd(value: str | None) -> str:
     s = str(value or "").strip()
     if len(s) == 10 and s[4] == "-" and s[7] == "-":
@@ -146,7 +179,7 @@ def _load_stock_daily_snapshot(yyyymmdd: str) -> pd.DataFrame:
         return pd.DataFrame()
     try:
         df = pd.read_csv(path)
-    except Exception:
+    except (OSError, pd.errors.ParserError, UnicodeDecodeError, TypeError, ValueError):
         return pd.DataFrame()
     if df.empty or "symbol" not in df.columns:
         return pd.DataFrame()
@@ -296,7 +329,7 @@ def _compute_symbol_behavior(
         try:
             skew_raw = float(ret20.skew())
             skew = 0.0 if not np.isfinite(skew_raw) else float(skew_raw)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             skew = 0.0
     ret_mean = float(ret20.mean()) if not ret20.empty else 0.0
     ret_std = float(ret20.std(ddof=0)) if len(ret20) >= 2 else 0.0
@@ -495,11 +528,16 @@ def refresh_stock_behavior_for_date(
         "symbol_count_ready": int(manifest_payload.get("symbol_count_ready") or 0),
     }
     pointer_path.write_text(json.dumps(pointer_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    asset_index_refresh = _refresh_stock_behavior_asset_index_best_effort(
+        daily_path=daily_path,
+        manifest_path=manifest_path,
+    )
     return {
         "status": "ready",
         "success": True,
         **pointer_payload,
         "non_null_ratio_by_feature": dict(manifest_payload.get("non_null_ratio_by_feature") or {}),
+        "trad_data_asset_index_refresh": asset_index_refresh,
     }
 
 
@@ -517,7 +555,7 @@ def load_stock_behavior_daily_frame(
         }
     try:
         frame = pd.read_csv(path)
-    except Exception as exc:
+    except (OSError, pd.errors.ParserError, UnicodeDecodeError, TypeError, ValueError) as exc:
         return pd.DataFrame(), {
             "status": "read_failed",
             "trade_date": str(target_ymd),

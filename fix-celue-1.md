@@ -4,7 +4,7 @@
 
 # 2024-2026 oracle-first 选股与持股研究
 
-## 结论小结（北京时间 2026-05-18 10:01）
+## 结论小结（北京时间 2026-05-19 22:01）
 
 1. 本文当前唯一主线已经收口为：**`oracle-first + 正式 4 档 + 先修上游选股`**。
 2. 当前最重要的高置信结论不是“统一止盈止损怎么改”，而是：
@@ -18,21 +18,31 @@
    - **第二优先：selector 排序**
    - **第三优先：分 trader / 分状态处理 downstream**
    - **第四优先：holding / reward / 卖点节奏**
-4. 当前 downstream 不能按“整体过保守”去处理，而应收口为：
+4. 当前必须防止一种误读：
+   - **`explorer` 已有正式 current 落地（`v5+50`）**
+   - **`opportunistic` 还没有正式 promote 完成**
+   - `opportunistic` 当前完成的是：
+     - 前段“配置字段假生效”机制修正
+     - challenger / forward compare / holding 只读研究收口
+   - 当前还没完成的是：
+     - 正式 current promote
+     - 基于正式 4 档的分状态收口
+     - 与持有 / reward 的闭环验证
+5. 当前 downstream 不能按“整体过保守”去处理，而应收口为：
    - `trend / opportunistic`：
      - `strong / normal` 下优先研究减弱保护或放权
    - `stable`：
      - 主要是 `extreme_risk` 下保护过重，不宜全局放松
    - `explorer`：
      - 多数状态下 formal 并不是拖累，不能简单跟着放权
-5. `held / holding` 当前仍不是第一主矛盾：
+6. `held / holding` 当前仍不是第一主矛盾：
    - 继续保留研究和只读证据价值
    - 但不应抢在上游选股和 downstream 分层修题之前
-6. 项目正式市场状态只认：
+7. 项目正式市场状态只认：
    - `strong / normal / short_risk / extreme_risk`
    - 来源：`market_index_risk_facts -> position_cap_4_state_read`
    - 本文早期出现的 `普涨主升 / 指数偏强但分化 / 震荡轮动 / 退潮防守`，当前只保留为**历史探索标签/复盘语言**，不再作为本文主线结论。
-7. 后文若和本结论小结冲突，以这里和 `14.* / 20.* / 21.*` 的最新结论为准。
+8. 后文若和本结论小结冲突，以这里和 `14.* / 20.* / 21.*` 的最新结论为准。
 
 ## 0. 当前主线读法
 
@@ -102,24 +112,30 @@
 
 #### 当前最该修的 trader
 
-1. `opportunistic`
+1. `stable / trend`
+   - 重点：
+     - `stable`：利润保留型强票、续航质量
+     - `trend`：真趋势延续、假突破过滤
+   - 原因：
+     - 这两条线当前仍是未实施状态，且都在 `candidate_generation / selector` 第一优先层
+2. `opportunistic`
    - 重点：
      - 量能爆发
      - 右侧确认
      - 真爆发 vs 假爆发
-2. `explorer`
+   - 当前状态：
+     - 机制层“新字段假生效”已修完
+     - 已有 challenger / forward compare / holding 只读证据
+     - 但当前**还不是正式 current promote 完成**
+     - 下一步回到真正的送池质量补强，并补正式 4 档状态切片
+3. `explorer`
    - 重点：
      - 修复成功
      - 回踩质量
      - 二次确认
-3. `stable`
-   - 重点：
-     - 利润保留型强票
-     - 续航质量
-4. `trend`
-   - 重点：
-     - 真趋势延续
-     - 假突破过滤
+   - 当前状态：
+     - 正式 current 已切到 `v5+50`
+     - 剩余只保留 `50/60` 影子稳定性观察与上下文门控，不再回到第一主线长跑
 
 #### 当前最不该做的事
 
@@ -158,6 +174,32 @@
 4. **最后才补 holding / reward / 卖点节奏**
 
 后文若再次出现“第一优先 / 第二优先 / 第三优先”之类表述，默认都是这套顺序的展开版，而不是另一套独立结论。
+
+#### 0.3.1 当前阶段与禁止跳转
+
+为了防止实施时把“后续准备动作”误读成“现在就该开工”，当前阶段再固定成一句话：
+
+- **当前仍处于第 1~2 阶段为主、并为第 3 阶段做边界收口的状态**
+
+这句话展开后只允许这样理解：
+
+1. **当前主实施线**
+   - `candidate_generation / selector` 上游送池
+   - `selector` 排序
+2. **当前可并行但不应抢主线的工作**
+   - downstream 的方案收口、状态维护、最小 compare 设计
+   - `holding / reward` 的只读研究收口、参数草案、回归顺序设计
+3. **当前明确不能误读成已开工正式实施的工作**
+   - `fix-jiaqiang-1` 的 downstream 正式改动
+   - `fix-jiaqiang-2` 的 `Lane C reward regression`
+   - 任何 trader 的正式 reward 主线替换
+   - 旧 `candidate A(held_days>=5...)` 的长跑验证
+
+人话：
+
+- 现在不是“先做机会型多周期奖励，再回去看最早问题”；
+- 而是**先把最早问题的主顺序锁住，同时把后面会用到的 reward / downstream 文档入口准备好**；
+- 真正进入 reward regression，必须等前面阶段满足进入条件。
 
 ### 0.4 当前可执行总表
 
@@ -205,6 +247,11 @@
 
 如果后续要从文档进入工程动作，当前只建议按这 8 项推进。
 
+补充当前读法：
+
+- 从**剩余未落地实现**看，`stable / trend` 应先于继续扩大 `explorer` 研究；
+- `explorer` 仍保留在任务单里，是为了记录“正式 current 已落地、后续只做影子稳定观察”的边界，不是让后续重新回到它当第一主线。
+
 这里统一用同一口径写清楚：
 
 - **先补什么**：当前最值得先落的改动点
@@ -224,14 +271,19 @@
      - 不先把“短持有纪律”当成第一修题点
 2. **`explorer` 上游送池补强**
    - 先补什么：
-     - 强化修复成功、缩量回踩质量、修复后二次放量确认
-     - 先用现有结构/energy 代理逼近，不直接写“修复成功真值”
+     - 当前正式 current 已按 explorer-only `v5+50` 运行；后续只在 shadow 里继续收紧“修复确认 / 弱修复区门控”
+     - 若继续补强，只允许围绕修复成功、缩量回踩质量、修复后二次放量确认
+     - 继续使用现有结构/energy 代理逼近，不直接写“修复成功真值”
    - 先验证什么：
-     - 补强后是否能把“高质量修复”和“高波动乱试”明显拉开
-     - `oracle top` 修复样本覆盖率和前排命中率是否改善
+     - `topk=50` 是否继续作为主影子挡位更优，`topk=60` 是否保留为稳健对照
+     - 上下文门控后，是否能同时做到：
+       - 右侧顺风区少压利润
+       - 弱修复区继续提升高质量修复覆盖率
    - 暂不做什么：
+     - 不回头重做前段字段接线类工作
      - 不把 `explorer` 简化成 downstream 受害者
      - 不先做统一放权
+     - 不与 reward / downstream 正式改动混做
 3. **`stable` 上游送池 + 排序补强**
    - 先补什么：
      - 把“利润保留型强票”当成研究目标
@@ -239,20 +291,626 @@
        - 结构质量
        - 回撤可控性
        - 续航质量代理
+     - 当前优先考虑的 selector 代理方向：
+     - `structure_pullback_quality`
+     - `structure_distribution_risk_score`
+     - `avg_amount_60d`
+     - `volatility_20d` 的负向约束
+     - 对“短中期走弱、只剩远期后验好看”的票做弱化
+   - 本轮只读核对补充：
+     - 当前不是“缺字段”主因。
+     - `structure_pullback_quality / structure_distribution_risk_score` 已是正式 `LGBM v11.1` 共享特征。
+     - `stable` 在正式 `LGBM v11.1` 里还已有 `relative_strength_20d / volume_ratio_10d` 个性因子。
+     - 当前真正卡点是 `candidate_generation` 前段默认 role contract 与 current 配置仍偏窄，`stable` 真实前段主读法仍主要是 `float_mv_billion + avg_amount_60d + volatility_20d + return_20d`。
+     - 因此下一步优先级不是新造数据源，而是把“利润保留型强票”代理字段明确下发到前段，并用 `used_fields` 做实现级验真。
    - 先验证什么：
      - 补强后是否能提高历史 oracle 强票的送池率与排序前置率
      - `strong / normal` 下是否明显改善，且不恶化 `extreme_risk`
-   - 暂不做什么：
-     - 不直接把 `retention_20d / retention_60d / mae_20d / retrace_from_mfe` 这类未来路径字段塞进实时主链
-     - 不先改 held / reward
+   - 第一版最小前段 challenger 草案：
+     - 目标：
+       - 先把 `stable` 从“看起来稳”推向“利润更留得住”
+       - 不追最热票，不把结构修复逻辑误用成右侧追涨逻辑
+     - 第一版只建议启用这些前段字段：
+       - `float_mv_billion`
+       - `avg_amount_60d`
+       - `volatility_20d`
+       - `return_20d`
+       - `structure_pullback_quality`
+       - `structure_distribution_risk_score`
+       - `relative_strength_20d`
+       - `volume_ratio_10d`
+     - 第一版先不建议放入：
+       - `amount_ratio_10v10`
+       - `volume_ratio_10v10`
+       - `energy_confirm_uptrend`
+       - `energy_stall_risk`
+       - `quiet_pullback_quality`
+     - 推荐第一版 `policy_weights` 候选读法：
+       - `float_mv_billion: 0.80`
+       - `avg_amount_60d: 0.35`
+       - `volatility_20d: -1.10`
+       - `return_20d: 0.10`
+       - `structure_pullback_quality: 0.55`
+       - `structure_distribution_risk_score: -0.50`
+       - `relative_strength_20d: 0.18`
+       - `volume_ratio_10d: 0.12`
+     - 推荐第一版 gate：
+       - 当 `return_20d <= 0`
+       - 且 `relative_strength_20d <= 0`
+       - 将 `structure_pullback_quality / volume_ratio_10d` 权重置零
+       - 含义：对“短中期已经走弱，只剩后验远期好看”的票，不再让结构分硬顶进前排
+     - 第一版先不加新的 hard threshold：
+       - 先靠权重和 gate 拉开风格
+       - 避免一开始靠过强阈值把样本削太薄
+   - 第一版实施后必须先看：
+       - `used_fields` 是否真实包含 `structure_pullback_quality / structure_distribution_risk_score / relative_strength_20d / volume_ratio_10d`
+       - 历史 oracle 强票送池率是否提升
+       - top20 前排是否减少“波动不大但后面留不住利润”的票
+   - 2026-05-19 实现预检结论：
+     - 已把第一版最小 challenger 挂入 runtime challenger。
+     - Docker/app 只读预检已确认：
+       - `used_fields` 稳定包含
+         - `structure_pullback_quality`
+         - `structure_distribution_risk_score`
+         - `relative_strength_20d`
+         - `volume_ratio_10d`
+       - 候选前排确实发生变化，但 `top20` 平均仍有约 `17/20` 重合，说明当前属于“温和重排”，不是整套风格翻转。
+     - 同一批 `2026` 样本日的低成本 `candidate_generation only` 预检里，`5d` 粗收益均值暂未表现出稳定正增益，因此：
+       - 当前可以确认“字段真实生效、方向已进入实现层”
+       - 但还不能据此认定“历史真钱质量已改善”
+     - 当前产物：
+       - `runtime_data/tmp/stable_candidate_generation_challenger_preflight_5d_20260519.json`
+     - 因此下一步必须进入：
+       - 使用历史日对应快照的更严格 compare
+       - 不得直接 formal promote
+   - 当前数据边界约束：
+     - `stable` 这版 challenger 的核心增量，不只是 `relative_strength_20d / volume_ratio_10d`，还包含 `structure_pullback_quality / structure_distribution_risk_score`。
+     - 但仓库里正式 `structure_intent_fullscope` 的稳定 history 自动刷新，是从 `2026-05-15` 才开始形成连续产物。
+     - 这意味着：
+       - 对 `2026-05-15` 之前的长窗历史，若要求“整版 stable challenger”给出高置信收益证据，数据口径本身并不完整。
+       - 因此后续 compare 必须拆层做：
+       - 第一层：实现层 / 候选层验证，确认字段是否真实生效、风格是否按预期重排；
+       - 第二层：收益层验证，只能在结构快照覆盖完整的窗口上逐步积累；
+       - 不得把“结构 history 尚短”误判成“stable challenger 已被证伪”。
+   - 跨年分散窗口验证口径（2024 / 2025 / 2026）：
+     - 目标：
+       - 不只看单一年份；
+       - 要看不同市场状态下，`stable` 的前段方向是否一致；
+       - 但不能用不完整结构 history 强行验证整版 challenger。
+     - 因此固定拆成两层：
+       - A 层：`stable-lite` 跨年主验证
+         - 范围：`2024 / 2025 / 2026`
+         - 字段：只验证
+           - `float_mv_billion`
+           - `avg_amount_60d`
+           - `volatility_20d`
+           - `return_20d`
+           - `relative_strength_20d`
+           - `volume_ratio_10d`
+         - 作用：
+           - 回答“利润保留 / 稳定复利”这条业务方向，在不同年份、不同市场状态下是否成立；
+           - 避免被 `structure_*` 历史缺口污染结论。
+       - B 层：`stable-full` 结构增强补证据
+         - 范围：只在 `2026-05-15` 之后、`structure_intent_fullscope` 覆盖完整的窗口内验证
+         - 字段：验证整版 challenger，包括
+           - `structure_pullback_quality`
+           - `structure_distribution_risk_score`
+         - 作用：
+           - 回答“结构增强”相对 `stable-lite` 是否还能继续增益；
+           - 不承担跨年主结论。
+     - 市场状态分层口径：
+       - 若能直接复原项目正式 4 档历史口径，则优先用正式 `strong / normal / short_risk / extreme_risk`；
+       - 若历史快照未直接留痕，则用高置信 facts-only 临时分层复原，优先基于：
+         - `market_breadth_daily_history`
+         - 指数价格收益 / 回撤 / 波动事实
+       - 临时分层只服务验证，不反写正式生产契约。
+     - 第一轮建议样本：
+       - `2024 / 2025 / 2026` 各取分散窗口，优先做 `6 + 6 + 6` 的 `18` 窗口主验证；
+       - 本轮已按正式 `market_index_risk_facts -> multi_index_read -> split-only 4 档` 只读重扫，固定主验证窗口为：
+         - `2024`
+           - `2024-01-02` `normal`
+           - `2024-04-09` `short_risk`
+           - `2024-07-31` `short_risk`
+           - `2024-08-13` `extreme_risk`
+           - `2024-08-16` `normal`
+           - `2024-10-25` `strong`
+         - `2025`
+           - `2025-01-02` `normal`
+           - `2025-04-23` `extreme_risk`
+           - `2025-08-04` `normal`
+           - `2025-09-08` `strong`
+           - `2025-10-21` `short_risk`
+           - `2025-12-31` `normal`
+         - `2026`
+           - `2026-01-05` `normal`
+           - `2026-02-13` `normal`
+           - `2026-03-05` `short_risk`
+           - `2026-04-01` `short_risk`
+           - `2026-04-02` `normal`
+           - `2026-05-12` `strong`
+       - 这 `18` 个窗口的选择原则不是“挑好看日期”，而是：
+         - 先保证 `2024 / 2025 / 2026` 都有覆盖；
+         - 再保证正式 `strong / normal / short_risk / extreme_risk` 尽量分散；
+         - 最后控制日期分布，避免窗口全挤在同一小段行情。
+       - 当前可直接复用的研究入口文件：
+         - `runtime_data/tmp/stable_candidate_generation_lite_window_ends_18_20260519.txt`
+         - `runtime_data/tmp/stable_candidate_generation_lite_window_manifest_18_20260519.json`
+       - `stable-full` 结构增强层单独做 `2026-05-15` 之后可覆盖窗口的小样本补证据。
+     - 当前数据包与执行顺序：
+       - `stable-lite` 跨年主验证：
+         - 直接复用：
+           - `runtime_data/stock_selection_history`
+           - `trad_data/unified/raw/stock/stock_daily/daily`
+           - `trad_data/unified/derived/stock_behavior/daily`
+           - `runtime_data/market_breadth_daily_history`
+           - `temp/research_formal_plans_2024_2026`
+         - 当前不依赖 `structure_*` history，可先做 paired compare / candidate compare。
+       - `stable-full` 结构增强补证据：
+         - 结构分数补齐入口：
+           - `tools/diagnostics/build_structure_intent_phase1a_probe.py --mode phase1b_scores --symbol-scope stock_daily_symbols --window-ends <dates> --output-root <隔离目录> --write`
+         - 只写 `runtime_data/tmp` 或隔离 research root，不碰正式主链。
+         - 当前先补 coverage / used_fields / 候选差异，不承诺立刻给出跨年真钱结论。
+     - 当前必须再加一条边界：
+       - 截至 `2026-05-19`，`stable-full` 可依赖的连续 `structure_intent_fullscope` history 虽已从 `2026-05-15` 开始形成，但未来 `5d / 10d` 收益观察窗本身还不完整。
+       - 因此这一层当前最多只能先做：
+         - 字段接线验真；
+         - 覆盖率与 row quality 验真；
+         - 候选前排差异验真。
+       - 不能把 `2026-05-15+` 这几天现在就包装成“结构增强真钱已证实”。
+    - `2026-05-20` 跨年 `stable-lite` 18 窗口只读 probe 结果：
+      - 产物：
+        - `runtime_data/tmp/stable_candidate_generation_lite_18d_probe_20260520.json`
+        - `tools/tmp_stable_candidate_generation_lite_18d_probe_20260520.py`
+      - 这轮口径：
+        - 不再用“当前 stock_pool 近端 smoke”冒充主结论；
+        - 直接复用本地历史：
+          - `stock_daily`
+          - `share_capital`
+          - `stock_behavior`
+        - 在 `18` 个正式四档窗口上，重建 `stable-lite` 的 `6` 个前段字段：
+          - `float_mv_billion`
+          - `avg_amount_60d`
+          - `volatility_20d`
+          - `return_20d`
+          - `relative_strength_20d`
+          - `volume_ratio_10d`
+        - 再用当前 selector 主链，比较：
+          - `candidate_top20`
+          - `selected_top12`
+          的未来 `5d / 10d / 20d`。
+      - 已由数据支持的结论：
+        1. **`stable-lite` 确实把前段候选改动做出来了**
+           - `candidate_changed_days = 18/18`
+           - 且 `lite_used_fields` 稳定包含：
+             - `relative_strength_20d`
+             - `volume_ratio_10d`
+           - 这说明这一步已经不再是“字段没进来”的问题。
+        2. **candidate 前排层是正向的，尤其 `20d` 不差**
+           - `candidate_top20`
+             - `5d avg_delta_mean ≈ +0.10pp`
+             - `10d avg_delta_mean ≈ +0.41pp`
+             - `20d avg_delta_mean ≈ +0.73pp`
+           - 人话：
+             - 只看前段送池与排序，`stable-lite` 已经比 base 更像“利润保留型强票”方向；
+             - 这不是空想，历史候选前排已经有真实改善。
+        3. **但最终 `selected_top12` 传导没有完全接住**
+           - `selected_changed_days = 9/18`
+           - `selected_top12`
+             - `5d avg_delta_mean ≈ +0.33pp`
+             - `10d avg_delta_mean ≈ +0.18pp`
+             - `20d avg_delta_mean ≈ -0.05pp`
+           - 人话：
+             - 前段改善并没有稳定传到最终持仓层；
+             - 当前更大的新卡点开始像是：
+               - `selector` 没有把前段送进来的更好票稳定接住；
+               - 或 `stable` 的最终 `top12` 仍被原有排序逻辑压回去。
+        4. **按正式四档切，`short_risk` 是当前最亮的区域**
+           - `selected_top12 20d avg_delta_mean`
+             - `short_risk ≈ +0.11pp`
+             - `strong ≈ +0.24pp`，但样本只有 `3`
+             - `normal ≈ -0.16pp`
+             - `extreme_risk ≈ -0.29pp`
+           - 说明：
+             - 这版 `stable-lite` 当前更像在弱修复/偏弱市场里，帮 `stable` 更少挑错票；
+             - 在 `normal` 档还不够稳，不能直接写成全面更强。
+        5. **所以这轮最有价值的结论，不是“马上 promote”，而是“主矛盾位置更清楚了”**
+           - 第一层结论：
+             - `stable` 前段加入
+               - `relative_strength_20d`
+               - `volume_ratio_10d`
+             - 是有价值的；
+             - 不应回退到只看
+               - `float_mv_billion`
+               - `avg_amount_60d`
+               - `volatility_20d`
+               - `return_20d`
+           - 第二层结论：
+             - 当前若继续只在 candidate_generation 上调，会逐步进入边际递减；
+             - 下一步更该看：
+               - `stable selector` 为什么只在 `9/18` 窗口里让最终 `top12` 变化；
+               - 哪些被 lite 前段抬进来的票，最后在 selector 又被压掉了。
+      - 当前阶段判断：
+        - `stable-lite` 已经不是“纯想法”；
+        - 它是一个**有候选层正证据、但持仓层仍未完成闭环**的 `in-progress` 候选；
+        - 当前不建议直接 formal promote；
+        - 但也不建议回退方向。
+      - `2026-05-20` `stable selector` 漏传导只读归因结果：
+        - 产物：
+          - `runtime_data/tmp/stable_selector_transmission_probe_20260520.json`
+          - `tools/tmp_stable_selector_transmission_probe_20260520.py`
+        - 这轮口径：
+          - 继续固定同一批 `18` 个正式四档窗口；
+          - 对 `base vs stable-lite` 分别重建：
+            - `candidate_top200`
+            - 当前 `v11.1` ranker 全量排序
+            - `stable` 正式 `top12`
+          - 重点追踪：
+            - `stable-lite` 新进 `candidate_top20` 的票，最终在 selector 里排第几；
+            - 真正造成 `selected_top12` 变化的票，是从哪里来的。
+        - 已由数据支持的结论：
+          1. **`stable-lite` 前段抬起来的“新增 top20 候选”，几乎完全没有传到正式 `top12`**
+             - 全样本 `22` 只新增 `candidate_top20`：
+               - `0/22` 进入 `stable` 正式 `top12`
+               - 只有 `1/22` 进入 selector `top20`
+             - 这些新增票在当前 selector 中的平均名次约 `115`
+               - 中位名次约 `124`
+             - 人话：
+               - `stable-lite` 抬起来的“前段更强票”，当前大多被 `v11.1` ranker 压在很后面；
+               - 所以 candidate 前排改善，并没有自然传到正式持仓层。
+          2. **被压掉的这些新增票，后验并不差，甚至整体明显好于被替换掉的旧票**
+             - 全窗口新增 `candidate_top20`：
+               - `20d` 平均收益约 `+10.51%`
+             - 对应被移出的旧 `candidate_top20`：
+               - `20d` 平均收益约 `-1.82%`
+             - `selected_changed=9` 的窗口里：
+               - 新增票 `20d` 平均收益约 `+13.85%`
+               - 被移出旧票 `20d` 平均收益约 `-0.23%`
+             - 说明：
+               - 这已经不是“新增票其实不够强”的简单问题；
+               - 更像是当前 `stable selector` 对“利润保留型强票”的打分目标仍不对齐。
+          3. **真正让正式 `top12` 变化的，不是这些新增 top20 强票，而是边界位次与候选池尾部**
+             - `11` 个实际换入 `top12` 的符号里：
+               - `7` 个原本就在 base selector 的 `13/14` 名附近，只是被轻推到 `12`
+               - `4` 个原本在 base `candidate_top200` 边界外，lite 才把它们挤进池里
+             - 人话：
+               - 当前 selector 层对 `stable-lite` 的响应，主要发生在边界位次；
+               - 不是把你前面识别出的“更像 stable 的强票”稳定接住，而是在 `12/13/14` 和 `190-210` 这些边界位置抖动。
+          4. **因此当前主矛盾已经明确转移**
+             - 继续只调 `candidate_generation`，收益大概率会进入边际递减；
+             - 当前更值得做的是：
+               - `stable selector` 的最小 shadow 修题；
+               - 看看如何让 selector 真正奖励“利润保留型强票”，而不是继续把这类票压到 `50-150` 名。
+      - 当前最推荐下一步：
+        1. 先做 `stable selector` 的最小只读修题设计
+           - 聚焦当前最值钱的两个边界：
+             - selector `12/13/14`
+             - candidate `190-210`
+           - 先用现有本地数据验证：
+             - 哪些“利润保留 / 回吐更低 / 续航更好”的代理特征，在这些边界样本里最能解释真钱差异；
+             - 尽量只挑影响大的少数字段或字段组合。
+        2. 在 `stable selector` 没收口前，不继续把 `stable-full` 扩成主结论。
+           - 因为当前更高优先级的信息已经确认：
+             - `selector` 传导不对齐，比继续堆 `candidate_generation` 字段更卡。
+      - `2026-05-20` `stable selector` 边界特征只读 probe 结果：
+        - 产物：
+          - `runtime_data/tmp/stable_selector_boundary_feature_probe_20260520.json`
+          - `tools/tmp_stable_selector_boundary_feature_probe_20260520.py`
+        - 这轮重点回答：
+          1. 当前 `style-fit` 正式 blend 是否是压掉这些强票的主因；
+          2. 被压掉的“更赚钱新增票”相对正式 `top12`，在当前 `v11.1` 里到底输在什么特征方向。
+        - 已由数据支持的结论：
+          1. **`style-fit` 会继续压这些票，但不是主因，只是次级放大器**
+             - 当前 `style_fit_formal_blend_weight = 0.10`
+             - `22` 个边界样本里，`score_delta_from_style_fit` 均值约 `-0.029`
+             - 在“被压掉但后验更好”的样本里：
+               - 平均又被往后推约 `9.3` 个名次
+             - 人话：
+               - `style-fit` 会让这类票更难进前排；
+               - 但它不是把票从 `12` 名打到 `120` 名的主因；
+               - 更大的问题仍然是 **raw LGBM 本身就没有把这类票排到前面**。
+          2. **raw LGBM 本身就更像在偏爱“低波动 / 低估值 / 防守式稳定票”**
+             - 这些“被压掉但后验更好”的新增票，相对正式 `stable top12`，更明显的共同特征是：
+               - `relative_strength_20d` 更高
+               - `return_20d / ma_spread_5_20` 更高
+               - `avg_amount_60d` 更高
+               - `roe / current_ratio` 更高、`debt_to_assets` 更低
+               - 但同时
+                 - `atr_20d` 更高
+                 - `pb / ps_ttm` 更高
+             - 人话：
+               - 它们并不是烂票，反而更像“基本面不差、趋势更强、后面还能走”的利润保留型强票；
+               - 但当前 selector 对
+                 - 波动
+                 - 估值
+                 - 以及偏强趋势
+               - 的容忍度还不够，结果把这类票系统性压后。
+          3. **所以 `stable selector` 的最小修题方向已经可以收口**
+             - 当前最值得优先 shadow 验证的，不是再调 `style-fit`，也不是继续扩 `candidate_generation`；
+             - 而是让 `stable selector` 对下面这类方向少一点错杀：
+               - 中高 `relative_strength_20d`
+               - 中高 `return_20d / trend_persistence_10d / ma_spread_5_20`
+               - 基本面质量不差，但 `pb / ps / atr_20d` 也偏高的利润保留型强票
+             - 同时继续防止它退化成：
+               - `trend / opportunistic` 的纯追热高波动票。
+        - 当前统一判断：
+          - `stable selector` 的主修题，优先级已经高于继续补 `stable-full` 或继续堆前段字段；
+          - 第一轮 shadow 修题，应优先从 **raw LGBM 目标与特征方向** 下手；
+          - `style-fit` 若要动，也只能作为第二层小修，不应误判为主因。
+      - `2026-05-20` `stable selector shadow repair v1` 只读试验结果：
+        - 产物：
+          - `runtime_data/tmp/stable_selector_shadow_repair_v1_20260520.json`
+          - `tools/tmp_stable_selector_shadow_repair_v1_20260520.py`
+        - 这轮做法：
+          - 不改正式模型；
+          - 只对当日全部 `stable` 可交易候选，在当前 `final_score` 上叠加一个很轻的“利润保留型强票补偿”：
+            - 轻奖励
+              - `relative_strength_20d`
+              - `return_20d`
+              - `ma_spread_5_20`
+              - `trend_persistence_10d`
+              - `roe / current_ratio / 低 debt_to_assets`
+            - 轻惩罚
+              - `atr_20d`
+              - `pb`
+              - `ps_ttm`
+        - 已由数据支持的结论：
+          1. **这类轻量补偿不是完全没用，但强度还不够**
+             - 全 `18` 窗口里，真正发生“换票而不是只换顺序”的只有 `10` 个窗口；
+             - 这 `10` 个窗口里：
+               - `20d avg_delta_mean ≈ +0.40pp`
+               - `10d avg_delta_mean ≈ +0.23pp`
+               - `5d avg_delta_mean ≈ -0.09pp`
+             - 人话：
+               - 中期方向有一点正向；
+               - 但幅度偏小，短期还会受伤，不足以直接推进正式实现。
+          2. **改善更像局部修正，不像已经抓住主矛盾**
+             - `normal` / `extreme_risk` 有一定正向；
+             - `short_risk` 只小幅正；
+             - `strong` 仍有负样本。
+             - 说明：
+               - 仅靠“加一个小 bonus”还不够稳定；
+               - 当前更像在边界位次上做修补，而不是把 raw LGBM 的核心偏好真正修正过来。
+          3. **因此这版 v1 不建议直接进入正式实现**
+             - 它的价值主要是：
+               - 证明“方向不是错的”；
+               - 但也证明“单层轻 bonus 修补”性价比一般。
+             - 下一步更值得做的是：
+               - 继续保持只读 / shadow；
+               - 把修题从“最终分数小补偿”升级成
+                 - 更聚焦边界样本的最小 rerank 规则，或
+                 - 更清晰的 stable 专属 selector 训练/特征方向修题。
+      - `2026-05-20` `stable selector boundary rerank v2` 只读试验结果：
+        - 产物：
+          - `runtime_data/tmp/stable_selector_boundary_rerank_v2_20260520.json`
+          - `tools/tmp_stable_selector_boundary_rerank_v2_20260520.py`
+        - 这轮做法：
+          - 不改正式模型；
+          - 不对全池统一加 bonus；
+          - 只对 `stable-lite candidate_top20` 内、且满足“中等风险 + 明显转强”的边界候选做局部插队：
+            - `candidate_rank <= 20`
+            - `final_rank ∈ [13, 120]`
+            - `relative_strength_20d >= 0.03`
+            - `return_20d >= 0.02`
+            - `ma_spread_5_20 >= 0`
+            - `trend_persistence_10d >= 0.5`
+            - `atr_20d <= 4`
+            - `pb <= 10`
+            - `ps_ttm <= 15`
+        - 已由数据支持的结论：
+          1. **v2 明显强于 v1，已经达到“可继续收成任务卡”的强度**
+             - `18` 窗口里：
+               - `selected_changed_days = 13`
+               - 平均每个窗口只有 `0.83` 个 eligible 边界候选
+             - 全窗口均值：
+               - `5d avg_delta_mean ≈ +0.18pp`
+               - `10d avg_delta_mean ≈ +0.39pp`
+               - `20d avg_delta_mean ≈ +0.38pp`
+             - 若只看真正换票窗口：
+               - `5d ≈ +0.26pp`
+               - `10d ≈ +0.55pp`
+               - `20d ≈ +0.55pp`
+             - 对比 v1：
+               - v1 的 `20d avg_delta_mean ≈ +0.24pp`
+               - 且 `5d` 还是负；
+               - v2 则已经把 `5d / 10d / 20d` 三档都拉到正。
+          2. **这次不再只是“边界位次稍微动一下”，而是真把更值钱的票提了上来**
+             - 被提升样本的 `20d` 后验均值约 `+7.33%`
+             - 被替换样本的 `20d` 后验均值约 `+0.12%`
+             - 当前重复出现的主要正样本：
+               - `600276.SH`
+               - `002475.SZ`
+             - 它们更像：
+               - 基本面不差；
+               - 趋势明显转强；
+               - 但还没热到应被 `stable` 直接排除的利润保留型强票。
+          3. **正向主要来自 `short_risk / extreme_risk`，`normal` 里仍有需要防守的误提样本**
+             - 分正式四档看：
+               - `short_risk`：`20d mean ≈ +0.86pp`
+               - `extreme_risk`：`20d mean ≈ +0.68pp`
+               - `strong`：`20d mean ≈ +0.03pp`
+               - `normal`：`20d mean ≈ +0.10pp`
+             - 但负样本也主要出在 `normal`：
+               - `2024-01-02`
+               - `2024-08-16`
+               - `2025-01-02`
+             - 这些负样本被提上来的，多是：
+               - `600900.SH`
+               - `601328.SH`
+               - `601288.SH`
+               - `600036.SH`
+             - 人话：
+               - 当前这套边界规则，对“中等波动、趋势转强的利润保留型强票”已经更有感觉；
+               - 但在 `normal` 环境里，还会误把一部分大市值低波动防守票当成该被抬升的对象。
+          4. **因此当前最合理的收口，不是直接 formal promote，而是收成稳定的最小 shadow 任务卡**
+             - 这轮已经足以支持：
+               - `stable selector` 的最小局部 rerank 方向不是空想；
+               - 比“全池轻 bonus”更值得继续。
+             - 但还不宜直接推进正式实现，因为：
+               - `normal` 环境的误提样本还没收干净；
+               - 目前更像“可执行最小 shadow 修题”，还不是“正式 current 可切换方案”。
+             - 当前最省心下一步：
+               - 保留 v2 为 `stable selector` 的最小 shadow 修题基线；
+               - 先针对 `normal` 负样本加一层轻 guard；
+               - 若 guard 后增益仍保留，再决定是否进入 `fix-jiaqiang-2` 的 selector/reward lane。
+      - `2026-05-20` `stable selector boundary rerank v3/v4` 的 `normal` guard 继续试验结果：
+        - 产物：
+          - `runtime_data/tmp/stable_selector_boundary_rerank_v3_20260520.json`
+          - `tools/tmp_stable_selector_boundary_rerank_v3_20260520.py`
+          - `runtime_data/tmp/stable_selector_boundary_rerank_v4_20260520.json`
+          - `tools/tmp_stable_selector_boundary_rerank_v4_20260520.py`
+        - 这两轮只回答一个问题：
+          - `v2` 的负样本主要集中在 `normal`，能不能用最小 guard 把误提样本切掉，同时保住主体收益。
+        - `v3` 做法：
+          - 在 `normal` 下额外要求 `return_20d >= 0.06`
+        - `v3` 已由数据支持的结论：
+          1. **`return_20d` guard 不是当前最优解**
+             - 它确实切掉了：
+               - `600900.SH`
+               - `601328.SH`
+               - `601288.SH`
+               - `600036.SH`
+             - 但 `2024-01-02` 会让 `002475.SZ` 顶上来，反而把 `20d` 拉到约 `-2.51pp`；
+             - 整体看：
+               - `20d avg_delta_mean ≈ +0.40pp`
+               - 比 v2 略高；
+               - 但 `5d / 10d` 都弱于 v2。
+             - 统一判断：
+               - `v3` 说明“要加 `normal` guard”这个方向没错；
+               - 但 `return_20d` 不是当前最稳的 guard 变量。
+        - `v4` 做法：
+          - 在 `normal` 下额外要求 `volatility_20d >= 0.02`
+        - `v4` 正式 promote 已落地（`2026-05-20`）：
+          - 已作为 `stable` 专属 runtime override 写入：
+            - `runtime_data/stock_selector_registry__global.json`
+            - `runtime_data/stock_selector_factor_matrix.json.current_production`
+          - 当前正式 version_id：
+            - `lgbm_ranker__2026-05-15__p0_lgbm_ssot__v11_1_energy_profile_trader_specific_20260515__stable_selector_rerank_v4`
+          - 正式接线边界：
+            - 只作用于 `stable`
+            - 只作用于 selector 最终排序层
+            - 只复用正式四档市场事实 `market_index_risk_facts.multi_index_read.bucket_4_state`
+            - 不改模型文件、不改其余 `3` 个 trader、不改 reward / downstream
+          - 当前回滚方式：
+            - 关闭或移除 `current.config.stable_selector_rerank_v4`
+            - 或把 selector current 回退到上一条 history
+        - `v4` 已由数据支持的结论：
+          1. **`volatility_20d` guard 是当前更高置信的最小修题版本**
+             - 本地样本上，`v2` 的 `normal` 负样本都落在：
+               - `volatility_20d < 0.02`
+             - 而保留下来的 `normal` 正样本：
+               - `601857.SH`
+               - `002475.SZ(2026-04-02)`
+             - 都满足：
+               - `volatility_20d >= 0.02`
+          2. **v4 把 `normal` 误提样本基本切干净，同时保住了主体收益**
+             - `normal` 里原来会被抬升的三个负样本窗口：
+               - `2024-01-02`
+               - `2024-08-16`
+               - `2025-01-02`
+             - 在 v4 都回到：
+               - `eligible = 0`
+               - `selected_changed = false`
+             - 分正式四档看：
+               - `normal 20d mean ≈ +0.45pp`
+               - 明显好于
+                 - v2 的 `≈ +0.10pp`
+                 - v3 的 `≈ +0.13pp`
+          3. **v4 是当前 stable selector 局部 shadow 修题的最佳只读基线**
+             - 全窗口：
+               - `5d avg_delta_mean ≈ +0.12pp`
+               - `10d avg_delta_mean ≈ +0.38pp`
+               - `20d avg_delta_mean ≈ +0.55pp`
+             - 对比：
+               - v2 的 `20d ≈ +0.38pp`
+               - v3 的 `20d ≈ +0.40pp`
+             - 被提升样本 `20d` 后验均值约 `+11.29%`
+             - 被替换样本约 `-0.96%`
+             - 人话：
+               - 这版已经不是“有点意思”；
+               - 而是当前 `stable selector` 线上，最值得保留的最小 shadow 方向。
+          4. **按当前项目边界，v4 已达到“可进生产”的 selector 职责内标准**
+             - 原因是：
+               - 这轮验证已经覆盖 `2024 / 2025 / 2026` 三年；
+               - 使用的是分散的 `18` 个正式四档窗口；
+               - 且目标只回答 selector 职责内问题：
+                 - 在不混入 downstream / RL / 执行噪音时，`stable` 的最终选股是否更赚钱。
+             - 因此当前统一读法改为：
+               - **`stable selector boundary rerank v4` 可以作为正式生产候选推进**
+               - 不再要求为了“全链路一起证明”继续做额外 shadow。
+             - 但仍要保留两条实施纪律：
+               - 这次 promote 只解决 selector / stock selection 职责边界；
+               - 不把它和 `RL / reward / downstream` 同轮混改，避免后续归因重新变脏。
+          5. **`stable` 的 RL / reward 后续也要跟，但应作为下一条能力线登记，不与这次 promote 混轮**
+             - 当前 `v4` 识别出来的更强样本，说明：
+               - `stable` 真实想要的不是“更低波动的防守票”；
+               - 而是“中等波动、趋势转强、利润保留更好”的稳健续航票。
+             - 这会直接影响后续 reward 候选设计：
+               - `20d > 10d > 5d`
+               - 中高强度 `retrace_penalty`
+               - 只对“利润保留质量持续良好”的票放开 `extension_gate`
+             - 但当前不建议因为这个结论，就和 `v4` 的 selector promote 同轮一起改正式 reward baseline。
+    - 暂不做什么：
+      - 不直接把 `retention_20d / retention_60d / mae_20d / retrace_from_mfe` 这类未来路径字段塞进实时主链
+      - 不先改 held / reward
 4. **`trend` 上游送池 + 排序补强**
    - 先补什么：
      - 强化真趋势延续识别
      - 降低假突破、拥挤末端、冲高回吐样本权重
      - 优先收敛“假突破代理字段”
+     - 当前优先考虑的 selector 代理方向：
+     - `trend_persistence_10d`
+     - `return_20d`
+     - `avg_amount_60d`
+     - 对 `amplitude_mean_20d / 长影线 / 换手尖峰 / 偏度噪声` 这类旧噪声因子做弱化或排除
+   - 本轮只读核对补充：
+     - 当前不是“缺字段”主因。
+     - `trend_persistence_10d`、`return_20d`、量能画像字段在仓库内都已有生成与测试证据。
+     - `trend / opportunistic / explorer` 在正式 `LGBM v11.1` 已默认启用 `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality`。
+     - 当前真正卡点是 `candidate_generation` 前段默认 role contract 与 current 配置仍偏窄，`trend` 真实前段主读法仍主要是 `avg_amount_60d + return_20d + volatility_20d`，还没有把“真趋势延续 / 假突破过滤”充分前置。
+     - 因此下一步优先级不是补新研究链，而是先做最小 `per_trader policy_weights / threshold` 收口，再用 `used_fields` 和候选池差异确认前段真的拉开。
    - 先验证什么：
      - 补强后是否减少“看起来强但留不住利润”的趋势票
      - `strong / normal` 下送池率、排序前置率和真钱层 tail 是否改善
+   - 第一版最小前段 challenger 草案：
+     - 目标：
+       - 先把 `trend` 从“中期涨幅粗代理”推向“真趋势延续 + 假突破过滤”
+       - 不让它退化成 `opportunistic` 的短爆发追逐
+     - 第一版只建议启用这些前段字段：
+       - `avg_amount_60d`
+       - `return_20d`
+       - `volatility_20d`
+       - `trend_persistence_10d`
+       - `amount_ratio_10v10`
+       - `volume_ratio_10v10`
+       - `energy_confirm_uptrend`
+       - `energy_stall_risk`
+     - 第一版先不建议放入：
+       - `relative_strength_20d`
+       - `volume_ratio_10d`
+       - `quiet_pullback_quality`
+       - `amplitude_mean_20d`
+     - 推荐第一版 `policy_weights` 候选读法：
+       - `avg_amount_60d: 0.30`
+       - `return_20d: 1.05`
+       - `volatility_20d: -0.20`
+       - `trend_persistence_10d: 0.55`
+       - `amount_ratio_10v10: 0.18`
+       - `volume_ratio_10v10: 0.18`
+       - `energy_confirm_uptrend: 0.22`
+       - `energy_stall_risk: -0.40`
+     - 推荐第一版 gate：
+       - 当 `return_20d >= 0.15`
+       - 且 `energy_stall_risk >= 0.12`
+       - 将 `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend` 权重置零
+       - 含义：已经走到拥挤尾段且回吐风险升高时，不再继续奖励追强
+     - 推荐第一版轻阈值：
+       - `min_return_20d: 0.02`
+       - 不先上 `max_volatility_20d`
+       - 含义：趋势 trader 至少要有一点中期转强，但先不靠硬阈值卡掉所有高波动趋势票
+     - 第一版实施后必须先看：
+       - `used_fields` 是否真实包含 `trend_persistence_10d / amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk`
+       - 候选池前排是否减少“涨幅很高但回吐风险也高”的尾段趋势票
+       - 历史 oracle 趋势强票的送池率、前排率是否改善
    - 暂不做什么：
      - 不先做统一长持有奖励
      - 不先把问题都归因成“卖早”
@@ -294,12 +952,48 @@
    - 先补什么：
      - 只保留 reward candidate / shadow / regression 候选
      - 不提前改正式主线
+     - 候选设计固定按 `18.4A` 执行：
+       - 同一 reward 骨架
+       - 分 trader 调整 `5d / 10d / 20d` horizon 权重
+       - 再分别调整回吐惩罚、严重水下轻惩罚、续航放行门
    - 先验证什么：
      - 必须先有持有链证据
      - 必须确认不是在让 RL 偷偷替代 selector 职责
+     - 必须先做 reward regression，验证：
+       - `opportunistic` 是否更适合偏 `5/10d`
+       - `explorer` 是否更适合偏 `10/20d`
+       - `stable / trend` 是否更适合“利润保留 / 续航确认 / 高回吐风险”权重化表达
+     - 先认清当前项目里已跑过的 reward candidate 真实改动：
+       - `2026-05-12` 这批 4-trader reward candidate 当前主要只是把 `risk_pressure_reward_scale: 0.30 -> 0.00`
+       - `reward_mode / turnover_penalty / invalid_action_penalty / preferred_holding_count / holding_count_penalty` 基本未变
+       - 因此它们还不是“分 trader 多周期 reward”候选，只能算现有 reward 链的浅层试跑
    - 暂不做什么：
      - 不直接上正式 reward
      - 不因为 `opportunistic` 的短持有结论就立刻改全局 held 逻辑
+     - 不把固定持有天数写进 reward
+
+#### 0.6.3 关于 `candidate A` 的当前统一处理
+
+这一条单独写清，是为了防止后续新人或新 AI 再把它误当成当前主线。
+
+1. `candidate A(held_days>=5 + amount_ratio_10v10>=8 + return_skew_20d<0.5)` **不是当前主实施项**
+2. 它当前的正式状态应理解为：
+   - **旧版本直接长跑方案已冻结**
+   - 保留为历史研究证据和未来条件化卖点提示候选
+3. 当前不再允许的误读：
+   - 不把它当成“机会型 trader 的当前正式 held 方案”
+   - 不把它当成“下一步先开隔离环境重生成历史计划”的默认动作
+4. 只有同时满足下面条件，才允许重新回到它的变体研究：
+   - `opportunistic` 上游送池补强已经拿到更稳定的候选质量
+   - `opportunistic` 第一轮 reward regression 已给出清晰正反结论
+   - 新候选不再依赖 `held_days>=5` 这种已确认与真实样本结构失配的硬阈值
+
+固定读法：
+
+- `candidate A` 已经帮我们确认了一件重要事情：
+  - 当前问题不能靠“统一多拿几天”来解
+- 它的价值已经完成从“实施候选”到“反证证据”的转化
+- 后续若再回到这条线，只能以新版本条件化候选身份重新立题
 
 说明：
 
@@ -322,19 +1016,66 @@
   - `冻结`
 - `冻结` 表示当前已有明确方向性否定，或不再作为近期主线推进，但保留历史参考价值。
 - 若子方案状态有变化，必须同轮同步更新本文这张总表。
+- 已经固化到代码、测试或用途边界的事实，尽量单列为 `完成`；
+  不再把“已完成事实”和“后续 shadow/补强动作”混写在同一行里。
 
 | 工作项 | 所属文档 / 入口 | 状态 | 当前判断 | 下一步入口 |
 |---|---|---|---|---|
 | `fix-celue-1` 总主线收口与优先级维护 | 本文 `0.* / 11.*` | 进行中 | 当前总顺序、总入口、回写关系已明确，后续继续作为唯一总追踪入口 | 持续回写本文 |
-| `opportunistic` 上游送池补强 | 本文 `0.6` | 进行中 | 第一轮只读对照已确认主损失先在候选池漏失，不是先在排序；进一步核对 `candidate_history` 后，前段前排还存在“少数高流动性常驻票长期占坑”的现象；本轮已修正 `candidate_generation` 前段实现口径：配置声明的数值字段现在会真实进入 `_policy_score`，`used_fields` 也已改成只报告实际参与打分的字段，从机制上避免后续新字段“看起来生效、其实没进分数”；修正后重跑历史窗口又确认：当前 challenger 已从“轻微换位”变成“大幅换票”，但跨窗口收益/回撤分裂明显，暂不能 formal promote | 本文 `0.6 / 0.7 / 0.9` |
-| `explorer` 上游送池补强 | 本文 `0.6` | 未实施 | 当前第一优先，需继续按修复成功/二次确认路线推进 | 本文 `0.6 / 0.7` |
-| `stable` 上游送池 + 排序补强 | 本文 `0.6` | 未实施 | 当前第一优先，重点是利润保留型强票的送池率与前排率 | 本文 `0.6 / 0.7` |
-| `trend` 上游送池 + 排序补强 | 本文 `0.6` | 未实施 | 当前第一优先，重点是真趋势延续与假突破区分 | 本文 `0.6 / 0.7` |
+| `candidate_generation used_fields` 行为层修正 | 本文 `0.6 / 21.*` | 完成 | `used_fields` 已改成只报告真实参与 `_policy_score` 的字段；后续判断“字段有没有真生效”一律先看这里 | 后续若再扩字段，同步补单测 |
+| `opportunistic` 上游送池补强 | 本文 `0.6` | 进行中 | “配置字段假生效”这一层已退出主线；当前已完成机制修正与 challenger/forward compare 收口，但还没有正式 current promote。剩余只围绕量能爆发 / 右侧确认 / 假爆发过滤与正式 4 档状态切片，继续回答“哪些票该进池” | 本文 `0.6 / 0.7 / 0.9` |
+| `explorer formal current = v5+50` 配置落地 | 本文 `0.6.2A / 0.6.2B` | 完成 | daily / startup-gap / 单测已对齐 `explorer max_candidates_by_trader=50` + `candidate_generation_buffer_multiplier=2.5`；这是当前正式代码事实，不再作为待 promote 候选描述 | 后续若要改 current，先回写本文再改代码 |
+| `explorer` 50/60 shadow + 上下文门控 | 本文 `0.6` | 进行中 | 当前剩余工作不是重跑“50 能不能上”，而是固定 `50` 为主影子挡位、`60` 为稳健对照，继续只做上下文门控 shadow，不与 reward / downstream 混改 | 本文 `0.6.2A / 0.6.2B / 21.3` |
+| `stable` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成最小前段 challenger 挂载、Docker 单测、`stable-lite` 18 窗口跨年只读 compare、selector 漏传导归因，以及 `stable selector boundary rerank v2/v3/v4` 连续只读验证；`v4(normal + volatility_20d>=0.02 guard)` 已于 `2026-05-20` 作为 `stable` selector runtime override promote 进正式 current，契约、代码、registry 与 factor matrix 已同步；`stable` 第三轮 reward regression 方案卡已补齐，但尚未实施 | 后续只跟踪正式运行效果，并在口径稳定后按 `fix-jiaqiang-2 4.3.4` 单开 reward regression |
+| `trend` 上游送池 + 排序补强 | 本文 `0.6` | 未实施 | 当前第一优先；已确认主阻塞不是缺字段，而是前段 default/current 仍主要围绕 `avg_amount_60d / return_20d / volatility_20d`，尚未把真趋势延续与假突破过滤真正前置 | 本文 `0.6 / 0.7` |
 | 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 未实施 | 当前只完成研究收口与实施边界定义，正式小步改动尚未开启 | `fix-celue-1 0.3` 第三阶段后转 `fix-jiaqiang-1` |
 | 非 downstream 能力线队列（selector / Team Gate / RL / posterior） | `fix-jiaqiang-2` | 进行中 | selector / observation / calibration 等 lane 已进入方案收口或证据累积，正式改动仍服从总顺序 | 本文 `0.3 / 0.6`，需要时转 `fix-jiaqiang-2` |
-| 解释层元数据留痕修正 | 本文 `0.6` | 进行中 | 已发现 `opportunistic` 的 `feature_scope_signature_by_trader` 与实际 `effective_feature_cols` 留痕不一致；应先修正解释层，避免按错口径推进 | 本文 `0.6` |
-| 真实持有链归因补证据 | 本文 `0.6` | 进行中 | 已有 held / shadow / replay 证据；本轮再补 `opportunistic front-row top10` 的 `5d/10d/20d/60d` 逐票只读统计后，已确认不支持“统一更早止盈”，但仍不足以直接升格为第一主线实现 | 本文 `0.6` |
-| `RL / reward` 正式修题 | 本文 `0.6` + `fix-jiaqiang-2` | 未实施 | 当前排位靠后，必须等上游与持有链证据更充分后再开 | 本文 `0.6`，后续转 `fix-jiaqiang-2` |
+| `explorer` 风格对齐：downstream 评估 | `fix-jiaqiang-1` | 未实施 | 当前已由数据支持的判断是：`explorer` 主矛盾仍先在上游候选质量，downstream 暂不适合直接放权；后续只允许按“解释层增强 / 分状态小步 compare / 不与 selector 与 reward 混改”推进 | `fix-celue-1 17.6 / 20.*`，进入第三阶段后转 `fix-jiaqiang-1` |
+| `explorer` 第二轮 reward regression 最小实施卡 | `fix-jiaqiang-2` | 未实施 | 已形成明确任务卡，但当前先让 `v5+50` 正式口径单独稳定；该卡只允许在 reward candidate 车道内验证“修复确认后的中期续航表达”，不改正式 baseline、不改 downstream 正式约束、不改 selector current | 本文 `0.6.1A / 18.4A / 17.6`，满足 `0.3` 第四阶段进入条件后转 `fix-jiaqiang-2 4.3.2 / 7` |
+| compare / replay / policy / rootcause 用途边界收口 | 本文 `0.6.2B` | 完成 | 已明确 `historical_attribution_only`、`position_sizing_mode_auto_policy_only` 等只读边界，避免再把历史归因链误当 current promote 证据 | 后续新增链路沿用同边界 |
+| 解释层元数据留痕修正 | 本文 `0.6` | 进行中 | 行为层已修完；剩余问题收敛为解释层 `feature_scope_signature_by_trader / effective_feature_cols / manifest` 对齐，避免后续按错口径推进 | 本文 `0.6` |
+| 真实持有链归因补证据 | 本文 `0.6` | 进行中 | 现有证据已足够冻结旧 `candidate A(held_days>=5...)`：真实连续持有 run 很短，且对当前已买到的票机械延长到 `5/10/15` 天平均并不更赚钱。剩余价值只在于服务 reward regression 进入条件，而不是再单开 holding 主线 | 本文 `0.6 / 0.9` |
+| `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成方案收口：正式主线仍以 `log_return_net_fee` 为核心，reward candidate 方向固定为“同一骨架 + 分 trader horizon / 回吐 / 续航权重”。当前还没有进入正式 regression 实施，后续必须等上游阶段满足进入条件 | 本文 `18.4A`，后续满足 `0.3` 第四阶段进入条件后，转 `fix-jiaqiang-2` 做 regression / offline eval |
+| `candidate A(held_days>=5...)` 旧版 holding 候选 | 本文 `0.6.3 / 0.9` | 冻结 | 已确认其核心阈值与 opportunistic 真实样本结构失配；不再作为当前主线长跑对象 | 仅保留历史证据，后续如重开，必须以新候选身份重新立题 |
+
+#### 0.6.1A `explorer` 风格对齐任务卡（主线追踪版）
+
+这一卡只服务一个目的：
+
+- 防止后续把 `explorer` 的上游、reward、downstream 混成一件事；
+- 也防止“已经写回文档，但后面没人继续跟”。
+
+固定分工：
+
+1. **主入口**
+   - 统一由本文 `0.6.1` 追踪状态
+2. **上游 current**
+   - 已由本文主线推进到 `v5+50` 正式口径
+   - 当前任务是稳定观察和必要的只读 compare，不再把它当候选口头悬挂
+3. **downstream 评估**
+   - 子入口是 `fix-jiaqiang-1`
+   - 当前状态：`未实施`
+   - 只允许做：
+     - 解释层增强
+     - 分状态小步 compare
+     - 不与 selector / reward 同轮混改
+4. **reward regression**
+   - 子入口是 `fix-jiaqiang-2`
+   - 当前状态：`未实施`
+   - 只允许做：
+     - `reward candidate` 车道内的第二轮 regression
+     - 偏 `20d > 10d > 5d` 的修复后续航表达验证
+   - 当前明确禁止：
+     - 直接改正式 baseline reward
+     - 和 downstream 正式放权同轮推进
+     - 和 selector current promote 混改
+5. **回写纪律**
+   - 以后凡是 `explorer` 的：
+     - 上游 current 状态变化
+     - downstream 评估状态变化
+     - reward regression 状态变化
+   - 都必须同轮回写本文 `0.6.1`
+   - 不允许只更新 `fix-jiaqiang-1 / 2` 子文档而不回写总表
 
 #### 0.6.2 统一最小验证包（避免重复验证）
 
@@ -384,6 +1125,188 @@
 - 现有口径无法区分“没送进池”和“进池排太后”
 - 现有口径无法区分 guard / Team Gate / crowding 谁是主抑制层
 - 现有口径无法判断真实持仓是否兑现收益
+
+#### 0.6.2A `explorer v5+50` 配置对齐规则
+
+这一节只回答一个问题：
+
+- 仓库里哪些研究链、回测链、对比链应该对齐当前正式 `explorer v5+50`，以及在什么极窄边界下才允许保留旧 baseline。
+
+先固定一条总原则：
+
+- **凡是结论会被用于判断“当前生产是否更优、是否可晋级、是否该继续实施”的链路，一律默认对齐当前正式 `v5+50`，并优先重跑 current 产物。**
+- **旧 baseline 不再允许作为默认研究口径存在；只有在显式回答“相对旧系统历史基线，到底哪一层变强/变弱了”这类反事实问题时，才允许保留 `historical-baseline` 模式。**
+
+固定分三类：
+
+1. **必须跟正式 `v5+50` 对齐的链路**
+   - 目标：读取“当前正式事实”，不要继续假定 explorer 还是旧宽池
+   - 典型对象：
+     - `zservices/jobs/data_update_scheduler/scheduler_*`
+     - `zservices/trading/trading_plan_offline_evaluation_service.py`
+     - `zservices/trading/promotion_evidence_service.py`
+     - `zservices/training/rl_training_runtime.py`
+     - `zservices/training/rl_training_runtime_data.py`
+     - `zservices/training/stock_selection_quality_service.py`
+     - `zservices/preflight/formal_evidence_summary_service.py`
+     - `zservices/preflight/trading_plan_briefing_service.py`
+   - 统一读法：
+     - 这类模块如果消费 `runtime_data/*latest`、正式 history 或正式 stock selection snapshot，就应以当前正式 explorer `50 -> 20` 口径为准
+
+2. **只有显式 `historical-baseline` 模式时，才允许保留旧 baseline 的链路**
+   - 目标：只在做“历史归因 / 反事实对照”时保留旧基线，不让它污染当前生产评估
+   - 典型对象：
+     - `zservices/trading/team_gate_long_window_compare_service.py`
+     - `zservices/trading/position_sizing_mode_offline_compare_service.py`
+     - `zservices/trading/max_position_size_offline_compare_service.py`
+     - `zservices/trading/exit_policy_offline_compare_service.py`
+     - `zservices/trading/phase0_offline_compare_service.py`
+   - 统一读法：
+     - 这类链路不是默认保留旧口径，而是：
+       - 若要评估**当前系统**，必须也提供 `formal-current` 重跑结果
+       - 只有明确声明 `historical-baseline` 时，才允许拿旧基线做对照
+     - 旧 baseline 的存在价值，只是帮助回答：
+       - 以前为什么会觉得某方案更强
+       - 当前改动到底修掉了哪一层历史问题
+     - 旧 baseline 不能直接充当“当前生产更优”的证据
+
+3. **必须显式声明运行模式的链路**
+   - 目标：避免 replay / repair / shadow 看起来像正式，实际口径却混杂
+   - 典型对象：
+     - `zservices/trading/production_aligned_replay_service.py`
+     - `tools/replay_weekly_stock_selection_history.py`
+     - `tools/replay_weekly_offline_eval_history.py`
+     - `tools/run_stock_selector_quality_repair.py`
+     - 其他 `shadow / replay / backfill / tmp probe` 工具
+   - 统一读法：
+     - 运行前必须显式说明是：
+       - `formal-current`
+       - `historical-baseline`
+       - `research-compare`
+     - 其中默认推荐模式改为：
+       - 评估当前生产：`formal-current`
+       - 做历史归因：`historical-baseline`
+       - 做候选方案 compare：`research-compare`
+     - 不允许默认口径不写，事后再靠人工猜
+
+补一条落地要求：
+
+1. **当前所有会被继续引用的研究结论，若原产物建立在旧 explorer 宽池口径上，后续只要用于“当前是否值得继续实施”的判断，就应补一份 `formal-current` 重跑或 current-aligned replay。**
+2. **旧产物可以保留，但必须降级成“历史证据 / 归因对照”，不能再直接当当前 promote 依据。**
+
+人话：
+
+- 当前系统好不好，必须按当前系统口径重跑；
+- 旧 baseline 只在“回头复盘历史为什么会这样”时才有价值；
+- 以后不再允许“默认沿用旧口径研究，然后拿去指导当前生产”。
+
+#### 0.6.2B 当前仓库模块清单（按 `v5+50` 对齐要求）
+
+这一节只服务一个目的：
+
+- 把上面的规则压成可以直接执行的模块清单；
+- 后续谁接手，都不用再重新判断一次“这个模块到底算 current 还是 historical”。
+
+固定分三类：
+
+1. **第一类：必须立即按 `formal-current` 使用或重跑**
+   - 业务语义：
+     - 这些模块的结论会直接影响“当前系统是否更优、是否可晋级、是否继续实施”
+   - 当前对象：
+     - `zservices/trading/trading_plan_offline_evaluation_service.py`
+     - `zservices/trading/promotion_evidence_service.py`
+     - `zservices/training/stock_selection_quality_service.py`
+     - `zservices/trading/production_aligned_replay_service.py` 中的 `rebuild_all_with_current_incumbents`
+     - `tools/replay_weekly_stock_selection_history.py` 若用于补当前正式快照
+     - `tools/replay_weekly_offline_eval_history.py` 若用于刷新当前正式 offline-eval 证据
+     - `tools/run_stock_selector_quality_repair.py` 若输出会被继续引用为当前 selector 修复判断
+   - 执行要求：
+     - 默认口径必须是 `formal-current`
+     - 若历史产物仍建立在 explorer 旧宽池上，应补 current 重跑后再继续引用
+
+2. **第二类：只允许显式 `historical-baseline` 保留旧口径**
+   - 业务语义：
+     - 这些模块的价值主要是做“历史归因 / 反事实对照”
+     - 不是当前生产配置镜像
+   - 当前对象：
+     - `zservices/trading/team_gate_long_window_compare_service.py`
+     - `zservices/trading/position_sizing_mode_offline_compare_service.py`
+     - `zservices/trading/exit_policy_offline_compare_service.py`
+     - `zservices/trading/max_position_size_offline_compare_service.py`
+     - `zservices/trading/phase0_offline_compare_service.py`
+     - `zservices/trading/trade_gate_offline_compare_service.py`
+   - 执行要求：
+     - 若只是回答“历史上开/关某机制到底发生了什么”，允许保留旧 baseline
+     - 但若它们的结论要继续参与当前实施判断，必须再补一份 `formal-current` 或 current-aligned replay 结果
+
+补充状态（2026-05-19，本轮已完成的用途边界治理收口）：
+
+1. **第二类 compare 服务本体已全部补齐统一 `usage_contract`**
+   - 已覆盖：
+     - `team_gate_long_window_compare_service.py`
+     - `position_sizing_mode_offline_compare_service.py`
+     - `exit_policy_offline_compare_service.py`
+     - `max_position_size_offline_compare_service.py`
+     - `phase0_offline_compare_service.py`
+     - `trade_gate_offline_compare_service.py`
+   - 统一口径：
+     - `result_usage_scope = historical_attribution_only`
+     - `current_promote_guidance = not_valid_for_current_promote_without_formal_current_pair`
+   - 含义：
+     - 这些 compare 结果默认只回答“历史归因 / 反事实发生了什么”
+     - 不能单独作为当前生产 promote / current implementation 依据
+
+2. **主消费链已继续把边界往下游透传**
+   - 已覆盖：
+     - `position_sizing_mode_policy_service.py`
+     - `weekly_governance_review_service.py`
+     - `tools/diagnostics/weekly_governance_review.py`
+     - `tools/refresh_bayes_evidence_closure.py`
+     - `tools/diagnostics/position_sizing_rootcause_report.py`
+   - 当前分层语义固定为：
+     - compare batch / compare report：`historical_attribution_only`
+     - policy SSOT：`position_sizing_mode_auto_policy_only`
+     - rootcause / weekly governance / refresh closure：只读摘要或诊断，不是通用 current promote 证据
+
+3. **本项到此停止继续横向扩散**
+   - 当前不再继续把同类 `usage_contract` 治理扩到所有边缘 research / diagnostics 小工具
+   - 原因：
+     - 主 compare 产物
+     - policy 聚合
+     - weekly governance 读板
+     - refresh closure 摘要
+     - rootcause 诊断
+     这几条高频主使用链已经收口完成
+   - 后续只有在新增工具满足以下任一条件时，才重新打开本项：
+     - 会读取第二类 compare 产物并生成新的“当前建议/当前结论”摘要
+     - 会被周读板、promote 评审或正式实施讨论高频引用
+     - 会把 historical compare 结果再次包装成看起来像 current judgment 的结论
+
+3. **第三类：当前最需要补“模式声明”的链路**
+   - 业务语义：
+     - 这些链路本身支持 replay / 隔离 plan root / sandbox
+     - 真问题不是不能研究，而是容易让口径混杂
+   - 当前对象：
+     - `zservices/trading/production_aligned_replay_service.py`
+     - `tools/replay_weekly_stock_selection_history.py`
+     - `tools/replay_weekly_offline_eval_history.py`
+     - `tools/run_stock_selector_quality_repair.py`
+   - 执行要求：
+     - 后续继续使用时，必须显式标记：
+       - `formal-current`
+       - `historical-baseline`
+       - `research-compare`
+     - 默认优先 `formal-current`
+     - 不允许再出现“脚本能跑，但事后说不清它到底代表哪套系统”的情况
+
+当前最推荐的执行顺序固定为：
+
+1. 先清第一类
+   - 把会影响当前结论的 current 口径清干净
+2. 再清第三类
+   - 给 replay / repair 工具补模式声明，避免后面继续混口径
+3. 最后才回头整理第二类
+   - 把 historical-baseline 明确降级成“只供归因，不供当前 promote”
 - 当前改动触碰了正式主链安全边界，必须补最小 compare / rollback 验证
 
 ### 0.7 前 1~5 项的实现前检查表与数据验收指标
@@ -411,11 +1334,157 @@
   - 是否仍以“修复成功、回踩质量、二次确认”作为主方向
   - 是否继续使用现有结构/energy 代理，而不是直接写未来真值
   - 是否明确区分“高质量修复”和“高波动乱试”
+  - 是否先修正前段真实消费字段，而不是只在后段 selector 或 reward 上补语义
+  - 是否避免继续让 explorer 前段默认依赖 `return_20d` 粗代理充当“修复确认”
 - 数据验收指标：
   - 修复型 `oracle top` 样本覆盖率提升
   - 命中后平均排名前移
   - `strong / normal / short_risk / extreme_risk` 分层下覆盖率不出现明显单侧恶化
   - 不把高波动乱试样本错误抬成前排核心
+
+补充事实（2026-05-18 只读核对）：
+
+1. `trader_universe_policy` 当前 explorer 前段角色契约仍写成：
+   - `avg_amount_60d`
+   - `volatility_20d`
+   - `return_20d(repair_zone_preference)`
+2. baseline 真实权重也仍是：
+   - `avg_amount_60d=0.30`
+   - `return_20d=-0.25`
+   - `volatility_20d=0.60`
+   - 并额外对负 `return_20d` 给正向修复偏置
+3. 当前全局 challenger 只给 `opportunistic` 配了 `per_trader.policy_weights`
+   - 还没有给 `explorer` 单独接入前段修复型字段
+4. 但正式 v11.1 特征契约已经明确：
+   - `trend / opportunistic / explorer` 应优先使用
+     - `amount_ratio_10v10`
+     - `volume_ratio_10v10`
+     - `energy_confirm_uptrend`
+     - `energy_stall_risk`
+     - `quiet_pullback_quality`
+   - 且继续排除 stable 专用 `relative_strength_20d / volume_ratio_10d`
+
+当前直接结论：
+
+- `explorer` 的第一补强点不是先改 reward
+- 而是先让前段 candidate_generation 真正开始消费“修复质量 / 二次确认 / 缩量回踩质量”这类代理字段
+- 这属于高收益、低绕路的当前主线动作
+
+补充事实（2026-05-18 只读代理复核）：
+
+1. 这轮额外用本地真实历史数据做了一个 **代理层 explorer oracle top10 对照**：
+   - 时间：`2025-01-02 ~ 2026-05-15`
+   - 可对照日：`88`
+   - 事件数：`880`
+   - oracle 口径：按项目现有 `structural_repair_v1 + explorer 多周期权重` 复算每日 top10
+   - 候选池口径：使用 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 中当日 explorer `candidate_universe`
+   - 边界：这是 **补充代理统计**，不是 `21.3` 原 focused 拆解的完全同口径复刻
+2. 这轮代理统计里，`hit` 相比 `candidate_miss` 更明显具备：
+   - 更高的 `amount_ratio_10v10`
+   - 更高的 `volume_ratio_10v10`
+   - 更高的 `energy_confirm_uptrend`
+   - 更低的 `energy_stall_risk`
+3. `quiet_pullback_quality` 在这轮 explorer 全样本代理统计中 **没有表现为适合单独正向加分的裸因子**：
+   - `candidate_miss` 均值反而高于 `hit`
+   - 更适合保留为条件型辅助信号，不能直接当主驱动
+
+当前更收敛的第一版字段建议：
+
+- 正向主字段：
+  - `amount_ratio_10v10`
+  - `volume_ratio_10v10`
+  - `energy_confirm_uptrend`
+- 反向 guard：
+  - `energy_stall_risk`
+- 条件型辅助：
+  - `quiet_pullback_quality`
+    - 只建议在“已有量能确认 / 修复确认”成立后再小权重使用
+    - 不建议单独把它抬成 explorer 前段主加分项
+
+补充事实（2026-05-18 接线与防假生效复核）：
+
+1. 当前 `candidate_generation` 的配置接线并不是只支持 `opportunistic`
+   - `resolve_candidate_generation_config_for_trader()` 已确认会按：
+     - `per_trader.default`
+     - `per_trader.<trader>`
+     逐 trader merge 生效配置
+   - `trader_universe_policy.py` 当前也已改成：
+     - **任意数值型 `policy_weights` 字段，只要 stock pool 里真有该列，就会真实进入 `_policy_score`**
+2. 当前正式主线默认只读取 registry 的 `current`
+   - `challenger` 只会在 scheduler 中额外跑一条 `shadow` 链
+   - 并单独落盘到：
+     - `runtime_data/candidate_history/*__shadow_<version>.json`
+   - 所以如果只盯正式 `current` 快照，本来就看不到 challenger 新字段是否生效
+3. 当前最容易制造误判的地方，不再是“打分器完全不支持新字段”
+   - 而是 **对外候选分数留痕 `candidate_scores_by_trader[*].factors` 仍只暴露老 4 项**
+     - `avg_amount_60d`
+     - `float_mv_billion`
+     - `volatility_20d`
+     - `return_20d`
+   - 即使新字段已真实进入 `_policy_score`，这里也不会显示出来
+   - 当前真正可靠的生效证据，应看：
+     - `diagnostics.per_trader.<trader>.policy.used_fields`
+     - `diagnostics.per_trader.<trader>.policy.degrade_reason`
+4. 这也解释了前面为什么会出现“配置写了很多新字段，但看起来还是老逻辑”的现象
+   - 一部分是当时前段实现还没改成通用字段消费
+   - 另一部分是 **正式 current / shadow challenger 本来就是两条落盘链**
+   - 再叠加 `factors` 解释层仍旧字段化，外部很容易把“看不见”误读成“没进分”
+
+当前对 `explorer` 的第一版最小实施入口，应收敛为：
+
+1. 不新开机制
+2. 直接沿用现有 registry 结构，在：
+   - `runtime_data/candidate_generation_registry__global.json`
+   - `challenger.config.per_trader.explorer.policy_weights`
+   写第一版修复型 challenger
+3. 第一版只建议放入“可直接线性消费”的高置信字段：
+   - `avg_amount_60d`
+   - `return_20d`
+   - `volatility_20d`
+   - `amount_ratio_10v10`
+   - `volume_ratio_10v10`
+   - `energy_confirm_uptrend`
+   - `energy_stall_risk`
+4. `quiet_pullback_quality` 当前 **不建议进第一版最小 challenger**
+   - 原因不是它永远没用
+   - 而是当前前段只支持直接加权，还不支持“先确认修复，再小权重加分”的条件型消费
+   - 在没有条件 gating 的情况下，先把它放进去，性价比不高，也容易误抬普通高波动回踩
+
+第一版 shadow 起始权重草案（只作只读 compare 起点，不是 formal 结论）：
+
+- `avg_amount_60d: 0.30`
+- `return_20d: -0.20`
+- `volatility_20d: 0.55`
+- `amount_ratio_10v10: 0.35`
+- `volume_ratio_10v10: 0.35`
+- `energy_confirm_uptrend: 0.30`
+- `energy_stall_risk: -0.25`
+
+补充状态（2026-05-18）：
+
+- 以上第一版权重草案已挂入：
+  - `runtime_data/candidate_generation_registry__global.json`
+  - `challenger.config.per_trader.explorer.policy_weights`
+- 同时把 challenger 版本名从偏误导的：
+  - `cg_fix_fengge1_opportunistic_v1`
+  收口为：
+  - `cg_fix_fengge1_opportunistic_explorer_v1`
+- 这样后续新产生的 shadow 快照不会再给人“这版 challenger 只服务 opportunistic”的错误印象
+- 当前 formal `current` 未变，仍是：
+  - `cg_fix_fengge1_v1`
+- 因此当前状态应理解为：
+  - **explorer 第一版 shadow 接线已完成，下一步进入只读 compare，而不是继续补接线**
+
+当前对其他 trader 的同类隐患边界，也一并固定：
+
+1. `stable / trend / explorer` 当前没有发现“per_trader 配了却完全 merge 不进去”的独立结构性 bug
+2. 但只要后续给任何 trader 新增前段字段，都必须同时核对：
+   - `shadow/current` 看的是不是同一条链
+   - `policy.used_fields` 是否真的出现该字段
+   - `degrade_reason` 是否出现 `missing_column_for_weight:*`
+3. 对四个 trader 都仍然存在的共同隐患是：
+   - `candidate_scores_by_trader[*].factors` 仍偏老口径
+   - 它更适合当“简版回看信息”，不适合继续当“新字段是否真的进分”的唯一证据
 
 #### 3. `stable` 上游送池 + 排序补强
 
@@ -807,10 +1876,55 @@
     - `2025-04-23 / 2025-04-29 / 2025-04-30` 的 lot `buy_date` 分别只对应 `2025-04-22 / 2025-04-28`
     - 当前 candidate A 的首个硬条件是 `held_days >= 5`
     - 所以这轮没有触发，不是 amount/turnover 条件不对，而是持有天数还不够
-  - 当前最合理的收口是：
-    - 不直接推进 candidate A
-    - 也不直接删除
-    - 先把下一轮窗口切到更长区间，优先验证 `held_days>=5` 样本充足时 A 是否真的能改善赚钱/回撤
+  - 截至 `2026-05-18`，为避免继续无效长跑，又补做了一轮只读长窗口预估：
+    - 直接复用已有 `opportunistic` archive sandbox，而不是再新开长跑
+    - `smoke_held_opportunistic_archive_20260420_b`（`2025-03-10 -> 2025-05-20`）里：
+      - `held_action_count=10`
+      - 仅分布在 `300548.SZ / 688048.SH / 688205.SH`
+      - `held_days >= 5` 命中数 `0`
+      - `held_days >= 3` 命中数也只有 `1`
+    - `smoke_held_opportunistic_archive_20260420`（`2025-06-10 -> 2025-07-04`）里：
+      - `held_action_count=1`
+      - 该条样本 `held_days=1`
+    - 两个真实 `opportunistic` archive 窗口合并后，`67` 个交易日里共 `11` 条 held 动作，但 `held_days >= 5` 仍是 `0`
+  - 但这轮只读预估也补出了一个更关键的口径纠偏：
+    - `candidate A` 当前代码只在
+      - `trader_type=opportunistic`
+      - `has_position=true`
+      - `action_hint == hold`
+      - `sellable_shares > 0`
+      时才评估，目的是把“本来准备继续持有”的样本改成更早 `reduce/sell`
+    - 我们前面复用 archive sandbox 时，看到的几乎全是已经落成 `held_exit` 的样本；这能说明“当前正式/研究链很少把 opportunistic 持仓继续拖着拿”，但**不能单独作为 candidate A 全面证伪**
+    - 同时，进一步扫描 `reset_archive` 里更原始的 `opportunistic` seat ledger 后，也发现另一个更强事实：
+      - `2025-03-11 -> 2026-04-17` 共 `186` 个交易日
+      - opportunistic 连续持有 run 最长只有 `3` 天
+      - `>=5` 天的 run 数仍是 `0`
+    - 再补一层“真实买后若机械多拿会怎样”的只读核对后，结论进一步收紧：
+      - 用 `reset_archive` 的 opportunistic 真实持仓 run，结合本地 `stock_daily` 日线，对每次真实买入做“实际退出 vs 多持到 `5/10/15` 个交易日开盘”的对照
+      - 在当前已买到的样本里：
+        - `2025` 年样本 `10` 条，`hold_5/10/15` 相对实际退出的平均超额收益分别约为 `-3.1% / -4.9% / -3.7%`
+        - `2026` 年样本 `6` 条，`hold_5/10/15` 相对实际退出的平均超额收益分别约为 `-6.9% / -6.1% / +4.8%`
+      - 这说明“历史最强 opportunistic 股票更适合 `5-10` 天”与“当前系统已买到的 opportunistic 票应该机械多拿到 `5-10` 天”不是同一个命题
+      - 当前系统真实买到的票，很多并不是真龙头延续票；若机械延长持有，平均并不会更赚钱
+    - 再对 `reports__trader_plans` 里的已有持仓信号做只读归因，发现另一个关键事实：
+      - 当前很多 opportunistic 已持仓行并不是被下游被动砍掉
+      - 而是 `learning_fields_ready_override` 已直接把 `intended_target_position` 压到较低值，计划自然落成 `held_reduce`
+      - 因而当前 `1-3` 天过短持有，更像 RL/持仓续航意图本身偏短，而不是单纯“每天做计划导致被动换股”
+    - 这说明当前问题不是“只看错了一个短窗口”，而是：
+      - 现有 opportunistic 真实链路本身就极少把仓位拖到 `5` 天以上
+      - 因而 `candidate A(held_days>=5)` 的阈值，与当前系统真实样本结构严重失配
+  - 当前更合理的收口应改成：
+    - 不放弃“opportunistic 更早兑现”这个研究方向
+    - 但放弃当前这版 `candidate A(held_days>=5 + amount_ratio_10v10>=8 + return_skew_20d<0.5)` 作为直接长跑对象
+    - 保留现有 compare 基础设施
+    - 后续若继续做 held 方向，应先重定义为更贴近真实样本的画像，再决定是否重开 compare
+    - 更重要的是：当前第一修题点仍不是“直接强行最短持有 `>=5` 天”，而是：
+      - 先提升 opportunistic 选到真爆发/真续航票的概率
+      - 再修 RL 对已命中强票的续航意图，避免过早把目标仓位打回 `0`
+    - 当前主线优先级仍应回到：
+      - `0.6` 的 `opportunistic` 上游送池补强
+      - `0.7` 的解释层/留痕修正
+      - `0.9` 的 `trend / opportunistic @ strong / normal` downstream 压缩研究
 
 #### 卡片 B：`explorer` 上游送池补强
 
@@ -915,6 +2029,8 @@
 2. 让后文最新结论可以追溯“为什么当时会那样判断”。
 
 当前执行时不要从这里重新提炼另一套主线，统一以 `0.* / 14.* / 20.* / 21.*` 为准。
+
+若 archive 区与 `0.*` 当前入口或当前代码口径冲突，统一以 `0.*` 和代码现状为准；archive 只保留“为什么当时会这样判断”的追溯价值，不再直接作为工作项入口。
 
 ## 3. 样本选择与市场状态口径（早期探索记录）
 
@@ -1462,7 +2578,8 @@
 
 - 本节记录的是当时阶段的“下一步”；
 - 当前已经被后续章节替代；
-- 现在实际下一步，以 `20.10` 和 `21.7` 为准。
+- 当前真正执行顺序统一以 `0.1 / 0.3 / 0.6 / 0.6.1` 为准；
+- 本节只保留“当时为什么会那样推进”的阶段记录。
 
 推荐顺序：
 
@@ -1500,7 +2617,7 @@
 
 - 这是当前主线研究的起点章节；
 - 但它后面的优先级、偏差归因、根因拆解，已经被 `20.* / 21.*` 继续更新；
-- 若只关心“现在最该怎么做”，优先看 `0.1 / 20.8 / 21.6`。
+- 若只关心“现在最该怎么做”，统一直接看 `0.1 / 0.3 / 0.6 / 0.6.1`。
 
 ### 14.1 本轮全量研究口径
 
@@ -2094,7 +3211,8 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 
 - 这一节保留“分层落地顺序”的稳定读法；
 - 其中优先级已被后文偏差对照进一步收紧；
-- 当前执行顺序只认 `0.3`。
+- 当前执行顺序只认 `0.3`；
+- 因此本节只回答“为什么是这个分层顺序”，不再单独承担当前任务排程。
 
 如果按最省心、最可能真的提升赚钱能力的顺序：
 
@@ -2164,6 +3282,12 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 4. 当前固定读法
    - `held / reward` 仍不是第一主线
    - 只有在上游和 downstream 证据收口后，才进入正式修题序列
+5. 当前候选设计固定口径
+   - 不做 4 套完全不同的 reward 逻辑
+   - 固定按 `18.4A` 的“同一骨架 + 分 trader horizon / 回吐 / 续航权重差异”推进
+   - `opportunistic` 偏 `5/10d`
+   - `explorer` 偏 `10/20d`
+   - `stable / trend` 重点不是固定时间，而是利润保留与回吐控制
 
 ### 17.3 业务读板层差异项
 
@@ -2191,7 +3315,7 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 
 1. `0.4 当前可执行总表`
 2. `0.6 当前实施任务单`
-3. `20.* / 21.*` 的偏差与根因证据
+3. `0.6.1 总工作项状态台账`
 
 ### 17.6 落地跟踪总表
 
@@ -2207,7 +3331,7 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 | 层 | 已明确的优化方向 | 当前优先级 | 下一阶段应验证什么 |
 |---|---|---|---|
 | `selector` | 强化“利润保留型强票”识别，补 `retention_20d / retention_60d / mae_20d / retrace_from_mfe`，降低中途大颠簸票 | 中 | 现有 stable 候选池是否漏掉历史 oracle 强票；若漏掉，主要漏在“续航质量”还是“回撤质量” |
-| `RL / reward` | 增加过早止盈惩罚，奖励“利润保留良好时延缓卖出” | 中 | 命中强票后，当前持仓管理是否系统性卖早 |
+| `RL / reward` | 按 `18.4A` 候选骨架，更重 `10/20d` 利润保留，增加过早止盈惩罚，奖励“利润保留良好时延缓卖出” | 中 | 命中强票后，当前持仓管理是否系统性卖早；`10/20d` 权重化表达是否优于当前单步主线 |
 | `业务读板` | 增加 `stable_continuation_hint` 与“当前卖出是否过早”解释 | 低 | 是否能明显帮助区分“该继续拿”和“只是账面浮盈” |
 
 #### trend
@@ -2215,7 +3339,7 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 | 层 | 已明确的优化方向 | 当前优先级 | 下一阶段应验证什么 |
 |---|---|---|---|
 | `selector` | 强化趋势保留而不是瞬时热度，补“假突破后回吐风险”与 `retention / retrace` 类特征 | 中 | 当前 trend 是否把拥挤末端假趋势误当成主升段 |
-| `RL / reward` | 奖励趋势延续且利润保留，惩罚冲高回落和终点收益转差 | 中 | 命中趋势票后，当前规则是“卖早”更多，还是“回吐后才卖”更多 |
+| `RL / reward` | 按 `18.4A` 候选骨架，更重 `10d` 趋势延续与利润保留，惩罚冲高回落和终点收益转差 | 中 | 命中趋势票后，当前规则是“卖早”更多，还是“回吐后才卖”更多；假突破回吐惩罚是否能稳定增益 |
 | `业务读板` | 增加 `trend_retention_hint`、真趋势/假趋势解释、回吐风险提示 | 低 | 是否能帮助人工快速识别“还能拿”还是“已进入高回吐风险” |
 
 #### opportunistic
@@ -2223,7 +3347,7 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 | 层 | 已明确的优化方向 | 当前优先级 | 下一阶段应验证什么 |
 |---|---|---|---|
 | `selector` | 这是当前第一优先修题对象。强化 `amount_ratio_10v10 / volume_ratio_10d / volume_ratio_10v10 / energy_confirm_uptrend`，补右侧确认和短期收益拉开能力，降低假爆发票 | 高 | 现有 opportunistic 是否根本选不到历史最强爆发票；若选不到，缺的是量能确认、题材强度，还是右侧确认 |
-| `RL / reward` | 强化 `5-10` 天兑现奖励，惩罚长持回吐；放行长持必须基于高置信续航证据 | 中 | 命中强票后，当前持仓规则是否把短爆发拖成回吐 |
+| `RL / reward` | 按 `18.4A` 候选骨架，更重 `5/10d` 收益、显著加大回吐惩罚；放行长持必须基于高置信续航证据 | 中 | 命中强票后，当前持仓规则是否把短爆发拖成回吐；偏 `5/10d` 权重是否优于统一单步表达 |
 | `业务读板` | 增加 `opportunistic_take_profit_hurry_hint`，提示更适合 `5 / 10 / 20` 天哪一种节奏，并在正式 4 档下提示是否降权 | 低 | 是否能帮助把短跑票和可续航票区分开 |
 
 #### explorer
@@ -2231,15 +3355,15 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 | 层 | 已明确的优化方向 | 当前优先级 | 下一阶段应验证什么 |
 |---|---|---|---|
 | `selector` | 这是当前第二优先修题对象。强化修复成功而不是乱试，补止跌质量、缩量回踩质量、修复后二次放量确认，降低深跌飞刀与纯追热 | 高 | 当前 explorer 是否把“高波动乱试”误当成“修复确认” |
-| `RL / reward` | 奖励修复后续航，不鼓励太早卖出，更适合 `10-20` 天验证 | 中 | 命中修复强票后，当前是否普遍给的耐心不够 |
-| `业务读板` | 增加 `explorer_repair_quality_hint`，显示修复启动/确认/失败风险，以及 explorer 是否适合主导 | 低 | 是否能帮助区分“可试修复”和“危险反抽” |
+| `RL / reward` | 按 `18.4A` 候选骨架，更重 `10/20d` 修复后续航，不鼓励太早卖出；但当前仍排在 `v5+50` 上游正式收口之后，不与本轮 current promote 混改 | 中 | 命中修复强票后，当前是否普遍给的耐心不够；偏 `10/20d` 权重是否能更好保留修复收益 |
+| `业务读板` | 增加 `explorer_repair_quality_hint`，显示修复启动/确认/失败风险，以及 explorer 是否适合主导；允许先做解释层增强，不先放松 downstream 正式约束 | 低 | 是否能帮助区分“可试修复”和“危险反抽” |
 
 #### 跨 trader 总表
 
 | 层 | 已明确的优化方向 | 当前优先级 | 下一阶段应验证什么 |
 |---|---|---|---|
 | `selector` | 先把票选对。把“利润能否留下来”“会不会洗掉真实持有者”“单日放量 vs 持续确认放量”做成显式候选质量特征 | 高 | 现有 4 个 trader 对历史 oracle 强票的命中率、排序位置、状态分层命中率 |
-| `RL / reward` | 先管拿法。把利润回吐、续航确认、高回吐风险拆开建模，不让 RL 偷偷替代 selector | 中 | 命中 oracle 强票后，收益损失主要来自卖早、卖晚，还是止损位置不对 |
+| `RL / reward` | 先管拿法。固定按 `18.4A` 的同一骨架，把利润回吐、续航确认、高回吐风险拆开建模，并按 trader 调 horizon 权重，不让 RL 偷偷替代 selector | 中 | 命中 oracle 强票后，收益损失主要来自卖早、卖晚，还是止损位置不对；分 trader horizon 权重是否比统一表达更贴近真实最强股票节奏 |
 | `业务读板` | 先管解释和节奏。输出正式 4 档下 trader 优先级、单票画像解释、持仓续航提示 | 中 | 这些解释是否真能帮助后续业务和人工复盘定位偏差 |
 
 #### 当前顺序固定
@@ -2284,6 +3408,19 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
    - 再用当前可实时获得的结构、量能、板块、市场状态字段去逼近这些目标
    - 而不是把马后炮指标直接塞进正式策略
 
+### 18.0 当前缩略读法
+
+如果现在只关心“这些建议到底能不能进工程”，本节只看下面 4 句：
+
+1. `selector`
+   - 大部分建议已具备正式字段或正式研究落点，当前最容易直接推进
+2. `业务读板 / hint`
+   - 也很容易先做，但必须保持 `facts-only / hint-only`
+3. `RL / reward / holding`
+   - 方向证据强，但当前仍只适合 `reward_candidate / regression / offline eval`
+4. 未来路径统计
+   - 只能先做评估目标、研究标签、偏差标准，不能直接塞正式实时主链
+
 ### 18.1 证据来源分层
 
 本节结论来自 4 类证据，不能混为一谈：
@@ -2326,6 +3463,14 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 - 历史统计支持这个方向
 - 但当前既没有正式字段，也没有足够样本或契约授权
 - 只能先保留成研究假设/奖励候选/读板候选
+
+#### 当前最有用的压缩结论
+
+| 层 | 当前落地等级 | 当前统一读法 |
+|---|---|---|
+| `selector` | A / B 为主 | 先修 `opportunistic / explorer`，再补 `stable / trend`；未来路径指标只做标签和评估目标 |
+| `RL / reward / holding` | B / C 为主 | 只进 `reward_candidate / regression / offline eval`，不直接改正式 baseline |
+| `业务读板 / hint` | A 为主 | 可先落解释层，但不得越权变成正式裁决 |
 
 ### 18.3 selector 层：哪些能直接落
 
@@ -2452,6 +3597,259 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
      - **属于 B 到 C 之间**
      - 适合做 reward candidate，不适合现在包装成正式已落地建议
 
+### 18.4A 分 trader 多周期 reward candidate 参数草案
+
+这一节只回答一件事：
+
+- 如果后面真的开 `reward_candidate / regression / offline eval`
+- 应该按什么口径，把 4 个 trader 的时间维度差异写进 reward 候选
+
+先固定 3 条边界：
+
+1. **不做 4 套完全不同的 reward 逻辑**
+   - 应保持同一 reward 骨架
+   - 只调整不同 trader 的 horizon 权重、回吐惩罚权重、续航确认权重
+2. **不把固定持有天数写成 reward**
+   - 允许“多周期收益项”
+   - 不允许“第 5 天奖励 / 第 10 天惩罚”这类固定节奏写法
+3. **不让 reward 替 selector 擦屁股**
+   - reward 只回答“已命中的票怎么拿”
+   - 不回答“本来该不该买这只票”
+
+#### 建议统一骨架
+
+后续 reward candidate 如要开，统一按下面这套骨架展开：
+
+- `base_reward`
+  - 继续用 `log_return_net_fee`
+- `multi_horizon_return`
+  - 只做分 trader 权重差异
+- `retrace_penalty`
+  - 对中途大浮盈后明显回吐做惩罚
+- `underwater_penalty`
+  - 只做严重水下轻惩罚
+- `cost_proxy`
+  - 继续保留 turnover / invalid / execution friction 类代理
+- `extension_gate`
+  - 只表达“高置信续航时，允许少一点过早止盈”
+  - 不表达固定持有天数
+
+#### 分 trader 参数草案
+
+| trader | 主要风格定位 | `multi_horizon_return` 候选权重 | `retrace_penalty` | `underwater_penalty` | `extension_gate` 候选读法 | 当前判断 |
+|---|---|---|---|---|---|---|
+| `stable` | 稳健续航、利润保留、少乱动 | `5d=0.15 / 10d=0.35 / 20d=0.50` | 中高 | 中 | 只有利润保留质量持续良好时，少一点过早卖出 | 更像“留得住利润”，不该按短打管理 |
+| `trend` | 趋势延续、真趋势保留、防假突破回吐 | `5d=0.20 / 10d=0.45 / 20d=0.35` | 高 | 中 | 只有趋势未破坏、回吐风险未显著上升时，延后止盈 | 介于 stable 和 opportunistic 之间 |
+| `opportunistic` | 爆发拉开、短兑现、高赔率快钱 | `5d=0.45 / 10d=0.40 / 20d=0.15` | 很高 | 低中 | 默认不鼓励长拿；只有高置信续航时才放慢兑现 | 四者里唯一应显著偏短节奏 |
+| `explorer` | 修复确认、修复后续航、不是乱试 | `5d=0.15 / 10d=0.35 / 20d=0.50` | 中 | 中 | 只有修复确认继续增强时，允许多给时间 | 更适合 `10-20` 天验证修复 |
+
+说明：
+
+1. 这里的 `5d / 10d / 20d` 只是 **reward candidate 的 horizon 权重草案**
+   - 不是正式固定持仓天数
+   - 不是正式卖点规则
+2. `extension_gate`
+   - 只能来自高置信续航/修复确认/趋势未破坏这类状态信号
+   - 不能直接写成“持有满 N 天就放行”
+3. `retrace_penalty`
+   - 对 `opportunistic / trend` 应更重
+   - 对 `stable / explorer` 则更强调“利润保留质量下降后再惩罚”
+
+#### 这张表为什么和已有研究一致
+
+1. `opportunistic`
+   - 历史最强股票更像短时间爆发和快速拉开收益差
+   - 但当前真实已买到样本又不支持机械统一延长到 `5/10/15` 天
+   - 因此最合理的写法不是“统一短持有规则”，而是：
+     - 更重 `5d / 10d`
+     - 更重回吐惩罚
+     - 长拿必须额外过高置信续航门
+2. `explorer`
+   - 历史最强股票更像修复后续航
+   - 因此更适合把 reward 候选重心放在 `10d / 20d`
+   - 不是奖励乱试错
+3. `stable / trend`
+   - 历史最强股票并不是“更早卖更好”
+   - 更像：
+     - 强票利润保留更好
+     - 回吐更小
+     - 真趋势比短期热度更重要
+
+#### 什么时候这张表才算能升格
+
+只有同时补齐下面 4 件事，才允许从“参数草案”升为“正式 reward candidate 任务”：
+
+1. reward regression
+2. offline eval
+3. held replay / shadow 补证据
+4. 20d / 60d 真钱证据不劣于当前主线
+
+在此之前，这一节的固定口径是：
+
+- **这是可执行的候选设计草案**
+- **不是正式默认 reward**
+
+### 18.4B 当前 reward_candidate 真实已跑参数事实
+
+这一步专门回答：
+
+- 项目里已经跑过的 `reward_candidate__*__2026-05-12`
+- 到底真实改了哪些 reward 旋钮
+
+只读对照结果如下：
+
+1. **4 个 trader 一致的真实改动**
+   - `optimization_lane`：`baseline -> reward_candidate`
+   - `optimization_pack_id`：切到 `reward_candidate__{trader}__2026-05-12`
+   - `risk_pressure_reward_scale`：`0.30 -> 0.00`
+   - `risk_pressure_reward_scale_effective`：`0.30 -> 0.00`
+
+2. **4 个 trader 一致未改的项**
+   - `reward_mode` 仍是 `log_return_net_fee`
+   - `turnover_penalty_coef` 未改
+   - `invalid_action_penalty` 未改
+   - `preferred_holding_count_min / max` 未改
+   - `holding_count_penalty_coef` 未改
+   - `ent_coef` 也未见 reward candidate 相对对应 baseline 发生变化
+
+3. **当前这批 reward candidate 的更准确读法**
+   - 它们并不是“分 trader 多周期收益 reward 已开跑”
+   - 更像是：
+     - 先把正式 baseline 里的 `risk_pressure_reward_scale`
+     - 从弱引导 `0.30`
+     - 降到 `0.00`
+     - 看主线表现和行为是否变化
+
+4. **治理留痕也支持这个判断**
+   - 这批 manifest 都写了：
+     - `reward_candidate 未注册预设 pack=...`
+     - 当前仍应先看 `smoke + formal regression + 20d/60d` 真钱证据
+   - 说明它们已经进入了 reward candidate 训练车道
+   - 但还不是清晰注册、语义明确的正式 reward 候选包
+
+#### 这对后续 18.4A 的意义
+
+因此，后续如果要继续推进 `18.4A`，应该明确分成两步：
+
+1. **先承认当前已跑过的 reward candidate 很浅**
+   - 目前只证明：
+     - 项目有 reward candidate 训练链
+     - 且这条链已经真实跑过
+   - 但还没真正进入：
+     - 分 trader 多周期收益项
+     - 回吐惩罚项
+     - 修复续航确认项
+
+2. **下一批真正值得开的 reward regression**
+   - 才应该开始把 `18.4A` 的分 trader horizon 权重、回吐惩罚、续航放行门，逐项做成明确候选
+
+结论固定为：
+
+- **当前 reward candidate 训练链存在，但实际已跑参数仍很浅**
+- **`18.4A` 代表的是下一阶段应开的真正 reward candidate 设计，不是对当前已跑候选的复述**
+
+### 18.4C 基于本地 oracle TOP 股票结果的多周期 reward 规划依据
+
+这一节只做一件事：
+
+- 把 `14.* / 15.*` 已经用本地全量数据得出的 oracle 结果
+- 直接压成多周期 reward 该怎么规划的依据
+
+这里的依据全部来自本地只读研究，不是主观偏好：
+
+- 时间范围：`2024-01-02 ~ 2026-05-15`
+- 股票日线主表：`trad_data/unified/raw/stock/stock_daily/daily/*.csv`
+- 可用样本：`2,630,294` 条交易日样本，`5,271` 只股票
+- 研究口径：先按 trader 语义定义 oracle 目标函数，再看各 trader top 股票和 top10% 样本在 `5/10/20/60` 维度上的收益、利润保留、回吐和回撤差异
+
+#### 先给结论
+
+1. **这一步已经有本地数据支持，不是空设计**
+2. **4 个 trader 的多周期 reward 不该共用同一组 horizon 权重**
+3. **但也不能写成固定持有天数奖励**
+4. **更合理的写法是：同一 reward 骨架下，按 trader 调整 horizon 优先级 + 回吐 / 续航惩罚权重**
+
+#### 本地数据压出来的 horizon 优先级
+
+| trader | 本地 oracle 结果读法 | horizon 优先级 | reward 规划含义 |
+|---|---|---|---|
+| `stable` | 本地全量 top 股票在四档里几乎都显示 `hold_20` 最优；top10% 样本最显著的是 `retention_20d / retention_60d` 提升、`mae_20d / retrace_20d` 更低 | `20d > 10d > 5d`，并兼顾 `60d` 利润保留 | 不追求短爆发；优先奖励中期收益留下来，惩罚中途利润大回吐 |
+| `trend` | 本地全量 top 股票同样多数 `hold_20` 最优；top10% 样本对 `retention_20d / retention_60d`、`ret_60d / ret_20d` 的改善最强 | `20d ~= 10d > 5d`，并保留 `60d` 趋势保留参考 | 重点奖励趋势延续和终点收益保留，强惩罚冲高回落和假突破回吐 |
+| `opportunistic` | 本地全量 top 股票虽然上帝视角下常见 `hold_20` 更高，但 top10% 样本最鲜明的是 `mfe_10d / ret_10d / ret_20d`、放量确认、右侧强度；结合真实已买到样本，又不支持机械长拿 | `10d > 5d > 20d` | 重点奖励短中期快速拉开收益差，强惩罚长持回吐；`20d` 只能保留低权重，不可当主导 |
+| `explorer` | 本地全量 top 股票在四档里基本也是 `hold_20` 最优；top10% 样本显示 `ret_10d / ret_20d / ret_60d` 同时改善，但语义是修复后续航，不是短打 | `20d > 10d > 5d`，并兼顾 `60d` 修复保留 | 重点奖励修复确认后的中期延续，不鼓励过早卖出，也不奖励乱试错 |
+
+#### 为什么 `opportunistic` 不能简单照抄 `hold_20`
+
+本地数据已经给出两个同时成立的事实：
+
+1. **上帝视角下的最强机会股，拿到 `20d` 往往还能更赚**
+2. **但当前系统真实买到的机会股，并不支持机械延长到 `5/10/15` 天就更赚钱**
+
+因此，`opportunistic` 的 reward 规划必须比其他 3 个 trader 更保守：
+
+- 可以保留少量 `20d` 权重
+- 但主导权重仍应放在 `5/10d`
+- 且必须把 `retrace_penalty` 拉高
+- 只有高置信续航时，才允许放慢兑现
+
+#### 为什么 `stable / trend / explorer` 不该被做成短打 reward
+
+本地全量结果已经说明：
+
+1. `stable`
+   - 关键不在爆发
+   - 而在利润保留、回撤浅、赚到的钱别吐回去
+2. `trend`
+   - 关键不在“当天最热”
+   - 而在趋势能否保留到 `20/60d`
+3. `explorer`
+   - 关键不在乱试
+   - 而在修复后是否真的能延续一段
+
+所以这 3 个 trader 的 reward 规划应该共同满足：
+
+- `20d` 权重高于 `5d`
+- `retrace_penalty` 不能太轻
+- `extension_gate` 应该服务“少一点过早卖出”
+- 不能被误做成 `opportunistic` 式快兑现
+
+#### 对 18.4A 参数草案的直接修正读法
+
+因此，`18.4A` 里原来的参数草案，当前应按下面口径理解：
+
+1. `stable`
+   - 继续按“`20d` 主导，`10d` 次之，`5d` 最低”
+   - 更适合把 `retention / retrace / mae` 作为 reward 候选的核心参考
+2. `trend`
+   - 不宜把 `10d` 拉得明显高于 `20d`
+   - 更合理的是 `10d / 20d` 双核心，`20d` 略优先
+3. `opportunistic`
+   - 是当前唯一应明显偏 `5/10d` 的 trader
+   - 但仍应保留少量 `20d` 权重，防止把真龙头过早一刀切卖掉
+4. `explorer`
+   - 更适合和 `stable` 接近的中期权重结构
+   - 但其 `extension_gate` 应更强调“修复确认继续增强”
+
+#### 当前最推荐的第一轮 reward regression 起点
+
+如果后面要按本地数据优先级开第一轮真正的多周期 reward regression，当前最推荐顺序是：
+
+1. **`opportunistic`**
+   - 因为它的 horizon 差异最鲜明
+   - 最容易验证“偏 `5/10d` 是否比统一单步 reward 更贴近 trader 语义”
+2. **`explorer`**
+   - 因为它的“修复后续航”与当前 reward 主线差异也很清楚
+   - 但进入 reward regression 之前，先保持 `v5+50` 正式口径单独稳定一段，避免把上游 current promote 与 reward 归因混在一起
+3. **`stable / trend`**
+   - 它们方向也清楚
+   - 但共同点更多，且当前第一主矛盾仍是上游送池和排序，不宜抢在前面
+
+结论固定为：
+
+- **多周期 reward 应该先由本地 oracle TOP 股票结果反推**
+- **当前本地数据已经足够支持 horizon 规划顺序**
+- **第一轮最值得开的，不是四个 trader 一起上，而是先做 `opportunistic`，再做 `explorer`**
+
 ### 18.5 业务读板 / policy：落地性最强
 
 这一层是当前最容易稳妥落地的。
@@ -2516,6 +3914,17 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
      - offline eval
    - 没补齐前，不得包装成正式可直接落地
 
+#### 18.7.1 本节和当前入口的关系
+
+- `18.*` 当前只负责回答：
+  - 哪些建议能落
+  - 哪些只能先做候选
+  - 哪些必须等补证据
+- 真正的开工顺序仍只认：
+  - `0.3`
+  - `0.6`
+  - `0.6.1`
+
 ## 19. 这些建议和模块职责是否匹配，会不会互相打架
 
 ## 结论小结（北京时间 2026-05-18 08:54）
@@ -2530,6 +3939,23 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
    - `RL / holding` 负责：进来以后怎么拿、怎么卖、怎么减少回吐
    - `业务读板 / policy` 负责：把状态、偏差、优先级、解释读出来
 4. 只要守住这个分层，建议之间是**互补关系**，不是互相矛盾。
+
+### 19.0 当前缩略读法
+
+本节现在只保留 3 条最关键的职责边界：
+
+1. `selector`
+   - 负责回答“买什么”
+2. `RL / holding`
+   - 负责回答“买进来以后怎么拿、怎么卖”
+3. `业务读板 / hint`
+   - 负责回答“为什么这样做”，默认不能越权成正式交易裁决
+
+如果只需要当前可执行约束，记住下面 3 条即可：
+
+1. 不把上游漏票问题塞给 `RL / reward`
+2. 不把 `hint / diagnostics` 升级成正式订单或仓位裁决
+3. 不把未来路径统计塞进正式实时特征
 
 ### 19.1 项目正式职责边界
 
@@ -2997,7 +4423,8 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 说明：
 
 - 这一节已经并入本文当前统一优先级；
-- 当前正式读法直接看 `0.1 / 0.3` 即可。
+- 当前正式读法直接看 `0.1 / 0.3 / 0.6.1` 即可；
+- 这里保留的是“当时为什么会把优先级收紧成现在这样”。
 
 这轮之后，优先级更明确了：
 
@@ -3038,7 +4465,7 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 说明：
 
 - 这一节是偏差分析完成当时的阶段性“下一步”；
-- 现在已并入 `0.4 当前可执行总表`；
+- 现在已并入 `0.4 / 0.6 / 0.6.1`；
 - 保留这里只是为了说明优先级为什么会收紧成现在这样。
 
 偏差对照做到这里，下一步顺序已经可以更精确：
@@ -3212,6 +4639,446 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
    - explorer 不是缺“敢不敢乱试”
    - 而是缺“怎么把高质量修复和普通高波动区分开”
 
+#### 补充代理复核：`energy_stall_risk / quiet_pullback_quality`
+
+为了不直接跳去实现，这里又补了一轮只读代理统计，目的不是重做一套新主研究，而是回答：
+
+- explorer 第一版 challenger 到底先上哪些字段最划算
+
+代理口径说明：
+
+- 时间：`2025-01-02 ~ 2026-05-15`
+- 可对照日：`88`
+- 事件数：`880`
+- daily oracle：按项目现有 `structural_repair_v1` 语义和 explorer 多周期权重，重算每日 top10
+- bucket 口径：
+  - `hit`：进入 explorer `selected_symbols`
+  - `ranking_miss`：进了 explorer 当日 `candidate_universe`，但没进 `selected_symbols`
+  - `candidate_miss`：连 explorer 当日 `candidate_universe` 都没进
+- 市场状态边界：
+  - 这一轮附带读取的是 `market_breadth_daily_history.health_state`
+  - 只可作为补充上下文，不等同于前文正式 4 档
+
+新增两项特征均值如下：
+
+| bucket | `energy_stall_risk` | `quiet_pullback_quality` |
+|---|---:|---:|
+| `candidate_miss` | `0.0439` | `0.0248` |
+| `ranking_miss` | `0.0180` | `0.0033` |
+| `hit` | `0.0298` | `0.0126` |
+
+配合前面的量能字段一起读，这轮补充代理统计更支持：
+
+1. `energy_stall_risk` 适合做 explorer 前段的 **反向 guard**
+   - 因为漏送池样本里，它并不低
+   - 说明仅凭“有波动、有修复味道”不够，仍要拦住放量滞涨型假修复
+2. `quiet_pullback_quality` 不适合直接当 explorer 的独立主加分项
+   - 它在全样本代理统计里没有表现出“hit 显著更高”
+   - 更像是需要放到“已有修复确认/量能确认”条件后再小权重使用
+
+#### 再补一层机制结论：当前更像“接线与证据面问题”，不是 explorer 特有黑盒
+
+这轮再顺着代码和最新 `candidate_history` 快照核对后，当前更高置信的机制结论是：
+
+1. `explorer` 现在的主问题，首先仍是：
+   - **还没有给它挂上第一版修复型 challenger**
+   - 不是“它已经配了，只是完全 merge 不进去”
+2. 当前正式 `current` 与 `challenger shadow` 是两条不同落盘链
+   - `current` 看正式快照
+   - `challenger` 看 `__shadow_<version>.json`
+   - 所以只盯正式快照，无法判断 challenger 新字段是否生效
+3. 当前外部最容易误读的地方，是候选分数解释层仍只暴露老字段
+   - 即使新字段已进入 `_policy_score`
+   - `candidate_scores_by_trader[*].factors` 也仍只会显示老 4 项
+   - 因此：
+     - **以后判断“字段有没有真生效”，必须以 `policy.used_fields` 为准**
+     - 不能再以 `factors` 里“没看到”直接下结论
+4. 这不是只会影响 `explorer`
+   - 任何 trader 后续新增前段字段，都有同样的证据面误判风险
+   - 但从当前代码结构看，`per_trader` merge 和通用字段消费链路已经是共享的
+   - 所以后续更该防的是“证据面假没生效”，不是再担心每个 trader 都要单独补一套接线器
+
+因此，`explorer` 的下一步最小动作应固定成一句话：
+
+- **先在现有 registry 里补 `per_trader.explorer.policy_weights` 的 shadow challenger，并用 `policy.used_fields + shadow candidate_history` 做只读 compare；在这一步之前，不跳 reward，不跳 downstream 放权。**
+
+#### 2026-05-18 单日 shadow replay 复核
+
+为了避免继续停留在“只看配置”的阶段，这里补了一次最小闭环验证：
+
+- 运行方式：
+  - Docker / `app`
+  - 单日 replay
+  - `as_of_date=2026-05-18`
+  - `trader_types=["explorer"]`
+- 目标：
+  - 只验证 explorer 第一版 shadow challenger 是否真的跑起来
+  - 不做长跑，不做 formal promote
+
+这次单日 replay 的高置信结果：
+
+1. **新字段确实已经真实进入 explorer 前段打分**
+   - 影子快照：
+     - `runtime_data/candidate_history/2026-05-18_candidate_symbols_by_trader__shadow_cg_fix_fengge1_opportunistic_explorer_v1.json`
+   - `policy.used_fields` 已明确出现：
+     - `amount_ratio_10v10`
+     - `volume_ratio_10v10`
+     - `energy_confirm_uptrend`
+     - `energy_stall_risk`
+     - 同时保留：
+       - `avg_amount_60d`
+       - `return_20d`
+       - `volatility_20d`
+   - `degrade_reason=""`
+   - 这说明当前 explorer 第一版 shadow challenger 已经不是“字段挂了但没进分”
+
+2. **候选池不是轻微换位，而是接近重做了一套票池**
+   - baseline explorer candidate 200 只
+   - shadow explorer candidate 200 只
+   - 交集仅 `42`
+   - Jaccard 约 `0.1173`
+   - baseline top10：
+     - `300502.SZ, 300750.SZ, 688256.SH, 300308.SZ, 601899.SH, ...`
+   - shadow top10：
+     - `002030.SZ, 600130.SH, 002031.SZ, 000783.SZ, 002640.SZ, ...`
+   - 当前应把它理解为：
+     - **这版 challenger 已经足够强，会实质改变 explorer 前段送池**
+     - 不是“看起来改了，其实没动”
+
+3. **但这版换票画像当前还不够像“高质量修复增强”，更像“低流动性 + 强右侧收益抬升”**
+   - 按 top20 新增票 vs 被替票做单日对照：
+     - 新增票平均 `avg_amount_60d` 约 `42.71` 万
+     - 被替票平均 `avg_amount_60d` 约 `699.35` 万
+     - 新增票平均 `return_20d` 约 `0.3329`
+     - 被替票平均 `return_20d` 约 `0.0075`
+     - 新增票平均 `volatility_20d` 约 `0.0453`
+     - 被替票平均 `volatility_20d` 约 `0.0381`
+   - 当前更像：
+     - 从“高流动性修复/强票混合池”
+     - 切到“更小流动性、右侧更强、略高波动”的另一套池子
+   - 这不自动等于坏事，但也**还不能直接证明它更符合 explorer 的高质量修复定位**
+
+4. **下游 selector 的单日 shadow 结果也已经明显变化**
+   - baseline selected top10：
+     - `000063.SZ, 300033.SZ, 000725.SZ, 002230.SZ, 000938.SZ, ...`
+   - shadow selected top10：
+     - `600089.SH, 601727.SH, 000988.SZ, 688535.SH, 002600.SZ, ...`
+   - 说明这轮 explorer 上游改动已经足以传导到正式 selector 的最终前排
+
+当前阶段结论应收口为：
+
+1. explorer 第一版 shadow challenger **接线成功**
+2. 它已经具备“会实质改票池”的强度
+3. 但当前单日画像还不能说明它已经准确收敛到“高质量修复增强”
+4. 因此下一步不该直接 promote，也不该继续只盯接线
+5. 最值得继续的是：
+   - 做一个 **小样本多日 shadow compare**
+   - 重点验证：
+     - `candidate_miss / ranking_miss / hit`
+     - 是否真的抬高“修复成功 + 二次确认”的票
+     - 是否只是把 explorer 带向更激进的小票右侧追涨
+
+#### 2026-04-30 ~ 2026-05-11 五日近端小样本 compare
+
+在单日 replay 之后，又补了一轮更接近“是否值得继续”的小样本 compare。
+
+这轮边界必须先写清：
+
+- 这不是严格历史 stock pool 复刻
+- 更准确地说，是：
+  - **near-term local snapshot replay only**
+  - 基于本地近端 snapshot、正式 scheduler 链和真实日线结果做的研究 compare
+- 因为当前 stock pool 没有稳定落盘的“按日历史股票池快照”
+- 所以这轮证据适合回答：
+  - 这版 explorer challenger 在近端真实本地数据上，是否持续表现出一致方向
+- 还不适合包装成：
+  - 全历史严格口径的正式 promote 证据
+
+样本日期：
+
+- `2026-04-30`
+- `2026-05-06`
+- `2026-05-07`
+- `2026-05-08`
+- `2026-05-11`
+
+产物：
+
+- `runtime_data/tmp/explorer_shadow_multiday_compare_20260518.json`
+
+这轮 5 日 compare 的摘要结果：
+
+1. **候选池持续是“大幅换票”，不是偶发单日噪音**
+   - `candidate_jaccard_mean ≈ 0.1345`
+   - 说明 shadow explorer 前段与 baseline 在近端多日里都只保留很少交集
+   - 当前可高置信理解为：
+     - explorer 第一版 challenger 会持续重塑候选池
+
+2. **换入票画像持续偏向“更低流动性 + 更高右侧收益”**
+   - `shadow_avg_amount_lower_days = 5/5`
+   - `shadow_return20d_higher_days = 3/5`
+   - `shadow_vol_higher_days = 3/5`
+   - 人话：
+     - 它并不是只偶然换进一两只更强票
+     - 而是在近端多日里，持续把 explorer 往“更小流动性、更右侧、更偏进攻”的池子推
+
+3. **近端 5 日收益结果是正信号，不是空改善**
+   - `shadow_5d_avg_return_better_days = 4/5`
+   - `shadow_5d_hit_rate_better_days = 4/5`
+   - 逐日看，前 4 个有效样本里：
+     - `2026-04-30`：
+       - baseline `5d avg_return ≈ 0.0629`
+       - shadow `5d avg_return ≈ 0.1549`
+       - baseline `hit_rate = 0.70`
+       - shadow `hit_rate = 0.95`
+     - `2026-05-06`：
+       - baseline `≈ 0.0847`
+       - shadow `≈ 0.1331`
+       - baseline `0.80`
+       - shadow `0.95`
+     - `2026-05-07`：
+       - baseline `≈ 0.0759`
+       - shadow `≈ 0.1299`
+       - baseline `0.70`
+       - shadow `0.85`
+     - `2026-05-08`：
+       - baseline `≈ -0.0591`
+       - shadow `≈ 0.0617`
+       - baseline `0.10`
+       - shadow `0.70`
+   - `2026-05-11` 的 `5d` 窗口尚未成熟，因此这里不把它包装成反证或正证
+
+4. **当前更像“值得继续，但必须防偏”**
+   - 正面：
+     - 这版 explorer challenger 已经不只是“理论上可能有用”
+     - 它在近端 5 日小样本里，确实带来了更好的短期结果
+   - 风险：
+     - 这些改善目前伴随非常明显的“低流动性 + 右侧强化”画像
+     - 因此它还不能自动等于“更高质量修复识别”
+     - 也可能是在把 explorer 推向另一种更激进的小票追随风格
+
+当前阶段结论再收紧成一句话：
+
+- **explorer 第一版 shadow challenger 当前已经从“接线成功”升级为“近端 5 日小样本正信号成立”，但它的赚钱方式更像右侧进攻增强，不足以直接证明已修正到最理想的高质量修复定位。**
+
+补充口径修正：
+
+- 上面这组 `4/5` 的五日正信号，后来回查发现：
+  - baseline 用的是正式历史里的旧 selector
+  - shadow 用的是局部 replay 的新 selector
+- 所以它可以保留为：
+  - **“落地混合口径下的正信号”**
+- 但不能继续直接包装成：
+  - **“candidate_generation 第一版自身就已经高置信更优”**
+
+#### 2026-05-18 补充：结构归因结果
+
+在五日近端小样本 compare 之后，又补了一轮更有针对性的只读结构归因：
+
+- 产物：
+  - `runtime_data/tmp/explorer_shadow_structure_attribution_20260518.json`
+- 口径：
+  - 仍然是 **near-term local snapshot replay only**
+  - 不是严格历史 stock pool 复刻
+  - 但这轮不是只看 candidate top20，而是直接对：
+    - `runtime_data/stock_selection_history/*`
+    - `runtime_data/stock_selection_shadow_history/*`
+    里的 explorer 实际入选票
+    复用正式 `stock_selector_lgbm_ranker` 特征构建链，重建结构 / energy / 量能字段后做 baseline vs shadow 对比
+
+这轮归因已经把前面的“待判断问题”收口成了更明确的结论：
+
+1. **当前 shadow 并没有显示出更强的“结构修复识别”**
+   - `structure_pullback_quality` 聚合均值：
+     - baseline `≈ 0.5010`
+     - shadow `≈ 0.3408`
+     - delta `≈ -0.1602`
+   - 前 4 个成熟样本日里，`shadow - baseline` 是：
+     - `4/4` 全负
+   - 这说明当前 shadow 选中票并不像“更高质量的回踩修复票”
+
+2. **当前 shadow 也不属于“更强的右侧趋势延续”**
+   - `return_20d` 聚合均值：
+     - baseline `≈ 0.3423`
+     - shadow `≈ 0.1222`
+     - delta `≈ -0.2202`
+   - `trend_persistence_10d` 聚合均值：
+     - baseline `≈ 0.6082`
+     - shadow `≈ 0.5302`
+     - delta `≈ -0.0780`
+   - 前 4 个成熟样本日里，这两个指标的 `shadow - baseline` 都是：
+     - `4/4` 全负
+   - 也就是说，它不是把 explorer 拉向“更干净的强趋势续航票”
+
+3. **当前 shadow 更像“低流动性 + 高活跃度轮动”**
+   - `avg_amount_60d` 聚合均值：
+     - baseline `≈ 5933 万`
+     - shadow `≈ 1670 万`
+     - delta `≈ -4263 万`
+   - 前 4 个成熟样本日：
+     - `4/4` 都更低流动性
+   - `amount_ratio_10v10` / `volume_ratio_10v10` 聚合均值：
+     - 分别高出 `≈ 0.34 / 0.36`
+   - 人话：
+     - 这版 challenger 更像把 explorer 从“相对更主流、更强修复”的票
+       推向“更小流动性、成交突然活跃起来”的另一类票
+
+4. **当前 shadow 还伴随更高的 stall 风险，不适合包装成更高质量修复**
+   - `energy_stall_risk` 聚合均值：
+     - baseline `≈ 0.0140`
+     - shadow `≈ 0.0717`
+     - delta `≈ +0.0577`
+   - 前 4 个成熟样本日：
+     - `4/4` 都更高
+   - `energy_confirm_uptrend` 聚合均值反而略低：
+     - baseline `≈ 0.3702`
+     - shadow `≈ 0.3297`
+   - 这与“更高质量修复后二次确认”也并不一致
+
+因此，这轮归因后，当前阶段最准确的口径应改成：
+
+- **explorer 第一版 shadow challenger 已经证明：它会持续大幅换票，且在近端 5 日小样本里更赚钱；但这些改善更像“低流动性、高活跃度轮动”的收益，不像“更强的结构修复识别”，也不像“更强的右侧趋势延续”。**
+
+这里同样要补一句边界：
+
+- “近端 5 日小样本里更赚钱” 这句话，只能继续用于描述：
+  - **混合 selector 版本的近端落地观察**
+- 不能单独当成：
+  - **第一版 candidate_generation 已经受控胜出**
+
+这说明它现在的收益来源，更接近：
+
+- 降低流动性门槛后换入另一类活跃票；
+- 而不是精准抬高 `structural_repair_v1` 想要的那类“止跌质量 + 回踩质量 + 二次确认”。
+
+因此，下一步最值得做的不是：
+
+- 直接 promote
+- 或继续只看单日 replay
+
+而是：
+
+1. **把 explorer challenger 从“更激进地换活跃小票”收回到“更像修复”的方向**
+   - 不能再把当前小样本正收益直接解释成“高质量修复增强”
+2. **下一轮前段调整应优先压回这些偏移**
+   - 不再继续强化低流动性偏移
+   - 不再把 `amount_ratio_10v10 / volume_ratio_10v10` 当成裸主驱动
+   - 更应补足或恢复贴近修复语义的约束
+3. **这条判断形成于 `explorer formal current` 仍未切到 `50` 之前，现只保留为历史阶段说明**
+   - 当前正式状态以本文 `0.1 / 0.6.1 / 21.3` 和代码现状为准：
+     - `explorer formal current = 50`
+   - 因此后续真正还要评估的，不再是“能不能 promote 到 50”，而是：
+     - `50/60` 的 shadow 稳定性
+     - 上下文门控是否值得进入下一轮候选
+
+#### 2026-05-18 补充：`explorer` 第二版只能先做“减偏版”，还做不了真正的“结构修复增强版”
+
+为了避免继续凭感觉改第二版，这里又补了一轮更小的只读预估，先回答两个实施边界问题：
+
+1. 当前 `candidate_generation` 前段 stock pool 里，到底有没有真正能直接表达“结构修复”的字段；
+2. 如果没有，第二版最省心的正确动作是什么。
+
+结论先写：
+
+- 当前前段 stock pool **没有**：
+  - `structure_pullback_quality`
+  - `structure_distribution_risk_score`
+  - `pullback_from_20d_high`
+  - `trend_persistence_10d`
+- 当前前段 stock pool **有**：
+  - `amount_ratio_10v10`
+  - `volume_ratio_10v10`
+  - `energy_confirm_uptrend`
+  - `energy_stall_risk`
+  - `quiet_pullback_quality`
+  - `avg_amount_60d / return_20d / volatility_20d`
+
+这意味着：
+
+- **第二版现在还不能假装直接做“结构修复增强”**
+- 它当前最多只能做：
+  - **从第一版的“低流动性、高活跃度轮动偏移”里收回来**
+  - 也就是一个 **debias v2 preview**
+
+只读预估产物：
+
+- `runtime_data/tmp/explorer_shadow_v2_preview_20260518.json`
+
+这轮不是历史 replay，只是用当前正式 stock pool 做的静态预估对比：
+
+- baseline
+- 第一版 `shadow_v1`
+- 第二版 `shadow_v2_preview`
+
+第二版预估配置的原则是：
+
+1. **先收偏，不先追求更激进**
+   - 不再继续放大 `amount_ratio_10v10 / volume_ratio_10v10`
+2. **把低流动性偏移拉回**
+   - 用更明确的 `min_avg_amount_60d`
+3. **把极端过热和极端弱势都先挡掉一部分**
+   - 用更轻的 `return_20d` 修复区偏好
+   - 加 `max_volatility_20d`
+4. **只保留当前前段真拿得到的“更像修复辅助”的字段**
+   - `energy_stall_risk`
+   - `quiet_pullback_quality`
+
+当前第二版只读预估配置草案：
+
+- `min_avg_amount_60d_wan: 300`
+- `min_return_20d: -0.12`
+- `max_volatility_20d: 0.055`
+- `avg_amount_60d: 0.35`
+- `return_20d: -0.08`
+- `volatility_20d: 0.35`
+- `amount_ratio_10v10: 0.05`
+- `volume_ratio_10v10: 0.05`
+- `energy_confirm_uptrend: 0.08`
+- `energy_stall_risk: -0.45`
+- `quiet_pullback_quality: 0.18`
+
+这轮只读预估的关键结果是：
+
+1. **它确实把第一版最明显的失真拉回来了**
+   - `avg_amount_60d`
+     - baseline top20 `≈ 1003 万`
+     - shadow_v1 `≈ 42.7 万`
+     - shadow_v2_preview `≈ 1037 万`
+   - 说明第二版预估不再把 explorer 推向极端低流动性小票
+
+2. **它也把第一版过强的“活跃轮动”强度压回了**
+   - `amount_ratio_10v10`
+     - baseline `≈ 1.16`
+     - shadow_v1 `≈ 7.77`
+     - shadow_v2_preview `≈ 1.26`
+   - `volume_ratio_10v10`
+     - baseline `≈ 1.12`
+     - shadow_v1 `≈ 6.05`
+     - shadow_v2_preview `≈ 1.17`
+   - 说明第二版预估不会再像第一版那样，被“突然爆量”几乎单因子主导
+
+3. **它保留了适度修复辅助，但不再走极端**
+   - `energy_stall_risk`
+     - baseline `≈ 0.133`
+     - shadow_v1 `≈ 0.000`
+     - shadow_v2_preview `≈ 0.026`
+   - `quiet_pullback_quality`
+     - shadow_v2_preview 至少没有像 v1 那样直接塌成 `0`
+
+因此，当前第二版最准确的定位不是：
+
+- `explorer structural_repair v2`
+
+而应该明确叫成：
+
+- **`explorer repair debias v2 preview`**
+
+也就是：
+
+- 先把第一版过度偏向“低流动性、高活跃轮动”的问题收回来；
+- 等后续真的把 `structure_*` 字段供进前段 stock pool 之后，
+  再谈“真正的结构修复增强版 challenger”。
+
 结论：
 
 - `explorer` 当前第一修题方向仍然应该是：
@@ -3219,6 +5086,1282 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
   - 回踩质量
   - 修复后二次确认
   - 降低深跌飞刀和纯追热
+
+#### 2026-05-18 补充：第二版 `debias v2 preview` 的受控 compare 与当前保留结论
+
+在把第二版 challenger 实际挂到 shadow 后，又补了一轮更严格的五日受控 compare，目的不是再看“它像不像修复”，而是先回答一个更基础的问题：
+
+- **第二版 `debias v2 preview` 在同一 selector 下，相对 explorer baseline 到底有没有增益。**
+
+这轮新增产物：
+
+- `runtime_data/tmp/explorer_shadow_debias_v2_controlled_compare_20260518.json`
+
+这里把 compare 明确拆成了两种口径：
+
+1. `official_history_vs_shadow_current`
+   - baseline：正式 `stock_selection_history` 里的历史结果
+   - shadow：当前 `stock_selection_shadow_history` 里的 `v2 preview`
+   - 风险：
+     - baseline 还是旧 selector
+     - shadow 已经是 `2026-05-15` 新 selector
+   - 所以这组口径只能回答：
+     - 当前落地 shadow 和正式历史相比，表面结果怎样
+   - 不能直接回答：
+     - candidate_generation 第二版本身是否更优
+
+2. `same_selector_base_replay_vs_shadow_current`
+   - baseline：
+     - 同样使用 `2026-05-15` selector
+     - 但候选池仍是 explorer baseline 的 partial replay
+   - shadow：
+     - 同样使用 `2026-05-15` selector
+     - 候选池切到当前 `debias v2 preview`
+   - 这组口径更适合回答：
+     - **candidate_generation 第二版本身相对 base 是否更优**
+
+这轮受控 compare 的关键结果是：
+
+1. **如果直接拿正式历史比当前 shadow，第二版表面上并不占优**
+   - `shadow_5d_avg_return_better_days = 2/5`
+   - `shadow_5d_hit_rate_better_days = 2/5`
+   - `base_5d_avg_return_mean ≈ 0.0310`
+   - `shadow_5d_avg_return_mean ≈ 0.0153`
+   - 但这组结果混入了 selector 版本差异，不能直接归因 candidate_generation
+
+2. **如果把 selector 固定到同一版，第二版相对 base replay 是正信号**
+   - `shadow_5d_avg_return_better_days = 5/5`
+   - `shadow_5d_hit_rate_better_days = 4/5`
+   - `base_5d_avg_return_mean ≈ -0.0062`
+   - `shadow_5d_avg_return_mean ≈ 0.0153`
+   - `base_5d_hit_rate_mean ≈ 0.37`
+   - `shadow_5d_hit_rate_mean ≈ 0.47`
+   - 人话：
+     - 把 selector 版本差异拿掉后，当前 `debias v2 preview` 对 explorer 候选池是有增益的
+
+3. **第二版当前最合理的状态是：保留 shadow，不 formal promote**
+   - 能保留的正面：
+     - 它已经把第一版最明显的“低流动性 + 爆量轮动偏移”拉回
+     - 且在受控 compare 下，相对 base replay 仍有近端正收益信号
+   - 仍不能越过的边界：
+     - 当前前段 stock pool 还是没有 `structure_*` 真字段
+     - 所以它仍然只是：
+       - **`explorer repair debias v2 preview`**
+     - 还不是：
+       - **真正的结构修复增强版**
+
+当前执行结论收口为：
+
+- **`candidate_generation_registry__global.json` 里的 explorer challenger 暂时保留 `cg_fix_fengge1_opportunistic_explorer_debias_v2_preview` 继续做 shadow 观察，不回退到第一版，也不 direct formal promote。**
+
+#### 2026-05-18 补充：前段字段供给已补齐，`explorer` 已进入第三版 `structural_repair v3 preview`
+
+在完成上面的 `v2 debias` 受控 compare 之后，又继续往前收了一步：不是先拍脑袋改权重，而是先把真正缺失的前段字段供给补齐，再基于这些新字段做第三版 preview。
+
+这一步已经实际落地到正式 `stock_pool` 前段：
+
+- 新增进入前段的 4 个字段：
+  - `trend_persistence_10d`
+  - `pullback_from_20d_high`
+  - `structure_pullback_quality`
+  - `structure_distribution_risk_score`
+- 实现位置：
+  - `trad_data/stock_pool_manager.py`
+- 当前 Docker/app 实测覆盖率：
+  - `trend_persistence_10d ≈ 0.9988`
+  - `pullback_from_20d_high ≈ 0.9974`
+  - `structure_pullback_quality ≈ 0.9936`
+  - `structure_distribution_risk_score ≈ 0.9936`
+
+人话：
+
+- 现在 `candidate_generation` 前段已经不再只是“看得到 energy，看不到结构”；
+- 至少 explorer 想要的第一批结构修复事实，已经能真实进前段送池了。
+
+在补齐前段字段之后，先做了一轮静态画像对照：
+
+- baseline `v1`
+- `debias v2 preview`
+- `structural_repair v3 probe`
+
+静态只读结果显示：
+
+1. **`v3 probe` 的结构画像比 `v2` 更接近“高质量修复”**
+   - `structure_pullback_quality`
+     - baseline `≈ 0.3937`
+     - `v2 ≈ 0.4827`
+     - `v3 ≈ 0.5586`
+   - `structure_distribution_risk_score`
+     - baseline `≈ 0.3252`
+     - `v2 ≈ 0.3117`
+     - `v3 ≈ 0.2466`
+   - 说明：
+     - `v3` 不只是继续去碰活跃票
+     - 它确实把 explorer 前段往“回踩质量更高、派发风险更低”的方向推了一步
+
+2. **`v3 probe` 没有重新掉回第一版那种极端低流动性偏移**
+   - `avg_amount_60d`
+     - baseline `≈ 1003 万`
+     - `v2 ≈ 1037 万`
+     - `v3 ≈ 1002 万`
+   - `amount_ratio_10v10 / volume_ratio_10v10`
+     - `v3` 也没有再回到第一版那种极端爆量主导
+
+基于这轮静态结果，当前 explorer challenger 已继续推进到：
+
+- **`cg_fix_fengge1_opportunistic_explorer_structural_repair_v3_preview`**
+
+并实际跑完了和前面同样的 5 个样本日 partial replay：
+
+- `2026-04-30`
+- `2026-05-06`
+- `2026-05-07`
+- `2026-05-08`
+- `2026-05-11`
+
+新增产物：
+
+- `runtime_data/tmp/explorer_shadow_structural_repair_v3_controlled_compare_20260518.json`
+
+这轮最关键的还是看 `same_selector_base_replay_vs_shadow_current`：
+
+1. **`v3 preview` 在同一 selector 下，继续保持对 base replay 的正信号**
+   - `shadow_5d_avg_return_better_days = 5/5`
+   - `shadow_5d_hit_rate_better_days = 4/5`
+   - `base_5d_avg_return_mean ≈ -0.0062`
+   - `shadow_5d_avg_return_mean ≈ 0.0159`
+   - `base_5d_hit_rate_mean ≈ 0.37`
+   - `shadow_5d_hit_rate_mean ≈ 0.48`
+
+2. **`v3` 相对 `v2` 不是数量级飞跃，但方向继续更优**
+   - `v2` 同口径：
+     - `shadow_5d_avg_return_mean ≈ 0.0153`
+     - `shadow_5d_hit_rate_mean ≈ 0.47`
+   - `v3` 同口径：
+     - `shadow_5d_avg_return_mean ≈ 0.0159`
+     - `shadow_5d_hit_rate_mean ≈ 0.48`
+   - 这说明：
+     - 新补进来的结构字段没有把收益打坏
+     - 且在“更像修复”的同时，近端收益并未退步
+
+基于这 `5` 个样本日，当时的临时判断是：
+
+- **不要回退到 `v2 debias`；当前应保留 `v3 structural_repair preview` 继续做 shadow。**
+- **它已经比 `v2` 更接近“既赚钱、又更像修复”的方向。**
+- **但证据仍然是近端 5 日、local snapshot replay only，所以还不能 formal promote。**
+
+#### 2026-05-18 夜补：`v3 preview` 的 20 周受控 compare
+
+为避免把前面的 `5` 个样本日误读成偶然近端信号，又继续沿同一口径补了 `20` 个分散样本周：
+
+- `2025-12-08`
+- `2025-12-22`
+- `2026-01-05`
+- `2026-01-12`
+- `2026-01-19`
+- `2026-01-26`
+- `2026-02-02`
+- `2026-02-09`
+- `2026-02-24`
+- `2026-03-02`
+- `2026-03-09`
+- `2026-03-16`
+- `2026-03-23`
+- `2026-03-30`
+- `2026-04-07`
+- `2026-04-13`
+- `2026-04-20`
+- `2026-04-27`
+- `2026-05-06`
+- `2026-05-11`
+
+新增产物：
+
+- `runtime_data/tmp/explorer_shadow_structural_repair_v3_controlled_compare_20w_20260518.json`
+
+这轮仍然优先看 `same_selector_base_replay_vs_shadow_current`，因为它把 selector 固定在同一版，更适合回答：
+
+- **`candidate_generation v3` 相对 explorer baseline 是否真的更赚钱。**
+
+20 周主口径结果是：
+
+1. **`v3 preview` 在 20 周 same-selector 口径下，整体均值仍优于 base replay**
+   - `shadow_5d_avg_return_better_days = 8/20`
+   - `shadow_5d_hit_rate_better_days = 6/20`
+   - `base_5d_avg_return_mean ≈ -0.0032`
+   - `shadow_5d_avg_return_mean ≈ 0.0098`
+   - `base_5d_hit_rate_mean ≈ 0.466`
+   - `shadow_5d_hit_rate_mean ≈ 0.615`
+   - 人话：
+     - 它不是“多数周都赢”
+     - 但把 20 周放在一起看，当前 `v3` 的确把 explorer baseline 从小幅负均值拉成了正均值，命中率均值也更高
+
+2. **这条正信号主要来自“关键窗口显著减亏/避开大亏”，而不是稳定的逐周碾压**
+   - 典型减亏窗口：
+     - `2026-03-16`：base `≈ -0.1902`，shadow `≈ -0.0940`
+     - `2026-03-30`：base `≈ -0.0875`，shadow `≈ +0.0590`
+     - `2026-04-20`：base `≈ -0.1849`，shadow `≈ 0.0000`
+     - `2026-05-11`：base `≈ -0.0500`，shadow `≈ 0.0000`
+   - 仍然存在明显回吐窗口：
+     - `2026-01-19`：base `≈ +0.0828`，shadow `≈ +0.0038`
+     - `2026-03-23`：base `≈ +0.1396`，shadow `≈ +0.0588`
+     - `2026-04-07`：base `≈ +0.0963`，shadow `≈ 0.0000`
+   - 这说明：
+     - 当前 `v3` 更像是在一部分高风险窗口里，成功把 explorer baseline 的错误进攻降下来了
+     - 但对另一部分顺风窗口，仍然存在“赚钱不够猛、进攻被压缩”的问题
+
+3. **如果直接看 `official_history_vs_shadow_current`，20 周结果仍不能支持 formal promote**
+   - `shadow_5d_avg_return_better_days = 4/20`
+   - `shadow_5d_hit_rate_better_days = 4/20`
+   - `base_5d_avg_return_mean ≈ 0.0502`
+   - `shadow_5d_avg_return_mean ≈ 0.0098`
+   - `base_5d_hit_rate_mean ≈ 0.579`
+   - `shadow_5d_hit_rate_mean ≈ 0.615`
+   - 但这组结果继续混入旧 selector vs 新 selector 的版本差异，所以：
+   - 它只能说明“当前 shadow 还没有在真实历史落地口径上形成压倒性优势”
+   - 不能直接推出“`candidate_generation v3` 本身无效”
+
+4. **后续汇报不能只报 `8/20`，还要报“改善多少 / 压多少”**
+   - 当前 `20` 周主证据里，能拿到完整 `future_5d avg_return + hit_rate` 的有效窗口是 `15` 个
+   - 其中：
+     - `positive_window_count = 8`
+     - `negative_window_count = 7`
+   - 改善窗口平均改善：
+     - `positive_avg_delta_mean ≈ +4.41pp`
+     - `positive_hit_delta_mean ≈ +25.83pp`
+   - 压利润窗口平均压缩：
+     - `negative_avg_delta_mean ≈ -4.25pp`
+     - `negative_hit_delta_mean ≈ -8.74pp`
+   - 人话：
+     - 这 `20` 周主证据不是“多数窗口小赢一点”
+     - 更像：
+       - **赢的时候，往往能赢得比较明显**
+       - **输的时候，也确实会压掉一部分利润**
+     - 所以后续必须固定同时汇报：
+       - 改善窗口平均改善多少
+       - 压利润窗口平均压多少
+     - 只报 `8/20` 或 `6/20`，信息量是不够的
+
+因此，`explorer v3` 的阶段判断要从前面的“近端 5 日正信号”修订成更严格的版本：
+
+- **保留 `cg_fix_fengge1_opportunistic_explorer_structural_repair_v3_preview` 继续做 shadow，不回退到 `v2`。**
+- **但不能把它写成“20 周已稳定胜出”；更准确的说法是：**
+  - **它已经是一个更高置信的 shadow 候选，因为 20 周 same-selector 口径下整体更赚钱、整体 hit 更高；**
+  - **同时它的收益来源主要是“关键窗口减亏”，稳定性仍不够，暂不满足 formal promote。**
+- **后续若继续推进 `explorer` 上游，不应回到“字段有没有进来”的讨论，而应直接拆：**
+  - 哪些市场窗口里 `v3` 的减亏最值钱；
+  - 哪些顺风窗口里 `v3` 压掉了 explorer 本该吃到的利润；
+  - 是否存在一组更小的前段权重修正，能保留减亏优势，同时少丢顺风收益。
+
+#### 2026-05-19 凌晨补：按正式四档 / 市场事实切片，`v3` 当前更像“减亏型生产候选”
+
+为了避免把上面的 `20` 周结果继续停留在“总体均值转正”的粗口径，又补了一轮只读切片，新增产物：
+
+- `runtime_data/tmp/explorer_shadow_structural_repair_v3_regime_slice_20w_20260519.json`
+- `runtime_data/tmp/explorer_shadow_structural_repair_v3_raw_regime_slice_20w_20260519.json`
+
+这轮切片有两个边界先说清楚：
+
+1. `20` 周里只有 `15` 周能拿到完整 `future_5d avg_return + hit_rate`
+   - 剩余 `5` 周不是策略自动失效
+   - 而是样本日期已靠近当前本地行情尾部，或候选未来行情覆盖不足，导致 `eval_count=0` 或 `avg_return=null`
+   - 所以后面的分层统计，必须只看这 `15` 周有效样本
+
+2. 项目正式四档当前更像“正式风控读法”，不是为 selector 归因专门设计
+   - 正式来源：
+     - `market_index_risk_facts -> multi_index_read / position_cap_4_state_read`
+   - 这意味着：
+     - 它非常适合做正式上下文
+     - 但对这轮 explorer 上游归因来说，分辨率偏粗
+
+按正式四档 `strong / normal / short_risk / extreme_risk` 切，`20` 周样本出现的是：
+
+- `normal = 18`
+- `strong = 2`
+- `short_risk = 0`
+- `extreme_risk = 0`
+
+在 `15` 周有效样本里：
+
+1. **正式 `normal` 下，`v3` 仍是正贡献**
+   - `valid_count = 14`
+   - `avg_delta_mean ≈ +0.0060`
+   - `hit_delta_mean ≈ +0.0986`
+   - `shadow_avg_better_days = 8/14`
+   - `shadow_hit_better_days = 5/14`
+
+2. **正式 `strong` 下，当前只有 `1` 个有效样本，证据太少**
+   - `avg_delta_mean ≈ -0.0280`
+   - `hit_delta_mean ≈ +0.0750`
+   - 只能先作为提示：
+     - 在强势顺风盘里，`v3` 可能存在“少亏少炸，但进攻不足”的风险
+   - 还不能把这 `1` 周直接放大成正式结论
+
+这一步说明：
+
+- 正式四档对这轮归因是有帮助的
+- 但它没有把“减亏窗口”和“丢顺风窗口”真正拆开
+
+所以又继续补了一层**同数据、同日期、但只读的 `raw_multi_index_read` 市场事实切片**。这层不是新的正式状态机，只是把正式四档背后的原始市场强弱读法摊开看：
+
+- `raw normal = 17`
+- `raw strong = 2`
+- `raw short_risk = 1`
+
+在有效样本里，关键发现是：
+
+1. **最大的减亏收益，确实出现在 `raw short_risk`**
+   - 典型日：
+     - `2026-03-30`
+   - 市场事实：
+     - `raw_bucket = short_risk`
+     - `ret3 ≈ -0.62%`
+     - `ret10 ≈ -3.21%`
+   - 结果：
+     - base `≈ -8.75%`
+     - shadow `≈ +5.90%`
+     - `avg_delta ≈ +14.65pp`
+   - 人话：
+     - 当前 `v3` 最扎实的价值，首先不是顺风多赚
+     - 而是在短线偏弱窗口里，把 explorer baseline 的错误进攻明显拉住了
+
+2. **`raw strong` 当前更像“收益压缩提醒”，不是 `v3` 的优势区**
+   - 当前唯一有效样本：
+     - `2026-01-12`
+   - 市场事实：
+     - `raw_bucket = strong`
+     - `ret20 ≈ +5.37%`
+     - `ret60 ≈ +5.94%`
+     - `ret20_strong_count = 3`
+     - `ret60_strong_count = 2`
+     - `ma60_positive_count = 3`
+   - 结果：
+     - base `≈ +6.25%`
+     - shadow `≈ +3.45%`
+   - 人话：
+     - 当市场已经进入比较明确的强势顺风结构时，当前 `v3` 可能偏保守，容易少吃利润
+
+3. **`raw normal` 不是单边结论，而是“混合盘里有减亏，也有丢顺风”**
+   - `valid_count = 13`
+   - `avg_delta_mean ≈ -0.0048`
+   - `hit_delta_mean ≈ +0.0292`
+   - 说明：
+     - 在普通盘里，`v3` 不是稳定全面占优
+     - 但也不是简单无效
+     - 它更像把一部分大亏窗口拉回，同时会压掉一部分原本能吃到的顺风利润
+
+4. **因此，这次 `v3` 的真实业务定位已经可以写得更准确：**
+   - **它不是“全面更强的 explorer 新版本”**
+   - **它更像“减亏型、回撤修复型、具备转生产潜力的上游改进”**
+   - 如果后续转正式：
+     - 正确的宣传口径应该是：
+       - **先争取少犯大错、少吃大亏**
+     - 而不是：
+       - **它已经证明能在所有顺风盘里赚得更多**
+
+基于这轮切片，当前执行结论先保留一半：
+
+- **不要回退 `v3 structural_repair preview`，因为它确实证明了结构修复方向值得继续研究。**
+- **但它还不能被写成“已经进入生产候选观察位、只差最后一段 promote 证据”。**
+- 当前更准确的口径应是：
+  - **继续保留 shadow / 研究价值**
+  - **继续沿 rootcause 与前段权重微调收敛**
+  - **暂不按近期可 promote 候选对待**
+
+#### 2026-05-19 凌晨二补：把窗口扩到 `2024-2025` 后，`v3` 没有跨年直接塌掉，但远端证据仍是 stress probe
+
+用户提出的担心是对的：
+
+- 只看 `2026` 近端窗口，仍可能被质疑“是不是慢牛后段或近端局部结构才成立”；
+- 所以又继续把窗口往前扩，补了一轮跨年的 stress probe。
+
+先把边界写清楚：
+
+1. 这轮 **不是** 严格历史 stock_pool 重建
+   - 当前项目没有一套可直接复用的 `2024-2025` 按日 stock_pool 历史快照
+   - 所以这轮只能按：
+     - **current rules stress probe**
+   - 更准确地说，是：
+     - 用当前 `base v1` 与当前 `v3 preview`
+     - 投到 `2024-2025` 的历史窗口里
+     - 看这套前段偏好是否会跨年直接失真或塌掉
+
+2. 因此，这轮证据定位必须低于 `2026` 近端 same-selector compare
+   - `2026` 近端：
+     - 仍然是当前更高置信主证据
+   - `2024-2025` crossyear：
+     - 只能作为：
+       - **跨年压力测试 / stress probe**
+     - 不能包装成：
+       - 正式 promote 证据
+
+这轮先从 `2024-2025` 里按市场事实挑了 `12` 个分散窗口，覆盖：
+
+- `short_risk`
+- `weak_normal`
+- `strong_normal`
+- `strong`
+
+新增产物：
+
+- `runtime_data/tmp/explorer_v3_expand_date_pool_202405_202512_20260519.json`
+- `runtime_data/tmp/explorer_shadow_structural_repair_v3_crossyear_stress_probe_12d_20260519.json`
+- `runtime_data/tmp/explorer_shadow_structural_repair_v3_20w_gain_vs_compression_20260519.json`
+
+这 `12` 个窗口的总体结果是：
+
+1. **crossyear stress probe 下，`v3` 没有跨年直接塌掉**
+   - `shadow_5d_avg_return_better_days = 7/12`
+   - `shadow_5d_hit_rate_better_days = 7/12`
+   - `base_5d_avg_return_mean ≈ 0.0204`
+   - `shadow_5d_avg_return_mean ≈ 0.0196`
+   - `base_5d_hit_rate_mean ≈ 0.5376`
+   - `shadow_5d_hit_rate_mean ≈ 0.5480`
+   - 人话：
+     - 把窗口扩到 `2024-2025`
+     - 当前 `v3` 不是那种“一跨年就彻底失真”的候选
+     - 但它也没有表现成“远端全面稳定占优”
+
+2. **远端窗口里，`v3` 更像“hit 略强、收益均值接近持平”的候选**
+   - 平均收益：
+     - shadow 比 base 仅低约 `0.08pp`
+   - 平均 hit：
+     - shadow 比 base 高约 `1.04pp`
+   - 说明：
+     - 如果只拿这 `12` 个远端窗口看
+     - 结论更像：
+       - **没有塌**
+       - 但也没有给出足够强的“跨年全面胜出”证据
+
+3. **`strong` 桶在这轮远端 probe 里反而不差，和 `2026` 近端观察并不完全一致**
+   - `raw strong`：
+     - `count = 3`
+     - `shadow_avg_better_days = 3/3`
+     - `base_5d_avg_return_mean ≈ -0.0015`
+     - `shadow_5d_avg_return_mean ≈ +0.0283`
+   - 这说明：
+     - 前面 `2026` 近端看到的“顺风压利润”现象
+     - 当前更像：
+       - **近端局部风险**
+     - 还不能被放大成：
+       - “所有强势顺风盘里都一定压利润”
+
+4. **`short_risk` 桶在远端这轮 probe 里并没有稳定复制出强减亏**
+   - `raw short_risk`：
+     - `count = 3`
+     - `shadow_avg_better_days = 1/3`
+     - `base_5d_avg_return_mean ≈ +0.0035`
+     - `shadow_5d_avg_return_mean ≈ -0.0010`
+   - 说明：
+     - `2026-03-30` 那类非常漂亮的减亏窗口
+     - 在远端 stress probe 里并没有稳定复现成“弱盘必胜”
+   - 当前更稳妥的说法是：
+     - **`v3` 有减亏能力，但减亏强度与复现度仍依赖具体窗口，不是所有弱盘都无脑占优**
+
+5. **`normal` 桶依旧最混合**
+   - `raw normal`：
+     - `count = 6`
+     - `shadow_avg_better_days = 3/6`
+     - `shadow_hit_better_days = 4/6`
+     - `base_5d_avg_return_mean ≈ 0.0397`
+     - `shadow_5d_avg_return_mean ≈ 0.0255`
+   - 说明：
+     - 普通盘里，它依旧不是“全面增强版”
+     - 更像：
+       - 一部分窗口改善节奏/容错
+       - 一部分窗口压掉原本能吃到的利润
+
+因此，这轮跨年扩窗之后，`explorer v3` 的结论应再收紧一层：
+
+- **好消息：**
+  - `v3` 不是那种只在 `2026` 近端偶然成立、拉回 `2024-2025` 就直接报废的候选；
+  - 这使它更配得上“不可丢失的生产候选改进”。
+
+- **坏消息：**
+  - 远端窗口并没有把它抬升成“已经足够稳定可以直接 formal promote”的级别；
+  - 尤其弱盘减亏这件事，当前还不能写成“跨年稳定规律”。
+
+- **最准确的阶段判断应是：**
+  - `2026` 近端 same-selector compare：
+    - 仍然是主证据
+  - `2024-2025` crossyear stress probe：
+    - 只作为“不塌 + 不应丢掉”的补充证据
+  - 当前仍建议：
+    - **保留 `v3` 继续 shadow / 生产候选观察**
+    - **但 promote 前，还需要更高置信、同口径、跨窗口的最后一段补证据**
+
+#### 2026-05-19 三补：后续汇报必须同时给出“改善窗口改善多少 / 压利润窗口压多少”
+
+为了避免后续只汇报“赢了几天”这种低信息量摘要，又补了一轮 `2026` 额外窗口的 current-rules probe，并把“改善幅度 / 压缩幅度”拆出来。
+
+这轮边界仍然是：
+
+- **current rules probe**
+- **不是严格历史 stock_pool 重建**
+- 但它仍然能回答一个很实用的问题：
+  - 如果继续沿 `v3` 走下去
+  - 它更像是在“用多大的利润压缩，去换多大的错误减亏”
+
+新增产物：
+
+- `runtime_data/tmp/explorer_shadow_structural_repair_v3_2026_extra_probe_12d_20260519.json`
+
+样本覆盖：
+
+- `short_risk`：`2026-03-05 / 03-24 / 03-25`
+- `weak_normal`：`2026-02-03 / 02-04 / 03-03 / 03-04`
+- `strong_normal`：`2026-01-20 / 01-22 / 02-26`
+- `strong`：`2026-01-08 / 01-13`
+
+这 `12` 个 `2026` 额外窗口的结果是：
+
+1. **总体不是压倒性占优，但也不是“亏损换减亏”**
+   - `shadow_5d_avg_return_better_days = 5/12`
+   - `shadow_5d_hit_rate_better_days = 4/12`
+   - `base_5d_avg_return_mean ≈ 0.0291`
+   - `shadow_5d_avg_return_mean ≈ 0.0256`
+   - `base_5d_hit_rate_mean ≈ 0.5779`
+   - `shadow_5d_hit_rate_mean ≈ 0.5708`
+   - 人话：
+     - 这组窗口里，`v3` 没有全面赢
+     - 但也不是那种“为了减亏，把收益整体砍废”的候选
+
+2. **后续汇报必须同时给出“改善窗口平均改善多少 / 压利润窗口平均压多少”**
+   - 正改善窗口：
+     - `positive_window_count = 5`
+     - `positive_avg_delta_mean ≈ +1.16pp`
+     - `positive_hit_delta_mean ≈ +8.32pp`
+   - 负改善窗口：
+     - `negative_window_count = 7`
+     - `negative_avg_delta_mean ≈ -1.42pp`
+     - `negative_hit_delta_mean ≈ -7.14pp`
+   - 这说明：
+     - 当前 `v3` 在这组额外窗口里
+     - “赢的时候赢得不小”
+     - “输的时候压利润也不算很轻”
+   - 所以后续不能只说：
+     - `5/12` 或 `7/12`
+   - 必须同时说：
+     - **正窗口平均多赚多少**
+     - **负窗口平均少赚多少**
+
+3. **`short_risk` 当前最值得盯的是：有改善，但波动大**
+   - `count = 3`
+   - `shadow_avg_better_days = 2/3`
+   - `base_5d_avg_return_mean ≈ 0.0227`
+   - `shadow_5d_avg_return_mean ≈ 0.0180`
+   - `positive_avg_delta_mean ≈ +1.07pp`
+   - `negative_avg_delta_mean ≈ -3.55pp`
+   - 说明：
+     - 它不是“弱盘无脑必胜”
+     - 但也确实存在能改善弱盘窗口的能力
+     - 只是当前离“稳定弱盘减亏器”还有距离
+
+4. **`normal` 当前更像“小幅混合改善”**
+   - `count = 7`
+   - `shadow_avg_better_days = 3/7`
+   - `base_5d_avg_return_mean ≈ 0.0254`
+   - `shadow_5d_avg_return_mean ≈ 0.0245`
+   - `positive_avg_delta_mean ≈ +1.21pp`
+   - `negative_avg_delta_mean ≈ -1.07pp`
+   - 说明：
+     - 普通盘里，它不是稳定增强
+     - 但收益压缩和改善幅度大体是一个量级
+     - 这类窗口更像后续可微调的重点区
+
+5. **`strong` 当前不支持“顺风盘一定被严重压利润”的绝对说法**
+   - `count = 2`
+   - `shadow_avg_better_days = 0/2`
+   - `base_5d_avg_return_mean ≈ 0.0516`
+   - `shadow_5d_avg_return_mean ≈ 0.0410`
+   - `negative_avg_delta_mean ≈ -1.07pp`
+   - 说明：
+     - 它确实压了利润
+     - 但当前这组窗口里，压缩量级并不算特别夸张
+     - 所以后续更准确的说法应该是：
+       - **顺风盘存在利润压缩风险**
+       - 而不是：
+       - **顺风盘一定被大幅压坏**
+
+因此，后续关于 `explorer v3` 的汇报格式必须固定成两层：
+
+1. **覆盖层**
+   - 赢了多少窗口
+   - 输了多少窗口
+   - 分 `raw_bucket` 的窗口分布
+
+2. **幅度层**
+   - 改善窗口平均改善多少
+   - 压利润窗口平均压多少
+   - 这样才能判断：
+     - 当前是“小压利润换大减亏”
+     - 还是“压利润太多，不值得”
+
+#### 2026-05-19 四补：继续扩 `2026` 新窗口后，当前更像“方向对，但版本还不够稳”
+
+为了避免上一轮 `2026 extra probe` 只覆盖了 `12` 个窗口、且仍可能偏向某一段局部结构，又继续补了一轮不与前序窗口重叠的 `2026 balanced probe`。
+
+这轮边界仍然是：
+
+- **current rules probe**
+- **不是严格历史 stock_pool 重建**
+- **目标是继续回答：当前版本到底是“小压利润换减亏”，还是已经“压利润太多，不值得近期转正式”**
+
+新增产物：
+
+- `runtime_data/tmp/explorer_shadow_structural_repair_v3_2026_balanced_probe_12d_20260519.json`
+
+先把这轮样本边界写清楚：
+
+1. 这轮并没有真的拿到满 `12` 个有效新窗口
+   - 排除已用日期后，`2026-01-01 ~ 2026-05-11` 剩余可用池里：
+     - `raw short_risk` 只剩 `1` 个
+     - `raw strong` 只剩 `3` 个
+     - `raw normal` 虽然还多，但为了保持分散与不重叠，最终只形成 `7` 个有效窗口
+   - 有一个 `2026-05-07` 因 forward `5d` 不足被自动剔除
+
+2. 因此这轮更准确的名字应理解为：
+   - **`2026 balanced probe`**
+   - 而不是“新增 `12` 个完整有效窗口”
+
+这轮新增 `7` 个有效窗口的结果是：
+
+1. **新增窗口整体明显偏负，不再支持“当前版本接近可 promote”**
+   - `shadow_5d_avg_return_better_days = 0/7`
+   - `shadow_5d_hit_rate_better_days = 1/7`
+   - `base_5d_avg_return_mean ≈ 0.0417`
+   - `shadow_5d_avg_return_mean ≈ 0.0242`
+   - `base_5d_hit_rate_mean ≈ 0.5909`
+   - `shadow_5d_hit_rate_mean ≈ 0.5321`
+   - 人话：
+     - 这轮不是“小幅正负混合”
+     - 而是新增窗口整体都更偏向 base 更赚钱
+
+2. **幅度层也偏负，不是“小压利润换大减亏”**
+   - `positive_window_count = 0`
+   - `negative_window_count = 7`
+   - `negative_avg_delta_mean ≈ -1.75pp`
+   - `negative_hit_delta_mean ≈ -5.88pp`
+   - 说明：
+     - 这轮窗口里，`v3` 不是靠少亏换回明显 hit 提升
+     - 更像是直接把利润和 hit 一起压掉了一截
+
+3. **`normal` 桶是这轮最需要警惕的区域**
+   - `count = 3`
+   - `base_5d_avg_return_mean ≈ 0.0581`
+   - `shadow_5d_avg_return_mean ≈ 0.0283`
+   - `negative_avg_delta_mean ≈ -2.99pp`
+   - `negative_hit_delta_mean ≈ -8.33pp`
+   - 特别是：
+     - `2026-04-08`
+     - `avg_delta ≈ -5.93pp`
+     - `hit_delta = -25pp`
+   - 这说明：
+     - 当前 `v3` 在部分普通盘窗口里，不只是“压一点顺风利润”
+     - 而是可能把原本已经能赚的窗口压得比较明显
+
+4. **`strong` 桶这轮也没有重新证明自己**
+   - `count = 3`
+   - `shadow_avg_better_days = 0/3`
+   - `base_5d_avg_return_mean ≈ 0.0257`
+   - `shadow_5d_avg_return_mean ≈ 0.0160`
+   - `negative_avg_delta_mean ≈ -0.97pp`
+   - 说明：
+     - 虽然压缩量级不算灾难性
+     - 但它也没有像远端 `crossyear` 那样再次给出“strong 其实不差”的补强信号
+
+5. **这轮唯一稍微没那么差的是 `short_risk`，但也只是“小幅少亏”，不是减亏器**
+   - `count = 1`
+   - `base_5d_avg_return_mean ≈ 0.0404`
+   - `shadow_5d_avg_return_mean ≈ 0.0367`
+   - `negative_avg_delta_mean ≈ -0.37pp`
+   - `negative_hit_delta_mean ≈ -1.14pp`
+   - 说明：
+     - 它确实没有在这类窗口里大幅塌掉
+     - 但也没有重新给出“弱盘里值得用压利润换减亏”的强证据
+
+把这轮与上一轮 `2026 extra probe` 合并后，当前 `2026` 近端口径应更新为：
+
+1. **两轮 `2026` 合并后，`v3` 已明显偏负**
+   - `count = 19`
+   - `shadow_5d_avg_return_better_days = 5/19`
+   - `shadow_5d_hit_rate_better_days = 5/19`
+   - `base_5d_avg_return_mean ≈ 0.0338`
+   - `shadow_5d_avg_return_mean ≈ 0.0251`
+   - `base_5d_hit_rate_mean ≈ 0.5827`
+   - `shadow_5d_hit_rate_mean ≈ 0.5566`
+
+2. **改善窗口与压利润窗口的量级对比，已经不支持“总体值得近期 promote”**
+   - 正改善窗口：
+     - `positive_window_count = 5`
+     - `positive_avg_delta_mean ≈ +1.16pp`
+   - 负改善窗口：
+     - `negative_window_count = 14`
+     - `negative_avg_delta_mean ≈ -1.59pp`
+   - 人话：
+     - 不只是负窗口更多
+     - 而且负窗口平均压掉的利润，还比正窗口平均多赚的利润更大
+
+3. **因此当前最准确的阶段判断必须收紧成：**
+   - **这条方向不该丢**
+   - **这个 `v3` 版本当前也不建议回退**
+   - **但它已经不再是“只差最后一段证据就可小步 promote”的候选**
+   - **后续应回到 rootcause / policy_weights 微调，而不是直接继续堆 promote 证据**
+
+#### 2026-05-19 五补：rootcause 与 oracle 规律对齐后，下一步应从“全局裸调权重”切到“上下文门控”
+
+为了避免后续继续靠拍脑袋调权重，又补了一轮只读 rootcause 对齐分析：
+
+- `runtime_data/tmp/explorer_v3_rootcause_feature_alignment_20260519.json`
+
+这轮不是再看“赢了几天”，而是把三类证据压到一起看：
+
+1. `14.* / 15.*` 里 `explorer` 的 oracle 最强票规律
+   - 真正赚钱的，不是乱试错
+   - 而是“修复后能延续一段”的票
+2. `2025-01-02 ~ 2026-05-15` 的候选池代理统计
+   - `hit` 相比 `candidate_miss`
+   - 更高的：
+     - `amount_ratio_10v10`
+     - `volume_ratio_10v10`
+     - `energy_confirm_uptrend`
+   - 更低的：
+     - `energy_stall_risk`
+   - `quiet_pullback_quality` 仍不适合裸正向加分
+3. `2026` 已验证窗口里，`base top20` vs `shadow top20` 的历史特征对照
+
+这轮高置信结论不是“某个字段完全没用”，而是：
+
+1. **`v3` 在负窗口里并不是简单选错方向**
+   - 负窗口里，`shadow top20` 相比 `base top20`
+   - 仍然普遍具备：
+     - 更高的 `return_20d`
+     - 更高的 `amount_ratio_10v10 / volume_ratio_10v10`
+     - 更高的 `energy_confirm_uptrend`
+     - 更低的 `energy_stall_risk`
+     - 略好的结构分
+   - 说明：
+     - 当前失败不是因为它把 explorer 拉回了“更弱、更差、更假修复”的票
+     - 而是因为它在**本来已经很右侧、很强势的区间里，还继续加 repair bias**
+
+2. **正负窗口的真正分界，更像“当前是不是已经处在右侧顺风区”**
+   - 正窗口均值更像：
+     - `return_20d ≈ -3.9%`
+     - `energy_confirm_uptrend ≈ 0.068`
+     - `amount_ratio_10v10 ≈ 0.97`
+   - 负窗口均值更像：
+     - `return_20d ≈ +5.4%`
+     - `energy_confirm_uptrend ≈ 0.179`
+     - `amount_ratio_10v10 ≈ 1.25`
+   - 人话：
+     - `v3` 真正有效的，不是“所有时候都更像修复”
+     - 而是当底层票还处在**弱修复 / 待确认**区时，它有机会帮忙
+     - 一旦票本身已经明显右侧转强，再继续加这套偏置，反而容易压利润
+
+3. **这条分界已经足够强，能直接变成下一步设计约束**
+   - 按 `2026` 已验证窗口看：
+     - 当 `base top20` 已经同时满足：
+       - `return_20d >= 3%`
+       - `energy_confirm_uptrend >= 0.10`
+     - 命中的窗口是 `9`
+     - 结果是：
+       - **`0/9` 为正**
+       - **`9/9` 为负**
+   - 反过来，当：
+     - `return_20d <= 2%`
+     - `energy_confirm_uptrend <= 0.10`
+     - 命中的窗口是 `5`
+     - 结果是：
+       - **`4/5` 为正**
+   - 这已经不是“感觉像”
+   - 而是当前最值得先信的一条只读设计边界
+
+因此，后续 `explorer` 上游不应再默认做下面这种事：
+
+- 全局提高 `structure_pullback_quality`
+- 全局提高 `trend_persistence_10d`
+- 全局提高 `energy_confirm_uptrend`
+- 再全局压低 `energy_stall_risk`
+
+因为这样做，最容易在已经很强的右侧顺风区继续重排前排，最后把本来就能赚的钱压掉。
+
+后续应改成这组更高性价比的设计约束：
+
+1. **右侧顺风区：减弱或关闭 repair bias**
+   - 当候选已明显满足：
+     - `return_20d` 偏强
+     - `energy_confirm_uptrend` 偏高
+   - explorer 前段应更接近 baseline
+   - 不再继续额外强化 repair/structure 偏置
+
+2. **弱修复区：才允许放大 repair bias**
+   - 更像：
+     - `return_20d` 仍弱或刚转正
+     - `energy_confirm_uptrend` 仍低到中等
+     - 但 `energy_stall_risk` 不高
+     - 结构分不差
+   - 这时才值得让：
+     - `structure_pullback_quality`
+     - `trend_persistence_10d`
+     - 相关 repair 代理
+     真正前置
+
+3. **`quiet_pullback_quality` 继续只做条件型辅助，不做裸主驱动**
+   - 当前数据仍不支持把它当独立主加分项
+   - 更适合：
+     - 已有量能确认 / 修复确认后
+     - 再小权重补充
+
+4. **下一版 compare 前，优先先做“门控设计”而不是“再加大权重”**
+   - 换句话说：
+     - 当前最值得验证的不是：
+       - `v3+更大 structure 权重`
+     - 而是：
+       - **有条件地只在弱修复区启用 repair bias**
+
+#### 2026-05-19 六补：第一轮 `v4 gate preview` 只证明了方向，没有证明版本已经够好
+
+为了把“上下文门控”从只读结论推进到最小可执行验证，本轮又做了一次只读 current-rules probe：
+
+- `runtime_data/candidate_generation_registry__global.json`
+  - challenger 已挂为：
+    - `cg_fix_fengge1_opportunistic_explorer_structural_repair_v4_gate_preview`
+  - 第一轮门控只做最小 zero-gate：
+    - 当 `return_20d >= 3%`
+    - 且 `energy_confirm_uptrend >= 0.10`
+    - 将 `structure_pullback_quality / trend_persistence_10d` 权重置零
+- 产物：
+  - `runtime_data/tmp/explorer_shadow_structural_repair_v4_gate_minimal_probe_7d_20260519.json`
+
+这轮边界必须先写清楚：
+
+1. 仍然是：
+   - **same-selector base replay vs current shadow**
+   - **不是严格历史 stock_pool 重建**
+   - 目标只是验证：
+     - `右侧顺风区关闭部分 repair bias`
+     - 是否能比 `v3` 少压利润
+
+2. 样本固定为 `7` 个高敏感窗口：
+   - `2026-01-06`
+   - `2026-01-08`
+   - `2026-01-13`
+   - `2026-01-14`
+   - `2026-01-15`
+   - `2026-01-16`
+   - `2026-04-08`
+
+这轮结果是：
+
+1. **第一轮门控还不足以把高敏感窗口拉回可接受**
+   - `shadow_5d_avg_return_better_days = 0/7`
+   - `shadow_5d_hit_rate_better_days = 0/7`
+   - `base_5d_avg_return_mean ≈ 0.0398`
+   - `shadow_5d_avg_return_mean ≈ 0.0241`
+   - `negative_avg_delta_mean ≈ -1.57pp`
+   - 说明：
+     - 只 gate 掉 `structure_pullback_quality / trend_persistence_10d`
+     - 还不足以解决当前 `v3` 在右侧顺风区的利润压缩
+
+2. **但方向并非无效，和 `v3` 相比已有“小幅少压利润”迹象**
+   - 可直接与 `v3` 对照的 `5` 个重叠窗口里：
+     - `avg_delta_improved_vs_v3_days = 2/5`
+     - `avg_delta_improvement_vs_v3_mean ≈ +0.19pp`
+   - 其中最明显的是：
+     - `2026-04-08`
+       - `v3 avg_delta ≈ -5.93pp`
+       - `v4 avg_delta ≈ -4.91pp`
+       - 改善约 `+1.01pp`
+     - `2026-01-14`
+       - `v3 avg_delta ≈ -0.95pp`
+       - `v4 avg_delta ≈ -0.82pp`
+       - 改善约 `+0.13pp`
+   - 说明：
+     - rootcause 指向的“右侧顺风区应关闭 repair bias”
+     - 不是错方向
+     - 只是当前 gate 范围偏窄、力度偏弱
+
+3. **因此这轮最准确的阶段判断是：**
+   - **可以保留 `v4 gate preview` 继续 shadow**
+   - **但不能把它误判成已经接近可 promote 的版本**
+   - **下一步应继续扩大右侧顺风区的 repair bias 关闭范围，或改成“只在弱修复区正向激活 repair bias”**
+   - **不建议回到全局裸调结构/energy 权重**
+
+#### 2026-05-19 七补：先别急着扩窗重跑，`v5=0 变化` 的直接原因已经查清
+
+为了避免继续做“窗口更多但信息增量极低”的 compare，本轮又补了一次更细的只读下钻：
+
+- 产物：
+  - `runtime_data/tmp/explorer_v4_v5_gate_hit_diagnosis_7d_docker_20260519.json`
+- 边界：
+  - 仍然是 `same-selector / same current-rules stock_pool boundary`
+  - 但这次改成：
+    - **`Docker/app` 正式 selector 口径**
+  - 目标不是重做收益结论
+  - 而是回答：
+    - 为什么 `v5` 对 `v4` 完全零变化
+
+这轮应先固定两个口径：
+
+1. **`7` 个窗口不是总证据规模**
+   - 它们只是：
+     - `2026` 近端里专门挑出来的**高敏感过滤窗口**
+   - 用途是：
+     - 快速判断一个新 gate / 新偏置是否连最敏感样本都拉不动
+   - 当前近端只读证据主盘面并不是 `7` 个窗口，而是：
+     - **先前已做过的 `19` 个窗口网格/特征对齐分析**
+   - 因此：
+     - `7` 个窗口不足以做最终 promote 结论
+     - 但足以先筛掉明显无效方向
+
+2. **`v5` 不是“根本没改到前排候选”，而是“只改了 candidate_generation 前排排序，但没有改到最终会被 selector 消费的候选集合”**
+   - 这次逐票下钻后，直接看到：
+     - `days_with_v4_v5_same_candidate_top20 = 0/7`
+     - `days_with_any_candidate_rank_change = 7/7`
+     - `days_with_v5_extra_gate_hit = 7/7`
+     - `days_with_v5_extra_gate_hit_in_top20 = 7/7`
+     - 但同时：
+       - `days_with_v4_v5_same_selected_top20 = 7/7`
+   - 人话：
+     - `v5` 放宽阈值、扩大 zero-gate 字段后，
+     - **candidate_generation 前排已经被改动**
+     - 但这些变化只发生在：
+       - 同一批 `98` 只候选的内部重排
+     - 当前 `v4 / v5` 在这 `7` 个窗口里满足：
+       - `candidate_symbols_by_trader['explorer']` 都是 `98` 只
+       - **两者候选集合完全相同（`set_same = True`, overlap=`98/98`）**
+     - 而 scheduler / selector 当前真实消费方式是：
+       - 先把 `candidate_generation` 产出的股票列表当作 `universe`
+       - 再由 selector 自己重排
+       - **不会消费 candidate_generation 自己的排序分数**
+     - 所以：
+       - 只要 `v4 -> v5` 还停留在“同一批票内部排序变化”
+       - 最终 `selected_top20` 就天然可能完全不变
+   - 更关键的是，这不是偶然：
+     - 当前这批窗口下，`explorer` 经阈值过滤后实际只剩：
+       - `98` 只候选
+     - 而 compare 口径里的：
+       - `max_candidates_by_trader['explorer'] = 200`
+     - `candidate_generation_service` 的真实行为是：
+       - 先做阈值过滤
+       - 再排序
+       - 最后只在 `head(limit)` 时才让排序影响集合
+     - 这意味着：
+       - **只要过滤后候选数一直小于 `200`**
+       - 那么任何只改排序、不改阈值/不改硬过滤的 preview
+       - 都只会改变 `98` 只股票的内部顺序
+       - **不会改变真正传给 selector 的候选集合**
+   - 因此当前更准确的结构性结论是：
+     - **`v4 / v5 gate preview` 在现有 compare 口径下，属于“结构上天然难以传导”的方案**
+   - 这就解释了为什么上一轮收益 compare 会出现：
+     - `vs_v4.mean = 0.0`
+     - `vs_v4.days = 0`
+
+因此，当前最省时间的推进顺序应再收紧成：
+
+1. **先不要直接把 `v5` 扩到更多窗口重跑**
+   - 因为当前更高优先级的问题已经不是：
+     - gate 阈值还不够好
+   - 而是：
+     - **这类改法根本没有改变 selector 实际消费的候选集合**
+
+2. **下一步先做更高信息密度的只读设计判断**
+   - 更像：
+     - 若要让 `candidate_generation` 改动真正传导到最终结果，
+       - 是不是必须先让它**改变候选集合本身**
+     - 也就是：
+       - 让高质量右侧顺风票被直接踢出 explorer 候选集
+       - 或让弱修复区票真正顶替进去
+     - 而不是继续停留在：
+       - 同一批票的内部 rank 调整
+     - 或者先从 compare 契约上确认：
+       - `explorer` 是否应降低 `max_candidates_by_trader`
+       - 让 candidate_generation 排序真的有资格影响传给 selector 的集合
+   - 这一步若不先确认，
+     - 继续调 zero-gate / repair 权重，大概率仍是低效工作
+
+3. **只有当新设计先在高敏感窗口里真正改动了候选前排，再扩到 `19` 窗口**
+   - 否则扩大窗口数量，
+   - 只会更慢地重复“最终选股不变”这个结论
+
+#### 2026-05-19 八补：`topk` 传导试验证明，当前 `98/200` 口径下继续调排序性价比很低
+
+为了避免后续继续在“结构上天然不传导”的口径下浪费 compare，本轮又补了一个更轻的只读传导试验：
+
+- 产物：
+  - `runtime_data/tmp/explorer_v4_v5_topk_transmission_probe_2d_docker_20260519.json`
+- 边界：
+  - `Docker/app`
+  - 代表窗口只取：
+    - `2026-01-06`
+    - `2026-04-08`
+  - 不重算收益，只回答：
+    - **candidate_generation 排序差异，在什么候选上限下才会真实传到最终 selected top20**
+
+这轮直接得出 3 个高价值结论：
+
+1. **当前 `98` 全量候选口径下，`v4 / v5` 最终选股完全一样**
+   - `same_selected_days_by_topk['98'] = 2/2`
+   - `mean_selected_overlap_by_topk['98'] = 20.0`
+   - 人话：
+     - 只要把全部 `98` 只候选都交给 selector，
+     - candidate_generation 的内部排序差异会被 selector 自己的重排完全吃掉
+   - 这里必须加一句边界：
+     - **这条结论只适用于 `v4 / v5` 这种“候选集合相同、只改内部排序”的 compare**
+     - **它不等于“任何 `topk=98` 方案最终都不会变”**
+
+2. **一旦把候选上限压到 `80` 及以下，排序差异就开始稳定传导**
+   - `same_selected_days_by_topk['80'] = 0/2`
+   - `same_selected_days_by_topk['60'] = 0/2`
+   - `same_selected_days_by_topk['40'] = 0/2`
+   - `same_selected_days_by_topk['20'] = 0/2`
+   - 说明：
+     - 不是 gate 完全没价值
+     - 而是**当前 compare 契约把 explorer 候选池放得太宽**
+     - 宽到 candidate_generation 的排序信息无法进入最终裁决
+
+3. **因此下一步最值得优先验证的，不再是“继续调同类 gate 权重”，而是“让 candidate_generation 真正控制进入 selector 的集合”**
+   - 候选方向只剩两类真正高性价比：
+     - **方向 A：收窄 explorer 候选上限**
+       - 例如先在只读 compare 里试：
+         - `top_k 80`
+         - 或更激进的 `60`
+       - 让 candidate_generation 的排序差异具备传导资格
+     - **方向 B：改阈值/硬过滤，让候选集合本身发生变化**
+       - 把高质量右侧顺风票直接排除出 explorer 候选集
+       - 或把弱修复票真正替换进来
+   - 相比之下：
+     - **继续在 `98/200` 口径下微调 `v4/v5` 这类排序型 gate，当前性价比很低**
+
+当前更推荐的下一步已经可以收口成一句话：
+
+- **先做“传导型方案”验证，再做更多窗口；不要继续在当前 `98/200` 口径下调 explorer 的排序型 gate。**
+
+#### 2026-05-19 九补：`base / v5` 的 `98/80/60/50` 业务对比，`7` 窗口先验偏向 `60`，但 `19` 窗口复核后应改成 `50/60` 双候选，当前 `50` 略优先
+
+为了避免把上面的 `v4 / v5 transmission probe` 误读成“`topk=98` 一定完全无效”，本轮又单独补了一份 **业务价值 compare**：
+
+- 产物：
+  - `runtime_data/tmp/explorer_topk_4way_value_probe_7d_docker_20260519.json`
+- 边界：
+  - `Docker/app`
+  - `same selector`
+  - 对比对象不是 `v4 / v5`
+  - 而是：
+    - **`base / v5`**
+  - 因此这里回答的问题也不同：
+    - **当 challenger 本身已经会改变候选集合时，`98 / 80 / 60 / 50` 哪个挡位业务上更值得继续做**
+
+先把和 `八补` 的关系说清楚：
+
+1. `八补` 说明的是：
+   - **如果两个版本候选集合完全一样，只改内部排序，那么 `98` 这种宽池口径很难传导**
+2. 这份 `4way value probe` 说明的是：
+   - **如果 challenger 已经让 `base / v5` 的候选集合本身不同，那么即使 `topk=98`，最终 selected top20 也会变化**
+3. 两份结果并不冲突
+   - 它们回答的是两个不同问题
+
+这轮 `7` 个高敏感窗口先给出一版阶段性判断：
+
+1. **`60` 在 `7` 窗口先验里最强**
+   - `selected_changed_days = 7/7`
+   - `avg_better_days = 6/7`
+   - `hit_better_days = 5/7`
+   - `avg_delta_mean ≈ +1.00pp`
+   - `hit_delta_mean ≈ +10.00pp`
+   - `positive_avg_delta_mean ≈ +1.35pp`
+   - `negative_avg_delta_mean ≈ -1.07pp`
+   - 人话：
+     - 这不是“偶尔蒙对几天”
+     - 而是在这批高敏感窗口里，
+       - `60` 已经同时表现出：
+         - 更高的平均收益
+         - 更高的命中率
+         - 且占优天数明显更多
+
+2. **`50` 在 `7` 窗口里也成立，但当时优先级低于 `60`**
+   - `selected_changed_days = 7/7`
+   - `avg_better_days = 4/7`
+   - `hit_better_days = 4/7`
+   - `avg_delta_mean ≈ +0.37pp`
+   - `hit_delta_mean ≈ +5.71pp`
+   - `positive_avg_delta_mean ≈ +1.27pp`
+   - `negative_avg_delta_mean ≈ -0.84pp`
+   - 说明：
+     - `50` 不是坏方向
+     - 但当前优势明显弱于 `60`
+     - 更像保守备选，而不是第一扩窗对象
+
+3. **`80` 与 `98` 在 `7` 窗口里就已经不值得做主线扩窗**
+   - `80`：
+     - `avg_better_days = 2/7`
+     - `hit_better_days = 5/7`
+     - `avg_delta_mean ≈ -0.31pp`
+   - `98`：
+     - `avg_better_days = 3/7`
+     - `hit_better_days = 2/7`
+     - `avg_delta_mean ≈ -0.50pp`
+   - 人话：
+     - `80` 看起来能提一点 hit，
+       - 但它平均收益还是负的
+     - `98` 则更接近：
+       - 候选池还是太宽，
+       - challenger 虽然已经能改集合，
+       - 但业务结果仍不够划算
+
+4. **因此当时的阶段动作是：只扩 `60/50`，先不扩 `80/98`**
+
+随后又按这版先验，补做了真正该看的复核：
+
+- 产物：
+  - `runtime_data/tmp/explorer_topk_2way_value_probe_19d_docker_20260519.json`
+- 边界：
+  - `Docker/app`
+  - `same selector`
+  - `base = cg_fix_fengge1_v1`
+  - `v5 = cg_fix_fengge1_opportunistic_explorer_structural_repair_v5_gate_preview`
+  - 只看 `explorer`
+  - 只扩 `topk=60 / 50`
+  - 样本来自：
+    - `explorer_shadow_structural_repair_v3_2026_extra_probe_12d_20260519.json`
+    - `explorer_shadow_structural_repair_v3_2026_balanced_probe_12d_20260519.json`
+  - 取两份产物的有效日期并集，剔除无效窗口 `2026-05-07` 后，共 `19` 个 `2026` 窗口
+
+这轮 `19` 窗口复核，把结论进一步收紧成下面 5 点：
+
+1. **`50` 与 `60` 都已经不是偶然正样本，而是都能在更大样本里稳定跑出正增益**
+   - `60`：
+     - `selected_changed_days = 19/19`
+     - `avg_better_days = 14/19`
+     - `hit_better_days = 10/19`
+     - `avg_delta_mean ≈ +0.76pp`
+     - `hit_delta_mean ≈ +2.11pp`
+     - `positive_avg_delta_mean ≈ +1.42pp`
+     - `negative_avg_delta_mean ≈ -1.07pp`
+   - `50`：
+     - `selected_changed_days = 19/19`
+     - `avg_better_days = 13/19`
+     - `hit_better_days = 11/19`
+     - `avg_delta_mean ≈ +0.93pp`
+     - `hit_delta_mean ≈ +4.47pp`
+     - `positive_avg_delta_mean ≈ +1.84pp`
+     - `negative_avg_delta_mean ≈ -1.04pp`
+
+2. **如果只看“更赚钱多少 + 命中率多改善多少”，当前 `50` 已经略微反超 `60`**
+   - `50 - 60 avg_delta_mean ≈ +0.16pp`
+   - 按窗口逐日配对：
+     - `50` 在 `13` 天里优于 `60`
+     - `60` 在 `6` 天里优于 `50`
+   - 绝对均值也偏向 `50`：
+     - `topk=50`：
+       - base `5d avg_return mean ≈ 1.86%`
+       - v5 `5d avg_return mean ≈ 2.79%`
+       - base `hit mean ≈ 53.95%`
+       - v5 `hit mean ≈ 58.42%`
+     - `topk=60`：
+       - base `5d avg_return mean ≈ 2.01%`
+       - v5 `5d avg_return mean ≈ 2.78%`
+       - base `hit mean ≈ 56.58%`
+       - v5 `hit mean ≈ 58.68%`
+
+3. **但如果更看重“少输几天、口径更稳”，`60` 仍保留一个轻微稳定性理由**
+   - `60` 的负窗口更少：
+     - `5` 个负 `avg_delta` 窗口
+   - `50`：
+     - `6` 个负 `avg_delta` 窗口
+   - `60` 的最终绝对 `hit mean` 也略高：
+     - `58.68%`
+   - `50`：
+     - `58.42%`
+
+4. **按原始四档市场事实切片后，`50/60` 都不是只在单一行情里偶然有效**
+   - `60`：
+     - `normal`：`10` 窗口，`avg_delta_mean ≈ +0.78pp`
+     - `short_risk`：`4` 窗口，`avg_delta_mean ≈ +1.12pp`
+     - `strong`：`5` 窗口，`avg_delta_mean ≈ +0.46pp`
+   - `50`：
+     - `normal`：`10` 窗口，`avg_delta_mean ≈ +0.85pp`
+     - `short_risk`：`4` 窗口，`avg_delta_mean ≈ +1.86pp`
+     - `strong`：`5` 窗口，`avg_delta_mean ≈ +0.34pp`
+   - 当前更像：
+     - `50` 在 `normal / short_risk` 下的利润改善更积极
+     - `60` 在 `strong` 下略稳一些
+
+5. **因此这段文档的现行执行口径必须从“先扩 `60`”修正成“双候选影子对照，`50` 略优先，`60` 做稳定性控制”**
+   - 推荐主线：
+     - **`topk=50` 作为 explorer 候选池收窄的第一影子候选**
+   - 推荐控制组：
+     - **`topk=60` 作为稳定性对照挡位继续保留**
+   - 当前不建议：
+     - 再把 `80 / 98` 扩成大样本 compare
+   - 当前也还不建议：
+     - 直接把 `50` 或 `60` 当成 promote 证据推进正式链
+   - 更准确的人话：
+     - 先承认 `7` 窗口把 `60` 看成第一名，是一个有价值但不完整的先验
+     - 真正扩到 `19` 窗口后，当前更合理的说法已经变成：
+       - **`50` 是略偏收益/命中率的主候选**
+       - **`60` 是略偏稳健的保留候选**
+
+再把风险边界写清楚：
+
+1. `19` 个窗口比 `7` 个窗口可靠得多
+   - 但仍然属于 `2026` 只读 compare
+   - 还不是最终 formal promote 证据
+2. 但它已经足够回答：
+   - **下一步该把时间花在 `50/60` 哪个挡位上**
+3. 当前最省时间、最贴近 `fix-celue-1` 主线的做法应固定成：
+   - **主跑 `topk=50`**
+   - **保留 `topk=60` 作为稳定性对照**
+   - **先不要再把 `80 / 98` 扩成大样本长跑**
+
+再补一个必须纠正的正式口径事实：
+
+4. **历史记录：当时 formal current 曾被 guardrail 自动抬到 `450`，但该口径现在已经失效**
+   - 这段记录只保留“为什么当时会误把问题理解成 `450 -> 50`”：
+     - 旧 scheduler 运行时会先按默认 `max_candidate_symbols = 200`
+     - 再结合 `max_selections_by_trader`
+     - 通过 contract guardrail 自动上调 explorer 候选上限
+   - **当前正式口径已被 `0.6.2A / 0.6.2B` 与正式代码覆盖：**
+     - daily / startup-gap 入口显式使用 `max_candidates_by_trader.explorer = 50`
+     - 并通过 `candidate_generation_buffer_multiplier_by_trader.explorer = 2.5` 防止自动抬回 `60`
+   - 因此后续开发和评审一律按当前正式口径理解：
+     - **`explorer formal current = 50`**
+     - 不再按这段历史记录继续推导 `450 -> 50`
+
+5. **本轮已尝试对这件事做 focused Docker/app 直验，但当前性价比不够，应在这里设停止条件**
+   - 已做的动作：
+     - 先尝试 formal current 直验脚本
+     - 再收缩到高信息密度 `8` 窗口
+     - 再改成复用 baseline candidate_history 做截断 replay
+   - 结果：
+     - 当前 formal current 直验路线在 Docker/app 下仍然成本偏高
+     - 且没有在本轮形成可复用产物
+   - 因此这条线当前应停止在这里：
+     - **不再为了把 `450 -> 50` 补成“完美直接证据”而继续无限验证**
+   - 当前更准确的执行读法应是：
+     - `50` 作为 explorer 候选池收窄的主研究候选，结论当时已经足够强
+     - 而当前代码状态已经进一步前移为：
+       - **`explorer formal current = 50` 已落地**
+     - 因此这条线不再追问“50 能不能上正式”，而只追问：
+       - `50/60` shadow 稳定性
+       - 是否存在值得单开的状态路由或上下文门控
+
+补一条只读边界，避免后续又把它误写成新主线：
+
+4. 本轮顺手把 `19` 窗口结果又做了一次最小状态路由试算：
+   - 规则只是假设：
+     - **`strong` 用 `60`**
+     - **其余状态用 `50`**
+   - 结果相对固定 `50`：
+     - `avg_delta_mean` 约从 `+0.93pp` 提到 `+0.96pp`
+     - `negative_avg_delta_mean` 约从 `-1.04pp` 收到 `-0.94pp`
+     - `hit_delta_mean` 基本不变，仍约 `+4.47pp`
+   - 但这点改善几乎全部来自：
+     - `strong` 桶的 `5` 个窗口
+   - 其余 `normal / short_risk` 窗口并没有额外增益
+   - 所以当前更准确的定位应是：
+     - **这是一个可继续观察的最小状态假设**
+     - **不是足以替代“固定 `50` 主跑、`60` 对照”口径的新主线结论**
 
 ### 21.4 这轮说明了什么，不说明什么
 
@@ -3329,7 +6472,7 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 说明：
 
 - 这一节是第二轮根因拆解完成时的阶段性收口；
-- 当前若继续推进，以 `0.4` 为执行入口；
+- 当前若继续推进，统一以 `0.6 / 0.6.1` 为执行入口；
 - 这里保留作证据链，不再单独扩展成新主线。
 
 如果继续按最省心、最接近赚钱主矛盾的顺序推进：

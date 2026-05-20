@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from importlib import import_module
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -80,7 +80,7 @@ def _quantile_nearest_rank(sorted_vals: list[float], q: float) -> float | None:
     idx = int(qq * float(len(sorted_vals) - 1))
     try:
         return float(sorted_vals[idx])
-    except Exception:
+    except (IndexError, TypeError, ValueError):
         return None
 
 
@@ -92,7 +92,7 @@ def _raw_strength_stats_from_signals(signals: dict[str, dict[str, Any]]) -> dict
             continue
         try:
             v = float(row.get("raw_strength") or 0.0)
-        except Exception:
+        except (TypeError, ValueError):
             v = 0.0
         if v > 0.0:
             vals.append(float(v))
@@ -127,7 +127,7 @@ def _resolve_team_behavior_strength(row: dict[str, Any]) -> float:
         source_value = row.get("raw_strength", 0.0)
     try:
         return float(max(0.0, float(source_value or 0.0)))
-    except Exception:
+    except (TypeError, ValueError):
         return 0.0
 
 
@@ -138,7 +138,7 @@ def _resolve_team_policy_entry_score(row: dict[str, Any]) -> float:
         source_value = row.get("confidence", 0.0)
     try:
         return float(min(1.0, max(0.0, float(source_value or 0.0))))
-    except Exception:
+    except (TypeError, ValueError):
         return 0.0
 
 
@@ -461,7 +461,14 @@ def _trader_held_add_label(trader_type: str) -> str:
 
 
 
-def _load_trader_c2_gate_snapshot(*, trader_type: str, preferred_horizon: int, candidate_max_drawdown: float | None, candidate_turnover: float | None, promotion_evidence_path: Path | None = None) -> dict[str, Any]:
+def _load_trader_c2_gate_snapshot(
+    *,
+    trader_type: str,
+    preferred_horizon: int,
+    candidate_max_drawdown: float | None,
+    candidate_turnover: float | None,
+    promotion_evidence_path: Path | None = None,
+) -> dict[str, Any]:
     trader_key = str(trader_type or "").strip().lower()
     report_path = Path(promotion_evidence_path) if promotion_evidence_path is not None else (Path("runtime_data") / "promotion_evidence_last.json")
     payload = _read_json_dict(report_path)
@@ -597,7 +604,7 @@ def _build_trader_held_add_compare_note(compare_preview: list[dict[str, Any]] | 
             if float(row.get("delta_target_position") or 0.0) > 0.0:
                 selected = row
                 break
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     if not isinstance(selected, dict) or not selected:
         return ""
@@ -605,18 +612,18 @@ def _build_trader_held_add_compare_note(compare_preview: list[dict[str, Any]] | 
     def _fmt_pct(value: Any) -> str:
         try:
             return f"{float(value) * 100.0:.1f}%"
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return "N/A"
 
     def _label_action(action: Any, *, baseline_target: Any, experiment_target: Any) -> str:
         key = str(action or "").strip().lower()
         try:
             baseline_value = float(baseline_target or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             baseline_value = 0.0
         try:
             experiment_value = float(experiment_target or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             experiment_value = 0.0
         if key == "buy":
             return "保守加仓" if experiment_value > baseline_value else "买入"
@@ -629,10 +636,10 @@ def _build_trader_held_add_compare_note(compare_preview: list[dict[str, Any]] | 
     experiment_target = selected.get("experiment_target_position")
     try:
         delta_target = float(selected.get("delta_target_position"))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         try:
             delta_target = float(experiment_target or 0.0) - float(baseline_target or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             delta_target = None
     baseline_label = _label_action(selected.get("baseline_action"), baseline_target=baseline_target, experiment_target=baseline_target)
     experiment_label = _label_action(selected.get("experiment_action"), baseline_target=baseline_target, experiment_target=experiment_target)
@@ -643,7 +650,26 @@ def _build_trader_held_add_compare_note(compare_preview: list[dict[str, Any]] | 
     )
 
 
-def _build_offline_eval_trader_verify_readout(*, trader_type: str, preferred_horizon: int, candidate_success: bool, equal_weight_success: bool, candidate_total_return: float | None, equal_weight_total_return: float | None, delta_total_return: float | None, candidate_reason: str, window_end: str | None, plan_coverage_ratio: Any, candidate_max_drawdown: float | None = None, candidate_turnover: float | None = None, candidate_sharpe_ratio: float | None = None, candidate_win_rate: float | None = None, candidate_profit_factor: float | None = None, held_add_compare_preview: list[dict[str, Any]] | None = None, promotion_evidence_path: Path | None = None) -> dict[str, Any]:
+def _build_offline_eval_trader_verify_readout(
+    *,
+    trader_type: str,
+    preferred_horizon: int,
+    candidate_success: bool,
+    equal_weight_success: bool,
+    candidate_total_return: float | None,
+    equal_weight_total_return: float | None,
+    delta_total_return: float | None,
+    candidate_reason: str,
+    window_end: str | None,
+    plan_coverage_ratio: Any,
+    candidate_max_drawdown: float | None = None,
+    candidate_turnover: float | None = None,
+    candidate_sharpe_ratio: float | None = None,
+    candidate_win_rate: float | None = None,
+    candidate_profit_factor: float | None = None,
+    held_add_compare_preview: list[dict[str, Any]] | None = None,
+    promotion_evidence_path: Path | None = None,
+) -> dict[str, Any]:
     trader_label = {
         "stable": "稳健席位",
         "trend": "趋势席位",
@@ -656,7 +682,7 @@ def _build_offline_eval_trader_verify_readout(*, trader_type: str, preferred_hor
             if value is None:
                 return "N/A"
             return f"{float(value) * 100.0:.1f}%"
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return "N/A"
 
     note_bits: list[str] = [f"窗口={int(preferred_horizon)}TD"]
@@ -667,7 +693,7 @@ def _build_offline_eval_trader_verify_readout(*, trader_type: str, preferred_hor
         if plan_coverage_ratio is not None:
             coverage_ratio = float(plan_coverage_ratio)
             note_bits.append(f"计划覆盖={coverage_ratio * 100.0:.1f}%")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         coverage_ratio = None
     if candidate_total_return is not None:
         note_bits.append(f"candidate={_fmt_pct(candidate_total_return)}")
@@ -678,17 +704,17 @@ def _build_offline_eval_trader_verify_readout(*, trader_type: str, preferred_hor
     try:
         if candidate_sharpe_ratio is not None:
             note_bits.append(f"sharpe={float(candidate_sharpe_ratio):.2f}")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         pass
     try:
         if candidate_win_rate is not None:
             note_bits.append(f"win_rate={float(candidate_win_rate) * 100.0:.1f}%")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         pass
     try:
         if candidate_profit_factor is not None:
             note_bits.append(f"profit_factor={float(candidate_profit_factor):.2f}")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         pass
 
     decision = "defer"
@@ -882,7 +908,7 @@ def _build_d1_v2_gate_context(
     bucket_count = payload.get("seat_target_bucket_count")
     try:
         bucket_count_int = int(bucket_count) if bucket_count is not None else None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         bucket_count_int = None
     bucket_label = str(payload.get("bucket_experiment_label") or "").strip()
     bucket_text = f"{bucket_count_int}档" if isinstance(bucket_count_int, int) and bucket_count_int > 0 else "当前动作桶"
@@ -915,7 +941,11 @@ def _build_d1_v2_gate_context(
     }
 
 
-def _load_team_offline_eval_verify_summary(*, cfg: "TradingPlanGenerationConfig", per_trader_diag: dict[str, Any]) -> dict[str, Any]:
+def _load_team_offline_eval_verify_summary(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    per_trader_diag: dict[str, Any],
+) -> dict[str, Any]:
     trader_types = [str(k) for k in (per_trader_diag or {}).keys() if str(k) != "data_manager"]
     report_path = Path(str(cfg.offline_eval_report_path or "").strip() or "runtime_data/trading_plan_offline_eval_last.json")
     payload = _read_json_dict(report_path)
@@ -972,12 +1002,12 @@ def _load_team_offline_eval_verify_summary(*, cfg: "TradingPlanGenerationConfig"
         try:
             if cand_success:
                 cand_ret = float(cand_metrics.get("total_return"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             cand_ret = None
         try:
             if eq_success:
                 eq_ret = float(eq_metrics.get("total_return"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             eq_ret = None
         if cand_ret is not None and eq_ret is not None:
             delta_ret = float(cand_ret - eq_ret)
@@ -994,7 +1024,7 @@ def _load_team_offline_eval_verify_summary(*, cfg: "TradingPlanGenerationConfig"
         try:
             if cand_success and cand_metrics.get("max_drawdown") is not None:
                 cand_max_drawdown = float(cand_metrics.get("max_drawdown"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             cand_max_drawdown = None
         cand_turnover = None
         try:
@@ -1002,7 +1032,7 @@ def _load_team_offline_eval_verify_summary(*, cfg: "TradingPlanGenerationConfig"
             cand_cost = cand_exec.get("cost") if isinstance(cand_exec, dict) else {}
             if isinstance(cand_cost, dict) and cand_cost.get("turnover") is not None:
                 cand_turnover = float(cand_cost.get("turnover"))
-        except Exception:
+        except (AttributeError, TypeError, ValueError, OverflowError):
             cand_turnover = None
         cand_sharpe_ratio = None
         cand_win_rate = None
@@ -1010,17 +1040,17 @@ def _load_team_offline_eval_verify_summary(*, cfg: "TradingPlanGenerationConfig"
         try:
             if cand_success and cand_metrics.get("sharpe_ratio") is not None:
                 cand_sharpe_ratio = float(cand_metrics.get("sharpe_ratio"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             cand_sharpe_ratio = None
         try:
             if cand_success and cand_metrics.get("win_rate") is not None:
                 cand_win_rate = float(cand_metrics.get("win_rate"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             cand_win_rate = None
         try:
             if cand_success and cand_metrics.get("profit_factor") is not None:
                 cand_profit_factor = float(cand_metrics.get("profit_factor"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             cand_profit_factor = None
         held_add_experiment = item.get("candidate_held_add_experiment") if isinstance(item.get("candidate_held_add_experiment"), dict) else {}
         held_add_compare_preview = held_add_experiment.get("target_position_compare_preview") if isinstance(held_add_experiment.get("target_position_compare_preview"), list) else []
@@ -1123,7 +1153,11 @@ def _load_team_offline_eval_verify_summary(*, cfg: "TradingPlanGenerationConfig"
     }
 
 
-def _load_team_phase25_verify_summary(*, cfg: "TradingPlanGenerationConfig", per_trader_diag: dict[str, Any]) -> dict[str, Any]:
+def _load_team_phase25_verify_summary(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    per_trader_diag: dict[str, Any],
+) -> dict[str, Any]:
     training_summary = _load_team_training_sufficiency_summary(per_trader_diag)
     shadow_summary = _load_team_learned_fields_verify_summary(per_trader_diag)
     offline_summary = _load_team_offline_eval_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag)
@@ -1152,7 +1186,7 @@ def _pick_owner_and_supporting_traders(items: list[tuple[str, float, float]]) ->
     for trader, raw_score, trader_weight in list(items or []):
         try:
             weighted = float(max(0.0, float(raw_score))) * float(trader_weight)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             weighted = 0.0
         ranked.append((float(weighted), str(trader)))
     ranked.sort(key=lambda x: (-float(x[0]), str(x[1])))
@@ -1315,7 +1349,7 @@ def _build_team_signals_from_trader_models(
     snapshot: dict[str, Any],
     *,
     as_of_date: str,
-    cfg: "TradingPlanGenerationConfig",
+    cfg: TradingPlanGenerationConfig,
     market_env_trader_suggestions: dict[str, Any] | None = None,
     plan_inputs: dict[str, Any] | None = None,
     account_config: dict[str, Any] | None = None,
@@ -1405,7 +1439,7 @@ def _build_team_signals_from_trader_models(
                 if sell_score <= 0.0:
                     try:
                         sell_score = float(max(0.0, float(row.get("confidence") or 0.0)))
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         sell_score = 0.0
                 if sell_score > 0.0:
                     if action == "sell":
@@ -1452,7 +1486,7 @@ def _build_team_signals_from_trader_models(
         for _tr, sc, tw in items:
             try:
                 ss += max(0.0, float(sc)) * float(tw)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
         weights_by_symbol[str(sym)] = float(ss)
 
@@ -1545,7 +1579,7 @@ def _build_team_signals_from_trader_models(
         for row in meta_list:
             try:
                 target_position = float(row.get("target_position") or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 target_position = 0.0
             if target_position > 0.0:
                 reduce_targets.append(float(target_position))

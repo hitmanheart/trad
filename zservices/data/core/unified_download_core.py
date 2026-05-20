@@ -858,7 +858,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     .sort_values(by=["_dt"], kind="mergesort")
                     .drop(columns=["_dt"])
                 )
-            except Exception:
+            except (KeyError, TypeError, ValueError):
                 combined = combined.sort_values(by=[date_col], kind="mergesort")
 
             combined.to_csv(target_path, index=False, encoding="utf-8")
@@ -1021,7 +1021,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         .sort_values(by=["_dt"], kind="mergesort")
                         .drop(columns=["_dt"])
                     )
-                except Exception:
+                except (KeyError, TypeError, ValueError):
                     combined = combined.sort_values(by=[date_col], kind="mergesort")
 
                 combined.to_csv(target_path, index=False, encoding="utf-8")
@@ -1713,7 +1713,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             combined = combined.assign(_dt=dt).sort_values(
                 by=["_dt"], kind="mergesort"
             ).drop(columns=["_dt"])
-        except Exception:
+        except (KeyError, TypeError, ValueError):
             combined = combined.sort_values(by=[date_col], kind="mergesort")
 
         return combined.reset_index(drop=True)

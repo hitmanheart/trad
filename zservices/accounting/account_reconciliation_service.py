@@ -25,7 +25,7 @@ class AccountReconcilePaths:
     base_dir: Path
 
     @staticmethod
-    def default() -> "AccountReconcilePaths":
+    def default() -> AccountReconcilePaths:
         return AccountReconcilePaths(base_dir=Path("runtime_data") / "accounting")
 
     @property
@@ -49,7 +49,7 @@ def _json_load(path: Path) -> Any:
     try:
         with path.open("r", encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -65,7 +65,7 @@ def _as_float(v: Any) -> float | None:
     try:
         x = float(v)
         return x
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

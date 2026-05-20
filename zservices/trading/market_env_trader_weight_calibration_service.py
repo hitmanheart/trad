@@ -61,7 +61,7 @@ def _load_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -70,7 +70,7 @@ def _safe_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -339,7 +339,7 @@ def generate_market_env_trader_weight_policy_report(
             from datetime import timedelta
 
             cutoff = date.today() - timedelta(days=int(retention_days))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             cutoff = None
         try:
             if cutoff and OUT_HIST_DIR.exists():
@@ -348,9 +348,9 @@ def generate_market_env_trader_weight_policy_report(
                     if d is not None and d < cutoff:
                         try:
                             p.unlink()
-                        except Exception:
+                        except OSError:
                             continue
-        except Exception:
+        except (OSError, TypeError, ValueError):
             pass
 
     if write:

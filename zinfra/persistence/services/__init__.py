@@ -10,10 +10,18 @@ def get_unified_data_download_service():
     """获取统一数据下载服务实例"""
     try:
         from zinfra.di import get_container
+        from zinfra.di.container import DependencyResolutionError
 
         container = get_container()
         return container.resolve("IUnifiedDataDownloadService")
-    except Exception:
+    except (
+        ImportError,
+        DependencyResolutionError,
+        RuntimeError,
+        LookupError,
+        TypeError,
+        AttributeError,
+    ):
         return None
 
 

@@ -184,3 +184,8 @@ def test_trade_gate_offline_compare_prefers_prefix_latest_with_signals(tmp_path,
     # Convergence-2: evidence metrics must prefer PerformanceMetrics over portfolio re-derivation.
     base_metrics = (report.get("baseline") or {}).get("metrics") or {}
     assert abs(float(base_metrics.get("total_return") or 0.0) - 0.01) < 1e-12
+    assert (report.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
+    assert (
+        (report.get("usage_contract") or {}).get("current_promote_guidance")
+        == "not_valid_for_current_promote_without_formal_current_pair"
+    )

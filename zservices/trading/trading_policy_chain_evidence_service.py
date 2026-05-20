@@ -35,7 +35,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
 
 
@@ -48,7 +48,7 @@ def _sha256_file(path: Path) -> str | None:
             for chunk in iter(lambda: f.read(1024 * 1024), b""):
                 h.update(chunk)
         return h.hexdigest()
-    except Exception:
+    except OSError:
         return None
 
 
@@ -64,7 +64,7 @@ def generate_trading_policy_chain_evidence_report(*, write: bool = True) -> dict
     # Imports kept inside to avoid unnecessary import costs / cycles.
     try:
         from zservices.trading.paper_auto_evolution_service import ACTIVE_POLICY_PATH, STATE_LAST_PATH
-    except Exception:
+    except (ImportError, AttributeError):
         ACTIVE_POLICY_PATH = RUNTIME_DIR / "paper_active" / "trading_policy_config.json"
         STATE_LAST_PATH = RUNTIME_DIR / "paper_auto_evolution_state_last.json"
 

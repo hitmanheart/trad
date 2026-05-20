@@ -50,6 +50,11 @@ def test_generate_position_sizing_rootcause_report(tmp_path: Path, monkeypatch) 
     # Fake compare batch + fingerprint roots
     batch = {
         "schema_version": 1,
+        "usage_contract": {
+            "result_usage_scope": "historical_attribution_only",
+            "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+            "facts_only": True,
+        },
         "inputs_fingerprint": {
             "sha1_12": "deadbeefcafe",
             "inputs": {
@@ -90,9 +95,15 @@ def test_generate_position_sizing_rootcause_report(tmp_path: Path, monkeypatch) 
     assert out.get("schema_id") == "position_sizing_rootcause_v1"
     assert out.get("facts_only") is True
     assert out.get("monitoring_only") is True
+    assert out.get("usage_contract", {}).get("result_usage_scope") == "rootcause_readonly_diagnostics_only"
+    assert (
+        ((out.get("usage_contract") or {}).get("source_compare_usage_contract") or {}).get("result_usage_scope")
+        == "historical_attribution_only"
+    )
 
     assert (tmp_path / "position_sizing_rootcause_last.json").exists()
     obj = json.loads((tmp_path / "position_sizing_rootcause_last.json").read_text(encoding="utf-8"))
+    assert obj.get("usage_contract", {}).get("result_usage_scope") == "rootcause_readonly_diagnostics_only"
     summ = obj.get("summary") or {}
     assert "reason_human" in summ
     kn = (summ.get("key_numbers") or {}) if isinstance(summ.get("key_numbers"), dict) else {}

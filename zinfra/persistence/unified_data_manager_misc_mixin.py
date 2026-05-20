@@ -13,24 +13,18 @@
 4. 数据预处理和验证
 """
 
-import os
 from collections.abc import Callable
 from datetime import datetime
-from pathlib import Path
-from typing import Any
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from zinfra.persistence.unified_data_manager import UnifiedDataManager
+    pass
 
 import pandas as pd
 
 # 移除对zcore的直接导入，改为延迟加载
 # from zcore.indicators.technical_indicators import get_technical_indicators
 # 移除对旧数据管理器的依赖
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
 
@@ -94,7 +88,7 @@ class UnifiedDataManagerMiscMixin:
 
             return True
 
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"数据验证失败: {e}")
             return False
 
@@ -110,7 +104,7 @@ class UnifiedDataManagerMiscMixin:
                 "duplicate_rows": duplicates,
                 "empty": False,
             }
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"检查数据质量失败: {e}")
             return {"missing_values": 0, "duplicate_rows": 0, "empty": True}
 
@@ -182,13 +176,13 @@ class UnifiedDataManagerMiscMixin:
                         )
                         if data is not None and not data.empty:
                             result[symbol] = data
-                    except Exception as e:
+                    except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                         self.logger.warning(f"加载回测数据失败 {symbol}: {e}")
                         continue
 
                 return result
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取回测数据失败: {e}")
             if isinstance(symbols, str):
                 return pd.DataFrame()
@@ -208,7 +202,7 @@ class UnifiedDataManagerMiscMixin:
 
             self.logger.debug(f"设置配置 {key} = {value}")
 
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"设置配置失败 {key}: {e}")
 
     # ========== UnifiedBaseManager 抽象方法实现 ==========

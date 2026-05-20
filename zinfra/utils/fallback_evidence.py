@@ -11,9 +11,10 @@ Purpose: Best-effort runtime evidence writer for fallback counters (atomic write
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from .atomic_file_writer import AtomicFileWriter
 
@@ -57,7 +58,7 @@ def write_fallback_evidence(
                 raw = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     existing = raw
-            except Exception:
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 existing = {}
 
         raw_modules = existing.get("modules")
@@ -76,7 +77,7 @@ def write_fallback_evidence(
             indent=2,
             backup=False,
         )
-    except Exception:
+    except (OSError, TypeError, ValueError):
         # 证据写入失败不应影响业务语义
         return
 

@@ -24,6 +24,7 @@ from enum import Enum
 from typing import Any
 
 from share.interfaces.i_cache_manager import ICacheManager
+
 from ..contracts.i_optimizer import IOptimizer
 
 
@@ -189,7 +190,7 @@ class PerformanceMonitor:
             self.logger.info(f"组件已注册: {name}")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"注册组件失败: {name}, 错误: {e}")
             return False
 
@@ -205,7 +206,7 @@ class PerformanceMonitor:
                 self.logger.warning(f"组件不存在: {name}")
                 return False
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"注销组件失败: {name}, 错误: {e}")
             return False
 
@@ -419,7 +420,7 @@ class PerformanceMonitor:
                     elif hasattr(component, "get_stats"):
                         self._collect_refresh_metrics(name, component)
 
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     self.logger.error(f"收集组件指标失败: {name}, 错误: {e}")
 
     def _collect_cache_metrics(self, component_name: str, component: Any):
@@ -441,7 +442,7 @@ class PerformanceMonitor:
                     )
             else:
                 self.logger.debug(f"组件 {component_name} 不是缓存管理器")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"收集缓存指标失败 {component_name}: {e}")
 
     def _collect_optimization_metrics(self, component_name: str, component: Any):
@@ -455,7 +456,7 @@ class PerformanceMonitor:
                     self.logger.debug(f"优化器统计: {stats}")
             else:
                 self.logger.debug(f"组件 {component_name} 不是优化器")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"收集优化指标失败 {component_name}: {e}")
 
     def _collect_refresh_metrics(self, name: str, refresh_manager: Any):
@@ -484,7 +485,7 @@ class PerformanceMonitor:
                         MetricType.GAUGE,
                     )
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.debug(f"收集刷新管理器指标失败: {name}, 错误: {e}")
 
     def _update_component_health(self):
@@ -500,7 +501,7 @@ class PerformanceMonitor:
                     status.last_update = current_time
                     status.uptime = (current_time - self.start_time).total_seconds()
 
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     self.logger.error(f"更新组件健康状态失败: {name}, 错误: {e}")
                     status.health = ComponentHealth.UNKNOWN
 
@@ -580,7 +581,7 @@ class PerformanceMonitor:
                 for callback in self.alert_callbacks:
                     try:
                         callback(alert)
-                    except Exception as e:
+                    except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                         self.logger.error(f"告警回调执行失败: {e}")
 
                 self.logger.warning(f"产生告警: {alert.message}")

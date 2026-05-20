@@ -32,6 +32,17 @@ RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "weekly_governance_review_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "weekly_governance_review_history"
 
+WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    json.JSONDecodeError,
+    KeyError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    OverflowError,
+)
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
@@ -51,7 +62,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -132,7 +143,7 @@ def _safe_mean(xs: list[float]) -> float | None:
         if not xs:
             return None
         return float(sum(xs) / len(xs))
-    except Exception:
+    except TypeError:
         return None
 
 
@@ -141,7 +152,7 @@ def _read_text_lines(path: Path) -> list[str]:
         if not path.exists():
             return []
         return [str(line).strip() for line in path.read_text(encoding="utf-8").splitlines() if str(line).strip()]
-    except Exception:
+    except OSError:
         return []
 
 
@@ -302,7 +313,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
             if x is None:
                 return None
             return float(x)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return None
 
     d_ret_f = [x for x in (_f(it.get("delta_total_return")) for it in ok) if x is not None]
@@ -384,6 +395,19 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
 
     fp = batch.get("inputs_fingerprint") if isinstance(batch.get("inputs_fingerprint"), dict) else {}
     fp_inputs = fp.get("inputs") if isinstance(fp.get("inputs"), dict) else {}
+    usage_contract = (
+        dict(batch.get("usage_contract"))
+        if isinstance(batch.get("usage_contract"), dict)
+        else {
+            "result_usage_scope": "historical_attribution_only",
+            "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+            "usage_note": (
+                "position_sizing_mode_offline_compare_batch 默认只回答历史归因/反事实对照；"
+                "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
+            ),
+            "facts_only": True,
+        }
+    )
     hz = fp_inputs.get("eval_horizon_trading_days")
     mode_a = fp_inputs.get("mode_a")
     mode_b = fp_inputs.get("mode_b")
@@ -449,6 +473,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
             "batch_last": "runtime_data/position_sizing_mode_offline_compare_batch_last.json",
             "batch_generated_at": batch.get("generated_at"),
         },
+        "usage_contract": usage_contract,
     }
 
 
@@ -558,7 +583,7 @@ def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[st
             if x is None:
                 return None
             return float(x)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return None
 
     tc60 = {tr: _as_f(by_trader.get(tr, {}).get("60", {}).get("trade_count")) for tr in traders}
@@ -667,13 +692,13 @@ def generate_weekly_governance_review_report(
 
             mode_raw = get_config_value("trading_plan_generation.market_env_weight_policy_mode", "shadow")
             mode = str(mode_raw or "").lower().strip() or "shadow"
-        except Exception:
+        except (AttributeError, ImportError, KeyError, TypeError, ValueError):
             mode = "shadow"
 
         try:
             # Re-read the policy SSOT (local only).
             p_obj = json.loads(Path(str(POLICY_LAST)).read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, json.JSONDecodeError):
             p_obj = None
 
         try:
@@ -695,11 +720,11 @@ def generate_weekly_governance_review_report(
                     for tr, m in mult.items():
                         try:
                             mv = float(m)
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             continue
                         try:
                             sc = int(((traders or {}).get(tr) or {}).get("sample_count") or 0) if isinstance(traders, dict) else 0
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             sc = 0
                         if abs(mv - 1.0) >= 0.05 and sc >= 5:
                             eff.append(str(tr))
@@ -724,12 +749,12 @@ def generate_weekly_governance_review_report(
                             "note": "This is a reminder only. Apply affects default/team fused weights; per-trader plans remain unchanged.",
                         }
                         out["results"]["action_items"].append(item)
-        except Exception as exc:
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
             # Never fail governance report due to reminder logic.
             out["results"]["action_items"].append(
                 {"id": "market_env_weight_policy_apply_candidate", "status": "error", "error": str(exc), "facts_only": True}
             )
-    except Exception as exc:
+    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["results"]["market_env_trader_weight_policy"] = {"status": "error", "error": str(exc)}
 
@@ -757,7 +782,7 @@ def generate_weekly_governance_review_report(
             out["artifacts"]["market_env_validation_history"] = str(
                 market_env_validation_artifacts.get("history")
             ).replace("\\", "/")
-    except Exception as exc:
+    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["results"]["market_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
 
@@ -783,7 +808,7 @@ def generate_weekly_governance_review_report(
             out["artifacts"]["sector_env_validation_history"] = str(
                 sector_env_validation_artifacts.get("history")
             ).replace("\\", "/")
-    except Exception as exc:
+    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["results"]["sector_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
 
@@ -811,7 +836,7 @@ def generate_weekly_governance_review_report(
         out["artifacts"]["walk_forward_governance_report_last_md"] = str(WF_LAST_MD).replace(
             "\\", "/"
         )
-    except Exception as exc:
+    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["results"]["walk_forward_governance_report"] = {"status": "error", "error": str(exc)}
 
@@ -835,7 +860,7 @@ def generate_weekly_governance_review_report(
             "best_candidate": (best.get("candidate") if isinstance(best, dict) else None),
         }
         out["artifacts"]["trading_policy_tuning_last"] = str(TP_TUNING_LAST).replace("\\", "/")
-    except Exception as exc:
+    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["results"]["trading_policy_tuning_report"] = {"status": "error", "error": str(exc)}
 
@@ -860,7 +885,7 @@ def generate_weekly_governance_review_report(
             market_breadth_source_path=market_breadth_path,
             sector_resonance_source_path=out["artifacts"].get("sector_env_validation_last"),
         )
-    except Exception as exc:
+    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["results"]["market_breadth_crosscheck"] = {
             "status": "error",
@@ -893,7 +918,7 @@ def generate_weekly_governance_review_report(
             if isinstance(snap, dict)
             else {"status": "missing", "reason": "offline_eval_last_missing_or_no_snapshot", "facts_only": True}
         )
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as exc:
         out["status"] = "partial_error"
         out["results"]["team_arbitration_weight_policy_compare"] = {
             "status": "error",
@@ -921,7 +946,7 @@ def generate_weekly_governance_review_report(
                 "reason": "batch_last_missing_or_invalid_json",
                 "facts_only": True,
             }
-    except Exception as exc:
+    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["results"]["position_sizing_mode_offline_compare_batch"] = {
             "status": "error",
@@ -948,6 +973,15 @@ def generate_weekly_governance_review_report(
             "mode_selected": ((pol.get("decision") or {}).get("mode_selected") if isinstance(pol.get("decision"), dict) else None),
             "reason": ((pol.get("decision") or {}).get("reason_human") if isinstance(pol.get("decision"), dict) else None),
             "reason_metrics": ((pol.get("decision") or {}).get("reason_metrics") if isinstance(pol.get("decision"), dict) else None),
+            "usage_contract": (
+                dict(pol.get("usage_contract"))
+                if isinstance(pol.get("usage_contract"), dict)
+                else {
+                    "result_usage_scope": "position_sizing_mode_auto_policy_only",
+                    "current_promote_guidance": "not_general_current_promote_evidence",
+                    "facts_only": True,
+                }
+            ),
             "facts_only": True,
         }
         out["results"]["position_sizing_mode_policy"] = policy_summary
@@ -963,7 +997,7 @@ def generate_weekly_governance_review_report(
                 window_end=window_end,
                 auto_review=auto_review,
             )
-    except Exception as exc:
+    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["results"]["position_sizing_mode_policy"] = {"status": "error", "error": str(exc), "facts_only": True}
         out["results"]["position_sizing_auto_review"] = {"status": "error", "error": str(exc), "facts_only": True}
@@ -982,7 +1016,7 @@ def generate_weekly_governance_review_report(
                 "reason": "batch_last_missing_or_invalid_json",
                 "facts_only": True,
             }
-    except Exception as exc:
+    except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["results"]["exit_policy_offline_compare_batch"] = {"status": "error", "error": str(exc), "facts_only": True}
 
@@ -994,7 +1028,7 @@ def generate_weekly_governance_review_report(
         out["results"]["trader_style_snapshot"] = (
             _summarize_trader_style_from_offline_eval_last(offline_eval_last=obj) if isinstance(obj, dict) else {"status": "missing", "reason": "offline_eval_last_missing", "facts_only": True}
         )
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as exc:
         out["status"] = "partial_error"
         out["results"]["trader_style_snapshot"] = {"status": "error", "error": str(exc), "facts_only": True}
 

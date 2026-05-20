@@ -12,7 +12,7 @@ import json
 import math
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -31,19 +31,19 @@ def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | N
         if not isinstance(raw, dict) or not raw:
             return None, None
         return dict(raw), str(p).replace("\\", "/")
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None, None
 
 
 def _compute_effective_generation_config_for_day(
     *,
-    cfg: "TradingPlanGenerationConfig",
+    cfg: TradingPlanGenerationConfig,
     as_of_date: str,
     market_env_evidence: dict[str, Any] | None,
     market_env_cap_factor: float,
     policy_config_override: dict[str, Any] | None,
     policy_config_override_source: str | None,
-) -> tuple["TradingPlanGenerationConfig", dict[str, Any]]:
+) -> tuple[TradingPlanGenerationConfig, dict[str, Any]]:
     """Compute per-day effective generation limits (facts-only), used by plan generation.
 
     Core business intent (profitability gate):

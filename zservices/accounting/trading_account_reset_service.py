@@ -17,7 +17,6 @@ from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
 from .account_snapshot_service import AccountSnapshotService
 
-
 RESET_ARCHIVE_ROOT = Path("runtime_data") / "reset_archives"
 
 _ARCHIVE_TARGETS: tuple[Path, ...] = (
@@ -43,7 +42,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 

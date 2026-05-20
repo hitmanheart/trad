@@ -54,7 +54,7 @@ class MappingConfigManager:
 
             logger.info(f"成功加载映射配置, 共 {len(self._configs)} 个配置文件")
 
-        except Exception as e:
+        except (ConfigurationError, ImportError, AttributeError, KeyError, TypeError, ValueError) as e:
             logger.error(f"加载映射配置失败: {e}")
             raise ConfigurationError(f"加载映射配置失败: {e}") from e
 
@@ -72,7 +72,7 @@ class MappingConfigManager:
         try:
             with open(config_file, encoding="utf-8") as f:
                 return json.load(f)
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             raise ConfigurationError(f"加载JSON配置文件失败: {e}") from e
 
     def _load_data_field_configs(self, json_config: dict[str, Any]):
@@ -123,7 +123,7 @@ class MappingConfigManager:
         except ImportError:
             # 如果无法导入原有的市场状态模块, 只加载JSON配置
             if "market_state" not in json_config:
-                raise ConfigurationError("mapping_config.json 缺少必需字段: market_state")
+                raise ConfigurationError("mapping_config.json 缺少必需字段: market_state") from None
             self._configs["market_state"] = json_config["market_state"]
 
     def _load_threshold_configs(self, json_config: dict[str, Any]):

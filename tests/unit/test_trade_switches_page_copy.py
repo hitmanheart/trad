@@ -6,7 +6,11 @@
 
 from __future__ import annotations
 
-from zui.pages.trade_switches_page import _build_switch_rows
+from zui.pages.trade_switches_page import (
+    _build_default_plan_readable_snapshot,
+    _build_runtime_fact_rows,
+    _build_switch_rows,
+)
 
 
 def test_market_env_weight_policy_copy_explains_scope_not_final_position() -> None:
@@ -27,3 +31,68 @@ def test_local_market_preflight_copy_marks_fixed_production_guardrail() -> None:
     assert "缺数据/短历史过多时 fail-fast" in target.effect
     assert "当前生产固定路线=True" in target.notes
     assert "不建议关闭" in target.notes
+
+
+def test_default_plan_readable_snapshot_uses_chinese_rows_and_order_preview() -> None:
+    out = _build_default_plan_readable_snapshot(
+        "2026-05-20",
+        {
+            "trading_plan": {
+                "status": "no_signals",
+                "total_value": 12345.67,
+                "orders": [
+                    {
+                        "symbol": "000001.SZ",
+                        "action": "buy",
+                        "quantity": 100,
+                        "price": 12.3,
+                        "value": 1230,
+                        "reason": "stable signal",
+                    }
+                ],
+            },
+            "diagnostics": {
+                "team_gate": {
+                    "scope": "default_team",
+                    "weights_source_mode": "market_env_policy",
+                    "weights_by_trader": {"stable": 0.6, "trend": 0.4},
+                    "market_env_bias": {
+                        "mode": "shadow",
+                        "status": "skipped",
+                        "reason": "market_env_low_confidence_noop",
+                    },
+                }
+            },
+            "trade_gate": {"status": "pass"},
+        },
+        stock_name_map={"000001.SZ": "平安银行"},
+    )
+
+    summary = out["summary_rows"]
+    assert {"项目", "当前事实", "人话说明"} <= set(summary[0])
+    assert next(row for row in summary if row["项目"] == "计划状态")["当前事实"] == "没有新的交易信号"
+    assert next(row for row in summary if row["项目"] == "Trader 权重")["当前事实"] == "stable=60.0%；trend=40.0%"
+    assert "离线评估" in next(row for row in summary if row["项目"] == "权重来源模式")["人话说明"]
+    market_env_row = next(row for row in summary if row["项目"] == "MarketEnv 是否改权重")
+    assert market_env_row["当前事实"] == "mode=shadow；status=skipped"
+    assert "market_env_low_confidence_noop" in market_env_row["人话说明"]
+    assert out["order_rows"][0]["股票代码"] == "000001.SZ"
+    assert out["order_rows"][0]["股票名称"] == "平安银行"
+    assert out["order_rows"][0]["金额"] == "1,230.00"
+    assert out["raw_snapshot"]["plan_status"] == "no_signals"
+
+
+def test_runtime_fact_rows_are_chinese_and_include_ssot_paths() -> None:
+    rows = _build_runtime_fact_rows(
+        policy={"status": "ok", "window_end_latest": "2026-05-17", "generated_at": "2026-05-18T01:00:00"},
+        offline_eval={"status": "completed", "window_end": "2026-05-17", "generated_at": "2026-05-18T02:00:00"},
+        weights=None,
+    )
+
+    assert rows[0]["事实项"] == "MarketEnv 权重策略"
+    assert rows[0]["状态"] == "正常"
+    assert "市场环境" in rows[0]["人话说明"]
+    assert rows[1]["状态"] == "已完成"
+    assert rows[2]["事实项"] == "当前融合权重"
+    assert rows[2]["状态"] == "未生成"
+    assert rows[2]["SSOT"] == "runtime_data/trading_plan_arbitration_weights_last.json"

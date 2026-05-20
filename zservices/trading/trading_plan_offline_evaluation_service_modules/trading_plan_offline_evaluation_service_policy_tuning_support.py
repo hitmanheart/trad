@@ -8,9 +8,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ def avg_nav(portfolio_history: list[dict[str, Any]]) -> float | None:
             continue
         try:
             vals.append(float(row.get("portfolio_value") or 0.0))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     vals = [v for v in vals if v > 0.0]
     if not vals:

@@ -29,5 +29,5 @@ def run_data_update_task_preflight(*, scheduler: Any, task: Any, context: Any) -
     if logger is not None:
         try:
             logger.debug("[%s] preflight ok for task=%s", trace_id, getattr(task, "task_type", "?"))
-        except Exception:
+        except (AttributeError, TypeError, ValueError, RuntimeError):
             pass

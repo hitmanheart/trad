@@ -144,7 +144,7 @@ class DataDownloadWebService:
             if isinstance(rel_path, str) and rel_path.strip():
                 try:
                     has_local_file = (data_root / rel_path).exists()
-                except Exception:
+                except OSError:
                     has_local_file = False
 
             if has_local_file:
@@ -423,7 +423,7 @@ class DataDownloadWebService:
                         p = Path(file_path)
                         if p.exists():
                             file_size_kb = p.stat().st_size / 1024.0
-                    except Exception:
+                    except OSError:
                         file_size_kb = None
                 record_count = meta.get("record_count")
                 if not isinstance(record_count, int):
@@ -1511,7 +1511,7 @@ class DataDownloadWebService:
 
         try:
             planned2 = sorted(planned2, key=lambda kv: (str(kv[1]), _prio(str(kv[0]))))
-        except Exception:
+        except (TypeError, ValueError):
             pass
         diag["planned_repairs"] = [{"dataset_key": k, "day": d, "data_type": key_to_dt[k].value} for k, d in planned2]
 
@@ -1705,7 +1705,7 @@ class DataDownloadWebService:
                     # SSOT-first：从 unified metadata 索引推断最早日期（避免 legacy 扫描器依赖）
                     try:
                         dt = DataType.from_string(str(getattr(data_type, "value", data_type)))
-                    except Exception:
+                    except (TypeError, ValueError):
                         dt = data_type
 
                     meta_path = self.metadata_manager.metadata_root / f"{dt.value.lower()}.meta.json"

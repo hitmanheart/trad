@@ -19,7 +19,7 @@ def resolve_bootstrap_seed(args: Namespace) -> tuple[int, str]:
     if env_seed:
         try:
             return int(env_seed), "env:TRAD_GLOBAL_SEED"
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             logger.warning("Invalid TRAD_GLOBAL_SEED=%r; falling back to config", env_seed)
 
     try:

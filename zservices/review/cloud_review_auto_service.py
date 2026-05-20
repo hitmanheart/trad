@@ -26,7 +26,6 @@ from zservices.review.cloud_review_provider_config_service import (
 )
 from zservices.review.cloud_review_reasoning_service import materialize_cloud_review_reasoning
 
-
 SCHEMA_VERSION = "cloud_review_delivery_v1"
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 _TMP_RESPONSE_FILE_NAME = "cloud_review_response_auto_last.json"
@@ -50,7 +49,7 @@ def _trim_history_dir(history_dir: Path, max_keep: int) -> int:
         try:
             path.unlink()
             removed += 1
-        except Exception:
+        except OSError:
             continue
     return removed
 
@@ -89,7 +88,7 @@ def _parse_json_output(text: str) -> tuple[dict[str, Any] | None, str | None]:
     try:
         payload = json.loads(cleaned)
         return (payload if isinstance(payload, dict) else None), (None if isinstance(payload, dict) else "response_not_json_object")
-    except Exception:
+    except (json.JSONDecodeError, TypeError, ValueError):
         pass
     start = cleaned.find("{")
     end = cleaned.rfind("}")
@@ -97,7 +96,7 @@ def _parse_json_output(text: str) -> tuple[dict[str, Any] | None, str | None]:
         try:
             payload = json.loads(cleaned[start : end + 1])
             return (payload if isinstance(payload, dict) else None), (None if isinstance(payload, dict) else "response_not_json_object")
-        except Exception as exc:
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
             return None, f"response_json_parse_failed:{exc}"
     return None, "response_json_parse_failed:no_object_found"
 
@@ -129,10 +128,10 @@ def _post_openai_responses(*, base_url: str, api_key: str, body: dict[str, Any],
         body_text = exc.read().decode("utf-8", errors="replace")
         try:
             payload = json.loads(body_text)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             payload = None
         return int(exc.code), (payload if isinstance(payload, dict) else None), body_text
-    except Exception as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError, ValueError) as exc:
         return "ERR", None, repr(exc)
 
 
@@ -275,7 +274,7 @@ def _load_scene_auto_trigger_receipt(*, output_root: Path, review_scene: str) ->
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 

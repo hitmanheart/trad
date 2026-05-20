@@ -22,6 +22,17 @@ import zservices.trading.trading_plan_offline_evaluation_service as svc
 # NOTE: execution diagnostics stays in the main service module for stable monkeypatch/test patch paths.
 # This module should call svc._extract_execution_diagnostics(...) instead.
 
+OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    KeyError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    OverflowError,
+)
+
+
 def generate_paper_trading_last_report(
     *,
     plan_root: str = "reports/trader_plans",
@@ -117,7 +128,7 @@ def generate_paper_trading_last_report(
         }
         if isinstance(cal_result.trading_days, list) and cal_result.trading_days:
             trading_days = [str(x) for x in cal_result.trading_days if str(x)]
-    except Exception as exc:  # pragma: no cover
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
         calendar_meta = {"error": str(exc)}
         trading_days = []
 
@@ -172,7 +183,7 @@ def generate_paper_trading_last_report(
         out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
         try:
             ic = float(epoch.get("initial_capital") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             ic = 0.0
         if ic > 0.0:
             out["inputs"]["initial_capital"] = float(ic)
@@ -359,8 +370,8 @@ def generate_paper_trading_last_report(
     # Important: we do NOT silently fill gaps; dropped symbols are recorded in SSOT.
     dropped: list[dict[str, Any]] = []
     try:
-        from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
         from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+        from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
 
         ctx = {"engine": "paper_trading_replay", "universe_size": int(len(universe))}
         cal_days = ensure_trading_calendar_ready(
@@ -375,7 +386,7 @@ def generate_paper_trading_last_report(
         for sym in list(universe):
             try:
                 df = mgr.get_stock_data(symbol=str(sym), start_date=str(window_start), end_date=str(window_end2))
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 df = None
             if df is None or not isinstance(df, pd.DataFrame) or df.empty:
                 kept.discard(str(sym))
@@ -397,7 +408,7 @@ def generate_paper_trading_last_report(
             try:
                 d.index = pd.to_datetime(d.index, errors="coerce").normalize()
                 d = d[~d.index.isna()]
-            except Exception:
+            except (TypeError, ValueError, AttributeError):
                 pass
 
             available = {x.strftime("%Y-%m-%d") for x in d.index.to_list()}
@@ -429,7 +440,7 @@ def generate_paper_trading_last_report(
             if not universe:
                 out["reasons"].append("universe_empty_after_drop_missing_data")
                 return out
-    except Exception as exc:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         # Best-effort: do not block report generation due to filter issues;
         # the engine will fail-fast later if needed.
         out["universe_filter_error"] = str(exc)
@@ -472,7 +483,7 @@ def generate_paper_trading_last_report(
                     name="PaperTradingReplay",
                 ),
             )
-    except Exception as exc:
+    except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "error"
         # Make data readiness errors actionable (facts-only).
         try:
@@ -487,7 +498,7 @@ def generate_paper_trading_last_report(
                 }
             else:
                 out["reasons"].append(f"paper_trading_error:{exc}")
-        except Exception:
+        except (ImportError, AttributeError):
             out["reasons"].append(f"paper_trading_error:{exc}")
 
         out["result"] = {"metrics": {"success": False, "reason": str(exc)}}
@@ -594,7 +605,7 @@ def generate_paper_trading_last_report(
                             "max_daily_turnover_sell": budgets.get("max_daily_turnover_sell"),
                         },
                     }
-            except Exception:  # pragma: no cover
+            except (TypeError, ValueError, AttributeError):  # pragma: no cover
                 pass
             # Make plan coverage actionable: filesystem buckets + scheduler history correlation.
             try:
@@ -613,9 +624,9 @@ def generate_paper_trading_last_report(
                             history_dir=hist_dir,
                             expected_days=list(days2),
                         )
-                    except Exception:  # pragma: no cover
+                    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):  # pragma: no cover
                         pass
-            except Exception:  # pragma: no cover
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError):  # pragma: no cover
                 pass
 
             # Prepend a clear hint so operators don't misread "missing plan days" as "strategy is idle".
@@ -651,12 +662,12 @@ def generate_paper_trading_last_report(
                                     + "建议：对这些日期重新执行 TRADER_PLAN_EXPORT 回填 default 计划文件（不改变真实交易语义）。"
                                 ),
                             )
-                except Exception:  # pragma: no cover
+                except (TypeError, ValueError, AttributeError):  # pragma: no cover
                     pass
             diag["hints"] = hints
         if isinstance(out.get("result"), dict):
             out["result"]["execution_diagnostics"] = dict(diag)
-    except Exception:  # pragma: no cover
+    except (TypeError, ValueError, AttributeError):  # pragma: no cover
         pass
 
     if write:
@@ -682,7 +693,7 @@ def generate_paper_trading_last_report(
                 }
             if isinstance(out.get("accounting"), dict) and isinstance(ingest, dict):
                 out["accounting"]["paper_fill_ingest"] = dict(ingest)
-        except Exception as exc:  # pragma: no cover
+        except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover
             out.setdefault("accounting", {})
             if isinstance(out.get("accounting"), dict):
                 out["accounting"]["paper_fill_ingest"] = {
@@ -832,12 +843,12 @@ def generate_trading_plan_offline_evaluation_report(
             for tr, w0 in weights_base.items():
                 try:
                     d = float(weights_shadow.get(tr, 0.0)) - float(w0 or 0.0)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     d = 0.0
                 delta[str(tr)] = float(d)
                 try:
                     delta_abs_max = float(max(delta_abs_max, abs(float(d))))
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
 
         return {
@@ -891,7 +902,7 @@ def generate_trading_plan_offline_evaluation_report(
                 "reason": "missing_team_arbitration_weights_diagnostics",
                 "facts_only": True,
             }
-    except Exception as exc:  # pragma: no cover (best-effort)
+    except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover (best-effort)
         out["inputs"]["team_arbitration_weight_policy_compare"] = {
             "status": "error",
             "as_of_date": str(window_end),
@@ -916,7 +927,7 @@ def generate_trading_plan_offline_evaluation_report(
                 missing_evidence.append(str(tr))
                 continue
             ev_by_trader[str(tr)] = ev
-        except Exception:
+        except (OSError, TypeError, ValueError, AttributeError):
             missing_evidence.append(str(tr))
 
     if isinstance(out.get("inputs"), dict):
@@ -954,7 +965,7 @@ def generate_trading_plan_offline_evaluation_report(
         }
         if isinstance(cal_result.trading_days, list) and cal_result.trading_days:
             trading_days = [str(x) for x in cal_result.trading_days if str(x)]
-    except Exception as exc:  # pragma: no cover
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
         calendar_meta = {"error": str(exc)}
         trading_days = []
 
@@ -1148,6 +1159,8 @@ def generate_trading_plan_offline_evaluation_report(
                 sbd: dict[str, list[dict[str, Any]]],
                 *,
                 cfg_local: svc.EvaluationConfig = cfg,
+                window_start_local: str = window_start,
+                window_end_local: str = window_end2,
             ) -> dict[str, Any]:
                 try:
                     res = svc._run_backtest_via_unified(
@@ -1161,18 +1174,18 @@ def generate_trading_plan_offline_evaluation_report(
                     ef = svc._extract_engine_facts(res)
                     return {
                         "raw": {
-                            "start_date": getattr(res, "start_date", "") or ef.get("start_date") or str(window_start),
-                            "end_date": getattr(res, "end_date", "") or ef.get("end_date") or str(window_end2),
+                            "start_date": getattr(res, "start_date", "") or ef.get("start_date") or str(window_start_local),
+                            "end_date": getattr(res, "end_date", "") or ef.get("end_date") or str(window_end_local),
                             "daily_returns": ef.get("daily_returns"),
                         },
                         "metrics": svc.compute_basic_metrics(res),
                         "execution_diagnostics": svc._extract_execution_diagnostics(
                             result=res,
                             signals_by_date=sbd,
-                            window_end=window_end2,
+                            window_end=window_end_local,
                         ),
                     }
-                except Exception as exc:  # pragma: no cover
+                except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover
                     return {
                         "raw": {},
                         "metrics": {"success": False, "reason": str(exc)},
@@ -1287,7 +1300,7 @@ def generate_trading_policy_tuning_report(
                 window_end_day = cands[-1]
             else:
                 raise RuntimeError(f"window_end_too_early:{window_end}")
-        except Exception as exc:
+        except (RuntimeError, TypeError, ValueError) as exc:
             raise RuntimeError(f"invalid_window_end:{window_end}:{exc}") from exc
 
     window_end = window_end_day.isoformat()
@@ -1365,7 +1378,7 @@ def generate_trading_policy_tuning_report(
                 continue
             try:
                 tp = float(row.get("target_position") or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 tp = 0.0
             if tp < 0.0:
                 tp = 0.0
@@ -1467,7 +1480,7 @@ def generate_trading_policy_tuning_report(
             symbol=universe2[0],
             start_date=str(window_start),
             end_date=str(window_end),
-            initial_capital=float(100000.0),
+            initial_capital=100000.0,
             commission=float(cost.commission),
             slippage=float(cost.slippage),
             evaluator_specific_config={
@@ -1496,7 +1509,7 @@ def generate_trading_policy_tuning_report(
                         name="TradingPolicyTuningReplay",
                     ),
                 )
-        except Exception as exc:
+        except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
             row = {
                 "candidate": {"cash_shift": cash_shift, "turnover_scale": turn_scale, "entry_delta_shift": delta_shift},
                 "status": "error",
@@ -1518,7 +1531,7 @@ def generate_trading_policy_tuning_report(
         try:
             cost_obj = exec_diag.get("cost") if isinstance(exec_diag.get("cost"), dict) else {}
             turnover = float(cost_obj.get("turnover") or 0.0)
-        except Exception:
+        except (AttributeError, TypeError, ValueError, OverflowError):
             turnover = 0.0
         turnover_ratio = float(turnover / avg_nav) if avg_nav > 0.0 else None
 
@@ -1531,7 +1544,7 @@ def generate_trading_policy_tuning_report(
                 to_pen = float(cfg_t.turnover_penalty)
                 tr = float(turnover_ratio) if turnover_ratio is not None else 0.0
                 score = float(total_return) - dd_pen * abs(float(max_dd)) - to_pen * float(tr)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 score = None
 
         row = {

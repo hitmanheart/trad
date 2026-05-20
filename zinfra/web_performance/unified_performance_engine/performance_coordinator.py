@@ -166,7 +166,7 @@ class PerformanceCoordinator:
             self.logger.info(f"组件已注册: {component_type.value}, 优先级 {priority.value}")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"注册组件失败: {component_type.value}, 错误: {e}")
             return False
 
@@ -181,7 +181,7 @@ class PerformanceCoordinator:
                 self.logger.warning(f"组件不存在: {component_type.value}")
                 return False
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"注销组件失败: {component_type.value}, 错误: {e}")
             return False
 
@@ -308,7 +308,7 @@ class PerformanceCoordinator:
 
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"解决冲突失败: {e}")
             return False
 
@@ -321,7 +321,7 @@ class PerformanceCoordinator:
                 self._cleanup_completed_tasks()
                 time.sleep(0.1)  # 避免过度占用CPU
 
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
                 self.logger.error(f"协调循环错误: {e}")
                 time.sleep(1.0)
 
@@ -387,7 +387,7 @@ class PerformanceCoordinator:
 
                 self.logger.debug(f"任务执行成功: {task.task_id}")
 
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
                 task.error = e
                 task.completed_at = datetime.now()
 

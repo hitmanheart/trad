@@ -39,7 +39,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -55,7 +55,7 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
             encoding="utf-8",
             backup=False,
         )
-    except Exception:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -106,18 +106,18 @@ def acknowledge(*, item_id: str, note: str | None = None, source: str | None = N
         }
         try:
             _append_jsonl(ACK_HISTORY_JSONL, evt)
-        except Exception:
+        except (OSError, TypeError, ValueError):
             pass
 
         # Backward-compatible promotion-only history
         try:
             if str(item_id).startswith("promotion_evidence:"):
                 _append_jsonl(PROMOTION_ACK_HISTORY_JSONL, evt)
-        except Exception:
+        except (OSError, TypeError, ValueError):
             pass
 
         return True
-    except Exception:
+    except (OSError, TypeError, ValueError):
         return False
 
 

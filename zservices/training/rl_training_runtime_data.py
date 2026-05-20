@@ -67,7 +67,7 @@ def _detect_filesystem_type_for_path(path: Path) -> str:
                 mount_point = Path(parts[1])
                 fs_type = str(parts[2] or "").strip().lower()
                 mounts.append((mount_point, fs_type))
-    except Exception:
+    except OSError:
         return ""
     best = ""
     best_len = -1
@@ -90,7 +90,7 @@ def _is_rl_training_prepared_cache_on_slow_filesystem() -> tuple[bool, str]:
 def _get_rl_training_prepared_cache_max_size_mb(kind: str) -> int:
     try:
         out = int(_RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB.get(str(kind or "").strip(), 256))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         out = 256
     return max(out, 1)
 
@@ -104,7 +104,7 @@ def _prune_rl_training_prepared_cache_dir(
     max_bytes = int(_get_rl_training_prepared_cache_max_size_mb(kind) * 1024 * 1024)
     try:
         keep_ratio = float(keep_target_ratio)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         keep_ratio = _RL_TRAINING_PREPARED_CACHE_KEEP_TARGET_RATIO
     keep_ratio = min(max(keep_ratio, 0.1), 1.0)
     target_bytes = max(int(max_bytes * keep_ratio), 1)
@@ -118,7 +118,7 @@ def _prune_rl_training_prepared_cache_dir(
             stat = path.stat()
             size = int(getattr(stat, "st_size", 0) or 0)
             mtime = float(getattr(stat, "st_mtime", 0) or 0)
-        except Exception:
+        except OSError:
             continue
         entries.append((path, size, mtime))
         total_bytes += size
@@ -143,7 +143,7 @@ def _prune_rl_training_prepared_cache_dir(
             total_bytes -= size
             removed_bytes += size
             removed_files += 1
-        except Exception:
+        except OSError:
             continue
 
     if removed_files > 0:
@@ -182,7 +182,7 @@ def _write_rl_training_prepared_cache_pickle(
 def _build_source_file_signature(path: Path) -> str | None:
     try:
         st = path.stat()
-    except Exception:
+    except OSError:
         return None
     payload = {
         "path": str(path.resolve()),
@@ -268,7 +268,7 @@ def _load_or_parse_symbol_daily_df(path: Path) -> pd.DataFrame | None:
 
     try:
         raw = pd.read_csv(path)
-    except Exception:
+    except (OSError, pd.errors.ParserError, UnicodeDecodeError):
         return None
     parsed = _normalize_symbol_daily_frame(raw)
     if parsed is None or parsed.empty:
@@ -293,7 +293,7 @@ def _normalize_window_ready_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame | None:
     if not isinstance(out.index, pd.DatetimeIndex):
         try:
             out.index = pd.to_datetime(out.index, errors="coerce")
-        except Exception:
+        except (TypeError, ValueError):
             return None
     out = out[~out.index.isna()].sort_index()
     if out.empty:
@@ -311,7 +311,7 @@ def _append_history(*, history_path: Path, entry: dict[str, Any], max_keep: int 
             obj = json.loads(history_path.read_text(encoding="utf-8"))
             if isinstance(obj, list):
                 history = [x for x in obj if isinstance(x, dict)]
-        except Exception:
+        except (OSError, json.JSONDecodeError):
             history = []
     history = [
         x
@@ -330,7 +330,7 @@ def _load_history_entries(history_path: Path) -> list[dict[str, Any]]:
         return []
     try:
         obj = json.loads(history_path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return []
     if not isinstance(obj, list):
         return []
@@ -725,7 +725,7 @@ def _load_ohlcv_df(
             cached = _normalize_window_ready_ohlcv_df(cached)
             if isinstance(cached, pd.DataFrame) and not cached.empty:
                 return cached
-        except Exception:
+        except (TypeError, ValueError):
             pass
     df = _load_or_parse_symbol_daily_df(path)
     if df is None or df.empty:

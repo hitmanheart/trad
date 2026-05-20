@@ -385,6 +385,102 @@ class StockPoolManager(UnifiedBaseManager):
     def _get_unified_share_capital_daily_dir(self) -> Path:
         return Path("trad_data") / "unified" / "raw" / "stock" / "share_capital" / "daily"
 
+    def _get_structure_intent_fullscope_dir(self) -> Path:
+        return Path("runtime_data") / "tmp" / "structure_intent_fullscope"
+
+    def _load_structure_intent_features_for_trade_date(
+        self,
+        *,
+        trade_date: str,
+    ) -> tuple[pd.DataFrame, dict[str, Any]]:
+        diag: dict[str, Any] = {
+            "trade_date": str(trade_date or ""),
+            "status": "missing",
+            "source_path": "",
+            "symbol_count": 0,
+        }
+        root = self._get_structure_intent_fullscope_dir()
+        if not root.exists():
+            return pd.DataFrame(), diag
+
+        candidate_paths: list[Path] = []
+        report_last = root / "structure_intent_report_last.json"
+        if report_last.exists():
+            candidate_paths.append(report_last)
+        hist_dir = root / "structure_intent_report_history"
+        if hist_dir.exists():
+            candidate_paths.extend(sorted(hist_dir.glob("*.json"), reverse=True))
+
+        if not candidate_paths:
+            return pd.DataFrame(), diag
+
+        target_trade_date = str(trade_date or "").strip()
+        for path in candidate_paths:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+            windows = results.get("windows") if isinstance(results.get("windows"), list) else []
+            matched_window: dict[str, Any] | None = None
+            for window in windows:
+                if not isinstance(window, dict):
+                    continue
+                if str(window.get("status") or "") != "ready":
+                    continue
+                if str(window.get("trade_date") or "") != target_trade_date:
+                    continue
+                matched_window = window
+                break
+            if matched_window is None:
+                continue
+
+            symbol_readout_map = (
+                matched_window.get("symbol_readout_map")
+                if isinstance(matched_window.get("symbol_readout_map"), dict)
+                else {}
+            )
+            rows: list[dict[str, Any]] = []
+            for symbol, row in symbol_readout_map.items():
+                if not isinstance(row, dict):
+                    continue
+                scores = row.get("structure_scores") if isinstance(row.get("structure_scores"), dict) else {}
+                rows.append(
+                    {
+                        "symbol": str(symbol),
+                        "structure_pullback_quality": pd.to_numeric(
+                            scores.get("pullback_quality"),
+                            errors="coerce",
+                        ),
+                        "structure_distribution_risk_score": pd.to_numeric(
+                            scores.get("distribution_risk_score"),
+                            errors="coerce",
+                        ),
+                    }
+                )
+            if not rows:
+                diag.update(
+                    {
+                        "status": "matched_window_empty",
+                        "source_path": str(path).replace("\\", "/"),
+                    }
+                )
+                return pd.DataFrame(), diag
+
+            frame = pd.DataFrame(rows)
+            frame["symbol"] = frame["symbol"].astype(str)
+            diag.update(
+                {
+                    "status": "ok",
+                    "source_path": str(path).replace("\\", "/"),
+                    "symbol_count": int(len(frame)),
+                }
+            )
+            return frame, diag
+
+        diag["status"] = "trade_date_not_found"
+        return pd.DataFrame(), diag
+
     def _list_snapshot_files(
         self,
         *,
@@ -511,12 +607,25 @@ class StockPoolManager(UnifiedBaseManager):
                 if len(r) >= int(vol_trade_days):
                     vol_20d = float(r.tail(int(vol_trade_days)).std())
 
+            trend_persistence_10d = None
+            recent_ret = close_s.pct_change().dropna()
+            if len(recent_ret) >= 10:
+                trend_persistence_10d = float((recent_ret.tail(10) > 0.0).mean())
+
+            pullback_from_20d_high = None
+            if len(close_s) >= 20 and close_latest is not None:
+                high_20d = pd.to_numeric(close_s.tail(20), errors="coerce").max()
+                if high_20d is not None and high_20d == high_20d and float(high_20d) > 0.0:
+                    pullback_from_20d_high = float(close_latest / float(high_20d) - 1.0)
+
             return pd.Series(
                 {
                     "avg_amount_60d": avg_amount_60d,
                     "close_latest": close_latest,
                     "return_20d": ret_20d,
                     "volatility_20d": vol_20d,
+                    "trend_persistence_10d": trend_persistence_10d,
+                    "pullback_from_20d_high": pullback_from_20d_high,
                 }
             )
 
@@ -578,6 +687,30 @@ class StockPoolManager(UnifiedBaseManager):
                     )
         except Exception as exc:
             self.logger.warning("stock_behavior特征合并失败，将继续使用基础股票池字段: %s", exc)
+
+        # 合并 structure_intent fullscope 中已经 formal 化的两个结构字段。
+        # 只读消费当前/指定 trade_date 对应 ready window；缺窗口时保守跳过，不阻断股票池主链。
+        try:
+            trade_date_iso = f"{str(end)[:4]}-{str(end)[4:6]}-{str(end)[6:8]}"
+            structure_frame, structure_diag = self._load_structure_intent_features_for_trade_date(
+                trade_date=trade_date_iso,
+            )
+            if isinstance(structure_frame, pd.DataFrame) and not structure_frame.empty:
+                feats = feats.merge(structure_frame, on="symbol", how="left")
+                self.logger.info(
+                    "structure_intent特征已合并进核心股票池，trade_date=%s, status=%s, rows=%s",
+                    trade_date_iso,
+                    structure_diag.get("status"),
+                    len(structure_frame),
+                )
+            else:
+                self.logger.info(
+                    "structure_intent特征当前未合并进核心股票池，trade_date=%s, status=%s",
+                    trade_date_iso,
+                    structure_diag.get("status"),
+                )
+        except Exception as exc:
+            self.logger.warning("structure_intent特征合并失败，将继续使用已有股票池字段: %s", exc)
 
         # 缓存全市场特征，供 UI/工作流复用
         self._local_market_features_cache[end] = feats.copy()
@@ -703,6 +836,10 @@ class StockPoolManager(UnifiedBaseManager):
                         "return_20d",
                         "volatility_20d",
                         "float_mv_billion",
+                        "trend_persistence_10d",
+                        "pullback_from_20d_high",
+                        "structure_pullback_quality",
+                        "structure_distribution_risk_score",
                     ]
                     coverage = {}
                     for c in cols:

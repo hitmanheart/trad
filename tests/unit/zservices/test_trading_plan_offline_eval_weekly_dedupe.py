@@ -15,6 +15,22 @@ def _write_json(path: Path, obj: dict) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _write_min_plan_day(plan_root: Path, day: str) -> None:
+    _write_json(
+        plan_root / day / "trading_plan_default.json",
+        {
+            "plan_metadata": {
+                "as_of_date": day,
+                "trader_type": "default",
+                "plan_type": "official",
+            },
+            "signals": [],
+            "trading_plan": {"orders": []},
+            "diagnostics": {},
+        },
+    )
+
+
 def test_should_generate_new_offline_eval_no_plan_days(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.trading_plan_offline_evaluation_service import (
         should_generate_new_offline_eval,
@@ -36,7 +52,7 @@ def test_should_generate_new_offline_eval_skip_same_window_end(tmp_path: Path, m
     )
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "reports" / "trader_plans" / "2026-01-10").mkdir(parents=True, exist_ok=True)
+    _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-10")
     _write_json(tmp_path / OUT_LAST, {"window_end": "2026-01-10"})
 
     out = should_generate_new_offline_eval(plan_root="reports/trader_plans", offline_eval_last_path=tmp_path / OUT_LAST)
@@ -52,8 +68,8 @@ def test_should_generate_new_offline_eval_generate_when_new_window_end(tmp_path:
     )
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "reports" / "trader_plans" / "2026-01-10").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "reports" / "trader_plans" / "2026-01-11").mkdir(parents=True, exist_ok=True)
+    _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-10")
+    _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-11")
     _write_json(tmp_path / OUT_LAST, {"window_end": "2026-01-10"})
 
     out = should_generate_new_offline_eval(plan_root="reports/trader_plans", offline_eval_last_path=tmp_path / OUT_LAST)
@@ -69,7 +85,7 @@ def test_should_generate_new_offline_eval_force_rerun(tmp_path: Path, monkeypatc
     )
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "reports" / "trader_plans" / "2026-01-10").mkdir(parents=True, exist_ok=True)
+    _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-10")
     _write_json(tmp_path / OUT_LAST, {"window_end": "2026-01-10"})
 
     out = should_generate_new_offline_eval(

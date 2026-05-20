@@ -140,7 +140,7 @@ class VisualizationManager(UnifiedManager):
                 loaded = get_config("visualization_manager")
                 if isinstance(loaded, dict) and loaded:
                     return self._merge_config_with_default(loaded)
-        except Exception as e:
+        except (RuntimeError, TypeError, AttributeError) as e:
             # 禁止静默降级：记录可定位日志，但不阻断构造（测试/收集期需要）。
             logging.getLogger("visualization_manager").warning(
                 "从 config_manager 加载 visualization_manager 配置失败，回退默认配置",
@@ -190,56 +190,44 @@ class VisualizationManager(UnifiedManager):
         Returns:
             bool: 配置是否有效
         """
-        try:
-            if not isinstance(self._config, dict):
+        if not isinstance(self._config, dict):
+            return False
+
+        # 验证必需的配置项
+        required_keys = [
+            "service_config",
+            "performance_monitoring",
+            "health_check",
+            "cache_management",
+        ]
+        for key in required_keys:
+            if key not in self._config:
+                self._logger.warning(f"缺少必需的配置项: {key}")
                 return False
 
-            # 验证必需的配置项
-            required_keys = [
-                "service_config",
-                "performance_monitoring",
-                "health_check",
-                "cache_management",
-            ]
-            for key in required_keys:
-                if key not in self._config:
-                    self._logger.warning(f"缺少必需的配置项: {key}")
-                    return False
-
-            return True
-        except Exception as e:
-            self._logger.error(f"配置验证失败: {e}")
-            return False
+        return True
 
     def _setup_performance_monitoring(self) -> None:
         """设置性能监控
 
         设置可视化服务的性能监控功能
         """
-        try:
-            if self._config.get("performance_monitoring", {}).get("enabled", True):
-                # 设置性能监控
-                self._logger.info("性能监控已启用")
-            else:
-                self._logger.info("性能监控已禁用")
-
-        except Exception as e:
-            self._logger.error(f"性能监控设置失败: {e}")
+        if self._config.get("performance_monitoring", {}).get("enabled", True):
+            # 设置性能监控
+            self._logger.info("性能监控已启用")
+        else:
+            self._logger.info("性能监控已禁用")
 
     def _setup_health_check(self) -> None:
         """设置健康检查
 
         设置可视化服务的健康检查功能
         """
-        try:
-            if self._config.get("health_check", {}).get("enabled", True):
-                # 设置健康检查
-                self._logger.info("健康检查已启用")
-            else:
-                self._logger.info("健康检查已禁用")
-
-        except Exception as e:
-            self._logger.error(f"健康检查设置失败: {e}")
+        if self._config.get("health_check", {}).get("enabled", True):
+            # 设置健康检查
+            self._logger.info("健康检查已启用")
+        else:
+            self._logger.info("健康检查已禁用")
 
     def _initialize_visualization_service(self) -> None:
         """初始化可视化服务（失败不抛出，避免收集期中断；通过状态/日志暴露）"""
@@ -251,7 +239,7 @@ class VisualizationManager(UnifiedManager):
                 config_manager=self._config_manager,  # 仅作为依赖显式传递，不塞给 BaseManager
                 evolution_visualization_factory=self._evolution_visualization_factory,
             )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._visualization_service = None
             self._logger.error(f"初始化可视化服务失败: {e}")
 
@@ -322,7 +310,7 @@ class VisualizationManager(UnifiedManager):
             if callable(get_status):
                 try:
                     service_detail = get_status()
-                except Exception as e:
+                except (AttributeError, TypeError) as e:
                     self._logger.error(f"获取可视化服务状态失败: {e}")
                     service_detail = {"error": str(e)}
 
@@ -347,7 +335,7 @@ class VisualizationManager(UnifiedManager):
             initialized = bool(
                 is_initialized_value() if callable(is_initialized_value) else is_initialized_value
             )
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             initialized = False
 
         self._component_status["visualization_service"] = (
@@ -374,7 +362,7 @@ class VisualizationManager(UnifiedManager):
             result = service.render_chart(chart_type=chart_type, data=data, **kwargs)
             self._logger.info(f"图表渲染成功: {chart_type}")
             return result
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._logger.error(f"图表渲染失败: {chart_type}, 错误: {e}")
             return None
 
@@ -383,28 +371,21 @@ class VisualizationManager(UnifiedManager):
 
         清理管理器占用的资源
         """
-        try:
-            # 清理服务组件
-            self._service_components.clear()
+        # 清理服务组件
+        self._service_components.clear()
 
-            # 清理缓存
-            self._cleanup_cache()
+        # 清理缓存
+        self._cleanup_cache()
 
-            self._logger.info("资源清理完成")
-
-        except Exception as e:
-            self._logger.error(f"资源清理失败: {e}")
+        self._logger.info("资源清理完成")
 
     def _cleanup_cache(self) -> None:
         """清理缓存
 
         清理可视化服务的缓存数据
         """
-        try:
-            # 清理缓存逻辑
-            self._logger.info("缓存清理完成")
-        except Exception as e:
-            self._logger.error(f"缓存清理失败: {e}")
+        # 清理缓存逻辑
+        self._logger.info("缓存清理完成")
 
     def get_status(self) -> dict[str, Any]:
         """获取管理器状态
@@ -413,16 +394,13 @@ class VisualizationManager(UnifiedManager):
             Dict[str, Any]: 管理器状态信息
         """
         try:
-            status = {
+            return {
                 "manager_name": self.manager_name,
                 "is_initialized": self.is_initialized,
                 "service_components_count": len(self._service_components),
                 "config_valid": self._validate_config(),
             }
-
-            return status
-
-        except Exception as e:
+        except (AttributeError, TypeError) as e:
             self._logger.error(f"获取状态失败: {e}")
             return {"error": str(e)}
 

@@ -21,7 +21,6 @@ from zservices.preflight.held_action_formal_candidate_evidence_service import (
     build_same_direction_assist_consumer_summary,
 )
 
-
 SCHEMA_VERSION = "held_action_same_direction_assist_apply_candidate_compare_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
@@ -44,7 +43,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 

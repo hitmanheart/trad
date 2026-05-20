@@ -132,7 +132,7 @@ def _build_trader_evidence_snapshot(
     snapshot_path: str = ""
     try:
         snapshot_path = _extract_stock_selection_snapshot_path(payload or {})
-    except Exception:
+    except (KeyError, TypeError, ValueError, AttributeError):
         snapshot_path = ""
 
     candidate_pool = payload.get("candidate_pool") if isinstance(payload, dict) else None

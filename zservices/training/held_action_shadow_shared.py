@@ -150,7 +150,7 @@ def runtime_relative(path: Path, *, runtime_dir: Path) -> str:
         return Path(*parts[idx:]).as_posix()
     try:
         rel = path.relative_to(runtime_dir)
-    except Exception:
+    except (RuntimeError, OSError, ValueError):
         return path.as_posix()
     runtime_parts = list(runtime_dir.parts)
     if "runtime_data" in runtime_parts:
@@ -193,7 +193,7 @@ def prune_successful_shadow_artifacts_with_protection(
     for manifest_path in deletable:
         try:
             payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             payload = {}
         for row in list(payload.get("models") or []):
             if not isinstance(row, dict) or not bool(row.get("success")):
@@ -344,7 +344,7 @@ def load_ohlcv_df_for_shadow(*, symbol: str, as_of_date: str, lookback_days: int
     try:
         mgr = get_local_unified_data_manager()
         df = mgr.load_stock_data(str(symbol), start_date=start, end_date=end)
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return None
     if df is None or getattr(df, "empty", True):
         return None

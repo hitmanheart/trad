@@ -45,7 +45,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -59,7 +59,7 @@ def _weighted_mean(rows: list[dict[str, Any]], key: str, weight_key: str = "samp
         try:
             value = float(row.get(key) or 0.0)
             weight = float(row.get(weight_key) or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if weight > 0.0:
             weighted_values.append((value, weight))
@@ -71,7 +71,7 @@ def _weighted_mean(rows: list[dict[str, Any]], key: str, weight_key: str = "samp
     for row in rows:
         try:
             plain_values.append(float(row.get(key) or 0.0))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     return float(sum(plain_values) / len(plain_values)) if plain_values else 0.0
 
@@ -176,7 +176,7 @@ def _parse_probability_distribution(value: Any) -> dict[str, float]:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             raw = None
     if not isinstance(raw, dict):
         return {}
@@ -184,7 +184,7 @@ def _parse_probability_distribution(value: Any) -> dict[str, float]:
     for key, item in raw.items():
         try:
             val = float(item)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if pd.notna(val):
             out[str(key)] = float(max(0.0, min(1.0, val)))

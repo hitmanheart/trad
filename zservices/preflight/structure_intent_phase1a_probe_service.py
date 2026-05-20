@@ -181,7 +181,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -203,7 +203,7 @@ def _snapshot_date(path: Path) -> str | None:
     raw = name[:10]
     try:
         return _normalize_iso(raw)
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -242,7 +242,7 @@ def _load_stock_daily_day(stock_daily_root: Path, ymd: str) -> pd.DataFrame:
             path,
             usecols=["trade_date", "symbol", "open", "high", "low", "close", "pct_chg", "volume"],
         )
-    except Exception:
+    except (OSError, UnicodeDecodeError, pd.errors.EmptyDataError, pd.errors.ParserError, ValueError):
         return pd.DataFrame()
     if frame.empty or "symbol" not in frame.columns:
         return pd.DataFrame()
@@ -641,7 +641,7 @@ def _load_stock_behavior(stock_behavior_root: Path, trade_date: str) -> pd.DataF
         return pd.DataFrame()
     try:
         frame = pd.read_csv(path)
-    except Exception:
+    except (OSError, UnicodeDecodeError, pd.errors.EmptyDataError, pd.errors.ParserError):
         return pd.DataFrame()
     if frame.empty or "symbol" not in frame.columns:
         return pd.DataFrame()
@@ -771,7 +771,7 @@ def _baseline_bucket_stats(
             if sym in by_symbol.index:
                 try:
                     value = _safe_float(by_symbol.loc[sym, feature])
-                except Exception:
+                except (TypeError, ValueError, OverflowError, AttributeError):
                     value = float("nan")
             buckets[_bucket_name(value, q1, q2)].append(row)
         out[feature] = {

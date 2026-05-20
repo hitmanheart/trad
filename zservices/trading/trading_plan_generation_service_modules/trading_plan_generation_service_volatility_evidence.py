@@ -23,7 +23,7 @@ def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dic
         from zservices.trading.calendar_service import get_calendar_service
 
         calendar_service = get_calendar_service()
-    except Exception as exc:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         diag["reason"] = f"calendar_service_load_error: {exc}"
         return None, diag
 
@@ -40,7 +40,7 @@ def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dic
         diag["count"] = int(len(days))
         diag["source"] = getattr(getattr(res, "source", None), "value", None)
         return int(len(days)), diag
-    except Exception as exc:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         diag["reason"] = f"calendar_query_error: {exc}"
         return None, diag
 
@@ -138,7 +138,7 @@ def _compute_local_volatility_evidence(
             ann_vol = float(daily_vol) * float(ann_sqrt)
             daily_by_symbol[str(sym)] = float(daily_vol)
             vol_by_symbol[str(sym)] = float(ann_vol)
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             insufficient_symbols.append(str(sym))
             continue
 

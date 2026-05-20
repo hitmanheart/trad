@@ -77,7 +77,7 @@ class ThresholdMapper:
 
             return thresholds
 
-        except Exception as e:
+        except (MappingNotFoundError, MappingError, KeyError, TypeError, ValueError) as e:
             logger.error(f"映射环境指标到阈值失败: {e}")
             raise MappingError(f"映射环境指标到阈值失败: {e}", source=strategy) from e
 

@@ -703,7 +703,7 @@ def _utc_now_iso() -> str:
 def _path_updated_at(path: Path) -> str:
     try:
         return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).replace(microsecond=0).isoformat()
-    except Exception:
+    except (OSError, ValueError, OverflowError):
         return ""
 
 
@@ -718,7 +718,7 @@ def _try_read_json(path: Path) -> Any | None:
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload if isinstance(payload, (dict, list)) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 

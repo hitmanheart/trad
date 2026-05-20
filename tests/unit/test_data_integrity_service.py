@@ -156,7 +156,7 @@ class TestDataIntegrityService(unittest.TestCase):
         """Test file read error"""
         mock_exists.return_value = True
         mock_listdir.return_value = ["AAPL_2023.csv"]
-        mock_read_csv.side_effect = Exception("File read error")
+        mock_read_csv.side_effect = OSError("File read error")
 
         result = self.service.check_data_integrity(["AAPL"], "stock", data_dir="test_data")
 
@@ -214,7 +214,7 @@ class TestDataIntegrityService(unittest.TestCase):
     def test_get_data_validator_service_not_available(self, mock_get_container):
         """Test data validator service not available"""
         mock_container = Mock()
-        mock_container.resolve.side_effect = Exception("Service not found")
+        mock_container.resolve.side_effect = LookupError("Service not found")
         mock_get_container.return_value = mock_container
 
         # Reset service state

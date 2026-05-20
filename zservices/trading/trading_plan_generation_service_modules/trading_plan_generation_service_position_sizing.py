@@ -70,7 +70,7 @@ def _try_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -419,7 +419,7 @@ def _learning_intent_governed_apply_guard(
     else:
         try:
             candidate = float(candidate_target_position)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             candidate = None
             blocked_reasons.append("invalid_learning_intent_successor_target")
         if candidate is not None:
@@ -647,7 +647,7 @@ def _bucket_shrink_from_expected_p10(*, expected_net_return_p10: float | None, t
         return None
     try:
         lcb = float(expected_net_return_p10)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
     te = float(abs(target_edge)) if float(target_edge) != 0 else 0.02
@@ -803,7 +803,7 @@ def _apply_position_sizing_to_signals(
             auto_res["reason"] = str(dec.get("reason_human") or dec.get("reason") or "") or None
             try:
                 ready = bool((pol.get("diagnostics") or {}).get("ready_for_governed_enforce"))
-            except Exception:
+            except AttributeError:
                 ready = False
             diag["inputs"]["mode_policy_ready_for_governed_enforce"] = bool(ready)
             auto_res["policy_ready_for_governed_enforce"] = bool(ready)
@@ -828,7 +828,7 @@ def _apply_position_sizing_to_signals(
                         # Guard 2: stale vs as_of_date -> do not use it.
                         try:
                             max_age = int(((pol.get("inputs") or {}).get("max_age_days")) or 21)
-                        except Exception:
+                        except (AttributeError, TypeError, ValueError, OverflowError):
                             max_age = 21
                         if int(age) > int(max_age):
                             mode_req = "kelly_cap_only"
@@ -990,7 +990,7 @@ def _apply_position_sizing_to_signals(
             s = str(sym)
             try:
                 base_tp = float(sig.get("target_position") or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 base_tp = 0.0
             outputs = _learning_intent_successor_outputs_from_signal(sig)
             candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
@@ -1288,7 +1288,7 @@ def _apply_position_sizing_to_signals(
             # - Even if the posterior file was "ready" when generated, it must not influence a later as_of_date.
             try:
                 asof_d = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
-            except Exception:
+            except ValueError:
                 asof_d = None
 
             stale_reason = None
@@ -1302,7 +1302,7 @@ def _apply_position_sizing_to_signals(
                         diag["inputs"]["posterior_age_days_vs_as_of"] = int(age)
                         if age > max_age:
                             stale_reason = f"stale_posterior_by_as_of_date:age_days={age}>max_age_days={max_age}"
-                except Exception:
+                except (AttributeError, TypeError, ValueError, OverflowError):
                     pass
 
             if asof_d is not None and isinstance(calib, dict) and stale_reason is None:
@@ -1315,7 +1315,7 @@ def _apply_position_sizing_to_signals(
                         diag["inputs"]["calibration_age_days_vs_as_of"] = int(age)
                         if age > max_age:
                             stale_reason = f"stale_calibration_by_as_of_date:age_days={age}>max_age_days={max_age}"
-                except Exception:
+                except (AttributeError, TypeError, ValueError, OverflowError):
                     pass
 
             if stale_reason:
@@ -1337,7 +1337,7 @@ def _apply_position_sizing_to_signals(
         for k, v in vols_raw.items():
             try:
                 vv = float(v)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
             if vv > 0.0:
                 vols[str(k)] = float(vv)
@@ -1353,7 +1353,7 @@ def _apply_position_sizing_to_signals(
         for sym, sig in (signals or {}).items():
             try:
                 base_tp = float((sig or {}).get("target_position") or 0.0)
-            except Exception:
+            except (AttributeError, TypeError, ValueError, OverflowError):
                 base_tp = 0.0
             per_symbol[str(sym)] = {
                 "base_target_position": float(base_tp),
@@ -1383,7 +1383,7 @@ def _apply_position_sizing_to_signals(
 
     try:
         max_pos = float(getattr(cfg, "max_position_size", 0.0) or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         max_pos = 0.0
     max_pos = float(max(0.0, min(1.0, max_pos)))
 
@@ -1404,7 +1404,7 @@ def _apply_position_sizing_to_signals(
     if bayes_family_requested and bayes_ready and isinstance(calib, dict):
         try:
             calib_edges = [float(x) for x in ((calib.get("inputs") or {}).get("bucket_edges") or [])]
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             calib_edges = []
         try:
             d = (calib.get("results") or {}).get("default") if isinstance((calib.get("results") or {}).get("default"), dict) else {}
@@ -1462,7 +1462,7 @@ def _apply_position_sizing_to_signals(
             continue
         try:
             base_tp = float(sig.get("target_position") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             base_tp = 0.0
         base_tp = float(max(0.0, base_tp))
         base_tp0 = float(base_tp)  # keep the true baseline for diagnostics
@@ -1475,7 +1475,7 @@ def _apply_position_sizing_to_signals(
         if v is not None and v > 0.0 and vol_ref is not None and vol_ref > 0.0:
             try:
                 cap_mult = float(min(1.0, float(vol_ref) / float(v)))
-            except Exception:
+            except (TypeError, ValueError, OverflowError, ZeroDivisionError):
                 cap_mult = None
             if cap_mult is not None:
                 cap = float(max_pos) * float(max(0.0, min(1.0, cap_mult)))

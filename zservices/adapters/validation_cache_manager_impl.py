@@ -85,7 +85,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
 
             self.logger.error("缓存验证结果失败: 底层服务不可用")
             return ""
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"缓存验证结果失败: {e}")
             return ""
 
@@ -124,7 +124,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
                         tags=[],
                     )
             return None
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取缓存结果失败: {e}")
             return None
 
@@ -153,7 +153,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
             self.logger.info(f"使缓存失效: {validation_id}")
             # 简单实现，实际应该调用底层失效方法
             return True
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"使缓存失效失败: {e}")
             return False
 
@@ -196,7 +196,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
 
             # 简单实现
             return 0
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"清理缓存失败: {e}")
             return 0
 
@@ -211,7 +211,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
 
             # 简单实现
             return 0
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"清理过期缓存失败: {e}")
             return 0
 
@@ -252,7 +252,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
                 expired_entries=0,
                 last_cleanup=datetime.now(),
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取缓存统计失败: {e}")
             return ValidationCacheStats(
                 total_entries=0,

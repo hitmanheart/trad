@@ -200,7 +200,7 @@ class UnifiedDataTypeManager:
                     "trace_id": self._trace_id,
                 },
             )
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             # 如果审计日志失败，不影响核心功能
             pass
 
@@ -410,7 +410,7 @@ class UnifiedDataTypeManager:
                 },
                 trace_id=self._trace_id,
             )
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             # 审计日志失败不影响核心功能
             pass
 
@@ -446,7 +446,7 @@ class UnifiedDataTypeManager:
                 data={"data_type": data_type.name, "updates": updates},
                 trace_id=self._trace_id,
             )
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             # 审计日志失败不影响核心功能
             pass
 
@@ -536,7 +536,7 @@ class UnifiedDataTypeManager:
                 self.register_config(config, allow_override=allow_override)
                 imported_count += 1
 
-            except Exception as e:
+            except (KeyError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"导入配置失败 {type_name}: {e}")
 
         try:
@@ -551,7 +551,7 @@ class UnifiedDataTypeManager:
                 },
                 trace_id=self._trace_id,
             )
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             # 审计日志失败不影响核心功能
             pass
 
@@ -649,7 +649,7 @@ class UnifiedDataTypeManager:
                     },
                     trace_id=trace_id,
                 )
-            except Exception:
+            except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
                 pass
             return None
 
@@ -669,7 +669,7 @@ class UnifiedDataTypeManager:
                 },
                 trace_id=trace_id,
             )
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             pass
 
         return normalized_type
@@ -882,10 +882,10 @@ class UnifiedDataTypeManager:
                             f"数据类型{data_type}的处理后数据路径不存在: {processed_path}"
                         )
 
-                except Exception as e:
+                except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                     issues.append(f"数据类型{data_type}的路径验证失败: {e}")
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             issues.append(f"路径管理器初始化失败: {e}")
 
         return issues
@@ -919,13 +919,13 @@ class UnifiedDataTypeManager:
                         "raw_exists": data_path.exists(),
                         "processed_exists": processed_path.exists(),
                     }
-                except Exception as e:
+                except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                     summary["primary_type_paths"][data_type.name] = {"error": str(e)}
 
             # 检查路径一致性
             summary["path_consistency_issues"] = self.validate_path_consistency()
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             summary["path_manager_error"] = str(e)
 
         return summary

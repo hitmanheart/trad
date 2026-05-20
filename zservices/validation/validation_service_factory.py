@@ -280,7 +280,7 @@ class ValidationServiceFactory:
                     service.register_validation_rule(rule_instance, data_types, priority)
                     self.logger.debug(f"从配置注册规则: {rule_name}")
 
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"注册规则失败 {rule_name}: {e}")
 
     def _create_rule_instance(self, rule_name: str, params: dict[str, Any]):
@@ -303,7 +303,7 @@ class ValidationServiceFactory:
         if rule_class and rule_class is not None:
             try:
                 return rule_class(**params)
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"创建规则实例失败 {rule_name}: {e}")
                 return None
         else:

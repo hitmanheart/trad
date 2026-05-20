@@ -343,7 +343,7 @@ class OptimizationScheduler:
                 # 短暂休眠
                 time.sleep(1.0)
 
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
                 self.logger.error(f"调度器循环出错: {e}", exc_info=True)
                 time.sleep(5.0)  # 出错时休眠更长时间
         self.logger.info("调度器主循环已退出")
@@ -426,7 +426,7 @@ class OptimizationScheduler:
 
             self.logger.info(f"任务开始执行: {task.task_id}")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"执行任务失败: {task.task_id}, 错误: {e}")
             self._on_task_failed(task, str(e))
 
@@ -454,7 +454,7 @@ class OptimizationScheduler:
                 metrics={"task_id": task.task_id, "config": task.target_config},
             )
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"优化任务执行出错: {task.task_id}, 错误: {e}")
             raise
 
@@ -481,7 +481,7 @@ class OptimizationScheduler:
 
                 self.logger.info(f"任务执行成功: {task.task_id}, 耗时: {execution_time:.2f}s")
 
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self._on_task_failed(task, str(e))
 
             finally:
@@ -639,7 +639,7 @@ class OptimizationScheduler:
         for callback in callbacks:
             try:
                 callback(task)
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"任务回调执行失败: {e}")
 
     def _create_issue_optimization_task(self, issue: PerformanceIssue) -> str | None:

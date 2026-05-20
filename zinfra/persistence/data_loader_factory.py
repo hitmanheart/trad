@@ -153,7 +153,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
                 self.logger.info(f"创建数据加载器实例: {name}")
                 return loader
 
-            except Exception as e:
+            except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"创建数据加载器失败: {name}: {e}")
                 return None
 
@@ -201,7 +201,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
                         stats[name] = get_cache_stats_method()
                     else:
                         stats[name] = {"status": "active"}
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     stats[name] = {"error": str(e)}
         return stats
 

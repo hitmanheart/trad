@@ -93,6 +93,28 @@ def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path
     assert report["results"]["plan_coverage_after"]["missing_days_union_count"] == 0
 
 
+def test_production_aligned_replay_blocks_formal_current_with_historical_only(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_aligned_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-07",
+        trader_types=["default"],
+        replay_mode="historical_artifacts_only",
+        alignment_mode="formal-current",
+        write_reports=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "formal_current_requires_current_aligned_replay_mode"
+    assert report["results"]["alignment_guard"]["alignment_mode"] == "formal-current"
+
+
 def test_production_aligned_replay_weekly_mode_backfills_missing_days(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

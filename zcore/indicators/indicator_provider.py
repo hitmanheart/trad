@@ -256,7 +256,7 @@ class IndicatorProvider:
                 preset_name = filename[:-5]  # 移除.json后缀
                 try:
                     self._load_preset(preset_name)
-                except Exception as e:
+                except (OSError, json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError, ValueError) as e:
                     print(f"加载预设 {preset_name} 失败: {e}")
 
     def _load_preset(self, name: str) -> None:

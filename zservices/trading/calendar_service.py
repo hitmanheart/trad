@@ -12,6 +12,7 @@ from enum import Enum
 from pathlib import Path
 
 import pandas as pd
+
 from zinfra.config.secret_provider import get_secret_provider
 
 logger = logging.getLogger(__name__)
@@ -119,7 +120,7 @@ class TradingCalendarService:
                 error_message="local_calendar_missing_or_insufficient_coverage",
             )
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"获取交易日历失败: {e}", exc_info=True)
             return TradingDaysResult(
                 trading_days=[],
@@ -137,7 +138,7 @@ class TradingCalendarService:
         try:
             trading_days = self.get_trading_dates(check_date, check_date)
             return check_date in trading_days
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"检查交易日失败: {e}")
             return False
 
@@ -147,7 +148,7 @@ class TradingCalendarService:
             self._memory_cache.clear()
             logger.info("缓存清理完成")
             return True
-        except Exception as e:
+        except (RuntimeError, AttributeError) as e:
             logger.error(f"清理缓存失败: {e}")
             return False
 
@@ -159,7 +160,7 @@ class TradingCalendarService:
             start_dt = pd.to_datetime(start_date)
             end_dt = pd.to_datetime(end_date)
             return start_dt <= end_dt
-        except Exception:
+        except (TypeError, ValueError):
             return False
 
     def _get_from_tushare(self, start_date: str, end_date: str) -> list[str] | None:
@@ -187,7 +188,7 @@ class TradingCalendarService:
                     try:
                         formatted_day = pd.to_datetime(day).strftime("%Y-%m-%d")
                         formatted_days.append(formatted_day)
-                    except Exception as e:
+                    except (TypeError, ValueError) as e:
                         logger.warning(f"日期格式转换失败: {day}, 错误: {e}")
                         continue
 
@@ -242,10 +243,10 @@ class TradingCalendarService:
             for x in s.tolist():
                 try:
                     out.append(pd.to_datetime(str(x)).strftime("%Y-%m-%d"))
-                except Exception:
+                except (TypeError, ValueError):
                     continue
             return out
-        except Exception:
+        except (KeyError, TypeError, ValueError):
             return None
 
     def _init_tushare(self):
@@ -276,7 +277,7 @@ class TradingCalendarService:
                 weekmask="Mon Tue Wed Thu Fri",  # 周一到周五
             )
             return [day.strftime("%Y-%m-%d") for day in trading_days]
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError) as e:
             logger.error(f"工作日降级方案失败: {e}")
             return []
 

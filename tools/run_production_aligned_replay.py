@@ -80,6 +80,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--request-source", default="cli", help="请求来源标签（如 cli/ui）")
     parser.add_argument("--runtime-channel", default="official", help="运行通道；研究任务应使用独立通道")
     parser.add_argument(
+        "--alignment-mode",
+        default="formal-current",
+        choices=["formal-current", "historical-baseline", "research-compare"],
+        help="结果对齐语义：默认评估当前正式系统；历史归因时才允许 historical-baseline",
+    )
+    parser.add_argument(
         "--readonly-candidate-shadow-field",
         default="off",
         choices=["off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"],
@@ -115,6 +121,7 @@ def main() -> int:
         use_resume=not bool(args.no_resume),
         request_source=str(args.request_source),
         runtime_channel=str(args.runtime_channel),
+        alignment_mode=str(args.alignment_mode),
         readonly_candidate_shadow_field=str(args.readonly_candidate_shadow_field),
         trace_id=str(args.trace_id),
         parent_trace_id=str(args.parent_trace_id),

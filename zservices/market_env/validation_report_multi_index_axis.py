@@ -114,7 +114,7 @@ def write_market_env_boundary_candidate_pointer_artifact(
                 symbol_payload=symbol_payload,
                 config=cfg,
             )
-        except Exception:
+        except (OSError, ValueError, TypeError, AttributeError):
             merged_frame = _load_facts_frame(source_csv)
         rows = _probability_boundary_rows_for_frame(
             merged_frame,

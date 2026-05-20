@@ -31,7 +31,7 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
             return {}
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else {}
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
 
 
@@ -148,7 +148,7 @@ def _row_looks_live(row: dict[str, Any], *, runtime_dir: Path) -> bool:
     try:
         manifest_path.resolve().relative_to(runtime_training_runs_dir)
         return True
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         return False
 
 

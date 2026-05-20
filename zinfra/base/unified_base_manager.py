@@ -254,14 +254,14 @@ class BaseManager(LifecycleHooksMixin, ABC):
         Raises:
             ManagerError: 如果注册失败
         """
-        try:
-            if name in self._plugins:
-                self._logger.warning(f"插件 {name} 已存在，将被覆盖")
+        if name in self._plugins:
+            self._logger.warning(f"插件 {name} 已存在，将被覆盖")
 
+        try:
             self._plugins[name] = plugin
             self._logger.info(f"注册插件 {name}")
 
-        except Exception as e:
+        except (TypeError, AttributeError) as e:
             raise ManagerError(f"注册插件失败: {e}") from e
 
     def unregister_plugin(self, name: str) -> None:
@@ -273,15 +273,15 @@ class BaseManager(LifecycleHooksMixin, ABC):
         Raises:
             ManagerError: 如果注销失败
         """
-        try:
-            if name not in self._plugins:
-                self._logger.warning(f"插件 {name} 不存在")
-                return
+        if name not in self._plugins:
+            self._logger.warning(f"插件 {name} 不存在")
+            return
 
+        try:
             del self._plugins[name]
             self._logger.info(f"注销插件 {name}")
 
-        except Exception as e:
+        except (KeyError, TypeError, AttributeError) as e:
             raise ManagerError(f"注销插件失败: {e}") from e
 
     def get_plugin(self, name: str) -> Any | None:
@@ -450,7 +450,7 @@ class UnifiedManager(BaseManager):
 
         try:
             merged.update(self._get_default_config() or {})
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             # Default config must never break construction.
             merged.update({})
 
@@ -474,7 +474,7 @@ class UnifiedManager(BaseManager):
             if not config_path.exists() or not config_path.is_file():
                 return None
             return json.loads(config_path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return None
 
     @staticmethod
@@ -492,7 +492,7 @@ class UnifiedManager(BaseManager):
                 # Old signature: get_config(key)
                 _record_config_manager_compat("get_config_type_error_old_signature")
                 pass
-            except Exception:
+            except (RuntimeError, ValueError, AttributeError):
                 _record_config_manager_compat("get_config_exception")
                 return None
 
@@ -564,14 +564,14 @@ class UnifiedManager(BaseManager):
         Raises:
             ManagerError: 如果注册失败
         """
-        try:
-            if name in self._sub_managers:
-                self._logger.warning(f"子管理器 {name} 已存在，将被覆盖")
+        if name in self._sub_managers:
+            self._logger.warning(f"子管理器 {name} 已存在，将被覆盖")
 
+        try:
             self._sub_managers[name] = manager
             self._logger.info(f"注册子管理器 {name}")
 
-        except Exception as e:
+        except (TypeError, AttributeError) as e:
             raise ManagerError(f"注册子管理器失败: {e}") from e
 
     def unregister_sub_manager(self, name: str) -> None:
@@ -583,15 +583,15 @@ class UnifiedManager(BaseManager):
         Raises:
             ManagerError: 如果注销失败
         """
-        try:
-            if name not in self._sub_managers:
-                self._logger.warning(f"子管理器 {name} 不存在")
-                return
+        if name not in self._sub_managers:
+            self._logger.warning(f"子管理器 {name} 不存在")
+            return
 
+        try:
             del self._sub_managers[name]
             self._logger.info(f"注销子管理器 {name}")
 
-        except Exception as e:
+        except (KeyError, TypeError, AttributeError) as e:
             raise ManagerError(f"注销子管理器失败: {e}") from e
 
     def get_sub_manager(self, name: str) -> BaseManager | None:

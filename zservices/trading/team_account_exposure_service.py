@@ -16,7 +16,6 @@ import pandas as pd
 
 from config.path_manager import PathManager
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot
-from zservices.accounting.seat_ledger_service import LEGACY_UNASSIGNED_SEAT
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
 
@@ -25,7 +24,7 @@ class TeamAccountExposurePaths:
     base_dir: Path
 
     @staticmethod
-    def default() -> "TeamAccountExposurePaths":
+    def default() -> TeamAccountExposurePaths:
         return TeamAccountExposurePaths(base_dir=Path("runtime_data"))
 
     @property
@@ -54,7 +53,7 @@ def _read_json_dict(path: Path | None) -> dict[str, Any] | None:
     try:
         with path.open("r", encoding="utf-8") as f:
             raw = json.load(f)
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
     return dict(raw) if isinstance(raw, dict) else None
 
@@ -118,13 +117,13 @@ def _load_theme_membership_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFram
     }
     try:
         udm = get_local_unified_data_manager(force_new=False)
-    except Exception as exc:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         diag["reason"] = f"udm_error:{exc}"
         return pd.DataFrame(), diag
 
     try:
         member = udm.load_sector_member(date=str(as_of_yyyymmdd))
-    except Exception as exc:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         member = pd.DataFrame()
         diag["reason"] = f"load_member_error:{exc}"
 
@@ -134,7 +133,7 @@ def _load_theme_membership_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFram
             if isinstance(fallback, pd.DataFrame) and not fallback.empty:
                 member = fallback
                 diag["fallback_used"] = True
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             diag["fallback_reason"] = f"load_member_latest_error:{exc}"
 
     if member is None or member.empty or not {"con_code", "ts_code"}.issubset(set(member.columns)):
@@ -162,7 +161,7 @@ def _build_same_symbol_exposure(*, seat_ledger: dict[str, Any], signals_list: li
             if isinstance(row, dict):
                 try:
                     shares_total += float(row.get("shares_total") or 0.0)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
         by_symbol[str(symbol)] = {
             "seat_count": int(len(seats)),

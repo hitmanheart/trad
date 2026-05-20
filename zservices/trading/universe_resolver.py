@@ -126,14 +126,14 @@ class UniverseResolver:
                         },
                     )
                     stock_assets.append(asset)
-                except Exception as e:
+                except (AttributeError, KeyError, TypeError, ValueError) as e:
                     logger.warning(f"解析股票信息失败: {e}")
                     continue
 
             logger.info(f"获取全市场A股: {len(stock_assets)}只")
             return stock_assets
 
-        except Exception as e:
+        except (AttributeError, RuntimeError, TypeError, ValueError) as e:
             logger.error(f"获取全市场A股列表失败: {e}", exc_info=True)
             return []
 
@@ -153,7 +153,7 @@ class UniverseResolver:
 
             logger.info(f"获取大盘指数: {len(indices)}个")
             return indices
-        except Exception as e:
+        except (KeyError, TypeError, ValueError) as e:
             logger.error(f"获取大盘指数失败: {e}", exc_info=True)
             return []
 
@@ -248,7 +248,7 @@ class UniverseResolver:
             self.stock_pool_manager = factory.get_stock_pool_manager()
             logger.info("股票池管理器初始化成功")
 
-        except Exception as e:
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
             logger.error(f"初始化股票池管理器失败: {e}", exc_info=True)
             self.stock_pool_manager = None
 

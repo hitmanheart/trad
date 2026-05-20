@@ -170,7 +170,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
             self.logger.info(f"获取交易日历: {start_date}-{end_date}")
             # 简单实现：返回一个空列表
             return []
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取交易日历失败: {e}")
             return []
 
@@ -187,7 +187,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
             self.logger.info(f"获取标的信息: {symbols}")
             # 简单实现：返回一个空字典
             return {}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取标的信息失败: {e}")
             return {}
 
@@ -205,7 +205,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
             self.logger.info(f"验证标的代码: {symbols}, 类型: {market_type.value}")
             # 简单实现：假设所有代码都有效
             return {symbol: True for symbol in symbols}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"验证标的代码失败: {e}")
             return {symbol: False for symbol in symbols}
 
@@ -225,7 +225,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
             self.logger.info(f"获取最新数据: {symbols}, 类型: {market_type.value}")
             # 简单实现：返回一个空DataFrame
             return pd.DataFrame()
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取最新数据失败: {e}")
             return pd.DataFrame()
 
@@ -251,7 +251,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
             self.logger.info(f"检查数据可用性: {symbols}, {start_date}-{end_date}")
             # 简单实现：返回一个空字典
             return {}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"检查数据可用性失败: {e}")
             return {}
 
@@ -267,6 +267,6 @@ class MarketDataProviderImpl(IMarketDataProvider):
         try:
             # 简单实现：只支持日线数据
             return [DataFrequency.DAILY]
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取支持的数据频率失败: {e}")
             return [DataFrequency.DAILY]

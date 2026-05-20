@@ -27,7 +27,7 @@ def load_equity_market_snapshot(*, as_of_date: str, universe: list[str], data_ma
 
     try:
         import pandas as pd
-    except Exception as exc:  # pragma: no cover
+    except ImportError as exc:  # pragma: no cover
         raise RuntimeError("pandas is required for market snapshot loading") from exc
 
     rows: list[dict[str, Any]] = []
@@ -50,7 +50,7 @@ def load_equity_market_snapshot(*, as_of_date: str, universe: list[str], data_ma
 
         try:
             last_row = df.iloc[-1].to_dict()
-        except Exception as exc:  # noqa: BLE001
+        except (IndexError, TypeError, ValueError, AttributeError) as exc:
             errors.append(f"{symbol}: {exc}")
             continue
 

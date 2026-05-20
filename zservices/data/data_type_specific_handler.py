@@ -316,7 +316,7 @@ class StockDataTypeHandler(BaseDataTypeHandler):
                     gap.update_priority_score(0.2)
                     gap.add_metadata("priority_reason", "Gap is small after lifecycle adjustment")
             return gap
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"Stock lifecycle adjustment failed {gap.symbol}: {e}")
             return gap
 
@@ -463,7 +463,7 @@ class FundDataTypeHandler(BaseDataTypeHandler):
             if lifecycle_info.status == "suspended":
                 gap.add_metadata("priority_reason", "Fund data priority reduced during stock suspension")
             return gap
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"Fund data lifecycle adjustment failed {gap.symbol}: {e}")
             return gap
 

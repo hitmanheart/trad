@@ -28,7 +28,7 @@ def _short(obj: Any) -> Any:
     """Keep stdout concise (avoid dumping huge reports)."""
     if isinstance(obj, dict):
         keep = {}
-        for k in ("status", "summary", "reason", "reason_metrics", "window_end", "generated_at", "run_id", "artifacts", "best"):
+        for k in ("status", "summary", "reason", "reason_metrics", "window_end", "generated_at", "run_id", "artifacts", "best", "usage_contract"):
             if k in obj:
                 keep[k] = obj.get(k)
         # Make "best" easy to scan for tuning reports.

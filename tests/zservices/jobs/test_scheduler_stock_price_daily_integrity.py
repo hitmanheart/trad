@@ -3,8 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from share.types import DataType
 
+from share.types import DataType
 from zservices.jobs.data_update_scheduler.scheduler_handlers_mixin import (
     DataUpdateSchedulerHandlersMixin,
 )
@@ -67,6 +67,22 @@ class _StubStatusManager:
 
 class _Handlers(DataUpdateSchedulerHandlersMixin):
     pass
+
+
+@pytest.fixture(autouse=True)
+def _stub_post_stock_price_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
+        lambda **kwargs: {"status": "ready", "success": True},
+    )
+    monkeypatch.setattr(
+        _Handlers,
+        "_refresh_trad_data_asset_index_after_stock_price_update",
+        lambda self, task, today: task.metadata.update(
+            {"trad_data_asset_index_refresh": {"status": "ok", "upserted_count": 0}}
+        ),
+        raising=False,
+    )
 
 
 def _make_task(*, mode: str, date: str) -> DataUpdateTask:

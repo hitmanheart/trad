@@ -16,7 +16,6 @@ from typing import Any
 
 from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
 
-
 SCHEMA_VERSION = "cloud_review_payload_v1"
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -103,7 +102,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -562,7 +561,7 @@ def _load_training_history_compact(path: Path) -> dict[str, Any] | None:
             "trader_count": len(compact_rows),
             "latest_by_trader": compact_rows,
         }
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -686,7 +685,16 @@ def generate_cloud_review_payload(
     missing_required = [key for key in required_keys if not isinstance(loaded.get(key), dict)]
     optional_missing = [
         key
-        for key in ("stock_selection_quality", "style_fit_shadow_report", "held_action_score_report", "stock_selection_quality_weekly_rollup", "stock_selection_quality_regime_slice", "stock_selection_factor_governance", "trading_plan_brief", "market_env_regime_similarity")
+        for key in (
+            "stock_selection_quality",
+            "style_fit_shadow_report",
+            "held_action_score_report",
+            "stock_selection_quality_weekly_rollup",
+            "stock_selection_quality_regime_slice",
+            "stock_selection_factor_governance",
+            "trading_plan_brief",
+            "market_env_regime_similarity",
+        )
         if not isinstance(loaded.get(key), dict)
     ]
 

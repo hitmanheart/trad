@@ -47,6 +47,177 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _load_context_hub_index_readout() -> dict[str, Any]:
+    """只读读取 context_hub Mongo 索引状态；Mongo 不可用时回退文件 SSOT。"""
+    try:
+        from zservices.preflight.redis_readout_cache_service import (
+            CONTEXT_HUB_INDEX_READOUT_KEY,
+            readout_cache_get_json,
+            readout_cache_set_json,
+        )
+    except Exception:
+        CONTEXT_HUB_INDEX_READOUT_KEY = ""
+        readout_cache_get_json = None
+        readout_cache_set_json = None
+
+    if readout_cache_get_json is not None:
+        cached = readout_cache_get_json(CONTEXT_HUB_INDEX_READOUT_KEY)
+        if isinstance(cached, dict):
+            return cached
+
+    try:
+        from zservices.preflight.context_hub_mongo_index_service import (
+            get_context_hub_mongo_collection,
+            query_context_hub_mongo_index,
+        )
+
+        client, collection = get_context_hub_mongo_collection()
+        try:
+            rows = query_context_hub_mongo_index(collection=collection, limit=200)
+        finally:
+            client.close()
+        if rows:
+            missing_required = [
+                row
+                for row in rows
+                if bool(row.get("required")) and not bool(row.get("exists"))
+            ]
+            topics = sorted({str(row.get("topic") or "") for row in rows if str(row.get("topic") or "")})
+            payload = {
+                "source": "mongo",
+                "status": "ok" if not missing_required else "missing_required_assets",
+                "asset_count": len(rows),
+                "topic_count": len(topics),
+                "missing_required_count": len(missing_required),
+            }
+            if readout_cache_set_json is not None:
+                readout_cache_set_json(CONTEXT_HUB_INDEX_READOUT_KEY, payload)
+            return payload
+    except Exception:
+        pass
+
+    try:
+        from zservices.preflight.context_hub_manifest_service import generate_context_hub_manifest
+
+        manifest = generate_context_hub_manifest(write=False)
+        assets = manifest.get("assets") if isinstance(manifest.get("assets"), list) else []
+        topic_order = manifest.get("topic_order") if isinstance(manifest.get("topic_order"), list) else []
+        missing_required = manifest.get("missing_required_assets")
+        payload = {
+            "source": "file",
+            "status": str(manifest.get("status") or "unknown"),
+            "asset_count": len([item for item in assets if isinstance(item, dict)]),
+            "topic_count": len(topic_order),
+            "missing_required_count": len(missing_required) if isinstance(missing_required, list) else 0,
+        }
+        if readout_cache_set_json is not None:
+            readout_cache_set_json(CONTEXT_HUB_INDEX_READOUT_KEY, payload)
+        return payload
+    except Exception as exc:
+        return {
+            "source": "unavailable",
+            "status": "error",
+            "asset_count": 0,
+            "topic_count": 0,
+            "missing_required_count": 0,
+            "error": str(exc),
+        }
+
+
+def _format_context_hub_index_readout(readout: dict[str, Any] | None = None) -> str:
+    payload = readout if isinstance(readout, dict) else _load_context_hub_index_readout()
+    source = str(payload.get("source") or "-")
+    status = str(payload.get("status") or "-")
+    assets = int(payload.get("asset_count") or 0)
+    topics = int(payload.get("topic_count") or 0)
+    missing = int(payload.get("missing_required_count") or 0)
+    return f"{source}/{status}/assets={assets}/topics={topics}/missing_required={missing}"
+
+
+def _load_trad_data_asset_index_readout() -> dict[str, Any]:
+    """只读读取 trad_data Mongo 文件资产索引状态；Mongo 不可用时回退 derived 文件 SSOT。"""
+    try:
+        from zservices.preflight.redis_readout_cache_service import (
+            TRAD_DATA_ASSET_INDEX_READOUT_KEY,
+            readout_cache_get_json,
+            readout_cache_set_json,
+        )
+    except Exception:
+        TRAD_DATA_ASSET_INDEX_READOUT_KEY = ""
+        readout_cache_get_json = None
+        readout_cache_set_json = None
+
+    if readout_cache_get_json is not None:
+        cached = readout_cache_get_json(TRAD_DATA_ASSET_INDEX_READOUT_KEY)
+        if isinstance(cached, dict):
+            return cached
+
+    try:
+        from zservices.data.trad_data_asset_index_service import (
+            get_trad_data_asset_index_collection,
+            summarize_trad_data_asset_index,
+        )
+
+        client, collection = get_trad_data_asset_index_collection(server_selection_timeout_ms=1000)
+        try:
+            summary = summarize_trad_data_asset_index(collection=collection)
+        finally:
+            client.close()
+        if int(summary.get("asset_count") or 0) > 0:
+            payload = {
+                "source": "mongo",
+                "status": str(summary.get("status") or "ok"),
+                "asset_count": int(summary.get("asset_count") or 0),
+                "dataset_count": int(summary.get("dataset_count") or 0),
+                "latest_trade_date": str(summary.get("latest_trade_date") or ""),
+            }
+            if readout_cache_set_json is not None:
+                readout_cache_set_json(TRAD_DATA_ASSET_INDEX_READOUT_KEY, payload)
+            return payload
+    except Exception:
+        pass
+
+    try:
+        from zservices.data.trad_data_asset_index_service import build_trad_data_asset_documents
+
+        docs = build_trad_data_asset_documents(
+            unified_root=Path("trad_data") / "unified",
+            include_raw=False,
+            include_derived=True,
+        )
+        dates = sorted({str(doc.get("trade_date") or "") for doc in docs if str(doc.get("trade_date") or "")})
+        datasets = sorted({str(doc.get("dataset") or "") for doc in docs if str(doc.get("dataset") or "")})
+        payload = {
+            "source": "file",
+            "status": "ok",
+            "asset_count": len(docs),
+            "dataset_count": len(datasets),
+            "latest_trade_date": dates[-1] if dates else "",
+        }
+        if readout_cache_set_json is not None:
+            readout_cache_set_json(TRAD_DATA_ASSET_INDEX_READOUT_KEY, payload)
+        return payload
+    except Exception as exc:
+        return {
+            "source": "unavailable",
+            "status": "error",
+            "asset_count": 0,
+            "dataset_count": 0,
+            "latest_trade_date": "",
+            "error": str(exc),
+        }
+
+
+def _format_trad_data_asset_index_readout(readout: dict[str, Any] | None = None) -> str:
+    payload = readout if isinstance(readout, dict) else _load_trad_data_asset_index_readout()
+    source = str(payload.get("source") or "-")
+    status = str(payload.get("status") or "-")
+    assets = int(payload.get("asset_count") or 0)
+    datasets = int(payload.get("dataset_count") or 0)
+    latest = str(payload.get("latest_trade_date") or "-")
+    return f"{source}/{status}/assets={assets}/datasets={datasets}/latest={latest}"
+
+
 def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
     """读取最近一次 stock_selection_by_trader 的落盘事实（只读）。"""
     root = Path("runtime_data") / "stock_selection_history"
@@ -788,8 +959,16 @@ def _build_daily_workflow_summary(entry: dict[str, Any]) -> str:
     if str(entry.get("task_type") or "") == "stock_price":
         repair = metadata.get("required_open_day_snapshot_gap_repair") if isinstance(metadata.get("required_open_day_snapshot_gap_repair"), dict) else {}
         remain = repair.get("missing_required_total_after")
+        data_collection = metadata.get("data_collection") if isinstance(metadata.get("data_collection"), dict) else {}
+        index_text = _format_trad_data_asset_index_readout()
         if remain is not None:
-            return f"workflow={workflow_id}；步骤={step_name}；缺口修复后剩余={remain}"
+            return f"workflow={workflow_id}；步骤={step_name}；缺口修复后剩余={remain}；trad_data_index={index_text}"
+        return (
+            f"workflow={workflow_id}；步骤={step_name}；"
+            f"date={data_collection.get('date') or metadata.get('date') or '-'}；"
+            f"success={data_collection.get('success') if 'success' in data_collection else '-'}；"
+            f"trad_data_index={index_text}"
+        )
     if str(entry.get("task_type") or "") == "d1d2_evidence_check":
         diag = metadata.get("d1d2_evidence_check") if isinstance(metadata.get("d1d2_evidence_check"), dict) else {}
         generated = diag.get("generated")
@@ -909,6 +1088,7 @@ def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
                     f"rootcause:{_refresh_status('fix_jiaqiang_stage1_rootcause')}/"
                     f"context:{_refresh_status('context_hub_manifest')}"
                 ),
+                f"context_mongo={_format_context_hub_index_readout()}",
             ]
             rootcause = (
                 refresh_items.get("fix_jiaqiang_stage1_rootcause")
@@ -923,6 +1103,16 @@ def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
                 parts.append(f"homogeneity={readiness}")
             return "；".join(parts)
     schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
+    if task_type == "stock_price":
+        data_collection = metadata.get("data_collection") if isinstance(metadata.get("data_collection"), dict) else {}
+        parts = [
+            f"schedule_job_id={schedule_job_id or task_type}",
+            f"task_id={entry.get('task_id') or '-'}",
+            f"date={data_collection.get('date') or metadata.get('date') or '-'}",
+            f"success={data_collection.get('success') if 'success' in data_collection else '-'}",
+            f"trad_data_index={_format_trad_data_asset_index_readout()}",
+        ]
+        return "；".join(parts)
     if schedule_job_id:
         return f"schedule_job_id={schedule_job_id}；task_id={entry.get('task_id') or '-'}"
     return f"task_id={entry.get('task_id') or '-'}；history={entry.get('_file') or '-'}"
@@ -1682,11 +1872,12 @@ class SystemOverviewPage(ZBasePage):
                             if isinstance(order_policy_scope_summary.get("override_reason_counts"), dict)
                             else {}
                         )
-                        if override_counts:
-                            ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
-                            override_summary_line = "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])
+                    if override_counts:
+                        ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
+                        override_summary_line = "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])
                     if override_summary_line:
                         st.caption("全局覆盖主因：" + override_summary_line)
+                explicit_sell_summary = team_readout.get("explicit_sell_summary") if isinstance(team_readout.get("explicit_sell_summary"), dict) else {}
                 if explicit_sell_summary:
                     bits = [
                         f"显式卖出 {int(explicit_sell_summary.get('sell_signal_count') or 0)} 条",

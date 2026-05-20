@@ -18,9 +18,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.paper_trading_feedback_service import load_paper_feedback_gate_config
 from zservices.governance.manual_review_ack_service import is_acknowledged
 from zservices.governance.manual_review_item_ids import paper_auto_evolution_item_id
+from zservices.preflight.paper_trading_feedback_service import load_paper_feedback_gate_config
 
 RUNTIME_DIR = Path("runtime_data")
 ACTIVE_DIR = RUNTIME_DIR / "paper_active"
@@ -47,7 +47,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -143,7 +143,7 @@ def _find_baseline_row(results: list[dict[str, Any]]) -> dict[str, Any] | None:
             cash_shift = float(c.get("cash_shift") or 0.0)
             turnover_scale = float(c.get("turnover_scale") or 0.0)
             entry_delta_shift = float(c.get("entry_delta_shift") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if cash_shift == 0.0 and turnover_scale == 1.0 and entry_delta_shift == 0.0:
             return r
@@ -154,26 +154,26 @@ def _extract_gate_inputs(*, best: dict[str, Any], baseline: dict[str, Any]) -> _
     try:
         best_score = float(best.get("score") or 0.0)
         base_score = float(baseline.get("score") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
     best_exec = best.get("execution_diagnostics") if isinstance(best.get("execution_diagnostics"), dict) else {}
     try:
         portfolio_days = int(best_exec.get("portfolio_days") or 0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         portfolio_days = 0
 
     def _md(row: dict[str, Any]) -> float:
         mb = row.get("metrics_basic") if isinstance(row.get("metrics_basic"), dict) else {}
         try:
             return float(mb.get("max_drawdown") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return 0.0
 
     def _to(row: dict[str, Any]) -> float:
         try:
             return float(row.get("turnover_ratio") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return 0.0
 
     return _GateInputs(
@@ -307,7 +307,7 @@ def _format_reason_human(*, decision_reason: str, evidence: dict[str, Any]) -> s
     if base is not None and best is not None and rel is not None:
         try:
             parts.append(f"score: {float(base):.6f}->{float(best):.6f} (相对提升={float(rel)*100:.2f}%)")
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
     if dd_base is not None and dd_best is not None and dd_w is not None:
         # drawdown_worsen_abs>0 表示更差；<=0 表示更好/不变
@@ -315,14 +315,14 @@ def _format_reason_human(*, decision_reason: str, evidence: dict[str, Any]) -> s
             parts.append(
                 f"最大回撤: {float(dd_base)*100:.2f}%->{float(dd_best)*100:.2f}% (恶化_abs={float(dd_w)*100:.2f}%)"
             )
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
     if to_base is not None and to_best is not None and to_rel is not None:
         try:
             parts.append(
                 f"换手比: {float(to_base):.3f}->{float(to_best):.3f} (倍率={float(to_rel):.3f}x)"
             )
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
     if tier:
         parts.append(f"门禁层级={tier}")
@@ -392,7 +392,7 @@ def maybe_apply_paper_auto_evolution(
                 if write:
                     _atomic_write_json(state_p, out)
                 return out
-    except Exception:
+    except (OSError, TypeError, ValueError, AttributeError):
         # evidence-only guard; do not block paper evolution if audit is missing/broken
         pass
 
@@ -450,7 +450,7 @@ def maybe_apply_paper_auto_evolution(
                     if write:
                         _atomic_write_json(state_p, out)
                     return out
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 out["decision"] = {"apply": False, "reason": "paper_trading_feedback_invalid_coverage"}
                 out["status"] = "skipped"
                 if write:
@@ -466,7 +466,7 @@ def maybe_apply_paper_auto_evolution(
                 if write:
                     _atomic_write_json(state_p, out)
                 return out
-    except Exception:
+    except (OSError, TypeError, ValueError, AttributeError):
         pass
 
     report = _safe_read_json_dict(tuning_p)
@@ -557,7 +557,7 @@ def maybe_apply_paper_auto_evolution(
         cash_shift = float(cand.get("cash_shift") or 0.0)
         turnover_scale = float(cand.get("turnover_scale") or 1.0)
         entry_delta_shift = float(cand.get("entry_delta_shift") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         out["status"] = "error"
         out["decision"] = {"apply": False, "reason": "candidate_parse_error"}
         if write:
@@ -631,7 +631,7 @@ def maybe_apply_paper_auto_evolution(
                     "state_last": str(state_p).replace("\\", "/"),
                     "history": str(hist).replace("\\", "/"),
                 }
-            except Exception:
+            except (OSError, TypeError, ValueError, AttributeError):
                 out["artifacts"] = {"state_last": str(state_p).replace("\\", "/")}
         return out
 
@@ -670,7 +670,7 @@ def maybe_apply_paper_auto_evolution(
                 "active_policy": str(active_p).replace("\\", "/"),
                 "history": str(hist).replace("\\", "/"),
             }
-        except Exception:
+        except (OSError, TypeError, ValueError, AttributeError):
             out["artifacts"] = {"active_policy": str(active_p).replace("\\", "/")}
 
     return out

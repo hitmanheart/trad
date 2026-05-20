@@ -295,6 +295,11 @@ def test_phase0_compare_skip_plan_generation_does_not_generate_plans(tmp_path, m
 
     assert out["inputs"]["skip_plan_generation"] is True
     assert out["inputs"]["plan_generation_cost"]["guard_status"] == "skipped_plan_generation"
+    assert (out.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
+    assert (
+        (out.get("usage_contract") or {}).get("current_promote_guidance")
+        == "not_valid_for_current_promote_without_formal_current_pair"
+    )
 
 
 def test_phase0_compare_quality_rejects_missing_metrics() -> None:

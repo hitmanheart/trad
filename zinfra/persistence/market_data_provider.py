@@ -34,7 +34,7 @@ class MarketDataProvider:
             from zinfra.di.container import Container
 
             return Container.get_instance().try_resolve(IMarketEnvJudge)
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, AttributeError, ValueError) as e:
             self.logger.warning("无法解析 IMarketEnvJudge: %s", e)
             return None
 

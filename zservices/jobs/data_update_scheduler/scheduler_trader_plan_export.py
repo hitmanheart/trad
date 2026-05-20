@@ -223,7 +223,7 @@ def _load_default_plan_inputs_payload(plan_dir: str) -> dict[str, Any] | None:
     try:
         with open(path, encoding="utf-8") as f:
             payload = json.load(f)
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -744,7 +744,7 @@ def _build_plan_summary_for_gate(
         try:
             with open(path, encoding="utf-8") as f:
                 full_plan = json.load(f)
-        except Exception:
+        except (OSError, json.JSONDecodeError):
             summary["error_plan_count"] += 1
             continue
 
@@ -758,7 +758,7 @@ def _build_plan_summary_for_gate(
         for order in orders:
             try:
                 v += float(order.get("value", 0.0) or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
 
         summary["total_orders"] += int(len(orders))
@@ -1026,7 +1026,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             for _k, p in stock_selection_snapshot_paths.items():
                 try:
                     obj = json.loads(Path(str(p)).read_text(encoding="utf-8"))
-                except Exception:
+                except (OSError, json.JSONDecodeError):
                     continue
                 if not isinstance(obj, dict):
                     continue
@@ -1348,7 +1348,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                         and str(payload.get("status") or "").lower() == "ok"
                     ):
                         should_run = False
-                except Exception:
+                except (OSError, json.JSONDecodeError):
                     should_run = True
 
             if should_run:
@@ -1364,7 +1364,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             _ = generate_paper_trading_feedback_report(write=True)
             try:
                 paper_last_payload = json.loads(last_path.read_text(encoding="utf-8")) if last_path.exists() else {}
-            except Exception:
+            except (OSError, json.JSONDecodeError):
                 paper_last_payload = {}
             try:
                 from zservices.review.cloud_review_auto_service import run_cloud_review_auto_if_source_fresh

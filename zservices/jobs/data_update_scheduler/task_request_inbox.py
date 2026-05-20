@@ -83,7 +83,7 @@ def _read_env_file_value(key: str, *, env_path: Path = Path(".env")) -> str:
             if not raw or raw.startswith("#") or not raw.startswith(prefix):
                 continue
             return raw[len(prefix) :].strip().strip('"').strip("'")
-    except Exception:
+    except OSError:
         return ""
     return ""
 
@@ -180,7 +180,7 @@ def _parse_iso_datetime(value: object) -> datetime | None:
         if dt.tzinfo is None:
             return dt.replace(tzinfo=timezone.utc)
         return dt.astimezone(timezone.utc)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -316,7 +316,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -366,7 +366,7 @@ def _move_file_best_effort(src: Path, dst: Path) -> None:
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
         src.replace(dst)
-    except Exception:
+    except OSError:
         pass
 
 
@@ -388,7 +388,7 @@ def _resolve_latest_stock_selection_snapshot(*, snapshot_dir: Path) -> tuple[str
             return None, None
         as_of = name[:10]
         return as_of, str(latest).replace("\\", "/")
-    except Exception:
+    except (OSError, ValueError):
         return None, None
 
 
@@ -468,11 +468,11 @@ def process_task_request_inbox(
             h = str(data.get("payload_hash") or "").strip()
             try:
                 t = float(data.get("processed_at_ts") or 0.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 t = 0.0
             if h:
                 recent_hashes[h] = max(recent_hashes.get(h, 0.0), t)
-    except Exception:
+    except OSError:
         recent_hashes = {}
 
     for req_path in inbox[: max(0, int(max_per_tick))]:
@@ -1004,12 +1004,12 @@ def process_task_request_inbox(
                 try:
                     if hz is not None:
                         md5["policy_tuning_horizon_trading_days"] = int(hz)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
                 try:
                     if max_files is not None:
                         md5["walk_forward_max_files"] = int(max_files)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
 
                 created_task_ids.append(

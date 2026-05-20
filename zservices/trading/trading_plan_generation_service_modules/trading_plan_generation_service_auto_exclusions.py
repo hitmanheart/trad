@@ -131,7 +131,7 @@ def _compute_auto_exclusions_for_snapshot(
             diag["reason"] = "local_market_data_preflight_failed"
             diag["preflight_error"] = getattr(exc, "diag", {"error": str(exc)})
             return set(), diag
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             diag["status"] = "error"
             diag["reason"] = f"local_market_data_preflight_error:{exc}"
             return set(), diag
@@ -143,7 +143,7 @@ def _compute_auto_exclusions_for_snapshot(
             continue
         try:
             df = data_manager.get_stock_data(symbol=str(sym), start_date=str(as_of_iso), end_date=str(as_of_iso))
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             df = None
         if df is None or getattr(df, "empty", True):
             not_tradable.append(str(sym))
@@ -153,7 +153,7 @@ def _compute_auto_exclusions_for_snapshot(
             if hasattr(df, "columns") and "volume" in df.columns:
                 # UnifiedDataManager returns trade_date indexed data; single-row window is expected here.
                 vol = float(df["volume"].iloc[-1])
-        except Exception:
+        except (TypeError, ValueError, OverflowError, IndexError):
             vol = None
         if vol is not None and vol <= 0.0:
             not_tradable.append(str(sym))
@@ -191,7 +191,7 @@ def _select_eval_candidates(
     for sym in syms:
         try:
             scored.append((sym, float(scores_by_symbol.get(sym, 0.0) or 0.0)))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             scored.append((sym, 0.0))
     scored.sort(key=lambda x: x[1], reverse=True)
     return [s for s, _ in scored[:limit] if s]
@@ -300,7 +300,7 @@ def _compute_auto_exclusions_for_symbol_list(
             diag["reason"] = "local_market_data_preflight_failed"
             diag["preflight_error"] = getattr(exc, "diag", {"error": str(exc)})
             return set(), diag
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             diag["status"] = "error"
             diag["reason"] = f"local_market_data_preflight_error:{exc}"
             return set(), diag
@@ -312,7 +312,7 @@ def _compute_auto_exclusions_for_symbol_list(
             continue
         try:
             df = data_manager.get_stock_data(symbol=str(sym), start_date=str(as_of_iso), end_date=str(as_of_iso))
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             df = None
         if df is None or getattr(df, "empty", True):
             not_tradable.append(str(sym))
@@ -321,7 +321,7 @@ def _compute_auto_exclusions_for_symbol_list(
         try:
             if hasattr(df, "columns") and "volume" in df.columns:
                 vol = float(df["volume"].iloc[-1])
-        except Exception:
+        except (TypeError, ValueError, OverflowError, IndexError):
             vol = None
         if vol is not None and vol <= 0.0:
             not_tradable.append(str(sym))

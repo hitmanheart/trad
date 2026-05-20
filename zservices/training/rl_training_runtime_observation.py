@@ -237,7 +237,7 @@ def _normalize_seat_target_position_buckets(raw: Any) -> tuple[float, ...]:
     for item in raw:
         try:
             vals.append(float(item))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     vals = [float(max(0.0, min(1.0, v))) for v in vals]
     if not vals:
@@ -316,32 +316,32 @@ def _build_action_space_identity(
             try:
                 if boundary_hit_rate is not None:
                     summary_bits.append(f"边界贴边占比={float(boundary_hit_rate) * 100.0:.1f}%")
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             try:
                 if lower_boundary_hit_rate is not None:
                     summary_bits.append(f"贴0边占比={float(lower_boundary_hit_rate) * 100.0:.1f}%")
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             try:
                 if upper_boundary_hit_rate is not None:
                     summary_bits.append(f"贴1边占比={float(upper_boundary_hit_rate) * 100.0:.1f}%")
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             try:
                 if non_boundary_rate is not None:
                     summary_bits.append(f"中间仓位占比={float(non_boundary_rate) * 100.0:.1f}%")
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             try:
                 if avg_target_position_ratio is not None:
                     summary_bits.append(f"平均目标仓位={float(avg_target_position_ratio) * 100.0:.1f}%")
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             try:
                 if avg_target_position_delta_abs is not None:
                     summary_bits.append(f"平均调仓幅度={float(avg_target_position_delta_abs) * 100.0:.1f}%")
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             return {
                 "family": str(_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID),
@@ -369,12 +369,12 @@ def _build_action_space_identity(
         try:
             if edge_bucket_rate is not None:
                 summary_bits.append(f"边缘桶占比={float(edge_bucket_rate) * 100.0:.1f}%")
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
         try:
             if avg_target_position_ratio is not None:
                 summary_bits.append(f"平均目标仓位={float(avg_target_position_ratio) * 100.0:.1f}%")
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
         return {
             "family": str(_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID),
@@ -503,7 +503,7 @@ def _build_action_space_runtime_consistency_entry(
         try:
             raw_nvec = getattr(action_space, "nvec", [])
             nvec = [int(x) for x in list(raw_nvec)]
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             nvec = []
         actual_shape = [int(len(nvec))]
         if nvec:
@@ -643,7 +643,7 @@ def _resolve_env_family(meta: dict[str, Any] | None) -> dict[str, Any]:
     env_family = _normalize_env_family_id(meta.get("env_family"))
     try:
         seat_symbol_count = int(meta.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         seat_symbol_count = _DEFAULT_SEAT_SYMBOL_COUNT
     seat_symbol_count = max(1, int(seat_symbol_count))
     return {

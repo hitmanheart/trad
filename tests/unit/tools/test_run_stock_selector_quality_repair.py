@@ -2501,6 +2501,10 @@ def test_run_stock_selector_quality_repair_reuses_training_snapshot_without_poll
     )
 
     assert out["refresh_training_manifest_snapshot_result"]["mode"] == "reuse_existing_training_snapshot"
+    assert out["alignment_mode"] == "formal-current"
+    assert out["request_source"] == "cli"
+    assert out["inputs"]["alignment_mode"] == "formal-current"
+    assert out["inputs"]["request_source"] == "cli"
     assert out["group_candidates"]["risk_groups"][0]["group_name"] == "stock_daily_state"
     assert out["decision"]["should_refresh_training_manifest_snapshot"] is False
     assert out["refresh_training_manifest_snapshot_result"]["stock_selection_quality_snapshot_path"].endswith(

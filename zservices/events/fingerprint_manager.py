@@ -192,7 +192,7 @@ class FingerprintManager:
                 with open(self.cache_file, "w", encoding="utf-8") as f:
                     json.dump(cache_data, f, ensure_ascii=False, indent=2)
 
-            except Exception as e:
+            except (OSError, TypeError, ValueError) as e:
                 print(f"Failed to save fingerprint cache: {e}")
 
     def _generate_fingerprint(self, file_path: str) -> FileFingerprint | None:
@@ -209,12 +209,12 @@ class FingerprintManager:
             if self.enable_hash and stat.st_size <= self.hash_size_limit and stat.st_size > 0:
                 try:
                     fingerprint.hash_md5 = self._calculate_file_hash(file_path)
-                except Exception:
+                except OSError:
                     pass  # Hash calculation failure does not affect main flow
 
             return fingerprint
 
-        except Exception:
+        except OSError:
             return None
 
     def _calculate_file_hash(self, file_path: str) -> str:
@@ -245,7 +245,7 @@ class FingerprintManager:
 
             return True
 
-        except Exception:
+        except (OSError, TypeError, AttributeError):
             return False
 
     def _cleanup_cache(self):
@@ -293,7 +293,7 @@ class FingerprintManager:
             # Cleanup expired records
             self._cleanup_processed()
 
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
             print(f"Failed to load fingerprint cache: {e}")
 
     def _calculate_hit_rate(self) -> int:

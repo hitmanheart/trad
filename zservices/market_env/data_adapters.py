@@ -16,7 +16,6 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime
 
-import numpy as np
 import pandas as pd
 
 from share.types.market_environment_types import SectorHeatInfo
@@ -106,7 +105,7 @@ class SectorHeatAnalyzer:
                         macd_signal=None,
                     )
                 )
-            except Exception as exc:
+            except (TypeError, ValueError, KeyError, AttributeError) as exc:
                 logger.error("分析板块热度失败: %s", exc)
                 continue
 
@@ -120,7 +119,7 @@ class SectorHeatAnalyzer:
             volume_score = (1 - float(row["volume_rank"])) * 10 * float(self.config.volume_weight)
             heat_score = price_score + volume_score
             return max(0.0, float(heat_score))
-        except Exception:
+        except (TypeError, ValueError, KeyError):
             return 0.0
 
     def _determine_heat_level(self, heat_score: float) -> str:
@@ -140,5 +139,5 @@ class SectorHeatAnalyzer:
             concept_heat = self._calculate_heat_score(row)
             rank = (tmp["heat_score"] > concept_heat).sum() / len(tmp)
             return float(1.0 - rank)
-        except Exception:
+        except (TypeError, ValueError, KeyError, ZeroDivisionError):
             return 0.0

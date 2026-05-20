@@ -49,6 +49,6 @@ def get_technical_indicators(
         # 计算指标
         result = calculator.calculate_indicators(data, indicator_configs)
         return result
-    except Exception:
+    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         # 如果计算失败，返回原始数据
         return data

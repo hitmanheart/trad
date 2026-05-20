@@ -72,7 +72,7 @@ def _parse_snapshot_date(path: Path) -> str | None:
         return None
     try:
         return str(pd.Timestamp(raw).date())
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -161,7 +161,7 @@ def _load_market_env_direction(
         return {"status": "missing_pointer", "direction": "unknown", "pointer_path": str(pointer_path).replace("\\", "/")}
     try:
         payload = json.loads(pointer_path.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         return {"status": "invalid_pointer", "direction": "unknown", "reason": str(exc)}
     files = payload.get("files_by_index_symbol") if isinstance(payload.get("files_by_index_symbol"), dict) else {}
     symbol_payload = files.get(str(index_symbol)) if isinstance(files, dict) else None
@@ -172,7 +172,7 @@ def _load_market_env_direction(
         return {"status": "market_env_daily_facts_file_missing", "direction": "unknown", "path": str(path)}
     try:
         frame = pd.read_csv(path)
-    except Exception as exc:
+    except (OSError, ValueError, TypeError) as exc:
         return {"status": "market_env_daily_facts_read_error", "direction": "unknown", "reason": str(exc), "path": str(path)}
     required = {"trade_date", "market_trend_direction"}
     if not required.issubset(set(frame.columns)):
@@ -211,7 +211,7 @@ def _load_sector_breadth(
         return {"status": "sector_daily_snapshot_missing", "direction": "unknown", "path": str(path).replace("\\", "/")}
     try:
         frame = pd.read_csv(path)
-    except Exception as exc:
+    except (OSError, ValueError, TypeError) as exc:
         return {"status": "sector_daily_read_error", "direction": "unknown", "reason": str(exc), "path": str(path).replace("\\", "/")}
     pct_col = "pct_change" if "pct_change" in frame.columns else ("pct_chg" if "pct_chg" in frame.columns else None)
     if pct_col is None:

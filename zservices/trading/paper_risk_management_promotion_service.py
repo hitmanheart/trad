@@ -43,7 +43,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -58,7 +58,7 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
             encoding="utf-8",
             backup=False,
         )
-    except Exception:
+    except (OSError, TypeError, ValueError):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -102,15 +102,15 @@ def _extract_paper_metrics(paper_last: dict[str, Any]) -> tuple[bool, dict[str, 
 
     try:
         max_drawdown = float(mb.get("max_drawdown") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         max_drawdown = 0.0
     try:
         sharpe = float(mb.get("sharpe_ratio") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         sharpe = 0.0
     try:
         total_return = float(mb.get("total_return") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         total_return = 0.0
 
     return True, {
@@ -144,7 +144,7 @@ def maybe_apply_paper_risk_management_promotion(
                 merged = dict(cfg)
                 merged.update(dict(raw))
                 cfg = merged
-        except Exception:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             pass
 
     enabled = bool(cfg.get("enabled"))
@@ -196,7 +196,7 @@ def maybe_apply_paper_risk_management_promotion(
     base = dict(base_params) if isinstance(base_params, dict) else get_risk_management_config().__dict__.copy()
     try:
         base_max_pos = float(base.get("max_position_size", 0.0) or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         base_max_pos = 0.0
 
     abs_dd = float(metrics.get("abs_max_drawdown", 0.0) or 0.0)
@@ -227,7 +227,7 @@ def maybe_apply_paper_risk_management_promotion(
         prev_active = _safe_read_json_dict(active_p)
         if isinstance(prev_active, dict):
             prev_params = prev_active.get("params")
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         prev_params = None
 
     paper_run_id = str((paper_last or {}).get("run_id") or "")
@@ -248,7 +248,7 @@ def maybe_apply_paper_risk_management_promotion(
         if isinstance(prev_inputs, dict) and str(prev_inputs.get("paper_run_id") or "") == paper_run_id:
             if isinstance(prev_params, dict) and dict(prev_params) == dict(params):
                 already = True
-    except Exception:
+    except (TypeError, ValueError, AttributeError):
         already = False
 
     if already:
@@ -304,7 +304,7 @@ def maybe_apply_paper_risk_management_promotion(
                 hist_payload["active_override_snapshot"] = active_payload
                 _atomic_write_json(hist, hist_payload)
                 out["artifacts"]["history"] = str(hist).replace("\\", "/")
-            except Exception:
+            except (OSError, TypeError, ValueError):
                 pass
         return out
 
@@ -319,7 +319,7 @@ def maybe_apply_paper_risk_management_promotion(
             hist_payload["active_override_snapshot"] = active_payload
             _atomic_write_json(hist, hist_payload)
             out["artifacts"]["history"] = str(hist).replace("\\", "/")
-        except Exception:
+        except (OSError, TypeError, ValueError):
             pass
 
     return out

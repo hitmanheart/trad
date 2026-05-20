@@ -49,6 +49,18 @@ OFF_EVAL_CACHE_ROOT_ENV = "EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "exit_policy_offline_compare_off_eval_cache"
 
 
+def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
+    return {
+        "result_usage_scope": "historical_attribution_only",
+        "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+        "usage_note": (
+            f"{compare_name} 默认只回答历史归因/反事实对照，不直接构成当前生产更优证据；"
+            "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
+        ),
+        "facts_only": True,
+    }
+
+
 def _off_eval_cache_dir() -> Path:
     override_root = str(os.getenv(OFF_EVAL_CACHE_ROOT_ENV, "") or "").strip()
     root = Path(override_root) if override_root else OFF_EVAL_CACHE_DIR
@@ -155,7 +167,7 @@ def _delta(a: Any, b: Any) -> float | None:
         if a is None or b is None:
             return None
         return float(b) - float(a)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -168,7 +180,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
 
 
@@ -181,7 +193,7 @@ def _list_weekly_window_ends(hist_dir: Path) -> list[str]:
         s = str(p.name)[:10]
         try:
             date.fromisoformat(s)
-        except Exception:
+        except ValueError:
             continue
         wes.append(s)
     wes = sorted(list(dict.fromkeys([str(x) for x in wes if str(x)])))
@@ -268,7 +280,7 @@ def _mean(xs: list[float]) -> float | None:
         return None
     try:
         return float(statistics.mean(xs))
-    except Exception:
+    except TypeError:
         return None
 
 
@@ -277,7 +289,7 @@ def _median(xs: list[float]) -> float | None:
         return None
     try:
         return float(statistics.median(xs))
-    except Exception:
+    except TypeError:
         return None
 
 
@@ -286,7 +298,7 @@ def _rate(xs: list[bool]) -> float | None:
         return None
     try:
         return float(sum(1 for x in xs if x) / len(xs))
-    except Exception:
+    except TypeError:
         return None
 
 
@@ -356,7 +368,7 @@ def _index_positions(plan: dict[str, Any]) -> dict[str, float]:
             if tp is None:
                 continue
             out[sym] = float(tp)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     return out
 
@@ -681,6 +693,7 @@ def _run_one_window_end(
             "若 plan_missing_days_count > 0，说明计划文件缺口会被 carry-forward；指标解释需结合 coverage。",
             "本工具会固定 PositionSizing=kelly_cap_only 与 RebalanceScheduler=static_urgency_v1，避免 confounding。",
         ],
+        "usage_contract": _compare_usage_contract(compare_name="exit_policy_offline_compare"),
     }
 
     # Write SSOT last + history.
@@ -855,7 +868,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=skip", "status=ok", "reason=resume_hit")
                     continue
-            except Exception:
+            except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
                 pass
 
         t0 = datetime.now(tz=timezone.utc).timestamp()

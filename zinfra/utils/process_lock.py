@@ -31,13 +31,13 @@ class ProcessLock:
                 import fcntl  # type: ignore
 
                 fcntl.flock(self.fd, fcntl.LOCK_UN)
-            except Exception:
+            except (ImportError, OSError):
                 # On non-POSIX, just close FD.
                 pass
         finally:
             try:
                 os.close(self.fd)
-            except Exception:
+            except OSError:
                 pass
 
 
@@ -64,7 +64,7 @@ def try_acquire_process_lock(*, path: str) -> ProcessLock | None:
         except BlockingIOError:
             os.close(fd)
             return None
-    except Exception:
+    except (ImportError, OSError):
         # Non-POSIX fallback: best-effort (no real lock)
         # We prefer explicit busy detection only when supported; otherwise allow execution.
         return ProcessLock(path=str(p), fd=int(fd))

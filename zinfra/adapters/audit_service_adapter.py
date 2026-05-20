@@ -298,5 +298,5 @@ class AuditServiceAdapter(IAuditService):
                     json.dump(records, f, indent=2, ensure_ascii=False)
 
             return True
-        except Exception:
+        except (OSError, TypeError, ValueError):
             return False

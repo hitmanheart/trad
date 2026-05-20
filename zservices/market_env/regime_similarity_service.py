@@ -63,7 +63,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -72,7 +72,7 @@ def _parse_probability_distribution(value: Any) -> dict[str, float]:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             raw = None
     if not isinstance(raw, dict):
         return {}
@@ -80,7 +80,7 @@ def _parse_probability_distribution(value: Any) -> dict[str, float]:
     for key, item in raw.items():
         try:
             val = float(item)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if np.isfinite(val):
             out[str(key)] = float(max(0.0, min(1.0, val)))
@@ -139,7 +139,7 @@ def _load_scaler(model_version_id: str) -> tuple[Any | None, str]:
         if scaler is None:
             return None, f"missing_scaler:{model_path.as_posix()}"
         return scaler, model_path.as_posix()
-    except Exception as exc:
+    except (OSError, pickle.PickleError, TypeError, ValueError, AttributeError) as exc:
         return None, f"load_failed:{model_path.as_posix()}:{exc}"
 
 
@@ -222,7 +222,7 @@ def generate_market_env_regime_similarity_report(
             target_vector = np.clip(scaler.transform(target_vector), -5, 5)
             if len(history_matrix):
                 history_matrix = np.clip(scaler.transform(history_matrix), -5, 5)
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             scaler_source = f"transform_failed:{scaler_source}"
 
     similar_days: list[dict[str, Any]] = []

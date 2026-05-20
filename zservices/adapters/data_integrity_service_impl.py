@@ -252,11 +252,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         Returns:
             检查报告，不存在时返回None
         """
-        try:
-            return self._reports.get(check_id)
-        except Exception as e:
-            self.logger.error(f"获取检查报告失败: {e}")
-            return None
+        return self._reports.get(check_id)
 
     def list_reports(
         self, status: IntegrityStatus | None = None, limit: int = 100
@@ -269,16 +265,12 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         Returns:
             检查报告列表
         """
-        try:
-            reports = list(self._reports.values())
-            if status is not None:
-                reports = [r for r in reports if r.status == status]
-            # 近似“最新优先”
-            reports.sort(key=lambda r: r.created_at, reverse=True)
-            return reports[:limit]
-        except Exception as e:
-            self.logger.error(f"列出检查报告失败: {e}")
-            return []
+        reports = list(self._reports.values())
+        if status is not None:
+            reports = [r for r in reports if r.status == status]
+        # 近似“最新优先”
+        reports.sort(key=lambda r: r.created_at, reverse=True)
+        return reports[:limit]
 
     def repair_data(self, check_id: str, auto_fix: bool = False) -> IntegrityReport:
         """修复数据问题
@@ -290,13 +282,9 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         Returns:
             修复后的检查报告
         """
-        try:
-            self.logger.info(f"开始修复数据问题: {check_id}")
-            # 当前底层未提供可用 repair API：显式 fail-fast，避免调用方误以为已修复。
-            raise NotImplementedError("repair_data 暂未实现（底层无可用修复接口）")
-        except Exception as e:
-            self.logger.error(f"修复数据问题失败: {e}")
-            raise
+        self.logger.info(f"开始修复数据问题: {check_id}")
+        # 当前底层未提供可用 repair API：显式 fail-fast，避免调用方误以为已修复。
+        raise NotImplementedError("repair_data 暂未实现（底层无可用修复接口）")
 
     def register_rule(self, rule_name: str, rule_config: dict[str, Any]) -> bool:
         """注册完整性规则
@@ -307,12 +295,12 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         Returns:
             是否注册成功
         """
+        if not rule_name:
+            return False
         try:
-            if not rule_name:
-                return False
             self._rules[rule_name] = dict(rule_config)
             return True
-        except Exception as e:
+        except (TypeError, ValueError) as e:
             self.logger.error(f"注册完整性规则失败: {e}")
             return False
 
@@ -324,11 +312,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         Returns:
             规则配置，不存在时返回None
         """
-        try:
-            return self._rules.get(rule_name)
-        except Exception as e:
-            self.logger.error(f"获取完整性规则失败: {e}")
-            return None
+        return self._rules.get(rule_name)
 
     def cleanup_old_reports(self, keep_days: int = 30) -> int:
         """清理旧报告
@@ -344,7 +328,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             for k in to_delete:
                 self._reports.pop(k, None)
             return len(to_delete)
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError, OverflowError) as e:
             self.logger.error(f"清理旧报告失败: {e}")
             return 0
 

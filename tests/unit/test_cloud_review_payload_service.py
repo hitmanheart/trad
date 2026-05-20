@@ -1021,7 +1021,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "blocked_readonly_shadow_only"
     )
     assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["deletion_policy"] == (
-        "blocked_readonly_shadow_only_not_deletable_not_migratable"
+        "formal_owner_handoff_applied_but_field_not_deletable_until_remaining_consumers_cleanup"
     )
     assert overview["step_c_field_matrix"]["final_status_summary"]["selection_scores_raw"]["final_read"] == (
         "runtime_input_removed_output_trace_preserved"
@@ -1030,7 +1030,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
     assert overview["step_c_field_matrix"]["final_status_summary"]["ranked_symbols"]["final_read"] == (
-        "blocked_readonly_shadow_only"
+        "formal_owner_handoff_applied_keep_field_for_trace"
     )
     assert "effective_scores_review_is_not_formal_deletion" in overview["step_c_field_matrix"][
         "misread_guardrails"

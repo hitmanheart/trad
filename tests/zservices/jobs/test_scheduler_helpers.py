@@ -173,6 +173,22 @@ def test_adjust_max_candidates_by_trader_for_top_k_respects_cap() -> None:
     assert after["stable"] == 1200
 
 
+def test_adjust_max_candidates_by_trader_for_top_k_allows_per_trader_buffer_override() -> None:
+    after, diag = _adjust_max_candidates_by_trader_for_top_k(
+        max_candidates_by_trader={"explorer": 50, "stable": 50},
+        requested_top_k_by_trader={"explorer": 20, "stable": 20},
+        buffer_multiplier=3,
+        buffer_multiplier_by_trader={"explorer": 2.5},
+        cap=1200,
+    )
+    assert after["explorer"] == 50
+    assert after["stable"] == 60
+    assert float(diag["buffer_multiplier_by_trader"]["explorer"]) == 2.5
+    assert float(diag["buffer_multiplier_by_trader"]["stable"]) == 3.0
+    assert "explorer" not in (diag.get("changes") or {})
+    assert "stable" in (diag.get("changes") or {})
+
+
 def test_trade_gate_post_signal_paths_are_stable() -> None:
     paths = _build_trade_gate_post_signal_paths(
         output_dir="runtime_data/daily_signals",
@@ -349,6 +365,8 @@ def test_daily_workflow_keeps_stock_pool_as_selection_parent() -> None:
         t for t in pending if getattr(t, "task_type", None) == DataUpdateTaskType.STOCK_SELECTION
     )
     assert selection.depends_on == [stock_pool.task_id]
+    assert selection.metadata["max_candidates_by_trader"]["explorer"] == 50
+    assert float(selection.metadata["candidate_generation_buffer_multiplier_by_trader"]["explorer"]) == 2.5
 
 
 def test_aggregate_orders_groups_by_trader_and_action() -> None:

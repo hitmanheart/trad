@@ -15,7 +15,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 SCHEMA_VERSION = "cloud_review_v1"
 DEFAULT_PAYLOAD_PATH = Path("runtime_data") / "test" / "review" / "cloud_review_payload_last.json"
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
@@ -37,7 +36,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -89,7 +88,7 @@ def _normalize_breakdown(raw: Any) -> tuple[list[dict[str, Any]], list[str]]:
             continue
         try:
             weight = float(item.get("weight"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             issues.append(f"attribution_breakdown_invalid_weight:{code}")
             continue
         total += weight

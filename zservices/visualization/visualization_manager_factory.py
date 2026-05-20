@@ -145,7 +145,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             ):
                 try:
                     config = config_manager.get_config("visualization_manager", None)
-                except Exception:
+                except (RuntimeError, TypeError, ValueError, AttributeError):
                     config = None
             # 如果仍然没有配置，尝试从工厂配置获取
             if config is None and hasattr(self, "_config"):
@@ -170,7 +170,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
             return manager
 
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._logger.error(f"创建可视化管理器失败: {e}")
             raise
 
@@ -243,7 +243,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
                 return False
 
             return True
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._logger.error(f"配置验证失败: {e}")
             return False
 
@@ -268,7 +268,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
             self.clear_instances()
             self._logger.info("管理器重置完成")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._logger.error(f"管理器重置失败: {e}")
             raise
 

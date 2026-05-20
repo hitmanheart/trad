@@ -60,6 +60,11 @@ FACTOR_MATRIX_SCHEMA_VERSION = "stock_selector_factor_matrix_v1"
 DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS = 6
 SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
 SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD = 0.001
+SUPPORTED_ALIGNMENT_MODES = {
+    "formal-current",
+    "historical-baseline",
+    "research-compare",
+}
 
 
 def _utc_now_iso() -> str:
@@ -116,6 +121,11 @@ def _load_json_text_or_path(text: str) -> dict[str, Any] | None:
 def _split_csv(text: str, *, default: tuple[str, ...] = DEFAULT_TRADERS) -> list[str]:
     items = [str(item).strip().lower() for item in str(text or "").split(",") if str(item).strip()]
     return items or list(default)
+
+
+def _normalize_alignment_mode(raw: str | None) -> str:
+    text = str(raw or "formal-current").strip().lower()
+    return text if text in SUPPORTED_ALIGNMENT_MODES else "formal-current"
 
 
 def _build_experiment_accounting_domain_note(
@@ -2053,11 +2063,17 @@ def _apply_factor_matrix_current_production(
     scope_details_by_trader: dict[str, dict[str, Any]],
     generated_at: str,
 ) -> None:
+    current_config = current.get("config") if isinstance(current.get("config"), dict) else {}
     matrix["current_production"] = {
         "updated_at": str(current.get("updated_at") or generated_at),
         "version_id": str(current.get("version_id") or adopt_result.get("version_id_after") or ""),
         "registry_path": "runtime_data/stock_selector_registry__global.json",
         "manifest_path": str(current_metadata.get("manifest_path") or manifest_path),
+        "runtime_selector_overrides": {
+            "stable_selector_rerank_v4": dict(current_config.get("stable_selector_rerank_v4") or {})
+            if isinstance(current_config.get("stable_selector_rerank_v4"), dict)
+            else {}
+        },
         "feature_scope_by_trader": dict(current_metadata.get("feature_scope_by_trader") or {}),
         "feature_scope_signature_by_trader": dict(current_metadata.get("feature_scope_signature_by_trader") or {}),
         "label_version_by_trader": dict(current_metadata.get("label_version_by_trader") or {}),
@@ -5329,8 +5345,12 @@ def run_stock_selector_quality_repair(
     retrain_new_feature_coverage_gate_mode: str = "repair_soft_drop",
     retrain_max_date_yyyymmdd: str = "",
     paired_control_history_keep_runs: int = DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS,
+    alignment_mode: str = "formal-current",
+    request_source: str = "cli",
 ) -> dict[str, Any]:
     paths = _resolve_paths(runtime_dir)
+    normalized_alignment_mode = _normalize_alignment_mode(alignment_mode)
+    normalized_request_source = str(request_source or "cli").strip() or "cli"
     run_id = f"selector_quality_repair__{datetime.now(tz=timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     refresh_result = _resolve_training_manifest_snapshot_step(
         runtime_dir=runtime_dir,
@@ -5406,6 +5426,12 @@ def run_stock_selector_quality_repair(
         group_candidates=report_context["group_candidates"],
         profitability_gate=report_context["profitability_gate"],
     )
+    report["alignment_mode"] = normalized_alignment_mode
+    report["request_source"] = normalized_request_source
+    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    inputs["alignment_mode"] = normalized_alignment_mode
+    inputs["request_source"] = normalized_request_source
+    report["inputs"] = inputs
     return _persist_selector_quality_repair_report(
         report=report,
         write=bool(write),
@@ -5422,6 +5448,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model-dir", default="", help="可选：models 根目录")
     parser.add_argument("--as-of-date", default="", help="可选：重训日期（YYYY-MM-DD）")
     parser.add_argument("--trader-types", default="stable,trend,opportunistic,explorer", help="逗号分隔 trader 列表")
+    parser.add_argument(
+        "--alignment-mode",
+        default="formal-current",
+        choices=["formal-current", "historical-baseline", "research-compare"],
+        help="默认按当前正式系统口径评估 selector 修复；只有历史归因时才允许 historical-baseline",
+    )
+    parser.add_argument("--request-source", default="cli", help="请求来源标签（如 cli/ui/manual_review）")
     parser.add_argument("--refresh-training-manifest-snapshot", action="store_true", help="先补跑 training_manifest 质量快照")
     parser.add_argument("--manifest-path", default="", help="可选：指定 manifest 文件")
     parser.add_argument("--run-retrain", action="store_true", help="基于当前主链重训 selector")
@@ -5587,6 +5620,8 @@ def main() -> int:
         retrain_new_feature_coverage_gate_mode=str(args.retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
         retrain_max_date_yyyymmdd=str(args.retrain_max_date_yyyymmdd or ""),
         paired_control_history_keep_runs=int(args.paired_control_history_keep_runs or DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS),
+        alignment_mode=str(args.alignment_mode or "formal-current"),
+        request_source=str(args.request_source or "cli"),
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0

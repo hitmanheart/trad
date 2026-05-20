@@ -36,7 +36,7 @@ class AccurateCoverageAnalyzer:
 
             return trading_days
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"Failed to get trading days: {e}")
             raise CalendarServiceUnavailableError(f"Trading calendar service unavailable: {e}") from e
 

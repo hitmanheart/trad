@@ -152,3 +152,152 @@ def test_used_fields_only_reports_actual_scored_columns_and_missing_columns_degr
     assert "energy_confirm_uptrend" in decision.used_fields
     assert "relative_strength_20d" not in decision.used_fields
     assert "missing_column_for_weight:relative_strength_20d" in decision.degrade_reason
+
+
+def test_contextual_zero_weight_gate_zeroes_target_component_in_right_side_zone() -> None:
+    from zservices.trading.trader_universe_policy import rank_universe_for_trader
+
+    df = pd.DataFrame(
+        {
+            "symbol": ["RIGHT_SIDE"],
+            "avg_amount_60d": [1000.0],
+            "return_20d": [0.08],
+            "volatility_20d": [0.03],
+            "energy_confirm_uptrend": [0.20],
+            "structure_pullback_quality": [0.95],
+            "trend_persistence_10d": [0.80],
+        }
+    )
+
+    ungated_ranked, _ = rank_universe_for_trader(
+        df,
+        trader_type="explorer",
+        policy_config={
+            "policy_weights": {
+                "avg_amount_60d": 0.30,
+                "return_20d": -0.05,
+                "volatility_20d": 0.22,
+                "energy_confirm_uptrend": 0.06,
+                "trend_persistence_10d": 0.12,
+                "structure_pullback_quality": 0.55,
+            }
+        },
+    )
+    ungated_score = float(ungated_ranked["_policy_score"].iloc[0])
+
+    gated_ranked, decision = rank_universe_for_trader(
+        df,
+        trader_type="explorer",
+        policy_config={
+            "policy_weights": {
+                "avg_amount_60d": 0.30,
+                "return_20d": -0.05,
+                "volatility_20d": 0.22,
+                "energy_confirm_uptrend": 0.06,
+                "trend_persistence_10d": 0.12,
+                "structure_pullback_quality": 0.55,
+            },
+            "contextual_zero_weight_gates": [
+                {
+                    "target_weight_fields": [
+                        "structure_pullback_quality",
+                        "trend_persistence_10d",
+                    ],
+                    "conditions": [
+                        {"field": "return_20d", "op": ">=", "value": 0.03},
+                        {"field": "energy_confirm_uptrend", "op": ">=", "value": 0.10},
+                    ],
+                }
+            ],
+        },
+    )
+
+    gated_score = float(gated_ranked["_policy_score"].iloc[0])
+    assert gated_score < ungated_score
+    assert "structure_pullback_quality" in decision.used_fields
+    assert "trend_persistence_10d" in decision.used_fields
+
+
+def test_stable_minimal_challenger_gate_blocks_structure_push_for_weak_names() -> None:
+    from zservices.trading.trader_universe_policy import rank_universe_for_trader
+
+    df = pd.DataFrame(
+        {
+            "symbol": ["PROFIT_KEEPER", "POSTHOC_ONLY"],
+            "float_mv_billion": [20.0, 20.0],
+            "avg_amount_60d": [1000.0, 1000.0],
+            "volatility_20d": [0.03, 0.03],
+            "return_20d": [0.06, -0.04],
+            "structure_pullback_quality": [0.70, 0.95],
+            "structure_distribution_risk_score": [0.18, 0.10],
+            "relative_strength_20d": [0.10, -0.05],
+            "volume_ratio_10d": [1.10, 1.40],
+        }
+    )
+
+    cfg = {
+        "policy_weights": {
+            "float_mv_billion": 0.8,
+            "avg_amount_60d": 0.35,
+            "volatility_20d": -1.1,
+            "return_20d": 0.1,
+            "structure_pullback_quality": 0.55,
+            "structure_distribution_risk_score": -0.5,
+            "relative_strength_20d": 0.18,
+            "volume_ratio_10d": 0.12,
+        },
+        "contextual_zero_weight_gates": [
+            {
+                "target_weight_fields": [
+                    "structure_pullback_quality",
+                    "volume_ratio_10d",
+                ],
+                "conditions": [
+                    {"field": "return_20d", "op": "<=", "value": 0.0},
+                    {"field": "relative_strength_20d", "op": "<=", "value": 0.0},
+                ],
+            }
+        ],
+    }
+
+    ranked, decision = rank_universe_for_trader(df, trader_type="stable", policy_config=cfg)
+
+    assert ranked["symbol"].tolist()[0] == "PROFIT_KEEPER"
+    assert "structure_pullback_quality" in decision.used_fields
+    assert "structure_distribution_risk_score" in decision.used_fields
+    assert "relative_strength_20d" in decision.used_fields
+    assert "volume_ratio_10d" in decision.used_fields
+
+
+def test_stable_minimal_challenger_reports_missing_relative_strength_if_unavailable() -> None:
+    from zservices.trading.trader_universe_policy import rank_universe_for_trader
+
+    df = pd.DataFrame(
+        {
+            "symbol": ["A", "B"],
+            "float_mv_billion": [20.0, 20.0],
+            "avg_amount_60d": [1000.0, 1000.0],
+            "volatility_20d": [0.03, 0.03],
+            "return_20d": [0.06, 0.05],
+            "structure_pullback_quality": [0.70, 0.65],
+            "structure_distribution_risk_score": [0.18, 0.20],
+            "volume_ratio_10d": [1.10, 1.05],
+        }
+    )
+
+    _ranked, decision = rank_universe_for_trader(
+        df,
+        trader_type="stable",
+        policy_config={
+            "policy_weights": {
+                "structure_pullback_quality": 0.55,
+                "structure_distribution_risk_score": -0.5,
+                "relative_strength_20d": 0.18,
+                "volume_ratio_10d": 0.12,
+            }
+        },
+    )
+
+    assert "structure_pullback_quality" in decision.used_fields
+    assert "relative_strength_20d" not in decision.used_fields
+    assert "missing_column_for_weight:relative_strength_20d" in decision.degrade_reason

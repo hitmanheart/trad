@@ -215,7 +215,7 @@ class UnifiedDataStatusService:
                 self.cache_manager = get_cache_manager("data_status")
             else:
                 self.cache_manager = None
-        except Exception:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
             self.cache_manager = None
         self.logger.info("统一数据状态服务初始化完成")
 
@@ -231,7 +231,7 @@ class UnifiedDataStatusService:
             meta_path = self.metadata_manager.metadata_root / f"{dt.value.lower()}.meta.json"
             if meta_path.exists():
                 return self.metadata_manager.get_file_count(dt), self.metadata_manager.get_latest_data_date(dt)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(
                 f"[{trace_id}] SSOT 读取 file_count/latest_date 失败: data_type={data_type_str}, error={e}"
             )
@@ -463,7 +463,7 @@ class UnifiedDataStatusService:
                         "trace_id": trace_id,
                     }
                 )
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"审计日志记录失败: {e}")
 
             # 转换gaps为UI兼容的字典格式
@@ -484,7 +484,7 @@ class UnifiedDataStatusService:
                 trace_id=trace_id,
                 bucket_stats=bucket_stats,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"数据状态检查失败: {e}")
             # 返回错误状态
             error_status = DataStatusInfo(
@@ -566,7 +566,7 @@ class UnifiedDataStatusService:
                 self.cache_manager.set(cache_key, status_info)
 
             return status_info
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"快速状态检查失败: {e}")
             return DataStatusInfo(
                 status_level=DataStatusLevel.ERROR,
@@ -654,7 +654,7 @@ class UnifiedDataStatusService:
                     if level == DataStatusLevel.COMPLETE:
                         level = DataStatusLevel.PARTIAL
                     message += f", 数据落后{days_diff}天"
-            except Exception:
+            except (TypeError, ValueError):
                 pass
 
         # 转换缺口数据为DataGapInfo对象 - 从GapInfo转换
@@ -757,7 +757,7 @@ class UnifiedDataStatusService:
                     }
 
             return {"is_valid": True, "message": f"覆盖率{coverage_ratio:.1%}, 数据状态良好"}
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError, KeyError) as e:
             logger.error(f"数据覆盖率验证失败: {e}")
             return {"is_valid": False, "message": f"验证过程出错: {str(e)}"}
 
@@ -820,7 +820,7 @@ class UnifiedDataStatusService:
                 total_symbols=len(symbols),
                 last_check_time=datetime.now(),
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError, KeyError) as e:
             return DataStatusInfo(
                 status_level=DataStatusLevel.ERROR,
                 message=f"检查数据文件失败: {str(e)}",
@@ -844,7 +844,7 @@ class UnifiedDataStatusService:
                 trace_id=trace_id,
             )
             return int(file_count)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"获取{data_type}文件数量失败: {e}")
         return 0
 
@@ -865,7 +865,7 @@ class UnifiedDataStatusService:
             )
             if latest_date:
                 return latest_date.strftime("%Y-%m-%d") if hasattr(latest_date, "strftime") else str(latest_date)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"获取{data_type}最新日期失败: {e}")
         return None
 
@@ -887,14 +887,14 @@ class UnifiedDataStatusService:
                 get_instance = getattr(StockPoolManager, 'get_instance', None)
                 if get_instance:
                     stock_pool_manager = get_instance()
-            except Exception:
+            except (AttributeError, TypeError):
                 pass
 
             # 方法2: 如果没有get_instance方法，尝试其他可能的单例方法
             if stock_pool_manager is None:
                 try:
                     stock_pool_manager = getattr(StockPoolManager, 'instance', None)
-                except Exception:
+                except (AttributeError, TypeError):
                     pass
 
             # 方法3: 如果仍然无法获取实例，返回正常状态
@@ -909,7 +909,7 @@ class UnifiedDataStatusService:
                     stock_count = get_stock_count()
                 else:
                     stock_count = 0
-            except Exception:
+            except (AttributeError, TypeError, ValueError):
                 stock_count = 0
 
             if stock_count == 0:
@@ -932,12 +932,12 @@ class UnifiedDataStatusService:
                             "should_stop": True,
                             "message": f"股票池已过期{days_since_update}天"
                         }
-            except Exception:
+            except TypeError:
                 # 如果检查失败，跳过检查
                 pass
 
             return {"should_stop": False, "message": "股票池状态正常"}
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"检查股票池状态失败: {e}")
             return {"should_stop": True, "message": f"检查股票池状态失败: {str(e)}"}
 
@@ -971,7 +971,7 @@ class UnifiedDataStatusService:
                 self.logger.info("已清除所有数据状态缓存")
 
             return True
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"清除缓存失败: {e}")
             return False
 
@@ -1000,7 +1000,7 @@ class UnifiedDataStatusService:
                     keys_by_type[data_type] = keys_by_type.get(data_type, 0) + 1
 
             return cache_stats
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError) as e:
             self.logger.error(f"获取缓存统计信息失败: {e}")
             return {"error": str(e)}
 

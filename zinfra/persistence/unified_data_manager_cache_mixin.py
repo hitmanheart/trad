@@ -14,24 +14,19 @@
 """
 
 import os
-from collections.abc import Callable
 from datetime import datetime
-from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
 # 移除对zcore的直接导入，改为延迟加载
 # from zcore.indicators.technical_indicators import get_technical_indicators
 # 移除对旧数据管理器的依赖
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
 
 if TYPE_CHECKING:
-    from .unified_data_manager import UnifiedDataManager
+    pass
 
 
 class UnifiedDataManagerCacheMixin:
@@ -108,7 +103,7 @@ class UnifiedDataManagerCacheMixin:
         try:
             days = float(expiry_days)
             return days * 24 * 3600 if days > 0 else 0
-        except Exception:
+        except (TypeError, ValueError):
             return 0
 
     def _check_cache_size(self) -> None:
@@ -160,7 +155,7 @@ class UnifiedDataManagerCacheMixin:
             if isinstance(data, dict):
                 return sum(self._estimate_size(v) for v in data.values())
             return len(str(data).encode("utf-8"))
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             return 1024  # 默认1KB
 
     def _load_cache_metadata(self) -> None:
@@ -180,7 +175,7 @@ class UnifiedDataManagerCacheMixin:
                 self.cache_metadata.update(loaded)
             else:
                 raise ValueError("缓存元数据格式错误")
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
             # 自愈：损坏时重置为空，避免重复 WARN 噪声
             self.logger.warning(f"加载缓存元数据失败 {metadata_file}: {e}，将重置为空")
             self.cache_metadata.clear()
@@ -189,7 +184,7 @@ class UnifiedDataManagerCacheMixin:
 
                 with open(metadata_file, "w", encoding="utf-8") as f:
                     json.dump({}, f, ensure_ascii=False, indent=2)
-            except Exception as reset_err:
+            except (OSError, TypeError, ValueError) as reset_err:
                 self.logger.warning(f"重置缓存元数据失败 {metadata_file}: {reset_err}")
 
     def _save_cache_metadata(self) -> None:
@@ -200,7 +195,7 @@ class UnifiedDataManagerCacheMixin:
 
             with open(metadata_file, "w", encoding="utf-8") as f:
                 json.dump(self.cache_metadata.copy(), f, ensure_ascii=False, indent=2)
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"保存缓存元数据失败 {e}")
 
     def clear_cache(self, pattern: str | None = None) -> int:

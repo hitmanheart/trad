@@ -22,6 +22,6 @@ class TradingContext:
         for symbol, position in positions.items():
             try:
                 adjusted_positions[str(symbol)] = float(position)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 adjusted_positions[str(symbol)] = 0.0
         return adjusted_positions

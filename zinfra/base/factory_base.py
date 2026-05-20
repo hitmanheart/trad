@@ -64,14 +64,13 @@ class BaseFactory(ABC, Generic[T]):
         Raises:
             FactoryError: 如果注册失败
         """
-        try:
-            if key in self._registry:
-                self._logger.warning(f"类型 {key} 已存在，将被覆盖")
+        if key in self._registry:
+            self._logger.warning(f"类型 {key} 已存在，将被覆盖")
 
+        try:
             self._registry[key] = {"class": cls, "args": args, "kwargs": kwargs}
             self._logger.info(f"注册类型 {key}: {cls.__name__}")
-
-        except Exception as e:
+        except AttributeError as e:
             raise FactoryError(f"注册类型失败: {e}") from e
 
     def unregister(self, key: str) -> None:
@@ -83,11 +82,11 @@ class BaseFactory(ABC, Generic[T]):
         Raises:
             FactoryError: 如果注销失败
         """
-        try:
-            if key not in self._registry:
-                self._logger.warning(f"类型 {key} 不存在")
-                return
+        if key not in self._registry:
+            self._logger.warning(f"类型 {key} 不存在")
+            return
 
+        try:
             cls_name = self._registry[key]["class"].__name__
             del self._registry[key]
 
@@ -97,7 +96,7 @@ class BaseFactory(ABC, Generic[T]):
 
             self._logger.info(f"注销类型 {key}: {cls_name}")
 
-        except Exception as e:
+        except (KeyError, AttributeError) as e:
             raise FactoryError(f"注销类型失败: {e}") from e
 
     def create(self, key: str, *args, **kwargs) -> T:
@@ -131,7 +130,7 @@ class BaseFactory(ABC, Generic[T]):
 
             return instance
 
-        except Exception as e:
+        except (FactoryError, RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             raise FactoryError(f"创建实例失败: {e}") from e
 
     def get_instance(
@@ -162,7 +161,7 @@ class BaseFactory(ABC, Generic[T]):
 
             return None
 
-        except Exception as e:
+        except (FactoryError, RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             raise FactoryError(f"获取实例失败: {e}") from e
 
     def destroy_instance(self, key: str) -> None:
@@ -187,7 +186,7 @@ class BaseFactory(ABC, Generic[T]):
             del self._instances[key]
             self._logger.info(f"销毁实例 {key}")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             raise FactoryError(f"销毁实例失败: {e}") from e
 
     def clear_instances(self) -> None:
@@ -195,15 +194,11 @@ class BaseFactory(ABC, Generic[T]):
 
         销毁所有已创建的实例。
         """
-        try:
-            keys = list(self._instances.keys())
-            for key in keys:
-                self.destroy_instance(key)
+        keys = list(self._instances.keys())
+        for key in keys:
+            self.destroy_instance(key)
 
-            self._logger.info("清除所有实例")
-
-        except Exception as e:
-            raise FactoryError(f"清除实例失败: {e}") from e
+        self._logger.info("清除所有实例")
 
     def list_registered_types(self) -> dict[str, str]:
         """列出所有已注册的类型
@@ -314,14 +309,10 @@ class FactoryRegistry:
         Raises:
             FactoryError: 如果注册失败
         """
-        try:
-            if name in self._factories:
-                raise FactoryError(f"工厂 {name} 已存在")
+        if name in self._factories:
+            raise FactoryError(f"工厂 {name} 已存在")
 
-            self._factories[name] = factory
-
-        except Exception as e:
-            raise FactoryError(f"注册工厂失败: {e}") from e
+        self._factories[name] = factory
 
     def get_factory(self, name: str) -> BaseFactory:
         """获取工厂

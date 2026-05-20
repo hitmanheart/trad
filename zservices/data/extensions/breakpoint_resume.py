@@ -96,7 +96,7 @@ class FileCheckpointStorage(CheckpointStorage):
             self.logger.info(f"Checkpoint saved: {checkpoint.task_id}")
             return True
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"Failed to save checkpoint: {e}")
             return False
 
@@ -115,7 +115,7 @@ class FileCheckpointStorage(CheckpointStorage):
             self.logger.info(f"Checkpoint loaded: {task_id}")
             return checkpoint
 
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
             self.logger.error(f"Failed to load checkpoint: {e}")
             return None
 
@@ -131,7 +131,7 @@ class FileCheckpointStorage(CheckpointStorage):
 
             return False
 
-        except Exception as e:
+        except OSError as e:
             self.logger.error(f"Failed to delete checkpoint: {e}")
             return False
 
@@ -142,7 +142,7 @@ class FileCheckpointStorage(CheckpointStorage):
                 path.stem
                 for path in self.checkpoint_dir.glob("*.json")
             ]
-        except Exception as e:
+        except OSError as e:
             self.logger.error(f"Failed to list checkpoints: {e}")
             return []
 

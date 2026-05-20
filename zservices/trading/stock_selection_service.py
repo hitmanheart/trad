@@ -89,7 +89,7 @@ def run_stock_selection(
             for sym, sc in zip(raw_sel, raw_scores, strict=True):
                 try:
                     score_map[str(sym)] = float(sc)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     ok = False
                     break
             if ok:
@@ -127,7 +127,7 @@ def _as_market_snapshot_df(market_data: Any) -> pd.DataFrame:
                 continue
             try:
                 row = df.iloc[-1].to_dict()
-            except Exception:
+            except (IndexError, TypeError):
                 continue
             # Facts-only: attach the latest bar date for tradability/staleness checks.
             # UnifiedDataManager typically returns per-symbol DataFrames indexed by trade_date.
@@ -140,7 +140,7 @@ def _as_market_snapshot_df(market_data: Any) -> pd.DataFrame:
                 ts = pd.to_datetime(bar_date, errors="coerce")
                 if pd.notna(ts):
                     row["bar_date"] = ts.strftime("%Y-%m-%d")
-            except Exception:
+            except (IndexError, TypeError, ValueError):
                 pass
             row["symbol"] = symbol
             rows.append(row)

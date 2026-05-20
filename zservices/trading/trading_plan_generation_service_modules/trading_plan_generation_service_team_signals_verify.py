@@ -11,7 +11,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+
 def _read_json_dict(path: Path) -> dict[str, Any] | None:
     try:
         if not path.exists():
@@ -21,7 +26,7 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -399,7 +404,7 @@ def _pick_owner_and_supporting_traders(items: list[tuple[str, float, float]]) ->
     for trader, raw_score, trader_weight in list(items or []):
         try:
             weighted = float(max(0.0, float(raw_score))) * float(trader_weight)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             weighted = 0.0
         ranked.append((float(weighted), str(trader)))
     ranked.sort(key=lambda x: (-float(x[0]), str(x[1])))
@@ -432,7 +437,7 @@ def _build_seat_ownership_summary(*, signals: dict[str, dict[str, Any]]) -> dict
     }
 
 
-def _load_team_phase25_verify_summary(*, cfg: "TradingPlanGenerationConfig", per_trader_diag: dict[str, Any]) -> dict[str, Any]:
+def _load_team_phase25_verify_summary(*, cfg: TradingPlanGenerationConfig, per_trader_diag: dict[str, Any]) -> dict[str, Any]:
     training_summary = _load_team_training_sufficiency_summary(per_trader_diag)
     shadow_summary = _load_team_learned_fields_verify_summary(per_trader_diag)
     offline_summary = _load_team_offline_eval_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag)

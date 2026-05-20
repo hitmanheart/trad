@@ -53,7 +53,7 @@ def load_base_stock_pool_symbols() -> list[str]:
             seen.add(sym)
             uniq.append(sym)
         return uniq
-    except Exception:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
         logger.debug("load base stock pool symbols failed", exc_info=True)
         return []
 
@@ -100,14 +100,14 @@ def resolve_symbols_for_data_type(
                 if isinstance(symbols_any, list) and all(isinstance(item, str) for item in symbols_any):
                     return symbols_any
             record_fallback("symbol_universe_stock_basic_invalid")
-        except Exception:
+        except (ImportError, OSError, csv.Error, TypeError, ValueError, AttributeError):
             record_fallback("symbol_universe_stock_basic_exception")
 
     try:
         keys = service.metadata_manager.get_all_keys(DataType.STOCK)
         if keys:
             return [k for k in keys if isinstance(k, str)]
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         record_fallback("symbol_universe_unified_metadata_exception")
 
     if allow_placeholder_symbols():

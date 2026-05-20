@@ -33,7 +33,7 @@ def _safe_str(value: Any, default: str = "") -> str:
         return default
     try:
         s = str(value)
-    except Exception:
+    except (TypeError, ValueError):
         return default
     s = s.strip()
     return s if s else default
@@ -1031,7 +1031,7 @@ def derive_policy_params(
 def _safe_int(value: Any, default: int) -> int:
     try:
         return int(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return int(default)
 
 

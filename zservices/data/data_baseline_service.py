@@ -393,7 +393,7 @@ class DataBaselineService:
             issues.append("StockPoolManager 未初始化")
         try:
             _ = self.get_baseline_cache_stats()
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             issues.append(f"基准缓存不可用: {exc}")
         try:
             today = datetime.now().date()
@@ -402,7 +402,7 @@ class DataBaselineService:
             trading_days = self._get_trading_days(sample_start, sample_end)
             if not trading_days:
                 issues.append("交易日历返回空结果")
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             issues.append(f"交易日历检查失败: {exc}")
         if issues:
             message = "; ".join(issues)
@@ -443,7 +443,7 @@ class DataBaselineService:
                 len(result.trading_days),
             )
             return result.trading_days
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             self.logger.error(f"获取交易日失败: {exc}")
             raise
 
@@ -524,7 +524,7 @@ class DataBaselineService:
             # 如果都失败了, 记录警告
             self.logger.warning(f"无法解析日期格式: {date_value}")
             return None
-        except Exception as e:
+        except (TypeError, ValueError) as e:
             self.logger.warning(f"日期标准化失败: {date_value}, 错误: {e}")
             return None
 
@@ -568,7 +568,7 @@ class DataBaselineService:
                 return "_".join(version_components)
             # 如果无法获取缓存统计, 使用当前日期作为版本
             return datetime.now().strftime("%Y%m%d")
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"获取股票池版本号失败: {e}")
             return "unknown"
 

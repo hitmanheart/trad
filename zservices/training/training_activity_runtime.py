@@ -38,7 +38,7 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
             return {}
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else {}
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
 
 
@@ -52,7 +52,7 @@ def _write_json_dict(path: Path, payload: dict[str, Any]) -> None:
         try:
             if tmp.exists():
                 tmp.unlink()
-        except Exception:
+        except OSError:
             pass
 
 
@@ -62,7 +62,7 @@ def _parse_utc_timestamp(raw: Any) -> datetime | None:
         return None
     try:
         return datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -75,7 +75,7 @@ def _read_result_runtime_status(path_s: str) -> dict[str, Any]:
         return {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
     if not isinstance(payload, dict):
         return {}
@@ -110,7 +110,7 @@ def _are_all_rl_batch_locks_free(targets: list[str]) -> bool:
         for lock in reversed(locks):
             try:
                 lock.release()
-            except Exception:
+            except (RuntimeError, OSError):
                 pass
 
 

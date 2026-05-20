@@ -277,7 +277,7 @@ class DataTypeConfigManager:
             self.logger.info("数据类型映射配置一致性验证通过")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"数据类型映射配置一致性验证失败: {e}")
             return False
 

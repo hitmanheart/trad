@@ -82,7 +82,7 @@ class CatalogServiceImpl(ICatalogService):
                 total_files=snapshot.total_files,
                 metadata=snapshot.metadata,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取目录快照失败: {e}")
             return None
 
@@ -108,7 +108,7 @@ class CatalogServiceImpl(ICatalogService):
                 )
                 for snapshot in snapshots
             ]
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"列出目录快照失败: {e}")
             return []
 
@@ -123,7 +123,7 @@ class CatalogServiceImpl(ICatalogService):
         """
         try:
             return self._catalog_service.delete_snapshot(snapshot_id)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"删除目录快照失败: {e}")
             return False
 
@@ -139,7 +139,7 @@ class CatalogServiceImpl(ICatalogService):
         try:
             entries = self._catalog_service.scan_directory(data_dir, recursive)
             return [self._convert_entry(entry) for entry in entries]
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"扫描数据目录失败: {e}")
             return []
 
@@ -157,7 +157,7 @@ class CatalogServiceImpl(ICatalogService):
             if entry is None:
                 return None
             return self._convert_entry(entry)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取文件条目失败: {e}")
             return None
 
@@ -177,7 +177,7 @@ class CatalogServiceImpl(ICatalogService):
                 "modified": [self._convert_entry(entry) for entry in changes.get("modified", [])],
                 "deleted": [self._convert_entry(entry) for entry in changes.get("deleted", [])],
             }
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"检测目录变更失败: {e}")
             return {"added": [], "modified": [], "deleted": []}
 
@@ -190,7 +190,7 @@ class CatalogServiceImpl(ICatalogService):
         """
         try:
             return self._catalog_service.cleanup_old_snapshots(keep_count)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"清理旧快照失败: {e}")
             return 0
 

@@ -44,7 +44,12 @@
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准。
+- 当前正式 runtime override：以 `runtime_data/stock_selector_registry__global.json::current.config` 中的显式 override 为准；当前已启用 `stable_selector_rerank_v4`，只作用于 `stable` 的 selector 最终排序层，不替代 manifest 模型版本。
 - 生效说明：代码契约与下一轮正式训练默认已切到 v11.1 trader-specific；若 registry `current` 仍指向旧 manifest，则线上 serving 仍按旧 manifest 解释，必须等下一次正式训练/adopt 或 auto-promotion 写入新 manifest 后才算运行时 current 完全切换。
+- 当前 runtime override 边界：
+  - `stable_selector_rerank_v4`：只在 `stable`、只在显式开启配置时生效；
+  - 只复用正式四档市场事实 `market_index_risk_facts.multi_index_read.bucket_4_state`；
+  - 只调整 selector 最终排序分，不改模型文件、训练 profile、label family、feature scope 或其他 trader。
 - 当前 trader 边界：
   - `stable`：feature scope `stable_v11_1_structure_plus_market_heat_no_energy_v1`，输入为 `v6 + structure_pullback_quality / structure_distribution_risk_score + relative_strength_20d / volume_ratio_10d`，默认排除 5 个 energy profile 字段。
   - `trend`：feature scope `trend_v11_1_structure_plus_energy_v1`，输入为 `v6 + structure_pullback_quality / structure_distribution_risk_score + amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality`，默认排除 `relative_strength_20d / volume_ratio_10d`。

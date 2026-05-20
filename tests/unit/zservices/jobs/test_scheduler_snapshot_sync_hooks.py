@@ -130,6 +130,7 @@ class _Ctx:
 
 def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch) -> None:
     called: list[dict[str, str]] = []
+    index_called: list[dict[str, str]] = []
     monkeypatch.setattr("zservices.data.data_download_web_service.DataDownloadWebService", _DummyWebSvc)
     monkeypatch.setattr(
         "zservices.data.download_status_manager.DownloadStatusManager",
@@ -139,6 +140,17 @@ def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch) -> None:
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
         lambda **kwargs: called.append(dict(kwargs)) or {"status": "ready_after_refresh"},
+    )
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
+        lambda **kwargs: {"status": "ready", "success": True},
+    )
+    monkeypatch.setattr(
+        DataUpdateSchedulerHandlersMixin,
+        "_refresh_trad_data_asset_index_after_stock_price_update",
+        lambda self, task, today: index_called.append({"today": today}) or task.metadata.update(
+            {"trad_data_asset_index_refresh": {"status": "ok", "upserted_count": 2}}
+        ),
     )
 
     task = DataUpdateTask(
@@ -153,6 +165,31 @@ def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch) -> None:
     assert called[0]["refresh_reason"] == "post_stock_price_update"
     assert called[0]["required_end_date"] == "2026-03-23"
     assert str((task.metadata.get("trad_data_snapshot_sync") or {}).get("status") or "") == "ready_after_refresh"
+    assert index_called == [{"today": "2026-03-23"}]
+    assert (task.metadata.get("trad_data_asset_index_refresh") or {}).get("upserted_count") == 2
+
+
+def test_stock_price_asset_index_refresh_is_best_effort(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "zservices.data.trad_data_asset_index_service.get_trad_data_asset_index_collection",
+        lambda **kwargs: (_ for _ in ()).throw(RuntimeError("mongo_down")),
+    )
+    task = DataUpdateTask(
+        task_id="asset_index_refresh_task",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.NORMAL,
+        metadata={},
+    )
+
+    out = DataUpdateSchedulerHandlersMixin()._refresh_trad_data_asset_index_after_stock_price_update(
+        task=task,
+        today="2026-03-23",
+    )
+
+    assert out["status"] == "skipped"
+    assert out["upserted_count"] == 0
+    assert "mongo_down" in out["error"]
+    assert (task.metadata.get("trad_data_asset_index_refresh") or {}).get("status") == "skipped"
 
 
 def test_stock_price_handler_fails_when_snapshot_still_stale(monkeypatch) -> None:
@@ -165,6 +202,10 @@ def test_stock_price_handler_fails_when_snapshot_still_stale(monkeypatch) -> Non
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
         lambda **kwargs: {"status": "stale_after_refresh"},
+    )
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
+        lambda **kwargs: {"status": "ready", "success": True},
     )
 
     task = DataUpdateTask(

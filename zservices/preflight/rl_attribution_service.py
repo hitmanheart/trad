@@ -16,7 +16,6 @@ from typing import Any
 
 from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
 
-
 SCHEMA_VERSION = "rl_attribution_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
@@ -38,7 +37,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -175,9 +174,15 @@ def _build_regime_slice_summary(regime_slice: dict[str, Any] | None, trader_type
     worst = min(valid, key=lambda item: float(item.get("ic_ir") or 0.0))
     spread = float(best.get("ic_ir") or 0.0) - float(worst.get("ic_ir") or 0.0)
     status = "mixed" if spread >= 0.25 else "stable"
+    headline = (
+        f"best={best.get('slice_kind')}:{best.get('slice_value')} "
+        f"ic_ir={float(best.get('ic_ir')):.3f} | "
+        f"worst={worst.get('slice_kind')}:{worst.get('slice_value')} "
+        f"ic_ir={float(worst.get('ic_ir')):.3f}"
+    )
     return {
         "status": status,
-        "headline": f"best={best.get('slice_kind')}:{best.get('slice_value')} ic_ir={float(best.get('ic_ir')):.3f} | worst={worst.get('slice_kind')}:{worst.get('slice_value')} ic_ir={float(worst.get('ic_ir')):.3f}",
+        "headline": headline,
         "best_slice": {
             "slice_kind": str(best.get("slice_kind") or ""),
             "slice_value": str(best.get("slice_value") or ""),

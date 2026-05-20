@@ -173,7 +173,7 @@ class UnifiedCacheManager(ICacheManager):
                     self._save_to_disk(key, entry)
 
             return True
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"设置缓存失败 {key}: {e}")
             return False
 
@@ -193,7 +193,7 @@ class UnifiedCacheManager(ICacheManager):
                     self._remove_from_disk(key)
 
             return True
-        except Exception as e:
+        except (RuntimeError, OSError, KeyError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"删除缓存失败 {key}: {e}")
             return False
 
@@ -228,7 +228,7 @@ class UnifiedCacheManager(ICacheManager):
 
                 final_count = self.get_size()
                 return initial_count - final_count
-        except Exception as e:
+        except (RuntimeError, OSError, KeyError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"清理缓存失败: {e}")
             return 0
 
@@ -374,7 +374,7 @@ class UnifiedCacheManager(ICacheManager):
                 "hit_rate": stats["hit_rate"],
                 "memory_usage": stats["memory_usage"],
             }
-        except Exception as e:
+        except (KeyError, TypeError, ValueError) as e:
             return {
                 "status": "unhealthy",
                 "error": str(e),
@@ -406,7 +406,7 @@ class UnifiedCacheManager(ICacheManager):
                 with open(cache_file, encoding="utf-8") as f:
                     return json.load(f)
             return None
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             self.logger.error(f"从磁盘加载缓存失败 {key}: {e}")
             return None
 
@@ -420,7 +420,7 @@ class UnifiedCacheManager(ICacheManager):
             with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump(entry, f, default=str, ensure_ascii=False)
             return True
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"保存缓存到磁盘失败 {key}: {e}")
             return False
 
@@ -434,7 +434,7 @@ class UnifiedCacheManager(ICacheManager):
             if cache_file.exists():
                 cache_file.unlink()
             return True
-        except Exception as e:
+        except OSError as e:
             self.logger.error(f"从磁盘删除缓存失败 {key}: {e}")
             return False
 
@@ -518,13 +518,14 @@ class CacheStrategyManager:
     def register_strategy(self, strategy: CacheStrategy) -> bool:
         """注册缓存策略"""
         try:
-            with self._lock:
-                self._strategies[strategy.name] = strategy
-                self.logger.info(f"注册缓存策略: {strategy.name}")
-                return True
-        except Exception as e:
-            self.logger.error(f"注册缓存策略失败 {strategy.name}: {e}")
+            strategy_name = strategy.name
+        except AttributeError as e:
+            self.logger.error(f"注册缓存策略失败 unknown: {e}")
             return False
+        with self._lock:
+            self._strategies[strategy_name] = strategy
+            self.logger.info(f"注册缓存策略: {strategy_name}")
+            return True
 
     def get_cache_manager(self, strategy_name: str | object) -> UnifiedCacheManager | None:
         """获取缓存管理器"""
@@ -540,7 +541,7 @@ class CacheStrategyManager:
                         return None
 
                 return self._managers[strategy_key]
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError) as e:
             self.logger.error(f"获取缓存管理器失败 {strategy_name}: {e}")
             return None
 
@@ -577,7 +578,7 @@ class CacheStrategyManager:
                 self._strategies[name] = new_strategy
                 self.logger.info(f"自动创建缓存策略: {name}")
                 return new_strategy
-            except Exception as exc:  # noqa: BLE001
+            except (TypeError, ValueError) as exc:
                 self.logger.error(f"创建默认缓存策略失败 {name}: {exc}")
                 return None
 
@@ -600,7 +601,7 @@ class CacheStrategyManager:
                     self.logger.info(f"移除缓存策略: {name}")
                     return True
                 return False
-        except Exception as e:
+        except (RuntimeError, OSError, KeyError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"移除缓存策略失败 {name}: {e}")
             return False
 

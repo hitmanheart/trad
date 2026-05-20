@@ -76,3 +76,42 @@ def test_backfill_refresh_derived_includes_posterior_chain(monkeypatch) -> None:
         "position_sizing_posterior:[5, 20, 60]",
         "promotion_evidence",
     ]
+
+
+def test_replay_weekly_offline_eval_uses_formal_current_evidence_mode_by_default(monkeypatch) -> None:
+    import sys
+    from pathlib import Path
+
+    calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr(replay_tool, "_list_plan_days", lambda **kwargs: [replay_tool.date(2026, 3, 6)])
+    monkeypatch.setattr(replay_tool, "_pick_weekly_window_ends", lambda days: list(days))
+    monkeypatch.setattr(replay_tool, "_iter_iso_weeks_with_trading_days", lambda sd, ed: [(2026, 10)])
+
+    def _fake_generate(**kwargs):
+        calls.append(dict(kwargs))
+        return {"summary": "ok"}
+
+    fake_mod = types.ModuleType("zservices.trading.trading_plan_offline_evaluation_service")
+    fake_mod.generate_trading_plan_offline_evaluation_report = _fake_generate
+    monkeypatch.setitem(sys.modules, fake_mod.__name__, fake_mod)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "replay_weekly_offline_eval_history.py",
+            "--plan-root",
+            str(Path("reports") / "trader_plans"),
+            "--start-day",
+            "2026-03-01",
+            "--end-day",
+            "2026-03-08",
+        ],
+    )
+
+    rc = replay_tool.main()
+
+    assert rc == 0
+    assert len(calls) == 1
+    assert calls[0]["evidence_mode"] == "replay_weekly"

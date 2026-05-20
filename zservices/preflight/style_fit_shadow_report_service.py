@@ -60,7 +60,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -139,11 +139,11 @@ def _structure_candidate_readout(
         return "insufficient_structure_evidence", ["structure_candidate_readout_insufficient_structure_evidence"]
     try:
         pullback_quality = float(structure_intent_row.get("structure_intent_pullback_quality"))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         pullback_quality = float("nan")
     try:
         distribution_risk = float(structure_intent_row.get("structure_intent_distribution_risk_score"))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         distribution_risk = float("nan")
     style_fit_is_good = str(style_fit_bucket or "") == "fit"
     pullback_high = math.isfinite(pullback_quality) and pullback_quality >= 0.60
@@ -161,7 +161,7 @@ def _display_runtime_path(path: Path, *, input_root: Path) -> str:
     try:
         relative = path.relative_to(input_root)
         return (Path("runtime_data") / relative).as_posix()
-    except Exception:
+    except ValueError:
         return path.as_posix()
 
 
@@ -264,7 +264,7 @@ def _normalise_supervised_prediction_with_calibration(
     try:
         quantiles = [float(item) for item in list(calibration.get("quantiles") or [])]
         raw_scores = [float(item) for item in list(calibration.get("raw_scores") or [])]
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         quantiles = []
         raw_scores = []
     if len(quantiles) >= 2 and len(quantiles) == len(raw_scores):
@@ -322,7 +322,7 @@ def _load_supervised_shadow_models(*, input_root: Path, registry_meta: dict[str,
         try:
             with model_path.open("rb") as f:
                 payload = pickle.load(f)
-        except Exception as exc:
+        except (OSError, pickle.PickleError, EOFError, AttributeError, TypeError, ValueError) as exc:
             errors[trader_type] = f"model_load_failed:{exc}"
             continue
         if not isinstance(payload, dict):
@@ -365,12 +365,12 @@ def _predict_supervised_style_fit_score(
         base_ts = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
         start = (base_ts - timedelta(days=110)).isoformat()
         end = (base_ts + timedelta(days=10)).isoformat()
-    except Exception:
+    except ValueError:
         return None
     try:
         raw = mgr.get_stock_data(symbol=str(symbol), start_date=start, end_date=end)
         features = _build_style_fit_feature_row(ohlcv_df=raw, as_of_date=str(as_of_date))
-    except Exception:
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return None
     if not isinstance(features, dict):
         return None
@@ -378,11 +378,11 @@ def _predict_supervised_style_fit_score(
     for col in feature_cols:
         try:
             values.append(float(features.get(col)))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             values.append(float("nan"))
     try:
         raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
-    except Exception:
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return None
     score_payload = _normalise_supervised_prediction_with_calibration(
         raw_score,
@@ -537,12 +537,12 @@ def _extract_trader_row(
             try:
                 if pullback_quality is not None and float(pullback_quality) >= 0.60:
                     reason_codes.append("structure_pullback_quality_high")
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
             try:
                 if distribution_risk is not None and float(distribution_risk) >= 0.60:
                     reason_codes.append("structure_distribution_risk_high")
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
         candidate_rows.append(
             {

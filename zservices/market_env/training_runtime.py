@@ -97,7 +97,7 @@ def _append_history(history_path: Path, entry: dict[str, Any], max_keep: int = 2
             history = json.loads(history_path.read_text(encoding="utf-8"))
             if not isinstance(history, list):
                 history = []
-        except Exception:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             history = []
     else:
         history = []
@@ -938,7 +938,7 @@ def build_market_env_shadow_training_readout(
         }
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         return {
             "readout_version": "market_env_shadow_training_readout_v1",
             "status": "shadow_manifest_unreadable",
@@ -1306,7 +1306,7 @@ def _coerce_optional_float(value: Any) -> float | None:
         if not np.isfinite(out):
             return None
         return float(out)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -1432,7 +1432,7 @@ def _shadow_manifest_candidate_read(readout: dict[str, Any]) -> dict[str, Any]:
     )
     try:
         payload = json.loads(Path(str(manifest_path)).read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
     metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
     candidate = metadata.get("candidate_implementation_readiness")

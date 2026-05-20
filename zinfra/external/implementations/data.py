@@ -81,7 +81,7 @@ class DataImplementation:
             self.logger.debug("数据处理成功")
             return processed_data
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             raise ValidationError(f"数据处理失败: {e}") from e
 
     def validate_data_structure(self, data: dict[str, Any], schema: dict[str, Any]) -> list[str]:
@@ -134,7 +134,7 @@ class DataImplementation:
             self.logger.debug(f"数据格式转换成功: {target_format}")
             return transformed_data
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             raise ValidationError(f"数据格式转换失败: {target_format}: {e}") from e
 
     def _validate_data(self, data: dict[str, Any]):

@@ -114,7 +114,7 @@ class DataValidationFramework:
             # 读取数据
             try:
                 df = pd.read_csv(file_path)
-            except Exception as e:
+            except (OSError, UnicodeError, pd.errors.ParserError, ValueError) as e:
                 issues.append(
                     ValidationIssue(
                         severity=ValidationSeverity.ERROR,
@@ -134,7 +134,15 @@ class DataValidationFramework:
             if self.validation_level == ValidationLevel.COMPREHENSIVE:
                 issues.extend(self._validate_data_continuity(df, file_path))
 
-        except Exception as e:
+        except (
+            OSError,
+            UnicodeError,
+            pd.errors.ParserError,
+            TypeError,
+            ValueError,
+            AttributeError,
+            KeyError,
+        ) as e:
             issues.append(
                 ValidationIssue(
                     severity=ValidationSeverity.ERROR,
@@ -233,7 +241,7 @@ class DataValidationFramework:
                     )
                 )
 
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, KeyError) as e:
             issues.append(
                 ValidationIssue(
                     severity=ValidationSeverity.ERROR,

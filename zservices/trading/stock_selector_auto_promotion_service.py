@@ -36,7 +36,7 @@ def _safe_date(value: str | None) -> datetime.date | None:
         return None
     try:
         return datetime.strptime(raw, "%Y-%m-%d").date()
-    except Exception:
+    except ValueError:
         return None
 
 

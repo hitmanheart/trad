@@ -106,7 +106,7 @@ class ValidationCacheManager:
                         self._cache_misses,
                     )
                 return None
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             self._cache_errors += 1
             return None
 
@@ -132,7 +132,7 @@ class ValidationCacheManager:
                 self._cache_saves += 1
 
             return success
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             self._cache_errors += 1
             return False
 
@@ -174,5 +174,5 @@ class ValidationCacheManager:
                     if hit_rate < 10:  # 命中率过低可能表示配置问题
                         return False
                 return True
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             return False

@@ -16,7 +16,6 @@ from typing import Any
 
 from share.contracts.model_version_contracts import get_held_action_rl_feedback_policy_contract
 
-
 SCHEMA_VERSION = "held_action_h3_independent_override_readiness_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
@@ -67,7 +66,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 

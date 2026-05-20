@@ -195,7 +195,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
             self._collection_stats["last_collection_time"] = timestamp
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"收集器 {collector.name} 执行失败: {e}")
             self._collection_stats["collection_errors"] += 1
 
@@ -232,7 +232,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 if self._evaluate_alert_condition(latest_value, rule):
                     await self._trigger_alert(rule, latest_value, current_time)
 
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"检查告警规则 {rule.metric_name} 失败: {e}")
 
     def _evaluate_alert_condition(self, value: float, rule: AlertRule) -> bool:
@@ -345,7 +345,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"记录指标 {name} 失败: {e}")
             return False
 
@@ -377,7 +377,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self.logger.info(f"设置告警规则: {metric_name} {comparison} {threshold}")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"设置告警阈值失败: {e}")
             return False
 
@@ -408,7 +408,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                     ]
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"清除告警失败: {e}")
             return False
 
@@ -476,7 +476,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
             return report
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"生成性能报告失败: {e}")
             return {}
 
@@ -524,7 +524,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self.logger.error(f"不支持的导出格式: {format_type}")
             return None
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"导出指标数据失败: {e}")
             return None
 
@@ -545,7 +545,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self.logger.info(f"注册自定义收集器: {name}")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"注册自定义收集器失败: {e}")
             return False
 
@@ -560,7 +560,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 self.logger.warning(f"收集器 {name} 不存在")
                 return False
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"注销自定义收集器失败: {e}")
             return False
 

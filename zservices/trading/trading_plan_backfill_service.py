@@ -38,7 +38,7 @@ def _detect_latest_day_under(plan_root: Path) -> date:
             continue
         try:
             day = _parse_iso_date(child.name)
-        except Exception:
+        except ValueError:
             continue
         if latest is None or day > latest:
             latest = day
@@ -71,7 +71,7 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
             return {}
         obj = __import__("json").loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else {}
-    except Exception:
+    except (OSError, TypeError, ValueError):
         return {}
 
 

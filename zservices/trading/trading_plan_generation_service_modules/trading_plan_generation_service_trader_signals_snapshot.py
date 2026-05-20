@@ -7,7 +7,9 @@
 
 设计说明（Phase 2.5 Source/Data）：
 - 允许从 trader prediction 可选透传学习字段（`local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / training_run_id / training_manifest_path`）；
-- 默认只做 facts-only 透传与训练证据摘要；若 learning-fields 已 ready 且 symbol 当前已有持仓，允许优先用 `local_intended_target_position_before_position_sizing` 决定 `held_add / held_reduce / held_exit` 的目标仓位；
+- 默认只做 facts-only 透传与训练证据摘要；
+- 若 learning-fields 已 ready 且 symbol 当前已有持仓，
+  允许优先用 `local_intended_target_position_before_position_sizing` 决定 held 目标仓位；
 - 训练证据只读本地 manifest，缺失时必须显式写明 blocked_reasons，避免“看起来像学习字段其实没有证据”。
 """
 
@@ -21,7 +23,6 @@ from strategies.ai_traders.trader_runtime_support import (
     compute_named_seat_current_position_ratio,
     extract_named_seat_state,
 )
-
 
 MIN_TRAINING_EVAL_EPISODES = 15
 MIN_TRAINING_EPISODE_METRICS = 1
@@ -50,7 +51,7 @@ def _build_effective_selection_scores(
             continue
         try:
             raw = float(scores_by_symbol.get(sym_s, 0.0) or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             raw = 0.0
         ordered_rows.append((sym_s, float(raw)))
     if not ordered_rows:
@@ -84,7 +85,7 @@ def _build_effective_selection_scores(
 def _increment_counter(bucket: dict[str, int], key: Any) -> None:
     try:
         k = str(key or "").strip()
-    except Exception:
+    except (TypeError, ValueError):
         k = ""
     if not k:
         return
@@ -104,7 +105,7 @@ def _held_learning_fields_current_position_ratio(
         current_ratio = snapshot.get("current_position_ratio")
         if current_ratio is not None:
             return float(min(1.0, max(0.0, float(current_ratio))))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         pass
     seat_state = extract_named_seat_state(portfolio_context, str(trader_type))
     return float(
@@ -142,7 +143,7 @@ def _build_held_learning_fields_override(
         return None
     try:
         intended = float(intended_target_position)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     intended = float(min(1.0, max(0.0, intended)))
     current_ratio = _held_learning_fields_current_position_ratio(
@@ -244,7 +245,7 @@ def _try_float_or_none(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -253,14 +254,14 @@ def _clamp01_or_none(v: Any) -> float | None:
         if v is None:
             return None
         return float(max(0.0, min(1.0, float(v))))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _try_str_or_none(v: Any) -> str | None:
     try:
         s = str(v or "").strip()
-    except Exception:
+    except (TypeError, ValueError):
         return None
     return s if s else None
 
@@ -338,7 +339,7 @@ def _normalize_bucket_values(raw: Any) -> list[float]:
     for item in values:
         try:
             out.append(float(item))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     return out
 
@@ -609,7 +610,7 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -1222,7 +1223,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
                     "migration_tool": "tools/migrate_stock_selection_snapshots_to_v2.py",
                     "learned_fields_summary": _zero_learned_fields_summary(),
                 }
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         pass
 
     default_plan_payload = plan_inputs.get("default") if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict) else {}
@@ -1243,7 +1244,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
         try:
             if float(effective_scores.get(sym, 0.0) or 0.0) > 0.0:
                 scored_symbols.append(str(sym))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     held_eval_syms = [str(sym) for sym, row in owned_symbol_positions.items() if isinstance(row, dict) and bool(row.get("has_position"))]
     if not scored_symbols and not held_eval_syms:

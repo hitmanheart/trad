@@ -28,11 +28,11 @@ def _apply_inverse_vol_governance_to_signals(
     """
     try:
         max_pos_after_cap = float(cfg.max_position_size) * float(cap)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         max_pos_after_cap = float(cfg.max_position_size)
     try:
         target_exposure_after_cap = float(cfg.target_gross_exposure) * float(cap)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         target_exposure_after_cap = float(cfg.target_gross_exposure)
 
     diag: dict[str, Any] = {
@@ -69,24 +69,24 @@ def _apply_inverse_vol_governance_to_signals(
 
     try:
         vols = dict((vol_evidence or {}).get("annualized_volatility_by_symbol") or {})
-    except Exception:
+    except (TypeError, ValueError):
         vols = {}
 
     try:
         daily_vols = dict((vol_evidence or {}).get("daily_volatility_by_symbol") or {})
-    except Exception:
+    except (TypeError, ValueError):
         daily_vols = {}
     try:
         obs = dict((vol_evidence or {}).get("return_obs_by_symbol") or {})
-    except Exception:
+    except (TypeError, ValueError):
         obs = {}
     try:
         max_dt = dict((vol_evidence or {}).get("max_date_by_symbol") or {})
-    except Exception:
+    except (TypeError, ValueError):
         max_dt = {}
     try:
         diag["annualization"] = dict((vol_evidence or {}).get("annualization") or {})
-    except Exception:
+    except (TypeError, ValueError):
         diag["annualization"] = {}
 
     # Step 1: baseline scaling by cap + per-symbol max cap (existing behavior).
@@ -95,7 +95,7 @@ def _apply_inverse_vol_governance_to_signals(
     for sym, sig in (signals or {}).items():
         try:
             tp = float((sig or {}).get("target_position") or 0.0)
-        except Exception:
+        except (AttributeError, TypeError, ValueError, OverflowError):
             tp = 0.0
         tp2 = min(float(max_pos), max(0.0, float(tp) * float(cap)))
         if tp2 <= 0.0:
@@ -105,7 +105,7 @@ def _apply_inverse_vol_governance_to_signals(
             orig = diag.get("original_target_position_by_symbol")
             if isinstance(orig, dict):
                 orig[str(sym)] = float(tp)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
 
     if not baseline:
@@ -116,21 +116,21 @@ def _apply_inverse_vol_governance_to_signals(
     diag["symbol_count_before"] = int(len(baseline))
     try:
         diag["volatility_by_symbol"] = {s: float(vols.get(s)) for s in baseline if s in vols}
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         diag["volatility_by_symbol"] = {}
     try:
         diag["daily_volatility_by_symbol"] = {
             s: float(daily_vols.get(s)) for s in baseline if s in daily_vols
         }
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         diag["daily_volatility_by_symbol"] = {}
     try:
         diag["return_obs_by_symbol"] = {s: int(obs.get(s)) for s in baseline if s in obs}
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         diag["return_obs_by_symbol"] = {}
     try:
         diag["max_date_by_symbol"] = {s: str(max_dt.get(s)) for s in baseline if s in max_dt}
-    except Exception:
+    except (TypeError, ValueError):
         diag["max_date_by_symbol"] = {}
 
     total_base = float(sum(baseline.values()))
@@ -145,7 +145,7 @@ def _apply_inverse_vol_governance_to_signals(
         v = None
         try:
             v = float(vols.get(sym)) if sym in vols else None
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             v = None
         if v is None or not (v > 0.0):
             missing_vol.append(sym)

@@ -95,7 +95,7 @@ class EvolutionDataAdapter:
             self._update_cache(cache_key, records)
             return records
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"Failed to get generation records: {e}")
             return []
 
@@ -110,7 +110,7 @@ class EvolutionDataAdapter:
             for row in kpi_df.to_dict(orient="records"):
                 kpis.append(EvolutionTribeKPI(**row))
             return kpis
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError) as e:
             self.logger.error(f"Failed to get tribe KPIs: {e}")
             return []
 
@@ -205,7 +205,7 @@ class EvolutionDataAdapter:
             self.logger.debug(f"Retrieved performance data: {len(df)} records")
             return df
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"Failed to retrieve performance data: {e}")
             return pd.DataFrame()
 
@@ -238,7 +238,7 @@ class EvolutionDataAdapter:
             self.logger.debug(f"Retrieved fitness trend data: {len(trend_data)} records")
             return trend_data
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"Failed to retrieve fitness trend data: {e}")
             return pd.DataFrame()
 
@@ -260,7 +260,7 @@ class EvolutionDataAdapter:
                 self.logger.warning(f"Failed to trigger evolution data refresh: {refresh_type}")
             return success
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"Error triggering evolution data refresh: {e}")
             return False
 
@@ -396,7 +396,7 @@ class EvolutionDataAdapter:
 
             return (curr_avg - prev_avg) / prev_avg if prev_avg > 0 else 0.0
 
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError, ZeroDivisionError) as e:
             self.logger.warning(f"Failed to calculate improvement rate: {e}")
             return 0.0
 
@@ -438,7 +438,7 @@ class EvolutionDataAdapter:
                     merged.setdefault("trader_type", tt)
                     out[f"{tt}:{trader_id}:{idx}"] = merged
             return out
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             return {}
 
     def _is_cache_valid(self, cache_key: str) -> bool:

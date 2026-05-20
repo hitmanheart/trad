@@ -154,7 +154,7 @@ class WebPerformanceConfig:
             with open(config_file, encoding="utf-8") as f:
                 config_dict = json.load(f)
             return cls.from_dict(config_dict)
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
             print(f"加载配置文件失败: {e}")
             return cls()  # 返回默认配置
 
@@ -167,7 +167,7 @@ class WebPerformanceConfig:
             with open(config_file, "w", encoding="utf-8") as f:
                 json.dump(self.to_dict(), f, indent=2, ensure_ascii=False)
             return True
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             print(f"保存配置文件失败: {e}")
             return False
 
@@ -230,7 +230,7 @@ class WebPerformanceConfig:
                 return False
 
             return True
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             return False
 
     def get_effective_config(self) -> dict[str, Any]:

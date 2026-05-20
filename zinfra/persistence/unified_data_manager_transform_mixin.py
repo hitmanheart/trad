@@ -13,9 +13,6 @@
 4. 数据预处理和验证
 """
 
-import os
-from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -23,9 +20,6 @@ import pandas as pd
 # 移除对zcore的直接导入，改为延迟加载
 # from zcore.indicators.technical_indicators import get_technical_indicators
 # 移除对旧数据管理器的依赖
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
 
@@ -58,7 +52,7 @@ class UnifiedDataManagerTransformMixin:
 
             return processed_data
 
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"数据预处理失败 {e}")
             return data
 
@@ -96,7 +90,7 @@ class UnifiedDataManagerTransformMixin:
                 else:
                     normalized[col] = (series - series.mean()) / std
             return normalized.fillna(0)
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"标准化数据失败: {e}")
             return data
 
@@ -111,7 +105,7 @@ class UnifiedDataManagerTransformMixin:
                 df = data.copy()
             agg = df.resample(freq).mean().dropna(how="all")
             return agg.reset_index() if "date" in agg.index.names else agg
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"聚合数据失败: {e}")
             return data
 
@@ -129,7 +123,7 @@ class UnifiedDataManagerTransformMixin:
             if end_date:
                 df = df[df["date"] <= pd.to_datetime(end_date)]
             return df
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"日期过滤失败: {e}")
             return data
 
@@ -150,7 +144,7 @@ class UnifiedDataManagerTransformMixin:
             if max_value is not None:
                 df = df[df[column] <= max_value]
             return df
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error(f"值过滤失败: {e}")
             return data
 
@@ -176,7 +170,7 @@ class UnifiedDataManagerTransformMixin:
             indicators_service = container.try_resolve("technical_indicators_service")
             if indicators_service and hasattr(indicators_service, "get_available_indicators"):
                 return indicators_service.get_available_indicators()
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"获取技术指标列表失败 {e}")
 
         # 如果技术指标服务不可用，返回默认指标列表

@@ -26,10 +26,6 @@ from share.contracts.model_version_contracts import (
     STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
-from zservices.training.lgbm_training_runtime import (
-    _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH,
-    _load_selection_samples,
-)
 from share.utils.stock_selection_supervised_features import (
     build_ranker_label_from_window,
     build_supervised_features,
@@ -37,7 +33,10 @@ from share.utils.stock_selection_supervised_features import (
     normalise_ohlcv_df,
 )
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-
+from zservices.training.lgbm_training_runtime import (
+    _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH,
+    _load_selection_samples,
+)
 
 DEFAULT_WINDOW_DAYS = 365
 DEFAULT_MIN_TRAIN_ROWS_PER_TRADER = 12
@@ -81,7 +80,7 @@ _STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER = {
 def _runtime_relative(path: Path, *, runtime_dir: Path) -> str:
     try:
         return (Path("runtime_data") / path.relative_to(runtime_dir)).as_posix()
-    except Exception:
+    except ValueError:
         return path.as_posix()
 
 
@@ -118,7 +117,7 @@ def _build_score_calibration(raw_scores: Any) -> dict[str, Any]:
 def _clip01(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     if not np.isfinite(out):
         return None
@@ -128,7 +127,7 @@ def _clip01(value: Any) -> float | None:
 def _finite_float(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     return float(out) if np.isfinite(out) else None
 
@@ -208,7 +207,7 @@ def _read_json_dict(path: Path | None) -> dict[str, Any]:
         return {}
     try:
         payload = json.loads(candidate.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -223,7 +222,7 @@ def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> 
     base_ts = pd.Timestamp(as_of_date).normalize()
     try:
         pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except Exception:
+    except (TypeError, ValueError):
         return None
     if pos0 < 0 or pos0 >= len(df.index):
         return None
@@ -258,7 +257,7 @@ def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> 
     ret_10d = float(ret_10d_series.iloc[-1]) if len(ret_10d_series) else float("nan")
     try:
         ret_20d_raw = float(features.get("return_20d"))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         ret_20d_raw = float("nan")
     ret_20d = float(ret_20d_raw) if np.isfinite(ret_20d_raw) else float("nan")
     recent10_low_min = float(recent10_low.min()) if not recent10_low.dropna().empty else float("nan")
@@ -336,7 +335,7 @@ def _build_style_fit_features_and_label(
     base_ts = pd.Timestamp(as_of_date).normalize()
     try:
         pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except Exception:
+    except (TypeError, ValueError):
         return None
     pos_entry = pos0 + 1
     pos_exit = pos_entry + int(horizon_days)
@@ -546,7 +545,7 @@ def train_style_fit_shadow_supervised(
             for col in feature_cols:
                 try:
                     value = float(feats.get(col))
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     missing_feature = True
                     break
                 if not np.isfinite(value):
@@ -623,7 +622,7 @@ def train_style_fit_shadow_supervised(
         if len(y_val) >= 2:
             try:
                 corr = float(np.corrcoef(y_val, y_pred)[0, 1])
-            except Exception:
+            except (TypeError, ValueError, FloatingPointError):
                 corr = 0.0
         score_calibration = _build_score_calibration(all_pred)
         model_path = out_dir / f"{trader_type}__{job_id}.pkl"

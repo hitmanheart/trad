@@ -74,7 +74,7 @@ class DataSourceHelper:
 
             return preferred_source
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             count = _record_fallback("get_preferred_data_source_exception")
             if _is_strict_enabled(strict):
                 raise
@@ -104,7 +104,7 @@ class DataSourceHelper:
             data_source_config = get_data_source_config()
             default_sources = ["tushare", "akshare", "baostock"]
             return data_source_config.source_priority.get(data_type, default_sources)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             count = _record_fallback("get_data_source_priority_exception")
             if _is_strict_enabled(strict):
                 raise
@@ -138,7 +138,7 @@ class DataSourceHelper:
             logger.info("数据配置验证通过")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             count = _record_fallback("validate_data_source_config_exception")
             if _is_strict_enabled(strict):
                 raise
@@ -155,7 +155,7 @@ class DataSourceHelper:
         try:
             data_source_config = get_data_source_config()
             return list(data_source_config.source_priority.keys())
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             count = _record_fallback("get_all_data_types_exception")
             if _is_strict_enabled(strict):
                 raise
@@ -182,7 +182,7 @@ class DataSourceHelper:
             data_source_config = get_data_source_config()
             sources = data_source_config.source_priority.get(data_type, [])
             return data_source in sources
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             count = _record_fallback("is_data_source_available_exception")
             if _is_strict_enabled(strict):
                 raise
@@ -213,7 +213,7 @@ class DataSourceHelper:
                 return sources[0]  # 只有唯一数据源时返回它
             else:
                 return None
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             count = _record_fallback("get_fallback_data_source_exception")
             if _is_strict_enabled(strict):
                 raise

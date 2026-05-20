@@ -44,7 +44,7 @@ def _utc_now_iso() -> str:
 def _try_read_json(path: Path) -> dict[str, Any] | None:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -277,7 +277,7 @@ def _search_text_refs(repo_root: Path, pattern: str, *, limit: int = 8) -> list[
         for path in paths:
             try:
                 text = path.read_text(encoding="utf-8")
-            except Exception:
+            except (OSError, UnicodeDecodeError):
                 continue
             if pattern not in text:
                 continue

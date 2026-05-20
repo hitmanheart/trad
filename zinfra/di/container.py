@@ -395,7 +395,7 @@ class Container:
                                 )
                                 error_msg = f"组件 {interface_name} 的依赖{param_name_str} 未注册"
                                 errors.append(error_msg)
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 # 获取接口名称
                 interface_name = getattr(
                     registration.interface,

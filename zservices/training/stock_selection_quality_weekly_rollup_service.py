@@ -15,7 +15,6 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-
 SCHEMA_VERSION = "stock_selection_quality_weekly_rollup_v1"
 WINDOW_WEEKS = (4, 12, 24)
 LANE_ORDER = ("real_weekly", "replay_weekly")
@@ -40,7 +39,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -50,7 +49,7 @@ def _parse_iso_date(text: str) -> date | None:
         return None
     try:
         return date.fromisoformat(raw)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -88,7 +87,7 @@ def _weighted_mean(rows: list[dict[str, Any]], key: str, weight_key: str = "samp
         try:
             value = float(row.get(key) or 0.0)
             weight = float(row.get(weight_key) or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if weight > 0.0:
             weighted_values.append((value, weight))
@@ -100,7 +99,7 @@ def _weighted_mean(rows: list[dict[str, Any]], key: str, weight_key: str = "samp
     for row in rows:
         try:
             plain_values.append(float(row.get(key) or 0.0))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     return float(sum(plain_values) / len(plain_values)) if plain_values else 0.0
 

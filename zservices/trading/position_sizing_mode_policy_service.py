@@ -33,6 +33,31 @@ OUT_LAST = RUNTIME_DIR / "position_sizing_mode_policy_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "position_sizing_mode_policy_history"
 
 
+def _default_compare_usage_contract() -> dict[str, Any]:
+    return {
+        "result_usage_scope": "historical_attribution_only",
+        "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
+        "usage_note": (
+            "position_sizing_mode_offline_compare_batch 默认只回答历史归因/反事实对照；"
+            "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
+        ),
+        "facts_only": True,
+    }
+
+
+def _policy_usage_contract(*, source_compare_usage_contract: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "result_usage_scope": "position_sizing_mode_auto_policy_only",
+        "current_promote_guidance": "not_general_current_promote_evidence",
+        "usage_note": (
+            "本 policy 只用于 PositionSizing auto 模式在 kelly_cap_only / bayes_kelly 之间做受治理选择；"
+            "其上游 compare 源结果仍属于历史归因证据，不能单独替代 formal-current 或 current-aligned replay。"
+        ),
+        "source_compare_usage_contract": dict(source_compare_usage_contract),
+        "facts_only": True,
+    }
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
@@ -51,7 +76,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -60,7 +85,7 @@ def _try_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -75,7 +100,7 @@ def _age_days(*, as_of_date: str, window_end_latest: str) -> int | None:
         a = date.fromisoformat(str(as_of_date))
         w = date.fromisoformat(str(window_end_latest))
         return int((a - w).days)
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -132,6 +157,11 @@ def generate_position_sizing_mode_policy_report(
 
     p = Path(str(compare_batch_last_path))
     batch = _try_read_json(p)
+    source_compare_usage_contract = (
+        dict(batch.get("usage_contract"))
+        if isinstance(batch, dict) and isinstance(batch.get("usage_contract"), dict)
+        else _default_compare_usage_contract()
+    )
 
     out: dict[str, Any] = {
         "schema_version": 1,
@@ -182,6 +212,7 @@ def generate_position_sizing_mode_policy_report(
             "stale_by_as_of_date": None,
             "facts_only": True,
         },
+        "usage_contract": _policy_usage_contract(source_compare_usage_contract=source_compare_usage_contract),
         "artifacts": {},
         "facts_only": True,
     }

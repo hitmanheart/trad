@@ -93,7 +93,7 @@ def _compute_team_contribution_summary(
         for tr, rs, tw in (contribs.get(sym) or []):
             try:
                 sc = float(max(0.0, float(rs))) * float(max(0.0, float(tw)))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
             if sc <= 0.0:
                 continue

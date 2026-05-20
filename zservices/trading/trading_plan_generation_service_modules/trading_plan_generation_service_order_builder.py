@@ -16,7 +16,7 @@ def _safe_float(value: Any) -> float | None:
         if value is None:
             return None
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -171,7 +171,7 @@ def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
     def _as_int(v: Any) -> int:
         try:
             return int(v or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 0
 
     def _as_float(v: Any) -> float | None:
@@ -179,7 +179,7 @@ def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
             if v is None:
                 return None
             return float(v)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
 
     order_count = _as_int(diag.get("order_count"))
@@ -336,7 +336,7 @@ def _build_executable_orders_from_signals(
         cash_value = cfg.total_value_default
     try:
         pt.set_cash(float(cash_value))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         pass
     try:
         as_of = _date.fromisoformat(str(as_of_date))
@@ -345,7 +345,7 @@ def _build_executable_orders_from_signals(
     for sym, shares in (shares_by_symbol or {}).items():
         try:
             qty = float(shares or 0.0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             qty = 0.0
         if qty <= 0.0:
             continue
@@ -354,7 +354,7 @@ def _build_executable_orders_from_signals(
             continue
         try:
             price = float(md.get("last_price") or 0.0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             price = 0.0
         if price <= 0.0:
             continue
@@ -378,7 +378,7 @@ def _build_executable_orders_from_signals(
                     continue
                 try:
                     qty = float(shares or 0.0)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     qty = 0.0
                 if qty <= 0.0:
                     continue
@@ -420,7 +420,7 @@ def _build_executable_orders_from_signals(
         if bool(risk_trade_permissions.get("allow_new_buy")):
             try:
                 per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 per_name_cap = None
             if per_name_cap is not None and per_name_cap < 0.0:
                 per_name_cap = 0.0
@@ -458,7 +458,7 @@ def _build_executable_orders_from_signals(
         rs_apply_req = str(_get_cfg("rebalance_scheduler.apply_mode_requested", "enforce") or "").strip()
         try:
             rs_max_frac = float(_get_cfg("rebalance_scheduler.max_trade_fraction_per_day", 0.5) or 0.5)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             rs_max_frac = 0.5
     except Exception:
         rs_mode_req = "off"
@@ -487,7 +487,7 @@ def _build_executable_orders_from_signals(
                 dv = cfg.total_value_default
             try:
                 decision_value_for_sched = float(dv or 0.0)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 decision_value_for_sched = 0.0
             if decision_value_for_sched <= 0.0:
                 decision_value_for_sched = float(cfg.total_value_default)
@@ -501,7 +501,7 @@ def _build_executable_orders_from_signals(
                         continue
                     try:
                         shares = float((shares_by_symbol or {}).get(s, 0.0) or 0.0)
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         shares = 0.0
                     if shares <= 0.0:
                         continue
@@ -510,7 +510,7 @@ def _build_executable_orders_from_signals(
                         continue
                     try:
                         price = float(md.get("last_price") or 0.0)
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         price = 0.0
                     if price <= 0.0:
                         continue
@@ -524,13 +524,13 @@ def _build_executable_orders_from_signals(
                 row = dict(sig)
                 try:
                     w = float(row.get("target_position") or 0.0)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     w = 0.0
                 if w < 0.0:
                     w = 0.0
                 try:
                     w = min(float(w), float(cfg.max_position_size))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     w = float(w)
                 if per_name_cap is not None:
                     w = min(float(w), float(per_name_cap))
@@ -587,7 +587,7 @@ def _build_executable_orders_from_signals(
     for sym, sig in (signals_for_orders or {}).items():
         try:
             w = float((sig or {}).get("target_position") or 0.0)
-        except (TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError, OverflowError):
             w = 0.0
         if w < 0.0:
             # A 股 long-only：不生成负权重订单。
@@ -595,7 +595,7 @@ def _build_executable_orders_from_signals(
         # Apply hard caps (risk + cfg) before converting to lot-based orders.
         try:
             w = min(float(w), float(cfg.max_position_size))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             w = float(w)
         if per_name_cap is not None:
             w = min(float(w), float(per_name_cap))
@@ -604,7 +604,7 @@ def _build_executable_orders_from_signals(
             # so the converter can generate sell-to-zero orders.
             try:
                 held = float((shares_by_symbol or {}).get(str(sym), 0.0) or 0.0) > 0.0
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 held = False
             if not held:
                 continue
@@ -633,7 +633,7 @@ def _build_executable_orders_from_signals(
         # Fallback: still allow sell-to-zero orders based on current holdings.
         try:
             decision_value = float(portfolio.get("total_value", 0.0) or 0.0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             decision_value = 0.0
 
     diag["rebalance_enabled"] = bool(enable_rebalance)
@@ -642,7 +642,7 @@ def _build_executable_orders_from_signals(
     diag["auto_sell_unmentioned_holdings_policy"] = "disabled_requires_explicit_sell_signal"
     try:
         diag["cash_before"] = float(getattr(pt, "get_cash", lambda: 0.0)())
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         diag["cash_before"] = None
     diag["decision_value"] = float(decision_value)
 
@@ -661,7 +661,7 @@ def _build_executable_orders_from_signals(
             return False
         try:
             target_qty = int(float(decision_value) * float(signal.target_position) / float(price))
-        except (TypeError, ValueError, ZeroDivisionError):
+        except (TypeError, ValueError, OverflowError, ZeroDivisionError):
             target_qty = 0
         try:
             cur = int(converter._get_current_position(pt, sym))  # noqa: SLF001
@@ -686,7 +686,7 @@ def _build_executable_orders_from_signals(
     lot_size = 100
     try:
         lot_size = int(getattr(converter, "A_SHARE_LOT_SIZE", 100) or 100)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         lot_size = 100
     if lot_size <= 0:
         lot_size = 100

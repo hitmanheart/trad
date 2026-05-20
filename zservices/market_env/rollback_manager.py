@@ -634,7 +634,7 @@ class RollbackManager:
 
             return config_snapshot
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"捕获配置快照失败: {e}")
             return {}
 
@@ -664,7 +664,7 @@ class RollbackManager:
                 with open(req_file, encoding="utf-8") as f:
                     dependencies = [line.strip() for line in f if line.strip()]
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             logger.warning(f"获取依赖失败: {e}")
 
         return dependencies

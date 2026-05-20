@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 SCHEMA_VERSION = "evidence_chain_freshness_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
@@ -35,7 +34,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -43,7 +42,7 @@ def _is_iso_date(value: str) -> bool:
     try:
         datetime.strptime(str(value), "%Y-%m-%d")
         return True
-    except Exception:
+    except ValueError:
         return False
 
 
@@ -203,7 +202,12 @@ def _build_next_action(assets: list[dict[str, Any]], latest_plan_date: str) -> d
         return {
             "action": "refresh_profit_path_diagnostics",
             "reason": "profit_path_not_aligned_with_offline_eval",
-            "command_hint": 'docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_profit_path_diagnostics.py --scene-type official_offline_eval_latest --input-root runtime_data --output-root runtime_data --reports-root reports/trader_plans"',
+            "command_hint": (
+                'docker compose exec -T scheduler_iofast sh -lc "cd /app && '
+                "python tools/diagnostics/build_profit_path_diagnostics.py "
+                "--scene-type official_offline_eval_latest --input-root runtime_data "
+                '--output-root runtime_data --reports-root reports/trader_plans"'
+            ),
         }
     if stale_or_missing("trading_plan_brief") or stale_or_missing("review_case_pack"):
         return {

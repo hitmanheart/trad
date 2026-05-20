@@ -30,7 +30,7 @@ def _safe_float(value: Any) -> float | None:
         if value is None:
             return None
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -48,6 +48,91 @@ def _coerce_numeric_series(df: pd.DataFrame, col: str) -> pd.Series | None:
     if str(col) not in df.columns:
         return None
     return pd.to_numeric(df[str(col)], errors="coerce")
+
+
+def _apply_contextual_zero_weight_gates(
+    *,
+    scored: pd.DataFrame,
+    weights: dict[str, float],
+    cfg: dict[str, Any],
+    degrade_reasons: list[str],
+) -> dict[str, pd.Series]:
+    """Apply lightweight per-row gates that can zero out specific policy weights.
+
+    Current scope:
+    - facts-only local row context
+    - no second scoring engine
+    - only supports zeroing selected weights when all gate conditions are met
+    """
+    gates = cfg.get("contextual_zero_weight_gates")
+    if not isinstance(gates, list) or not gates:
+        return {}
+
+    out: dict[str, pd.Series] = {}
+    base_index = scored.index
+
+    for gate_idx, gate in enumerate(gates):
+        if not isinstance(gate, dict):
+            degrade_reasons.append(f"context_gate_invalid:{gate_idx}")
+            continue
+        target_fields = [
+            str(x).strip()
+            for x in list(gate.get("target_weight_fields") or [])
+            if str(x).strip()
+        ]
+        if not target_fields:
+            degrade_reasons.append(f"context_gate_missing_targets:{gate_idx}")
+            continue
+
+        conditions = gate.get("conditions")
+        if not isinstance(conditions, list) or not conditions:
+            degrade_reasons.append(f"context_gate_missing_conditions:{gate_idx}")
+            continue
+
+        mask = pd.Series(True, index=base_index, dtype=bool)
+        gate_ok = True
+        for cond_idx, cond in enumerate(conditions):
+            if not isinstance(cond, dict):
+                degrade_reasons.append(f"context_gate_invalid_condition:{gate_idx}:{cond_idx}")
+                gate_ok = False
+                break
+            field = str(cond.get("field") or "").strip()
+            op = str(cond.get("op") or "").strip()
+            value = _safe_float(cond.get("value"))
+            if not field or op not in {">=", "<=", ">", "<"} or value is None:
+                degrade_reasons.append(f"context_gate_bad_condition_spec:{gate_idx}:{cond_idx}")
+                gate_ok = False
+                break
+            series = _coerce_numeric_series(scored, field)
+            if series is None:
+                degrade_reasons.append(f"context_gate_missing_column:{field}")
+                gate_ok = False
+                break
+            if op == ">=":
+                cond_mask = series >= float(value)
+            elif op == "<=":
+                cond_mask = series <= float(value)
+            elif op == ">":
+                cond_mask = series > float(value)
+            else:
+                cond_mask = series < float(value)
+            mask = mask & cond_mask.fillna(False)
+
+        if not gate_ok:
+            continue
+
+        if not bool(mask.any()):
+            continue
+
+        for field in target_fields:
+            if field not in weights:
+                degrade_reasons.append(f"context_gate_target_not_in_weights:{field}")
+                continue
+            series_mask = out.get(field)
+            if series_mask is None:
+                series_mask = pd.Series(False, index=base_index, dtype=bool)
+            out[field] = series_mask | mask
+    return out
 
 
 def _weight_component(series: pd.Series | None, *, col: str, weight: float) -> pd.Series | None:
@@ -221,7 +306,7 @@ def rank_universe_for_trader(
         try:
             cfg = dict(cfg)
             cfg["min_avg_amount_60d"] = float(cfg.get("min_avg_amount_60d_wan")) * 10_000.0
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
 
     # 默认权重（保持与旧实现的行为一致/接近；允许通过 config 覆盖）
@@ -248,7 +333,7 @@ def rank_universe_for_trader(
             key = str(k)
             try:
                 weights[key] = float(v)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
 
     configured_weight_fields = [
@@ -272,7 +357,7 @@ def rank_universe_for_trader(
             continue
         try:
             thresholds.append((key, op, float(val)))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
 
     filtered = work
@@ -301,6 +386,12 @@ def rank_universe_for_trader(
         filtered = work
 
     scored = filtered.copy()
+    contextual_zero_masks = _apply_contextual_zero_weight_gates(
+        scored=scored,
+        weights=weights,
+        cfg=cfg,
+        degrade_reasons=degrade_reasons,
+    )
 
     score = pd.Series(0.0, index=scored.index, dtype=float)
     actual_used_fields: list[str] = []
@@ -312,7 +403,14 @@ def rank_universe_for_trader(
             degrade_reasons.append(f"missing_column_for_weight:{col}")
             continue
         series_by_col[col] = series
-        component = _weight_component(series, col=col, weight=weight)
+        zero_mask = contextual_zero_masks.get(str(col))
+        if zero_mask is not None:
+            component = _weight_component(series, col=col, weight=weight)
+            if component is None:
+                continue
+            component = component.mask(zero_mask, 0.0)
+        else:
+            component = _weight_component(series, col=col, weight=weight)
         if component is None:
             continue
         score = score + component

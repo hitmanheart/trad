@@ -140,7 +140,7 @@ class VisualizationService(ServiceGovernanceBase):
             if isinstance(cfg, dict) and cfg:
                 return cfg
             return self._get_default_config()
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             return self._get_default_config()
 
     def _initialize_components(self) -> None:
@@ -151,7 +151,7 @@ class VisualizationService(ServiceGovernanceBase):
         if callable(factory):
             try:
                 self._evolution_visualization = factory()
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, AttributeError):
                 self._evolution_visualization = None
             return
         self._evolution_visualization = None
@@ -177,7 +177,7 @@ class VisualizationService(ServiceGovernanceBase):
             try:
                 int(value[1:], 16)
                 return True
-            except Exception:
+            except ValueError:
                 return False
 
         if not _is_hex_color(theme.get("primary_color")):
@@ -205,7 +205,7 @@ class VisualizationService(ServiceGovernanceBase):
         try:
             lx = len(x)
             ly = len(y)
-        except Exception:
+        except TypeError:
             return False, ["x and y must be sized sequences"]
 
         if lx != ly:
@@ -214,7 +214,7 @@ class VisualizationService(ServiceGovernanceBase):
             try:
                 if len(labels) != lx:
                     errors.append("labels length mismatch")
-            except Exception:
+            except TypeError:
                 errors.append("labels must be a sized sequence")
 
         return (len(errors) == 0), errors
@@ -302,7 +302,7 @@ class VisualizationService(ServiceGovernanceBase):
             # 兼容 contract：提供 healthy 字段
             healthy = info.get("status") == "healthy" if isinstance(info, dict) else True
             return {"healthy": bool(healthy), **(info if isinstance(info, dict) else {})}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             return {"healthy": False, "error": str(e)}
 
     def _initialize_service(self) -> bool:
@@ -331,7 +331,7 @@ class VisualizationService(ServiceGovernanceBase):
             logger.info("可视化服务初始化完成")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"可视化服务初始化失败: {e}")
             return False
 
@@ -341,21 +341,17 @@ class VisualizationService(ServiceGovernanceBase):
         Returns:
             bool: 配置是否有效
         """
-        try:
-            if not isinstance(self._config, dict):
+        if not isinstance(self._config, dict):
+            return False
+
+        # 验证必需的配置项
+        required_keys = ["chart_types", "performance", "rendering"]
+        for key in required_keys:
+            if key not in self._config:
+                logger.warning(f"缺少必需的配置项: {key}")
                 return False
 
-            # 验证必需的配置项
-            required_keys = ["chart_types", "performance", "rendering"]
-            for key in required_keys:
-                if key not in self._config:
-                    logger.warning(f"缺少必需的配置项: {key}")
-                    return False
-
-            return True
-        except Exception as e:
-            logger.error(f"配置验证失败: {e}")
-            return False
+        return True
 
     def _initialize_visualization_components(self) -> None:
         """初始化可视化组件
@@ -377,7 +373,7 @@ class VisualizationService(ServiceGovernanceBase):
 
             logger.info("可视化组件初始化完成")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"可视化组件初始化失败: {e}")
             raise
 
@@ -416,15 +412,11 @@ class VisualizationService(ServiceGovernanceBase):
 
         设置可视化服务的性能优化功能
         """
-        try:
-            if self._config.get("performance", {}).get("enable_caching", True):
-                # 设置缓存
-                logger.info("性能缓存已启用")
-            else:
-                logger.info("性能缓存已禁用")
-
-        except Exception as e:
-            logger.error(f"性能优化设置失败: {e}")
+        if self._config.get("performance", {}).get("enable_caching", True):
+            # 设置缓存
+            logger.info("性能缓存已启用")
+        else:
+            logger.info("性能缓存已禁用")
 
     def render_chart(self, chart_type: str, data: Any, **kwargs: Any) -> Any:
         """渲染图表
@@ -452,7 +444,7 @@ class VisualizationService(ServiceGovernanceBase):
             logger.info(f"图表渲染成功: {chart_type}")
             return chart_result
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"图表渲染失败: {e}")
             raise
 
@@ -500,19 +492,14 @@ class VisualizationService(ServiceGovernanceBase):
         Returns:
             渲染结果
         """
-        try:
-            # 这里可以实现具体的图表渲染逻辑
-            # 暂时返回一个简单的字典作为占位符
-            return {
-                "chart_type": chart_type,
-                "data": data,
-                "style": style_config,
-                "rendered_at": "2024-01-01T00:00:00Z",  # 占位符时间
-            }
-
-        except Exception as e:
-            logger.error(f"图表渲染实现失败: {e}")
-            raise
+        # 这里可以实现具体的图表渲染逻辑
+        # 暂时返回一个简单的字典作为占位符
+        return {
+            "chart_type": chart_type,
+            "data": data,
+            "style": style_config,
+            "rendered_at": "2024-01-01T00:00:00Z",  # 占位符时间
+        }
 
     def generate_dashboard(self, dashboard_config: dict[str, Any], data: Any) -> Any:
         """生成仪表板
@@ -535,7 +522,7 @@ class VisualizationService(ServiceGovernanceBase):
             logger.info("仪表板生成成功")
             return dashboard
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"仪表板生成失败: {e}")
             raise
 
@@ -549,18 +536,13 @@ class VisualizationService(ServiceGovernanceBase):
         Returns:
             生成的仪表板
         """
-        try:
-            # 这里可以实现具体的仪表板生成逻辑
-            # 暂时返回一个简单的字典作为占位符
-            return {
-                "config": dashboard_config,
-                "data": data,
-                "generated_at": "2024-01-01T00:00:00Z",  # 占位符时间
-            }
-
-        except Exception as e:
-            logger.error(f"仪表板生成实现失败: {e}")
-            raise
+        # 这里可以实现具体的仪表板生成逻辑
+        # 暂时返回一个简单的字典作为占位符
+        return {
+            "config": dashboard_config,
+            "data": data,
+            "generated_at": "2024-01-01T00:00:00Z",  # 占位符时间
+        }
 
     def export_chart(
         self,
@@ -607,15 +589,10 @@ class VisualizationService(ServiceGovernanceBase):
         Returns:
             清理是否成功
         """
-        try:
-            _ = cache_type
-            self._cache.clear()
-            logger.info("缓存清理成功")
-            return True
-
-        except Exception as e:
-            logger.error(f"缓存清理失败: {e}")
-            return False
+        _ = cache_type
+        self._cache.clear()
+        logger.info("缓存清理成功")
+        return True
 
     def get_service_status(self) -> dict[str, Any]:
         """获取服务状态
@@ -624,15 +601,15 @@ class VisualizationService(ServiceGovernanceBase):
             服务状态信息
         """
         try:
+            initialized = self.is_initialized()
             return {
                 "service_name": self.service_name,
-                "is_initialized": self.is_initialized(),
+                "is_initialized": initialized,
                 "component_count": 1 if self._evolution_visualization is not None else 0,
                 "cache_enabled": bool(self._config.get("cache", {}).get("enabled", True)),
-                "status": "active" if self.is_initialized() else "inactive",
+                "status": "active" if initialized else "inactive",
             }
-
-        except Exception as e:
+        except (AttributeError, TypeError) as e:
             logger.error(f"获取服务状态失败: {e}")
             return {"error": str(e)}
 
@@ -657,29 +634,18 @@ class VisualizationService(ServiceGovernanceBase):
         Returns:
             健康状态信息
         """
-        try:
-            health_info = {
-                "status": "healthy",
-                "service_name": self.service_name,
-                "components_healthy": True,
-                "last_check": "2024-01-01T00:00:00Z",  # 占位符时间
-            }
-
-            return health_info
-
-        except Exception as e:
-            logger.error(f"健康检查失败: {e}")
-            return {"status": "unhealthy", "error": str(e)}
+        return {
+            "status": "healthy",
+            "service_name": self.service_name,
+            "components_healthy": True,
+            "last_check": "2024-01-01T00:00:00Z",  # 占位符时间
+        }
 
     def _perform_shutdown(self) -> None:
         """执行关闭操作"""
-        try:
-            logger.info("可视化服务正在关闭...")
-            # 这里可以实现具体的关闭逻辑
-            logger.info("可视化服务关闭完成")
-        except Exception as e:
-            logger.error(f"服务关闭失败: {e}")
-            raise
+        logger.info("可视化服务正在关闭...")
+        # 这里可以实现具体的关闭逻辑
+        logger.info("可视化服务关闭完成")
 
 
 # 便捷函数

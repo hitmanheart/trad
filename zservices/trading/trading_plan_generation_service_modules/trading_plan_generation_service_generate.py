@@ -127,7 +127,7 @@ def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -527,7 +527,7 @@ def _infer_h3_candidate_target_position(row: dict[str, Any]) -> float | None:
         return None
     try:
         value = float(row.get("h3_candidate_target_position"))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     return max(0.0, min(1.0, value))
 
@@ -556,7 +556,7 @@ def _candidate_held_action_from_local_intent(intent: str) -> str:
 def _try_float01(value: Any) -> float | None:
     try:
         return max(0.0, min(1.0, float(value)))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -927,7 +927,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
 def _safe_float(value: Any, default: float = 0.0) -> float:
     try:
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return float(default)
 
 
@@ -953,7 +953,7 @@ def _snapshot_positions_symbol_count(snapshot: dict[str, Any] | None) -> int | N
     explicit = snapshot.get("positions_symbol_count")
     try:
         return int(explicit) if explicit is not None else None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -968,7 +968,7 @@ def _load_recent_account_recovery_evidence(
     history_dir = Path("runtime_data") / "accounting" / "account_snapshot_history"
     try:
         cutoff_date = datetime.fromisoformat(str(as_of_date)).date() - timedelta(days=max(1, int(max_calendar_gap_days)))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         cutoff_date = None
     rows: list[dict[str, Any]] = []
     if history_dir.exists():
@@ -981,7 +981,7 @@ def _load_recent_account_recovery_evidence(
                 try:
                     if datetime.fromisoformat(str(date_part)).date() < cutoff_date:
                         continue
-                except Exception:
+                except ValueError:
                     continue
             snap = _try_read_json_dict(path)
             if not isinstance(snap, dict):
@@ -1012,7 +1012,7 @@ def _load_recent_account_recovery_evidence(
                 if explicit_positions_symbol_count is not None
                 else existing_same_day.get("positions_symbol_count") if isinstance(existing_same_day, dict) else None
             )
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             current_positions_symbol_count = (
                 existing_same_day.get("positions_symbol_count") if isinstance(existing_same_day, dict) else None
             )
@@ -2008,7 +2008,7 @@ def generate_trading_plan_for_date(
                                     if "cost_price" in row:
                                         try:
                                             cp = float(row.get("cost_price") or 0.0)
-                                        except Exception:
+                                        except (TypeError, ValueError, OverflowError):
                                             cp = 0.0
                                         if cp > 0.0:
                                             cost_price_by_symbol[str(_sym)] = float(cp)
@@ -2037,7 +2037,7 @@ def generate_trading_plan_for_date(
                                         continue
                                     try:
                                         series = [float(x) for x in df["close"].dropna().astype(float).tolist()]
-                                    except Exception:
+                                    except (TypeError, ValueError, OverflowError):
                                         continue
                                     if series:
                                         closes_by_symbol[str(_sym)] = series
@@ -2052,7 +2052,7 @@ def generate_trading_plan_for_date(
                                 per_name_cap = float(
                                     risk_hard_limits.get("effective_position_limit")
                                 )
-                            except Exception:
+                            except (TypeError, ValueError, OverflowError):
                                 per_name_cap = None
                             if per_name_cap is not None and per_name_cap < 0.0:
                                 per_name_cap = None
@@ -2385,7 +2385,7 @@ def generate_trading_plan_for_date(
                                         if "cost_price" in row:
                                             try:
                                                 cp = float(row.get("cost_price") or 0.0)
-                                            except Exception:
+                                            except (TypeError, ValueError, OverflowError):
                                                 cp = 0.0
                                             if cp > 0.0:
                                                 cost_price_by_symbol[str(_sym)] = float(cp)
@@ -2398,7 +2398,7 @@ def generate_trading_plan_for_date(
                                     per_name_cap = float(
                                         risk_hard_limits.get("effective_position_limit")
                                     )
-                                except Exception:
+                                except (TypeError, ValueError, OverflowError):
                                     per_name_cap = None
                                 if per_name_cap is not None and per_name_cap < 0.0:
                                     per_name_cap = None
@@ -2831,7 +2831,7 @@ def generate_trading_plan_for_date(
             else:
                 try:
                     base_cap = float(governance.get("cap_factor", 1.0) or 1.0)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     base_cap = 1.0
                 merged_cap = _merge_cap_factor(base=base_cap, extra=float(market_env_cap_factor))
                 governance = dict(governance)
@@ -2961,7 +2961,7 @@ def generate_trading_plan_for_date(
         if governance is not None:
             try:
                 cap = float(governance.get("cap_factor", 1.0) or 1.0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 cap = 1.0
 
         should_govern = bool(governance is not None and cap > 0.0 and cap < 1.0)
@@ -3073,11 +3073,11 @@ def generate_trading_plan_for_date(
                 experiment_row = experiment_signal_by_symbol.get(symbol) or {}
                 try:
                     baseline_target = float(baseline_row.get("target_position") or 0.0)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     baseline_target = 0.0
                 try:
                     experiment_target = float(experiment_row.get("target_position") or 0.0)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     experiment_target = 0.0
                 baseline_mode = str(baseline_row.get("seat_action_mode") or "").strip()
                 experiment_mode = str(experiment_row.get("seat_action_mode") or "").strip()
@@ -3173,7 +3173,7 @@ def generate_trading_plan_for_date(
                 vol_evidence: dict[str, Any] = {}
                 try:
                     vol_evidence = dict((plan_diagnostics or {}).get("position_sizing_preview") or {})
-                except Exception:
+                except (TypeError, ValueError):
                     vol_evidence = {}
                 gov_signals, ps_diag = _apply_inverse_vol_governance_to_signals(
                     signals=dict(signals or {}),
@@ -3187,7 +3187,7 @@ def generate_trading_plan_for_date(
                     governance.setdefault("sources", [])
                     if isinstance(governance.get("sources"), list):
                         governance["sources"].append("position_sizing")
-                except Exception:
+                except (TypeError, ValueError):
                     pass
             else:
                 # Per-trader governed artifacts: scale existing signals by cap.
@@ -3197,7 +3197,7 @@ def generate_trading_plan_for_date(
                         continue
                     try:
                         tp = float(sig.get("target_position") or 0.0)
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         tp = 0.0
                     if tp <= 0.0:
                         continue

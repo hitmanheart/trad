@@ -46,7 +46,7 @@ def _parse_iso_date(value: str) -> date:
         raise ValueError("as_of_date must be a non-empty ISO date string")
     try:
         return date.fromisoformat(value)
-    except Exception as exc:  # noqa: BLE001
+    except ValueError as exc:
         raise ValueError(f"invalid as_of_date: {value!r}") from exc
 
 
@@ -95,7 +95,7 @@ def _normalise_close_df(df: Any) -> pd.DataFrame:
     try:
         work.index = pd.to_datetime(work.index, errors="coerce").normalize()
         work = work[~work.index.isna()]
-    except Exception:
+    except (TypeError, ValueError):
         return pd.DataFrame()
 
     if "close" not in work.columns:
@@ -127,7 +127,7 @@ def _evaluate_candidate_returns(
 
     try:
         base_ts = pd.Timestamp(as_of_date).normalize()
-    except Exception:
+    except (TypeError, ValueError):
         return {
             "eval_count": 0,
             "drop_count": len(sym_list),
@@ -162,7 +162,7 @@ def _evaluate_candidate_returns(
 
         try:
             pos0 = int(df.index.searchsorted(base_ts, side="left"))
-        except Exception:
+        except (TypeError, ValueError):
             drop += 1
             continue
         pos1 = pos0 + int(horizon_days)
@@ -173,7 +173,7 @@ def _evaluate_candidate_returns(
         try:
             c0 = float(df.iloc[pos0]["close"])
             c1 = float(df.iloc[pos1]["close"])
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             drop += 1
             continue
         if c0 <= 0.0:
@@ -231,7 +231,7 @@ def _list_candidate_history_dates(
         prefix = name.split("_", 1)[0]
         try:
             dates.append(date.fromisoformat(prefix))
-        except Exception:
+        except ValueError:
             continue
     return sorted(set(dates))
 
@@ -389,7 +389,7 @@ def evaluate_and_maybe_promote_candidate_generation(
                     continue
                 try:
                     vals.append(float(j))
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     continue
         if vals:
             avg_jaccard = sum(vals) / len(vals)

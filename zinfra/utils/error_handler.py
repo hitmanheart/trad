@@ -9,10 +9,9 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-from zinfra.exceptions import CacheError, ConfigurationError, ValidationError
-
 # share 层不应反向依赖 zinfra；因此可直接导入，不需要 try/except 的“自救式”降级。
 from share.exceptions import DataError, ServiceError
+from zinfra.exceptions import CacheError, ConfigurationError, ValidationError
 
 
 class ErrorHandler:
@@ -77,7 +76,7 @@ class ErrorHandler:
 
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"错误处理失败: {e}")
             return False
 
@@ -178,7 +177,7 @@ class ErrorHandler:
             self.logger.info("错误处理器配置更新成功")
             return True
 
-        except Exception as e:
+        except ValidationError as e:
             self.logger.error(f"错误处理器配置失败: {e}")
             return False
 

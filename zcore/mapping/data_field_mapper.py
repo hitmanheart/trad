@@ -118,7 +118,7 @@ class DataFieldMapper:
         try:
             # 处理日期列
             if "date" in df.columns:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(AttributeError, TypeError, ValueError):
                     # 尝试转换日期格式
                     if source == "tushare":
                         # Tushare日期格式: YYYYMMDD -> YYYY-MM-DD
@@ -134,12 +134,12 @@ class DataFieldMapper:
             date_columns = [col for col in df.columns if "date" in col.lower()]
             for col in date_columns:
                 if col != "date":
-                    with contextlib.suppress(Exception):
+                    with contextlib.suppress(AttributeError, TypeError, ValueError):
                         df[col] = pd.to_datetime(df[col], errors="coerce")
 
             return df
 
-        except Exception as e:
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
             logger.warning(f"标准化日期字段时出现警告: {e}")
             return df
 

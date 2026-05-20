@@ -1,401 +1,395 @@
-# fix-wenti-1：异常捕获与延迟导入治理方案
+# fix-wenti-1：异常捕获治理工作台
 
-## 零、结论
+## 0. 文档定位
 
-- 原方案方向可借鉴，但不能原样执行。
-- `except Exception` 治理应分批推进，优先处理“数值转换 / 枚举转换 / JSON 解析”等可确定异常类型的低风险点。
-- 延迟导入不能一概视为循环依赖绕行；应先分类，再判断是否治理。
-- 本方案只作为治理草案，不新增门禁、不新增流程、不改变正式交易行为。
+- 本文件只记录 `except Exception` 治理的当前工作口径、保留边界、最新统计和阶段里程碑。
+- 历史逐批流水已压缩，不再保留每批完整验证命令、重复的“未触碰正式交易”声明和中间统计表。
+- 本文件不是项目契约；稳定契约仍以 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md` 为准。
+- 本治理路径固定归类为 `readonly_or_zero_behavior`：只做只读、诊断、转换、格式化、best-effort 边界收窄，不改变交易行为。
 
-## 一、当前基线（2026-05-18 复核）
+## 1. 当前结论
 
-### 1.1 `except Exception`
-
-使用 `rg -n "except Exception\b" zservices zcore zinfra` 复核：
-
-| 范围 | 数量 |
-|------|------|
-| `zservices/` | 1827 |
-| `zinfra/` | 398 |
-| `zcore/` | 145 |
-| 合计 | 2370 |
-
-说明：
-
-- 当前 `ruff` 配置未启用 `BLE001`，因此不能用“ruff 中 broad exception 数量下降”作为验收口径。
-- 本轮验收使用 `rg` 统计、精准测试和 Docker 内语法 / lint 检查。
-
-### 1.2 延迟导入
-
-当前 `import_module` / `importlib.import` 直接命中约 14 处，已知位置包括：
-
-- `zcore/position_sizing/sizer_engines.py:31`
-- `zcore/rules/governance/service_factory.py:379`
-- `zinfra/persistence/unified_data_manager.py:133`
-- `zcore/rules/governance/health_monitor.py:26,44`
-- `zservices/jobs/__init__.py:18`
-- `zservices/data/data_operation_service.py:162`
-- `zservices/governance/adapters/data_operation_service_adapter.py:134`
-- `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py:37,44,51,58`
-- `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py:50`
-- `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py:20`
-
-## 二、修正原方案中的不准确点
-
-### 2.1 Python 异常层级
-
-- `except Exception` 不会捕获 `KeyboardInterrupt` 和 `SystemExit`，它们继承自 `BaseException`。
-- `MemoryError`、`RecursionError`、`AttributeError`、`TypeError`、`ValueError` 等会被 `except Exception` 捕获。
-- 真正风险是：预期外 bug 被当成普通容错吞掉，导致数据或诊断结果静默偏移。
-
-### 2.2 延迟导入判断
-
-- 原方案中“延迟导入不是循环依赖解决方案，都是隐藏循环依赖”的判断过强。
-- 延迟导入至少应分为四类：
-  - 插件式 / 动态加载：可保留，但需要模块存在、失败路径清晰。
-  - 懒加载公开入口：可保留，但需要说明启动成本或 import surface 原因。
-  - 架构违规 / 循环依赖绕行：应治理，但要先画出依赖链。
-  - 历史兼容 / 疑似死分支：先查真实消费者，再决定删除、迁移或保留。
-- `zcore/rules/governance/service_factory.py:379` 当前引用的 `zservices.data_download_adapter` 需要单独复核；不能直接当作健康插件加载正例。
-
-## 三、治理原则
-
-- 不做全局替换。
-- 不先动调度顶层、I/O 边界、正式交易主链、模型训练主链。
-- 对任务边界、调度边界、外部 I/O、隔离诊断入口，允许保留 `except Exception`，但应有明确日志或降级语义。
-- 对纯数值转换、枚举转换、JSON 解析、路径解析等确定场景，应收窄异常类型。
-- 每批治理必须小步可回滚，并在 Docker 内验证。
-
-## 四、分批方案
-
-### P0：低风险可确定异常收窄
-
-范围：
-
-- `float(...)` / `int(...)` 等数值转换：改为 `except (TypeError, ValueError)`。
-- 枚举构造：改为 `except ValueError`。
-- JSON 解析：改为 `except (json.JSONDecodeError, TypeError)`。
-
-首批建议文件：
-
-- `zcore/mapping/unified_mapper.py`
-- `zservices/trading/held_action_replay_sandbox_service.py`
-
-验收：
-
-- Docker/app：`ruff` 精准检查通过。
-- Docker/app：`py_compile` 精准检查通过。
-- Docker/app：相关单测通过。
-- `rg` 统计显示目标文件内 `except Exception` 数量下降。
-
-### P1：建立 broad exception 分类清单
-
-目标：
-
-- 按“转换、解析、文件、网络、调度边界、模型训练边界、诊断边界”分类。
-- 只输出临时命令行摘要或治理文档，不新增长期 schema / 门禁。
-
-验收：
-
-- 每个候选点有“保留 / 收窄 / 延后 / 单独复核”结论。
-
-### P2：延迟导入分类复核
-
-目标：
-
-- 先判断每处属于插件加载、懒加载、循环依赖绕行还是历史死分支。
-- 第一阶段不改 `trading_plan_generation_service_generate.py` 等正式计划生成主链。
-
-验收：
-
-- 有消费者、依赖链、失败语义和回滚方式说明。
-- 只有确认是死分支或明确架构绕行时，才进入代码治理。
-
-### P3：结构治理
-
-目标：
-
-- 对确认为循环依赖绕行的位置，再考虑提取轻量 contracts/types 或调整依赖方向。
-- 不新增第二套主链，不绕过 DI，不改变正式 request 消费者。
-
-验收：
-
-- import 路径清晰。
-- Docker/app 精准测试通过。
-- 如影响契约，再同步 README 或 `docs/architecture/PROJECT_CONTRACTS.md`。
-
-## 五、本轮第一批治理记录
-
-### 5.1 第一批已选择范围
-
-- `zcore/mapping/unified_mapper.py`：
-  - `confidence = float(confidence_raw)` 收窄为 `except (TypeError, ValueError)`。
-  - `UnifiedMarketState(unified_state)` 收窄为 `except ValueError`。
-  - `float(value)` 概率转换收窄为 `except (TypeError, ValueError)`。
-- `zservices/trading/held_action_replay_sandbox_service.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `portfolio_value / cash` 转换收窄为 `except (TypeError, ValueError)`。
-  - `shares` 转换收窄为 `except (TypeError, ValueError)`。
-
-### 5.2 第二批已选择范围
-
-- `zcore/utils/date_utils.py`：
-  - `pd.to_datetime(...).to_pydatetime()` 日期解析收窄为 `except (TypeError, ValueError, OverflowError)`。
-  - 文件名日期提取内部兜底收窄为 `except (TypeError, ValueError)`。
-- `zservices/accounting/seat_ledger_service.py`：
-  - `_to_float()` 收窄为 `except (TypeError, ValueError)`。
-  - 顺手修正同文件已有 ruff 零行为问题：返回类型注解去字符串化、未使用循环变量改名、导入块空行格式。
-- `zservices/accounting/account_snapshot_service.py`：
-  - `_to_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `_try_parse_date()` 收窄为 `except ValueError`。
-
-### 5.3 第三批已选择范围
-
-- `zcore/evaluation/fitness_policy.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-- `zinfra/logging/log_config.py`：
-  - 日志保留天数环境变量解析 `_retention()` 收窄为 `except (TypeError, ValueError)`。
-
-### 5.4 第四批已选择范围
-
-- `zservices/trading/trading_policy_service.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `_safe_float_or_none()` 收窄为 `except (TypeError, ValueError)`。
-- `zservices/trading/trader_universe_policy.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-
-### 5.5 第五批已选择范围
-
-- `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-- `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_inverse_vol_governance.py`：
-  - `float(cfg.max_position_size) * float(cap)` 兜底收窄为 `except (TypeError, ValueError)`。
-  - `float(cfg.target_gross_exposure) * float(cap)` 兜底收窄为 `except (TypeError, ValueError)`。
-  - 顺手修正同文件已有 ruff 零行为问题：typing import 排序、TYPE_CHECKING 注解去字符串化。
-
-### 5.6 第六批已选择范围
-
-- `zservices/market_env/market_index_risk_facts_service.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-- `zservices/market_env/market_env_rootcause_report_service.py`：
-  - `datetime.fromisoformat(...)` 收窄为 `except ValueError`。
-  - `_to_float()` 收窄为 `except (TypeError, ValueError)`。
-- `zservices/market_env/validation_archived_low_volatility_reviews.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-- `zservices/sector/sector_resonance_daily_service.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-- `zservices/sector/sector_validation_service.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `pd.to_datetime(governed_candidate_start_compact)` 兜底收窄为 `except (TypeError, ValueError)`。
-
-### 5.7 第七批已选择范围
-
-- `zservices/trading/candidate_generation_service.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `int(raw_limit)` 收窄为 `except (TypeError, ValueError)`。
-- `zservices/trading/market_env_behavior_gate.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `json.loads(raw)` 收窄为 `except (TypeError, json.JSONDecodeError)`。
-- `zservices/trading/team_seat_budget_snapshot_service.py`：
-  - `_to_float()` 收窄为 `except (TypeError, ValueError)`。
-  - account config 中 `total_value / available_cash` 数值转换收窄为 `except (TypeError, ValueError)`。
-  - `target_gross_exposure / exposure_cap / max_orders_per_trader / max_position_size` 转换兜底收窄为 `except (TypeError, ValueError)`。
-  - 顺手修正同文件已有 ruff 零行为问题：返回类型注解去字符串化、冗余括号清理。
-
-### 5.8 第八批已选择范围
-
-- `zservices/trading/trading_plan_backfill_service.py`：
-  - `_to_float()` 收窄为 `except (TypeError, ValueError)`。
-  - 验证状态：ruff / py_compile 通过；专属旧测试当前失败在 `backfill_missing_trader_plans()` 缺少 `account_snapshot_root / start_date` 必填参数，与本次 `_to_float()` 改动无关。
-- `zservices/preflight/paper_trading_feedback_service.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `_safe_int()` 收窄为 `except (TypeError, ValueError)`。
-  - `date.fromisoformat(we)` 收窄为 `except ValueError`。
-- `zservices/preflight/stable_env_shadow_summary.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-
-### 5.9 第九批已选择范围
-
-- `zservices/trading/market_env_trader_weight_calibration_service.py`：
-  - `_parse_day_prefix()` 中 `date.fromisoformat(...)` 收窄为 `except ValueError`。
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `retention_days` 转换收窄为 `except (TypeError, ValueError)`。
-  - 顺手修正同文件已有 ruff 零行为问题：导入块空行格式。
-- `zservices/trading/production_aligned_replay_service.py`：
-  - `int(item)` 解析收窄为 `except (TypeError, ValueError)`。
-  - `_to_float()` 收窄为 `except (TypeError, ValueError)`。
-- `zservices/trading/team_gate_long_window_compare_service.py`：
-  - `_to_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `_compare_side_for_metric()` / `_delta_direction()` 数值转换收窄为 `except (TypeError, ValueError)`。
-  - 订单摘要中的 `quantity / price` 转换收窄为 `except (TypeError, ValueError)`。
-  - 局部 `float(cur)` 提取兜底收窄为 `except (TypeError, ValueError)`。
-
-### 5.10 第十批已选择范围
-
-- `zservices/preflight/fix_jiaqiang_stage1_rootcause_service.py`：
-  - `_safe_iso_date()` 收窄为 `except ValueError`。
-  - `sample_days` 解析收窄为 `except (TypeError, ValueError)`。
-- `zservices/preflight/structure_intent_phase1a_probe_service.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - `_days_between_iso()` 收窄为 `except ValueError`。
-  - ratio / confidence / stability / coverage 数值转换收窄为 `except (TypeError, ValueError)`。
-
-### 5.11 第十一批已选择范围
-
-- `zservices/training/held_action_shadow_shared.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - calibration 数值列表解析收窄为 `except (TypeError, ValueError)`。
-  - 顺手修正同文件已有 ruff 零行为问题：导入块空行格式、`zip(..., strict=False)`。
-- `zservices/training/stock_selection_quality_service.py`：
-  - `_safe_float()` 收窄为 `except (TypeError, ValueError)`。
-  - 顺手修正同文件已有 ruff 零行为问题：未使用循环变量改名、局部 import 排序。
-
-### 5.12 为什么先做这些
-
-- 都是确定的数值或枚举转换，不改变正常输入输出。
-- 不涉及调度入口、模型训练、正式 latest/history/manifest、订单和仓位主裁决。
-- 回滚简单，可用精准测试验证。
-
-### 5.13 暂不治理范围
-
-- 调度顶层 `except Exception`。
-- 外部 I/O / 网络 / 文件边界。
-- `rl_training_runtime.py` 等训练主链大文件。
-- `trading_plan_generation_service_generate.py` 等正式计划生成延迟导入。
-- `zcore/rules/governance/service_factory.py:379` 的疑似旧分支，后续单独复核。
-
-## 六、后续建议
-
-- 当前建议：P0 已连续完成 11 批，剩余命中开始集中在业务兜底、I/O、调度、训练、正式计划生成、门禁证据读取等边界；继续机械扫小工具函数的边际收益下降，误伤风险上升。
-- 推荐方案：进入 P1 分类清单，先把剩余 `except Exception` 分成“保留 / 可收窄 / 单独复核 / 暂不碰”，再按分类做下一轮小批治理。
-- 备选方案：继续 P0 小批量收窄确定异常，每批只改 1-3 个文件并跑精准 Docker 验证；适合只处理非常明确的转换点。
-- 不建议：启用全局 `BLE001` 或一次性清理 2370 处，这会制造大量噪音和回归风险。
-
-## 七、P1 分类清单（2026-05-18）
-
-### 7.1 当前剩余基线
-
-执行 `rg -n "except Exception\b" zservices zcore zinfra`：
+- 原则：不追求机械清零，只治理能证明低风险的点。
+- 当前优先级：先梳理并执行剩余可治理候选池，而不是继续零散捡点。
+- 候选池目标：先锁定 100 个低风险治理项，再锁定 100 个中风险但收益高、能力可控的治理项；后续围绕这 200 项分批执行。
+- 最新 Docker/app 统计（2026-05-20，第 221 批后）：
 
 | 范围 | 剩余数量 |
 |------|----------|
-| `zservices/` | 1770 |
-| `zcore/` | 139 |
-| `zinfra/` | 397 |
-| 合计 | 2306 |
+| `zservices/` | 735 |
+| `zcore/` | 106 |
+| `zinfra/` | 175 |
+| 合计 | 1016 |
 
-说明：
+- 阶段达成：
+  - 相对 P1 分类基线 2306，已减少 1290 处。
+  - `zservices < 800` 已达成。
+  - `zservices < 780` 曾在第 196 批达成；后续容器统计因工作区并行变化回到 782，后续按当前 Docker/app 事实继续治理。
+  - `zinfra < 180` 已达成。
 
-- 初始复核基线为 2370，本轮连续治理后减少 64 处。
-- 剩余项不应继续按“看到 `Exception` 就替换”的方式处理。
+## 2. 治理边界
 
-### 7.2 Top 命中文件初分
+### 2.1 可继续治理
 
-| 文件 | 数量 | P1 分类 | 建议 |
-|------|------|---------|------|
-| `zservices/training/rl_training_runtime.py` | 83 | 暂不碰 | 训练主链大文件，涉及模型、产物、调度、fallback，需单独模型治理任务。 |
-| `zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py` | 61 | 暂不碰 / 单独复核 | LGBM 数据集主链，涉及训练数据和特征供应，不能按 P0 批量改。 |
-| `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py` | 57 | 暂不碰 | 正式计划生成主链，涉及订单、仓位、诊断、正式消费者。 |
-| `zservices/training/lgbm_training_runtime.py` | 48 | 暂不碰 | 训练运行时，涉及模型训练和产物留痕。 |
-| `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py` | 44 | 单独复核 | 已治理顶部 `_safe_float()`；剩余多在订单构建业务兜底，需按订单语义逐段看。 |
-| `zservices/data/data_download_web_service.py` | 42 | 保留为主 / 可局部收窄 | 多为下载、日历、状态记录、审计 best-effort；少数日期/数字解析可后续单独收窄。 |
-| `zservices/trading/trading_plan_offline_evaluation_service.py` | 40 | 单独复核 | 离线评估主链，涉及收益、回撤、评估报告口径。 |
-| `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py` | 32 | 单独复核 | Team / arbitration 权重相关，可能影响裁决诊断与权重读法。 |
-| `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py` | 32 | 单独复核 | Team signals 正式/诊断边界混合，需按消费者查。 |
-| `zservices/jobs/data_update_scheduler/...offline_eval...` | 29 | 保留为主 | 调度长跑/任务边界，顶层兜底通常合理。 |
-| `zservices/trading/trading_plan_generation_service.py` | 28 | 暂不碰 | 正式计划生成入口，thin wrapper + 兼容 surface 多。 |
-| `zinfra/web_performance/unified_cache_engine/unified_cache_engine.py` | 23 | 保留为主 | 基础设施引擎生命周期边界，需独立 zinfra 任务。 |
-| `zservices/accounting/account_snapshot_service.py` | 22 | 单独复核 | 账务事件处理边界，涉及 T+1、seat ledger、快照修复。 |
-| `zservices/data/core/unified_download_core.py` | 22 | 保留为主 / 单独复核 | 数据下载核心，I/O 和格式兼容多。 |
-| `zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py` | 22 | 保留为主 | 调度导出边界，不能按 P0 改。 |
-| `zservices/preflight/weekly_governance_review_service.py` | 21 | 单独复核 | 周度治理读板，很多是证据读取容错。 |
-| `zinfra/persistence/enhanced_data_manager_impl.py` | 20 | 保留为主 / 单独复核 | persistence 边界，需看 I/O 和缓存语义。 |
-| `zservices/trading/promotion_evidence_service.py` | 20 | 暂不碰 | 发布/晋级证据大文件，涉及门禁语义。 |
-| `zservices/trading/team_gate_long_window_compare_service.py` | 20 | 单独复核 | 已治理明显转换点；剩余多为长窗口回放和研究流程兜底。 |
+- 纯数值转换：`TypeError / ValueError / OverflowError`。
+- 日期解析：`ValueError / TypeError`。
+- JSON 解析：`json.JSONDecodeError / TypeError / ValueError`。
+- 文件读写辅助：`OSError / UnicodeDecodeError / json.JSONDecodeError`。
+- 字典 / 列表读取：`KeyError / IndexError / TypeError / AttributeError`。
+- pandas / numpy 辅助转换：`TypeError / ValueError / AttributeError`，必要时保留宽兜底。
+- 只读诊断、报告、统计、格式化、facts-only 汇总。
+- best-effort 输出、缓存读取、runtime-only 回执、治理证据写入。
+- 回调隔离仅在回调来源和异常契约明确时收窄；用户注入函数默认谨慎保留。
 
-### 7.3 分类定义
+### 2.2 暂不机械收窄
 
-- 保留：调度顶层、任务边界、I/O best-effort、服务生命周期、插件/动态加载、审计/日志失败兜底。
-- 可收窄：局部 `float/int/date/json` 转换，且异常后只返回默认值或跳过坏行，不影响正式业务分支。
-- 单独复核：订单、仓位、评估、Team Gate、accounting、计划生成子模块等业务语义较强的位置。
-- 暂不碰：训练主链、模型产物、正式计划生成入口、发布/晋级门禁证据主文件。
+- 正式交易主链、资金、订单、仓位、Team Gate 正式裁决。
+- scheduler 主循环、长跑任务边界、线程 / 异步生命周期。
+- training 主流程、模型训练、模型 serving、模型产物 `latest/history/manifest`。
+- 数据下载主链、真实数据加载主链、持久化主链、数据库 / MongoDB 驱动边界。
+- 初始化 / 启动 / 停止 / restart 生命周期。
+- 外部 SDK、外部插件、用户 patch/mock、用户注入回调。
+- rollback 实际恢复、删除、替换、验证、清理等行为边界。
 
-### 7.4 下一轮推荐动作
+## 3. 已确认保留的宽兜底
 
-- 推荐动作 A：从 `data_download_web_service.py` 里只挑日期/数字解析点做 P0 小批治理，不碰下载任务边界和 best-effort 审计。
-- 推荐动作 B：对 `account_snapshot_service.py` 做单独复核，先标出哪些是事件解析、哪些是账务快照容错，避免误改 T+1 / seat ledger 语义。
-- 推荐动作 C：对 `order_builder.py` 做订单语义专项复核，只处理明显的 `float/int` 转换，保留订单构建失败兜底。
+- `get_config_manager()` patch 可抛基础 `Exception`，相关 visualization factory 边界保留。
+- 外部图表插件 `render_evolution_timeline` 可抛基础 `Exception`，保留。
+- `chart_data.write_image` 可抛基础 `Exception`，保留。
+- `stock_basic_info_service.py` unified cache 读取内层可抛基础 `Exception`，测试确认应保留。
+- `unified_symbol_service.py` factory / health_check mock 可抛基础 `Exception`，测试确认保留。
+- offline compare batch `continue_on_error` 单窗口失败隔离保留。
+- `trading_plan_backfill_service.py` `generate_trading_plan_for_date()` 单日补链失败隔离保留。
+- `rollback_manager.py` 实际恢复 / 删除 / 替换 / 验证 / 清理类兜底保留。
+- `market_env/training_runtime.py` 训练外层失败、CUDA seed best-effort、正式 manifest / daily facts 相关兜底保留。
+- `zinfra` 中 MongoDB persistence、DI/bootstrap、unified data manager 加载主链、service registry 生命周期、manager start/stop/restart 生命周期保留。
+- `atomic_file_writer.py` 真实原子写入、提交、备份恢复主链保留宽兜底；只治理辅助清理、校验、JSON 包装。
+- `error_handler.py` 装饰器目标函数捕获、retry 目标函数捕获、用户注册 recovery 回调隔离保留宽兜底。
 
-## 八、P1 推荐动作 A-C 落地记录（2026-05-18）
+## 4. 历史里程碑摘要
 
-### 8.1 第十二批：P1-A `data_download_web_service.py`
+| 批次范围 | 主要治理方向 | 结果摘要 |
+|----------|--------------|----------|
+| 1-14 | P0 起步，数值 / 日期 / JSON 解析低风险点 | 建立小批治理口径，确认不做全局替换。 |
+| 15-43 | offline eval、trading plan generation、training 辅助转换 | 大量纯转换点收窄；训练 / 产物 / 正式计划主链保留。 |
+| 44-66 | 下载状态、MarketEnv facts、portfolio、rebalance、queue、data loader | 只读诊断和辅助 I/O 点收窄；下载主链保留。 |
+| 67-95 | evidence / review / held / context hub / import audit | JSON 读取、mtime、日期解析类治理；读板与研究产物不改正式行为。 |
+| 96-123 | validation、data integrity、web performance、UDM、visualization | 配置、缓存、性能监控、可视化工具层治理；生命周期边界保留。 |
+| 124-157 | preflight、offline compare、MarketEnv、cloud review、sector | facts-only 报告和只读诊断大批收窄；模型、交易、scheduler 不动。 |
+| 158-162 | stock basic、weekly governance、visualization、posterior、calibration | 最近确认多处外部 / patch / cache 宽兜底应保留。 |
+| 163-192 | offline report、production replay、calendar、data coverage、metadata、gap、MarketEnv training | 继续压 `zservices` 到 800 以下；训练与产物主链保留。 |
+| 193-196 | validation cache、alert SSOT、service registry、catalog adapter | `zservices` 阶段压到 779，曾达成 `<780`。 |
+| 197-204 | zinfra run receipts、cache strategy、fallback evidence、config/audit、atomic writer、error handler、data type mapping、external data implementation | `zinfra` 从 190 压到 178，达成 `<180`。 |
 
-- 范围：`zservices/data/data_download_web_service.py`。
-- 治理内容：
-  - `ZSERVICES_CYQ_HISTORY_BOOTSTRAP_YEARS` 环境变量解析：`float(...)` 失败收窄为 `TypeError / ValueError`。
-  - 日期字符串解析：`datetime.strptime(..., "%Y-%m-%d")` 失败收窄为 `ValueError`。
-  - 缺口计数字段：`int(...)` 失败收窄为 `TypeError / ValueError`。
-- 保留范围：
-  - 下载核心调用、metadata 读取、文件存在性判断、fallback evidence、alert 写入、任务状态更新仍保留业务边界兜底。
-- 验证：
-  - Docker/app：ruff passed。
-  - Docker/app：py_compile passed。
-  - Docker/app：data download 直接相关测试 16 passed。
+## 5. 最近精确批次记录
 
-### 8.2 第十三批：P1-B `account_snapshot_service.py`
+### 5.1 第 193-196 批：zservices 收口到 `<780`
 
-- 范围：`zservices/accounting/account_snapshot_service.py`。
-- 治理内容：
-  - 事件时间 `datetime.fromisoformat(...)` 解析失败收窄为 `ValueError`。
-  - paper trading snapshot 中 `cash / portfolio_value / positions` 数值转换失败收窄为 `TypeError / ValueError`。
-  - `day_start / intraday_peak / peak` 历史快照数值转换失败收窄为 `TypeError / ValueError`。
-  - 本地收盘价、持仓股数等纯数值转换失败收窄为 `TypeError / ValueError`。
-- 保留范围：
-  - JSON / 文件 I/O、ledger 事件加载、SeatLedgerService 构建、PaperTrading import、UnifiedDataManager 获取和行情读取边界仍保留 `Exception` 兜底。
-- 验证：
-  - Docker/app：ruff passed。
-  - Docker/app：py_compile passed。
-  - Docker/app：`tests/unit/zservices/accounting/test_account_snapshot_service.py` 6 passed。
+- 第 193 批：`zservices/adapters/validation_cache_manager_impl.py`，减少 6。
+- 第 194 批：`zservices/governance/alerting/alert_ssot.py`，减少 4。
+- 第 195 批：`zservices/services/unified_service_registry.py`，减少 2。
+- 第 196 批：`zservices/adapters/catalog_service_impl.py`，减少 5。
+- 当时统计：`zservices=779 / zcore=121 / zinfra=190`，合计 1090。
+- 保留重点：服务注册外层、用户健康检查回调、删除/清理类目录操作不机械收窄。
 
-### 8.3 第十四批：P1-C `trading_plan_generation_service_order_builder.py`
+### 5.2 第 197-200 批：zinfra 先降到 184
 
-- 范围：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py`。
-- 治理内容：
-  - 诊断摘要 `_as_int / _as_float` 收窄为 `TypeError / ValueError`。
-  - `as_of_date / exec_time` 日期解析收窄为 `ValueError`。
-  - 持仓、价格、目标仓位、调度 decision value、lot size、cash、min trade value 等纯数值转换收窄为 `TypeError / ValueError`。
-  - `_is_sell_target()` 目标股数计算收窄为 `TypeError / ValueError / ZeroDivisionError`。
-- 保留范围：
-  - PaperTrading / SignalConverter / RebalanceScheduler import 边界、调度器调用、订单对象写入、主订单循环、summary 写入和对象方法读取仍保留业务兜底。
-  - 不改变“未出现在信号里的持仓默认不自动卖出”的当前订单契约。
-- 验证：
-  - Docker/app：ruff passed。
-  - Docker/app：py_compile passed。
-  - Docker/app：order builder 直接专项测试 9 passed。
-  - 旧测试口径已修订：`tests/zservices/trading/test_trading_plan_rebalance_orders.py` 不再断言“未入选持仓自动卖出”，改为覆盖“显式 sell-to-zero 可卖出并释放现金”和“未入选持仓不自动卖出”。
-  - 契约同步：`docs/architecture/PROJECT_CONTRACTS.md` 已对齐 README / 代码事实，固定为持仓卖出必须来自显式 sell/reduce 意图；`order_builder.py` 函数注释同步改为同一口径。
-  - Docker/app：rebalance/order builder 相关测试 12 passed。
+- 第 197 批：`zinfra/utils/run_receipts.py`，runtime-only 回执写入兜底收窄，减少 1。
+- 第 198 批：`zinfra/persistence/cache_strategy_manager.py`，cache `set()` 包装兜底收窄，减少 1。
+- 第 199 批：`zinfra/utils/fallback_evidence.py`，治理证据 best-effort 写入兜底收窄，减少 1。
+- 第 200 批：`zinfra/config/app_config_manager.py`、`zinfra/adapters/audit_service_adapter.py`，配置 / 审计 JSON IO 包装收窄，减少 3。
+- 当时统计：`zservices=779 / zcore=121 / zinfra=184`，合计 1084。
+- 保留重点：缓存删除 / 清理、DI/bootstrap、配置结构、审计 schema 不改变。
 
-### 8.4 A-C 后剩余统计
+### 5.3 第 201-204 批：zinfra 达成 `<180`
 
-执行 `rg -n "except Exception\b" zservices zcore zinfra`：
+- 第 201 批：`zinfra/utils/atomic_file_writer.py`，辅助 IO / JSON 包装兜底收窄，减少 4。
+- 第 202 批：`zinfra/utils/error_handler.py`，内部包装 / 配置校验兜底收窄，减少 2。
+- 第 203 批：`zinfra/config/data_type_config_manager.py`，只读映射一致性验证兜底收窄，减少 1。
+- 第 204 批：`zinfra/external/implementations/data.py`，受控数据处理 / 格式转换包装兜底收窄，减少 2。
+- 最新统计：`zservices=782 / zcore=121 / zinfra=178`，合计 1081。
+- 保留重点：原子写入主链、用户回调隔离、CSV 加载/保存行为、正式交易 / scheduler / 模型产物均不改变。
 
-| 范围 | 剩余数量 |
-|------|----------|
-| `zservices/` | 1728 |
-| `zcore/` | 139 |
-| `zinfra/` | 397 |
-| 合计 | 2264 |
+### 5.4 第 205 批：Fingerprint cache 文件辅助兜底收窄
 
-目标文件剩余：
+- 范围：`zservices/events/fingerprint_manager.py`。
+- 治理内容：将 cache 保存、hash 计算、fingerprint 生成、cache 有效性校验、cache 加载 5 处辅助兜底从基础 `Exception` 收窄到 IO / JSON / 类型 / 数值 / 属性相关异常。
+- 保留范围：`__del__()` 析构期 `save_cache()` 兜底保留基础 `Exception`，避免析构期异常外溢。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/unit/test_imports.py` passed，统计 passed。
+- 最新统计：`zservices=777 / zcore=121 / zinfra=178`，合计 1076。
+- 候选池同步：低风险候选池中 `fingerprint_manager.py` 的 195/212/217/248/296 已标记完成，308 标记为保留。
 
-| 文件 | 剩余数量 | 判断 |
-|------|----------|------|
-| `zservices/data/data_download_web_service.py` | 38 | 主要是下载 / 文件 / 审计 / 状态边界，继续治理需逐段复核。 |
-| `zservices/accounting/account_snapshot_service.py` | 7 | 主要是 JSON、ledger、seat ledger、import、data manager 边界，当前建议保留。 |
-| `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py` | 21 | 主要是 import、调度器、订单对象、主订单循环和诊断写入边界，当前建议保留。 |
+### 5.5 第 206 批：错误状态诊断与选股质量周度汇总兜底收窄
 
-说明：
+- 范围：`zservices/data/error_status_handler.py`、`zservices/training/stock_selection_quality_weekly_rollup_service.py`。
+- 治理内容：将 ERROR 状态 UI/诊断失败包装收窄到运行时 / IO / 类型 / 取值 / 属性 / 键访问类可恢复异常；将周度汇总 JSON 读取、日期解析、加权均值数值转换 4 处兜底收窄到对应 JSON / IO / 日期 / 数值转换异常。
+- 保留范围：本批无新增宽兜底保留；未改变周度汇总输出路径、history 写入、模型产物 `latest/history/manifest` 或正式交易行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/unit/zservices/training/test_stock_selection_quality_weekly_rollup_service.py tests/unit/test_imports.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=774 / zcore=121 / zinfra=178`，合计 1073。
+- 候选池同步：低风险候选池中 `error_status_handler.py` 的 115/151/202 与 `stock_selection_quality_weekly_rollup_service.py` 的 43/53/91/103 已标记完成。
 
-- P1 A-C 后，`except Exception` 从 2306 降到 2264，本批减少 42 处。
-- 本批只治理解析 / 转换点，没有新增模块、字段、schema、调度入口、模型产物或正式 latest/history/manifest。
+### 5.6 第 207 批：训练活动 runtime 只读事实文件兜底收窄
+
+- 范围：`zservices/training/training_activity_runtime.py`。
+- 治理内容：将 active training tasks runtime JSON 读取、结果状态读取、UTC 时间解析、临时文件清理和进程锁释放 5 处兜底收窄到 IO / JSON / 类型 / 取值 / 锁释放相关异常。
+- 保留范围：本批无新增宽兜底保留；只处理 `runtime_data/tmp/active_training_tasks.json` 运行期事实文件，不改变训练语义、调度入口或模型产物 `latest/history/manifest`。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/unit/zservices/test_training_activity_runtime.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=772 / zcore=121 / zinfra=178`，合计 1071。
+- 候选池同步：低风险候选池中 `training_activity_runtime.py` 的 41/55/65/78/113 已标记完成。
+
+### 5.7 第 208 批：训练侧 serving snapshot 与 ICIR 市场环境切片辅助兜底收窄
+
+- 范围：`zservices/training/serving_model_snapshots.py`、`zservices/training/stock_selection_quality_regime_slice_service.py`。
+- 治理内容：将 serving snapshot 的 JSON index / registry 读取、路径归属判断 2 处兜底收窄；将 ICIR 市场环境切片的 JSON 读取、加权均值、概率分布 JSON/数值解析 5 处兜底收窄。
+- 保留范围：不改变模型快照复制、删除、index 写入、保留代数，不改变 `stock_selection_quality_regime_slice_last/history` 输出路径或报告 schema。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/unit/test_serving_model_snapshots.py tests/unit/zservices/training/test_stock_selection_quality_regime_slice_service.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=765 / zcore=121 / zinfra=178`，合计 1064。
+- 候选池同步：低风险候选池中 `serving_model_snapshots.py` 的 34/151 与 `stock_selection_quality_regime_slice_service.py` 的 48/62/74/179/187 已标记完成。
+
+### 5.8 第 209 批：统一数据状态 UI/诊断失败包装收窄
+
+- 范围：`zservices/data/unified_data_status_service.py`。
+- 治理内容：将数据状态分析、快速状态、覆盖率验证、快速文件状态检查 4 处“返回错误状态”的 UI/诊断兜底收窄到运行时 / IO / 类型 / 取值 / 属性 / 键访问类可恢复异常。
+- 保留范围：未改变缺口分析算法、数据源、缓存键、返回 schema、下载链路或数据快照刷新链路；`trad_data_snapshot_runtime.py` 的真实快照刷新失败外层继续暂不机械收窄。
+- 验证：Docker/app `ruff` exited 0，`py_compile` passed，`pytest -q tests/integration/test_service_integration.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=761 / zcore=121 / zinfra=178`，合计 1060。
+- 候选池同步：低风险候选池中 `unified_data_status_service.py` 的 487/569/760/823 已标记完成；`visualization_service.py` 的 289/579 与 `visualization_service_factory.py` 的 119 已标记为已确认保留。
+
+### 5.9 第 210 批：Evolution 监控 adapter 辅助兜底收窄
+
+- 范围：`zservices/adapters/evolution_data_adapter.py`。
+- 治理内容：将 generation records、performance data、fitness trend、refresh trigger 4 处监控 adapter 容错从基础 `Exception` 收窄到运行时 / 类型 / 取值 / 属性 / 键访问类异常。
+- 保留范围：`get_summary_stats()` 外层宽兜底经 `tests/unit/test_evolution_data_adapter.py` 确认保留，mock / 外部 monitor 可直接抛基础 `Exception`，应返回默认 summary；`metadata_manager.py` 的 `save()` 属于真实元数据原子写入主链，本批不机械收窄。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/unit/test_evolution_data_adapter.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=757 / zcore=121 / zinfra=178`，合计 1056。
+- 候选池同步：低风险候选池中 `evolution_data_adapter.py` 的 98/208/241/263 已标记完成，135 标记为测试确认保留。
+
+### 5.10 第 211 批：zcore 只读内省与业务规则数值校验兜底收窄
+
+- 范围：`zcore/introspection/system_introspector.py`、`zcore/kernel/contracts_validation/business_rule_validator.py`。
+- 治理内容：将系统内省中 AI 角色、数据消费、数据覆盖、健康组件检查等只读诊断兜底收窄到导入 / 运行时 / 类型 / 取值 / 属性 / 键访问类异常；将业务规则 `range_check` 的 `float()` 兜底收窄到类型 / 取值 / 溢出异常。
+- 保留范围：`zcore/kernel/validation_decorators.py` 的契约对象 `validate_data()` 外部回调隔离暂不机械收窄；本批不改变正式交易、训练、调度、模型产物或数据写入。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/core/kernel/test_auto_validation.py tests/core/kernel/test_validation_decorators.py` passed，smoke passed，`git diff --check` passed；`tests/test_rl_mainline_boundary_guard.py` 失败在 README/CONFIG_INVENTORY 既有文档状态，与本批 zcore 改动无关。
+- 最新统计：`zservices=757 / zcore=114 / zinfra=178`，合计 1049。
+- 候选池同步：低风险候选池中 `system_introspector.py` 的 83/108/153/163/191/221 与 `business_rule_validator.py` 的 52 已标记完成。
+
+### 5.11 第 212 批：zcore 指标缓存辅助兜底收窄
+
+- 范围：`zcore/indicators/cached_indicator_calculator.py`。
+- 治理内容：将多指标 best-effort 计算、缓存读取、缓存写入、缓存预热失败隔离 5 处兜底收窄到 IO / pickle / 运行时 / 类型 / 取值 / 属性 / 键访问类可恢复异常。
+- 保留范围：`calculate_single_indicator()` 中“统计 errors 后原样抛出”的主计算兜底暂不机械收窄，避免改变底层指标计算异常透传语义；本批不改变指标算法、缓存键、缓存 TTL、数据源或正式交易行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/core/interfaces/test_i_indicator_calculator.py tests/contracts/test_indicator_service_contract.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=757 / zcore=109 / zinfra=178`，合计 1044。
+- 候选池同步：低风险候选池中 `cached_indicator_calculator.py` 的 278/402/540/559/680 已标记完成，253 标记为主计算异常透传暂缓。
+
+### 5.12 第 213 批：zinfra 缓存策略删除/清理辅助兜底收窄
+
+- 范围：`zinfra/persistence/cache_strategy_manager.py`。
+- 治理内容：将缓存删除、缓存清理、移除缓存策略 3 处受控失败返回兜底收窄到运行时 / IO / 键访问 / 类型 / 取值 / 属性类异常。
+- 保留范围：不改变缓存策略创建、缓存键、TTL、磁盘缓存路径或全局 cache manager 单例；`unified_data_validation_service_impl.py` 整体验证失败返回错误报告契约本批暂不机械收窄。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/contracts/test_cache_unification_contract.py tests/core/test_app_config.py tests/unit/test_cache_governance_inventory_service.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=757 / zcore=109 / zinfra=175`，合计 1041。
+- 候选池同步：低风险候选池中 `cache_strategy_manager.py` 的 196/231/604 已标记完成。
+
+### 5.13 第 214 批：TradeGate 离线对照指标转换兜底收窄
+
+- 范围：`zservices/trading/trade_gate_offline_compare_service.py`。
+- 治理内容：将 `compute_basic_metrics()` 中 contract metrics 转普通 dict 失败后回退 legacy payload 的兜底收窄到属性 / 键访问 / 类型 / 取值 / 溢出异常。
+- 保留范围：统一回测执行失败报告边界、offline compare batch `continue_on_error` 单窗口失败隔离继续保留；本批不改变 TradeGate 决策、计划生成、订单、仓位或 scheduler 入口。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/unit/zservices/test_evidence_metrics_prefer_contract.py tests/unit/zservices/test_trade_gate_offline_compare_service.py tests/zservices/trading/test_trade_gate_offline_compare_join.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=756 / zcore=109 / zinfra=175`，合计 1040。
+- 候选池同步：低风险候选池中 `trade_gate_offline_compare_service.py` 的 180 已标记完成，805 标记为统一回测失败报告边界保留。
+
+### 5.14 第 215 批：选股质量快照只读文件读取兜底收窄
+
+- 范围：`zservices/training/stock_selection_quality_service.py`。
+- 治理内容：将 open 价 CSV 读取失败跳过、latest 质量摘要 JSON 读取失败返回 error 2 处兜底收窄到 IO / JSON / 编码 / 类型 / 取值异常。
+- 保留范围：不改变质量快照生成、训练 manifest 消费、last/history 落盘路径或 LGBM 训练产物；本批只处理只读输入文件读取失败。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q tests/unit/zservices/training/test_stock_selection_quality_service.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=754 / zcore=109 / zinfra=175`，合计 1038。
+- 候选池同步：低风险候选池中 `stock_selection_quality_service.py` 的 281/982 已标记完成。
+
+### 5.15 第 216 批：zcore 指标预设配置读取兜底收窄
+
+- 范围：`zcore/indicators/indicator_provider.py`。
+- 治理内容：将指标预设 JSON 加载失败隔离 1 处兜底收窄到 IO / JSON / 编码 / 键访问 / 类型 / 取值异常。
+- 保留范围：不改变指标计算算法、预设保存格式或调用方接口；`state_provider.py` MarketEnvJudge 接线与市场状态 no_data 回退、`audit_container.py` DI 实例创建失败透传、`account_snapshot_service.py` 账户快照导入失败均暂不作为低风险清扫。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q -o addopts='' -p no:cov tests/core/interfaces/test_i_indicator_calculator.py tests/contracts/test_indicator_service_contract.py` 17 passed（常规 coverage run 因 coverage SQLite 数据损坏 internal error，测试断言本身已跑完），`git diff --check` passed。
+- 最新统计：`zservices=754 / zcore=108 / zinfra=175`，合计 1037。
+- 候选池同步：中风险候选池中 `indicator_provider.py` 的 259 已标记完成；`state_provider.py` 40/112/133/199 标记为 MarketEnvJudge 接线 / 状态回退暂缓。
+
+### 5.16 第 217 批：zcore 批量指标单标的失败隔离兜底收窄
+
+- 范围：`zcore/indicators/technical_indicator_calculator.py`。
+- 治理内容：将批量指标 future 收集阶段的单标的失败隔离 1 处兜底收窄到运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：`calculate_single_indicator()`、`calculate_indicator()`、`calculate_indicators()` 中底层指标异常统一包装为 `ValueError` 的主接口契约暂不机械收窄。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q -o addopts='' -p no:cov tests/core/interfaces/test_i_indicator_calculator.py tests/contracts/test_indicator_service_contract.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=754 / zcore=107 / zinfra=175`，合计 1036。
+- 候选池同步：中风险候选池中 `technical_indicator_calculator.py` 的 174 已标记完成，98/211/242 标记为主接口异常包装暂缓。
+
+### 5.17 第 218 批：preflight Redis readout 短 TTL 缓存兜底收窄
+
+- 范围：`zservices/preflight/redis_readout_cache_service.py`。
+- 治理内容：将 Redis client 创建、JSON get/set/delete、scan 探测、TTL/get 探测、payload JSON 解析 7 处 best-effort 兜底收窄到 Redis / IO / JSON / 类型 / 取值异常。
+- 保留范围：Redis 仍是只读摘要短 TTL 小对象缓存，不承载正式事实源、训练数据、模型产物或 latest/history/manifest；Redis 不可用仍返回 miss / unavailable，不阻断原始 Mongo / 文件 SSOT。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q -o addopts='' -p no:cov tests/unit/test_redis_readout_cache_service.py tests/unit/test_read_redis_readout_cache_status_cli.py tests/ui/services/test_catalog_cache.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=747 / zcore=107 / zinfra=175`，合计 1029。
+- 候选池同步：preflight 剩余 `redis_readout_cache_service.py` 的 45/59/75/86/121/131/141 已标记完成，`zservices/preflight` 当前该项清零。
+
+### 5.18 第 219 批：catalog adapter 删除/清理快照兜底收窄
+
+- 范围：`zservices/adapters/catalog_service_impl.py`。
+- 治理内容：将删除目录快照、清理旧快照 2 处受控失败返回兜底收窄到运行时 / IO / 类型 / 取值 / 属性异常。
+- 保留范围：`create_snapshot()` 主接口失败后原样抛出暂不机械收窄；不改变目录扫描、快照格式、底层 catalog service 语义或数据落盘路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q -o addopts='' -p no:cov tests/unit/test_imports.py tests/contracts/test_data_migration_contract.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=745 / zcore=107 / zinfra=175`，合计 1027。
+- 候选池同步：`catalog_service_impl.py` 的删除/清理受控返回点已标记完成；`data_integrity_service_impl.py` 主接口 fail-fast 透传暂缓。
+
+### 5.19 第 220 批：market data provider 只读兼容方法兜底收窄
+
+- 范围：`zservices/adapters/market_data_provider_impl.py`。
+- 治理内容：将交易日历、标的信息、标的验证、latest 空 DataFrame、数据可用性、支持频率 6 个简单兼容返回方法的兜底收窄到运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：`get_data()`、`get_stock_data()`、`get_index_data()`、`get_all_data()` 真实数据获取接口失败后原样透传，不作为低风险清扫。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q -o addopts='' -p no:cov tests/unit/test_imports.py tests/contracts/test_data_migration_contract.py` passed，`git diff --check` passed。
+- 最新统计：`zservices=739 / zcore=107 / zinfra=175`，合计 1021。
+- 候选池同步：中风险候选池中 `market_data_provider_impl.py` 的 155/173/190/208/228/254 已标记完成，72/100/126/270 标记为真实数据获取 / 主接口透传暂缓。
+
+### 5.20 第 221 批：指标包装、metadata 与 held shadow 辅助兜底收窄
+
+- 范围：`zcore/indicators/technical_indicators.py`、`zservices/data/core/metadata_manager.py`、`zservices/training/held_action_shadow_shared.py`。
+- 治理内容：将指标包装函数失败回退、metadata 原子写入 / 加载 / 日期 / 版本转换、held shadow runtime 路径相对化 / manifest 清理读取 / 只读 OHLCV 加载兜底收窄到运行时 / IO / JSON / 类型 / 取值 / 属性类异常。
+- 保留范围：不改变指标算法、metadata 文件路径、held action shadow 模型产物 latest/history/manifest 指针或正式持仓裁决；训练主流程与产物写入行为未改。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，`pytest -q -o addopts='' -p no:cov tests/core/interfaces/test_i_indicator_calculator.py tests/contracts/test_indicator_service_contract.py tests/unit/zservices/training/test_held_action_shadow_training_service.py tests/unit/test_held_action_score_report_service.py` 42 passed。
+- 最新统计：`zservices=735 / zcore=106 / zinfra=175`，合计 1016。
+- 候选池同步：低风险候选池中 `metadata_manager.py` 的 240、`held_action_shadow_shared.py` 的 153 已标记完成；中风险候选池中 `technical_indicators.py` 的 52 已标记完成。
+
+## 6. 验证口径
+
+- 正式验证统一使用 Docker/app：
+  - `docker compose exec -T app sh -lc "cd /app && <cmd>"`
+- 每批代码治理至少覆盖：
+  - `ruff check <files>`
+  - `python -m py_compile <files>`
+  - `pytest -q <related tests>`
+  - `git diff --check`
+  - Docker/app 统计 `except Exception`
+- 宿主机只用于只读检索、文档编辑、静态文本排查。
+- `git diff --check` 当前常见既有 CRLF warning；只要无 whitespace error，即按 passed 记录，不处理非本轮换行警告。
+
+## 7. 当前 200 项候选治理池
+
+- 使用方式：
+  - 本节是候选池，不是免复核执行清单。
+  - 后续每批仍必须先读上下文，确认不触碰正式交易、资金、订单、仓位、scheduler 主循环、训练主流程和模型产物。
+  - 每批只改 1-3 个文件，并按 Docker/app 口径验证。
+
+### 7.1 低风险候选 100 项
+
+- 定位：只读报告、状态诊断、缓存/metadata 辅助、展示层、runtime-only / facts-only 输出、纯转换和文件辅助点。
+- 预期收益：继续压缩 `except Exception` 数量，同时降低诊断失真、报告假通过和只读读板吞错风险。
+
+- `zservices/accounting/account_snapshot_service.py`：493
+- `zservices/adapters/evolution_data_adapter.py`：98 ✅210, 135（测试确认保留）, 208 ✅210, 241 ✅210, 263 ✅210
+- `zservices/data/data_baseline_service.py`：326, 385
+- `zservices/data/error_status_handler.py`：115 ✅206, 151 ✅206, 202 ✅206
+- `zservices/data/trad_data_snapshot_runtime.py`：382
+- `zservices/data/unified_data_status_service.py`：487 ✅209, 569 ✅209, 760 ✅209, 823 ✅209
+- `zservices/events/fingerprint_manager.py`：195 ✅205, 212 ✅205, 217 ✅205, 248 ✅205, 296 ✅205, 308（析构期兜底保留）
+- `zservices/trading/exit_policy_offline_compare_service.py`：910
+- `zservices/trading/max_position_size_offline_compare_service.py`：1348
+- `zservices/trading/position_sizing_mode_offline_compare_service.py`：1557
+- `zservices/trading/production_aligned_replay_service.py`：770, 1211, 1280
+- `zservices/trading/team_gate_long_window_compare_service.py`：364, 485, 858, 3026
+- `zservices/trading/trade_gate_offline_compare_service.py`：180 ✅214, 805（统一回测失败报告边界保留）
+- `zservices/training/serving_model_snapshots.py`：34 ✅208, 151 ✅208
+- `zservices/training/stock_selection_quality_regime_slice_service.py`：48 ✅208, 62 ✅208, 74 ✅208, 179 ✅208, 187 ✅208
+- `zservices/training/stock_selection_quality_service.py`：281 ✅215, 982 ✅215
+- `zservices/training/stock_selection_quality_weekly_rollup_service.py`：43 ✅206, 53 ✅206, 91 ✅206, 103 ✅206
+- `zservices/training/training_activity_runtime.py`：41 ✅207, 55 ✅207, 65 ✅207, 78 ✅207, 113 ✅207
+- `zservices/visualization/visualization_service.py`：289（外部图表插件兜底保留）, 579（`write_image` 外部导出兜底保留）
+- `zservices/visualization/visualization_service_factory.py`：119（`get_config_manager()` patch 兜底保留）
+- `zservices/data/core/metadata_manager.py`：240 ✅221
+- `zcore/indicators/cached_indicator_calculator.py`：253（主计算异常透传暂缓）, 278 ✅212, 402 ✅212, 540 ✅212, 559 ✅212, 680 ✅212
+- `zcore/introspection/system_introspector.py`：83 ✅211, 108 ✅211, 153 ✅211, 163 ✅211, 191 ✅211, 221 ✅211
+- `zcore/kernel/validation_decorators.py`：196
+- `zcore/kernel/contracts_validation/business_rule_validator.py`：52 ✅211
+- `zinfra/di/audit_container.py`：260, 298
+- `zinfra/persistence/cache_strategy_manager.py`：196 ✅213, 231 ✅213, 604 ✅213
+- `zinfra/persistence/unified_data_validation_service_impl.py`：253
+- `zinfra/web_performance/core_engine/web_performance_manager.py`：105, 147, 195, 215, 239, 345
+- `zinfra/web_performance/core_engine/web_performance_monitor.py`：121, 141, 180, 209, 283
+- `zinfra/web_performance/optimization_engine/unified_optimization_engine.py`：164, 186, 230, 905
+- `zinfra/web_performance/unified_performance_engine/performance_monitor.py`：402
+- `zinfra/web_performance/unified_performance_engine/unified_performance_engine.py`：226, 286, 331, 567, 606
+- `zservices/training/held_action_shadow_shared.py`：153 ✅221
+- `zservices/training/held_action_shadow_training_service.py`：95, 125
+
+### 7.2 中风险高收益候选 100 项
+
+- 定位：adapter、governance、service 基类 / factory、指标与市场状态辅助、数据操作适配层。
+- 预期收益：减少跨层适配和治理服务吞掉真实接线问题的风险，提升故障定位质量。
+- 执行条件：每批必须复核消费者、失败语义和测试契约；若发现生命周期、外部驱动、正式主链或用户回调契约，立即降级为保留。
+
+- `zservices/adapters/data_integrity_service_impl.py`：85, 146, 208, 243
+- `zservices/adapters/market_data_provider_impl.py`：72（真实数据获取透传暂缓）, 100（真实数据获取透传暂缓）, 126（真实数据获取透传暂缓）, 155 ✅220, 173 ✅220, 190 ✅220, 208 ✅220, 228 ✅220, 254 ✅220, 270（真实数据获取透传暂缓）
+- `zservices/data/data_operation_service.py`：181, 213, 254, 311, 352, 365, 459, 517, 593
+- `zservices/data/data_operation_service_orchestration_mixin.py`：197, 364, 410, 628, 710
+- `zservices/governance/health_monitor.py`：215, 254, 308, 478, 515, 536, 556
+- `zservices/governance/service_base.py`：77, 206, 238, 297, 336
+- `zservices/governance/service_factory.py`：158, 174, 256, 395, 493
+- `zservices/governance/adapters/data_operation_service_adapter.py`：110, 160, 237, 286, 343, 409, 455, 489, 505, 563, 581
+- `zservices/governance/adapters/data_orchestrator_adapter.py`：95, 167, 250, 285, 310, 336, 369
+- `zcore/indicators/cached_indicator_calculator.py`：253（主计算异常透传暂缓）, 278 ✅212, 402 ✅212, 540 ✅212, 559 ✅212, 680 ✅212
+- `zcore/indicators/indicator_provider.py`：259 ✅216
+- `zcore/indicators/technical_indicators.py`：52 ✅221
+- `zcore/indicators/technical_indicator_calculator.py`：98（主接口异常包装暂缓）, 174 ✅217, 211（主接口异常包装暂缓）, 242（主接口异常包装暂缓）
+- `zcore/market_state/state_provider.py`：40/112/133/199（MarketEnvJudge 接线 / 市场状态 no_data 回退暂缓）
+- `zcore/rules/governance/health_monitor.py`：235, 266, 322, 495, 527, 547, 566
+- `zcore/rules/governance/service_base.py`：126, 252, 283, 339, 378
+- `zcore/rules/governance/service_factory.py`：94, 139, 146, 160, 203, 254, 270, 293, 318
+
+## 8. 当前下一步
+
+- 推荐先执行低风险候选池，目标仍是小批量、可回滚、Docker/app 可验证。
+- 第一批建议优先从低风险池中选：
+  - `zservices/events/fingerprint_manager.py`
+  - `zservices/data/error_status_handler.py`
+  - `zservices/training/stock_selection_quality_weekly_rollup_service.py`
+  - `zservices/training/training_activity_runtime.py`
+- `zcore` 和 `zinfra` 可以继续治理，但只选规则辅助、只读诊断、配置解析、工具包装点。
+- 谨慎或暂不碰：
+  - `trading_plan_generation_service*` 正式主链
+  - `order_builder`、`position_sizing` 正式行为链路
+  - scheduler 主循环
+  - training 主流程
+  - 下载主链
+  - 资金 / 订单 / 仓位正式行为
+
+## 9. 延迟导入 / 内部暗循环专项（未开始）
+
+- 当前状态：
+  - 该专项还没有正式治理。
+  - 历史文档中曾提出该方向，压缩本文档时已移除逐条旧清单；为避免丢失后续工作方法，保留本节作为待办入口。
+- 问题定义：
+  - 关注 `import_module`、`importlib.import_module`、函数内部 import、try/import fallback、动态字符串导入等可能隐藏依赖方向问题的位置。
+  - 目标不是机械清理延迟导入，而是识别是否存在内部暗循环、历史兼容残留、插件式加载、懒加载公开入口或架构绕行。
+- 分类方法：
+  - 插件式 / 动态加载：可保留，但要确认模块存在、失败路径清晰、不会吞掉真实接线问题。
+  - 懒加载公开入口：可保留，但要说明启动成本、import surface 或可选依赖原因。
+  - 架构违规 / 循环依赖绕行：进入治理候选，但必须先画依赖链，不能直接移动 import。
+  - 历史兼容 / 疑似死分支：先查消费者，再决定删除、迁移、shim 或保留。
+- 初始检索建议：
+  - `rg -n "import_module|importlib|__import__|try:.*import|except ImportError|except ModuleNotFoundError" zservices zcore zinfra`
+  - 对命中点逐个记录：生产者、消费者、失败语义、是否正式主链、是否可用静态 import 替代。
+- 初始高风险边界：
+  - 不先动 `trading_plan_generation_service_generate.py`、订单构建、仓位、scheduler、training、下载主链、模型产物 `latest/history/manifest`。
+  - 不为了减少延迟导入引入新的 contracts/types 模块，除非已证明当前依赖方向确实错误且有最小迁移方案。
+- 验收口径：
+  - 第一阶段只产出分类清单和少量低风险修复，不追求清零。
+  - 每处治理必须能说明：为何不是插件/懒加载正当用法、谁消费、如何回退、Docker/app 如何验证。
+
+## 10. 压缩说明
+
+- 2026-05-20 对本文档做可读性治理：删除第 1-204 批逐批模板化流水，只保留阶段摘要、最新统计、保留边界和最近关键批次。
+- 被压缩的信息主要是重复验证命令、中间统计表、每批重复的“未改变正式交易 / latest/history/manifest”声明。
+- 若需要追溯具体代码变化，以 Git diff / commit 历史 / 测试记录为准；本文档只承担后续治理导航职责。

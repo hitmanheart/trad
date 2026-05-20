@@ -128,7 +128,7 @@ def ensure_market_data_ready_for_range(
             try:
                 d.index = pd.to_datetime(d.index, errors="coerce").normalize()
                 d = d[~d.index.isna()]
-            except Exception:
+            except (TypeError, ValueError):
                 pass
 
             available = {x.strftime("%Y-%m-%d") for x in d.index.to_list()}

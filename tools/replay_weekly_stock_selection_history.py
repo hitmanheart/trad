@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,12 @@ def main() -> int:
     )
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing snapshot files (default: off)")
     ap.add_argument("--dry-run", action="store_true", help="Only print weekly window_ends; do not write")
+    ap.add_argument(
+        "--alignment-mode",
+        default="formal-current",
+        choices=["formal-current", "historical-baseline", "research-compare"],
+        help="默认按当前正式系统口径补快照；只有做历史归因时才允许 historical-baseline",
+    )
     args = ap.parse_args()
 
     sd = date.fromisoformat(str(args.start_day).strip())
@@ -85,7 +92,7 @@ def main() -> int:
 
     print(
         f"calendar_days={len(trading_days)} picked_days={len(picked)} granularity={args.granularity} "
-        f"range={sd.isoformat()}..{ed.isoformat()} overwrite={bool(args.overwrite)}"
+        f"range={sd.isoformat()}..{ed.isoformat()} overwrite={bool(args.overwrite)} alignment_mode={args.alignment_mode}"
     )
     for d in picked:
         print(f"as_of_date={d}")
@@ -106,7 +113,16 @@ def main() -> int:
     ok = bool(res.get("success", False))
     failed = int(res.get("failed_days") or 0)
     written = (res.get("written") or {}) if isinstance(res.get("written"), dict) else {}
-    print(f"replay_done success={ok} failed_days={failed} written_sl={written.get('sl')}")
+    summary = {
+        "tool": "replay_weekly_stock_selection_history",
+        "alignment_mode": str(args.alignment_mode),
+        "granularity": str(args.granularity),
+        "picked_days": int(len(picked)),
+        "success": bool(ok),
+        "failed_days": int(failed),
+        "written_sl": written.get("sl"),
+    }
+    print("replay_done " + json.dumps(summary, ensure_ascii=False, sort_keys=True))
     return 0 if ok and failed == 0 else 2
 
 

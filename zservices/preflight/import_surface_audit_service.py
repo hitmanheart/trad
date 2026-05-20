@@ -70,7 +70,7 @@ def _iter_python_files(*, repo_root: Path, include_roots: list[Path], exclude_di
 def _scan_imports_in_file(*, path: Path) -> list[ImportFinding]:
     try:
         src = path.read_text(encoding="utf-8")
-    except Exception:
+    except OSError:
         return []
 
     try:

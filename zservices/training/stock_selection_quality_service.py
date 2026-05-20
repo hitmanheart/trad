@@ -278,7 +278,7 @@ def _load_open_price_map_by_day(*, raw_daily_dir: Path, required_days: set[str])
             continue
         try:
             df = pd.read_csv(path, usecols=["symbol", "open"])
-        except Exception:
+        except (OSError, ValueError, TypeError, UnicodeDecodeError):
             continue
         if df.empty or "symbol" not in df.columns or "open" not in df.columns:
             continue
@@ -979,7 +979,7 @@ def load_latest_trader_quality_manifest_summary(
         }
     try:
         payload = json.loads(last_path.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as exc:
         return {
             "status": "error",
             "trader_type": str(trader_type or ""),

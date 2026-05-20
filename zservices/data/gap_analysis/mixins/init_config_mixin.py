@@ -92,7 +92,7 @@ class GapAnalysisInitConfigMixin:
                 path_manager = get_path_manager()
                 self.data_root = path_manager.get_data_dir("raw")
                 self.logger.info(f"✅ PathManager初始化成功: {self.data_root}")
-            except Exception as e:
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 self.data_root = Path(self.get_config_value("data_directory", "/app/trad_data/unified/raw"))
                 self.logger.warning(f"PathManager初始化失败，使用默认路径: {self.data_root}, 错误: {e}")
 
@@ -106,7 +106,7 @@ class GapAnalysisInitConfigMixin:
 
                 self.metadata_manager = MetadataManager(metadata_root=str(path_manager.get_data_dir("metadata")))
                 self.logger.info("✅ MetadataManager(SSOT) 初始化成功")
-            except Exception as e:
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 # B2：SSOT 是唯一元数据来源；不可用时必须 fail-fast，避免“看似可用但口径漂移”。
                 self.metadata_manager = None
                 raise BusinessLogicError(
@@ -121,7 +121,7 @@ class GapAnalysisInitConfigMixin:
             try:
                 self.universe_resolver = UniverseResolver(self.config_manager)
                 self.logger.info("✅ UniverseResolver初始化成功")
-            except Exception as e:
+            except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"UniverseResolver初始化失败: {e}，将使用降级方案")
                 self.universe_resolver = None
 
@@ -129,7 +129,7 @@ class GapAnalysisInitConfigMixin:
             try:
                 self.data_baseline_service = get_data_baseline_service()
                 self.logger.info("✅ DataBaselineService初始化成功")
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"DataBaselineService初始化失败: {e}")
                 self.data_baseline_service = None
 
@@ -137,7 +137,7 @@ class GapAnalysisInitConfigMixin:
             try:
                 self.data_consistency_manager = get_data_consistency_manager()
                 self.logger.info("✅ DataConsistencyManager初始化成功")
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"DataConsistencyManager初始化失败: {e}")
                 self.data_consistency_manager = None
 
@@ -146,7 +146,7 @@ class GapAnalysisInitConfigMixin:
                 cache_strategy_manager = get_cache_strategy_manager()
                 self.cache_manager = cache_strategy_manager.get_cache_manager("data")
                 self.logger.info("✅ CacheManager初始化成功")
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"CacheManager初始化失败: {e}，缓存功能将不可用")
                 self.cache_manager = None
 
@@ -176,7 +176,7 @@ class GapAnalysisInitConfigMixin:
             # 从配置中加载标准化合约
             contract_config = self.get_config_value("standardized_contract", {})
             self.standardized_contract = contract_config
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"Failed to load standardized contract: {e}")
             self.standardized_contract = {}
 
@@ -233,7 +233,7 @@ class GapAnalysisInitConfigMixin:
                 calendar_service.check_health()
 
             self._last_dependency_health_check = now
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             audit_logger.log(
                 "dependency_health_check_failed",
                 trace_id=trace_id,
@@ -311,7 +311,7 @@ class GapAnalysisInitConfigMixin:
                 )
                 success_count += 1
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"⚠️ 预加载 {data_type.value} 元数据失败: {e}")
                 failed_types.append(data_type.value)
 

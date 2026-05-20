@@ -45,7 +45,7 @@ def _json_load(path: Path) -> Any:
     try:
         with path.open("r", encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return None
 
 
@@ -274,7 +274,7 @@ class AccountSnapshotService:
                     as_of_date=str(as_of_date),
                     snapshot=dict(snap),
                 )
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 seat_ledger = None
             if isinstance(seat_ledger, dict):
                 snap = dict(snap)
@@ -387,14 +387,14 @@ class AccountSnapshotService:
         out_evidence: dict[str, Any] = {}
         try:
             ledger_events = self.ledger.load_events()
-        except Exception:
+        except (OSError, TypeError, ValueError, AttributeError):
             ledger_events = []
         try:
             seat_holdings_by_symbol, missing_fees_event_ids = _build_seat_holdings_from_events(
                 events=ledger_events,
                 as_of_date=d,
             )
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             seat_holdings_by_symbol, missing_fees_event_ids = {}, []
         for sym, seat_rows in seat_holdings_by_symbol.items():
             row = positions.get(str(sym))
@@ -627,7 +627,7 @@ class AccountSnapshotService:
             from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
             dm = get_unified_data_manager()
-        except Exception as exc:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             dm = None
             out["status"] = "no_data"
             out["reasons"].append(f"data_manager_missing:{exc}")
@@ -639,7 +639,7 @@ class AccountSnapshotService:
             start = (d - timedelta(days=30)).isoformat()
             try:
                 df = dm.get_stock_data(symbol, start_date=start, end_date=str(as_of_date), with_indicators=False)
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 return None
             if df is None or getattr(df, "empty", True):
                 return None

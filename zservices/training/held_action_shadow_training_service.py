@@ -24,10 +24,10 @@ from share.contracts.model_version_contracts import (
     HELD_ACTION_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
     HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION,
 )
-from zservices.preflight.held_action_score_report_service import generate_held_action_score_report
 from zservices.preflight.held_action_formal_candidate_evidence_service import (
     discover_formal_candidate_reports_roots,
 )
+from zservices.preflight.held_action_score_report_service import generate_held_action_score_report
 from zservices.training.held_action_shadow_shared import (
     DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED,
     HELD_ACTION_MODEL_READINESS_INSUFFICIENT,
@@ -46,7 +46,6 @@ from zservices.training.held_action_shadow_shared import (
     safe_write_json,
     summarise_sample_weights,
 )
-
 
 DEFAULT_SELECTED_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 DEFAULT_SAMPLE_WINDOW_MONTHS = 18
@@ -92,7 +91,7 @@ def load_previous_training_summary(runtime_dir: Path) -> dict[str, Any]:
         return {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -122,7 +121,7 @@ def _collect_training_rows(
         for date_dir in date_dirs:
             try:
                 as_of_ts = pd.Timestamp(str(date_dir.name)).normalize()
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             if as_of_ts < cutoff_ts:
                 continue
@@ -324,7 +323,7 @@ def _summarise_learning_intent_independent_producer_shadow_readiness(rows: list[
 def _safe_value(value: Any) -> float:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     return float(out) if np.isfinite(out) else 0.0
 
@@ -551,7 +550,7 @@ def train_held_action_shadow_supervised(
         if len(y_val) >= 2:
             try:
                 corr = float(np.corrcoef(y_val, y_pred)[0, 1])
-            except Exception:
+            except (FloatingPointError, TypeError, ValueError, IndexError):
                 corr = 0.0
         model_path = models_out_dir / f"{trader_type}__{job_id}.pkl"
         with model_path.open("wb") as f:

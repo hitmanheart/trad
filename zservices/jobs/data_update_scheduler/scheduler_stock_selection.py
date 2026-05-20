@@ -288,6 +288,7 @@ def _adjust_max_candidates_by_trader_for_top_k(
     max_candidates_by_trader: dict[str, int],
     requested_top_k_by_trader: dict[str, int],
     buffer_multiplier: int = 3,
+    buffer_multiplier_by_trader: dict[str, Any] | None = None,
     cap: int = 1200,
 ) -> tuple[dict[str, int], dict[str, Any]]:
     """
@@ -301,13 +302,31 @@ def _adjust_max_candidates_by_trader_for_top_k(
     before = {str(k).lower(): int(v) for k, v in (max_candidates_by_trader or {}).items()}
     after = dict(before)
 
+    default_buffer_multiplier = float(buffer_multiplier)
+    if default_buffer_multiplier <= 0.0:
+        default_buffer_multiplier = 1.0
+
+    raw_buffer_multiplier_by_trader = (
+        buffer_multiplier_by_trader if isinstance(buffer_multiplier_by_trader, dict) else {}
+    )
+    effective_buffer_multiplier_by_trader: dict[str, float] = {}
     changes: dict[str, Any] = {}
     for tt, top_k in (requested_top_k_by_trader or {}).items():
         t = str(tt).lower()
         k = int(top_k or 0)
         if k <= 0:
             continue
-        min_required = int(max(k, k * int(buffer_multiplier)))
+        tt_buffer_multiplier = default_buffer_multiplier
+        raw_tt_buffer_multiplier = raw_buffer_multiplier_by_trader.get(t)
+        if raw_tt_buffer_multiplier is not None:
+            try:
+                candidate_multiplier = float(raw_tt_buffer_multiplier)
+            except (TypeError, ValueError, OverflowError):
+                candidate_multiplier = default_buffer_multiplier
+            if candidate_multiplier > 0.0:
+                tt_buffer_multiplier = candidate_multiplier
+        effective_buffer_multiplier_by_trader[t] = float(tt_buffer_multiplier)
+        min_required = int(max(k, k * float(tt_buffer_multiplier)))
         min_required = int(min(int(cap), int(min_required)))
         cur = int(after.get(t, 0) or 0)
         if cur < min_required:
@@ -316,14 +335,15 @@ def _adjust_max_candidates_by_trader_for_top_k(
                 "before": int(cur),
                 "after": int(min_required),
                 "top_k": int(k),
-                "buffer_multiplier": int(buffer_multiplier),
+                "buffer_multiplier": float(tt_buffer_multiplier),
                 "cap": int(cap),
             }
 
     diag: dict[str, Any] = {
         "facts_only": True,
         "source": "zservices.jobs.data_update_scheduler.scheduler_stock_selection",
-        "buffer_multiplier": int(buffer_multiplier),
+        "buffer_multiplier": float(default_buffer_multiplier),
+        "buffer_multiplier_by_trader": dict(effective_buffer_multiplier_by_trader),
         "cap": int(cap),
         "max_candidates_by_trader_before": before,
         "max_candidates_by_trader_after": after,
@@ -425,9 +445,16 @@ def _try_run_candidate_generation(
             trader_types=normalized_trader_types,
             metadata=task.metadata,
         )
+        buffer_multiplier_by_trader = task.metadata.get("candidate_generation_buffer_multiplier_by_trader")
         max_candidates_by_trader, contract_diag = _adjust_max_candidates_by_trader_for_top_k(
             max_candidates_by_trader=max_candidates_by_trader,
             requested_top_k_by_trader=requested_top_k_by_trader,
+            buffer_multiplier=int(task.metadata.get("candidate_generation_buffer_multiplier", 3) or 3),
+            buffer_multiplier_by_trader=(
+                dict(buffer_multiplier_by_trader)
+                if isinstance(buffer_multiplier_by_trader, dict)
+                else None
+            ),
         )
         contract_checks = task.metadata.get("stock_selection_contract_checks")
         if not isinstance(contract_checks, dict):

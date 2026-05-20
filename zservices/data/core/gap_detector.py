@@ -286,7 +286,7 @@ class GapDetector:
             # 简化计算：约70%的日期是交易日
             trading_days = int(calendar_days * 0.7)
             return max(trading_days, 1)
-        except Exception as e:
+        except (TypeError, ValueError) as e:
             logger.warning(f"Failed to count trading days: {e}")
             return 60  # 默认约3个月
 

@@ -59,7 +59,7 @@ class DataIntegrityService:
                 container = get_container()
                 self.gap_analysis_service = container.resolve("IGapAnalysisService")
                 logger.debug("Successfully resolved IGapAnalysisService")
-            except Exception as e:
+            except (ImportError, RuntimeError, LookupError, TypeError, AttributeError) as e:
                 logger.warning(f"GapAnalysisService not available: {e}")
                 self.gap_analysis_service = None
         return self.gap_analysis_service
@@ -200,7 +200,7 @@ class DataIntegrityService:
                                 {"symbol": symbol, "results": "validation_skipped_no_pandas"}
                             )
 
-                except Exception as e:
+                except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError) as e:
                     logger.error(
                         f"读取文件失败: {e}",
                         extra={"file_path": file_path, "symbol": symbol},

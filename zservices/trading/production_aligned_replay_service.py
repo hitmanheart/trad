@@ -60,6 +60,20 @@ SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS = {
 DEFAULT_RUNTIME_CHANNEL = "official"
 FORMAL_TRADING_PLAN_ROOT = Path("reports/trader_plans")
 FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")
+DERIVED_REPORT_BEST_EFFORT_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    KeyError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
+SUPPORTED_ALIGNMENT_MODES = {
+    "formal-current",
+    "historical-baseline",
+    "research-compare",
+}
 
 
 def _utc_now_iso() -> str:
@@ -79,14 +93,14 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
             return {}
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else {}
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return {}
 
 
 def _match_protected_generated_plan_root(path: str | Path) -> dict[str, str] | None:
     try:
         candidate = Path(str(path)).resolve()
-    except Exception:
+    except (OSError, RuntimeError):
         return None
     protected_roots = (
         (
@@ -103,7 +117,7 @@ def _match_protected_generated_plan_root(path: str | Path) -> dict[str, str] | N
     for root_kind, reason, formal_root in protected_roots:
         try:
             candidate.relative_to(formal_root)
-        except Exception:
+        except ValueError:
             continue
         return {
             "root_kind": root_kind,
@@ -154,7 +168,7 @@ def _build_replay_plan_generation_config(*, readonly_candidate_shadow_field: str
     field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
     try:
         cfg = _try_build_trading_plan_generation_config_from_ssot()
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         cfg = TradingPlanGenerationConfig()
     return replace(
         cfg,
@@ -266,7 +280,7 @@ def _refresh_derived_reports() -> dict[str, Any]:
             "status": str(progress.get("status") or "ok"),
             "path": str(WEEKLY_PROGRESS_LAST).replace("\\", "/"),
         }
-    except Exception as exc:
+    except DERIVED_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
         out["weekly_evidence_progress"] = {"status": "error", "error": str(exc)}
 
     try:
@@ -280,7 +294,7 @@ def _refresh_derived_reports() -> dict[str, Any]:
             "status": str(promo.get("status") or "ok"),
             "path": str(PROMOTION_LAST).replace("\\", "/"),
         }
-    except Exception as exc:
+    except DERIVED_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
         out["promotion_evidence"] = {"status": "error", "error": str(exc)}
 
     try:
@@ -294,7 +308,7 @@ def _refresh_derived_reports() -> dict[str, Any]:
             "status": str(review.get("status") or "ok"),
             "path": str(WEEKLY_REVIEW_LAST).replace("\\", "/"),
         }
-    except Exception as exc:
+    except DERIVED_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
         out["weekly_governance_review"] = {"status": "error", "error": str(exc)}
     return out
 
@@ -582,6 +596,11 @@ def _normalize_runtime_channel(raw: str | None) -> str:
     return safe[:64] or DEFAULT_RUNTIME_CHANNEL
 
 
+def _normalize_alignment_mode(raw: str | None) -> str:
+    text = str(raw or "formal-current").strip().lower()
+    return text if text in SUPPORTED_ALIGNMENT_MODES else "formal-current"
+
+
 def _channel_suffix(runtime_channel: str) -> str:
     channel = _normalize_runtime_channel(runtime_channel)
     return "" if channel == DEFAULT_RUNTIME_CHANNEL else f"__{channel}"
@@ -824,6 +843,7 @@ class ProductionAlignedReplayRequest:
     use_resume: bool = True
     request_source: str = "cli"
     runtime_channel: str = DEFAULT_RUNTIME_CHANNEL
+    alignment_mode: str = "formal-current"
     readonly_candidate_shadow_field: str = "off"
     research_experiment_flags: dict[str, Any] | None = None
     trace_id: str = ""
@@ -837,6 +857,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
     replay_mode = str(request.replay_mode or "historical_artifacts_only").strip().lower()
     window_sampling = str(request.window_sampling or "latest_only").strip().lower()
     runtime_channel = _normalize_runtime_channel(request.runtime_channel)
+    alignment_mode = _normalize_alignment_mode(request.alignment_mode)
     readonly_candidate_shadow_field = _normalize_readonly_candidate_shadow_field(
         request.readonly_candidate_shadow_field
     )
@@ -856,6 +877,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         "trace_id": trace_id,
         "parent_trace_id": str(request.parent_trace_id or "").strip(),
         "runtime_channel": runtime_channel,
+        "alignment_mode": alignment_mode,
         "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
         "generated_at": _utc_now_iso(),
         "status": "ok",
@@ -866,6 +888,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             "horizons": list(horizons),
             "plan_root": str(base_plan_root).replace("\\", "/"),
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
+            "alignment_mode": alignment_mode,
             "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
         },
         "artifacts": {
@@ -881,6 +904,21 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         raise ValueError(f"unsupported_replay_mode:{replay_mode}")
     if window_sampling not in SUPPORTED_WINDOW_SAMPLING:
         raise ValueError(f"unsupported_window_sampling:{window_sampling}")
+    if alignment_mode == "formal-current" and replay_mode == "historical_artifacts_only":
+        out["status"] = "error"
+        out["reason"] = "formal_current_requires_current_aligned_replay_mode"
+        out["results"]["alignment_guard"] = {
+            "status": "blocked",
+            "alignment_mode": alignment_mode,
+            "replay_mode": replay_mode,
+            "allowed_replay_modes": [
+                "rebuild_missing_artifacts",
+                "rebuild_all_with_current_incumbents",
+            ],
+            "facts_only": True,
+        }
+        _write_report_artifacts(report=out, request=request)
+        return out
     protected_root = (
         _match_protected_generated_plan_root(request.generated_plan_root_base)
         if replay_mode == "rebuild_all_with_current_incumbents"
@@ -943,6 +981,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         "trace_id": str(trace_id),
         "parent_trace_id": str(request.parent_trace_id or "").strip(),
         "runtime_channel": str(runtime_channel),
+        "alignment_mode": str(alignment_mode),
         "request_fingerprint": str(request_fingerprint),
         "status": "running",
         "phase": "initializing",
@@ -1191,6 +1230,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
 
             out["results"]["offline_eval_replay"] = {
                 "mode": window_sampling,
+                "alignment_mode": alignment_mode,
                 "items": replay_items,
                 "ok_count": int(sum(1 for item in replay_items if str(item.get("status") or "").lower() not in {"error"})),
                 "error_count": int(sum(1 for item in replay_items if str(item.get("status") or "").lower() == "error")),
@@ -1230,7 +1270,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                         ((profit_diag.get("artifacts") or {}).get("scene_last_path")) or ""
                     ),
                 }
-            except Exception as exc:
+            except DERIVED_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
                 out["results"]["profit_path_diagnostics"] = {
                     "status": "error",
                     "error": str(exc),
@@ -1259,7 +1299,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         _write_runtime_state(final_runtime)
         try:
             lock.release()
-        except Exception:
+        except (RuntimeError, OSError, AttributeError):
             pass
 
 

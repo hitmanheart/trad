@@ -49,7 +49,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -77,7 +77,7 @@ def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str,
             continue
         try:
             _ = datetime.fromisoformat(s)
-        except Exception:
+        except ValueError:
             continue
         days.append(s)
     days = sorted(days)
@@ -93,7 +93,7 @@ def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str,
 
     try:
         cal = get_calendar_service()
-    except Exception as exc:
+    except (ImportError, AttributeError, RuntimeError) as exc:
         diag["status"] = "fallback"
         diag["reason"] = f"calendar_unavailable:{exc}"
         return requested, diag
@@ -105,7 +105,7 @@ def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str,
                 diag["reason"] = "latest_trading_day_in_dirs"
                 diag["resolved_window_end_day"] = d
                 return d, diag
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             continue
 
     diag["status"] = "fallback"
@@ -141,7 +141,7 @@ def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str
                 "inner": diag,
             }
             return resolved, diag2
-    except Exception:
+    except (ImportError, AttributeError, RuntimeError):
         pass
 
     diag = {

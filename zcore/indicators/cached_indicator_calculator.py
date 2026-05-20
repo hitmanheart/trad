@@ -275,7 +275,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             try:
                 result = self.calculate_single_indicator(data, config)
                 results[config["name"]] = result
-            except Exception:
+            except (ValueError, TypeError, KeyError, AttributeError):
                 # 记录错误但继续处理其他指标
                 results[config["name"]] = pd.DataFrame()
 
@@ -399,7 +399,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
                 for col in indicator_result.columns:
                     if col not in data.columns:  # 避免覆盖原始数据列
                         result_data[col] = indicator_result[col]
-            except Exception as e:
+            except (ValueError, TypeError, KeyError, AttributeError) as e:
                 print(f"计算指标 {indicator_name} 失败: {e}")
 
         return result_data
@@ -537,7 +537,16 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
                 return None
             else:
                 return self._get_from_file_cache(cache_key)
-        except Exception as e:
+        except (
+            OSError,
+            pickle.PickleError,
+            EOFError,
+            AttributeError,
+            ImportError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as e:
             print(f"从缓存获取数据失败: {e}")
 
         return None
@@ -556,7 +565,14 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
                 self._cache_manager.set(cache_key, serialized_data, ttl=self.cache_ttl)
             else:
                 self._save_to_file_cache(cache_key, result)
-        except Exception as e:
+        except (
+            OSError,
+            pickle.PickleError,
+            AttributeError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as e:
             print(f"保存到缓存失败: {e}")
 
     def _get_from_file_cache(self, cache_key: str) -> pd.DataFrame | None:
@@ -578,7 +594,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         try:
             with open(cache_file, "rb") as f:
                 return pickle.load(f)
-        except Exception:
+        except (OSError, pickle.PickleError, EOFError, AttributeError, ImportError, ValueError):
             # 缓存文件损坏, 删除它
             try:
                 os.remove(cache_file)
@@ -593,7 +609,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         try:
             with open(cache_file, "wb") as f:
                 pickle.dump(result, f)
-        except Exception as e:
+        except (OSError, pickle.PickleError, TypeError) as e:
             print(f"保存文件缓存失败: {e}")
 
     def _clear_file_cache(self, symbol: str | None = None) -> None:
@@ -677,7 +693,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
                     for config in configs:
                         self.calculate_single_indicator(data, config)
 
-            except Exception as e:
+            except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as e:
                 print(f"预热 {symbol} 缓存失败: {e}")
 
         print("缓存预热完成")

@@ -41,7 +41,15 @@ def test_refresh_bayes_evidence_closure_main_runs_steps_in_order(monkeypatch, ca
     monkeypatch.setattr(
         m,
         "_run_mode_policy_step",
-        lambda args, calibration_rep, posterior_rep: calls.append("policy") or {"status": "ok", "mode_selected": "bayes_kelly"},
+        lambda args, calibration_rep, posterior_rep: calls.append("policy")
+        or {
+            "status": "ok",
+            "mode_selected": "bayes_kelly",
+            "usage_contract": {
+                "result_usage_scope": "position_sizing_mode_auto_policy_only",
+                "facts_only": True,
+            },
+        },
     )
     monkeypatch.setattr(
         sys,
@@ -62,6 +70,7 @@ def test_refresh_bayes_evidence_closure_main_runs_steps_in_order(monkeypatch, ca
     out = capsys.readouterr().out
     assert '"tool": "refresh_bayes_evidence_closure"' in out
     assert '"status": "ok"' in out
+    assert '"result_usage_scope": "position_sizing_mode_auto_policy_only"' in out
 
 
 def test_run_replay_step_reuses_canonical_replay_tool(monkeypatch) -> None:

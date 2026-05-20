@@ -39,7 +39,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -95,7 +95,7 @@ def _default_profiles() -> dict[str, dict[str, Any]]:
 def _normalize_timeout(value: Any) -> int:
     try:
         timeout = int(value)
-    except Exception:
+    except (TypeError, ValueError):
         timeout = 45
     return max(5, min(timeout, 300))
 
@@ -103,7 +103,7 @@ def _normalize_timeout(value: Any) -> int:
 def _normalize_history_keep_limit(value: Any) -> int:
     try:
         keep = int(value)
-    except Exception:
+    except (TypeError, ValueError):
         keep = 100
     return max(1, min(keep, 500))
 

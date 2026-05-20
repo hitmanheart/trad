@@ -124,7 +124,7 @@ class VisualizationServiceFactory(SingletonFactory):
                 try:
                     loaded = cfg_manager.get_config("visualization_service")
                     cfg = loaded if isinstance(loaded, dict) else None
-                except Exception:
+                except (RuntimeError, TypeError, ValueError, AttributeError):
                     cfg = None
 
             # 已经显式加载了 cfg，避免 service 侧再次读取配置造成重复 get_config 调用
@@ -206,7 +206,7 @@ class VisualizationServiceFactory(SingletonFactory):
             self._logger.info("可视化服务实例创建成功")
             return service
 
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._logger.error(f"创建可视化服务实例失败: {e}")
             raise
 
@@ -284,7 +284,7 @@ class VisualizationServiceFactory(SingletonFactory):
 
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._logger.error(f"配置验证失败: {e}")
             return False
 
@@ -319,7 +319,7 @@ class VisualizationServiceFactory(SingletonFactory):
 
             self._logger.info("可视化服务工厂清理完成")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._logger.error(f"可视化服务工厂清理失败: {e}")
 
 

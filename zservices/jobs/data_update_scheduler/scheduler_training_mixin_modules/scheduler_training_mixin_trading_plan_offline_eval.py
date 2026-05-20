@@ -8,21 +8,13 @@
 
 from __future__ import annotations
 
-import datetime
-import json
 import logging
-import os
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from ..defaults import DEFAULT_MAX_FUNDAMENTAL_SYMBOLS, DEFAULT_TOP_N_SELECTIONS
 from ..state_store import DataUpdateTask
 from ..task_defs import DataUpdateTaskType, TaskPriority
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
-
 
 def _maybe_backfill_recent_trader_plans_for_offline_eval(
     *,
@@ -43,7 +35,7 @@ def _maybe_backfill_recent_trader_plans_for_offline_eval(
         diag["reason"] = "disabled"
         return diag
 
-    window_end = str(((precheck or {}).get("latest_plan_window_end") or "")).strip()
+    window_end = str((precheck or {}).get("latest_plan_window_end") or "").strip()
     if not window_end:
         diag["reason"] = "missing_window_end"
         return diag
@@ -227,7 +219,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
             for x in raw_h:
                 try:
                     xx = int(x)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     continue
                 if xx > 0:
                     horizons_set.add(xx)
@@ -915,7 +907,7 @@ def _try_record_offline_eval_to_evolution_monitor(
         if window_end and len(window_end) == 10 and window_end[4] == "-" and window_end[7] == "-":
             try:
                 generation = int(window_end.replace("-", ""))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 generation = None
         if generation is None:
             diag["reason"] = "offline_eval_missing_window_end"

@@ -11,8 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from share.types import AuditLevel
-from zinfra.logging.log_config import get_audit_logger as get_formal_audit_logger
-from zinfra.logging.log_config import get_logger as get_formal_logger
+from zinfra.logging.log_config import get_audit_logger as get_formal_audit_logger, get_logger as get_formal_logger
 
 from ..exceptions import AuditError
 
@@ -167,7 +166,7 @@ class AuditLogger:
             # 记录到日志系统
             self._log_to_system(record)
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             raise AuditError(f"记录审计日志失败: {e}") from e
 
     def get_records(
@@ -238,7 +237,7 @@ class AuditLogger:
             else:
                 raise ValueError(f"不支持的导出格式: {format}")
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             raise AuditError(f"导出审计记录失败: {e}") from e
 
     def _add_record(self, record: AuditRecord) -> None:
