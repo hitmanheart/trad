@@ -183,7 +183,7 @@ class SchedulerTaskStateService:
             with open(history_file, "w", encoding="utf-8") as f:
                 json.dump(self.task_to_dict(task), f, ensure_ascii=False, indent=2)
             host.logger.info(f"任务历史记录已保存: {history_file}")
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             host.logger.error(f"保存任务历史记录失败: {e}")
 
     def clear_task_history(self) -> int:
@@ -199,7 +199,7 @@ class SchedulerTaskStateService:
                         os.remove(file_path)
                         deleted += 1
             host.logger.info(f"清理历史记录完成, 删除 {deleted} 条记录")
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             host.logger.error(f"清理历史记录失败: {e}")
         return deleted
 

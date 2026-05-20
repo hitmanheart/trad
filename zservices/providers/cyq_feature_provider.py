@@ -62,7 +62,7 @@ class CyqFeatureProvider:
 
         try:
             df = self._udm.load_cyq_perf(symbol=sym, start_date=start, end_date=end)
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             df = pd.DataFrame()
         if not isinstance(df, pd.DataFrame) or df.empty:
             self._cached_df = pd.DataFrame()
@@ -113,7 +113,7 @@ class CyqFeatureProvider:
         if {"cost_15pct", "cost_85pct"}.issubset(set(df.columns)):
             out["cyq_cost_band_width"] = (
                 pd.to_numeric(df["cost_85pct"], errors="coerce") - pd.to_numeric(df["cost_15pct"], errors="coerce")
-            ).astype(float).to_numpy()
+            ).round(10).astype(float).to_numpy()
         out = out[~out.index.isna()].sort_index()
         return out
 
@@ -131,7 +131,7 @@ class CyqFeatureProvider:
                 base.index = pd.to_datetime(base.index, errors="coerce")
                 base = base[~base.index.isna()]
                 stock_df = base
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 return stock_df
 
         start = stock_df.index.min()
@@ -162,14 +162,14 @@ class CyqFeatureProvider:
             close = pd.to_numeric(out["close"], errors="coerce")
             cost50 = pd.to_numeric(out["cyq_cost_50pct"], errors="coerce")
             safe_cost50 = cost50.where(cost50.abs() > 1e-12, other=np.nan)
-            out["cyq_price_to_cost50"] = close / safe_cost50 - 1.0
+            out["cyq_price_to_cost50"] = (close / safe_cost50 - 1.0).round(10)
         elif "cyq_price_to_cost50" not in out.columns:
             out["cyq_price_to_cost50"] = float("nan")
 
         try:
             if len(out.index) == len(orig_index):
                 out.index = orig_index
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             pass
         return out
 
@@ -200,7 +200,7 @@ class CyqFeatureProvider:
             low = float(last["cost_15pct"]) if np.isfinite(last.get("cost_15pct", np.nan)) else float("nan")
             high = float(last["cost_85pct"]) if np.isfinite(last.get("cost_85pct", np.nan)) else float("nan")
             if np.isfinite(low) and np.isfinite(high):
-                cost_band_width = float(high - low)
+                cost_band_width = round(float(high - low), 10)
         price_to_cost50 = None
         if cost_50pct is not None and last_close is not None and abs(float(cost_50pct)) > 1e-12:
             price_to_cost50 = float(float(last_close) / float(cost_50pct) - 1.0)

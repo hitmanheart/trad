@@ -988,6 +988,148 @@
        - 当前正式读法：
          - 第二轮 `soft gate` 已优于第一版硬 gate，应作为后续唯一保留的 challenger 研究口径；
          - 但因为 `10d` 仍略负、`2024 strong` 仍受旧 schema 限制，当前还不建议直接 promote 到 formal current。
+     - 已完成 post-schema promote preflight：
+       - 脚本：
+         - [tools/tmp_trend_soft_gate_promote_preflight_20260520.py](/G:/gp/trad/tools/tmp_trend_soft_gate_promote_preflight_20260520.py)
+       - 结果文件：
+         - [runtime_data/tmp/trend_soft_gate_promote_preflight_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_soft_gate_promote_preflight_20260520.json)
+       - 范围：
+         - 只看 `2024-12-02` 之后、已具备新 schema 的 `12` 个窗口
+       - 结果：
+         - `window_count = 12`
+         - `used_fields_ready_windows = 12`
+         - `post_schema_ready = true`
+         - `readiness_note = post-schema soft gate has promote-preflight value`
+         - `5d avg_delta_mean = -0.0073`
+         - `10d avg_delta_mean = +0.0017`
+         - `20d avg_delta_mean = +0.0099`
+       - 当前读法：
+         - `trend soft gate` 在新 schema 完整区间里，已经从“只读方向验证”推进到“具备更小范围 promote 评估价值”；
+         - 但它仍只是选股职责边界内的 promote-preflight 结论，不是 formal current promote 结论；
+         - 因此下一步应先做更小范围 promote 评估，而不是先做旧 schema 大回填或提前切去 reward lane。
+     - 已完成更小范围 promote scope probe：
+       - 脚本：
+         - [tools/tmp_trend_soft_gate_promote_scope_probe_20260520.py](/G:/gp/trad/tools/tmp_trend_soft_gate_promote_scope_probe_20260520.py)
+       - 结果文件：
+         - [runtime_data/tmp/trend_soft_gate_promote_scope_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_soft_gate_promote_scope_probe_20260520.json)
+       - 关键结果：
+         - `selector_scope_shadow_ready = true`
+         - `formal_current_ready = false`
+         - `recommended_scope = post-schema selector-scope shadow / promote-review only`
+         - 当前唯一明确阻塞项已收敛到：
+           - `post-schema normal bucket` 的 `20d avg_delta_mean` 仍为负（约 `-0.0062`）
+       - 当前读法进一步收口为：
+         - `trend soft gate` 已足够进入 post-schema 的 selector-scope shadow / promote-review；
+         - 但还不能写成 formal current promote 候选；
+         - 当前最该优先解释的，不再是旧 schema，也不是 `strong`，而是 `normal` 档里那几个负拖累窗口：
+           - `2025-01-02`
+           - `2025-08-04`
+           - `2026-02-13`
+           - `2026-04-02`
+     - 已完成 `normal` 负拖累窗口的只读预判拆分：
+       - 结论不是“normal 全部一起修”，而是至少分成两类：
+         1. **前段候选池本身变差**
+            - 代表窗口：
+              - `2025-08-04`
+              - `2026-04-02`
+            - 现象：
+              - `candidate_top20` 的 `20d` 已明显变差，再传到 `selected_top12` 继续变差；
+            - 读法：
+              - 这类不是 selector 单独压坏，而是当前 `soft gate` 在部分 `normal` 窗口里，前段已经把票推向了“不够留得住”的假趋势/过热票。
+         2. **前段候选池略好，但 selector 传导后变差**
+            - 代表窗口：
+              - `2025-01-02`
+              - `2026-02-13`
+            - 现象：
+              - `candidate_top20` 的 `20d` 已转好或少变差，但 `selected_top12` 反而更差；
+            - 读法：
+              - 这类说明只继续改前段权重未必高性价比，问题更像“前段抬进来的票，当前 selector 排名目标并不偏爱”。
+       - 因此下一步策略预判固定为：
+         - 不做“全局继续放大/继续减小 gate”这种一刀切修法；
+         - 先只围绕 `normal` 负拖累窗口做高性价比小修题：
+           1. 对“前段已变差”的窗口，优先查 challenger 是否把票推向了过热/回吐风险更高的画像；
+           2. 对“前段略好但 selector 压坏”的窗口，优先查 selector 传导 mismatch，而不是继续堆前段字段。
+       - 与 `explorer v5+50` 的参照关系也已明确：
+         - `explorer` 当时更像“第一阶段池子太宽太杂，缩池后纯度提升，收益跟着改善”；
+         - 但 `trend` 当前 **不能直接照搬成“缩池就会更强”**。
+       - 当前只读数据支持的读法是：
+         - `post-schema normal` 6 个窗口里，`challenger` 相对 `base` 的平均：
+           - 第一阶段候选质量变化（`candidate_top20 20d`）约为 `-0.0348`
+           - 第二阶段传导变化（`selected_top12 相对 candidate_top20`）约为 `+0.0285`
+           - 最终 `selected_top12 20d` 仍约为 `-0.0062`
+         - 人话：
+           - 当前 `trend` 在 `normal` 档里的平均问题，更像第一阶段把部分窗口的候选方向带偏了；
+           - 不是平均意义上的 selector 完全没接住；
+           - 所以下一步优先级应是先修“前段哪些 normal 窗口会把池子带偏”，而不是先抄 `explorer` 去做统一缩池。
+     - 已完成 `normal` 负拖累窗口的前段画像归因：
+       - 脚本：
+         - [tools/tmp_trend_normal_negative_window_profile_probe_20260520.py](/G:/gp/trad/tools/tmp_trend_normal_negative_window_profile_probe_20260520.py)
+       - 结果文件：
+         - [runtime_data/tmp/trend_normal_negative_window_profile_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_normal_negative_window_profile_probe_20260520.json)
+       - 覆盖窗口：
+         - `2025-01-02`
+         - `2025-08-04`
+         - `2026-02-13`
+         - `2026-04-02`
+       - 聚合画像结论（`added_candidates - removed_candidates`）：
+         - 明显更高：
+           - `amount_ratio_10v10`（约 `+5.76`）
+           - `volume_ratio_10v10`（约 `+4.20`）
+           - `energy_confirm_uptrend`（约 `+0.65`）
+           - `trend_persistence_10d`（约 `+0.10`）
+           - `turnover_spike_freq_20d`（约 `+0.19`）
+         - 反而不更高，甚至更低：
+           - `return_20d`（约 `-0.23`）
+           - `relative_strength_20d`（约 `-0.21`）
+       - 当前读法：
+         - 负拖累窗口里，被 challenger 新前置的票，不是更成熟的“中期强趋势票”；
+         - 更像“右侧量能爆发确认很强、换手很活跃、短期趋势连续性看起来不错”，
+           但 **20 日相对强度和中期涨幅并没有同步更强** 的票；
+         - 人话：
+           - 当前这版 `soft gate` 在部分 `normal` 窗口里，把 `trend` 往“强确认/强爆发”方向推得略过了，
+             有点偏向了“看起来很热、很像要继续冲”的票，
+             而不够像“已经证明自己能走成中期趋势、后面还留得住利润”的票。
+       - 因此下一步高性价比修题建议固定为：
+         1. 不继续全局放大量能确认权重；
+         2. 不先做统一缩池；
+         3. 优先考虑在 `normal` 读法里，给 `return_20d / relative_strength_20d` 一点回补权重，
+            或对“高量能确认 + 中期强度不足”的画像加轻约束；
+         4. 目标不是削弱 `trend` 的确认能力，而是避免它在 `normal` 窗口里被推向更像 `opportunistic` 的爆发票。
+     - 已完成“全局回补中期强度”的最小修题版 probe：
+       - 脚本：
+         - [tools/tmp_trend_soft_gate_rebalance_probe_20260520.py](/G:/gp/trad/tools/tmp_trend_soft_gate_rebalance_probe_20260520.py)
+       - 结果文件：
+         - [runtime_data/tmp/trend_soft_gate_rebalance_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_soft_gate_rebalance_probe_20260520.json)
+       - 改动思路：
+         - 轻降 `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend`
+         - 轻升 `return_20d / relative_strength_20d`
+         - 对“高确认但中期强度不足”加最小 gate
+       - 结果：
+         - 相对当前 `soft gate`，`candidate_top20` 的 post-schema `normal` 20d 均值确实回升：
+           - `-0.0348 -> -0.0130`
+         - 但最终 `selected_top12` 反而明显变差：
+           - post-schema 全体 `20d avg_delta_mean`
+             - 当前 `soft gate`：`+0.0099`
+             - 这版 repair：`-0.0127`
+           - `normal` 档 `20d avg_delta_mean`
+             - 当前 `soft gate`：`-0.0062`
+             - 这版 repair：`-0.0422`
+         - 典型副作用窗口：
+           - `2025-12-31`
+           - `2026-01-05`
+           - 原本当前 `soft gate` 为明显正收益，这版被明显压坏
+       - 当前结论：
+         - **这版全局 reweight / 回补不是可 adopt 方向**
+         - 它说明“方向判断”并非完全错：
+           - 候选池平均确实更接近要修的方向；
+         - 但“全局一起回补 + 一起降量能确认”会伤到原本该保留的正窗口，属于过度修正。
+       - 因此下一步读法继续收口为：
+         1. 不采用这版全局 rebalanced weights；
+         2. 后续若继续修，只做更窄的 **conditional constraint**，
+            不做全局统一回补；
+         3. 目标应从“全面降爆发确认权重”改成：
+            - 只抑制“确认很强但中期强度仍不够”的那类票，
+            - 不伤到已经同时具备确认和中期强度的真趋势票。
      - 当前对“是否优先做旧 schema 回填”的只读判断：
        - `2024-12-02` 之前旧 schema 窗口共 `6` 个；
        - 这 `6` 个窗口在 `soft gate` 下的均值约为：
@@ -1678,6 +1820,53 @@
     - `20d avg_delta_mean = +0.0055`
     - 且 `promoted_future20d_mean = +0.1129`，显著高于被挤出的边界票
     - 读法：override 当前救回的，主要是 selector 边界位次里真正更赚钱的少量票
+- 已完成关闭 override 的 retire preflight：
+  - 脚本：
+    - [tools/tmp_stable_selector_override_retire_preflight_20260520.py](/G:/gp/trad/tools/tmp_stable_selector_override_retire_preflight_20260520.py)
+  - 结果文件：
+    - [runtime_data/tmp/stable_selector_override_retire_preflight_20260520.json](/G:/gp/trad/runtime_data/tmp/stable_selector_override_retire_preflight_20260520.json)
+  - 范围：
+    - 跨 `2024/2025/2026` 的 `18` 个正式四档窗口
+  - 结果：
+    - `selected_changed_days = 6/18`
+    - 直接关闭 override（`off`）相对开启（`on`）的均值变化：
+      - `5d avg_delta_mean = -0.0007`
+      - `10d avg_delta_mean = -0.0014`
+      - `20d avg_delta_mean = -0.0035`
+    - `20d avg_better_days = 1/18`
+  - 当前读法：
+    - 这已经把“直接关掉 override 会损失多少真钱层能力”的边界量化出来了；
+    - 结论不是“override 可直接退役”，而是“当前不能直接退役，但已经具备进入承接设计与最小 no-write compare 的条件”；
+    - 也就是说，这条线已经从原则讨论推进到可执行设计阶段，不再停留在抽象风险判断。
+- `2026-05-20` 承接 compare 的额外阻塞说明：
+  - 已新增脚本：
+    - [tools/tmp_stable_selector_override_forward_recovery_probe_20260520.py](/G:/gp/trad/tools/tmp_stable_selector_override_forward_recovery_probe_20260520.py)
+  - 目标：
+    - 量化 `forward_only_off` 相对 `current_off / current_on / forward_plus_override` 的恢复比例；
+    - 直接回答“上游 alone 能接住多少 override 增益”。
+  - 当前阻塞：
+    - 这条四模态 compare 在 Docker 只读环境下运行成本明显过高，现阶段超时，不适合作为当前总线上的默认常规 compare；
+    - 根因不是逻辑错误，而是现有只读产物没有完整落下 `forward_only_off` 所需的中间结构，导致仍需重算 selector 打分。
+  - 当前运行层补充结论：
+    - 已确认 `scheduler_iofast` 确实是更快的正确容器，不是误用：
+      - 单窗口 `forward_only_off` 基准：
+        - `app` 容器约 `26.9s`
+        - `scheduler_iofast` 约 `7.5s`
+      - 读法：
+        - `iofast` 对这类任务约有 `3x~4x` 的真实提速。
+    - 因此后续这类长 compare 的默认运行建议固定为：
+      1. 优先 `scheduler_iofast`
+      2. 不再用过短的 `2min / 10min` 包裹超时去判断“逻辑失败”
+      3. 需要长 compare 时，默认放宽到更合理的长超时口径，或在容器内直接跑完
+  - 当前阶段性读法：
+    - 不影响大方向判断：
+      1. `base -> stable-lite` 已说明上游风格前移成立；
+      2. `current_on -> current_off` 已说明直接关 override 会掉真钱；
+      3. `stable-lite -> override v4` 已说明当前主增益主要还在边界位次修正层；
+    - 因此下一步不应继续硬顶长跑，而应把承接 compare 再缩成：
+      - 只复用现有 lite 候选池
+      - 只补 `override off on lite-candidate universe`
+      - 避免重复重算其余 3 条已存在口径
 - 因此当前退役优先级固定为：
   1. 先设计“如何让上游/训练层接住这批边界好票”的方案；
   2. 再做关闭 override 的 no-write compare；

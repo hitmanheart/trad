@@ -89,7 +89,7 @@ def initialize_services() -> Container:
         _container_cache["initialized"] = container
         return container
 
-    except Exception as e:
+    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         logger.error(f"服务容器初始化失败: {e}")
         raise
 

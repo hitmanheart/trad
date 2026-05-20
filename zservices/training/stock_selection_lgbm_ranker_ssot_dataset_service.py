@@ -57,6 +57,15 @@ _V10_2B_STRUCTURE_CANDIDATE = "stock_selection_features_v10_2b_structure_candida
 _V11_STRUCTURE_STABLE_HEAT = "stock_selection_features_v11_structure_stable_heat"
 _V11_1_ENERGY_PROFILE_CANDIDATE = "stock_selection_features_v11_1_energy_profile_candidate"
 _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC = "stock_selection_features_v11_1_energy_profile_trader_specific"
+READONLY_DATASET_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    pd.errors.ParserError,
+)
 _SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_persistence_3d",
     "sector_heat_persistence_7d",
@@ -251,7 +260,7 @@ def _resolve_structure_intent_tmp_dir() -> Path:
     pm = PathManager()
     try:
         runtime_root = pm.get_runtime_dir()
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         runtime_root = Path("runtime_data")
     return Path(runtime_root) / "tmp"
 
@@ -302,7 +311,7 @@ def _load_latest_stock_basic_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFr
 
     try:
         df = pd.read_csv(best, usecols=["ts_code", "industry"])
-    except Exception:
+    except (OSError, ValueError, KeyError, pd.errors.ParserError):
         return pd.DataFrame(), diag
 
     if df is None or df.empty or "ts_code" not in df.columns:
@@ -1413,7 +1422,7 @@ def _frame_row_map_by_date(frame: pd.DataFrame) -> dict[str, dict[str, Any]]:
             if pd.isna(idx_value):
                 continue
             out[pd.Timestamp(idx_value).strftime("%Y-%m-%d")] = dict(row.to_dict())
-    except Exception:
+    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return {}
     return out
 
@@ -1508,7 +1517,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 for r in stock_basic_df.itertuples(index=False)
                 if str(getattr(r, "ts_code", "") or "").strip()
             }
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             industry_by_symbol = {}
     industries = sorted({normalize_industry_name(v) for v in industry_by_symbol.values()})
     if "unknown" not in industries:
@@ -1755,7 +1764,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         df_f = df_f.copy()
                         df_f["ts_code"] = df_f["ts_code"].astype(str)
                         fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 fund_map = {}
             _add_build_profile_elapsed(build_profile, "fundamental_snapshot_load", time.perf_counter() - stage_started_at)
 
@@ -1770,7 +1779,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         df_m = df_m.copy()
                         df_m["symbol"] = df_m["symbol"].astype(str)
                         margin_map = df_m.set_index("symbol", drop=True).to_dict(orient="index")
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 margin_map = {}
             _add_build_profile_elapsed(build_profile, "margin_snapshot_load", time.perf_counter() - stage_started_at)
 
@@ -1785,7 +1794,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         df_ff = df_ff.copy()
                         df_ff["ts_code"] = df_ff["ts_code"].astype(str)
                         fund_flow_map = df_ff.set_index("ts_code", drop=True).to_dict(orient="index")
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 fund_flow_map = {}
             _add_build_profile_elapsed(build_profile, "fund_flow_snapshot_load", time.perf_counter() - stage_started_at)
 
@@ -1803,7 +1812,7 @@ def build_ssot_ranker_datasets_shared_scan(
                     pit_df = pit_df.copy()
                     pit_df["symbol"] = pit_df["symbol"].astype(str)
                     fina_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 fina_map = {}
             _add_build_profile_elapsed(build_profile, "fina_snapshot_load", time.perf_counter() - stage_started_at)
 
@@ -2510,7 +2519,7 @@ def iter_ssot_cross_section_ranker_groups(
                         "eta_seconds": float(eta) if eta is not None else None,
                     }
                 )
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 pass
 
         sector_provider = None

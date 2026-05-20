@@ -21,6 +21,7 @@ from typing import Any, Optional
 from share.types import ServiceLifecycleState
 from share.types.config_types import RestartPolicy
 
+
 # 配置读取口径（Phase 2 收口）：
 # - 正式优先：config.unified_config_v2.get_config_value("background_services", {})
 # - 兼容兜底：保留 legacy `services` / `default_services` 结构，避免旧测试/旧调用方立刻失效
@@ -35,7 +36,7 @@ def get_config() -> dict[str, Any]:
         legacy = get_config_value("services", {})
         if isinstance(legacy, dict):
             return dict(legacy)
-    except Exception:
+    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         pass
     return {}
 
@@ -167,7 +168,7 @@ class BackgroundServiceManager:
                     config=dict(item.get("config") or {}),
                 )
                 self.register_service(config)
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 logger.exception("Failed to register default service: %s", item)
 
     def _iter_service_config_items(self) -> list[dict[str, Any]]:
@@ -297,7 +298,7 @@ class BackgroundServiceManager:
                         else:
                             logger.error(f"Service {service_id} exceeded max restart attempts")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error checking health for service {service_id}: {e}")
 
     def _restart_service(self, service_id: str, service_info: ServiceInfo):
@@ -334,7 +335,7 @@ class BackgroundServiceManager:
             logger.info(f"Service {config.service_id} registered successfully")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error registering service {config.service_id}: {e}")
             return False
 
@@ -500,7 +501,7 @@ class BackgroundServiceManager:
                 "restart_policy": service_info.config.restart_policy.value,
             }
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error getting status for service {service_id}: {e}")
             return None
 
@@ -514,7 +515,7 @@ class BackgroundServiceManager:
                     result[service_id] = status
             return result
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error getting all services status: {e}")
             return {}
 

@@ -29,7 +29,7 @@ def resolve_history_dir(*, history_dir: str | None = None) -> str:
 
             cache_root = get_path_manager().get_cache_dir("data")
             return str(cache_root / "data_update_history")
-    except Exception:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
         pass
     return raw
 

@@ -25,8 +25,6 @@ from zinfra.interfaces.i_data_operation_service import (
     TaskStatus,
 )
 
-# 延迟导入ServiceOrchestrator避免循环依赖
-# from zservices.governance.service_orchestrator import ServiceOrchestrator
 # DataSourceManager已废弃，使用统一数据管理器
 # from trad_data.loader.data_source_manager import DataSourceManager
 from zinfra.persistence.unified_data_manager import (
@@ -150,17 +148,14 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         }
 
     def _ensure_service_orchestrator(self) -> ServiceOrchestrator:
-        """确保服务编排器已初始化
+        """确保服务编排器已初始化。
 
         Returns:
             ServiceOrchestrator: 服务编排器实例
         """
         if not self.service_orchestrator:
-            # 延迟导入避免循环依赖
-            import importlib
+            from zservices.governance.service_orchestrator import ServiceOrchestrator
 
-            orchestrator_mod = importlib.import_module("zservices.governance.service_orchestrator")
-            ServiceOrchestrator = getattr(orchestrator_mod, "ServiceOrchestrator")
             self.service_orchestrator = ServiceOrchestrator()
             self.logger.debug("服务编排器初始化完成")
 

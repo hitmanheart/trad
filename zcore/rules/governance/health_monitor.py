@@ -6,7 +6,6 @@
 注意：HealthCheckStrategy 和 RecoveryAction 已迁移到 share.types.performance_types
 """
 
-import importlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -15,46 +14,12 @@ from threading import Event, Lock, Thread
 from typing import Any, Protocol, TypedDict
 
 from config.unified_config_v2 import config_manager as unified_config_manager
+from share.types import ServiceHealthStatus
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
-
-# 使用动态导入避免架构违规
-try:
-    service_base_module = importlib.import_module("zservices.governance.service_base")
-    _ImportedServiceHealthStatus: Any = service_base_module.ServiceHealthStatus
-except ImportError:
-    # 降级处理：提供占位符类
-    class _ServiceHealthStatus:
-        HEALTHY = "healthy"
-        UNHEALTHY = "unhealthy"
-        DEGRADED = "degraded"
-        UNKNOWN = "unknown"
-
-
-try:
-    ServiceHealthStatus = _ImportedServiceHealthStatus
-except NameError:
-    ServiceHealthStatus = _ServiceHealthStatus
-
-
-try:
-    service_factory_module = importlib.import_module("zservices.governance.service_factory")
-    _ImportedServiceGovernanceFactory: Any = service_factory_module.ServiceGovernanceFactory
-except ImportError:
-    # 降级处理：提供占位符类
-    class _ServiceGovernanceFactory:
-        def __init__(self, *args, **kwargs):
-            pass
-
-
-try:
-    ServiceGovernanceFactory = _ImportedServiceGovernanceFactory
-except NameError:
-    ServiceGovernanceFactory = _ServiceGovernanceFactory
-
 
 class _ServiceFactory(Protocol):
     def get_service(self, service_name: str) -> Any | None: ...

@@ -16,6 +16,17 @@ from ..task_defs import DataUpdateTaskType, TaskPriority
 
 logger = logging.getLogger(__name__)
 
+BEST_EFFORT_EVIDENCE_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
+
 def _maybe_backfill_recent_trader_plans_for_offline_eval(
     *,
     task: DataUpdateTask,
@@ -129,7 +140,7 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
         }
         task.metadata["profit_path_diagnostics"] = item
         summary["items"]["profit_path_diagnostics"] = item
-    except Exception as exc:  # pragma: no cover - best effort
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - best effort
         item = {"generated": False, "error": str(exc)}
         task.metadata["profit_path_diagnostics"] = item
         summary["items"]["profit_path_diagnostics"] = item
@@ -165,7 +176,7 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
         }
         task.metadata["fix_jiaqiang_stage1_rootcause"] = item
         summary["items"]["fix_jiaqiang_stage1_rootcause"] = item
-    except Exception as exc:  # pragma: no cover - best effort
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - best effort
         item = {"generated": False, "error": str(exc)}
         task.metadata["fix_jiaqiang_stage1_rootcause"] = item
         summary["items"]["fix_jiaqiang_stage1_rootcause"] = item
@@ -183,7 +194,7 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
         }
         task.metadata["context_hub_manifest"] = item
         summary["items"]["context_hub_manifest"] = item
-    except Exception as exc:  # pragma: no cover - best effort
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - best effort
         item = {"generated": False, "error": str(exc)}
         task.metadata["context_hub_manifest"] = item
         summary["items"]["context_hub_manifest"] = item
@@ -251,7 +262,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                     "unique_window_ends": int(summ_p.get("unique_window_ends", 0) or 0),
                     "weeks_remaining": int(summ_p.get("weeks_remaining", 0) or 0),
                 }
-            except Exception as exc:  # pragma: no cover
+            except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
                 task.metadata["weekly_evidence_progress"] = {
                     "generated": False,
                     "error": str(exc),
@@ -274,7 +285,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                     "status": str(audit.get("status") or ""),
                     "missing_required_total": int(summ.get("missing_required_total", 0) or 0),
                 }
-            except Exception as exc:  # pragma: no cover
+            except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
                 task.metadata["raw_snapshot_coverage_audit"] = {
                     "generated": False,
                     "error": str(exc),
@@ -306,7 +317,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                     "hard_missing": list(issues.get("hard_missing") or []),
                     "warnings": list(issues.get("warnings") or []),
                 }
-            except Exception as exc:  # pragma: no cover
+            except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
                 task.metadata["d1d2_evidence_chain"] = {
                     "generated": False,
                     "error": str(exc),
@@ -359,7 +370,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "ok": bool(stock_daily.get("ok")),
                 "end_date": str(inputs.get("end_date") or window_end),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["local_data_coverage"] = {
                 "generated": False,
                 "error": str(exc),
@@ -382,7 +393,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "status": str(audit.get("status") or ""),
                 "missing_required_total": int(summ.get("missing_required_total", 0) or 0),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["raw_snapshot_coverage_audit"] = {
                 "generated": False,
                 "error": str(exc),
@@ -414,7 +425,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "hard_missing": list(issues.get("hard_missing") or []),
                 "warnings": list(issues.get("warnings") or []),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["d1d2_evidence_chain"] = {
                 "generated": False,
                 "error": str(exc),
@@ -435,7 +446,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "status": str(pf.get("status") or ""),
                 "window_end": str(((pf.get("paper") or {}) if isinstance(pf.get("paper"), dict) else {}).get("window_end") or ""),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["paper_trading_feedback"] = {
                 "generated": False,
                 "error": str(exc),
@@ -458,7 +469,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "status": str(scan.get("status") or ""),
                 "suspicious_findings": int(summary.get("suspicious_findings", 0) or 0),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["invisible_mainline_scan"] = {
                 "generated": False,
                 "error": str(exc),
@@ -481,7 +492,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "scripts_import_findings": int(summ_a.get("scripts_import_findings", 0) or 0),
                 "shim_import_findings": int(summ_a.get("shim_import_findings", 0) or 0),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["import_surface_audit"] = {
                 "generated": False,
                 "error": str(exc),
@@ -522,7 +533,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "summary": str(rep.get("summary") or ""),
                 "best": rep.get("best"),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["trading_policy_tuning"] = {
                 "generated": False,
                 "error": str(exc),
@@ -551,7 +562,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "n_samples_total": int(diag.get("n_samples_total", 0) or 0),
                 "ready_for_governed_enforce": bool(diag.get("ready_for_governed_enforce")),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["score_return_calibration"] = {
                 "generated": False,
                 "error": str(exc),
@@ -590,7 +601,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 else None,
                 "ready_for_governed_enforce": bool(diag.get("ready_for_governed_enforce")),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["position_sizing_posterior"] = {
                 "generated": False,
                 "error": str(exc),
@@ -624,7 +635,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                     "skipped": True,
                     "reason": "not_scheduled_job",
                 }
-        except Exception as exc:  # pragma: no cover
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
             task.metadata["paper_auto_evolution"] = {
                 "ran": False,
                 "error": str(exc),
@@ -644,7 +655,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "status": str(rep.get("status") or "success"),
                 "consistency": rep.get("consistency") if isinstance(rep.get("consistency"), dict) else None,
             }
-        except Exception as exc:  # pragma: no cover - best effort
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - best effort
             task.metadata["trading_policy_chain_evidence"] = {
                 "generated": False,
                 "error": str(exc),
@@ -665,7 +676,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "decision": str(rec.get("decision") or ""),
                 "status": str(rec.get("status") or ""),
             }
-        except Exception as exc:  # pragma: no cover - 证据增强兜底
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
             task.metadata["promotion_evidence"] = {
                 "generated": False,
                 "error": str(exc),
@@ -701,7 +712,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                     "skipped": True,
                     "reason": "not_scheduled_job",
                 }
-        except Exception as exc:  # pragma: no cover
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
             task.metadata["paper_risk_management_promotion"] = {
                 "ran": False,
                 "error": str(exc),
@@ -724,7 +735,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "status": str(pol.get("status") or ""),
                 "window_end_latest": pol.get("window_end_latest"),
             }
-        except Exception as exc:  # pragma: no cover
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
             task.metadata["market_env_trader_weight_policy"] = {
                 "generated": False,
                 "error": str(exc),

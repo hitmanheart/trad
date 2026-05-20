@@ -590,7 +590,7 @@ class KMeansTransformerModel(IMarketEnvModel):
                     ).all():
                         raise ValueError("invalid soft probs from kmeans distances")
                     transformer_probs = probs
-                except Exception:
+                except (RuntimeError, TypeError, ValueError, FloatingPointError, AttributeError):
                     # Last-resort deterministic fallback (should be rare)
                     transformer_probs = np.eye(self.config.n_clusters)[kmeans_labels]
 

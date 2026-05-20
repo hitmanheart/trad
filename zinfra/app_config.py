@@ -66,18 +66,7 @@ class AppConfig:
             # 注册数据管理器
             self._register_data_managers(config.get("data", {}))
 
-            # 注册技术指标计算器（使用延迟导入避免架构违规）
-            self._register_indicator_calculators(config.get("indicators", {}))
-
-            # Cross-layer composition root registration (zinfra must not import zservices directly).
-            # Best-effort: do not block startup if optional services fail to register.
-            try:
-                from bootstrap_app_services import register_market_env_judge
-
-                # 主 DI（SSOT）：zinfra.di.container.Container
-                register_market_env_judge(self._container)
-            except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-                logger.warning("market_env_judge_service registration failed: %s", e)
+            self._register_cross_layer_services(config)
 
             # 使用service_bootstrap注册业务服务，避免架构违规
             self._register_services_via_bootstrap()
@@ -205,6 +194,21 @@ class AppConfig:
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"技术指标计算器注册失败，跳过注册: {e}")
             return
+
+    def _register_market_env_judge(self) -> None:
+        """注册市场环境判断服务（组合根入口）。"""
+        try:
+            from bootstrap_app_services import register_market_env_judge
+
+            register_market_env_judge(self._container)
+            logger.debug("已注册市场环境判断服务（通过组合根模块）")
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
+            logger.warning("market_env_judge_service registration failed: %s", e)
+
+    def _register_cross_layer_services(self, config: dict) -> None:
+        """集中注册需要组合根装配的跨层服务。"""
+        self._register_indicator_calculators(config.get("indicators", {}))
+        self._register_market_env_judge()
 
     def _register_services_via_bootstrap(self) -> None:
         """使用service_bootstrap注册业务服务，避免架构违规"""

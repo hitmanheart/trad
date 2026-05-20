@@ -344,6 +344,8 @@
 - 当前新增只读证据：
   - [runtime_data/tmp/trend_candidate_generation_challenger_18d_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_candidate_generation_challenger_18d_probe_20260520.json)
   - [runtime_data/tmp/trend_post_schema_variant_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_post_schema_variant_probe_20260520.json)
+  - [runtime_data/tmp/trend_soft_gate_promote_preflight_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_soft_gate_promote_preflight_20260520.json)
+  - [runtime_data/tmp/trend_soft_gate_promote_scope_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_soft_gate_promote_scope_probe_20260520.json)
   - 该 probe 基于跨 `2024/2025/2026` 的 18 个分散窗口，本地历史 compare 已显示：
     - `trend` 最小 challenger 会真实改变候选与 `selected_top12`
     - `20d avg_delta_mean = +0.0062`
@@ -362,6 +364,41 @@
     - 进一步按 schema 分层后，post-schema 新窗口的均值已是：
       - `10d avg_delta_mean = +0.0017`
       - `20d avg_delta_mean = +0.0099`
+    - 进一步做 promote preflight 后，post-schema `12` 窗口已达到：
+      - `used_fields_ready_windows = 12/12`
+      - `post_schema_ready = true`
+      - `readiness_note = post-schema soft gate has promote-preflight value`
+    - 进一步做 promote scope probe 后，当前已能更精确地区分：
+      - `selector_scope_shadow_ready = true`
+      - `formal_current_ready = false`
+      - 当前 formal current 的主要阻塞，已经收敛为 `post-schema normal bucket` 的 `20d` 均值仍为负
+    - 进一步做 `normal` 负拖累窗口只读拆分后，当前不建议再做一刀切 gate 微调：
+      - `2025-08-04 / 2026-04-02` 更像前段候选池已经变差；
+      - `2025-01-02 / 2026-02-13` 更像前段候选池略好但 selector 传导后变差；
+      - 因此下一步优先级应是：
+        1. 先按窗口类型区分“前段修题”与“selector 传导 mismatch”
+        2. 不把所有 `normal` 负窗口都粗暴归因成同一个 gate 问题
+    - 同时，结合 `explorer v5+50` 的已知成功经验，当前也已补充一个反例判断：
+      - `trend` 现在不像 `explorer` 那样，主问题可以先读成“第一阶段池子太宽太杂，缩池即可改善”；
+      - `post-schema normal` 的均值拆分反而显示：
+        - 第一阶段候选质量变化约 `-0.0348`
+        - 第二阶段传导变化约 `+0.0285`
+      - 因此当前高性价比动作不是先复制 `topk 50` 式收窄，而是优先解释“哪些 normal 窗口里前段方向被带偏了”。
+    - 进一步做前段画像归因后，这个“被带偏”的具体方向也已更清楚：
+      - 负拖累窗口里，challenger 新前置的票相对被替票，显著更高的是：
+        - `amount_ratio_10v10`
+        - `volume_ratio_10v10`
+        - `energy_confirm_uptrend`
+        - `turnover_spike_freq_20d`
+      - 但并没有更高的：
+        - `return_20d`
+        - `relative_strength_20d`
+      - 当前读法：
+        - 这版 `soft gate` 在部分 `normal` 窗口里，把 `trend` 往“右侧强确认/强爆发”的票推得略过了，
+        - 不够像“中期趋势已经站稳、后面还能延续”的票。
+      - 因此下一步不建议继续单纯加大量能确认，而应优先考虑：
+        1. 给 `return_20d / relative_strength_20d` 一点回补
+        2. 对“量能确认很强但中期强度不足”的画像加轻约束
     - 因此当前不建议优先投入旧 schema 大回填；更高性价比的动作，是先让 `soft gate` 进入更小范围 promote 评估。
     - 同时，当前 `candidate_generation` 没有按正式市场状态分流 gate 的现成机制，因此不建议为了 `trend` 第二轮新增机制。
     - 因此下一步仍应先修上游，不应提前切去 reward lane。
@@ -532,7 +569,7 @@
 | `opportunistic` 多周期 reward regression（第一轮） | 未实施 | 已明确为未来第一轮 reward regression 入口，但当前尚未满足正式开工条件 | 本地 oracle 研究 / `runtime_data/tmp/rl_reward_regression_last.json` |
 | `explorer` 多周期 reward regression（第二轮） | 未实施 | 当前先让 `fix-celue-1` 已 formal 的 `v5+50` 上游口径单独稳定；待第一轮结论更清楚后，再验证修复后续航表达。该项已同步登记到 `fix-celue-1 0.6.1 / 0.6.1A`，后续状态变化必须双向回写 | 本地 oracle 研究 / `fix-celue-1` `18.4A` / `fix-celue-1 0.6.1A` |
 | `stable` 多周期 reward regression（第三轮） | 未实施 | 已有本地数据依据，且 `stable selector v4` 已进一步支持“利润保留型稳健续航票”读法；当前不与 selector promote 同轮混改，待 `stable v4` 正式口径稳定后，作为下一条独立能力线进入 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` / `fix-celue-1 0.6` |
-| `trend` 多周期 reward regression（第四轮） | 未实施 | 已有本地数据依据，但当前与上游漏票、假突破过滤缠绕最深 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` |
+| `trend` 多周期 reward regression（第四轮） | 未实施 | 已有本地数据依据，但当前仍以前段上游收口优先；`soft gate` 已成为唯一保留研究口径，且 post-schema `12` 窗口已具备 selector-scope shadow / promote-review 价值，但 formal current 仍被 `normal bucket` 负拖累阻塞，因此旧 schema 回填暂不优先，reward lane 继续后置 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` / `runtime_data/tmp/trend_soft_gate_promote_scope_probe_20260520.json` |
 | `RL observation / raw env facts` 输入质量修复 | 进行中 | 当前正式 schema 已明确，应先做质量与收益归因 | README / observation tests |
 | `Score->Return calibration` 样本增厚与 readiness 复核 | 进行中 | 当前仍 `insufficient_calibration_data`，先累证据 | `score_return_calibration_last.json` |
 | `PositionSizing posterior` 保持 diagnostics-only，不静默接管正式仓位 | 进行中 | 当前 governed 仍只认 `official_like` | `position_sizing_posterior_last.json` |

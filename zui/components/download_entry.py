@@ -19,7 +19,7 @@ def _get_streamlit_callable(name: str) -> Callable[..., Any] | None:
     """Resolve a Streamlit callable from the live module so tests can patch it."""
     try:
         streamlit_module = import_module("streamlit")
-    except Exception:  # noqa: BLE001
+    except ImportError:
         streamlit_module = st
 
     candidate = getattr(streamlit_module, name, None)

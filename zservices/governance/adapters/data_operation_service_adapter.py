@@ -14,9 +14,6 @@ from datetime import datetime
 from typing import Any, TypedDict, cast
 
 from zinfra.base.audit import generate_trace_id
-
-# 延迟导入避免循环依赖
-# from zservices.data.data_operation_service import DataOperationService
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
 
 
@@ -28,6 +25,13 @@ class _OperationMetrics(TypedDict):
     average_operation_time: float
     total_operation_time: float
     operations_by_type: dict[str, int]
+
+
+def _load_data_operation_service_class() -> type[Any]:
+    """Load the wrapped service at first use while keeping a patchable test seam."""
+    from zservices.data.data_operation_service import DataOperationService
+
+    return DataOperationService
 
 
 class DataOperationServiceAdapter(ServiceGovernanceBase):
@@ -52,7 +56,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         """
         super().__init__(service_name, config_manager)
 
-        # 延迟初始化原始服务, 避免循环依赖
+        # 延迟初始化原始服务，避免适配器构造时触发重依赖。
         self._service: Any | None = None  # 使用Any类型避免导入依赖
         self._initialization_error: Exception | None = None
 
@@ -127,12 +131,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         """
         if self._service is None and self._initialization_error is None:
             try:
-                # 延迟导入避免循环依赖
-                import importlib
-
-                mod = importlib.import_module("zservices.data.data_operation_service")
-                DataOperationService = mod.DataOperationService
-
+                DataOperationService = _load_data_operation_service_class()
                 self.logger.info("正在初始化DataOperationService...")
                 self._service = DataOperationService(config_manager=self.config_manager)
 
@@ -156,7 +155,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
                 self.logger.info("DataOperationService初始化成功")
 
-            except Exception as e:
+            except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self._initialization_error = e
                 self.logger.error(f"DataOperationService初始化失败: {e}")
 
@@ -501,7 +500,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                 data={"stop_time": datetime.now().isoformat()},
             )
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.audit_exception(exception=e, operation="stop_task_manager")
             raise
 
@@ -577,6 +576,6 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                     "final_metrics": self._metrics.copy(),
                 },
             )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"关闭服务时出错: {e}")
             self.audit_exception(exception=e, operation="service_shutdown")

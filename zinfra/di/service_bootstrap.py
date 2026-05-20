@@ -39,12 +39,14 @@ class ServiceBootstrap:
         # 跨层装配（组合根）：zinfra 不直接依赖 zservices/zcore
         try:
             from bootstrap_app_services import (
+                register_market_env_judge,
                 register_technical_indicators,
                 register_zservices_adapters,
             )
 
             register_zservices_adapters(self.container)
             register_technical_indicators(self.container)
+            register_market_env_judge(self.container)
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
             # 启动期保持兼容：跨层服务不可用时不在此处中断
             pass
@@ -390,12 +392,20 @@ class ServiceBootstrap:
         try:
             from share.interfaces import IMarketEnvJudge, IMarketEnvJudgeFactory
 
-            # 注册市场环境判断器接口（占位符，由zservices层提供实现）
-            self.container.register(
-                IMarketEnvJudge,
-                lambda: None,  # 占位符实现，由zservices层提供
-                allow_override=True,
-            )
+            # 注册市场环境判断器接口占位符，但不覆盖组合根已注册的真实实现。
+            is_registered = getattr(self.container, "is_registered", None)
+            already = False
+            if callable(is_registered):
+                try:
+                    already = bool(is_registered(IMarketEnvJudge))
+                except (RuntimeError, TypeError, ValueError, AttributeError):
+                    already = False
+            if not already:
+                self.container.register(
+                    IMarketEnvJudge,
+                    lambda: None,  # 占位符实现，由zservices层提供
+                    allow_override=False,
+                )
 
             # 注册市场环境判断器工厂接口（占位符，由zservices层提供实现）
             self.container.register(

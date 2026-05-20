@@ -235,7 +235,7 @@ class ServiceGovernanceBase(ABC):
 
             return health_info
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._health_status = ServiceHealthStatus.UNHEALTHY
             self._last_health_check = datetime.now()
 

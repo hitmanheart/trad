@@ -195,7 +195,7 @@ class TradingCalendarService:
                 return formatted_days
 
             return None
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.warning(f"从Tushare获取交易日失败: {e}")
             return None
 
@@ -262,7 +262,7 @@ class TradingCalendarService:
             else:
                 logger.warning("未配置Tushare token，将使用工作日降级方案")
                 self._tushare_pro = None
-        except Exception as e:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"Tushare初始化失败: {e}")
             self._tushare_pro = None
 

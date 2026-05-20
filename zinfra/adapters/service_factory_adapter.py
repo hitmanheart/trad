@@ -76,7 +76,7 @@ class ServiceFactoryAdapter:
 
             return service_instance
 
-        except Exception as e:
+        except (ConfigurationError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             raise ServiceCreationError(f"创建服务失败: {service_type} -> {e}") from e
 
     def get_service(self, service_type: str, config: dict[str, Any] | None = None) -> Any:

@@ -304,6 +304,6 @@ class DataLoaderImpl(IDataManager):
                     symbol, start_date=start_date, end_date=end_date, **kwargs
                 )
             return self.get_stock_data(symbol, start_date, end_date, frequency=frequency, **kwargs)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._logger.warning(f"load_stock_data failed: {e}")
             return None

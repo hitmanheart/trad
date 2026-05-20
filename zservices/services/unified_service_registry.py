@@ -92,7 +92,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
 
                 return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"注册服务 {service_id} 失败: {e!s}")
             raise ServiceRegistrationError(
                 f"Failed to register service {service_id}: {e!s}",
@@ -212,7 +212,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             if service_id in self._health_checkers:
                 try:
                     return self._health_checkers[service_id](registration.service_instance)
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     logger.error(f"自定义健康检查失败 {service_id}: {e!s}")
                     return False
 

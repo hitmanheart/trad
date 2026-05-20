@@ -244,7 +244,7 @@ class RLModelManager:
                     with open(metadata_path) as f:
                         metadata = json.load(f)
                     algorithm_type = RLAlgorithmType(metadata.get("algorithm_type"))
-                except Exception as e:
+                except (OSError, json.JSONDecodeError, TypeError, ValueError, KeyError) as e:
                     self.logger.warning(f"元数据读取失败: {e}")
 
         if algorithm_type and algorithm_type in ALGORITHM_MAP:

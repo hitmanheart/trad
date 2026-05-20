@@ -62,7 +62,7 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
             encoding="utf-8",
             backup=False,
         )
-    except Exception:
+    except (ImportError, OSError, TypeError, ValueError, AttributeError):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

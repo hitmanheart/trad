@@ -748,7 +748,14 @@ class RollbackManager:
 
             logger.info(f"加载了 {len(self.rollback_points)} 个回滚点")
 
-        except Exception as e:
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            TypeError,
+            ValueError,
+            KeyError,
+        ) as e:
             logger.warning(f"加载回滚点失败: {e}")
 
     def _cleanup_old_rollback_points(self):
@@ -775,7 +782,7 @@ class RollbackManager:
                 if point.created_at < cutoff_time:
                     self._remove_rollback_point(point.point_id)
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"清理旧回滚点失败: {e}")
 
     def _remove_rollback_point(self, point_id: str):

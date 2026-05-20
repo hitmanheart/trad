@@ -102,7 +102,7 @@ class ModelPersistenceFactory:
             logger.info(f"创建持久化实例成功: {target_type.value} ({instance_name})")
             return instance
 
-        except Exception as e:
+        except (ModelPersistenceError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"创建持久化实例失败: {e}")
             raise ModelPersistenceError(f"创建持久化实例失败: {e}") from e
 
@@ -179,7 +179,7 @@ class ModelPersistenceFactory:
             if cls._is_mongodb_available(config["mongodb"]):
                 logger.info("检测到MongoDB可用, 使用MongoDB持久化")
                 return PersistenceType.MONGODB
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.debug(f"MongoDB不可用: {e}")
 
         # 回退到文件系统
@@ -191,7 +191,7 @@ class ModelPersistenceFactory:
         """检测MongoDB是否可用"""
         try:
             from pymongo import MongoClient
-            from pymongo.errors import ServerSelectionTimeoutError
+            from pymongo.errors import PyMongoError
 
             client: Any = MongoClient(
                 mongo_config["connection_string"],
@@ -203,7 +203,7 @@ class ModelPersistenceFactory:
             client.close()
             return True
 
-        except (ImportError, ServerSelectionTimeoutError, Exception):
+        except (ImportError, PyMongoError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             return False
 
     @classmethod
@@ -285,7 +285,7 @@ class ModelPersistenceFactory:
             if hasattr(instance, "close"):
                 try:
                     instance.close()
-                except Exception as e:
+                except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                     logger.warning(f"关闭持久化实例失败: {e}")
 
         cls._instances.clear()
@@ -300,7 +300,7 @@ class ModelPersistenceFactory:
         try:
             if cls._is_mongodb_available(cast(dict[str, Any], cls._default_config["mongodb"])):
                 available.append(PersistenceType.MONGODB)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.debug(f"MongoDB不可用: {e}")
 
         return available

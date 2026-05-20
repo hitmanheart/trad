@@ -33,14 +33,14 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any
 
+from zinfra.web_performance.contracts.i_performance_monitor import IPerformanceMonitor
+from zservices.market_env.accuracy_monitor import MarketEnvAccuracyMonitor
+from zservices.market_env.model_management import ModelRegistry
 from zservices.market_env.rollback_manager import (
     RollbackConfig,
     RollbackManager,
     RollbackStrategy,
 )
-from zinfra.web_performance.contracts.i_performance_monitor import IPerformanceMonitor
-from zservices.market_env.accuracy_monitor import MarketEnvAccuracyMonitor
-from zservices.market_env.model_management import ModelRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -637,7 +637,7 @@ class MarketEnvAutoRollback:
             with open(hist_path, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False, indent=2)
                 f.write("\n")
-        except Exception as exc:  # pragma: no cover - 观测增强兜底
+        except (OSError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
             logger.warning(
                 "Persisting market_env manual approval snapshot failed: %s",
                 exc,

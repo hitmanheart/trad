@@ -106,7 +106,7 @@ class ServiceRegistry:
 
                 if hasattr(service, "initialize"):
                     service.initialize()
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 raise ValidationError(f"服务初始化失败: {service_label}: {e}") from e
 
     def resolve(self, service_type: type | str, name: str | None = None) -> Any:

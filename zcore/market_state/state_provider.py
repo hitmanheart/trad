@@ -9,9 +9,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-# 延迟导入避免循环依赖
-# from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
-
 
 class MarketStateProvider:
     """统一市场状态提供器, 封装市场环境官的调用"""
@@ -27,18 +24,18 @@ class MarketStateProvider:
         self._cache: dict[str, Any] = {}
 
     def _create_market_env_judge(self):
-        """创建市场环境判断服务实例，使用服务注册机制避免循环依赖"""
+        """从 DI 中解析市场环境判断服务；不直接依赖 zservices 实现。"""
         try:
-            from zinfra.di.bootstrap import get_container
             from share.interfaces import IMarketEnvJudge
+            from zinfra.di.bootstrap import get_container
 
             container = get_container()
             # Canonical DI key: interface type
             mj = container.try_resolve(IMarketEnvJudge)
             if mj is not None:
                 return mj
-        except Exception as e:
-            logging.warning(f"无法获取MarketEnvJudgeService: {e}")
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
+            logging.warning(f"无法获取市场环境判断服务: {e}")
 
         return None
 
@@ -109,7 +106,7 @@ class MarketStateProvider:
             if use_cache:
                 self._cache[cache_key] = details
             return details["news_state"]
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logging.warning(f"get_current_market_state failed (fail-fast): {e}")
             return "no_data"
 
@@ -130,7 +127,7 @@ class MarketStateProvider:
                 macro_data,
             )
             return details["unified_state"]
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logging.warning(f"get_unified_market_state failed (fail-fast): {e}")
             return "no_data"
 
@@ -149,9 +146,9 @@ class MarketStateProvider:
             # 将DataFrame转换为numpy数组供MarketEnvJudge使用
             self._convert_to_market_data(index_data)
 
-            # 调用MarketEnvJudgeService的judge_market_state方法
+            # 调用 IMarketEnvJudge 契约方法。
             if self.market_env_judge is None:
-                raise RuntimeError("MarketEnvJudgeService not available")
+                raise RuntimeError("market environment judge is not available")
 
             result = self.market_env_judge.judge_market_state(
                 index_data=index_data,

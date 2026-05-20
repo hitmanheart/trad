@@ -151,7 +151,7 @@ def _evaluate_candidate_returns(
         if df is None:
             try:
                 raw = mgr.get_stock_data(symbol=str(sym), start_date=start, end_date=end)
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 raw = None
             df = _normalise_close_df(raw)
             cache[sym] = df
@@ -373,7 +373,14 @@ def evaluate_and_maybe_promote_candidate_generation(
                             cache=ret_cache,
                         ),
                     }
-                except Exception as exc:  # pragma: no cover - defensive
+                except (
+                    RuntimeError,
+                    OSError,
+                    TypeError,
+                    ValueError,
+                    KeyError,
+                    AttributeError,
+                ) as exc:  # pragma: no cover - defensive
                     return_eval_errors.append(f"{ds}:{t}:{exc!s}")
             by_trader_metrics[str(t)] = item
         per_day.append({"date": ds, "by_trader": by_trader_metrics})

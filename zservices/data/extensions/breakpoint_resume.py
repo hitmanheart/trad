@@ -167,7 +167,7 @@ class MongoCheckpointStorage(CheckpointStorage):
 
                 data_manager = get_unified_data_manager()
                 self._collection = data_manager.get_collection(self.collection_name)
-            except Exception as e:
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.error(f"Failed to connect to MongoDB: {e}")
                 raise
 
@@ -234,7 +234,7 @@ class MongoCheckpointStorage(CheckpointStorage):
                 doc["_id"]
                 for doc in self.collection.find({}, {"_id": 1})
             ]
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"Failed to list checkpoints from MongoDB: {e}")
             return []
 

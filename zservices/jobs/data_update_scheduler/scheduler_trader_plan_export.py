@@ -13,6 +13,16 @@ from .task_defs import DataUpdateTaskType
 if TYPE_CHECKING:
     pass
 
+BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _resolve_gate_version_id(metadata: dict[str, Any]) -> str:
     return str(metadata.get("gate_version_id") or "gate_v1_preview")
@@ -117,7 +127,7 @@ def _refresh_held_action_score_shadow_after_plan_export(
         refresh_summary["plan_files"] = int(len(plan_files))
         refresh_summary["reports_root"] = reports_root.as_posix()
         task.metadata["held_action_score_refresh"] = refresh_summary
-    except Exception as exc:  # pragma: no cover - defensive
+    except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover - defensive
         task.metadata["held_action_score_refresh"] = {
             "status": "held_action_score_refresh_failed",
             "trigger_reason": trigger_reason,
@@ -200,7 +210,7 @@ def _refresh_held_action_formal_candidate_evidence_after_plan_export(
             "max_dates_per_root": int(max_dates_per_root),
             "last_path": str(artifacts.get("last_path") or ""),
         }
-    except Exception as exc:  # pragma: no cover - defensive
+    except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover - defensive
         task.metadata["held_action_formal_candidate_evidence_refresh"] = {
             "status": "held_action_formal_candidate_evidence_refresh_failed",
             "trigger_reason": trigger_reason,
@@ -810,7 +820,7 @@ def _persist_trader_plan_summary_snapshot(
                 "summary": summary,
             },
         )
-    except Exception as exc:  # pragma: no cover - 观测增强兜底
+    except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover - 观测增强兜底
         logger.warning(
             "[%s] 写入 Trader 计划汇总状态快照失败: %s",
             trace_id,
@@ -950,7 +960,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     scheduler.completed_tasks,
                     str(workflow_id),
                 )
-            except Exception as exc:  # pragma: no cover - 防御性兜底
+            except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover - 防御性兜底
                 logger.warning(
                     "[%s] 从已完成任务中提取选股结果失败, 将不传入 plan_inputs: %s",
                     trace_id,
@@ -1007,7 +1017,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 per_trader_cap = int(
                     _try_build_trading_plan_generation_config_from_ssot().max_candidate_eval_per_trader
                 )
-            except Exception:
+            except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
                 per_trader_cap = 60  # fallback to config default (facts-only)
 
             task.metadata["local_market_data_preflight_symbol_cap_per_trader"] = int(
@@ -1060,7 +1070,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     cal_lb = int(
                         _try_build_trading_plan_generation_config_from_ssot().candidate_ohlcv_lookback_days
                     )
-                except Exception:
+                except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
                     cal_lb = 0
             cal_lb = int(cal_lb or 0)
             preflight_diag = ensure_local_stock_daily_covers_trading_day_window(
@@ -1096,7 +1106,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                          "(weekly_redownload is emergency re-download for recent days only; no cron), "
                          "or reduce the candidate universe / adjust thresholds, then retry."
                      )
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 pass
             raise RuntimeError(
                 "local_market_data_preflight_failed: "
@@ -1213,7 +1223,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             pre = task.metadata.get("local_market_data_preflight") or {}
             if isinstance(pre, dict):
                 excluded_symbols = [str(s) for s in (pre.get("excluded_symbols") or []) if str(s)]
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             excluded_symbols = []
 
         # Account snapshot (SSOT) -> account_config (optional).
@@ -1396,14 +1406,14 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                         "status": str(paper_cloud_review.get("status") or ""),
                         "review_scene": str(paper_cloud_review.get("review_scene") or ""),
                     }
-            except Exception as cloud_exc:  # pragma: no cover
+            except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as cloud_exc:  # pragma: no cover
                 logger.warning("[%s] paper_trading_window cloud_review_auto 生成失败（不阻断主链）: %s", trace_id, cloud_exc, exc_info=True)
                 task.metadata["cloud_review_paper_trading_window"] = {"generated": False, "error": str(cloud_exc)}
             task.metadata["paper_trading_feedback"] = {
                 "generated": True,
                 "output_path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),
             }
-        except Exception as exc:  # pragma: no cover - best-effort only
+        except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover - best-effort only
             logger.warning(
                 "[%s] paper_trading 监控产物生成失败（将忽略，不影响主流程）: %s",
                 trace_id,
@@ -1487,7 +1497,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 "cache_output_path": str(gate_paths["cache_latest"]).replace("\\", "/"),
                 "cache_history_path": str(gate_paths["cache_history"]).replace("\\", "/"),
             }
-        except Exception as exc:  # pragma: no cover
+        except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover
             logger.warning(
                 "[%s] 写入 trade_gate_pre_execution 预览事实失败: %s",
                 trace_id,

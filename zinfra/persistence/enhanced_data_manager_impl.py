@@ -60,7 +60,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
 
                 resolved = get_container().try_resolve(UnifiedDataManager)
                 self._enhanced_manager = resolved or UnifiedDataManager(**kwargs)
-            except Exception as e:
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.warning(f"通过DI容器获取UnifiedDataManager失败: {e}")
                 self._enhanced_manager = UnifiedDataManager(**kwargs)
 
@@ -72,7 +72,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 from zinfra.di.bootstrap import get_container
 
                 self._cache_manager = get_container().try_resolve(ICacheManager)
-            except Exception as e:
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.warning(f"通过DI容器获取缓存管理器失败: {e}")
                 self._cache_manager = None
 
@@ -513,7 +513,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             if hasattr(self._enhanced_manager, "clear_cache"):
                 return bool(self._enhanced_manager.clear_cache())
             return True
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"清空缓存失败: {e}",
                 extra={
@@ -677,7 +677,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 frequency=frequency,
                 **kwargs,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"保存数据失败: {e}",
                 extra={
@@ -716,7 +716,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         """保存数据"""
         try:
             return self._store_to_backend(symbol=symbol, data=data, data_type=data_type)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"保存数据失败: {e}",
                 extra={

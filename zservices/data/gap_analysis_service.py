@@ -31,7 +31,7 @@ def get_gap_analysis_service() -> GapAnalysisService:
             service.initialize()
         if not service.is_started:
             service.start()
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         # 如果已经启动过，忽略错误
         pass
     return service

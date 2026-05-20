@@ -41,7 +41,7 @@ class DataLoader:
             df_local = LocalLoader().load_stock_basic()
             if df_local is not None and not df_local.empty:
                 return df_local
-        except Exception:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
             # 本地读失败不阻断：进入外部回退路径
             pass
 
@@ -60,7 +60,7 @@ class DataLoader:
             )
             if stock_basic is not None and not stock_basic.empty:
                 return stock_basic
-        except Exception:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
             # 迁移期：保持降级，不吞掉上层异常语义（上层会记录）
             pass
 
@@ -74,7 +74,7 @@ class DataLoader:
             )
             if stock_basic_df is not None and not stock_basic_df.empty:
                 return stock_basic_df
-        except Exception:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
             pass
 
         return pd.DataFrame()
@@ -277,7 +277,7 @@ class StockBasicInfoService(IStockBasicInfoService):
                 self.logger.info(f"Tushare{len(stock_basic)}")
                 return stock_basic
 
-        except Exception as e:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"Tushare: {e}")
 
         try:
@@ -294,7 +294,7 @@ class StockBasicInfoService(IStockBasicInfoService):
                 self.logger.info(f"Baostock{len(stock_basic)}")
                 return stock_basic
 
-        except Exception as e:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f": {e}")
 
         return None

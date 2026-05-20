@@ -246,7 +246,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
             return result
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             error_msg = f"数据下载编排失败: {e}"
             self.logger.error(error_msg, exc_info=True)
 
@@ -365,7 +365,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             error_msg = f"停止数据编排器服务失败: {e}"
             self.logger.error(error_msg, exc_info=True)
 

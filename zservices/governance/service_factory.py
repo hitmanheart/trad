@@ -392,7 +392,7 @@ class ServiceGovernanceFactory:
 
             return health_summary
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             audit_logger.audit_exception(
                 exception=e,
                 stage="service_factory",

@@ -13,7 +13,6 @@
 from datetime import datetime
 from typing import Any, TypedDict, cast
 
-from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types import DataType
 from zinfra.base.audit import generate_trace_id
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
@@ -177,7 +176,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
             return health_info
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             return {
                 "status": ServiceHealthStatus.UNHEALTHY,
                 "error": str(e),
@@ -391,7 +390,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
             return status
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.audit_exception(exception=e, operation="get_data_status")
             raise
 

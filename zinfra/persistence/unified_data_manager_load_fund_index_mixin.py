@@ -81,7 +81,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 return None
             return data
 
-        except Exception as e:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"加载资金数据失败 {symbol}: {e}")
             return None
 
@@ -199,7 +199,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
 
             return fund_data
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取资金数据失败 {symbol}: {e}")
             return None
 
@@ -383,7 +383,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
 
             return data
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"加载指数数据失败 {symbol}: {e}")
             return None
 
@@ -465,7 +465,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             self.logger.info(f"数据保存成功: {file_path}")
             return True
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"保存数据失败 {symbol}: {e}")
             return False
 
@@ -475,7 +475,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             os.makedirs(os.path.dirname(file_path), exist_ok=True)
             data.to_csv(file_path, index=False, **kwargs)
             return True
-        except Exception as e:
+        except (OSError, UnicodeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"导出 CSV 失败 {file_path}: {e}")
             return False
 

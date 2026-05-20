@@ -351,7 +351,7 @@ class TribeManager(UnifiedBaseManager):
             )
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"更新部落性能失败: {e}")
             return False
 
@@ -591,7 +591,7 @@ class TribeManager(UnifiedBaseManager):
             self.logger.info(f"成功为部落 {tribe_id} 注册策略")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"注册部落策略失败: {e}")
             return False
 
@@ -655,7 +655,7 @@ class TribeManager(UnifiedBaseManager):
             self.logger.info(f"部落性能已更新: {tribe_id}")
             return True
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"更新部落性能失败: {tribe_id}, 错误: {e}")
             return False
 

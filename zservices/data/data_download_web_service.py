@@ -7,10 +7,11 @@
 
 import logging
 import os
-from datetime import datetime, timedelta
 import math
-from dataclasses import dataclass
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from json import JSONDecodeError
 from typing import Any
 
 from config.data_download_config import (
@@ -133,7 +134,7 @@ class DataDownloadWebService:
             try:
                 if mm is not None:
                     meta = mm.get_metadata(DataType.CYQ_PERF, str(symbol))
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 meta = None
 
             rel_path = None
@@ -276,7 +277,7 @@ class DataDownloadWebService:
                 "data_types": sorted(data_types),
                 "tasks": task_rows,
             }
-        except Exception as e:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.warning("读取活跃下载状态失败: %s", e)
             return {
                 "status": "error",
@@ -343,7 +344,7 @@ class DataDownloadWebService:
                         dedupe_key=f"daily_update:{today}",
                         evidence={"date": today, "failed_items": failed_items},
                     )
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 logger.debug("emit_alert_daily_update_failed", exc_info=True)
 
             return {
@@ -438,7 +439,7 @@ class DataDownloadWebService:
                     file_size_kb=file_size_kb,
                     download_duration=getattr(r, "duration_seconds", None),
                 )
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 # 记录失败不影响主流程（只影响可观测性）；保持 best-effort。
                 logger.debug("record global_versioned status failed", exc_info=True)
 
@@ -463,7 +464,7 @@ class DataDownloadWebService:
                     file_size_kb=None,
                     download_duration=duration_seconds,
                 )
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 logger.debug("record symbol_range status failed", exc_info=True)
 
         if data_types is None:
@@ -693,7 +694,7 @@ class DataDownloadWebService:
                                 "failed_symbol_range": failed_symbol_range,
                             },
                         )
-                except Exception:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                     logger.debug("emit_alert_initial_global_failed", exc_info=True)
                 return {
                     "status": "success",
@@ -1018,7 +1019,7 @@ class DataDownloadWebService:
                                 symbols=list(symbols),
                                 force=force,
                             )
-                        except Exception as exc:  # pragma: no cover - best effort
+                        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
                             history_bootstrap_diag = {
                                 "status": "failed",
                                 "trade_date": str(date),
@@ -1127,7 +1128,7 @@ class DataDownloadWebService:
                 "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
                 "missing_required_total": int(summ.get("missing_required_total", 0) or 0),
             }
-        except Exception as exc:  # pragma: no cover - best effort
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
             raw_cov = {"generated": False, "error": str(exc)}
 
         return {
@@ -1208,7 +1209,7 @@ class DataDownloadWebService:
         trading_days: list[str] = []
         try:
             trading_days = self.calendar.get_trading_dates(start_iso, end_iso)
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             trading_days = []
 
         if not trading_days:
@@ -1255,7 +1256,7 @@ class DataDownloadWebService:
                     dedupe_key=f"stock_daily_missing_{end_iso}_{lb}",
                     evidence={"missing_days": missing[:10], "missing_days_count": len(missing)},
                 )
-            except Exception:  # pragma: no cover - best effort
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):  # pragma: no cover - best effort
                 pass
 
         if bool(diag["offline_mode"]):
@@ -1319,7 +1320,7 @@ class DataDownloadWebService:
                 encoding="utf-8",
                 backup=False,
             )
-        except Exception:  # pragma: no cover - best effort
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):  # pragma: no cover - best effort
             pass
 
         if write_alerts and still_missing:
@@ -1336,7 +1337,7 @@ class DataDownloadWebService:
                         "repair_errors": diag.get("repair_errors", [])[:5],
                     },
                 )
-            except Exception:  # pragma: no cover - best effort
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):  # pragma: no cover - best effort
                 pass
 
         return diag
@@ -1544,7 +1545,7 @@ class DataDownloadWebService:
                 try:
                     conv = core.convert_date_snapshot_to_symbol_store(dt, trade_date=str(d))
                     attempt["symbol_store_update"] = conv if isinstance(conv, dict) else {"status": "unknown"}
-                except Exception as exc:  # pragma: no cover - best effort
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
                     attempt["symbol_store_update"] = {"status": "failed", "error": str(exc)}
 
                 diag["attempted_repairs"].append(
@@ -1565,7 +1566,7 @@ class DataDownloadWebService:
                 lookback_years=float(lookback_years or 0.2),
                 write=True,
             )
-        except Exception as exc:  # pragma: no cover - best effort
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
             audit2 = None
             diag.setdefault("warnings", [])
             diag["warnings"].append(f"audit_after_failed:{exc}")
@@ -1607,13 +1608,13 @@ class DataDownloadWebService:
                     encoding="utf-8",
                     backup=False,
                 )
-            except Exception:
+            except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
                 out.write_text(payload, encoding="utf-8")
             diag["ssot_write"]["ok"] = bool(out.exists() and out.stat().st_size > 0)
-        except Exception as exc:  # pragma: no cover
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover
             try:
                 diag["ssot_write"]["error"] = str(exc)
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, KeyError):
                 pass
 
         if write_alerts and diag["missing_required_end_day_keys"]:
@@ -1629,7 +1630,7 @@ class DataDownloadWebService:
                         "missing_required_total_after": diag.get("missing_required_total_after"),
                     },
                 )
-            except Exception:  # pragma: no cover
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):  # pragma: no cover
                 pass
 
         # Status: success if no end_day required missing; otherwise partial (still actionable).
@@ -1655,7 +1656,7 @@ class DataDownloadWebService:
         """
         try:
             return self.status_manager.get_download_history(days=days)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获取下载历史失败: {e}", exc_info=True)
             now = datetime.now()
             return [
@@ -1749,7 +1750,7 @@ class DataDownloadWebService:
 
                     # B2：不再 fallback legacy。记录缺失类型，供 UI 显式展示/排障。
                     ssot_missing_types.append(str(dt.value))
-                except Exception as e:
+                except (OSError, JSONDecodeError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     logger.debug(f"获取 {getattr(data_type, 'value', data_type)} 最早日期失败: {e}")
                     continue
 
@@ -1783,7 +1784,7 @@ class DataDownloadWebService:
                 "ssot_missing_types": ssot_missing_types,
             }
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"检查初始下载需求失败: {e}", exc_info=True)
             # 出错时保守返回需要下载，但必须显式标记 error（避免 UI 静默当作 no_data）
             three_years_ago = (datetime.now() - timedelta(days=1095)).strftime("%Y-%m-%d")

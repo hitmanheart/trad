@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import quote_plus
 
 from pymongo import MongoClient
+from pymongo.errors import PyMongoError
 
 from zinfra.config.mongo_settings import (
     DEFAULT_MONGO_URI,
@@ -82,7 +83,7 @@ def _resolve_task_queue_mongo_settings(
             resolved_mongo_uri = config_uri
         if not resolved_db_name and config_db_name:
             resolved_db_name = config_db_name
-    except Exception as e:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.debug(f"无法从统一配置读取 Mongo 设置，将回退到默认值: {e}")
 
     resolved_mongo_uri = resolved_mongo_uri or DEFAULT_MONGO_URI
@@ -126,7 +127,7 @@ class TaskQueueManager:
         """停止/释放资源（兼容旧 TaskManager.stop() 调用面）。"""
         try:
             self.client.close()
-        except Exception:
+        except (PyMongoError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
             # 关闭失败不应影响主流程
             pass
 

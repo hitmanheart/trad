@@ -274,7 +274,7 @@ class UnifiedDataManagerIndicatorsMixin:
                 indicators_service = container.try_resolve("technical_indicators_service")
                 if indicators_service and hasattr(indicators_service, "get_technical_indicators"):
                     return indicators_service.get_technical_indicators(data, configs)
-            except Exception:
+            except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 pass
 
             # 兜底：若 `technical_indicators_service` 未注册，则尝试使用容器内的 IIndicatorCalculator（若实现可用）。
@@ -283,7 +283,7 @@ class UnifiedDataManagerIndicatorsMixin:
                 calculator = self._get_indicator_calculator()
                 if calculator and hasattr(calculator, "calculate_indicators"):
                     return calculator.calculate_indicators(data, configs)
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, AttributeError):
                 pass
 
             # 不再回退导入 zcore（zinfra -> zcore 分层违规）；由上层通过 container 注册提供实现。

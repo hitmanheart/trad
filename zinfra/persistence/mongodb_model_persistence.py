@@ -12,7 +12,7 @@ from bson import ObjectId
 from pymongo import MongoClient
 from pymongo.collection import Collection
 from pymongo.database import Database
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, mongo_uri_from_env
 from zinfra.logging.log_config import get_logger
@@ -108,7 +108,7 @@ class MongoDBModelPersistence(IModelPersistence):
             self._client_or_raise().admin.command("ping")
             logger.info("MongoDB连接成功")
 
-        except Exception as e:
+        except (PyMongoError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"MongoDB连接失败: {e}")
             raise ModelPersistenceError(f"MongoDB连接失败: {e}") from e
 
@@ -130,7 +130,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
             logger.debug("MongoDB索引创建完成")
 
-        except Exception as e:
+        except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.warning(f"创建MongoDB索引失败: {e}")
 
     def _serialize_model(self, model: Any) -> bytes:
@@ -152,7 +152,7 @@ class MongoDBModelPersistence(IModelPersistence):
                 # 使用pickle序列化
                 return pickle.dumps(model)
 
-        except Exception as e:
+        except (OSError, pickle.PickleError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"模型原生序列化失败，使用pickle: {e}")
             return pickle.dumps(model)
 
@@ -174,7 +174,7 @@ class MongoDBModelPersistence(IModelPersistence):
             else:
                 # 使用pickle反序列化
                 return pickle.loads(data)  # noqa: S301 # 反序列化内部保存的可信模型数据
-        except Exception as e:
+        except (OSError, pickle.PickleError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"模型原生反序列化失败，使用pickle: {e}")
             return pickle.loads(data)  # noqa: S301 # 反序列化内部保存的可信模型数据
 
@@ -255,7 +255,7 @@ class MongoDBModelPersistence(IModelPersistence):
                     if old_storage.get("storage_type") == "gridfs":
                         try:
                             self._gridfs_or_raise().delete(ObjectId(old_storage["gridfs_id"]))
-                        except Exception as e:
+                        except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError) as e:
                             logger.warning(f"清理旧GridFS文件失败: {e}")
 
                 document["updated_at"] = datetime.now()
@@ -267,7 +267,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.info(f"模型 {model_id} 保存成功到MongoDB")
             return doc_id
 
-        except Exception as e:
+        except (ModelPersistenceError, PyMongoError, pickle.PickleError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"模型 {model_id} 保存失败: {e}")
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
@@ -292,7 +292,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.info(f"模型 {model_id} 从MongoDB加载成功")
             return model
 
-        except Exception as e:
+        except (ModelPersistenceError, ModelNotFoundError, PyMongoError, pickle.PickleError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"模型 {model_id} 加载失败: {e}")
             raise ModelPersistenceError(f"模型加载失败: {e}") from e
 
@@ -321,7 +321,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
             return document
 
-        except Exception as e:
+        except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             raise ModelPersistenceError(f"元数据读取失败: {e}") from e
 
     def update_metadata(self, model_id: str, metadata: dict[str, Any]) -> None:
@@ -339,7 +339,7 @@ class MongoDBModelPersistence(IModelPersistence):
             else:
                 logger.debug(f"模型 {model_id} 元数据更新成功")
 
-        except Exception as e:
+        except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             raise ModelPersistenceError(f"元数据更新失败: {e}") from e
 
     def exists(self, model_id: str) -> bool:
@@ -347,7 +347,7 @@ class MongoDBModelPersistence(IModelPersistence):
         try:
             count = self._collection_or_raise().count_documents({"model_id": model_id})
             return count > 0
-        except Exception as e:
+        except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"检查模型存在性失败: {e}")
             return False
 
@@ -367,7 +367,7 @@ class MongoDBModelPersistence(IModelPersistence):
                 if storage_info.get("storage_type") == "gridfs":
                     try:
                         self._gridfs_or_raise().delete(ObjectId(storage_info["gridfs_id"]))
-                    except Exception as e:
+                    except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError) as e:
                         logger.warning(f"清理GridFS文件失败: {e}")
 
             # 删除文档
@@ -379,7 +379,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.warning(f"模型 {model_id} 删除失败: 未找到文档")
             return False
 
-        except Exception as e:
+        except (ModelPersistenceError, ModelNotFoundError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"模型 {model_id} 删除失败: {e}")
             return False
 
@@ -426,7 +426,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
             return models
 
-        except Exception as e:
+        except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"列出模型失败: {e}")
             raise ModelPersistenceError(f"列出模型失败: {e}") from e
 
@@ -459,7 +459,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
             return versions
 
-        except Exception as e:
+        except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获取模型版本失败: {e}")
             raise ModelPersistenceError(f"获取模型版本失败: {e}") from e
 
@@ -484,13 +484,13 @@ class MongoDBModelPersistence(IModelPersistence):
                 try:
                     if self.delete_model(model_id):
                         deleted_count += 1
-                except Exception as e:
+                except (ModelPersistenceError, ModelNotFoundError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     logger.warning(f"清理模型版本 {model_id} 失败: {e}")
 
             logger.info(f"清理了 {deleted_count} 个旧版本模型（基础ID: {base_model_id}）")
             return deleted_count
 
-        except Exception as e:
+        except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"清理旧版本失败: {e}")
             raise ModelPersistenceError(f"清理旧版本失败: {e}") from e
 

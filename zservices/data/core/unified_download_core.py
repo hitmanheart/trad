@@ -85,7 +85,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         parent = full_path.parent
         try:
             parent.mkdir(parents=True, exist_ok=True)
-        except Exception as exc:
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
             raise RuntimeError(
                 f"target_parent_prepare_failed:{data_type.value}:{parent.as_posix()}:{exc}"
             ) from exc
@@ -274,7 +274,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         downloaded=True,
                     )
                     self.metadata_manager.save(data_type)
-                except Exception:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                     pass
                 return DownloadResult(
                     status=DownloadStatus.COMPLETED,
@@ -300,7 +300,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 try:
                     if full_path.exists() and full_path.stat().st_size == 0:
                         full_path.unlink()
-                except Exception:
+                except (RuntimeError, OSError, TypeError, ValueError):
                     pass
                 return DownloadResult(
                     status=DownloadStatus.FAILED,
@@ -332,7 +332,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     downloaded=True,
                 )
                 self.metadata_manager.save(data_type)
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 pass
             return DownloadResult(
                 status=DownloadStatus.COMPLETED,
@@ -463,7 +463,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 try:
                     if full_path.exists() and full_path.stat().st_size == 0:
                         full_path.unlink()
-                except Exception:
+                except (RuntimeError, OSError, TypeError, ValueError):
                     pass
                 return DownloadResult(
                     status=DownloadStatus.FAILED,
@@ -505,7 +505,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 try:
                     if full_path.exists() and full_path.stat().st_size == 0:
                         full_path.unlink()
-                except Exception:
+                except (RuntimeError, OSError, TypeError, ValueError):
                     pass
                 return DownloadResult(
                     status=DownloadStatus.FAILED,
@@ -596,7 +596,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             if full_path.exists() and force:
                 try:
                     full_path.unlink()
-                except Exception:
+                except (RuntimeError, OSError, TypeError, ValueError):
                     pass
             df.to_csv(full_path, index=False, encoding="utf-8")
 
@@ -613,7 +613,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     downloaded=True,
                 )
                 self.metadata_manager.save(data_type)
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 pass
 
             return DownloadResult(
@@ -936,7 +936,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 dfs.append(df)
                 try:
                     batch_date_values.add(str(date_value_fn(td)))
-                except Exception:
+                except (RuntimeError, TypeError, ValueError):
                     pass
 
             # Fail-fast: missing/empty snapshot files indicate a broken SSOT chain

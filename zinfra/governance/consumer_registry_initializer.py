@@ -239,7 +239,7 @@ class ConsumerRegistryInitializer:
                 self._governance_manager.register_data_consumer(consumer_mapping)
                 logger.info(f"Successfully initialized consumer {consumer_id}")
                 initialized_count += 1
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 logger.error(f"Failed to initialize consumer {consumer_id}: {e}")
 
         logger.info(
@@ -266,7 +266,7 @@ class ConsumerRegistryInitializer:
             # Here would be the actual registration logic
             logger.info(f"Successfully initialized consumer {consumer_id}")
             return True
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"Failed to initialize consumer {consumer_id}: {e}")
             return False
 

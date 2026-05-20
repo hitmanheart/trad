@@ -95,7 +95,7 @@ def _refresh_stock_behavior_asset_index_best_effort(*, daily_path: Path, manifes
             "collection": str(result.get("collection") or ""),
             "formal_consumer_changed": False,
         }
-    except Exception as exc:  # pragma: no cover - best-effort guard for optional Mongo path
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best-effort guard for optional Mongo path
         return {
             "status": "skipped",
             "upserted_count": 0,

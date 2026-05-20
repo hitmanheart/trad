@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import zipfile
 from datetime import datetime
+from json import JSONDecodeError
 from pathlib import Path
 from typing import Any
 
@@ -111,7 +112,7 @@ class FileSystemModelPersistence(IModelPersistence):
 
             logger.debug(f"模型 {model_id} 备份完成: {backup_dir}")
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"模型 {model_id} 备份失败: {e}")
 
     def _save_compressed_model(self, model: Any, model_path: Path) -> None:
@@ -136,7 +137,7 @@ class FileSystemModelPersistence(IModelPersistence):
                     return
                 finally:
                     shutil.rmtree(tmp_dir, ignore_errors=True)
-        except Exception:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
             # SB3 不可用/或不是 SB3 模型：走 pickle 兼容路径
             pass
 
@@ -166,7 +167,7 @@ class FileSystemModelPersistence(IModelPersistence):
             # 清理临时文件
             temp_pkl_path.unlink()
 
-        except Exception as e:
+        except (OSError, pickle.PickleError, zipfile.BadZipFile, RuntimeError, TypeError, ValueError, AttributeError) as e:
             # 清理临时文件
             if temp_pkl_path.exists():
                 temp_pkl_path.unlink()
@@ -193,7 +194,7 @@ class FileSystemModelPersistence(IModelPersistence):
             # 导致 pickle.load 报 "persistent id" 之类错误。
             try:
                 head4 = pkl_path.read_bytes()[:4]
-            except Exception:
+            except (OSError, RuntimeError, TypeError, ValueError):
                 head4 = b""
 
             if head4 == b"PK\x03\x04":
@@ -202,7 +203,7 @@ class FileSystemModelPersistence(IModelPersistence):
                     meta = self.get_model_metadata(model_path.stem)
                     if isinstance(meta, dict):
                         algo_name = meta.get("algo")
-                except Exception:
+                except (ModelPersistenceError, ModelNotFoundError, OSError, JSONDecodeError, RuntimeError, TypeError, ValueError, KeyError):
                     algo_name = None
 
                 if not algo_name:
@@ -219,7 +220,7 @@ class FileSystemModelPersistence(IModelPersistence):
             with open(pkl_path, "rb") as f:
                 return pickle.load(f)  # noqa: S301 # 加载内部保存的可信模型文件
 
-        except Exception as e:
+        except (OSError, pickle.PickleError, zipfile.BadZipFile, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             raise ModelPersistenceError(f"压缩模型加载失败: {e}") from e
         finally:
             # 清理临时目录
@@ -272,7 +273,7 @@ class FileSystemModelPersistence(IModelPersistence):
             logger.info(f"模型 {model_id} 保存成功")
             return model_id
 
-        except Exception as e:
+        except (OSError, pickle.PickleError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"模型 {model_id} 保存失败: {e}")
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
@@ -320,7 +321,7 @@ class FileSystemModelPersistence(IModelPersistence):
 
         except ModelNotFoundError:
             raise
-        except Exception as e:
+        except (OSError, pickle.PickleError, zipfile.BadZipFile, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"模型 {model_id} 加载失败: {e}")
             raise ModelPersistenceError(f"模型加载失败: {e}") from e
 
@@ -349,7 +350,7 @@ class FileSystemModelPersistence(IModelPersistence):
 
             return deleted
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"模型 {model_id} 删除失败: {e}")
             return False
 
@@ -393,7 +394,7 @@ class FileSystemModelPersistence(IModelPersistence):
                     "size": model_path.stat().st_size if model_path.exists() else 0,
                 }
 
-            except Exception as e:
+            except (OSError, JSONDecodeError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.warning(f"读取模型元数据失败 {metadata_file}: {e}")
 
         return models
@@ -408,7 +409,7 @@ class FileSystemModelPersistence(IModelPersistence):
         try:
             with open(metadata_path, encoding="utf-8") as f:
                 return json.load(f)
-        except Exception as e:
+        except (OSError, JSONDecodeError, RuntimeError, TypeError, ValueError) as e:
             logger.error(f"读取模型元数据失败 {model_id}: {e}")
             raise ModelPersistenceError(f"读取模型元数据失败: {e}") from e
 
@@ -430,7 +431,7 @@ class FileSystemModelPersistence(IModelPersistence):
                 json.dump(current, f, ensure_ascii=False, indent=2)
         except ModelNotFoundError:
             raise
-        except Exception as e:
+        except (ModelPersistenceError, OSError, JSONDecodeError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             raise ModelPersistenceError(f"元数据更新失败: {e}") from e
 
     def get_model_versions(self, base_model_id: str) -> dict[str, dict[str, Any]]:
@@ -445,7 +446,7 @@ class FileSystemModelPersistence(IModelPersistence):
             model_id = metadata_file.stem
             try:
                 versions[model_id] = self.get_model_metadata(model_id)
-            except Exception as e:
+            except (ModelPersistenceError, ModelNotFoundError, OSError, JSONDecodeError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.warning(f"读取模型版本元数据失败 {metadata_file}: {e}")
         return versions
 
@@ -466,7 +467,7 @@ class FileSystemModelPersistence(IModelPersistence):
             try:
                 if self.delete_model(model_id):
                     deleted_count += 1
-            except Exception as e:
+            except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                 logger.warning(f"清理模型版本 {model_id} 失败: {e}")
         return deleted_count
 

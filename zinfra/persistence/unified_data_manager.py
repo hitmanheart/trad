@@ -6,13 +6,11 @@
 4. 数据预处理和验证
 """
 
-import os
-from collections.abc import Callable
 from datetime import datetime
-from pathlib import Path
-from typing import Any
 
 import pandas as pd
+
+from config.path_manager import PathManager
 
 # 移除对zcore的直接导入，改为延迟加载
 # from zcore.indicators.technical_indicators import get_technical_indicators
@@ -20,7 +18,7 @@ import pandas as pd
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.config.path_settings import resolve_data_dir
-from config.path_manager import PathManager
+
 
 def _normalize_date_arg(value: str | datetime | None) -> str | None:
     if value is None:
@@ -82,13 +80,14 @@ class FundDataLoader:
 
 
 
-from .unified_data_manager_config_mixin import UnifiedDataManagerConfigMixin
-from .unified_data_manager_load_stock_mixin import UnifiedDataManagerLoadStockMixin
-from .unified_data_manager_load_fund_index_mixin import UnifiedDataManagerLoadFundIndexMixin
-from .unified_data_manager_transform_mixin import UnifiedDataManagerTransformMixin
 from .unified_data_manager_cache_mixin import UnifiedDataManagerCacheMixin
+from .unified_data_manager_config_mixin import UnifiedDataManagerConfigMixin
 from .unified_data_manager_indicators_mixin import UnifiedDataManagerIndicatorsMixin
+from .unified_data_manager_load_fund_index_mixin import UnifiedDataManagerLoadFundIndexMixin
+from .unified_data_manager_load_stock_mixin import UnifiedDataManagerLoadStockMixin
 from .unified_data_manager_misc_mixin import UnifiedDataManagerMiscMixin
+from .unified_data_manager_transform_mixin import UnifiedDataManagerTransformMixin
+
 
 class UnifiedDataManager(
     UnifiedDataManagerConfigMixin,
@@ -126,12 +125,8 @@ def get_unified_data_manager(
     Returns:
         IUnifiedDataManager实例
     """
-    import importlib
-
     from share.interfaces.i_data_manager_factory import IDataManagerFactory
-
-    factory_mod = importlib.import_module("zinfra.persistence.unified_data_manager_factory")
-    get_unified_data_manager_factory = factory_mod.get_unified_data_manager_factory
+    from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
 
     factory: IDataManagerFactory = get_unified_data_manager_factory()
     return factory.get_instance(
@@ -156,7 +151,7 @@ def get_local_unified_data_manager(
       / backtest engines that must be replayable and must not trigger implicit downloads.
     """
     from trad_data.sources.local.local_loader import LocalLoader
-    from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
+    from zinfra.config.path_settings import DEFAULT_DATA_DIR
 
     # Important: instance caching is keyed by instance_key only. Tests (and some tools)
     # may override TRAD_DATA_DIR within the same process. If we keep a single fixed

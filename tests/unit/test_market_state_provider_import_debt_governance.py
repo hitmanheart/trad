@@ -1,0 +1,40 @@
+"""文件路径: tests/unit/test_market_state_provider_import_debt_governance.py
+文件名: test_market_state_provider_import_debt_governance.py
+文件职责: 防止市场状态/行情 provider 治理后回流隐式跨层依赖。
+"""
+
+import inspect
+
+import pandas as pd
+
+
+class _DummyDataManager:
+    def get_stock_pool_data(self, symbols, start_date, end_date):
+        return pd.DataFrame(
+            {
+                "symbol": symbols,
+                "start_date": start_date,
+                "end_date": end_date,
+            }
+        )
+
+
+def test_market_data_provider_does_not_resolve_market_env_judge_from_global_di() -> None:
+    """zinfra.persistence 不应主动从全局 DI 上探解析市场环境判断服务。"""
+    from zinfra.persistence.market_data_provider import MarketDataProvider
+
+    provider = MarketDataProvider(data_manager=_DummyDataManager())
+
+    assert provider.market_env_judge is None
+    assert provider.get_all_data(["000001.SZ"], "2025-01-01", "2025-01-02").shape[0] == 1
+    assert not hasattr(provider, "_create_market_env_judge")
+
+
+def test_market_state_provider_does_not_reference_zservices_implementation() -> None:
+    """zcore 市场状态 provider 只能依赖接口/DI，不应直接引用 zservices 实现。"""
+    import zcore.market_state.state_provider as state_provider
+
+    source = inspect.getsource(state_provider)
+
+    assert "zservices.market_env" not in source
+    assert "MarketEnvJudgeService" not in source

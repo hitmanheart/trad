@@ -106,7 +106,7 @@ class ZServicesRegistration:
                 )
 
                 return EvolutionMonitorService()
-            except Exception:
+            except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
                 return None
 
         self.container.register(

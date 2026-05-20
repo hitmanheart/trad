@@ -1345,6 +1345,1058 @@
 - 最新统计：`zservices=687 / zcore=50 / zinfra=101`，合计 838。
 - 候选池同步：中风险候选池外完成治理适配器只读状态点。
 
+### 5.141 第 342 批：UnifiedDataDownloaderAdapter 健康检查诊断收窄 ✅
+
+- 范围：`zservices/governance/adapters/unified_data_downloader_adapter.py`。
+- 治理内容：将 `_perform_health_check()` 的 facade 初始化 / metrics / config 诊断失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：下载执行、gap 分析、shutdown 等主流程 / 生命周期宽兜底继续保留。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成治理适配器只读健康摘要点。
+
+### 5.142 第 343 批：UnifiedDataDownloaderAdapter 数据状态读取收窄 ✅
+
+- 范围：`zservices/governance/adapters/unified_data_downloader_adapter.py`。
+- 治理内容：将 `get_data_status()` 的 DataStatusChecker 只读状态读取失败收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍审计后抛出；不改变数据下载或正式数据写入。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成下载治理适配器状态读取点。
+
+### 5.143 第 344 批：ServiceGovernanceFactory 健康汇总包装收窄 ✅
+
+- 范围：`zservices/governance/service_factory.py`。
+- 治理内容：将 `perform_health_checks()` 外层健康汇总包装收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：服务创建、shutdown_all_services 等实例生命周期宽兜底继续保留。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成服务治理健康汇总点。
+
+### 5.144 第 345 批：AtomicFileWriter 提交失败包装收窄 ✅
+
+- 范围：`zinfra/utils/atomic_file_writer.py`。
+- 治理内容：将 `_atomic_commit()` 的 rename / backup restore 失败包装收窄到 IO / 运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：`open()` 上下文管理器中用户写入块抛出的任意异常仍保留宽兜底，用于清理临时文件并原样抛出。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成工具层原子提交点。
+
+### 5.145 第 346 批：AtomicFileWriter 静态原子写入包装收窄 ✅
+
+- 范围：`zinfra/utils/atomic_file_writer.py`。
+- 治理内容：将 `write_atomic()` 的编码 / 路径 / 原子替换失败包装收窄到 IO / 类型 / 取值 / ValidationError。
+- 保留范围：失败仍清理临时文件并包装为 `ValidationError`；不改变成功写入路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成工具层写文件辅助点。
+
+### 5.146 第 347 批：ModelPersistenceFactory 创建失败包装收窄 ✅
+
+- 范围：`zinfra/persistence/model_persistence_factory.py`。
+- 治理内容：将 `create_persistence()` 外层实例创建失败包装收窄到持久化错误 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍包装为 `ModelPersistenceError`；不改变 filesystem / MongoDB 成功创建路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成持久化工厂创建包装点。
+
+### 5.147 第 348 批：ModelPersistenceFactory 自动类型检测收窄 ✅
+
+- 范围：`zinfra/persistence/model_persistence_factory.py`。
+- 治理内容：将 `_determine_persistence_type()` 中 MongoDB 自动可用性检测失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：MongoDB 不可用仍回退 filesystem；不改变配置优先级。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成持久化类型只读检测点。
+
+### 5.148 第 349 批：ModelPersistenceFactory Mongo 可用性检测收窄 ✅
+
+- 范围：`zinfra/persistence/model_persistence_factory.py`。
+- 治理内容：将 `_is_mongodb_available()` 的可选依赖导入、Mongo ping、配置读取失败回退收窄到 `ImportError` / `PyMongoError` / IO / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：MongoDB 不可用仍返回 `False`；不改变 filesystem fallback。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成可选 Mongo 检测点。
+
+### 5.149 第 350 批：ModelPersistenceFactory 缓存清理关闭失败收窄 ✅
+
+- 范围：`zinfra/persistence/model_persistence_factory.py`。
+- 治理内容：将 `clear_cache()` 中缓存实例 `close()` 失败日志收窄到运行时 / IO / 类型 / 取值 / 属性异常。
+- 保留范围：缓存仍会清空；单实例关闭失败只记录 warning。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成持久化缓存清理辅助点。
+
+### 5.150 第 351 批：ModelPersistenceFactory 可用类型检测收窄 ✅
+
+- 范围：`zinfra/persistence/model_persistence_factory.py`。
+- 治理内容：将 `get_available_types()` 的 MongoDB 可选类型检测失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：filesystem 仍始终可用；MongoDB 不可用只 debug 记录。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成持久化能力只读查询点。
+
+### 5.151 第 352 批：BackgroundServiceManager 配置读取兜底收窄 ✅
+
+- 范围：`zservices/services/background_service_manager.py`。
+- 治理内容：将 `get_config()` 中统一配置读取失败回退收窄到导入 / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回空配置；不改变后台服务启动/停止行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成后台服务配置读取点。
+
+### 5.152 第 353 批：BackgroundServiceManager 默认服务配置解析收窄 ✅
+
+- 范围：`zservices/services/background_service_manager.py`。
+- 治理内容：将 `_register_default_services()` 单项配置解析 / 类型转换失败回退收窄到运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：坏配置项仍只记录并跳过；不影响其他服务配置项注册。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成后台服务默认配置解析点。
+
+### 5.153 第 354 批：BackgroundServiceManager 单服务健康状态检查收窄 ✅
+
+- 范围：`zservices/services/background_service_manager.py`。
+- 治理内容：将 `_check_service_health()` 的线程状态读取 / restart 计数字段访问失败收窄到运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：监控主循环、restart、start/stop 生命周期宽兜底继续保留。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成后台服务健康状态只读点。
+
+### 5.154 第 355 批：BackgroundServiceManager 服务注册状态写入收窄 ✅
+
+- 范围：`zservices/services/background_service_manager.py`。
+- 治理内容：将 `register_service()` 的重复判断 / 内存注册表写入失败回退收窄到运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `False`；不改变已注册服务生命周期。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成后台服务注册辅助点。
+
+### 5.155 第 356 批：BackgroundServiceManager 状态查询汇总收窄 ✅
+
+- 范围：`zservices/services/background_service_manager.py`。
+- 治理内容：将 `get_service_status()` 与 `get_all_services_status()` 的只读状态汇总失败回退收窄到运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `None` 或 `{}`；不改变启动、停止、重启、shutdown 行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 49 passed。
+- 最新统计：`zservices=678 / zcore=50 / zinfra=95`，合计 823。
+- 候选池同步：中风险候选池外完成后台服务状态读板点。
+
+### 5.156 第 357 批：DataDownloadWebService CYQ 本地建档判断收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `_plan_cyq_history_bootstrap_symbols()` 中 metadata 读取失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍按未建档处理；不触发下载、不改变正式数据写入。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成下载 UI 辅助建档判断点。
+
+### 5.157 第 358 批：DataDownloadWebService 活跃下载状态读取收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `get_active_data_download_runtime_status()` 的 scheduler inbox 只读状态读取失败收窄到导入 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 UI error 状态；不改变 scheduler 任务或正式 request 消费入口。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成 UI 活跃下载状态读板点。
+
+### 5.158 第 359 批：DataDownloadWebService 当日更新告警 best-effort 收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `trigger_daily_update()` 中 facts-only alert 写入失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：真实当日下载主流程外层宽兜底继续保留；告警写入失败不阻断下载结果返回。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成 facts-only 告警辅助点。
+
+### 5.159 第 360 批：DataDownloadWebService CYQ 单日历史补齐诊断收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `download_single_day()` 中 CYQ 历史补齐诊断失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：单日真实下载失败隔离仍保留宽兜底；这里只治理 history_bootstrap 诊断字段构造。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成 CYQ 诊断辅助点。
+
+### 5.160 第 361 批：DataDownloadWebService raw coverage audit 生成收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将每日下载后的 raw snapshot coverage facts-only 审计生成失败回退收窄到导入 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：coverage audit 失败仍只写入诊断字段；不阻断每日下载结果。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成 raw coverage facts-only 审计点。
+
+### 5.161 第 362 批：DataDownloadWebService 交易日读取 fallback 收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `repair_recent_stock_daily_snapshot_gaps()` 中 calendar 交易日读取失败 fallback 收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍进入本地 index_daily 只读推导 fallback；不改变修复下载入口。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成近期缺口诊断日历读取点。
+
+### 5.162 第 363 批：DataDownloadWebService 缺口提醒告警 best-effort 收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将近期 stock_daily 缺口 warning alert 写入失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：告警失败仍不阻断 detect-only / repair 诊断；不改变下载或落盘路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成缺口修复 facts-only 告警点。
+
+### 5.163 第 364 批：DataDownloadWebService symbol store 同步诊断收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 required open-day repair 中 date snapshot 转 symbol store 的 best-effort 诊断失败收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：单个 snapshot 修复失败隔离仍按原逻辑记录；symbol store 同步失败只进入 attempt 诊断字段。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成修复诊断辅助点。
+
+### 5.164 第 365 批：DataDownloadWebService 修复后二次审计收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 required open-day repair 后 raw snapshot 二次审计生成失败回退收窄到导入 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：审计失败仍记录 warning；不改变已完成的修复尝试结果。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成修复后 facts-only 审计点。
+
+### 5.165 第 366 批：DataDownloadWebService 诊断 SSOT 写入 fallback 收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 required open-day repair 诊断 SSOT 写入中 `AtomicFileWriter.write_text()` fallback 收窄到 IO / 运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：原子写失败仍回退普通 `write_text`；不改变正式 latest/history/manifest。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成诊断 SSOT best-effort 写入点。
+
+### 5.166 第 367 批：DataDownloadWebService 诊断 SSOT 外层写入收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 required open-day repair 诊断 SSOT 外层写入失败回退收窄到 IO / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：写入失败只记录 `ssot_write.error`；不影响 repair 诊断返回。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成诊断 SSOT 外层保护点。
+
+### 5.167 第 368 批：DataDownloadWebService 诊断错误字段记录收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将诊断 SSOT 写入失败后再写 `diag["ssot_write"]["error"]` 的兜底收窄到运行时 / 类型 / 取值 / 键访问异常。
+- 保留范围：该内层兜底仅防止诊断结构异常；不改变业务返回。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成诊断结构保护点。
+
+### 5.168 第 369 批：DataDownloadWebService 尾端缺口 error alert 收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 required open-day 尾端缺口 error alert 写入失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：告警失败不改变 `partial/success` 判定；不改变任何下载或修复动作。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成尾端缺口 facts-only 告警点。
+
+### 5.169 第 370 批：DataDownloadWebService 下载历史 UI 错误记录收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `get_download_history()` 的 UI 下载历史读取失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回单条 `status=error` 记录，避免 UI 误判为“暂无记录”。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成下载历史 UI 读板点。
+
+### 5.170 第 371 批：DataDownloadWebService 初始下载元数据解析收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `check_need_initial_download()` 中单个数据类型 metadata JSON 读取 / 解析失败回退收窄到 IO / JSONDecodeError / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：单类型失败仍记录并继续检查其他类型；不触发下载动作。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成初始下载需求只读元数据解析点。
+
+### 5.171 第 372 批：DataDownloadWebService 初始下载需求外层诊断收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `check_need_initial_download()` 外层 UI 诊断失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍保守返回 `need_download=True` 且显式 `status=error`；不执行下载。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 16 passed。
+- 最新统计：`zservices=662 / zcore=50 / zinfra=95`，合计 807。
+- 候选池同步：中风险候选池外完成初始下载需求 UI 诊断点。
+
+### 5.172 第 373 批：FileSystemModelPersistence SB3 zip 头读取收窄 ✅
+
+- 范围：`zinfra/persistence/filesystem_model_persistence.py`。
+- 治理内容：将 `_load_compressed_model()` 中 SB3 兼容分支读取 payload 头失败回退收窄到 IO / 运行时 / 类型 / 取值异常。
+- 保留范围：模型保存 / 加载外层包装仍保持原语义；不改变模型产物 latest/history/manifest。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成模型兼容读取辅助点。
+
+### 5.173 第 374 批：FileSystemModelPersistence SB3 metadata 探测收窄 ✅
+
+- 范围：`zinfra/persistence/filesystem_model_persistence.py`。
+- 治理内容：将 SB3 zip payload 分支读取 metadata.algo 失败回退收窄到模型持久化错误 / IO / JSON / 类型 / 取值 / 键访问异常。
+- 保留范围：缺 metadata.algo 仍 fail-fast 抛 `ModelPersistenceError`；不吞掉真实模型加载失败。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成模型 metadata 兼容探测点。
+
+### 5.174 第 375 批：FileSystemModelPersistence 模型列表 metadata 读取收窄 ✅
+
+- 范围：`zinfra/persistence/filesystem_model_persistence.py`。
+- 治理内容：将 `list_models()` 中单个 metadata 文件读取失败隔离收窄到 IO / JSON / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：坏 metadata 仍 warning 后跳过；不改变模型文件或版本指针。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成模型列表只读查询点。
+
+### 5.175 第 376 批：FileSystemModelPersistence 版本 metadata 读取收窄 ✅
+
+- 范围：`zinfra/persistence/filesystem_model_persistence.py`。
+- 治理内容：将 `get_model_versions()` 中单个版本 metadata 读取失败隔离收窄到模型持久化错误 / IO / JSON / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：坏版本 metadata 仍跳过；不改变模型版本清单文件。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成模型版本只读查询点。
+
+### 5.176 第 377 批：FileSystemModelPersistence 旧版本清理单项失败收窄 ✅
+
+- 范围：`zinfra/persistence/filesystem_model_persistence.py`。
+- 治理内容：将 `cleanup_old_versions()` 中单个旧版本删除失败隔离收窄到 IO / 运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：清理动作本身语义不变；单个失败仍 warning 后继续。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成模型版本清理辅助点。
+
+### 5.177 第 378 批：UnifiedDataManagerIndicators DI 指标服务解析收窄 ✅
+
+- 范围：`zinfra/persistence/unified_data_manager_indicators_mixin.py`。
+- 治理内容：将 `add_technical_indicators()` 中 `technical_indicators_service` 可选 DI 解析失败回退收窄到导入 / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：解析失败仍继续尝试本地 calculator；不引入 zinfra -> zcore 反向导入。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成指标服务可选 DI 点。
+
+### 5.178 第 379 批：UnifiedDataManagerIndicators calculator fallback 收窄 ✅
+
+- 范围：`zinfra/persistence/unified_data_manager_indicators_mixin.py`。
+- 治理内容：将 `_get_indicator_calculator()` fallback 调用失败回退收窄到运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：失败仍返回原始数据；不改变正式数据读取。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成指标计算器可选 fallback 点。
+
+### 5.179 第 380 批：TradingCalendarService Tushare 交易日读取收窄 ✅
+
+- 范围：`zservices/trading/calendar_service.py`。
+- 治理内容：将 `_get_from_tushare()` 外层 Tushare 交易日读取失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `None` 并交由上层 fallback；不改变交易日历文件或下载行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成交易日历可选源读取点。
+
+### 5.180 第 381 批：TradingCalendarService Tushare 初始化收窄 ✅
+
+- 范围：`zservices/trading/calendar_service.py`。
+- 治理内容：将 `_init_tushare()` 的可选依赖导入 / token 初始化失败回退收窄到导入 / 运行时 / IO / 类型 / 取值 / 属性异常。
+- 保留范围：失败仍降级为无 Tushare；不改变本地日历优先口径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成交易日历可选依赖初始化点。
+
+### 5.181 第 382 批：CyqFeatureProvider 只读 CYQ 加载收窄 ✅
+
+- 范围：`zservices/providers/cyq_feature_provider.py`。
+- 治理内容：将 `prepare_range()` 中 `load_cyq_perf()` 只读加载失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回空特征；不触发隐式下载。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成 CYQ 只读特征加载点。
+
+### 5.182 第 383 批：CyqFeatureProvider 输入索引转换收窄 ✅
+
+- 范围：`zservices/providers/cyq_feature_provider.py`。
+- 治理内容：将 `attach_cyq_features_to_stock_df()` 中 stock_df index 转 DatetimeIndex 失败回退收窄到运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回原始 DataFrame；不改变交易计划生成行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成 CYQ 特征附加输入转换点。
+
+### 5.183 第 384 批：CyqFeatureProvider 原索引恢复收窄 ✅
+
+- 范围：`zservices/providers/cyq_feature_provider.py`。
+- 治理内容：将 `attach_cyq_features_to_stock_df()` 中附加特征后的原索引恢复失败回退收窄到运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：失败仍保留规范化索引结果；不触发下载或写盘。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成 CYQ 输出索引恢复点。
+
+### 5.184 第 385 批：StockBehavior asset index best-effort 收窄 ✅
+
+- 范围：`zservices/data/stock_behavior_runtime.py`。
+- 治理内容：将 `_refresh_stock_behavior_asset_index_best_effort()` 可选 Mongo asset index 写入失败回退收窄到导入 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 skipped 诊断；不改变 stock_behavior daily / manifest / last pointer 写入语义。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成派生层 asset index 可选同步点。
+
+### 5.185 第 386 批：ServiceFactoryAdapter 创建包装收窄 ✅
+
+- 范围：`zinfra/adapters/service_factory_adapter.py`。
+- 治理内容：将 `create_service()` 的服务类构造失败包装收窄到配置错误 / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍包装为 `ServiceCreationError`；不改变已注册服务实例缓存。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成 zinfra 服务工厂辅助包装点。
+
+### 5.186 第 387 批：MongoCheckpointStore 检查点列表查询收窄 ✅
+
+- 范围：`zservices/data/extensions/breakpoint_resume.py`。
+- 治理内容：将 `MongoCheckpointStore.list_checkpoints()` 的只读检查点列表查询失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：保存、加载、删除检查点主动作宽兜底继续保留；列表查询失败仍返回空列表。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 39 passed。
+- 最新统计：`zservices=655 / zcore=50 / zinfra=87`，合计 792。
+- 候选池同步：中风险候选池外完成断点续传只读列表查询点。
+
+### 5.187 本轮测试确认保留：UnifiedSymbolService health_check 宽兜底
+
+- 范围：`zservices/data/unified_symbol_service.py`。
+- 结论：`health_check()` 中 `StockPoolManagerFactory.get_instance()` monkeypatch 可抛基础 `Exception`，相关测试确认宽兜底是兼容契约。
+- 处理：本轮不治理该处；保留 `except Exception`，避免破坏健康检查错误摘要语义。
+- 验证：Docker/app 相关 pytest 39 passed。
+
+### 5.188 第 388 批：DataOperationServiceAdapter 初始化失败包装收窄 ✅
+
+- 范围：`zservices/governance/adapters/data_operation_service_adapter.py`。
+- 治理内容：将 `_get_service()` 中 DataOperationService 延迟加载 / 构造 / 初始化状态检查失败收窄到导入 / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍记录初始化错误并包装为 `RuntimeError`；不改变真实数据操作服务成功初始化路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池完成治理适配器初始化包装点。
+
+### 5.189 第 389 批：DataOperationServiceAdapter 任务停止透传收窄 ✅
+
+- 范围：`zservices/governance/adapters/data_operation_service_adapter.py`。
+- 治理内容：将 `stop_task_manager()` 的服务解析 / stop 调用失败审计后透传收窄到运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：失败仍审计后抛出；不改变任务停止语义。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池完成治理适配器停止包装点。
+
+### 5.190 第 390 批：DataOperationServiceAdapter shutdown 引用释放收窄 ✅
+
+- 范围：`zservices/governance/adapters/data_operation_service_adapter.py`。
+- 治理内容：将 `_perform_shutdown()` 的内部引用释放 / audit 失败兜底收窄到运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：这里只释放适配器持有引用；不调用下载、任务或正式数据写入主链。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池完成治理适配器关闭辅助点。
+
+### 5.191 第 391 批：DataOrchestratorAdapter 下载编排失败报告收窄 ✅
+
+- 范围：`zservices/governance/adapters/data_orchestrator_adapter.py`。
+- 治理内容：将 `download_data()` 外层失败报告收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回错误结果；不改变真实编排器成功路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池完成编排器适配器错误报告点。
+
+### 5.192 第 392 批：DataOrchestratorAdapter stop 状态清理收窄 ✅
+
+- 范围：`zservices/governance/adapters/data_orchestrator_adapter.py`。
+- 治理内容：将 `stop()` 的治理状态清理 / audit 失败回退收窄到运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：只清理适配器内存状态；不触碰 scheduler 或下载主链。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池完成编排器适配器停止辅助点。
+
+### 5.193 第 393 批：MongoDBModelPersistence 索引创建收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `_ensure_indexes()` 的 MongoDB 索引创建失败 warning 收窄到持久化 / PyMongo / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：索引创建失败仍只记录 warning；不改变模型保存 / 加载主链。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成 Mongo metadata 索引辅助点。
+
+### 5.194 第 394 批：MongoDBModelPersistence 覆盖保存旧 GridFS 清理收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将重复模型保存时旧 GridFS 文件 best-effort 清理失败收窄到持久化 / PyMongo / 运行时 / 类型 / 取值 / 键访问异常。
+- 保留范围：清理失败仍 warning，不阻断后续 metadata 更新；不改变模型保存成功路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成 Mongo 旧文件清理辅助点。
+
+### 5.195 第 395 批：MongoDBModelPersistence exists 查询收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `exists()` 的只读存在性查询失败回退收窄到持久化 / PyMongo / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `False`；不改变真实模型读取或删除语义。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成 Mongo metadata 只读查询点。
+
+### 5.196 第 396 批：MongoDBModelPersistence 删除前 GridFS 清理收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `delete_model()` 中删除文档前 GridFS best-effort 清理失败收窄到持久化 / PyMongo / 运行时 / 类型 / 取值 / 键访问异常。
+- 保留范围：清理失败仍 warning；不改变删除文档结果判断。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成 Mongo 删除辅助清理点。
+
+### 5.197 第 397 批：MongoDBModelPersistence 旧版本单项清理收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `cleanup_old_versions()` 中单个旧版本删除失败隔离收窄到持久化 / 未找到 / PyMongo / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：单项失败仍 warning 并继续清理其他版本；不改变版本枚举和排序口径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成 Mongo 版本清理辅助点。
+
+### 5.198 第 398 批：FileSystemModelPersistence 备份失败收窄 ✅
+
+- 范围：`zinfra/persistence/filesystem_model_persistence.py`。
+- 治理内容：将 `_create_backup()` 的文件复制 best-effort 失败 warning 收窄到 IO / 运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：备份失败仍不阻断后续保存；不改变模型保存主链。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成文件模型备份辅助点。
+
+### 5.199 第 399 批：FileSystemModelPersistence metadata 读取包装收窄 ✅
+
+- 范围：`zinfra/persistence/filesystem_model_persistence.py`。
+- 治理内容：将 `get_model_metadata()` 的 JSON 文件读取失败包装收窄到 IO / JSON / 运行时 / 类型 / 取值异常。
+- 保留范围：缺 metadata 仍按 `ModelNotFoundError` 透传；读取失败仍包装为 `ModelPersistenceError`。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成文件模型 metadata 读取点。
+
+### 5.200 第 400 批：FileSystemModelPersistence metadata 更新包装收窄 ✅
+
+- 范围：`zinfra/persistence/filesystem_model_persistence.py`。
+- 治理内容：将 `update_metadata()` 的读取 / 合并 / 写回失败包装收窄到持久化 / IO / JSON / 运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：缺 metadata 仍按 `ModelNotFoundError` 透传；写回失败仍包装为 `ModelPersistenceError`。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成文件模型 metadata 更新点。
+
+### 5.201 第 401 批：UnifiedDataManager fund 单表加载收窄 ✅
+
+- 范围：`zinfra/persistence/unified_data_manager_load_fund_index_mixin.py`。
+- 治理内容：将 `load_fund_data()` 的只读资金数据加载 / legacy fallback 失败回退收窄到导入 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `None`；不触发下载或写盘。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成资金数据只读加载点。
+
+### 5.202 第 402 批：UnifiedDataManager fund 聚合读取收窄 ✅
+
+- 范围：`zinfra/persistence/unified_data_manager_load_fund_index_mixin.py`。
+- 治理内容：将 `get_fund_data()` 的资金数据聚合读取 / 缓存写入前处理失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `None`；不改变缓存命中和成功返回结构。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成资金聚合读取点。
+
+### 5.203 第 403 批：UnifiedDataManager index 加载收窄 ✅
+
+- 范围：`zinfra/persistence/unified_data_manager_load_fund_index_mixin.py`。
+- 治理内容：将 `load_index_data()` 的指数只读加载 / 预处理 / 指标附加失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `None`；不改变指数文件或下载行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成指数只读加载点。
+
+### 5.204 第 404 批：UnifiedDataManager save_data 文件辅助收窄 ✅
+
+- 范围：`zinfra/persistence/unified_data_manager_load_fund_index_mixin.py`。
+- 治理内容：将兼容 `save_data()` 的目录创建 / parquet 或 csv 写入失败回退收窄到 IO / 类型 / 取值 / 属性异常。
+- 保留范围：失败仍返回 `False`；不改变成功落盘路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成兼容文件写入辅助点。
+
+### 5.205 第 405 批：UnifiedDataManager export_to_csv 收窄 ✅
+
+- 范围：`zinfra/persistence/unified_data_manager_load_fund_index_mixin.py`。
+- 治理内容：将兼容 `export_to_csv()` 的目录创建 / CSV 写入失败回退收窄到 IO / Unicode / 类型 / 取值 / 属性异常。
+- 保留范围：失败仍返回 `False`；不改变 CSV 成功导出口径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 44 passed。
+- 最新统计：`zservices=650 / zcore=50 / zinfra=74`，合计 774。
+- 候选池同步：中风险候选池外完成 CSV 导出辅助点。
+
+### 5.206 第 406 批：MongoDBModelPersistence metadata 读取包装收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `get_metadata()` 的 Mongo metadata 只读查询 / ObjectId 和 datetime 转换失败包装收窄到持久化 / PyMongo / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：缺模型仍由 `exists()` 和 `ModelNotFoundError` 处理；不改变模型数据加载。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成 Mongo metadata 只读读取点。
+
+### 5.207 第 407 批：MongoDBModelPersistence metadata 更新包装收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `update_metadata()` 的 Mongo metadata 更新失败包装收窄到持久化 / PyMongo / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：缺模型仍按 `ModelNotFoundError` 处理；不改变 metadata 成功更新口径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成 Mongo metadata 更新点。
+
+### 5.208 第 408 批：MongoDBModelPersistence 删除失败包装收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `delete_model()` 外层删除失败回退收窄到持久化 / 未找到 / PyMongo / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `False`；不改变删除成功判断。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成 Mongo 删除包装点。
+
+### 5.209 第 409 批：MongoDBModelPersistence list_models 查询包装收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `list_models()` 的 filter 构造 / metadata 查询 / 字段转换失败包装收窄到持久化 / PyMongo / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍包装为 `ModelPersistenceError`；不改变查询条件和排序口径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成 Mongo 模型列表查询点。
+
+### 5.210 第 410 批：MongoDBModelPersistence 版本查询包装收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `get_model_versions()` 的版本 regex 查询 / 字段转换失败包装收窄到持久化 / PyMongo / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍包装为 `ModelPersistenceError`；不改变版本排序和返回结构。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成 Mongo 版本只读查询点。
+
+### 5.211 第 411 批：MongoDBModelPersistence 旧版本清理外层包装收窄 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`。
+- 治理内容：将 `cleanup_old_versions()` 外层版本查询 / 排序 / 清理统计失败包装收窄到持久化 / PyMongo / 运行时 / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍包装为 `ModelPersistenceError`；单项删除失败隔离口径不变。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成 Mongo 旧版本清理外层点。
+
+### 5.212 第 412 批：EnhancedDataManagerImpl UDM DI fallback 收窄 ✅
+
+- 范围：`zinfra/persistence/enhanced_data_manager_impl.py`。
+- 治理内容：将构造期通过 DI 获取 `UnifiedDataManager` 失败 fallback 收窄到导入 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍回退直接构造 `UnifiedDataManager`；不改变成功注入路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成增强数据管理器 DI fallback 点。
+
+### 5.213 第 413 批：EnhancedDataManagerImpl cache manager DI fallback 收窄 ✅
+
+- 范围：`zinfra/persistence/enhanced_data_manager_impl.py`。
+- 治理内容：将构造期通过 DI 获取缓存管理器失败 fallback 收窄到导入 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍置为无缓存管理器；不改变数据读取或写入路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成增强数据管理器缓存 DI 点。
+
+### 5.214 第 414 批：EnhancedDataManagerImpl clear_cache 收窄 ✅
+
+- 范围：`zinfra/persistence/enhanced_data_manager_impl.py`。
+- 治理内容：将 `clear_cache()` 的可选底层缓存清理失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `False`；不改变无缓存支持时返回 `True` 的兼容语义。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成增强数据管理器缓存清理辅助点。
+
+### 5.215 第 415 批：EnhancedDataManagerImpl store_data 兼容落盘包装收窄 ✅
+
+- 范围：`zinfra/persistence/enhanced_data_manager_impl.py`。
+- 治理内容：将 `store_data()` 的兼容落盘失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `False`；不改变 `_store_to_backend()` 成功路径或落盘参数过滤。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成增强数据管理器兼容落盘点。
+
+### 5.216 第 416 批：EnhancedDataManagerImpl save_data 包装收窄 ✅
+
+- 范围：`zinfra/persistence/enhanced_data_manager_impl.py`。
+- 治理内容：将 `save_data()` 的兼容保存失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `False`；不改变底层 `save_data` 委托路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成增强数据管理器保存辅助点。
+
+### 5.217 第 417 批：ServiceGovernanceBase 健康摘要失败收窄 ✅
+
+- 范围：`zservices/governance/service_base.py`。
+- 治理内容：将 `check_health()` 的服务健康摘要失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 unhealthy 摘要；不改变初始化或 shutdown 生命周期。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池完成 zservices 治理服务健康摘要点。
+
+### 5.218 第 418 批：zcore ServiceGovernanceBase 健康摘要失败收窄 ✅
+
+- 范围：`zcore/rules/governance/service_base.py`。
+- 治理内容：将 `check_health()` 的规则层服务健康摘要失败回退收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 unhealthy 摘要；不改变初始化或 shutdown 生命周期。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池完成 zcore 治理服务健康摘要点。
+
+### 5.219 第 419 批：service_registration 可选 evolution monitor 收窄 ✅
+
+- 范围：`zservices/bootstrap/service_registration.py`。
+- 治理内容：将 `create_evolution_monitor()` 的可选 UI/治理服务导入与构造失败回退收窄到导入 / 运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：失败仍返回 `None` 由 UI 空态处理；不新增或覆盖 MarketEnvJudge 等正式能力。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成可选 UI 治理服务注册点。
+
+### 5.220 第 420 批：UnifiedDataDownloadCore 目标目录预检查收窄 ✅
+
+- 范围：`zservices/data/core/unified_download_core.py`。
+- 治理内容：将 `_ensure_target_parent_writable()` 的目标父目录创建失败包装收窄到 IO / 运行时 / 类型 / 取值异常。
+- 保留范围：失败仍 fail-fast 为 `RuntimeError`；不改变真实下载、保存路径或数据写入。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成下载前文件系统预检查点。
+
+### 5.221 第 421 批：本轮 zinfra persistence metadata 辅助复核 ✅
+
+- 范围：`zinfra/persistence/mongodb_model_persistence.py`、`zinfra/persistence/enhanced_data_manager_impl.py`。
+- 治理内容：复核本轮 Mongo metadata 查询 / 版本枚举 / 兼容保存点均只改变异常类型捕获范围。
+- 保留范围：模型保存、加载、序列化、反序列化主链宽兜底未改。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成 persistence 辅助层批量复核。
+
+### 5.222 第 422 批：本轮治理服务健康摘要复核 ✅
+
+- 范围：`zservices/governance/service_base.py`、`zcore/rules/governance/service_base.py`。
+- 治理内容：复核两层 `check_health()` 均为只读健康摘要，不涉及服务初始化、shutdown、装饰器外部函数或恢复动作。
+- 保留范围：`initialize()`、`shutdown()`、`audit_operation` 装饰器宽兜底仍保留。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池完成健康摘要类点位复核。
+
+### 5.223 第 423 批：本轮下载前置检查与可选注册复核 ✅
+
+- 范围：`zservices/bootstrap/service_registration.py`、`zservices/data/core/unified_download_core.py`。
+- 治理内容：复核可选 evolution monitor 注册和下载前目标目录预检查均不触发正式下载或交易行为。
+- 保留范围：真实下载执行、gap analysis、保存/双写、调度入口宽兜底继续保留。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 45 passed。
+- 最新统计：`zservices=647 / zcore=46 / zinfra=63`，合计 756。
+- 候选池同步：中风险候选池外完成可选注册与文件系统预检复核。
+
+### 5.224 第 424 批：MongoCheckpointStorage 延迟连接收窄 ✅
+
+- 范围：`zservices/data/extensions/breakpoint_resume.py`。
+- 治理内容：将 `MongoCheckpointStorage.collection` 的统一数据管理器导入 / collection 获取失败收窄到导入 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：save/load/delete/list 的 Mongo 操作宽兜底暂不机械收窄；不改变断点存储行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成 checkpoint Mongo 延迟连接点。
+
+### 5.225 第 425 批：TaskQueueManager Mongo 配置 fallback 收窄 ✅
+
+- 范围：`zservices/jobs/task_queue_manager.py`。
+- 治理内容：将 `_resolve_task_queue_mongo_settings()` 中统一配置读取失败 fallback 收窄到导入 / 运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍回退默认 Mongo 设置；不改变显式参数和环境变量优先级。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成任务队列配置解析点。
+
+### 5.226 第 426 批：TaskQueueManager stop 关闭兜底收窄 ✅
+
+- 范围：`zservices/jobs/task_queue_manager.py`。
+- 治理内容：将 `stop()` 的 Mongo client close 失败兜底收窄到 PyMongo / 运行时 / IO / 类型 / 取值 / 属性异常。
+- 保留范围：关闭失败仍不影响主流程；不改变任务队列读写。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成任务队列资源关闭辅助点。
+
+### 5.227 第 427 批：scheduler defaults history 目录解析收窄 ✅
+
+- 范围：`zservices/jobs/data_update_scheduler/defaults.py`。
+- 治理内容：将 `resolve_history_dir()` 的 PathManager 导入 / cache 目录解析失败回退收窄到导入 / 运行时 / IO / 类型 / 取值 / 属性异常。
+- 保留范围：失败仍返回原始 history dir；不改变 scheduler 主循环。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成 scheduler UI 路径解析辅助点。
+
+### 5.228 第 428 批：DataDownloadWebService global status 记录收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `_record_global_result()` 的 download_status best-effort 记录失败收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：记录失败仍不影响下载结果；不改变 global_versioned 下载执行。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成下载状态可观测记录点。
+
+### 5.229 第 429 批：DataDownloadWebService symbol-range status 记录收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 `_record_symbol_range_result()` 的 symbol-based 范围补齐状态记录失败收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：记录失败仍不影响下载结果；不改变 symbol_range 下载执行。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成 symbol_range 可观测记录点。
+
+### 5.230 第 430 批：DataDownloadWebService initial global alert 收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 initial global-only 失败告警写入 best-effort 兜底收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：告警失败仍只 debug；不改变下载结果返回。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成初始下载告警辅助点。
+
+### 5.231 第 431 批：DataDownloadWebService stock gap repair last 读板写入收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 recent stock_daily gap repair 的 `runtime_data/stock_daily_snapshot_gap_repair_last.json` best-effort 写入失败收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：写入失败仍不影响 repair 诊断返回；不改变修复下载行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成缺口修复读板写入点。
+
+### 5.232 第 432 批：DataDownloadWebService stock gap repair error alert 收窄 ✅
+
+- 范围：`zservices/data/data_download_web_service.py`。
+- 治理内容：将 recent stock_daily gap repair 未补齐错误告警写入兜底收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：告警失败仍不影响诊断返回；不改变修复下载行为。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成缺口修复告警辅助点。
+
+### 5.233 第 433 批：UnifiedDataDownloadCore skipped metadata 更新收窄 ✅
+
+- 范围：`zservices/data/core/unified_download_core.py`。
+- 治理内容：将 global_versioned 已存在文件跳过路径的 metadata best-effort 更新失败收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：metadata 更新失败仍不影响 skipped 成功返回；不改变下载执行。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成下载核心 metadata 辅助点。
+
+### 5.234 第 434 批：UnifiedDataDownloadCore global 0-byte cleanup 收窄 ✅
+
+- 范围：`zservices/data/core/unified_download_core.py`。
+- 治理内容：将 global_versioned 空结果路径 0 字节残留清理失败收窄到运行时 / IO / 类型 / 取值异常。
+- 保留范围：清理失败仍不改变失败结果；不改变 provider 空结果 fail-fast 口径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成下载核心残留清理点。
+
+### 5.235 第 435 批：UnifiedDataDownloadCore global metadata save 收窄 ✅
+
+- 范围：`zservices/data/core/unified_download_core.py`。
+- 治理内容：将 global_versioned 成功下载后的 metadata best-effort 更新失败收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：metadata 更新失败仍不影响下载成功返回；不改变 CSV 落盘。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成下载核心 metadata 保存点。
+
+### 5.236 第 436 批：UnifiedDataDownloadCore snapshot 0-byte cleanup 收窄 ✅
+
+- 范围：`zservices/data/core/unified_download_core.py`。
+- 治理内容：将 date snapshot 空结果路径 0 字节残留清理失败收窄到运行时 / IO / 类型 / 取值异常。
+- 保留范围：清理失败仍不改变失败结果；不改变 snapshot 空结果 fail-fast 口径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成 snapshot 残留清理点。
+
+### 5.237 第 437 批：UnifiedDataDownloadCore normalized snapshot cleanup 收窄 ✅
+
+- 范围：`zservices/data/core/unified_download_core.py`。
+- 治理内容：将 snapshot 归一化后为空的 0 字节残留清理失败收窄到运行时 / IO / 类型 / 取值异常。
+- 保留范围：清理失败仍不改变失败结果；不改变归一化失败判定。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成 snapshot 归一化残留清理点。
+
+### 5.238 第 438 批：UnifiedDataDownloadCore period force unlink 收窄 ✅
+
+- 范围：`zservices/data/core/unified_download_core.py`。
+- 治理内容：将 period snapshot force 覆盖前旧文件删除失败兜底收窄到运行时 / IO / 类型 / 取值异常。
+- 保留范围：删除失败仍继续由后续写入/异常路径决定；不改变 period snapshot 下载语义。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成 period 覆盖辅助点。
+
+### 5.239 第 439 批：UnifiedDataDownloadCore period metadata save 收窄 ✅
+
+- 范围：`zservices/data/core/unified_download_core.py`。
+- 治理内容：将 period snapshot 成功下载后的 metadata best-effort 更新失败收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：metadata 更新失败仍不影响 period snapshot 成功返回；不改变文件落盘。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 28 passed。
+- 最新统计：`zservices=631 / zcore=46 / zinfra=63`，合计 740。
+- 候选池同步：中风险候选池外完成 period metadata 辅助点。
+
+### 5.240 第 440 批：Scheduler runner lane guard history persist 收窄 ✅
+
+- 范围：`zservices/jobs/data_update_scheduler/runner.py`。
+- 治理内容：将 execution lane 不匹配时 `_persist_task_history()` best-effort 失败兜底收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：持久化失败仍不影响任务延后；不改变 scheduler 主循环。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成 scheduler 任务历史辅助点。
+
+### 5.241 第 441 批：Scheduler runner task failure alert 收窄 ✅
+
+- 范围：`zservices/jobs/data_update_scheduler/runner.py`。
+- 治理内容：将任务失败 alert SSOT best-effort 写入失败兜底收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：告警失败仍只 debug；不改变任务成功/失败判定。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成 scheduler 失败告警辅助点。
+
+### 5.242 第 442 批：Scheduler runner completed_at 赋值兜底收窄 ✅
+
+- 范围：`zservices/jobs/data_update_scheduler/runner.py`。
+- 治理内容：将最终失败路径中 `completed_at` best-effort 赋值失败兜底收窄到运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：赋值失败仍不阻断失败任务收尾；不改变 retry 和任务状态机。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成 scheduler 失败收尾辅助点。
+
+### 5.243 第 443 批：Scheduler runner final failure alert 收窄 ✅
+
+- 范围：`zservices/jobs/data_update_scheduler/runner.py`。
+- 治理内容：将最终失败路径 alert SSOT 写入失败兜底收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：告警失败仍只 debug；不改变任务失败持久化。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成 scheduler 最终失败告警辅助点。
+
+### 5.244 第 444 批：Scheduler runner skip_downstream 读取收窄 ✅
+
+- 范围：`zservices/jobs/data_update_scheduler/runner.py`。
+- 治理内容：将 `_process_dependent_tasks()` 中 `skip_downstream` metadata 读取失败兜底收窄到运行时 / 类型 / 取值 / 属性异常。
+- 保留范围：读取失败仍继续依赖任务处理；不改变依赖调度规则。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成 scheduler metadata 读取辅助点。
+
+### 5.245 第 445 批：UnifiedDataDownloadCore batch date value 收窄 ✅
+
+- 范围：`zservices/data/core/unified_download_core.py`。
+- 治理内容：将 symbol-store 转换批次中 `date_value_fn(td)` 日期集合记录失败兜底收窄到运行时 / 类型 / 取值异常。
+- 保留范围：失败仍不影响后续 integrity check；不改变 symbol-store 转换主流程。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成下载核心派生日期辅助点。
+
+### 5.246 第 446 批：SchedulerTaskStateService persist history 收窄 ✅
+
+- 范围：`zservices/jobs/data_update_scheduler/scheduler_task_state_service.py`。
+- 治理内容：将 `persist_task_history()` 的任务历史 JSON 写入失败兜底收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：写入失败仍只记录错误；不改变任务状态。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成 scheduler 任务历史文件写入点。
+
+### 5.247 第 447 批：SchedulerTaskStateService clear history 收窄 ✅
+
+- 范围：`zservices/jobs/data_update_scheduler/scheduler_task_state_service.py`。
+- 治理内容：将 `clear_task_history()` 的历史文件枚举 / 删除失败兜底收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回已删除计数；不改变历史保留天数口径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成 scheduler 任务历史清理点。
+
+### 5.248 第 448 批：GapAnalysisService 工厂启动兜底收窄 ✅
+
+- 范围：`zservices/data/gap_analysis_service.py`。
+- 治理内容：将 `get_gap_analysis_service()` 工厂函数中 initialize/start 已启动或启动失败兜底收窄到运行时 / IO / 类型 / 取值 / 属性异常。
+- 保留范围：失败仍返回服务实例；不改变 gap analysis 主流程。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成 gap service 工厂启动辅助点。
+
+### 5.249 第 449 批：DataLoaderImpl 兼容 stock load 收窄 ✅
+
+- 范围：`zinfra/persistence/data_loader_impl.py`。
+- 治理内容：将 `load_stock_data()` 兼容 wrapper 的 `_data_source` / `get_stock_data` 调用失败兜底收窄到运行时 / IO / 类型 / 取值 / 键访问 / 属性异常。
+- 保留范围：失败仍返回 `None`；不改变真实数据源读取成功路径。
+- 验证：Docker/app `ruff` passed，`py_compile` passed，相关 pytest 63 passed。
+- 最新统计：`zservices=622 / zcore=46 / zinfra=62`，合计 730。
+- 候选池同步：中风险候选池外完成 zinfra 数据加载兼容 wrapper 点。
+
+### 5.250 本轮测试确认保留：UnifiedDataManager load_stock_data 宽兜底
+
+- 范围：`zinfra/persistence/unified_data_manager_load_stock_mixin.py`。
+- 结论：`load_stock_data()` 中 `_load_from_source` monkeypatch 可抛基础 `Exception("Data not found")`，`tests/core/test_unified_data_manager.py::TestUnifiedDataManager::test_error_handling` 确认该宽兜底是兼容契约。
+- 处理：本轮已恢复 `except Exception`；不治理该处，避免破坏错误返回 `None` 语义。
+- 验证：Docker/app 相关 pytest 63 passed。
+
+### 5.251 第 450-471 批：只读 / 辅助异常兜底连续收窄 ✅
+
+- 范围：
+  - `zservices/services/stock_basic_info_service.py`
+  - `zservices/training/stock_selection_factor_governance_service.py`
+  - `zservices/trading/candidate_generation_governance_service.py`
+  - `zservices/services/unified_service_registry.py`
+  - `zinfra/registry/service_registry.py`
+  - `zinfra/persistence/filesystem_model_persistence.py`
+  - `zinfra/persistence/mongodb_model_persistence.py`
+- 治理内容：
+  - 第 450-454 批：收窄 stock basic 本地 / Tushare / Baostock 只读回退与旧 `_get_from_data_source()` fallback。
+  - 第 455 批：收窄 stock selection factor governance 只读 JSON 读取失败兜底。
+  - 第 456-457 批：收窄 candidate generation governance 只读收益评估行情读取与 return_eval 诊断兜底。
+  - 第 458-459 批：收窄 unified service registry 注册状态更新与自定义健康检查异常隔离。
+  - 第 460 批：收窄 zinfra service registry 初始化包装异常。
+  - 第 461-466 批：收窄 filesystem model persistence 的 SB3 fallback、压缩保存 / 加载、模型保存 / 加载 / 删除辅助包装。
+  - 第 467-471 批：收窄 MongoDB model persistence 的连接、序列化 / 反序列化、保存 / 加载包装异常。
+- 保留范围：
+  - `stock_basic_info_service.py` 的 unified cache 内层宽兜底继续按测试确认保留。
+  - 不改模型 latest/history/manifest 行为；不改模型保存 / 加载成功路径；不改正式交易、资金、订单、仓位、scheduler、training 主流程。
+- Docker 验证：
+  - `ruff` passed。
+  - `py_compile` passed。
+  - 相关 pytest 31 passed。
+  - `git diff --check` passed。
+- 最新统计：`zservices=612 / zcore=46 / zinfra=50`，合计 708。
+- 候选池同步：完成一组只读读取、诊断评估、注册表辅助与模型持久化内部 IO / 序列化包装点。
+
+### 5.252 第 472-491 批：market_env / governance 辅助异常兜底连续收窄 ✅
+
+- 范围：
+  - `zservices/market_env/model_management.py`
+  - `zservices/market_env/auto_rollback.py`
+  - `zservices/market_env/rollback_manager.py`
+  - `zservices/trading/paper_auto_evolution_service.py`
+  - `zcore/market_env/ml_models.py`
+  - `zcore/rules/governance/tribe_manager.py`
+  - `zcore/evaluation/rl_model_manager.py`
+  - `zinfra/governance/consumer_registry_initializer.py`
+  - `zinfra/governance/tushare_data_initializer.py`
+  - `zinfra/di/bootstrap.py`
+- 治理内容：
+  - 第 472-477 批：收窄 market_env model registry 的版本 / 训练任务 / 评估结果 JSON 读写兜底。
+  - 第 478 批：收窄 auto rollback 人工审批 snapshot 落盘观测增强兜底。
+  - 第 479 批：收窄 KMeans soft probability 计算失败后的 deterministic fallback。
+  - 第 480-483 批：收窄 consumer / Tushare governance registry 初始化的单项失败隔离。
+  - 第 484-486 批：收窄 tribe manager 内存性能统计、策略注册和性能更新回退。
+  - 第 487 批：收窄 RL model metadata JSON 读取失败兜底。
+  - 第 488 批：收窄 paper auto evolution 状态 JSON 原子写 fallback。
+  - 第 489-490 批：收窄 rollback manager 只读回滚点加载与旧点清理包装。
+  - 第 491 批：收窄 zinfra DI bootstrap 初始化包装异常。
+- 保留范围：
+  - 不改 market_env 训练、评估主流程、真实版本切换、真实回滚恢复 / 替换 / 删除动作。
+  - 不改正式交易、资金、订单、仓位、scheduler、training 主流程。
+  - `model_comparator` / `reward_registry` 外部评估和奖励函数回调隔离继续保留宽兜底。
+  - `stock_selection_service` selector 外部对象兼容隔离继续保留宽兜底。
+- Docker 验证：
+  - `ruff` passed。
+  - `py_compile` passed。
+  - 精准相关 pytest 42 passed。
+  - `git diff --check` passed。
+  - 扩展候选 pytest 中 `tests/zservices/market_env/test_market_env_judge_service_fallback_evidence.py::test_market_env_judge_service_records_evidence_on_empty_index_data` 失败，失败点为未触及的 `market_env_judge_service_heavy_mixin.py` 空 `index_data` 直接 `ValueError`，不纳入本轮治理结论。
+- 最新统计：`zservices=602 / zcore=41 / zinfra=45`，合计 688。
+- 候选池同步：完成一组只读 / 辅助 JSON、观测快照、治理注册表、内存统计与 DI 初始化包装点。
+
 ## 6. 验证口径
 
 - 正式验证统一使用 Docker/app：
@@ -1461,12 +2513,59 @@
   - 下载主链
   - 资金 / 订单 / 仓位正式行为
 
+## 8A. 剩余 688 点二次候选池（2026-05-20）
+
+- 使用方式：
+  - 本节只做后续治理导航，不是免复核执行清单。
+  - 行号会随治理变化漂移；每次执行前必须重新 `rg -n "except Exception" <file>` 并读上下文。
+  - 候选命中若复核后属于正式交易、资金、订单、仓位、scheduler 主循环、training 主流程、下载主链、真实模型产物 latest/history/manifest、外部回调或生命周期边界，立即降级为保留 / 暂缓。
+  - 目标不是清零；当前合理下一目标是合计压到 600 以下，长期合理区间暂定 450-550。
+
+### 8A.1 低风险候选 100 项（待逐点复核）
+
+- 定位：只读事实报告、证据刷新、metadata / JSON 读取、状态摘要、诊断汇总、UI / 观测增强、失败后仅写任务 metadata 的 best-effort 点。
+- `zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py`：132,168,186,362,385,417,438,461,484,525,554,593,647,668,704,727,749,774,786,843,901,996（22）
+- `zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`：120,203,476,813,953,1010,1063,1099,1169,1198,1216,1255,1399,1406,1490,1596（16）
+- `zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py`：254,305,1416,1511,1643,1663,1695,1710,1758,1773,1788,1806,1835,1866,2150,2197,2225,2429,2513,2531（20）
+- `zservices/training/rl_training_runtime_metadata.py`：37,44（2）
+- `zservices/training/rl_training_runtime_market_env.py`：67,78,101,272,281,289,403,703（8）
+- `zservices/training/rl_training_runtime_data.py`：266,284,389,578,737,759（6）
+- `zservices/training/rl_training_runtime_env.py`：30,43,59,73,90,128,158（7）
+- `zservices/training/rl_serving_runtime_observation.py`：26,85,183（3）
+- `zservices/training/rl_training_runtime_promotion.py`：24,85,127（3）
+- `zservices/training/rl_training_runtime_schedule.py`：91,122（2）
+- `zservices/training/sector_moneyflow_feature_research_service.py`：242（1）
+- `zservices/training/style_fit_shadow_training_service.py`：467,509（2）
+- `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate_plan_inputs.py`：628,661,717（3）
+- `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_market_env.py`：146,161,210,261（4）
+- `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`：71（1）
+
+### 8A.2 中风险高收益候选 100 项（待逐点复核）
+
+- 定位：训练 runtime、调度任务、数据下载适配、交易计划生成辅助、market_env 历史运维链、service/governance 包装；收益是减少吞掉接线错误和诊断失真，但需要更强测试证明。
+- `zservices/training/rl_training_runtime.py`：382,509,667,681,859,911,931,960,1217,1313,1620,1911,2219,2501,2505,2635,2656,2660,2696,2724,2776,4480,4485,4585,4812,4853,5496,5511,5550,5560,5570,5588,5615,6075,6206,6238,6262,6329,6360,6443（40）
+- `zservices/training/lgbm_training_runtime.py`：273,317,576,607,947,1014,1018,1024,1041,1262,1898,1912,1991,2005,2255,2308,2337,2351,2377,2406（20）
+- `zservices/data/data_download_web_service.py`：203,359,518,569,646,781,797,892,1084,1220,1301,1463,1556（13）
+- `zservices/data/core/unified_download_core.py`：162,208,227,349,536,631,1551,1615,1659,1909（10）
+- `zservices/data/extensions/tushare_download_handler.py`：92,172,231,327,380,540,560,584,602,622（10）
+- `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py`：102,195,421,448,874,951,977（7）
+
+### 8A.3 当前确认不宜作为压数主战场
+
+- `trading_plan_generation_service_generate.py`、`order_builder.py`、`position_sizing.py`：正式计划、订单、仓位行为链路，除非有独立任务和强测试，不作为压数主战场。
+- `scheduler_core_mixin.py`、`scheduler_handlers_mixin.py`、`scheduler_stock_selection.py`：scheduler 主循环 / 任务生命周期，优先标记保留或中风险，不按低风险处理。
+- `zinfra/web_performance/*`、`zinfra/base/unified_base_manager.py`、`zinfra/exception_handlers.py`、`zinfra/utils/error_handler.py`：生命周期、统一异常处理或回调隔离，数量不应机械压低。
+- `model_comparator.py`、`reward_registry.py`、`enhanced_reward_mechanism.py`：外部 evaluator / reward function 回调隔离，默认保留。
+- `stock_selection_service.py`：selector 外部对象兼容隔离，默认保留。
+
 ## 9. 延迟导入 / 内部暗循环专项（已启动）
 
 - 当前状态：
   - 已完成第一批 3 项：`news/loaders/__init__.py`、`news/analyzers/__init__.py`、`zservices/validation/validation_service_factory.py`。
   - 已完成第二批 5 项：`zcore/utils/__init__.py`、`zui/components/download_entry.py`、`zui/utils/__init__.py`、`zservices/data/__init__.py`、`zservices/jobs/__init__.py`。
   - 已完成第三批 4 项：`zui/components/progress_renderer.py`、`zui/components/evolution_visualization_enhanced.py`、`zinfra/logging/log_config.py`、`zservices/trading/trading_plan_backfill_service.py`。
+  - 已完成第四批 4 项：`zcore.rules.governance.health_monitor` 去除 `zcore -> zservices` 反向动态导入；`zinfra.persistence.unified_data_manager` 去除同层字符串动态导入；`zservices.data.data_operation_service` 去除编排器字符串动态导入；`zservices.governance.adapters.data_operation_service_adapter` 改为可测试的本地加载 helper。
+  - 已完成补充清理 1 项：`zui/components/download_entry.py` 的 Streamlit live-module 解析只兜底 `ImportError`，避免吞掉真实导入错误。
   - 本专项不追求清零；目标是拆分“真实问题”和“正当懒加载”，优先治理入口/工具层可回滚问题。
 - 问题定义：
   - 关注 `import_module`、`importlib.import_module`、函数内部 import、try/import fallback、动态字符串导入等可能隐藏依赖方向问题的位置。
@@ -1482,15 +2581,24 @@
   - 剩余命中中，`zui/page_factory.py` 属于页面插件式懒加载，`position_sizing`、scheduler、training、下载主链、交易计划生成属于高风险延后；`zcore.rules.governance` / `zinfra.persistence` 跨层动态导入需单独依赖链评估。
 - 跨层动态导入评估（2026-05-20）：
   - 契约依据：`README.md` 与 `pyproject.toml` 的 Import Linter 口径均为 `zui -> zservices -> zcore -> zinfra`。
-  - `zcore.rules.governance.health_monitor` 动态导入 `zservices.governance.service_base/service_factory`：真实分层风险；但该目录是历史治理实现，当前正式消费者主要在 `zservices.governance`，不建议小修小补，推荐后续安全退役或改成纯 `zcore` 自有历史兼容，不再反向绑定 `zservices`。
+  - `zcore.rules.governance.health_monitor` 动态导入 `zservices.governance.service_base/service_factory`：已改为使用 `share.types.ServiceHealthStatus` 与本地工厂 Protocol，不再反向绑定 `zservices`；新增防回流测试。
   - `zcore.rules.governance.service_factory.create_unified_data_downloader_adapter()` 动态导入 `zservices.data_download_adapter`：真实分层风险且疑似历史兼容；同名正式能力已在 `zservices.governance.service_factory`，推荐后续以消费者确认为前提退役该历史方法，避免恢复旧下载适配器链。
-  - `zinfra.persistence.unified_data_manager` 与 `unified_data_manager_factory` 的互相延迟导入：同层工厂递归保护，不属于跨层架构风险；暂保留。
-  - `zinfra.persistence.services.get_unified_data_download_service()`：未发现消费者，当前是历史定位入口；若后续治理，优先确认无消费者后退役，而不是继续增强。
-  - `zinfra.persistence.market_data_provider` 内部解析 `IMarketEnvJudge`：通过 DI 获取上层能力，有一定方向混杂，但现有 `zservices.adapters.market_data_provider_impl` 仍委托它；不建议本轮改，后续应把上层判断能力从 persistence provider 中剥离。
+  - `zinfra.persistence.unified_data_manager` 与 `unified_data_manager_factory`：已将字符串动态导入改为函数内普通导入；同层工厂递归保护仍保留，不属于跨层架构风险。
+  - `zservices.data.data_operation_service` 与 `ServiceOrchestrator`：已将字符串动态导入改为函数内普通导入；保持按需初始化，不改变任务或下载行为。
+  - `zservices.governance.adapters.data_operation_service_adapter` 与 `DataOperationService`：已改为 `_load_data_operation_service_class()` 本地 helper，测试 patch 点同步迁移，避免继续 patch `importlib.import_module`。
+  - `zinfra.persistence.services.get_unified_data_download_service()`：已确认无代码消费者并退役；正式下载入口仍是 `zservices.data.unified_download_service.UnifiedDataDownloadService`，回滚方式为恢复该 Git 跟踪文件。
+  - `zinfra.persistence.market_data_provider` 内部解析 `IMarketEnvJudge`：已剥离自动 DI 解析，改为仅接受上层显式注入；`zinfra.persistence` 不再主动上探市场环境判断能力，新增防回流测试。
+  - `zcore.market_state.state_provider` 历史 `zservices` 实现注释与宽兜底：已清理为接口/DI 口径，并将解析与状态查询异常收窄到运行时 / 类型 / 取值 / 键访问 / 属性异常，新增防回流测试。
+  - `zinfra.app_config` 组合根注册边界：已将技术指标与市场环境判断服务的跨层注册集中到 `_register_cross_layer_services()`；具体跨层实现仍只由仓库根 `bootstrap_app_services.py` 承担，保留 `_register_indicator_calculators()` 兼容入口，新增防回流测试。
+  - `zinfra.di.service_bootstrap` 真实实现 / 占位符互相覆盖风险：已将完整 bootstrap 路径补齐 `register_market_env_judge()` 组合根注册，并让 `_register_market_env_services()` 在 `IMarketEnvJudge` 已注册时不再写入 `None` 占位符，新增防回流测试。
 - 当前处置建议：
   - 容易解决批次停止。
   - 已确认并退役 `zcore.rules.governance.service_factory.create_unified_data_downloader_adapter()`：未发现正式消费者；同名正式能力在 `zservices.governance.service_factory`，本次只删除 `zcore` 历史反向导入面，并新增防回流测试。
   - 不直接改 `zinfra.persistence` 的同层工厂延迟导入，不碰下载主链、scheduler、training、订单、仓位。
+  - 已完成“确认无消费者后退役历史入口”；后续只建议做“收窄 UI / package helper 失败语义”，不建议为了清零去动交易计划生成、position sizing、scheduler、training。
+  - 已完成一批中风险可控清理：剥离 `zinfra.persistence.market_data_provider` 对市场环境判断服务的隐式 DI 上探，并收窄 `zcore.market_state.state_provider` 的历史依赖痕迹；仍不碰交易计划生成、position sizing、scheduler、training。
+  - 已完成 `zinfra.app_config` 组合根边界治理：`initialize()` 不再散落具体跨层注册逻辑，而是统一进入 `_register_cross_layer_services()`；不改变正式服务实现、不改变 scheduler/training/下载主链。
+  - 已完成 `ServiceBootstrap` 互相注入风险治理：完整 bootstrap 与 AppConfig 路径都能进入市场环境组合根；占位符不再覆盖已注册真实市场环境判断服务。
 - 分类方法：
   - 插件式 / 动态加载：可保留，但要确认模块存在、失败路径清晰、不会吞掉真实接线问题。
   - 懒加载公开入口：可保留，但要说明启动成本、import surface 或可选依赖原因。
@@ -1507,7 +2615,22 @@
   - 每处治理必须能说明：为何不是插件/懒加载正当用法、谁消费、如何回退、Docker/app 如何验证。
   - 当前验证记录：Docker/app 已通过 `py_compile` / `ruff` / 相关 pytest；第二批新增 `tests/unit/test_lazy_import_entrypoints_governance.py` 保护入口语义，第三批相关测试 33 passed。
 
-## 10. 压缩说明
+## 10. 巨型文件治理试点
+
+- 2026-05-20 已完成一个低风险 UI-only 试点：瘦身 `zui/pages/trading_plan_page_modules/trading_plan_page_evidence_renderers.py`。
+- 处理方式：
+  - 主入口 `render_plan_evidence()` 不迁移，外部调用路径保持不变。
+  - 团队席位 / held 证据只读读板 helper 迁移到 `zui/pages/trading_plan_page_modules/trading_plan_page_seat_state_readouts.py`。
+  - 旧 helper 名称继续从 `trading_plan_page_evidence_renderers.py` 导出，兼容 `zui/pages/trading_plan_page.py` 桥接函数与既有测试。
+- 边界：
+  - 不改变交易计划生成、订单、仓位、资金、scheduler、training、下载主链。
+  - 不改变 latest/history/manifest，不改变数据源和模型产物。
+- 验证：
+  - Docker/app：`py_compile` passed。
+  - Docker/app：聚焦 `ruff` passed。
+  - Docker/app：交易计划证据读板相关 pytest `61 passed`。
+
+## 11. 压缩说明
 
 - 2026-05-20 对本文档做可读性治理：删除第 1-204 批逐批模板化流水，只保留阶段摘要、最新统计、保留边界和最近关键批次。
 - 被压缩的信息主要是重复验证命令、中间统计表、每批重复的“未改变正式交易 / latest/history/manifest”声明。

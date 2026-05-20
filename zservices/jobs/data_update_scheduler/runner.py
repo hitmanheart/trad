@@ -58,7 +58,7 @@ def _should_skip_task_for_execution_lane(scheduler, task) -> bool:
     ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     try:
         scheduler._persist_task_history(task)
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
         pass
     scheduler.logger.info(
         "任务因 execution_lane 不匹配而延后: %s (%s), required=%s current=%s preferred=%s",
@@ -122,7 +122,7 @@ def execute_task(scheduler, task) -> None:
                         "trace_id": trace_id,
                     },
                 )
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             logger.debug("emit_alert_task_failed", exc_info=True)
     except Exception as e:  # pragma: no cover - 保留原兜底
         logger.error(f"任务执行失败: {task.task_id}, 错误: {e}")
@@ -135,7 +135,7 @@ def execute_task(scheduler, task) -> None:
             # Persist final failure for observability and emit alert SSOT (best-effort).
             try:
                 task.completed_at = datetime.datetime.now()
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, AttributeError):
                 pass
             scheduler.completed_tasks[task.task_id] = task
             scheduler._persist_task_history(task)
@@ -154,7 +154,7 @@ def execute_task(scheduler, task) -> None:
                         "trace_id": trace_id,
                     },
                 )
-            except Exception:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 logger.debug("emit_alert_task_failed_final", exc_info=True)
 
 
@@ -200,7 +200,7 @@ def _process_dependent_tasks(scheduler, task) -> None:
         md = getattr(task, "metadata", None) or {}
         if isinstance(md, dict) and bool(md.get("skip_downstream")):
             return
-    except Exception:
+    except (RuntimeError, TypeError, ValueError, AttributeError):
         pass
     for dependent_task_id in task.dependent_tasks:
         dependent_task = scheduler.pending_workflow_tasks.get(dependent_task_id)

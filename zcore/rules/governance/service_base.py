@@ -278,7 +278,7 @@ class ServiceGovernanceBase(ABC):
             # 记录健康检查结果
             self.audit_operation(operation="health_check", result="completed", data=health_info)
             return health_info
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._health_status = ServiceHealthStatus.UNHEALTHY
             self._last_health_check = datetime.now()
             error_info = {

@@ -252,7 +252,14 @@ class ModelRegistry:
                 versions[version_id] = ModelVersion(**version_data)
 
             return versions
-        except Exception as e:
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            TypeError,
+            ValueError,
+            KeyError,
+        ) as e:
             logger.error(f"加载版本信息失败: {e}")
             return {}
 
@@ -267,7 +274,7 @@ class ModelRegistry:
 
             with open(self.versions_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"保存版本信息失败: {e}")
 
     def _load_training_jobs(self) -> dict[str, TrainingJob]:
@@ -289,7 +296,14 @@ class ModelRegistry:
                 jobs[job_id] = TrainingJob(**job_data)
 
             return jobs
-        except Exception as e:
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            TypeError,
+            ValueError,
+            KeyError,
+        ) as e:
             logger.error(f"加载训练任务失败: {e}")
             return {}
 
@@ -308,7 +322,7 @@ class ModelRegistry:
 
             with open(self.jobs_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"保存训练任务失败: {e}")
 
     def _load_evaluations(self) -> dict[str, ModelEvaluation]:
@@ -326,7 +340,14 @@ class ModelRegistry:
                 evaluations[eval_id] = ModelEvaluation(**eval_data)
 
             return evaluations
-        except Exception as e:
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            TypeError,
+            ValueError,
+            KeyError,
+        ) as e:
             logger.error(f"加载评估结果失败: {e}")
             return {}
 
@@ -341,7 +362,7 @@ class ModelRegistry:
 
             with open(self.evaluations_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"保存评估结果失败: {e}")
 
     def get_current_version(self, model_type: str) -> ModelVersion | None:

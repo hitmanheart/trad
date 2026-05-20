@@ -550,7 +550,7 @@ class TushareDataInitializer:
                 self._governance_manager.register_tushare_data_type(registry_entry)
                 initialized_count += 1
                 logger.info(f"成功初始化数据类型 {data_type.value}")
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 logger.error(f"初始化数据类型{data_type.value} 失败: {e}")
 
         logger.info(
@@ -577,7 +577,7 @@ class TushareDataInitializer:
             self.governance_manager.register_tushare_data_type(registry_entry)
             logger.info(f"成功初始化数据类型 {data_type.value}")
             return True
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"初始化数据类型{data_type.value} 失败: {e}")
             return False
 

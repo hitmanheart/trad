@@ -110,7 +110,7 @@ class AtomicFileWriter:
             if self.temp_file is not None:
                 self.temp_file.rename(self.target_path)
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             # 提交失败, 恢复备份
             self._restore_backup()
             raise RuntimeError(f"原子提交失败: {e}") from e
@@ -214,7 +214,7 @@ class AtomicFileWriter:
             self.logger.debug(f"原子写入成功: {file_path}")
             return True
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError, ValidationError) as e:
             # 清理临时文件
             self._cleanup_temp_file(temp_file_path)
             raise ValidationError(f"原子写入失败: {file_path}: {e}") from e
