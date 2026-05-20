@@ -37,6 +37,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    IndexError,
+)
+
 try:
     import gymnasium as gym
     from gymnasium import spaces
@@ -664,7 +675,7 @@ def _init_cyq_feature_provider(
         from zservices.providers.cyq_feature_provider import CyqFeatureProvider
 
         return True, CyqFeatureProvider(get_local_unified_data_manager()), None
-    except Exception as exc:
+    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
         return False, None, f"cyq_provider_init_failed:{exc}"
 
 
@@ -678,7 +689,7 @@ def _init_stock_behavior_feature_provider(
         from zservices.providers.stock_behavior_provider import StockBehaviorProvider
 
         return True, StockBehaviorProvider(), None
-    except Exception as exc:
+    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
         return False, None, f"stock_behavior_provider_init_failed:{exc}"
 
 
@@ -1310,7 +1321,7 @@ def _incumbent_candidate_is_formal_eligible(candidate: dict[str, Any] | None) ->
         if manifest_path:
             try:
                 manifest = _read_json_dict(Path(manifest_path))
-            except Exception:
+            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
                 manifest = None
             if isinstance(manifest, dict) and isinstance(manifest.get("metadata"), dict):
                 metadata = dict(manifest.get("metadata") or {})
@@ -1908,7 +1919,7 @@ class _SeatSymbolRuntimeView:
                     pd.Timestamp(trade_date).strftime("%Y-%m-%d"),
                 )
             return self.fundamental_analyzer.comprehensive_analysis(self.symbol)
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             logger.warning("Seat symbol fundamental analyzer read failed: %s", exc)
             return None
 
@@ -2498,11 +2509,11 @@ class _SeatPortfolioEnv(gym.Env):
                     "volume": float(volume_values[int(idx)] or 0.0),
                 }
                 return pd.DataFrame([payload]).set_index("symbol")
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         try:
             row = data.iloc[idx]
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             return pd.DataFrame()
         payload = {
             "symbol": sym,
@@ -2632,7 +2643,7 @@ class _SeatPortfolioEnv(gym.Env):
             env._seat_cached_market_state_matrix = market_state_payload.get("market_state_matrix")
             env._seat_cached_market_feature_names = market_state_payload.get("feature_names")
             env._seat_fast_views_ready = True
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         return env
 
@@ -2653,11 +2664,11 @@ class _SeatPortfolioEnv(gym.Env):
         stk_limit: dict[str, dict[str, float]] | None = None
         try:
             suspended = load_suspend_snapshot(dt)
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             suspended = None
         try:
             stk_limit = load_stk_limit_snapshot(dt)
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             stk_limit = None
         payload = {"as_of_date": str(dt), "suspended": suspended, "stk_limit": stk_limit}
         self._tradability_snapshot_cache[dt] = dict(payload)
@@ -2693,7 +2704,7 @@ class _SeatPortfolioEnv(gym.Env):
                 out = float(env.data.iloc[idx]["close"])
             self._step_price_cache[cache_key] = float(out)
             return float(out)
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             return 0.0
 
     def _get_step_date(self, *, env: Any, current_step: int, for_trade: bool) -> pd.Timestamp | None:
@@ -2721,7 +2732,7 @@ class _SeatPortfolioEnv(gym.Env):
                     out_ts = pd.Timestamp(out)
             self._step_date_cache[cache_key] = out_ts
             return out_ts
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             return None
 
     def _get_total_portfolio_value(self, *, current_step: int, for_trade: bool) -> float:
@@ -2773,7 +2784,7 @@ class _SeatPortfolioEnv(gym.Env):
                     precomputed_market_state_matrix=getattr(env, "_seat_cached_market_state_matrix", None),
                 )
                 market_state = np.asarray(market_view.get("market_state"), dtype=np.float32)
-            except Exception:
+            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
                 fallback_len = int(
                     max(
                         0,
@@ -4582,7 +4593,7 @@ def _initialize_sector_feature_runtime(
 
             sector_provider = SectorFeatureProvider(get_local_unified_data_manager())
             sector_calibration_snapshot = load_sector_env_calibration_snapshot()
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             enable_sector_features = False
             sector_provider = None
             sector_disabled_reason = f"sector_provider_init_failed:{exc}"
@@ -4809,7 +4820,7 @@ def _initialize_market_env_feature_runtime(
 
             market_env_data_manager = get_local_unified_data_manager()
             market_env_service = MarketEnvJudgeService(config=ServiceConfig())
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             enable_market_env_features = False
             enable_market_env_probe_features = False
             enable_market_env_raw_facts = False
@@ -4850,7 +4861,7 @@ def _initialize_market_env_feature_runtime(
             market_env_probe_feature_names = [
                 str(x) for x in get_market_env_probe_feature_names() if str(x).strip()
             ]
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             market_env_probe_feature_names = []
         meta["market_env_probe_features"]["feature_names"] = list(market_env_probe_feature_names)
     meta["market_env_model_version_id"] = ""
@@ -5493,7 +5504,7 @@ def _build_post_eval_reward_diagnostic_payloads(
             turnover_penalty_coef=float(turnover_penalty_coef),
             invalid_action_penalty=float(invalid_action_penalty),
         )
-    except Exception as exc:
+    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
         reward_decomposition_report = {
             "facts_only": True,
             "status": "error",
@@ -5508,7 +5519,7 @@ def _build_post_eval_reward_diagnostic_payloads(
             reward_params_effective=dict(reward_params_effective or {}),
             algo_cfg_effective=dict(algo_cfg_effective or {}),
         )
-    except Exception as exc:
+    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
         reward_knob_influence_audit = {
             "facts_only": True,
             "status": "error",
@@ -5547,7 +5558,7 @@ def _build_training_runtime_progress_helpers(
             tmp = progress_path.with_suffix(progress_path.suffix + ".tmp")
             tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
             tmp.replace(progress_path)
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
 
     def _record_timing(name: str, started_perf: float, **extra: Any) -> None:
@@ -5557,7 +5568,7 @@ def _build_training_runtime_progress_helpers(
                 seg.update({str(k): v for k, v in extra.items()})
             runtime_timing.setdefault("segments", {})[str(name)] = seg
             meta["runtime_timing"] = runtime_timing
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
 
     def _set_timing_segment(name: str, seconds: float, **extra: Any) -> None:
@@ -5567,7 +5578,7 @@ def _build_training_runtime_progress_helpers(
                 seg.update({str(k): v for k, v in extra.items()})
             runtime_timing.setdefault("segments", {})[str(name)] = seg
             meta["runtime_timing"] = runtime_timing
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
 
     def _append_vector_env_note(note: str) -> None:
@@ -5585,7 +5596,7 @@ def _build_training_runtime_progress_helpers(
             notes = node.setdefault("diagnostic_notes", [])
             if isinstance(notes, list) and str(note).strip():
                 notes.append(str(note))
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
 
     def _record_vector_env_stage(
@@ -5612,7 +5623,7 @@ def _build_training_runtime_progress_helpers(
                 stage_node["env_class"] = str(type(env_obj).__name__)
                 stage_node["num_envs"] = int(getattr(env_obj, "num_envs", 1) or 1)
             meta["runtime_timing"] = runtime_timing
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
 
     return {
@@ -6072,7 +6083,7 @@ def run_scheduled_trader_rl_training_job(
         strategy_snapshot["active"] = [s.strategy_id for s in active]
         strategy_snapshot["pending"] = [s.strategy_id for s in pending]
         strategy_snapshot["registry_path"] = getattr(reg, "registry_path", None)
-    except Exception as exc:  # pragma: no cover
+    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:  # pragma: no cover
         strategy_snapshot["error"] = str(exc)
 
     selection_pools = _resolve_training_selection_pools(
@@ -6203,7 +6214,7 @@ def run_scheduled_trader_rl_training_job(
                 member_snapshot_earliest_anchor_used = bool(diag.get("member_snapshot_earliest_anchor_used", False))
                 member_snapshot_requested_date = str(diag.get("member_snapshot_requested_date") or "")
                 member_snapshot_effective_date = str(diag.get("member_snapshot_effective_date") or "")
-            except Exception:
+            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
                 member_snapshot_fallback_used = False
                 member_snapshot_earliest_anchor_used = False
                 member_snapshot_requested_date = ""
@@ -6235,7 +6246,7 @@ def run_scheduled_trader_rl_training_job(
                     **sector_coverage,
                 }
             )
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             meta.setdefault("sector_features", {}).setdefault("coverage", {})
             meta["sector_features"]["coverage"]["attach_error"] = str(exc)
         finally:
@@ -6259,7 +6270,7 @@ def run_scheduled_trader_rl_training_job(
                     },
                 )
             )
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             meta.setdefault("cyq_features", {}).setdefault("coverage", {})
             meta["cyq_features"]["coverage"]["attach_error"] = str(exc)
         finally:
@@ -6326,7 +6337,7 @@ def run_scheduled_trader_rl_training_job(
                     or meta.get("market_env_daily_facts_trade_date_max")
                     or ""
                 )
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             meta.setdefault("market_env_features", {}).setdefault("coverage", {})
             meta["market_env_features"]["coverage"]["attach_error"] = str(exc)
         finally:
@@ -6357,7 +6368,7 @@ def run_scheduled_trader_rl_training_job(
                     },
                 )
             )
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             meta.setdefault("stock_behavior_features", {}).setdefault("coverage", {})
             meta["stock_behavior_features"]["coverage"]["attach_error"] = str(exc)
         finally:
@@ -6440,7 +6451,7 @@ def run_scheduled_trader_rl_training_job(
                 as_of_date=as_of_date,
                 meta=meta,
             )
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         finally:
             _record_timing("fine_sector_attach", fine_sector_started, selection_mode=str(selection_mode), rows=int(sum(len(df) for df in fine_map.values())))
@@ -6449,7 +6460,7 @@ def run_scheduled_trader_rl_training_job(
         fine_cyq_started = time.perf_counter()
         try:
             fine_map = _attach_cyq_features_to_fine_map(fine_map=fine_map, cyq_provider=cyq_provider)
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         finally:
             _record_timing("fine_cyq_attach", fine_cyq_started, selection_mode=str(selection_mode), rows=int(sum(len(df) for df in fine_map.values())))
@@ -6489,7 +6500,7 @@ def run_scheduled_trader_rl_training_job(
                     "fine_probe_nonnull_ratio": float(fine_attach_diag.get("probe_nonnull_ratio") or 0.0),
                 }
             )
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             meta.setdefault("market_env_features", {}).setdefault("coverage", {})
             meta["market_env_features"]["coverage"]["fine_attach_error"] = str(exc)
         finally:
@@ -6508,7 +6519,7 @@ def run_scheduled_trader_rl_training_job(
                     stock_df=df,
                     symbol=str(sym),
                 )
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             meta.setdefault("stock_behavior_features", {}).setdefault("coverage", {})
             meta["stock_behavior_features"]["coverage"]["fine_attach_error"] = str(exc)
         finally:
@@ -6646,7 +6657,7 @@ def run_scheduled_trader_rl_training_job(
             trader_type=str(tt),
             as_of_date=str(as_of_date or ""),
         )
-    except Exception as exc:
+    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
         meta["upstream_candidate_quality_summary"] = {
             "status": "error",
             "trader_type": str(tt),
@@ -7325,7 +7336,7 @@ def run_scheduled_trader_rl_training_job(
                     "execution_time_source": "utc_now",
                 }
                 fee_diag["status"] = "ready"
-            except Exception as exc:
+            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
                 # best-effort only; never break eval for diagnostics.
                 _fee_model_rate_only = None
                 _fee_model_with_min = None
@@ -7346,7 +7357,7 @@ def run_scheduled_trader_rl_training_job(
                     if not isinstance(br, dict):
                         return
                     br[r0] = int(br.get(r0, 0) or 0) + 1
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     return
 
             def _record_bucket_action_usage(
@@ -7363,7 +7374,7 @@ def run_scheduled_trader_rl_training_job(
                 for idx, raw_bucket_id in enumerate(slot_bucket_ids):
                     try:
                         bucket_id = int(raw_bucket_id)
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         continue
                     bucket_id = int(max(0, min(bucket_id, bucket_n - 1)))
                     key = f"bucket_{bucket_id}"
@@ -7372,7 +7383,7 @@ def run_scheduled_trader_rl_training_job(
                     bucket_target_bucket_id_sum += float(bucket_id)
                     try:
                         ratio = float(ratios[idx]) if idx < len(ratios) else 0.0
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         ratio = 0.0
                     bucket_target_position_ratio_sum += float(max(0.0, ratio))
 
@@ -7449,15 +7460,15 @@ def run_scheduled_trader_rl_training_job(
                 for idx in range(int(slot_n)):
                     try:
                         ratio_raw = float(raws[idx]) if idx < len(raws) else 0.0
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         ratio_raw = 0.0
                     try:
                         target_ratio = float(ratios[idx]) if idx < len(ratios) else 0.0
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         target_ratio = 0.0
                     try:
                         current_ratio = float(currents[idx]) if idx < len(currents) else 0.0
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         current_ratio = 0.0
                     continuous_action_count += 1
                     continuous_target_position_ratio_sum += float(max(0.0, target_ratio))
@@ -7517,7 +7528,7 @@ def run_scheduled_trader_rl_training_job(
                     }
                 try:
                     payload = _build_bucket_action_usage_summary()
-                except Exception as exc:
+                except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
                     return None, {
                         "status": "error",
                         "errors": [f"bucket_action_usage_summary_build_failed:{exc}"],
@@ -7546,7 +7557,7 @@ def run_scheduled_trader_rl_training_job(
                     }
                 try:
                     payload = _build_continuous_action_usage_summary()
-                except Exception as exc:
+                except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
                     return None, {
                         "status": "error",
                         "errors": [f"continuous_action_usage_summary_build_failed:{exc}"],
@@ -7575,7 +7586,7 @@ def run_scheduled_trader_rl_training_job(
                             continuous_action_usage if isinstance(continuous_action_usage, dict) else {}
                         ),
                     )
-                except Exception as exc:
+                except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
                     return None, {
                         "status": "error",
                         "errors": [f"action_space_summary_build_failed:{exc}"],
@@ -7783,7 +7794,7 @@ def run_scheduled_trader_rl_training_job(
                                                     if isinstance(fee_abs, dict):
                                                         fee_abs["rate_only_min0"] = float(fee_abs.get("rate_only_min0", 0.0) or 0.0) + fees0
                                                         fee_abs["realistic_with_min_commission"] = float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) + fees1
-                                        except Exception:
+                                        except (TypeError, ValueError, OverflowError):
                                             # diagnostics only
                                             pass
                                     else:
@@ -7862,7 +7873,7 @@ def run_scheduled_trader_rl_training_job(
                         continue
                     try:
                         vals.append(float(v))
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         continue
                 return float(np.mean(vals)) if vals else None
 
@@ -7892,7 +7903,7 @@ def run_scheduled_trader_rl_training_job(
                         avg_ratio = row.get("avg_de_risk_ratio")
                         try:
                             avg_ratio0 = float(avg_ratio) if avg_ratio is not None else None
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             avg_ratio0 = None
                         if avg_ratio0 is not None and seen > 0:
                             avg_ratio_weighted_sum += float(avg_ratio0) * float(seen)
@@ -7961,7 +7972,7 @@ def run_scheduled_trader_rl_training_job(
                         "rate_only_min0": float(avg_fee_min0) / float(ib),
                         "realistic_with_min_commission": float(avg_fee_min5) / float(ib),
                     }
-            except Exception as exc:
+            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
                 errors = fee_diag.get("errors") if isinstance(fee_diag.get("errors"), list) else []
                 errors.append(str(exc))
                 fee_diag["errors"] = errors
@@ -7982,7 +7993,7 @@ def run_scheduled_trader_rl_training_job(
                         net_prof["rate_only_min0"] = float(prof_mean) - float(a)
                     if isinstance(b, (int, float)):
                         net_prof["realistic_with_min_commission"] = float(prof_mean) - float(b)
-            except Exception as exc:
+            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
                 errors = fee_diag.get("errors") if isinstance(fee_diag.get("errors"), list) else []
                 errors.append(str(exc))
                 fee_diag["errors"] = errors
@@ -7999,7 +8010,7 @@ def run_scheduled_trader_rl_training_job(
 
             try:
                 env_eval.close()
-            except Exception:
+            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
                 pass
             return {
                 "schema_version": 1,
@@ -8128,7 +8139,7 @@ def run_scheduled_trader_rl_training_job(
                             },
                         }
                     )
-                except Exception:
+                except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
                     pass
                 finally:
                     self._write_count += 1
@@ -8154,7 +8165,7 @@ def run_scheduled_trader_rl_training_job(
                 metric_value = eval_metrics_check.get(early_stop_metric)
                 try:
                     metric_value_f = float(metric_value) if metric_value is not None else None
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     metric_value_f = None
                 best_value_raw = early_stop_state.get("best_metric_value")
                 best_value = float(best_value_raw) if isinstance(best_value_raw, (int, float)) else None
@@ -8326,7 +8337,7 @@ def run_scheduled_trader_rl_training_job(
             runtime_timing.setdefault("vector_env", {})["eval_long_horizon_wall_time_sec"] = float(long_eval_total_sec)
             runtime_timing.setdefault("vector_env", {})["eval_recent_horizon_wall_time_sec"] = float(recent_eval_total_sec)
             meta["runtime_timing"] = runtime_timing
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         if bool(vector_env_config.get("enabled_effective")):
             _append_vector_env_note("eval_env_kept_single_env_for_contract_stability")
@@ -8513,7 +8524,7 @@ def run_scheduled_trader_rl_training_job(
                 action_space_family=str(action_space_family),
                 seat_target_position_buckets=list(seat_target_position_buckets_eff),
             )
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             learning_fields_shadow_summary = {
                 "status": "error",
                 "path": str(learning_fields_shadow_path.as_posix()),
@@ -8567,7 +8578,7 @@ def run_scheduled_trader_rl_training_job(
                 float(total_learn_steps) / float(total_learn_sec) if total_learn_sec > 0.0 else None
             )
             meta["runtime_timing"] = runtime_timing
-        except Exception:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         _apply_completed_manifest_metadata(
             manifest_metadata=manifest.metadata,

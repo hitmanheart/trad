@@ -33,6 +33,17 @@ _RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB = {
 _RL_TRAINING_PREPARED_CACHE_KEEP_TARGET_RATIO = 0.8
 _RL_TRAINING_PREPARED_CACHE_PRUNE_INTERVAL_SECONDS = 120.0
 _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT: dict[str, float] = {}
+READONLY_TRAINING_DATA_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    TypeError,
+    ValueError,
+    OverflowError,
+    AttributeError,
+    KeyError,
+    IndexError,
+    pd.errors.ParserError,
+)
 
 
 def _safe_int(v: Any, default: int) -> int:
@@ -263,7 +274,7 @@ def _load_or_parse_symbol_daily_df(path: Path) -> pd.DataFrame | None:
             cached = _normalize_symbol_daily_frame(cached)
             if isinstance(cached, pd.DataFrame) and not cached.empty:
                 return cached
-        except Exception:
+        except READONLY_TRAINING_DATA_EXCEPTIONS:
             pass
 
     try:
@@ -281,7 +292,7 @@ def _load_or_parse_symbol_daily_df(path: Path) -> pd.DataFrame | None:
                 payload=parsed,
                 kind="ohlcv_parsed",
             )
-        except Exception:
+        except READONLY_TRAINING_DATA_EXCEPTIONS:
             pass
     return parsed
 
@@ -386,7 +397,7 @@ def _count_recent_streak(
     for row in reversed(history):
         try:
             matched = bool(predicate(row))
-        except Exception:
+        except READONLY_TRAINING_DATA_EXCEPTIONS:
             matched = False
         if not matched:
             break
@@ -575,7 +586,7 @@ def _load_universe_symbols_from_stock_pool() -> list[str]:
             seen.add(s)
             uniq.append(s)
         return uniq
-    except Exception:
+    except READONLY_TRAINING_DATA_EXCEPTIONS:
         return []
 
 
@@ -734,7 +745,7 @@ def _load_ohlcv_df(
         try:
             aod = pd.to_datetime(as_of_date)
             df = df[df["date"] <= aod]
-        except Exception:
+        except (TypeError, ValueError, OverflowError, KeyError):
             pass
     if df.empty:
         return None
@@ -756,7 +767,7 @@ def _load_ohlcv_df(
                 payload=df,
                 kind="ohlcv_window",
             )
-        except Exception:
+        except READONLY_TRAINING_DATA_EXCEPTIONS:
             pass
     return df
 

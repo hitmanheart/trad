@@ -338,6 +338,16 @@
 - 实施前前置条件：
   1. `stable selector v4` 以正式 current 单独稳定一段；
   2. 不与 `stable` downstream 放权、小步 execution 调整、其他 trader reward 改动混轮；
+  3. 先完成 selector/training 承接 no-write compare，再谈 reward regression；
+     - 当前第一优先承接候选固定为：
+       - `selector_stable_drawdown_aware_compounding_quality_v2`
+     - 这一步真正要回答的是：
+       - override 当前救回的“利润保留型强票”，能否先在 selector 训练层自然前移；
+       - 若这一步都接不住，reward lane 继续往后推，只会把错误上游放大。
+  4. 因此 `stable` 当前固定顺序变成：
+     - 先做 selector/training 承接 compare
+     - 再做 override 退役 compare
+     - 只有前两步已收口，才开第三轮 reward regression
   
 ### 4.3.5 `trend` reward regression 的上游进入条件补充（2026-05-20 更新）
 
@@ -396,17 +406,78 @@
       - 当前读法：
         - 这版 `soft gate` 在部分 `normal` 窗口里，把 `trend` 往“右侧强确认/强爆发”的票推得略过了，
         - 不够像“中期趋势已经站稳、后面还能延续”的票。
-      - 因此下一步不建议继续单纯加大量能确认，而应优先考虑：
-        1. 给 `return_20d / relative_strength_20d` 一点回补
-        2. 对“量能确认很强但中期强度不足”的画像加轻约束
-    - 因此当前不建议优先投入旧 schema 大回填；更高性价比的动作，是先让 `soft gate` 进入更小范围 promote 评估。
+      - 补完 `normal` 正窗口完整画像后，当前更高置信的分界不是 `return_20d / relative_strength_20d`，
+        而更像：
+        - 更高的 `trend_persistence_10d`
+        - 更低的 `volatility_20d`
+        - 更浅的 `pullback_from_20d_high`
+      - 因此下一步不建议继续单纯加大量能确认，也不再优先做 `return_20d / relative_strength_20d` 回补，
+        而应优先考虑更窄的“高确认 + 低持续性 + 高波动”约束。
+    - 该窄约束已完成只读 replay：
+      - 静态命中率层面，能明显多命中 `normal` 负窗口新增票，且几乎不打到 `normal` 正窗口新增票；
+      - 但 selector-scope replay 后，
+        - `candidate_top20` 的 `normal` 20d 均值虽有回升，
+        - `selected_top12` 最终并未净改善，且 `2026-01-05` 正窗口被压坏。
+      - 因此当前结论固定为：
+        1. 这版 conditional constraint 不进入 adopt；
+        2. `trend` 下一轮不再继续拍前段阈值；
+        3. 优先转向 `candidate_top20 -> selected_top12` 的 selected 传导归因。
+    - 该传导归因现已完成：
+      - 前段新增票平均每窗约 `10` 只；
+      - 其中平均只有 `0.5` 只 raw rank 能进 selector `top12`，
+        最终平均只有 `0.67` 只真正进 `selected_top12`；
+      - 没被选中的新增票，`future_20d` 均值反而高于被选中的那批。
+      - 方法口径纠偏补充：
+        - 旧 probe 在 `style-fit / final_rank` 细项上复用了 `stable` detail helper，
+          因此只能用来确认 raw rank 传导失败，不能把其中 `style-fit` 负号直接当正式主因。
+      - trader-specific 纠偏 probe 已完成：
+        - [tools/tmp_trend_selector_rank_mismatch_probe_20260520.py](/G:/gp/trad/tools/tmp_trend_selector_rank_mismatch_probe_20260520.py)
+        - [runtime_data/tmp/trend_selector_rank_mismatch_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_selector_rank_mismatch_probe_20260520.json)
+        - 纠偏后：
+          - missed-good 样本 `20` 只，`future_20d_mean ≈ +0.3005`
+          - 但 `raw_rank_mean ≈ 122.9`
+          - `final_rank_mean ≈ 124.5`
+          - `raw_rank <= 12` 仍为 `0`
+          - 同时 `score_delta_from_style_fit_mean ≈ +0.0169`
+      - 纠偏后读法：
+        - `trend` 当前高置信主因仍是 raw ranker mismatch；
+        - `style-fit` 不再读成“稳定压坏这批票”的主因，
+          - 它对这批 missed-good 样本平均反而是小幅加分；
+          - 最多只保留为第二层局部残差核查对象。
+      - ranker 本体优先级 probe 已完成：
+        - [tools/tmp_trend_ranker_feature_priority_probe_20260520.py](/G:/gp/trad/tools/tmp_trend_ranker_feature_priority_probe_20260520.py)
+        - [runtime_data/tmp/trend_ranker_feature_priority_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_ranker_feature_priority_probe_20260520.json)
+      - 新增读法：
+        - 当前模型前排重要性更重的是：
+          - `pb / ma_spread_20_60 / atr_20d / total_mv_log / avg_amount_60d`
+        - 而 missed-good 样本更高的，却是：
+          - `trend_persistence_10d`
+          - `amount_ratio_10v10 / volume_ratio_10v10`
+          - `energy_confirm_uptrend`
+          - `turnover_spike_freq_20d`
+        - 同时，当前 `trend` payload `feature_cols` 里并不包含
+          - `relative_strength_20d`
+          - `volume_ratio_10d`
+        - 这与正式文档口径一致，但与 current registry 的 `feature_scope_signature_by_trader` 字面说明不一致；
+          后续解释和 compare 必须以 payload 与正式文档为准，不能再按 stale signature 误判。
+      - 当前读法：
+        - 主因不是 tradable 过滤；
+        - 也不是 style-fit 单独把一批“本来能进 top12”的票压坏；
+        - 更像 `trend` 当前 raw ranker 本体就不认这批前段更强的新票。
+      - 因此后续顺序再收口为：
+        1. 先修 selector / raw ranker 风格 mismatch；
+        2. 先查训练表达 / sample-weight / label 是否把趋势续航信号学弱了；
+        3. `style-fit` 只作为第二层局部核查；
+        4. 在此之前，不再继续拍新的前段阈值。
+    - 因此当前不建议优先投入旧 schema 大回填；更高性价比的动作，是先解释为什么候选改善没有稳定传导到 selected 端。
     - 同时，当前 `candidate_generation` 没有按正式市场状态分流 gate 的现成机制，因此不建议为了 `trend` 第二轮新增机制。
-    - 因此下一步仍应先修上游，不应提前切去 reward lane。
+    - 因此下一步不再继续拍新的前段阈值，应先修 selector / raw ranker 风格 mismatch；在此之前，不应提前切去 reward lane。
 - 进入 `trend reward regression` 的前置条件补充为：
-  1. `trend challenger` 第二轮只读 compare 至少把 post-schema 窗口里的 `10d/20d` 结果稳定到不弱于第一版，并继续改善 `strong` 档；
-  2. `used_fields` 在大多数目标窗口里稳定包含 `trend_persistence_10d + amount_ratio_10v10 / volume_ratio_10v10 / energy_*`；
-  3. 在此之前，不得把 `trend` 的问题提前包装成 reward / 持有期主矛盾。
-  3. replay / compare 口径固定使用新的 `stable` selector current，避免把旧上游噪音带回 reward 归因。
+  1. `trend challenger` 先完成 `candidate_top20 -> selected_top12` 的 selected 传导归因；
+  2. 证明问题不再主要卡在 selector-scope selected 端后，才允许继续前推 reward lane；
+  3. `used_fields` 在大多数目标窗口里稳定包含 `trend_persistence_10d + amount_ratio_10v10 / volume_ratio_10v10 / energy_*`；
+  4. 在此之前，不得把 `trend` 的问题提前包装成 reward / 持有期主矛盾。
+  5. replay / compare 口径固定使用新的 `stable` selector current，避免把旧上游噪音带回 reward 归因。
 - 最小验证设计：
   - 验证对象：
     - `stable` 单 trader reward candidate
@@ -453,17 +524,35 @@
   - 不把 `trend` 误做成 `opportunistic` 式快兑现；
   - 不在这一轮同时补 selector 和 downstream 正式规则。
 - 上游前置条件补充（2026-05-20）：
-  - 当前 `trend` 第一主矛盾仍在上游选股：
-    - 正式 `candidate_generation current` 还没有 `trend` 专属 `per_trader` 配置；
-    - 前段默认口径仍偏 `avg_amount_60d / return_20d / volatility_20d`；
-    - “真趋势延续 / 假突破过滤”尚未正式前置。
-  - 因此 `trend reward regression` 的开工前提必须再加一条：
-    - 先完成 `fix-celue-1` 里 `trend` 最小前段 challenger 的只读验证与正式口径收口；
-    - 在上游没先收口前，不得用 reward 去替代 selector / candidate_generation 的职责。
+  - 当前 `trend` 的前段只读验证已经完成到足以收口主矛盾：
+    - `soft gate` 已是唯一保留的 challenger 研究口径；
+    - `candidate_top20 -> selected_top12` 传导归因也已完成；
+    - 当前更高优先级问题已经收口到 selector / raw ranker 风格 mismatch，而不是继续扩前段阈值。
+  - 因此 `trend reward regression` 的开工前提更新为：
+    - 先完成 selector-scope 的 mismatch 归因与最小修题收口；
+    - 在 selector selected 端主矛盾未收口前，不得用 reward 去替代 selector / candidate_generation 的职责。
 - 当前推荐顺序：
-  1. 先完成 `trend` 前段 challenger
-  2. 再看 selector 排序是否还有显著残差
-  3. 只有在上游已明显改善后，再开 `trend` 第四轮 reward regression
+  1. 先完成 `trend` selector / raw ranker mismatch 归因与最小修题
+  2. 优先做训练表达 / sample-weight / label 的最小 no-write compare，而不是先加字段
+     - 具体顺序固定为：
+       - `L2 industry_neutral_off_all`
+       - `L3 time_decay_half_life_42`
+       - `L4 raw_return_plus_no_industry_neutral`
+     - `L1 raw_return_all` 只保留为补充反证，不列主顺序
+     - 当前 `trend` 默认标签族本来就是 `trend_retention_v2`；
+       所以这一步真正要判断的，不是“要不要给 trend 一个趋势标签”，而是：
+       - 当前 `trend_retention_v2 + industry_neutral + td84`
+       - 是否把板块趋势续航、量能确认和近期有效样本学弱了
+  3. 再看 style-fit 是否还保留局部残差，而不是先把它读成统一压制主因
+  4. 只有在 selector-scope 主矛盾已明显收口后，再开 `trend` 第四轮 reward regression
+- 当前 no-write compare 的统一验收口径：
+  - 主看 `stock_selection_quality_summary_by_trader.trend`
+    - `20d / 60d topk avg_return / positive_rate / q10_return / max_loss`
+    - `mean_cand_minus_eq_ret`
+  - 辅看 `label_distribution_by_trader.trend`
+    - 防止标签分布被做躁
+  - 再看 `market_state_slice_diagnostics_by_trader.trend`
+    - 防止改善只集中在单一市场切片
 - 重点观察指标：
   - `profitability_after_fee_estimate.net5`
   - 趋势票终点收益保留是否改善
@@ -569,7 +658,7 @@
 | `opportunistic` 多周期 reward regression（第一轮） | 未实施 | 已明确为未来第一轮 reward regression 入口，但当前尚未满足正式开工条件 | 本地 oracle 研究 / `runtime_data/tmp/rl_reward_regression_last.json` |
 | `explorer` 多周期 reward regression（第二轮） | 未实施 | 当前先让 `fix-celue-1` 已 formal 的 `v5+50` 上游口径单独稳定；待第一轮结论更清楚后，再验证修复后续航表达。该项已同步登记到 `fix-celue-1 0.6.1 / 0.6.1A`，后续状态变化必须双向回写 | 本地 oracle 研究 / `fix-celue-1` `18.4A` / `fix-celue-1 0.6.1A` |
 | `stable` 多周期 reward regression（第三轮） | 未实施 | 已有本地数据依据，且 `stable selector v4` 已进一步支持“利润保留型稳健续航票”读法；当前不与 selector promote 同轮混改，待 `stable v4` 正式口径稳定后，作为下一条独立能力线进入 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` / `fix-celue-1 0.6` |
-| `trend` 多周期 reward regression（第四轮） | 未实施 | 已有本地数据依据，但当前仍以前段上游收口优先；`soft gate` 已成为唯一保留研究口径，且 post-schema `12` 窗口已具备 selector-scope shadow / promote-review 价值，但 formal current 仍被 `normal bucket` 负拖累阻塞，因此旧 schema 回填暂不优先，reward lane 继续后置 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` / `runtime_data/tmp/trend_soft_gate_promote_scope_probe_20260520.json` |
+| `trend` 多周期 reward regression（第四轮） | 未实施 | 已有本地数据依据，但当前更高优先级主矛盾已收口到 selector / raw ranker mismatch；`soft gate` 仍保留为已验证的前段研究口径，但不再继续拍新阈值，reward lane 继续后置 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` / `runtime_data/tmp/trend_selector_propagation_probe_20260520.json` |
 | `RL observation / raw env facts` 输入质量修复 | 进行中 | 当前正式 schema 已明确，应先做质量与收益归因 | README / observation tests |
 | `Score->Return calibration` 样本增厚与 readiness 复核 | 进行中 | 当前仍 `insufficient_calibration_data`，先累证据 | `score_return_calibration_last.json` |
 | `PositionSizing posterior` 保持 diagnostics-only，不静默接管正式仓位 | 进行中 | 当前 governed 仍只认 `official_like` | `position_sizing_posterior_last.json` |

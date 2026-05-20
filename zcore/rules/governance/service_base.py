@@ -24,6 +24,15 @@ from share.interfaces import AuditLevel, IAuditService
 from share.types import ServiceHealthStatus
 from zinfra.di.container import Container
 
+SERVICE_LIFECYCLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class _NullAuditService:
     """测试/降级审计实现（仅用于避免在 pytest 环境下因审计组件缺失导致导入/初始化失败）"""
@@ -334,7 +343,7 @@ class ServiceGovernanceBase(ABC):
                 self._initialized = True
                 self.audit_operation(operation="service_initialize", result="success")
             return result
-        except Exception as e:
+        except SERVICE_LIFECYCLE_EXCEPTIONS as e:
             self.audit_exception(operation="service_initialize", exception=e)
             return False
 

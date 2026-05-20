@@ -29,6 +29,15 @@ class _DownloadMetrics(TypedDict):
     total_download_time: float
 from zservices.monitoring.data_status_checker import DataStatusChecker
 
+ADAPTER_OPERATION_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
     """UnifiedDataDownloader 治理适配器
@@ -120,7 +129,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
                 self.logger.info("DataDownloadFacade 初始化成功")
 
-            except Exception as e:
+            except ADAPTER_OPERATION_EXCEPTIONS as e:
                 self._initialization_error = e
                 self.logger.error(f"DataDownloadFacade 初始化失败: {e}")
 
@@ -266,7 +275,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
             return result
 
-        except Exception as e:
+        except ADAPTER_OPERATION_EXCEPTIONS as e:
             # 更新失败指标
             download_time = (datetime.now() - start_time).total_seconds()
             self._update_metrics(success=False, download_time=download_time)
@@ -352,7 +361,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
             return result
 
-        except Exception as e:
+        except ADAPTER_OPERATION_EXCEPTIONS as e:
             # 审计异常
             self.audit_exception(
                 exception=e,
@@ -447,6 +456,6 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
             self.logger.info(f"服务 {self.service_name} 已关闭")
 
-        except Exception as e:
+        except ADAPTER_OPERATION_EXCEPTIONS as e:
             self.logger.error(f"关闭服务时出错: {e}")
             self.audit_exception(exception=e, operation="service_shutdown")

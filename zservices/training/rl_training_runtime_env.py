@@ -14,20 +14,37 @@ from functools import partial
 from typing import Any
 
 import numpy as np
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 from stable_baselines3.common.base_class import BaseAlgorithm
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
-from share.contracts.model_version_contracts import RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_LEGACY, RL_REWARD_MODE_LOG_RETURN, RL_REWARD_MODE_NET_FEE
-from zservices.training.rl_training_runtime_observation import _DEFAULT_SEAT_SYMBOL_COUNT, _SEAT_ENV_FAMILY_ID, _normalize_env_family_id
+from share.contracts.model_version_contracts import (
+    RL_REWARD_MODE_FORMAL,
+    RL_REWARD_MODE_LEGACY,
+    RL_REWARD_MODE_LOG_RETURN,
+    RL_REWARD_MODE_NET_FEE,
+)
+from zservices.training.rl_training_runtime_observation import (
+    _DEFAULT_SEAT_SYMBOL_COUNT,
+    _SEAT_ENV_FAMILY_ID,
+    _normalize_env_family_id,
+)
 
 _VECTOR_ENV_ALLOWED_BACKENDS = ("dummy", "subproc")
 _VECTOR_ENV_ALLOWED_MODES = ("disabled", "diagnostic_only", "active")
+READONLY_RUNTIME_ENV_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    OverflowError,
+    AttributeError,
+    IndexError,
+)
 
 
 def _safe_int(v: Any, default: int) -> int:
     try:
         return int(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return int(default)
 
 
@@ -40,7 +57,7 @@ def _normalize_predicted_action_id(action: Any) -> int:
         if hasattr(a0, "item"):
             a0 = a0.item()
         a_int = int(a0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError, AttributeError, IndexError):
         a_int = 0
     return a_int if a_int in (0, 1, 2) else 0
 
@@ -56,7 +73,7 @@ def _normalize_predicted_action_id_for_slot(
         if int(arr.size) <= int(slot_index):
             return 0
         a_int = int(arr[int(slot_index)])
-    except Exception:
+    except (TypeError, ValueError, OverflowError, IndexError):
         return _normalize_predicted_action_id(action)
     return a_int if 0 <= int(a_int) <= int(max_action_id) else 0
 
@@ -70,7 +87,7 @@ def _normalize_action_ids(
     try:
         arr = np.asarray(action).reshape(-1)
         out = [int(x) if 0 <= int(x) <= int(max_action_id) else 0 for x in arr.tolist()]
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         out = [_normalize_predicted_action_id(action)]
     if expected_len is not None and expected_len > 0:
         out = list(out[: int(expected_len)])
@@ -87,7 +104,7 @@ def _normalize_target_position_ratios(
     try:
         arr = np.asarray(action, dtype=np.float32).reshape(-1)
         out = [float(max(0.0, min(1.0, float(x)))) for x in arr.tolist()]
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         out = [0.0]
     if expected_len is not None and expected_len > 0:
         out = list(out[: int(expected_len)])
@@ -125,7 +142,7 @@ def _try_predict_action_probs(*, model: BaseAlgorithm, obs: np.ndarray) -> list[
             arr = torch.softmax(logits, dim=1).detach().cpu().numpy().reshape(-1).tolist()
             if len(arr) >= 3:
                 return [float(arr[0]), float(arr[1]), float(arr[2])]
-    except Exception:
+    except READONLY_RUNTIME_ENV_EXCEPTIONS:
         return None
     return None
 
@@ -155,7 +172,7 @@ def _try_predict_action_probs_for_slot(
                 arr = torch.softmax(logits, dim=1).detach().cpu().numpy().reshape(-1).tolist()
                 if len(arr) >= 3:
                     return [float(arr[0]), float(arr[1]), float(arr[2])]
-    except Exception:
+    except READONLY_RUNTIME_ENV_EXCEPTIONS:
         return _try_predict_action_probs(model=model, obs=obs)
     return _try_predict_action_probs(model=model, obs=obs)
 

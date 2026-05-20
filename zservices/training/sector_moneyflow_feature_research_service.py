@@ -39,6 +39,8 @@ from zservices.training.stock_selection_quality_service import (
     _calc_topk_returns,
 )
 
+READONLY_SECTOR_RESEARCH_EXCEPTIONS = (TypeError, ValueError, OverflowError)
+
 _QUALITY_RUN_PREFIX = "sector_moneyflow_feature_research"
 _CANONICAL_HORIZONS = (5, 10, 20, 60)
 _RESEARCH_TRADER = "sector_moneyflow_research"
@@ -239,7 +241,7 @@ def build_sector_moneyflow_feature_research_snapshot_from_parts(
                 if finite_col.size > 0:
                     try:
                         per_feature_day_values[name].append(float(np.nanmean(finite_col)))
-                    except Exception:
+                    except READONLY_SECTOR_RESEARCH_EXCEPTIONS:
                         pass
             for horizon in _CANONICAL_HORIZONS:
                 horizon_key = f"{int(horizon)}d"

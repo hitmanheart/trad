@@ -40,6 +40,7 @@ from zservices.training.lgbm_training_runtime import (
 
 DEFAULT_WINDOW_DAYS = 365
 DEFAULT_MIN_TRAIN_ROWS_PER_TRADER = 12
+READONLY_STYLE_FIT_EXCEPTIONS = (TypeError, ValueError, OverflowError, AttributeError)
 _BASE_STYLE_FIT_FEATURE_COLS = ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d"]
 _STYLE_FIT_EXTRA_FEATURE_COLS_BY_TRADER = {
     "opportunistic": [
@@ -506,7 +507,7 @@ def train_style_fit_shadow_supervised(
         backtest_cfg = get_backtest_config()
         commission = float(backtest_cfg.commission)
         slippage = float(backtest_cfg.slippage)
-    except Exception:
+    except READONLY_STYLE_FIT_EXCEPTIONS:
         commission = 0.0
         slippage = 0.0
 

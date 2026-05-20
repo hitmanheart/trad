@@ -7,14 +7,21 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
+SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _execute_trade_gate_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
     """TradeGate 离线对照证据任务（周末定时跑；不改变交易行为）。
@@ -63,7 +70,7 @@ def _execute_trade_gate_offline_compare(self, task: DataUpdateTask, trace_id: st
         )
         return True
 
-    except Exception as exc:  # pragma: no cover - 证据任务兜底
+    except SCHEDULER_EVIDENCE_TASK_EXCEPTIONS as exc:  # pragma: no cover - 证据任务兜底
         msg = str(exc)
         task.metadata["trade_gate_offline_compare"] = {
             "generated": False,

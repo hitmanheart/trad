@@ -36,6 +36,16 @@ from zservices.data.gap_analysis_service import GapAnalysisService
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 
+DOWNLOAD_RESULT_REPORT_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_RESULT_REPORT_EXCEPTIONS + (ImportError,)
+
 
 class UnifiedDataDownloadCore(UnifiedManager):
     """统一数据下载核心
@@ -346,7 +356,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     "record_count": int(len(df)),
                 },
             )
-        except Exception as e:
+        except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
             return DownloadResult(
                 status=DownloadStatus.FAILED,
                 data_type=data_type.value,
@@ -533,7 +543,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     "record_count": int(len(df)),
                 },
             )
-        except Exception as e:
+        except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
             return DownloadResult(
                 status=DownloadStatus.FAILED,
                 data_type=data_type.value,
@@ -1612,7 +1622,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         )
                         cols = ["trade_date"] + [c for c in df.columns if c != "trade_date"]
                         df = df[cols]
-            except Exception:
+            except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
                 # Facts-only guardrail: do not fail the download on normalization best-effort.
                 pass
 

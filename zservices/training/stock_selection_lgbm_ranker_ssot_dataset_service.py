@@ -1649,7 +1649,7 @@ def build_ssot_ranker_datasets_shared_scan(
                     "eta_seconds": float(eta) if eta is not None else None,
                 }
             )
-        except Exception:
+        except READONLY_DATASET_EXCEPTIONS:
             pass
 
     sector_provider = None
@@ -1669,7 +1669,7 @@ def build_ssot_ranker_datasets_shared_scan(
             from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
 
             fina_provider = FinaIndicatorPitProvider()
-        except Exception:
+        except READONLY_DATASET_EXCEPTIONS:
             fina_provider = None
     if (
         want_v5
@@ -1701,7 +1701,7 @@ def build_ssot_ranker_datasets_shared_scan(
                     member_date=end_ref,
                 )
                 sector_summary_row_by_date = _frame_row_map_by_date(sector_summary_frame)
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 sector_summary_frame = pd.DataFrame()
                 sector_summary_row_by_date = {}
 
@@ -1716,7 +1716,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 )
                 market_env_row_by_date = _frame_row_map_by_date(market_env_frame)
             stock_behavior_provider = StockBehaviorProvider()
-        except Exception:
+        except READONLY_DATASET_EXCEPTIONS:
             sector_provider = None
             stock_behavior_provider = None
             market_env_frame = pd.DataFrame()
@@ -1841,7 +1841,7 @@ def build_ssot_ranker_datasets_shared_scan(
                     stock_behavior_frame = pd.DataFrame()
                 if isinstance(stock_behavior_frame, pd.DataFrame) and not stock_behavior_frame.empty and "symbol" in stock_behavior_frame.columns:
                     stock_behavior_map = stock_behavior_frame.set_index("symbol", drop=True).to_dict(orient="index")
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 stock_behavior_map = {}
                 sector_summary_row = None
             _add_build_profile_elapsed(build_profile, "stock_behavior_and_sector_warmup", time.perf_counter() - stage_started_at)
@@ -1872,7 +1872,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 batch_getter = getattr(sector_provider, "get_stock_sector_features_map", None)
                 if callable(batch_getter):
                     sector_feature_map = batch_getter(con_codes=list(universe), trade_date=as_of_yyyymmdd) or {}
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 sector_feature_map = {}
             _add_build_profile_elapsed(build_profile, "sector_feature_batch_lookup", time.perf_counter() - stage_started_at)
 
@@ -2156,7 +2156,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
                         sector_row = _sector_feature_to_ranker_row(sector_feature)
                         sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
-                    except Exception:
+                    except READONLY_DATASET_EXCEPTIONS:
                         sector_row = None
                 feats_today = _calc_features_from_state_v8_large_order_flow_candidate(
                     st=st,
@@ -2203,7 +2203,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
                         sector_row = _sector_feature_to_ranker_row(sector_feature)
                         sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
-                    except Exception:
+                    except READONLY_DATASET_EXCEPTIONS:
                         sector_row = None
                 elif sector_feature is not None:
                     sector_row = _sector_feature_to_ranker_row(sector_feature)
@@ -2231,7 +2231,7 @@ def build_ssot_ranker_datasets_shared_scan(
                         sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
                         sector_row = _sector_feature_to_ranker_row(sector_feature, include_rates=True)
                         sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
-                    except Exception:
+                    except READONLY_DATASET_EXCEPTIONS:
                         sector_row = None
                 elif sector_feature is not None:
                     sector_row = _sector_feature_to_ranker_row(sector_feature, include_rates=True)
@@ -2435,7 +2435,7 @@ def iter_ssot_cross_section_ranker_groups(
                 for r in stock_basic_df.itertuples(index=False)
                 if str(getattr(r, "ts_code", "") or "").strip()
             }
-        except Exception:
+        except READONLY_DATASET_EXCEPTIONS:
             industry_by_symbol = {}
     industries = sorted({normalize_industry_name(v) for v in industry_by_symbol.values()})
     if "unknown" not in industries:
@@ -2537,7 +2537,7 @@ def iter_ssot_cross_section_ranker_groups(
                 from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
 
                 fina_provider = FinaIndicatorPitProvider()
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 fina_provider = None
         if (
             want_v5
@@ -2568,7 +2568,7 @@ def iter_ssot_cross_section_ranker_groups(
                         end_date=str(cfg.end_yyyymmdd),
                         member_date=str(cfg.end_yyyymmdd),
                     )
-                except Exception:
+                except READONLY_DATASET_EXCEPTIONS:
                     sector_summary_frame = pd.DataFrame()
 
                 market_ctx = resolve_active_market_env_model_context()
@@ -2581,7 +2581,7 @@ def iter_ssot_cross_section_ranker_groups(
                         required_end_date=str(_yyyymmdd_to_iso(str(cfg.end_yyyymmdd))),
                     )
                 stock_behavior_provider = StockBehaviorProvider()
-            except Exception:
+            except READONLY_DATASET_EXCEPTIONS:
                 sector_provider = None
                 stock_behavior_provider = None
                 market_env_frame = pd.DataFrame()
@@ -2624,7 +2624,7 @@ def iter_ssot_cross_section_ranker_groups(
                             df_f = df_f.copy()
                             df_f["ts_code"] = df_f["ts_code"].astype(str)
                             fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
-                except Exception:
+                except READONLY_DATASET_EXCEPTIONS:
                     fund_map = {}
 
             margin_map: dict[str, dict[str, Any]] = {}
@@ -2637,7 +2637,7 @@ def iter_ssot_cross_section_ranker_groups(
                             df_m = df_m.copy()
                             df_m["symbol"] = df_m["symbol"].astype(str)
                             margin_map = df_m.set_index("symbol", drop=True).to_dict(orient="index")
-                except Exception:
+                except READONLY_DATASET_EXCEPTIONS:
                     margin_map = {}
 
             fund_flow_map: dict[str, dict[str, Any]] = {}
@@ -2650,7 +2650,7 @@ def iter_ssot_cross_section_ranker_groups(
                             df_ff = df_ff.copy()
                             df_ff["ts_code"] = df_ff["ts_code"].astype(str)
                             fund_flow_map = df_ff.set_index("ts_code", drop=True).to_dict(orient="index")
-                except Exception:
+                except READONLY_DATASET_EXCEPTIONS:
                     fund_flow_map = {}
 
             fina_map: dict[str, dict[str, Any]] = {}
@@ -2666,7 +2666,7 @@ def iter_ssot_cross_section_ranker_groups(
                         pit_df = pit_df.copy()
                         pit_df["symbol"] = pit_df["symbol"].astype(str)
                         fina_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")
-                except Exception:
+                except READONLY_DATASET_EXCEPTIONS:
                     fina_map = {}
 
             stock_behavior_map: dict[str, dict[str, Any]] = {}
@@ -2696,7 +2696,7 @@ def iter_ssot_cross_section_ranker_groups(
                         exact_summary = sector_summary_frame.loc[sector_summary_frame.index == pd.Timestamp(as_of_date).normalize()]
                         if not exact_summary.empty:
                             sector_summary_row = exact_summary.tail(1).iloc[0].to_dict()
-                except Exception:
+                except READONLY_DATASET_EXCEPTIONS:
                     stock_behavior_map = {}
                     sector_summary_row = None
 
@@ -2728,7 +2728,7 @@ def iter_ssot_cross_section_ranker_groups(
                     batch_getter = getattr(sector_provider, "get_stock_sector_features_map", None)
                     if callable(batch_getter):
                         sector_feature_map = batch_getter(con_codes=list(universe), trade_date=as_of_yyyymmdd) or {}
-                except Exception:
+                except READONLY_DATASET_EXCEPTIONS:
                     sector_feature_map = {}
 
             suspended = load_suspend_snapshot(as_of_yyyymmdd)
@@ -2837,7 +2837,7 @@ def iter_ssot_cross_section_ranker_groups(
                             eps = float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005)
                             try:
                                 max_dd = calc_max_intraday_drawdown(highs=highs, lows=lows)
-                            except Exception:
+                            except READONLY_DATASET_EXCEPTIONS:
                                 max_dd = None
                             if max_dd is not None and math.isfinite(float(max_dd)):
                                 denom = max(float(max_dd), float(eps))
@@ -2941,7 +2941,7 @@ def iter_ssot_cross_section_ranker_groups(
                             exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
                             if not exact.empty:
                                 market_env_row = exact.tail(1).iloc[0].to_dict()
-                        except Exception:
+                        except READONLY_DATASET_EXCEPTIONS:
                             market_env_row = None
                     structure_intent_row = dict(structure_intent_by_date.get(str(as_of_date)) or {}).get(sym)
                     if want_v11_1:
@@ -3092,7 +3092,7 @@ def iter_ssot_cross_section_ranker_groups(
                             }
                             if isinstance(sector_summary_row, dict) and sector_summary_row:
                                 sector_row.update(sector_summary_row)
-                        except Exception:
+                        except READONLY_DATASET_EXCEPTIONS:
                             sector_row = None
                     market_env_row: dict[str, Any] | None = None
                     if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
@@ -3100,7 +3100,7 @@ def iter_ssot_cross_section_ranker_groups(
                             exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
                             if not exact.empty:
                                 market_env_row = exact.tail(1).iloc[0].to_dict()
-                        except Exception:
+                        except READONLY_DATASET_EXCEPTIONS:
                             market_env_row = None
                     feats_today = _calc_features_from_state_v6(
                         st=st,
@@ -3137,7 +3137,7 @@ def iter_ssot_cross_section_ranker_groups(
                             }
                             if isinstance(sector_summary_row, dict) and sector_summary_row:
                                 sector_row.update(sector_summary_row)
-                        except Exception:
+                        except READONLY_DATASET_EXCEPTIONS:
                             sector_row = None
                     market_env_row: dict[str, Any] | None = None
                     if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
@@ -3145,7 +3145,7 @@ def iter_ssot_cross_section_ranker_groups(
                             exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
                             if not exact.empty:
                                 market_env_row = exact.tail(1).iloc[0].to_dict()
-                        except Exception:
+                        except READONLY_DATASET_EXCEPTIONS:
                             market_env_row = None
                     feats_today = _calc_features_from_state_v5(
                         st=st,

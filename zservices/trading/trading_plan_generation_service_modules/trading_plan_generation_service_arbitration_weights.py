@@ -16,6 +16,17 @@ from typing import Any
 
 import pandas as pd
 
+ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    json.JSONDecodeError,
+)
+
 
 def _as_yyyymmdd(v: Any) -> str:
     """Best-effort: normalize date-like value into YYYYMMDD (facts-only helper)."""
@@ -99,7 +110,7 @@ def _load_trader_weights_from_offline_eval(
                 encoding="utf-8",
                 backup=False,
             )
-        except Exception:
+        except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -192,7 +203,7 @@ def _load_trader_weights_from_offline_eval(
                 if isinstance(market_env_trader_suggestions2, dict)
                 else None
             )
-        except Exception as exc:
+        except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
             behavior_gate = {
                 "allowed": False,
                 "reason": f"market_env_behavior_gate_error:{exc}",
@@ -418,7 +429,7 @@ def _load_trader_weights_from_offline_eval(
                 "history": str(hist).replace("\\", "/"),
                 "generated_at": str(generated_at),
             }
-        except Exception:
+        except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
             return {
                 "last": str(WEIGHTS_LAST).replace("\\", "/"),
                 "generated_at": str(generated_at),
@@ -445,7 +456,7 @@ def _load_trader_weights_from_offline_eval(
     try:
         with open(path, encoding="utf-8") as f:
             payload = json.load(f)
-    except Exception as exc:
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
         out_diag["reason"] = f"offline_eval_load_error: {exc}"
         last = _load_last_weights()
         return _try_carry_forward_last_weights(
@@ -871,7 +882,7 @@ def _load_trader_weights_from_offline_eval(
                 last=last,
                 weights_last_path=WEIGHTS_LAST,
             )
-    except Exception as exc:
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
         # Be conservative if we cannot assess evidence quality.
         out_diag["reason"] = f"offline_eval_quality_gate_error:{exc}"
         last = _load_last_weights()
@@ -948,7 +959,7 @@ def _load_trader_weights_from_offline_eval(
         )
         out_diag["market_env_bias"] = dict(me_diag)
         weights = dict(weights2)
-    except Exception as exc:  # pragma: no cover
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:  # pragma: no cover
         out_diag["market_env_bias"] = {"mode": "error", "status": "error", "reason": f"apply_error:{exc}"}
 
     out_diag["weights"] = dict(weights)
@@ -974,7 +985,7 @@ def _load_trader_weights_from_offline_eval(
             },
         )
         out_diag["artifacts"] = dict(artifacts)
-    except Exception as exc:
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
         out_diag["weights_persist_error"] = str(exc)
 
     out_diag["mode"] = str(mode)

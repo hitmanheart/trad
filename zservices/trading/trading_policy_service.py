@@ -19,6 +19,14 @@ STRUCTURE_INTENT_FULLSCOPE_LAST_PATH = (
     Path("runtime_data") / "tmp" / "structure_intent_fullscope" / "structure_intent_report_last.json"
 )
 MARKET_BREADTH_LAST_PATH = Path("runtime_data") / "market_breadth_daily_last.json"
+TRADING_POLICY_READONLY_EXCEPTIONS = (
+    OSError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def _safe_float(value: Any, default: float) -> float:
@@ -55,7 +63,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload if isinstance(payload, dict) else None
-    except Exception:
+    except TRADING_POLICY_READONLY_EXCEPTIONS:
         return None
 
 
@@ -162,7 +170,7 @@ def _load_policy_config() -> tuple[dict[str, Any], dict[str, Any]]:
             return _default_policy_config(), diag
         diag["status"] = "success"
         return dict(raw), diag
-    except Exception as exc:
+    except TRADING_POLICY_READONLY_EXCEPTIONS as exc:
         diag["reason"] = f"load_error:{exc}"
         return _default_policy_config(), diag
 
@@ -1166,7 +1174,7 @@ def apply_trading_policy(
                     "score": float(scores.get(str(sym), 0.0)),
                 }
             )
-        except Exception:
+        except TRADING_POLICY_READONLY_EXCEPTIONS:
             continue
     out_diag.setdefault("pre_policy_signals", pre_policy_signals[:50])
 

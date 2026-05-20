@@ -14,6 +14,7 @@ from typing import Any
 _PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
 _PERIODIC_SCRATCH_CHALLENGER_GATE_VERSION = "periodic_scratch_challenger_v1"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION = "unified_champion_replace_gate_v1"
+READONLY_PROMOTION_EXCEPTIONS = (TypeError, ValueError, OverflowError, AttributeError, KeyError)
 
 
 def _safe_float(v: Any, default: float) -> float:
@@ -21,7 +22,7 @@ def _safe_float(v: Any, default: float) -> float:
         if v is None:
             return float(default)
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return float(default)
 
 
@@ -82,7 +83,7 @@ def _build_eval_compare_summary(
             turnover_cost_ratio_source = (
                 "cost_diagnostics.estimated_fees_ratio_of_notional.realistic_with_min_commission"
             )
-    except Exception as exc:
+    except READONLY_PROMOTION_EXCEPTIONS as exc:
         errors.append(f"turnover_cost_ratio_parse_failed:{exc}")
     cost_diag_status = str(cost_diag.get("status") or ("missing" if not cost_diag else "ready"))
     cost_diag_errors = [str(x) for x in list(cost_diag.get("errors") or []) if str(x)]
@@ -124,7 +125,7 @@ def _build_eval_compare_summary(
                 profitability_after_fee_source = (
                     "eval_metrics.profitability_after_fee_estimate.realistic_with_min_commission"
                 )
-    except Exception as exc:
+    except READONLY_PROMOTION_EXCEPTIONS as exc:
         errors.append(f"profitability_after_fee_parse_failed:{exc}")
     status = (
         "degraded"

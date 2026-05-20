@@ -7,14 +7,20 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
+SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def _execute_exit_policy_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
@@ -53,7 +59,7 @@ def _execute_exit_policy_offline_compare(self, task: DataUpdateTask, trace_id: s
         }
         logger.info('[%s] ExitPolicy 离线对照生成完成: output=%s status=%s', trace_id, output_path, report.get('status') if isinstance(report, dict) else None)
         return True
-    except Exception as exc:  # pragma: no cover
+    except SCHEDULER_EVIDENCE_TASK_EXCEPTIONS as exc:  # pragma: no cover
         task.metadata['exit_policy_offline_compare'] = {
             'generated': False,
             'error': str(exc),

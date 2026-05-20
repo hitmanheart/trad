@@ -25,6 +25,15 @@ from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types import ServiceHealthStatus
 from zinfra.base.audit import AuditLevel, audit_logger, generate_trace_id
 
+SERVICE_LIFECYCLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class ServiceGovernanceBase(ABC):
     """服务治理基类
@@ -294,7 +303,7 @@ class ServiceGovernanceBase(ABC):
                 self._initialized = True
                 self.audit_operation(operation="service_initialize", result="success")
             return result
-        except Exception as e:
+        except SERVICE_LIFECYCLE_EXCEPTIONS as e:
             self.audit_exception(operation="service_initialize", exception=e)
             return False
 

@@ -7,14 +7,20 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
+SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def _execute_team_gate_long_window_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
@@ -91,7 +97,7 @@ def _execute_team_gate_long_window_compare(self, task: DataUpdateTask, trace_id:
             months,
         )
         return True
-    except Exception as exc:  # pragma: no cover - 研究任务兜底
+    except SCHEDULER_EVIDENCE_TASK_EXCEPTIONS as exc:  # pragma: no cover - 研究任务兜底
         task.metadata["team_gate_long_window_compare"] = {
             "generated": False,
             "error": str(exc),

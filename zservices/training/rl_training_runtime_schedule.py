@@ -15,6 +15,8 @@ from typing import Any
 
 from share.utils.runtime_parse_utils import normalize_trader_type, safe_int, safe_str
 
+READONLY_SCHEDULE_EXCEPTIONS = (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError)
+
 
 def normalize_training_schedule_mode(raw: Any) -> str:
     mode = str(safe_str(raw)).lower()
@@ -88,7 +90,7 @@ def _coerce_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -119,7 +121,7 @@ def _read_manifest_metadata(manifest_path: str) -> dict[str, Any]:
         return {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except READONLY_SCHEDULE_EXCEPTIONS:
         return {}
     if not isinstance(payload, dict):
         return {}

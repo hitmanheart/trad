@@ -27,6 +27,7 @@ _TRAINING_RELEASE_CONTEXT_FIELDS = (
     "scratch_challenger_parent_incumbent_artifact_id",
     "scratch_challenger_parent_incumbent_run_id",
 )
+READONLY_METADATA_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError)
 
 
 def _safe_str(v: Any) -> str:
@@ -34,14 +35,14 @@ def _safe_str(v: Any) -> str:
         if v is None:
             return ""
         return str(v).strip()
-    except Exception:
+    except (TypeError, ValueError):
         return ""
 
 
 def _read_json_dict(path: Path) -> dict[str, Any] | None:
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except READONLY_METADATA_EXCEPTIONS:
         return None
     return obj if isinstance(obj, dict) else None
 

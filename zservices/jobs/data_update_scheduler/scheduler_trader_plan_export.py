@@ -483,7 +483,7 @@ def _load_orders_from_plan_files(
         try:
             with open(path, encoding="utf-8") as f:
                 full_plan = json.load(f)
-        except Exception as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
             msg = f"加载计划文件失败: {path}: {exc}"
             logger.error(f"[{trace_id}] {msg}", exc_info=True)
             return [], 0.0, 0, 0, 0, 0, msg
@@ -1176,7 +1176,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                                     "dir": r.get("dir"),
                                     "note": r.get("note"),
                                 }
-                except Exception:
+                except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS:
                     missing_keys = []
                 missing_keys = sorted([k for k in set(missing_keys) if k])
                 hint = (
@@ -1262,7 +1262,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                         trace_id,
                         str(account_config.get("source") or ""),
                     )
-            except Exception as exc:  # pragma: no cover - best-effort
+            except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover - best-effort
                 logger.warning(
                     "[%s] 从本地 SSOT 派生 account_config 失败（将继续使用默认/空账户）: %s",
                     trace_id,

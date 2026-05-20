@@ -27,6 +27,19 @@ from zservices.market_env.daily_facts_runtime import (
     resolve_active_market_env_model_context,
 )
 
+READONLY_MARKET_ENV_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    OverflowError,
+    AttributeError,
+    KeyError,
+    IndexError,
+)
+
 
 def _coerce_trade_date_series(df: pd.DataFrame) -> pd.Series:
     if "trade_date" in df.columns:
@@ -64,7 +77,7 @@ def _resolve_active_market_env_version_id() -> str:
         if str(current.get("status") or "") != "ready":
             raise RuntimeError(str(current.get("status") or "missing_active_model"))
         return str(current.get("model_version_id") or "")
-    except Exception:
+    except READONLY_MARKET_ENV_EXCEPTIONS:
         try:
             from zservices.market_env.model_management import ModelRegistry
 
@@ -75,7 +88,7 @@ def _resolve_active_market_env_version_id() -> str:
             if "market_env" not in tags:
                 return ""
             return str(getattr(current, "version_id", "") or "")
-        except Exception:
+        except READONLY_MARKET_ENV_EXCEPTIONS:
             return ""
 
 
@@ -98,7 +111,7 @@ def _load_market_env_service_for_version(
         model_path = f"models/registry/models/{version_id}.pkl"
         try:
             service.load_model(model_path, version=str(version_id))
-        except Exception:
+        except READONLY_MARKET_ENV_EXCEPTIONS:
             pass
     cache[cache_key] = service
     return service
@@ -269,7 +282,7 @@ def _predict_market_env_feature_row(
             str(name): float(values[idx])
             for idx, name in enumerate(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
         }
-    except Exception:
+    except READONLY_MARKET_ENV_EXCEPTIONS:
         return dict(default_row)
 
 
@@ -278,7 +291,7 @@ def _parse_market_env_probability_distribution(value: Any) -> dict[str, float] |
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             return None
     if not isinstance(raw, dict):
         return None
@@ -286,7 +299,7 @@ def _parse_market_env_probability_distribution(value: Any) -> dict[str, float] |
     for key, item in raw.items():
         try:
             val = float(item)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if pd.notna(val):
             out[str(key)] = float(val)
@@ -400,7 +413,7 @@ def _load_raw_breadth_feature_frame(
     for path in sorted(root.glob("*_market_breadth_daily.json")):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             continue
         if not isinstance(payload, dict):
             continue
@@ -700,7 +713,7 @@ def _build_market_env_feature_frame_for_symbol_map(
                 start_date=str(start_date),
                 end_date=str(end_date),
             )
-        except Exception:
+        except READONLY_MARKET_ENV_EXCEPTIONS:
             raw_market_frame = pd.DataFrame()
     active_version_id = _resolve_active_market_env_version_id()
     if active_version_id:

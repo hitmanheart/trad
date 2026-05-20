@@ -9,6 +9,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+READONLY_MARKET_STATE_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    KeyError,
+)
+
 
 class MarketStateProvider:
     """统一市场状态提供器, 封装市场环境官的调用"""
@@ -193,7 +201,7 @@ class MarketStateProvider:
                 "freq": "D",
                 "timestamp": pd.Timestamp.now().isoformat(),
             }
-        except Exception as e:
+        except READONLY_MARKET_STATE_EXCEPTIONS as e:
             return {
                 "status": "no_data",
                 "original_state": "unknown",

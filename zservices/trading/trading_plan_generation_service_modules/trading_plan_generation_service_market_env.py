@@ -12,6 +12,18 @@ import pandas as pd
 
 from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
 
+READONLY_MARKET_ENV_PLAN_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    OverflowError,
+    AttributeError,
+    KeyError,
+)
+
 
 def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
     try:
@@ -143,7 +155,7 @@ def _try_get_market_env_evidence(
         return out
     try:
         data_manager = _get_unified_data_manager()
-    except Exception as exc:
+    except READONLY_MARKET_ENV_PLAN_EXCEPTIONS as exc:
         out["reason"] = f"data_manager_load_error: {exc}"
         out["cache_diag"] = dict(cache_diag)
         return out
@@ -158,7 +170,7 @@ def _try_get_market_env_evidence(
             end_date=str(as_of_date),
             with_indicators=False,
         )
-    except Exception as exc:
+    except READONLY_MARKET_ENV_PLAN_EXCEPTIONS as exc:
         out["reason"] = f"load_index_data_error: {exc}"
         out["cache_diag"] = dict(cache_diag)
         return out
@@ -207,7 +219,7 @@ def _try_get_market_env_evidence(
             # Never block plan generation on observability-only fields.
             pass
 
-    except Exception as exc:
+    except READONLY_MARKET_ENV_PLAN_EXCEPTIONS as exc:
         out["reason"] = f"index_data_prepare_error: {exc}"
         out["cache_diag"] = dict(cache_diag)
         return out
@@ -258,7 +270,7 @@ def _try_get_market_env_evidence(
             "cache_diag": dict(cache_diag),
         })
         return out
-    except Exception as exc:
+    except READONLY_MARKET_ENV_PLAN_EXCEPTIONS as exc:
         out["reason"] = f"market_env_judge_error: {exc}"
         out["cache_diag"] = dict(cache_diag)
         return out

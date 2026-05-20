@@ -757,7 +757,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "unique_window_ends": int(summ_p.get("unique_window_ends", 0) or 0),
                 "weeks_remaining": int(summ_p.get("weeks_remaining", 0) or 0),
             }
-        except Exception as exc:  # pragma: no cover
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
             task.metadata["weekly_evidence_progress"] = {
                 "generated": False,
                 "error": str(exc),
@@ -782,7 +782,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "created": True,
                 "task_id": str(review_case_pack_task_id),
             }
-        except Exception as exc:  # pragma: no cover
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
             task.metadata["review_case_pack_followup"] = {
                 "created": False,
                 "error": str(exc),
@@ -851,7 +851,7 @@ def _execute_weekly_governance_review(self, task: DataUpdateTask, trace_id: str)
         )
         return True
 
-    except Exception as exc:  # pragma: no cover
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
         task.metadata["weekly_governance_review"] = {
             "generated": False,
             "error": str(exc),
@@ -909,7 +909,7 @@ def _try_record_offline_eval_to_evolution_monitor(
         try:
             # 关键约束：不依赖 Web/UI 进程的 DI 注册；直接基于本地 SSOT 文件写入监控事实。
             evo = EvolutionMonitorService()
-        except Exception as exc:
+        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:
             diag["reason"] = f"evolution_monitor_init_failed: {exc}"
             return diag
 
@@ -1004,7 +1004,7 @@ def _try_record_offline_eval_to_evolution_monitor(
                 diag["reason"] = "no_trader_metrics_recorded"
         return diag
 
-    except Exception as exc:  # pragma: no cover
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
         diag["recorded"] = False
         diag["reason"] = f"error: {exc}"
         return diag

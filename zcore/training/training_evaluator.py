@@ -14,6 +14,13 @@ from uuid import uuid4
 import numpy as np
 
 logger = logging.getLogger(__name__)
+TRAINING_EVALUATOR_METRIC_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    FloatingPointError,
+    AttributeError,
+    OverflowError,
+)
 
 
 def _generate_trace_id() -> str:
@@ -180,7 +187,7 @@ class TrainingEvaluator(UnifiedBaseManager):
                 try:
                     score = self._calculate_metric(metric_name, test_labels, predictions)
                     calculated_metrics[metric_name] = score
-                except Exception as e:
+                except TRAINING_EVALUATOR_METRIC_EXCEPTIONS as e:
                     self._logger.warning(f"计算指标 {metric_name} 失败: {e}")
                     calculated_metrics[metric_name] = None
 

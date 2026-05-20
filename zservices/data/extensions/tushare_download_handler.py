@@ -41,6 +41,15 @@ _RETRYABLE_KEYWORDS = (
     "每分钟最大访问",
     "频率限制",
 )
+TUSHARE_HANDLER_CONFIG_EXCEPTIONS = (RuntimeError, OSError, TypeError, ValueError, AttributeError)
+TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def _wait_api_slot(api_name: str) -> None:
@@ -89,7 +98,7 @@ class TushareDownloadHandler:
 
             logger.info("✅ TushareDownloadHandler initialized (共享450次/分钟；低频接口按独立频控表执行)")
 
-        except Exception as e:
+        except TUSHARE_HANDLER_CONFIG_EXCEPTIONS as e:
             logger.error(f"❌ TushareDownloadHandler初始化失败: {e}")
             raise
 
@@ -537,7 +546,7 @@ class TushareDownloadHandler:
                 log_label=f"fund_flow {trade_date}",
             )
             return df if df is not None and not df.empty else None
-        except Exception as e:
+        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
             logger.warning(f"Download fund flow failed for {trade_date}: {e}")
             return None
 
@@ -557,7 +566,7 @@ class TushareDownloadHandler:
                 log_label=f"stk_factor {symbol}",
             )
             return df if df is not None and not df.empty else None
-        except Exception as e:
+        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
             logger.warning(f"Download stock technical failed for {symbol}: {e}")
             return None
 
@@ -581,7 +590,7 @@ class TushareDownloadHandler:
                 log_label=f"cyq_perf {symbol}",
             )
             return df if df is not None and not df.empty else None
-        except Exception as e:
+        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
             logger.warning(f"Download cyq_perf failed for {symbol}: {e}")
             return None
 
@@ -599,7 +608,7 @@ class TushareDownloadHandler:
                 log_label=f"top_list {trade_date}",
             )
             return df if df is not None and not df.empty else None
-        except Exception as e:
+        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
             logger.warning(f"Download dragon tiger failed for {trade_date}: {e}")
             return None
 
@@ -619,7 +628,7 @@ class TushareDownloadHandler:
                 log_label=f"stk_holdertrade {symbol}",
             )
             return df if df is not None and not df.empty else None
-        except Exception as e:
+        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
             logger.warning(f"Download institutional flow failed for {symbol}: {e}")
             return None
 
@@ -639,7 +648,7 @@ class TushareDownloadHandler:
                 log_label=f"daily_basic {symbol}",
             )
             return df if df is not None and not df.empty else None
-        except Exception as e:
+        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
             logger.warning(f"Download stock fundamental failed for {symbol}: {e}")
             return None
 
@@ -745,7 +754,7 @@ class TushareDownloadHandler:
                 log_label=f"share_capital daily_basic {symbol}",
             )
             return df if df is not None and not df.empty else None
-        except Exception as e:
+        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
             logger.warning(f"Download share capital failed for {symbol}: {e}")
             return None
 

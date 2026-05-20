@@ -12,6 +12,16 @@ from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
+SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _execute_max_position_size_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
     """单票仓位上限多档离线对照证据任务（手工/治理入口；不改变交易行为）。"""
@@ -68,7 +78,7 @@ def _execute_max_position_size_offline_compare(self, task: DataUpdateTask, trace
             report.get("status") if isinstance(report, dict) else None,
         )
         return True
-    except Exception as exc:  # pragma: no cover - 治理任务兜底
+    except SCHEDULER_EVIDENCE_TASK_EXCEPTIONS as exc:  # pragma: no cover - 治理任务兜底
         task.metadata["max_position_size_offline_compare"] = {
             "generated": False,
             "error": str(exc),

@@ -17,13 +17,22 @@ import pandas as pd
 from strategies.ai_traders.trader_runtime_support import extract_named_seat_state
 from zservices.training.rl_training_runtime_observation import _DEFAULT_SEAT_SYMBOL_COUNT
 
+READONLY_SERVING_OBSERVATION_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    OverflowError,
+    AttributeError,
+    KeyError,
+    IndexError,
+)
+
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
     try:
         if value in {None, ""}:
             return float(default)
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return float(default)
 
 
@@ -82,7 +91,7 @@ def _build_purchase_lots(
                 continue
             try:
                 buy_ts = pd.Timestamp(str(lot.get("buy_date") or ""))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
             if pd.isna(buy_ts):
                 continue
@@ -180,7 +189,7 @@ def build_live_seat_runtime_state(
     for sym, df in frames.items():
         try:
             last_prices[str(sym)] = float(pd.to_numeric(df["close"], errors="coerce").dropna().iloc[-1])
-        except Exception:
+        except READONLY_SERVING_OBSERVATION_EXCEPTIONS:
             last_prices[str(sym)] = 0.0
 
     held_market_value = 0.0

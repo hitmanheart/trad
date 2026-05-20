@@ -14,11 +14,9 @@
 
 import logging
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from enum import Enum
+from datetime import datetime
 from threading import Event, Lock, Thread
-from typing import Any, TypeAlias, TypedDict
+from typing import Any, TypeAlias
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import audit_logger, generate_trace_id
@@ -26,11 +24,7 @@ from zservices.governance.health_monitor import HealthMonitorConfig, ServiceHeal
 from zservices.governance.interfaces import IServiceOrchestrator, ServiceState as IServiceState
 from zservices.governance.service_base import ServiceHealthStatus
 from zservices.governance.service_factory import ServiceGovernanceFactory
-
-# 使用接口中定义的 ServiceState
-ServiceState: TypeAlias = IServiceState
-
-
+from zservices.governance.service_orchestrator_heavy_mixin import ServiceOrchestratorHeavyMixin
 from zservices.governance.service_orchestrator_types import (
     OrchestrationAction,
     OrchestrationConfig,
@@ -39,8 +33,17 @@ from zservices.governance.service_orchestrator_types import (
     ServiceDependency,
 )
 
+# 使用接口中定义的 ServiceState
+ServiceState: TypeAlias = IServiceState
 
-from zservices.governance.service_orchestrator_heavy_mixin import ServiceOrchestratorHeavyMixin
+SERVICE_ORCHESTRATOR_STATUS_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
     """服务编排器
@@ -593,7 +596,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
                     else:
                         self._service_states[service_name] = ServiceState.UNKNOWN
 
-            except Exception as e:
+            except SERVICE_ORCHESTRATOR_STATUS_EXCEPTIONS as e:
                 self.logger.warning(f"更新服务 {service_name} 状态失败 {e}")
                 self._service_states[service_name] = ServiceState.UNKNOWN
 

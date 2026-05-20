@@ -35,6 +35,15 @@ from zservices.data.core.metadata_manager import MetadataManager
 logger = logging.getLogger(__name__)
 
 _FALLBACK_COUNTERS: dict[str, int] = {}
+DOWNLOAD_STATUS_REPORT_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_STATUS_REPORT_EXCEPTIONS + (ImportError,)
 
 
 def _record_fallback(counter_name: str) -> int:
@@ -200,7 +209,7 @@ class DataDownloadWebService:
             diag["start_date"] = start_dt.strftime("%Y-%m-%d")
             diag["end_date"] = trade_dt.strftime("%Y-%m-%d")
             return diag
-        except Exception as exc:
+        except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as exc:
             diag["status"] = "failed"
             diag["error"] = str(exc)
             diag["start_date"] = start_dt.strftime("%Y-%m-%d")
@@ -356,7 +365,7 @@ class DataDownloadWebService:
                 "details": result['results']
             }
 
-        except Exception as e:
+        except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
             logger.error(f"当日更新失败: {e}")
             return {
                 "status": "error",
@@ -515,7 +524,7 @@ class DataDownloadWebService:
                         status=norm_status,
                         error=err if norm_status != "success" else None,
                     )
-                except Exception as e:
+                except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
                     global_results.append({"data_type": dt.value, "status": "failed", "error": str(e)})
                     _record_global_result(dt=dt, r={}, status="failed", error=str(e))
 
@@ -566,7 +575,7 @@ class DataDownloadWebService:
                                 file_size_kb=None,
                                 download_duration=getattr(r, "duration_seconds", None),
                             )
-                        except Exception as e:
+                        except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
                             period_results.append(
                                 {"data_type": dt.value, "period": p, "status": "failed", "error": str(e)}
                             )
@@ -643,7 +652,7 @@ class DataDownloadWebService:
                         duration_seconds=getattr(r, "duration_seconds", None),
                         error=err if norm_status != "success" else None,
                     )
-                except Exception as e:
+                except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
                     symbol_range_results.append(
                         {
                             "data_type": dt.value,
@@ -778,7 +787,7 @@ class DataDownloadWebService:
                             "failed_symbol_range": failed_symbol_range,
                         },
                     )
-            except Exception:
+            except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
                 logger.debug("emit_alert_initial_range_failed", exc_info=True)
 
             return {
@@ -794,7 +803,7 @@ class DataDownloadWebService:
                 "symbol_range_results": symbol_range_results,
             }
 
-        except Exception as e:
+        except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
             logger.error(f"初始数据下载失败: {e}")
             return {
                 "status": "error",
@@ -889,7 +898,7 @@ class DataDownloadWebService:
                 error=msg,
             )
             return result.__dict__
-        except Exception as e:
+        except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
             result = TradingCalendarRefreshResult(
                 status="error",
                 row_count=0,
@@ -1081,7 +1090,7 @@ class DataDownloadWebService:
                     row["history_bootstrap"] = history_bootstrap_diag
                 results.append(row)
 
-            except Exception as e:
+            except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
                 self.status_manager.record_download_attempt(
                     date=date,
                     data_type=data_type,
@@ -1217,7 +1226,7 @@ class DataDownloadWebService:
             try:
                 trading_days = self._derive_trading_days_from_local_index_daily(start_iso, end_iso)
                 diag["calendar_fallback"] = "derive_from_local_index_daily"
-            except Exception as exc:  # pragma: no cover - defensive
+            except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as exc:  # pragma: no cover - defensive
                 diag["status"] = "failed"
                 diag["error"] = f"trading_days_unavailable: {exc}"
                 return diag
@@ -1298,7 +1307,7 @@ class DataDownloadWebService:
 
                 if _snap_path(d).exists():
                     repaired.append(d)
-            except Exception as exc:
+            except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as exc:
                 # Best-effort: record and continue; do not hide failures.
                 diag.setdefault("repair_errors", [])
                 diag["repair_errors"].append({"date": d, "error": str(exc)})
@@ -1460,7 +1469,7 @@ class DataDownloadWebService:
                 lookback_years=float(lookback_years or 0.2),
                 write=True,
             )
-        except Exception as exc:  # pragma: no cover - best effort
+        except DOWNLOAD_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - best effort
             diag["status"] = "failed"
             diag["error"] = f"audit_generation_failed:{exc}"
             return diag
@@ -1553,7 +1562,7 @@ class DataDownloadWebService:
                         **attempt,
                     }
                 )
-            except Exception as exc:
+            except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as exc:
                 diag["repair_errors"].append({"dataset_key": str(key), "day": str(d), "data_type": dt.value, "error": str(exc)})
 
         # Step-3: re-audit to determine if end_day is still missing (hard signal).

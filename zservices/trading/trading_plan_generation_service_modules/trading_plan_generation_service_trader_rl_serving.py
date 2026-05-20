@@ -44,6 +44,7 @@ _SHARED_SIGNAL_STOP_CONDITION = (
 _RL_LEARNING_INTENT_STOP_CONDITION = (
     "runtime_outputs_migrated_to_local_learning_intent_fields"
 )
+READONLY_RL_SERVING_PLAN_EXCEPTIONS = (TypeError, ValueError, OverflowError)
 
 
 def _rebalance_scheduler() -> Any:
@@ -68,7 +69,7 @@ def _build_empty_learned_fields_summary() -> dict[str, Any]:
 def _clamp01(value: Any) -> float:
     try:
         return float(max(0.0, min(1.0, float(value or 0.0))))
-    except Exception:
+    except READONLY_RL_SERVING_PLAN_EXCEPTIONS:
         return 0.0
 
 

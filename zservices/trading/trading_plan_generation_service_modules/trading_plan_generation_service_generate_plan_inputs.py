@@ -15,6 +15,16 @@ from typing import Any
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
+READONLY_PLAN_INPUTS_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    OverflowError,
+    AttributeError,
+    KeyError,
+)
+
 
 def build_seat_ownership_summary_from_signals_list(
     signals_list: list[dict[str, Any]] | None,
@@ -625,7 +635,7 @@ def _build_default_order_builder_plan_inputs_with_live_team_budget(
     try:
         from zservices.trading.team_account_exposure_service import build_team_account_exposure_snapshot
         from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
-    except Exception:
+    except (ImportError, AttributeError):
         return plan_inputs_payload
 
     budget_trader_types = [str(x) for x in (trader_types or []) if str(x).strip()]
@@ -658,7 +668,7 @@ def _build_default_order_builder_plan_inputs_with_live_team_budget(
             },
             load_json=load_json,
         )
-    except Exception:
+    except READONLY_PLAN_INPUTS_EXCEPTIONS:
         return plan_inputs_payload
 
 
@@ -714,5 +724,5 @@ def _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
             diagnostics={"team_seat_budget": dict(preview_budget or {})},
             load_json=load_json,
         )
-    except Exception:
+    except READONLY_PLAN_INPUTS_EXCEPTIONS:
         return plan_inputs_payload
