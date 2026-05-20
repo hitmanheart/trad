@@ -351,7 +351,7 @@ class UnifiedMapper:
                 mapped_df = self.map_data_fields(df, source, mapping_type)
                 results.append(mapped_df)
 
-            except Exception as e:
+            except (TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(f"批量映射数据失败: {e}")
                 # 返回原始数据以保持列表长度一致
                 results.append(data_info["df"])
@@ -378,7 +378,7 @@ class UnifiedMapper:
                 mapped_state = self.map_market_state(raw_state, market)
                 results.append(mapped_state)
 
-            except Exception as e:
+            except (TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(f"批量映射市场状态失败: {e}")
                 results.append("未知")
 
@@ -439,7 +439,7 @@ class UnifiedMapper:
         try:
             self.config_manager.get_supported_sources()
             components["config_manager"] = "healthy"
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             components["config_manager"] = "unhealthy"
             errors.append(f"配置管理器错误: {e}")
             health_status["status"] = "unhealthy"
@@ -448,7 +448,7 @@ class UnifiedMapper:
         try:
             self.data_field_mapper.get_supported_sources()
             components["data_field_mapper"] = "healthy"
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             components["data_field_mapper"] = "unhealthy"
             errors.append(f"数据字段映射器错误: {e}")
             health_status["status"] = "unhealthy"
@@ -457,7 +457,7 @@ class UnifiedMapper:
         try:
             self.market_state_mapper.get_supported_markets()
             components["market_state_mapper"] = "healthy"
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             components["market_state_mapper"] = "unhealthy"
             errors.append(f"市场状态映射器错误: {e}")
             health_status["status"] = "unhealthy"
@@ -466,7 +466,7 @@ class UnifiedMapper:
         try:
             self.threshold_mapper.get_supported_strategies()
             components["threshold_mapper"] = "healthy"
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             components["threshold_mapper"] = "unhealthy"
             errors.append(f"阈值映射器错误: {e}")
             health_status["status"] = "unhealthy"

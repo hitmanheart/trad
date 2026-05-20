@@ -204,7 +204,7 @@ class DataContract:
                     business_rules = constraint_config.get("rules", [])
                     errors.extend(validator.validate_business_rules(data, business_rules))
 
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 errors.append(f"제약 검증 예외 {constraint_name}: {e}")
 
         return errors

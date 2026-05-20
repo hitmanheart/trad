@@ -90,7 +90,7 @@ class TribeManager(UnifiedBaseManager):
                 health_info["warning"] = "部落数据不一致"
 
             return health_info
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             return {"error": f"健康检查失败: {e!s}"}
 
     def _validate_config_impl(self) -> None:
@@ -280,7 +280,7 @@ class TribeManager(UnifiedBaseManager):
             )
             return env_performance
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取部落环境性能失败: {e}")
             return {}
 
@@ -431,7 +431,7 @@ class TribeManager(UnifiedBaseManager):
                 return "bottom_40%"
             return "bottom_20%"
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, ZeroDivisionError) as e:
             self.logger.error(f"计算性能排名失败: {e}")
             return "unknown"
 
@@ -459,7 +459,7 @@ class TribeManager(UnifiedBaseManager):
 
             return min(1.0, stability_score)
 
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, ZeroDivisionError) as e:
             self.logger.error(f"计算稳定性分数失败: {e}")
             return 0.0
 
@@ -561,7 +561,7 @@ class TribeManager(UnifiedBaseManager):
 
             return env_performance
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取环境性能失败: {e}")
             return {}
 
@@ -682,7 +682,7 @@ class TribeManager(UnifiedBaseManager):
 
             return tribe_info
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取部落信息失败: {e}")
             return None
 
@@ -705,7 +705,7 @@ class TribeManager(UnifiedBaseManager):
 
             return matching_tribe_ids
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"按类型列出部落失败: {e}")
             return []
 
@@ -755,7 +755,7 @@ class TribeManager(UnifiedBaseManager):
                 "metric": metric,
             }
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取最佳部落失败: {e}")
             return None
 

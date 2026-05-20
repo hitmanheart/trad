@@ -383,8 +383,18 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         st.session_state.current_page = default_page
         return default_page
 
+    def _render_page_switch_placeholder(self, page_key: str):
+        """Render an immediate shell so stale content is replaced during slow page loads."""
+        page_info = self.get_available_pages().get(page_key) or {}
+        title = str(page_info.get("title") or page_key)
+        placeholder = st.empty()
+        with placeholder.container():
+            st.info(f"正在打开{title}...")
+        return placeholder
+
     def render_current_page(self) -> None:
         """Render current page with lazy loading support"""
+        placeholder = None
         try:
             current_page = self.get_current_page()
 
@@ -398,6 +408,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
                 self.set_current_page(default_page)
                 current_page = default_page
 
+            placeholder = self._render_page_switch_placeholder(current_page)
             page_entry = self._pages[current_page]
 
 
@@ -412,8 +423,11 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
             # Call the render function
             render_func()
+            placeholder.empty()
 
         except Exception as e:
+            if placeholder is not None:
+                placeholder.empty()
             logger.error(f"Error rendering page: {e}", exc_info=True)
             st.error(f"❌ 页面渲染失败: {e}")
             with st.expander("查看详细错误信息"):

@@ -106,7 +106,7 @@ class UnifiedDataAccessService:
         except ImportError:
             logger.warning("数据治理注册表模块未找到，返回空列表")
             return []
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获取已注册数据类型失败: {e}")
             return []
 
@@ -225,7 +225,7 @@ class UnifiedDataAccessService:
                 "status": "service_unavailable",
                 "error": "数据治理服务不可用",
             }
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取数据覆盖信息失败: {e}")
             return {
                 "data_type": data_type,
@@ -299,7 +299,7 @@ class UnifiedDataAccessService:
                 "error": "数据治理模块不可用",
                 "details": str(e),
             }
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"数据治理系统初始化失败: {e}")
             return {
                 "status": "error",
@@ -385,7 +385,7 @@ class UnifiedDataAccessService:
                 "status": "error",
                 "error": "数据治理模块不可用",
             }
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取治理系统概览失败: {e}")
             return {
                 "status": "error",
@@ -409,7 +409,7 @@ class UnifiedDataAccessService:
                 total_files=0,
                 error=None,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             # 处理异常情况
             return SymbolDataStatus(
                 success=False,
@@ -444,7 +444,7 @@ class UnifiedDataAccessService:
                 for chunk in iter(lambda: f.read(4096), b""):
                     hasher.update(chunk)
             return hasher.hexdigest()
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"计算文件哈希失败: {e}")
             return ""
 

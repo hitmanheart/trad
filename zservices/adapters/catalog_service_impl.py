@@ -55,7 +55,7 @@ class CatalogServiceImpl(ICatalogService):
                 total_files=snapshot.total_files,
                 metadata=snapshot.metadata,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"创建目录快照失败: {e}")
             raise
 

@@ -11,8 +11,8 @@ from typing import Any
 
 import pandas as pd
 
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from share.interfaces.i_cache_manager import ICacheManager
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.interfaces.i_data_manager import IDataManager
 from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
@@ -122,7 +122,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         """获取可用的股票/指数代码列表"""
         try:
             return self._enhanced_manager.get_available_symbols(data_type)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"获取可用代码列表失败: {e}",
                 extra={
@@ -145,7 +145,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             if not info:
                 return {"status": "not_found", "symbol": symbol}
             return {"status": "ok", **info}
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"获取数据范围失败: {e}",
                 extra={
@@ -161,7 +161,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         try:
             today = datetime.now().strftime("%Y-%m-%d")
             return today, today
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(
                 f"获取最新交易日期失败: {e}",
                 extra={
@@ -205,7 +205,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 end_date=end_date,
                 **kwargs,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"获取股票数据失败: {e}",
                 extra={
@@ -254,7 +254,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 end_date=end_date,
                 **kwargs,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"获取指数数据失败: {e}",
                 extra={
@@ -295,7 +295,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                     return fund_data
                 return fund_data
             return None
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"获取财务数据失败: {e}",
                 extra={
@@ -341,7 +341,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 end_date=end_date,
                 **kwargs,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"批量获取股票数据失败: {e}",
                 extra={
@@ -416,7 +416,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 if data is not None:
                     results[symbol] = data
             return results
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"批量获取指数数据失败: {e}",
                 extra={
@@ -458,7 +458,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 return result.is_valid if hasattr(result, "is_valid") else False
             # 如果没有验证服务, 进行基本验证
             return self._validate_dataframe_integrity(data)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self._logger.error(f"数据验证失败: {e}")
             return False
 
@@ -470,14 +470,14 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             if hasattr(data, "empty") and data.empty:
                 return False
             return True
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             return False
 
     def get_validation_service(self) -> Any:
         """获取验证服务实例"""
         try:
             return self._validation_service
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(
                 f"获取验证服务失败: {e}",
                 extra={
@@ -493,7 +493,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             if self._validation_service:
                 return self._validation_service.validate_data_integrity(symbol, data_type)
             return {"status": "warning", "message": "验证服务未配置"}
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"验证数据完整性失败: {e}",
                 extra={
@@ -529,7 +529,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             if hasattr(self._enhanced_manager, "get_cache_stats"):
                 return self._enhanced_manager.get_cache_stats()
             return {"status": "not_supported"}
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"获取缓存统计失败: {e}",
                 extra={
@@ -561,7 +561,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                     health_info["enhanced_manager_status"] = "healthy"
 
             return health_info
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"健康检查失败: {e}",
                 extra={
@@ -644,7 +644,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 )
                 return data if data is not None else pd.DataFrame()
             raise ValueError(f"不支持的数据类型: {data_type}")
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
                 f"获取数据失败: {e}",
                 extra={

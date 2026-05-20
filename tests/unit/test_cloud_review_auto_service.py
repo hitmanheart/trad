@@ -17,6 +17,57 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def test_build_openai_responses_url_accepts_root_or_v1_base_url() -> None:
+    assert auto_mod._build_openai_responses_url("https://api.example.com") == "https://api.example.com/v1/responses"
+    assert auto_mod._build_openai_responses_url("https://api.example.com/v1") == "https://api.example.com/v1/responses"
+    assert auto_mod._build_openai_responses_url("https://api.example.com/v1/") == "https://api.example.com/v1/responses"
+
+
+def test_post_openai_responses_ignores_environment_proxy(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    class _FakeResponse:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"output":[]}'
+
+    class _FakeOpener:
+        def open(self, req, timeout):
+            captured["url"] = req.full_url
+            captured["timeout"] = timeout
+            return _FakeResponse()
+
+    def _fake_proxy_handler(proxies=None):
+        captured["proxies"] = proxies
+        return object()
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:8888")
+    monkeypatch.setattr(auto_mod.urllib.request, "ProxyHandler", _fake_proxy_handler)
+    monkeypatch.setattr(auto_mod.urllib.request, "HTTPSHandler", lambda context=None: object())
+    monkeypatch.setattr(auto_mod.urllib.request, "build_opener", lambda *handlers: _FakeOpener())
+
+    status_code, payload, raw = auto_mod._post_openai_responses(
+        base_url="https://api.example.com/v1",
+        api_key="sk-test",
+        body={"model": "gpt-5.5", "input": "ok"},
+        timeout_seconds=12,
+    )
+
+    assert status_code == 200
+    assert payload == {"output": []}
+    assert raw == '{"output":[]}'
+    assert captured["url"] == "https://api.example.com/v1/responses"
+    assert captured["timeout"] == 12
+    assert captured["proxies"] == {}
+
+
 def test_run_cloud_review_auto_writes_formal_last_and_trims_history(tmp_path: Path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data"
     cfg_path = runtime_root / "system" / "cloud_review_provider_config.json"

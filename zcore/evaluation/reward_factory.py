@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 def _as_float(value: Any, default: float) -> float:
     try:
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -59,7 +59,7 @@ def _as_trader_types(value: Any) -> list[TraderType] | None:
         elif isinstance(item, str):
             try:
                 parsed.append(TraderType(item))
-            except Exception:
+            except (TypeError, ValueError):
                 continue
     return parsed or None
 
@@ -373,7 +373,7 @@ class RewardFunctionFactory:
                 # 注册到注册表
                 registry.register(config, function)
 
-            except Exception as e:
+            except (TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(f"Failed to create function {func_name}: {e}")
 
         return registry
@@ -438,7 +438,7 @@ class RewardFunctionFactory:
                 # 注册到注册表
                 registry.register(config, function)
 
-            except Exception as e:
+            except (TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(f"Failed to create custom function {config_data}: {e}")
 
         return registry

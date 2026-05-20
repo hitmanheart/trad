@@ -71,7 +71,7 @@ class DataFieldMapper:
 
             return mapped_df
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"映射 {source} 字段失败: {e}")
             raise MappingError(f"映射 {source} 字段失败: {e}", source=source) from e
 

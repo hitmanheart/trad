@@ -74,7 +74,7 @@ class ServiceGovernanceBase(ABC):
             # 回退到通用配置
             return self.config_manager.get_config(key_path, default)
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.warning(f"获取配置失败 {key_path}: {e}, 使用默认值: {default}")
             return default
 

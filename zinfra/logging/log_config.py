@@ -11,6 +11,7 @@ import logging
 import logging.config
 import os
 import sys
+import time
 import traceback
 from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
@@ -412,7 +413,7 @@ def purge_log_artifacts(base_dir: str | Path | None = None) -> dict[str, int]:
 
     removed = 0
     reclaimed_bytes = 0
-    current_ts = float(__import__("time").time())
+    current_ts = float(time.time())
     for spec in specs:
         if not spec.root.exists():
             continue

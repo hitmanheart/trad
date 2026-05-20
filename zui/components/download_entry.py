@@ -6,12 +6,26 @@
 import threading
 import time
 from collections.abc import Callable
+from importlib import import_module
 from typing import Any
 
 import streamlit as st
 
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zui.services.task_dispatcher import submit_background_task
+
+
+def _get_streamlit_callable(name: str) -> Callable[..., Any] | None:
+    """Resolve a Streamlit callable from the live module so tests can patch it."""
+    try:
+        streamlit_module = import_module("streamlit")
+    except Exception:  # noqa: BLE001
+        streamlit_module = st
+
+    candidate = getattr(streamlit_module, name, None)
+    if callable(candidate):
+        return candidate
+    return None
 
 
 class DownloadEntry:
@@ -44,14 +58,8 @@ class DownloadEntry:
             st.button(button_text, key=button_key, disabled=True)
             return False
 
-        # 显式从 streamlit 模块获取 button，确保测试中的 patch 生效（避免绕过 MagicMock）
-        try:
-            import importlib
-
-            streamlit_module = importlib.import_module("streamlit")
-            button_fn = getattr(streamlit_module, "button", None)
-        except Exception:  # noqa: BLE001
-            button_fn = None
+        # 显式从 live streamlit 模块获取 button，确保测试中的 patch 生效。
+        button_fn = _get_streamlit_callable("button")
 
         if not callable(button_fn):
             return False
@@ -350,15 +358,9 @@ class DownloadEntry:
         button_key: str = "download_confirm",
     ) -> bool:
         """渲染下载确认提示（契约方法）"""
-        try:
-            import importlib
-
-            streamlit_module = importlib.import_module("streamlit")
-            markdown_fn = getattr(streamlit_module, "markdown", None)
-            info_fn = getattr(streamlit_module, "info", None)
-            button_fn = getattr(streamlit_module, "button", None)
-        except Exception:  # noqa: BLE001
-            markdown_fn = info_fn = button_fn = None
+        markdown_fn = _get_streamlit_callable("markdown")
+        info_fn = _get_streamlit_callable("info")
+        button_fn = _get_streamlit_callable("button")
 
         if not (callable(markdown_fn) and callable(info_fn) and callable(button_fn)):
             return False

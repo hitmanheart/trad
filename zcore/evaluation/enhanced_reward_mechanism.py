@@ -246,7 +246,7 @@ class EnhancedRewardMechanism:
                 performance_metrics=metrics,
                 historical_data=kwargs.get("historical_data", {}),
             )
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error building context from args: {e}")
             return None
 
@@ -317,7 +317,7 @@ class EnhancedRewardMechanism:
                             "weighted_reward": weighted_reward,
                         },
                     )
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
                     logger.error(f"Error in legacy breakdown for {func.__name__}: {e}")
 
             legacy_system["total_reward"] = legacy_total

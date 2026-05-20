@@ -18,6 +18,47 @@ import streamlit as st
 
 from zui.base import BasePage
 
+_FILTER_LABELS = {
+    "st_filter": "ST/*ST 过滤",
+    "loss_filter": "连续亏损过滤",
+    "local_market_features": "本地行情特征准备",
+    "float_cap_filter": "流通市值过滤",
+    "avg_amount_filter": "日均成交额过滤",
+    "price_filter": "最新价格过滤",
+    "delisting_risk_filter": "退市风险过滤",
+}
+
+_FEATURE_LABELS = {
+    "avg_amount_60d": "60日平均成交额",
+    "close_latest": "最新收盘价",
+    "return_20d": "20日涨跌幅",
+    "volatility_20d": "20日波动率",
+    "float_mv_billion": "流通市值",
+    "trend_persistence_10d": "10日趋势延续度",
+    "pullback_from_20d_high": "距离20日高点回撤",
+    "structure_pullback_quality": "结构性回撤质量",
+    "structure_distribution_risk_score": "结构性派发风险",
+}
+
+_CONFIG_LABELS = {
+    "st_threshold": "过滤 ST/*ST",
+    "loss_threshold": "连续亏损年数上限",
+    "float_cap_threshold": "最低流通市值（亿元）",
+    "avg_volume_threshold": "最低日均成交额（万元）",
+    "price_threshold": "最低股价（元）",
+    "delisting_risk": "过滤退市风险",
+    "update_frequency": "自动更新间隔（分钟）",
+}
+
+_SOURCE_LABELS = {
+    "local": "本地数据",
+    "local_file": "本地文件",
+    "tushare": "Tushare",
+    "akshare": "AkShare",
+    "baostock": "BaoStock",
+    "efinance": "EFinance",
+}
+
 
 class StockPoolStatsPage(BasePage):
     """基础股票池（Universe）页面（真实数据）"""
@@ -205,6 +246,109 @@ class StockPoolStatsPage(BasePage):
             data["_snapshot_path"] = str(shadow)
         return data
 
+    def _label_for(self, key: str, mapping: dict[str, str]) -> str:
+        return mapping.get(str(key), str(key))
+
+    def _format_percent(self, value: Any) -> str:
+        try:
+            return f"{float(value) * 100:.1f}%"
+        except (TypeError, ValueError):
+            return str(value)
+
+    def _format_skip_reason(self, reason: Any) -> str:
+        text = str(reason or "")
+        if "missing local SSOT for financial reports" in text:
+            return "本地财务报表数据不可用；为避免页面或调度临时联网请求，本次跳过连续亏损过滤。"
+        if "missing" in text and "skip" in text:
+            return "所需字段或数据能力缺失，本次跳过该过滤步骤。"
+        return text or "未记录具体原因"
+
+    def _render_filter_execution_summary(self, meta: dict[str, Any]) -> None:
+        removed = meta.get("filter_removed_counts") if isinstance(meta.get("filter_removed_counts"), dict) else {}
+        skipped = meta.get("filter_skipped") if isinstance(meta.get("filter_skipped"), dict) else {}
+        coverage = meta.get("local_feature_coverage_ratio")
+
+        st.caption("这部分回答：最近一次生成基础股票池时，哪些规则实际删掉了股票，哪些规则因为缺数据被跳过。")
+
+        if removed:
+            rows = [
+                {
+                    "过滤步骤": self._label_for(key, _FILTER_LABELS),
+                    "剔除股票数": int(value or 0),
+                    "原始字段": str(key),
+                }
+                for key, value in removed.items()
+            ]
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("最近一次生成没有记录过滤剔除数量，可能尚未生成或旧产物未带该字段。")
+
+        if skipped:
+            st.markdown("**跳过的过滤步骤**")
+            rows = [
+                {
+                    "过滤步骤": self._label_for(key, _FILTER_LABELS),
+                    "业务含义": self._format_skip_reason(reason),
+                    "原始字段": str(key),
+                }
+                for key, reason in skipped.items()
+            ]
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        else:
+            st.success("最近一次生成未记录跳过的过滤步骤。")
+
+        if isinstance(coverage, dict) and coverage:
+            st.markdown("**本地特征覆盖率**")
+            rows = [
+                {
+                    "特征": self._label_for(key, _FEATURE_LABELS),
+                    "覆盖率": self._format_percent(value),
+                    "原始字段": str(key),
+                }
+                for key, value in coverage.items()
+            ]
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        elif coverage is not None:
+            st.markdown(f"**本地特征覆盖率**：`{coverage}`")
+
+        snapshot_rows: list[dict[str, Any]] = []
+        snapshot_labels = {
+            "local_stock_daily_snapshot_yyyymmdd": "股票日行情快照日期",
+            "local_share_capital_snapshot_yyyymmdd": "股本/流通市值快照日期",
+        }
+        for key, label in snapshot_labels.items():
+            value = meta.get(key)
+            if value:
+                snapshot_rows.append({"项目": label, "日期": str(value), "原始字段": key})
+        if snapshot_rows:
+            st.dataframe(pd.DataFrame(snapshot_rows), use_container_width=True, hide_index=True)
+
+        with st.expander("开发字段（原始 JSON，仅用于追溯）", expanded=False):
+            st.json(
+                {
+                    "filter_removed_counts": removed,
+                    "filter_skipped": skipped,
+                    "local_feature_coverage_ratio": coverage,
+                    "local_stock_daily_snapshot_yyyymmdd": meta.get("local_stock_daily_snapshot_yyyymmdd"),
+                    "local_share_capital_snapshot_yyyymmdd": meta.get("local_share_capital_snapshot_yyyymmdd"),
+                }
+            )
+
+    def _render_source_explanation(self, sources: list[Any]) -> None:
+        st.caption("这部分回答：基础股票池的基础标的信息优先从哪里读取；靠前的数据源优先使用。")
+        if sources:
+            rows = [
+                {
+                    "优先级": index,
+                    "数据源": _SOURCE_LABELS.get(str(source), str(source)),
+                    "原始值": str(source),
+                }
+                for index, source in enumerate(sources, start=1)
+            ]
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("未读取到基础标的信息数据源优先级配置。")
+
     def _render_candidate_snapshot(self, snapshot: dict[str, Any], *, title: str) -> None:
         st.subheader(title)
         snapshot_path = snapshot.get("_snapshot_path")
@@ -281,38 +425,12 @@ class StockPoolStatsPage(BasePage):
 
         st.markdown("### 过滤执行摘要（最近一次生成）")
         if isinstance(meta, dict) and meta:
-            removed = meta.get("filter_removed_counts") if isinstance(meta.get("filter_removed_counts"), dict) else {}
-            skipped = meta.get("filter_skipped") if isinstance(meta.get("filter_skipped"), dict) else {}
-            coverage = meta.get("local_feature_coverage_ratio")
-
-            if removed:
-                st.markdown("- **已执行过滤步骤移除数量**")
-                st.json(removed)
-            else:
-                st.markdown("- **已执行过滤步骤移除数量**：无（或尚未生成）。")
-
-            if skipped:
-                st.markdown("- **跳过的过滤步骤（缺字段/能力不足）**")
-                st.json(skipped)
-            else:
-                st.markdown("- **跳过的过滤步骤**：无（或尚未生成）。")
-
-            if coverage is not None:
-                st.markdown(f"- **local_market_features 覆盖率**：`{coverage}`")
-
-            for k in ["local_stock_daily_snapshot_yyyymmdd", "local_share_capital_snapshot_yyyymmdd"]:
-                v = meta.get(k)
-                if v:
-                    st.markdown(f"- **{k}**：`{v}`")
+            self._render_filter_execution_summary(meta)
         else:
             st.info("未找到运行态元数据：`runtime_data/stock_pool_last.json`（需先构建一次）。")
 
         st.markdown("### 来源说明")
-        if sources:
-            st.markdown("- **基础标的信息数据源优先级（stock_basic）**：")
-            st.write([str(x) for x in sources])
-        else:
-            st.markdown("- **基础标的信息数据源优先级（stock_basic）**：未知（未读取到 source_priority 配置）")
+        self._render_source_explanation(sources)
         st.markdown("### 筛选条件（单一 Universe）")
         with st.expander("筛选条件说明", expanded=True):
             st.markdown(("""
@@ -335,7 +453,16 @@ class StockPoolStatsPage(BasePage):
                 "update_frequency",
             ]
             shown = {k: sp_cfg.get(k) for k in key_order if k in sp_cfg}
-            st.markdown(f"- **当前 stock_pool 配置（只读）**：`{shown}`")
+            rows = [
+                {
+                    "配置项": _CONFIG_LABELS.get(str(key), str(key)),
+                    "当前值": str(value),
+                    "原始字段": str(key),
+                }
+                for key, value in shown.items()
+            ]
+            st.markdown("**当前 stock_pool 配置（只读）**")
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
         st.markdown("### 股票池预览")
         if df is None or df.empty:

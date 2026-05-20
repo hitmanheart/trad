@@ -36,7 +36,7 @@ def resolve_bootstrap_seed(args: Namespace) -> tuple[int, str]:
                 return int(seed_raw), "config.training.environment.seed"
 
         return int(get_system_config().random_seed), "config.system.random_seed"
-    except Exception as exc:
+    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
         logger.warning(
             "Failed to load seed from unified config; using fallback seed=42: %s",
             exc,

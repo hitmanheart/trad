@@ -129,6 +129,73 @@ def _safe_float_text(value: Any, *, digits: int = 2) -> str:
         return "N/A"
 
 
+_SELECTOR_CONFIG_LABELS = {
+    "lgbm_ranker_enabled": "启用 LGBM 排序器",
+    "max_stocks": "最多输出股票数",
+    "min_score": "最低入选分数",
+    "score_threshold": "分数门槛",
+    "top_k": "Top K 数量",
+    "feature_set_version": "特征集版本",
+    "training_profile_id": "训练 profile",
+    "label_family_version": "标签族版本",
+    "style_fit_source_mode": "风格影子来源",
+    "style_fit_shadow_status": "风格影子状态",
+    "style_fit_shadow_version_id": "风格影子版本",
+    "style_fit_shadow_label_version": "风格影子标签版",
+    "style_fit_shadow_artifact_path": "风格影子产物路径",
+    "style_fit_weight": "风格分混入权重",
+    "selector_engine": "选股引擎",
+}
+
+_SELECTOR_CONFIG_NOTES = {
+    "lgbm_ranker_enabled": "true 表示正式选股使用 LGBM 排序器；false 表示未启用该排序器。",
+    "max_stocks": "控制最多给下游输出多少只股票。",
+    "min_score": "低于该分数的股票不会进入正式候选。",
+    "score_threshold": "低于该门槛的股票不会进入正式候选。",
+    "top_k": "只取排序靠前的 K 只。",
+    "feature_set_version": "决定模型当前吃哪些特征字段。",
+    "training_profile_id": "决定训练时使用的 profile 口径。",
+    "label_family_version": "决定训练标签的口径。",
+    "style_fit_source_mode": "说明风格贴合证据来自哪里。",
+    "style_fit_shadow_status": "说明风格影子证据当前是否可用。",
+    "style_fit_weight": "风格贴合分对最终排序的影响权重。",
+    "selector_engine": "当前正式选股引擎类型。",
+}
+
+
+def _format_selector_config_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if value is None:
+        return "未配置"
+    if isinstance(value, float):
+        return f"{value:.4g}"
+    if isinstance(value, (list, tuple, set)):
+        items = [str(x) for x in value]
+        preview = "、".join(items[:5])
+        return f"{preview} 等 {len(items)} 项" if len(items) > 5 else preview
+    if isinstance(value, dict):
+        return f"{len(value)} 个子项，见原始 JSON"
+    return str(value)
+
+
+def _build_selector_config_rows(config: dict[str, Any]) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for key in sorted(config.keys()):
+        if key.startswith("_"):
+            continue
+        value = config.get(key)
+        rows.append(
+            {
+                "配置项": _SELECTOR_CONFIG_LABELS.get(key, key),
+                "当前值": _format_selector_config_value(value),
+                "说明": _SELECTOR_CONFIG_NOTES.get(key, "项目配置字段；详细语义见原始 JSON 或配置契约。"),
+                "原始字段": key,
+            }
+        )
+    return rows
+
+
 def _build_structure_candidate_rows(top_candidates_by_trader: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     trader_name_map = {
@@ -371,8 +438,14 @@ class StockSelectionInfoPage(ZBasePage):
                 "version_id",
                 str(eff_selector_cfg.get("_version_id") or "lgbm_ranker_formal_default"),
             )
-        with st.expander("查看 effective_config（JSON）", expanded=False):
-            show = dict(eff_selector_cfg)
-            show.pop("_env_tag", None)
-            show.pop("_version_id", None)
+        show = dict(eff_selector_cfg)
+        show.pop("_env_tag", None)
+        show.pop("_version_id", None)
+        rows = _build_selector_config_rows(show)
+        if rows:
+            st.caption("日常读法：先看中文配置表；需要排查字段漂移时再展开原始 JSON。")
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("当前没有可展示的 StockSelector effective_config 字段。")
+        with st.expander("开发字段：effective_config 原始 JSON", expanded=False):
             st.json(show)

@@ -4,6 +4,7 @@
 """
 
 import logging
+from importlib import import_module
 from typing import Any
 
 from share.interfaces import IUnifiedDataValidationService
@@ -22,6 +23,29 @@ FundDataBusinessRule = None
 PriceConsistencyRule = None
 EnhancedStockValidationRule = None
 
+_RULE_IMPORT_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "zinfra.persistence.validation_rules.basic_validation_rules",
+        ("DataTypeValidationRule", "NullValueRule", "RangeValidationRule", "RequiredFieldsRule"),
+    ),
+    (
+        "zinfra.persistence.validation_rules.quality_validation_rules",
+        ("DataQualityRule", "OutlierDetectionRule"),
+    ),
+    (
+        "zinfra.persistence.validation_rules.time_series_validation_rules",
+        ("TimeSeriesValidationRule",),
+    ),
+    (
+        "zinfra.persistence.validation_rules.business_validation_rules",
+        ("FundDataBusinessRule", "PriceConsistencyRule", "StockDataBusinessRule"),
+    ),
+    (
+        "zinfra.persistence.validation_rules.enhanced_validation_rules",
+        ("EnhancedStockValidationRule",),
+    ),
+)
+
 
 class ValidationServiceFactory:
     """统一数据验证服务工厂
@@ -35,55 +59,58 @@ class ValidationServiceFactory:
 
     def __init__(self):
         self.logger = logging.getLogger(__name__)
+        self.optional_rule_classes_missing: dict[str, list[str]] = {}
         self._load_rule_classes()
 
     def _load_rule_classes(self):
-        """延迟加载规则类以避免循环依赖"""
+        """按需加载可选规则类，并区分模块缺失与真实导入错误。"""
         global RequiredFieldsRule, DataTypeValidationRule, RangeValidationRule
         global NullValueRule, DataQualityRule, OutlierDetectionRule
         global TimeSeriesValidationRule, StockDataBusinessRule, FundDataBusinessRule
         global PriceConsistencyRule, EnhancedStockValidationRule
 
-        try:
-            from zinfra.persistence.validation_rules.basic_validation_rules import (
-                DataTypeValidationRule,
-                NullValueRule,
-                RangeValidationRule,
-                RequiredFieldsRule,
-            )
-        except ImportError:
-            self.logger.debug("无法导入基础验证规则（可选模块，测试环境允许缺失）")
+        loaded: dict[str, Any] = {}
+        self.optional_rule_classes_missing = {}
+        for module_name, class_names in _RULE_IMPORT_SPECS:
+            try:
+                module = import_module(module_name)
+            except ModuleNotFoundError as exc:
+                if exc.name == module_name:
+                    self.optional_rule_classes_missing[module_name] = list(class_names)
+                    self.logger.debug("可选验证规则模块不存在：%s", module_name)
+                    continue
+                raise
 
-        try:
-            from zinfra.persistence.validation_rules.quality_validation_rules import (
-                DataQualityRule,
-                OutlierDetectionRule,
-            )
-        except ImportError:
-            self.logger.debug("无法导入质量验证规则（可选模块，测试环境允许缺失）")
+            missing_names: list[str] = []
+            for class_name in class_names:
+                rule_class = getattr(module, class_name, None)
+                if rule_class is None:
+                    missing_names.append(class_name)
+                    continue
+                abstract_methods = getattr(rule_class, "__abstractmethods__", set()) or set()
+                if abstract_methods:
+                    missing_names.append(f"{class_name}(abstract:{','.join(sorted(abstract_methods))})")
+                    continue
+                loaded[class_name] = rule_class
+            if missing_names:
+                self.optional_rule_classes_missing[module_name] = missing_names
+                self.logger.debug(
+                    "可选验证规则类不存在：%s -> %s",
+                    module_name,
+                    ", ".join(missing_names),
+                )
 
-        try:
-            from zinfra.persistence.validation_rules.time_series_validation_rules import (
-                TimeSeriesValidationRule,
-            )
-        except ImportError:
-            self.logger.debug("无法导入时间序列验证规则（可选模块，测试环境允许缺失）")
-
-        try:
-            from zinfra.persistence.validation_rules.business_validation_rules import (
-                FundDataBusinessRule,
-                PriceConsistencyRule,
-                StockDataBusinessRule,
-            )
-        except ImportError:
-            self.logger.debug("无法导入业务验证规则（可选模块，测试环境允许缺失）")
-
-        try:
-            from zinfra.persistence.validation_rules.enhanced_validation_rules import (
-                EnhancedStockValidationRule,
-            )
-        except ImportError:
-            self.logger.debug("无法导入增强验证规则（可选模块，测试环境允许缺失）")
+        RequiredFieldsRule = loaded.get("RequiredFieldsRule")
+        DataTypeValidationRule = loaded.get("DataTypeValidationRule")
+        RangeValidationRule = loaded.get("RangeValidationRule")
+        NullValueRule = loaded.get("NullValueRule")
+        DataQualityRule = loaded.get("DataQualityRule")
+        OutlierDetectionRule = loaded.get("OutlierDetectionRule")
+        TimeSeriesValidationRule = loaded.get("TimeSeriesValidationRule")
+        StockDataBusinessRule = loaded.get("StockDataBusinessRule")
+        FundDataBusinessRule = loaded.get("FundDataBusinessRule")
+        PriceConsistencyRule = loaded.get("PriceConsistencyRule")
+        EnhancedStockValidationRule = loaded.get("EnhancedStockValidationRule")
 
     def create_validation_service(
         self,
@@ -204,7 +231,7 @@ class ValidationServiceFactory:
         # 异常值检测
         if OutlierDetectionRule:
             service.register_validation_rule(
-                OutlierDetectionRule(method="iqr", threshold=3.0),
+                OutlierDetectionRule(field="close", threshold=3.0),
                 ["stock"],
                 priority=80,
             )
@@ -251,7 +278,7 @@ class ValidationServiceFactory:
         # 异常值检测（使用修正Z-score 适用于基金数据撮合）
         if OutlierDetectionRule:
             service.register_validation_rule(
-                OutlierDetectionRule(method="modified_zscore", threshold=3.5),
+                OutlierDetectionRule(field="net_amount", threshold=3.5),
                 ["fund", "moneyflow", "margin", "block_trade"],
                 priority=80,
             )

@@ -338,6 +338,37 @@
 - 实施前前置条件：
   1. `stable selector v4` 以正式 current 单独稳定一段；
   2. 不与 `stable` downstream 放权、小步 execution 调整、其他 trader reward 改动混轮；
+  
+### 4.3.5 `trend` reward regression 的上游进入条件补充（2026-05-20 更新）
+
+- 当前新增只读证据：
+  - [runtime_data/tmp/trend_candidate_generation_challenger_18d_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_candidate_generation_challenger_18d_probe_20260520.json)
+  - [runtime_data/tmp/trend_post_schema_variant_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_post_schema_variant_probe_20260520.json)
+  - 该 probe 基于跨 `2024/2025/2026` 的 18 个分散窗口，本地历史 compare 已显示：
+    - `trend` 最小 challenger 会真实改变候选与 `selected_top12`
+    - `20d avg_delta_mean = +0.0062`
+    - 但 `strong` 档仍偏弱，且量能画像字段并非每个历史窗口都稳定进入 `used_fields`
+- 因此当前对 `trend reward regression` 的固定读法更新为：
+  - 这条 lane 还不能进入正式实施；
+  - 上游主矛盾已经从“完全没有前置修题”缩小为：
+    1. `strong` 档读法未收口
+    2. 历史窗口量能画像字段的数据就绪不稳定
+  - 其中 `2026-05-20` 第二轮只读归因已经进一步确认：
+    - 旧 `strong` 窗口里存在明确的 `stock_behavior` 旧 schema 缺口，`2024-11-29` 之前不能公平验证 `amount_ratio_10v10 / volume_ratio_10v10 / energy_*`；
+    - 新 schema 完整窗口从 `2024-12-02` 开始；
+    - 新 `strong` / post-schema 窗口里，第一版 gate 对追强有过压风险；
+    - post-schema 12 窗口 compare 显示：全局软 gate 比第一版硬 gate 更优；
+    - 完整 18 窗口第二轮主 probe 也已支持这一点：`soft gate` 的 `20d avg_delta_mean = +0.0070`、`10d avg_delta_mean = -0.0023`，整体优于第一版硬 gate；
+    - 进一步按 schema 分层后，post-schema 新窗口的均值已是：
+      - `10d avg_delta_mean = +0.0017`
+      - `20d avg_delta_mean = +0.0099`
+    - 因此当前不建议优先投入旧 schema 大回填；更高性价比的动作，是先让 `soft gate` 进入更小范围 promote 评估。
+    - 同时，当前 `candidate_generation` 没有按正式市场状态分流 gate 的现成机制，因此不建议为了 `trend` 第二轮新增机制。
+    - 因此下一步仍应先修上游，不应提前切去 reward lane。
+- 进入 `trend reward regression` 的前置条件补充为：
+  1. `trend challenger` 第二轮只读 compare 至少把 post-schema 窗口里的 `10d/20d` 结果稳定到不弱于第一版，并继续改善 `strong` 档；
+  2. `used_fields` 在大多数目标窗口里稳定包含 `trend_persistence_10d + amount_ratio_10v10 / volume_ratio_10v10 / energy_*`；
+  3. 在此之前，不得把 `trend` 的问题提前包装成 reward / 持有期主矛盾。
   3. replay / compare 口径固定使用新的 `stable` selector current，避免把旧上游噪音带回 reward 归因。
 - 最小验证设计：
   - 验证对象：
@@ -384,6 +415,18 @@
     - 面向“趋势未破坏、回吐风险未显著上升”放行的 `extension_gate`
   - 不把 `trend` 误做成 `opportunistic` 式快兑现；
   - 不在这一轮同时补 selector 和 downstream 正式规则。
+- 上游前置条件补充（2026-05-20）：
+  - 当前 `trend` 第一主矛盾仍在上游选股：
+    - 正式 `candidate_generation current` 还没有 `trend` 专属 `per_trader` 配置；
+    - 前段默认口径仍偏 `avg_amount_60d / return_20d / volatility_20d`；
+    - “真趋势延续 / 假突破过滤”尚未正式前置。
+  - 因此 `trend reward regression` 的开工前提必须再加一条：
+    - 先完成 `fix-celue-1` 里 `trend` 最小前段 challenger 的只读验证与正式口径收口；
+    - 在上游没先收口前，不得用 reward 去替代 selector / candidate_generation 的职责。
+- 当前推荐顺序：
+  1. 先完成 `trend` 前段 challenger
+  2. 再看 selector 排序是否还有显著残差
+  3. 只有在上游已明显改善后，再开 `trend` 第四轮 reward regression
 - 重点观察指标：
   - `profitability_after_fee_estimate.net5`
   - 趋势票终点收益保留是否改善

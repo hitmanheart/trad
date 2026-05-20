@@ -116,7 +116,7 @@ class StockBehaviorProvider:
                 base.index = pd.to_datetime(base.index, errors="coerce")
                 base = base[~base.index.isna()]
                 stock_df = base
-            except Exception:
+            except (TypeError, ValueError, AttributeError):
                 return stock_df
         start = stock_df.index.min()
         end = stock_df.index.max()
@@ -141,7 +141,7 @@ class StockBehaviorProvider:
         try:
             if len(out.index) == len(orig_index):
                 out.index = orig_index
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             pass
         return out
 

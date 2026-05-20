@@ -21,10 +21,8 @@ from typing import Any
 
 from config.unified_config_v2 import UnifiedConfigManagerV2, _unified_config_manager
 from share.interfaces import AuditLevel, IAuditService
-from zinfra.di.container import Container
-
-# 从统一类型包导入枚举
 from share.types import ServiceHealthStatus
+from zinfra.di.container import Container
 
 
 class _NullAuditService:
@@ -123,7 +121,7 @@ class ServiceGovernanceBase(ABC):
                 return value
             # 回退通用配置
             return self.config_manager.get_config(key_path, default)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.warning(f"获取配置失败 {key_path}: {e}, 使用默认值 {default}")
             return default
 

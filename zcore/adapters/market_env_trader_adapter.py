@@ -49,7 +49,7 @@ class MarketEnvTrader(UnifiedBaseManager):
                 return "neutral"
             return unified
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取市场环境失败: {e}")
             return "neutral"  # 默认返回中性环境
 
@@ -85,7 +85,7 @@ class MarketEnvTrader(UnifiedBaseManager):
                 "reason": str(details.get("error") or "") if status != "success" else "",
             }
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"市场趋势分析失败: {e}")
             return {
                 "status": "error",
@@ -105,7 +105,7 @@ class MarketEnvTrader(UnifiedBaseManager):
             # 简单的趋势强度计算
             price_changes = market_data["close"].pct_change().dropna()
             return abs(price_changes.mean()) * 100
-        except Exception:
+        except (TypeError, ValueError, KeyError, AttributeError):
             return 0.0
 
     def _calculate_volatility(self, market_data: pd.DataFrame) -> float:
@@ -117,7 +117,7 @@ class MarketEnvTrader(UnifiedBaseManager):
             # 简单的波动率计算
             price_changes = market_data["close"].pct_change().dropna()
             return price_changes.std() * 100
-        except Exception:
+        except (TypeError, ValueError, KeyError, AttributeError):
             return 0.0
 
 

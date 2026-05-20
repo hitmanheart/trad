@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -69,7 +70,7 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     try:
         if not path.exists():
             return {}
-        obj = __import__("json").loads(path.read_text(encoding="utf-8"))
+        obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else {}
     except (OSError, TypeError, ValueError):
         return {}

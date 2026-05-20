@@ -61,7 +61,7 @@ class RLEnvironmentFactory:
             custom = getattr(config, "custom_params", None)
             if isinstance(custom, dict) and bool(custom.get("allow_mock_data")):
                 return True
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             pass
         return False
 
@@ -107,7 +107,7 @@ class RLEnvironmentFactory:
                 try:
                     env = DummyVecEnv([lambda: env])
                     self.logger.info("成功创建向量化环境")
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     self.logger.warning(f"向量化失败: {e}，使用原始环境")
 
             # 4. 缓存环境（如果配置了缓存）

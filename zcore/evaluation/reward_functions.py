@@ -79,17 +79,17 @@ class BaseRewardFunction(IRewardFunction):
         if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
             try:
                 return [float(v) for v in value]
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 return []
         try:
             return [float(value)]
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return []
 
     def _get_metric(self, metrics: dict[str, Any], key: str, default: float = 0.0) -> float:
         try:
             return float(metrics.get(key, default))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return default
 
     def get_config(self) -> RewardFunctionConfig:

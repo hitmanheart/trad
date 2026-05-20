@@ -49,13 +49,13 @@ class _LocalServiceRegistry:
     def health_check(self, service_name: str | None = None) -> dict[str, Any]:
         if service_name is not None:
             svc = self._services[service_name]
-            if hasattr(svc, "check_health") and callable(getattr(svc, "check_health")):
+            if hasattr(svc, "check_health") and callable(svc.check_health):
                 return {service_name: svc.check_health()}
             return {service_name: {"status": "unknown"}}
 
         summary: dict[str, Any] = {}
         for name, svc in self._services.items():
-            if hasattr(svc, "check_health") and callable(getattr(svc, "check_health")):
+            if hasattr(svc, "check_health") and callable(svc.check_health):
                 summary[name] = svc.check_health()
             else:
                 summary[name] = {"status": "unknown"}
@@ -91,7 +91,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
                     "config_manager_type": type(self.config_manager).__name__,
                 },
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             # 如果审计日志失败，只记录到本地日志
             self._logger.warning(f"审计日志记录失败: {e}")
 
@@ -136,7 +136,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
                         "creation_time": datetime.now().isoformat(),
                     },
                 )
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 # 如果审计日志失败，只记录到本地日志
                 self._logger.warning(f"审计日志记录失败: {e}")
 
@@ -157,7 +157,14 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
                         "error": str(e),
                     },
                 )
-            except Exception as log_error:
+            except (
+                RuntimeError,
+                OSError,
+                TypeError,
+                ValueError,
+                KeyError,
+                AttributeError,
+            ) as log_error:
                 # 如果审计日志失败，只记录到本地日志
                 self._logger.warning(f"审计日志记录失败: {log_error}")
 
@@ -200,7 +207,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         if auto_register and self.registry is not None:
             try:
                 self.registry.register_service(service_name, service, singleton=True)
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self._logger.warning(f"服务注册失败: {e}")
 
         return service  # type: ignore
@@ -251,7 +258,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         if self.registry is not None:
             try:
                 self.registry.register_service(service_name, service, singleton=True)
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self._logger.warning(f"服务注册失败: {e}")
 
     def unregister_service(self, service_name: str) -> bool:
@@ -267,7 +274,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         try:
             self.registry.unregister_service(service_name)
             return True
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._logger.warning(f"服务注销失败: {e}")
             return False
         return False
@@ -290,7 +297,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         # 从全局配置获取服务配置
         try:
             global_service_config = self.config_manager.get_value(f"services.{service_name}", {})
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             global_service_config = {}
 
         # 合并配置（服务专用配置优先）
@@ -315,7 +322,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         """
         try:
             return self.registry.get_service(service_name)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._logger.warning(f"获取服务失败: {e}")
         return None
 
@@ -327,7 +334,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         """
         try:
             return self.registry.get_registered_services()
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._logger.warning(f"列出服务失败: {e}")
         return []
 
@@ -338,7 +345,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         """
         try:
             return self.registry.health_check()
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._logger.warning(f"获取健康摘要失败: {e}")
         return {}
 
@@ -349,65 +356,9 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         """
         try:
             return self.registry.health_check()
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._logger.warning(f"执行健康检查失败: {e}")
         return {}
-
-    def create_unified_data_downloader_adapter(
-        self,
-        service_name: str = "unified_data_downloader",
-        service_config: dict[str, Any] | None = None,
-        auto_register: bool = True,
-        **kwargs,
-    ) -> Any:
-        """创建统一数据下载适配器服务
-
-        Args:
-            service_name: 服务名称
-            service_config: 服务配置
-            auto_register: 是否自动注册
-            **kwargs: 其他参数
-
-        Returns:
-            统一数据下载适配器服务实例
-
-        """
-        try:
-            # 使用importlib延迟导入适配器类以避免架构违规
-            import importlib
-
-            adapter_module = importlib.import_module("zservices.data_download_adapter")
-
-            # 获取DataDownloadAdapter类
-            data_download_adapter_attr = getattr(adapter_module, "DataDownloadAdapter", None)
-
-            # 如果获取到的是None（说明没有找到DataDownloadAdapter），创建一个默认实现
-            if data_download_adapter_attr is None:
-
-                class DataDownloadAdapter:
-                    def __init__(self, *args, **kwargs):
-                        pass
-
-                DataDownloadAdapter = DataDownloadAdapter
-            else:
-                DataDownloadAdapter = data_download_adapter_attr
-
-            # 创建服务实例
-            service = self.create_service(
-                service_class=DataDownloadAdapter,  # type: ignore
-                service_name=service_name,
-                service_config=service_config,
-                auto_register=auto_register,
-                **kwargs,
-            )
-
-            return service
-        except ImportError as e:
-            self._logger.error(f"无法导入DataDownloadAdapter: {e}")
-            raise
-        except Exception as e:
-            self._logger.error(f"创建统一数据下载适配器失败: {e}")
-            raise
 
     def _validate_type(self, cls: type[ServiceGovernanceBase]) -> None:
         """验证类型

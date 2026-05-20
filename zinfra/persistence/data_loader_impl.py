@@ -94,7 +94,7 @@ class DataLoaderImpl(IDataManager):
                 frequency=frequency,
                 **kwargs,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._logger.error(f"获取指数数据失败: {e}")
             return None
 
@@ -127,7 +127,7 @@ class DataLoaderImpl(IDataManager):
                 frequency=frequency,
                 **kwargs,
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self._logger.error(f"获取股票数据失败: {e}")
             return None
 

@@ -109,9 +109,16 @@ def _build_json_only_instruction() -> str:
     )
 
 
+def _build_openai_responses_url(base_url: str) -> str:
+    root = str(base_url or "").strip().rstrip("/")
+    if root.endswith("/v1"):
+        return root + "/responses"
+    return root + "/v1/responses"
+
+
 def _post_openai_responses(*, base_url: str, api_key: str, body: dict[str, Any], timeout_seconds: int) -> tuple[int | str, dict[str, Any] | None, str]:
     req = urllib.request.Request(
-        str(base_url).rstrip("/") + "/v1/responses",
+        _build_openai_responses_url(base_url),
         data=json.dumps(body).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {api_key}",
@@ -120,7 +127,11 @@ def _post_openai_responses(*, base_url: str, api_key: str, body: dict[str, Any],
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=int(timeout_seconds), context=ssl.create_default_context()) as resp:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+        )
+        with opener.open(req, timeout=int(timeout_seconds)) as resp:
             body_text = resp.read().decode("utf-8", errors="replace")
             payload = json.loads(body_text)
             return int(resp.status), (payload if isinstance(payload, dict) else None), body_text

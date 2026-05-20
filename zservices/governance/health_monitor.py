@@ -251,7 +251,7 @@ class ServiceHealthMonitor:
                 # 处理检查结果
                 self._process_health_result(result)
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.error(f"检查服务{service_name} 健康状态失败 {e}")
 
                 # 创建失败结果
@@ -305,7 +305,7 @@ class ServiceHealthMonitor:
                 try:
                     metrics = service.get_metrics()
                     health_info["metrics"] = metrics
-                except Exception as e:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     self.logger.warning(f"获取服务 {service_name} 性能指标失败: {e}")
 
         # 创建检查结果

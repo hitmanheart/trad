@@ -26,7 +26,7 @@ class AIRole:
         for item in requirements:
             try:
                 data_types.append(DataType.from_string(item))
-            except Exception:
+            except (TypeError, ValueError):
                 continue
         return data_types
 

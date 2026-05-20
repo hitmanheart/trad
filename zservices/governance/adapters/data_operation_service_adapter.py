@@ -13,7 +13,6 @@
 from datetime import datetime
 from typing import Any, TypedDict, cast
 
-from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import generate_trace_id
 
 # 延迟导入避免循环依赖
@@ -107,7 +106,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             service = self._get_service()
             # BaseManager/UnifiedManager 的初始化状态是属性（bool），不是可调用方法
             return bool(getattr(service, "is_initialized", False))
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"DataOperationService适配器初始化失败: {e}")
             return False
 
@@ -234,7 +233,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
             health_info.update({"status": status, "details": details})
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             health_info.update(
                 {
                     "status": ServiceHealthStatus.UNHEALTHY,
@@ -452,7 +451,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
             return status
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             # 更新失败指标
             operation_time = (datetime.now() - start_time).total_seconds()
             self._update_metrics("status_check", success=False, operation_time=operation_time)
@@ -486,7 +485,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
             return status
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.audit_exception(exception=e, operation="check_task_status")
             raise
 

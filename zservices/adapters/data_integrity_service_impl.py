@@ -82,7 +82,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             report = self._convert_report(raw_report)
             self._reports[report.check_id] = report
             return report
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"数据完整性检查失败: {e}")
             raise
 
@@ -143,7 +143,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             )
             self._reports[report.check_id] = report
             return report
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"文件完整性检查失败: {e}")
             raise
 
@@ -205,7 +205,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             )
             self._reports[report.check_id] = report
             return report
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"目录完整性检查失败: {e}")
             raise
 
@@ -240,7 +240,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             )
             self._reports[report.check_id] = report
             return report
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"数据模式验证失败: {e}")
             raise
 

@@ -13,25 +13,11 @@
 4. 数据预处理和验证
 """
 
-import os
-from collections.abc import Callable
-from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-# 移除对zcore的直接导入，改为延迟加载
-# from zcore.indicators.technical_indicators import get_technical_indicators
-# 移除对旧数据管理器的依赖
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.config.path_settings import resolve_data_dir
-
 # 全局实例变量（单例模式）
-
-if TYPE_CHECKING:
-    from .unified_data_manager import UnifiedDataManager
-
 
 def _normalize_yyyymmdd(value: str | None) -> str | None:
     s = str(value or "").strip()
@@ -88,14 +74,14 @@ class UnifiedDataManagerLoadStockMixin:
             from indicators.training_adapter import TechnicalIndicators as AdapterIndicators
 
             return AdapterIndicators
-        except Exception:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
             pass
 
         try:
             from indicators.training_utils_adapter import TechnicalIndicators as UtilsIndicators
 
             return UtilsIndicators
-        except Exception:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
             self.logger.warning("技术指标模块不可用，返回空结果占位")
             return None
 
@@ -203,7 +189,7 @@ class UnifiedDataManagerLoadStockMixin:
                     else LegacyStockDataLoader(None)
                 )
                 data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
-            except Exception:
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 data = None
 
             # 回退到底层数据源
@@ -271,7 +257,7 @@ class UnifiedDataManagerLoadStockMixin:
 
         try:
             df = pd.read_csv(fp)
-        except Exception as exc:
+        except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as exc:
             self.logger.warning(f"load_cyq_perf unreadable file: {fp}: {exc}")
             return pd.DataFrame()
         if df.empty:
@@ -370,7 +356,7 @@ class UnifiedDataManagerLoadStockMixin:
             # 目前作为兼容接口返回True
             self.logger.debug(f"更新元数据 {symbol}, {data_type}")
             return True
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"更新元数据失败 {e}")
             return False
 

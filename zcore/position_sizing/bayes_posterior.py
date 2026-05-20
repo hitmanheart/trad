@@ -12,9 +12,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from math import erf, sqrt
-from typing import Any, Iterable
+from typing import Any
 
 
 def _try_float(v: Any) -> float | None:
@@ -22,7 +23,7 @@ def _try_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -74,16 +75,16 @@ class BayesPosteriorConfig:
 
 def compute_win_posterior(*, wins: int, losses: int, cfg: BayesPosteriorConfig) -> dict[str, Any]:
     w = int(max(0, int(wins)))
-    l = int(max(0, int(losses)))
+    losses_count = int(max(0, int(losses)))
     a = float(cfg.alpha0) + float(w)
-    b = float(cfg.beta0) + float(l)
+    b = float(cfg.beta0) + float(losses_count)
     mean = float(a / (a + b)) if (a + b) > 0 else 0.5
     return {
         "alpha": float(a),
         "beta": float(b),
         "mean": float(mean),
         "wins": int(w),
-        "losses": int(l),
+        "losses": int(losses_count),
     }
 
 

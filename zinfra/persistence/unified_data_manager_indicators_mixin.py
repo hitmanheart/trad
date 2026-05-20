@@ -14,22 +14,12 @@
 """
 
 import os
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from zinfra.persistence.unified_data_manager import UnifiedDataManager
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-# 移除对zcore的直接导入，改为延迟加载
-# from zcore.indicators.technical_indicators import get_technical_indicators
-# 移除对旧数据管理器的依赖
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
@@ -123,7 +113,7 @@ class UnifiedDataManagerIndicatorsMixin:
                 **kwargs,
             )
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取股票数据失败 {symbol}: {e}")
             return None
 
@@ -166,7 +156,7 @@ class UnifiedDataManagerIndicatorsMixin:
                 **kwargs,
             )
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取指数数据失败 {symbol}: {e}")
             return None
 
@@ -203,7 +193,7 @@ class UnifiedDataManagerIndicatorsMixin:
 
             return sorted(symbols)
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取可用代码列表失败: {e}")
             return []
 
@@ -241,12 +231,12 @@ class UnifiedDataManagerIndicatorsMixin:
                 with open(data_path) as f:
                     info["row_count"] = sum(1 for _ in f) - 1  # 减去标题行
 
-            except Exception as e:
+            except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"获取数据详细信息失败 {symbol}: {e}")
 
             return info
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取数据信息失败 {symbol}: {e}")
             return {}
 
@@ -302,7 +292,7 @@ class UnifiedDataManagerIndicatorsMixin:
             )
             return data
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"添加技术指标失败: {e}")
             return data
 
@@ -322,7 +312,7 @@ class UnifiedDataManagerIndicatorsMixin:
                 if calculator
                 else pd.Series(dtype=float, index=series.index)
             )
-        except Exception as e:
+        except (RuntimeError, OSError, ValueError, AttributeError) as e:
             self.logger.error(f"SMA 计算失败: {e}")
         return pd.Series(dtype=float, index=series.index)
 
@@ -341,12 +331,12 @@ class UnifiedDataManagerIndicatorsMixin:
                 if calculator
                 else pd.Series(dtype=float, index=series.index)
             )
-        except Exception as e:
+        except (RuntimeError, OSError, ValueError, AttributeError) as e:
             self.logger.error(f"EMA 计算失败: {e}")
         # 最小回退实现
         try:
             return series.ewm(span=period).mean()
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             return pd.Series(dtype=float, index=series.index)
 
     def calculate_rsi(
@@ -358,7 +348,7 @@ class UnifiedDataManagerIndicatorsMixin:
         try:
             if calculator and hasattr(calculator, "calculate_rsi"):
                 return calculator.calculate_rsi(series, period=period)
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"RSI 计算失败: {e}")
         # 简单回退实现
         try:
@@ -369,5 +359,5 @@ class UnifiedDataManagerIndicatorsMixin:
             avg_loss = loss.rolling(window=period, min_periods=period).mean()
             rs = avg_gain / (avg_loss + 1e-12)
             return 100.0 - (100.0 / (1.0 + rs))
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             return pd.Series(dtype=float, index=series.index)

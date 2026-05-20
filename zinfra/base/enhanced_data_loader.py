@@ -173,7 +173,7 @@ class EnhancedDataLoader(ABC):
             self._logger.info(f"数据加载完成，数据大小: {self._get_data_size()}")
             return self._data
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self._stats["error_count"] += 1
             self._logger.error(f"数据加载失败: {e}")
             raise DataLoaderError(f"数据加载失败: {e}") from e
@@ -298,7 +298,7 @@ class EnhancedDataLoader(ABC):
 
                 return self._load_data(source, **kwargs)
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 last_exception = e
                 self._logger.warning(f"第 {attempt + 1} 次加载失败: {e}")
 

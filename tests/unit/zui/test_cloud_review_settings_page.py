@@ -11,6 +11,7 @@ from pathlib import Path
 
 from zui.pages.cloud_review_settings_page import (
     _build_auto_send_help_text,
+    _build_delivery_notice,
     _build_delivery_status_rows,
     _build_scene_workbench_rows,
 )
@@ -35,6 +36,29 @@ def test_build_delivery_status_rows_humanizes_status_payload() -> None:
     assert "training_post_eval（训练后复盘）" == str(by_field["review_scene"]["值"])
     assert "true（是）" == str(by_field["auto_send_enabled"]["值"])
     assert "这次最近一次云端归因投递的结果" in str(by_field["status"]["说明"])
+
+
+def test_build_delivery_notice_surfaces_provider_failure() -> None:
+    notice = _build_delivery_notice(
+        {
+            "status": "provider_request_failed",
+            "generated_at": "2026-05-17T00:36:09+00:00",
+            "as_of_date": "2026-05-15",
+            "review_scene": "governance_case",
+            "scene_label": "治理案卷复盘",
+            "provider_status_code": 408,
+            "message": "stream disconnected before completion",
+            "active_profile": "pengui_openai_response",
+            "model": "gpt-5.5",
+        }
+    )
+
+    assert notice is not None
+    assert notice["level"] == "warning"
+    assert "云端请求失败" in notice["text"]
+    assert "云端返回码：408" in notice["text"]
+    assert "失败信息：stream disconnected before completion" in notice["text"]
+    assert "归因日期：2026-05-15" in notice["text"]
 
 
 def test_build_auto_send_help_text_mentions_real_auto_conditions() -> None:

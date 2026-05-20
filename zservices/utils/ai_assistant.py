@@ -70,7 +70,7 @@ class GPTAssistant:
                 if len(self.conversation_history) > 10:
                     self.conversation_history = self.conversation_history[-10:]
                 return content
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 retries += 1
                 logger.error(f"API调用失败 (尝试 {retries}/{self.max_retries}): {e!s}")
                 if retries >= self.max_retries:
@@ -107,7 +107,7 @@ class GPTAssistant:
                 logger.info(f"成功生成{analysis_type}分析报告")
             return response
 
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"股票分析失败: {e!s}")
             return None
 
@@ -135,7 +135,7 @@ class GPTAssistant:
                 logger.info(f"成功生成{language}代码")
             return response
 
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"代码生成失败: {e!s}")
             return None
 
@@ -159,7 +159,7 @@ class GPTAssistant:
                 logger.info("成功生成代码解释")
             return response
 
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"代码解释失败: {e!s}")
             return None
 
@@ -186,7 +186,7 @@ class GPTAssistant:
                 logger.info("成功修复代码bug")
             return response
 
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"bug修复失败: {e!s}")
             return None
 
@@ -210,7 +210,7 @@ class GPTAssistant:
                 logger.info("成功生成代码文档")
             return response
 
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"文档生成失败: {e!s}")
             return None
 
@@ -242,7 +242,7 @@ class GPTAssistant:
                 logger.info("成功优化交易策略")
             return response
 
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"策略优化失败: {e!s}")
             return None
 
@@ -266,7 +266,7 @@ class GPTAssistant:
                 logger.info("成功生成市场趋势分析报告")
             return response
 
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"市场趋势分析失败: {e!s}")
             return None
 

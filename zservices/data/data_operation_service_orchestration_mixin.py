@@ -361,7 +361,15 @@ class DataOperationServiceOrchestrationMixin:
                                 f"({gap.gap_days}天), status={gap.metadata.get('status', 'N/A')}"
                             )
 
-                except Exception as e:
+                except (
+                    ImportError,
+                    RuntimeError,
+                    OSError,
+                    TypeError,
+                    ValueError,
+                    KeyError,
+                    AttributeError,
+                ) as e:
                     logger.error(f"分析{data_type_str}失败: {e}", exc_info=True)
                     analysis_results[data_type_str] = {
                         "error": str(e),
@@ -407,7 +415,15 @@ class DataOperationServiceOrchestrationMixin:
 
             return result
 
-        except Exception as e:
+        except (
+            ImportError,
+            RuntimeError,
+            OSError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+        ) as e:
             logger.error(f"多数据类型缺口分析失败: {e}", exc_info=True)
             return {
                 "success": False,
@@ -625,7 +641,15 @@ class DataOperationServiceOrchestrationMixin:
             logger.info(f"统一数据编排完成 - 总缺口数:{total_gaps}, 需要下载:{total_gaps > 0}")
             return result
 
-        except Exception as e:
+        except (
+            ImportError,
+            RuntimeError,
+            OSError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+        ) as e:
             logger.error(f"统一数据编排失败: {e}")
             return {"success": False, "error": str(e), "timestamp": datetime.now().isoformat()}
 
@@ -707,7 +731,7 @@ class DataOperationServiceOrchestrationMixin:
 
         except ValueError:
             raise
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取操作历史记录失败: {e}")
             # 返回空列表而不是抛出异常，保证系统稳定性
             return []

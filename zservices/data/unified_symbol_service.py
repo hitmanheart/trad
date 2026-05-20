@@ -123,7 +123,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             # 获取核心股票池（Universe）：单一口径，缺字段则跳过并可观测。
             try:
                 stock_pool = stock_pool_manager.get_stock_pool()
-            except Exception as exc:  # noqa: BLE001
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
                 logger.warning(f"获取股票池失败，使用默认符号: {exc}")
                 return self._build_fallback_stock_symbols(cached=cached)
 
@@ -185,7 +185,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 source="StockPoolManager",
                 cached=cached
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获得股票符号失败: {e}")
             return self._build_fallback_stock_symbols(cached=False)
 
@@ -220,7 +220,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 source="UniverseResolver",
                 cached=False
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获得指数符号失败: {e}")
             # 临时返回默认指数列表作为备用
             default_indices = ["000001.SH", "399001.SZ", "399006.SZ", "000300.SH", "000905.SH"]
@@ -257,7 +257,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                     "indices": getattr(index_result, "metadata", {}) or {},
                 },
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获得所有符号失败: {e}")
             raise SymbolServiceError(f"获得所有符号失败: {e}") from e
 
@@ -287,7 +287,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 stock_result = self.get_stock_symbols()
                 status["stock_count"] = stock_result.total_count
                 status["stock_source"] = stock_result.source
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 status["stock_count"] = 0
                 status["stock_error"] = str(e)
 
@@ -295,12 +295,12 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 index_result = self.get_index_symbols()
                 status["index_count"] = index_result.total_count
                 status["index_source"] = index_result.source
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 status["index_count"] = 0
                 status["index_error"] = str(e)
 
             return status
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获得服务状态失败: {e}")
             return {
                 "service_name": "UnifiedSymbolService",

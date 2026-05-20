@@ -143,7 +143,7 @@ class BaseDataLoader(ABC):
             self._logger.info(f"数据加载完成，数据大小: {self._get_data_size()}")
             return self._data
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self._logger.error(f"数据加载失败: {e}")
             raise DataLoaderError(f"数据加载失败: {e}") from e
 
@@ -240,7 +240,7 @@ class BaseDataLoader(ABC):
                     end_date=end_date,
                     **kwargs,
                 )
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 last_error = e
                 self._logger.warning(
                     "load_data 失败 (attempt %s/%s) symbol=%s: %s",
@@ -275,7 +275,7 @@ class BaseDataLoader(ABC):
             self._validate_config_impl()
             self._initialize(**kwargs)
             self.is_initialized = True
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             raise DataLoaderError(f"初始化失败: {e}") from e
 
     def health_check(self) -> dict[str, Any]:

@@ -34,6 +34,23 @@ def test_news_loader_factories_return_classes() -> None:
         assert isinstance(cls, type)
 
 
+def test_news_loader_public_lazy_surface_is_explicit() -> None:
+    from news import loaders
+
+    assert loaders._LOADER_CLASS_BY_KEY["akshare"] == (
+        "news.loaders.akshare_news_loader",
+        "AkShareNewsLoader",
+    )
+    assert loaders._load_loader_class("eastmoney").__name__ == "EastMoneyNewsLoader"
+
+
+def test_news_analyzer_public_lazy_surface_is_explicit() -> None:
+    from news import analyzers
+
+    cls = analyzers.get_news_policy_analyzer()
+    assert cls.__name__ == "NewsPolicyAnalyzer"
+
+
 def test_signal_fuser_instantiable() -> None:
     from news.signal_fuser import SignalFuser
 

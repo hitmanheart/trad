@@ -47,7 +47,7 @@ class FeedbackAnalyzer:
                             log_entries.append(json.loads(line))
                         except json.JSONDecodeError:
                             logger.warning(f"无法解析日志行: {line.strip()} in file {log_file}")
-            except Exception as e:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
                 logger.error(f"读取审计日志文件失败 {log_file}: {e}")
 
         return log_entries

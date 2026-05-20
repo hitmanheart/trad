@@ -7,13 +7,29 @@
 """
 
 from importlib import import_module
+from typing import Any
 
 __all__ = [
     "DataUpdateScheduler",
 ]
 
 
+def _load_data_update_scheduler_class() -> Any:
+    module_name = f"{__name__}.data_update_scheduler"
+    try:
+        module = import_module(".data_update_scheduler", __name__)
+    except ModuleNotFoundError as exc:
+        if exc.name == module_name:
+            raise ImportError(f"Scheduler module is unavailable: {module_name}") from exc
+        raise
+
+    try:
+        return module.DataUpdateScheduler
+    except AttributeError as exc:
+        raise ImportError(f"Scheduler class is unavailable: {module_name}.DataUpdateScheduler") from exc
+
+
 def __getattr__(name: str):
     if name == "DataUpdateScheduler":
-        return import_module(".data_update_scheduler", __name__).DataUpdateScheduler
+        return _load_data_update_scheduler_class()
     raise AttributeError(name)

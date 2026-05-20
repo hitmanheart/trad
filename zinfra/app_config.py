@@ -76,7 +76,7 @@ class AppConfig:
 
                 # 主 DI（SSOT）：zinfra.di.container.Container
                 register_market_env_judge(self._container)
-            except Exception as e:
+            except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                 logger.warning("market_env_judge_service registration failed: %s", e)
 
             # 使用service_bootstrap注册业务服务，避免架构违规
@@ -88,7 +88,7 @@ class AppConfig:
             self._initialized = True
             logger.info("应用程序依赖注入配置初始化完成")
 
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"应用程序初始化失败: {e}")
             raise
 
@@ -202,7 +202,7 @@ class AppConfig:
 
             register_indicator_calculator(self._container, config)
             logger.debug("已注册技术指标计算器（通过组合根模块）")
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"技术指标计算器注册失败，跳过注册: {e}")
             return
 
@@ -217,7 +217,7 @@ class AppConfig:
 
             logger.debug("已通过service_bootstrap注册业务服务")
 
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"通过service_bootstrap注册服务失败: {e}")
             raise
 
@@ -254,7 +254,7 @@ class AppConfig:
             for service in required_services:
                 try:
                     self._container.resolve(service)
-                except Exception:
+                except (RuntimeError, ValueError, KeyError, AttributeError):
                     missing_services.append(service)
 
             if missing_services:
@@ -263,7 +263,7 @@ class AppConfig:
 
             logger.debug("依赖关系验证通过")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"依赖验证失败: {e}")
             raise
 
@@ -288,7 +288,7 @@ class AppConfig:
 
         try:
             return self._container.resolve(service_name)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获取服务 {service_name} 失败: {e}")
             raise
 

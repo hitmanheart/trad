@@ -10,6 +10,7 @@
 """
 
 from datetime import datetime
+from importlib import import_module
 from typing import Any
 
 import numpy as np
@@ -81,11 +82,9 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
     def _refresh_streamlit_module(self):
         """动态获取 streamlit，避免被外部测试桩污染。"""
         try:
-            import importlib
-
-            globals()["st"] = importlib.import_module("streamlit")
-        except Exception:
-            pass
+            globals()["st"] = import_module("streamlit")
+        except ImportError:
+            self.logger.warning("streamlit module is unavailable; using existing module reference")
         return globals().get("st") or st
 
     # ==================== 兼容层（unit tests / legacy UI） ====================

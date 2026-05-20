@@ -15,7 +15,6 @@ from typing import Any
 
 # from zinfra.persistence.data_orchestrator import DataOrchestrator  # 模块不存在，暂时注释
 # from zinfra.persistence.data_service_registry import data_service_registry  # 模块不存在，暂时注释
-from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types import DataType
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
@@ -92,7 +91,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
             return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             error_msg = f"数据编排器初始化失败: {e}"
             self._initialization_error = error_msg
             self.logger.error(error_msg, exc_info=True)
@@ -164,7 +163,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             )
             return health_info
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"健康检查失败: {e}", exc_info=True)
             health_info.update(
                 {
@@ -282,7 +281,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
                 return orchestrator.get_supported_data_types()
             # 返回默认支持的数据类型
             return [dt.value for dt in DataType]
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取支持的数据类型失败: {e}", exc_info=True)
             return []
 
@@ -307,7 +306,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
             return base_status
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取编排器状态失败: {e}", exc_info=True)
             return {
                 "service_name": self.service_name,
@@ -333,7 +332,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
             return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"重新加载配置失败: {e}", exc_info=True)
             return False
 

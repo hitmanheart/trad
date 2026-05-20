@@ -138,6 +138,17 @@ def _load_stock_name_map_for_ui() -> dict[str, str]:
     return {}
 
 
+def _lookup_stock_name_for_ui(symbol: Any, name_map: dict[str, str] | None) -> str:
+    """Best-effort resolve stock Chinese name for read-only UI display."""
+    code = str(symbol or "").strip()
+    if not code or not name_map:
+        return ""
+    if code in name_map:
+        return str(name_map.get(code) or "").strip()
+    short_code = code.split(".", 1)[0]
+    return str(name_map.get(short_code) or "").strip()
+
+
 def _load_trade_gate_pre_execution_snapshot() -> dict[str, Any] | None:
     """Read latest TradeGate pre-execution snapshot (facts-only)."""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
@@ -2094,6 +2105,8 @@ class TradingPlanPage(ZBasePage):
             "HOLD": {"title": "⚪ 持有", "color": "gray", "icon": "➖"},
         }
 
+        name_map = _load_stock_name_map_for_ui()
+
         for action_type, config in action_config.items():
             orders = orders_by_action.get(action_type, [])
 
@@ -2103,11 +2116,17 @@ class TradingPlanPage(ZBasePage):
             st.markdown(f"#### {config['title']} ({len(orders)}只)")
 
             for order in orders:
-                self._render_order_card(order, config)
+                self._render_order_card(order, config, name_map=name_map)
 
             st.markdown("")  # 空行分隔
 
-    def _render_order_card(self, order: dict[str, Any], config: dict[str, str]):
+    def _render_order_card(
+        self,
+        order: dict[str, Any],
+        config: dict[str, str],
+        *,
+        name_map: dict[str, str] | None = None,
+    ):
         """渲染单个订单卡片
 
         Args:
@@ -2115,15 +2134,19 @@ class TradingPlanPage(ZBasePage):
             config: 显示配置
         """
         symbol = order.get("symbol", "未知")
+        stock_name = _lookup_stock_name_for_ui(symbol, name_map)
+        symbol_display = f"{symbol} {stock_name}" if stock_name else str(symbol)
         description = order.get("description", "无描述")
 
         # 如果没有description,生成简单描述
         if not description or description == "无描述":
             action_type = order.get("action_type")
             if isinstance(action_type, TradingActionType):
-                description = f"{symbol}: {action_type.get_description()}"
+                description = f"{symbol_display}: {action_type.get_description()}"
             else:
-                description = f"{symbol}: {order.get('action', 'unknown')}"
+                description = f"{symbol_display}: {order.get('action', 'unknown')}"
+        elif stock_name and str(symbol) in str(description) and stock_name not in str(description):
+            description = str(description).replace(str(symbol), symbol_display, 1)
 
         # 卡片容器
         with st.container():
@@ -2151,6 +2174,8 @@ class TradingPlanPage(ZBasePage):
                 with col1:
                     st.markdown("**基本信息**")
                     st.text(f"股票代码: {symbol}")
+                    if stock_name:
+                        st.text(f"股票名称: {stock_name}")
                     st.text(f"当前仓位: {order.get('current_position', 0):.1%}")
                     st.text(f"目标仓位: {order.get('target_position', 0):.1%}")
                     st.text(f"仓位变化: {order.get('position_change', 0):.1%}")

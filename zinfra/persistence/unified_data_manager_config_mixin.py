@@ -15,23 +15,11 @@
 
 import os
 from collections.abc import Callable
-from pathlib import Path
-from typing import Any, TYPE_CHECKING, cast
+from typing import Any, cast
 
 import pandas as pd
 
-# 移除对zcore的直接导入，改为延迟加载
-# from zcore.indicators.technical_indicators import get_technical_indicators
-# 移除对旧数据管理器的依赖
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.config.path_settings import resolve_data_dir
-
 # 全局实例变量（单例模式）
-
-if TYPE_CHECKING:
-    from .unified_data_manager import UnifiedDataManager
-
 
 class UnifiedDataManagerConfigMixin:
     def __init__(
@@ -73,12 +61,6 @@ class UnifiedDataManagerConfigMixin:
             data_loader=data_loader,
             **kwargs,
         )
-
-    if TYPE_CHECKING:
-        _config: dict[str, Any]
-        logger: Any
-
-        def _load_cache_metadata(self) -> None: ...
 
     def get_config_value(self, key: str, default: Any = None) -> Any:
         """获取配置值
@@ -137,7 +119,7 @@ class UnifiedDataManagerConfigMixin:
                 "akshare": data_source_config.akshare,
                 "baostock": data_source_config.baostock,
             }
-        except Exception as e:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"获取数据源配置失败 {e}")
             return {}
 
@@ -155,7 +137,7 @@ class UnifiedDataManagerConfigMixin:
             data_sources_config = self._get_data_sources_config()
             tushare_config = TushareConfig.from_unified_config(data_sources_config)
             return TushareLoader(tushare_config)
-        except Exception as e:
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"创建 Tushare 加载器失败 {e}")
             return None
 
@@ -219,7 +201,7 @@ class UnifiedDataManagerConfigMixin:
                     else:
                         self.logger.warning("DataLoaderFactory无法创建任何数据加载器")
 
-                except Exception as e:
+                except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                     self.logger.warning(f"通过DataLoaderFactory创建数据加载器失败 {e}，将使用None")
                     self.data_loader = None
 
@@ -330,7 +312,7 @@ class UnifiedDataManagerConfigMixin:
                 health_info["base_path"] = "missing"
                 health_info["subclass_health"] = "warning"
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             health_info["health_check_error"] = str(e)
             health_info["subclass_health"] = "error"
 
@@ -346,7 +328,7 @@ class UnifiedDataManagerConfigMixin:
 
                 container = get_container()
                 indicators_service = container.try_resolve("technical_indicators_service")
-            except Exception:
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 indicators_service = None
 
             class _TechnicalIndicatorsAdapter:
@@ -381,7 +363,7 @@ class UnifiedDataManagerConfigMixin:
 
             self._technical_indicators = _TechnicalIndicatorsAdapter(indicators_service)
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"技术指标初始化失败，使用 DummyIndicators: {e}")
 
             class DummyIndicators:

@@ -164,6 +164,52 @@ def _build_delivery_status_rows(payload: dict[str, Any] | None) -> list[dict[str
     return rows
 
 
+def _build_delivery_notice(payload: dict[str, Any] | None) -> dict[str, str] | None:
+    if not isinstance(payload, dict):
+        return None
+    status = str(payload.get("status") or "").strip()
+    if not status:
+        return None
+    generated_at = _format_time_like(payload.get("generated_at"))
+    as_of_date = _format_time_like(payload.get("as_of_date"))
+    scene = str(payload.get("review_scene") or "").strip()
+    scene_label = str(payload.get("scene_label") or "").strip() or _humanize_scene(scene)
+    provider_code = str(payload.get("provider_status_code") or "").strip()
+    message = str(payload.get("message") or "").strip()
+    model = str(payload.get("model") or "").strip()
+    profile = str(payload.get("active_profile") or "").strip()
+    status_text = _format_status_value("status", status)
+
+    level = "info"
+    if status == "ok":
+        level = "success"
+    elif status in {
+        "provider_request_failed",
+        "provider_response_parse_failed",
+        "missing_required_inputs",
+        "invalid_cloud_review_response",
+    }:
+        level = "warning"
+
+    parts = [
+        f"最近自动发送状态：{status_text}",
+        f"发送记录时间：{generated_at}",
+        f"归因日期：{as_of_date}",
+        f"场景：{scene_label or '-'}",
+    ]
+    if provider_code:
+        parts.append(f"云端返回码：{provider_code}")
+    if profile:
+        parts.append(f"云端 AI：{profile}")
+    if model:
+        parts.append(f"模型：{model}")
+
+    detail = " / ".join(parts)
+    if message:
+        detail = f"{detail}\n\n失败信息：{message}"
+    return {"level": level, "text": detail}
+
+
 def _build_auto_send_help_text() -> str:
     auto_scene_labels = [
         f"{scene}（{_humanize_scene(scene)}）"
@@ -393,6 +439,7 @@ class CloudReviewSettingsPage(ZBasePage):
 
         scene_values = _scene_options()
         formal_cloud_review = _read_json(review_root / "cloud_review_last.json")
+        formal_delivery = _read_json(review_root / "cloud_review_delivery_last.json")
 
         st.subheader("全局最近一次正式云端归因")
         if isinstance(formal_cloud_review, dict):
@@ -424,6 +471,16 @@ class CloudReviewSettingsPage(ZBasePage):
                     st.write(f"- 建议：{str(rec)}")
         else:
             st.info("暂无正式云端归因正文。")
+        delivery_notice = _build_delivery_notice(formal_delivery)
+        if isinstance(delivery_notice, dict):
+            notice_text = str(delivery_notice.get("text") or "")
+            notice_level = str(delivery_notice.get("level") or "info")
+            if notice_level == "success":
+                st.success(notice_text)
+            elif notice_level == "warning":
+                st.warning(notice_text)
+            else:
+                st.info(notice_text)
 
         st.subheader("场景工作台（按场景看、按场景补触发）")
         st.write("这块回答 4 件事：每个场景最近有没有正式结果、上游数据是否已更新、现在是否建议补触发、以及独立的手动触发入口。")
@@ -780,7 +837,6 @@ class CloudReviewSettingsPage(ZBasePage):
         st.code("runtime_data/review/cloud_review_scene_history/<scene>/*.json")
 
         st.subheader("最近状态")
-        formal_delivery = _read_json(Path("runtime_data") / "review" / "cloud_review_delivery_last.json")
         test_delivery = _read_json(Path("runtime_data") / "test" / "review" / "cloud_review_delivery_last.json")
         formal_status_rows = _build_delivery_status_rows(formal_delivery)
         test_status_rows = _build_delivery_status_rows(test_delivery)

@@ -155,7 +155,7 @@ class ServiceRegistry:
                     else:
                         summary["unknown_count"] += 1
 
-                except Exception as e:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     summary["services"][name] = {
                         "status": ServiceHealthStatus.UNHEALTHY,
                         "error": str(e),

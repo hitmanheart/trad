@@ -1,0 +1,48 @@
+"""
+文件路径：tests/unit/test_validation_service_factory_lazy_imports.py
+文件名：test_validation_service_factory_lazy_imports.py
+文件职责：保护验证服务工厂的可选规则加载语义，避免延迟导入吞掉真实可用规则或抽象残留。
+"""
+
+from __future__ import annotations
+
+import zservices.validation.validation_service_factory as factory_mod
+
+
+def test_validation_factory_partially_loads_available_optional_rule_classes() -> None:
+    factory = factory_mod.ValidationServiceFactory()
+
+    assert factory_mod.RequiredFieldsRule is not None
+    assert factory_mod.DataTypeValidationRule is not None
+    assert factory_mod.RangeValidationRule is None
+    assert factory_mod.DataQualityRule is None
+    assert "RangeValidationRule" in factory.optional_rule_classes_missing[
+        "zinfra.persistence.validation_rules.basic_validation_rules"
+    ]
+    assert "DataQualityRule" in factory.optional_rule_classes_missing[
+        "zinfra.persistence.validation_rules.quality_validation_rules"
+    ]
+
+
+def test_validation_factory_skips_abstract_optional_rule_residues() -> None:
+    factory = factory_mod.ValidationServiceFactory()
+
+    business_missing = factory.optional_rule_classes_missing[
+        "zinfra.persistence.validation_rules.business_validation_rules"
+    ]
+    quality_missing = factory.optional_rule_classes_missing[
+        "zinfra.persistence.validation_rules.quality_validation_rules"
+    ]
+
+    assert any(item.startswith("PriceConsistencyRule(abstract:") for item in business_missing)
+    assert any(item.startswith("OutlierDetectionRule(abstract:") for item in quality_missing)
+
+
+def test_validation_factory_create_service_keeps_basic_rules_registered() -> None:
+    factory = factory_mod.ValidationServiceFactory()
+    service = factory.create_default_service()
+
+    health = service.health_check()
+
+    assert health["status"] == "healthy"
+    assert int(health["rules"]) >= 2

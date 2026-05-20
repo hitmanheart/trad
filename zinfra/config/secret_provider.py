@@ -13,7 +13,7 @@ import os
 
 try:
     from dotenv import load_dotenv
-except Exception:  # pragma: no cover - import-time optional dependency
+except ImportError:  # pragma: no cover - import-time optional dependency
     def load_dotenv(*_args: object, **_kwargs: object) -> bool:
         return False
 

@@ -5,24 +5,16 @@
 """
 
 import os
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
-
-# 移除对zcore的直接导入，改为延迟加载
-# from zcore.indicators.technical_indicators import get_technical_indicators
-# 移除对旧数据管理器的依赖
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
 
 if TYPE_CHECKING:
-    from .unified_data_manager import UnifiedDataManager
+    pass
 
 
 def _normalize_date_arg(value: str | datetime | None) -> str | None:
@@ -140,7 +132,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                         end_date=end_date_str,
                     )
                     self.logger.debug(f"使用配置化时间窗口 {start_date_str} - {end_date_str}")
-                except Exception as e:
+                except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     # 向后兼容: 如果配置加载失败, 使用默认
                     self.logger.warning(f"时间窗口配置加载失败, 使用默认 {e}")
                     end_dt = datetime.strptime(end_date_str, "%Y-%m-%d")
@@ -172,7 +164,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                     end_date=end_date_str.replace("-", ""),
                     **kwargs,
                 )
-            except Exception as loader_error:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as loader_error:
                 self.logger.error(f"创建Tushare加载器失败 {loader_error}")
                 return None
 
@@ -261,7 +253,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 )
                 results[symbol] = fund_data
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.error(f"批量获取资金数据失败 {symbol}: {e}")
                 results[symbol] = None
 
@@ -312,7 +304,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                     fund_data = filtered or None
                 results[symbol] = fund_data
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.error(f"批量加载资金数据失败 {symbol}: {e}")
                 results[symbol] = None
 
@@ -357,7 +349,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                     else LegacyIndexDataLoader(None)
                 )
                 data = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
-            except Exception:
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
                 data = None
 
             if data is None or getattr(data, "empty", False):
@@ -491,7 +483,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
         """从 CSV 导入数据（兼容测试口径）"""
         try:
             return pd.read_csv(file_path, **kwargs)
-        except Exception as e:
+        except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"导入 CSV 失败 {file_path}: {e}")
             return pd.DataFrame()
 
@@ -552,7 +544,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             return pd.DataFrame()
         try:
             return pd.read_csv(fp)
-        except Exception as e:
+        except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"load_sector_index failed: {fp}: {e}")
             return pd.DataFrame()
 
@@ -575,7 +567,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             return pd.DataFrame()
         try:
             return pd.read_csv(fp)
-        except Exception as e:
+        except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"load_sector_member failed: {fp}: {e}")
             return pd.DataFrame()
 
@@ -660,7 +652,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 df = pd.read_csv(p)
                 if isinstance(df, pd.DataFrame) and not df.empty:
                     parts.append(df)
-            except Exception as exc:
+            except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as exc:
                 self.logger.warning(f"load_sector_daily skip unreadable file: {p}: {exc}")
                 continue
 
@@ -714,7 +706,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 df = pd.read_csv(p)
                 if isinstance(df, pd.DataFrame) and not df.empty:
                     parts.append(df)
-            except Exception as exc:
+            except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as exc:
                 self.logger.warning(f"_load_sector_date_based_snapshots skip unreadable file: {p}: {exc}")
                 continue
 
@@ -773,5 +765,5 @@ class UnifiedDataManagerLoadFundIndexMixin:
             codes = [str(x).strip() for x in sub["ts_code"].tolist() if str(x).strip()]
             # Stable order for callers/tests.
             return sorted(set(codes))
-        except Exception:
+        except (KeyError, TypeError, ValueError, AttributeError):
             return []

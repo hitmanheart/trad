@@ -546,7 +546,7 @@ class DependencyScope(IDependencyScope):
                 if hasattr(instance, "dispose"):
                     try:
                         instance.dispose()
-                    except Exception:
+                    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
                         pass  # 忽略释放错误
 
             self._scoped_instances.clear()

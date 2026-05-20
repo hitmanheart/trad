@@ -45,7 +45,7 @@ class ServiceBootstrap:
 
             register_zservices_adapters(self.container)
             register_technical_indicators(self.container)
-        except Exception:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
             # 启动期保持兼容：跨层服务不可用时不在此处中断
             pass
 
@@ -276,7 +276,7 @@ class ServiceBootstrap:
                     try:
                         r = is_registered(IIndicatorCalculator)
                         already = bool(r) if isinstance(r, bool) else False
-                    except Exception:
+                    except (RuntimeError, TypeError, ValueError, AttributeError):
                         already = False
                 if not already:
                     self.container.register(
@@ -284,7 +284,7 @@ class ServiceBootstrap:
                         lambda: None,  # 占位符实现，由zservices层提供
                         allow_override=False,
                     )
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, AttributeError):
                 # best-effort placeholder; do not block bootstrap
                 pass
 

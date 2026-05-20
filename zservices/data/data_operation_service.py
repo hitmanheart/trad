@@ -178,7 +178,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             status = self.data_status_checker.check()
             logger.info(f"数据状态检查完成 {status.get('message', '未知状态')}")
             return status
-        except Exception as exc:  # noqa: BLE001
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
             logger.error(f"数据状态检查失败 {exc}")
             return {
                 "has_data": False,
@@ -210,7 +210,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
 
             logger.info(f"获取股票代码列表成功: {result.total_count}只股票")
             return result.symbols
-        except Exception as exc:  # noqa: BLE001
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
             logger.error(f"获取股票代码列表失败: {exc}")
             return []
 
@@ -349,7 +349,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
                 "counts": counts,
             }
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"检查任务状态失败 {e}")
             return {"has_task": False, "message": f"状态检查失败 {str(e)}", "error": str(e)}
 
@@ -456,7 +456,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             self._running_tasks.clear()
 
             return True
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"停止任务管理器失败: {e}")
             return False
 

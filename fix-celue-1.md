@@ -907,10 +907,105 @@
        - `min_return_20d: 0.02`
        - 不先上 `max_volatility_20d`
        - 含义：趋势 trader 至少要有一点中期转强，但先不靠硬阈值卡掉所有高波动趋势票
-     - 第一版实施后必须先看：
+   - 第一版实施后必须先看：
        - `used_fields` 是否真实包含 `trend_persistence_10d / amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk`
        - 候选池前排是否减少“涨幅很高但回吐风险也高”的尾段趋势票
        - 历史 oracle 趋势强票的送池率、前排率是否改善
+   - `2026-05-20` 只读 probe 回报：
+     - 已在 `runtime_data/candidate_generation_registry__global.json` 的 `challenger.per_trader.trend` 挂入最小前段草案；
+     - 已用 [tools/tmp_trend_candidate_generation_challenger_18d_probe_20260520.py](/G:/gp/trad/tools/tmp_trend_candidate_generation_challenger_18d_probe_20260520.py) 对跨 `2024/2025/2026` 的 18 个分散窗口做只读 compare；
+     - 结果文件：
+       - [runtime_data/tmp/trend_candidate_generation_challenger_18d_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_candidate_generation_challenger_18d_probe_20260520.json)
+     - 已由本地数据支持的结论：
+       - `candidate_changed_days = 18/18`
+       - `selected_changed_days = 18/18`
+       - `selected_top12` 的 `20d avg_delta_mean = +0.0062`
+       - `20d` 改善天数 `10/18`
+       - `short_risk / extreme_risk` 的 `20d` 均值提升更明显
+     - 当前不能直接 promote 的原因：
+       - `5d/10d` 仍分别约为 `-0.01pp / -0.40pp`
+       - `strong` 档 `10d/20d` 仍明显偏弱，说明这版 gate 对强市追强压得偏重
+       - 部分历史窗口只真实消费了 `trend_persistence_10d`，没有稳定消费 `amount_ratio_10v10 / volume_ratio_10v10 / energy_*`
+       - 这说明当前主矛盾已从“字段完全没前置”收敛成：
+         1. `strong` 档读法还不对
+         2. 量能画像字段在历史窗口上的数据就绪/兼容还不稳定
+   - 因此当前状态更新为：
+     - `trend` 已进入 challenger 只读验证阶段
+     - 还不进入 formal current promote
+     - 下一轮只允许继续做两件事：
+       1. 补 `strong` 档不过度压追强的最小 gate 修正
+       2. 先补量能画像字段在历史窗口上的数据就绪与兼容性核对
+   - `2026-05-20` 第二轮只读归因补充：
+     - 已用 `strong` 三个窗口做小样本变体核对，结论是：
+       1. `2024-10-25` 这类旧窗口里，`amount_ratio_10v10 / volume_ratio_10v10 / energy_*` 历史上本身就未稳定进入特征框架；
+       2. 因此 `strong` 偏弱并不全是 gate 设计错，也包含历史量能画像数据缺口；
+       3. `2025-09-08` 这类新窗口里，去掉或放松当前 gate 后，`10d/20d` 明显回升，说明当前第一版 gate 对强市追强压得偏重。
+     - 进一步核对后已确认：
+       - 不是 `2024` 没有 `stock_behavior` 文件；
+       - 而是 `trad_data/unified/derived/stock_behavior/daily` 在 `2024-11-29` 之前仍是旧 schema；
+       - 这些旧文件只有 `volume_ratio_10d / relative_strength_20d` 等老字段，不包含：
+         - `amount_ratio_10v10`
+         - `volume_ratio_10v10`
+         - `energy_confirm_uptrend`
+         - `energy_stall_risk`
+         - `quiet_pullback_quality`
+       - 新 schema 的扩展列在本地历史文件里首次稳定出现的时间点是：
+         - `2024-12-02`
+       - 因而 `2024-01-02 ~ 2024-11-29` 这段历史，当前不能用来公平验证这批量能画像字段。
+     - 现有机制边界也已确认：
+       - 当前 `candidate_generation per_trader` 只有：
+         - 静态 `policy_weights`
+         - 阈值过滤
+         - 基于单票行内字段的 `contextual_zero_weight_gates`
+       - 还没有“按正式四档市场状态切分不同 gate / 不同权重”的现成机制；
+       - 因此第二轮不建议为了 `trend strong` 新增一套市场状态分流机制。
+     - 已补充 post-schema 只读 compare：
+       - 结果文件：
+         - [runtime_data/tmp/trend_post_schema_variant_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_post_schema_variant_probe_20260520.json)
+       - 范围：
+         - 仅使用 `2025-01-02` 之后、已具备新 schema 的 12 个窗口
+       - 结论：
+         - 第一版 `v1`：`20d avg_delta_mean = +0.0086`，但 `10d` 仍略负
+         - 去 gate `v2`：`10d avg_delta_mean` 转正到 `+0.0008`，`20d` 升到 `+0.0090`
+         - 软 gate `v3`：当前三版里最优，`10d avg_delta_mean = +0.0017`，`20d avg_delta_mean = +0.0099`
+       - 当前读法：
+         - 在新 schema 完整窗口里，第二轮方向更像“保留 gate 思想，但显著放轻”，而不是继续维持第一版硬 gate。
+     - 已完成第二轮 `soft gate` 完整 18 窗口主 probe：
+       - 结果文件：
+         - [runtime_data/tmp/trend_candidate_generation_challenger_18d_probe_20260520.json](/G:/gp/trad/runtime_data/tmp/trend_candidate_generation_challenger_18d_probe_20260520.json)
+       - 当前第二轮配置已同步到 `challenger.per_trader.trend` 研究口径：
+         - `energy_stall_risk: -0.20`
+         - gate 阈值上调到 `return_20d>=0.18 & energy_stall_risk>=0.16`
+         - gate 目标收缩为只置零 `amount_ratio_10v10 / volume_ratio_10v10`
+       - 完整 18 窗口结果：
+         - `20d avg_delta_mean = +0.0070`
+         - `20d hit_delta_mean = +0.0307`
+         - `10d avg_delta_mean = -0.0023`
+       - 与第一版对比：
+         - `20d` 略好于第一版
+         - `10d` 也比第一版更接近持平
+         - `strong` 档仍未完全转正，但在 post-schema 新窗口里已明显收敛于第一版硬 gate
+       - 当前正式读法：
+         - 第二轮 `soft gate` 已优于第一版硬 gate，应作为后续唯一保留的 challenger 研究口径；
+         - 但因为 `10d` 仍略负、`2024 strong` 仍受旧 schema 限制，当前还不建议直接 promote 到 formal current。
+     - 当前对“是否优先做旧 schema 回填”的只读判断：
+       - `2024-12-02` 之前旧 schema 窗口共 `6` 个；
+       - 这 `6` 个窗口在 `soft gate` 下的均值约为：
+         - `10d avg_delta_mean = -0.0096`
+         - `20d avg_delta_mean = +0.0016`
+       - `2024-12-02` 之后新 schema 窗口共 `11` 个有效样本；
+       - 这 `11` 个窗口在 `soft gate` 下的均值约为：
+         - `10d avg_delta_mean = +0.0017`
+         - `20d avg_delta_mean = +0.0099`
+       - 因此当前更高性价比的做法不是先大范围回填旧 schema，而是：
+         1. 直接承认旧窗口只适合验证老字段风格；
+         2. 用 post-schema 窗口先做更小范围 promote 评估；
+         3. 只有当后续确实需要回答“2024 strong 的量能画像是否也成立”时，才单独评估旧 schema 回填。
+     - 所以下一轮 `trend` 最小收口顺序固定为：
+       1. 先把 `2024-11-29` 之前旧 schema 的限制写入正式读法，不再把那段窗口误当量能画像字段反证；
+       2. 当前 challenger 固定保留第二轮 `soft gate` 口径，不新增市场状态分流机制；
+       3. 若后续一定要验证 `2024 strong` 的量能画像效果，需先单独评估是否回填旧区间 `stock_behavior` 扩展列；
+       4. 在这几步完成前，不得把 `trend` 问题改写成 reward / held 主矛盾。
    - 暂不做什么：
      - 不先做统一长持有奖励
      - 不先把问题都归因成“卖早”
@@ -1027,7 +1122,7 @@
 | `explorer formal current = v5+50` 配置落地 | 本文 `0.6.2A / 0.6.2B` | 完成 | daily / startup-gap / 单测已对齐 `explorer max_candidates_by_trader=50` + `candidate_generation_buffer_multiplier=2.5`；这是当前正式代码事实，不再作为待 promote 候选描述 | 后续若要改 current，先回写本文再改代码 |
 | `explorer` 50/60 shadow + 上下文门控 | 本文 `0.6` | 进行中 | 当前剩余工作不是重跑“50 能不能上”，而是固定 `50` 为主影子挡位、`60` 为稳健对照，继续只做上下文门控 shadow，不与 reward / downstream 混改 | 本文 `0.6.2A / 0.6.2B / 21.3` |
 | `stable` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成最小前段 challenger 挂载、Docker 单测、`stable-lite` 18 窗口跨年只读 compare、selector 漏传导归因，以及 `stable selector boundary rerank v2/v3/v4` 连续只读验证；`v4(normal + volatility_20d>=0.02 guard)` 已于 `2026-05-20` 作为 `stable` selector runtime override promote 进正式 current，契约、代码、registry 与 factor matrix 已同步；`stable` 第三轮 reward regression 方案卡已补齐，但尚未实施 | 后续只跟踪正式运行效果，并在口径稳定后按 `fix-jiaqiang-2 4.3.4` 单开 reward regression |
-| `trend` 上游送池 + 排序补强 | 本文 `0.6` | 未实施 | 当前第一优先；已确认主阻塞不是缺字段，而是前段 default/current 仍主要围绕 `avg_amount_60d / return_20d / volatility_20d`，尚未把真趋势延续与假突破过滤真正前置 | 本文 `0.6 / 0.7` |
+| `trend` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成第一版 challenger、历史 schema 根因核对、post-schema 12 窗口 compare，以及第二轮 `soft gate` 完整 18 窗口主 probe。当前结论是：`soft gate` 已是唯一保留的最优 challenger 研究口径；post-schema 窗口里 `10d avg_delta_mean = +0.0017`、`20d avg_delta_mean = +0.0099`，说明新 schema 完整区间已经具备更小范围 promote 评估价值；旧 schema 回填暂不优先 | 先按 `soft gate` 进入更小范围 promote 评估；仅当后续确实需要验证 `2024 strong` 量能画像时，再单独评估旧 schema 回填 |
 | 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 未实施 | 当前只完成研究收口与实施边界定义，正式小步改动尚未开启 | `fix-celue-1 0.3` 第三阶段后转 `fix-jiaqiang-1` |
 | 非 downstream 能力线队列（selector / Team Gate / RL / posterior） | `fix-jiaqiang-2` | 进行中 | selector / observation / calibration 等 lane 已进入方案收口或证据累积，正式改动仍服从总顺序 | 本文 `0.3 / 0.6`，需要时转 `fix-jiaqiang-2` |
 | `explorer` 风格对齐：downstream 评估 | `fix-jiaqiang-1` | 未实施 | 当前已由数据支持的判断是：`explorer` 主矛盾仍先在上游候选质量，downstream 暂不适合直接放权；后续只允许按“解释层增强 / 分状态小步 compare / 不与 selector 与 reward 混改”推进 | `fix-celue-1 17.6 / 20.*`，进入第三阶段后转 `fix-jiaqiang-1` |
@@ -1037,6 +1132,7 @@
 | 真实持有链归因补证据 | 本文 `0.6` | 进行中 | 现有证据已足够冻结旧 `candidate A(held_days>=5...)`：真实连续持有 run 很短，且对当前已买到的票机械延长到 `5/10/15` 天平均并不更赚钱。剩余价值只在于服务 reward regression 进入条件，而不是再单开 holding 主线 | 本文 `0.6 / 0.9` |
 | `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成方案收口：正式主线仍以 `log_return_net_fee` 为核心，reward candidate 方向固定为“同一骨架 + 分 trader horizon / 回吐 / 续航权重”。当前还没有进入正式 regression 实施，后续必须等上游阶段满足进入条件 | 本文 `18.4A`，后续满足 `0.3` 第四阶段进入条件后，转 `fix-jiaqiang-2` 做 regression / offline eval |
 | `candidate A(held_days>=5...)` 旧版 holding 候选 | 本文 `0.6.3 / 0.9` | 冻结 | 已确认其核心阈值与 opportunistic 真实样本结构失配；不再作为当前主线长跑对象 | 仅保留历史证据，后续如重开，必须以新候选身份重新立题 |
+| `stable runtime override` 安全退役 | 本文 `4A` | 进行中 | 退役边界、职责拆分、可接受损失范围、不可接受退役方式都已收口；且量化拆分已明确：`base->stable-lite` 更像风格前移，`stable-lite->override(v4)` 才是当前真钱主增益层，说明不能直接删 override，但已具备进入“上游承接方案设计 + 最小 no-write compare”阶段的条件 | 正式启动退役第一步：先设计上游承接方案与最小 compare，再判断 reward/downstream 需要接多少残余能力 |
 
 #### 0.6.1A `explorer` 风格对齐任务卡（主线追踪版）
 
@@ -1504,11 +1600,92 @@
   - 是否仍以“真趋势延续识别 + 假突破过滤”为主
   - 是否已有可解释的假突破代理字段，而不是只写抽象原则
   - 是否同时覆盖送池与排序
+- 当前只读验证补充（2026-05-20）：
+  - 已确认当前正式 `candidate_generation current` 只有 `explorer` 挂了 `per_trader` 配置，`trend` 当前仍无正式前段专属配置；
+  - 已确认当前正式 `trend` 前排真钱层显著偏弱，问题优先级高于 reward / downstream；
+  - 因此 `trend` 当前最小正式修题应先落在：
+    - `candidate_generation per_trader challenger`
+    - 再看 selector 排序残差
+  - 当前不建议先复制 `stable selector rerank v4` 这类运行时 selector override。
 - 数据验收指标：
   - `oracle top` 覆盖率提升
   - 排序前置率提升
   - `strong / normal` 下真钱层 tail 改善
   - “看起来强但留不住利润”的样本占比下降
+
+#### 4A. `stable` runtime override 的长期边界与退出条件
+
+- 当前事实：
+  - `stable_selector_rerank_v4` 是 **selector 最终排序层** 的一条 runtime override；
+  - 它不是周训自然产出的训练 manifest，也不是 4 个 trader 的通用模式；
+  - 当前只作用于 `stable`，且只在显式开启配置时生效。
+- 这条 override 的职责边界：
+  - 只修“边界位次误杀”；
+  - 不替代 `candidate_generation`；
+  - 不替代下一轮训练/特征/label 修题；
+  - 不外溢成 `trend / opportunistic / explorer` 的默认治理方式。
+- 当前可接受它存在的原因：
+  - `stable` 当时已确认：
+    - 前段有一部分更像“利润保留型强票”的候选被抬进来；
+    - 但最终 selector 边界位次仍把它们压掉；
+  - 因此用一个薄的、可回滚的 runtime 修正先补正式 current，是合理的过渡方案。
+- 它的结构性风险：
+  - 参数是静态的，不会自己训练更新；
+  - 虽然会读取当天正式四档市场状态，并在 `normal` 下附加一层波动 guard，
+  - 但它不会自动随周训、市场风格、标签变化自适应调参；
+  - 长期保留会增加解释成本、训练外行为层复杂度和维护负担。
+- 固定读法：
+  - 这是 **过渡性补丁**，不是长期理想结构；
+  - 后续优先目标应是：
+    1. 把该规则尽量前移到 `candidate_generation`
+    2. 或吸收到下一轮 `stable` selector 训练/特征/样本权重里
+    3. 当模型本体已能稳定接住这类票后，移除该 runtime override
+- 最小退出条件：
+  1. `stable` 前段和/或训练层已能稳定识别“利润保留型强票”；
+  2. 关闭 `stable_selector_rerank_v4` 后，正式 `top12` 不再明显丢失这类边界好票；
+  3. 关闭后 `stable` 的 `oracle top` 覆盖率、排序前置率、真钱层 tail 不明显恶化；
+  4. 有明确回滚方式：重新打开 `current.config.stable_selector_rerank_v4`。
+- 当前推荐退役结构：
+  - `candidate_generation / selector`：
+    - 负责尽量把 override 当前救回来的“利润保留型强票”前移进正式送池与排序；
+    - 接住“选到谁”的主体能力；
+  - `stable reward regression`：
+    - 负责接住“拿多久、何时卖”的剩余能力；
+    - 重点放在 `10d/20d` 利润保留、回吐惩罚、不过早卖；
+  - `downstream`：
+    - 只保留风险底线与极端状态保护；
+    - 不负责替代 selector 的送钱能力，也不负责替代 reward 的持有表达。
+- 当前可接受的退役标准：
+  - 不要求 `candidate_generation / selector` 100% 复刻 override 全部效果；
+  - 可以接受少量边界位次修饰能力损失，前提是：
+    1. 真钱主增益没有丢；
+    2. 结构更简单；
+    3. 周训 / 状态分流 / reward lane 更容易继续接力；
+    4. 对动态市场的适应性高于长期静态 override。
+- 当前不可接受的退役方式：
+  - 为了删 override，把“利润保留型强票”的正式识别能力一起丢掉；
+  - 把本该由 `reward / 持有` 解决的问题，硬塞回 selector；
+  - 把本该由 `downstream` 负责的极端风险保护，偷渡回 selector / reward。
+- 当前量化拆分结论（只读研究）：
+  - `base -> stable-lite`：
+    - `5d avg_delta_mean = +0.0033`
+    - `10d avg_delta_mean = +0.0018`
+    - `20d avg_delta_mean = -0.0005`
+    - 读法：前段风格更像“利润保留型强票”，但真钱改善多数还停留在候选层，没有稳定传到最终 `top12`
+  - `stable-lite -> stable selector boundary rerank v4`：
+    - `5d avg_delta_mean = +0.0012`
+    - `10d avg_delta_mean = +0.0038`
+    - `20d avg_delta_mean = +0.0055`
+    - 且 `promoted_future20d_mean = +0.1129`，显著高于被挤出的边界票
+    - 读法：override 当前救回的，主要是 selector 边界位次里真正更赚钱的少量票
+- 因此当前退役优先级固定为：
+  1. 先设计“如何让上游/训练层接住这批边界好票”的方案；
+  2. 再做关闭 override 的 no-write compare；
+  3. 不建议在还没做承接 compare 之前，直接尝试删 override。
+- 禁止扩散：
+  - 不因为 `stable v4` 这次有效，就默认给 4 个 trader 都各挂一层 selector rerank；
+  - `trend` 当前先修前段 challenger，不先复制 rerank 结构；
+  - 只有在后续明确证明“前段已修、训练已修、仍只剩边界误杀”时，才允许把 rerank 作为极小例外再讨论。
 
 #### 5. 按 trader / 状态评估 downstream 放权候选
 

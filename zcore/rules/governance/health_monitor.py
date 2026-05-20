@@ -14,10 +14,10 @@ from datetime import datetime, timedelta
 from threading import Event, Lock, Thread
 from typing import Any, Protocol, TypedDict
 
+from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.logging import get_logger
-from config.unified_config_v2 import config_manager as unified_config_manager
 
 logger = get_logger(__name__)
 
@@ -263,7 +263,7 @@ class ServiceHealthMonitor:
 
                 # 处理检查结果
                 self._process_health_result(result)
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.error(f"检查服务 {service_name} 健康状态失败: {e}")
 
                 # 构建失败结果
@@ -319,7 +319,7 @@ class ServiceHealthMonitor:
                 try:
                     metrics = service.get_metrics()
                     health_info["metrics"] = metrics
-                except Exception as e:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     self.logger.warning(f"获取服务 {service_name} 指标失败: {e}")
 
         # 构建检查结果

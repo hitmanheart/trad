@@ -4,9 +4,9 @@
 支持多种进度显示样式和实时更新。
 """
 
-import importlib
 import time
 from datetime import datetime, timedelta
+from importlib import import_module
 from typing import Any
 
 import streamlit as st
@@ -14,6 +14,19 @@ import streamlit as st
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _get_streamlit_callable(name: str):
+    """Resolve a Streamlit callable from the live module so tests can patch it."""
+    try:
+        streamlit_module = import_module("streamlit")
+    except ImportError:
+        streamlit_module = st
+
+    candidate = getattr(streamlit_module, name, None)
+    if callable(candidate):
+        return candidate
+    return None
 
 
 class ProgressRenderer:
@@ -445,12 +458,7 @@ class ProgressRenderer:
     @staticmethod
     def _get_streamlit_columns(count: int):
         """获取可用的 streamlit.columns，并在缺失时提供安全占位，避免跨测试 mock 导致契约断裂。"""
-        columns_fn = None
-        try:
-            streamlit_module = importlib.import_module("streamlit")
-            columns_fn = getattr(streamlit_module, "columns", None)
-        except Exception:
-            columns_fn = getattr(st, "columns", None)
+        columns_fn = _get_streamlit_callable("columns") or getattr(st, "columns", None)
 
         if callable(columns_fn):
             cols = columns_fn(count)

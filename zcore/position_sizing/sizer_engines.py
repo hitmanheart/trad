@@ -29,7 +29,7 @@ class SignalEventLike(Protocol):
 def _load_event_class(module_name: str, attr: str) -> type[Any] | None:
     try:
         mod = importlib.import_module(module_name)
-    except Exception:
+    except ImportError:
         return None
     obj = getattr(mod, attr, None)
     return obj if isinstance(obj, type) else None
@@ -256,7 +256,7 @@ class RiskParityPositionSizer(AbstractPositionSizer):
             if not np.isfinite(vol) or vol < 0:
                 return np.nan
             return vol if vol > 0 else np.nan
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError):
             return np.nan
 
     def _assets_and_date(

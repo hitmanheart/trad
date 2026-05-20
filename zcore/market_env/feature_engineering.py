@@ -104,7 +104,7 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
             momentum_features = self._extract_momentum_features(data)
             features.update(momentum_features)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
             logger.error(f"Technical indicator feature extraction failed: {e}")
             return self._get_default_features()
 
@@ -330,7 +330,7 @@ class VolatilityExtractor(IFeatureExtractor):
             vol_percentile = self._calculate_volatility_percentile(data)
             features["volatility_percentile"] = vol_percentile
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
             logger.error(f"Volatility feature extraction failed: {e}")
             return self._get_default_features()
 
@@ -459,7 +459,7 @@ class VolumeExtractor(IFeatureExtractor):
             price_volume_corr = self._calculate_price_volume_correlation(data)
             features["price_volume_correlation"] = price_volume_corr
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
             logger.error(f"Volume feature extraction failed: {e}")
             return self._get_default_features()
 
@@ -536,7 +536,7 @@ class SectorHeatExtractor(IFeatureExtractor):
             concentration = self._calculate_sector_concentration(sector_daily_data)
             features["concept_concentration"] = concentration
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
             logger.error(f"Sector heat feature extraction failed: {e}")
             return self._get_default_features()
 
@@ -757,7 +757,7 @@ class UnifiedMarketFeatureEngineer:
                 indicator_data = macro_data[macro_data["indicator_name"] == indicator]
                 latest_value = indicator_data.iloc[-1]["value"]
                 features[f"macro_{indicator.lower().replace(' ', '_')}"] = latest_value
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
             logger.error(f"Macro feature extraction failed: {e}")
 
         return features
@@ -919,7 +919,7 @@ class MarketFeatureEngineer:
                 indicator_data = macro_data[macro_data["indicator_name"] == indicator]
                 latest_value = indicator_data.iloc[-1]["value"]
                 features[f"macro_{indicator.lower().replace(' ', '_')}"] = latest_value
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
             logger.error(f"Macro feature extraction failed: {e}")
 
         return features
