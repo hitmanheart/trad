@@ -167,8 +167,8 @@ def main() -> int:
                 "date": str(row.get("date") or ""),
                 "year": int(row.get("year") or 0),
                 "formal_bucket_4_state": str(row.get("formal_bucket_4_state") or "unknown"),
-                "used_fields": list(((row.get("challenger") or {}).get("used_fields") or [])),
-                "degrade_reason": str(((row.get("challenger") or {}).get("degrade_reason") or "")),
+                "used_fields": list((row.get("challenger") or {}).get("used_fields") or []),
+                "degrade_reason": str((row.get("challenger") or {}).get("degrade_reason") or ""),
                 "selected_top12_delta": dict(row.get("selected_top12_delta") or {}),
             }
         )

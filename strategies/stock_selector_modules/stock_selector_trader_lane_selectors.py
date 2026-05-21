@@ -7,9 +7,9 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
-import math
 import pandas as pd
 
 logger = logging.getLogger(__name__)

@@ -245,7 +245,7 @@ def main() -> int:
         "trader": TRADER,
         "post_schema_cutoff": POST_SCHEMA_CUTOFF,
         "window_count": int(len(rows)),
-        "current_config_version_id": str((existing_payload.get("challenger_candidate_generation_version_id") or "")),
+        "current_config_version_id": str(existing_payload.get("challenger_candidate_generation_version_id") or ""),
         "repaired_config_version_id": str(repaired_config.get("config_version_id") or ""),
         "summary": {
             "base_vs_current_selected": _summarize_delta_rows(rows, "base_vs_current_selected_top12_delta"),

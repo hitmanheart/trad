@@ -337,8 +337,8 @@ def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_p
     tg_shadow = ((p_shadow.get("diagnostics") or {}).get("team_gate") or {})
 
     assert (tg_off.get("weights_by_trader") or {}) == (tg_shadow.get("weights_by_trader") or {})
-    assert str(((tg_off.get("market_env_bias") or {}).get("mode") or "")) == "off"
-    assert str(((tg_shadow.get("market_env_bias") or {}).get("mode") or "")) == "shadow"
+    assert str((tg_off.get("market_env_bias") or {}).get("mode") or "") == "off"
+    assert str((tg_shadow.get("market_env_bias") or {}).get("mode") or "") == "shadow"
 
 
 def test_market_env_weight_policy_apply_changes_weights_when_policy_is_fresh(tmp_path, monkeypatch) -> None:

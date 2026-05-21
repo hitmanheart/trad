@@ -12,11 +12,11 @@ from pathlib import Path
 def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
+    import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
     from zservices.trading.stock_selector_auto_promotion_service import (
         OUT_LAST,
         auto_promote_stock_selector_manifest,
     )
-    import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
     runtime_dir = tmp_path / "runtime_data"

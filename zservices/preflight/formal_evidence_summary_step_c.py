@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _SOURCE = r'''\
 \
 def _build_rl_step_c_system_reviews_from_raw(raw_by_field: dict[str, Any] | None) -> dict[str, dict[str, Any]]:

@@ -8,9 +8,10 @@ Test coverage: 1. Individual configuration parsing and model construction 2. RL 
 
 import pytest
 
-from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType
 from share.contracts.evaluation_contracts import (
     EnhancedIndividualConfig,
+    EvaluationMode,
+    EvaluatorType,
     RLEvaluationConfig,
 )
 from share.contracts.unified_evaluator_schema import PerformanceMetrics

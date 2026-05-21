@@ -14,9 +14,8 @@ import json
 from datetime import datetime
 from typing import Any
 
-from share.utils import generate_trace_id
-
 from share.types.error_types import ErrorCategory
+from share.utils import generate_trace_id
 
 
 class ErrorCode:

@@ -10,8 +10,8 @@ import json
 from pathlib import Path
 
 from zui.pages.trading_plan_page import (
-    _build_view_plan_from_raw_plan,
     _build_trading_plan_experience_display,
+    _build_view_plan_from_raw_plan,
 )
 
 

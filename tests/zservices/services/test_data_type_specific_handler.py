@@ -7,7 +7,6 @@ from datetime import date, datetime
 from unittest.mock import patch
 
 from share.types import DataType
-from zservices.data.gap_analysis_service import GateDecision
 from zservices.data.data_type_specific_handler import (
     DataTypeCategory,
     DataTypeConfig,
@@ -20,6 +19,7 @@ from zservices.data.data_type_specific_handler import (
     StockDataTypeHandler,
     get_data_type_specific_handler,
 )
+from zservices.data.gap_analysis_service import GateDecision
 
 
 class TestDataTypeConfig(unittest.TestCase):

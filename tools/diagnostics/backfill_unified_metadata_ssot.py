@@ -18,10 +18,11 @@ import random
 import re
 import sys
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 _REPO_ROOT = Path("/app") if Path("/app").exists() else Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -33,7 +34,6 @@ from zservices.data.core.unified_storage_layout import (
     FILE_SUFFIX_BY_TYPE as _FILE_SUFFIX_BY_TYPE,
     RAW_SUBDIR_BY_TYPE as _RAW_SUBDIR_BY_TYPE,
 )
-
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "metadata_backfill_last.json"
@@ -67,7 +67,7 @@ def _normalize_yyyymmdd(s: str | None) -> str | None:
 
 def _read_first_data_line(path: Path) -> str | None:
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             _ = f.readline()  # header
             while True:
                 line = f.readline()
@@ -104,7 +104,7 @@ def _read_last_data_line(path: Path, *, block_size: int = 65536) -> str | None:
 
 def _count_records(path: Path) -> int:
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             # Count lines excluding header.
             _ = f.readline()
             return max(0, sum(1 for _ in f))

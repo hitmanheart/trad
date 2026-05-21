@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Iterator, Literal
+from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ class PerformanceTimer:
         self.end_time: float | None = None
         self.elapsed: float | None = None
 
-    def __enter__(self) -> "PerformanceTimer":
+    def __enter__(self) -> PerformanceTimer:
         """进入上下文"""
         self.start_time = time.time()
         if self.log_level == "DEBUG":

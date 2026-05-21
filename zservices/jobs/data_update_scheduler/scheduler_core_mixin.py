@@ -5,8 +5,8 @@
 补充说明：数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。
 """
 import logging
-import uuid
 import threading
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -22,8 +22,8 @@ from zservices.governance.service_orchestrator import ServiceOrchestrator
 from .defaults import DEFAULT_HISTORY_DIR
 from .runner import enqueue_task, get_runnable_tasks, start_task_execution
 from .scheduler_config import DataUpdateSchedulerConfig
-from .scheduler_task_registry import SchedulerTaskRegistry
 from .scheduler_settings_service import is_daily_scheduler_enabled
+from .scheduler_task_registry import SchedulerTaskRegistry
 from .scheduler_task_state_service import SchedulerTaskStateService
 from .scheduler_workflow_factory import SchedulerWorkflowFactory
 from .state_store import DataUpdateTask

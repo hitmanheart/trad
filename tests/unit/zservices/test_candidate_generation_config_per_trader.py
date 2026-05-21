@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 from zservices.trading.candidate_generation_config_registry import (
-    CandidateGenerationConfigRegistry,
     DEFAULT_CANDIDATE_GENERATION_VERSION_ID,
+    CandidateGenerationConfigRegistry,
     resolve_candidate_generation_config_for_trader,
 )
 

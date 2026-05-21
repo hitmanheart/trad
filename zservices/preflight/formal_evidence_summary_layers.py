@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _SOURCE = r'''\
 \
 def build_responsibility_layer_1_completion_summary(

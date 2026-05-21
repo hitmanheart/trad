@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _SOURCE = r'''\
 \
 def _build_profitability_gate_compact(profitability_gate: dict[str, Any]) -> dict[str, Any]:

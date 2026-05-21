@@ -21,7 +21,6 @@ from .business import (
     DataStatus,
     DataStatusLevel,
     DataType,
-    normalize_data_type,
     MarketEnvironmentFields,
     # 市场相关
     MarketStatus,
@@ -33,10 +32,8 @@ from .business import (
     ValidationReport,
     # 验证相关
     ValidationSeverity,
+    normalize_data_type,
 )
-
-# TraderType（团队角色）统一从 business_types 导入，避免与 strategy_types/market_env 的同名枚举混淆
-from .business_types import TraderType
 
 # Backward-compatible business enums re-exported at top-level
 from .business.data_types import (
@@ -46,12 +43,14 @@ from .business.data_types import (
     MarketType,
 )
 
+# TraderType（团队角色）统一从 business_types 导入，避免与 strategy_types/market_env 的同名枚举混淆
+from .business_types import TraderType
+
 # 配置类型（保持兼容）
 from .config_types import (
     ConfigSource,
     ConfigurationProfile,
 )
-
 from .core import (
     AuditFields,
     AuditLevel,
@@ -127,6 +126,7 @@ __all__ = [
     "ValidationSeverity",
     "ValidationIssue",
     "ValidationReport",
+    "normalize_data_type",
     # 交易操作类型
     "TradingActionType",
     # 系统枚举

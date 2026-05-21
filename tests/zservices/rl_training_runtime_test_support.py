@@ -130,6 +130,10 @@ def _stub_formal_universe_loader(monkeypatch) -> None:
         "zservices.training.rl_training_runtime._load_universe_symbols_from_stock_pool",
         lambda: [],
     )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
+        lambda: [],
+    )
 
 
 @pytest.fixture(autouse=True)

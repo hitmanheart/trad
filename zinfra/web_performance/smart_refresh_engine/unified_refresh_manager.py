@@ -149,7 +149,8 @@ class UnifiedRefreshManager(IRefreshManager):
             primary = max(conditions, key=lambda c: c.priority)
 
             # The scheduler expects a zero-arg callback.
-            refresh_callback: Callable[[], Any] = lambda: refresh_func()
+            def refresh_callback() -> Any:
+                return refresh_func()
 
             strategy = self._create_refresh_strategy(None)
 

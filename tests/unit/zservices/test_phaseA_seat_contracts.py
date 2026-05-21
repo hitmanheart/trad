@@ -140,7 +140,6 @@ def test_phaseC_signal_contract_accepts_formal_seat_action_modes() -> None:
                     },
                     "reasoning": "held_keep_minimal",
                     "local_intended_target_position_before_position_sizing": 0.08,
-                    "local_intended_target_position_before_position_sizing": 0.08,
                     "training_run_id": "rl_explorer_shadow_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_explorer_shadow_001/manifest.json",
                 },

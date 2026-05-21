@@ -13,9 +13,8 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 try:
-    from trad_data.scripts.analyze_and_merge_stock_files import StockFileAnalyzer
-
     from trad_data.index_manager import global_index_manager
+    from trad_data.scripts.analyze_and_merge_stock_files import StockFileAnalyzer
     from zinfra.persistence.unified_data_manager import UnifiedDataManager as DataManager
 except ImportError as e:
     logger.error(f"导入模块失败: {e}")

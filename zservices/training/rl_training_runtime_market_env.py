@@ -230,6 +230,51 @@ def _reconcile_market_env_preflight_effective_state(
     return out
 
 
+def _resolve_fine_market_env_feature_frame(
+    *,
+    fine_map: dict[str, pd.DataFrame],
+    broad_market_env_frame: pd.DataFrame | None,
+    market_env_data_manager: Any,
+    market_env_service: Any,
+    market_env_index_symbol: str,
+    market_env_lookback_days: int,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
+) -> tuple[pd.DataFrame | None, dict[str, Any]]:
+    fine_frame = broad_market_env_frame
+    fine_frame_diag: dict[str, Any] = {"reused_broad_frame": False}
+    valid_fine_frames = [df for df in fine_map.values() if isinstance(df, pd.DataFrame) and not df.empty]
+    fine_min_dt = (
+        min(pd.Timestamp(df.index.min()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
+        if valid_fine_frames
+        else None
+    )
+    fine_max_dt = (
+        max(pd.Timestamp(df.index.max()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
+        if valid_fine_frames
+        else None
+    )
+    if (
+        fine_frame is not None
+        and not fine_frame.empty
+        and fine_min_dt is not None
+        and fine_max_dt is not None
+        and pd.Timestamp(fine_frame.index.min()).normalize() <= fine_min_dt
+        and pd.Timestamp(fine_frame.index.max()).normalize() >= fine_max_dt
+    ):
+        fine_frame_diag["reused_broad_frame"] = True
+        return fine_frame, fine_frame_diag
+    return _build_market_env_feature_frame_for_symbol_map(
+        symbol_map=fine_map,
+        data_manager=market_env_data_manager,
+        market_env_service=market_env_service,
+        index_symbol=str(market_env_index_symbol),
+        lookback_days=int(market_env_lookback_days),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+    )
+
+
 def _predict_market_env_feature_row(
     *,
     market_env_service: Any,

@@ -99,10 +99,10 @@ def test_build_seat_ledger_preserves_t1_and_multi_seat_symbol(tmp_path: Path) ->
 
     assert float(stable.get("cash") or 0.0) == 12000.0
     assert float(trend.get("cash") or 0.0) == 8000.0
-    assert float((((stable.get("positions") or {}).get("AAA") or {}).get("locked_shares_today") or 0.0)) == 100.0
-    assert float((((trend.get("positions") or {}).get("AAA") or {}).get("sellable_shares") or 0.0)) == 200.0
-    assert float((((stable.get("positions") or {}).get("BBB") or {}).get("sellable_shares") or 0.0)) == 30.0
-    assert float((((stable.get("positions") or {}).get("BBB") or {}).get("locked_shares_today") or 0.0)) == 20.0
+    assert float(((stable.get("positions") or {}).get("AAA") or {}).get("locked_shares_today") or 0.0) == 100.0
+    assert float(((trend.get("positions") or {}).get("AAA") or {}).get("sellable_shares") or 0.0) == 200.0
+    assert float(((stable.get("positions") or {}).get("BBB") or {}).get("sellable_shares") or 0.0) == 30.0
+    assert float(((stable.get("positions") or {}).get("BBB") or {}).get("locked_shares_today") or 0.0) == 20.0
     assert summary.get("shared_symbols") == ["AAA"]
     assert summary.get("owned_symbols") == ["BBB"]
     assert summary.get("legacy_unassigned_symbols") == []

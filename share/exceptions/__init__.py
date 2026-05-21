@@ -4,6 +4,15 @@
 遵循新五层架构设计，Share层为其他层提供基础异常类型。
 """
 
+from share.types.error_types import (
+    ERROR_CATEGORY_MAPPING,
+    ERROR_SEVERITY_MAPPING,
+    ErrorCategory,
+    ErrorSeverity,
+    get_error_category,
+    get_error_severity,
+)
+
 from .core_exceptions import (
     APIError,
     AuthenticationError,
@@ -46,14 +55,6 @@ from .core_exceptions import (
     create_validation_error,
 )
 from .error_response import ErrorCode, ErrorResponse, ErrorResponseBuilder, create_error_response
-from share.types.error_types import (
-    ERROR_CATEGORY_MAPPING,
-    ERROR_SEVERITY_MAPPING,
-    ErrorCategory,
-    ErrorSeverity,
-    get_error_category,
-    get_error_severity,
-)
 
 __all__ = [
     # 错误类型和严重性

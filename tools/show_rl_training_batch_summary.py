@@ -603,12 +603,18 @@ def main() -> int:
 
     # Simple table (ASCII, stable).
     header = (
-        "trader         quality  evidence  repeats  q_ok   e_ok   promo  search     action_family              schema  epm  prof     net0     net5     sharpe_like  mdd       turnovr  hold    buy     sell    exe_buy  exe_sell  fee_min0  fee_min5  run_id"
+        "trader         quality  evidence  repeats  q_ok   e_ok   promo  search     action_family              "
+        "schema  epm  prof     net0     net5     sharpe_like  mdd       turnovr  hold    buy     sell    exe_buy  "
+        "exe_sell  fee_min0  fee_min5  run_id"
     )
     print(header)
     for r in rows:
         print(
-            f"{r.trader:<13}  {r.quality_passed:<7}  {r.evidence_passed:<8}  {r.repeats:<7}  {r.repeat_quality:<5}  {r.repeat_evidence:<5}  {r.repeat_promoted:<5}  {r.repeat_search:<9}  {r.action_family:<25}  {r.eval_schema:<6}  {r.epm_n:<3}  {r.profitability:<7}  {r.prof_after_fee_min0:<7}  {r.prof_after_fee_min5:<7}  {r.sharpe_like:<10}  {r.mdd:<8}  {r.turnover_cost_ratio:<7}  "
+            f"{r.trader:<13}  {r.quality_passed:<7}  {r.evidence_passed:<8}  {r.repeats:<7}  "
+            f"{r.repeat_quality:<5}  {r.repeat_evidence:<5}  {r.repeat_promoted:<5}  {r.repeat_search:<9}  "
+            f"{r.action_family:<25}  {r.eval_schema:<6}  {r.epm_n:<3}  {r.profitability:<7}  "
+            f"{r.prof_after_fee_min0:<7}  {r.prof_after_fee_min5:<7}  {r.sharpe_like:<10}  {r.mdd:<8}  "
+            f"{r.turnover_cost_ratio:<7}  "
             f"{r.hold_rate:<6}  {r.buy_rate:<6}  {r.sell_rate:<6}  {r.executed_buy:<7}  {r.executed_sell:<8}  "
             f"{r.fee_ratio_min0:<8}  {r.fee_ratio_min5:<8}  {r.run_id}"
         )

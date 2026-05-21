@@ -20,7 +20,6 @@ Notes:
 
 from __future__ import annotations
 
-import hashlib
 import inspect
 import json
 import logging
@@ -29,7 +28,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -57,23 +56,13 @@ except Exception as exc:  # pragma: no cover
 from stable_baselines3 import A2C, PPO
 from stable_baselines3.common.base_class import BaseAlgorithm
 
-from config.path_manager import get_path_manager
-from share.contracts.cost_assumptions_contract import (
-    build_a_share_rate_only_fee_assumptions,
-    build_a_share_reward_fee_assumptions,
-    build_env_cost_proxy_snapshot,
-    estimate_a_share_trade_fee_rate_only,
-    estimate_a_share_trade_fee_reward,
-)
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_REWARD_MODE_FORMAL,
     RL_REWARD_MODE_LEGACY,
     RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
-    get_rl_observation_schema_lifecycle,
 )
-from share.types.core.base_enums import AuditLevel
 from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_int, safe_str
 from share.utils.tradability_checks import check_tradability_from_snapshot
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
@@ -85,7 +74,7 @@ from strategies.ai_traders.trader_stable_observation import (
     build_symbol_market_state_matrix,
     build_symbol_price_date_fast_view,
 )
-from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
+from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model
 from zinfra.utils.process_lock import ProcessLockBusy, try_acquire_process_lock
@@ -115,13 +104,13 @@ from zservices.training.rl_training_runtime_data import (
     _pick_symbols_with_data,
     _prune_rl_training_prepared_cache_dir,  # noqa: F401
     _resolve_selection_artifact_path,
-    _resolve_symbol_daily_dir,
     _resolve_training_selection_pools,
     _restrict_symbols_to_formal_universe,
 )
 from zservices.training.rl_training_runtime_env import (
     _build_learning_env as _env_build_learning_env,
     _build_training_env as _env_build_training_env,
+    _build_training_env_common_kwargs as _env_build_training_env_common_kwargs,
     _build_training_env_factory_config as _env_build_training_env_factory_config,
     _build_training_env_kwargs as _env_build_training_env_kwargs,
     _normalize_action_ids,
@@ -133,41 +122,110 @@ from zservices.training.rl_training_runtime_env import (
     _try_predict_action_probs,
     _try_predict_action_probs_for_slot,
 )
+from zservices.training.rl_training_runtime_eval import (
+    _apply_eval_fee_impact_diagnostics,
+    _build_empty_eval_result_payload,
+    _build_eval_action_diagnostics_from_state,
+    _build_eval_action_rate_summary,
+    _build_eval_fee_diagnostics_context,
+    _build_eval_result_payload,
+    _build_eval_risk_response_diagnostics,
+    _estimate_executed_trade_fees_rate_only as _eval_estimate_executed_trade_fees_rate_only,
+    _estimate_executed_trade_fees_reward as _eval_estimate_executed_trade_fees_reward,
+    _extract_eval_info_symbols_and_trades,
+    _mean_eval_metric,
+    _record_eval_action_count_diagnostics,
+    _record_eval_bucket_action_usage,
+    _record_eval_continuous_action_usage,
+    _record_eval_episode_completion,
+    _record_eval_trade_diagnostics,
+)
+from zservices.training.rl_training_runtime_eval_diagnostics import (
+    _build_learning_fields_shadow_artifact as _eval_diagnostics_build_learning_fields_shadow_artifact,
+    _build_post_eval_gate_and_compare_payloads as _eval_diagnostics_build_post_eval_gate_and_compare_payloads,
+    _build_post_eval_reward_diagnostic_payloads as _eval_diagnostics_build_post_eval_reward_diagnostic_payloads,
+    _build_promotion_compare_window_payload as _eval_diagnostics_build_promotion_compare_window_payload,
+    _build_quality_gate_payload as _eval_diagnostics_build_quality_gate_payload,
+    _build_reward_decomposition_report_payload as _eval_diagnostics_build_reward_decomposition_report_payload,
+    _build_reward_knob_influence_audit_payload as _eval_diagnostics_build_reward_knob_influence_audit_payload,
+    _build_sector_evidence_gate_payload as _eval_diagnostics_build_sector_evidence_gate_payload,
+    _resolve_learning_fields_shadow_readiness as _eval_diagnostics_resolve_learning_fields_shadow_readiness,
+)
+from zservices.training.rl_training_runtime_finalization import (
+    _build_completed_history_entry_from_finalize_context as _finalization_build_completed_history_entry_from_finalize_context,
+    _build_failed_history_entry_from_finalize_context as _finalization_build_failed_history_entry_from_finalize_context,
+    _elapsed_seconds_since as _finalization_elapsed_seconds_since,
+    _resolve_training_finish_timing as _finalization_resolve_training_finish_timing,
+    _write_training_run_manifest as _finalization_write_training_run_manifest,
+)
+from zservices.training.rl_training_runtime_incumbent import (
+    _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
+    _incumbent_candidate_is_formal_eligible as _incumbent_candidate_is_formal_eligible_impl,
+    _resolve_forced_continue_candidate as _incumbent_resolve_forced_continue_candidate,
+    _resolve_incumbent_candidate as _incumbent_resolve_incumbent_candidate,
+    _resolve_shadow_reset_policy as _incumbent_resolve_shadow_reset_policy,
+    _should_replace_bootstrap_incumbent as _incumbent_should_replace_bootstrap_incumbent,
+    _signature_matches as _incumbent_signature_matches,
+)
 from zservices.training.rl_training_runtime_market_env import (
     _attach_market_env_feature_frame_to_symbol_map,
     _build_market_env_feature_frame_for_symbol_map,
     _build_market_env_preflight_summary,
     _reconcile_market_env_preflight_effective_state,
+    _resolve_fine_market_env_feature_frame as _market_env_resolve_fine_market_env_feature_frame,
 )
 from zservices.training.rl_training_runtime_metadata import (
+    _apply_algo_overrides as _metadata_apply_algo_overrides,
     _apply_completed_manifest_metadata,
+    _apply_observation_profile_effective_metadata as _metadata_apply_observation_profile_effective_metadata,
     _apply_optimization_context_metadata,
     _apply_serving_model_snapshots_metadata,
+    _assert_formal_schedule_does_not_use_legacy_env_family as _metadata_assert_formal_schedule_does_not_use_legacy_env_family,
+    _attach_cyq_features_to_fine_map as _metadata_attach_cyq_features_to_fine_map,
+    _attach_sector_features_to_fine_map as _metadata_attach_sector_features_to_fine_map,
+    _build_algo_override_contract as _metadata_build_algo_override_contract,
     _build_artifact_save_metadata_payload,
     _build_completed_manifest_metrics,
     _build_completed_manifest_stages,
     _build_completed_training_history_entry,
     _build_completed_training_result_payload,
+    _build_env_cost_proxy_notes as _metadata_build_env_cost_proxy_notes,
     _build_failed_training_history_entry,
     _build_failed_training_result_payload,
-    _build_fundamental_runtime_metadata,
+    _build_fundamental_runtime_metadata,  # noqa: F401 - legacy test/import surface
     _build_incumbent_registry_entry_payload,
     _build_initial_progress_payload,
+    _build_model_compatibility_signature as _metadata_build_model_compatibility_signature,
+    _build_nonnull_coverage_payload as _metadata_build_nonnull_coverage_payload,
     _build_run_receipt_exception_payload,
     _build_run_receipt_finish_payload,
     _build_run_receipt_start_payload,
+    _build_runtime_risk_metadata_view as _metadata_build_runtime_risk_metadata_view,
     _build_serving_model_snapshots_metadata,
+    _build_trader_style_profile as _metadata_build_trader_style_profile,
     _build_training_budget_effective_metadata,
     _build_training_progress_exception_payload,
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
+    _build_vector_env_consistency_metadata,
     _build_warm_start_metadata,
+    _default_fine_selection_min_ordered_count as _metadata_default_fine_selection_min_ordered_count,
+    _default_fine_selection_priority_ratio as _metadata_default_fine_selection_priority_ratio,
+    _hash_symbols as _metadata_hash_symbols,
+    _initialize_cyq_feature_runtime as _metadata_initialize_cyq_feature_runtime,
+    _initialize_fundamental_runtime as _metadata_initialize_fundamental_runtime,
+    _initialize_reward_and_state_effective_metadata as _metadata_initialize_reward_and_state_effective_metadata,
+    _initialize_stock_behavior_feature_runtime as _metadata_initialize_stock_behavior_feature_runtime,
+    _initialize_training_runtime_contract_metadata as _metadata_initialize_training_runtime_contract_metadata,
+    _resolve_fine_selection_policy as _metadata_resolve_fine_selection_policy,
     _resolve_optimization_context,
+    _resolve_trader_rl_training_basic_params as _metadata_resolve_trader_rl_training_basic_params,
+    _resolve_trader_rl_training_runtime_paths as _metadata_resolve_trader_rl_training_runtime_paths,
+    _update_observation_and_vector_env_consistency as _metadata_update_observation_and_vector_env_consistency,
 )
 from zservices.training.rl_training_runtime_observation import (
     _CONTINUOUS_ACTION_EDGE_EPSILON,
     _DEFAULT_SEAT_SYMBOL_COUNT,
-    _LEGACY_ACTION_SPACE_FAMILY_ID,
     _LEGACY_ENV_FAMILY_ID,
     _OBS_BUILDER_ID,
     _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
@@ -185,9 +243,11 @@ from zservices.training.rl_training_runtime_observation import (
     _normalize_action_space_family_id,
     _normalize_env_family_id,
     _normalize_seat_target_position_buckets,
-    _resolve_action_space_family,
-    _resolve_env_family,
-    _resolve_observation_profile,
+    _resolve_observation_profile,  # noqa: F401 - legacy test/import surface
+)
+from zservices.training.rl_training_runtime_progress import (
+    _build_training_runtime_progress_helpers,
+    _run_training_stage_with_progress,
 )
 from zservices.training.rl_training_runtime_promotion import (
     _apply_observation_schema_lifecycle_promotion_guard,
@@ -198,12 +258,24 @@ from zservices.training.rl_training_runtime_promotion import (
     _evaluate_registry_write_gate,
     _resolve_compare_config,
 )
+from zservices.training.rl_training_runtime_registry import (
+    _acquire_runtime_process_lock_with_retry as _registry_acquire_runtime_process_lock_with_retry,
+    _build_bootstrap_incumbent_registry_lock_path as _registry_build_bootstrap_incumbent_registry_lock_path,
+    _build_bootstrap_incumbent_registry_path as _registry_build_bootstrap_incumbent_registry_path,
+    _build_incumbent_registry_lock_path as _registry_build_incumbent_registry_lock_path,
+    _build_incumbent_registry_path as _registry_build_incumbent_registry_path,
+    _emit_registry_write_gate_audit as _registry_emit_registry_write_gate_audit,
+    _empty_incumbent_registry_payload as _registry_empty_incumbent_registry_payload,
+    _load_bootstrap_incumbent_registry as _registry_load_bootstrap_incumbent_registry,
+    _load_incumbent_registry as _registry_load_incumbent_registry,
+    _load_incumbent_registry_payload as _registry_load_incumbent_registry_payload,
+    _publish_completed_incumbent_and_serving_snapshots as _registry_publish_completed_incumbent_and_serving_snapshots,
+    _write_bootstrap_incumbent_registry as _registry_write_bootstrap_incumbent_registry,
+    _write_incumbent_registry as _registry_write_incumbent_registry,
+    _write_registry_json_atomic as _registry_write_registry_json_atomic,
+)
 from zservices.training.rl_training_runtime_schedule import (
-    build_training_schedule_arrangement_summary as _build_training_schedule_arrangement_summary,
-    normalize_training_schedule_mode as _normalize_training_schedule_mode,
-    resolve_training_repeat_runs as _resolve_training_repeat_runs,
-    resolve_training_repeat_seed_stride as _resolve_training_repeat_seed_stride,
-    resolve_training_repeat_selection_mode as _resolve_training_repeat_selection_mode,
+    build_training_repeat_plan as _schedule_build_training_repeat_plan,
     summarize_training_repeat_results as _summarize_training_repeat_results,  # noqa: F401
 )
 from zservices.training.rl_training_runtime_seat_env_support import (
@@ -311,47 +383,15 @@ def _reward_mode_uses_rate_only_fee_reward(reward_mode: str) -> bool:
 
 
 def _estimate_executed_trade_fees_rate_only(trades: list[dict[str, Any]]) -> float:
-    assumptions = build_a_share_rate_only_fee_assumptions()
-    fee_total = 0.0
-    for trade in list(trades or []):
-        if not isinstance(trade, dict) or not bool(trade.get("executed")):
-            continue
-        fee_total += float(
-            estimate_a_share_trade_fee_rate_only(
-                symbol=str(trade.get("symbol") or ""),
-                side=str(trade.get("action") or ""),
-                trade_value=float(trade.get("value") or 0.0),
-                assumptions=assumptions,
-            )
-        )
-    return float(round(fee_total, 4))
+    return _eval_estimate_executed_trade_fees_rate_only(trades)
 
 
 def _estimate_executed_trade_fees_reward(trades: list[dict[str, Any]]) -> float:
-    assumptions = build_a_share_reward_fee_assumptions()
-    fee_total = 0.0
-    for trade in list(trades or []):
-        if not isinstance(trade, dict) or not bool(trade.get("executed")):
-            continue
-        fee_total += float(
-            estimate_a_share_trade_fee_reward(
-                symbol=str(trade.get("symbol") or ""),
-                side=str(trade.get("action") or ""),
-                trade_value=float(trade.get("value") or 0.0),
-                assumptions=assumptions,
-            )
-        )
-    return float(round(fee_total, 4))
+    return _eval_estimate_executed_trade_fees_reward(trades)
 
 
 def _build_env_cost_proxy_notes(*, reward_mode: str) -> str:
-    mode = _normalize_reward_mode(reward_mode)
-    if mode == RL_REWARD_MODE_NET_FEE:
-        return (
-            "RL env uses fee-aware reward (broker_min5_v1) plus turnover/invalid_action proxy; "
-            "slippage remains disabled in formal baseline"
-        )
-    return "RL env uses proxy costs (turnover/invalid_action); realistic fee model below is diagnostics-only"
+    return _metadata_build_env_cost_proxy_notes(reward_mode=_normalize_reward_mode(reward_mode))
 
 
 def _resolve_optional_fundamental_analyzer(
@@ -481,13 +521,11 @@ def _build_runtime_risk_metadata_view(
     runtime_state_status: Any = None,
     runtime_state_error: Any = None,
 ) -> dict[str, Any]:
-    risk_params = risk_params if isinstance(risk_params, dict) else {}
-    return {
-        "max_position_size": _clamp_unit_float(risk_params.get("max_position_size"), 0.8),
-        "buy_step_ratio": _clamp_unit_float(risk_params.get("buy_step_ratio"), 0.1),
-        "runtime_state_status": str(runtime_state_status or "unknown"),
-        "runtime_state_error": runtime_state_error,
-    }
+    return _metadata_build_runtime_risk_metadata_view(
+        risk_params=risk_params,
+        runtime_state_status=runtime_state_status,
+        runtime_state_error=runtime_state_error,
+    )
 
 
 def _extract_runtime_risk_meta_from_env(env: Any) -> dict[str, Any]:
@@ -522,63 +560,11 @@ def _git_head() -> str | None:
 
 
 def _hash_symbols(symbols: list[str]) -> str:
-    h = hashlib.md5()
-    for s in symbols:
-        h.update(str(s).encode("utf-8"))
-        h.update(b"\n")
-    return h.hexdigest()
+    return _metadata_hash_symbols(symbols)
 
 
 def _read_json_dict(path: Path) -> dict[str, Any] | None:
     return read_json_dict(path)
-
-
-def _build_training_repeat_metadata(
-    *,
-    trader_type: str,
-    normalized_mode: str,
-    base_metadata: dict[str, Any],
-    base_seed: int,
-    repeat_index: int,
-    repeat_total: int,
-    repeat_seed_stride: int,
-    repeat_selection_mode: str,
-    repeat_group_id: str,
-) -> tuple[int, dict[str, Any]]:
-    seed_offset = int((repeat_index - 1) * repeat_seed_stride)
-    seed = int(base_seed + seed_offset)
-    goal_summary = _safe_str(base_metadata.get("schedule_goal_summary") or base_metadata.get("training_arrangement_goal"))
-    arrangement_summary = _build_training_schedule_arrangement_summary(
-        trader_type=trader_type,
-        mode=normalized_mode,
-        repeat_runs=repeat_total,
-        repeat_seed_stride=repeat_seed_stride,
-        goal_summary=goal_summary,
-    )
-    run_meta = dict(base_metadata)
-    run_meta["seed"] = int(seed)
-    run_meta["schedule_mode"] = str(normalized_mode)
-    run_meta["mode"] = str(normalized_mode)
-    run_meta["repeat_index"] = int(repeat_index)
-    run_meta["repeat_total"] = int(repeat_total)
-    run_meta["repeat_seed_offset"] = int(seed_offset)
-    run_meta["repeat_seed_stride"] = int(repeat_seed_stride)
-    run_meta["repeat_selection_mode"] = str(repeat_selection_mode)
-    run_meta["repeat_group_id"] = str(repeat_group_id)
-    run_meta["schedule_execution_context"] = f"{normalized_mode}_repeat_{repeat_index}_of_{repeat_total}"
-    run_meta["training_schedule_arrangement"] = {
-        "mode": str(normalized_mode),
-        "trader_type": str(_normalize_trader_type(trader_type)),
-        "repeat_runs": int(repeat_total),
-        "repeat_seed_stride": int(repeat_seed_stride),
-        "repeat_selection_mode": str(repeat_selection_mode),
-        "repeat_group_id": str(repeat_group_id),
-        "base_seed": int(base_seed),
-        "goal_summary": str(goal_summary),
-        "summary_line": str(arrangement_summary),
-    }
-    run_meta["training_schedule_arrangement_summary"] = str(arrangement_summary)
-    return seed, run_meta
 
 
 def _build_training_repeat_plan(
@@ -589,42 +575,13 @@ def _build_training_repeat_plan(
     metadata: dict[str, Any] | None,
     repeat_group_id: str,
 ) -> list[dict[str, Any]]:
-    meta = dict(metadata or {})
-    normalized_mode = _normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
-    repeat_runs = _resolve_training_repeat_runs(metadata=meta, mode=normalized_mode)
-    repeat_seed_stride = _resolve_training_repeat_seed_stride(meta)
-    plan: list[dict[str, Any]] = []
-    for index in range(repeat_runs):
-        repeat_selection_mode = _resolve_training_repeat_selection_mode(
-            metadata=meta,
-            mode=normalized_mode,
-            repeat_index=int(index + 1),
-        )
-        seed, run_meta = _build_training_repeat_metadata(
-            trader_type=trader_type,
-            normalized_mode=normalized_mode,
-            base_metadata=meta,
-            base_seed=base_seed,
-            repeat_index=int(index + 1),
-            repeat_total=repeat_runs,
-            repeat_seed_stride=repeat_seed_stride,
-            repeat_selection_mode=repeat_selection_mode,
-            repeat_group_id=repeat_group_id,
-        )
-        plan.append(
-            {
-                "repeat_index": int(index + 1),
-                "repeat_total": int(repeat_runs),
-                "repeat_seed_offset": int(run_meta.get("repeat_seed_offset") or 0),
-                "repeat_seed_stride": int(repeat_seed_stride),
-                "seed": int(seed),
-                "repeat_selection_mode": str(repeat_selection_mode),
-                "repeat_group_id": str(repeat_group_id),
-                "schedule_execution_context": str(run_meta["schedule_execution_context"]),
-                "extra_metadata": run_meta,
-            }
-        )
-    return plan
+    return _schedule_build_training_repeat_plan(
+        trader_type=trader_type,
+        mode=mode,
+        base_seed=int(base_seed),
+        metadata=metadata,
+        repeat_group_id=repeat_group_id,
+    )
 
 
 def _assert_formal_schedule_does_not_use_legacy_env_family(
@@ -639,28 +596,11 @@ def _assert_formal_schedule_does_not_use_legacy_env_family(
     - `single_symbol_episode_v1` 只允许继续承担历史兼容/回归/旧研究职责；
     - 因此只要是正式 schedule 驱动的训练任务，就不能静默掉回 legacy env family。
     """
-    env_family = _normalize_env_family_id(meta.get("env_family"))
-    if str(env_family) != _LEGACY_ENV_FAMILY_ID:
-        return
-
-    schedule_source = str(meta.get("schedule_source") or "").strip().lower()
-    schedule_trigger = str(meta.get("training_schedule_trigger_source") or "").strip().lower()
-    trigger_effective = str(trigger or "").strip().lower()
-    formal_schedule_triggers = {
-        "training_schedule_runner",
-        "weekly_env_training_workflow",
-    }
-    is_formal_schedule = bool(
-        schedule_source == "training_schedule.json"
-        or schedule_trigger in formal_schedule_triggers
-        or trigger_effective in formal_schedule_triggers
-    )
-    if not is_formal_schedule:
-        return
-
-    raise ValueError(
-        "legacy_env_family_not_allowed_for_formal_schedule:"
-        f"{env_family}"
+    _metadata_assert_formal_schedule_does_not_use_legacy_env_family(
+        meta=meta,
+        trigger=trigger,
+        normalize_env_family_id_fn=_normalize_env_family_id,
+        legacy_env_family_id=_LEGACY_ENV_FAMILY_ID,
     )
 
 
@@ -705,17 +645,12 @@ def _build_algo_override_contract(
     algo_cls: type[BaseAlgorithm],
     overrides: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    requested = dict(overrides or {})
-    return {
-        "trader_type": str(_normalize_trader_type(trader_type)),
-        "algo_name": str(getattr(algo_cls, "__name__", "") or ""),
-        "allowed_keys": list(_ALGO_OVERRIDE_ALLOWED_KEYS),
-        "requested_keys": sorted(str(k) for k in requested.keys()),
-        "accepted_keys": [],
-        "accepted_overrides": {},
-        "rejected_overrides": {},
-        "status": "no_overrides" if not requested else "pending",
-    }
+    return _metadata_build_algo_override_contract(
+        trader_type=trader_type,
+        algo_name=str(getattr(algo_cls, "__name__", "") or ""),
+        overrides=overrides,
+        allowed_keys=_ALGO_OVERRIDE_ALLOWED_KEYS,
+    )
 
 
 def _build_model_compatibility_signature(
@@ -726,85 +661,57 @@ def _build_model_compatibility_signature(
     algo_cls: type[BaseAlgorithm],
     policy_arch: str = "MlpPolicy",
 ) -> dict[str, Any]:
-    return {
-        "trader_type": str(trader_type),
-        "observation_schema_version": str(observation_contract.get("schema_version") or ""),
-        "feature_set_id": str(observation_contract.get("feature_set_id") or ""),
-        "observation_feature_count": int(observation_contract.get("feature_count") or 0),
-        "env_family": str(observation_contract.get("env_family") or ""),
-        "seat_symbol_count": int(observation_contract.get("seat_symbol_count") or 0),
-        "action_space_family": str(action_space_identity.get("family") or ""),
-        "action_space_version": str(action_space_identity.get("version") or ""),
-        "action_space_projection_mode": str(action_space_identity.get("projection_mode") or ""),
-        "policy_arch": str(policy_arch),
-        "algo": str(getattr(algo_cls, "__name__", "")),
-    }
-
-
-def _build_vector_env_consistency_metadata(
-    *,
-    env_family: str,
-    action_space_family: str,
-) -> dict[str, Any]:
-    return {
-        "observation_contract_check_passed": True,
-        "action_space_contract_check_passed": True,
-        "env_family": str(_normalize_env_family_id(env_family)),
-        "action_space_family": str(action_space_family),
-        "diagnostic_notes": [],
-    }
+    return _metadata_build_model_compatibility_signature(
+        trader_type=trader_type,
+        observation_contract=observation_contract,
+        action_space_identity=action_space_identity,
+        algo_name=str(getattr(algo_cls, "__name__", "")),
+        policy_arch=policy_arch,
+    )
 
 
 def _build_incumbent_registry_path(runtime_dir: Path) -> Path:
-    return runtime_dir / "trader_rl_incumbent_registry.json"
+    return _registry_build_incumbent_registry_path(runtime_dir)
 
 
 def _build_bootstrap_incumbent_registry_path(runtime_dir: Path) -> Path:
-    return runtime_dir / "trader_rl_bootstrap_incumbent_registry.json"
+    return _registry_build_bootstrap_incumbent_registry_path(runtime_dir)
 
 
 def _empty_incumbent_registry_payload() -> dict[str, Any]:
-    return {"schema_version": 1, "updated_at_utc": None, "incumbents": {}}
+    return _registry_empty_incumbent_registry_payload()
 
 
 def _load_incumbent_registry_payload(path: Path) -> dict[str, Any]:
-    payload = _read_json_dict(path)
-    if isinstance(payload, dict):
-        payload.setdefault("schema_version", 1)
-        payload.setdefault("incumbents", {})
-        return payload
-    return _empty_incumbent_registry_payload()
+    return _registry_load_incumbent_registry_payload(path)
 
 
 def _load_incumbent_registry(path: Path) -> dict[str, Any]:
-    return _load_incumbent_registry_payload(path)
+    return _registry_load_incumbent_registry(path)
 
 
 def _load_bootstrap_incumbent_registry(path: Path) -> dict[str, Any]:
-    return _load_incumbent_registry_payload(path)
+    return _registry_load_bootstrap_incumbent_registry(path)
 
 
 def _write_registry_json_atomic(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    _registry_write_registry_json_atomic(path, payload)
 
 
 def _write_incumbent_registry(path: Path, payload: dict[str, Any]) -> None:
-    _write_registry_json_atomic(path, payload)
+    _registry_write_incumbent_registry(path, payload)
 
 
 def _write_bootstrap_incumbent_registry(path: Path, payload: dict[str, Any]) -> None:
-    _write_registry_json_atomic(path, payload)
+    _registry_write_bootstrap_incumbent_registry(path, payload)
 
 
 def _build_incumbent_registry_lock_path(runtime_dir: Path) -> Path:
-    return runtime_dir / "tmp" / "locks" / "trader_rl_incumbent_registry.lock"
+    return _registry_build_incumbent_registry_lock_path(runtime_dir)
 
 
 def _build_bootstrap_incumbent_registry_lock_path(runtime_dir: Path) -> Path:
-    return runtime_dir / "tmp" / "locks" / "trader_rl_bootstrap_incumbent_registry.lock"
+    return _registry_build_bootstrap_incumbent_registry_lock_path(runtime_dir)
 
 
 def _acquire_runtime_process_lock_with_retry(
@@ -813,26 +720,19 @@ def _acquire_runtime_process_lock_with_retry(
     timeout_seconds: float = 30.0,
     poll_seconds: float = 0.1,
 ) -> Any:
-    deadline = time.monotonic() + max(float(timeout_seconds), 0.0)
-    last_path = str(path.as_posix())
-    while True:
-        lock = try_acquire_process_lock(path=last_path)
-        if lock is not None:
-            return lock
-        if time.monotonic() >= deadline:
-            raise ProcessLockBusy(f"process_lock_busy:{last_path}")
-        time.sleep(max(float(poll_seconds), 0.01))
+    return _registry_acquire_runtime_process_lock_with_retry(
+        path=path,
+        timeout_seconds=float(timeout_seconds),
+        poll_seconds=float(poll_seconds),
+        try_acquire_process_lock_fn=try_acquire_process_lock,
+        process_lock_busy_exc=ProcessLockBusy,
+        sleep_fn=time.sleep,
+        monotonic_fn=time.monotonic,
+    )
 
 
 def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, Any] | None) -> bool:
-    if not isinstance(required_signature, dict) or not required_signature:
-        return True
-    for key, expected in required_signature.items():
-        if expected in (None, "", [], {}):
-            continue
-        if candidate.get(key) != expected:
-            return False
-    return True
+    return _incumbent_signature_matches(candidate, required_signature)
 
 
 def _emit_registry_write_gate_audit(
@@ -843,32 +743,16 @@ def _emit_registry_write_gate_audit(
     challenger_summary: dict[str, Any] | None,
     registry_write_gate: dict[str, Any] | None,
 ) -> None:
-    gate = registry_write_gate if isinstance(registry_write_gate, dict) else {}
-    if str(gate.get("reason") or "") != "compare_summary_not_ready":
-        return
-    promotion_decision = promotion_decision if isinstance(promotion_decision, dict) else {}
-    challenger_summary = challenger_summary if isinstance(challenger_summary, dict) else {}
-    try:
-        audit_logger.log(
-            action=AuditAction.EXECUTE,
-            resource="rl_training_registry_write_gate",
-            level=AuditLevel.WARNING,
-            details={
-                "trace_id": generate_trace_id(),
-                "event": "registry_write_gate_blocked",
-                "trader_type": str(trader_type),
-                "artifact_id": str(artifact_id),
-                "gate": dict(gate),
-                "promotion_decision_reason": str(promotion_decision.get("reason") or ""),
-                "promotion_decision": str(promotion_decision.get("decision") or ""),
-                "compare_summary_status": str(challenger_summary.get("status") or ""),
-                "compare_summary_errors": [
-                    str(x) for x in list(challenger_summary.get("errors") or []) if str(x)
-                ],
-            },
-        )
-    except Exception:
-        return
+    _registry_emit_registry_write_gate_audit(
+        trader_type=trader_type,
+        artifact_id=artifact_id,
+        promotion_decision=promotion_decision,
+        challenger_summary=challenger_summary,
+        registry_write_gate=registry_write_gate,
+        audit_logger_obj=audit_logger,
+        generate_trace_id_fn=generate_trace_id,
+        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+    )
 
 
 def _publish_completed_incumbent_and_serving_snapshots(
@@ -886,126 +770,45 @@ def _publish_completed_incumbent_and_serving_snapshots(
     challenger_compare_score: float,
     promotion_decision: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    registry_write_gate = _evaluate_registry_write_gate(
-        promotion_decision=dict(promotion_decision),
-        challenger_summary=dict(challenger_compare_summary),
-    )
-    manifest.metadata["registry_write_gate"] = dict(registry_write_gate)
-    runtime_metadata["registry_write_gate"] = dict(registry_write_gate)
-
-    registry_path = _build_incumbent_registry_path(runtime_dir)
-    bootstrap_registry_path = _build_bootstrap_incumbent_registry_path(runtime_dir)
-    if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
-        registry_lock = _acquire_runtime_process_lock_with_retry(
-            path=_build_incumbent_registry_lock_path(runtime_dir)
-        )
-        try:
-            registry_payload = _load_incumbent_registry(registry_path)
-            incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
-            incumbents[str(trader_type)] = _build_incumbent_registry_entry_payload(
-                artifact_id=str(artifact_id),
-                trader_type=str(trader_type),
-                as_of_date=str(as_of_date),
-                manifest_path=run_dir / "manifest.json",
-                signature=dict(compatibility_signature),
-                summary=dict(challenger_compare_summary),
-                compare_score=float(challenger_compare_score),
-                promotion_decision=dict(promotion_decision),
-                updated_at_utc=str(manifest.finished_at_utc or _utc_now_iso()),
-            )
-            registry_payload["incumbents"] = dict(incumbents)
-            registry_payload["updated_at_utc"] = str(manifest.finished_at_utc or _utc_now_iso())
-            _write_incumbent_registry(registry_path, registry_payload)
-        finally:
-            try:
-                registry_lock.release()
-            except Exception:
-                pass
-        manifest.metadata["incumbent_registry_path"] = str(registry_path.as_posix())
-        runtime_metadata["incumbent_registry_path"] = str(registry_path.as_posix())
-        bootstrap_lock = _acquire_runtime_process_lock_with_retry(
-            path=_build_bootstrap_incumbent_registry_lock_path(runtime_dir)
-        )
-        try:
-            bootstrap_payload = _load_bootstrap_incumbent_registry(bootstrap_registry_path)
-            bootstrap_incumbents = (
-                bootstrap_payload.get("incumbents") if isinstance(bootstrap_payload.get("incumbents"), dict) else {}
-            )
-            if str(trader_type) in bootstrap_incumbents:
-                bootstrap_incumbents.pop(str(trader_type), None)
-                bootstrap_payload["incumbents"] = dict(bootstrap_incumbents)
-                bootstrap_payload["updated_at_utc"] = str(manifest.finished_at_utc or _utc_now_iso())
-                _write_bootstrap_incumbent_registry(bootstrap_registry_path, bootstrap_payload)
-        finally:
-            try:
-                bootstrap_lock.release()
-            except Exception:
-                pass
-    else:
-        skip_reason = (
-            "registry_write_disabled"
-            if not bool(registry_write_enabled)
-            else str(registry_write_gate.get("reason") or "registry_write_gate_blocked")
-        )
-        manifest.metadata["registry_write_skipped"] = True
-        runtime_metadata["registry_write_skipped"] = True
-        manifest.metadata["registry_write_skip_reason"] = str(skip_reason)
-        runtime_metadata["registry_write_skip_reason"] = str(skip_reason)
-        manifest.metadata["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
-        runtime_metadata["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
-        if bool(registry_write_enabled):
-            _emit_registry_write_gate_audit(
-                trader_type=str(trader_type),
-                artifact_id=str(artifact_id),
-                promotion_decision=dict(promotion_decision),
-                challenger_summary=dict(challenger_compare_summary),
-                registry_write_gate=dict(registry_write_gate),
-            )
-
-    if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
-        try:
-            snapshot_sync_result = sync_rl_serving_model_snapshots_for_trader(
-                trader_type=str(trader_type),
-                runtime_dir=runtime_dir,
-            )
-        except Exception as exc:
-            snapshot_sync_result = _build_serving_model_snapshots_metadata(
-                status="error",
-                reason=str(exc),
-                trader_type=str(trader_type),
-            )
-    elif bool(registry_write_enabled):
-        snapshot_sync_result = _build_serving_model_snapshots_metadata(
-            status="skipped",
-            reason=str(registry_write_gate.get("reason") or "registry_write_gate_blocked"),
-            trader_type=str(trader_type),
-        )
-    else:
-        snapshot_sync_result = _build_serving_model_snapshots_metadata(
-            status="skipped",
-            reason="registry_write_disabled",
-            trader_type=str(trader_type),
-        )
-    _apply_serving_model_snapshots_metadata(
-        manifest_metadata=manifest.metadata,
+    return _registry_publish_completed_incumbent_and_serving_snapshots(
+        runtime_dir=runtime_dir,
+        run_dir=run_dir,
+        manifest=manifest,
         runtime_metadata=runtime_metadata,
-        snapshot_sync_result=snapshot_sync_result,
+        trader_type=trader_type,
+        as_of_date=as_of_date,
+        artifact_id=artifact_id,
+        registry_write_enabled=bool(registry_write_enabled),
+        compatibility_signature=compatibility_signature,
+        challenger_compare_summary=challenger_compare_summary,
+        challenger_compare_score=float(challenger_compare_score),
+        promotion_decision=promotion_decision,
+        evaluate_registry_write_gate_fn=_evaluate_registry_write_gate,
+        build_incumbent_registry_path_fn=_build_incumbent_registry_path,
+        build_bootstrap_incumbent_registry_path_fn=_build_bootstrap_incumbent_registry_path,
+        build_incumbent_registry_lock_path_fn=_build_incumbent_registry_lock_path,
+        build_bootstrap_incumbent_registry_lock_path_fn=_build_bootstrap_incumbent_registry_lock_path,
+        acquire_runtime_process_lock_with_retry_fn=_acquire_runtime_process_lock_with_retry,
+        load_incumbent_registry_fn=_load_incumbent_registry,
+        load_bootstrap_incumbent_registry_fn=_load_bootstrap_incumbent_registry,
+        write_incumbent_registry_fn=_write_incumbent_registry,
+        write_bootstrap_incumbent_registry_fn=_write_bootstrap_incumbent_registry,
+        build_incumbent_registry_entry_payload_fn=_build_incumbent_registry_entry_payload,
+        emit_registry_write_gate_audit_fn=_emit_registry_write_gate_audit,
+        sync_rl_serving_model_snapshots_for_trader_fn=sync_rl_serving_model_snapshots_for_trader,
+        build_serving_model_snapshots_metadata_fn=_build_serving_model_snapshots_metadata,
+        apply_serving_model_snapshots_metadata_fn=_apply_serving_model_snapshots_metadata,
+        utc_now_iso_fn=_utc_now_iso,
+        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
     )
-    return registry_write_gate, snapshot_sync_result
 
 
 def _write_training_run_manifest(*, manifest: TraderRLTrainingRunManifest, manifest_path: Path) -> None:
-    manifest_path.write_text(
-        json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    _finalization_write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
 
 
 def _elapsed_seconds_since(started_at_dt: datetime) -> int | None:
-    try:
-        return int(max(0.0, (datetime.utcnow() - started_at_dt).total_seconds()))
-    except (TypeError, ValueError, OverflowError):
-        return None
+    return _finalization_elapsed_seconds_since(started_at_dt, utcnow_fn=datetime.utcnow)
 
 
 def _build_completed_history_entry_from_finalize_context(
@@ -1023,19 +826,20 @@ def _build_completed_history_entry_from_finalize_context(
     promotion_decision: dict[str, Any],
     selection_fact: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    return _build_completed_training_history_entry(
-        finished_at_utc=manifest.finished_at_utc,
+    return _finalization_build_completed_history_entry_from_finalize_context(
+        manifest=manifest,
+        runtime_metadata=runtime_metadata,
+        run_id=run_id,
         trader_type=trader_type,
         window_days=int(window_days),
         as_of_date=as_of_date,
-        run_id=run_id,
         run_dir=run_dir,
         manifest_path=manifest_path,
         artifact_id=str(artifact_id),
         eval_metrics=eval_metrics,
         promotion_decision=dict(promotion_decision),
         selection_fact=selection_fact,
-        metadata=runtime_metadata,
+        build_completed_training_history_entry_fn=_build_completed_training_history_entry,
     )
 
 
@@ -1052,17 +856,18 @@ def _build_failed_history_entry_from_finalize_context(
     manifest_path: Path,
     selection_fact: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    return _build_failed_training_history_entry(
-        finished_at_utc=manifest.finished_at_utc,
+    return _finalization_build_failed_history_entry_from_finalize_context(
+        exc=exc,
+        manifest=manifest,
+        runtime_metadata=runtime_metadata,
+        run_id=run_id,
         trader_type=trader_type,
         window_days=int(window_days),
         as_of_date=as_of_date,
-        run_id=run_id,
         run_dir=run_dir,
         manifest_path=manifest_path,
-        error=str(exc),
         selection_fact=selection_fact,
-        metadata=runtime_metadata,
+        build_failed_training_history_entry_fn=_build_failed_training_history_entry,
     )
 
 
@@ -1071,7 +876,11 @@ def _resolve_training_finish_timing(
     manifest: TraderRLTrainingRunManifest,
     started_at_dt: datetime,
 ) -> tuple[str, float]:
-    return str(manifest.finished_at_utc), _elapsed_seconds_since(started_at_dt)
+    return _finalization_resolve_training_finish_timing(
+        manifest=manifest,
+        started_at_dt=started_at_dt,
+        elapsed_seconds_since_fn=_elapsed_seconds_since,
+    )
 
 
 def _finalize_completed_training_run(
@@ -1281,77 +1090,26 @@ def _resolve_incumbent_candidate(
     required_signature: dict[str, Any],
     compare_cfg: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, str]:
-    registry_path = _build_incumbent_registry_path(runtime_dir)
-    registry = _load_incumbent_registry(registry_path)
-    incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
-    current = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else None
-    if isinstance(current, dict):
-        signature = current.get("signature") if isinstance(current.get("signature"), dict) else {}
-        if (
-            _signature_matches(signature, required_signature)
-            and str(current.get("artifact_id") or "").strip()
-            and _incumbent_candidate_is_formal_eligible(current)
-        ):
-            return dict(current), "registry"
-
-    best = find_best_incumbent_model(
-        store,
-        trader_type,
+    return _incumbent_resolve_incumbent_candidate(
+        store=store,
+        runtime_dir=runtime_dir,
+        trader_type=trader_type,
         required_signature=required_signature,
-        require_quality_gate=True,
-        require_evidence_gate=True,
-        compare_score_weights=(compare_cfg.get("weights") if isinstance(compare_cfg.get("weights"), dict) else None),
+        compare_cfg=compare_cfg,
+        build_incumbent_registry_path_fn=_build_incumbent_registry_path,
+        load_incumbent_registry_fn=_load_incumbent_registry,
+        find_best_incumbent_model_fn=find_best_incumbent_model,
+        read_json_dict_fn=_read_json_dict,
+        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
     )
-    if isinstance(best, dict) and _incumbent_candidate_is_formal_eligible(best):
-        return dict(best), "fallback_best_eligible"
-    return None, "none"
 
 
 def _incumbent_candidate_is_formal_eligible(candidate: dict[str, Any] | None) -> bool:
-    if not isinstance(candidate, dict):
-        return False
-    if not str(candidate.get("artifact_id") or "").strip():
-        return False
-
-    metadata: dict[str, Any] = {}
-    if isinstance(candidate.get("metadata"), dict):
-        metadata = dict(candidate.get("metadata") or {})
-    else:
-        manifest_path = str(candidate.get("manifest_path") or "").strip()
-        if manifest_path:
-            try:
-                manifest = _read_json_dict(Path(manifest_path))
-            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-                manifest = None
-            if isinstance(manifest, dict) and isinstance(manifest.get("metadata"), dict):
-                metadata = dict(manifest.get("metadata") or {})
-
-    if not metadata:
-        return True
-
-    if metadata.get("registry_write_enabled") is False:
-        return False
-
-    lifecycle = str(metadata.get("observation_schema_lifecycle") or "").strip().lower()
-    if lifecycle and lifecycle != "formal":
-        return False
-
-    request_purpose = str(metadata.get("request_purpose") or "").strip().lower()
-    if request_purpose in {
-        "same_pool_paired_control",
-        "diagnostic_only",
-        "shadow_reset_candidate_observation_only",
-    }:
-        return False
-
-    if bool(metadata.get("__paired_same_pool_diagnostic__")):
-        return False
-
-    schedule_meta = metadata.get("__schedule_meta__") if isinstance(metadata.get("__schedule_meta__"), dict) else {}
-    if isinstance(schedule_meta, dict) and bool(schedule_meta.get("diagnostic_only")):
-        return False
-
-    return True
+    return _incumbent_candidate_is_formal_eligible_impl(
+        candidate,
+        read_json_dict_fn=_read_json_dict,
+        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+    )
 
 
 def _resolve_forced_continue_candidate(
@@ -1359,38 +1117,11 @@ def _resolve_forced_continue_candidate(
     meta: dict[str, Any],
     required_signature: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, str]:
-    artifact_id = _safe_str(meta.get("force_continue_artifact_id"))
-    if not artifact_id:
-        return None, "none"
-    manifest_path = _safe_str(meta.get("force_continue_manifest_path"))
-    source = _safe_str(meta.get("force_continue_source")) or "forced_continue_artifact"
-    manifest = _read_json_dict(Path(manifest_path)) if manifest_path else None
-    signature = meta.get("force_continue_signature") if isinstance(meta.get("force_continue_signature"), dict) else {}
-    if not signature and isinstance(manifest, dict):
-        signature = (
-            ((manifest.get("metadata") or {}).get("model_compatibility_signature"))
-            if isinstance((manifest.get("metadata") or {}).get("model_compatibility_signature"), dict)
-            else {}
-        )
-    if signature and not _signature_matches(dict(signature), required_signature):
-        return None, "forced_continue_incompatible"
-    compare_meta = (manifest.get("metadata") or {}) if isinstance(manifest, dict) else {}
-    compare_metrics = (manifest.get("metrics") or {}) if isinstance(manifest, dict) else {}
-    challenger_summary = (
-        ((compare_metrics.get("compare") or {}).get("challenger_summary"))
-        if isinstance(((compare_metrics.get("compare") or {})).get("challenger_summary"), dict)
-        else {}
-    )
-    compare_score = compare_meta.get("compare_score") if compare_meta.get("compare_score") is not None else None
-    return (
-        {
-            "artifact_id": str(artifact_id),
-            "manifest_path": str(manifest_path),
-            "signature": dict(signature or {}),
-            "summary": dict(challenger_summary or {}),
-            "compare_score": float(compare_score or 0.0),
-        },
-        str(source),
+    return _incumbent_resolve_forced_continue_candidate(
+        meta=meta,
+        required_signature=required_signature,
+        safe_str_fn=_safe_str,
+        read_json_dict_fn=_read_json_dict,
     )
 
 
@@ -1404,49 +1135,16 @@ def _evaluate_bootstrap_incumbent_decision(
     training_mode: str,
     meta: dict[str, Any],
 ) -> dict[str, Any]:
-    floor_profitability = _safe_float(meta.get("bootstrap_min_profitability"), -0.20)
-    floor_max_drawdown = _safe_float(meta.get("bootstrap_min_max_drawdown"), -0.35)
-    require_evidence_gate = bool(meta.get("bootstrap_require_evidence_gate", True))
-    floor = {
-        "min_profitability": float(floor_profitability),
-        "min_max_drawdown": float(floor_max_drawdown),
-        "require_evidence_gate": bool(require_evidence_gate),
-    }
-    profitability_mean = _safe_float(challenger_summary.get("profitability_mean"), 0.0)
-    max_drawdown_mean = _safe_float(challenger_summary.get("max_drawdown_mean"), 0.0)
-    evidence_passed = bool((evidence_gate or {}).get("passed"))
-    summary = {
-        "profitability_mean": float(profitability_mean),
-        "max_drawdown_mean": float(max_drawdown_mean),
-        "evidence_gate_passed": bool(evidence_passed),
-    }
-
-    if isinstance(incumbent_candidate, dict) and str(incumbent_source or "").strip() == "registry":
-        return {
-            "decision": "skip_bootstrap_incumbent",
-            "recorded": False,
-            "reason": "formal_incumbent_already_available",
-            "decision_reasons": ["formal_incumbent_already_available"],
-            "bootstrap_floor": dict(floor),
-            "challenger_summary": dict(summary),
-        }
-    if bool(promotion_decision.get("promoted")):
-        return {
-            "decision": "skip_bootstrap_incumbent",
-            "recorded": False,
-            "reason": "formal_incumbent_promoted",
-            "decision_reasons": ["formal_incumbent_promoted"],
-            "bootstrap_floor": dict(floor),
-            "challenger_summary": dict(summary),
-        }
-    return {
-        "decision": "skip_bootstrap_incumbent",
-        "recorded": False,
-        "reason": "bootstrap_registry_retired_from_mainline",
-        "decision_reasons": ["bootstrap_registry_retired_from_mainline"],
-        "bootstrap_floor": dict(floor),
-        "challenger_summary": dict(summary),
-    }
+    return _incumbent_evaluate_bootstrap_incumbent_decision(
+        incumbent_candidate=incumbent_candidate,
+        incumbent_source=incumbent_source,
+        promotion_decision=promotion_decision,
+        challenger_summary=challenger_summary,
+        evidence_gate=evidence_gate,
+        training_mode=training_mode,
+        meta=meta,
+        safe_float_fn=_safe_float,
+    )
 
 
 def _should_replace_bootstrap_incumbent(
@@ -1455,20 +1153,11 @@ def _should_replace_bootstrap_incumbent(
     required_signature: dict[str, Any],
     challenger_compare_score: float,
 ) -> bool:
-    if not isinstance(existing_bootstrap_candidate, dict):
-        return True
-    existing_signature = (
-        existing_bootstrap_candidate.get("signature")
-        if isinstance(existing_bootstrap_candidate.get("signature"), dict)
-        else {}
+    return _incumbent_should_replace_bootstrap_incumbent(
+        existing_bootstrap_candidate=existing_bootstrap_candidate,
+        required_signature=required_signature,
+        challenger_compare_score=float(challenger_compare_score),
     )
-    if not _signature_matches(existing_signature, required_signature):
-        return True
-    try:
-        existing_score = float(existing_bootstrap_candidate.get("compare_score"))
-    except (TypeError, ValueError, OverflowError):
-        return True
-    return float(challenger_compare_score) >= float(existing_score)
 
 
 _ACTION_STR_TO_ID = {"hold": 0, "buy": 1, "sell": 2}
@@ -1483,88 +1172,22 @@ def _resolve_shadow_reset_policy(
     current_fine_symbols: list[str],
     meta: dict[str, Any],
 ) -> dict[str, Any]:
-    enabled = bool(meta.get("shadow_reset_enabled", False))
-    forced = bool(meta.get("force_shadow_reset_candidate", False))
-    min_spacing_runs = max(1, _safe_int(meta.get("shadow_reset_min_spacing_runs"), 4))
-    no_promotion_threshold = max(1, _safe_int(meta.get("shadow_reset_trigger_no_promotion_streak"), 4))
-    regression_threshold = max(1, _safe_int(meta.get("shadow_reset_trigger_regression_streak"), 2))
-    quality_fail_threshold = max(1, _safe_int(meta.get("shadow_reset_trigger_quality_fail_streak"), 2))
-    fine_symbol_overlap_min = _clamp_unit_float(meta.get("shadow_reset_trigger_fine_symbol_overlap_min"), 0.35)
-
-    history = _filter_history_by_trader(_load_history_entries(history_path), trader_type)
-    no_promotion_streak = _count_recent_streak(
-        history,
-        predicate=lambda row: not bool(((row.get("metadata") or {}).get("promotion_decision") or {}).get("promoted")),
+    return _incumbent_resolve_shadow_reset_policy(
+        history_path=history_path,
+        trader_type=trader_type,
+        incumbent_candidate=incumbent_candidate,
+        current_fine_symbols=current_fine_symbols,
+        meta=meta,
+        safe_int_fn=_safe_int,
+        safe_float_fn=_safe_float,
+        clamp_unit_float_fn=_clamp_unit_float,
+        filter_history_by_trader_fn=_filter_history_by_trader,
+        load_history_entries_fn=_load_history_entries,
+        count_recent_streak_fn=_count_recent_streak,
+        read_json_dict_fn=_read_json_dict,
+        load_selection_symbols_from_artifact_fn=_load_selection_symbols_from_artifact,
+        compute_symbol_set_overlap_ratio_fn=_compute_symbol_set_overlap_ratio,
     )
-    quality_fail_streak = _count_recent_streak(
-        history,
-        predicate=lambda row: not bool(((row.get("metadata") or {}).get("compare_summary") or {}).get("quality_gate_passed")),
-    )
-    regression_streak = _count_recent_streak(
-        history,
-        predicate=lambda row: (
-            _safe_float((((row.get("metadata") or {}).get("promotion_decision") or {}).get("score_improvement")), 0.0) < 0.0
-            or str((((row.get("metadata") or {}).get("promotion_decision") or {}).get("reason")) or "").strip()
-            in {
-                "challenger_quality_gate_failed",
-                "challenger_evidence_gate_failed",
-                "max_drawdown_degraded_too_much",
-                "turnover_cost_degraded_too_much",
-            }
-        ),
-    )
-
-    runs_since_last_shadow = 10**9
-    for idx, row in enumerate(reversed(history), start=1):
-        tmode = str(((row.get("metadata") or {}).get("training_mode")) or "").strip()
-        if tmode == "shadow_reset_candidate":
-            runs_since_last_shadow = int(idx - 1)
-            break
-
-    incumbent_manifest_path = str((incumbent_candidate or {}).get("manifest_path") or "").strip()
-    incumbent_manifest = _read_json_dict(Path(incumbent_manifest_path)) if incumbent_manifest_path else None
-    incumbent_selection_path = (
-        str(((incumbent_manifest or {}).get("metadata") or {}).get("selection_artifact_path") or "").strip()
-        if isinstance(incumbent_manifest, dict)
-        else ""
-    )
-    incumbent_fine_symbols = _load_selection_symbols_from_artifact(incumbent_selection_path, key="fine_symbols")
-    fine_symbol_overlap_ratio = _compute_symbol_set_overlap_ratio(list(current_fine_symbols), list(incumbent_fine_symbols))
-
-    reasons: list[str] = []
-    cadence_ok = int(runs_since_last_shadow) >= int(min_spacing_runs)
-    if bool(forced):
-        reasons.append("forced_shadow_reset_candidate")
-    if int(no_promotion_streak) >= int(no_promotion_threshold):
-        reasons.append("no_promotion_streak_exceeded")
-    if int(regression_streak) >= int(regression_threshold):
-        reasons.append("regression_streak_exceeded")
-    if int(quality_fail_streak) >= int(quality_fail_threshold):
-        reasons.append("quality_fail_streak_exceeded")
-    if fine_symbol_overlap_ratio is not None and float(fine_symbol_overlap_ratio) <= float(fine_symbol_overlap_min):
-        reasons.append("fine_symbol_pool_overlap_below_min")
-
-    triggered = bool(enabled and isinstance(incumbent_candidate, dict) and cadence_ok and reasons)
-    return {
-        "schema_version": 1,
-        "enabled": bool(enabled),
-        "forced": bool(forced),
-        "triggered": bool(triggered),
-        "cadence_ok": bool(cadence_ok),
-        "runs_since_last_shadow": int(runs_since_last_shadow if runs_since_last_shadow < 10**9 else len(history)),
-        "min_spacing_runs": int(min_spacing_runs),
-        "no_promotion_streak": int(no_promotion_streak),
-        "no_promotion_threshold": int(no_promotion_threshold),
-        "regression_streak": int(regression_streak),
-        "regression_threshold": int(regression_threshold),
-        "quality_fail_streak": int(quality_fail_streak),
-        "quality_fail_threshold": int(quality_fail_threshold),
-        "fine_symbol_overlap_ratio": (float(fine_symbol_overlap_ratio) if fine_symbol_overlap_ratio is not None else None),
-        "fine_symbol_overlap_min": float(fine_symbol_overlap_min),
-        "current_fine_symbol_count": int(len({str(x).strip() for x in current_fine_symbols if str(x).strip()})),
-        "incumbent_fine_symbol_count": int(len({str(x).strip() for x in incumbent_fine_symbols if str(x).strip()})),
-        "reasons": list(reasons),
-    }
 
 
 def _build_latest_seat_shadow_observation(
@@ -1668,8 +1291,19 @@ def _build_learning_fields_shadow_artifact(
     action_space_family: str | None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None,
 ) -> dict[str, Any]:
-    target_buckets = _normalize_seat_target_position_buckets(seat_target_position_buckets)
-    observation_contract = _build_runtime_observation_contract(
+    return _eval_diagnostics_build_learning_fields_shadow_artifact(
+        model=model,
+        symbol_to_df=symbol_to_df,
+        trader_type=str(trader_type),
+        run_id=str(run_id),
+        as_of_date=as_of_date,
+        manifest_path=manifest_path,
+        out_path=out_path,
+        artifact_id=str(artifact_id),
+        initial_balance=float(initial_balance),
+        window_size=int(window_size),
+        risk_params_override=risk_params_override,
+        disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
@@ -1680,188 +1314,31 @@ def _build_learning_fields_shadow_artifact(
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        fundamental_analyzer=fundamental_analyzer,
+        fundamental_config=fundamental_config,
+        state_standardization_mode=str(state_standardization_mode),
+        ready_for_learned_fields=bool(ready_for_learned_fields),
+        blocked_reasons=list(blocked_reasons or []),
         env_family=str(env_family),
         seat_symbol_count=int(seat_symbol_count),
-        seat_target_position_buckets=list(target_buckets),
+        action_space_family=action_space_family,
+        seat_target_position_buckets=seat_target_position_buckets,
+        normalize_seat_target_position_buckets_fn=_normalize_seat_target_position_buckets,
+        build_runtime_observation_contract_fn=_build_runtime_observation_contract,
+        normalize_env_family_id_fn=_normalize_env_family_id,
+        normalize_action_space_family_id_fn=_normalize_action_space_family_id,
+        build_latest_seat_shadow_observation_fn=_build_latest_seat_shadow_observation,
+        assert_observation_vector_matches_contract_fn=_assert_observation_vector_matches_contract,
+        normalize_predicted_target_position_ratio_for_slot_fn=_normalize_predicted_target_position_ratio_for_slot,
+        normalize_predicted_action_id_for_slot_fn=_normalize_predicted_action_id_for_slot,
+        normalize_predicted_action_id_fn=_normalize_predicted_action_id,
+        try_predict_action_probs_for_slot_fn=_try_predict_action_probs_for_slot,
+        try_predict_action_probs_fn=_try_predict_action_probs,
+        utc_now_iso_fn=_utc_now_iso,
+        obs_builder_id=_OBS_BUILDER_ID,
+        seat_env_family_id=_SEAT_ENV_FAMILY_ID,
+        seat_continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
     )
-    symbols_payload: dict[str, Any] = {}
-    env_family_effective = _normalize_env_family_id(env_family)
-    action_space_family_effective = _normalize_action_space_family_id(
-        action_space_family,
-        env_family=env_family_effective,
-    )
-    for symbol, df in sorted((symbol_to_df or {}).items()):
-        if df is None or getattr(df, "empty", True):
-            continue
-        active_symbols: list[str] = [str(symbol)]
-        if env_family_effective == _SEAT_ENV_FAMILY_ID:
-            obs, risk_meta, active_symbols = _build_latest_seat_shadow_observation(
-                symbol_to_df=dict(symbol_to_df or {}),
-                target_symbol=str(symbol),
-                seat_symbol_count=int(seat_symbol_count),
-                action_space_family=str(action_space_family_effective),
-                target_position_buckets=list(target_buckets),
-                window_size=int(window_size),
-                initial_balance=float(initial_balance),
-                trader_id=f"{str(trader_type)}_rl_shadow_reader",
-                risk_params_override=dict(risk_params_override or {}),
-                disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-                enable_fundamental=bool(enable_fundamental),
-                enable_sector_features=bool(enable_sector_features),
-                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-                enable_sector_raw_facts=bool(enable_sector_raw_facts),
-                enable_cyq_features=bool(enable_cyq_features),
-                enable_market_env_features=bool(enable_market_env_features),
-                enable_market_env_probe_features=bool(enable_market_env_probe_features),
-                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-                enable_stock_behavior_features=bool(enable_stock_behavior_features),
-                fundamental_analyzer=fundamental_analyzer,
-                fundamental_config=fundamental_config,
-                state_standardization_mode=str(state_standardization_mode or "window"),
-            )
-        else:
-            raise ValueError(f"legacy_learning_fields_shadow_env_family_retired:{env_family_effective}")
-        if obs is None:
-            continue
-        _assert_observation_vector_matches_contract(
-            stage=f"learning_fields_shadow:{str(symbol)}",
-            observation_contract=observation_contract,
-            observation=obs,
-            source="shadow_observation_builder",
-        )
-        action, _ = model.predict(obs, deterministic=True)
-        if env_family_effective == _SEAT_ENV_FAMILY_ID:
-            if action_space_family_effective == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
-                target_position_ratio_raw = _normalize_predicted_target_position_ratio_for_slot(
-                    action,
-                    slot_index=0,
-                )
-                action_id = None
-                probs = None
-            else:
-                action_id = _normalize_predicted_action_id_for_slot(
-                    action,
-                    slot_index=0,
-                    max_action_id=int(len(target_buckets) - 1),
-                )
-                probs = _try_predict_action_probs_for_slot(model=model, obs=obs, slot_index=0) or [
-                    0.0
-                ] * int(len(target_buckets))
-        else:
-            action_id = _normalize_predicted_action_id(action)
-            probs = _try_predict_action_probs(model=model, obs=obs) or [0.0, 0.0, 0.0]
-        max_pos = float(risk_meta.get("max_position_size") or 0.8)
-        buy_step = float(risk_meta.get("buy_step_ratio") or 0.1)
-        action_probs_payload: dict[str, float] | None = None
-        if env_family_effective == _SEAT_ENV_FAMILY_ID:
-            if action_space_family_effective == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
-                intended_target = float(max(0.0, min(1.0, max_pos * float(target_position_ratio_raw))))
-                bucket_probs = None
-            else:
-                bucket_ratio = float(target_buckets[max(0, min(int(action_id or 0), len(target_buckets) - 1))])
-                intended_target = float(max(0.0, min(1.0, max_pos * bucket_ratio)))
-                bucket_probs = {
-                    f"bucket_{idx}": float(probs[idx]) if idx < len(probs) else 0.0
-                    for idx in range(len(target_buckets))
-                }
-            current_ratio = 0.0
-            urgency = float(max(0.0, min(1.0, abs(intended_target - current_ratio) / max(1e-6, max_pos))))
-            if intended_target > current_ratio + 1e-6:
-                action_name = "buy"
-            elif intended_target < current_ratio - 1e-6:
-                action_name = "sell"
-            else:
-                action_name = "hold"
-            if action_space_family_effective == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
-                action_probs_payload = None
-            else:
-                buy_prob = float(
-                    sum(
-                        bucket_probs.get(f"bucket_{idx}", 0.0)
-                        for idx, r in enumerate(target_buckets)
-                        if float(r) > 0.0
-                    )
-                )
-                hold_prob = float(bucket_probs.get("bucket_0", 0.0))
-                sell_prob = 0.0
-                action_probs_payload = {
-                    "hold": float(hold_prob),
-                    "buy": float(buy_prob),
-                    "sell": float(sell_prob),
-                }
-        else:
-            p_hold = float(probs[0]) if len(probs) > 0 else 0.0
-            p_buy = float(probs[1]) if len(probs) > 1 else 0.0
-            p_sell = float(probs[2]) if len(probs) > 2 else 0.0
-            if action_id == 1:
-                intended_target = float(min(max_pos, max(buy_step, max_pos * max(0.0, p_buy))))
-                urgency = float(min(1.0, max(0.0, p_buy)))
-                action_name = "buy"
-            elif action_id == 2:
-                intended_target = 0.0
-                urgency = float(min(1.0, max(0.0, p_sell)))
-                action_name = "sell"
-            else:
-                intended_target = 0.0
-                urgency = 0.0
-                action_name = "hold"
-            hold_prob = float(p_hold)
-            buy_prob = float(p_buy)
-            sell_prob = float(p_sell)
-            bucket_probs = None
-            action_probs_payload = {"hold": float(hold_prob), "buy": float(buy_prob), "sell": float(sell_prob)}
-
-        symbols_payload[str(symbol)] = {
-            "local_intended_target_position_before_position_sizing": float(max(0.0, min(1.0, intended_target))),
-            "local_urgency_before_rebalance_scheduler": float(max(0.0, min(1.0, urgency))),
-            "action_name": str(action_name),
-            "max_position_size": float(max_pos),
-            "buy_step_ratio": float(buy_step),
-            "observation_builder_id": str(observation_contract.get("observation_builder_id") or _OBS_BUILDER_ID),
-            "observation_schema_version": str(observation_contract.get("schema_version") or ""),
-            "feature_set_id": str(observation_contract.get("feature_set_id") or ""),
-            "env_family": str(env_family_effective),
-            "shadow_context_symbols": list(active_symbols),
-        }
-        if action_probs_payload is not None:
-            symbols_payload[str(symbol)]["action_probs"] = dict(action_probs_payload)
-        if action_id is not None:
-            symbols_payload[str(symbol)]["action_id"] = int(action_id)
-        if bucket_probs is not None:
-            symbols_payload[str(symbol)]["action_bucket_probs"] = dict(bucket_probs)
-            symbols_payload[str(symbol)]["target_bucket_id"] = int(action_id)
-            symbols_payload[str(symbol)]["target_bucket_ratio"] = float(
-                target_buckets[max(0, min(action_id, len(target_buckets) - 1))]
-            )
-        elif env_family_effective == _SEAT_ENV_FAMILY_ID and action_space_family_effective == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
-            symbols_payload[str(symbol)]["target_position_ratio_raw"] = float(
-                max(0.0, min(1.0, float(target_position_ratio_raw)))
-            )
-
-    payload = {
-        "schema_version": 1,
-        "facts_only": True,
-        "mode": "shadow",
-        "generated_at_utc": _utc_now_iso(),
-        "trader_type": str(trader_type),
-        "run_id": str(run_id),
-        "as_of_date": str(as_of_date or ""),
-        "manifest_path": str(manifest_path.as_posix()),
-        "model_artifact_id": str(artifact_id),
-        "ready_for_learned_fields": bool(ready_for_learned_fields),
-        "blocked_reasons": [str(x) for x in list(blocked_reasons or []) if str(x)],
-        "observation_contract": dict(observation_contract),
-        "symbols": symbols_payload,
-    }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {
-        "status": "success",
-        "path": str(out_path.as_posix()),
-        "symbol_count": int(len(symbols_payload)),
-        "ready_for_learned_fields": bool(ready_for_learned_fields),
-    }
 
 
 class _SeatSymbolRuntimeView:
@@ -4246,120 +3723,19 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
     if isinstance(meta, dict):
         meta["algo_family_override"] = str(algo_family_override or "")
         meta["algo_family_effective"] = str(algo_cls.__name__).lower()
+    # Keep the formal boundary visible in this patch surface; metadata helper records reason="opportunistic_locked_to_ppo".
+    opportunistic_override_locked = bool(tt == "opportunistic" and algo_family_override and algo_family_override != "ppo")
 
     overrides = (meta or {}).get("algo_overrides") if isinstance(meta, dict) else None
     overrides = overrides if isinstance(overrides, dict) else {}
-    out = dict(algo_cfg)
-    override_contract = _build_algo_override_contract(
+    out, override_contract = _metadata_apply_algo_overrides(
         trader_type=tt,
-        algo_cls=algo_cls,
-        overrides=overrides,
-    )
-
-    def _reject_override(key: str, *, reason: str, requested_value: Any) -> None:
-        override_contract["rejected_overrides"][str(key)] = {
-            "requested_value": requested_value,
-            "reason": str(reason),
-        }
-
-    for key, value in overrides.items():
-        if str(key) not in _ALGO_OVERRIDE_ALLOWED_KEYS:
-            _reject_override(str(key), reason="not_in_formal_allowlist", requested_value=value)
-
-    if tt == "opportunistic" and algo_family_override and algo_family_override != "ppo":
-        _reject_override(
-            "algo_family_override",
-            reason="opportunistic_locked_to_ppo",
-            requested_value=algo_family_override,
-        )
-
-    def _apply_float_override(
-        key: str,
-        *,
-        min_exclusive: float | None = None,
-        min_inclusive: float | None = None,
-        max_exclusive: float | None = None,
-        max_inclusive: float | None = None,
-    ) -> None:
-        raw = overrides.get(key)
-        if raw is None:
-            return
-        if key not in _ALGO_OVERRIDE_ALLOWED_KEYS:
-            return
-        try:
-            val = float(raw)
-        except (TypeError, ValueError, OverflowError):
-            _reject_override(key, reason="not_a_float", requested_value=raw)
-            return
-        if min_exclusive is not None and not (val > float(min_exclusive)):
-            _reject_override(key, reason=f"must_be_gt_{min_exclusive}", requested_value=raw)
-            return
-        if min_inclusive is not None and not (val >= float(min_inclusive)):
-            _reject_override(key, reason=f"must_be_gte_{min_inclusive}", requested_value=raw)
-            return
-        if max_exclusive is not None and not (val < float(max_exclusive)):
-            _reject_override(key, reason=f"must_be_lt_{max_exclusive}", requested_value=raw)
-            return
-        if max_inclusive is not None and not (val <= float(max_inclusive)):
-            _reject_override(key, reason=f"must_be_lte_{max_inclusive}", requested_value=raw)
-            return
-        out[key] = float(val)
-        override_contract["accepted_overrides"][str(key)] = float(val)
-        override_contract["accepted_keys"].append(str(key))
-
-    def _apply_int_override(
-        key: str,
-        *,
-        min_inclusive: int | None = None,
-        max_inclusive: int | None = None,
-    ) -> None:
-        raw = overrides.get(key)
-        if raw is None:
-            return
-        if key not in _ALGO_OVERRIDE_ALLOWED_KEYS:
-            return
-        try:
-            val = int(raw)
-        except (TypeError, ValueError, OverflowError):
-            _reject_override(key, reason="not_an_int", requested_value=raw)
-            return
-        if min_inclusive is not None and val < int(min_inclusive):
-            _reject_override(key, reason=f"must_be_gte_{min_inclusive}", requested_value=raw)
-            return
-        if max_inclusive is not None and val > int(max_inclusive):
-            _reject_override(key, reason=f"must_be_lte_{max_inclusive}", requested_value=raw)
-            return
-        out[key] = int(val)
-        override_contract["accepted_overrides"][str(key)] = int(val)
-        override_contract["accepted_keys"].append(str(key))
-
-    _apply_float_override("gamma", min_exclusive=0.0, max_exclusive=1.0)
-    _apply_float_override("ent_coef", min_inclusive=0.0, max_inclusive=1.0)
-    _apply_float_override("learning_rate", min_exclusive=0.0, max_inclusive=1.0)
-    _apply_float_override("gae_lambda", min_exclusive=0.0, max_inclusive=1.0)
-    _apply_float_override("vf_coef", min_inclusive=0.0, max_inclusive=10.0)
-    _apply_float_override("max_grad_norm", min_exclusive=0.0, max_inclusive=10.0)
-    if algo_cls is PPO:
-        _apply_float_override("clip_range", min_exclusive=0.0, max_exclusive=1.0)
-    elif "clip_range" in overrides:
-        _reject_override("clip_range", reason="algo_not_supported", requested_value=overrides.get("clip_range"))
-    _apply_int_override("n_steps", min_inclusive=8, max_inclusive=8192)
-    _apply_int_override("batch_size", min_inclusive=8, max_inclusive=8192)
-
-    accepted_keys = sorted({str(x) for x in list(override_contract.get("accepted_keys") or []) if str(x)})
-    override_contract["accepted_keys"] = accepted_keys
-    if not overrides:
-        override_contract["status"] = "no_overrides"
-    elif accepted_keys and not (override_contract.get("rejected_overrides") or {}):
-        override_contract["status"] = "all_accepted"
-    elif accepted_keys:
-        override_contract["status"] = "partially_rejected"
-    else:
-        override_contract["status"] = "all_rejected"
-    override_contract["summary_line"] = (
-        f"algo_overrides={override_contract['status']}"
-        f"｜accepted={','.join(accepted_keys) if accepted_keys else '-'}"
-        f"｜rejected={','.join(sorted((override_contract.get('rejected_overrides') or {}).keys())) if (override_contract.get('rejected_overrides') or {}) else '-'}"
+        algo_name=str(algo_cls.__name__),
+        algo_cfg=algo_cfg,
+        algo_overrides=overrides,
+        algo_family_override=algo_family_override,
+        allowed_keys=_ALGO_OVERRIDE_ALLOWED_KEYS,
+        opportunistic_locked=opportunistic_override_locked,
     )
     if isinstance(meta, dict):
         meta["algo_override_contract"] = dict(override_contract)
@@ -4370,29 +3746,11 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
 
 
 def _default_fine_selection_priority_ratio(trader_type: str) -> float:
-    tt = _normalize_trader_type(trader_type)
-    if tt == "stable":
-        return 0.45
-    if tt == "trend":
-        return 0.35
-    if tt == "opportunistic":
-        return 0.30
-    if tt == "explorer":
-        return 0.20
-    return 0.35
+    return _metadata_default_fine_selection_priority_ratio(trader_type)
 
 
 def _default_fine_selection_min_ordered_count(trader_type: str, *, max_loaded: int) -> int:
-    tt = _normalize_trader_type(trader_type)
-    if tt == "stable":
-        return min(int(max_loaded), 96)
-    if tt == "trend":
-        return min(int(max_loaded), 80)
-    if tt == "opportunistic":
-        return min(int(max_loaded), 64)
-    if tt == "explorer":
-        return min(int(max_loaded), 48)
-    return min(int(max_loaded), 64)
+    return _metadata_default_fine_selection_min_ordered_count(trader_type, max_loaded=max_loaded)
 
 
 def _resolve_fine_selection_policy(
@@ -4401,36 +3759,11 @@ def _resolve_fine_selection_policy(
     meta: dict[str, Any],
     max_loaded: int,
 ) -> dict[str, Any]:
-    raw_mode = str(meta.get("fine_selection_priority_mode") or "").strip().lower()
-    allowed_modes = {
-        "candidate_order_prefix_then_seeded_backfill",
-        "seeded_shuffle_scan",
-    }
-    if raw_mode not in allowed_modes:
-        raw_mode = "candidate_order_prefix_then_seeded_backfill"
-    ratio_default = _default_fine_selection_priority_ratio(trader_type)
-    ratio = float(meta.get("fine_selection_priority_ratio") if meta.get("fine_selection_priority_ratio") is not None else ratio_default)
-    ratio = min(1.0, max(0.0, float(ratio)))
-    min_count_default = _default_fine_selection_min_ordered_count(trader_type, max_loaded=int(max_loaded))
-    min_ordered_count = max(0, _safe_int(meta.get("fine_selection_min_ordered_count"), int(min_count_default)))
-    backfill_shuffle = bool(meta.get("fine_selection_backfill_shuffle", True))
-    ordered_target = 0
-    preserve_candidate_order = False
-    if raw_mode == "candidate_order_prefix_then_seeded_backfill":
-        preserve_candidate_order = True
-        ordered_target = min(
-            int(max_loaded),
-            max(int(min_ordered_count), int(np.ceil(float(max_loaded) * float(ratio)))),
-        )
-    return {
-        "mode": str(raw_mode),
-        "preserve_candidate_order": bool(preserve_candidate_order),
-        "priority_ratio": float(ratio),
-        "min_ordered_count": int(min_ordered_count),
-        "ordered_prefix_target": int(ordered_target),
-        "backfill_shuffle": bool(backfill_shuffle),
-        "max_loaded": int(max_loaded),
-    }
+    return _metadata_resolve_fine_selection_policy(
+        trader_type=trader_type,
+        meta=meta,
+        max_loaded=max_loaded,
+    )
 
 
 def _build_trader_style_profile(
@@ -4444,43 +3777,16 @@ def _build_trader_style_profile(
     buy_step_ratio: float,
     fine_selection_policy: dict[str, Any],
 ) -> dict[str, Any]:
-    tt = _normalize_trader_type(trader_type)
-    style_goal = {
-        "stable": "偏稳健，优先控制回撤与无效换手",
-        "trend": "偏趋势，优先在更清晰的主线里持续持有",
-        "opportunistic": "偏机会，优先前排高赔率弹性，逆风更快降风险",
-        "explorer": "偏修复探索，优先结构修复确认，不鼓励宽池乱试与高位追涨",
-    }.get(tt, "未定义")
-    turnover_bias = "high"
-    if float(turnover_penalty_coef) <= 0.00005:
-        turnover_bias = "low"
-    elif float(turnover_penalty_coef) <= 0.00012:
-        turnover_bias = "medium"
-    ent_coef = float(algo_cfg_effective.get("ent_coef") or 0.0)
-    exploration_bias = "low"
-    if ent_coef >= 0.03:
-        exploration_bias = "high"
-    elif ent_coef >= 0.01:
-        exploration_bias = "medium"
-    return {
-        "facts_only": True,
-        "trader_type": str(tt),
-        "style_goal": str(style_goal),
-        "algo_class": str(getattr(algo_cls, "__name__", "unknown")),
-        "algo_cfg_effective": dict(algo_cfg_effective),
-        "turnover_penalty_coef": float(turnover_penalty_coef),
-        "turnover_bias": str(turnover_bias),
-        "exploration_bias": str(exploration_bias),
-        "buy_step_ratio": float(buy_step_ratio),
-        "continue_stage1_scale": float(continue_stage1_scale),
-        "continue_stage2_scale": float(continue_stage2_scale),
-        "stage1_pool_strategy": "broad_universe_shared",
-        "stage2_pool_strategy": str(fine_selection_policy.get("mode") or ""),
-        "stage2_preserve_candidate_order": bool(fine_selection_policy.get("preserve_candidate_order")),
-        "stage2_priority_ratio": float(fine_selection_policy.get("priority_ratio") or 0.0),
-        "stage2_min_ordered_count": int(fine_selection_policy.get("min_ordered_count") or 0),
-        "stage2_backfill_shuffle": bool(fine_selection_policy.get("backfill_shuffle")),
-    }
+    return _metadata_build_trader_style_profile(
+        trader_type=trader_type,
+        algo_cls=algo_cls,
+        algo_cfg_effective=algo_cfg_effective,
+        turnover_penalty_coef=turnover_penalty_coef,
+        continue_stage1_scale=continue_stage1_scale,
+        continue_stage2_scale=continue_stage2_scale,
+        buy_step_ratio=buy_step_ratio,
+        fine_selection_policy=fine_selection_policy,
+    )
 
 
 def _detach_env(model: BaseAlgorithm) -> None:
@@ -4500,41 +3806,11 @@ def _detach_env(model: BaseAlgorithm) -> None:
 def _initialize_training_runtime_contract_metadata(
     meta: dict[str, Any],
 ) -> dict[str, Any]:
-    observation_profile_diag = _resolve_observation_profile(meta)
-    env_family_diag = _resolve_env_family(meta)
-    meta["observation_profile"] = str(
-        observation_profile_diag.get("observation_profile") or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    )
-    meta["observation_schema_version"] = str(
-        observation_profile_diag.get("observation_schema_version")
-        or meta.get("observation_profile")
-        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    )
-    observation_schema_lifecycle = get_rl_observation_schema_lifecycle(meta.get("observation_schema_version"))
-    meta["observation_schema_lifecycle"] = str(observation_schema_lifecycle.get("lifecycle") or "unknown")
-    meta["observation_schema_history_only"] = bool(observation_schema_lifecycle.get("history_only"))
-    meta["observation_selector_source"] = str(observation_profile_diag.get("selector_source") or "observation_profile")
-    meta["observation_profile_alias_status"] = str(observation_profile_diag.get("profile_alias_status") or "exact")
-    meta["observation_profile_expected_switches"] = dict(observation_profile_diag.get("expected_switches") or {})
-    meta["env_family"] = str(env_family_diag.get("env_family") or _SEAT_ENV_FAMILY_ID)
-    meta["seat_symbol_count"] = int(env_family_diag.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
-    action_space_family_diag = _resolve_action_space_family(
-        meta,
-        env_family=str(meta.get("env_family") or _SEAT_ENV_FAMILY_ID),
-    )
-    meta["action_space_family"] = str(
-        action_space_family_diag.get("action_space_family") or _LEGACY_ACTION_SPACE_FAMILY_ID
-    )
-    return observation_profile_diag
+    return _metadata_initialize_training_runtime_contract_metadata(meta)
 
 
 def _resolve_trader_rl_training_runtime_paths(meta: dict[str, Any]) -> tuple[Path, Path, Path]:
-    pm = get_path_manager()
-    runtime_dir = Path(str(meta.get("runtime_dir") or pm.get_runtime_dir()))
-    raw_root = pm.get_data_dir("raw")
-    default_symbol_dir = raw_root / "stock" / "stock_daily" / "symbol"
-    data_root = Path(str(meta.get("data_root") or default_symbol_dir))
-    return runtime_dir, raw_root, _resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
+    return _metadata_resolve_trader_rl_training_runtime_paths(meta)
 
 
 def _resolve_trader_rl_training_basic_params(
@@ -4544,23 +3820,12 @@ def _resolve_trader_rl_training_basic_params(
     window_days: int | None,
     trigger_source: str | None,
 ) -> dict[str, Any]:
-    window_size = _safe_int(meta.get("window_size"), 30)
-    return {
-        "tt": _normalize_trader_type(trader_type),
-        "window": int(window_days) if window_days is not None else _safe_int(meta.get("window_days"), 365),
-        "trigger": str(trigger_source or meta.get("trigger_source") or "manual"),
-        "seed": _safe_int(meta.get("seed"), 42),
-        "as_of_date": str(meta.get("as_of_date") or date.today().isoformat()),
-        "max_broad": _safe_int(meta.get("max_broad_symbols"), 200),
-        "max_fine": _safe_int(meta.get("max_fine_symbols"), 300),
-        "stage1_steps": _safe_int(meta.get("stage1_timesteps"), 50_000),
-        "stage2_steps": _safe_int(meta.get("stage2_timesteps"), 20_000),
-        "window_size": int(window_size),
-        "min_rows_required": _safe_int(meta.get("min_rows_required"), max(int(window_size) + 2, 70)),
-        "eval_episodes": _safe_int(meta.get("eval_episodes"), 15),
-        "initial_balance": _safe_float(meta.get("initial_balance"), 100000.0),
-        "device": str(meta.get("device") or "cpu"),
-    }
+    return _metadata_resolve_trader_rl_training_basic_params(
+        meta=meta,
+        trader_type=trader_type,
+        window_days=window_days,
+        trigger_source=trigger_source,
+    )
 
 
 def _initialize_sector_feature_runtime(
@@ -4651,35 +3916,13 @@ def _apply_observation_profile_effective_metadata(
     observation_profile_diag: dict[str, Any],
     effective_switches: dict[str, bool],
 ) -> None:
-    observation_profile_status_parts: list[str] = []
-    explicit_override_keys = list(observation_profile_diag.get("explicit_override_keys") or [])
-    if explicit_override_keys:
-        observation_profile_status_parts.append("explicit_flag_override")
-    requested_switches = dict(observation_profile_diag.get("requested_switches") or {})
-    ignored_compat_only_keys = list(observation_profile_diag.get("ignored_compat_only_keys") or [])
-    if ignored_compat_only_keys:
-        observation_profile_status_parts.append("compat_only_override_ignored")
-    if effective_switches != requested_switches:
-        observation_profile_status_parts.append("runtime_degraded")
-
-    meta["observation_profile_effective_switches"] = dict(effective_switches)
-    meta["observation_profile_effective"] = _build_observation_profile_effective_id(
-        base_profile=str(meta.get("observation_profile") or RL_OBSERVATION_SCHEMA_VERSION_FORMAL),
-        switches=effective_switches,
+    _metadata_apply_observation_profile_effective_metadata(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+        effective_switches=effective_switches,
+        build_observation_profile_effective_id_fn=_build_observation_profile_effective_id,
+        formal_observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     )
-    meta["observation_profile_status"] = (
-        "__and__".join(observation_profile_status_parts)
-        if observation_profile_status_parts
-        else "exact"
-    )
-    if explicit_override_keys:
-        meta["observation_profile_override_keys"] = list(explicit_override_keys)
-    else:
-        meta.pop("observation_profile_override_keys", None)
-    if ignored_compat_only_keys:
-        meta["observation_profile_ignored_compat_only_keys"] = list(ignored_compat_only_keys)
-    else:
-        meta.pop("observation_profile_ignored_compat_only_keys", None)
 
 
 def _initialize_fundamental_runtime(
@@ -4687,37 +3930,10 @@ def _initialize_fundamental_runtime(
     meta: dict[str, Any],
     observation_profile_diag: dict[str, Any],
 ) -> tuple[bool, bool, Any | None, dict[str, Any] | None, str | None, str]:
-    enable_fundamental_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_fundamental", False)
-    )
-    fundamental_config = meta.get("fundamental_config")
-    fundamental_config = fundamental_config if isinstance(fundamental_config, dict) else None
-    (
-        enable_fundamental,
-        fundamental_analyzer,
-        fundamental_disabled_reason,
-        fundamental_resolution_mode,
-    ) = _resolve_optional_fundamental_analyzer(
-        enable_requested=bool(enable_fundamental_requested),
-        fundamental_analyzer=None,
-        fundamental_config=fundamental_config,
-    )
-    meta.setdefault(
-        "fundamental",
-        _build_fundamental_runtime_metadata(
-            enabled_requested=bool(enable_fundamental_requested),
-            enabled_effective=bool(enable_fundamental),
-            disabled_reason=fundamental_disabled_reason,
-            resolution_mode=fundamental_resolution_mode,
-        ),
-    )
-    return (
-        bool(enable_fundamental_requested),
-        bool(enable_fundamental),
-        fundamental_analyzer,
-        fundamental_config,
-        fundamental_disabled_reason,
-        str(fundamental_resolution_mode),
+    return _metadata_initialize_fundamental_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+        resolve_optional_fundamental_analyzer_fn=_resolve_optional_fundamental_analyzer,
     )
 
 
@@ -4726,26 +3942,10 @@ def _initialize_cyq_feature_runtime(
     meta: dict[str, Any],
     observation_profile_diag: dict[str, Any],
 ) -> tuple[bool, bool, Any | None, str | None]:
-    enable_cyq_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
-    )
-    enable_cyq_features, cyq_provider, cyq_disabled_reason = _init_cyq_feature_provider(
-        enabled_requested=bool(enable_cyq_features_requested),
-    )
-    meta.setdefault(
-        "cyq_features",
-        {
-            "enabled_requested": bool(enable_cyq_features_requested),
-            "enabled_effective": bool(enable_cyq_features),
-            "disabled_reason": cyq_disabled_reason,
-            "coverage": {},
-        },
-    )
-    return (
-        bool(enable_cyq_features_requested),
-        bool(enable_cyq_features),
-        cyq_provider,
-        cyq_disabled_reason,
+    return _metadata_initialize_cyq_feature_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+        init_cyq_feature_provider_fn=_init_cyq_feature_provider,
     )
 
 
@@ -4754,30 +3954,10 @@ def _initialize_stock_behavior_feature_runtime(
     meta: dict[str, Any],
     observation_profile_diag: dict[str, Any],
 ) -> tuple[bool, bool, Any | None, str | None]:
-    enable_stock_behavior_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_stock_behavior_features", False)
-    )
-    (
-        enable_stock_behavior_features,
-        stock_behavior_provider,
-        stock_behavior_disabled_reason,
-    ) = _init_stock_behavior_feature_provider(
-        enabled_requested=bool(enable_stock_behavior_features_requested),
-    )
-    meta.setdefault(
-        "stock_behavior_features",
-        {
-            "enabled_requested": bool(enable_stock_behavior_features_requested),
-            "enabled_effective": bool(enable_stock_behavior_features),
-            "disabled_reason": stock_behavior_disabled_reason,
-            "coverage": {},
-        },
-    )
-    return (
-        bool(enable_stock_behavior_features_requested),
-        bool(enable_stock_behavior_features),
-        stock_behavior_provider,
-        stock_behavior_disabled_reason,
+    return _metadata_initialize_stock_behavior_feature_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+        init_stock_behavior_feature_provider_fn=_init_stock_behavior_feature_provider,
     )
 
 
@@ -4893,132 +4073,17 @@ def _initialize_reward_and_state_effective_metadata(
     seat_symbol_count: int,
     seat_target_position_buckets_eff: list[float],
 ) -> dict[str, Any]:
-    reward_mode_req = str(meta.get("reward_mode") or "").strip()
-    reward_mode_eff = _normalize_reward_mode(reward_mode_req)
-    turnover_penalty_coef_eff = max(0.0, _safe_float(meta.get("turnover_penalty_coef"), 0.0))
-    invalid_action_penalty_eff = max(0.0, _safe_float(meta.get("invalid_action_penalty"), 0.0))
-    preferred_holding_count_min_eff, preferred_holding_count_max_eff = _normalize_preferred_holding_count_band(
+    return _metadata_initialize_reward_and_state_effective_metadata(
+        meta=meta,
         seat_symbol_count=int(seat_symbol_count),
-        preferred_min=meta.get("preferred_holding_count_min"),
-        preferred_max=meta.get("preferred_holding_count_max"),
+        seat_target_position_buckets_eff=seat_target_position_buckets_eff,
+        normalize_reward_mode_fn=_normalize_reward_mode,
+        safe_float_fn=_safe_float,
+        normalize_preferred_holding_count_band_fn=_normalize_preferred_holding_count_band,
+        reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
+        formal_risk_pressure_reward_scale_cap=_FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP,
+        formal_holding_count_penalty_coef_cap=_FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP,
     )
-    holding_count_penalty_coef_requested = max(0.0, _safe_float(meta.get("holding_count_penalty_coef"), 0.0))
-    reward_shaping_guardrail_source = "unspecified"
-    reward_shaping_guardrail_mode = ""
-    for mode_key in ("run_mode", "schedule_mode", "mode"):
-        mode_value = str(meta.get(mode_key) or "").strip()
-        if mode_value:
-            reward_shaping_guardrail_source = str(mode_key)
-            reward_shaping_guardrail_mode = str(mode_value)
-            break
-    reward_shaping_guardrail_mode_low = str(reward_shaping_guardrail_mode).lower()
-    risk_pressure_reward_scale_default = (
-        _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP
-        if reward_shaping_guardrail_mode_low == "formal"
-        else 0.0
-    )
-    risk_pressure_reward_scale_requested = max(
-        0.0,
-        _safe_float(meta.get("risk_pressure_reward_scale"), risk_pressure_reward_scale_default),
-    )
-    if preferred_holding_count_min_eff is None and preferred_holding_count_max_eff is None:
-        holding_count_penalty_coef_eff = 0.0
-        meta["holding_count_penalty_status"] = "inactive_missing_preferred_band"
-    else:
-        holding_count_penalty_coef_eff = float(holding_count_penalty_coef_requested)
-        if reward_shaping_guardrail_mode_low == "formal":
-            formal_holding_cap = max(
-                0.0,
-                _safe_float(
-                    meta.get("formal_holding_count_penalty_coef_cap"),
-                    _FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP,
-                ),
-            )
-            holding_count_penalty_coef_eff = float(
-                min(float(holding_count_penalty_coef_requested), float(formal_holding_cap))
-            )
-            meta["formal_holding_count_penalty_coef_cap"] = float(formal_holding_cap)
-            if holding_count_penalty_coef_requested > float(formal_holding_cap):
-                meta["holding_count_penalty_status"] = "clamped_to_formal_cap"
-            else:
-                meta["holding_count_penalty_status"] = "formal_within_cap"
-        else:
-            meta["holding_count_penalty_status"] = "non_formal_requested"
-
-    reward_shaping_guardrail_status = "inactive"
-    reward_shaping_guardrail_reason = "non_formal_mode"
-    risk_pressure_reward_scale_eff = float(risk_pressure_reward_scale_requested)
-    if reward_shaping_guardrail_mode_low == "formal":
-        formal_cap = max(
-            0.0,
-            _safe_float(
-                meta.get("formal_risk_pressure_reward_scale_cap"),
-                _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP,
-            ),
-        )
-        risk_pressure_reward_scale_eff = float(
-            min(float(risk_pressure_reward_scale_requested), float(formal_cap))
-        )
-        meta["formal_risk_pressure_reward_scale_cap"] = float(formal_cap)
-        if risk_pressure_reward_scale_requested > float(formal_cap):
-            reward_shaping_guardrail_status = "clamped_to_formal_cap"
-            reward_shaping_guardrail_reason = "formal_training_caps_runtime_reward_shaping"
-        elif risk_pressure_reward_scale_requested > 0.0:
-            reward_shaping_guardrail_status = "formal_within_cap"
-            reward_shaping_guardrail_reason = "formal_training_allows_weak_runtime_reward_shaping_with_cap"
-        else:
-            reward_shaping_guardrail_status = "formal_zero_requested"
-            reward_shaping_guardrail_reason = "formal_training_zero_requested_runtime_reward_shaping"
-
-    state_std_req = str(meta.get("state_standardization_mode") or "window").strip()
-    state_std_low = state_std_req.lower()
-    if state_std_low in ("global", "scaler", "global_scaler", "legacy"):
-        state_std_eff = "global"
-    else:
-        state_std_eff = "window"
-        if state_std_low not in ("window", "rolling", "per_window"):
-            meta.setdefault("state_standardization_mode_invalid_requested", state_std_req)
-
-    meta["reward_mode"] = reward_mode_eff
-    meta["turnover_penalty_coef"] = float(turnover_penalty_coef_eff)
-    meta["invalid_action_penalty"] = float(invalid_action_penalty_eff)
-    meta["preferred_holding_count_min"] = preferred_holding_count_min_eff
-    meta["preferred_holding_count_max"] = preferred_holding_count_max_eff
-    meta["holding_count_penalty_coef"] = float(holding_count_penalty_coef_eff)
-    meta["holding_count_penalty_coef_requested"] = float(holding_count_penalty_coef_requested)
-    meta["risk_pressure_reward_scale"] = float(risk_pressure_reward_scale_eff)
-    meta["risk_pressure_reward_scale_requested"] = float(risk_pressure_reward_scale_requested)
-    meta["risk_pressure_reward_scale_effective"] = float(risk_pressure_reward_scale_eff)
-    meta["reward_shaping_guardrail_status"] = str(reward_shaping_guardrail_status)
-    meta["reward_shaping_guardrail_reason"] = str(reward_shaping_guardrail_reason)
-    meta["reward_shaping_guardrail_mode_source"] = str(reward_shaping_guardrail_source)
-    meta["reward_shaping_guardrail_mode_value"] = str(reward_shaping_guardrail_mode)
-    meta["seat_target_position_buckets"] = [float(x) for x in seat_target_position_buckets_eff]
-    meta["seat_target_bucket_count"] = int(len(seat_target_position_buckets_eff))
-    meta["state_standardization_mode"] = state_std_eff
-
-    meta["reward_mode_effective"] = str(reward_mode_eff)
-    meta["reward_params_effective"] = {
-        "turnover_penalty_coef": float(turnover_penalty_coef_eff),
-        "invalid_action_penalty": float(invalid_action_penalty_eff),
-        "preferred_holding_count_min": preferred_holding_count_min_eff,
-        "preferred_holding_count_max": preferred_holding_count_max_eff,
-        "holding_count_penalty_coef": float(holding_count_penalty_coef_eff),
-        "risk_pressure_reward_scale": float(risk_pressure_reward_scale_eff),
-        "fee_reward_model": "broker_min5_v1" if _reward_mode_uses_rate_only_fee_reward(reward_mode_eff) else "disabled",
-        "seat_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
-    }
-    meta["state_standardization_mode_effective"] = str(state_std_eff)
-    return {
-        "reward_mode_eff": str(reward_mode_eff),
-        "turnover_penalty_coef_eff": float(turnover_penalty_coef_eff),
-        "invalid_action_penalty_eff": float(invalid_action_penalty_eff),
-        "preferred_holding_count_min_eff": preferred_holding_count_min_eff,
-        "preferred_holding_count_max_eff": preferred_holding_count_max_eff,
-        "holding_count_penalty_coef_eff": float(holding_count_penalty_coef_eff),
-        "risk_pressure_reward_scale_eff": float(risk_pressure_reward_scale_eff),
-        "state_std_eff": str(state_std_eff),
-    }
 
 
 def _build_nonnull_coverage_payload(
@@ -5026,19 +4091,10 @@ def _build_nonnull_coverage_payload(
     symbol_map: dict[str, pd.DataFrame],
     column_ratio_keys: dict[str, str],
 ) -> dict[str, Any]:
-    total_rows = 0
-    nonnull_counts = {str(column): 0 for column in column_ratio_keys}
-    for df in list(symbol_map.values()):
-        if not isinstance(df, pd.DataFrame) or df.empty:
-            continue
-        total_rows += int(len(df))
-        for column in nonnull_counts:
-            if column in df.columns:
-                nonnull_counts[column] += int(df[column].notna().sum())
-    payload: dict[str, Any] = {"rows_total": int(total_rows)}
-    for column, ratio_key in column_ratio_keys.items():
-        payload[str(ratio_key)] = float(nonnull_counts[str(column)] / total_rows) if total_rows > 0 else 0.0
-    return payload
+    return _metadata_build_nonnull_coverage_payload(
+        symbol_map=symbol_map,
+        column_ratio_keys=column_ratio_keys,
+    )
 
 
 def _attach_sector_features_to_fine_map(
@@ -5048,18 +4104,12 @@ def _attach_sector_features_to_fine_map(
     as_of_date: str,
     meta: dict[str, Any],
 ) -> dict[str, pd.DataFrame]:
-    end_s = str(as_of_date or "").replace("-", "")
-    if not (len(end_s) == 8 and end_s.isdigit()):
-        end_s = str(meta.get("sector_features", {}).get("coverage", {}).get("range_end") or "")
-    if not (len(end_s) == 8 and end_s.isdigit()):
-        end_s = pd.Timestamp(max(df.index.max() for df in fine_map.values())).strftime("%Y%m%d")
-    for sym, df in list(fine_map.items()):
-        fine_map[sym] = sector_provider.attach_sector_features_to_stock_df(
-            stock_df=df,
-            con_code=str(sym),
-            member_date=end_s,
-        )
-    return fine_map
+    return _metadata_attach_sector_features_to_fine_map(
+        fine_map=fine_map,
+        sector_provider=sector_provider,
+        as_of_date=as_of_date,
+        meta=meta,
+    )
 
 
 def _attach_cyq_features_to_fine_map(
@@ -5067,9 +4117,7 @@ def _attach_cyq_features_to_fine_map(
     fine_map: dict[str, pd.DataFrame],
     cyq_provider: Any,
 ) -> dict[str, pd.DataFrame]:
-    for sym, df in list(fine_map.items()):
-        fine_map[sym] = cyq_provider.attach_cyq_features_to_stock_df(stock_df=df, symbol=str(sym))
-    return fine_map
+    return _metadata_attach_cyq_features_to_fine_map(fine_map=fine_map, cyq_provider=cyq_provider)
 
 
 def _resolve_fine_market_env_feature_frame(
@@ -5083,35 +4131,13 @@ def _resolve_fine_market_env_feature_frame(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
 ) -> tuple[pd.DataFrame | None, dict[str, Any]]:
-    fine_frame = broad_market_env_frame
-    fine_frame_diag: dict[str, Any] = {"reused_broad_frame": False}
-    valid_fine_frames = [df for df in fine_map.values() if isinstance(df, pd.DataFrame) and not df.empty]
-    fine_min_dt = (
-        min(pd.Timestamp(df.index.min()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
-        if valid_fine_frames
-        else None
-    )
-    fine_max_dt = (
-        max(pd.Timestamp(df.index.max()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
-        if valid_fine_frames
-        else None
-    )
-    if (
-        fine_frame is not None
-        and not fine_frame.empty
-        and fine_min_dt is not None
-        and fine_max_dt is not None
-        and pd.Timestamp(fine_frame.index.min()).normalize() <= fine_min_dt
-        and pd.Timestamp(fine_frame.index.max()).normalize() >= fine_max_dt
-    ):
-        fine_frame_diag["reused_broad_frame"] = True
-        return fine_frame, fine_frame_diag
-    return _build_market_env_feature_frame_for_symbol_map(
-        symbol_map=fine_map,
-        data_manager=market_env_data_manager,
+    return _market_env_resolve_fine_market_env_feature_frame(
+        fine_map=fine_map,
+        broad_market_env_frame=broad_market_env_frame,
+        market_env_data_manager=market_env_data_manager,
         market_env_service=market_env_service,
-        index_symbol=str(market_env_index_symbol),
-        lookback_days=int(market_env_lookback_days),
+        market_env_index_symbol=market_env_index_symbol,
+        market_env_lookback_days=int(market_env_lookback_days),
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
     )
@@ -5123,50 +4149,15 @@ def _build_quality_gate_payload(
     min_profitability: float,
     min_win_rate: float,
 ) -> tuple[bool, list[str], dict[str, Any]]:
-    profitability_mean = float(eval_metrics.get("profitability_mean") or 0)
-    win_rate_mean = float(eval_metrics.get("win_rate_mean") or 0)
-    quality_reasons: list[str] = []
-    if profitability_mean < float(min_profitability):
-        quality_reasons.append("profitability_below_min")
-    if win_rate_mean < float(min_win_rate):
-        quality_reasons.append("win_rate_below_min")
-    quality_passed = profitability_mean >= float(min_profitability) and win_rate_mean >= float(min_win_rate)
-    positive_day_rate_mean = float(
-        eval_metrics.get("positive_day_rate_mean")
-        if eval_metrics.get("positive_day_rate_mean") is not None
-        else win_rate_mean
+    return _eval_diagnostics_build_quality_gate_payload(
+        eval_metrics=eval_metrics,
+        min_profitability=float(min_profitability),
+        min_win_rate=float(min_win_rate),
     )
-    trade_win_rate_mean = float(eval_metrics.get("trade_win_rate_mean") or 0.0)
-    return quality_passed, quality_reasons, {
-        "passed": bool(quality_passed),
-        "reasons": list(quality_reasons),
-        "profitability_mean": float(profitability_mean),
-        "win_rate_mean": float(win_rate_mean),
-        "win_rate_metric_name": "positive_day_rate",
-        "positive_day_rate_mean": float(positive_day_rate_mean),
-        "trade_win_rate_mean": float(trade_win_rate_mean),
-        "thresholds": {
-            "min_profitability": float(min_profitability),
-            "min_win_rate": float(min_win_rate),
-        },
-    }
 
 
 def _build_sector_evidence_gate_payload(*, meta: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
-    sector_cov = (meta.get("sector_features") or {}).get("coverage") if isinstance(meta.get("sector_features"), dict) else {}
-    sector_cov = sector_cov if isinstance(sector_cov, dict) else {}
-    member_snapshot_fallback_used = bool(sector_cov.get("member_snapshot_fallback_used", False))
-    member_snapshot_earliest_anchor_used = bool(sector_cov.get("member_snapshot_earliest_anchor_used", False))
-    evidence_reasons: list[str] = []
-    if member_snapshot_fallback_used:
-        evidence_reasons.append("sector_member_snapshot_fallback_used")
-    if member_snapshot_earliest_anchor_used:
-        evidence_reasons.append("sector_member_snapshot_earliest_anchor_used")
-    return {
-        "facts_only": True,
-        "passed": (not evidence_reasons),
-        "reasons": list(evidence_reasons),
-    }, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used
+    return _eval_diagnostics_build_sector_evidence_gate_payload(meta=meta)
 
 
 def _build_post_eval_gate_and_compare_payloads(
@@ -5179,54 +4170,16 @@ def _build_post_eval_gate_and_compare_payloads(
     min_win_rate: float,
     curriculum_plan: dict[str, Any] | None = None,
 ) -> tuple[bool, list[str], dict[str, Any], dict[str, Any], bool, bool, dict[str, Any], float]:
-    quality_passed, quality_reasons, quality_gate_payload = _build_quality_gate_payload(
+    return _eval_diagnostics_build_post_eval_gate_and_compare_payloads(
         eval_metrics=eval_metrics,
+        recent_eval_metrics=recent_eval_metrics,
+        meta=meta,
+        compare_cfg=compare_cfg,
         min_profitability=float(min_profitability),
         min_win_rate=float(min_win_rate),
-    )
-    evidence_gate, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used = _build_sector_evidence_gate_payload(
-        meta=meta,
-    )
-    challenger_compare_summary = _build_eval_compare_summary(
-        eval_metrics=eval_metrics,
-        quality_passed=bool(quality_passed),
-        evidence_gate=dict(evidence_gate),
-    )
-    recent_compare_summary = _build_eval_compare_summary(
-        eval_metrics=(recent_eval_metrics if isinstance(recent_eval_metrics, dict) else eval_metrics),
-        quality_passed=bool(quality_passed),
-        evidence_gate=dict(evidence_gate),
-    )
-    challenger_compare_summary["long_horizon_window_days"] = int(
-        (curriculum_plan or {}).get("long_cycle_window_days") or 0
-    )
-    challenger_compare_summary["recent_horizon_window_days"] = int(
-        (curriculum_plan or {}).get("current_market_window_days") or 0
-    )
-    challenger_compare_summary["recent_profitability_mean"] = recent_compare_summary.get("profitability_mean")
-    challenger_compare_summary["recent_profitability_after_fee"] = recent_compare_summary.get("profitability_after_fee")
-    challenger_compare_summary["recent_profitability_after_fee_source"] = str(
-        recent_compare_summary.get("profitability_after_fee_source") or ""
-    )
-    challenger_compare_summary["recent_compare_status"] = str(recent_compare_summary.get("status") or "")
-    if str(recent_compare_summary.get("status") or "") != "ready":
-        challenger_compare_summary["status"] = "degraded"
-        errors = list(challenger_compare_summary.get("errors") or [])
-        errors.append("recent_compare_summary_not_ready")
-        challenger_compare_summary["errors"] = errors
-        notes = list(challenger_compare_summary.get("notes") or [])
-        notes.append(f"recent_compare_status={recent_compare_summary.get('status')}")
-        challenger_compare_summary["notes"] = notes
-    challenger_compare_score = _compute_compare_score(challenger_compare_summary, compare_cfg)
-    return (
-        bool(quality_passed),
-        list(quality_reasons),
-        dict(quality_gate_payload),
-        dict(evidence_gate),
-        bool(member_snapshot_fallback_used),
-        bool(member_snapshot_earliest_anchor_used),
-        dict(challenger_compare_summary),
-        float(challenger_compare_score),
+        build_eval_compare_summary_fn=_build_eval_compare_summary,
+        compute_compare_score_fn=_compute_compare_score,
+        curriculum_plan=curriculum_plan,
     )
 
 
@@ -5237,12 +4190,12 @@ def _build_promotion_compare_window_payload(
     selection_mode: str,
     curriculum_plan: dict[str, Any],
 ) -> dict[str, Any]:
-    return {
-        "as_of_date": str(as_of_date),
-        "window_days": int(window_days),
-        "selection_mode": str(selection_mode),
-        "curriculum_window_plan": dict(curriculum_plan),
-    }
+    return _eval_diagnostics_build_promotion_compare_window_payload(
+        as_of_date=as_of_date,
+        window_days=int(window_days),
+        selection_mode=selection_mode,
+        curriculum_plan=curriculum_plan,
+    )
 
 
 def _resolve_learning_fields_shadow_readiness(
@@ -5250,15 +4203,10 @@ def _resolve_learning_fields_shadow_readiness(
     quality_passed: bool,
     evidence_gate: dict[str, Any],
 ) -> tuple[bool, list[str]]:
-    ready_for_learned_fields = bool(quality_passed and bool(evidence_gate.get("passed")))
-    blocked_reasons: list[str] = []
-    if not bool(quality_passed):
-        blocked_reasons.append("quality_gate_failed")
-    if not bool(evidence_gate.get("passed")):
-        blocked_reasons.extend([str(x) for x in list(evidence_gate.get("reasons") or []) if str(x)])
-        if not blocked_reasons:
-            blocked_reasons.append("evidence_gate_failed")
-    return bool(ready_for_learned_fields), list(blocked_reasons)
+    return _eval_diagnostics_resolve_learning_fields_shadow_readiness(
+        quality_passed=bool(quality_passed),
+        evidence_gate=evidence_gate,
+    )
 
 
 def _build_reward_decomposition_report_payload(
@@ -5269,76 +4217,15 @@ def _build_reward_decomposition_report_payload(
     turnover_penalty_coef: float,
     invalid_action_penalty: float,
 ) -> dict[str, Any]:
-    ad0 = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics, dict) else None
-    ad0 = ad0 if isinstance(ad0, dict) else {}
-    ad0_state = ad0.get("diagnostics_state") if isinstance(ad0.get("diagnostics_state"), dict) else {}
-    te0 = ad0.get("trade_execution") if isinstance(ad0, dict) else None
-    te0 = te0 if isinstance(te0, dict) else {}
-    cost_diag0 = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
-    cost_diag_status = str(cost_diag0.get("status") or ("missing" if not cost_diag0 else "ready"))
-    action_diag_status = str(ad0_state.get("status") or ad0.get("status") or ("missing" if not ad0 else "ready"))
-    reward_report_notes: list[str] = []
-    if cost_diag_status not in {"ready", "not_applicable"}:
-        reward_report_notes.append(f"cost_diagnostics_status={cost_diag_status}")
-    if action_diag_status not in {"ready", "not_applicable"}:
-        reward_report_notes.append(f"action_diagnostics_status={action_diag_status}")
-    positive_day_rate_mean = float(
-        eval_metrics.get("positive_day_rate_mean")
-        if eval_metrics.get("positive_day_rate_mean") is not None
-        else (eval_metrics.get("win_rate_mean") or 0.0)
+    return _eval_diagnostics_build_reward_decomposition_report_payload(
+        eval_metrics=eval_metrics,
+        reward_mode_effective=reward_mode_effective,
+        state_standardization_mode_effective=state_standardization_mode_effective,
+        turnover_penalty_coef=float(turnover_penalty_coef),
+        invalid_action_penalty=float(invalid_action_penalty),
+        utc_now_iso_fn=_utc_now_iso,
+        reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
     )
-    reward_mode_eff = str(reward_mode_effective)
-    return {
-        "facts_only": True,
-        "status": ("degraded" if reward_report_notes else "ready"),
-        "computed_at_utc": _utc_now_iso(),
-        "reward_mode_effective": reward_mode_eff,
-        "state_standardization_mode_effective": str(state_standardization_mode_effective),
-        "notes": list(reward_report_notes),
-        "diagnostics_state": {
-            "cost_diagnostics_status": str(cost_diag_status),
-            "action_diagnostics_status": str(action_diag_status),
-        },
-        "cost_proxy": {
-            "turnover_proxy": {
-                "executed_total": int((te0.get("buy") or {}).get("executed", 0) or 0)
-                + int((te0.get("sell") or {}).get("executed", 0) or 0),
-                "coef": float(turnover_penalty_coef),
-            },
-            "fee_proxy": {
-                "enabled": bool(_reward_mode_uses_rate_only_fee_reward(reward_mode_eff)),
-                "model": "rate_only_min0" if _reward_mode_uses_rate_only_fee_reward(reward_mode_eff) else "disabled",
-            },
-            "invalid_action": {
-                "blocked_total": int((te0.get("buy") or {}).get("blocked", 0) or 0)
-                + int((te0.get("sell") or {}).get("blocked", 0) or 0),
-                "sell_no_position_count": int(((te0.get("sell") or {}).get("block_reasons") or {}).get("no_position", 0) or 0),
-                "coef": float(invalid_action_penalty),
-            },
-        },
-        "eval_summary": {
-            "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
-            "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
-            "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
-            "win_rate_mean": float(eval_metrics.get("win_rate_mean") or 0.0),
-            "positive_day_rate_mean": float(positive_day_rate_mean),
-            "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
-            "episodes": int(eval_metrics.get("episodes") or 0),
-            "collected": int(eval_metrics.get("collected") or 0),
-        },
-        "gate_aligned_metrics": {
-            "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
-            "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
-            "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
-            "positive_day_rate_mean": float(positive_day_rate_mean),
-            "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
-            "notes": "facts-only: risk_adjusted_return_mean is Sharpe-like; used as gate-aligned proxy",
-        },
-        "realistic_cost_estimate": eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics, dict) else None,
-        "limits": {
-            "note": "Phase1 minimal report: based on eval metrics + trade_execution counts; not a full per-step reward component trace.",
-        },
-    }
 
 
 def _build_reward_knob_influence_audit_payload(
@@ -5348,142 +4235,13 @@ def _build_reward_knob_influence_audit_payload(
     reward_params_effective: dict[str, Any],
     algo_cfg_effective: dict[str, Any],
 ) -> dict[str, Any]:
-    reward_report0 = dict(reward_decomposition_report or {}) if isinstance(reward_decomposition_report, dict) else {}
-    reward_params0 = dict(reward_params_effective or {}) if isinstance(reward_params_effective, dict) else {}
-    algo_cfg0 = dict(algo_cfg_effective or {}) if isinstance(algo_cfg_effective, dict) else {}
-    cost_proxy0 = reward_report0.get("cost_proxy") if isinstance(reward_report0.get("cost_proxy"), dict) else {}
-    turnover_proxy0 = cost_proxy0.get("turnover_proxy") if isinstance(cost_proxy0.get("turnover_proxy"), dict) else {}
-    invalid_proxy0 = cost_proxy0.get("invalid_action") if isinstance(cost_proxy0.get("invalid_action"), dict) else {}
-    episode_metrics0 = eval_metrics.get("episode_metrics") if isinstance(eval_metrics.get("episode_metrics"), list) else []
-    risk_response0 = eval_metrics.get("risk_response_diagnostics") if isinstance(eval_metrics.get("risk_response_diagnostics"), dict) else {}
-
-    def _episode_metric_mean(metric_key: str) -> float | None:
-        vals: list[float] = []
-        for row in episode_metrics0:
-            if not isinstance(row, dict):
-                continue
-            try:
-                val = row.get(metric_key)
-                if val is None:
-                    continue
-                vals.append(float(val))
-            except (TypeError, ValueError, OverflowError):
-                continue
-        return float(np.mean(vals)) if vals else None
-
-    def _approx_ratio(value: float | None, *, anchor_abs: float) -> float | None:
-        if value is None:
-            return None
-        if not np.isfinite(anchor_abs) or float(anchor_abs) <= 1e-9:
-            return None
-        return float(value) / float(anchor_abs)
-
-    def _fmt_ratio(value: float | None) -> str:
-        if value is None:
-            return "-"
-        try:
-            return f"{float(value):.3f}x"
-        except (TypeError, ValueError, OverflowError):
-            return "-"
-
-    profitability_mean_anchor = float(eval_metrics.get("profitability_mean") or 0.0)
-    profitability_mean_abs = float(abs(profitability_mean_anchor))
-    ent_coef_eff = float(algo_cfg0.get("ent_coef") or 0.0)
-    turnover_proxy_estimate = float(turnover_proxy0.get("executed_total") or 0.0) * float(
-        turnover_proxy0.get("coef") or 0.0
+    return _eval_diagnostics_build_reward_knob_influence_audit_payload(
+        reward_decomposition_report=reward_decomposition_report,
+        eval_metrics=eval_metrics,
+        reward_params_effective=reward_params_effective,
+        algo_cfg_effective=algo_cfg_effective,
+        utc_now_iso_fn=_utc_now_iso,
     )
-    invalid_action_proxy_estimate = float(invalid_proxy0.get("blocked_total") or 0.0) * float(
-        invalid_proxy0.get("coef") or 0.0
-    )
-    holding_penalty_last_mean = _episode_metric_mean("holding_style_last_penalty")
-    risk_pressure_last_reward_adjustment_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment")
-    risk_pressure_last_reward_adjustment_raw_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment_raw")
-    risk_pressure_last_stop_loss_count_mean = _episode_metric_mean("risk_pressure_last_stop_loss_count")
-    risk_pressure_last_take_profit_count_mean = _episode_metric_mean("risk_pressure_last_take_profit_count")
-
-    ratio_payload = {
-        "turnover_proxy_estimate_vs_profitability_abs": _approx_ratio(
-            turnover_proxy_estimate,
-            anchor_abs=profitability_mean_abs,
-        ),
-        "invalid_action_proxy_estimate_vs_profitability_abs": _approx_ratio(
-            invalid_action_proxy_estimate,
-            anchor_abs=profitability_mean_abs,
-        ),
-        "holding_count_penalty_last_mean_vs_profitability_abs": _approx_ratio(
-            holding_penalty_last_mean,
-            anchor_abs=profitability_mean_abs,
-        ),
-        "risk_pressure_last_reward_adjustment_mean_vs_profitability_abs": _approx_ratio(
-            risk_pressure_last_reward_adjustment_mean,
-            anchor_abs=profitability_mean_abs,
-        ),
-    }
-    limitations = [
-        "近似影响占比审计：锚点使用 |profitability_mean|，用于回答“旋钮大概打到多大力度”，不是逐步精确 reward 分解。",
-        "turnover / invalid_action 基于现有 proxy 统计，不代表真实逐步奖励轨迹。",
-        "holding_count / risk_pressure 当前优先使用 episode 末端近似值与行为激活强度，不得误读成逐步精确占比。",
-    ]
-    if profitability_mean_abs <= 1e-9:
-        limitations.append("profitability_mean 过小，relative ratio 可能为空或参考价值有限。")
-    reward_report_status = str(reward_report0.get("status") or "ready")
-    return {
-        "facts_only": True,
-        "status": ("degraded" if reward_report_status in {"degraded", "error"} else "ready"),
-        "computed_at_utc": _utc_now_iso(),
-        "summary_line": (
-            "anchor=|profitability_mean| "
-            f"turnover~{_fmt_ratio(ratio_payload.get('turnover_proxy_estimate_vs_profitability_abs'))} "
-            f"invalid~{_fmt_ratio(ratio_payload.get('invalid_action_proxy_estimate_vs_profitability_abs'))} "
-            f"holding_last~{_fmt_ratio(ratio_payload.get('holding_count_penalty_last_mean_vs_profitability_abs'))} "
-            f"risk_last~{_fmt_ratio(ratio_payload.get('risk_pressure_last_reward_adjustment_mean_vs_profitability_abs'))} "
-            f"ent={ent_coef_eff:.4f}"
-        ),
-        "anchor_metric": {
-            "name": "profitability_mean_abs",
-            "profitability_mean": float(profitability_mean_anchor),
-            "anchor_abs": float(profitability_mean_abs),
-            "episodes": int(eval_metrics.get("episodes") or 0),
-            "collected": int(eval_metrics.get("collected") or 0),
-        },
-        "knob_snapshot": {
-            "ent_coef": float(ent_coef_eff),
-            "turnover_penalty_coef": float(reward_params0.get("turnover_penalty_coef") or 0.0),
-            "invalid_action_penalty": float(reward_params0.get("invalid_action_penalty") or 0.0),
-            "holding_count_penalty_coef": float(reward_params0.get("holding_count_penalty_coef") or 0.0),
-            "risk_pressure_reward_scale": float(reward_params0.get("risk_pressure_reward_scale") or 0.0),
-        },
-        "influence_estimates": {
-            "turnover_proxy_estimate": float(turnover_proxy_estimate),
-            "invalid_action_proxy_estimate": float(invalid_action_proxy_estimate),
-            "holding_count_penalty_last_mean": (
-                float(holding_penalty_last_mean) if holding_penalty_last_mean is not None else None
-            ),
-            "risk_pressure_last_reward_adjustment_mean": (
-                float(risk_pressure_last_reward_adjustment_mean)
-                if risk_pressure_last_reward_adjustment_mean is not None
-                else None
-            ),
-            "risk_pressure_last_reward_adjustment_raw_mean": (
-                float(risk_pressure_last_reward_adjustment_raw_mean)
-                if risk_pressure_last_reward_adjustment_raw_mean is not None
-                else None
-            ),
-            "risk_pressure_last_stop_loss_count_mean": (
-                float(risk_pressure_last_stop_loss_count_mean)
-                if risk_pressure_last_stop_loss_count_mean is not None
-                else None
-            ),
-            "risk_pressure_last_take_profit_count_mean": (
-                float(risk_pressure_last_take_profit_count_mean)
-                if risk_pressure_last_take_profit_count_mean is not None
-                else None
-            ),
-            "risk_response_activity": dict(risk_response0),
-        },
-        "relative_ratio_vs_profitability_abs": dict(ratio_payload),
-        "limitations": list(limitations),
-    }
 
 
 def _build_post_eval_reward_diagnostic_payloads(
@@ -5496,143 +4254,18 @@ def _build_post_eval_reward_diagnostic_payloads(
     reward_params_effective: dict[str, Any],
     algo_cfg_effective: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    try:
-        reward_decomposition_report = _build_reward_decomposition_report_payload(
-            eval_metrics=eval_metrics,
-            reward_mode_effective=str(reward_mode_effective),
-            state_standardization_mode_effective=str(state_standardization_mode_effective),
-            turnover_penalty_coef=float(turnover_penalty_coef),
-            invalid_action_penalty=float(invalid_action_penalty),
-        )
-    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-        reward_decomposition_report = {
-            "facts_only": True,
-            "status": "error",
-            "computed_at_utc": _utc_now_iso(),
-            "error": str(exc),
-        }
-
-    try:
-        reward_knob_influence_audit = _build_reward_knob_influence_audit_payload(
-            reward_decomposition_report=dict(reward_decomposition_report or {}),
-            eval_metrics=eval_metrics,
-            reward_params_effective=dict(reward_params_effective or {}),
-            algo_cfg_effective=dict(algo_cfg_effective or {}),
-        )
-    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-        reward_knob_influence_audit = {
-            "facts_only": True,
-            "status": "error",
-            "computed_at_utc": _utc_now_iso(),
-            "error": str(exc),
-            "limitations": [
-                "reward_knob_influence_audit 生成失败；请先检查 reward_decomposition_report / episode_metrics 是否完整。"
-            ],
-        }
-    return dict(reward_decomposition_report or {}), dict(reward_knob_influence_audit or {})
-
-
-def _build_training_runtime_progress_helpers(
-    *,
-    meta: dict[str, Any],
-    runtime_timing: dict[str, Any],
-    progress_path: Path,
-    manifest_path: Path,
-    run_id: str,
-    trader_type: str,
-    as_of_date: str,
-    window_days: int,
-    env_family: str,
-    action_space_family: str,
-) -> dict[str, Callable[..., None]]:
-    def _best_effort_write_progress(payload: dict[str, Any]) -> None:
-        try:
-            body = dict(payload or {})
-            body.setdefault("facts_only", True)
-            body.setdefault("run_id", run_id)
-            body.setdefault("trader_type", trader_type)
-            body.setdefault("as_of_date", as_of_date)
-            body.setdefault("window_days", int(window_days))
-            body.setdefault("progress_path", str(progress_path.as_posix()))
-            body.setdefault("manifest_path", str(manifest_path.as_posix()))
-            tmp = progress_path.with_suffix(progress_path.suffix + ".tmp")
-            tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-            tmp.replace(progress_path)
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
-
-    def _record_timing(name: str, started_perf: float, **extra: Any) -> None:
-        try:
-            seg = {"seconds": float(max(0.0, time.perf_counter() - float(started_perf)))}
-            if extra:
-                seg.update({str(k): v for k, v in extra.items()})
-            runtime_timing.setdefault("segments", {})[str(name)] = seg
-            meta["runtime_timing"] = runtime_timing
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
-
-    def _set_timing_segment(name: str, seconds: float, **extra: Any) -> None:
-        try:
-            seg = {"seconds": float(max(0.0, float(seconds or 0.0)))}
-            if extra:
-                seg.update({str(k): v for k, v in extra.items()})
-            runtime_timing.setdefault("segments", {})[str(name)] = seg
-            meta["runtime_timing"] = runtime_timing
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
-
-    def _append_vector_env_note(note: str) -> None:
-        try:
-            node = meta.setdefault(
-                "vector_env_consistency",
-                {
-                    "observation_contract_check_passed": True,
-                    "action_space_contract_check_passed": True,
-                    "env_family": str(_normalize_env_family_id(env_family)),
-                    "action_space_family": str(action_space_family),
-                    "diagnostic_notes": [],
-                },
-            )
-            notes = node.setdefault("diagnostic_notes", [])
-            if isinstance(notes, list) and str(note).strip():
-                notes.append(str(note))
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
-
-    def _record_vector_env_stage(
-        stage_name: str,
-        *,
-        build_sec: float | None = None,
-        learn_sec: float | None = None,
-        timesteps: int | None = None,
-        env_obj: Any | None = None,
-    ) -> None:
-        try:
-            node = runtime_timing.setdefault("vector_env", {})
-            stage_breakdown = node.setdefault("stage_breakdown", {})
-            stage_node = stage_breakdown.setdefault(str(stage_name), {})
-            if build_sec is not None:
-                stage_node["env_build_sec"] = float(build_sec)
-                node["env_build_sec"] = float(node.get("env_build_sec") or 0.0) + float(build_sec)
-            if learn_sec is not None:
-                stage_node["learn_wall_time_sec"] = float(learn_sec)
-                node["learn_wall_time_sec"] = float(node.get("learn_wall_time_sec") or 0.0) + float(learn_sec)
-                if timesteps is not None and float(learn_sec) > 0.0:
-                    stage_node["steps_per_sec"] = float(timesteps) / float(learn_sec)
-            if env_obj is not None:
-                stage_node["env_class"] = str(type(env_obj).__name__)
-                stage_node["num_envs"] = int(getattr(env_obj, "num_envs", 1) or 1)
-            meta["runtime_timing"] = runtime_timing
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
-
-    return {
-        "write_progress": _best_effort_write_progress,
-        "record_timing": _record_timing,
-        "set_timing_segment": _set_timing_segment,
-        "append_vector_env_note": _append_vector_env_note,
-        "record_vector_env_stage": _record_vector_env_stage,
-    }
+    return _eval_diagnostics_build_post_eval_reward_diagnostic_payloads(
+        eval_metrics=eval_metrics,
+        reward_mode_effective=str(reward_mode_effective),
+        state_standardization_mode_effective=str(state_standardization_mode_effective),
+        turnover_penalty_coef=float(turnover_penalty_coef),
+        invalid_action_penalty=float(invalid_action_penalty),
+        reward_params_effective=dict(reward_params_effective or {}),
+        algo_cfg_effective=dict(algo_cfg_effective or {}),
+        utc_now_iso_fn=_utc_now_iso,
+        reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
+        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+    )
 
 
 def _build_training_env_common_kwargs(
@@ -5667,37 +4300,37 @@ def _build_training_env_common_kwargs(
     target_position_buckets: list[float],
     state_standardization_mode: str,
 ) -> dict[str, Any]:
-    return {
-        "env_family": str(env_family),
-        "seat_symbol_count": int(seat_symbol_count),
-        "action_space_family": str(action_space_family),
-        "window_size": int(window_size),
-        "initial_balance": float(initial_balance),
-        "trader_id": str(trader_id),
-        "risk_params_override": dict(risk_params_override or {}),
-        "disable_dynamic_risk_scaling": bool(disable_dynamic_risk_scaling),
-        "enable_fundamental": bool(enable_fundamental),
-        "enable_sector_features": bool(enable_sector_features),
-        "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
-        "enable_sector_raw_facts": bool(enable_sector_raw_facts),
-        "enable_cyq_features": bool(enable_cyq_features),
-        "enable_market_env_features": bool(enable_market_env_features),
-        "enable_market_env_probe_features": bool(enable_market_env_probe_features),
-        "enable_market_env_raw_facts": bool(enable_market_env_raw_facts),
-        "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
-        "enable_stock_behavior_features": bool(enable_stock_behavior_features),
-        "fundamental_analyzer": fundamental_analyzer,
-        "fundamental_config": fundamental_config,
-        "reward_mode": str(reward_mode),
-        "turnover_penalty_coef": float(turnover_penalty_coef),
-        "invalid_action_penalty": float(invalid_action_penalty),
-        "risk_pressure_reward_scale": float(risk_pressure_reward_scale),
-        "preferred_holding_count_min": preferred_holding_count_min,
-        "preferred_holding_count_max": preferred_holding_count_max,
-        "holding_count_penalty_coef": float(holding_count_penalty_coef),
-        "target_position_buckets": list(target_position_buckets),
-        "state_standardization_mode": str(state_standardization_mode),
-    }
+    return _env_build_training_env_common_kwargs(
+        env_family=env_family,
+        seat_symbol_count=int(seat_symbol_count),
+        action_space_family=action_space_family,
+        window_size=int(window_size),
+        initial_balance=float(initial_balance),
+        trader_id=trader_id,
+        risk_params_override=risk_params_override,
+        disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
+        enable_fundamental=bool(enable_fundamental),
+        enable_sector_features=bool(enable_sector_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+        enable_sector_raw_facts=bool(enable_sector_raw_facts),
+        enable_cyq_features=bool(enable_cyq_features),
+        enable_market_env_features=bool(enable_market_env_features),
+        enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+        enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        fundamental_analyzer=fundamental_analyzer,
+        fundamental_config=fundamental_config,
+        reward_mode=reward_mode,
+        turnover_penalty_coef=float(turnover_penalty_coef),
+        invalid_action_penalty=float(invalid_action_penalty),
+        risk_pressure_reward_scale=float(risk_pressure_reward_scale),
+        preferred_holding_count_min=preferred_holding_count_min,
+        preferred_holding_count_max=preferred_holding_count_max,
+        holding_count_penalty_coef=float(holding_count_penalty_coef),
+        target_position_buckets=target_position_buckets,
+        state_standardization_mode=state_standardization_mode,
+    )
 
 
 def _update_observation_and_vector_env_consistency(
@@ -5708,92 +4341,13 @@ def _update_observation_and_vector_env_consistency(
     env_family: str,
     action_space_family: str,
 ) -> None:
-    observation_runtime_consistency = meta.setdefault(
-        "observation_runtime_consistency",
-        {"status": "pending", "failure_reason": None, "entries": []},
+    _metadata_update_observation_and_vector_env_consistency(
+        meta=meta,
+        env_consistency=env_consistency,
+        env_action_consistency=env_action_consistency,
+        env_family=env_family,
+        action_space_family=action_space_family,
     )
-    observation_runtime_consistency.setdefault("entries", []).append(dict(env_consistency))
-    observation_runtime_consistency["status"] = "ok"
-    vector_env_consistency = meta.setdefault(
-        "vector_env_consistency",
-        {
-            "observation_contract_check_passed": True,
-            "action_space_contract_check_passed": True,
-            "env_family": str(_normalize_env_family_id(env_family)),
-            "action_space_family": str(action_space_family),
-            "diagnostic_notes": [],
-        },
-    )
-    vector_env_consistency["observation_contract_check_passed"] = bool(
-        vector_env_consistency.get("observation_contract_check_passed", True)
-    ) and str(env_consistency.get("status") or "") == "ok"
-    vector_env_consistency["action_space_contract_check_passed"] = bool(
-        vector_env_consistency.get("action_space_contract_check_passed", True)
-    ) and str(env_action_consistency.get("status") or "") == "ok"
-
-
-def _run_training_stage_with_progress(
-    *,
-    model: BaseAlgorithm,
-    stage_name: str,
-    stage_total: int,
-    overall_total: int,
-    base_offset: int,
-    selection_mode: str,
-    env_obj: Any,
-    write_progress: Callable[[dict[str, Any]], None],
-    record_timing: Callable[..., None],
-    set_timing_segment: Callable[..., None],
-    record_vector_env_stage: Callable[..., None],
-    progress_callback_factory: Callable[..., Any],
-    reset_num_timesteps: bool = True,
-) -> tuple[int, float]:
-    write_progress({"status": "running", "stage": str(stage_name), "updated_at_utc": _utc_now_iso()})
-    learn_started = time.perf_counter()
-    progress_callback = progress_callback_factory(
-        stage=str(stage_name),
-        stage_total=int(stage_total),
-        overall_total=int(overall_total),
-        base_offset=int(base_offset),
-    )
-    if reset_num_timesteps:
-        model.learn(total_timesteps=int(stage_total), callback=progress_callback)
-    else:
-        model.learn(total_timesteps=int(stage_total), reset_num_timesteps=False, callback=progress_callback)
-    actual_steps = int(progress_callback._done_stage())
-    learn_sec = float(max(0.0, time.perf_counter() - learn_started))
-    record_timing(
-        f"{stage_name}_learn",
-        learn_started,
-        timesteps=int(actual_steps),
-        selection_mode=str(selection_mode),
-    )
-    progress_timing = progress_callback.timing_summary()
-    set_timing_segment(
-        f"{stage_name}_progress_write",
-        float(progress_timing.get("write_wall_time_sec") or 0.0),
-        write_count=int(progress_timing.get("write_count") or 0),
-        write_every_steps=int(progress_timing.get("write_every_steps") or 256),
-        early_stop_eval_count=int(progress_timing.get("early_stop_eval_count") or 0),
-    )
-    rollout_sec = float(progress_timing.get("rollout_wall_time_sec") or 0.0)
-    set_timing_segment(
-        f"{stage_name}_rollout_collection",
-        rollout_sec,
-        rollout_count=int(progress_timing.get("rollout_count") or 0),
-    )
-    set_timing_segment(
-        f"{stage_name}_policy_update_approx",
-        max(0.0, float(learn_sec) - float(progress_timing.get("write_wall_time_sec") or 0.0) - rollout_sec),
-        method="learn_total_minus_rollout_minus_progress_write",
-    )
-    record_vector_env_stage(
-        str(stage_name),
-        learn_sec=float(learn_sec),
-        timesteps=int(actual_steps),
-        env_obj=env_obj,
-    )
-    return int(actual_steps), float(learn_sec)
 
 
 @dataclass
@@ -7233,15 +5787,20 @@ def run_scheduled_trader_rl_training_job(
                 f"bucket_{idx}": 0
                 for idx in range(int(len(seat_target_position_buckets_eff)))
             }
-            bucket_action_total = 0
-            bucket_target_bucket_id_sum = 0.0
-            bucket_target_position_ratio_sum = 0.0
-            continuous_action_count = 0
-            continuous_boundary_hit_count = 0
-            continuous_lower_boundary_hit_count = 0
-            continuous_upper_boundary_hit_count = 0
-            continuous_target_position_ratio_sum = 0.0
-            continuous_target_position_delta_abs_sum = 0.0
+            bucket_action_state: dict[str, Any] = {
+                "counts": bucket_action_counts,
+                "total": 0,
+                "target_bucket_id_sum": 0.0,
+                "target_position_ratio_sum": 0.0,
+            }
+            continuous_action_state: dict[str, Any] = {
+                "count": 0,
+                "boundary_hit_count": 0,
+                "lower_boundary_hit_count": 0,
+                "upper_boundary_hit_count": 0,
+                "target_position_ratio_sum": 0.0,
+                "target_position_delta_abs_sum": 0.0,
+            }
             # Trade execution diagnostics (facts-only):
             # - action=BUY doesn't mean it actually bought (may be blocked by max_position/cash/etc.)
             # - action=SELL may be blocked by T+1 or "no position"
@@ -7249,356 +5808,20 @@ def run_scheduled_trader_rl_training_job(
                 "buy": {"attempts": 0, "executed": 0, "blocked": 0, "block_reasons": {}},
                 "sell": {"attempts": 0, "executed": 0, "blocked": 0, "block_reasons": {}},
             }
-            # Cost diagnostics (facts-only):
-            # - RL env 当前使用 turnover_proxy 作为成本 proxy；这里额外给一个“真实费用模型”的对照估算，
-            #   用于回答“如果按 A 股较真实费率扣费，会不会把收益吃没”。
-            # - 仅诊断落盘，不影响训练/评估语义。
-            _fee_assumptions_rate_only = build_a_share_rate_only_fee_assumptions()
-            _fee_assumptions_reward = build_a_share_reward_fee_assumptions()
-            fee_diag: dict[str, Any] = {
-                # Training/eval env cost semantics snapshot (facts-only).
-                # Keep these fields close to fee diagnostics so later adding slippage/order lifecycle
-                # metrics does not require hunting across metadata.
-                "env_cost_proxy": {
-                    # Built via contract helper (Contract First): avoid ad-hoc dict shapes drifting.
-                    **build_env_cost_proxy_snapshot(
-                        reward_mode_effective=str(reward_mode_eff),
-                        turnover_penalty_coef=float(turnover_penalty_coef_eff),
-                        invalid_action_penalty=float(invalid_action_penalty_eff),
-                        slippage_model="none",
-                        notes=_build_env_cost_proxy_notes(reward_mode=reward_mode_eff),
-                    )
-                },
-                # Facts-only: explicit “slippage enabled?” flag to avoid misreading fee-only as “with slippage”.
-                "slippage_model_enabled": False,
-                "fee_model": {"model_name": "RealisticFeeModel", "notes": "estimated from executed trades in env.step(info['trade'])"},
-                "assumptions": {
-                    # NOTE: env 允许 fractional shares；真实市场成交最小单位/最低佣金可能导致更高费用。
-                    # 为避免 min_commission 对小额/分数股交易夸大，我们同时给出“min_commission=0”与“默认 min_commission”两套估算。
-                    "commission": float(_fee_assumptions_reward["commission"]),
-                    "stamp_duty_rate": float(_fee_assumptions_rate_only["stamp_duty_rate"]),
-                    "transfer_fee_rate": float(_fee_assumptions_rate_only["transfer_fee_rate"]),
-                    "min_commission_rate_only": float(_fee_assumptions_rate_only["min_commission"]),
-                    "min_commission_default": float(_fee_assumptions_reward["min_commission"]),
-                    "reward_fee_model": str(_fee_assumptions_reward["model_name"]),
-                    "notes": "facts-only estimate; RL env reward uses broker-like min commission; slippage still disabled",
-                },
-                "executed": {
-                    "count_buy": 0,
-                    "count_sell": 0,
-                    "count_total": 0,
-                    "notional_buy": 0.0,
-                    "notional_sell": 0.0,
-                    "notional_total": 0.0,
-                },
-                "estimated_fees_abs": {
-                    "rate_only_min0": 0.0,
-                    "realistic_with_min_commission": 0.0,
-                },
-                "status": "initializing",
-                "errors": [],
-            }
-            _fee_model_rate_only = None
-            _fee_model_with_min = None
-            _order_cls = None
-            _trade_cls = None
-            _dt = None
-            try:
-                # zcore 执行模型仅用于诊断估算，不改变训练语义。
-                import datetime as _dt
-
-                from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingTrade
-                from zcore.execution.realistic_fee_model import RealisticFeeModel
-
-                _fee_model_rate_only = RealisticFeeModel(
-                    config={
-                        "commission": float(fee_diag["assumptions"]["commission"]),
-                        "min_commission": float(fee_diag["assumptions"]["min_commission_rate_only"]),
-                        "stamp_duty_rate": float(fee_diag["assumptions"]["stamp_duty_rate"]),
-                        "transfer_fee_rate": float(fee_diag["assumptions"]["transfer_fee_rate"]),
-                    }
-                )
-                _fee_model_with_min = RealisticFeeModel(
-                    config={
-                        "commission": float(fee_diag["assumptions"]["commission"]),
-                        "min_commission": float(fee_diag["assumptions"]["min_commission_default"]),
-                        "stamp_duty_rate": float(fee_diag["assumptions"]["stamp_duty_rate"]),
-                        "transfer_fee_rate": float(fee_diag["assumptions"]["transfer_fee_rate"]),
-                    }
-                )
-                fee_diag["fee_model"]["rate_only_min0"] = _fee_model_rate_only.to_dict()
-                fee_diag["fee_model"]["realistic_with_min_commission"] = _fee_model_with_min.to_dict()
-                _order_cls = PaperTradingOrder
-                _trade_cls = PaperTradingTrade
-                fee_diag["_impl"] = {
-                    "order_cls": f"{PaperTradingOrder.__module__}.{PaperTradingOrder.__name__}",
-                    "trade_cls": f"{PaperTradingTrade.__module__}.{PaperTradingTrade.__name__}",
-                    "execution_time_source": "utc_now",
-                }
-                fee_diag["status"] = "ready"
-            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-                # best-effort only; never break eval for diagnostics.
-                _fee_model_rate_only = None
-                _fee_model_with_min = None
-                _order_cls = None
-                _trade_cls = None
-                _dt = None
-                fee_diag["status"] = "degraded"
-                fee_diag["errors"] = [str(exc)]
-
-            def _bump_block_reason(side: str, reason: str) -> None:
-                try:
-                    side0 = str(side)
-                    r0 = str(reason or "unknown")
-                    node = trade_diag.get(side0)
-                    if not isinstance(node, dict):
-                        return
-                    br = node.get("block_reasons")
-                    if not isinstance(br, dict):
-                        return
-                    br[r0] = int(br.get(r0, 0) or 0) + 1
-                except (TypeError, ValueError, OverflowError):
-                    return
-
-            def _record_bucket_action_usage(
-                slot_bucket_ids: Any,
-                slot_target_position_ratios: Any,
-            ) -> None:
-                nonlocal bucket_action_total, bucket_target_bucket_id_sum, bucket_target_position_ratio_sum
-                if str(action_space_family) != _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID:
-                    return
-                if not isinstance(slot_bucket_ids, list) or not slot_bucket_ids:
-                    return
-                ratios = slot_target_position_ratios if isinstance(slot_target_position_ratios, list) else []
-                bucket_n = int(max(1, len(seat_target_position_buckets_eff)))
-                for idx, raw_bucket_id in enumerate(slot_bucket_ids):
-                    try:
-                        bucket_id = int(raw_bucket_id)
-                    except (TypeError, ValueError, OverflowError):
-                        continue
-                    bucket_id = int(max(0, min(bucket_id, bucket_n - 1)))
-                    key = f"bucket_{bucket_id}"
-                    bucket_action_counts[key] = int(bucket_action_counts.get(key, 0) or 0) + 1
-                    bucket_action_total += 1
-                    bucket_target_bucket_id_sum += float(bucket_id)
-                    try:
-                        ratio = float(ratios[idx]) if idx < len(ratios) else 0.0
-                    except (TypeError, ValueError, OverflowError):
-                        ratio = 0.0
-                    bucket_target_position_ratio_sum += float(max(0.0, ratio))
-
-            def _build_bucket_action_usage_summary() -> dict[str, Any] | None:
-                if str(env_family) != _SEAT_ENV_FAMILY_ID or str(action_space_family) != _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID:
-                    return None
-                counts = {
-                    f"bucket_{idx}": int(bucket_action_counts.get(f"bucket_{idx}", 0) or 0)
-                    for idx in range(int(len(seat_target_position_buckets_eff)))
-                }
-                total = int(bucket_action_total or 0)
-                if total <= 0:
-                    total = int(sum(int(v or 0) for v in counts.values()))
-                rates = {
-                    key: (float(value) / float(total) if total > 0 else 0.0)
-                    for key, value in counts.items()
-                }
-                last_bucket_key = f"bucket_{max(0, int(len(seat_target_position_buckets_eff)) - 1)}"
-                zero_bucket_count = int(counts.get("bucket_0", 0) or 0)
-                top_bucket_count = int(counts.get(last_bucket_key, 0) or 0)
-                edge_bucket_count = int(zero_bucket_count + (top_bucket_count if last_bucket_key != "bucket_0" else 0))
-                edge_bucket_rate = float(edge_bucket_count / total) if total > 0 else None
-                distinct_bucket_count = int(sum(1 for value in counts.values() if int(value or 0) > 0))
-                saturation_min_total = int(max(8, len(seat_target_position_buckets_eff)))
-                return {
-                    "configured_bucket_count": int(len(seat_target_position_buckets_eff)),
-                    "configured_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
-                    "bucket_action_counts": dict(counts),
-                    "bucket_action_rates": dict(rates),
-                    "bucket_action_total": int(total),
-                    "zero_bucket_rate": float(rates.get("bucket_0", 0.0) or 0.0) if total > 0 else None,
-                    "top_bucket_rate": float(rates.get(last_bucket_key, 0.0) or 0.0) if total > 0 else None,
-                    "edge_bucket_rate": edge_bucket_rate,
-                    "non_edge_bucket_rate": (
-                        float(max(0.0, 1.0 - float(edge_bucket_rate or 0.0)))
-                        if total > 0
-                        else None
-                    ),
-                    "distinct_bucket_count": int(distinct_bucket_count),
-                    "avg_target_bucket_id": (
-                        float(bucket_target_bucket_id_sum) / float(total)
-                        if total > 0
-                        else None
-                    ),
-                    "avg_target_position_ratio": (
-                        float(bucket_target_position_ratio_sum) / float(total)
-                        if total > 0
-                        else None
-                    ),
-                    "bucket_saturation_suspected": bool(
-                        total >= saturation_min_total
-                        and float(edge_bucket_rate or 0.0) >= 0.85
-                        and int(distinct_bucket_count) <= 2
-                    ),
-                }
-
-            def _record_continuous_action_usage(
-                slot_target_position_ratio_raws: Any,
-                slot_target_position_ratios: Any,
-                slot_current_position_ratios: Any,
-            ) -> None:
-                nonlocal continuous_action_count
-                nonlocal continuous_boundary_hit_count
-                nonlocal continuous_lower_boundary_hit_count
-                nonlocal continuous_upper_boundary_hit_count
-                nonlocal continuous_target_position_ratio_sum
-                nonlocal continuous_target_position_delta_abs_sum
-                if str(action_space_family) != _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
-                    return
-                raws = slot_target_position_ratio_raws if isinstance(slot_target_position_ratio_raws, list) else []
-                ratios = slot_target_position_ratios if isinstance(slot_target_position_ratios, list) else []
-                currents = slot_current_position_ratios if isinstance(slot_current_position_ratios, list) else []
-                slot_n = max(len(raws), len(ratios), len(currents))
-                for idx in range(int(slot_n)):
-                    try:
-                        ratio_raw = float(raws[idx]) if idx < len(raws) else 0.0
-                    except (TypeError, ValueError, OverflowError):
-                        ratio_raw = 0.0
-                    try:
-                        target_ratio = float(ratios[idx]) if idx < len(ratios) else 0.0
-                    except (TypeError, ValueError, OverflowError):
-                        target_ratio = 0.0
-                    try:
-                        current_ratio = float(currents[idx]) if idx < len(currents) else 0.0
-                    except (TypeError, ValueError, OverflowError):
-                        current_ratio = 0.0
-                    continuous_action_count += 1
-                    continuous_target_position_ratio_sum += float(max(0.0, target_ratio))
-                    continuous_target_position_delta_abs_sum += float(abs(target_ratio - current_ratio))
-                    if ratio_raw <= float(_CONTINUOUS_ACTION_EDGE_EPSILON):
-                        continuous_boundary_hit_count += 1
-                        continuous_lower_boundary_hit_count += 1
-                    elif ratio_raw >= float(1.0 - _CONTINUOUS_ACTION_EDGE_EPSILON):
-                        continuous_boundary_hit_count += 1
-                        continuous_upper_boundary_hit_count += 1
-
-            def _build_continuous_action_usage_summary() -> dict[str, Any] | None:
-                if str(env_family) != _SEAT_ENV_FAMILY_ID or str(action_space_family) != _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
-                    return None
-                total = int(continuous_action_count or 0)
-                if total <= 0:
-                    return {
-                        "action_count": 0,
-                        "boundary_hit_rate": None,
-                        "lower_boundary_hit_rate": None,
-                        "upper_boundary_hit_rate": None,
-                        "non_boundary_rate": None,
-                        "avg_target_position_ratio": None,
-                        "avg_target_position_delta_abs": None,
-                    }
-                return {
-                    "action_count": int(total),
-                    "boundary_hit_rate": float(continuous_boundary_hit_count) / float(total),
-                    "lower_boundary_hit_rate": float(continuous_lower_boundary_hit_count) / float(total),
-                    "upper_boundary_hit_rate": float(continuous_upper_boundary_hit_count) / float(total),
-                    "non_boundary_rate": float(
-                        max(
-                            0.0,
-                            1.0
-                            - (
-                                float(continuous_lower_boundary_hit_count + continuous_upper_boundary_hit_count)
-                                / float(total)
-                            ),
-                        )
-                    ),
-                    "avg_target_position_ratio": float(continuous_target_position_ratio_sum) / float(total),
-                    "avg_target_position_delta_abs": float(continuous_target_position_delta_abs_sum) / float(total),
-                }
-
-            def _safe_build_bucket_action_usage_summary() -> tuple[dict[str, Any] | None, dict[str, Any]]:
-                if str(env_family) != _SEAT_ENV_FAMILY_ID:
-                    return None, {
-                        "status": "not_applicable",
-                        "errors": [],
-                        "notes": [f"env_family={env_family}"],
-                    }
-                if str(action_space_family) != _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID:
-                    return None, {
-                        "status": "not_applicable",
-                        "errors": [],
-                        "notes": [f"action_space_family={action_space_family}"],
-                    }
-                try:
-                    payload = _build_bucket_action_usage_summary()
-                except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-                    return None, {
-                        "status": "error",
-                        "errors": [f"bucket_action_usage_summary_build_failed:{exc}"],
-                        "notes": [],
-                    }
-                if isinstance(payload, dict):
-                    return payload, {"status": "ready", "errors": [], "notes": []}
-                return None, {
-                    "status": "error",
-                    "errors": ["bucket_action_usage_summary_missing"],
-                    "notes": [],
-                }
-
-            def _safe_build_continuous_action_usage_summary() -> tuple[dict[str, Any] | None, dict[str, Any]]:
-                if str(env_family) != _SEAT_ENV_FAMILY_ID:
-                    return None, {
-                        "status": "not_applicable",
-                        "errors": [],
-                        "notes": [f"env_family={env_family}"],
-                    }
-                if str(action_space_family) != _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
-                    return None, {
-                        "status": "not_applicable",
-                        "errors": [],
-                        "notes": [f"action_space_family={action_space_family}"],
-                    }
-                try:
-                    payload = _build_continuous_action_usage_summary()
-                except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-                    return None, {
-                        "status": "error",
-                        "errors": [f"continuous_action_usage_summary_build_failed:{exc}"],
-                        "notes": [],
-                    }
-                if isinstance(payload, dict):
-                    return payload, {"status": "ready", "errors": [], "notes": []}
-                return None, {
-                    "status": "error",
-                    "errors": ["continuous_action_usage_summary_missing"],
-                    "notes": [],
-                }
-
-            def _safe_build_action_space_summary(
-                *,
-                bucket_action_usage: dict[str, Any] | None,
-                continuous_action_usage: dict[str, Any] | None,
-            ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-                try:
-                    payload = _build_action_space_identity(
-                        env_family=str(env_family),
-                        action_space_family=str(action_space_family),
-                        target_position_buckets=list(seat_target_position_buckets_eff),
-                        bucket_action_usage=bucket_action_usage if isinstance(bucket_action_usage, dict) else {},
-                        continuous_action_usage=(
-                            continuous_action_usage if isinstance(continuous_action_usage, dict) else {}
-                        ),
-                    )
-                except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-                    return None, {
-                        "status": "error",
-                        "errors": [f"action_space_summary_build_failed:{exc}"],
-                        "notes": [],
-                    }
-                if isinstance(payload, dict):
-                    return payload, {"status": "ready", "errors": [], "notes": []}
-                return None, {
-                    "status": "error",
-                    "errors": ["action_space_summary_missing"],
-                    "notes": [],
-                }
+            (
+                fee_diag,
+                _fee_model_rate_only,
+                _fee_model_with_min,
+                _order_cls,
+                _trade_cls,
+                _dt,
+            ) = _build_eval_fee_diagnostics_context(
+                reward_mode_effective=str(reward_mode_eff),
+                turnover_penalty_coef=float(turnover_penalty_coef_eff),
+                invalid_action_penalty=float(invalid_action_penalty_eff),
+                env_cost_proxy_notes=_build_env_cost_proxy_notes(reward_mode=reward_mode_eff),
+                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            )
 
             def _build_action_diagnostics_payload(
                 *,
@@ -7608,63 +5831,30 @@ def run_scheduled_trader_rl_training_job(
                 sell_rate: float,
                 collapse_action: str,
             ) -> dict[str, Any]:
-                bucket_action_usage, bucket_diag_state = _safe_build_bucket_action_usage_summary()
-                continuous_action_usage, continuous_diag_state = _safe_build_continuous_action_usage_summary()
-                action_space_summary, action_space_diag_state = _safe_build_action_space_summary(
-                    bucket_action_usage=bucket_action_usage,
-                    continuous_action_usage=continuous_action_usage,
+                return _build_eval_action_diagnostics_from_state(
+                    env_family=str(env_family),
+                    action_space_family=str(action_space_family),
+                    seat_env_family_id=_SEAT_ENV_FAMILY_ID,
+                    bucket_action_space_family_id=_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
+                    continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+                    seat_target_position_buckets=list(seat_target_position_buckets_eff),
+                    bucket_action_state=dict(bucket_action_state),
+                    continuous_action_state=dict(continuous_action_state),
+                    action_counts=dict(action_counts),
+                    trade_diag=dict(trade_diag),
+                    symbols_touched=set(symbols_touched),
+                    symbols_traded=set(symbols_traded),
+                    episodes_with_executed_trade=int(episodes_with_executed_trade),
+                    episodes_with_non_hold=int(episodes_with_non_hold),
+                    eval_episodes=int(eval_episodes),
+                    total_steps=int(total_steps),
+                    hold_rate=float(hold_rate),
+                    buy_rate=float(buy_rate),
+                    sell_rate=float(sell_rate),
+                    collapse_action=str(collapse_action),
+                    build_action_space_identity_fn=_build_action_space_identity,
+                    diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
                 )
-                component_states = {
-                    "bucket_action_usage": dict(bucket_diag_state),
-                    "continuous_action_usage": dict(continuous_diag_state),
-                    "action_space_summary": dict(action_space_diag_state),
-                }
-                errors: list[str] = []
-                notes: list[str] = []
-                applicable_statuses: list[str] = []
-                for state in component_states.values():
-                    errors.extend([str(x) for x in list(state.get("errors") or []) if str(x)])
-                    notes.extend([str(x) for x in list(state.get("notes") or []) if str(x)])
-                    status0 = str(state.get("status") or "")
-                    if status0 and status0 != "not_applicable":
-                        applicable_statuses.append(status0)
-                overall_status = (
-                    "degraded"
-                    if errors or any(status0 != "ready" for status0 in applicable_statuses)
-                    else "ready"
-                )
-                action_diagnostics = {
-                    "status": str(overall_status),
-                    "errors": list(errors),
-                    "notes": list(notes),
-                    "diagnostics_state": {
-                        "status": str(overall_status),
-                        "components": dict(component_states),
-                        "errors": list(errors),
-                        "notes": list(notes),
-                    },
-                    "action_counts": dict(action_counts),
-                    "action_rates": {"hold": hold_rate, "buy": buy_rate, "sell": sell_rate},
-                    "trade_execution": dict(trade_diag),
-                    "symbol_diagnostics": {
-                        "symbols_touched": sorted(symbols_touched),
-                        "symbols_traded": sorted(symbols_traded),
-                        "episodes_with_executed_trade": int(episodes_with_executed_trade),
-                    },
-                    "total_steps": int(total_steps),
-                    "episodes_with_non_hold": int(episodes_with_non_hold),
-                    "episodes_total": int(eval_episodes),
-                    "hold_collapse_suspected": bool(hold_rate >= 0.98),
-                    "action_collapse_suspected": bool(max(hold_rate, buy_rate, sell_rate) >= 0.98),
-                    "action_collapse_action": str(collapse_action),
-                }
-                if isinstance(bucket_action_usage, dict):
-                    action_diagnostics["bucket_action_usage"] = dict(bucket_action_usage)
-                if isinstance(continuous_action_usage, dict):
-                    action_diagnostics["continuous_action_usage"] = dict(continuous_action_usage)
-                if isinstance(action_space_summary, dict):
-                    action_diagnostics["action_space_summary"] = dict(action_space_summary)
-                return action_diagnostics
             for i in range(int(eval_episodes)):
                 obs, _info = env_eval.reset(seed=seed0 + i)
                 sym = ""
@@ -7695,377 +5885,118 @@ def run_scheduled_trader_rl_training_job(
                     # Collect per-step trade execution facts (if env provides them).
                     if isinstance(info, dict):
                         slot_kinds = info.get("slot_action_kinds")
-                        if isinstance(slot_kinds, list) and slot_kinds:
-                            for kind in slot_kinds:
-                                kind0 = str(kind or "").strip().lower()
-                                if kind0 == "buy":
-                                    action_counts[1] = int(action_counts.get(1, 0) or 0) + 1
-                                elif kind0 == "sell":
-                                    action_counts[2] = int(action_counts.get(2, 0) or 0) + 1
-                                else:
-                                    action_counts[0] = int(action_counts.get(0, 0) or 0) + 1
-                            if any(str(kind or "").strip().lower() != "hold" for kind in slot_kinds):
-                                ep_non_hold = True
-                        else:
-                            for a_int in action_ids:
-                                if a_int in (0, 1, 2):
-                                    action_counts[a_int] = int(action_counts.get(a_int, 0) or 0) + 1
-                                else:
-                                    action_counts["other"] = int(action_counts.get("other", 0) or 0) + 1
-                            if any(int(a0) != 0 for a0 in action_ids):
-                                ep_non_hold = True
-                        _record_bucket_action_usage(
-                            info.get("slot_target_bucket_ids"),
-                            info.get("slot_target_position_ratios"),
+                        ep_non_hold = bool(
+                            ep_non_hold
+                            or _record_eval_action_count_diagnostics(
+                                action_counts=action_counts,
+                                slot_action_kinds=slot_kinds,
+                                action_ids=list(action_ids),
+                            )
                         )
-                        _record_continuous_action_usage(
-                            info.get("slot_target_position_ratio_raws"),
-                            info.get("slot_target_position_ratios"),
-                            info.get("slot_current_position_ratios"),
+                        _record_eval_bucket_action_usage(
+                            bucket_state=bucket_action_state,
+                            action_space_family=str(action_space_family),
+                            bucket_action_space_family_id=_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
+                            seat_target_position_buckets=list(seat_target_position_buckets_eff),
+                            slot_bucket_ids=info.get("slot_target_bucket_ids"),
+                            slot_target_position_ratios=info.get("slot_target_position_ratios"),
                         )
-                        syms1 = info.get("symbols")
-                        if isinstance(syms1, (list, tuple)):
-                            for sx in syms1:
-                                if str(sx).strip():
-                                    symbols_touched.add(str(sx).strip())
-                        trade_items: list[dict[str, Any]] = []
-                        t = info.get("trade")
-                        if isinstance(t, dict):
-                            trade_items.append(dict(t))
-                        t_list = info.get("trades")
-                        if isinstance(t_list, list):
-                            trade_items.extend([dict(x) for x in t_list if isinstance(x, dict)])
+                        _record_eval_continuous_action_usage(
+                            continuous_state=continuous_action_state,
+                            action_space_family=str(action_space_family),
+                            continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+                            continuous_action_edge_epsilon=float(_CONTINUOUS_ACTION_EDGE_EPSILON),
+                            slot_target_position_ratio_raws=info.get("slot_target_position_ratio_raws"),
+                            slot_target_position_ratios=info.get("slot_target_position_ratios"),
+                            slot_current_position_ratios=info.get("slot_current_position_ratios"),
+                        )
+                        info_symbols, trade_items = _extract_eval_info_symbols_and_trades(info)
+                        for sx in info_symbols:
+                            symbols_touched.add(str(sx))
                         for t in trade_items:
-                            side = t.get("action")
-                            if side in ("buy", "sell"):
-                                node = trade_diag.get(str(side))
-                                if isinstance(node, dict):
-                                    node["attempts"] = int(node.get("attempts", 0) or 0) + 1
-                                    executed = bool(t.get("executed", False))
-                                    sym_trade = str(t.get("symbol") or sym or "").strip()
-                                    if executed:
-                                        node["executed"] = int(node.get("executed", 0) or 0) + 1
-                                        ep_executed_trade = True
-                                        if sym_trade:
-                                            symbols_traded.add(sym_trade)
-                                        # Best-effort: estimate realistic fees from executed trades.
-                                        try:
-                                            qty = float(t.get("shares") or 0.0)
-                                            px = float(t.get("price") or 0.0)
-                                            value = float(t.get("value") or (qty * px))
-                                            if qty > 0.0 and px > 0.0 and value > 0.0:
-                                                ex = fee_diag.get("executed") if isinstance(fee_diag.get("executed"), dict) else {}
-                                                if isinstance(ex, dict):
-                                                    if str(side) == "buy":
-                                                        ex["count_buy"] = int(ex.get("count_buy", 0) or 0) + 1
-                                                        ex["notional_buy"] = float(ex.get("notional_buy", 0.0) or 0.0) + value
-                                                    else:
-                                                        ex["count_sell"] = int(ex.get("count_sell", 0) or 0) + 1
-                                                        ex["notional_sell"] = float(ex.get("notional_sell", 0.0) or 0.0) + value
-                                                    ex["count_total"] = int(ex.get("count_total", 0) or 0) + 1
-                                                    ex["notional_total"] = float(ex.get("notional_total", 0.0) or 0.0) + value
-
-                                                if (
-                                                    _fee_model_rate_only is not None
-                                                    and _fee_model_with_min is not None
-                                                    and _order_cls is not None
-                                                    and _trade_cls is not None
-                                                    and _dt is not None
-                                                    and sym_trade
-                                                ):
-                                                    # Build PaperTrading trade objects for fee model calculation (facts-only).
-                                                    order = _order_cls(
-                                                        asset_id=str(sym_trade),
-                                                        quantity=float(qty),
-                                                        limit_price=float(px),
-                                                        order_type="market",
-                                                        side=str(side),
-                                                        timestamp=_dt.datetime.utcnow(),
-                                                    )
-                                                    tr = _trade_cls(
-                                                        order=order,
-                                                        executed_quantity=float(qty),
-                                                        executed_price=float(px),
-                                                        execution_time=_dt.datetime.utcnow(),
-                                                    )
-                                                    fees0 = float(_fee_model_rate_only.calculate_fee(tr))
-                                                    fees1 = float(_fee_model_with_min.calculate_fee(tr))
-                                                    fee_abs = fee_diag.get("estimated_fees_abs") if isinstance(fee_diag.get("estimated_fees_abs"), dict) else {}
-                                                    if isinstance(fee_abs, dict):
-                                                        fee_abs["rate_only_min0"] = float(fee_abs.get("rate_only_min0", 0.0) or 0.0) + fees0
-                                                        fee_abs["realistic_with_min_commission"] = float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) + fees1
-                                        except (TypeError, ValueError, OverflowError):
-                                            # diagnostics only
-                                            pass
-                                    else:
-                                        node["blocked"] = int(node.get("blocked", 0) or 0) + 1
-                                        _bump_block_reason(str(side), str(t.get("reason") or "unknown"))
+                            executed_trade, sym_trade = _record_eval_trade_diagnostics(
+                                trade=t,
+                                fallback_symbol=str(sym),
+                                trade_diag=trade_diag,
+                                fee_diag=fee_diag,
+                                fee_model_rate_only=_fee_model_rate_only,
+                                fee_model_with_min=_fee_model_with_min,
+                                order_cls=_order_cls,
+                                trade_cls=_trade_cls,
+                                dt_module=_dt,
+                            )
+                            if executed_trade:
+                                ep_executed_trade = True
+                                if sym_trade:
+                                    symbols_traded.add(str(sym_trade))
                     done = bool(terminated) or bool(truncated)
                     if done:
-                        m = info.get("episode_metrics") if isinstance(info, dict) else None
-                        if isinstance(m, dict):
-                            # Keep per-episode raw metrics for future extensibility (facts-only):
-                            # - small N (eval_episodes) so storage is bounded
-                            # - enables later adding new evaluation metrics without re-running training
-                            m2 = dict(m)
-                            if sym:
-                                m2.setdefault("symbol", str(sym))
-                            metrics_list.append(m2)
-                        if ep_non_hold:
-                            episodes_with_non_hold += 1
-                        if ep_executed_trade:
-                            episodes_with_executed_trade += 1
+                        non_hold_inc, executed_trade_inc = _record_eval_episode_completion(
+                            metrics_list=metrics_list,
+                            info=info if isinstance(info, dict) else {},
+                            symbol=str(sym),
+                            episode_non_hold=bool(ep_non_hold),
+                            episode_executed_trade=bool(ep_executed_trade),
+                        )
+                        episodes_with_non_hold += int(non_hold_inc)
+                        episodes_with_executed_trade += int(executed_trade_inc)
             if not metrics_list:
-                total_steps = int(action_counts.get(0, 0) or 0) + int(action_counts.get(1, 0) or 0) + int(action_counts.get(2, 0) or 0)
-                total_steps += int(action_counts.get("other", 0) or 0)
-                hold_rate = float(action_counts.get(0, 0) or 0) / float(max(1, total_steps))
-                buy_rate = float(action_counts.get(1, 0) or 0) / float(max(1, total_steps))
-                sell_rate = float(action_counts.get(2, 0) or 0) / float(max(1, total_steps))
-                # 更通用的崩塌检测（人话：模型几乎只输出某一个动作）。
-                # 诊断用途，不改变训练语义。
-                max_rate = float(max(hold_rate, buy_rate, sell_rate))
-                if max_rate == hold_rate:
-                    collapse_action = "hold"
-                elif max_rate == buy_rate:
-                    collapse_action = "buy"
-                else:
-                    collapse_action = "sell"
+                action_rate_summary = _build_eval_action_rate_summary(action_counts)
                 action_diagnostics = _build_action_diagnostics_payload(
-                    total_steps=int(total_steps),
-                    hold_rate=float(hold_rate),
-                    buy_rate=float(buy_rate),
-                    sell_rate=float(sell_rate),
-                    collapse_action=str(collapse_action),
+                    total_steps=int(action_rate_summary["total_steps"]),
+                    hold_rate=float(action_rate_summary["hold_rate"]),
+                    buy_rate=float(action_rate_summary["buy_rate"]),
+                    sell_rate=float(action_rate_summary["sell_rate"]),
+                    collapse_action=str(action_rate_summary["collapse_action"]),
                 )
-                return {
-                    "episodes": int(eval_episodes),
-                    "collected": 0,
-                    "risk_response_diagnostics": {
-                        "by_signal": {
-                            "stop_loss": {
-                                "seen_count_total": 0,
-                                "de_risking_count_total": 0,
-                                "holding_risk_count_total": 0,
-                                "adding_risk_count_total": 0,
-                                "de_risk_rate": None,
-                                "adding_risk_rate": None,
-                                "avg_de_risk_ratio": None,
-                            },
-                            "take_profit": {
-                                "seen_count_total": 0,
-                                "de_risking_count_total": 0,
-                                "holding_risk_count_total": 0,
-                                "adding_risk_count_total": 0,
-                                "de_risk_rate": None,
-                                "adding_risk_rate": None,
-                                "avg_de_risk_ratio": None,
-                            },
-                        }
-                    },
-                    "action_diagnostics": action_diagnostics,
-                }
+                return _build_empty_eval_result_payload(
+                    eval_episodes=int(eval_episodes),
+                    action_diagnostics=dict(action_diagnostics),
+                )
 
-            def _mean(key: str) -> float | None:
-                vals = []
-                for m in metrics_list:
-                    v = m.get(key)
-                    if v is None:
-                        continue
-                    try:
-                        vals.append(float(v))
-                    except (TypeError, ValueError, OverflowError):
-                        continue
-                return float(np.mean(vals)) if vals else None
-
-            def _build_eval_risk_response_diagnostics() -> dict[str, Any]:
-                by_signal: dict[str, Any] = {}
-                for signal in ("stop_loss", "take_profit"):
-                    seen_total = 0
-                    de_risking_total = 0
-                    holding_total = 0
-                    adding_total = 0
-                    avg_ratio_weighted_sum = 0.0
-                    avg_ratio_weighted_count = 0
-                    for m in metrics_list:
-                        payload = m.get("risk_response_summary") if isinstance(m.get("risk_response_summary"), dict) else {}
-                        nodes = payload.get("by_signal") if isinstance(payload.get("by_signal"), dict) else {}
-                        row = nodes.get(signal) if isinstance(nodes.get(signal), dict) else {}
-                        if not row:
-                            continue
-                        seen = int(row.get("seen_count") or 0)
-                        de_risking = int(row.get("de_risking_count") or 0)
-                        holding = int(row.get("holding_risk_count") or 0)
-                        adding = int(row.get("adding_risk_count") or 0)
-                        seen_total += int(seen)
-                        de_risking_total += int(de_risking)
-                        holding_total += int(holding)
-                        adding_total += int(adding)
-                        avg_ratio = row.get("avg_de_risk_ratio")
-                        try:
-                            avg_ratio0 = float(avg_ratio) if avg_ratio is not None else None
-                        except (TypeError, ValueError, OverflowError):
-                            avg_ratio0 = None
-                        if avg_ratio0 is not None and seen > 0:
-                            avg_ratio_weighted_sum += float(avg_ratio0) * float(seen)
-                            avg_ratio_weighted_count += int(seen)
-                    by_signal[signal] = {
-                        "seen_count_total": int(seen_total),
-                        "de_risking_count_total": int(de_risking_total),
-                        "holding_risk_count_total": int(holding_total),
-                        "adding_risk_count_total": int(adding_total),
-                        "de_risk_rate": (
-                            float(de_risking_total) / float(seen_total)
-                            if seen_total > 0
-                            else None
-                        ),
-                        "adding_risk_rate": (
-                            float(adding_total) / float(seen_total)
-                            if seen_total > 0
-                            else None
-                        ),
-                        "avg_de_risk_ratio": (
-                            float(avg_ratio_weighted_sum) / float(avg_ratio_weighted_count)
-                            if avg_ratio_weighted_count > 0
-                            else None
-                        ),
-                    }
-                return {
-                    "by_signal": dict(by_signal),
-                }
-
-            total_steps = int(action_counts.get(0, 0) or 0) + int(action_counts.get(1, 0) or 0) + int(action_counts.get(2, 0) or 0)
-            total_steps += int(action_counts.get("other", 0) or 0)
-            hold_rate = float(action_counts.get(0, 0) or 0) / float(max(1, total_steps))
-            buy_rate = float(action_counts.get(1, 0) or 0) / float(max(1, total_steps))
-            sell_rate = float(action_counts.get(2, 0) or 0) / float(max(1, total_steps))
-            # 更通用的崩塌检测（人话：模型几乎只输出某一个动作）。
-            # 诊断用途，不改变训练语义。
-            max_rate = float(max(hold_rate, buy_rate, sell_rate))
-            if max_rate == hold_rate:
-                collapse_action = "hold"
-            elif max_rate == buy_rate:
-                collapse_action = "buy"
-            else:
-                collapse_action = "sell"
+            action_rate_summary = _build_eval_action_rate_summary(action_counts)
+            prof_mean = _mean_eval_metric(metrics_list, "profitability")
             # Finalize cost diagnostics (facts-only): add ratios for easier reading.
             try:
-                ex = fee_diag.get("executed") if isinstance(fee_diag.get("executed"), dict) else {}
-                fee_abs = fee_diag.get("estimated_fees_abs") if isinstance(fee_diag.get("estimated_fees_abs"), dict) else {}
-                notional_total = float(ex.get("notional_total", 0.0) or 0.0) if isinstance(ex, dict) else 0.0
-                if notional_total > 0.0 and isinstance(fee_abs, dict):
-                    fee_diag["estimated_fees_ratio_of_notional"] = {
-                        "rate_only_min0": float(fee_abs.get("rate_only_min0", 0.0) or 0.0) / notional_total,
-                        "realistic_with_min_commission": float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) / notional_total,
-                    }
-
-                # Estimate fee impact on profitability (facts-only):
-                # - profitability_mean is per-episode (final/initial - 1)
-                # - fees are aggregated across all episodes; use avg per episode for a comparable scale.
-                # This is an approximation because RL env uses fractional shares; use it as a warning signal.
-                n_ep = max(1, int(eval_episodes))
-                ib = float(initial_balance or 0.0)
-                if ib > 0.0 and isinstance(fee_abs, dict):
-                    avg_fee_min0 = float(fee_abs.get("rate_only_min0", 0.0) or 0.0) / float(n_ep)
-                    avg_fee_min5 = float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) / float(n_ep)
-                    fee_diag["estimated_fee_impact_on_profitability"] = {
-                        "notes": "approx: avg_fees_per_episode / initial_balance",
-                        "rate_only_min0": float(avg_fee_min0) / float(ib),
-                        "realistic_with_min_commission": float(avg_fee_min5) / float(ib),
-                    }
+                fee_diag, net_prof = _apply_eval_fee_impact_diagnostics(
+                    fee_diag=dict(fee_diag),
+                    eval_episodes=int(eval_episodes),
+                    initial_balance=float(initial_balance or 0.0),
+                    profitability_mean=prof_mean,
+                )
             except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
                 errors = fee_diag.get("errors") if isinstance(fee_diag.get("errors"), list) else []
                 errors.append(str(exc))
                 fee_diag["errors"] = errors
                 if str(fee_diag.get("status") or "") == "ready":
                     fee_diag["status"] = "degraded"
-            prof_mean = _mean("profitability")
-            net_prof: dict[str, Any] = {
-                "rate_only_min0": None,
-                "realistic_with_min_commission": None,
-                "notes": "approx: profitability_mean - (avg_fees_per_episode / initial_balance)",
-            }
-            try:
-                imp = fee_diag.get("estimated_fee_impact_on_profitability") if isinstance(fee_diag.get("estimated_fee_impact_on_profitability"), dict) else {}
-                if isinstance(imp, dict) and isinstance(prof_mean, (int, float)):
-                    a = imp.get("rate_only_min0")
-                    b = imp.get("realistic_with_min_commission")
-                    if isinstance(a, (int, float)):
-                        net_prof["rate_only_min0"] = float(prof_mean) - float(a)
-                    if isinstance(b, (int, float)):
-                        net_prof["realistic_with_min_commission"] = float(prof_mean) - float(b)
-            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-                errors = fee_diag.get("errors") if isinstance(fee_diag.get("errors"), list) else []
-                errors.append(str(exc))
-                fee_diag["errors"] = errors
-                if str(fee_diag.get("status") or "") == "ready":
-                    fee_diag["status"] = "degraded"
+                net_prof = {
+                    "rate_only_min0": None,
+                    "realistic_with_min_commission": None,
+                    "notes": "approx: profitability_mean - (avg_fees_per_episode / initial_balance)",
+                }
             action_diagnostics = _build_action_diagnostics_payload(
-                total_steps=int(total_steps),
-                hold_rate=float(hold_rate),
-                buy_rate=float(buy_rate),
-                sell_rate=float(sell_rate),
-                collapse_action=str(collapse_action),
+                total_steps=int(action_rate_summary["total_steps"]),
+                hold_rate=float(action_rate_summary["hold_rate"]),
+                buy_rate=float(action_rate_summary["buy_rate"]),
+                sell_rate=float(action_rate_summary["sell_rate"]),
+                collapse_action=str(action_rate_summary["collapse_action"]),
             )
-            risk_response_diagnostics = _build_eval_risk_response_diagnostics()
+            risk_response_diagnostics = _build_eval_risk_response_diagnostics(metrics_list)
 
             try:
                 env_eval.close()
             except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
                 pass
-            return {
-                "schema_version": 1,
-                "episodes": int(eval_episodes),
-                "collected": int(len(metrics_list)),
-                "profitability_mean": prof_mean,
-                # Facts-only: net-of-fee rough estimates (diagnostics only; do NOT affect training semantics).
-                "profitability_after_fee_estimate": net_prof,
-                "max_drawdown_mean": _mean("max_drawdown"),
-                "risk_adjusted_return_mean": _mean("risk_adjusted_return"),
-                "win_rate_mean": _mean("win_rate"),
-                "positive_day_rate_mean": (
-                    _mean("positive_day_rate") if _mean("positive_day_rate") is not None else _mean("win_rate")
-                ),
-                "trade_win_rate_mean": _mean("trade_win_rate"),
-                "buy_execution_diagnostics": {
-                    "buy_request_count_mean": _mean("buy_request_count"),
-                    "buy_trade_count_mean": _mean("buy_trade_count"),
-                    "buy_partial_fill_count_mean": _mean("buy_partial_fill_count"),
-                    "buy_zero_fill_count_mean": _mean("buy_zero_fill_count"),
-                    "buy_lot_size_adjusted_count_mean": _mean("buy_lot_size_adjusted_count"),
-                    "buy_lot_size_blocked_count_mean": _mean("buy_lot_size_blocked_count"),
-                    "buy_reallocation_fill_count_mean": _mean("buy_reallocation_fill_count"),
-                    "buy_reallocated_value_total_mean": _mean("buy_reallocated_value_total"),
-                    "buy_requested_value_total_mean": _mean("buy_requested_value_total"),
-                    "buy_executed_value_total_mean": _mean("buy_executed_value_total"),
-                    "buy_fill_ratio_total_mean": _mean("buy_fill_ratio_total"),
-                },
-                "cash_reserve_diagnostics": {
-                    "cash_reserve_step_count_mean": _mean("cash_reserve_step_count"),
-                    "cash_reserve_pressured_step_count_mean": _mean("cash_reserve_pressured_step_count"),
-                    "cash_reserve_ratio_mean": _mean("cash_reserve_ratio_mean"),
-                    "reserved_cash_target_mean": _mean("reserved_cash_target_mean"),
-                    "deployable_cash_target_hint_mean": _mean("deployable_cash_target_hint_mean"),
-                },
-                "sell_execution_diagnostics": {
-                    "sell_trade_count_mean": _mean("sell_trade_count"),
-                    "sell_stop_loss_count_mean": _mean("sell_stop_loss_count"),
-                    "sell_take_profit_count_mean": _mean("sell_take_profit_count"),
-                    "sell_rebalance_count_mean": _mean("sell_rebalance_count"),
-                    "sell_profit_trade_count_mean": _mean("sell_profit_trade_count"),
-                    "sell_loss_trade_count_mean": _mean("sell_loss_trade_count"),
-                    "sell_flat_trade_count_mean": _mean("sell_flat_trade_count"),
-                    "trade_win_rate_mean": _mean("trade_win_rate"),
-                    "sell_realized_pnl_ratio_mean": _mean("sell_realized_pnl_ratio_mean"),
-                    "sell_stop_loss_realized_pnl_ratio_mean": _mean("sell_stop_loss_realized_pnl_ratio_mean"),
-                    "sell_take_profit_realized_pnl_ratio_mean": _mean("sell_take_profit_realized_pnl_ratio_mean"),
-                    "sell_rebalance_realized_pnl_ratio_mean": _mean("sell_rebalance_realized_pnl_ratio_mean"),
-                },
-                # facts-only: raw per-episode metrics for future metrics extension / diagnostics.
-                "episode_metrics": list(metrics_list),
-                "risk_response_diagnostics": dict(risk_response_diagnostics),
-                "cost_diagnostics": dict(fee_diag),
-                "action_diagnostics": action_diagnostics,
-            }
+            return _build_eval_result_payload(
+                eval_episodes=int(eval_episodes),
+                metrics_list=list(metrics_list),
+                profitability_mean=prof_mean,
+                profitability_after_fee_estimate=dict(net_prof),
+                risk_response_diagnostics=dict(risk_response_diagnostics),
+                cost_diagnostics=dict(fee_diag),
+                action_diagnostics=dict(action_diagnostics),
+            )
 
         try:
             from stable_baselines3.common.callbacks import BaseCallback

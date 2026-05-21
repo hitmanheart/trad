@@ -22,7 +22,6 @@ except ImportError as e:
         "This project requires zinfra to be installed and importable.",
     ) from e
 
-from .fund_data_processors import FundDataProcessorFactory, RateLimiter
 from .tushare_config import TushareConfig
 
 logger = get_logger(__name__)
@@ -98,6 +97,7 @@ class UnifiedMapper:
 
 
 from trad_data.sources.tushare.tushare_loader_heavy_mixin import TushareLoaderHeavyMixin
+
 
 class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
     """Tushare数据源加载器，用于获取股票、指数等金融数据"""

@@ -330,12 +330,12 @@ class PaperTradingVenue:
             # fall back to prev_close-derived limits (best-effort).
             try:
                 h = self.market_data.get("high")
-                l = self.market_data.get("low")
+                low = self.market_data.get("low")
                 h = float(h) if h is not None else None
-                l = float(l) if l is not None else None
+                low = float(low) if low is not None else None
                 if h is not None and h > upper + 1e-6:
                     limit = None
-                if l is not None and l < lower - 1e-6:
+                if low is not None and low < lower - 1e-6:
                     limit = None
             except Exception:
                 # If we cannot validate, keep the snapshot limits.

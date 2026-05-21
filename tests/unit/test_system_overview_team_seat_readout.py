@@ -254,8 +254,8 @@ def test_extract_team_seat_readout_from_offline_eval() -> None:
     order_scope = out.get("order_policy_scope_summary") if isinstance(out.get("order_policy_scope_summary"), dict) else {}
     assert int(order_scope.get("seat_count") or 0) == 1
     assert int(order_scope.get("global_count") or 0) == 2
-    assert int(((order_scope.get("override_reason_counts") or {}).get("industry_crowding") or 0)) == 2
-    assert int(((order_scope.get("override_reason_counts_human") or {}).get("行业过于集中") or 0)) == 2
+    assert int((order_scope.get("override_reason_counts") or {}).get("industry_crowding") or 0) == 2
+    assert int((order_scope.get("override_reason_counts_human") or {}).get("行业过于集中") or 0) == 2
     assert str(order_scope.get("override_reason_summary_line") or "") == "行业过于集中=2"
     learned = out.get("learned_fields_verify_readout") if isinstance(out.get("learned_fields_verify_readout"), dict) else {}
     assert learned.get("headline") == "部分 trader 已观察到卖出路径，团队验收仍未完成"

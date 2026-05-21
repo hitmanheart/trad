@@ -3,8 +3,7 @@
 
 import pytest
 
-from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType
-from share.contracts.evaluation_contracts import RLEvaluationConfig
+from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType, RLEvaluationConfig
 from share.contracts.rl_environment_contracts import (
     EnhancedRLModelConfig,
 )

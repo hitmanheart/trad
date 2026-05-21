@@ -14,8 +14,8 @@ from share.contracts.cost_assumptions_contract import (
     build_a_share_rate_only_fee_assumptions,
     build_a_share_reward_fee_assumptions,
     build_env_cost_proxy_snapshot,
-    estimate_a_share_trade_fee_reward,
     estimate_a_share_trade_fee_rate_only,
+    estimate_a_share_trade_fee_reward,
 )
 
 

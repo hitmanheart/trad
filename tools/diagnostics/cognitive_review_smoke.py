@@ -17,7 +17,6 @@ from zservices.preflight.review_memory_service import generate_review_memory_rep
 from zservices.preflight.strategy_quality_service import generate_strategy_quality_report
 from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
 
-
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 _VALID_SOURCE_LANES = ("real", "paper", "backfill", "replay")
 

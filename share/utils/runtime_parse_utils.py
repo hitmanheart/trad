@@ -56,8 +56,8 @@ def safe_str(value: Any, default: str = "") -> str:
 
 
 def normalize_trader_type(raw: Any, *, default: str = "stable") -> str:
-    if hasattr(raw, "value") and isinstance(getattr(raw, "value"), str):
-        base = str(getattr(raw, "value") or "").strip()
+    if hasattr(raw, "value") and isinstance(raw.value, str):
+        base = str(raw.value or "").strip()
     else:
         base = str(raw or "").strip()
     if not base:

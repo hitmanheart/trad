@@ -58,7 +58,7 @@ def test_register_factory_singleton_returns_same_instance() -> None:
     a = c.resolve(_Dummy)
     b = c.resolve(_Dummy)
     assert a is b
-    assert getattr(a, "value") == 3
+    assert a.value == 3
 
 
 def test_register_callable_by_string_key_singleton_returns_same_instance() -> None:
@@ -76,4 +76,4 @@ def test_register_callable_by_string_key_singleton_returns_same_instance() -> No
     a = c.resolve("dummy_string_singleton")
     b = c.resolve("dummy_string_singleton")
     assert a is b
-    assert getattr(a, "value") == 9
+    assert a.value == 9

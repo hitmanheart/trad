@@ -14,11 +14,11 @@ from typing import Any
 
 import numpy as np
 
-from strategies.stock_selector import create_stock_selector
 import tools.tmp_stable_selector_boundary_feature_probe_20260520 as boundary_probe
+from strategies.stock_selector import create_stock_selector
 from tools.tmp_trend_candidate_generation_challenger_18d_probe_20260520 import (
-    _load_feature_frame,
     _load_available_snapshot_days,
+    _load_feature_frame,
     _load_snapshot_sidecars,
 )
 from tools.tmp_trend_selector_propagation_probe_20260520 import (

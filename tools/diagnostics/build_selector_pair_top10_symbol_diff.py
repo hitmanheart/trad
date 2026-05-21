@@ -313,6 +313,23 @@ def _feature_snapshot(
     return snapshot
 
 
+def _resolve_profile_feature_positions(
+    *,
+    feature_cols: list[str],
+    profile_feature_cols: tuple[str, ...],
+) -> tuple[tuple[str, int], ...]:
+    if not profile_feature_cols:
+        return ()
+    position_by_feature = {str(feature_name): feature_index for feature_index, feature_name in enumerate(feature_cols)}
+    resolved: list[tuple[str, int]] = []
+    for feature_name in profile_feature_cols:
+        feature_index = position_by_feature.get(str(feature_name))
+        if feature_index is None:
+            continue
+        resolved.append((str(feature_name), int(feature_index)))
+    return tuple(resolved)
+
+
 def _build_row_payload(
     *,
     as_of_date: str,
@@ -341,6 +358,105 @@ def _build_row_payload(
             feature_cols=feature_cols,
             profile_feature_cols=profile_feature_cols,
         ),
+    }
+
+
+def _make_summary_accumulator(*, profile_feature_positions: tuple[tuple[str, int], ...]) -> dict[str, Any]:
+    return {
+        "row_count": 0,
+        "return_sum_by_horizon": {},
+        "return_count_by_horizon": {},
+        "drawdown_sum_by_horizon": {},
+        "drawdown_count_by_horizon": {},
+        "profile_sum_by_feature": {feature_name: 0.0 for feature_name, _idx in profile_feature_positions},
+        "profile_count_by_feature": {feature_name: 0 for feature_name, _idx in profile_feature_positions},
+    }
+
+
+def _accumulate_summary_row(
+    *,
+    summary_acc: dict[str, Any],
+    row_index: int,
+    future_returns_by_horizon: dict[str, Any],
+    future_max_drawdowns_by_horizon: dict[str, Any],
+    feature_matrix: np.ndarray,
+    profile_feature_positions: tuple[tuple[str, int], ...],
+) -> None:
+    summary_acc["row_count"] = int(summary_acc.get("row_count", 0)) + 1
+
+    return_sum_by_horizon = summary_acc["return_sum_by_horizon"]
+    return_count_by_horizon = summary_acc["return_count_by_horizon"]
+    for horizon_key, horizon_values in future_returns_by_horizon.items():
+        try:
+            value = _safe_float(horizon_values[row_index])
+        except (IndexError, TypeError, KeyError):
+            value = None
+        if value is None:
+            continue
+        key = str(horizon_key)
+        return_sum_by_horizon[key] = float(return_sum_by_horizon.get(key, 0.0)) + float(value)
+        return_count_by_horizon[key] = int(return_count_by_horizon.get(key, 0)) + 1
+
+    drawdown_sum_by_horizon = summary_acc["drawdown_sum_by_horizon"]
+    drawdown_count_by_horizon = summary_acc["drawdown_count_by_horizon"]
+    for horizon_key, horizon_values in future_max_drawdowns_by_horizon.items():
+        try:
+            value = _safe_float(horizon_values[row_index])
+        except (IndexError, TypeError, KeyError):
+            value = None
+        if value is None:
+            continue
+        key = str(horizon_key)
+        drawdown_sum_by_horizon[key] = float(drawdown_sum_by_horizon.get(key, 0.0)) + float(value)
+        drawdown_count_by_horizon[key] = int(drawdown_count_by_horizon.get(key, 0)) + 1
+
+    profile_sum_by_feature = summary_acc["profile_sum_by_feature"]
+    profile_count_by_feature = summary_acc["profile_count_by_feature"]
+    for feature_name, feature_index in profile_feature_positions:
+        try:
+            value = _safe_float(feature_matrix[row_index, feature_index])
+        except (IndexError, TypeError):
+            value = None
+        if value is None:
+            continue
+        profile_sum_by_feature[feature_name] = float(profile_sum_by_feature.get(feature_name, 0.0)) + float(value)
+        profile_count_by_feature[feature_name] = int(profile_count_by_feature.get(feature_name, 0)) + 1
+
+
+def _finalize_summary_accumulator(summary_acc: dict[str, Any]) -> dict[str, Any]:
+    return_sum_by_horizon = dict(summary_acc.get("return_sum_by_horizon") or {})
+    return_count_by_horizon = dict(summary_acc.get("return_count_by_horizon") or {})
+    drawdown_sum_by_horizon = dict(summary_acc.get("drawdown_sum_by_horizon") or {})
+    drawdown_count_by_horizon = dict(summary_acc.get("drawdown_count_by_horizon") or {})
+    profile_sum_by_feature = dict(summary_acc.get("profile_sum_by_feature") or {})
+    profile_count_by_feature = dict(summary_acc.get("profile_count_by_feature") or {})
+
+    return {
+        "row_count": int(summary_acc.get("row_count", 0)),
+        "avg_return_by_horizon": {
+            key: (
+                float(return_sum_by_horizon[key]) / float(return_count_by_horizon[key])
+                if int(return_count_by_horizon.get(key, 0)) > 0
+                else None
+            )
+            for key in sorted(return_sum_by_horizon.keys())
+        },
+        "avg_max_drawdown_by_horizon": {
+            key: (
+                float(drawdown_sum_by_horizon[key]) / float(drawdown_count_by_horizon[key])
+                if int(drawdown_count_by_horizon.get(key, 0)) > 0
+                else None
+            )
+            for key in sorted(drawdown_sum_by_horizon.keys())
+        },
+        "avg_profile_features": {
+            key: (
+                float(profile_sum_by_feature[key]) / float(profile_count_by_feature[key])
+                if int(profile_count_by_feature.get(key, 0)) > 0
+                else None
+            )
+            for key in sorted(profile_sum_by_feature.keys())
+        },
     }
 
 
@@ -439,6 +555,7 @@ def build_selector_pair_topk_symbol_diff(
     max_symbols_per_day: int | None = None,
     profile_feature_cols: tuple[str, ...] = _DEFAULT_PROFILE_FEATURES,
     max_output_rows_per_side: int = 1000,
+    summary_only: bool = False,
 ) -> dict[str, Any]:
     baseline_manifest = _read_json(Path(baseline_manifest_path))
     candidate_manifest = _read_json(Path(candidate_manifest_path))
@@ -511,6 +628,15 @@ def build_selector_pair_topk_symbol_diff(
     candidate_added_rows: list[dict[str, Any]] = []
     baseline_removed_rows: list[dict[str, Any]] = []
     per_group: list[dict[str, Any]] = []
+    collect_detail_rows = not bool(summary_only)
+    profile_feature_positions = _resolve_profile_feature_positions(
+        feature_cols=source_feature_cols,
+        profile_feature_cols=profile_feature_cols,
+    )
+    candidate_added_summary_acc = _make_summary_accumulator(profile_feature_positions=profile_feature_positions)
+    baseline_removed_summary_acc = _make_summary_accumulator(profile_feature_positions=profile_feature_positions)
+    candidate_added_row_count = 0
+    baseline_removed_row_count = 0
 
     for group in group_iterator:
         if str(group.get("split") or "") != str(split):
@@ -534,47 +660,82 @@ def build_selector_pair_topk_symbol_diff(
         overlap_counts.append(int(overlap_count))
         group_count += 1
 
+        future_returns_by_horizon = (
+            group.get("future_returns_by_horizon") if isinstance(group.get("future_returns_by_horizon"), dict) else {}
+        )
+        future_max_drawdowns_by_horizon = (
+            group.get("future_max_drawdowns_by_horizon")
+            if isinstance(group.get("future_max_drawdowns_by_horizon"), dict)
+            else {}
+        )
         common_payload = {
             "as_of_date": str(group.get("as_of_date") or ""),
-            "future_returns_by_horizon": group.get("future_returns_by_horizon") if isinstance(group.get("future_returns_by_horizon"), dict) else {},
-            "future_max_drawdowns_by_horizon": group.get("future_max_drawdowns_by_horizon") if isinstance(group.get("future_max_drawdowns_by_horizon"), dict) else {},
+            "future_returns_by_horizon": future_returns_by_horizon,
+            "future_max_drawdowns_by_horizon": future_max_drawdowns_by_horizon,
             "feature_matrix": feature_matrix,
             "feature_cols": source_feature_cols,
             "profile_feature_cols": profile_feature_cols,
         }
         for row_index in candidate_added_indices:
-            candidate_added_rows.append(
-                _build_row_payload(
-                    **common_payload,
-                    symbol=symbols[row_index],
+            candidate_added_row_count += 1
+            if bool(summary_only):
+                _accumulate_summary_row(
+                    summary_acc=candidate_added_summary_acc,
                     row_index=row_index,
-                    baseline_score=float(baseline_scores[row_index]),
-                    candidate_score=float(candidate_scores[row_index]),
+                    future_returns_by_horizon=future_returns_by_horizon,
+                    future_max_drawdowns_by_horizon=future_max_drawdowns_by_horizon,
+                    feature_matrix=feature_matrix,
+                    profile_feature_positions=profile_feature_positions,
                 )
-            )
+            else:
+                candidate_added_rows.append(
+                    _build_row_payload(
+                        **common_payload,
+                        symbol=symbols[row_index],
+                        row_index=row_index,
+                        baseline_score=float(baseline_scores[row_index]),
+                        candidate_score=float(candidate_scores[row_index]),
+                    )
+                )
         for row_index in baseline_removed_indices:
-            baseline_removed_rows.append(
-                _build_row_payload(
-                    **common_payload,
-                    symbol=symbols[row_index],
+            baseline_removed_row_count += 1
+            if bool(summary_only):
+                _accumulate_summary_row(
+                    summary_acc=baseline_removed_summary_acc,
                     row_index=row_index,
-                    baseline_score=float(baseline_scores[row_index]),
-                    candidate_score=float(candidate_scores[row_index]),
+                    future_returns_by_horizon=future_returns_by_horizon,
+                    future_max_drawdowns_by_horizon=future_max_drawdowns_by_horizon,
+                    feature_matrix=feature_matrix,
+                    profile_feature_positions=profile_feature_positions,
                 )
+            else:
+                baseline_removed_rows.append(
+                    _build_row_payload(
+                        **common_payload,
+                        symbol=symbols[row_index],
+                        row_index=row_index,
+                        baseline_score=float(baseline_scores[row_index]),
+                        candidate_score=float(candidate_scores[row_index]),
+                    )
+                )
+        if collect_detail_rows:
+            per_group.append(
+                {
+                    "as_of_date": str(group.get("as_of_date") or ""),
+                    "baseline_top_symbols": [symbols[row_index] for row_index in baseline_top_indices],
+                    "candidate_top_symbols": [symbols[row_index] for row_index in candidate_top_indices],
+                    "candidate_added_symbols": [symbols[row_index] for row_index in candidate_added_indices],
+                    "baseline_removed_symbols": [symbols[row_index] for row_index in baseline_removed_indices],
+                    "topk_overlap_count": int(overlap_count),
+                }
             )
-        per_group.append(
-            {
-                "as_of_date": str(group.get("as_of_date") or ""),
-                "baseline_top_symbols": [symbols[row_index] for row_index in baseline_top_indices],
-                "candidate_top_symbols": [symbols[row_index] for row_index in candidate_top_indices],
-                "candidate_added_symbols": [symbols[row_index] for row_index in candidate_added_indices],
-                "baseline_removed_symbols": [symbols[row_index] for row_index in baseline_removed_indices],
-                "topk_overlap_count": int(overlap_count),
-            }
-        )
 
-    candidate_added_summary = _summarize_rows(candidate_added_rows)
-    baseline_removed_summary = _summarize_rows(baseline_removed_rows)
+    if bool(summary_only):
+        candidate_added_summary = _finalize_summary_accumulator(candidate_added_summary_acc)
+        baseline_removed_summary = _finalize_summary_accumulator(baseline_removed_summary_acc)
+    else:
+        candidate_added_summary = _summarize_rows(candidate_added_rows)
+        baseline_removed_summary = _summarize_rows(baseline_removed_rows)
     return {
         "metadata": {
             "diagnostic_version": _DIAGNOSTIC_VERSION,
@@ -597,6 +758,7 @@ def build_selector_pair_topk_symbol_diff(
             "baseline_feature_count": int(len(baseline_feature_cols)),
             "candidate_feature_count": int(len(candidate_feature_cols)),
             "feature_matrix_source": feature_matrix_source,
+            "summary_only": bool(summary_only),
         },
         "contract": {
             "data_sources": [
@@ -614,8 +776,8 @@ def build_selector_pair_topk_symbol_diff(
         "dataset_stats": dataset_stats if isinstance(dataset_stats, dict) else {},
         "summary": {
             "group_count": int(group_count),
-            "candidate_added_row_count": int(len(candidate_added_rows)),
-            "baseline_removed_row_count": int(len(baseline_removed_rows)),
+            "candidate_added_row_count": int(candidate_added_row_count),
+            "baseline_removed_row_count": int(baseline_removed_row_count),
             "avg_topk_overlap_count": _safe_mean([float(item) for item in overlap_counts]),
             "avg_topk_overlap_ratio": (
                 _safe_mean([float(item) / float(top_k) for item in overlap_counts]) if int(top_k) > 0 else None
@@ -637,13 +799,17 @@ def build_selector_pair_topk_symbol_diff(
                 ),
             },
         },
-        "examples": {
-            "worst_candidate_added_by_10d": _sort_rows_by_return(candidate_added_rows, horizon="10d", reverse=False, limit=20),
-            "best_baseline_removed_by_10d": _sort_rows_by_return(baseline_removed_rows, horizon="10d", reverse=True, limit=20),
-        },
-        "candidate_added_rows": _trim_rows(candidate_added_rows, max_rows=max_output_rows_per_side),
-        "baseline_removed_rows": _trim_rows(baseline_removed_rows, max_rows=max_output_rows_per_side),
-        "per_group": per_group,
+        "examples": (
+            {}
+            if bool(summary_only)
+            else {
+                "worst_candidate_added_by_10d": _sort_rows_by_return(candidate_added_rows, horizon="10d", reverse=False, limit=20),
+                "best_baseline_removed_by_10d": _sort_rows_by_return(baseline_removed_rows, horizon="10d", reverse=True, limit=20),
+            }
+        ),
+        "candidate_added_rows": [] if bool(summary_only) else _trim_rows(candidate_added_rows, max_rows=max_output_rows_per_side),
+        "baseline_removed_rows": [] if bool(summary_only) else _trim_rows(baseline_removed_rows, max_rows=max_output_rows_per_side),
+        "per_group": [] if bool(summary_only) else per_group,
     }
 
 
@@ -667,6 +833,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-symbols-per-day", type=int, default=None, help="每个交易日最多纳入多少只股票；默认全量")
     parser.add_argument("--profile-feature-cols", default=",".join(_DEFAULT_PROFILE_FEATURES), help="画像特征列，逗号分隔；none 表示不输出")
     parser.add_argument("--max-output-rows-per-side", type=int, default=1000, help="每侧最多输出多少条明细；默认 1000")
+    parser.add_argument("--summary-only", action="store_true", help="仅输出 summary，不写 examples / rows / per_group 明细")
     parser.add_argument("--output", required=True, help="输出 JSON 路径；建议 temp/<name>.json")
     return parser.parse_args(argv)
 
@@ -683,6 +850,7 @@ def main(argv: list[str] | None = None) -> int:
         max_symbols_per_day=args.max_symbols_per_day,
         profile_feature_cols=_parse_profile_feature_cols(str(args.profile_feature_cols)),
         max_output_rows_per_side=int(args.max_output_rows_per_side),
+        summary_only=bool(args.summary_only),
     )
     output_path = Path(args.output)
     _write_json(output_path, payload)

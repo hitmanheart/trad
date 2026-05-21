@@ -9,9 +9,9 @@ from typing import Any, Protocol
 import pandas as pd
 
 from share.types.market_environment_types import (
-    MarketEnvTraderStyle,
     MarketEnvironment,
     MarketEnvironmentScore,
+    MarketEnvTraderStyle,
     MarketStateFeatures,
     SectorHeatInfo,
     TraderEnvironmentAdaptation,

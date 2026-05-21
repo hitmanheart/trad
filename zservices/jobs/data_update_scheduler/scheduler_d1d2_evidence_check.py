@@ -11,12 +11,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from .state_store import DataUpdateTask
 from zservices.preflight.d1d2_evidence_chain_service import (
     OUT_LAST,
     generate_d1d2_evidence_chain_report,
     summarize_d1d2_evidence_chain_issues,
 )
+
+from .state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 

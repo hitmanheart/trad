@@ -22,9 +22,9 @@ def test_offline_eval_filters_missing_bar_symbol_to_avoid_full_window_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Regression: one suspended/missing-bar symbol must not invalidate the whole window."""
-    import zservices.trading.trading_plan_offline_evaluation_service as svc
     import backtest.engine.real_daily_backtest as engine_mod
     import zservices.preflight.data_readiness_service as preflight
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
 
     # Force report to use directory-based days (avoid dependence on real calendar SSOT).
     monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no_calendar")))

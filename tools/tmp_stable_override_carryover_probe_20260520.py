@@ -77,17 +77,17 @@ def main() -> int:
         if "symbol" in frame.columns:
             frame = frame.set_index("symbol", drop=False)
 
-        def _feature_mean(symbols: list[str]) -> dict[str, Any]:
+        def _feature_mean(symbols: list[str], feature_frame=frame) -> dict[str, Any]:
             out: dict[str, Any] = {}
             for feature in FEATURES:
                 vals = []
-                if feature not in frame.columns:
+                if feature not in feature_frame.columns:
                     out[feature] = None
                     continue
                 for sym in symbols:
-                    if str(sym) not in frame.index:
+                    if str(sym) not in feature_frame.index:
                         continue
-                    value = _safe_float(frame.loc[str(sym), feature])
+                    value = _safe_float(feature_frame.loc[str(sym), feature])
                     if value is not None:
                         vals.append(float(value))
                 out[feature] = _mean(vals)

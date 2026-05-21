@@ -221,10 +221,10 @@ DataTypeSpecificHandler: Any
 
 try:
     from zservices.data.core.metadata_manager import MetadataManager as _MetadataManager
-    from zservices.data.error_status_handler import ErrorStatusHandler as _ErrorStatusHandler
     from zservices.data.data_type_specific_handler import (
         DataTypeSpecificHandler as _DataTypeSpecificHandler,
     )
+    from zservices.data.error_status_handler import ErrorStatusHandler as _ErrorStatusHandler
 
     MetadataManager = _MetadataManager
     ErrorStatusHandler = _ErrorStatusHandler

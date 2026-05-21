@@ -10,6 +10,7 @@ from typing import Any
 
 from share.types import DataType, normalize_data_type
 
+
 class DownloadMode(Enum):
     """下载模式枚举"""
 

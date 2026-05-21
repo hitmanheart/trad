@@ -230,17 +230,17 @@ def calc_max_intraday_drawdown(*, highs: list[float], lows: list[float]) -> floa
         except Exception:
             h = float("nan")
         try:
-            l = float(lows[i])
+            low = float(lows[i])
         except Exception:
-            l = float("nan")
+            low = float("nan")
 
         if np.isfinite(h) and h > 0.0:
             running_max = h if running_max is None else float(max(float(running_max), float(h)))
         if running_max is None or not (np.isfinite(float(running_max)) and float(running_max) > 0.0):
             continue
-        if not np.isfinite(l):
+        if not np.isfinite(low):
             continue
-        dd = (float(running_max) - float(l)) / float(running_max)
+        dd = (float(running_max) - float(low)) / float(running_max)
         if not np.isfinite(dd):
             continue
         saw = True

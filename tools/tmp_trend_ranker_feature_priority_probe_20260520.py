@@ -84,7 +84,7 @@ def main() -> int:
         "no_behavior_change": True,
         "formal_use_allowed": False,
         "trader": TRADER,
-        "model_version_id": str((current.get("version_id") or "")),
+        "model_version_id": str(current.get("version_id") or ""),
         "registry_feature_scope_id": str(trend_registry_meta.get("feature_scope_id") or ""),
         "registry_feature_scope_signature": str(trend_registry_meta.get("feature_scope_signature") or ""),
         "payload_feature_count": int(len(feature_cols)),

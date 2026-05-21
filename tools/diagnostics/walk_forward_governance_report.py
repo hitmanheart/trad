@@ -25,7 +25,6 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 RUNTIME_DIR = Path("runtime_data")
 DEFAULT_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 

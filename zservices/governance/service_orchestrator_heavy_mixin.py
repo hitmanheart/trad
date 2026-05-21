@@ -12,18 +12,12 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from enum import Enum
-from threading import Event, Lock, Thread
-from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict
+from threading import Lock
+from typing import TYPE_CHECKING, Any, TypeAlias
 
-from config.unified_config_v2 import config_manager as unified_config_manager
-from zinfra.base.audit import audit_logger, generate_trace_id
-from zservices.governance.health_monitor import HealthMonitorConfig, ServiceHealthMonitor
-from zservices.governance.interfaces import IServiceOrchestrator, ServiceState as IServiceState
-from zservices.governance.service_base import ServiceHealthStatus
-from zservices.governance.service_factory import ServiceGovernanceFactory
+from zinfra.base.audit import audit_logger
+from zservices.governance.interfaces import ServiceState as IServiceState
 
 # 使用接口中定义的 ServiceState
 ServiceState: TypeAlias = IServiceState
@@ -34,7 +28,6 @@ from zservices.governance.service_orchestrator_types import (
     OrchestrationConfig,
     OrchestrationMetrics,
     OrchestrationTask,
-    ServiceDependency,
 )
 
 

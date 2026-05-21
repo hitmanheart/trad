@@ -5,8 +5,8 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
-from zapi.main import app
 from zapi.endpoints import evolution
+from zapi.main import app
 
 
 def _reset_db_singleton() -> None:

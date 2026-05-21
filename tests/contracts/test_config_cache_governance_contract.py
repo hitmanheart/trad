@@ -10,7 +10,6 @@ from pathlib import Path
 
 import config.unified_config_v2 as m
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 ALLOWED_PRIVATE_CONFIG_CACHE_FILES = {

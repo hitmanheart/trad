@@ -25,7 +25,7 @@ def test_render_with_runtime_context_marks_terminal_progress_as_history(tmp_path
         "stage_progress": {"timesteps_done": 20, "timesteps_total": 20, "eta_sec": 0},
         "manifest_path": "runtime_data/training_runs/run_done/manifest.json",
     }
-    progress_path.write_text("{}\n".format(show_progress.json.dumps(obj, ensure_ascii=False)), encoding="utf-8")
+    progress_path.write_text(f"{show_progress.json.dumps(obj, ensure_ascii=False)}\n", encoding="utf-8")
     monkeypatch.setattr(show_progress, "_list_active_rl_training_tasks", lambda: [])
 
     line = show_progress._render_with_runtime_context(obj=obj, path=progress_path)
@@ -48,7 +48,7 @@ def test_render_with_runtime_context_marks_running_progress_without_active_task_
         "stage_progress": {"timesteps_done": 50, "timesteps_total": 100, "eta_sec": 120},
         "manifest_path": "runtime_data/training_runs/run_running/manifest.json",
     }
-    progress_path.write_text("{}\n".format(show_progress.json.dumps(obj, ensure_ascii=False)), encoding="utf-8")
+    progress_path.write_text(f"{show_progress.json.dumps(obj, ensure_ascii=False)}\n", encoding="utf-8")
     monkeypatch.setattr(show_progress, "_list_active_rl_training_tasks", lambda: [])
 
     line = show_progress._render_with_runtime_context(obj=obj, path=progress_path)

@@ -280,16 +280,41 @@ def _collect_pair_facts(pair_dir: Path) -> list[PairLabelFacts]:
 
 
 def _pair_block(label: str, control: PairLabelFacts, tune: PairLabelFacts) -> str:
+    formal_identity_line = (
+        f"- 正式身份证：control `lane={control.optimization_lane}` / `pack={control.optimization_pack_id}` / "
+        f"`baseline={control.compare_baseline_run_id}` / `baseline_source={control.compare_baseline_source}`；"
+        f"tune `lane={tune.optimization_lane}` / `pack={tune.optimization_pack_id}` / "
+        f"`baseline={tune.compare_baseline_run_id}` / `baseline_source={tune.compare_baseline_source}`"
+    )
+    selection_reuse_line = (
+        f"- 同池对照：control `{control.selection_reuse_summary_line}` / "
+        f"`required={control.selection_reuse_required}`；"
+        f"tune `{tune.selection_reuse_summary_line}` / `required={tune.selection_reuse_required}`"
+    )
+    training_summary_line = (
+        f"- 训练摘要对照：control `net5={control.net5}` / `mdd={control.mdd}` / "
+        f"`中间仓位占比={control.middle_rate}`；"
+        f"tune `net5={tune.net5}` / `mdd={tune.mdd}` / `中间仓位占比={tune.middle_rate}`"
+    )
+    formal_board_line = (
+        f"- 正式读板对照（preferred_horizon={control.preferred_horizon}）："
+        f"control `ret={control.eval_total_return}` / `mdd={control.eval_mdd}` / "
+        f"`win_rate={control.eval_win_rate}` / `profit_factor={control.eval_profit_factor}` / "
+        f"`sharpe={control.eval_sharpe}` / `fees_total={control.eval_fees_total}`；"
+        f"tune `ret={tune.eval_total_return}` / `mdd={tune.eval_mdd}` / "
+        f"`win_rate={tune.eval_win_rate}` / `profit_factor={tune.eval_profit_factor}` / "
+        f"`sharpe={tune.eval_sharpe}` / `fees_total={tune.eval_fees_total}`"
+    )
     return "\n".join(
         [
             f"## {label}",
             "",
             f"- 控制组：`{control.label}`｜batch=`{control.batch_id}`｜run=`{control.run_id}`｜质量门=`{control.quality_gate}`｜证据门=`{control.evidence_gate}`",
             f"- 调优组：`{tune.label}`｜batch=`{tune.batch_id}`｜run=`{tune.run_id}`｜质量门=`{tune.quality_gate}`｜证据门=`{tune.evidence_gate}`",
-            f"- 正式身份证：control `lane={control.optimization_lane}` / `pack={control.optimization_pack_id}` / `baseline={control.compare_baseline_run_id}` / `baseline_source={control.compare_baseline_source}`；tune `lane={tune.optimization_lane}` / `pack={tune.optimization_pack_id}` / `baseline={tune.compare_baseline_run_id}` / `baseline_source={tune.compare_baseline_source}`",
-            f"- 同池对照：control `{control.selection_reuse_summary_line}` / `required={control.selection_reuse_required}`；tune `{tune.selection_reuse_summary_line}` / `required={tune.selection_reuse_required}`",
-            f"- 训练摘要对照：control `net5={control.net5}` / `mdd={control.mdd}` / `中间仓位占比={control.middle_rate}`；tune `net5={tune.net5}` / `mdd={tune.mdd}` / `中间仓位占比={tune.middle_rate}`",
-            f"- 正式读板对照（preferred_horizon={control.preferred_horizon}）：control `ret={control.eval_total_return}` / `mdd={control.eval_mdd}` / `win_rate={control.eval_win_rate}` / `profit_factor={control.eval_profit_factor}` / `sharpe={control.eval_sharpe}` / `fees_total={control.eval_fees_total}`；tune `ret={tune.eval_total_return}` / `mdd={tune.eval_mdd}` / `win_rate={tune.eval_win_rate}` / `profit_factor={tune.eval_profit_factor}` / `sharpe={tune.eval_sharpe}` / `fees_total={tune.eval_fees_total}`",
+            formal_identity_line,
+            selection_reuse_line,
+            training_summary_line,
+            formal_board_line,
             f"- 动作空间读板：control `{control.action_summary}`；tune `{tune.action_summary}`",
             f"- 正式晋升短因子：control `{control.promotion_reason}`；tune `{tune.promotion_reason}`",
             "- 人工结论栏：",

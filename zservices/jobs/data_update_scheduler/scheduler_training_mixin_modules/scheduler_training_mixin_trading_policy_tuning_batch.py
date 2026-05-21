@@ -14,7 +14,7 @@ from ..state_store import DataUpdateTask
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
+    pass
 
 
 def _execute_trading_policy_tuning_batch(self, task: DataUpdateTask, trace_id: str) -> bool:

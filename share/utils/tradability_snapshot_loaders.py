@@ -70,6 +70,7 @@ def _load_stk_limit_snapshot_cached(raw_root_str: str, trade_date_yyyymmdd: str)
             symbols[valid].to_numpy(),
             up_limits[valid].to_numpy(),
             down_limits[valid].to_numpy(),
+            strict=False,
         )
     }
 

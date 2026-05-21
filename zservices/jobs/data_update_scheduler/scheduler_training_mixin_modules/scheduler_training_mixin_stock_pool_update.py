@@ -14,7 +14,7 @@ from ..state_store import DataUpdateTask
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
+    pass
 
 def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> bool:
     """执行股票池更新任务。

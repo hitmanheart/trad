@@ -569,9 +569,9 @@ def render_simplified_download_tab() -> None:
             # 数据类型选择（可选，用于精确补齐缺口）
             try:
                 from config.data_download_config import (
-                    DAILY_UPDATE_DATA_TYPES,
                     D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
                     D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
+                    DAILY_UPDATE_DATA_TYPES,
                     MONTHLY_UPDATE_DATA_TYPES,
                     QUARTERLY_UPDATE_DATA_TYPES,
                 )

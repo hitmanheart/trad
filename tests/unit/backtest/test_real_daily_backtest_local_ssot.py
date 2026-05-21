@@ -25,10 +25,10 @@ def test_real_daily_backtest_uses_local_ssot_only(monkeypatch, tmp_path: Path) -
 
     monkeypatch.setattr(dlf, "get_data_loader_factory", _boom)
 
+    from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
     from config.path_manager import PathManager
     from share.contracts.evaluation_contracts import EvaluationConfig
     from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
-    from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
 
     pm = PathManager()
     raw = pm.get_data_dir("raw")

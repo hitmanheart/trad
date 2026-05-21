@@ -108,7 +108,7 @@ class CandidatePoolStats:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "CandidatePoolStats":
+    def from_dict(cls, data: dict[str, Any] | None) -> CandidatePoolStats:
         payload = dict(data or {})
         return cls(
             avg_candidate_count=float(payload.get("avg_candidate_count", 0.0) or 0.0),
@@ -141,7 +141,7 @@ class HorizonICSummary:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "HorizonICSummary":
+    def from_dict(cls, data: dict[str, Any] | None) -> HorizonICSummary:
         payload = dict(data or {})
         return cls(
             horizon_days=int(payload.get("horizon_days", 0) or 0),
@@ -172,7 +172,7 @@ class DecileSpreadSummary:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "DecileSpreadSummary":
+    def from_dict(cls, data: dict[str, Any] | None) -> DecileSpreadSummary:
         payload = dict(data or {})
         return cls(
             horizon_days=int(payload.get("horizon_days", 0) or 0),
@@ -207,7 +207,7 @@ class TopKQualitySummary:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "TopKQualitySummary":
+    def from_dict(cls, data: dict[str, Any] | None) -> TopKQualitySummary:
         payload = dict(data or {})
         return cls(
             horizon_days=int(payload.get("horizon_days", 0) or 0),
@@ -241,7 +241,7 @@ class FeatureGroupICSummary:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "FeatureGroupICSummary":
+    def from_dict(cls, data: dict[str, Any] | None) -> FeatureGroupICSummary:
         payload = dict(data or {})
         return cls(
             group_name=str(payload.get("group_name", "") or ""),
@@ -280,7 +280,7 @@ class TraderQualitySnapshot:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "TraderQualitySnapshot":
+    def from_dict(cls, data: dict[str, Any] | None) -> TraderQualitySnapshot:
         payload = dict(data or {})
         rank_ic_payload = payload.get("rank_ic_by_horizon") if isinstance(payload.get("rank_ic_by_horizon"), dict) else {}
         decile_payload = payload.get("decile_spread_by_horizon") if isinstance(payload.get("decile_spread_by_horizon"), dict) else {}
@@ -357,7 +357,7 @@ class StockSelectionQualitySnapshot:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "StockSelectionQualitySnapshot":
+    def from_dict(cls, data: dict[str, Any] | None) -> StockSelectionQualitySnapshot:
         payload = dict(data or {})
         by_trader_payload = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
         return cls(

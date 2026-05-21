@@ -16,7 +16,6 @@ from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 
-
 TraderFactory = Callable[[], object]
 DataFactory = Callable[[], pd.DataFrame]
 

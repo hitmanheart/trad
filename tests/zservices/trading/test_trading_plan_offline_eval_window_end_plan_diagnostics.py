@@ -110,9 +110,9 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_seat_state_action_summ
     diag = (((snap.get("by_trader") or {}).get("stable") or {}).get("diagnostics") or {})
     trader_diag = diag.get("trader") if isinstance(diag.get("trader"), dict) else {}
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("seat_blocked_count") or 0)) == 2
-    assert int((summary.get("sell_signal_symbol_count") or 0)) == 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("blocked") or 0)) == 2
+    assert int(summary.get("seat_blocked_count") or 0) == 2
+    assert int(summary.get("sell_signal_symbol_count") or 0) == 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("blocked") or 0) == 2
     assert summary.get("non_buy_reason_examples") == ["seat_blocked(status=frozen)"]
 
 
@@ -263,7 +263,7 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_order_policy_scope_sum
     summary = diag.get("order_policy_scope_summary") if isinstance(diag.get("order_policy_scope_summary"), dict) else {}
     assert int(summary.get("seat_count") or 0) == 1
     assert int(summary.get("global_count") or 0) == 1
-    assert int(((summary.get("override_reason_counts") or {}).get("industry_crowding") or 0)) == 1
+    assert int((summary.get("override_reason_counts") or {}).get("industry_crowding") or 0) == 1
 
 
 def test_build_reduce_summary_prefers_local_intended_target_position_over_legacy_and_final_target() -> None:

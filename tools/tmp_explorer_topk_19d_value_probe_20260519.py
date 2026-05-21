@@ -23,7 +23,6 @@ from zservices.trading.stock_selection_service import (
 )
 from zservices.trading.team_gate_long_window_compare_service import _build_selection_runner_context
 
-
 TRADER = "explorer"
 ENTRY_DELAY_DAYS = 1
 HORIZON_DAYS = 5
@@ -43,7 +42,7 @@ def _load_probe_source_dates() -> tuple[list[str], dict[str, dict[str, Any]]]:
         payload = json.loads(path.read_text(encoding="utf-8"))
         valid_dates = {
             str(x)[:10]
-            for x in list(((payload.get("summary") or {}).get("valid_dates") or []))
+            for x in list((payload.get("summary") or {}).get("valid_dates") or [])
             if str(x).strip()
         }
         for row in list(payload.get("results") or []):

@@ -5,7 +5,6 @@ ensuring that imports of project modules (e.g., from the 'core' directory) are r
 without requiring the project to be installed as a package.
 """
 
-import os
 import sys
 from pathlib import Path
 

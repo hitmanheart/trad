@@ -6,7 +6,6 @@ import logging
 from typing import Any
 
 from zservices.events.event_publisher import EventPublisher
-
 from zservices.events.event_types import EventType
 
 

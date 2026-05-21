@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _SOURCE = r'''\
 \
 def _build_held_action_score_compact_row(item: dict[str, Any]) -> dict[str, Any]:

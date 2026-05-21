@@ -15,8 +15,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from zui.pages.evolution_monitoring_page import EvolutionMonitoringPage
 
 

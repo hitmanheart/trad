@@ -425,11 +425,11 @@
 ### 6.2 未来代码阶段的 Docker 验证口径
 
 - 环境行为：
-  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/zservices/training/test_rl_training_runtime_env.py"`
+  - `docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/zservices/training/test_rl_training_runtime_env.py"`
 - serving 兼容：
-  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest -q -o addopts='' tests/unit/zservices/test_rl_serving_runtime.py"`
+  - `docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/zservices/test_rl_serving_runtime.py"`
 - 若未来真的进入代码迁移，再补：
-  - `python -m ruff check zservices/training/rl_training_runtime.py zservices/training/rl_training_runtime_seat_env.py tests/zservices/training/test_rl_training_runtime_env.py tests/unit/zservices/test_rl_serving_runtime.py`
+  - `docker compose exec -T app sh -lc "cd /app && ruff check zservices/training/rl_training_runtime.py zservices/training/rl_training_runtime_seat_env.py tests/zservices/training/test_rl_training_runtime_env.py tests/unit/zservices/test_rl_serving_runtime.py"`
 
 ## 7）流程复杂度自检
 
@@ -490,6 +490,7 @@
 
 - 当前判断：
   - Env 侧最安全、最值得拆的纯摘要层，已经基本收口。
+  - 阶段 1 golden 行为护栏已补强到 `step()` 最小 no-op 对照，覆盖训练 env 与 serving env 的 observation、reward、terminated/truncated、turnover、invalid action、trade count、fee 与 trades 关键字段一致性。
 
 ## 11）剩余候选分级
 

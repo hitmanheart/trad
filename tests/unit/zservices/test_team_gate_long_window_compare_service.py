@@ -102,9 +102,9 @@ def test_team_gate_long_window_compare_service_preset_enables_opportunistic_held
 
 
 def test_team_gate_long_window_compare_per_trader_plans_use_historical_account_config(tmp_path, monkeypatch) -> None:
-    from zservices.trading import team_gate_long_window_compare_service as m
     import zservices.trading.production_aligned_replay_service as replay
     import zservices.trading.trading_plan_generation_service as plan_gen
+    from zservices.trading import team_gate_long_window_compare_service as m
 
     snapshot_dir = tmp_path / "snapshots"
     snapshot_dir.mkdir(parents=True, exist_ok=True)
@@ -157,9 +157,9 @@ def test_team_gate_long_window_compare_per_trader_plans_use_historical_account_c
 
 
 def test_team_gate_long_window_compare_default_plans_use_research_policy_gate_overrides(tmp_path, monkeypatch) -> None:
-    from zservices.trading import team_gate_long_window_compare_service as m
     import zservices.trading.production_aligned_replay_service as replay
     import zservices.trading.trading_plan_generation_service as plan_gen
+    from zservices.trading import team_gate_long_window_compare_service as m
 
     snapshot_dir = tmp_path / "snapshots"
     snapshot_dir.mkdir(parents=True, exist_ok=True)

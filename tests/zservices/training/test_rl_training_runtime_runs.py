@@ -6,7 +6,7 @@ Role: manifest, history, registry, and scheduled-run coverage for trader RL trai
 
 from __future__ import annotations
 
-# ruff: noqa: F403,F405
+# ruff: noqa: F403,F405,I001
 from tests.zservices.rl_training_runtime_test_support import *
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zservices.training.rl_training_runtime_metadata import (
@@ -2602,6 +2602,10 @@ def test_rl_training_runtime_defaults_universe_to_stock_pool_and_restricts_candi
         "zservices.training.rl_training_runtime._load_universe_symbols_from_stock_pool",
         lambda: ["000001.SZ", "000002.SZ"],
     )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
+        lambda: ["000001.SZ", "000002.SZ"],
+    )
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="stable",
@@ -2739,6 +2743,10 @@ def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_p
 
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime._load_universe_symbols_from_stock_pool",
+        lambda: list(symbols),
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
         lambda: list(symbols),
     )
 

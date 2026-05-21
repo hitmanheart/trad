@@ -14,7 +14,6 @@ import pandas as pd
 
 from share.contracts.tradability_contracts import TradabilityCheck
 
-
 _EPS = 1e-8
 
 

@@ -26,7 +26,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "position_sizing_rootcause_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "position_sizing_rootcause_history"

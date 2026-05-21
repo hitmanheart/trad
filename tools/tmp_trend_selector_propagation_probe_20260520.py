@@ -16,8 +16,8 @@ import numpy as np
 from strategies.stock_selector import create_stock_selector
 from tools.tmp_stable_selector_boundary_feature_probe_20260520 import _build_symbol_detail_map
 from tools.tmp_trend_candidate_generation_challenger_18d_probe_20260520 import (
-    _load_feature_frame,
     _load_available_snapshot_days,
+    _load_feature_frame,
     _load_snapshot_sidecars,
 )
 from trad_data.stock_pool_factory import StockPoolManagerFactory
@@ -194,7 +194,6 @@ def main() -> int:
 
         added_selected = [sym for sym in added if sym in set(challenger_selected)]
         added_tradable = [sym for sym in added if sym in set(tradable_symbols)]
-        added_not_selected = [sym for sym in added if sym not in set(challenger_selected)]
 
         added_diag_rows: list[dict[str, Any]] = []
         for sym in added:

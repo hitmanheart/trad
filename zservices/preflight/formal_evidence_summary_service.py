@@ -9,12 +9,13 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable
+import json as json
 from pathlib import Path
 from typing import Any
 
-from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
+from zservices.governance.manual_review_item_ids import (
+    rl_step_c_bounded_transfer_item_id as rl_step_c_bounded_transfer_item_id,
+)
 from zservices.preflight.held_action_h3_independent_override_readiness_service import (
     build_h3_independent_override_readiness_summary,
 )
@@ -129,6 +130,28 @@ install_formal_evidence_summary_core_compacts(globals())
 install_formal_evidence_summary_held_action(globals())
 install_formal_evidence_summary_layers(globals())
 install_formal_evidence_summary_payload(globals())
+
+build_formal_evidence_summary = globals()["build_formal_evidence_summary"]
+build_held_action_same_direction_assist_gate_summary = globals()["build_held_action_same_direction_assist_gate_summary"]
+build_held_action_same_direction_assist_apply_candidate_compare_summary = globals()[
+    "build_held_action_same_direction_assist_apply_candidate_compare_summary"
+]
+build_held_action_same_direction_assist_apply_request_summary = globals()[
+    "build_held_action_same_direction_assist_apply_request_summary"
+]
+build_held_action_h3_stage_completion_summary = globals()["build_held_action_h3_stage_completion_summary"]
+build_team_gate_context_summary = globals()["build_team_gate_context_summary"]
+build_upstream_selection_repair_priority_summary = globals()["build_upstream_selection_repair_priority_summary"]
+build_responsibility_layer_1_completion_summary = globals()["build_responsibility_layer_1_completion_summary"]
+build_responsibility_layer_1_capability_handoff_summary = globals()[
+    "build_responsibility_layer_1_capability_handoff_summary"
+]
+build_responsibility_layer_2_completion_summary = globals()["build_responsibility_layer_2_completion_summary"]
+build_responsibility_layer_3_completion_summary = globals()["build_responsibility_layer_3_completion_summary"]
+build_responsibility_layer_4_completion_summary = globals()["build_responsibility_layer_4_completion_summary"]
+build_responsibility_layer_5_completion_summary = globals()["build_responsibility_layer_5_completion_summary"]
+build_responsibility_layers_completion_overview = globals()["build_responsibility_layers_completion_overview"]
+build_rl_step_c_next_apply_candidate_summary = globals()["build_rl_step_c_next_apply_candidate_summary"]
 
 _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
     "stable": {

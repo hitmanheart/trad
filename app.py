@@ -7,8 +7,8 @@ import argparse
 import os
 import sys
 
-from zinfra.logging.log_config import configure_logging, get_logger
 from zinfra.bootstrap_seed_policy import resolve_bootstrap_seed
+from zinfra.logging.log_config import configure_logging, get_logger
 
 configure_logging()
 logger = get_logger(__name__)
@@ -62,6 +62,7 @@ def start_cli_mode(args):
 
     try:
         from quant_cli import run_cli
+
         from zservices.session_manager import session_manager
 
         # Create new trading session

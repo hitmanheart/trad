@@ -17,8 +17,10 @@ import pandas as pd
 # Provide small compatible fallbacks so core utilities/tests can still run.
 try:  # pragma: no cover
     from sklearn.model_selection import train_test_split as train_test_split  # type: ignore[no-redef]
-    from sklearn.preprocessing import MinMaxScaler as MinMaxScaler  # type: ignore[no-redef]
-    from sklearn.preprocessing import StandardScaler as StandardScaler  # type: ignore[no-redef]
+    from sklearn.preprocessing import (
+        MinMaxScaler as MinMaxScaler,  # type: ignore[no-redef]
+        StandardScaler as StandardScaler,  # type: ignore[no-redef]
+    )
 except Exception:  # noqa: BLE001
 
     class StandardScaler:  # noqa: D101

@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 
 from zservices.jobs.data_update_scheduler.scheduler_task_state_service import (
     SchedulerTaskStateService,

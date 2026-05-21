@@ -11,8 +11,7 @@ from __future__ import annotations
 import sys
 import types
 
-from tools import backfill_weekly_offline_eval_history as backfill_tool
-from tools import replay_weekly_offline_eval_history as replay_tool
+from tools import backfill_weekly_offline_eval_history as backfill_tool, replay_weekly_offline_eval_history as replay_tool
 
 
 def _install_fake_refresh_modules(monkeypatch, calls: list[str]) -> None:

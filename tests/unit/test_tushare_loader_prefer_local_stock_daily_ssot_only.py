@@ -72,7 +72,7 @@ def test_tushare_loader_prefer_local_hard_error_on_legacy_exact(monkeypatch, tmp
 
     try:
         loader.load_stock_daily("000001.SZ", "20260101", "20260131", prefer_local=True)
-        assert False, "expected RuntimeError when legacy exists but SSOT is missing"
+        raise AssertionError("expected RuntimeError when legacy exists but SSOT is missing")
     except RuntimeError as exc:
         msg = str(exc)
         assert "ssot-only" in msg.lower()

@@ -17,7 +17,6 @@ import pandas as pd
 
 from config.path_manager import PathManager
 
-
 _EMPTY_INDUSTRY_TOKENS = {"", "nan", "none", "null", "nat"}
 
 

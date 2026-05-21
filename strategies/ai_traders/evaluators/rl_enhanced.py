@@ -613,4 +613,3 @@ def _create_fallback_result(
             "evaluation_type": "rl_enhanced_fallback",
         },
     )
-    metric_overrides = dict(metric_overrides or {})

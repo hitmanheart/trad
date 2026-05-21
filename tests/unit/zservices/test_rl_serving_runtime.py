@@ -143,6 +143,7 @@ def test_live_seat_runtime_state_ignores_terminal_fields_in_owned_positions() ->
         "market_value": 1000.0,
         "current_position_ratio": 0.1,
         "has_position": True,
+        "purchase_lots": [],
     }
     assert out["positions"] == {"AAA.SZ": 100.0}
     assert out["avg_costs"] == {"AAA.SZ": 9.0}
@@ -1812,6 +1813,22 @@ def test_training_and_serving_seat_env_snapshots_match_for_same_empty_seat_world
     assert float(live_state.get("balance_cash") or 0.0) == initial_balance
     assert serving_risk_meta == training_risk_meta
     np.testing.assert_allclose(serving_obs, training_obs, rtol=1e-6, atol=1e-6)
+
+    noop_action = np.asarray([0.0, 0.0], dtype=np.float32)
+    training_next_obs, training_reward, training_terminated, training_truncated, training_step_info = training_env.step(
+        noop_action
+    )
+    serving_next_obs, serving_reward, serving_terminated, serving_truncated, serving_step_info = serving_env.step(
+        noop_action
+    )
+
+    assert bool(serving_terminated) is bool(training_terminated)
+    assert bool(serving_truncated) is bool(training_truncated)
+    assert float(serving_reward) == float(training_reward)
+    np.testing.assert_allclose(serving_next_obs, training_next_obs, rtol=1e-6, atol=1e-6)
+    for key in ("turnover_value", "invalid_action_count", "trade_count", "estimated_fee_value"):
+        assert serving_step_info.get(key) == training_step_info.get(key)
+    assert list(serving_step_info.get("trades") or []) == list(training_step_info.get("trades") or [])
 
 
 def test_training_and_serving_seat_env_snapshots_match_for_same_held_position_world() -> None:

@@ -211,6 +211,6 @@ def test_real_daily_backtest_requires_open_high_low_close_columns() -> None:
     df = _make_market_data().drop(columns=["open"])
     try:
         engine.run_backtest(cfg, strategy_instance=strat, market_data=df)
-        assert False, "expected ValueError for missing required columns"
+        raise AssertionError("expected ValueError for missing required columns")
     except ValueError as exc:
         assert "missing required columns" in str(exc).lower()

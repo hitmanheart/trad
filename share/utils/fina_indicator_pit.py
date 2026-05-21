@@ -12,8 +12,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -215,7 +215,6 @@ def build_fina_indicator_pit_snapshot(
     - 仅使用 ann_date <= as_of_date 的行；
     - 每个 symbol 取 end_date 最大；若 end_date 相同取 ann_date 最大（应对同一期修订/补充披露）。
     """
-    spec = FinaIndicatorPitSpec()
     as_of_yyyymmdd = _to_yyyymmdd(as_of_date)
     root = data_root or PathManager().get_data_dir("raw")
 

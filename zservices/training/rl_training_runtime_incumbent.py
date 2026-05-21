@@ -1,0 +1,345 @@
+"""
+文件路径：zservices/training/rl_training_runtime_incumbent.py
+文件名：rl_training_runtime_incumbent.py
+文件职责：
+- 承接 `rl_training_runtime.py` 中 incumbent 候选解析与 shadow reset policy helper；
+- 不改变 registry 优先级、fallback incumbent 查询、续训顺序、模型加载或 registry 写入语义。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+
+def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, Any] | None) -> bool:
+    if not isinstance(required_signature, dict) or not required_signature:
+        return True
+    for key, expected in required_signature.items():
+        if expected in (None, "", [], {}):
+            continue
+        if candidate.get(key) != expected:
+            return False
+    return True
+
+
+def _incumbent_candidate_is_formal_eligible(
+    candidate: dict[str, Any] | None,
+    *,
+    read_json_dict_fn: Any,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> bool:
+    if not isinstance(candidate, dict):
+        return False
+    if not str(candidate.get("artifact_id") or "").strip():
+        return False
+
+    metadata: dict[str, Any] = {}
+    if isinstance(candidate.get("metadata"), dict):
+        metadata = dict(candidate.get("metadata") or {})
+    else:
+        manifest_path = str(candidate.get("manifest_path") or "").strip()
+        if manifest_path:
+            try:
+                manifest = read_json_dict_fn(Path(manifest_path))
+            except diagnostic_exceptions:
+                manifest = None
+            if isinstance(manifest, dict) and isinstance(manifest.get("metadata"), dict):
+                metadata = dict(manifest.get("metadata") or {})
+
+    if not metadata:
+        return True
+
+    if metadata.get("registry_write_enabled") is False:
+        return False
+
+    lifecycle = str(metadata.get("observation_schema_lifecycle") or "").strip().lower()
+    if lifecycle and lifecycle != "formal":
+        return False
+
+    request_purpose = str(metadata.get("request_purpose") or "").strip().lower()
+    if request_purpose in {
+        "same_pool_paired_control",
+        "diagnostic_only",
+        "shadow_reset_candidate_observation_only",
+    }:
+        return False
+
+    if bool(metadata.get("__paired_same_pool_diagnostic__")):
+        return False
+
+    schedule_meta = metadata.get("__schedule_meta__") if isinstance(metadata.get("__schedule_meta__"), dict) else {}
+    if isinstance(schedule_meta, dict) and bool(schedule_meta.get("diagnostic_only")):
+        return False
+
+    return True
+
+
+def _resolve_incumbent_candidate(
+    *,
+    store: Any,
+    runtime_dir: Path,
+    trader_type: str,
+    required_signature: dict[str, Any],
+    compare_cfg: dict[str, Any],
+    build_incumbent_registry_path_fn: Any,
+    load_incumbent_registry_fn: Any,
+    find_best_incumbent_model_fn: Any,
+    read_json_dict_fn: Any,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> tuple[dict[str, Any] | None, str]:
+    registry_path = build_incumbent_registry_path_fn(runtime_dir)
+    registry = load_incumbent_registry_fn(registry_path)
+    incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
+    current = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else None
+    if isinstance(current, dict):
+        signature = current.get("signature") if isinstance(current.get("signature"), dict) else {}
+        if (
+            _signature_matches(signature, required_signature)
+            and str(current.get("artifact_id") or "").strip()
+            and _incumbent_candidate_is_formal_eligible(
+                current,
+                read_json_dict_fn=read_json_dict_fn,
+                diagnostic_exceptions=diagnostic_exceptions,
+            )
+        ):
+            return dict(current), "registry"
+
+    best = find_best_incumbent_model_fn(
+        store,
+        trader_type,
+        required_signature=required_signature,
+        require_quality_gate=True,
+        require_evidence_gate=True,
+        compare_score_weights=(compare_cfg.get("weights") if isinstance(compare_cfg.get("weights"), dict) else None),
+    )
+    if isinstance(best, dict) and _incumbent_candidate_is_formal_eligible(
+        best,
+        read_json_dict_fn=read_json_dict_fn,
+        diagnostic_exceptions=diagnostic_exceptions,
+    ):
+        return dict(best), "fallback_best_eligible"
+    return None, "none"
+
+
+def _resolve_forced_continue_candidate(
+    *,
+    meta: dict[str, Any],
+    required_signature: dict[str, Any],
+    safe_str_fn: Any,
+    read_json_dict_fn: Any,
+) -> tuple[dict[str, Any] | None, str]:
+    artifact_id = safe_str_fn(meta.get("force_continue_artifact_id"))
+    if not artifact_id:
+        return None, "none"
+    manifest_path = safe_str_fn(meta.get("force_continue_manifest_path"))
+    source = safe_str_fn(meta.get("force_continue_source")) or "forced_continue_artifact"
+    manifest = read_json_dict_fn(Path(manifest_path)) if manifest_path else None
+    signature = meta.get("force_continue_signature") if isinstance(meta.get("force_continue_signature"), dict) else {}
+    if not signature and isinstance(manifest, dict):
+        signature = (
+            ((manifest.get("metadata") or {}).get("model_compatibility_signature"))
+            if isinstance((manifest.get("metadata") or {}).get("model_compatibility_signature"), dict)
+            else {}
+        )
+    if signature and not _signature_matches(dict(signature), required_signature):
+        return None, "forced_continue_incompatible"
+    compare_meta = (manifest.get("metadata") or {}) if isinstance(manifest, dict) else {}
+    compare_metrics = (manifest.get("metrics") or {}) if isinstance(manifest, dict) else {}
+    challenger_summary = (
+        ((compare_metrics.get("compare") or {}).get("challenger_summary"))
+        if isinstance(((compare_metrics.get("compare") or {})).get("challenger_summary"), dict)
+        else {}
+    )
+    compare_score = compare_meta.get("compare_score") if compare_meta.get("compare_score") is not None else None
+    return (
+        {
+            "artifact_id": str(artifact_id),
+            "manifest_path": str(manifest_path),
+            "signature": dict(signature or {}),
+            "summary": dict(challenger_summary or {}),
+            "compare_score": float(compare_score or 0.0),
+        },
+        str(source),
+    )
+
+
+def _evaluate_bootstrap_incumbent_decision(
+    *,
+    incumbent_candidate: dict[str, Any] | None,
+    incumbent_source: str,
+    promotion_decision: dict[str, Any],
+    challenger_summary: dict[str, Any],
+    evidence_gate: dict[str, Any],
+    training_mode: str,
+    meta: dict[str, Any],
+    safe_float_fn: Any,
+) -> dict[str, Any]:
+    _ = training_mode
+    floor_profitability = safe_float_fn(meta.get("bootstrap_min_profitability"), -0.20)
+    floor_max_drawdown = safe_float_fn(meta.get("bootstrap_min_max_drawdown"), -0.35)
+    require_evidence_gate = bool(meta.get("bootstrap_require_evidence_gate", True))
+    floor = {
+        "min_profitability": float(floor_profitability),
+        "min_max_drawdown": float(floor_max_drawdown),
+        "require_evidence_gate": bool(require_evidence_gate),
+    }
+    profitability_mean = safe_float_fn(challenger_summary.get("profitability_mean"), 0.0)
+    max_drawdown_mean = safe_float_fn(challenger_summary.get("max_drawdown_mean"), 0.0)
+    evidence_passed = bool((evidence_gate or {}).get("passed"))
+    summary = {
+        "profitability_mean": float(profitability_mean),
+        "max_drawdown_mean": float(max_drawdown_mean),
+        "evidence_gate_passed": bool(evidence_passed),
+    }
+
+    if isinstance(incumbent_candidate, dict) and str(incumbent_source or "").strip() == "registry":
+        return {
+            "decision": "skip_bootstrap_incumbent",
+            "recorded": False,
+            "reason": "formal_incumbent_already_available",
+            "decision_reasons": ["formal_incumbent_already_available"],
+            "bootstrap_floor": dict(floor),
+            "challenger_summary": dict(summary),
+        }
+    if bool(promotion_decision.get("promoted")):
+        return {
+            "decision": "skip_bootstrap_incumbent",
+            "recorded": False,
+            "reason": "formal_incumbent_promoted",
+            "decision_reasons": ["formal_incumbent_promoted"],
+            "bootstrap_floor": dict(floor),
+            "challenger_summary": dict(summary),
+        }
+    return {
+        "decision": "skip_bootstrap_incumbent",
+        "recorded": False,
+        "reason": "bootstrap_registry_retired_from_mainline",
+        "decision_reasons": ["bootstrap_registry_retired_from_mainline"],
+        "bootstrap_floor": dict(floor),
+        "challenger_summary": dict(summary),
+    }
+
+
+def _should_replace_bootstrap_incumbent(
+    *,
+    existing_bootstrap_candidate: dict[str, Any] | None,
+    required_signature: dict[str, Any],
+    challenger_compare_score: float,
+) -> bool:
+    if not isinstance(existing_bootstrap_candidate, dict):
+        return True
+    existing_signature = (
+        existing_bootstrap_candidate.get("signature")
+        if isinstance(existing_bootstrap_candidate.get("signature"), dict)
+        else {}
+    )
+    if not _signature_matches(existing_signature, required_signature):
+        return True
+    try:
+        existing_score = float(existing_bootstrap_candidate.get("compare_score"))
+    except (TypeError, ValueError, OverflowError):
+        return True
+    return float(challenger_compare_score) >= float(existing_score)
+
+
+def _resolve_shadow_reset_policy(
+    *,
+    history_path: Path,
+    trader_type: str,
+    incumbent_candidate: dict[str, Any] | None,
+    current_fine_symbols: list[str],
+    meta: dict[str, Any],
+    safe_int_fn: Any,
+    safe_float_fn: Any,
+    clamp_unit_float_fn: Any,
+    filter_history_by_trader_fn: Any,
+    load_history_entries_fn: Any,
+    count_recent_streak_fn: Any,
+    read_json_dict_fn: Any,
+    load_selection_symbols_from_artifact_fn: Any,
+    compute_symbol_set_overlap_ratio_fn: Any,
+) -> dict[str, Any]:
+    enabled = bool(meta.get("shadow_reset_enabled", False))
+    forced = bool(meta.get("force_shadow_reset_candidate", False))
+    min_spacing_runs = max(1, safe_int_fn(meta.get("shadow_reset_min_spacing_runs"), 4))
+    no_promotion_threshold = max(1, safe_int_fn(meta.get("shadow_reset_trigger_no_promotion_streak"), 4))
+    regression_threshold = max(1, safe_int_fn(meta.get("shadow_reset_trigger_regression_streak"), 2))
+    quality_fail_threshold = max(1, safe_int_fn(meta.get("shadow_reset_trigger_quality_fail_streak"), 2))
+    fine_symbol_overlap_min = clamp_unit_float_fn(meta.get("shadow_reset_trigger_fine_symbol_overlap_min"), 0.35)
+
+    history = filter_history_by_trader_fn(load_history_entries_fn(history_path), trader_type)
+    no_promotion_streak = count_recent_streak_fn(
+        history,
+        predicate=lambda row: not bool(((row.get("metadata") or {}).get("promotion_decision") or {}).get("promoted")),
+    )
+    quality_fail_streak = count_recent_streak_fn(
+        history,
+        predicate=lambda row: not bool(((row.get("metadata") or {}).get("compare_summary") or {}).get("quality_gate_passed")),
+    )
+    regression_streak = count_recent_streak_fn(
+        history,
+        predicate=lambda row: (
+            safe_float_fn((((row.get("metadata") or {}).get("promotion_decision") or {}).get("score_improvement")), 0.0)
+            < 0.0
+            or str((((row.get("metadata") or {}).get("promotion_decision") or {}).get("reason")) or "").strip()
+            in {
+                "challenger_quality_gate_failed",
+                "challenger_evidence_gate_failed",
+                "max_drawdown_degraded_too_much",
+                "turnover_cost_degraded_too_much",
+            }
+        ),
+    )
+
+    runs_since_last_shadow = 10**9
+    for idx, row in enumerate(reversed(history), start=1):
+        tmode = str(((row.get("metadata") or {}).get("training_mode")) or "").strip()
+        if tmode == "shadow_reset_candidate":
+            runs_since_last_shadow = int(idx - 1)
+            break
+
+    incumbent_manifest_path = str((incumbent_candidate or {}).get("manifest_path") or "").strip()
+    incumbent_manifest = read_json_dict_fn(Path(incumbent_manifest_path)) if incumbent_manifest_path else None
+    incumbent_selection_path = (
+        str(((incumbent_manifest or {}).get("metadata") or {}).get("selection_artifact_path") or "").strip()
+        if isinstance(incumbent_manifest, dict)
+        else ""
+    )
+    incumbent_fine_symbols = load_selection_symbols_from_artifact_fn(incumbent_selection_path, key="fine_symbols")
+    fine_symbol_overlap_ratio = compute_symbol_set_overlap_ratio_fn(list(current_fine_symbols), list(incumbent_fine_symbols))
+
+    reasons: list[str] = []
+    cadence_ok = int(runs_since_last_shadow) >= int(min_spacing_runs)
+    if bool(forced):
+        reasons.append("forced_shadow_reset_candidate")
+    if int(no_promotion_streak) >= int(no_promotion_threshold):
+        reasons.append("no_promotion_streak_exceeded")
+    if int(regression_streak) >= int(regression_threshold):
+        reasons.append("regression_streak_exceeded")
+    if int(quality_fail_streak) >= int(quality_fail_threshold):
+        reasons.append("quality_fail_streak_exceeded")
+    if fine_symbol_overlap_ratio is not None and float(fine_symbol_overlap_ratio) <= float(fine_symbol_overlap_min):
+        reasons.append("fine_symbol_pool_overlap_below_min")
+
+    triggered = bool(enabled and isinstance(incumbent_candidate, dict) and cadence_ok and reasons)
+    return {
+        "schema_version": 1,
+        "enabled": bool(enabled),
+        "forced": bool(forced),
+        "triggered": bool(triggered),
+        "cadence_ok": bool(cadence_ok),
+        "runs_since_last_shadow": int(runs_since_last_shadow if runs_since_last_shadow < 10**9 else len(history)),
+        "min_spacing_runs": int(min_spacing_runs),
+        "no_promotion_streak": int(no_promotion_streak),
+        "no_promotion_threshold": int(no_promotion_threshold),
+        "regression_streak": int(regression_streak),
+        "regression_threshold": int(regression_threshold),
+        "quality_fail_streak": int(quality_fail_streak),
+        "quality_fail_threshold": int(quality_fail_threshold),
+        "fine_symbol_overlap_ratio": (float(fine_symbol_overlap_ratio) if fine_symbol_overlap_ratio is not None else None),
+        "fine_symbol_overlap_min": float(fine_symbol_overlap_min),
+        "current_fine_symbol_count": int(len({str(x).strip() for x in current_fine_symbols if str(x).strip()})),
+        "incumbent_fine_symbol_count": int(len({str(x).strip() for x in incumbent_fine_symbols if str(x).strip()})),
+        "reasons": list(reasons),
+    }

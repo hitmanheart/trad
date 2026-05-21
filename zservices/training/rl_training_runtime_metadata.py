@@ -9,9 +9,30 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
+from datetime import date
 from pathlib import Path
 from typing import Any
+
+import pandas as pd
+
+from config.path_manager import get_path_manager
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    get_rl_observation_schema_lifecycle,
+)
+from share.utils.runtime_parse_utils import normalize_trader_type, safe_float
+from zservices.training.rl_training_runtime_data import _resolve_symbol_daily_dir
+from zservices.training.rl_training_runtime_observation import (
+    _DEFAULT_SEAT_SYMBOL_COUNT,
+    _LEGACY_ACTION_SPACE_FAMILY_ID,
+    _SEAT_ENV_FAMILY_ID,
+    _resolve_action_space_family,
+    _resolve_env_family,
+    _resolve_observation_profile,
+)
 
 _OPTIMIZATION_LANE_LABELS = {
     "baseline": "基线续训",
@@ -28,6 +49,8 @@ _TRAINING_RELEASE_CONTEXT_FIELDS = (
     "scratch_challenger_parent_incumbent_run_id",
 )
 READONLY_METADATA_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError)
+_LEGACY_ENV_FAMILY_ID = "single_symbol_episode_v1"
+_RL_REWARD_MODE_NET_FEE = "log_return_net_fee"
 
 
 def _safe_str(v: Any) -> str:
@@ -113,6 +136,701 @@ def _build_training_budget_effective_metadata(
     }
 
 
+def _clamp_unit_float(value: Any, default: float = 0.0) -> float:
+    return float(max(0.0, min(1.0, float(safe_float(value, default)))))
+
+
+def _safe_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _build_env_cost_proxy_notes(*, reward_mode: str) -> str:
+    if str(reward_mode or "") == _RL_REWARD_MODE_NET_FEE:
+        return (
+            "RL env uses fee-aware reward (broker_min5_v1) plus turnover/invalid_action proxy; "
+            "slippage remains disabled in formal baseline"
+        )
+    return "RL env uses proxy costs (turnover/invalid_action); realistic fee model below is diagnostics-only"
+
+
+def _build_runtime_risk_metadata_view(
+    *,
+    risk_params: dict[str, Any] | None,
+    runtime_state_status: Any = None,
+    runtime_state_error: Any = None,
+) -> dict[str, Any]:
+    risk_params = risk_params if isinstance(risk_params, dict) else {}
+    return {
+        "max_position_size": _clamp_unit_float(risk_params.get("max_position_size"), 0.8),
+        "buy_step_ratio": _clamp_unit_float(risk_params.get("buy_step_ratio"), 0.1),
+        "runtime_state_status": str(runtime_state_status or "unknown"),
+        "runtime_state_error": runtime_state_error,
+    }
+
+
+def _hash_symbols(symbols: list[str]) -> str:
+    h = hashlib.md5()
+    for s in symbols:
+        h.update(str(s).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def _assert_formal_schedule_does_not_use_legacy_env_family(
+    *,
+    meta: dict[str, Any],
+    trigger: str,
+    normalize_env_family_id_fn: Any,
+    legacy_env_family_id: str,
+) -> None:
+    env_family = normalize_env_family_id_fn(meta.get("env_family"))
+    if str(env_family) != str(legacy_env_family_id):
+        return
+
+    schedule_source = str(meta.get("schedule_source") or "").strip().lower()
+    schedule_trigger = str(meta.get("training_schedule_trigger_source") or "").strip().lower()
+    trigger_effective = str(trigger or "").strip().lower()
+    formal_schedule_triggers = {
+        "training_schedule_runner",
+        "weekly_env_training_workflow",
+    }
+    is_formal_schedule = bool(
+        schedule_source == "training_schedule.json"
+        or schedule_trigger in formal_schedule_triggers
+        or trigger_effective in formal_schedule_triggers
+    )
+    if not is_formal_schedule:
+        return
+
+    raise ValueError(
+        "legacy_env_family_not_allowed_for_formal_schedule:"
+        f"{env_family}"
+    )
+
+
+def _initialize_training_runtime_contract_metadata(
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    observation_profile_diag = _resolve_observation_profile(meta)
+    env_family_diag = _resolve_env_family(meta)
+    meta["observation_profile"] = str(
+        observation_profile_diag.get("observation_profile") or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    )
+    meta["observation_schema_version"] = str(
+        observation_profile_diag.get("observation_schema_version")
+        or meta.get("observation_profile")
+        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    )
+    observation_schema_lifecycle = get_rl_observation_schema_lifecycle(meta.get("observation_schema_version"))
+    meta["observation_schema_lifecycle"] = str(observation_schema_lifecycle.get("lifecycle") or "unknown")
+    meta["observation_schema_history_only"] = bool(observation_schema_lifecycle.get("history_only"))
+    meta["observation_selector_source"] = str(observation_profile_diag.get("selector_source") or "observation_profile")
+    meta["observation_profile_alias_status"] = str(observation_profile_diag.get("profile_alias_status") or "exact")
+    meta["observation_profile_expected_switches"] = dict(observation_profile_diag.get("expected_switches") or {})
+    meta["env_family"] = str(env_family_diag.get("env_family") or _SEAT_ENV_FAMILY_ID)
+    meta["seat_symbol_count"] = int(env_family_diag.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
+    action_space_family_diag = _resolve_action_space_family(
+        meta,
+        env_family=str(meta.get("env_family") or _SEAT_ENV_FAMILY_ID),
+    )
+    meta["action_space_family"] = str(
+        action_space_family_diag.get("action_space_family") or _LEGACY_ACTION_SPACE_FAMILY_ID
+    )
+    return observation_profile_diag
+
+
+def _resolve_trader_rl_training_runtime_paths(meta: dict[str, Any]) -> tuple[Path, Path, Path]:
+    pm = get_path_manager()
+    runtime_dir = Path(str(meta.get("runtime_dir") or pm.get_runtime_dir()))
+    raw_root = pm.get_data_dir("raw")
+    default_symbol_dir = raw_root / "stock" / "stock_daily" / "symbol"
+    data_root = Path(str(meta.get("data_root") or default_symbol_dir))
+    return runtime_dir, raw_root, _resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
+
+
+def _initialize_fundamental_runtime(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+    resolve_optional_fundamental_analyzer_fn: Any,
+) -> tuple[bool, bool, Any | None, dict[str, Any] | None, str | None, str]:
+    enable_fundamental_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_fundamental", False)
+    )
+    fundamental_config = meta.get("fundamental_config")
+    fundamental_config = fundamental_config if isinstance(fundamental_config, dict) else None
+    (
+        enable_fundamental,
+        fundamental_analyzer,
+        fundamental_disabled_reason,
+        fundamental_resolution_mode,
+    ) = resolve_optional_fundamental_analyzer_fn(
+        enable_requested=bool(enable_fundamental_requested),
+        fundamental_analyzer=None,
+        fundamental_config=fundamental_config,
+    )
+    meta.setdefault(
+        "fundamental",
+        _build_fundamental_runtime_metadata(
+            enabled_requested=bool(enable_fundamental_requested),
+            enabled_effective=bool(enable_fundamental),
+            disabled_reason=fundamental_disabled_reason,
+            resolution_mode=fundamental_resolution_mode,
+        ),
+    )
+    return (
+        bool(enable_fundamental_requested),
+        bool(enable_fundamental),
+        fundamental_analyzer,
+        fundamental_config,
+        fundamental_disabled_reason,
+        str(fundamental_resolution_mode),
+    )
+
+
+def _initialize_cyq_feature_runtime(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+    init_cyq_feature_provider_fn: Any,
+) -> tuple[bool, bool, Any | None, str | None]:
+    enable_cyq_features_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
+    )
+    enable_cyq_features, cyq_provider, cyq_disabled_reason = init_cyq_feature_provider_fn(
+        enabled_requested=bool(enable_cyq_features_requested),
+    )
+    meta.setdefault(
+        "cyq_features",
+        {
+            "enabled_requested": bool(enable_cyq_features_requested),
+            "enabled_effective": bool(enable_cyq_features),
+            "disabled_reason": cyq_disabled_reason,
+            "coverage": {},
+        },
+    )
+    return (
+        bool(enable_cyq_features_requested),
+        bool(enable_cyq_features),
+        cyq_provider,
+        cyq_disabled_reason,
+    )
+
+
+def _initialize_stock_behavior_feature_runtime(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+    init_stock_behavior_feature_provider_fn: Any,
+) -> tuple[bool, bool, Any | None, str | None]:
+    enable_stock_behavior_features_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_stock_behavior_features", False)
+    )
+    (
+        enable_stock_behavior_features,
+        stock_behavior_provider,
+        stock_behavior_disabled_reason,
+    ) = init_stock_behavior_feature_provider_fn(
+        enabled_requested=bool(enable_stock_behavior_features_requested),
+    )
+    meta.setdefault(
+        "stock_behavior_features",
+        {
+            "enabled_requested": bool(enable_stock_behavior_features_requested),
+            "enabled_effective": bool(enable_stock_behavior_features),
+            "disabled_reason": stock_behavior_disabled_reason,
+            "coverage": {},
+        },
+    )
+    return (
+        bool(enable_stock_behavior_features_requested),
+        bool(enable_stock_behavior_features),
+        stock_behavior_provider,
+        stock_behavior_disabled_reason,
+    )
+
+
+def _initialize_reward_and_state_effective_metadata(
+    *,
+    meta: dict[str, Any],
+    seat_symbol_count: int,
+    seat_target_position_buckets_eff: list[float],
+    normalize_reward_mode_fn: Any,
+    safe_float_fn: Any,
+    normalize_preferred_holding_count_band_fn: Any,
+    reward_mode_uses_rate_only_fee_reward_fn: Any,
+    formal_risk_pressure_reward_scale_cap: float,
+    formal_holding_count_penalty_coef_cap: float,
+) -> dict[str, Any]:
+    reward_mode_req = str(meta.get("reward_mode") or "").strip()
+    reward_mode_eff = normalize_reward_mode_fn(reward_mode_req)
+    turnover_penalty_coef_eff = max(0.0, safe_float_fn(meta.get("turnover_penalty_coef"), 0.0))
+    invalid_action_penalty_eff = max(0.0, safe_float_fn(meta.get("invalid_action_penalty"), 0.0))
+    preferred_holding_count_min_eff, preferred_holding_count_max_eff = normalize_preferred_holding_count_band_fn(
+        seat_symbol_count=int(seat_symbol_count),
+        preferred_min=meta.get("preferred_holding_count_min"),
+        preferred_max=meta.get("preferred_holding_count_max"),
+    )
+    holding_count_penalty_coef_requested = max(0.0, safe_float_fn(meta.get("holding_count_penalty_coef"), 0.0))
+    reward_shaping_guardrail_source = "unspecified"
+    reward_shaping_guardrail_mode = ""
+    for mode_key in ("run_mode", "schedule_mode", "mode"):
+        mode_value = str(meta.get(mode_key) or "").strip()
+        if mode_value:
+            reward_shaping_guardrail_source = str(mode_key)
+            reward_shaping_guardrail_mode = str(mode_value)
+            break
+    reward_shaping_guardrail_mode_low = str(reward_shaping_guardrail_mode).lower()
+    risk_pressure_reward_scale_default = (
+        float(formal_risk_pressure_reward_scale_cap)
+        if reward_shaping_guardrail_mode_low == "formal"
+        else 0.0
+    )
+    risk_pressure_reward_scale_requested = max(
+        0.0,
+        safe_float_fn(meta.get("risk_pressure_reward_scale"), risk_pressure_reward_scale_default),
+    )
+    if preferred_holding_count_min_eff is None and preferred_holding_count_max_eff is None:
+        holding_count_penalty_coef_eff = 0.0
+        meta["holding_count_penalty_status"] = "inactive_missing_preferred_band"
+    else:
+        holding_count_penalty_coef_eff = float(holding_count_penalty_coef_requested)
+        if reward_shaping_guardrail_mode_low == "formal":
+            formal_holding_cap = max(
+                0.0,
+                safe_float_fn(
+                    meta.get("formal_holding_count_penalty_coef_cap"),
+                    float(formal_holding_count_penalty_coef_cap),
+                ),
+            )
+            holding_count_penalty_coef_eff = float(
+                min(float(holding_count_penalty_coef_requested), float(formal_holding_cap))
+            )
+            meta["formal_holding_count_penalty_coef_cap"] = float(formal_holding_cap)
+            if holding_count_penalty_coef_requested > float(formal_holding_cap):
+                meta["holding_count_penalty_status"] = "clamped_to_formal_cap"
+            else:
+                meta["holding_count_penalty_status"] = "formal_within_cap"
+        else:
+            meta["holding_count_penalty_status"] = "non_formal_requested"
+
+    reward_shaping_guardrail_status = "inactive"
+    reward_shaping_guardrail_reason = "non_formal_mode"
+    risk_pressure_reward_scale_eff = float(risk_pressure_reward_scale_requested)
+    if reward_shaping_guardrail_mode_low == "formal":
+        formal_cap = max(
+            0.0,
+            safe_float_fn(
+                meta.get("formal_risk_pressure_reward_scale_cap"),
+                float(formal_risk_pressure_reward_scale_cap),
+            ),
+        )
+        risk_pressure_reward_scale_eff = float(
+            min(float(risk_pressure_reward_scale_requested), float(formal_cap))
+        )
+        meta["formal_risk_pressure_reward_scale_cap"] = float(formal_cap)
+        if risk_pressure_reward_scale_requested > float(formal_cap):
+            reward_shaping_guardrail_status = "clamped_to_formal_cap"
+            reward_shaping_guardrail_reason = "formal_training_caps_runtime_reward_shaping"
+        elif risk_pressure_reward_scale_requested > 0.0:
+            reward_shaping_guardrail_status = "formal_within_cap"
+            reward_shaping_guardrail_reason = "formal_training_allows_weak_runtime_reward_shaping_with_cap"
+        else:
+            reward_shaping_guardrail_status = "formal_zero_requested"
+            reward_shaping_guardrail_reason = "formal_training_zero_requested_runtime_reward_shaping"
+
+    state_std_req = str(meta.get("state_standardization_mode") or "window").strip()
+    state_std_low = state_std_req.lower()
+    if state_std_low in ("global", "scaler", "global_scaler", "legacy"):
+        state_std_eff = "global"
+    else:
+        state_std_eff = "window"
+        if state_std_low not in ("window", "rolling", "per_window"):
+            meta.setdefault("state_standardization_mode_invalid_requested", state_std_req)
+
+    meta["reward_mode"] = reward_mode_eff
+    meta["turnover_penalty_coef"] = float(turnover_penalty_coef_eff)
+    meta["invalid_action_penalty"] = float(invalid_action_penalty_eff)
+    meta["preferred_holding_count_min"] = preferred_holding_count_min_eff
+    meta["preferred_holding_count_max"] = preferred_holding_count_max_eff
+    meta["holding_count_penalty_coef"] = float(holding_count_penalty_coef_eff)
+    meta["holding_count_penalty_coef_requested"] = float(holding_count_penalty_coef_requested)
+    meta["risk_pressure_reward_scale"] = float(risk_pressure_reward_scale_eff)
+    meta["risk_pressure_reward_scale_requested"] = float(risk_pressure_reward_scale_requested)
+    meta["risk_pressure_reward_scale_effective"] = float(risk_pressure_reward_scale_eff)
+    meta["reward_shaping_guardrail_status"] = str(reward_shaping_guardrail_status)
+    meta["reward_shaping_guardrail_reason"] = str(reward_shaping_guardrail_reason)
+    meta["reward_shaping_guardrail_mode_source"] = str(reward_shaping_guardrail_source)
+    meta["reward_shaping_guardrail_mode_value"] = str(reward_shaping_guardrail_mode)
+    meta["seat_target_position_buckets"] = [float(x) for x in seat_target_position_buckets_eff]
+    meta["seat_target_bucket_count"] = int(len(seat_target_position_buckets_eff))
+    meta["state_standardization_mode"] = state_std_eff
+
+    meta["reward_mode_effective"] = str(reward_mode_eff)
+    meta["reward_params_effective"] = {
+        "turnover_penalty_coef": float(turnover_penalty_coef_eff),
+        "invalid_action_penalty": float(invalid_action_penalty_eff),
+        "preferred_holding_count_min": preferred_holding_count_min_eff,
+        "preferred_holding_count_max": preferred_holding_count_max_eff,
+        "holding_count_penalty_coef": float(holding_count_penalty_coef_eff),
+        "risk_pressure_reward_scale": float(risk_pressure_reward_scale_eff),
+        "fee_reward_model": (
+            "broker_min5_v1" if reward_mode_uses_rate_only_fee_reward_fn(reward_mode_eff) else "disabled"
+        ),
+        "seat_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
+    }
+    meta["state_standardization_mode_effective"] = str(state_std_eff)
+    return {
+        "reward_mode_eff": str(reward_mode_eff),
+        "turnover_penalty_coef_eff": float(turnover_penalty_coef_eff),
+        "invalid_action_penalty_eff": float(invalid_action_penalty_eff),
+        "preferred_holding_count_min_eff": preferred_holding_count_min_eff,
+        "preferred_holding_count_max_eff": preferred_holding_count_max_eff,
+        "holding_count_penalty_coef_eff": float(holding_count_penalty_coef_eff),
+        "risk_pressure_reward_scale_eff": float(risk_pressure_reward_scale_eff),
+        "state_std_eff": str(state_std_eff),
+    }
+
+
+def _build_nonnull_coverage_payload(
+    *,
+    symbol_map: dict[str, pd.DataFrame],
+    column_ratio_keys: dict[str, str],
+) -> dict[str, Any]:
+    total_rows = 0
+    nonnull_counts = {str(column): 0 for column in column_ratio_keys}
+    for df in list(symbol_map.values()):
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            continue
+        total_rows += int(len(df))
+        for column in nonnull_counts:
+            if column in df.columns:
+                nonnull_counts[column] += int(df[column].notna().sum())
+    payload: dict[str, Any] = {"rows_total": int(total_rows)}
+    for column, ratio_key in column_ratio_keys.items():
+        payload[str(ratio_key)] = float(nonnull_counts[str(column)] / total_rows) if total_rows > 0 else 0.0
+    return payload
+
+
+def _attach_sector_features_to_fine_map(
+    *,
+    fine_map: dict[str, pd.DataFrame],
+    sector_provider: Any,
+    as_of_date: str,
+    meta: dict[str, Any],
+) -> dict[str, pd.DataFrame]:
+    end_s = str(as_of_date or "").replace("-", "")
+    if not (len(end_s) == 8 and end_s.isdigit()):
+        end_s = str(meta.get("sector_features", {}).get("coverage", {}).get("range_end") or "")
+    if not (len(end_s) == 8 and end_s.isdigit()):
+        end_s = pd.Timestamp(max(df.index.max() for df in fine_map.values())).strftime("%Y%m%d")
+    for sym, df in list(fine_map.items()):
+        fine_map[sym] = sector_provider.attach_sector_features_to_stock_df(
+            stock_df=df,
+            con_code=str(sym),
+            member_date=end_s,
+        )
+    return fine_map
+
+
+def _attach_cyq_features_to_fine_map(
+    *,
+    fine_map: dict[str, pd.DataFrame],
+    cyq_provider: Any,
+) -> dict[str, pd.DataFrame]:
+    for sym, df in list(fine_map.items()):
+        fine_map[sym] = cyq_provider.attach_cyq_features_to_stock_df(stock_df=df, symbol=str(sym))
+    return fine_map
+
+
+def _resolve_trader_rl_training_basic_params(
+    *,
+    meta: dict[str, Any],
+    trader_type: str,
+    window_days: int | None,
+    trigger_source: str | None,
+) -> dict[str, Any]:
+    window_size = _safe_int(meta.get("window_size"), 30)
+    return {
+        "tt": str(normalize_trader_type(trader_type)),
+        "window": int(window_days) if window_days is not None else _safe_int(meta.get("window_days"), 365),
+        "trigger": str(trigger_source or meta.get("trigger_source") or "manual"),
+        "seed": _safe_int(meta.get("seed"), 42),
+        "as_of_date": str(meta.get("as_of_date") or date.today().isoformat()),
+        "max_broad": _safe_int(meta.get("max_broad_symbols"), 200),
+        "max_fine": _safe_int(meta.get("max_fine_symbols"), 300),
+        "stage1_steps": _safe_int(meta.get("stage1_timesteps"), 50_000),
+        "stage2_steps": _safe_int(meta.get("stage2_timesteps"), 20_000),
+        "window_size": int(window_size),
+        "min_rows_required": _safe_int(meta.get("min_rows_required"), max(int(window_size) + 2, 70)),
+        "eval_episodes": _safe_int(meta.get("eval_episodes"), 15),
+        "initial_balance": float(safe_float(meta.get("initial_balance"), 100000.0)),
+        "device": str(meta.get("device") or "cpu"),
+    }
+
+
+def _apply_observation_profile_effective_metadata(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+    effective_switches: dict[str, bool],
+    build_observation_profile_effective_id_fn: Any,
+    formal_observation_schema_version: str,
+) -> None:
+    observation_profile_status_parts: list[str] = []
+    explicit_override_keys = list(observation_profile_diag.get("explicit_override_keys") or [])
+    if explicit_override_keys:
+        observation_profile_status_parts.append("explicit_flag_override")
+    requested_switches = dict(observation_profile_diag.get("requested_switches") or {})
+    ignored_compat_only_keys = list(observation_profile_diag.get("ignored_compat_only_keys") or [])
+    if ignored_compat_only_keys:
+        observation_profile_status_parts.append("compat_only_override_ignored")
+    if effective_switches != requested_switches:
+        observation_profile_status_parts.append("runtime_degraded")
+
+    meta["observation_profile_effective_switches"] = dict(effective_switches)
+    meta["observation_profile_effective"] = build_observation_profile_effective_id_fn(
+        base_profile=str(meta.get("observation_profile") or formal_observation_schema_version),
+        switches=effective_switches,
+    )
+    meta["observation_profile_status"] = (
+        "__and__".join(observation_profile_status_parts)
+        if observation_profile_status_parts
+        else "exact"
+    )
+    if explicit_override_keys:
+        meta["observation_profile_override_keys"] = list(explicit_override_keys)
+    else:
+        meta.pop("observation_profile_override_keys", None)
+    if ignored_compat_only_keys:
+        meta["observation_profile_ignored_compat_only_keys"] = list(ignored_compat_only_keys)
+    else:
+        meta.pop("observation_profile_ignored_compat_only_keys", None)
+
+
+def _build_algo_override_contract(
+    *,
+    trader_type: str,
+    algo_name: str,
+    overrides: dict[str, Any] | None,
+    allowed_keys: tuple[str, ...],
+) -> dict[str, Any]:
+    requested = dict(overrides or {})
+    return {
+        "trader_type": str(normalize_trader_type(trader_type)),
+        "algo_name": str(algo_name or ""),
+        "allowed_keys": list(allowed_keys),
+        "requested_keys": sorted(str(k) for k in requested.keys()),
+        "accepted_keys": [],
+        "accepted_overrides": {},
+        "rejected_overrides": {},
+        "status": "no_overrides" if not requested else "pending",
+    }
+
+
+def _apply_algo_overrides(
+    *,
+    trader_type: str,
+    algo_name: str,
+    algo_cfg: dict[str, Any],
+    algo_overrides: dict[str, Any] | None,
+    algo_family_override: str,
+    allowed_keys: tuple[str, ...],
+    opportunistic_locked: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    overrides = algo_overrides if isinstance(algo_overrides, dict) else {}
+    out = dict(algo_cfg)
+    override_contract = _build_algo_override_contract(
+        trader_type=trader_type,
+        algo_name=algo_name,
+        overrides=overrides,
+        allowed_keys=allowed_keys,
+    )
+
+    def _reject_override(key: str, *, reason: str, requested_value: Any) -> None:
+        override_contract["rejected_overrides"][str(key)] = {
+            "requested_value": requested_value,
+            "reason": str(reason),
+        }
+
+    for key, value in overrides.items():
+        if str(key) not in allowed_keys:
+            _reject_override(str(key), reason="not_in_formal_allowlist", requested_value=value)
+
+    if bool(opportunistic_locked):
+        _reject_override(
+            "algo_family_override",
+            reason="opportunistic_locked_to_ppo",
+            requested_value=algo_family_override,
+        )
+
+    def _apply_float_override(
+        key: str,
+        *,
+        min_exclusive: float | None = None,
+        min_inclusive: float | None = None,
+        max_exclusive: float | None = None,
+        max_inclusive: float | None = None,
+    ) -> None:
+        raw = overrides.get(key)
+        if raw is None:
+            return
+        if key not in allowed_keys:
+            return
+        try:
+            val = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            _reject_override(key, reason="not_a_float", requested_value=raw)
+            return
+        if min_exclusive is not None and not (val > float(min_exclusive)):
+            _reject_override(key, reason=f"must_be_gt_{min_exclusive}", requested_value=raw)
+            return
+        if min_inclusive is not None and not (val >= float(min_inclusive)):
+            _reject_override(key, reason=f"must_be_gte_{min_inclusive}", requested_value=raw)
+            return
+        if max_exclusive is not None and not (val < float(max_exclusive)):
+            _reject_override(key, reason=f"must_be_lt_{max_exclusive}", requested_value=raw)
+            return
+        if max_inclusive is not None and not (val <= float(max_inclusive)):
+            _reject_override(key, reason=f"must_be_lte_{max_inclusive}", requested_value=raw)
+            return
+        out[key] = float(val)
+        override_contract["accepted_overrides"][str(key)] = float(val)
+        override_contract["accepted_keys"].append(str(key))
+
+    def _apply_int_override(
+        key: str,
+        *,
+        min_inclusive: int | None = None,
+        max_inclusive: int | None = None,
+    ) -> None:
+        raw = overrides.get(key)
+        if raw is None:
+            return
+        if key not in allowed_keys:
+            return
+        try:
+            val = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            _reject_override(key, reason="not_an_int", requested_value=raw)
+            return
+        if min_inclusive is not None and val < int(min_inclusive):
+            _reject_override(key, reason=f"must_be_gte_{min_inclusive}", requested_value=raw)
+            return
+        if max_inclusive is not None and val > int(max_inclusive):
+            _reject_override(key, reason=f"must_be_lte_{max_inclusive}", requested_value=raw)
+            return
+        out[key] = int(val)
+        override_contract["accepted_overrides"][str(key)] = int(val)
+        override_contract["accepted_keys"].append(str(key))
+
+    _apply_float_override("gamma", min_exclusive=0.0, max_exclusive=1.0)
+    _apply_float_override("ent_coef", min_inclusive=0.0, max_inclusive=1.0)
+    _apply_float_override("learning_rate", min_exclusive=0.0, max_inclusive=1.0)
+    _apply_float_override("gae_lambda", min_exclusive=0.0, max_inclusive=1.0)
+    _apply_float_override("vf_coef", min_inclusive=0.0, max_inclusive=10.0)
+    _apply_float_override("max_grad_norm", min_exclusive=0.0, max_inclusive=10.0)
+    if str(algo_name or "").upper() == "PPO":
+        _apply_float_override("clip_range", min_exclusive=0.0, max_exclusive=1.0)
+    elif "clip_range" in overrides:
+        _reject_override("clip_range", reason="algo_not_supported", requested_value=overrides.get("clip_range"))
+    _apply_int_override("n_steps", min_inclusive=8, max_inclusive=8192)
+    _apply_int_override("batch_size", min_inclusive=8, max_inclusive=8192)
+
+    accepted_keys = sorted({str(x) for x in list(override_contract.get("accepted_keys") or []) if str(x)})
+    override_contract["accepted_keys"] = accepted_keys
+    if not overrides:
+        override_contract["status"] = "no_overrides"
+    elif accepted_keys and not (override_contract.get("rejected_overrides") or {}):
+        override_contract["status"] = "all_accepted"
+    elif accepted_keys:
+        override_contract["status"] = "partially_rejected"
+    else:
+        override_contract["status"] = "all_rejected"
+    override_contract["summary_line"] = (
+        f"algo_overrides={override_contract['status']}"
+        f"｜accepted={','.join(accepted_keys) if accepted_keys else '-'}"
+        f"｜rejected={','.join(sorted((override_contract.get('rejected_overrides') or {}).keys())) if (override_contract.get('rejected_overrides') or {}) else '-'}"
+    )
+    return out, override_contract
+
+
+def _build_model_compatibility_signature(
+    *,
+    trader_type: str,
+    observation_contract: dict[str, Any],
+    action_space_identity: dict[str, Any],
+    algo_name: str,
+    policy_arch: str = "MlpPolicy",
+) -> dict[str, Any]:
+    return {
+        "trader_type": str(trader_type),
+        "observation_schema_version": str(observation_contract.get("schema_version") or ""),
+        "feature_set_id": str(observation_contract.get("feature_set_id") or ""),
+        "observation_feature_count": int(observation_contract.get("feature_count") or 0),
+        "env_family": str(observation_contract.get("env_family") or ""),
+        "seat_symbol_count": int(observation_contract.get("seat_symbol_count") or 0),
+        "action_space_family": str(action_space_identity.get("family") or ""),
+        "action_space_version": str(action_space_identity.get("version") or ""),
+        "action_space_projection_mode": str(action_space_identity.get("projection_mode") or ""),
+        "policy_arch": str(policy_arch),
+        "algo": str(algo_name or ""),
+    }
+
+
+def _normalize_env_family_id(raw: Any) -> str:
+    family = _safe_str(raw)
+    if family in {_LEGACY_ENV_FAMILY_ID, _SEAT_ENV_FAMILY_ID}:
+        return family
+    return _SEAT_ENV_FAMILY_ID
+
+
+def _build_vector_env_consistency_metadata(
+    *,
+    env_family: str,
+    action_space_family: str,
+) -> dict[str, Any]:
+    return {
+        "observation_contract_check_passed": True,
+        "action_space_contract_check_passed": True,
+        "env_family": str(_normalize_env_family_id(env_family)),
+        "action_space_family": str(action_space_family),
+        "diagnostic_notes": [],
+    }
+
+
+def _update_observation_and_vector_env_consistency(
+    *,
+    meta: dict[str, Any],
+    env_consistency: dict[str, Any],
+    env_action_consistency: dict[str, Any],
+    env_family: str,
+    action_space_family: str,
+) -> None:
+    observation_runtime_consistency = meta.setdefault(
+        "observation_runtime_consistency",
+        {"status": "pending", "failure_reason": None, "entries": []},
+    )
+    observation_runtime_consistency.setdefault("entries", []).append(dict(env_consistency))
+    observation_runtime_consistency["status"] = "ok"
+    vector_env_consistency = meta.setdefault(
+        "vector_env_consistency",
+        _build_vector_env_consistency_metadata(
+            env_family=env_family,
+            action_space_family=action_space_family,
+        ),
+    )
+    vector_env_consistency["observation_contract_check_passed"] = bool(
+        vector_env_consistency.get("observation_contract_check_passed", True)
+    ) and str(env_consistency.get("status") or "") == "ok"
+    vector_env_consistency["action_space_contract_check_passed"] = bool(
+        vector_env_consistency.get("action_space_contract_check_passed", True)
+    ) and str(env_action_consistency.get("status") or "") == "ok"
+
+
 def _build_warm_start_metadata(
     *,
     disabled_reason: str,
@@ -127,6 +845,120 @@ def _build_warm_start_metadata(
     if obs_builder_id is not None:
         payload["obs_builder_id"] = str(obs_builder_id)
     return payload
+
+
+def _default_fine_selection_priority_ratio(trader_type: str) -> float:
+    tt = normalize_trader_type(trader_type)
+    if tt == "stable":
+        return 0.45
+    if tt == "trend":
+        return 0.35
+    if tt == "opportunistic":
+        return 0.30
+    if tt == "explorer":
+        return 0.20
+    return 0.35
+
+
+def _default_fine_selection_min_ordered_count(trader_type: str, *, max_loaded: int) -> int:
+    tt = normalize_trader_type(trader_type)
+    if tt == "stable":
+        return min(int(max_loaded), 96)
+    if tt == "trend":
+        return min(int(max_loaded), 80)
+    if tt == "opportunistic":
+        return min(int(max_loaded), 64)
+    if tt == "explorer":
+        return min(int(max_loaded), 48)
+    return min(int(max_loaded), 64)
+
+
+def _resolve_fine_selection_policy(
+    *,
+    trader_type: str,
+    meta: dict[str, Any],
+    max_loaded: int,
+) -> dict[str, Any]:
+    raw_mode = str(meta.get("fine_selection_priority_mode") or "").strip().lower()
+    allowed_modes = {
+        "candidate_order_prefix_then_seeded_backfill",
+        "seeded_shuffle_scan",
+    }
+    if raw_mode not in allowed_modes:
+        raw_mode = "candidate_order_prefix_then_seeded_backfill"
+    ratio_default = _default_fine_selection_priority_ratio(trader_type)
+    ratio = float(meta.get("fine_selection_priority_ratio") if meta.get("fine_selection_priority_ratio") is not None else ratio_default)
+    ratio = min(1.0, max(0.0, float(ratio)))
+    min_count_default = _default_fine_selection_min_ordered_count(trader_type, max_loaded=int(max_loaded))
+    min_ordered_count = max(0, _safe_int(meta.get("fine_selection_min_ordered_count"), int(min_count_default)))
+    backfill_shuffle = bool(meta.get("fine_selection_backfill_shuffle", True))
+    ordered_target = 0
+    preserve_candidate_order = False
+    if raw_mode == "candidate_order_prefix_then_seeded_backfill":
+        preserve_candidate_order = True
+        ordered_target = min(
+            int(max_loaded),
+            max(int(min_ordered_count), int(math.ceil(float(max_loaded) * float(ratio)))),
+        )
+    return {
+        "mode": str(raw_mode),
+        "preserve_candidate_order": bool(preserve_candidate_order),
+        "priority_ratio": float(ratio),
+        "min_ordered_count": int(min_ordered_count),
+        "ordered_prefix_target": int(ordered_target),
+        "backfill_shuffle": bool(backfill_shuffle),
+        "max_loaded": int(max_loaded),
+    }
+
+
+def _build_trader_style_profile(
+    *,
+    trader_type: str,
+    algo_cls: Any,
+    algo_cfg_effective: dict[str, Any],
+    turnover_penalty_coef: float,
+    continue_stage1_scale: float,
+    continue_stage2_scale: float,
+    buy_step_ratio: float,
+    fine_selection_policy: dict[str, Any],
+) -> dict[str, Any]:
+    tt = normalize_trader_type(trader_type)
+    style_goal = {
+        "stable": "偏稳健，优先控制回撤与无效换手",
+        "trend": "偏趋势，优先在更清晰的主线里持续持有",
+        "opportunistic": "偏机会，优先前排高赔率弹性，逆风更快降风险",
+        "explorer": "偏修复探索，优先结构修复确认，不鼓励宽池乱试与高位追涨",
+    }.get(tt, "未定义")
+    turnover_bias = "high"
+    if float(turnover_penalty_coef) <= 0.00005:
+        turnover_bias = "low"
+    elif float(turnover_penalty_coef) <= 0.00012:
+        turnover_bias = "medium"
+    ent_coef = float(algo_cfg_effective.get("ent_coef") or 0.0)
+    exploration_bias = "low"
+    if ent_coef >= 0.03:
+        exploration_bias = "high"
+    elif ent_coef >= 0.01:
+        exploration_bias = "medium"
+    return {
+        "facts_only": True,
+        "trader_type": str(tt),
+        "style_goal": str(style_goal),
+        "algo_class": str(getattr(algo_cls, "__name__", "unknown")),
+        "algo_cfg_effective": dict(algo_cfg_effective),
+        "turnover_penalty_coef": float(turnover_penalty_coef),
+        "turnover_bias": str(turnover_bias),
+        "exploration_bias": str(exploration_bias),
+        "buy_step_ratio": float(buy_step_ratio),
+        "continue_stage1_scale": float(continue_stage1_scale),
+        "continue_stage2_scale": float(continue_stage2_scale),
+        "stage1_pool_strategy": "broad_universe_shared",
+        "stage2_pool_strategy": str(fine_selection_policy.get("mode") or ""),
+        "stage2_preserve_candidate_order": bool(fine_selection_policy.get("preserve_candidate_order")),
+        "stage2_priority_ratio": float(fine_selection_policy.get("priority_ratio") or 0.0),
+        "stage2_min_ordered_count": int(fine_selection_policy.get("min_ordered_count") or 0),
+        "stage2_backfill_shuffle": bool(fine_selection_policy.get("backfill_shuffle")),
+    }
 
 
 def _build_optimization_summary_line(

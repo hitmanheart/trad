@@ -16,7 +16,7 @@ from ..state_store import DataUpdateTask
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
+    pass
 
 
 def _execute_market_env_regime_similarity(self, task: DataUpdateTask, trace_id: str) -> bool:
@@ -66,8 +66,8 @@ def _execute_review_case_pack(self, task: DataUpdateTask, trace_id: str) -> bool
     try:
         from zservices.preflight.review_case_pack_service import generate_review_case_pack_report
         from zservices.preflight.review_memory_service import generate_review_memory_report
-        from zservices.review.cloud_review_auto_service import run_cloud_review_auto
         from zservices.preflight.strategy_quality_service import generate_strategy_quality_report
+        from zservices.review.cloud_review_auto_service import run_cloud_review_auto
 
         report = generate_review_case_pack_report(
             as_of_date=str(task.metadata.get("as_of_date") or "") or None,

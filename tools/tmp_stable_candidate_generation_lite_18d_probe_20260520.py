@@ -24,7 +24,6 @@ from zservices.trading.stock_selection_service import (
 from zservices.trading.team_gate_long_window_compare_service import _build_selection_runner_context
 from zservices.trading.trader_universe_policy import rank_universe_for_trader
 
-
 TRADER = "stable"
 CANDIDATE_TOPK = 200
 CANDIDATE_EVAL_TOPN = 20

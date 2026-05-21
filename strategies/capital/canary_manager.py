@@ -13,9 +13,8 @@ from typing import Any
 
 import pandas as pd
 
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-
 from zcore.rules.governance.canary_policy import BaseCanaryPolicy
+from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 
 class CanaryManager(UnifiedBaseManager):

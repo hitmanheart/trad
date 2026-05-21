@@ -1,7 +1,8 @@
 """
 文件路径：tools/tmp_explorer_current_topk_formal_probe_20260519.py
 文件名：tmp_explorer_current_topk_formal_probe_20260519.py
-文件职责：复用正式 current candidate_generation + 当前 selector 主链，对 explorer 在 19 个既有 2026 窗口上做 topk=450/60/50 只读直验，并通过单次 450 候选加载复用 60/50 切片结果，输出 formal current 口径下的业务对比结果。
+文件职责：复用正式 current candidate_generation + 当前 selector 主链，对 explorer 在 19 个既有 2026 窗口上做
+topk=450/60/50 只读直验，并通过单次 450 候选加载复用 60/50 切片结果，输出 formal current 口径下的业务对比结果。
 """
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ from zservices.trading.stock_selection_service import (
 )
 from zservices.trading.team_gate_long_window_compare_service import _build_selection_runner_context
 
-
 TRADER = "explorer"
 ENTRY_DELAY_DAYS = 1
 HORIZON_DAYS = 5
@@ -43,7 +43,7 @@ def _load_probe_source_dates() -> tuple[list[str], dict[str, dict[str, Any]]]:
         payload = json.loads(path.read_text(encoding="utf-8"))
         valid_dates = {
             str(x)[:10]
-            for x in list(((payload.get("summary") or {}).get("valid_dates") or []))
+            for x in list((payload.get("summary") or {}).get("valid_dates") or [])
             if str(x).strip()
         }
         for row in list(payload.get("results") or []):

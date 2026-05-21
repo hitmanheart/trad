@@ -156,7 +156,7 @@ def test_stable_and_explorer_experiment_share_same_held_add_core_fields() -> Non
     ]
 
     for out, context in cases:
-        expected_owner = str(((context.get("current_symbol_position") if isinstance(context.get("current_symbol_position"), dict) else {}) .get("owner_trader") or "")).strip()
+        expected_owner = str((context.get("current_symbol_position") if isinstance(context.get("current_symbol_position"), dict) else {}) .get("owner_trader") or "").strip()
         assert str(out.get("action") or "") == "buy"
         assert str(out.get("source") or "") == f"{expected_owner}.generate_signals"
         assert bool(out.get("seat_state_applied")) is True

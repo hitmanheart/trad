@@ -34,7 +34,7 @@ def test_local_loader_stock_daily_hard_error_on_legacy_exact(tmp_path: Path) -> 
     loader = LocalLoader(data_root=data_root)
     try:
         loader.load_stock_daily("000001.SZ")
-        assert False, "expected RuntimeError for legacy file when SSOT is missing"
+        raise AssertionError("expected RuntimeError for legacy file when SSOT is missing")
     except RuntimeError as exc:
         msg = str(exc)
         assert "legacy" in msg.lower()
@@ -51,7 +51,7 @@ def test_local_loader_stock_daily_hard_error_on_legacy_wildcard(tmp_path: Path) 
     loader = LocalLoader(data_root=data_root)
     try:
         loader.load_stock_daily("000001.SZ")
-        assert False, "expected RuntimeError for legacy wildcard file when SSOT is missing"
+        raise AssertionError("expected RuntimeError for legacy wildcard file when SSOT is missing")
     except RuntimeError as exc:
         msg = str(exc)
         assert "legacy" in msg.lower()

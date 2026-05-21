@@ -6,8 +6,6 @@ ensuring system functionality after reward function migration
 
 from unittest.mock import Mock, patch
 
-import pytest
-
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
 

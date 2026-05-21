@@ -1,5 +1,5 @@
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 import zui.pages.system_overview_page as page
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 
 
 def test_build_rl_workspace_entry_summary_compacts_rl_readout() -> None:

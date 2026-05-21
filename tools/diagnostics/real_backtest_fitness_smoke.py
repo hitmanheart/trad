@@ -23,9 +23,9 @@ from backtest.strategies.ma_crossover_strategy import (
 )
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zcore.evaluation import compute_trading_fitness
 from zinfra.persistence.unified_data_manager import get_unified_data_manager
-from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
 
 def _resolve_date_window_for_symbol(symbol: str, *, lookback_days: int) -> tuple[str, str]:
@@ -94,7 +94,7 @@ def main() -> int:
 
     ue = UnifiedTrainingEvaluator()
     resp = ue.evaluate(request)
-    if not hasattr(resp, "is_success") or not callable(getattr(resp, "is_success")):
+    if not hasattr(resp, "is_success") or not callable(resp.is_success):
         raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse for EvaluationRequest input")
     if not resp.is_success():
         raise ValueError(f"unified backtest failed: {getattr(resp.result, 'error_message', '')}")

@@ -229,7 +229,7 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
     assert str(out.get("latest_date_based_complete_trade_date") or "") == "20260311"
     assert str(out.get("observation_latest_complete_trade_date_resolution_status") or "") == "exact_date_based"
     assert list(out.get("observation_required_sources") or []) == ["moneyflow", "ths_daily", "moneyflow_ind_ths", "moneyflow_cnt_ths", "cyq_perf"]
-    assert str(((out.get("observation_source_latest_dates") or {}).get("ths_daily") or "")) == "20260311"
+    assert str((out.get("observation_source_latest_dates") or {}).get("ths_daily") or "") == "20260311"
     assert int(out.get("observation_cyq_missing_symbols_count") or 0) == 0
     assert int(out.get("observation_cyq_suspend_exempt_symbol_count") or 0) == 0
     assert str(out.get("observation_sector_mapping_status") or "") == "success"

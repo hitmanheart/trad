@@ -5,9 +5,9 @@ Role: StableTrader formal signal / learning-fields regression pack.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pandas as pd
 

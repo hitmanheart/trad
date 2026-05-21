@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _SOURCE = r'''\
 \
 def _build_semantic_proxy(frame: pd.DataFrame, config: ValidationConfig) -> pd.Series:

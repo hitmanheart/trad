@@ -17,7 +17,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 
 MODEL_FAMILIES: dict[str, dict[str, Any]] = {

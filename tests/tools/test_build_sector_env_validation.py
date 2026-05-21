@@ -39,4 +39,4 @@ def test_build_sector_env_validation_cli_uses_service_defaults(monkeypatch) -> N
     assert captured["as_of_date"] is None
     assert captured["write"] is False
     config = captured["config"]
-    assert getattr(config, "future_horizon_days") == module.SectorValidationConfig().future_horizon_days
+    assert config.future_horizon_days == module.SectorValidationConfig().future_horizon_days

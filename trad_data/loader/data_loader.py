@@ -253,7 +253,6 @@ class DataLoader(BaseDataLoader):
                 return TushareLoader(tushare_config)
             if source == "akshare":
                 from trad_data.sources.akshare.akshare_config import AkshareConfig
-
                 from trad_data.sources.akshare.akshare_loader import AkshareLoader
 
                 akshare_config = AkshareConfig()

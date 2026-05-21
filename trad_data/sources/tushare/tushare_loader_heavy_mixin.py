@@ -10,14 +10,11 @@
 
 from __future__ import annotations
 
-import os
-import random
 import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from unittest.mock import Mock
 
 import pandas as pd
 import tushare as ts
@@ -25,9 +22,8 @@ import tushare as ts
 from trad_data.data_interface import StandardDataFormat
 from zinfra.logging.log_config import get_logger
 
-# 导入兼容的数据加载器基类
 try:
-    from zinfra.base.base_data_loader import BaseDataLoader
+    import zinfra.base.base_data_loader  # noqa: F401
 except ImportError as e:
     raise ImportError(
         "Missing dependency: zinfra.base.base_data_loader.BaseDataLoader. "
@@ -35,7 +31,6 @@ except ImportError as e:
     ) from e
 
 from .fund_data_processors import FundDataProcessorFactory, RateLimiter
-from .tushare_config import TushareConfig
 
 logger = get_logger(__name__)
 

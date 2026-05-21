@@ -13,9 +13,9 @@ from zui.pages.promotion_review_page import (
     _build_review_cognitive_display_blocks,
     _build_review_cognitive_summary,
     _load_cloud_review_snapshot,
-    _load_rl_attribution_snapshot,
     _load_review_case_pack_snapshot,
     _load_review_memory_snapshot,
+    _load_rl_attribution_snapshot,
     _load_strategy_quality_snapshot,
 )
 

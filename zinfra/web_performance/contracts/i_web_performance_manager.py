@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from share.interfaces.i_cache_manager import ICacheManager
+
 from .i_optimizer import IOptimizer
 from .i_performance_monitor import IPerformanceMonitor
 from .i_refresh_manager import IRefreshManager

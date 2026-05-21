@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import logging
-import warnings
 from datetime import datetime
 from typing import Any, cast
 
@@ -679,7 +678,7 @@ class UnifiedTrainingEvaluator:
                         uni2 = None
                 ef_universe = uni2 if isinstance(uni2, list) else []
                 if not ef_universe and getattr(cfg, "symbol", None):
-                    ef_universe = [str(getattr(cfg, "symbol"))]
+                    ef_universe = [str(cfg.symbol)]
             ef_daily_returns = raw.get("daily_returns")
             ef_daily_returns = ef_daily_returns if isinstance(ef_daily_returns, list) else []
             ef_order_history = raw.get("order_history")

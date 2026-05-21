@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _SOURCE = r'''\
 \
 def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:

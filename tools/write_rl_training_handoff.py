@@ -584,7 +584,7 @@ def main() -> int:
     last_path = out_dir / "rl_training_handoff_last.md"
 
     lines: list[str] = []
-    lines.append(f"# RL 训练交接回执（facts-only）")
+    lines.append("# RL 训练交接回执（facts-only）")
     lines.append("")
     lines.append(f"- batch_id：`{batch_id}`")
     lines.append(f"- mode：`{mode}`；status：`{status}`；as_of_date：`{as_of_date}`；device：`{device}`")
@@ -613,7 +613,10 @@ def main() -> int:
     lines.append("")
     lines.append("## 4-trader 关键字段（用于回答“是否在交易/是否赚钱/是否被手续费吃掉/是否同质化”）")
     lines.append("")
-    lines.append("| trader | evidence_gate | eval_schema | epm_n | profitability_mean | sharpe_like | mdd_mean | hold/buy/sell | executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | formal_registry_gate | run_id | manifest |")
+    lines.append(
+        "| trader | evidence_gate | eval_schema | epm_n | profitability_mean | sharpe_like | mdd_mean | hold/buy/sell | "
+        "executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | formal_registry_gate | run_id | manifest |"
+    )
     lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|")
     for f in facts:
         ev = "-" if f.evidence_passed is None else ("True" if f.evidence_passed else "False")

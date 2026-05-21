@@ -104,17 +104,17 @@ from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, n
 from share.utils.stock_selection_feature_builders import (
     STOCK_SELECTION_FEATURES_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
     STOCK_SELECTION_FEATURES_V10_2B_STRUCTURE_CANDIDATE,
-    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
     STOCK_SELECTION_FEATURES_V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
+    STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
     build_stock_selection_features_v2,
     build_stock_selection_features_v3,
     build_stock_selection_features_v4,
     build_stock_selection_features_v5,
     build_stock_selection_features_v6,
-    build_stock_selection_features_v10_1_market_heat_plus_structure_candidate,
-    build_stock_selection_features_v11_1_energy_profile_trader_specific,
     build_stock_selection_features_v7_sector_resonance_candidate,
     build_stock_selection_features_v9_structure_intent_candidate,
+    build_stock_selection_features_v10_1_market_heat_plus_structure_candidate,
+    build_stock_selection_features_v11_1_energy_profile_trader_specific,
 )
 from share.utils.stock_selection_supervised_features import parse_date_ymd
 

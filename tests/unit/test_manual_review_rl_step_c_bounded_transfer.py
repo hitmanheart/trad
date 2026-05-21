@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 
 class _NoopColumn:
-    def __enter__(self) -> "_NoopColumn":
+    def __enter__(self) -> _NoopColumn:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> bool:

@@ -1,0 +1,1060 @@
+"""
+文件路径：zservices/training/rl_training_runtime_eval.py
+文件名：rl_training_runtime_eval.py
+文件职责：
+- 承接 `rl_training_runtime.py` 中 `_eval_once` 的纯 eval payload 汇总 helper；
+- 承接 eval action usage、trade diagnostics、fee diagnostics 与 result payload 的纯组装/累计逻辑；
+- 不构造 env、不运行 episode、不调用 model.predict、不改变 eval seed / symbol map / action 选择；
+- 不改变 promotion / registry gate 读取的指标字段名；
+- 新增逻辑必须保持 facts-only / diagnostics-only，禁止接管 Env、reward、registry、manifest/latest/history 写入。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+
+from share.contracts.cost_assumptions_contract import (
+    build_a_share_rate_only_fee_assumptions,
+    build_a_share_reward_fee_assumptions,
+    build_env_cost_proxy_snapshot,
+    estimate_a_share_trade_fee_rate_only,
+    estimate_a_share_trade_fee_reward,
+)
+
+
+def _mean_eval_metric(metrics_list: list[dict[str, Any]], key: str) -> float | None:
+    vals = []
+    for m in metrics_list:
+        v = m.get(key)
+        if v is None:
+            continue
+        try:
+            vals.append(float(v))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return float(np.mean(vals)) if vals else None
+
+
+def _estimate_executed_trade_fees_rate_only(trades: list[dict[str, Any]]) -> float:
+    assumptions = build_a_share_rate_only_fee_assumptions()
+    fee_total = 0.0
+    for trade in list(trades or []):
+        if not isinstance(trade, dict) or not bool(trade.get("executed")):
+            continue
+        fee_total += float(
+            estimate_a_share_trade_fee_rate_only(
+                symbol=str(trade.get("symbol") or ""),
+                side=str(trade.get("action") or ""),
+                trade_value=float(trade.get("value") or 0.0),
+                assumptions=assumptions,
+            )
+        )
+    return float(round(fee_total, 4))
+
+
+def _estimate_executed_trade_fees_reward(trades: list[dict[str, Any]]) -> float:
+    assumptions = build_a_share_reward_fee_assumptions()
+    fee_total = 0.0
+    for trade in list(trades or []):
+        if not isinstance(trade, dict) or not bool(trade.get("executed")):
+            continue
+        fee_total += float(
+            estimate_a_share_trade_fee_reward(
+                symbol=str(trade.get("symbol") or ""),
+                side=str(trade.get("action") or ""),
+                trade_value=float(trade.get("value") or 0.0),
+                assumptions=assumptions,
+            )
+        )
+    return float(round(fee_total, 4))
+
+
+def _build_eval_fee_diagnostics_context(
+    *,
+    reward_mode_effective: str,
+    turnover_penalty_coef: float,
+    invalid_action_penalty: float,
+    env_cost_proxy_notes: str,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> tuple[dict[str, Any], Any, Any, Any, Any, Any]:
+    fee_assumptions_rate_only = build_a_share_rate_only_fee_assumptions()
+    fee_assumptions_reward = build_a_share_reward_fee_assumptions()
+    fee_diag: dict[str, Any] = {
+        "env_cost_proxy": {
+            **build_env_cost_proxy_snapshot(
+                reward_mode_effective=str(reward_mode_effective),
+                turnover_penalty_coef=float(turnover_penalty_coef),
+                invalid_action_penalty=float(invalid_action_penalty),
+                slippage_model="none",
+                notes=str(env_cost_proxy_notes),
+            )
+        },
+        "slippage_model_enabled": False,
+        "fee_model": {"model_name": "RealisticFeeModel", "notes": "estimated from executed trades in env.step(info['trade'])"},
+        "assumptions": {
+            "commission": float(fee_assumptions_reward["commission"]),
+            "stamp_duty_rate": float(fee_assumptions_rate_only["stamp_duty_rate"]),
+            "transfer_fee_rate": float(fee_assumptions_rate_only["transfer_fee_rate"]),
+            "min_commission_rate_only": float(fee_assumptions_rate_only["min_commission"]),
+            "min_commission_default": float(fee_assumptions_reward["min_commission"]),
+            "reward_fee_model": str(fee_assumptions_reward["model_name"]),
+            "notes": "facts-only estimate; RL env reward uses broker-like min commission; slippage still disabled",
+        },
+        "executed": {
+            "count_buy": 0,
+            "count_sell": 0,
+            "count_total": 0,
+            "notional_buy": 0.0,
+            "notional_sell": 0.0,
+            "notional_total": 0.0,
+        },
+        "estimated_fees_abs": {
+            "rate_only_min0": 0.0,
+            "realistic_with_min_commission": 0.0,
+        },
+        "status": "initializing",
+        "errors": [],
+    }
+    fee_model_rate_only = None
+    fee_model_with_min = None
+    order_cls = None
+    trade_cls = None
+    dt_module = None
+    try:
+        import datetime as dt_module
+
+        from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingTrade
+        from zcore.execution.realistic_fee_model import RealisticFeeModel
+
+        fee_model_rate_only = RealisticFeeModel(
+            config={
+                "commission": float(fee_diag["assumptions"]["commission"]),
+                "min_commission": float(fee_diag["assumptions"]["min_commission_rate_only"]),
+                "stamp_duty_rate": float(fee_diag["assumptions"]["stamp_duty_rate"]),
+                "transfer_fee_rate": float(fee_diag["assumptions"]["transfer_fee_rate"]),
+            }
+        )
+        fee_model_with_min = RealisticFeeModel(
+            config={
+                "commission": float(fee_diag["assumptions"]["commission"]),
+                "min_commission": float(fee_diag["assumptions"]["min_commission_default"]),
+                "stamp_duty_rate": float(fee_diag["assumptions"]["stamp_duty_rate"]),
+                "transfer_fee_rate": float(fee_diag["assumptions"]["transfer_fee_rate"]),
+            }
+        )
+        fee_diag["fee_model"]["rate_only_min0"] = fee_model_rate_only.to_dict()
+        fee_diag["fee_model"]["realistic_with_min_commission"] = fee_model_with_min.to_dict()
+        order_cls = PaperTradingOrder
+        trade_cls = PaperTradingTrade
+        fee_diag["_impl"] = {
+            "order_cls": f"{PaperTradingOrder.__module__}.{PaperTradingOrder.__name__}",
+            "trade_cls": f"{PaperTradingTrade.__module__}.{PaperTradingTrade.__name__}",
+            "execution_time_source": "utc_now",
+        }
+        fee_diag["status"] = "ready"
+    except diagnostic_exceptions as exc:
+        fee_model_rate_only = None
+        fee_model_with_min = None
+        order_cls = None
+        trade_cls = None
+        dt_module = None
+        fee_diag["status"] = "degraded"
+        fee_diag["errors"] = [str(exc)]
+    return fee_diag, fee_model_rate_only, fee_model_with_min, order_cls, trade_cls, dt_module
+
+
+def _record_executed_trade_fee_diagnostics(
+    *,
+    fee_diag: dict[str, Any],
+    side: str,
+    symbol: str,
+    shares: float,
+    price: float,
+    value: float,
+    fee_model_rate_only: Any,
+    fee_model_with_min: Any,
+    order_cls: Any,
+    trade_cls: Any,
+    dt_module: Any,
+) -> None:
+    if float(shares) <= 0.0 or float(price) <= 0.0 or float(value) <= 0.0:
+        return
+    ex = fee_diag.get("executed") if isinstance(fee_diag.get("executed"), dict) else {}
+    if isinstance(ex, dict):
+        if str(side) == "buy":
+            ex["count_buy"] = int(ex.get("count_buy", 0) or 0) + 1
+            ex["notional_buy"] = float(ex.get("notional_buy", 0.0) or 0.0) + float(value)
+        else:
+            ex["count_sell"] = int(ex.get("count_sell", 0) or 0) + 1
+            ex["notional_sell"] = float(ex.get("notional_sell", 0.0) or 0.0) + float(value)
+        ex["count_total"] = int(ex.get("count_total", 0) or 0) + 1
+        ex["notional_total"] = float(ex.get("notional_total", 0.0) or 0.0) + float(value)
+
+    if (
+        fee_model_rate_only is None
+        or fee_model_with_min is None
+        or order_cls is None
+        or trade_cls is None
+        or dt_module is None
+        or not str(symbol).strip()
+    ):
+        return
+    order = order_cls(
+        asset_id=str(symbol),
+        quantity=float(shares),
+        limit_price=float(price),
+        order_type="market",
+        side=str(side),
+        timestamp=dt_module.datetime.utcnow(),
+    )
+    trade = trade_cls(
+        order=order,
+        executed_quantity=float(shares),
+        executed_price=float(price),
+        execution_time=dt_module.datetime.utcnow(),
+    )
+    fees0 = float(fee_model_rate_only.calculate_fee(trade))
+    fees1 = float(fee_model_with_min.calculate_fee(trade))
+    fee_abs = fee_diag.get("estimated_fees_abs") if isinstance(fee_diag.get("estimated_fees_abs"), dict) else {}
+    if isinstance(fee_abs, dict):
+        fee_abs["rate_only_min0"] = float(fee_abs.get("rate_only_min0", 0.0) or 0.0) + fees0
+        fee_abs["realistic_with_min_commission"] = float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) + fees1
+
+
+def _record_eval_trade_diagnostics(
+    *,
+    trade: dict[str, Any],
+    fallback_symbol: str,
+    trade_diag: dict[str, Any],
+    fee_diag: dict[str, Any],
+    fee_model_rate_only: Any,
+    fee_model_with_min: Any,
+    order_cls: Any,
+    trade_cls: Any,
+    dt_module: Any,
+) -> tuple[bool, str | None]:
+    side = trade.get("action")
+    if side not in ("buy", "sell"):
+        return False, None
+    node = trade_diag.get(str(side))
+    if not isinstance(node, dict):
+        return False, None
+    node["attempts"] = int(node.get("attempts", 0) or 0) + 1
+    executed = bool(trade.get("executed", False))
+    symbol = str(trade.get("symbol") or fallback_symbol or "").strip()
+    if executed:
+        node["executed"] = int(node.get("executed", 0) or 0) + 1
+        try:
+            qty = float(trade.get("shares") or 0.0)
+            px = float(trade.get("price") or 0.0)
+            value = float(trade.get("value") or (qty * px))
+            _record_executed_trade_fee_diagnostics(
+                fee_diag=fee_diag,
+                side=str(side),
+                symbol=str(symbol),
+                shares=float(qty),
+                price=float(px),
+                value=float(value),
+                fee_model_rate_only=fee_model_rate_only,
+                fee_model_with_min=fee_model_with_min,
+                order_cls=order_cls,
+                trade_cls=trade_cls,
+                dt_module=dt_module,
+            )
+        except (TypeError, ValueError, OverflowError):
+            pass
+        return True, symbol if symbol else None
+    node["blocked"] = int(node.get("blocked", 0) or 0) + 1
+    block_reasons = node.get("block_reasons")
+    if isinstance(block_reasons, dict):
+        reason = str(trade.get("reason") or "unknown")
+        block_reasons[reason] = int(block_reasons.get(reason, 0) or 0) + 1
+    return False, None
+
+
+def _record_eval_action_count_diagnostics(
+    *,
+    action_counts: dict[Any, Any],
+    slot_action_kinds: Any,
+    action_ids: list[int],
+) -> bool:
+    if isinstance(slot_action_kinds, list) and slot_action_kinds:
+        for kind in slot_action_kinds:
+            kind0 = str(kind or "").strip().lower()
+            if kind0 == "buy":
+                action_counts[1] = int(action_counts.get(1, 0) or 0) + 1
+            elif kind0 == "sell":
+                action_counts[2] = int(action_counts.get(2, 0) or 0) + 1
+            else:
+                action_counts[0] = int(action_counts.get(0, 0) or 0) + 1
+        return any(str(kind or "").strip().lower() != "hold" for kind in slot_action_kinds)
+
+    ep_non_hold = False
+    for action_id in action_ids:
+        if action_id in (0, 1, 2):
+            action_counts[action_id] = int(action_counts.get(action_id, 0) or 0) + 1
+        else:
+            action_counts["other"] = int(action_counts.get("other", 0) or 0) + 1
+        if int(action_id) != 0:
+            ep_non_hold = True
+    return bool(ep_non_hold)
+
+
+def _extract_eval_info_symbols_and_trades(info: dict[str, Any]) -> tuple[list[str], list[dict[str, Any]]]:
+    symbols: list[str] = []
+    raw_symbols = info.get("symbols")
+    if isinstance(raw_symbols, (list, tuple)):
+        symbols = [str(symbol).strip() for symbol in raw_symbols if str(symbol).strip()]
+
+    trade_items: list[dict[str, Any]] = []
+    single_trade = info.get("trade")
+    if isinstance(single_trade, dict):
+        trade_items.append(dict(single_trade))
+    trade_list = info.get("trades")
+    if isinstance(trade_list, list):
+        trade_items.extend([dict(item) for item in trade_list if isinstance(item, dict)])
+    return list(symbols), list(trade_items)
+
+
+def _record_eval_episode_completion(
+    *,
+    metrics_list: list[dict[str, Any]],
+    info: dict[str, Any],
+    symbol: str,
+    episode_non_hold: bool,
+    episode_executed_trade: bool,
+) -> tuple[int, int]:
+    metrics = info.get("episode_metrics") if isinstance(info, dict) else None
+    if isinstance(metrics, dict):
+        metric_payload = dict(metrics)
+        if str(symbol).strip():
+            metric_payload.setdefault("symbol", str(symbol).strip())
+        metrics_list.append(metric_payload)
+    return int(bool(episode_non_hold)), int(bool(episode_executed_trade))
+
+
+def _record_eval_bucket_action_usage(
+    *,
+    bucket_state: dict[str, Any],
+    action_space_family: str,
+    bucket_action_space_family_id: str,
+    seat_target_position_buckets: list[float],
+    slot_bucket_ids: Any,
+    slot_target_position_ratios: Any,
+) -> None:
+    if str(action_space_family) != str(bucket_action_space_family_id):
+        return
+    if not isinstance(slot_bucket_ids, list) or not slot_bucket_ids:
+        return
+    counts = bucket_state.setdefault("counts", {})
+    if not isinstance(counts, dict):
+        return
+    ratios = slot_target_position_ratios if isinstance(slot_target_position_ratios, list) else []
+    bucket_n = int(max(1, len(seat_target_position_buckets)))
+    for idx, raw_bucket_id in enumerate(slot_bucket_ids):
+        try:
+            bucket_id = int(raw_bucket_id)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        bucket_id = int(max(0, min(bucket_id, bucket_n - 1)))
+        key = f"bucket_{bucket_id}"
+        counts[key] = int(counts.get(key, 0) or 0) + 1
+        bucket_state["total"] = int(bucket_state.get("total", 0) or 0) + 1
+        bucket_state["target_bucket_id_sum"] = float(bucket_state.get("target_bucket_id_sum", 0.0) or 0.0) + float(bucket_id)
+        try:
+            ratio = float(ratios[idx]) if idx < len(ratios) else 0.0
+        except (TypeError, ValueError, OverflowError):
+            ratio = 0.0
+        bucket_state["target_position_ratio_sum"] = float(
+            bucket_state.get("target_position_ratio_sum", 0.0) or 0.0
+        ) + float(max(0.0, ratio))
+
+
+def _record_eval_continuous_action_usage(
+    *,
+    continuous_state: dict[str, Any],
+    action_space_family: str,
+    continuous_action_space_family_id: str,
+    continuous_action_edge_epsilon: float,
+    slot_target_position_ratio_raws: Any,
+    slot_target_position_ratios: Any,
+    slot_current_position_ratios: Any,
+) -> None:
+    if str(action_space_family) != str(continuous_action_space_family_id):
+        return
+    raws = slot_target_position_ratio_raws if isinstance(slot_target_position_ratio_raws, list) else []
+    ratios = slot_target_position_ratios if isinstance(slot_target_position_ratios, list) else []
+    currents = slot_current_position_ratios if isinstance(slot_current_position_ratios, list) else []
+    slot_n = max(len(raws), len(ratios), len(currents))
+    for idx in range(int(slot_n)):
+        try:
+            ratio_raw = float(raws[idx]) if idx < len(raws) else 0.0
+        except (TypeError, ValueError, OverflowError):
+            ratio_raw = 0.0
+        try:
+            target_ratio = float(ratios[idx]) if idx < len(ratios) else 0.0
+        except (TypeError, ValueError, OverflowError):
+            target_ratio = 0.0
+        try:
+            current_ratio = float(currents[idx]) if idx < len(currents) else 0.0
+        except (TypeError, ValueError, OverflowError):
+            current_ratio = 0.0
+        continuous_state["count"] = int(continuous_state.get("count", 0) or 0) + 1
+        continuous_state["target_position_ratio_sum"] = float(
+            continuous_state.get("target_position_ratio_sum", 0.0) or 0.0
+        ) + float(max(0.0, target_ratio))
+        continuous_state["target_position_delta_abs_sum"] = float(
+            continuous_state.get("target_position_delta_abs_sum", 0.0) or 0.0
+        ) + float(abs(target_ratio - current_ratio))
+        if ratio_raw <= float(continuous_action_edge_epsilon):
+            continuous_state["boundary_hit_count"] = int(continuous_state.get("boundary_hit_count", 0) or 0) + 1
+            continuous_state["lower_boundary_hit_count"] = int(
+                continuous_state.get("lower_boundary_hit_count", 0) or 0
+            ) + 1
+        elif ratio_raw >= float(1.0 - float(continuous_action_edge_epsilon)):
+            continuous_state["boundary_hit_count"] = int(continuous_state.get("boundary_hit_count", 0) or 0) + 1
+            continuous_state["upper_boundary_hit_count"] = int(
+                continuous_state.get("upper_boundary_hit_count", 0) or 0
+            ) + 1
+
+
+def _build_eval_action_rate_summary(action_counts: dict[Any, Any]) -> dict[str, Any]:
+    total_steps = int(action_counts.get(0, 0) or 0) + int(action_counts.get(1, 0) or 0) + int(action_counts.get(2, 0) or 0)
+    total_steps += int(action_counts.get("other", 0) or 0)
+    hold_rate = float(action_counts.get(0, 0) or 0) / float(max(1, total_steps))
+    buy_rate = float(action_counts.get(1, 0) or 0) / float(max(1, total_steps))
+    sell_rate = float(action_counts.get(2, 0) or 0) / float(max(1, total_steps))
+    max_rate = float(max(hold_rate, buy_rate, sell_rate))
+    if max_rate == hold_rate:
+        collapse_action = "hold"
+    elif max_rate == buy_rate:
+        collapse_action = "buy"
+    else:
+        collapse_action = "sell"
+    return {
+        "total_steps": int(total_steps),
+        "hold_rate": float(hold_rate),
+        "buy_rate": float(buy_rate),
+        "sell_rate": float(sell_rate),
+        "collapse_action": str(collapse_action),
+    }
+
+
+def _build_empty_eval_risk_response_diagnostics() -> dict[str, Any]:
+    empty_node = {
+        "seen_count_total": 0,
+        "de_risking_count_total": 0,
+        "holding_risk_count_total": 0,
+        "adding_risk_count_total": 0,
+        "de_risk_rate": None,
+        "adding_risk_rate": None,
+        "avg_de_risk_ratio": None,
+    }
+    return {
+        "by_signal": {
+            "stop_loss": dict(empty_node),
+            "take_profit": dict(empty_node),
+        }
+    }
+
+
+def _build_empty_eval_result_payload(
+    *,
+    eval_episodes: int,
+    action_diagnostics: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "episodes": int(eval_episodes),
+        "collected": 0,
+        "risk_response_diagnostics": _build_empty_eval_risk_response_diagnostics(),
+        "action_diagnostics": dict(action_diagnostics),
+    }
+
+
+def _build_eval_risk_response_diagnostics(metrics_list: list[dict[str, Any]]) -> dict[str, Any]:
+    by_signal: dict[str, Any] = {}
+    for signal in ("stop_loss", "take_profit"):
+        seen_total = 0
+        de_risking_total = 0
+        holding_total = 0
+        adding_total = 0
+        avg_ratio_weighted_sum = 0.0
+        avg_ratio_weighted_count = 0
+        for m in metrics_list:
+            payload = m.get("risk_response_summary") if isinstance(m.get("risk_response_summary"), dict) else {}
+            nodes = payload.get("by_signal") if isinstance(payload.get("by_signal"), dict) else {}
+            row = nodes.get(signal) if isinstance(nodes.get(signal), dict) else {}
+            if not row:
+                continue
+            seen = int(row.get("seen_count") or 0)
+            de_risking = int(row.get("de_risking_count") or 0)
+            holding = int(row.get("holding_risk_count") or 0)
+            adding = int(row.get("adding_risk_count") or 0)
+            seen_total += int(seen)
+            de_risking_total += int(de_risking)
+            holding_total += int(holding)
+            adding_total += int(adding)
+            avg_ratio = row.get("avg_de_risk_ratio")
+            try:
+                avg_ratio0 = float(avg_ratio) if avg_ratio is not None else None
+            except (TypeError, ValueError, OverflowError):
+                avg_ratio0 = None
+            if avg_ratio0 is not None and seen > 0:
+                avg_ratio_weighted_sum += float(avg_ratio0) * float(seen)
+                avg_ratio_weighted_count += int(seen)
+        by_signal[signal] = {
+            "seen_count_total": int(seen_total),
+            "de_risking_count_total": int(de_risking_total),
+            "holding_risk_count_total": int(holding_total),
+            "adding_risk_count_total": int(adding_total),
+            "de_risk_rate": (
+                float(de_risking_total) / float(seen_total)
+                if seen_total > 0
+                else None
+            ),
+            "adding_risk_rate": (
+                float(adding_total) / float(seen_total)
+                if seen_total > 0
+                else None
+            ),
+            "avg_de_risk_ratio": (
+                float(avg_ratio_weighted_sum) / float(avg_ratio_weighted_count)
+                if avg_ratio_weighted_count > 0
+                else None
+            ),
+        }
+    return {
+        "by_signal": dict(by_signal),
+    }
+
+
+def _build_bucket_action_usage_summary(
+    *,
+    env_family: str,
+    action_space_family: str,
+    seat_env_family_id: str,
+    bucket_action_space_family_id: str,
+    seat_target_position_buckets: list[float],
+    bucket_action_counts: dict[str, Any],
+    bucket_action_total: int,
+    bucket_target_bucket_id_sum: float,
+    bucket_target_position_ratio_sum: float,
+) -> dict[str, Any] | None:
+    if str(env_family) != str(seat_env_family_id) or str(action_space_family) != str(bucket_action_space_family_id):
+        return None
+    counts = {
+        f"bucket_{idx}": int(bucket_action_counts.get(f"bucket_{idx}", 0) or 0)
+        for idx in range(int(len(seat_target_position_buckets)))
+    }
+    total = int(bucket_action_total or 0)
+    if total <= 0:
+        total = int(sum(int(v or 0) for v in counts.values()))
+    rates = {
+        key: (float(value) / float(total) if total > 0 else 0.0)
+        for key, value in counts.items()
+    }
+    last_bucket_key = f"bucket_{max(0, int(len(seat_target_position_buckets)) - 1)}"
+    zero_bucket_count = int(counts.get("bucket_0", 0) or 0)
+    top_bucket_count = int(counts.get(last_bucket_key, 0) or 0)
+    edge_bucket_count = int(zero_bucket_count + (top_bucket_count if last_bucket_key != "bucket_0" else 0))
+    edge_bucket_rate = float(edge_bucket_count / total) if total > 0 else None
+    distinct_bucket_count = int(sum(1 for value in counts.values() if int(value or 0) > 0))
+    saturation_min_total = int(max(8, len(seat_target_position_buckets)))
+    return {
+        "configured_bucket_count": int(len(seat_target_position_buckets)),
+        "configured_target_position_buckets": [float(x) for x in seat_target_position_buckets],
+        "bucket_action_counts": dict(counts),
+        "bucket_action_rates": dict(rates),
+        "bucket_action_total": int(total),
+        "zero_bucket_rate": float(rates.get("bucket_0", 0.0) or 0.0) if total > 0 else None,
+        "top_bucket_rate": float(rates.get(last_bucket_key, 0.0) or 0.0) if total > 0 else None,
+        "edge_bucket_rate": edge_bucket_rate,
+        "non_edge_bucket_rate": (
+            float(max(0.0, 1.0 - float(edge_bucket_rate or 0.0)))
+            if total > 0
+            else None
+        ),
+        "distinct_bucket_count": int(distinct_bucket_count),
+        "avg_target_bucket_id": (
+            float(bucket_target_bucket_id_sum) / float(total)
+            if total > 0
+            else None
+        ),
+        "avg_target_position_ratio": (
+            float(bucket_target_position_ratio_sum) / float(total)
+            if total > 0
+            else None
+        ),
+        "bucket_saturation_suspected": bool(
+            total >= saturation_min_total
+            and float(edge_bucket_rate or 0.0) >= 0.85
+            and int(distinct_bucket_count) <= 2
+        ),
+    }
+
+
+def _build_continuous_action_usage_summary(
+    *,
+    env_family: str,
+    action_space_family: str,
+    seat_env_family_id: str,
+    continuous_action_space_family_id: str,
+    continuous_action_count: int,
+    continuous_boundary_hit_count: int,
+    continuous_lower_boundary_hit_count: int,
+    continuous_upper_boundary_hit_count: int,
+    continuous_target_position_ratio_sum: float,
+    continuous_target_position_delta_abs_sum: float,
+) -> dict[str, Any] | None:
+    if str(env_family) != str(seat_env_family_id) or str(action_space_family) != str(continuous_action_space_family_id):
+        return None
+    total = int(continuous_action_count or 0)
+    if total <= 0:
+        return {
+            "action_count": 0,
+            "boundary_hit_rate": None,
+            "lower_boundary_hit_rate": None,
+            "upper_boundary_hit_rate": None,
+            "non_boundary_rate": None,
+            "avg_target_position_ratio": None,
+            "avg_target_position_delta_abs": None,
+        }
+    return {
+        "action_count": int(total),
+        "boundary_hit_rate": float(continuous_boundary_hit_count) / float(total),
+        "lower_boundary_hit_rate": float(continuous_lower_boundary_hit_count) / float(total),
+        "upper_boundary_hit_rate": float(continuous_upper_boundary_hit_count) / float(total),
+        "non_boundary_rate": float(
+            max(
+                0.0,
+                1.0
+                - (
+                    float(continuous_lower_boundary_hit_count + continuous_upper_boundary_hit_count)
+                    / float(total)
+                ),
+            )
+        ),
+        "avg_target_position_ratio": float(continuous_target_position_ratio_sum) / float(total),
+        "avg_target_position_delta_abs": float(continuous_target_position_delta_abs_sum) / float(total),
+    }
+
+
+def _build_eval_action_diagnostics_payload(
+    *,
+    action_counts: dict[Any, Any],
+    trade_diag: dict[str, Any],
+    symbols_touched: set[str],
+    symbols_traded: set[str],
+    episodes_with_executed_trade: int,
+    episodes_with_non_hold: int,
+    eval_episodes: int,
+    total_steps: int,
+    hold_rate: float,
+    buy_rate: float,
+    sell_rate: float,
+    collapse_action: str,
+    bucket_action_usage: dict[str, Any] | None,
+    bucket_diag_state: dict[str, Any],
+    continuous_action_usage: dict[str, Any] | None,
+    continuous_diag_state: dict[str, Any],
+    action_space_summary: dict[str, Any] | None,
+    action_space_diag_state: dict[str, Any],
+) -> dict[str, Any]:
+    component_states = {
+        "bucket_action_usage": dict(bucket_diag_state),
+        "continuous_action_usage": dict(continuous_diag_state),
+        "action_space_summary": dict(action_space_diag_state),
+    }
+    errors: list[str] = []
+    notes: list[str] = []
+    applicable_statuses: list[str] = []
+    for state in component_states.values():
+        errors.extend([str(x) for x in list(state.get("errors") or []) if str(x)])
+        notes.extend([str(x) for x in list(state.get("notes") or []) if str(x)])
+        status0 = str(state.get("status") or "")
+        if status0 and status0 != "not_applicable":
+            applicable_statuses.append(status0)
+    overall_status = (
+        "degraded"
+        if errors or any(status0 != "ready" for status0 in applicable_statuses)
+        else "ready"
+    )
+    action_diagnostics = {
+        "status": str(overall_status),
+        "errors": list(errors),
+        "notes": list(notes),
+        "diagnostics_state": {
+            "status": str(overall_status),
+            "components": dict(component_states),
+            "errors": list(errors),
+            "notes": list(notes),
+        },
+        "action_counts": dict(action_counts),
+        "action_rates": {"hold": hold_rate, "buy": buy_rate, "sell": sell_rate},
+        "trade_execution": dict(trade_diag),
+        "symbol_diagnostics": {
+            "symbols_touched": sorted(symbols_touched),
+            "symbols_traded": sorted(symbols_traded),
+            "episodes_with_executed_trade": int(episodes_with_executed_trade),
+        },
+        "total_steps": int(total_steps),
+        "episodes_with_non_hold": int(episodes_with_non_hold),
+        "episodes_total": int(eval_episodes),
+        "hold_collapse_suspected": bool(hold_rate >= 0.98),
+        "action_collapse_suspected": bool(max(hold_rate, buy_rate, sell_rate) >= 0.98),
+        "action_collapse_action": str(collapse_action),
+    }
+    if isinstance(bucket_action_usage, dict):
+        action_diagnostics["bucket_action_usage"] = dict(bucket_action_usage)
+    if isinstance(continuous_action_usage, dict):
+        action_diagnostics["continuous_action_usage"] = dict(continuous_action_usage)
+    if isinstance(action_space_summary, dict):
+        action_diagnostics["action_space_summary"] = dict(action_space_summary)
+    return action_diagnostics
+
+
+def _safe_build_eval_action_diagnostics_payload(
+    *,
+    env_family: str,
+    action_space_family: str,
+    seat_env_family_id: str,
+    bucket_action_space_family_id: str,
+    continuous_action_space_family_id: str,
+    seat_target_position_buckets: list[float],
+    bucket_action_counts: dict[str, Any],
+    bucket_action_total: int,
+    bucket_target_bucket_id_sum: float,
+    bucket_target_position_ratio_sum: float,
+    continuous_action_count: int,
+    continuous_boundary_hit_count: int,
+    continuous_lower_boundary_hit_count: int,
+    continuous_upper_boundary_hit_count: int,
+    continuous_target_position_ratio_sum: float,
+    continuous_target_position_delta_abs_sum: float,
+    action_counts: dict[Any, Any],
+    trade_diag: dict[str, Any],
+    symbols_touched: set[str],
+    symbols_traded: set[str],
+    episodes_with_executed_trade: int,
+    episodes_with_non_hold: int,
+    eval_episodes: int,
+    total_steps: int,
+    hold_rate: float,
+    buy_rate: float,
+    sell_rate: float,
+    collapse_action: str,
+    build_action_space_identity_fn: Callable[..., dict[str, Any]],
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> dict[str, Any]:
+    def _safe_build_bucket_action_usage_summary() -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        if str(env_family) != str(seat_env_family_id):
+            return None, {
+                "status": "not_applicable",
+                "errors": [],
+                "notes": [f"env_family={env_family}"],
+            }
+        if str(action_space_family) != str(bucket_action_space_family_id):
+            return None, {
+                "status": "not_applicable",
+                "errors": [],
+                "notes": [f"action_space_family={action_space_family}"],
+            }
+        try:
+            payload = _build_bucket_action_usage_summary(
+                env_family=str(env_family),
+                action_space_family=str(action_space_family),
+                seat_env_family_id=str(seat_env_family_id),
+                bucket_action_space_family_id=str(bucket_action_space_family_id),
+                seat_target_position_buckets=list(seat_target_position_buckets),
+                bucket_action_counts=dict(bucket_action_counts),
+                bucket_action_total=int(bucket_action_total),
+                bucket_target_bucket_id_sum=float(bucket_target_bucket_id_sum),
+                bucket_target_position_ratio_sum=float(bucket_target_position_ratio_sum),
+            )
+        except diagnostic_exceptions as exc:
+            return None, {
+                "status": "error",
+                "errors": [f"bucket_action_usage_summary_build_failed:{exc}"],
+                "notes": [],
+            }
+        if isinstance(payload, dict):
+            return payload, {"status": "ready", "errors": [], "notes": []}
+        return None, {
+            "status": "error",
+            "errors": ["bucket_action_usage_summary_missing"],
+            "notes": [],
+        }
+
+    def _safe_build_continuous_action_usage_summary() -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        if str(env_family) != str(seat_env_family_id):
+            return None, {
+                "status": "not_applicable",
+                "errors": [],
+                "notes": [f"env_family={env_family}"],
+            }
+        if str(action_space_family) != str(continuous_action_space_family_id):
+            return None, {
+                "status": "not_applicable",
+                "errors": [],
+                "notes": [f"action_space_family={action_space_family}"],
+            }
+        try:
+            payload = _build_continuous_action_usage_summary(
+                env_family=str(env_family),
+                action_space_family=str(action_space_family),
+                seat_env_family_id=str(seat_env_family_id),
+                continuous_action_space_family_id=str(continuous_action_space_family_id),
+                continuous_action_count=int(continuous_action_count),
+                continuous_boundary_hit_count=int(continuous_boundary_hit_count),
+                continuous_lower_boundary_hit_count=int(continuous_lower_boundary_hit_count),
+                continuous_upper_boundary_hit_count=int(continuous_upper_boundary_hit_count),
+                continuous_target_position_ratio_sum=float(continuous_target_position_ratio_sum),
+                continuous_target_position_delta_abs_sum=float(continuous_target_position_delta_abs_sum),
+            )
+        except diagnostic_exceptions as exc:
+            return None, {
+                "status": "error",
+                "errors": [f"continuous_action_usage_summary_build_failed:{exc}"],
+                "notes": [],
+            }
+        if isinstance(payload, dict):
+            return payload, {"status": "ready", "errors": [], "notes": []}
+        return None, {
+            "status": "error",
+            "errors": ["continuous_action_usage_summary_missing"],
+            "notes": [],
+        }
+
+    def _safe_build_action_space_summary(
+        *,
+        bucket_action_usage: dict[str, Any] | None,
+        continuous_action_usage: dict[str, Any] | None,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        try:
+            payload = build_action_space_identity_fn(
+                env_family=str(env_family),
+                action_space_family=str(action_space_family),
+                target_position_buckets=list(seat_target_position_buckets),
+                bucket_action_usage=bucket_action_usage if isinstance(bucket_action_usage, dict) else {},
+                continuous_action_usage=(
+                    continuous_action_usage if isinstance(continuous_action_usage, dict) else {}
+                ),
+            )
+        except diagnostic_exceptions as exc:
+            return None, {
+                "status": "error",
+                "errors": [f"action_space_summary_build_failed:{exc}"],
+                "notes": [],
+            }
+        if isinstance(payload, dict):
+            return payload, {"status": "ready", "errors": [], "notes": []}
+        return None, {
+            "status": "error",
+            "errors": ["action_space_summary_missing"],
+            "notes": [],
+        }
+
+    bucket_action_usage, bucket_diag_state = _safe_build_bucket_action_usage_summary()
+    continuous_action_usage, continuous_diag_state = _safe_build_continuous_action_usage_summary()
+    action_space_summary, action_space_diag_state = _safe_build_action_space_summary(
+        bucket_action_usage=bucket_action_usage,
+        continuous_action_usage=continuous_action_usage,
+    )
+    return _build_eval_action_diagnostics_payload(
+        action_counts=dict(action_counts),
+        trade_diag=dict(trade_diag),
+        symbols_touched=set(symbols_touched),
+        symbols_traded=set(symbols_traded),
+        episodes_with_executed_trade=int(episodes_with_executed_trade),
+        episodes_with_non_hold=int(episodes_with_non_hold),
+        eval_episodes=int(eval_episodes),
+        total_steps=int(total_steps),
+        hold_rate=float(hold_rate),
+        buy_rate=float(buy_rate),
+        sell_rate=float(sell_rate),
+        collapse_action=str(collapse_action),
+        bucket_action_usage=bucket_action_usage,
+        bucket_diag_state=dict(bucket_diag_state),
+        continuous_action_usage=continuous_action_usage,
+        continuous_diag_state=dict(continuous_diag_state),
+        action_space_summary=action_space_summary,
+        action_space_diag_state=dict(action_space_diag_state),
+    )
+
+
+def _build_eval_action_diagnostics_from_state(
+    *,
+    env_family: str,
+    action_space_family: str,
+    seat_env_family_id: str,
+    bucket_action_space_family_id: str,
+    continuous_action_space_family_id: str,
+    seat_target_position_buckets: list[float],
+    bucket_action_state: dict[str, Any],
+    continuous_action_state: dict[str, Any],
+    action_counts: dict[Any, Any],
+    trade_diag: dict[str, Any],
+    symbols_touched: set[str],
+    symbols_traded: set[str],
+    episodes_with_executed_trade: int,
+    episodes_with_non_hold: int,
+    eval_episodes: int,
+    total_steps: int,
+    hold_rate: float,
+    buy_rate: float,
+    sell_rate: float,
+    collapse_action: str,
+    build_action_space_identity_fn: Callable[..., dict[str, Any]],
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> dict[str, Any]:
+    return _safe_build_eval_action_diagnostics_payload(
+        env_family=str(env_family),
+        action_space_family=str(action_space_family),
+        seat_env_family_id=str(seat_env_family_id),
+        bucket_action_space_family_id=str(bucket_action_space_family_id),
+        continuous_action_space_family_id=str(continuous_action_space_family_id),
+        seat_target_position_buckets=list(seat_target_position_buckets),
+        bucket_action_counts=dict(bucket_action_state.get("counts") or {}),
+        bucket_action_total=int(bucket_action_state.get("total", 0) or 0),
+        bucket_target_bucket_id_sum=float(bucket_action_state.get("target_bucket_id_sum", 0.0) or 0.0),
+        bucket_target_position_ratio_sum=float(bucket_action_state.get("target_position_ratio_sum", 0.0) or 0.0),
+        continuous_action_count=int(continuous_action_state.get("count", 0) or 0),
+        continuous_boundary_hit_count=int(continuous_action_state.get("boundary_hit_count", 0) or 0),
+        continuous_lower_boundary_hit_count=int(continuous_action_state.get("lower_boundary_hit_count", 0) or 0),
+        continuous_upper_boundary_hit_count=int(continuous_action_state.get("upper_boundary_hit_count", 0) or 0),
+        continuous_target_position_ratio_sum=float(continuous_action_state.get("target_position_ratio_sum", 0.0) or 0.0),
+        continuous_target_position_delta_abs_sum=float(
+            continuous_action_state.get("target_position_delta_abs_sum", 0.0) or 0.0
+        ),
+        action_counts=dict(action_counts),
+        trade_diag=dict(trade_diag),
+        symbols_touched=set(symbols_touched),
+        symbols_traded=set(symbols_traded),
+        episodes_with_executed_trade=int(episodes_with_executed_trade),
+        episodes_with_non_hold=int(episodes_with_non_hold),
+        eval_episodes=int(eval_episodes),
+        total_steps=int(total_steps),
+        hold_rate=float(hold_rate),
+        buy_rate=float(buy_rate),
+        sell_rate=float(sell_rate),
+        collapse_action=str(collapse_action),
+        build_action_space_identity_fn=build_action_space_identity_fn,
+        diagnostic_exceptions=diagnostic_exceptions,
+    )
+
+
+def _apply_eval_fee_impact_diagnostics(
+    *,
+    fee_diag: dict[str, Any],
+    eval_episodes: int,
+    initial_balance: float,
+    profitability_mean: float | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    out_fee_diag = dict(fee_diag)
+    ex = out_fee_diag.get("executed") if isinstance(out_fee_diag.get("executed"), dict) else {}
+    fee_abs = out_fee_diag.get("estimated_fees_abs") if isinstance(out_fee_diag.get("estimated_fees_abs"), dict) else {}
+    notional_total = float(ex.get("notional_total", 0.0) or 0.0) if isinstance(ex, dict) else 0.0
+    if notional_total > 0.0 and isinstance(fee_abs, dict):
+        out_fee_diag["estimated_fees_ratio_of_notional"] = {
+            "rate_only_min0": float(fee_abs.get("rate_only_min0", 0.0) or 0.0) / notional_total,
+            "realistic_with_min_commission": float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) / notional_total,
+        }
+
+    n_ep = max(1, int(eval_episodes))
+    ib = float(initial_balance or 0.0)
+    if ib > 0.0 and isinstance(fee_abs, dict):
+        avg_fee_min0 = float(fee_abs.get("rate_only_min0", 0.0) or 0.0) / float(n_ep)
+        avg_fee_min5 = float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) / float(n_ep)
+        out_fee_diag["estimated_fee_impact_on_profitability"] = {
+            "notes": "approx: avg_fees_per_episode / initial_balance",
+            "rate_only_min0": float(avg_fee_min0) / float(ib),
+            "realistic_with_min_commission": float(avg_fee_min5) / float(ib),
+        }
+
+    net_prof: dict[str, Any] = {
+        "rate_only_min0": None,
+        "realistic_with_min_commission": None,
+        "notes": "approx: profitability_mean - (avg_fees_per_episode / initial_balance)",
+    }
+    imp = (
+        out_fee_diag.get("estimated_fee_impact_on_profitability")
+        if isinstance(out_fee_diag.get("estimated_fee_impact_on_profitability"), dict)
+        else {}
+    )
+    if isinstance(imp, dict) and isinstance(profitability_mean, (int, float)):
+        a = imp.get("rate_only_min0")
+        b = imp.get("realistic_with_min_commission")
+        if isinstance(a, (int, float)):
+            net_prof["rate_only_min0"] = float(profitability_mean) - float(a)
+        if isinstance(b, (int, float)):
+            net_prof["realistic_with_min_commission"] = float(profitability_mean) - float(b)
+    return out_fee_diag, net_prof
+
+
+def _build_eval_result_payload(
+    *,
+    eval_episodes: int,
+    metrics_list: list[dict[str, Any]],
+    profitability_mean: float | None,
+    profitability_after_fee_estimate: dict[str, Any],
+    risk_response_diagnostics: dict[str, Any],
+    cost_diagnostics: dict[str, Any],
+    action_diagnostics: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "episodes": int(eval_episodes),
+        "collected": int(len(metrics_list)),
+        "profitability_mean": profitability_mean,
+        "profitability_after_fee_estimate": dict(profitability_after_fee_estimate),
+        "max_drawdown_mean": _mean_eval_metric(metrics_list, "max_drawdown"),
+        "risk_adjusted_return_mean": _mean_eval_metric(metrics_list, "risk_adjusted_return"),
+        "win_rate_mean": _mean_eval_metric(metrics_list, "win_rate"),
+        "positive_day_rate_mean": (
+            _mean_eval_metric(metrics_list, "positive_day_rate")
+            if _mean_eval_metric(metrics_list, "positive_day_rate") is not None
+            else _mean_eval_metric(metrics_list, "win_rate")
+        ),
+        "trade_win_rate_mean": _mean_eval_metric(metrics_list, "trade_win_rate"),
+        "buy_execution_diagnostics": {
+            "buy_request_count_mean": _mean_eval_metric(metrics_list, "buy_request_count"),
+            "buy_trade_count_mean": _mean_eval_metric(metrics_list, "buy_trade_count"),
+            "buy_partial_fill_count_mean": _mean_eval_metric(metrics_list, "buy_partial_fill_count"),
+            "buy_zero_fill_count_mean": _mean_eval_metric(metrics_list, "buy_zero_fill_count"),
+            "buy_lot_size_adjusted_count_mean": _mean_eval_metric(metrics_list, "buy_lot_size_adjusted_count"),
+            "buy_lot_size_blocked_count_mean": _mean_eval_metric(metrics_list, "buy_lot_size_blocked_count"),
+            "buy_reallocation_fill_count_mean": _mean_eval_metric(metrics_list, "buy_reallocation_fill_count"),
+            "buy_reallocated_value_total_mean": _mean_eval_metric(metrics_list, "buy_reallocated_value_total"),
+            "buy_requested_value_total_mean": _mean_eval_metric(metrics_list, "buy_requested_value_total"),
+            "buy_executed_value_total_mean": _mean_eval_metric(metrics_list, "buy_executed_value_total"),
+            "buy_fill_ratio_total_mean": _mean_eval_metric(metrics_list, "buy_fill_ratio_total"),
+        },
+        "cash_reserve_diagnostics": {
+            "cash_reserve_step_count_mean": _mean_eval_metric(metrics_list, "cash_reserve_step_count"),
+            "cash_reserve_pressured_step_count_mean": _mean_eval_metric(metrics_list, "cash_reserve_pressured_step_count"),
+            "cash_reserve_ratio_mean": _mean_eval_metric(metrics_list, "cash_reserve_ratio_mean"),
+            "reserved_cash_target_mean": _mean_eval_metric(metrics_list, "reserved_cash_target_mean"),
+            "deployable_cash_target_hint_mean": _mean_eval_metric(metrics_list, "deployable_cash_target_hint_mean"),
+        },
+        "sell_execution_diagnostics": {
+            "sell_trade_count_mean": _mean_eval_metric(metrics_list, "sell_trade_count"),
+            "sell_stop_loss_count_mean": _mean_eval_metric(metrics_list, "sell_stop_loss_count"),
+            "sell_take_profit_count_mean": _mean_eval_metric(metrics_list, "sell_take_profit_count"),
+            "sell_rebalance_count_mean": _mean_eval_metric(metrics_list, "sell_rebalance_count"),
+            "sell_profit_trade_count_mean": _mean_eval_metric(metrics_list, "sell_profit_trade_count"),
+            "sell_loss_trade_count_mean": _mean_eval_metric(metrics_list, "sell_loss_trade_count"),
+            "sell_flat_trade_count_mean": _mean_eval_metric(metrics_list, "sell_flat_trade_count"),
+            "trade_win_rate_mean": _mean_eval_metric(metrics_list, "trade_win_rate"),
+            "sell_realized_pnl_ratio_mean": _mean_eval_metric(metrics_list, "sell_realized_pnl_ratio_mean"),
+            "sell_stop_loss_realized_pnl_ratio_mean": _mean_eval_metric(metrics_list, "sell_stop_loss_realized_pnl_ratio_mean"),
+            "sell_take_profit_realized_pnl_ratio_mean": _mean_eval_metric(metrics_list, "sell_take_profit_realized_pnl_ratio_mean"),
+            "sell_rebalance_realized_pnl_ratio_mean": _mean_eval_metric(metrics_list, "sell_rebalance_realized_pnl_ratio_mean"),
+        },
+        "episode_metrics": list(metrics_list),
+        "risk_response_diagnostics": dict(risk_response_diagnostics),
+        "cost_diagnostics": dict(cost_diagnostics),
+        "action_diagnostics": dict(action_diagnostics),
+    }

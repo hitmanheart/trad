@@ -26,7 +26,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "tmp/rl_learning_fields_shadow_report_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "tmp/rl_learning_fields_shadow_report_history"
@@ -948,7 +947,19 @@ def _compare_runs(latest: dict[str, Any], previous: dict[str, Any]) -> dict[str,
         "previous_seed": previous.get("seed"),
         "same_seed": latest.get("seed") == previous.get("seed"),
         "same_as_of_date": str(latest.get("as_of_date") or "") == str(previous.get("as_of_date") or ""),
-        "same_selection_signature": _same_keys(selection_a, selection_b, ["broad_symbols_hash", "fine_symbols_hash", "broad_symbol_count", "fine_symbol_count", "holdout_count", "candidate_snapshot_name", "universe_source"]),
+        "same_selection_signature": _same_keys(
+            selection_a,
+            selection_b,
+            [
+                "broad_symbols_hash",
+                "fine_symbols_hash",
+                "broad_symbol_count",
+                "fine_symbol_count",
+                "holdout_count",
+                "candidate_snapshot_name",
+                "universe_source",
+            ],
+        ),
         "same_design_signature": _same_keys(
             design_a,
             design_b,
@@ -1203,11 +1214,12 @@ def build_shadow_report(
     training_runs_root: Path,
     trader_types: list[str],
     max_runs_per_trader: int,
-    allowed_run_modes: list[str] | None = ['formal'],
+    allowed_run_modes: list[str] | None = None,
 ) -> dict[str, Any]:
     summary_by_trader: dict[str, Any] = {}
     latest_runs: list[dict[str, Any]] = []
-    allowed_mode_set = {str(x).strip().lower() for x in (allowed_run_modes or []) if str(x).strip()} or None
+    effective_allowed_run_modes = allowed_run_modes if allowed_run_modes is not None else ["formal"]
+    allowed_mode_set = {str(x).strip().lower() for x in effective_allowed_run_modes if str(x).strip()} or None
     for tt in trader_types:
         runs = _collect_ready_runs(
             training_runs_root=training_runs_root,
@@ -1231,8 +1243,16 @@ def build_shadow_report(
             'blocked_recent_runs': blocked_runs,
             'latest': (_summarize_shadow_run(latest) if isinstance(latest, dict) else None),
             'stability_vs_previous': (_compare_runs(latest, previous) if isinstance(latest, dict) and isinstance(previous, dict) else {'status': 'insufficient_history'}),
-            'stability_vs_previous_distinct_as_of': (_compare_runs(latest, previous_distinct_as_of) if isinstance(latest, dict) and isinstance(previous_distinct_as_of, dict) else {'status': 'insufficient_history'}),
-            'stability_vs_previous_distinct_seed': (_compare_runs(latest, previous_distinct_seed) if isinstance(latest, dict) and isinstance(previous_distinct_seed, dict) else {'status': 'insufficient_history'}),
+            'stability_vs_previous_distinct_as_of': (
+                _compare_runs(latest, previous_distinct_as_of)
+                if isinstance(latest, dict) and isinstance(previous_distinct_as_of, dict)
+                else {'status': 'insufficient_history'}
+            ),
+            'stability_vs_previous_distinct_seed': (
+                _compare_runs(latest, previous_distinct_seed)
+                if isinstance(latest, dict) and isinstance(previous_distinct_seed, dict)
+                else {'status': 'insufficient_history'}
+            ),
             'recent_runs': [
                 {
                     'run_id': r.get('run_id'),
@@ -1240,7 +1260,7 @@ def build_shadow_report(
                     'seed': r.get('seed'),
                     'as_of_date': r.get('as_of_date'),
                     'finished_at_utc': r.get('finished_at_utc'),
-                    'symbol_count': len((r.get('rows') or {})),
+                    'symbol_count': len(r.get('rows') or {}),
                 }
                 for r in runs
             ],

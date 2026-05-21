@@ -357,8 +357,8 @@ def test_build_and_persist_team_seat_budget_snapshot_marks_legacy_unassigned_fro
 
 
 def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))
@@ -511,8 +511,8 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
     assert ((stable_feedback.get("evidence_source_summary") or {}).get("account_exposure_status")) in {"ok", "success"}
     assert bool(trend_feedback.get("facts_only")) is True
     assert str(trend_feedback.get("seat_id") or "") == "trend"
-    assert Path(str(((exposure.get("artifacts") or {}).get("last_path") or ""))).exists()
-    assert Path(str(((budget.get("artifacts") or {}).get("last_path") or ""))).exists()
+    assert Path(str((exposure.get("artifacts") or {}).get("last_path") or "")).exists()
+    assert Path(str((budget.get("artifacts") or {}).get("last_path") or "")).exists()
     plan_inputs_out = payload.get("plan_inputs") if isinstance(payload.get("plan_inputs"), dict) else {}
     seat_state_snapshot = ((((plan_inputs_out.get("default") or {}).get("portfolio_context") or {}).get("seat_state_snapshot")) if isinstance((plan_inputs_out.get("default") or {}).get("portfolio_context"), dict) else {}) or {}
     assert seat_state_snapshot.get("facts_only") is True
@@ -714,10 +714,10 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
     assert ((change_reason_summary.get("status_reason_counts") or {}).get("industry_crowding")) == 1
     assert ((change_reason_summary.get("status_reason_counts") or {}).get("same_symbol_multi_seat_crowding")) == 1
     assert ((change_reason_summary.get("status_reason_counts") or {}).get("no_owned_signals_today")) == 1
-    assert ((evidence_source_summary.get("seat_ledger_status") or "")) == "missing"
-    assert ((evidence_source_summary.get("account_exposure_status") or "")) == "ok"
-    assert ((evidence_source_summary.get("performance_evidence_status") or "")) == "ok"
-    assert ((evidence_source_summary.get("risk_hard_limits_status") or "")) == "unknown"
+    assert (evidence_source_summary.get("seat_ledger_status") or "") == "missing"
+    assert (evidence_source_summary.get("account_exposure_status") or "") == "ok"
+    assert (evidence_source_summary.get("performance_evidence_status") or "") == "ok"
+    assert (evidence_source_summary.get("risk_hard_limits_status") or "") == "unknown"
     assert budget_summary.get("top_constraints") == [
         {"reason": "industry_crowding", "seat_count": 2},
         {"reason": "no_owned_signals_today", "seat_count": 1},
@@ -740,8 +740,8 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
 
 
 def test_default_plan_preseeds_named_seat_snapshot_before_team_build(tmp_path: Path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))

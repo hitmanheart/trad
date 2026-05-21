@@ -3,7 +3,7 @@
 定义了金丝雀发布的评估和决策策略接口及实现
 """
 
-from typing import Any, cast
+from typing import Any
 
 import pandas as pd
 

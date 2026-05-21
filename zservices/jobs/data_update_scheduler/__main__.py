@@ -17,10 +17,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import DataUpdateScheduler, DataUpdateSchedulerConfig
 from zinfra.logging.log_config import configure_logging, get_logger, purge_log_artifacts
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
+
+from . import DataUpdateScheduler, DataUpdateSchedulerConfig
 
 configure_logging()
 logger = get_logger(__name__)

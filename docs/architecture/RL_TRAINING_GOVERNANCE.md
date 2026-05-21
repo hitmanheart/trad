@@ -361,8 +361,20 @@
 - 当前正式状态：
   - `rl_training_runtime.py` 已完成第一轮外围 helper 渐进拆分；
   - 数据准备、env helper / builder 外围、部分模板/汇总/重复编排段已治理。
+  - 运行期 progress 文件写入、训练阶段计时与 stage learn 包装已迁入 `zservices/training/rl_training_runtime_progress.py`；`_ProgressCallback` 暂留主入口闭包内，因为它依赖 `_eval_once`、early-stop 状态和 manifest 写回。
+  - 训练 repeat plan 已迁入 `zservices/training/rl_training_runtime_schedule.py`；algo override contract、模型兼容签名、vector env consistency 初始 metadata 已迁入 `zservices/training/rl_training_runtime_metadata.py`。
+  - cost proxy note 与 runtime risk metadata view 已迁入 `zservices/training/rl_training_runtime_metadata.py`，主 runtime 保留旧名薄包装，避免破坏测试 / serving patch 面。
+  - fine selection policy 与 trader style profile 已迁入 `zservices/training/rl_training_runtime_metadata.py`；主 runtime 继续保留旧名薄包装，不改变默认池策略、训练参数、reward、observation、action 或 registry/manifest 语义。
+  - `_eval_once` 第一批子拆只允许迁移纯 eval payload 汇总 helper 到 `zservices/training/rl_training_runtime_eval.py`；不得改变 eval seed、symbol map、episode 数、action 选择、env 构造或 promotion/registry 读取字段名。
+  - registry 第一小批只允许迁移路径、JSON 读写、锁路径、锁重试与 gate audit helper 到 `zservices/training/rl_training_runtime_registry.py`；主 runtime 保留旧名薄包装与旧 monkeypatch 面，不改变 incumbent 选择顺序、registry write gate、serving snapshot、manifest/history/latest 路径或失败回退语义。
+  - finalization 第一小批只允许迁移 manifest 写入、history entry 构造和 finish timing helper 到 `zservices/training/rl_training_runtime_finalization.py`；暂不迁移 `_finalize_completed_training_run` / `_finalize_failed_training_run` 整体函数，不改变 manifest/history/receipt/progress 写入顺序。
+  - incumbent 第一小批只允许迁移 incumbent 候选解析、forced continue 解析、shadow reset policy 与相邻 eligibility/score helper 到 `zservices/training/rl_training_runtime_incumbent.py`；主 runtime 保留旧名薄包装与 `find_best_incumbent_model` monkeypatch 面，不改变 registry 优先于 fallback 的选择顺序、模型加载、续训预算、registry 写入或 shadow reset 正式边界。
+  - registry 第四小批允许迁移 `_publish_completed_incumbent_and_serving_snapshots` 到 `zservices/training/rl_training_runtime_registry.py`；主 runtime 必须注入旧路径 `_evaluate_registry_write_gate`、锁、registry 读写、entry payload、审计、serving snapshot 同步与 metadata helper，保证旧 monkeypatch 面继续作用，不改变 registry gate、bootstrap 清理、serving snapshot 或 metadata 字段语义。
+  - 阶段 4 前置小批只允许迁移 Env 构造 kwargs 组装与 observation/vector env 一致性 metadata 更新到既有 env/metadata helper 模块；不得改变 Env 构造参数名、默认值、observation contract 判断或 vector env contract 字段。
+  - 阶段 4 前置参数小批只允许迁移训练基础参数解析与 observation profile effective metadata 写入到既有 metadata helper 模块；不得改变默认窗口、默认步数、`as_of_date` 取值、profile status 字段或 override 字段语义。
 - 当前停止边界：
   - 暂不继续深拆 `reset / step / _build_state / _collect_state_symbol_views / 买卖执行链`。
+  - 暂不迁移 `_ProgressCallback`，除非先完成 `_eval_once` 子拆并证明 early-stop 语义不变。
 - 后续准入规则：
   - 只有“高频改动、重复两次以上、局部可验证、不牵动核心状态机”的片段，才允许进入下一轮治理。
 

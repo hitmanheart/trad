@@ -33,7 +33,6 @@ from typing import Any
 
 from zservices.jobs.data_update_scheduler.task_request_inbox import TaskRequestPaths, submit_task_request
 
-
 PRESET_OPPORTUNISTIC_HELD_ADD_C2 = "opportunistic_held_add_c2"
 DEFAULT_TRADERS_CSV = "stable,trend,opportunistic,explorer"
 ALLOWED_MODES = {"full_research", "decision_fast", "summary_only"}

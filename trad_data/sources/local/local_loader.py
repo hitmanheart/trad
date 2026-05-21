@@ -12,8 +12,8 @@
 
 from __future__ import annotations
 
-import os
 import logging
+import os
 import threading
 from collections import OrderedDict
 from datetime import datetime, timedelta
@@ -72,7 +72,7 @@ class LocalLoader(BaseDataLoader):
         # - Set LOCAL_LOADER_STOCK_DAILY_LRU_MAX=0 to disable.
         # - Cache is invalidated by (mtime, size) changes.
         self._stock_daily_lru_max: int = int(max(0, _env_int("LOCAL_LOADER_STOCK_DAILY_LRU_MAX", 256)))
-        self._stock_daily_lru: "OrderedDict[str, tuple[float, int, pd.DataFrame]]" = OrderedDict()
+        self._stock_daily_lru: OrderedDict[str, tuple[float, int, pd.DataFrame]] = OrderedDict()
         self._stock_daily_lru_lock = threading.Lock()
 
         # 高频调用时会反复初始化（如回测/对比报告），降为 debug 避免日志噪音。
@@ -399,17 +399,6 @@ class LocalLoader(BaseDataLoader):
                 return False
 
     # ---- Compatibility surface expected by UnifiedDataManager ----
-
-    def load_stock_data(
-        self,
-        symbol: str,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        **kwargs: Any,
-    ) -> pd.DataFrame | None:
-        """兼容接口：UnifiedDataManager 会优先调用 data_loader.load_stock_data()."""
-        _ = kwargs
-        return self._load_from_source(symbol=str(symbol), start_date=start_date, end_date=end_date)
 
     def get_stock_data(
         self,

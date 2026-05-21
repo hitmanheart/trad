@@ -40,7 +40,6 @@ class OpportunisticTrader(TraderRuntimeBase):
 
     def __init__(self, config: dict[str, Any] | None = None, data_loader: Any | None = None, **kwargs: Any):
         super().__init__(config)
-        cfg = self.config
         self.model = None
         self.is_trained = False
         self._data_loader = data_loader

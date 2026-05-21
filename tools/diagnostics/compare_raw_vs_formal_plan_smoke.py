@@ -14,9 +14,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
-
 from tools.diagnostics.build_raw_trader_plan_adapter_smoke import build_raw_trader_plan_sandbox
+from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
 
 
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:

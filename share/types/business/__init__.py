@@ -14,7 +14,6 @@ from .data_types import (
     DataStatus,
     DataStatusLevel,
     DataType,
-    normalize_data_type,
     # 操作和格式类型
     OperationType,
     ValidationIssue,
@@ -23,6 +22,7 @@ from .data_types import (
     ValidationResultEnum,
     # 验证相关
     ValidationSeverity,
+    normalize_data_type,
 )
 
 # 市场类型
@@ -52,6 +52,7 @@ __all__ = [
     "ValidationIssue",
     "ValidationReport",
     "ValidationResultEnum",
+    "normalize_data_type",
     # 策略相关
     # 市场相关
     "MarketStatus",

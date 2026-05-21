@@ -15,7 +15,6 @@ import numpy as np
 
 from tools.tmp_stable_selector_boundary_feature_probe_20260520 import _build_symbol_detail_map
 from tools.tmp_trend_candidate_generation_challenger_18d_probe_20260520 import (
-    _load_feature_frame,
     _load_window_manifest,
 )
 from trad_data.stock_pool_factory import StockPoolManagerFactory
@@ -130,7 +129,6 @@ def main() -> int:
         added_selected = [sym for sym in challenger_selected_top12 if sym not in set(base_selected_top12)]
         removed_selected = [sym for sym in base_selected_top12 if sym not in set(challenger_selected_top12)]
 
-        feature_frame = _load_feature_frame(as_of_date=date_key, spm=spm, snapshot_cache={})
         detail_map = _build_symbol_detail_map(
             as_of_date=date_key,
             payload=payload,

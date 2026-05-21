@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-import pytest
-
 import json
 from pathlib import Path
+
+import pytest
 
 from zui.pages.promotion_review_page import _load_team_seat_feedback_review
 
@@ -224,8 +224,8 @@ def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monke
     order_scope = out.get("order_policy_scope_summary") if isinstance(out.get("order_policy_scope_summary"), dict) else {}
     assert int(order_scope.get("seat_count") or 0) == 1
     assert int(order_scope.get("global_count") or 0) == 1
-    assert int(((order_scope.get("override_reason_counts") or {}).get("industry_crowding") or 0)) == 1
-    assert int(((order_scope.get("override_reason_counts_human") or {}).get("行业过于集中") or 0)) == 1
+    assert int((order_scope.get("override_reason_counts") or {}).get("industry_crowding") or 0) == 1
+    assert int((order_scope.get("override_reason_counts_human") or {}).get("行业过于集中") or 0) == 1
     assert str(order_scope.get("override_reason_summary_line") or "") == "行业过于集中=1"
     learned = out.get("learned_fields_verify_readout") if isinstance(out.get("learned_fields_verify_readout"), dict) else {}
     assert learned.get("headline") == "部分 trader 已观察到卖出路径，团队验收仍未完成"

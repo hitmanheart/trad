@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -101,10 +100,9 @@ def register_indicator_calculator(container: Any, config: dict[str, Any] | None 
     This preserves the legacy behavior of zinfra.app_config without letting zinfra import zcore.
     """
 
-    from zinfra.di.container import LifecycleScope
-
     # Canonical indicator calculators live under zcore.indicators.
     from zcore.indicators import CachedIndicatorCalculator, TechnicalIndicatorCalculator
+    from zinfra.di.container import LifecycleScope
 
     indicator_config = config or {}
     cache_enabled = bool(indicator_config.get("cache_enabled", True))

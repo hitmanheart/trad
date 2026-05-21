@@ -1,0 +1,719 @@
+"""
+文件路径：zservices/training/rl_training_runtime_eval_diagnostics.py
+文件名：rl_training_runtime_eval_diagnostics.py
+文件职责：
+- 承接 `rl_training_runtime.py` 中 post-eval 只读门禁输入与 compare 诊断 helper；
+- 不调整 promotion decision、compare score、reward 主计算或 registry/manifest 写入语义。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+
+def _build_quality_gate_payload(
+    *,
+    eval_metrics: dict[str, Any],
+    min_profitability: float,
+    min_win_rate: float,
+) -> tuple[bool, list[str], dict[str, Any]]:
+    profitability_mean = float(eval_metrics.get("profitability_mean") or 0)
+    win_rate_mean = float(eval_metrics.get("win_rate_mean") or 0)
+    quality_reasons: list[str] = []
+    if profitability_mean < float(min_profitability):
+        quality_reasons.append("profitability_below_min")
+    if win_rate_mean < float(min_win_rate):
+        quality_reasons.append("win_rate_below_min")
+    quality_passed = profitability_mean >= float(min_profitability) and win_rate_mean >= float(min_win_rate)
+    positive_day_rate_mean = float(
+        eval_metrics.get("positive_day_rate_mean")
+        if eval_metrics.get("positive_day_rate_mean") is not None
+        else win_rate_mean
+    )
+    trade_win_rate_mean = float(eval_metrics.get("trade_win_rate_mean") or 0.0)
+    return quality_passed, quality_reasons, {
+        "passed": bool(quality_passed),
+        "reasons": list(quality_reasons),
+        "profitability_mean": float(profitability_mean),
+        "win_rate_mean": float(win_rate_mean),
+        "win_rate_metric_name": "positive_day_rate",
+        "positive_day_rate_mean": float(positive_day_rate_mean),
+        "trade_win_rate_mean": float(trade_win_rate_mean),
+        "thresholds": {
+            "min_profitability": float(min_profitability),
+            "min_win_rate": float(min_win_rate),
+        },
+    }
+
+
+def _build_sector_evidence_gate_payload(*, meta: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
+    sector_cov = (meta.get("sector_features") or {}).get("coverage") if isinstance(meta.get("sector_features"), dict) else {}
+    sector_cov = sector_cov if isinstance(sector_cov, dict) else {}
+    member_snapshot_fallback_used = bool(sector_cov.get("member_snapshot_fallback_used", False))
+    member_snapshot_earliest_anchor_used = bool(sector_cov.get("member_snapshot_earliest_anchor_used", False))
+    evidence_reasons: list[str] = []
+    if member_snapshot_fallback_used:
+        evidence_reasons.append("sector_member_snapshot_fallback_used")
+    if member_snapshot_earliest_anchor_used:
+        evidence_reasons.append("sector_member_snapshot_earliest_anchor_used")
+    return {
+        "facts_only": True,
+        "passed": (not evidence_reasons),
+        "reasons": list(evidence_reasons),
+    }, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used
+
+
+def _build_post_eval_gate_and_compare_payloads(
+    *,
+    eval_metrics: dict[str, Any],
+    recent_eval_metrics: dict[str, Any] | None,
+    meta: dict[str, Any],
+    compare_cfg: dict[str, Any],
+    min_profitability: float,
+    min_win_rate: float,
+    build_eval_compare_summary_fn: Callable[..., dict[str, Any]],
+    compute_compare_score_fn: Callable[[dict[str, Any], dict[str, Any]], float],
+    curriculum_plan: dict[str, Any] | None = None,
+) -> tuple[bool, list[str], dict[str, Any], dict[str, Any], bool, bool, dict[str, Any], float]:
+    quality_passed, quality_reasons, quality_gate_payload = _build_quality_gate_payload(
+        eval_metrics=eval_metrics,
+        min_profitability=float(min_profitability),
+        min_win_rate=float(min_win_rate),
+    )
+    evidence_gate, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used = _build_sector_evidence_gate_payload(
+        meta=meta,
+    )
+    challenger_compare_summary = build_eval_compare_summary_fn(
+        eval_metrics=eval_metrics,
+        quality_passed=bool(quality_passed),
+        evidence_gate=dict(evidence_gate),
+    )
+    recent_compare_summary = build_eval_compare_summary_fn(
+        eval_metrics=(recent_eval_metrics if isinstance(recent_eval_metrics, dict) else eval_metrics),
+        quality_passed=bool(quality_passed),
+        evidence_gate=dict(evidence_gate),
+    )
+    challenger_compare_summary["long_horizon_window_days"] = int(
+        (curriculum_plan or {}).get("long_cycle_window_days") or 0
+    )
+    challenger_compare_summary["recent_horizon_window_days"] = int(
+        (curriculum_plan or {}).get("current_market_window_days") or 0
+    )
+    challenger_compare_summary["recent_profitability_mean"] = recent_compare_summary.get("profitability_mean")
+    challenger_compare_summary["recent_profitability_after_fee"] = recent_compare_summary.get("profitability_after_fee")
+    challenger_compare_summary["recent_profitability_after_fee_source"] = str(
+        recent_compare_summary.get("profitability_after_fee_source") or ""
+    )
+    challenger_compare_summary["recent_compare_status"] = str(recent_compare_summary.get("status") or "")
+    if str(recent_compare_summary.get("status") or "") != "ready":
+        challenger_compare_summary["status"] = "degraded"
+        errors = list(challenger_compare_summary.get("errors") or [])
+        errors.append("recent_compare_summary_not_ready")
+        challenger_compare_summary["errors"] = errors
+        notes = list(challenger_compare_summary.get("notes") or [])
+        notes.append(f"recent_compare_status={recent_compare_summary.get('status')}")
+        challenger_compare_summary["notes"] = notes
+    challenger_compare_score = compute_compare_score_fn(challenger_compare_summary, compare_cfg)
+    return (
+        bool(quality_passed),
+        list(quality_reasons),
+        dict(quality_gate_payload),
+        dict(evidence_gate),
+        bool(member_snapshot_fallback_used),
+        bool(member_snapshot_earliest_anchor_used),
+        dict(challenger_compare_summary),
+        float(challenger_compare_score),
+    )
+
+
+def _build_promotion_compare_window_payload(
+    *,
+    as_of_date: str,
+    window_days: int,
+    selection_mode: str,
+    curriculum_plan: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "as_of_date": str(as_of_date),
+        "window_days": int(window_days),
+        "selection_mode": str(selection_mode),
+        "curriculum_window_plan": dict(curriculum_plan),
+    }
+
+
+def _resolve_learning_fields_shadow_readiness(
+    *,
+    quality_passed: bool,
+    evidence_gate: dict[str, Any],
+) -> tuple[bool, list[str]]:
+    ready_for_learned_fields = bool(quality_passed and bool(evidence_gate.get("passed")))
+    blocked_reasons: list[str] = []
+    if not bool(quality_passed):
+        blocked_reasons.append("quality_gate_failed")
+    if not bool(evidence_gate.get("passed")):
+        blocked_reasons.extend([str(x) for x in list(evidence_gate.get("reasons") or []) if str(x)])
+        if not blocked_reasons:
+            blocked_reasons.append("evidence_gate_failed")
+    return bool(ready_for_learned_fields), list(blocked_reasons)
+
+
+def _build_learning_fields_shadow_symbol_payload(
+    *,
+    action_id: int | None,
+    probs: list[float] | None,
+    target_position_ratio_raw: float | None,
+    risk_meta: dict[str, Any],
+    observation_contract: dict[str, Any],
+    env_family_effective: str,
+    action_space_family_effective: str,
+    seat_env_family_id: str,
+    seat_continuous_action_space_family_id: str,
+    target_buckets: tuple[float, ...],
+    active_symbols: list[str],
+    obs_builder_id: str,
+) -> dict[str, Any]:
+    max_pos = float(risk_meta.get("max_position_size") or 0.8)
+    buy_step = float(risk_meta.get("buy_step_ratio") or 0.1)
+    action_probs_payload: dict[str, float] | None = None
+    bucket_probs: dict[str, float] | None = None
+
+    if str(env_family_effective) == str(seat_env_family_id):
+        if str(action_space_family_effective) == str(seat_continuous_action_space_family_id):
+            intended_target = float(max(0.0, min(1.0, max_pos * float(target_position_ratio_raw or 0.0))))
+        else:
+            action_id0 = int(action_id or 0)
+            bucket_ratio = float(target_buckets[max(0, min(action_id0, len(target_buckets) - 1))])
+            intended_target = float(max(0.0, min(1.0, max_pos * bucket_ratio)))
+            probs0 = list(probs or [])
+            bucket_probs = {
+                f"bucket_{idx}": float(probs0[idx]) if idx < len(probs0) else 0.0
+                for idx in range(len(target_buckets))
+            }
+        current_ratio = 0.0
+        urgency = float(max(0.0, min(1.0, abs(intended_target - current_ratio) / max(1e-6, max_pos))))
+        if intended_target > current_ratio + 1e-6:
+            action_name = "buy"
+        elif intended_target < current_ratio - 1e-6:
+            action_name = "sell"
+        else:
+            action_name = "hold"
+        if str(action_space_family_effective) != str(seat_continuous_action_space_family_id):
+            bucket_probs0 = bucket_probs if isinstance(bucket_probs, dict) else {}
+            buy_prob = float(
+                sum(
+                    bucket_probs0.get(f"bucket_{idx}", 0.0)
+                    for idx, ratio in enumerate(target_buckets)
+                    if float(ratio) > 0.0
+                )
+            )
+            hold_prob = float(bucket_probs0.get("bucket_0", 0.0))
+            action_probs_payload = {
+                "hold": float(hold_prob),
+                "buy": float(buy_prob),
+                "sell": 0.0,
+            }
+    else:
+        probs0 = list(probs or [])
+        p_hold = float(probs0[0]) if len(probs0) > 0 else 0.0
+        p_buy = float(probs0[1]) if len(probs0) > 1 else 0.0
+        p_sell = float(probs0[2]) if len(probs0) > 2 else 0.0
+        if int(action_id or 0) == 1:
+            intended_target = float(min(max_pos, max(buy_step, max_pos * max(0.0, p_buy))))
+            urgency = float(min(1.0, max(0.0, p_buy)))
+            action_name = "buy"
+        elif int(action_id or 0) == 2:
+            intended_target = 0.0
+            urgency = float(min(1.0, max(0.0, p_sell)))
+            action_name = "sell"
+        else:
+            intended_target = 0.0
+            urgency = 0.0
+            action_name = "hold"
+        action_probs_payload = {"hold": float(p_hold), "buy": float(p_buy), "sell": float(p_sell)}
+
+    payload: dict[str, Any] = {
+        "local_intended_target_position_before_position_sizing": float(max(0.0, min(1.0, intended_target))),
+        "local_urgency_before_rebalance_scheduler": float(max(0.0, min(1.0, urgency))),
+        "action_name": str(action_name),
+        "max_position_size": float(max_pos),
+        "buy_step_ratio": float(buy_step),
+        "observation_builder_id": str(observation_contract.get("observation_builder_id") or obs_builder_id),
+        "observation_schema_version": str(observation_contract.get("schema_version") or ""),
+        "feature_set_id": str(observation_contract.get("feature_set_id") or ""),
+        "env_family": str(env_family_effective),
+        "shadow_context_symbols": list(active_symbols),
+    }
+    if action_probs_payload is not None:
+        payload["action_probs"] = dict(action_probs_payload)
+    if action_id is not None:
+        payload["action_id"] = int(action_id)
+    if bucket_probs is not None:
+        action_id0 = int(action_id or 0)
+        payload["action_bucket_probs"] = dict(bucket_probs)
+        payload["target_bucket_id"] = int(action_id0)
+        payload["target_bucket_ratio"] = float(target_buckets[max(0, min(action_id0, len(target_buckets) - 1))])
+    elif str(env_family_effective) == str(seat_env_family_id) and str(action_space_family_effective) == str(
+        seat_continuous_action_space_family_id
+    ):
+        payload["target_position_ratio_raw"] = float(max(0.0, min(1.0, float(target_position_ratio_raw or 0.0))))
+    return payload
+
+
+def _build_learning_fields_shadow_artifact(
+    *,
+    model: Any,
+    symbol_to_df: dict[str, Any],
+    trader_type: str,
+    run_id: str,
+    as_of_date: str | None,
+    manifest_path: Path,
+    out_path: Path,
+    artifact_id: str,
+    initial_balance: float,
+    window_size: int,
+    risk_params_override: dict[str, Any] | None,
+    disable_dynamic_risk_scaling: bool,
+    enable_fundamental: bool,
+    enable_sector_features: bool,
+    enable_sector_weak_moneyflow_features: bool = False,
+    enable_sector_raw_facts: bool = False,
+    enable_cyq_features: bool,
+    enable_market_env_features: bool,
+    enable_market_env_probe_features: bool,
+    enable_market_env_raw_facts: bool = False,
+    enable_market_env_raw_breadth: bool = False,
+    enable_stock_behavior_features: bool,
+    fundamental_analyzer: Any | None,
+    fundamental_config: dict[str, Any] | None,
+    state_standardization_mode: str,
+    ready_for_learned_fields: bool,
+    blocked_reasons: list[str],
+    env_family: str,
+    seat_symbol_count: int,
+    action_space_family: str | None,
+    seat_target_position_buckets: list[float] | tuple[float, ...] | None,
+    normalize_seat_target_position_buckets_fn: Callable[[Any], tuple[float, ...]],
+    build_runtime_observation_contract_fn: Callable[..., dict[str, Any]],
+    normalize_env_family_id_fn: Callable[[Any], str],
+    normalize_action_space_family_id_fn: Callable[..., str],
+    build_latest_seat_shadow_observation_fn: Callable[..., tuple[Any | None, dict[str, float], list[str]]],
+    assert_observation_vector_matches_contract_fn: Callable[..., None],
+    normalize_predicted_target_position_ratio_for_slot_fn: Callable[..., float],
+    normalize_predicted_action_id_for_slot_fn: Callable[..., int],
+    normalize_predicted_action_id_fn: Callable[[Any], int],
+    try_predict_action_probs_for_slot_fn: Callable[..., list[float] | None],
+    try_predict_action_probs_fn: Callable[..., list[float] | None],
+    utc_now_iso_fn: Callable[[], str],
+    obs_builder_id: str,
+    seat_env_family_id: str,
+    seat_continuous_action_space_family_id: str,
+) -> dict[str, Any]:
+    target_buckets = normalize_seat_target_position_buckets_fn(seat_target_position_buckets)
+    observation_contract = build_runtime_observation_contract_fn(
+        enable_fundamental=bool(enable_fundamental),
+        enable_sector_features=bool(enable_sector_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+        enable_sector_raw_facts=bool(enable_sector_raw_facts),
+        enable_cyq_features=bool(enable_cyq_features),
+        enable_market_env_features=bool(enable_market_env_features),
+        enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+        enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        env_family=str(env_family),
+        seat_symbol_count=int(seat_symbol_count),
+        seat_target_position_buckets=list(target_buckets),
+    )
+    symbols_payload: dict[str, Any] = {}
+    env_family_effective = normalize_env_family_id_fn(env_family)
+    action_space_family_effective = normalize_action_space_family_id_fn(
+        action_space_family,
+        env_family=env_family_effective,
+    )
+    for symbol, df in sorted((symbol_to_df or {}).items()):
+        if df is None or getattr(df, "empty", True):
+            continue
+        active_symbols: list[str] = [str(symbol)]
+        if env_family_effective == seat_env_family_id:
+            obs, risk_meta, active_symbols = build_latest_seat_shadow_observation_fn(
+                symbol_to_df=dict(symbol_to_df or {}),
+                target_symbol=str(symbol),
+                seat_symbol_count=int(seat_symbol_count),
+                action_space_family=str(action_space_family_effective),
+                target_position_buckets=list(target_buckets),
+                window_size=int(window_size),
+                initial_balance=float(initial_balance),
+                trader_id=f"{str(trader_type)}_rl_shadow_reader",
+                risk_params_override=dict(risk_params_override or {}),
+                disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
+                enable_fundamental=bool(enable_fundamental),
+                enable_sector_features=bool(enable_sector_features),
+                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+                enable_sector_raw_facts=bool(enable_sector_raw_facts),
+                enable_cyq_features=bool(enable_cyq_features),
+                enable_market_env_features=bool(enable_market_env_features),
+                enable_market_env_probe_features=bool(enable_market_env_probe_features),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+                enable_stock_behavior_features=bool(enable_stock_behavior_features),
+                fundamental_analyzer=fundamental_analyzer,
+                fundamental_config=fundamental_config,
+                state_standardization_mode=str(state_standardization_mode or "window"),
+            )
+        else:
+            raise ValueError(f"legacy_learning_fields_shadow_env_family_retired:{env_family_effective}")
+        if obs is None:
+            continue
+        assert_observation_vector_matches_contract_fn(
+            stage=f"learning_fields_shadow:{str(symbol)}",
+            observation_contract=observation_contract,
+            observation=obs,
+            source="shadow_observation_builder",
+        )
+        action, _ = model.predict(obs, deterministic=True)
+        target_position_ratio_raw: float | None = None
+        if env_family_effective == seat_env_family_id:
+            if action_space_family_effective == seat_continuous_action_space_family_id:
+                target_position_ratio_raw = normalize_predicted_target_position_ratio_for_slot_fn(
+                    action,
+                    slot_index=0,
+                )
+                action_id = None
+                probs = None
+            else:
+                action_id = normalize_predicted_action_id_for_slot_fn(
+                    action,
+                    slot_index=0,
+                    max_action_id=int(len(target_buckets) - 1),
+                )
+                probs = try_predict_action_probs_for_slot_fn(model=model, obs=obs, slot_index=0) or [0.0] * int(
+                    len(target_buckets)
+                )
+        else:
+            action_id = normalize_predicted_action_id_fn(action)
+            probs = try_predict_action_probs_fn(model=model, obs=obs) or [0.0, 0.0, 0.0]
+
+        symbols_payload[str(symbol)] = _build_learning_fields_shadow_symbol_payload(
+            action_id=action_id,
+            probs=probs,
+            target_position_ratio_raw=target_position_ratio_raw,
+            risk_meta=dict(risk_meta),
+            observation_contract=dict(observation_contract),
+            env_family_effective=str(env_family_effective),
+            action_space_family_effective=str(action_space_family_effective),
+            seat_env_family_id=seat_env_family_id,
+            seat_continuous_action_space_family_id=seat_continuous_action_space_family_id,
+            target_buckets=tuple(target_buckets),
+            active_symbols=list(active_symbols),
+            obs_builder_id=obs_builder_id,
+        )
+
+    payload = {
+        "schema_version": 1,
+        "facts_only": True,
+        "mode": "shadow",
+        "generated_at_utc": utc_now_iso_fn(),
+        "trader_type": str(trader_type),
+        "run_id": str(run_id),
+        "as_of_date": str(as_of_date or ""),
+        "manifest_path": str(manifest_path.as_posix()),
+        "model_artifact_id": str(artifact_id),
+        "ready_for_learned_fields": bool(ready_for_learned_fields),
+        "blocked_reasons": [str(x) for x in list(blocked_reasons or []) if str(x)],
+        "observation_contract": dict(observation_contract),
+        "symbols": symbols_payload,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {
+        "status": "success",
+        "path": str(out_path.as_posix()),
+        "symbol_count": int(len(symbols_payload)),
+        "ready_for_learned_fields": bool(ready_for_learned_fields),
+    }
+
+
+def _build_reward_decomposition_report_payload(
+    *,
+    eval_metrics: dict[str, Any],
+    reward_mode_effective: str,
+    state_standardization_mode_effective: str,
+    turnover_penalty_coef: float,
+    invalid_action_penalty: float,
+    utc_now_iso_fn: Callable[[], str],
+    reward_mode_uses_rate_only_fee_reward_fn: Callable[[str], bool],
+) -> dict[str, Any]:
+    ad0 = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics, dict) else None
+    ad0 = ad0 if isinstance(ad0, dict) else {}
+    ad0_state = ad0.get("diagnostics_state") if isinstance(ad0.get("diagnostics_state"), dict) else {}
+    te0 = ad0.get("trade_execution") if isinstance(ad0, dict) else None
+    te0 = te0 if isinstance(te0, dict) else {}
+    cost_diag0 = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
+    cost_diag_status = str(cost_diag0.get("status") or ("missing" if not cost_diag0 else "ready"))
+    action_diag_status = str(ad0_state.get("status") or ad0.get("status") or ("missing" if not ad0 else "ready"))
+    reward_report_notes: list[str] = []
+    if cost_diag_status not in {"ready", "not_applicable"}:
+        reward_report_notes.append(f"cost_diagnostics_status={cost_diag_status}")
+    if action_diag_status not in {"ready", "not_applicable"}:
+        reward_report_notes.append(f"action_diagnostics_status={action_diag_status}")
+    positive_day_rate_mean = float(
+        eval_metrics.get("positive_day_rate_mean")
+        if eval_metrics.get("positive_day_rate_mean") is not None
+        else (eval_metrics.get("win_rate_mean") or 0.0)
+    )
+    reward_mode_eff = str(reward_mode_effective)
+    fee_reward_enabled = bool(reward_mode_uses_rate_only_fee_reward_fn(reward_mode_eff))
+    return {
+        "facts_only": True,
+        "status": ("degraded" if reward_report_notes else "ready"),
+        "computed_at_utc": utc_now_iso_fn(),
+        "reward_mode_effective": reward_mode_eff,
+        "state_standardization_mode_effective": str(state_standardization_mode_effective),
+        "notes": list(reward_report_notes),
+        "diagnostics_state": {
+            "cost_diagnostics_status": str(cost_diag_status),
+            "action_diagnostics_status": str(action_diag_status),
+        },
+        "cost_proxy": {
+            "turnover_proxy": {
+                "executed_total": int((te0.get("buy") or {}).get("executed", 0) or 0)
+                + int((te0.get("sell") or {}).get("executed", 0) or 0),
+                "coef": float(turnover_penalty_coef),
+            },
+            "fee_proxy": {
+                "enabled": fee_reward_enabled,
+                "model": "rate_only_min0" if fee_reward_enabled else "disabled",
+            },
+            "invalid_action": {
+                "blocked_total": int((te0.get("buy") or {}).get("blocked", 0) or 0)
+                + int((te0.get("sell") or {}).get("blocked", 0) or 0),
+                "sell_no_position_count": int(((te0.get("sell") or {}).get("block_reasons") or {}).get("no_position", 0) or 0),
+                "coef": float(invalid_action_penalty),
+            },
+        },
+        "eval_summary": {
+            "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
+            "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
+            "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
+            "win_rate_mean": float(eval_metrics.get("win_rate_mean") or 0.0),
+            "positive_day_rate_mean": float(positive_day_rate_mean),
+            "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
+            "episodes": int(eval_metrics.get("episodes") or 0),
+            "collected": int(eval_metrics.get("collected") or 0),
+        },
+        "gate_aligned_metrics": {
+            "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
+            "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
+            "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
+            "positive_day_rate_mean": float(positive_day_rate_mean),
+            "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
+            "notes": "facts-only: risk_adjusted_return_mean is Sharpe-like; used as gate-aligned proxy",
+        },
+        "realistic_cost_estimate": eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics, dict) else None,
+        "limits": {
+            "note": "Phase1 minimal report: based on eval metrics + trade_execution counts; not a full per-step reward component trace.",
+        },
+    }
+
+
+def _build_reward_knob_influence_audit_payload(
+    *,
+    reward_decomposition_report: dict[str, Any],
+    eval_metrics: dict[str, Any],
+    reward_params_effective: dict[str, Any],
+    algo_cfg_effective: dict[str, Any],
+    utc_now_iso_fn: Callable[[], str],
+) -> dict[str, Any]:
+    reward_report0 = dict(reward_decomposition_report or {}) if isinstance(reward_decomposition_report, dict) else {}
+    reward_params0 = dict(reward_params_effective or {}) if isinstance(reward_params_effective, dict) else {}
+    algo_cfg0 = dict(algo_cfg_effective or {}) if isinstance(algo_cfg_effective, dict) else {}
+    cost_proxy0 = reward_report0.get("cost_proxy") if isinstance(reward_report0.get("cost_proxy"), dict) else {}
+    turnover_proxy0 = cost_proxy0.get("turnover_proxy") if isinstance(cost_proxy0.get("turnover_proxy"), dict) else {}
+    invalid_proxy0 = cost_proxy0.get("invalid_action") if isinstance(cost_proxy0.get("invalid_action"), dict) else {}
+    episode_metrics0 = eval_metrics.get("episode_metrics") if isinstance(eval_metrics.get("episode_metrics"), list) else []
+    risk_response0 = eval_metrics.get("risk_response_diagnostics") if isinstance(eval_metrics.get("risk_response_diagnostics"), dict) else {}
+
+    def _episode_metric_mean(metric_key: str) -> float | None:
+        vals: list[float] = []
+        for row in episode_metrics0:
+            if not isinstance(row, dict):
+                continue
+            try:
+                val = row.get(metric_key)
+                if val is None:
+                    continue
+                vals.append(float(val))
+            except (TypeError, ValueError, OverflowError):
+                continue
+        return float(np.mean(vals)) if vals else None
+
+    def _approx_ratio(value: float | None, *, anchor_abs: float) -> float | None:
+        if value is None:
+            return None
+        if not np.isfinite(anchor_abs) or float(anchor_abs) <= 1e-9:
+            return None
+        return float(value) / float(anchor_abs)
+
+    def _fmt_ratio(value: float | None) -> str:
+        if value is None:
+            return "-"
+        try:
+            return f"{float(value):.3f}x"
+        except (TypeError, ValueError, OverflowError):
+            return "-"
+
+    profitability_mean_anchor = float(eval_metrics.get("profitability_mean") or 0.0)
+    profitability_mean_abs = float(abs(profitability_mean_anchor))
+    ent_coef_eff = float(algo_cfg0.get("ent_coef") or 0.0)
+    turnover_proxy_estimate = float(turnover_proxy0.get("executed_total") or 0.0) * float(
+        turnover_proxy0.get("coef") or 0.0
+    )
+    invalid_action_proxy_estimate = float(invalid_proxy0.get("blocked_total") or 0.0) * float(
+        invalid_proxy0.get("coef") or 0.0
+    )
+    holding_penalty_last_mean = _episode_metric_mean("holding_style_last_penalty")
+    risk_pressure_last_reward_adjustment_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment")
+    risk_pressure_last_reward_adjustment_raw_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment_raw")
+    risk_pressure_last_stop_loss_count_mean = _episode_metric_mean("risk_pressure_last_stop_loss_count")
+    risk_pressure_last_take_profit_count_mean = _episode_metric_mean("risk_pressure_last_take_profit_count")
+
+    ratio_payload = {
+        "turnover_proxy_estimate_vs_profitability_abs": _approx_ratio(
+            turnover_proxy_estimate,
+            anchor_abs=profitability_mean_abs,
+        ),
+        "invalid_action_proxy_estimate_vs_profitability_abs": _approx_ratio(
+            invalid_action_proxy_estimate,
+            anchor_abs=profitability_mean_abs,
+        ),
+        "holding_count_penalty_last_mean_vs_profitability_abs": _approx_ratio(
+            holding_penalty_last_mean,
+            anchor_abs=profitability_mean_abs,
+        ),
+        "risk_pressure_last_reward_adjustment_mean_vs_profitability_abs": _approx_ratio(
+            risk_pressure_last_reward_adjustment_mean,
+            anchor_abs=profitability_mean_abs,
+        ),
+    }
+    limitations = [
+        "近似影响占比审计：锚点使用 |profitability_mean|，用于回答“旋钮大概打到多大力度”，不是逐步精确 reward 分解。",
+        "turnover / invalid_action 基于现有 proxy 统计，不代表真实逐步奖励轨迹。",
+        "holding_count / risk_pressure 当前优先使用 episode 末端近似值与行为激活强度，不得误读成逐步精确占比。",
+    ]
+    if profitability_mean_abs <= 1e-9:
+        limitations.append("profitability_mean 过小，relative ratio 可能为空或参考价值有限。")
+    reward_report_status = str(reward_report0.get("status") or "ready")
+    return {
+        "facts_only": True,
+        "status": ("degraded" if reward_report_status in {"degraded", "error"} else "ready"),
+        "computed_at_utc": utc_now_iso_fn(),
+        "summary_line": (
+            "anchor=|profitability_mean| "
+            f"turnover~{_fmt_ratio(ratio_payload.get('turnover_proxy_estimate_vs_profitability_abs'))} "
+            f"invalid~{_fmt_ratio(ratio_payload.get('invalid_action_proxy_estimate_vs_profitability_abs'))} "
+            f"holding_last~{_fmt_ratio(ratio_payload.get('holding_count_penalty_last_mean_vs_profitability_abs'))} "
+            f"risk_last~{_fmt_ratio(ratio_payload.get('risk_pressure_last_reward_adjustment_mean_vs_profitability_abs'))} "
+            f"ent={ent_coef_eff:.4f}"
+        ),
+        "anchor_metric": {
+            "name": "profitability_mean_abs",
+            "profitability_mean": float(profitability_mean_anchor),
+            "anchor_abs": float(profitability_mean_abs),
+            "episodes": int(eval_metrics.get("episodes") or 0),
+            "collected": int(eval_metrics.get("collected") or 0),
+        },
+        "knob_snapshot": {
+            "ent_coef": float(ent_coef_eff),
+            "turnover_penalty_coef": float(reward_params0.get("turnover_penalty_coef") or 0.0),
+            "invalid_action_penalty": float(reward_params0.get("invalid_action_penalty") or 0.0),
+            "holding_count_penalty_coef": float(reward_params0.get("holding_count_penalty_coef") or 0.0),
+            "risk_pressure_reward_scale": float(reward_params0.get("risk_pressure_reward_scale") or 0.0),
+        },
+        "influence_estimates": {
+            "turnover_proxy_estimate": float(turnover_proxy_estimate),
+            "invalid_action_proxy_estimate": float(invalid_action_proxy_estimate),
+            "holding_count_penalty_last_mean": (
+                float(holding_penalty_last_mean) if holding_penalty_last_mean is not None else None
+            ),
+            "risk_pressure_last_reward_adjustment_mean": (
+                float(risk_pressure_last_reward_adjustment_mean)
+                if risk_pressure_last_reward_adjustment_mean is not None
+                else None
+            ),
+            "risk_pressure_last_reward_adjustment_raw_mean": (
+                float(risk_pressure_last_reward_adjustment_raw_mean)
+                if risk_pressure_last_reward_adjustment_raw_mean is not None
+                else None
+            ),
+            "risk_pressure_last_stop_loss_count_mean": (
+                float(risk_pressure_last_stop_loss_count_mean)
+                if risk_pressure_last_stop_loss_count_mean is not None
+                else None
+            ),
+            "risk_pressure_last_take_profit_count_mean": (
+                float(risk_pressure_last_take_profit_count_mean)
+                if risk_pressure_last_take_profit_count_mean is not None
+                else None
+            ),
+            "risk_response_activity": dict(risk_response0),
+        },
+        "relative_ratio_vs_profitability_abs": dict(ratio_payload),
+        "limitations": list(limitations),
+    }
+
+
+def _build_post_eval_reward_diagnostic_payloads(
+    *,
+    eval_metrics: dict[str, Any],
+    reward_mode_effective: str,
+    state_standardization_mode_effective: str,
+    turnover_penalty_coef: float,
+    invalid_action_penalty: float,
+    reward_params_effective: dict[str, Any],
+    algo_cfg_effective: dict[str, Any],
+    utc_now_iso_fn: Callable[[], str],
+    reward_mode_uses_rate_only_fee_reward_fn: Callable[[str], bool],
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        reward_decomposition_report = _build_reward_decomposition_report_payload(
+            eval_metrics=eval_metrics,
+            reward_mode_effective=str(reward_mode_effective),
+            state_standardization_mode_effective=str(state_standardization_mode_effective),
+            turnover_penalty_coef=float(turnover_penalty_coef),
+            invalid_action_penalty=float(invalid_action_penalty),
+            utc_now_iso_fn=utc_now_iso_fn,
+            reward_mode_uses_rate_only_fee_reward_fn=reward_mode_uses_rate_only_fee_reward_fn,
+        )
+    except diagnostic_exceptions as exc:
+        reward_decomposition_report = {
+            "facts_only": True,
+            "status": "error",
+            "computed_at_utc": utc_now_iso_fn(),
+            "error": str(exc),
+        }
+
+    try:
+        reward_knob_influence_audit = _build_reward_knob_influence_audit_payload(
+            reward_decomposition_report=dict(reward_decomposition_report or {}),
+            eval_metrics=eval_metrics,
+            reward_params_effective=dict(reward_params_effective or {}),
+            algo_cfg_effective=dict(algo_cfg_effective or {}),
+            utc_now_iso_fn=utc_now_iso_fn,
+        )
+    except diagnostic_exceptions as exc:
+        reward_knob_influence_audit = {
+            "facts_only": True,
+            "status": "error",
+            "computed_at_utc": utc_now_iso_fn(),
+            "error": str(exc),
+            "limitations": [
+                "reward_knob_influence_audit 生成失败；请先检查 reward_decomposition_report / episode_metrics 是否完整。"
+            ],
+        }
+    return dict(reward_decomposition_report or {}), dict(reward_knob_influence_audit or {})

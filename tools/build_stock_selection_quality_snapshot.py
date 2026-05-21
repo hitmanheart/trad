@@ -47,17 +47,17 @@ def main() -> int:
     args = _build_parser().parse_args()
 
     from config.path_manager import get_path_manager
+    from zservices.training.stock_selection_factor_governance_service import (
+        generate_stock_selection_factor_governance,
+    )
+    from zservices.training.stock_selection_quality_regime_slice_service import (
+        generate_stock_selection_quality_regime_slice,
+    )
     from zservices.training.stock_selection_quality_service import (
         build_stock_selection_quality_snapshot_from_candidate_history,
         build_stock_selection_quality_snapshot_from_training_manifest,
         build_trader_quality_manifest_summary,
         persist_stock_selection_quality_snapshot,
-    )
-    from zservices.training.stock_selection_quality_regime_slice_service import (
-        generate_stock_selection_quality_regime_slice,
-    )
-    from zservices.training.stock_selection_factor_governance_service import (
-        generate_stock_selection_factor_governance,
     )
     from zservices.training.stock_selection_quality_weekly_rollup_service import (
         generate_stock_selection_quality_weekly_rollup,

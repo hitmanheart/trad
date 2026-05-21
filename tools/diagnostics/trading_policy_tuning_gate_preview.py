@@ -27,7 +27,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-
 RUNTIME_DIR = Path("runtime_data")
 TUNING_LAST = RUNTIME_DIR / "trading_policy_tuning_last.json"
 ROOTCAUSE_LAST = RUNTIME_DIR / "position_sizing_rootcause_last.json"
@@ -194,7 +193,7 @@ def generate_trading_policy_tuning_gate_preview_report(
     have_multi_window = False
     if isinstance(root, dict):
         # RootCause itself was computed on many window_ends (n_rows_ok).
-        n_rows_ok = _try_float(((root.get("summary") or {}).get("n_rows_ok")))
+        n_rows_ok = _try_float((root.get("summary") or {}).get("n_rows_ok"))
         have_multi_window = (n_rows_ok is not None) and (n_rows_ok >= float(min_windows_for_auto_promotion))
     # Even if we have multi-window rootcause, we still do NOT have multi-window tuning evidence.
     # So recommend_backup_auto_promotion stays False by default.
@@ -322,7 +321,7 @@ def generate_trading_policy_tuning_gate_preview_report(
         _safe_write_json(OUT_HIST_DIR / f"{run_id}_trading_policy_tuning_gate_preview.json", out)
         out["artifacts"] = {
             "out_last": str(OUT_LAST).replace("\\", "/"),
-            "out_hist": str((OUT_HIST_DIR / f"{run_id}_trading_policy_tuning_gate_preview.json")).replace("\\", "/"),
+            "out_hist": str(OUT_HIST_DIR / f"{run_id}_trading_policy_tuning_gate_preview.json").replace("\\", "/"),
         }
 
     return out

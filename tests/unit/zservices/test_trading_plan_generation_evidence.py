@@ -2324,7 +2324,6 @@ def test_h3_single_stable_signal_formal_apply_plan_smoke_changes_order_with_cont
     assert on_signal["h3_formal_apply_contract"]["status"] == "applied_single_stable_signal"
     for field in ("reward", "observation", "action_space", "training_label"):
         assert on_signal.get(field) == off_signal.get(field)
-    off_orders = (off_payload.get("trading_plan") or {}).get("orders") or []
     on_orders = (on_payload.get("trading_plan") or {}).get("orders") or []
     assert on_signal["target_position"] < off_signal["target_position"]
     assert len(on_orders) == 1
