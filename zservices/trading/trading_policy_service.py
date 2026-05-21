@@ -111,13 +111,13 @@ def _default_policy_config() -> dict[str, Any]:
         ],
         "idle_cash_deployment": {
             "enabled": True,
-            "min_cash_ratio_above_target": 0.15,
+            "min_cash_ratio_above_target": 0.10,
             "min_cash_buffer_ratio": 0.10,
-            "deployment_fraction": 0.50,
-            "max_daily_turnover_buy_cap": 0.50,
+            "deployment_fraction": 0.70,
+            "max_daily_turnover_buy_cap": 0.60,
             "max_daily_turnover_buy_cap_by_risk": {
-                "low": 0.50,
-                "medium": 0.50,
+                "low": 0.60,
+                "medium": 0.60,
                 "high": 0.20,
             },
             "max_gross_exposure_by_risk": {

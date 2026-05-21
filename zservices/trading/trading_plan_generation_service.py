@@ -32,6 +32,11 @@ from typing import Any
 
 import pandas as pd
 
+from zservices.trading.trading_plan_generation_shared import (
+    _build_cost_model_snapshot as _build_cost_model_snapshot,
+    _resolve_cost_model,
+)
+
 
 @dataclass(frozen=True)
 class TradingPlanGenerationConfig:
@@ -471,37 +476,6 @@ def _build_trading_plan_generation_config_with_overrides(
     if not overrides:
         return base_cfg
     return replace(base_cfg, **overrides)
-
-
-def _resolve_cost_model(cfg: TradingPlanGenerationConfig) -> tuple[float, float, str]:
-    """
-    Resolve (commission, slippage) with SSOT fallback.
-
-    SSOT: config.unified_config_v2.get_backtest_config().{commission, slippage}
-    """
-    # Prefer explicit config.
-    if cfg.commission is not None and cfg.slippage is not None:
-        return float(cfg.commission), float(cfg.slippage), "explicit(trading_plan_generation_config)"
-
-    # Allow mixed explicit + SSOT (fill the missing side from SSOT).
-    from config.unified_config_v2 import get_backtest_config
-
-    bt = get_backtest_config()
-    c = float(bt.commission) if cfg.commission is None else float(cfg.commission)
-    s = float(bt.slippage) if cfg.slippage is None else float(cfg.slippage)
-    return c, s, "ssot(config.backtest)"
-
-
-def _build_cost_model_snapshot(cfg: TradingPlanGenerationConfig) -> dict[str, Any]:
-    """Return a JSON-able snapshot for plan_metadata.cost_model."""
-    commission, slippage, source = _resolve_cost_model(cfg)
-    return {
-        "model_id": str(getattr(cfg, "cost_model_id", "") or "cn_a_stock_v0"),
-        "commission": float(commission),
-        "slippage": float(slippage),
-        "transaction_cost_rate": float(cfg.transaction_cost_rate()),
-        "source": str(source),
-    }
 
 
 def _get_unified_data_manager():  # noqa: ANN001

@@ -479,14 +479,6 @@ def _utc_now_iso() -> str:
     return datetime.utcnow().isoformat() + "Z"
 
 
-def _git_head() -> str | None:
-    try:
-        out = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(Path.cwd()))
-        return out.decode("utf-8").strip()
-    except Exception:
-        return None
-
-
 def _build_training_repeat_plan(
     *,
     trader_type: str,
@@ -582,54 +574,6 @@ def _emit_registry_write_gate_audit(
         registry_write_gate=registry_write_gate,
         audit_logger_obj=audit_logger,
         generate_trace_id_fn=generate_trace_id,
-        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-    )
-
-
-def _publish_completed_incumbent_and_serving_snapshots(
-    *,
-    runtime_dir: Path,
-    run_dir: Path,
-    manifest: TraderRLTrainingRunManifest,
-    runtime_metadata: dict[str, Any],
-    trader_type: str,
-    as_of_date: str,
-    artifact_id: str,
-    registry_write_enabled: bool,
-    compatibility_signature: dict[str, Any],
-    challenger_compare_summary: dict[str, Any],
-    challenger_compare_score: float,
-    promotion_decision: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    return _registry_publish_completed_incumbent_and_serving_snapshots(
-        runtime_dir=runtime_dir,
-        run_dir=run_dir,
-        manifest=manifest,
-        runtime_metadata=runtime_metadata,
-        trader_type=trader_type,
-        as_of_date=as_of_date,
-        artifact_id=artifact_id,
-        registry_write_enabled=bool(registry_write_enabled),
-        compatibility_signature=compatibility_signature,
-        challenger_compare_summary=challenger_compare_summary,
-        challenger_compare_score=float(challenger_compare_score),
-        promotion_decision=promotion_decision,
-        evaluate_registry_write_gate_fn=_evaluate_registry_write_gate,
-        build_incumbent_registry_path_fn=_build_incumbent_registry_path,
-        build_bootstrap_incumbent_registry_path_fn=_build_bootstrap_incumbent_registry_path,
-        build_incumbent_registry_lock_path_fn=_build_incumbent_registry_lock_path,
-        build_bootstrap_incumbent_registry_lock_path_fn=_build_bootstrap_incumbent_registry_lock_path,
-        acquire_runtime_process_lock_with_retry_fn=_acquire_runtime_process_lock_with_retry,
-        load_incumbent_registry_fn=_load_incumbent_registry,
-        load_bootstrap_incumbent_registry_fn=_load_bootstrap_incumbent_registry,
-        write_incumbent_registry_fn=_write_incumbent_registry,
-        write_bootstrap_incumbent_registry_fn=_write_bootstrap_incumbent_registry,
-        build_incumbent_registry_entry_payload_fn=_build_incumbent_registry_entry_payload,
-        emit_registry_write_gate_audit_fn=_emit_registry_write_gate_audit,
-        sync_rl_serving_model_snapshots_for_trader_fn=sync_rl_serving_model_snapshots_for_trader,
-        build_serving_model_snapshots_metadata_fn=_build_serving_model_snapshots_metadata,
-        apply_serving_model_snapshots_metadata_fn=_apply_serving_model_snapshots_metadata,
-        utc_now_iso_fn=_utc_now_iso,
         diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
     )
 
@@ -3921,7 +3865,10 @@ def run_scheduled_trader_rl_training_job(
     # Use a wall-clock timestamp for receipts/duration; keep ISO string for manifest/progress readability.
     started_at_dt = datetime.utcnow()
     started_at = _utc_now_iso()
-    git_commit = _git_head()
+    try:
+        git_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(Path.cwd())).decode("utf-8").strip()
+    except Exception:
+        git_commit = None
     run_total_started = time.perf_counter()
 
     # Runtime-only progress (facts-only; not SSOT): avoid "长跑看不到进度/误判卡住"。
@@ -5659,7 +5606,7 @@ def run_scheduled_trader_rl_training_job(
             bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
             disable_incumbent_resolution=bool(disable_incumbent_resolution),
         )
-        registry_write_gate, _snapshot_sync_result = _publish_completed_incumbent_and_serving_snapshots(
+        registry_write_gate, _snapshot_sync_result = _registry_publish_completed_incumbent_and_serving_snapshots(
             runtime_dir=runtime_dir,
             run_dir=run_dir,
             manifest=manifest,
@@ -5672,6 +5619,23 @@ def run_scheduled_trader_rl_training_job(
             challenger_compare_summary=dict(challenger_compare_summary),
             challenger_compare_score=float(challenger_compare_score),
             promotion_decision=dict(promotion_decision),
+            evaluate_registry_write_gate_fn=_evaluate_registry_write_gate,
+            build_incumbent_registry_path_fn=_build_incumbent_registry_path,
+            build_bootstrap_incumbent_registry_path_fn=_build_bootstrap_incumbent_registry_path,
+            build_incumbent_registry_lock_path_fn=_build_incumbent_registry_lock_path,
+            build_bootstrap_incumbent_registry_lock_path_fn=_build_bootstrap_incumbent_registry_lock_path,
+            acquire_runtime_process_lock_with_retry_fn=_acquire_runtime_process_lock_with_retry,
+            load_incumbent_registry_fn=_load_incumbent_registry,
+            load_bootstrap_incumbent_registry_fn=_load_bootstrap_incumbent_registry,
+            write_incumbent_registry_fn=_write_incumbent_registry,
+            write_bootstrap_incumbent_registry_fn=_write_bootstrap_incumbent_registry,
+            build_incumbent_registry_entry_payload_fn=_build_incumbent_registry_entry_payload,
+            emit_registry_write_gate_audit_fn=_emit_registry_write_gate_audit,
+            sync_rl_serving_model_snapshots_for_trader_fn=sync_rl_serving_model_snapshots_for_trader,
+            build_serving_model_snapshots_metadata_fn=_build_serving_model_snapshots_metadata,
+            apply_serving_model_snapshots_metadata_fn=_apply_serving_model_snapshots_metadata,
+            utc_now_iso_fn=_utc_now_iso,
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
         )
         return _finalize_completed_training_run(
             manifest=manifest,

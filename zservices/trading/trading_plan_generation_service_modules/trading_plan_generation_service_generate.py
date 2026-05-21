@@ -14,6 +14,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
+from zservices.trading.trading_plan_generation_shared import _build_cost_model_snapshot
 
 _REENTRY_L1_PROBE_POSITION_LIMIT = 0.05
 _HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST = (
@@ -1490,15 +1491,13 @@ def _build_plan_metadata(
     governed: bool = False,
     held_add_experiment: bool = False,
 ) -> dict[str, Any]:
-    import zservices.trading.trading_plan_generation_service as svc
-
     out = {
         "as_of_date": str(as_of_date),
         "trader_type": str(trader_type),
         "generated_at": str(generated_at),
         "plan_type": str(plan_type),
         "generator_id": str(generator_id),
-        "cost_model": svc._build_cost_model_snapshot(cfg),
+        "cost_model": _build_cost_model_snapshot(cfg),
         "market_env": dict(market_env_metadata or {}),
         "stock_selection": dict(stock_selection_metadata or {}),
         "rl_runtime": dict(rl_runtime_metadata or {}),

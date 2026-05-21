@@ -59,6 +59,56 @@ def test_trading_policy_idle_cash_deployment_raises_buy_cap_without_exceeding_li
     assert 0.49 <= total_target <= 0.5000001
 
 
+def test_trading_policy_idle_cash_deployment_supports_tuned_low_risk_cap() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    signals = {
+        f"AAA{i}": {"target_position": 0.1, "policy_entry_score": 1.0}
+        for i in range(10)
+    }
+    policy_config = {
+        "schema_version": 1,
+        "policy_version": "test_policy",
+        "turnover_definition": "daily_turnover = trade_value / nav",
+        "risk_level_defaults": {
+            "low": {
+                "target_cash_ratio": 0.0,
+                "max_daily_turnover_buy": 0.28,
+                "max_daily_turnover_sell": 0.35,
+                "entry_delta_score": 0.02,
+            }
+        },
+        "idle_cash_deployment": {
+            "enabled": True,
+            "min_cash_ratio_above_target": 0.1,
+            "deployment_fraction": 0.7,
+            "max_daily_turnover_buy_cap": 0.6,
+            "max_daily_turnover_buy_cap_by_risk": {"low": 0.6},
+            "min_cash_buffer_ratio": 0.1,
+            "max_gross_exposure_by_risk": {"low": 0.9},
+        },
+    }
+
+    out, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_DummyCfg(),
+        signals=signals,
+        market_env_evidence={"risk_level": "low"},
+        portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
+        shares_by_symbol={},
+        policy_config_override=policy_config,
+    )
+
+    total_target = sum(float(row.get("target_position") or 0.0) for row in out.values())
+    deployment = diag["effects"]["cash_deployment"]
+    turnover = diag["effects"]["turnover_estimated"]
+    assert deployment["status"] == "applied"
+    assert abs(float(deployment["base_max_daily_turnover_buy"]) - 0.28) < 1e-9
+    assert abs(float(deployment["effective_max_daily_turnover_buy"]) - 0.6) < 1e-9
+    assert abs(float(turnover["buy_cap_effective"]) - 0.6) < 1e-9
+    assert 0.59 <= total_target <= 0.6000001
+
+
 def test_trading_policy_idle_cash_deployment_keeps_minimum_cash_buffer() -> None:
     from zservices.trading.trading_policy_service import apply_trading_policy
 

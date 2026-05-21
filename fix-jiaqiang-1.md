@@ -483,6 +483,39 @@
   - 触碰了本实施卡禁止改动的文件或语义边界；
   - 无法说明是 `idle_cash_deployment` 单变量带来的变化。
 
+### 12A.8A `2026-05-21` 当前复核结论
+
+- 已完成：
+  - `idle_cash_deployment` 第一轮窄边界参数落地；
+  - Docker 单测：
+    - `tests/unit/zservices/test_trading_policy_cash_deployment.py`
+    - `tests/zservices/trading/test_trading_policy_service.py`
+  - 一次正式语义研究复核：
+    - `tools/run_production_aligned_replay.py`
+    - `--replay-mode rebuild_all_with_current_incumbents`
+    - `--window-sampling latest_only`
+    - `--runtime-channel research_policy_idle_cash_20260521`
+- 当前已由数据支持的方向性结果：
+  - 在这次 replay 生成出的最新窗口上，`default` 团队计划读数是向好的：
+    - `5d total_return`：`-3.98% -> -2.76%`
+    - `20d total_return`：`-4.39% -> +6.64%`
+    - `20d max_drawdown`：`-5.66% -> -3.40%`
+    - `20d avg_cash_ratio`：`71.78% -> 23.56%`
+    - `20d turnover`：`172144 -> 102005`
+- 但当前不能把这次结果当成第一张实施卡已经正式通过，原因有两个：
+  1. `60d` 窗口只复建出 `17/60` 个交易日，`plan_coverage_ratio=0.2833`，证据不够厚；
+  2. `rebuild_all_with_current_incumbents` 会同时带入当前 formal current 的 selector / RL incumbent，所以这次收益改善不能直接归因为 `idle_cash_deployment` 单变量。
+- 因此当前状态只能记为：
+  - **方向有利，但证据不足以下正式定论**
+  - **不得据此直接打开第二张实施卡**
+  - **也不应把这轮结果写成“`idle_cash_deployment` 已正式验证完成”**
+- 当前最合理读法：
+  - 本轮实现先保留；
+  - 继续维持 `12A` 为 `进行中`；
+  - 后续若继续补证据，必须优先解决：
+    - 账户快照覆盖不足导致的长窗缺口；
+    - 或构造真正的 policy-only compare，避免 selector / RL current 混入 attribution。
+
 ### 12A.9 回退方式
 
 - 若本轮失败，只允许回退：
@@ -568,7 +601,7 @@
 | `v3.1` 买入加速 / 自动加仓 | 冻结 | 已被历史研究否定，不继续推进正式接线 | `position_management_mainline_status_2026_05_16` |
 | TradingPolicy 市场事实 shadow 正式接线 | 冻结 | v1/v2/v3 当前都不具备正式接线条件 | README / `PROJECT_CONTRACTS` / 相关测试 |
 | 市场 4 档直接拆 4 套正式参数 | 冻结 | 当前无必要性证据，且 compare 窗口差异为 0 | `position_sizing_mode_offline_compare_last.json` |
-| `idle_cash_deployment` 是否过保守 | 未实施 | 这是当前最值得继续审计的正式抓手之一 | 现有正式代码已接线，有现成测试 |
+| `idle_cash_deployment` 是否过保守 | 进行中 | 已完成本地分层归因、参数落地、Docker 单测与一轮正式语义 replay 复核；当前 `5d/20d` 方向向好，但 `60d` 只复建出 `17/60` 天，且 replay 混入 current selector / RL，暂不足以下正式定论，继续停留在第一张实施卡 | 本文 `12A` + `runtime_data/trading_policy_tuning_last.json` / `trading_policy_tuning_batch_last.json` + `runtime_data/production_aligned_replay_last__research_policy_idle_cash_20260521.json` |
 | `exposure_entry_score_curve_by_risk` 是否收得过早 | 未实施 | 这是当前最值得继续审计的正式抓手之一 | 现有正式代码已接线，有现成测试 |
 | `target_cash_ratio / max_daily_turnover_buy` 是否压掉合理部署 | 未实施 | 应优先走现有 tuning / offline compare / diagnostics 复核 | `trading_policy_tuning_last` / batch |
 | `max_position_size` research compare 结果归因与是否值得重开 | 未实施 | 当前 `0.20` 窗口结果较优，但仍属 research-only | `max_position_size_offline_compare_last.json` |
