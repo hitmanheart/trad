@@ -6,6 +6,11 @@
 
 ## 结论小结（北京时间 2026-05-19 22:01）
 
+使用提醒：
+
+- 新人 / 新 AI 先看本文 `0.6.1 总工作项状态台账`，再按该行的“所属文档 / 入口”决定是否进入 `fix-jiaqiang-1 / fix-jiaqiang-2`；
+- 不要先从子文档挑 lane 开工；子文档阶段完成后，也必须先回写本文总表。
+
 1. 本文当前唯一主线已经收口为：**`oracle-first + 正式 4 档 + 先修选股主矛盾`**。
 2. 当前最重要的高置信结论不是“统一止盈止损怎么改”，而是：
    - **系统主要损失先发生在上游选股**
@@ -21,13 +26,12 @@
    - **第三优先：分 trader / 分状态处理 downstream**
    - **第四优先：holding / reward / 卖点节奏**
 4. 当前必须防止一种误读：
-   - **`explorer` 已有正式 current 落地（`v5+50`）**
-   - **`opportunistic` 还没有正式 promote 完成**
+   - **`explorer` 已有正式 current 落地（按正式调度 / 运行口径计的 `v5+50`）**
+   - **`opportunistic` 当前 registry/selector formal current 已在生产；这轮 `candidate_generation per_trader` 上游补强也已于 `2026-05-21` 并入 formal current**
    - `opportunistic` 当前完成的是：
      - 前段“配置字段假生效”机制修正
      - challenger / forward compare / holding 只读研究收口
    - 当前还没完成的是：
-     - 正式 current promote
      - 基于正式 4 档的分状态收口
      - 与持有 / reward 的闭环验证
 5. 当前 downstream 不能按“整体过保守”去处理，而应收口为：
@@ -181,27 +185,33 @@
 
 为了防止实施时把“后续准备动作”误读成“现在就该开工”，当前阶段再固定成一句话：
 
-- **当前仍处于第 1~2 阶段为主、并为第 3 阶段做边界收口的状态**
+- **第 1~2 阶段的主线目标已基本完成；当前默认转入第 3 阶段 `downstream` 正式小步实施，第 4 阶段 `RL / reward` 仍只保留方案收口与任务卡，不抢当前主线。**
 
 这句话展开后只允许这样理解：
 
-1. **当前主实施线**
-   - `candidate_generation / selector` 上游送池
-   - `selector` 排序
-2. **当前可并行但不应抢主线的工作**
-   - downstream 的方案收口、状态维护、最小 compare 设计
+1. **第 1 阶段：上游送池主线，已基本收口**
+   - `opportunistic` 的 `candidate_generation per_trader` 补强已并入 formal current
+   - `explorer formal current = v5+50` 已按正式调度 / 运行口径生效
+   - `stable` 已完成“candidate model + override off”切换，不再依赖 runtime override
+2. **第 2 阶段：selector 排序主线，已基本收口**
+   - `trend selector-scope targeted adopt` 已正式落地
+   - `stable / trend` 当前剩余主要是运行观察、解释层留痕、SSOT/契约收口，不再阻塞进入第 3 阶段
+3. **当前主实施线**
+   - `fix-jiaqiang-1` 的分 trader / 分状态 `downstream` 正式小步实施
+4. **当前可并行但不应抢主线的工作**
    - `holding / reward` 的只读研究收口、参数草案、回归顺序设计
-3. **当前明确不能误读成已开工正式实施的工作**
-   - `fix-jiaqiang-1` 的 downstream 正式改动
-   - `fix-jiaqiang-2` 的 `Lane C reward regression`
+   - `style_fit shadow`、解释层留痕、用途边界这类 SSOT / 契约收口
+5. **当前明确不能误读成已开工正式实施的工作**
+   - `fix-jiaqiang-2` 的正式 `RL / reward regression`
    - 任何 trader 的正式 reward 主线替换
+   - 为了追求完美，再回头扩 selector 新实验当主线
    - 旧 `candidate A(held_days>=5...)` 的长跑验证
 
 人话：
 
-- 现在不是“先做机会型多周期奖励，再回去看最早问题”；
-- 而是**先把最早问题的主顺序锁住，同时把后面会用到的 reward / downstream 文档入口准备好**；
-- 真正进入 reward regression，必须等前面阶段满足进入条件。
+- 现在不是“先做 RL 多周期奖励，再回去看最早问题”；
+- 而是**上游送池 + 排序主矛盾先收口，然后默认转 downstream；RL / reward 保持后手**；
+- 真正进入 reward regression，必须等第 3 阶段拿到明确边界结论后再开。
 
 ### 0.4 当前可执行总表
 
@@ -273,17 +283,17 @@
      - 不先把“短持有纪律”当成第一修题点
 2. **`explorer` 上游送池补强**
    - 先补什么：
-     - 当前正式 current 已按 explorer-only `v5+50` 运行；后续只在 shadow 里继续收紧“修复确认 / 弱修复区门控”
+     - 当前正式调度 / 运行链已经按 explorer-only `v5+50` 口径执行；后续只在 shadow 里继续收紧“修复确认 / 弱修复区门控”
      - 若继续补强，只允许围绕修复成功、缩量回踩质量、修复后二次放量确认
      - 继续使用现有结构/energy 代理逼近，不直接写“修复成功真值”
    - 先验证什么：
-     - `topk=50` 是否继续作为主影子挡位更优，`topk=60` 是否保留为稳健对照
      - 上下文门控后，是否能同时做到：
        - 右侧顺风区少压利润
        - 弱修复区继续提升高质量修复覆盖率
    - 暂不做什么：
      - 不回头重做前段字段接线类工作
      - 不把 `explorer` 简化成 downstream 受害者
+     - 不再继续做 `60` 挡位对照；`50` 已是固定正式口径
      - 不先做统一放权
      - 不与 reward / downstream 正式改动混做
 3. **`stable` 上游送池 + 排序补强**
@@ -1559,9 +1569,9 @@
 |---|---|---|---|---|
 | `fix-celue-1` 总主线收口与优先级维护 | 本文 `0.* / 11.*` | 进行中 | 当前总顺序、总入口、回写关系已明确，后续继续作为唯一总追踪入口 | 持续回写本文 |
 | `candidate_generation used_fields` 行为层修正 | 本文 `0.6 / 21.*` | 完成 | `used_fields` 已改成只报告真实参与 `_policy_score` 的字段；后续判断“字段有没有真生效”一律先看这里 | 后续若再扩字段，同步补单测 |
-| `opportunistic` 上游送池补强 | 本文 `0.6` | 进行中 | “配置字段假生效”这一层已退出主线；当前已完成机制修正与 challenger/forward compare 收口，但还没有正式 current promote。剩余只围绕量能爆发 / 右侧确认 / 假爆发过滤与正式 4 档状态切片，继续回答“哪些票该进池” | 本文 `0.6 / 0.7 / 0.9` |
-| `explorer formal current = v5+50` 配置落地 | 本文 `0.6.2A / 0.6.2B` | 完成 | daily / startup-gap / 单测已对齐 `explorer max_candidates_by_trader=50` + `candidate_generation_buffer_multiplier=2.5`；这是当前正式代码事实，不再作为待 promote 候选描述 | 后续若要改 current，先回写本文再改代码 |
-| `explorer` 50/60 shadow + 上下文门控 | 本文 `0.6` | 进行中 | 当前剩余工作不是重跑“50 能不能上”，而是固定 `50` 为主影子挡位、`60` 为稳健对照，继续只做上下文门控 shadow，不与 reward / downstream 混改 | 本文 `0.6.2A / 0.6.2B / 21.3` |
+| `opportunistic` 上游送池补强 | 本文 `0.6` | 完成 | `candidate_generation per_trader` 最小高收益补强已在 `2026-05-21` 并入 formal current：当前正式前段已同时保留 `explorer structural_repair v5` 与 `opportunistic` 的量能爆发/右侧确认权重补强。后续不再围绕“要不要 promote”反复验证，而只跟踪正式运行效果，并把剩余工作收敛到正式 4 档切片与 reward/holding 闭环 | 后续只看正式运行效果；若继续深挖，转本文 `0.7 / 0.9` |
+| `explorer formal current = v5+50` 运行口径落地 | 本文 `0.6.2A / 0.6.2B` | 完成 | 当前已确认对齐的是正式调度 / 运行口径：daily / startup-gap / 单测都使用 `explorer max_candidates_by_trader=50` + `candidate_generation_buffer_multiplier=2.5`。它表示“正式运行事实已生效”，不等于 registry `current.config` 里还必须额外挂一份同名 override | 后续若要改 current，先回写本文再改代码；若未来要求 registry / manifest 也显式留痕，则应单独立项 |
+| `explorer` 上下文门控 shadow（`50` 已定论） | 本文 `0.6` | 进行中 | 当前剩余工作不是重跑“50 能不能上”。`50` 已是当前正式运行口径；`60` 已退出后续主线，不再继续做对照或讨论。剩余仅限必要的上下文门控 shadow，不与 reward / downstream 混改 | 本文 `0.6.2A / 0.6.2B / 21.3` |
 | `stable` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成最小前段 challenger 挂载、Docker 单测、`stable-lite` 18 窗口跨年只读 compare、selector 漏传导归因，以及 `stable selector boundary rerank v2/v3/v4` 连续只读验证；随后又完成“candidate model + override off”正式切换与第二段代码退役，当前正式 `stable` 已不再依赖 runtime override。`stable` 第三轮 reward regression 方案卡已补齐，但尚未实施 | 后续只跟踪新 formal current 的正式运行效果，并在口径稳定后按 `fix-jiaqiang-2 4.3.4` 单开 reward regression |
 | `trend` 上游送池 + 排序补强 | 本文 `0.6` | 完成 | 已完成第一版 challenger、历史 schema 根因核对、post-schema 12 窗口 compare、第二轮 `soft gate` 18 窗口主 probe、`candidate_top20 -> selected_top12` 传导归因、trend trader-specific mismatch 纠偏 probe、`2026-05-21` 的 `L2 breadth` 最小残差归因，以及同日的 `trend selector-scope targeted adopt` 正式落地。当前正式 `trend` 已切到 `L2(shared_scope_all_traders + label_v7_trend_retention_v2_h10)` | 后续只进入正式 current 观察期；若后面继续做 `trend RL / reward regression`，统一转 `fix-jiaqiang-2 4.3.6`，不再回头扩 selector 新实验 |
 | 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 未实施 | 当前只完成研究收口与实施边界定义，正式小步改动尚未开启 | `fix-celue-1 0.3` 第三阶段后转 `fix-jiaqiang-1` |
@@ -1574,7 +1584,7 @@
 | `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成方案收口：正式主线仍以 `log_return_net_fee` 为核心，reward candidate 方向固定为“同一骨架 + 分 trader horizon / 回吐 / 续航权重”。当前还没有进入正式 regression 实施，后续必须等上游阶段满足进入条件 | 本文 `18.4A`，后续满足 `0.3` 第四阶段进入条件后，转 `fix-jiaqiang-2` 做 regression / offline eval |
 | `candidate A(held_days>=5...)` 旧版 holding 候选 | 本文 `0.6.3 / 0.9` | 冻结 | 已确认其核心阈值与 opportunistic 真实样本结构失配；不再作为当前主线长跑对象 | 仅保留历史证据，后续如重开，必须以新候选身份重新立题 |
 | `stable runtime override` 安全退役 | 本文 `4A` | 完成 | 退役边界、职责拆分、可接受损失范围与先退正式接线、再删实现的顺序都已按计划执行。`2026-05-21` 先完成第一段：正式 current 切到 `candidate model + override off`；随后完成第二段：删除 ranker runtime 分支、registry adopt 透传、factor matrix current_production override 快照、对应单测与一次性研究脚本，并把正式 registry current 配置壳一并清掉。保留内容只剩历史证据与研究结论，不再保留运行时正式能力。 | 后续只保留历史归因证据；若未来要重新引入同类 runtime override，必须以新任务重新立题，不得复活旧实现 |
-| `style_fit shadow` formal retrain SSOT 对齐 | `fix-jiaqiang-2` + `PROJECT_CONTRACTS` | 进行中 | 已确认当前 formal selector current 是 `registry current` 组装出的 4-trader mixed context，而不是单一 targeted manifest；`2026-05-21` 已手动按真实 mixed current 完成一轮 4-trader supervised shadow refresh，并把 registry / report 对齐到同一 shadow version。剩余缺口是把这条纪律固化成正式任务卡与长期契约，避免后续又按单 manifest 误训出单 trader shadow | 本文 `0.6.1B`，后续转 `fix-jiaqiang-2 4.1A / 7` 与 `PROJECT_CONTRACTS` |
+| `style_fit shadow` formal retrain SSOT 对齐 | `fix-jiaqiang-2` + `PROJECT_CONTRACTS` | 进行中 | 已完成实现与 latest 对齐：当前 formal selector current 会按真实 4-trader mixed context 训练 `style_fit shadow`，`2026-05-21` 已完成一轮 mixed-current supervised refresh，并同步更新 registry current 与 `runtime_data/tmp/style_fit_shadow_report_last.json`。剩余缺口只在长期契约化：把这条 mixed-context retrain 纪律固化到任务卡与 `PROJECT_CONTRACTS`，避免后续又退回单 manifest 误训 | 本文 `0.6.1B`，后续转 `fix-jiaqiang-2 4.1A / 7` 与 `PROJECT_CONTRACTS` |
 
 #### 0.6.1A `explorer` 风格对齐任务卡（主线追踪版）
 
@@ -1708,6 +1718,11 @@
 这一节只回答一个问题：
 
 - 仓库里哪些研究链、回测链、对比链应该对齐当前正式 `explorer v5+50`，以及在什么极窄边界下才允许保留旧 baseline。
+
+先补一句容易误读的边界：
+
+- 这里的“当前正式 `explorer v5+50`”优先指正式调度任务元数据、正式运行产物与相关单测已经对齐的 current 口径；
+- 它不要求 registry `current.config` 里必须再显式挂一份同名 override；若以后要补 registry / manifest 留痕，应作为单独治理项推进，而不是把当前运行事实回退成“未落地”。
 
 先固定一条总原则：
 
@@ -3496,6 +3511,33 @@
 - `fix-jiaqiang-1` 只负责后面那段 downstream 实施；
 - `fix-jiaqiang-2` 只负责其他 lane 的排队和边界。
 - 任一子方案做完一段，都要回到 `fix-celue-1` 重新挂总进度，而不是在子方案里自己继续扩成新的总主线。
+
+### 11.2 实施闭环顺序（给新人 / 新 AI 的机械读法）
+
+若目标是“只看文档也能顺序实施”，固定按下面走：
+
+1. **先看 `fix-celue-1 0.6.1` 总表**
+   - 先确认本轮要推进的是哪一行；
+   - 不要先从 `fix-jiaqiang-1 / 2` 自己挑 lane 开工。
+2. **若该行的“所属文档 / 入口”还是本文**
+   - 就继续只看 `fix-celue-1` 的对应章节执行；
+   - 做完后直接回写 `0.6.1` 总表状态。
+3. **若该行明确转 `fix-jiaqiang-1`**
+   - 说明已经进入 downstream 第三阶段；
+   - 这时才打开 `fix-jiaqiang-1` 的对应实施卡；
+   - 做完后必须先回写 `fix-celue-1 0.6.1`，再决定下一步是否继续 downstream。
+4. **若该行明确转 `fix-jiaqiang-2`**
+   - 说明进入 selector / Team Gate / RL / posterior 这类非 downstream lane；
+   - 这时才打开 `fix-jiaqiang-2` 的对应 lane / 任务卡；
+   - 做完后也必须先回写 `fix-celue-1 0.6.1`，不能在子文档里自己继续扩总顺序。
+5. **任何一轮子方案阶段完成后**
+   - 默认返回 `fix-celue-1`；
+   - 由总表重新判断当前最高优先级，而不是自动连续开下一个子任务。
+
+补一句人话：
+
+- 现在三份文档已经形成“`fix-celue-1` 管总顺序，`fix-jiaqiang-1/2` 管分支实施”的闭环；
+- 但它是**文档纪律上的自动引用与返回**，不是系统程序自动跳转。
 
 ## 12. 风险与局限（早期阶段）
 

@@ -456,9 +456,9 @@ def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[li
                 "标的": str(row.get("symbol") or ""),
                 "席位": _label_trader(row.get("owner_trader") or row.get("seat_id")),
                 "当前仓位": _fmt_pct_text(row.get("current_position")),
-                "意图目标仓位": _fmt_pct_text(target_value),
+                "学习意图仓位": _fmt_pct_text(target_value),
                 "意图来源": _learning_intent_source_label(row),
-                "目标缺口": _fmt_pct_text(row.get("delta_target_position")),
+                "意图缺口": _fmt_pct_text(row.get("delta_target_position")),
                 "推进速度": f"{_fmt_pct_text(urgency_value)}｜{urgency_source or '未知'}",
                 "预算状态": (
                     "通过"
@@ -1299,10 +1299,11 @@ def _build_signal_top_line(row: dict[str, Any] | None) -> str:
     signal_action = str(payload.get("signal_action") or "").strip().lower()
     seat_action_mode = str(payload.get("seat_action_mode") or "").strip().lower()
     has_position = bool(payload.get("has_position"))
+    learning_intent_present = payload.get("local_intended_target_position_before_position_sizing") is not None
     try:
         target_position = float(
             payload.get("local_intended_target_position_before_position_sizing")
-            if payload.get("local_intended_target_position_before_position_sizing") is not None
+            if learning_intent_present
             else payload.get("target_position") or 0.0
         )
     except Exception:
@@ -1311,7 +1312,7 @@ def _build_signal_top_line(row: dict[str, Any] | None) -> str:
     if reasoning.startswith("held_add_minimal(") or (has_position and seat_action_mode in {"active_buy", "limited_buy"} and signal_action not in {"reduce", "sell"}):
         action_label = "已持仓后保守加仓"
     elif signal_action == "reduce" or reasoning.startswith("held_reduce_minimal("):
-        action_label = "减仓到目标仓位"
+        action_label = "减仓到计划目标"
     elif signal_action == "sell" or reasoning.startswith("held_exit_minimal("):
         action_label = "清仓卖出"
     else:
@@ -1321,7 +1322,8 @@ def _build_signal_top_line(row: dict[str, Any] | None) -> str:
     if trader:
         bits.append(str(trader))
     bits.append(str(action_label))
-    bits.append(f"目标={target_position * 100.0:.1f}%")
+    target_label = "学习意图仓位" if learning_intent_present else "计划目标仓位"
+    bits.append(f"{target_label}={target_position * 100.0:.1f}%")
     source_label = _learning_intent_source_label(payload)
     if source_label != "未知":
         bits.append(f"来源={source_label}")
@@ -1350,7 +1352,7 @@ def _summarize_reduce_reason(row: dict[str, Any] | None) -> str:
         return reasoning
     if rank_reason:
         return rank_reason
-    return "减仓到目标仓位"
+    return "减仓到计划目标"
 
 
 
@@ -1484,7 +1486,7 @@ def _build_reduce_readout(
         row_readout = {
             "symbol": symbol,
             "trader": _label_trader(row.get("owner_trader") or row.get("seat_id")),
-            "plan_action": "减仓到目标仓位",
+            "plan_action": "减仓到计划目标",
             "reason": _summarize_reduce_reason(row),
             "execution": "已生成卖单" if executed else "今天未生成卖单",
             "scheduler": scheduler_text,
@@ -1498,7 +1500,7 @@ def _build_reduce_readout(
         except Exception:
             target_position = None
         if target_position is not None:
-            row_readout["目标仓位"] = f"{target_position * 100:.1f}%"
+            row_readout["学习意图仓位"] = f"{target_position * 100:.1f}%"
             target_source = _learning_intent_source_label(row)
             if target_source != "未知":
                 row_readout["目标来源"] = target_source
@@ -1523,11 +1525,11 @@ def _build_reduce_readout(
     preview_bits = []
     for row in rows[:2]:
         symbol = str(row.get("symbol") or "").strip()
-        target_text = str(row.get("目标仓位") or "").strip()
+        target_text = str(row.get("学习意图仓位") or "").strip()
         if symbol and target_text:
             preview_bits.append(f"{symbol}→{target_text}")
     if preview_bits:
-        summary_bits.append("目标=" + ", ".join(preview_bits))
+        summary_bits.append("学习意图=" + ", ".join(preview_bits))
 
     summary_reason = str(exec_summary.get("reason_code") or "").strip()
     summary_reason_human = _humanize_reduce_execution_reason(
@@ -2110,7 +2112,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             st.markdown("**Signals 摘要（回放 SSOT 输入）**")
             st.write(f"正仓位条数：{pos}｜目标总敞口（粗略）：{gross:.3f}")
             if top:
-                st.write("Top 5（按 target_position 排序）：")
+                st.write("Top 5（按计划目标仓位排序）：")
                 for row, _tp in top[:5]:
                     st.write("- " + _build_signal_top_line(row))
 
@@ -2223,7 +2225,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         ps = diagnostics.get("position_sizing")
         if isinstance(ps, dict) and ps:
             st.markdown("**仓位上限（PositionSizer）**")
-            st.caption("人话：最终目标仓位会先过“上限/风险 cap”，避免单票过度集中；shadow 模式仅展示不影响订单。")
+            st.caption("人话：计划目标会先过“上限/风险 cap”形成 sizing 后目标；shadow 模式仅展示不影响订单。")
             st.write(
                 f"- mode: `{ps.get('mode_effective')}`（requested={ps.get('mode_requested')}）"
                 f"｜apply: `{ps.get('apply_mode_effective')}`（requested={ps.get('apply_mode_requested')}）"
@@ -2243,9 +2245,9 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                     rows.append(
                         {
                             "symbol": str(sym),
-                            "base": row.get("base_target_position"),
+                            "输入目标": row.get("base_target_position"),
                             "cap": row.get("kelly_cap"),
-                            "final": row.get("final_target_position"),
+                            "sizing后目标": row.get("final_target_position"),
                             "vol": row.get("volatility_annualized"),
                             "reasons": ",".join([str(x) for x in (row.get("reasons") or []) if str(x)])[:60],
                         }
@@ -2253,8 +2255,8 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 # Top display: capped ones first, then by base weight desc.
                 rows.sort(
                     key=lambda r: (
-                        0 if (r.get("base") != r.get("final")) else 1,
-                        -float(r.get("base") or 0.0),
+                        0 if (r.get("输入目标") != r.get("sizing后目标")) else 1,
+                        -float(r.get("输入目标") or 0.0),
                     )
                 )
                 st.table(rows[:10])
@@ -2262,7 +2264,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         rs = diagnostics.get("rebalance_scheduler")
         if isinstance(rs, dict) and rs:
             st.markdown("**分批执行（RebalanceScheduler）**")
-            st.caption("人话：今天先推进一部分到目标仓位，减少换手/手续费冲击；shadow 模式仅展示不影响订单。")
+            st.caption("人话：scheduler 只把上游有效目标拆成今日阶段目标，减少换手/手续费冲击；shadow 模式仅展示不影响订单。")
             st.write(
                 f"- mode: `{rs.get('mode_effective')}`（requested={rs.get('mode_requested')}）"
                 f"｜apply: `{rs.get('apply_mode_effective')}`（requested={rs.get('apply_mode_requested')}）"
@@ -2283,22 +2285,22 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                     rows.append(
                         {
                             "symbol": str(sym),
-                            "cur": row.get("current_position"),
-                            "final": row.get("final_target_position"),
-                            "urgency": row.get("urgency"),
-                            "sched_today": row.get("scheduled_target_today"),
-                            "delta_today": row.get("scheduled_delta_today"),
+                            "当前仓位": row.get("current_position"),
+                            "上游有效目标": row.get("final_target_position"),
+                            "推进速度": row.get("local_urgency_before_rebalance_scheduler"),
+                            "今日阶段目标": row.get("scheduled_target_today"),
+                            "今日推进量": row.get("scheduled_delta_today"),
                             "blocked": ",".join([str(x) for x in (row.get("blocked_reasons") or []) if str(x)])[:60],
                         }
                     )
-                rows.sort(key=lambda r: abs(float(r.get("delta_today") or 0.0)), reverse=True)
+                rows.sort(key=lambda r: abs(float(r.get("今日推进量") or 0.0)), reverse=True)
                 st.table(rows[:10])
 
         ep = diagnostics.get("exit_policy")
         if isinstance(ep, dict) and ep:
             st.markdown("**卖出/减仓证据（ExitPolicy，Phase 1 - 诊断版）**")
             st.caption(
-                "人话：先把“建议卖不卖”的数字化证据落盘（shadow=只观察不影响订单；enforce=会影响最终目标仓位）。"
+                "人话：先把“建议卖不卖”的数字化证据落盘（shadow=只观察不影响订单；enforce=会影响计划目标仓位）。"
                 "证据不足时必须 fail-closed（不瞎卖），并在这里写明原因。"
             )
             st.caption(
@@ -2698,7 +2700,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             cn = {
                 "universe_exclusions": "选股快照剔除（停牌/不可交易/陈旧）",
                 "candidate_pool_exclusions": "候选池剔除（短历史等）",
-                "generation_limits": "生成上限（目标仓位/订单数/现金比例）",
+                "generation_limits": "生成上限（计划目标仓位/订单数/现金比例）",
                 "missing_inputs": "缺失输入",
                 "arbitration_weights": "仲裁权重（离线评估证据）",
                 "executable_orders": "可执行订单转换（缺价/成本/资金利用率）",

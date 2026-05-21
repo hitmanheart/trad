@@ -20,7 +20,6 @@ Notes:
 
 from __future__ import annotations
 
-import inspect
 import json
 import logging
 import os
@@ -130,7 +129,6 @@ from zservices.training.rl_training_runtime_eval import (
     _build_eval_fee_diagnostics_context,
     _build_eval_result_payload_from_state,
     _build_eval_symbol_maps,
-    _estimate_executed_trade_fees_rate_only as _eval_estimate_executed_trade_fees_rate_only,
     _estimate_executed_trade_fees_reward as _eval_estimate_executed_trade_fees_reward,
     _extract_eval_reset_symbol_and_update_touched,
     _merge_eval_step_diagnostics_outcome,
@@ -144,12 +142,7 @@ from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_learning_fields_shadow_artifact as _eval_diagnostics_build_learning_fields_shadow_artifact,
     _build_learning_fields_shadow_error_summary as _eval_diagnostics_build_learning_fields_shadow_error_summary,
     _build_post_eval_gate_and_compare_payloads as _eval_diagnostics_build_post_eval_gate_and_compare_payloads,
-    _build_post_eval_reward_diagnostic_payloads as _eval_diagnostics_build_post_eval_reward_diagnostic_payloads,
     _build_promotion_compare_window_payload as _eval_diagnostics_build_promotion_compare_window_payload,
-    _build_quality_gate_payload as _eval_diagnostics_build_quality_gate_payload,
-    _build_reward_decomposition_report_payload as _eval_diagnostics_build_reward_decomposition_report_payload,
-    _build_reward_knob_influence_audit_payload as _eval_diagnostics_build_reward_knob_influence_audit_payload,
-    _build_sector_evidence_gate_payload as _eval_diagnostics_build_sector_evidence_gate_payload,
     _log_post_eval_gate_warnings as _eval_diagnostics_log_post_eval_gate_warnings,
     _raise_if_learning_fields_shadow_failed as _eval_diagnostics_raise_if_learning_fields_shadow_failed,
     _resolve_learning_fields_shadow_readiness as _eval_diagnostics_resolve_learning_fields_shadow_readiness,
@@ -164,12 +157,10 @@ from zservices.training.rl_training_runtime_finalization import (
 )
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
-    _incumbent_candidate_is_formal_eligible as _incumbent_candidate_is_formal_eligible_impl,
     _resolve_forced_continue_candidate as _incumbent_resolve_forced_continue_candidate,
     _resolve_incumbent_candidate as _incumbent_resolve_incumbent_candidate,
     _resolve_shadow_reset_policy as _incumbent_resolve_shadow_reset_policy,
     _should_replace_bootstrap_incumbent as _incumbent_should_replace_bootstrap_incumbent,
-    _signature_matches as _incumbent_signature_matches,
 )
 from zservices.training.rl_training_runtime_market_env import (
     _attach_market_env_feature_frame_to_symbol_map,
@@ -188,7 +179,6 @@ from zservices.training.rl_training_runtime_metadata import (
     _assert_formal_schedule_does_not_use_legacy_env_family as _metadata_assert_formal_schedule_does_not_use_legacy_env_family,
     _attach_cyq_features_to_fine_map as _metadata_attach_cyq_features_to_fine_map,
     _attach_sector_features_to_fine_map as _metadata_attach_sector_features_to_fine_map,
-    _build_algo_override_contract as _metadata_build_algo_override_contract,
     _build_artifact_save_metadata_payload,
     _build_completed_manifest_metrics,
     _build_completed_manifest_stages,
@@ -214,8 +204,6 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_training_progress_reset_payload,
     _build_vector_env_consistency_metadata,
     _build_warm_start_metadata,
-    _default_fine_selection_min_ordered_count as _metadata_default_fine_selection_min_ordered_count,
-    _default_fine_selection_priority_ratio as _metadata_default_fine_selection_priority_ratio,
     _hash_symbols as _metadata_hash_symbols,
     _initialize_cyq_feature_runtime as _metadata_initialize_cyq_feature_runtime,
     _initialize_fundamental_runtime as _metadata_initialize_fundamental_runtime,
@@ -271,14 +259,11 @@ from zservices.training.rl_training_runtime_registry import (
     _build_incumbent_registry_lock_path as _registry_build_incumbent_registry_lock_path,
     _build_incumbent_registry_path as _registry_build_incumbent_registry_path,
     _emit_registry_write_gate_audit as _registry_emit_registry_write_gate_audit,
-    _empty_incumbent_registry_payload as _registry_empty_incumbent_registry_payload,
-    _load_bootstrap_incumbent_registry as _registry_load_bootstrap_incumbent_registry,
-    _load_incumbent_registry as _registry_load_incumbent_registry,
-    _load_incumbent_registry_payload as _registry_load_incumbent_registry_payload,
+    _load_bootstrap_incumbent_registry,
+    _load_incumbent_registry,
     _publish_completed_incumbent_and_serving_snapshots as _registry_publish_completed_incumbent_and_serving_snapshots,
-    _write_bootstrap_incumbent_registry as _registry_write_bootstrap_incumbent_registry,
-    _write_incumbent_registry as _registry_write_incumbent_registry,
-    _write_registry_json_atomic as _registry_write_registry_json_atomic,
+    _write_bootstrap_incumbent_registry,
+    _write_incumbent_registry,
 )
 from zservices.training.rl_training_runtime_schedule import (
     build_training_repeat_plan as _schedule_build_training_repeat_plan,
@@ -371,33 +356,8 @@ def _normalize_reward_mode(value: Any) -> str:
     raise ValueError(f"unsupported_reward_mode:{raw}")
 
 
-def _safe_bool(value: Any, default: bool = False) -> bool:
-    if value is None:
-        return bool(default)
-    if isinstance(value, bool):
-        return value
-    low = str(value).strip().lower()
-    if low in {"1", "true", "yes", "y", "on"}:
-        return True
-    if low in {"0", "false", "no", "n", "off"}:
-        return False
-    return bool(default)
-
-
 def _reward_mode_uses_rate_only_fee_reward(reward_mode: str) -> bool:
     return _normalize_reward_mode(reward_mode) == RL_REWARD_MODE_NET_FEE
-
-
-def _estimate_executed_trade_fees_rate_only(trades: list[dict[str, Any]]) -> float:
-    return _eval_estimate_executed_trade_fees_rate_only(trades)
-
-
-def _estimate_executed_trade_fees_reward(trades: list[dict[str, Any]]) -> float:
-    return _eval_estimate_executed_trade_fees_reward(trades)
-
-
-def _build_env_cost_proxy_notes(*, reward_mode: str) -> str:
-    return _metadata_build_env_cost_proxy_notes(reward_mode=_normalize_reward_mode(reward_mode))
 
 
 def _resolve_optional_fundamental_analyzer(
@@ -430,23 +390,6 @@ def _resolve_optional_fundamental_analyzer(
 
 def _safe_int(v: Any, default: int) -> int:
     return int(safe_int(v, default))
-
-
-def _instantiate_with_supported_kwargs(factory: Any, /, **kwargs: Any) -> Any:
-    """兼容旧 stub/轻量替身：仅传入目标构造器明确支持的 kwargs。"""
-    try:
-        sig = inspect.signature(factory)
-    except Exception:
-        return factory(**kwargs)
-    params = sig.parameters
-    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
-        return factory(**kwargs)
-    supported = {
-        key: value
-        for key, value in kwargs.items()
-        if key in params and params[key].kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-    }
-    return factory(**supported)
 
 
 def _safe_float(v: Any, default: float) -> float:
@@ -517,40 +460,19 @@ def _split_broad_symbols_for_training(
     }
 
 
-def _safe_str(v: Any) -> str:
-    return str(safe_str(v))
-
-
-def _build_runtime_risk_metadata_view(
-    *,
-    risk_params: dict[str, Any] | None,
-    runtime_state_status: Any = None,
-    runtime_state_error: Any = None,
-) -> dict[str, Any]:
-    return _metadata_build_runtime_risk_metadata_view(
-        risk_params=risk_params,
-        runtime_state_status=runtime_state_status,
-        runtime_state_error=runtime_state_error,
-    )
-
-
 def _extract_runtime_risk_meta_from_env(env: Any) -> dict[str, Any]:
     cached = getattr(env, "_seat_runtime_risk_meta", None)
     if isinstance(cached, dict):
-        return _build_runtime_risk_metadata_view(
+        return _metadata_build_runtime_risk_metadata_view(
             risk_params=dict(cached),
             runtime_state_status=cached.get("runtime_state_status"),
             runtime_state_error=cached.get("runtime_state_error"),
         )
-    return _build_runtime_risk_metadata_view(
+    return _metadata_build_runtime_risk_metadata_view(
         risk_params=getattr(env, "risk_params", {}),
         runtime_state_status=getattr(env, "risk_manager_runtime_state_status", ""),
         runtime_state_error=getattr(env, "risk_manager_runtime_state_error", None),
     )
-
-
-def _normalize_trader_type(raw: Any, default: str = "stable") -> str:
-    return normalize_trader_type(raw, default=default)
 
 
 def _utc_now_iso() -> str:
@@ -563,14 +485,6 @@ def _git_head() -> str | None:
         return out.decode("utf-8").strip()
     except Exception:
         return None
-
-
-def _hash_symbols(symbols: list[str]) -> str:
-    return _metadata_hash_symbols(symbols)
-
-
-def _read_json_dict(path: Path) -> dict[str, Any] | None:
-    return read_json_dict(path)
 
 
 def _build_training_repeat_plan(
@@ -587,26 +501,6 @@ def _build_training_repeat_plan(
         base_seed=int(base_seed),
         metadata=metadata,
         repeat_group_id=repeat_group_id,
-    )
-
-
-def _assert_formal_schedule_does_not_use_legacy_env_family(
-    *,
-    meta: dict[str, Any],
-    trigger: str,
-) -> None:
-    """正式 training_schedule 调度禁止回退到 legacy 单票环境。
-
-    说明：
-    - 当前正式默认训练主链已经固定为 `seat_portfolio_v1`；
-    - `single_symbol_episode_v1` 只允许继续承担历史兼容/回归/旧研究职责；
-    - 因此只要是正式 schedule 驱动的训练任务，就不能静默掉回 legacy env family。
-    """
-    _metadata_assert_formal_schedule_does_not_use_legacy_env_family(
-        meta=meta,
-        trigger=trigger,
-        normalize_env_family_id_fn=_normalize_env_family_id,
-        legacy_env_family_id=_LEGACY_ENV_FAMILY_ID,
     )
 
 
@@ -639,77 +533,12 @@ def _init_stock_behavior_feature_provider(
         return False, None, f"stock_behavior_provider_init_failed:{exc}"
 
 
-def _default_algo_learning_rate(algo_cls: type[BaseAlgorithm]) -> float:
-    if algo_cls is A2C:
-        return 7e-4
-    return 3e-4
-
-
-def _build_algo_override_contract(
-    *,
-    trader_type: str,
-    algo_cls: type[BaseAlgorithm],
-    overrides: dict[str, Any] | None,
-) -> dict[str, Any]:
-    return _metadata_build_algo_override_contract(
-        trader_type=trader_type,
-        algo_name=str(getattr(algo_cls, "__name__", "") or ""),
-        overrides=overrides,
-        allowed_keys=_ALGO_OVERRIDE_ALLOWED_KEYS,
-    )
-
-
-def _build_model_compatibility_signature(
-    *,
-    trader_type: str,
-    observation_contract: dict[str, Any],
-    action_space_identity: dict[str, Any],
-    algo_cls: type[BaseAlgorithm],
-    policy_arch: str = "MlpPolicy",
-) -> dict[str, Any]:
-    return _metadata_build_model_compatibility_signature(
-        trader_type=trader_type,
-        observation_contract=observation_contract,
-        action_space_identity=action_space_identity,
-        algo_name=str(getattr(algo_cls, "__name__", "")),
-        policy_arch=policy_arch,
-    )
-
-
 def _build_incumbent_registry_path(runtime_dir: Path) -> Path:
     return _registry_build_incumbent_registry_path(runtime_dir)
 
 
 def _build_bootstrap_incumbent_registry_path(runtime_dir: Path) -> Path:
     return _registry_build_bootstrap_incumbent_registry_path(runtime_dir)
-
-
-def _empty_incumbent_registry_payload() -> dict[str, Any]:
-    return _registry_empty_incumbent_registry_payload()
-
-
-def _load_incumbent_registry_payload(path: Path) -> dict[str, Any]:
-    return _registry_load_incumbent_registry_payload(path)
-
-
-def _load_incumbent_registry(path: Path) -> dict[str, Any]:
-    return _registry_load_incumbent_registry(path)
-
-
-def _load_bootstrap_incumbent_registry(path: Path) -> dict[str, Any]:
-    return _registry_load_bootstrap_incumbent_registry(path)
-
-
-def _write_registry_json_atomic(path: Path, payload: dict[str, Any]) -> None:
-    _registry_write_registry_json_atomic(path, payload)
-
-
-def _write_incumbent_registry(path: Path, payload: dict[str, Any]) -> None:
-    _registry_write_incumbent_registry(path, payload)
-
-
-def _write_bootstrap_incumbent_registry(path: Path, payload: dict[str, Any]) -> None:
-    _registry_write_bootstrap_incumbent_registry(path, payload)
 
 
 def _build_incumbent_registry_lock_path(runtime_dir: Path) -> Path:
@@ -735,10 +564,6 @@ def _acquire_runtime_process_lock_with_retry(
         sleep_fn=time.sleep,
         monotonic_fn=time.monotonic,
     )
-
-
-def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, Any] | None) -> bool:
-    return _incumbent_signature_matches(candidate, required_signature)
 
 
 def _emit_registry_write_gate_audit(
@@ -1025,15 +850,7 @@ def _resolve_incumbent_candidate(
         build_incumbent_registry_path_fn=_build_incumbent_registry_path,
         load_incumbent_registry_fn=_load_incumbent_registry,
         find_best_incumbent_model_fn=find_best_incumbent_model,
-        read_json_dict_fn=_read_json_dict,
-        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-    )
-
-
-def _incumbent_candidate_is_formal_eligible(candidate: dict[str, Any] | None) -> bool:
-    return _incumbent_candidate_is_formal_eligible_impl(
-        candidate,
-        read_json_dict_fn=_read_json_dict,
+        read_json_dict_fn=read_json_dict,
         diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
     )
 
@@ -1046,8 +863,8 @@ def _resolve_forced_continue_candidate(
     return _incumbent_resolve_forced_continue_candidate(
         meta=meta,
         required_signature=required_signature,
-        safe_str_fn=_safe_str,
-        read_json_dict_fn=_read_json_dict,
+        safe_str_fn=safe_str,
+        read_json_dict_fn=read_json_dict,
     )
 
 
@@ -1110,7 +927,7 @@ def _resolve_shadow_reset_policy(
         filter_history_by_trader_fn=_filter_history_by_trader,
         load_history_entries_fn=_load_history_entries,
         count_recent_streak_fn=_count_recent_streak,
-        read_json_dict_fn=_read_json_dict,
+        read_json_dict_fn=read_json_dict,
         load_selection_symbols_from_artifact_fn=_load_selection_symbols_from_artifact,
         compute_symbol_set_overlap_ratio_fn=_compute_symbol_set_overlap_ratio,
     )
@@ -1610,7 +1427,7 @@ class _SeatPortfolioEnv(gym.Env):
             }
         env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
         env.risk_manager_runtime_state_error = runtime_diag.get("error")
-        env._seat_runtime_risk_meta = _build_runtime_risk_metadata_view(
+        env._seat_runtime_risk_meta = _metadata_build_runtime_risk_metadata_view(
             risk_params=dict(env.risk_params),
             runtime_state_status=env.risk_manager_runtime_state_status,
             runtime_state_error=env.risk_manager_runtime_state_error,
@@ -3244,7 +3061,7 @@ class _SeatPortfolioEnv(gym.Env):
         estimated_fee_ratio = 0.0
         fee_reward_model = "disabled"
         if mode == RL_REWARD_MODE_NET_FEE and pv_prev > 0.0:
-            estimated_fee_value = float(_estimate_executed_trade_fees_reward(trades))
+            estimated_fee_value = float(_eval_estimate_executed_trade_fees_reward(trades))
             estimated_fee_ratio = float(estimated_fee_value / pv_prev)
             fee_reward_model = "broker_min5_v1"
             reward -= float(estimated_fee_ratio)
@@ -3632,7 +3449,7 @@ def _build_learning_env(
 
 
 def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[type[BaseAlgorithm], dict[str, Any]]:
-    tt = _normalize_trader_type(trader_type)
+    tt = normalize_trader_type(trader_type)
     algo_family_override = str(((meta or {}).get("algo_family_override") if isinstance(meta, dict) else "") or "").strip().lower()
     if tt == "opportunistic":
         algo_cfg: dict[str, Any] = {"gamma": 0.99, "ent_coef": 0.02}
@@ -3671,50 +3488,6 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
     return algo_cls, out
 
 
-def _default_fine_selection_priority_ratio(trader_type: str) -> float:
-    return _metadata_default_fine_selection_priority_ratio(trader_type)
-
-
-def _default_fine_selection_min_ordered_count(trader_type: str, *, max_loaded: int) -> int:
-    return _metadata_default_fine_selection_min_ordered_count(trader_type, max_loaded=max_loaded)
-
-
-def _resolve_fine_selection_policy(
-    *,
-    trader_type: str,
-    meta: dict[str, Any],
-    max_loaded: int,
-) -> dict[str, Any]:
-    return _metadata_resolve_fine_selection_policy(
-        trader_type=trader_type,
-        meta=meta,
-        max_loaded=max_loaded,
-    )
-
-
-def _build_trader_style_profile(
-    *,
-    trader_type: str,
-    algo_cls: type[BaseAlgorithm],
-    algo_cfg_effective: dict[str, Any],
-    turnover_penalty_coef: float,
-    continue_stage1_scale: float,
-    continue_stage2_scale: float,
-    buy_step_ratio: float,
-    fine_selection_policy: dict[str, Any],
-) -> dict[str, Any]:
-    return _metadata_build_trader_style_profile(
-        trader_type=trader_type,
-        algo_cls=algo_cls,
-        algo_cfg_effective=algo_cfg_effective,
-        turnover_penalty_coef=turnover_penalty_coef,
-        continue_stage1_scale=continue_stage1_scale,
-        continue_stage2_scale=continue_stage2_scale,
-        buy_step_ratio=buy_step_ratio,
-        fine_selection_policy=fine_selection_policy,
-    )
-
-
 def _detach_env(model: BaseAlgorithm) -> None:
     # Default artifact store uses pickle; detach env refs to avoid serializing large OHLCV payloads.
     try:
@@ -3727,31 +3500,6 @@ def _detach_env(model: BaseAlgorithm) -> None:
             model._vec_normalize_env = None  # type: ignore[attr-defined]
     except Exception:
         pass
-
-
-def _initialize_training_runtime_contract_metadata(
-    meta: dict[str, Any],
-) -> dict[str, Any]:
-    return _metadata_initialize_training_runtime_contract_metadata(meta)
-
-
-def _resolve_trader_rl_training_runtime_paths(meta: dict[str, Any]) -> tuple[Path, Path, Path]:
-    return _metadata_resolve_trader_rl_training_runtime_paths(meta)
-
-
-def _resolve_trader_rl_training_basic_params(
-    *,
-    meta: dict[str, Any],
-    trader_type: str,
-    window_days: int | None,
-    trigger_source: str | None,
-) -> dict[str, Any]:
-    return _metadata_resolve_trader_rl_training_basic_params(
-        meta=meta,
-        trader_type=trader_type,
-        window_days=window_days,
-        trigger_source=trigger_source,
-    )
 
 
 def _initialize_sector_feature_runtime(
@@ -3834,57 +3582,6 @@ def _initialize_sector_feature_runtime(
         "sector_disabled_reason": sector_disabled_reason,
         "sector_calibration_snapshot": sector_calibration_snapshot,
     }
-
-
-def _apply_observation_profile_effective_metadata(
-    *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
-    effective_switches: dict[str, bool],
-) -> None:
-    _metadata_apply_observation_profile_effective_metadata(
-        meta=meta,
-        observation_profile_diag=observation_profile_diag,
-        effective_switches=effective_switches,
-        build_observation_profile_effective_id_fn=_build_observation_profile_effective_id,
-        formal_observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
-    )
-
-
-def _initialize_fundamental_runtime(
-    *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
-) -> tuple[bool, bool, Any | None, dict[str, Any] | None, str | None, str]:
-    return _metadata_initialize_fundamental_runtime(
-        meta=meta,
-        observation_profile_diag=observation_profile_diag,
-        resolve_optional_fundamental_analyzer_fn=_resolve_optional_fundamental_analyzer,
-    )
-
-
-def _initialize_cyq_feature_runtime(
-    *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
-) -> tuple[bool, bool, Any | None, str | None]:
-    return _metadata_initialize_cyq_feature_runtime(
-        meta=meta,
-        observation_profile_diag=observation_profile_diag,
-        init_cyq_feature_provider_fn=_init_cyq_feature_provider,
-    )
-
-
-def _initialize_stock_behavior_feature_runtime(
-    *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
-) -> tuple[bool, bool, Any | None, str | None]:
-    return _metadata_initialize_stock_behavior_feature_runtime(
-        meta=meta,
-        observation_profile_diag=observation_profile_diag,
-        init_stock_behavior_feature_provider_fn=_init_stock_behavior_feature_provider,
-    )
 
 
 def _initialize_market_env_feature_runtime(
@@ -3993,99 +3690,6 @@ def _initialize_market_env_feature_runtime(
     )
 
 
-def _initialize_reward_and_state_effective_metadata(
-    *,
-    meta: dict[str, Any],
-    seat_symbol_count: int,
-    seat_target_position_buckets_eff: list[float],
-) -> dict[str, Any]:
-    return _metadata_initialize_reward_and_state_effective_metadata(
-        meta=meta,
-        seat_symbol_count=int(seat_symbol_count),
-        seat_target_position_buckets_eff=seat_target_position_buckets_eff,
-        normalize_reward_mode_fn=_normalize_reward_mode,
-        safe_float_fn=_safe_float,
-        normalize_preferred_holding_count_band_fn=_normalize_preferred_holding_count_band,
-        reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
-        formal_risk_pressure_reward_scale_cap=_FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP,
-        formal_holding_count_penalty_coef_cap=_FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP,
-    )
-
-
-def _build_nonnull_coverage_payload(
-    *,
-    symbol_map: dict[str, pd.DataFrame],
-    column_ratio_keys: dict[str, str],
-) -> dict[str, Any]:
-    return _metadata_build_nonnull_coverage_payload(
-        symbol_map=symbol_map,
-        column_ratio_keys=column_ratio_keys,
-    )
-
-
-def _attach_sector_features_to_fine_map(
-    *,
-    fine_map: dict[str, pd.DataFrame],
-    sector_provider: Any,
-    as_of_date: str,
-    meta: dict[str, Any],
-) -> dict[str, pd.DataFrame]:
-    return _metadata_attach_sector_features_to_fine_map(
-        fine_map=fine_map,
-        sector_provider=sector_provider,
-        as_of_date=as_of_date,
-        meta=meta,
-    )
-
-
-def _attach_cyq_features_to_fine_map(
-    *,
-    fine_map: dict[str, pd.DataFrame],
-    cyq_provider: Any,
-) -> dict[str, pd.DataFrame]:
-    return _metadata_attach_cyq_features_to_fine_map(fine_map=fine_map, cyq_provider=cyq_provider)
-
-
-def _resolve_fine_market_env_feature_frame(
-    *,
-    fine_map: dict[str, pd.DataFrame],
-    broad_market_env_frame: pd.DataFrame | None,
-    market_env_data_manager: Any,
-    market_env_service: Any,
-    market_env_index_symbol: str,
-    market_env_lookback_days: int,
-    enable_market_env_raw_facts: bool = False,
-    enable_market_env_raw_breadth: bool = False,
-) -> tuple[pd.DataFrame | None, dict[str, Any]]:
-    return _market_env_resolve_fine_market_env_feature_frame(
-        fine_map=fine_map,
-        broad_market_env_frame=broad_market_env_frame,
-        market_env_data_manager=market_env_data_manager,
-        market_env_service=market_env_service,
-        market_env_index_symbol=market_env_index_symbol,
-        market_env_lookback_days=int(market_env_lookback_days),
-        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-    )
-
-
-def _build_quality_gate_payload(
-    *,
-    eval_metrics: dict[str, Any],
-    min_profitability: float,
-    min_win_rate: float,
-) -> tuple[bool, list[str], dict[str, Any]]:
-    return _eval_diagnostics_build_quality_gate_payload(
-        eval_metrics=eval_metrics,
-        min_profitability=float(min_profitability),
-        min_win_rate=float(min_win_rate),
-    )
-
-
-def _build_sector_evidence_gate_payload(*, meta: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
-    return _eval_diagnostics_build_sector_evidence_gate_payload(meta=meta)
-
-
 def _build_post_eval_gate_and_compare_payloads(
     *,
     eval_metrics: dict[str, Any],
@@ -4106,82 +3710,6 @@ def _build_post_eval_gate_and_compare_payloads(
         build_eval_compare_summary_fn=_build_eval_compare_summary,
         compute_compare_score_fn=_compute_compare_score,
         curriculum_plan=curriculum_plan,
-    )
-
-
-def _build_reward_decomposition_report_payload(
-    *,
-    eval_metrics: dict[str, Any],
-    reward_mode_effective: str,
-    state_standardization_mode_effective: str,
-    turnover_penalty_coef: float,
-    invalid_action_penalty: float,
-) -> dict[str, Any]:
-    return _eval_diagnostics_build_reward_decomposition_report_payload(
-        eval_metrics=eval_metrics,
-        reward_mode_effective=reward_mode_effective,
-        state_standardization_mode_effective=state_standardization_mode_effective,
-        turnover_penalty_coef=float(turnover_penalty_coef),
-        invalid_action_penalty=float(invalid_action_penalty),
-        utc_now_iso_fn=_utc_now_iso,
-        reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
-    )
-
-
-def _build_reward_knob_influence_audit_payload(
-    *,
-    reward_decomposition_report: dict[str, Any],
-    eval_metrics: dict[str, Any],
-    reward_params_effective: dict[str, Any],
-    algo_cfg_effective: dict[str, Any],
-) -> dict[str, Any]:
-    return _eval_diagnostics_build_reward_knob_influence_audit_payload(
-        reward_decomposition_report=reward_decomposition_report,
-        eval_metrics=eval_metrics,
-        reward_params_effective=reward_params_effective,
-        algo_cfg_effective=algo_cfg_effective,
-        utc_now_iso_fn=_utc_now_iso,
-    )
-
-
-def _build_post_eval_reward_diagnostic_payloads(
-    *,
-    eval_metrics: dict[str, Any],
-    reward_mode_effective: str,
-    state_standardization_mode_effective: str,
-    turnover_penalty_coef: float,
-    invalid_action_penalty: float,
-    reward_params_effective: dict[str, Any],
-    algo_cfg_effective: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    return _eval_diagnostics_build_post_eval_reward_diagnostic_payloads(
-        eval_metrics=eval_metrics,
-        reward_mode_effective=str(reward_mode_effective),
-        state_standardization_mode_effective=str(state_standardization_mode_effective),
-        turnover_penalty_coef=float(turnover_penalty_coef),
-        invalid_action_penalty=float(invalid_action_penalty),
-        reward_params_effective=dict(reward_params_effective or {}),
-        algo_cfg_effective=dict(algo_cfg_effective or {}),
-        utc_now_iso_fn=_utc_now_iso,
-        reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
-        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-    )
-
-
-def _update_observation_and_vector_env_consistency(
-    *,
-    meta: dict[str, Any],
-    env_consistency: dict[str, Any],
-    env_action_consistency: dict[str, Any],
-    env_family: str,
-    action_space_family: str,
-) -> None:
-    _metadata_update_observation_and_vector_env_consistency(
-        meta=meta,
-        env_consistency=env_consistency,
-        env_action_consistency=env_action_consistency,
-        env_family=env_family,
-        action_space_family=action_space_family,
     )
 
 
@@ -4214,9 +3742,9 @@ def run_scheduled_trader_rl_training_job(
     extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     meta = dict(extra_metadata or {})
-    observation_profile_diag = _initialize_training_runtime_contract_metadata(meta)
-    runtime_dir, raw_root, data_root = _resolve_trader_rl_training_runtime_paths(meta)
-    basic_params = _resolve_trader_rl_training_basic_params(
+    observation_profile_diag = _metadata_initialize_training_runtime_contract_metadata(meta)
+    runtime_dir, raw_root, data_root = _metadata_resolve_trader_rl_training_runtime_paths(meta)
+    basic_params = _metadata_resolve_trader_rl_training_basic_params(
         meta=meta,
         trader_type=trader_type,
         window_days=window_days,
@@ -4225,9 +3753,11 @@ def run_scheduled_trader_rl_training_job(
     tt = str(basic_params["tt"])
     window = int(basic_params["window"])
     trigger = str(basic_params["trigger"])
-    _assert_formal_schedule_does_not_use_legacy_env_family(
+    _metadata_assert_formal_schedule_does_not_use_legacy_env_family(
         meta=meta,
         trigger=trigger,
+        normalize_env_family_id_fn=_normalize_env_family_id,
+        legacy_env_family_id=_LEGACY_ENV_FAMILY_ID,
     )
     seed = int(basic_params["seed"])
     as_of_date = str(basic_params["as_of_date"])
@@ -4259,7 +3789,11 @@ def run_scheduled_trader_rl_training_job(
         fundamental_config,
         fundamental_disabled_reason,
         fundamental_resolution_mode,
-    ) = _initialize_fundamental_runtime(meta=meta, observation_profile_diag=observation_profile_diag)
+    ) = _metadata_initialize_fundamental_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+        resolve_optional_fundamental_analyzer_fn=_resolve_optional_fundamental_analyzer,
+    )
 
     # ── Sector features (SSOT: ths_member + ths_daily) ──
     # 业务语义：训练默认启用板块特征；Env 不负责读盘/下载，上游把列合并进 OHLCV DataFrame。
@@ -4278,9 +3812,10 @@ def run_scheduled_trader_rl_training_job(
         enable_cyq_features,
         cyq_provider,
         cyq_disabled_reason,
-    ) = _initialize_cyq_feature_runtime(
+    ) = _metadata_initialize_cyq_feature_runtime(
         meta=meta,
         observation_profile_diag=observation_profile_diag,
+        init_cyq_feature_provider_fn=_init_cyq_feature_provider,
     )
 
     # ── Stock behavior features (SSOT: derived/stock_behavior) ──
@@ -4289,9 +3824,10 @@ def run_scheduled_trader_rl_training_job(
         enable_stock_behavior_features,
         stock_behavior_provider,
         stock_behavior_disabled_reason,
-    ) = _initialize_stock_behavior_feature_runtime(
+    ) = _metadata_initialize_stock_behavior_feature_runtime(
         meta=meta,
         observation_profile_diag=observation_profile_diag,
+        init_stock_behavior_feature_provider_fn=_init_stock_behavior_feature_provider,
     )
 
     # ── Market environment features (SSOT: local index_daily + MarketEnvJudgeService index-only facts) ──
@@ -4326,17 +3862,25 @@ def run_scheduled_trader_rl_training_job(
         "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
     }
-    _apply_observation_profile_effective_metadata(
+    _metadata_apply_observation_profile_effective_metadata(
         meta=meta,
         observation_profile_diag=observation_profile_diag,
         effective_switches=observation_profile_effective_switches,
+        build_observation_profile_effective_id_fn=_build_observation_profile_effective_id,
+        formal_observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     )
 
     try:
-        reward_state = _initialize_reward_and_state_effective_metadata(
+        reward_state = _metadata_initialize_reward_and_state_effective_metadata(
             meta=meta,
             seat_symbol_count=int(seat_symbol_count),
             seat_target_position_buckets_eff=[float(x) for x in seat_target_position_buckets_eff],
+            normalize_reward_mode_fn=_normalize_reward_mode,
+            safe_float_fn=_safe_float,
+            normalize_preferred_holding_count_band_fn=_normalize_preferred_holding_count_band,
+            reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
+            formal_risk_pressure_reward_scale_cap=_FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP,
+            formal_holding_count_penalty_coef_cap=_FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP,
         )
     except ValueError as exc:
         meta.setdefault("reward_mode_invalid_requested", str(meta.get("reward_mode") or "").strip())
@@ -4498,7 +4042,7 @@ def run_scheduled_trader_rl_training_job(
     selection_requested_broad_train_symbols: list[str] = []
     selection_requested_fine_symbols: list[str] = []
     fine_fallback_reason: str | None = None
-    fine_selection_policy = _resolve_fine_selection_policy(
+    fine_selection_policy = _metadata_resolve_fine_selection_policy(
         trader_type=tt,
         meta=meta,
         max_loaded=int(max_fine),
@@ -4520,7 +4064,7 @@ def run_scheduled_trader_rl_training_job(
         runtime_dir=runtime_dir,
     )
     if selection_reuse_effective_path is not None:
-        selection_artifact_obj = _read_json_dict(selection_reuse_effective_path)
+        selection_artifact_obj = read_json_dict(selection_reuse_effective_path)
         if not isinstance(selection_artifact_obj, dict):
             raise RuntimeError("selection_artifact_invalid")
         art_tt = str(selection_artifact_obj.get("trader_type") or "").strip().lower()
@@ -4613,7 +4157,7 @@ def run_scheduled_trader_rl_training_job(
                 df2 = sector_provider.attach_sector_features_to_stock_df(stock_df=df, con_code=str(sym), member_date=end_s)
                 broad_map[sym] = df2
             meta.setdefault("sector_features", {}).setdefault("coverage", {})
-            sector_coverage = _build_nonnull_coverage_payload(
+            sector_coverage = _metadata_build_nonnull_coverage_payload(
                 symbol_map=broad_map,
                 column_ratio_keys={
                     "sector_pct_change": "pct_change_nonnull_ratio",
@@ -4649,7 +4193,7 @@ def run_scheduled_trader_rl_training_job(
                 broad_map[sym] = df2
             meta.setdefault("cyq_features", {}).setdefault("coverage", {})
             meta["cyq_features"]["coverage"].update(
-                _build_nonnull_coverage_payload(
+                _metadata_build_nonnull_coverage_payload(
                     symbol_map=broad_map,
                     column_ratio_keys={
                         "cyq_winner_rate": "winner_rate_nonnull_ratio",
@@ -4746,7 +4290,7 @@ def run_scheduled_trader_rl_training_job(
                 )
                 broad_map[sym] = df2
             meta.setdefault("stock_behavior_features", {}).setdefault("coverage", {}).update(
-                _build_nonnull_coverage_payload(
+                _metadata_build_nonnull_coverage_payload(
                     symbol_map=broad_map,
                     column_ratio_keys={
                         "amplitude_mean_20d": "amplitude_mean_20d_nonnull_ratio",
@@ -4834,7 +4378,7 @@ def run_scheduled_trader_rl_training_job(
     if enable_sector_features and sector_provider is not None and fine_map:
         fine_sector_started = time.perf_counter()
         try:
-            fine_map = _attach_sector_features_to_fine_map(
+            fine_map = _metadata_attach_sector_features_to_fine_map(
                 fine_map=fine_map,
                 sector_provider=sector_provider,
                 as_of_date=as_of_date,
@@ -4848,7 +4392,7 @@ def run_scheduled_trader_rl_training_job(
     if enable_cyq_features and cyq_provider is not None and fine_map:
         fine_cyq_started = time.perf_counter()
         try:
-            fine_map = _attach_cyq_features_to_fine_map(fine_map=fine_map, cyq_provider=cyq_provider)
+            fine_map = _metadata_attach_cyq_features_to_fine_map(fine_map=fine_map, cyq_provider=cyq_provider)
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         finally:
@@ -4857,7 +4401,7 @@ def run_scheduled_trader_rl_training_job(
     if enable_market_env_features and market_env_service is not None and market_env_data_manager is not None and fine_map:
         fine_market_env_started = time.perf_counter()
         try:
-            fine_frame, fine_frame_diag = _resolve_fine_market_env_feature_frame(
+            fine_frame, fine_frame_diag = _market_env_resolve_fine_market_env_feature_frame(
                 fine_map=fine_map,
                 broad_market_env_frame=market_env_feature_frame,
                 market_env_data_manager=market_env_data_manager,
@@ -5005,8 +4549,8 @@ def run_scheduled_trader_rl_training_job(
         "holdout_ratio": float(_BROAD_HOLDOUT_RATIO),
         "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
         "fine_symbol_count": int(len(fine_symbols)),
-        "broad_symbols_hash": _hash_symbols(broad_symbols),
-        "fine_symbols_hash": _hash_symbols(fine_symbols),
+        "broad_symbols_hash": _metadata_hash_symbols(broad_symbols),
+        "fine_symbols_hash": _metadata_hash_symbols(fine_symbols),
         "broad_data_stats": broad_stats,
         "fine_data_stats": fine_stats,
         "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
@@ -5154,11 +4698,11 @@ def run_scheduled_trader_rl_training_job(
     try:
         algo_cls, algo_cfg = _select_algo(tt, meta=meta)
         compare_cfg = _resolve_compare_config(meta)
-        compatibility_signature = _build_model_compatibility_signature(
+        compatibility_signature = _metadata_build_model_compatibility_signature(
             trader_type=tt,
             observation_contract=observation_contract,
             action_space_identity=action_space_identity,
-            algo_cls=algo_cls,
+            algo_name=str(getattr(algo_cls, "__name__", "")),
             policy_arch="MlpPolicy",
         )
         meta["policy_arch"] = "MlpPolicy"
@@ -5273,7 +4817,8 @@ def run_scheduled_trader_rl_training_job(
                 training_mode = "self_bootstrap_continue"
                 parent_artifact_id = str(incumbent_artifact_id_before_run)
                 parent_trader_type = str(((incumbent_candidate or {}).get("signature") or {}).get("trader_type") or tt)
-                base_lr = float(algo_cfg_effective.get("learning_rate") or _default_algo_learning_rate(algo_cls))
+                base_lr_default = 7e-4 if algo_cls is A2C else 3e-4
+                base_lr = float(algo_cfg_effective.get("learning_rate") or base_lr_default)
                 algo_cfg_effective["learning_rate"] = float(base_lr * continue_lr_scale)
                 stage1_steps = max(1, int(round(float(stage1_steps_requested) * float(continue_stage1_scale))))
                 stage2_steps = max(1, int(round(float(stage2_steps_requested) * float(continue_stage2_scale))))
@@ -5328,7 +4873,19 @@ def run_scheduled_trader_rl_training_job(
             if early_stop_metric_requested in _EARLY_STOP_ALLOWED_METRICS
             else "risk_adjusted_return_mean"
         )
-        early_stop_enabled = _safe_bool(meta.get("early_stop_enabled"), True)
+        early_stop_enabled_raw = meta.get("early_stop_enabled")
+        if early_stop_enabled_raw is None:
+            early_stop_enabled = True
+        elif isinstance(early_stop_enabled_raw, bool):
+            early_stop_enabled = early_stop_enabled_raw
+        else:
+            early_stop_enabled_normalized = str(early_stop_enabled_raw).strip().lower()
+            if early_stop_enabled_normalized in {"1", "true", "yes", "y", "on"}:
+                early_stop_enabled = True
+            elif early_stop_enabled_normalized in {"0", "false", "no", "n", "off"}:
+                early_stop_enabled = False
+            else:
+                early_stop_enabled = True
         early_stop_eval_every_timesteps = max(256, _safe_int(meta.get("early_stop_eval_every_timesteps"), 8192))
         early_stop_patience_evals = max(2, _safe_int(meta.get("early_stop_patience_evals"), 4))
         early_stop_min_improvement = max(0.0, _safe_float(meta.get("early_stop_min_improvement"), 0.001))
@@ -5419,7 +4976,7 @@ def run_scheduled_trader_rl_training_job(
             target_position_buckets=list(seat_target_position_buckets_eff),
             state_standardization_mode=str(state_std_eff),
         )
-        trader_style_profile = _build_trader_style_profile(
+        trader_style_profile = _metadata_build_trader_style_profile(
             trader_type=tt,
             algo_cls=algo_cls,
             algo_cfg_effective=algo_cfg_effective,
@@ -5458,7 +5015,7 @@ def run_scheduled_trader_rl_training_job(
             seat_symbol_count=int(seat_symbol_count),
             seat_target_position_buckets=list(seat_target_position_buckets_eff),
         )
-        _update_observation_and_vector_env_consistency(
+        _metadata_update_observation_and_vector_env_consistency(
             meta=meta,
             env_consistency=env1_consistency,
             env_action_consistency=env1_action_consistency,
@@ -5568,7 +5125,7 @@ def run_scheduled_trader_rl_training_job(
             stage2_contract_check_started,
             selection_mode=str(selection_mode),
         )
-        _update_observation_and_vector_env_consistency(
+        _metadata_update_observation_and_vector_env_consistency(
             meta=meta,
             env_consistency=env2_consistency,
             env_action_consistency=env2_action_consistency,
@@ -5603,7 +5160,7 @@ def run_scheduled_trader_rl_training_job(
                 seat_symbol_count=int(seat_symbol_count),
                 seat_target_position_buckets=list(seat_target_position_buckets_eff),
             )
-            _update_observation_and_vector_env_consistency(
+            _metadata_update_observation_and_vector_env_consistency(
                 meta=meta,
                 env_consistency=env_eval_consistency,
                 env_action_consistency=env_eval_action_consistency,
@@ -5636,7 +5193,9 @@ def run_scheduled_trader_rl_training_job(
                 reward_mode_effective=str(reward_mode_eff),
                 turnover_penalty_coef=float(turnover_penalty_coef_eff),
                 invalid_action_penalty=float(invalid_action_penalty_eff),
-                env_cost_proxy_notes=_build_env_cost_proxy_notes(reward_mode=reward_mode_eff),
+                env_cost_proxy_notes=_metadata_build_env_cost_proxy_notes(
+                    reward_mode=_normalize_reward_mode(reward_mode_eff)
+                ),
                 diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
             )
             action_diag_context, result_action_diag_context = _build_eval_action_diagnostics_context(

@@ -960,9 +960,9 @@ def _build_production_replay_compare_payload(
                 "交易次数": int(metrics.get("trade_count") or 0) if metrics.get("success") is True else 0,
                 "样本标的": str((representative or {}).get("symbol") or "无样本"),
                 "当前仓位": _fmt_pct_text_or_unknown((representative or {}).get("current_position")),
-                "意图目标仓位": _fmt_pct_text_or_unknown(target_position),
+                "学习意图仓位": _fmt_pct_text_or_unknown(target_position),
                 "意图来源": _learning_intent_source_label_minimal(representative),
-                "目标缺口": _fmt_pct_text_or_unknown((representative or {}).get("delta_target_position")),
+                "意图缺口": _fmt_pct_text_or_unknown((representative or {}).get("delta_target_position")),
                 "推进速度": (
                     f"{_fmt_pct_text_or_unknown(urgency_value)}｜{urgency_source or '未知'}"
                     if isinstance(representative, dict)

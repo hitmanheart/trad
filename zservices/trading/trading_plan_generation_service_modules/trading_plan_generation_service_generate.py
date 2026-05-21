@@ -1839,6 +1839,7 @@ def generate_trading_plan_for_date(
                     filter_stock_selection_snapshot_excluding_symbols=_filter_stock_selection_snapshot_excluding_symbols,
                     compute_auto_exclusions_for_snapshot=_compute_auto_exclusions_for_snapshot,
                 )
+                snapshot_path = str(payload_context.get("snapshot_path") or "")
                 excluded_info = payload_context.get("excluded_info")
                 snapshot_obj = payload_context.get("snapshot")
                 snapshot = dict(snapshot_obj) if isinstance(snapshot_obj, dict) else None

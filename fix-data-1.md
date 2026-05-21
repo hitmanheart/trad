@@ -1,24 +1,27 @@
 # 文件路径：fix-data-1.md
 # 文件名：fix-data-1.md
-# 文件职责：项目数据总梳理草案；收口“有哪些数据、哪些是采集的、哪些是派生的、哪些高置信、是否持续更新、分别被哪些模块读写”。
+# 文件职责：项目模块间数据输入输出依赖总梳理；回答“有哪些数据、哪些模块使用这些数据、字段如何流转、边界是否合理”。
 
 # 项目数据总梳理（fix-data-1）
 
 ## 结论小结
 
-- 结论：项目**有分散的数据治理文档和目录 SSOT**，但**没有一份天然覆盖全局的单页总账**；这份 `fix-data-1.md` 是第一份全局梳理底稿，不应被理解为“所有函数级 IO 已人工审完”。
+- 结论：项目**有分散的数据治理文档和目录 SSOT**，但缺少一份以“模块间数据输入输出依赖”为主轴的总账；这份 `fix-data-1.md` 已调整为**模块数据 IO 依赖图**，生成物路径只作为定位证据。
 - 现成相关文档：
   - `docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`：数据存储、元数据、缺口治理的母文档。
   - `trad_data/unified/raw/DATA_CATALOG.md`：统一数据目录 SSOT，当前最接近“原始数据目录总表”。
   - `docs/howto/add_new_data_type_checklist.md`：新增数据类型接入清单，偏接入流程，不是总览。
   - `README.md`：当前正式入口和 runtime SSOT 索引。
-- 当前判断：数据链路不是“没有”，而是**分层存在**；原始采集、派生事实、诊断/影子/研究层、正式评估层都已经有产物，但口径分散。
+- 当前判断：数据链路不是“没有”，而是**分层存在**；核心问题不是“生成了多少文件”，而是要看每个模块到底读了哪些数据、产出哪些字段、下游是否把字段用对。
 - 2026-05-15 二次纠偏：用户真正关注的是**模块间交互数据字段**，不是生成物文件清单；所以本文后续重点应看“哪个模块读哪些字段、产出哪些字段、下游怎么解释这些字段”。
+- 2026-05-21 三次纠偏：本文主轴固定为**模块间数据依赖是否合理**，重点回答上游数据是什么、哪个模块读取、输出给哪个模块、字段语义是什么、是否影响正式选股/仓位/订单/RL/评估/治理、是否存在研究字段回流正式主链。
 - 本文证据来源：
   - 文档入口：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`、`trad_data/unified/raw/DATA_CATALOG.md`。
   - 代码入口：`config/data_download_config.py`、`share/types/business/data_types.py`、`zservices/data/*`、`zservices/market_env/*`、`zservices/trading/*`、`zservices/training/*`、`zservices/preflight/*`、`zservices/jobs/*`、`zui/*`、`tools/*`。
   - 本地事实：抽样检查 `trad_data/unified/raw/*`、`runtime_data/*_last.json`、`runtime_data/background_services/scheduler.json`。
   - 静态扫描：生产 `.py` 文件中命中数据路径的文件约 `241` 个、路径记录约 `927` 条，临时扫描结果写入 `runtime_data/tmp/fix_data_1_py_source_path_scan.json`。
+  - 复核补强：`scheduler_workflow_factory`、`scheduler_training_mixin_market_env_training`、`stock_behavior_runtime`、`sector_resonance_daily_service`、`trading_plan_generation_service_*`、`trading_plan_contracts`、`context_hub_mongo_index_service`、`trad_data_asset_index_service`、`model_version_contracts`。
+- 当前校验时间：北京时间 **2026-05-21 16:39**。
 
 ## 0. 本文边界与纠偏
 
@@ -34,7 +37,8 @@
   - 未逐个 UI 页面确认所有展示字段；
   - 未逐个测试 fixture 反推历史兼容产物；
   - 未对所有 `runtime_data` 历史目录做文件级保留/删除判断。
-- 人话：这版能回答“项目数据大图、主链和高风险输入输出在哪里”，但还不是“可用于删除/迁移任何数据文件的最终审计报告”。
+- 这些未完成项不属于本轮“模块级数据 IO 依赖图”的 100 分范围；它们属于后续“逐函数 IO 审计 / UI 字段审计 / 文件删除迁移审计”。
+- 人话：这版目标是把“模块之间读什么、交什么字段、影响哪里、边界是否合理”补完整；它仍然不是“可用于删除/迁移任何数据文件的最终审计报告”。
 - 二次纠偏后的人话：如果要服务开发决策，优先看**字段从哪个模块来、到哪个模块去、是否会影响选股/仓位/订单/RL**；路径和文件只作为定位证据，不是主目标。
 
 ## 1. 这份梳理怎么看“数据”
@@ -48,6 +52,498 @@
   - 可复现；
   - 写盘成功；
   - 有明确消费者边界。
+
+## 1A. 模块间数据 IO 总图（本文主结论）
+
+这张表是本文的主轴。生成物路径只用于定位证据，不代表本文关注“生成了多少文件”。
+
+| 模块 / 层级 | 主要输入数据 | 主要输出给下游的数据 | 下游模块 | 是否影响正式交易 | 合理性判断 |
+|---|---|---|---|---|---|
+| 数据下载与统一存储 | Tushare/本地行情源；`DataType`；下载配置；交易日历 | 原始行情、财务、板块、资金流、可交易性快照；metadata 覆盖信息 | stock_behavior、MarketEnv、LGBM、TradingPlan、offline_eval、RL training | 间接影响全部正式链路 | 合理。唯一 SSOT 是 `trad_data/unified/raw`，不能新建第二套行情事实源 |
+| stock_behavior 派生层 | `stock_daily`、成交量/换手/波动等历史窗口 | `behavior_*` 与 energy profile 字段，例如 `volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality` | LGBM、RL、只读解释 | 影响选股和 RL；不直接影响订单/仓位 | 合理。正式授权只到 LGBM v11.1 trader-specific 与 RL observation 对应字段，不得直接接 PositionSizing/订单 |
+| MarketEnv 日级事实 | `index_daily`、本地指数事实、MarketEnv registry/模型 | `environment / confidence / probability_distribution / risk_level / suggested_cap_factor` 与 raw index facts | TradingPlan、PositionSizing、RL training、regime similarity、验证读板 | 影响仓位、计划、RL | 合理，但低置信语义标签不能直接硬压仓位；raw facts 与状态标签要分开读 |
+| market_breadth_daily | `stock_daily` 全市场涨跌分布、`market_env_daily_facts`、`ths_daily` | `breadth / down_breadth / net_breadth / health_state / market_state_crosscheck` | TradingPlan brief、weekly_governance、market_env_validation、PositionSizing overlay | 只在特定 PositionSizing overlay 中影响仓位；多数为只读 | 基本合理。必须继续保持 facts-only 和失败不清空上一版 |
+| sector_resonance_daily | `ths_daily`、`ths_index`、`ths_member`，通过 `SectorFeatureProvider` 聚合 | `sector_heat_resonance_score / sector_breadth_ratio / sector_concentration_hhi` | 持仓续航/止盈节奏 shadow、研究诊断、后续候选分析 | 当前不影响正式交易 | 合理但原文遗漏。必须标明 `formal_use_allowed=false`，不得替代 SectorEnv 或接入正式订单/仓位/RL/selector registry |
+| stock_pool / candidate_generation | 原始行情、基础股票池、MarketEnv、可交易性约束 | `candidate_symbols_by_trader / candidate_scores_by_trader / diagnostics` | stock_selection | 影响候选池，间接影响正式选股 | 合理。候选分不能绕过 selector 直接进交易计划 |
+| stock_selection / LGBM serving | 原始行情、fundamental、share_capital、fina_indicator PIT、stock_basic、sector、stock_behavior、market_env、structure_intent 两个正式字段、selector registry | `stock_selection_by_trader / selected_symbols / scores / diagnostics / stock_selector_version_id` | TradingPlan、offline_eval、context_hub、promotion | 直接影响正式选股 | 合理。当前正式 current 以 registry + factor matrix 为准，不以 README 描述或单个 manifest 猜测 |
+| structure_intent_fullscope | `stock_daily`、候选窗口、结构评分逻辑 | 正式只输出给 LGBM 的 `structure_pullback_quality / structure_distribution_risk_score`；其他 `structure_intent_*` 为 research-only | LGBM、style_fit、ICIR、研究读板 | 仅两个字段影响正式 selector | 合理。必须禁止其他结构标签回流 TradingPolicy、PositionSizing、RL、订单 |
+| style_fit / held_action / shadow 研究层 | stock_selection、structure_intent、交易计划历史、持仓样本 | research-only 解释、候选证据、shadow 分数 | UI、review、人工研究、后续候选方案 | 当前不直接影响正式交易 | 合理但需持续标注 `formal_use_allowed=false` |
+| TradingPlan 生成 | stock_selection、MarketEnv、账户/持仓、TradingPolicy、RL serving、本地 OHLCV、可交易性、PositionSizing 证据 | `signals / orders / diagnostics / plan_inputs`；核心字段含 `target_position / current_position / delta_target_position / owner_trader / seat_id` | UI、offline_eval、accounting、signals export、review | 直接影响正式计划 | 合理。它是多源汇合点，字段语义必须最严格 |
+| TradingPolicy | stock_selection 分数、市场事实、账户/现金、paper/runtime policy 配置、只读 shadow 建议 | `policy_entry_score / policy_original_target_position / policy_adjusted_target_position / policy_applied` 等 | PositionSizing、TradingPlan diagnostics | 影响买入预算和目标仓位前置口径 | 合理。只读 market fact shadow 不得直接改正式仓位 |
+| PositionSizing | TradingPlan 初始信号、`policy_original_target_position / target_position`、volatility、本地行情、score calibration、position posterior、mode policy、MarketEnv cap、market_breadth overlay | `final_target_position`；在 enforce 时回写 `target_position`；诊断输出 `posterior_scale / posterior_shrink / bayes_edge / volatility_annualized / reasons` | RebalanceScheduler、orders、UI、offline_eval | 直接影响仓位 | 合理但高风险。`posterior_scale / posterior_shrink` 是 sizing 诊断和缩放结果，不是 RL 输入，禁止回灌 RL |
+| RebalanceScheduler | `current_position`、上游有效 `final_target_position/target_position`、`local_urgency_before_rebalance_scheduler`、执行节奏配置 | `desired_delta_position / scheduled_delta_today / scheduled_target_today / target_position_source` | order builder、diagnostics、UI | 直接影响当日执行节奏 | 合理。只能拆分上游目标，不得自行发明交易意图 |
+| OrderBuilder / signals export | sized/scheduled signals、价格、现金、A股一手/T+1/停牌/涨跌停约束 | `orders[*].symbol/action/quantity/price/value/owner_trader/seat_id/policy_scope`、daily_signals | UI、人工执行、offline_eval 回放 | 直接影响可执行计划 | 合理。orders 是执行预览/展示，不应成为回放唯一 SSOT；回放优先读计划 signals |
+| offline_eval | 历史 `reports/trader_plans`、本地行情 SSOT、成本配置、账户 epoch | `results / baselines / plan_coverage_ratio / missing_days / cost metrics` | calibration、posterior、promotion、weekly_governance、evolution monitor | 影响治理和后续参数，不直接下单 | 合理。禁止触网补数，缺本地行情必须显式记录或 fail-fast |
+| score_return_calibration | offline_eval history、score fields、horizons、bucket config | `bucket_edges / expected_net_return_* / ready_for_governed_enforce / samples_by_horizon` | PositionSizing、ExitPolicy、weekly_governance | 间接影响仓位/退出策略 | 合理。样本不足时不能 silent enforce |
+| position_sizing_posterior | offline_eval history、trader weights、Bayes 配置 | `trader_credibility_summary / posterior_scale / rebalance_evidence_thresholds / ready_for_governed_enforce` | PositionSizing、mode policy、weekly_governance | 间接影响仓位 | 合理。只服务 sizing/downstream，不得成为 RL reward/observation/label |
+| RL training / serving | 本地 OHLCV、stock_behavior、sector、CYQ、market_env raw facts、trading plan/eval 证据、incumbent registry | serving 信号中的 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders` 及 `rl_manifest_path / rl_artifact_id` | TradingPlan、PositionSizing、RebalanceScheduler、治理读板 | 影响学习意图和计划 | 合理。当前正式 observation 为 `d1_observation_v10_3_raw_env_sector_facts`；旧 `trader_intended_target_position / urgency` 不得作为正式 fallback |
+| context_hub / review 汇总 | offline_eval、promotion、brief、weekly review、stock_selection、runtime latest | 面向 UI/AI 的索引和摘要 | UI、AI 读板、人工审核 | 不直接影响交易 | 合理。只能汇总，不得反向改 selector/订单/仓位 |
+| Mongo / Redis 查询索引 | context_hub 文件、trad_data 文件、只读摘要 | `context_hub_asset_index / trad_data_asset_index / short TTL readout cache` | UI/诊断查询 | 不影响正式交易 | 合理但必须降权：文件仍是 SSOT，Mongo/Redis 是可重建查询索引，不是事实源 |
+
+## 1B. 当前端到端依赖链
+
+每日正式主链：
+
+`raw data download` → `market_env_daily_facts + market_breadth_daily + sector_resonance_daily(best-effort)` → `stock_pool` → `stock_selection` → `trader_plan_export / TradingPlan` → `trading_plan_brief + D1D2 evidence check + daily_signals`。
+
+周度/周期治理链：
+
+`stock_behavior prepare` → `LGBM weekly training / selector registry` → `trading_plan_offline_eval` → `score_return_calibration + position_sizing_posterior + promotion_evidence + context_hub + weekly_governance`。
+
+核心边界：
+
+- 原始行情、财务、板块数据只以 `trad_data/unified/raw` 为正式事实源。
+- 交易计划字段以 `reports/trader_plans` 与 `TradingPlanArtifact.validate_minimal()` 为主契约。
+- selector current 以 `runtime_data/stock_selector_registry__global.json::current` 和 `runtime_data/stock_selector_factor_matrix.json.current_production` 为准。
+- RL 正式 observation 以 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 为准。
+- UI、ContextHub、Mongo、Redis 都只能读或索引，不得变成第二套正式主链。
+
+## 1C. 核心模块依赖合理性评估
+
+这一节回答“模块们用了哪些数据，是否合理，是否需要调整”。结论先行：当前主链方向基本合理，最需要后续盯住的是 **TradingPlan 聚合过重、PositionSizing/RebalanceScheduler 字段语义、selector current 新鲜度、RL 输出边界、market/sector facts 研究字段回流**。
+
+| 模块 | 当前依赖是否合理 | 主要依据 | 主要风险 | 建议动作 |
+|---|---|---|---|---|
+| `TradingPlan` | 基本合理，但它是全系统最重的汇合点 | 输入来自 stock_selection、MarketEnv、accounting、TradingPolicy、RL serving、PositionSizing 证据；输出 signals/orders/diagnostics | 依赖面太宽，任何字段语义漂移都会放大到计划、评估和 UI；`orders` 容易被误读成回放 SSOT | 保持它是“汇合与落盘层”，不要再塞新事实源；新增字段必须先标明生产者、语义、消费者和是否影响行为 |
+| `PositionSizing + RebalanceScheduler` | 合理，但属于最高风险仓位边界 | PositionSizing 形成 `final_target_position/target_position`；RebalanceScheduler 只把有效目标拆成 `scheduled_delta_today/scheduled_target_today` | `local_intended_target_position_before_position_sizing`、`final_target_position`、`scheduled_target_today` 容易被混读；posterior 字段可能被错误回灌 RL | 固定读法：学习意图、最终仓位、当日执行三层分开；`posterior_scale/posterior_shrink` 只服务 sizing/downstream |
+| `stock_selection / LGBM` | 合理，是当前最清晰的数据消费层之一 | 读取 raw、PIT 财务、stock_behavior、market_env、structure_intent 两个正式字段；current 由 registry/factor matrix 决定 | registry current、README、manifest、历史质量报告可能时间不同步；研究特征可能被误当正式特征 | 一切正式 serving 以 registry current 为准；新增/退役因子必须同步 factor matrix 和质量证据 |
+| `RL training / serving` | 方向合理，但必须持续收口边界 | 正式 observation 固定为 `d1_observation_v10_3_raw_env_sector_facts`；对外学习字段是 `local_*` 三件套 | 旧 `trader_intended_target_position/urgency` 回流；把 PositionSizing 后验或订单结果喂回 RL；candidate schema 被误晋级 | 继续禁止 legacy fallback；candidate observation/动作空间必须通过 registry/manifest/质量门禁后再谈正式 |
+| `MarketEnv / market_breadth / sector_resonance` | 分层合理，但正式/研究边界必须写死 | MarketEnv 是正式市场事实；market_breadth 多为只读 crosscheck，少量 overlay 可读；sector_resonance 是 research-only facts | 低置信状态标签硬控仓位；sector_resonance 被误接 selector/RL/仓位；UI 读板把颜色/状态当门禁 | MarketEnv raw facts 和语义标签分读；sector_resonance 保持 `formal_use_allowed=false`；UI 只能展示或解释 |
+
+模块级调整优先级：
+
+1. **先稳 TradingPlan 字段语义**：它是后续所有评估、UI、治理的共同入口。只要这里混字段，下游都会跟着错。
+2. **再审 PositionSizing/RebalanceScheduler**：这是资金和仓位边界，任何自动调整都必须可解释、可回退、可离线验证。
+3. **再看 stock_selection/LGBM 数据使用**：重点不是“再加数据”，而是确认正式因子是否真的改善前排票和后续计划表现。
+4. **RL 只做边界内优化**：先确保 observation/action/serving 字段不越权，再谈学习能力提升。
+5. **Market/sector facts 继续保守接线**：先当事实和解释，不直接当交易油门。
+
+当前不建议调整的地方：
+
+- 不建议新增第二套行情、板块或市场环境事实源。
+- 不建议让 `context_hub / review / UI / Mongo / Redis` 反向驱动正式交易。
+- 不建议把 `sector_resonance_daily`、`style_fit`、`held_action_score` 等 research-only 结果直接接入订单、仓位、RL 或 selector registry。
+- 不建议删除旧字段或历史产物，除非完成逐文件消费者审计。
+
+## 1D. TradingPlan 专项：字段语义与数据依赖瘦身评估
+
+本节只回答 TradingPlan 作为“多模块数据汇合层”到底读什么、产什么、谁消费、哪些字段该保留或澄清。结论先行：**当前 TradingPlan 字段不能直接瘦身删除，最优动作是先把字段语义分层写清楚，再做 UI/消费者读法收口**。
+
+### 1D.1 TradingPlan 当前输入输出边界
+
+| 分组 | 主要输入 / 输出字段 | 生产者 | 消费者 | 当前判断 |
+|---|---|---|---|---|
+| `plan_metadata` | `as_of_date / trader_type / generator_id`，以及市场、selector、RL runtime 相关引用 | `trading_plan_generation` | 契约校验、UI、offline_eval、人工复盘 | 必须保留。它是计划身份和复现实验的最小锚点 |
+| `plan_inputs` | 账户、席位、持仓、stock_selection 快照、配置和运行上下文 | `trading_plan_generation` 的输入收集层 | 契约校验、复盘、问题定位 | 保留但降权理解。它是复现和审计输入，不是业务信号，也不应被 UI 当成正式交易建议 |
+| `signals` | `symbol / target_position / confidence / selection_score / team_score / owner_trader / seat_id / decision_source / policy_entry_score / current_position / delta_target_position`，以及 RL `local_*` 学习意图字段 | TradingPolicy、RL serving、PositionSizing、席位/账户约束合流后形成 | offline_eval、policy_tuning、UI、daily_signals、review | 必须保留。它是计划回放和评估的主证据，不是简单 UI 列表 |
+| `trading_plan.orders` | `symbol / action / action_type / quantity / price / value / owner_trader / seat_id / policy_scope` | OrderBuilder | UI、人工执行、accounting/paper 事件、复盘 | 必须保留。它是当日执行预览/执行计划，但不应被误认为唯一回测 SSOT |
+| `diagnostics.trading_policy` | `pre_policy_signals / policy_original_target_position / policy_adjusted_target_position / policy_applied / market_fact_shadow_advice` | TradingPolicy | offline_eval/tuning、UI、治理读板 | 必须保留。它解释 policy 前后仓位变化；其中 market fact shadow 是只读建议，不得改变正式行为 |
+| `diagnostics.position_sizing` | `base_target_position / final_target_position / posterior_scale / posterior_shrink / bayes_edge / volatility_annualized / reasons` | PositionSizing | OrderBuilder、UI、offline_eval、weekly_governance | 必须保留，且属于高风险仓位边界。`posterior_scale/posterior_shrink` 是 sizing 结果和诊断，不是 RL 输入 |
+| `diagnostics.rebalance_scheduler` | `current_position / final_target_position / target_position_source / local_urgency_before_rebalance_scheduler / desired_delta_position / scheduled_delta_today / scheduled_target_today / blocked_reasons / notes` | RebalanceScheduler | OrderBuilder、UI、契约校验、复盘 | 必须保留，且属于高风险执行节奏边界。它只能拆分上游目标，不能发明交易意图 |
+| `diagnostics.market_env` | 市场状态、置信度、概率分布、raw market facts、risk/cap 相关证据 | MarketEnv / market_breadth 合流 | TradingPlan、PositionSizing overlay、UI、offline_eval/tuning | 保留。raw facts 可作为证据，低置信语义标签不能变成硬交易门禁 |
+| UI/readout 派生字段 | `raw_target_position / formal_target_position` 等展示口径 | `zui` view model / renderer | 人工查看 | 只做展示，不应回写 TradingPlan，也不应成为训练、评估或正式交易输入 |
+
+### 1D.2 最容易混读的三层仓位语义
+
+TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标仓位”被当成同一个东西读：
+
+| 层级 | 字段 | 人话解释 | 是否能驱动正式行为 |
+|---|---|---|---|
+| 学习意图层 | `local_intended_target_position_before_position_sizing`、`local_urgency_before_rebalance_scheduler`、`local_action_intent_before_h3_team_gate_orders` | RL/学习模块在仓位裁剪和分批执行前给出的本地意图 | 不能单独驱动订单。必须经过 policy、sizing、scheduler、风险约束 |
+| 最终目标层 | `target_position`、`final_target_position`、`delta_target_position` | policy/sizing 后用于计划和评估的有效仓位目标；不同诊断节点里的 `final_target_position` 表示该节点处理后的目标 | 可以驱动后续计划，但必须看所在阶段和来源 |
+| 当日执行层 | `scheduled_delta_today`、`scheduled_target_today`、orders `quantity/value/action` | RebalanceScheduler 和 OrderBuilder 把有效目标转成今天实际走多少 | 可以影响当日执行；但 scheduler 只能分批，不能生成新的买卖理由 |
+
+因此后续文档、UI 和评估读法应统一为：
+
+- `signals.target_position`：计划信号层的正式/有效目标仓位主读口；当日实际执行节奏另看 `rebalance_scheduler` 和 `orders`。
+- `local_intended_target_position_before_position_sizing`：学习意图，不是正式目标。
+- `policy_original_target_position`：policy 处理前的原始目标。
+- `policy_adjusted_target_position`：policy 处理后的目标。
+- `diagnostics.position_sizing.final_target_position`：sizing 后目标。
+- `diagnostics.rebalance_scheduler.final_target_position`：scheduler 接收到的上游有效目标。
+- `diagnostics.rebalance_scheduler.scheduled_target_today`：今天分批后准备执行到的位置。
+- `orders[*]`：按价格、现金、手数、T+1、停牌/涨跌停等约束换算后的执行预览。
+
+### 1D.3 当前消费者依赖关系
+
+| 消费者 | 主要读取 | 合理性 | 风险点 | 建议 |
+|---|---|---|---|---|
+| `offline_eval / policy_tuning` | `reports/trader_plans/<date>/trading_plan_default.json`；优先读 `diagnostics.trading_policy.pre_policy_signals`，否则读 `signals`；同时读 `diagnostics.market_env` | 合理。评估需要计划前后证据，不能只看 orders | 若把 orders 当唯一 SSOT，会丢掉未成交/未执行但有决策意义的目标 | 继续以 `signals` 为回放主证据，orders 只做执行层证据 |
+| `UI trading_plan_page` | `signals / trading_plan.orders / plan_metadata / diagnostics`；展示 `raw_target_position/formal_target_position` | 合理。UI 应展示多阶段解释 | `local_intended...` 在部分展示里可能被看成“目标仓位” | UI 文案应区分“学习意图仓位”和“正式目标仓位” |
+| `accounting / paper` | README 口径为正式 `trading_plan_default.json` 驱动官方 paper/account 事件 | 合理。正式账户只认 default 主计划 | per-trader、governed、replay/compare 计划误接正式账户会造成脑裂 | 继续禁止 per-trader/replay/compare 计划写官方账本 |
+| `daily_signals / review / context_hub` | `signals`、诊断摘要、market/selector/account 证据 | 合理。它们是读板和索引消费者 | 索引/读板被误当 SSOT 或反向影响交易 | 保持只读，不允许反向驱动 TradingPlan |
+| 契约校验 | `TradingPlanArtifact.validate_minimal()` 校验 metadata、orders、signals、seat/action、RL learning、rebalance_scheduler 等最小字段 | 合理。当前字段多但有契约锚点 | 贸然删字段会破坏校验和隐性消费者 | 删除前必须逐消费者审计，不能按“看起来重复”删除 |
+
+### 1D.4 瘦身结论
+
+当前不建议做字段删除型瘦身，原因是：
+
+1. `signals` 同时服务计划、评估、调参、UI 和复盘，是主证据层，不能删。
+2. `orders` 服务当日执行和 paper/accounting，但不是评估唯一入口，不能用它替代 `signals`。
+3. `diagnostics.position_sizing` 和 `diagnostics.rebalance_scheduler` 是仓位和执行节奏的解释链，属于高风险边界，不能删成黑箱。
+4. `plan_inputs` 虽然不应作为业务信号，但对复现、排查和契约校验仍有价值。
+5. UI 派生字段不是 TradingPlan 的正式输入输出，不应为“文档更清爽”而反向改计划结构。
+
+推荐的瘦身动作是“读法瘦身”而不是“字段瘦身”：
+
+- 短期：在文档和 UI 标签里固定三层仓位语义，避免把学习意图、最终目标、当日执行混成一个“目标仓位”。
+- 中期：对 `signals / diagnostics.position_sizing / diagnostics.rebalance_scheduler / diagnostics.trading_policy` 做逐消费者审计，确认哪些字段只有展示价值、哪些字段影响评估或账户。
+- 长期：只在确认无正式消费者后，才考虑压缩重复诊断快照；压缩前必须保留 migration/回滚路径。
+
+明确不建议：
+
+- 不建议把 `orders` 改成 offline_eval 唯一输入。
+- 不建议把 UI readout 字段写回 TradingPlan。
+- 不建议让 `diagnostics.market_env` 的低置信语义标签直接硬控仓位。
+- 不建议移除 `signals.target_position`、`owner_trader`、`seat_id`、`decision_source`、`policy_entry_score`、`current_position`、`delta_target_position` 等核心字段。
+- 不建议把 `posterior_scale/posterior_shrink`、`scheduled_delta_today`、`scheduled_target_today` 回灌为 RL observation/reward/label。
+
+## 1E. PositionSizing + RebalanceScheduler 专项：仓位字段与执行节奏边界
+
+本节下钻 TradingPlan 中最高风险的资金/仓位边界。结论先行：**PositionSizing 和 RebalanceScheduler 当前依赖方向总体合理，但字段必须按“意图、目标、执行”三层读；不建议删除字段，建议把正式行为字段、诊断字段、候选/影子字段写死边界**。
+
+### 1E.1 当前正式配置与实际链路
+
+当前配置证据来自 `config/config.json`：
+
+| 模块 | 当前配置 | 是否影响正式计划 | 解释 |
+|---|---|---|---|
+| `position_sizing` | `mode_requested=market_regime_position_overlay_v1`，`apply_mode_requested=enforce` | 是 | 当前默认会在证据满足时按市场状态 cap 调整 `target_position`；若证据缺失/不满足，会写 `diagnostics.position_sizing` 并显式降级 |
+| `rebalance_scheduler` | `mode_requested=learning_intent_successor_v1`，`apply_mode_requested=enforce` | 是 | 当前默认会按学习意图 urgency 拆分当日执行节奏；若缺字段、非 team/default 或约束不满足，会 shadow/no-op 并写原因 |
+
+当前主链读法：
+
+`TradingPolicy 后信号` → `PositionSizing` 形成有效目标仓位 → `ExitPolicy` 可能继续做卖出/减仓证据处理 → `OrderBuilder` 在订单转换前调用 `RebalanceScheduler` → `orders`。
+
+这里要注意：PositionSizing 和 RebalanceScheduler 都可能在 `enforce` 时改写信号里的 `target_position`，但含义不同：
+
+- PositionSizing 改的是“有效目标仓位”。
+- RebalanceScheduler 改的是“今天计划执行到的阶段目标”。
+- OrderBuilder 最后再按价格、现金、手数、T+1、停牌、涨跌停、硬风控等约束生成 orders。
+
+### 1E.2 PositionSizing 输入输出边界
+
+| 数据 / 字段 | 来源 | 用途 | 是否正式行为字段 | 主要风险 | 建议 |
+|---|---|---|---|---|---|
+| `target_position` | TradingPolicy 后的 signals | PositionSizing 的 baseline；enforce 时可被回写为 sizing 后目标 | 是 | 和学习意图、scheduler 阶段目标混读 | 保留。文档/UI 必须标明所在阶段 |
+| `policy_original_target_position / policy_adjusted_target_position` | TradingPolicy | 判断 policy 前后目标差异，给 learning intent guard 做参考 | 是/诊断兼具 | 把 policy 前目标误当最终目标 | 保留。只用于解释和 guard，不单独下单 |
+| `local_intended_target_position_before_position_sizing` | RL/学习意图输出 | `learning_intent_successor_v1` 模式下的候选目标来源 | 条件行为字段 | 直接绕过 policy/sizing 风控 | 只能在 guard 允许时使用；缺失或被拦截必须显式降级 |
+| `score_return_calibration_last.json` | score-return calibration | Bayes/Kelly 的分桶收益证据 | 间接影响 | 样本不足仍强推 Bayes | 只在 ready 且窗口不过期时用；否则降级 |
+| `position_sizing_posterior_last.json` | posterior 服务 | `posterior_scale / posterior_shrink` 的来源 | 间接影响 | 被回灌 RL 或当作交易信号 | 只能服务 sizing/downstream 解释，禁止成为 RL observation/reward/label |
+| `position_sizing_mode_policy_last.json` | weekly governance / policy service | `auto` 模式选择依据 | 间接影响 | 未来数据、过期 policy、not ready policy 误驱动仓位 | 保持 fail-closed：未来/过期/not ready 都回落 `kelly_cap_only` |
+| 本地 volatility / stock_daily / market_breadth / market index facts | 本地 raw/runtime facts | cap、overlay、市场状态仓位上限 | 是/诊断兼具 | 缺本地证据时 silent fallback | 缺失必须写 `insufficient_*` 或 degradation，不得静默生效 |
+| `market_regime_position_cap_4_state*` | MarketEnv raw index facts 派生 | 当前 `market_regime_position_overlay_v1` 的市场状态 cap | 是 | 低置信语义标签直接控仓 | 只读 raw facts/cap 证据，不把低置信标签当硬门禁 |
+| `final_target_position` | PositionSizing per_symbol 诊断 | sizing 后目标 | 诊断/解释字段；enforce 后对应 signals `target_position` | 下游把 diagnostics 字段当新输入源 | 保留解释，不新增近义字段 |
+| `posterior_scale / posterior_shrink / bucket_shrink / bayes_edge` | Bayes/Kelly 诊断 | 解释为什么放大/缩小或为何未生效 | 诊断字段 | 当成模型训练目标或交易意图 | 保留但降权：不是 RL 输入，不是 selector 特征，不是订单原因本身 |
+
+### 1E.3 RebalanceScheduler 输入输出边界
+
+| 数据 / 字段 | 来源 | 用途 | 是否正式行为字段 | 主要风险 | 建议 |
+|---|---|---|---|---|---|
+| `current_position` | OrderBuilder 根据持仓股数和最新价格估算 | 计算还差多少仓位 | 是 | 持仓口径错误会导致当日执行节奏错误 | 保留，必须继续来源于账户/持仓/价格事实 |
+| `final_target_position` | RebalanceScheduler 接收到的上游 `target_position` | 表示上游已批准目标，不是 scheduler 自己生成的目标 | 是 | 被误读为 scheduler 发明的买卖意图 | 文档固定为“上游有效目标” |
+| `desired_delta_position` | `final_target_position - current_position` | 目标缺口 | 是/诊断兼具 | 被当作 RL urgency 或 reward | 保留；只能用于执行节奏和解释 |
+| `local_urgency_before_rebalance_scheduler` | 学习意图或静态 urgency fallback | 决定今天推进比例 | 是 | urgency 直接改变目标方向 | 只能影响节奏，不能改变最终目标方向 |
+| `scheduled_delta_today` | RebalanceScheduler | 今天推进多少仓位差 | 是 | 被回灌 RL 或误当成目标仓位 | 保留。只表示当日推进量 |
+| `scheduled_target_today` | RebalanceScheduler | 今天执行后希望到达的位置 | 是 | 被误当长期目标、训练标签或 selector 特征 | 保留。只表示当日阶段目标 |
+| `target_position_source` | RebalanceScheduler 诊断 | 解释本地/学习意图读板来源；不代表 scheduler 自己生成 `final_target_position` | 诊断字段 | 把 source 当行为开关或目标来源 | 保留用于审计，不做新门禁；真正执行目标仍看上游 `final_target_position` |
+| `blocked_reasons / degradation_events / reason` | RebalanceScheduler 诊断 | 解释 enforce 为什么没生效或降级 | 诊断字段 | 只看 status 不看原因 | UI/复盘必须一起展示 status 和 reason |
+
+当前代码边界明确写着：`learning_intent_successor_v1` 在 RebalanceScheduler 只消费 successor urgency，目标仓位必须来自上游 PositionSizing 的有效结果。这条边界必须保留，否则执行层会绕过仓位护栏，形成第二套交易意图。
+
+### 1E.4 下游消费者与合理性
+
+| 下游 | 读取内容 | 当前合理性 | 风险 | 建议 |
+|---|---|---|---|---|
+| `OrderBuilder` | PositionSizing 后 signals；RebalanceScheduler enforce 后 scheduled signals；最后转 orders | 合理 | 把分批目标误认为最终目标；未显式卖出却自动卖旧仓 | 继续保持：scheduler 只拆分，卖出必须来自显式卖出/减仓目标 |
+| `TradingPlanArtifact.validate_minimal()` | `diagnostics.rebalance_scheduler` 的稳定字段；signals learning/seat/action 字段 | 合理 | 删除字段会破坏契约 | 不做删除型瘦身 |
+| `UI trading_plan_page` | `diagnostics.position_sizing`、`diagnostics.rebalance_scheduler`、`final_target_position`、`scheduled_delta_today` 等 | 合理 | 页面把多个目标仓位叫同一个名字 | UI 标签应固定为“sizing 后目标 / 今日阶段目标 / 今日推进量” |
+| `weekly_governance_review` | position sizing compare、mode policy、auto review | 合理 | 把 compare 结果当作自动接管正式配置 | 保持 policy service 的 `result_usage_scope=position_sizing_mode_auto_policy_only` |
+| `offline compare / check_position_sizing_auto_once` | 生成隔离计划、比较不同 mode/apply 的影响 | 合理 | plan_root/out_root 指到正式计划或账本 | 继续保留正式根护栏，不把诊断输出写进正式主链 |
+| `RL / learning intent` | 对外只给 `local_*` 三件套；候选/影子样本禁止读 downstream 决策 | 合理但高风险 | 用 `scheduled_target_today / desired_delta_position / orders / positions` 训练回自己 | 继续禁止 downstream 字段进入 observation/reward/action/label |
+
+### 1E.5 完整性与准确性结论
+
+在“模块间数据输入输出依赖”的范围内，PositionSizing + RebalanceScheduler 当前可视为已补到 100 分，原因是：
+
+1. 已明确上游：TradingPolicy 后信号、RL local intent、账户/持仓/价格、本地 raw facts、calibration、posterior、mode policy、MarketEnv raw facts。
+2. 已明确输出：`target_position/final_target_position`、Bayes/market regime 诊断、`desired_delta_position/scheduled_delta_today/scheduled_target_today`、degradation events。
+3. 已明确消费者：OrderBuilder、TradingPlan 契约、UI、offline compare、weekly governance、RL/learning intent 读板。
+4. 已明确边界：PositionSizing 可以形成有效目标；RebalanceScheduler 只能把目标拆成当日节奏；两者都不能把 downstream 结果回灌为学习输入。
+
+当前不建议调整：
+
+- 不建议删除 `diagnostics.position_sizing.per_symbol` 或 `diagnostics.rebalance_scheduler.per_symbol`，因为它们已经是解释仓位和执行节奏的核心证据。
+- 不建议新增 `effective_target_position / executable_target_position / final_final_target` 这类近义字段，容易加剧混读。
+- 不建议把 `scheduled_target_today` 写回长期评估口径；长期评估仍应看 plan signals 的正式目标和对应执行证据。
+- 不建议把 Bayes/Kelly、market regime、learning intent successor 三条逻辑合并成一个黑箱字段。
+- 不建议为了 UI 好看隐藏 `degradation_events`，因为这正是防 silent fallback 的关键证据。
+
+本节后续动作状态：
+
+1. UI 标签收口已执行：交易计划页应按“学习意图仓位 / sizing 后目标 / 今日阶段目标 / orders 执行结果”读，不再把多阶段字段都叫成同一个“目标仓位”。
+2. `stock_selection / LGBM` 专项见下一节 `1F`：正式 selector 以 registry/factor matrix current 为准，research-only 字段不得绕过 current registry。
+
+## 1F. stock_selection / LGBM 专项：正式特征、current registry 与 research-only 边界
+
+本节专门回答 `stock_selection / LGBM` 模块到底读哪些数据、产出什么给下游、哪些特征当前已进入正式 current、哪些字段只能停留在研究/解释层。结论先行：**当前正式选股主链以 `stock_selector_registry__global.json::current` 和 `stock_selector_factor_matrix.json.current_production` 为准；README/contract 里的历史意图、单个 manifest 或旧质量报告都不能单独替代 current。**
+
+### 1F.1 当前正式锚点
+
+| 锚点 | 当前值 | 作用 | 判断 |
+|---|---|---|---|
+| `design_version` | `stock_selection_lgbm_fix_lgbm_2_v1` | LGBM 训练/推理设计版本 | 正式 |
+| `feature_set_version` | `stock_selection_features_v11_1_energy_profile_trader_specific` | 当前特征主线 | 正式 |
+| `label_family_version` | `label_v7` | 当前标签族 | 正式 |
+| `training_profile_id` | `stock_selection_lgbm_profile_18m_td84_msw_soft_v1` | 18m 训练窗口、时间衰减、市场状态软加权配置 | 正式 |
+| registry current | `lgbm_ranker__2026-05-20__selector_quality_repair__lgbm_train_20260521_000531`，更新时间 `2026-05-21T15:15:11` | serving 采用的 selector 版本 | 正式 SSOT |
+| factor matrix current_production | 同一 `version_id`，更新时间 `2026-05-21T13:35:41` | 共享底座 + trader 覆盖矩阵 | 正式 SSOT |
+| 最新选股快照 | `runtime_data/stock_selection_history/2026-05-20_stock_selection_by_trader.json`，`snapshot_schema_version=v2`，每个 trader 选出 20 只，`selection_mode=lgbm_ranker` | TradingPlan / offline_eval / context_hub 的选股输入 | 正式样本 |
+| style_fit supervised shadow | `style_fit_source_mode=supervised`，`style_fit_shadow_status=supervised_shadow_trained` | LGBM 分数旁路解释/小权重融合证据 | 只按 registry 记录使用，不能读作独立正式 selector |
+
+### 1F.2 模块 IO 边界
+
+| 方向 | 数据 / 字段 | 生产者 | 消费者 | 是否影响正式交易 | 边界 |
+|---|---|---|---|---|---|
+| 输入 | `stock_daily` 的 `open/high/low/close/volume/amount`、复权/停牌/涨跌停等可交易事实 | 统一 raw 数据层 | LGBM feature builder / serving | 是，影响候选特征和可交易性 | 只能读本地 `trad_data/unified/raw`，不得触网补数 |
+| 输入 | `fundamental / share_capital / fina_indicator PIT / stock_basic` | raw 数据层 + PIT provider | LGBM feature builder | 是，影响估值、财务、行业等特征 | 财务必须按 PIT 口径，不能用未来季报补历史样本 |
+| 输入 | `sector / moneyflow / ths_index / ths_member` 聚合字段 | SectorFeatureProvider 等 | LGBM feature builder | 是，影响板块与资金流特征 | 只读正式 provider 输出；`sector_resonance_daily` 仍是 research-only，不是 selector current 输入 |
+| 输入 | `stock_behavior` 基础股性、热度、energy profile 字段 | stock_behavior 派生层 | LGBM v11.1 | 是，当前 current 已读部分字段 | 字段能否生效看 current scope，不按字段名天然授权给订单/仓位/RL |
+| 输入 | `market_env_daily_facts` 概率、波动、趋势、缺失标记 | MarketEnv 日级事实 | LGBM feature builder / TradingPlan | 是，影响选股和后续计划证据 | raw facts 与状态标签分读；低置信标签不能硬改仓位 |
+| 输入 | `structure_pullback_quality / structure_distribution_risk_score` | `structure_intent_fullscope` | LGBM v11.1 | 是，仅这两个结构字段 | 其他 `structure_intent_*` 仍为 research-only |
+| 输入 | selector registry / factor matrix / model paths | selector adopt / factor governance | stock_selection serving、TradingPlan metadata | 是 | current 以 registry + factor matrix 为准，缺版本不得 silent fallback |
+| 输出 | `stock_selection_by_trader`、`selected_symbols`、`scores`、`selection_count`、`selection_mode` | stock_selection serving | TradingPlan、offline_eval、context_hub、promotion evidence | 是，直接影响计划候选 | 下游只消费选股结果和分数，不应反向修改 selector registry |
+| 输出 | `stock_selector_version_id / feature_set_version / feature_scope_by_trader / diagnostics.feature_cols` | stock_selection serving | TradingPlan metadata、评估、读板 | 是，影响可追溯性 | 这些是审计锚点，不是新交易信号 |
+| 输出 | `score_lgbm_raw / score_lgbm_percentile / score_up_prob / score_downside_risk / score_style_fit / score_style_fit_source` | LGBM + style_fit 读板 | TradingPlan、UI、review | 间接影响解释和排序 | style_fit 只能按 registry 记录的小权重/解释使用，不得绕过 LGBM 成为独立下单依据 |
+
+### 1F.3 当前 per-trader feature scope 实际状态
+
+| trader | 当前 scope | 当前 label | 当前特征事实 | 备注 |
+|---|---|---|---|---|
+| `stable` | `shared_scope_all_traders` | `label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12` | 2026-05-20 快照诊断 `feature_cols=70`，同时包含 `relative_strength_20d / volume_ratio_10d` 和 5 个 energy profile 字段 | 当前是 targeted adopt 后的新口径，不是旧 stable rerank override |
+| `trend` | `shared_scope_all_traders` | `label_v7_trend_retention_v2_h10` | 2026-05-20 快照诊断 `feature_cols=70`，同时包含 heat 与 energy 字段 | 当前继承共享 scope，不是单独排除 heat 的 scope |
+| `opportunistic` | `opportunistic_v11_1_structure_plus_energy_v1` | `label_v7_industry_neutral_asymmetric_offense_v2_h5` | 2026-05-20 快照诊断 `feature_cols=68`，包含 5 个 energy profile 字段，不含 `relative_strength_20d / volume_ratio_10d` | trader-specific scope |
+| `explorer` | `explorer_v11_1_structure_plus_energy_v1` | `label_v7_industry_neutral_structural_repair_v1_h5` | 2026-05-20 快照诊断 `feature_cols=68`，包含 5 个 energy profile 字段，不含 `relative_strength_20d / volume_ratio_10d` | trader-specific scope |
+
+需要特别写清楚的准确性修正：
+
+- `share/contracts/model_version_contracts.py` 和 `share/contracts/stock_selection_feature_supply_registry.py` 记录了 v11.1 的 trader-specific 设计意图：结构字段共享，heat 字段偏 stable，energy 字段偏 trend/opportunistic/explorer。
+- 但当前 `runtime_data/stock_selector_registry__global.json::current` 与 `runtime_data/stock_selection_history/2026-05-20_*` 显示，实际 adopted current 是 `stable/trend` 使用 `shared_scope_all_traders`，而该共享 scope 的 serving 诊断中同时包含 heat 与 energy；`opportunistic/explorer` 使用各自 scope，排除了 heat 但保留 energy。
+- 因此本文按“当前实际生效”记录为：**stable/trend 共享 70 列；opportunistic/explorer 个性 68 列**。如果后续要恢复“stable 排除 energy、trend 排除 heat”的设计意图，需要通过 factor matrix / registry adopt 产生新的 current，而不能只改 README 或说明文字。
+
+### 1F.4 正式特征、候选特征与禁止回流字段
+
+| 字段族 | 典型字段 | 当前状态 | 允许消费者 | 禁止事项 |
+|---|---|---|---|---|
+| v6 基础特征 | `atr_20d / avg_amount_60d / return_* / volatility_20d / pe_ttm / pb / roe / sector_* / market_env_prob_*` 等 | 正式底座 | LGBM selector、评估、只读解释 | 不得用未来财务或未来收益补历史 |
+| 正式结构字段 | `structure_pullback_quality / structure_distribution_risk_score` | v11.1 current 正式字段 | LGBM selector、选股解释、研究读板 | 不代表整套 `structure_intent_*` 都可进正式链 |
+| heat 字段 | `relative_strength_20d / volume_ratio_10d` | 当前 stable/trend shared scope 生效；opportunistic/explorer current 排除 | LGBM selector、只读解释 | 不得直接接订单、仓位、TradingPolicy、PositionSizing、RebalanceScheduler |
+| energy profile 字段 | `amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality` | 当前四个 trader 快照均有 energy；opportunistic/explorer 通过 trader-specific scope 生效，stable/trend 通过 shared scope 生效 | LGBM selector、只读解释 | 不得因为字段来自 stock_behavior 就自动授权给 RL/仓位/订单 |
+| style_fit supervised shadow | `score_style_fit / score_style_fit_source` 及 supervised manifest | registry 记录的 shadow/小权重辅助 | LGBM 排序辅助、UI/研究解释 | 不得独立替代 LGBM、不得直接改订单/仓位 |
+| research-only 结构/持仓字段 | 其他 `structure_intent_*`、held_action 分数、续航/止盈节奏 shadow | research-only | UI、review、人工研究、候选实验 | 不得进 current registry、orders、PositionSizing、TradingPolicy、RL observation/reward/action/label |
+| sector_resonance 字段 | `sector_heat_resonance_score / sector_breadth_ratio / sector_concentration_hhi` | facts-only / research-only | 持仓续航 shadow、只读诊断、后续候选研究 | 不得接 selector current、仓位、订单、RL |
+
+### 1F.5 下游消费者与合理性
+
+| 下游模块 | 读取 stock_selection 的内容 | 合理性 | 风险 | 建议 |
+|---|---|---|---|---|
+| `trading_plan_generation` | 读取最新快照路径、`stock_selection_by_trader`、`selected_symbols`、scores、selector metadata；写入 `plan_metadata.stock_selection` | 合理，是正式选股到交易计划的主接线 | snapshot version 与 registry current 不一致时误读 | 继续在 plan metadata 留痕 `stock_selector_version_id / feature_set_version / feature_scope_by_trader` |
+| `trading_plan_offline_eval` | 历史 stock_selection + trader plans + 本地行情 | 合理，用于评估选股/计划质量 | 缺本地行情时触网补数或静默跳过 | 继续本地 fail-fast / 显式 missing |
+| `promotion_evidence / weekly_governance` | selector quality、factor matrix、offline eval 证据 | 合理，用于 adopt 和治理 | 单个盈利门禁否决局部因子迁移；旧实验重复测试 | per-trader factor adopt 必须看 factor matrix 和质量证据 |
+| `context_hub / UI / review` | 快照、分数、diagnostics、style_fit/structure 解释 | 合理，只读读板 | 读板解释反向驱动正式订单或仓位 | 保持只读，不写 selector registry，不改 TradingPlan |
+| `RL training / serving` | 当前只能把 stock_selection 作为候选/上下文边界的一部分 | 条件合理 | 把 LGBM 分数、style_fit、下游仓位结果当 RL reward/label/observation | RL observation 必须走自身 schema；LGBM 字段不得自动回灌 |
+
+### 1F.6 完整性与准确性结论
+
+在“模块间数据输入输出依赖”的范围内，`stock_selection / LGBM` 当前可视为已补到 100 分，原因是：
+
+1. 已明确正式输入：raw 行情/财务/板块、PIT 财务、stock_behavior、market_env、两个结构字段、registry/factor matrix。
+2. 已明确正式输出：按 trader 的选股列表、分数、诊断、selector version、feature scope、manifest/registry 留痕。
+3. 已明确 current 实际状态：`stable/trend` 共享 70 列，`opportunistic/explorer` 个性 68 列；正式 current 不按旧 README 简化口径推断。
+4. 已明确消费者：TradingPlan、offline_eval、promotion/governance、context_hub/UI/review、RL 边界。
+5. 已明确红线：research-only 字段、sector_resonance、held_action、style_fit readout、下游仓位/订单结果都不能绕过 registry/factor matrix 进入正式 selector 或交易行为。
+
+当前不建议调整：
+
+- 不建议只改文档就声称改变 LGBM 正式特征范围；正式范围必须由 registry/factor matrix/current snapshot 证明。
+- 不建议把 `sector_resonance_daily` 或其他 `structure_intent_*` 直接加入 current registry。
+- 不建议因为 stable/trend 当前共享 scope 含 energy，就把 energy 字段授权给 PositionSizing、RebalanceScheduler、orders 或 RL。
+- 不建议新增第二套 selector registry、第二套 factor matrix 或 README-only 的 current 解释。
+
+## 1G. RL training / serving 专项：observation、reward、action 与 TradingPlan 边界
+
+本节专门回答 RL 当前到底读哪些数据、训练什么、serving 输出什么给 TradingPlan、哪些下游字段绝不能回灌 RL。结论先行：**当前正式 RL 主链是 `seat_portfolio_v1 + continuous_target_position + d1_observation_v10_3_raw_env_sector_facts`，正式生产只认 `runtime_data/trader_rl_incumbent_registry.json` 里的 incumbent；对外主读口是 `local_*` 学习意图三件套，不是 orders、PositionSizing 结果或 RebalanceScheduler 结果。**
+
+### 1G.1 当前正式锚点
+
+| 锚点 | 当前值 | 作用 | 判断 |
+|---|---|---|---|
+| 正式训练入口 | `zservices/training/rl_training_runtime.py` | RL canonical training runtime | 正式 |
+| 正式 serving 入口 | `zservices/training/rl_serving_runtime.py` + `trading_plan_generation_service_trader_rl_serving.py` | 读取 incumbent、构造 live observation、输出 per-trader signals | 正式 |
+| 当前正式 observation | `d1_observation_v10_3_raw_env_sector_facts` | RL 输入主语义版本 | 正式 |
+| 当前正式 reward 默认 | `log_return_net_fee` | 训练收益目标，按对数收益并扣显式费用 | 正式 |
+| 当前正式 env | `seat_portfolio_v1` | 多资产席位环境 | 正式 |
+| 当前正式 action | `continuous_target_position`，`action_space_projection_mode=target_position_ratio_v1` | 每个 slot 输出连续目标仓位比例 | 正式 |
+| 当前 slot 数 | `seat_symbol_count=8` | 每个 trader serving / training 的候选槽位数量 | 正式 |
+| 当前冠军注册表 | `runtime_data/trader_rl_incumbent_registry.json`，`updated_at_utc=2026-05-13T05:41:24Z` | 生产 serving 的 incumbent SSOT | 正式 |
+| 交易计划配置 | `trader_rl_serving_registry_path=runtime_data/trader_rl_incumbent_registry.json`，`rl_serving_readonly_candidate_shadow_field=off` | TradingPlan 从 RL incumbent serving 取数 | 正式配置 |
+
+当前 registry 复核结果：
+
+| trader | incumbent as_of | observation | feature_count | env/action | 备注 |
+|---|---|---|---|---|---|
+| `stable` | `2026-05-12` | `d1_observation_v10_3_raw_env_sector_facts` | `597` | `seat_portfolio_v1 / continuous_target_position` | registry ready |
+| `trend` | `2026-05-12` | `d1_observation_v10_3_raw_env_sector_facts` | `597` | `seat_portfolio_v1 / continuous_target_position` | registry ready |
+| `opportunistic` | `2026-05-08` | `d1_observation_v10_3_raw_env_sector_facts` | `597` | `seat_portfolio_v1 / continuous_target_position` | registry ready |
+| `explorer` | `2026-05-12` | `d1_observation_v10_3_raw_env_sector_facts` | `597` | `seat_portfolio_v1 / continuous_target_position` | registry ready |
+
+### 1G.2 RL 模块 IO 边界
+
+| 方向 | 数据 / 字段 | 生产者 | 消费者 | 是否影响正式交易 | 边界 |
+|---|---|---|---|---|---|
+| 输入 | 本地 OHLCV、候选股票历史窗口、可交易性事实 | unified raw / TradingPlan 本地行情加载 | RL training / serving env | 是 | 只读本地数据；缺数据时显式 `rl_serving_error / fallback_blocked`，不得触网补数 |
+| 输入 | `stock_behavior` 5 维及 v10.3 新统计字段 | stock_behavior 派生层 | RL observation | 是 | 只按 RL observation contract 使用；不等于 LGBM 特征自动进 RL |
+| 输入 | sector13 主干、CYQ、market_env raw facts | sector/provider、CYQ、MarketEnv facts | RL observation | 是 | 当前 formal 不读 sector_resonance research-only；v10.1/v10.2 仍为 candidate/history |
+| 输入 | `stock_selection` 的候选排序、effective scores、ranked symbols | stock_selection / TradingPlan 输入收集 | RL serving 候选上下文 | 是 | 是候选上下文，不是 reward；`selection_scores_raw` 已零行为清理，不能读成 RL 仍拥有强弱解释职责 |
+| 输入 | `portfolio_context`、当前持仓、可卖股数、现金、席位预算 | account/TradingPlan plan_inputs | RL live state / serving | 是 | serving 前会收口为最小白名单；只作为当前状态事实，不是下游最终答案 |
+| 输入 | incumbent registry、manifest、model artifact、signature | RL training / registry publish | RL serving | 是 | serving 强校验 signature，observation 非 formal 或向量维度不匹配必须阻断 |
+| 输出 | `target_position / target_position_ratio_raw / delta_target_position / action_hint / seat_action_mode` | RL serving runtime | TradingPlan per-trader signals | 是，但仍是 pre-sizing 意图层 | `target_position` 是兼容 signal 字段，不是最终资金裁决 |
+| 输出 | `local_intended_target_position_before_position_sizing` | RL / learning-intent successor | PositionSizing | 是 | 表示仓位器前学习意图；不得与 `final_target_position` 混读 |
+| 输出 | `local_urgency_before_rebalance_scheduler` | RL / learning-intent successor | RebalanceScheduler | 是 | 只影响推进节奏，不能改变上游目标方向 |
+| 输出 | `local_action_intent_before_h3_team_gate_orders` | RL / learning-intent successor | H3/Team Gate 前局部动作读法 | 是 | 不是订单动作，orders 仍由后续链路生成 |
+| 输出 | `training_run_id / training_manifest_path / rl_manifest_path / rl_artifact_id / rl_signature_summary` | RL serving / manifest | TradingPlan metadata、UI、review、契约校验 | 审计影响 | 只做版本和证据留痕，不是交易信号 |
+
+### 1G.3 Observation / reward / action 当前读法
+
+| 项 | 当前正式读法 | 关键事实 | 禁止误读 |
+|---|---|---|---|
+| observation | `d1_observation_v10_3_raw_env_sector_facts` | formal profile 开启 sector、CYQ、market_env raw facts、stock_behavior；`feature_count=597` | `d1_observation_v10 / v10_1 / v10_2` 是 candidate/history，不得写正式 registry/current/serving |
+| observation contract | `observation_schema_version` 表达主语义；`feature_set_id / observation_contract` 表达具体配方和维度 | serving 用 incumbent signature + manifest contract 强校验 | 不能只改训练默认，不同步 incumbent/serving/manifest |
+| reward | `log_return_net_fee` | reward 以组合价值对数收益为主，并在 net fee 模式扣 `broker_min5_v1` 费用估计 | 不得把固定持有期、固定分批节奏、显式仓位建议塞进 step reward |
+| reward shaping | `risk_pressure_reward_scale` 是轻量风险响应弱引导；`training_schedule` 默认 `0.30` 且有 cap | 当前 incumbent manifest 里部分旧冠军实际值仍可能是 `0.00`，解释正式产物时看 manifest | 不得把 risk shaping 开成替模型下答案的强规则 |
+| turnover / invalid penalty | `training_schedule` 默认：stable `0.00050`、trend `0.00035`、opportunistic `0.00018`、explorer `0.00009`；`invalid_action_penalty=0.001` | 这是新训练默认；当前 incumbent 是否采用看各自 manifest | 不得静默分叉第二套默认值 |
+| action | `continuous_target_position` | 每个 slot 输出 `0.00~1.00` 目标比例，再投影到统一 `target_position_ratio` | 不得按旧单票 buy/hold/sell 三按钮解释当前主线 |
+| env | `seat_portfolio_v1` | 多资产席位环境，能看现金、持仓、T+1 锁定、可卖股数、风险预算等事实 | 这些事实不替 RL 或外层模块直接下最终订单 |
+
+### 1G.4 Training / registry / serving 发布链
+
+| 阶段 | 输入 | 输出 | 正式消费者 | 边界 |
+|---|---|---|---|---|
+| schedule | `config/training_schedule.json` per-trader 训练参数 | 训练任务参数 | RL training runtime / scheduler | 只定义训练默认，不等于当前 incumbent 已采用 |
+| training runtime | 本地数据、observation contract、reward/action/env 参数、incumbent/challenger 策略 | `runtime_data/training_runs/<run_id>/manifest.json`、模型 artifact、评估摘要 | registry publish、review、governance | 必须留痕 observation、reward、action、env、feature_count |
+| quality / evidence gate | eval metrics、cost diagnostics、action diagnostics、release gate | `promotion_decision / compare_score / registry_write_gate` | incumbent registry | 未通过不得写 current |
+| incumbent registry | 通过门禁的 champion entry | `runtime_data/trader_rl_incumbent_registry.json` | RL serving、TradingPlan | serving 只认该 registry，不读临时训练结果 |
+| serving | incumbent registry + manifest + artifact + live state | per-trader signal rows 和 diagnostics | TradingPlan | observation 非 formal、signature mismatch、manifest 缺失、模型缺失都必须阻断 |
+| TradingPlan | RL signals + policy/sizing/scheduler/order chain | `signals / diagnostics / orders` | UI、offline_eval、accounting、review | RL 输出仍要经过 policy、PositionSizing、RebalanceScheduler、OrderBuilder |
+
+### 1G.5 下游消费者与禁止回灌边界
+
+| 下游模块 | 读取 RL 的内容 | 合理性 | 风险 | 建议 |
+|---|---|---|---|---|
+| `TradingPlan` | RL incumbent serving 输出的 signal fields、`local_*`、manifest/artifact/signature | 合理，是当前正式主接线 | 把 `target_position` 当最终仓位 | UI/文档继续标明 pre-sizing 学习意图 |
+| `PositionSizing` | `local_intended_target_position_before_position_sizing`、policy 后目标、账户/行情证据 | 合理 | 把 posterior/sizing 后结果回喂 RL | `posterior_scale / posterior_shrink / final_target_position` 禁止进 RL observation/reward/label |
+| `RebalanceScheduler` | `local_urgency_before_rebalance_scheduler` + 上游有效目标 | 合理 | urgency 改变目标方向或把 `scheduled_target_today` 当 RL 标签 | scheduler 只能拆节奏，不能生成新交易意图 |
+| `Team Gate / H3` | `local_action_intent_before_h3_team_gate_orders`、held action 共享字段 | 有界合理 | H3/Team Gate 最终裁决回灌 RL | final weight、H3 final decision、orders/positions 禁止回灌 |
+| `UI / review / context_hub` | `rl_signature_summary`、learning intent、action diagnostics、readout | 合理，只读 | 把 readout 当发布门禁或交易信号 | 只能解释和索引，不写 registry、不改计划 |
+| `offline_eval / promotion` | 计划结果、训练 manifest、eval metrics | 合理 | 用单次收益替代 contract/门禁 | 仍看 formal training -> plan export -> offline_eval -> promotion evidence |
+
+明确禁止回灌 RL 的字段：
+
+- PositionSizing 结果：`final_target_position / posterior_scale / posterior_shrink / capital_scale_hint / ready_for_governed_enforce`。
+- RebalanceScheduler 结果：`desired_delta_position / scheduled_delta_today / scheduled_target_today`。
+- Order / account 结果：`orders[*] / filled positions / accounting outcome`。
+- Team Gate / H3 结果：`team final weight / H3 final decision / formal_holding_decision_override`。
+- 研究/解释字段：`sector_resonance_daily`、其他 `structure_intent_*`、held_action_score、style_fit readout、review case pack。
+
+### 1G.6 完整性与准确性结论
+
+在“模块间数据输入输出依赖”的范围内，`RL training / serving` 当前可视为已补到 100 分，原因是：
+
+1. 已明确正式输入：本地 OHLCV、stock_behavior、sector/CYQ、market_env raw facts、stock_selection 候选上下文、portfolio_context、incumbent registry/manifest/artifact。
+2. 已明确正式输出：`target_position` 兼容字段、`local_*` 学习意图三件套、RL manifest/artifact/signature 留痕。
+3. 已明确训练身份：formal observation、reward、env、action、slot 数、feature_count、registry current。
+4. 已明确发布链：schedule 默认 -> training manifest -> quality/evidence gate -> incumbent registry -> serving -> TradingPlan。
+5. 已明确红线：downstream 仓位、执行、订单、账户、Team Gate/H3 结果以及 research-only 字段不得成为 RL observation、reward、action_space、training label 或 serving 默认输入。
+
+当前不建议调整：
+
+- 不建议继续新增 RL observation 维度；当前处于 observation freeze，除真实语义修正和契约留痕外，不默认加输入。
+- 不建议把 `effective_scores / ranked_symbols` 直接删除；它们仍是共享候选上下文和兼容字段，删除要做消费者审计。
+- 不建议把 `risk_pressure_reward_scale`、持仓数量偏好或 turnover penalty 当成第二套交易规则；它们只是训练时的轻量 shaping 或成本约束。
+- 不建议用当前文档替代正式训练/晋级证据；真正晋级仍要看 manifest、quality/evidence gate、offline_eval 和 promotion evidence。
+
+## 1H. MarketEnv / sector facts 专项：正式市场事实、breadth overlay 与 sector resonance 边界
+
+本节专门回答 MarketEnv、market_breadth、SectorEnv、sector_resonance 到底各自产生什么事实、谁能读、哪些字段不能反向进入订单、仓位、RL、selector 或 TradingPolicy。结论先行：**MarketEnv probability daily facts 是正式市场事实；market_breadth 是 facts-only 市场广度，默认只读，只有显式候选 overlay 可受控读取 history；sector_resonance_daily 是 research-only 板块连续事实，不是 SectorEnv validation 的替代物，也不是正式交易输入。**
+
+### 1H.1 当前正式锚点
+
+| 锚点 | 当前值 / 路径 | 作用 | 判断 |
+|---|---|---|---|
+| MarketEnv family | `market_env_kmeans_transformer_v1` | MarketEnv 正式模型语义族 | 正式 |
+| MarketEnv active profile | `index_core_v5`，当前 latest `model_feature_count=16` | 当前正式指数特征配方 | 正式；`model_version_contracts.py` 仍保留旧 `MARKET_ENV_FEATURE_PROFILE_VERSION` 常量，但 README 与 latest pointer 明确 active profile 是 `index_core_v5` |
+| MarketEnv manifest schema | `market_env_training_manifest_v1` | 训练产物留痕契约 | 正式 |
+| MarketEnv latest pointer | `runtime_data/market_env_daily_facts_last.json` | 正式 active 唯一 pointer | 当前 `as_of_date=2026-05-20`，status=`ready` |
+| MarketEnv daily CSV | `runtime_data/market_env_daily_facts/market_env_daily_facts__{index_symbol}__{model_version_id}.csv` | 逐日概率、标签、raw index facts 明细 | 正式事实明细；真实数据从 pointer 的 `files_by_index_symbol.*.path` 读取 |
+| SectorEnv calibration | `sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1` | SectorEnv 校准与 summary feature 语义 | 正式/校准层；当前 `sector_env_validation_last.json` 为 research-only validation readout |
+| market_breadth schema | `market_breadth_daily_v1`，`runtime_data/market_breadth_daily_last.json` + history | 全市场涨跌家数广度与三源 crosscheck | 当前 `as_of_date=2026-05-20`，status=`ready`；默认 facts-only |
+| sector_resonance schema | `sector_resonance_daily_v1`，`runtime_data/sector_resonance_daily_last.json` + history + manifest | 板块热度、广度、集中度连续事实 | 当前 `as_of_date=2026-05-20`，status=`ready`；固定 `research_only=true / facts_only=true / formal_use_allowed=false` |
+
+### 1H.2 模块 IO 边界
+
+| 方向 | 数据 / 字段 | 生产者 | 消费者 | 是否影响正式交易 | 边界 |
+|---|---|---|---|---|---|
+| 输入 | `index_daily` 指数 OHLCV、成交额、均线/回撤/反弹等 raw index facts | unified raw / MarketEnv training runtime | MarketEnv daily facts、MarketEnv validation、TradingPlan evidence、RL raw env facts | 是 | 只认本地 raw 与 active pointer；不得按“仓库最新模型文件”猜 active |
+| 输出 | `probability_distribution`、`confidence`、`risk_level`、`volatility_state`、`trend_direction`、`model_version_id` | `market_env_daily_facts` | TradingPlan、LGBM、RL、validation、UI/review | 是 | 概率事实可正式消费；低置信语义标签必须经过 behavior gate，不得硬控仓位或 Team/default 权重 |
+| 输出 | `market_env_prob_*`、`market_env_probability_top1/top2_margin/entropy/missing_flag` | MarketEnv daily facts / feature supply registry | LGBM、RL、TradingPlan evidence | 是 | 当前正式概率核心字段；缺失必须显式标记，禁止静默回退旧标签市场 |
+| 输出 | `market_env_*_axis_score_candidate` | MarketEnv validation | diagnostic/report | 否 | `diagnostic_only`；不得进入 LGBM、RL、交易、仓位、Team Gate 正式消费者 |
+| 输入/输出 | `stock_daily` 全市场 `pct_chg` -> `breadth / down_breadth / net_breadth / health_state` | `market_breadth_service` | brief、weekly governance、validation、UI/review、候选 sizing overlay history | 默认否；显式候选 overlay 才可受控读 history | latest 文件固定 `claim_boundary=facts_only_no_trading_behavior_change`；不得直接改 orders、positions、cap_factor、arbitration_weights、selector registry、RL |
+| 输入/输出 | `market_env_daily_facts + ths_daily + stock_daily` -> `market_state_crosscheck` | `market_breadth_service` | 人工复盘、周治理、MarketEnv validation、stable env shadow | 否 | 只回答指数/板块/个股方向是否打架，不是交易门禁 |
+| 输入 | `ths_daily / ths_index / ths_member / moneyflow_*` | unified raw sector 数据 | SectorFeatureProvider、SectorEnv validation、LGBM sector features | 条件影响 LGBM；SectorEnv validation 多为研究/校准 | 依赖 `ths_member` 历史快照时必须保留 member snapshot proxy 边界，不得伪装成完全 PIT 历史 |
+| 输出 | `sector_heat_resonance_score / sector_breadth_ratio / sector_concentration_hhi` | `SectorFeatureProvider.build_global_sector_summary_feature_frame()` + `sector_resonance_daily_service` | stable env shadow、持仓续航/止盈节奏 shadow、research-only LGBM candidate、只读诊断 | 否 | `formal_use_allowed=false`；不得替代 `sector_env_validation_last`，不得接正式订单、仓位、TradingPolicy、PositionSizing、selector registry、RL observation/reward/action/label/serving |
+| 输出 | `stable_env_shadow_summary_v1` | market_breadth crosscheck + sector_resonance readout | weekly、brief、review、UI | 否 | 只读环境提示；`forbidden_uses` 包含 orders、positions、cap_factor、arbitration_weights、selector_registry、RL |
+
+### 1H.3 字段授权表
+
+| 字段族 | 代表字段 | 正式身份 | 允许消费者 | 禁止误读 |
+|---|---|---|---|---|
+| MarketEnv 概率核心 | `market_env_prob_high_volatility / low_volatility / trend_up / trend_down / neutral` | 正式事实 | LGBM、RL、TradingPlan evidence、validation | 不等于直接买卖信号；不得绕过低置信 no-op 护栏 |
+| MarketEnv 概率诊断 | `market_env_probability_top1 / top2_margin / entropy / missing_flag` | 正式事实 | LGBM、RL、TradingPlan evidence、validation | 不得把 top1 label 当硬门禁；missing 不能静默补旧字段 |
+| MarketEnv 语义读法 | `environment / risk_level / trend_direction / volatility_state / suggested_cap_factor` | 证据/诊断，部分受 gate 约束 | TradingPlan diagnostics、可治理 artifact、UI/review | 低置信时不得改变 TradingPolicy 风险档、真实 cap、权重或订单 |
+| MarketEnv raw index facts | `market_index_ret_5d / ret_20d / vol_20d / volume_ratio_20d / above_ma20 / drawdown_60d / rally_60d` | 正式 raw facts | RL v10.3、market fact shadow、PositionSizing market regime context | 只能作为事实输入；不得被 UI 颜色或标签升级成硬交易规则 |
+| MarketEnv 五轴候选 | `market_env_trend_axis_score_candidate` 等 5 个 | diagnostic-only | MarketEnv validation/readout | 不得进 LGBM/RL/交易/仓位/Team Gate 正式消费者 |
+| market_breadth | `breadth / down_breadth / net_breadth / health_state / market_state_crosscheck` | facts-only | brief、weekly、validation、UI/review；显式候选 overlay 可读 history | latest 不得直接改变订单、仓位、真实 cap_factor、仲裁权重、selector registry、RL |
+| raw breadth candidate | `market_breadth_ratio / market_breadth_5d_avg / up_count / down_count / missing_flag` | candidate/history raw facts | v10.1 raw breadth candidate、coverage audit、候选消融 | 当前不是正式 RL incumbent observation；不得写 registry/current/serving |
+| PositionSizing 市场四档 | `market_regime_position_bucket_4_state / cap_4_state / used_for_behavior` | PositionSizing 受控行为字段 | PositionSizing、RebalanceScheduler、TradingPlan diagnostics | 只能由仓位模块解释；不得回灌 RL observation/reward/label |
+| sector_resonance 连续事实 | `sector_heat_resonance_score / sector_breadth_ratio / sector_concentration_hhi` | research-only facts | stable env shadow、研究诊断、候选 LGBM 实验 | 不得作为正式交易信号、仓位输入、selector current、RL 输入或 SectorEnv validation 替代 |
+
+### 1H.4 下游消费者与合理性
+
+| 下游模块 | 当前读取 | 合理性 | 风险 | 建议 |
+|---|---|---|---|---|
+| `TradingPlan` | `market_env_daily_facts_last.json` 指向的 daily facts，写 `diagnostics.market_env`、`plan_metadata.market_env` 和 evidence | 合理，是正式计划读市场事实的主入口 | 低置信标签影响真实 cap 或 Team/default 权重 | 继续依赖 behavior gate；`market_env_weight_policy_mode=shadow` 期间只观察权重建议 |
+| `PositionSizing` | Market regime raw facts/cap、显式 sizing overlay 可读取 market_breadth history | 有界合理，是仓位模块职责 | 把 market_breadth latest 当订单或 Trader 动作源 | 继续只让 sizing 解释仓位缩放；overlay 必须保留 `position_sizing_overlay_not_trader_action_source` 边界 |
+| `stock_selection / LGBM` | MarketEnv 概率核心字段；sector_resonance 仅 candidate feature set | 合理 | research-only sector_resonance 绕过 registry/factor matrix 进入 current | 正式 LGBM 只按 registry/factor matrix 证明；sector_resonance candidate 必须 paired-control 后才能谈 adopt |
+| `RL training / serving` | 正式 v10.3 读 MarketEnv probability/raw index facts；v10.1 raw breadth 是 candidate/history | 合理 | market_breadth 或 sector_resonance 被误写 incumbent observation | 当前 incumbent 只认 `d1_observation_v10_3_raw_env_sector_facts` 和 registry signature；sector_resonance 不得接 observation/reward/action/label/serving |
+| `TradingPolicy` | `market_fact_shadow_advice*`、`continuation_shadow_v1` 等只读诊断可能读取市场硬事实或 breadth | 有界合理 | shadow 建议变成正式行为 | 保持 `used_for_behavior=false / no_behavior_change=true`，不得改变正式订单、仓位、RL、selector 或 PositionSizing 四档 |
+| `weekly / brief / review / UI` | market_breadth crosscheck、stable_env_shadow_summary、sector_resonance readout | 合理，只读解释 | UI 把颜色/状态读成门禁 | 只能展示与索引，不得写 registry、不改计划、不发真钱开关 |
+
+### 1H.5 完整性与准确性结论
+
+在“模块间数据输入输出依赖”的范围内，`MarketEnv / sector facts` 当前可视为已补到 100 分，原因是：
+
+1. 已明确正式事实层：MarketEnv active pointer、active profile、daily facts CSV、概率核心字段和 raw index facts。
+2. 已明确只读/候选层：market_breadth latest/history、raw breadth candidate、stable_env_shadow_summary。
+3. 已明确研究层：sector_resonance_daily 固定 research-only/facts-only/formal_use_allowed=false，不能替代 SectorEnv validation 或接入正式交易链。
+4. 已明确消费者：TradingPlan、PositionSizing、LGBM、RL、TradingPolicy shadow、weekly/brief/review/UI。
+5. 已明确红线：sector_resonance、MarketEnv 五轴候选、market_breadth latest、stable env shadow 不得直接影响订单、仓位、RL observation/reward/action/label/serving、selector registry、TradingPolicy 或 PositionSizing，除非后续有明确授权、契约、评估和回退。
+
+当前不建议调整：
+
+- 不建议把 `sector_resonance_daily` 升级成正式 SectorEnv 或正式交易输入；当前数据仍受 member snapshot proxy 与 research-only 边界约束。
+- 不建议把 `market_breadth_daily_last.json` 的 RED/YELLOW/GREEN 直接接成 cap_factor 或订单门禁；它只能做事实 crosscheck 和只读提示。
+- 不建议恢复 MarketEnv 五轴候选字段到 LGBM/RL/交易主链；当前正式表达是概率核心和 raw facts。
+- 不建议仅凭本文改变 active pointer、incumbent registry、selector registry 或 PositionSizing 默认行为；这些必须由代码契约、评估证据、manifest 与回退方案共同证明。
 
 ## 2. 原始采集数据有哪些
 
@@ -114,6 +610,7 @@
 | `structure_intent_fullscope` | `runtime_data/tmp/structure_intent_fullscope/{structure_intent_report_last.json,structure_intent_report_history,structure_intent_manifest_last.json}` | `zservices.preflight.structure_intent_phase1a_probe_service` | LGBM v11.1、trading policy continuation shadow、style_fit/ICIR 只读读板 | 高（仅限 v11.1 两个正式结构字段） | 已接入 best-effort 自动刷新 |
 | `market_env_daily_facts` | `runtime_data/market_env_daily_facts_last.json` + 按日事实文件 | `zservices.market_env.daily_facts_runtime`、scheduler market_env 任务 | `trading_plan_generation`、`RL training`、`regime_similarity`、`validation` | 高 | 持续更新 |
 | `market_breadth_daily` | `runtime_data/market_breadth_daily_last.json` + history | `zservices.market_env.market_breadth_service` | `market_env_validation`、`trading_plan_brief`、`weekly_governance_review`、`position_sizing` | 高 | 持续更新 |
+| `sector_resonance_daily` | `runtime_data/sector_resonance_daily_last.json` + history + manifest | `zservices.sector.sector_resonance_daily_service` | 持仓续航/止盈节奏 shadow、research-only LGBM 候选、只读诊断 | 中高；facts-only/research-only，`formal_use_allowed=false` | 已接入每日 MarketEnv facts refresh 后的 best-effort 刷新 |
 | `stock_selection_history` | `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` | stock selection / selector 主链 | `trading_plan_generation`、`offline_eval`、`promotion_evidence`、`context_hub` | 高 | 日更/按调度 |
 | `stock_selector_registry__global` | `runtime_data/stock_selector_registry__global.json` | selector adopt / 周训 | `trading_plan_generation`、`offline_eval`、`promotion` | 高 | 持续更新但非日更 |
 | `stock_selection_quality*` | quality / weekly rollup / regime slice / factor governance | 选股质量服务 | `promotion_evidence`、`weekly_governance`、`因子治理` | 高 | 周/批次更新 |
@@ -162,18 +659,20 @@
 
 ### 4.1 这次抽样看到的现实状态
 
-- `runtime_data/background_services/scheduler.json` 显示调度器仍在运行，最后心跳时间是 **2026-05-15 08:13:37 +08:00**。
+- `runtime_data/background_services/scheduler.json` 显示调度器仍在运行；本轮复核时文件 mtime 为 **2026-05-21 15:31:58 +08:00**。
 - 原始数据抽样最新日期：
-  - `stock_daily / fundamental / share_capital / index_daily / ths_daily` 最新到 **2026-05-13**。
-  - `moneyflow_ind_ths / moneyflow_cnt_ths` 最新到 **2026-05-13**。
-  - `stock_basic` 最新到 **2026-05-02**。
+  - `stock_daily / fundamental / share_capital / index_daily / ths_daily` 最新到 **2026-05-20**。
+  - `moneyflow_ind_ths / moneyflow_cnt_ths` 最新到 **2026-05-20**。
+  - `stock_basic` 最新到 **2026-05-16**。
   - `fina_indicator` 最新到 **2026-03-31**。
 - 派生数据抽样最新日期：
-  - `market_env_daily_facts_last.json`：**2026-05-14**。
-  - `market_breadth_daily_last.json`：**2026-05-14**。
-  - `stock_behavior_last.json`：**2026-05-14**。
-  - `trading_plan_brief_last.json`：**2026-05-14**。
-  - `trading_plan_offline_eval_last.json`：**2026-05-14**。
+  - `market_env_daily_facts_last.json`：**2026-05-20**，status=`ready`。
+  - `market_breadth_daily_last.json`：**2026-05-20**，status=`ready`。
+  - `sector_resonance_daily_last.json`：**2026-05-20**，status=`ready`。
+  - `stock_behavior_last.json`：**2026-05-20**，status=`ready`。
+  - `trading_plan_brief_last.json`：**2026-05-20**，status=`ok`。
+  - `trading_plan_offline_eval_last.json`：窗口仍为 **2026-05-14**，生成时间 **2026-05-17**；这是周度评估节奏，不应和日更行情混读。
+  - `weekly_governance_review_last.json`：窗口为 **2026-05-07**，status=`partial_error`；不能直接宣传为当前全链路健康。
 
 ## 5. 哪些数据在持续更新
 
@@ -208,9 +707,9 @@
 
 ### 5.2 这次看到的“持续更新”结论
 
-- **是持续更新的**：调度器在跑，多个关键 latest 文件在 2026-05-14 / 2026-05-15 有更新时间。
+- **是持续更新的**：调度器在跑，多个关键日级 raw / latest 文件已更新到 2026-05-20；scheduler 心跳在 2026-05-21 仍活跃。
 - **不是所有数据都日更**：`stock_basic`、`fina_indicator` 这类本来就是月度/季度节奏。
-- **不是所有派生层都同频更新**：`weekly_governance_review`、`position_sizing_posterior`、`score_return_calibration` 这类本来就是周期更新。
+- **不是所有派生层都同频更新**：`weekly_governance_review`、`position_sizing_posterior`、`score_return_calibration`、`trading_plan_offline_eval` 这类本来就是周期更新；判断新鲜度时必须看 `as_of/window_end/status`。
 - **不是所有侧边数据都已统一自动化**：`news/policy` 这一块目前仍更像侧边系统，不宜直接和正式交易主链等价。
 
 ## 6. 哪些模块把这些数据当输入或输出
@@ -316,6 +815,20 @@
     - `weekly_governance_review`
     - `market_env_validation`
     - `position_sizing` 的市场宽度辅助事实
+  - 边界：
+    - 多数消费者只能只读展示或交叉验证；只有已显式治理的 PositionSizing overlay 能读取其 facts，并且必须保留降级原因。
+- `sector_resonance_daily`
+  - 输出给：
+    - 持仓续航 / 止盈节奏 shadow
+    - research-only LGBM 候选和只读诊断
+    - 后续板块联动分析
+  - 字段：
+    - `sector_heat_resonance_score`
+    - `sector_breadth_ratio`
+    - `sector_concentration_hhi`
+  - 边界：
+    - 当前固定 `research_only=true / facts_only=true / formal_use_allowed=false`。
+    - 不得读作 `sector_env_validation_last` 替代物；不得接正式订单、仓位、TradingPolicy、PositionSizing、selector registry、RL observation/reward/action/label/serving。
 - `stock_behavior`
   - 输出给：
     - `stock_selection`
@@ -331,8 +844,8 @@
     - `energy_stall_risk`：放量滞涨风险，用于识别“量能放大但价格不跟随”的分歧或派发风险。
     - `quiet_pullback_quality`：缩量回调质量，用于识别“趋势未坏且回调量能收缩”的健康调整。
   - energy 字段当前正式消费者：
-    - `stock_selection_features_v11_1_energy_profile_trader_specific` 中，`trend / opportunistic / explorer` 启用上述 5 个 energy profile 字段。
-    - `stable` 明确排除上述 5 个 energy profile 字段，只使用 `relative_strength_20d / volume_ratio_10d` 作为个性因子。
+    - `stock_selection_features_v11_1_energy_profile_trader_specific` 是当前正式特征主线；实际是否启用到某个 trader 以 registry/factor matrix 的 current scope 为准。
+    - `2026-05-21` 复核时，current snapshot 显示 `stable/trend` 的 `shared_scope_all_traders` 同时包含 heat 与 5 个 energy profile 字段；`opportunistic/explorer` 的 trader-specific scope 包含 5 个 energy profile 字段并排除 `relative_strength_20d / volume_ratio_10d`。
   - energy 字段边界：
     - 允许用于 LGBM selector 特征、选股解释、人工关注票复盘、交易计划只读读板。
     - 不直接授权 RL 正式 observation、订单、仓位、Team Gate、TradingPolicy、PositionSizing 或 RebalanceScheduler 正式裁决。
@@ -354,6 +867,13 @@
     - `promotion_evidence`
     - `context_hub`
     - `evidence freshness`
+  - 当前正式状态：
+    - `2026-05-21` 复核时，registry current 指向 `stock_selection_features_v11_1_energy_profile_trader_specific`。
+    - `stable`：`shared_scope_all_traders + label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`。
+    - `trend`：`shared_scope_all_traders + label_v7_trend_retention_v2_h10`。
+    - `opportunistic / explorer`：维持各自 `*_v11_1_structure_plus_energy_v1` scope。
+  - 边界：
+    - 正式 current 只以 `runtime_data/stock_selector_registry__global.json::current` 和 `runtime_data/stock_selector_factor_matrix.json.current_production` 为准；旧 stable rerank override 不再作为 current 能力维护。
 - `trading_plan_offline_eval`
   - 输出给：
     - `promotion_evidence`
@@ -401,10 +921,10 @@
 | 原始行情/财务/板块读取层 | `stock_selection / LGBM / feature builders` | `symbol / ts_code`、`date / trade_date`、`open / high / low / close / volume / amount`、`ann_date / end_date`、`roe / gross_margin / debt_to_assets`、`ts_code / con_code`、`net_amount / net_amount_rate`、`winner_rate / cost_50pct / weight_avg` | 构造选股、风格、资金流、筹码、财务 PIT 特征 | 高：来自数据目录和特征代码 |
 | `candidate_generation` | `stock_selection` | 请求：`as_of_date / universe_symbols / trader_types / market_env / max_candidates_by_trader / trace_id`；结果：`base_trade_date / candidate_symbols_by_trader / candidate_scores_by_trader / diagnostics`；候选分：`symbol / score / rank / factors / meta` | 给不同 trader 生成候选池和候选评分 | 高：有 `share/contracts/candidate_generation_contracts.py` |
 | `stock_selection` | `trading_plan_generation / offline_eval / context_hub` | 顶层：`as_of_date / stock_selection_by_trader / trace_id / snapshot_schema_version`；每个 trader：`selected_symbols / scores / selection_count / selection_mode / diagnostics`；候选诊断：`symbol / score_final / score_lgbm_raw / score_lgbm_percentile / score_up_prob / score_downside_risk / score_style_fit / score_style_fit_source` | 把“选哪些票、为什么排前面”交给交易计划和后续评估 | 高：样本和代码均确认 |
-| `market_env` | `trading_plan_generation / position_sizing / RL evaluation / context_hub` | 输入 schema：指数 `trade_date / close / open / high / low / volume`，可选 `pct_chg / amount / pre_close`；板块 `ts_code / trade_date / close / pct_change / vol / turnover_rate`；宏观 `trade_date / indicator_name / value`；输出：`environment / confidence / probability_distribution / volatility_state / trend_direction / trend_strength / risk_level / suggested_cap_factor / model_version` | 给交易计划、仓位和评估提供市场状态 | 高：有 `share/contracts/market_env_contracts.py` |
+| `market_env / market_breadth / sector_resonance` | `trading_plan_generation / position_sizing / RL evaluation / context_hub / research` | 输入 schema：指数 `trade_date / close / open / high / low / volume`，可选 `pct_chg / amount / pre_close`；板块 `ts_code / trade_date / close / pct_change / vol / turnover_rate`；广度 `breadth / down_breadth / net_breadth`；板块共振 `sector_heat_resonance_score / sector_breadth_ratio / sector_concentration_hhi`；输出：`environment / confidence / probability_distribution / volatility_state / trend_direction / trend_strength / risk_level / suggested_cap_factor / model_version` 及 facts-only crosscheck | 给交易计划、仓位、评估、只读研究提供市场/板块事实 | 高：MarketEnv/market_breadth；中高：sector_resonance 仍为 research-only |
 | `stock_selection + market_env + accounting + RL serving` | `trading_plan_generation` | 输入合流：`selected_symbols / scores`、`market_env.*`、账户/持仓 `current_position / avg_cost / sellable_shares / locked_shares_today / deployable_cash`、RL `training_run_id / training_manifest_path / rl_manifest_path / rl_artifact_id / rl_signature_summary`、学习意图 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders` | 生成最终信号、订单、诊断 | 高：正式计划样本和契约均确认 |
 | `trading_plan_generation` | `trade_gate / UI / offline_eval / accounting` | `plan_metadata.as_of_date / trader_type / generator_id / market_env / stock_selection / rl_runtime`；`signals[*].symbol / target_position / confidence / selection_score / team_score / owner_trader / seat_id / decision_source / policy_entry_score / current_position / delta_target_position`；`trading_plan.orders[*].symbol / action / action_type / quantity / price / value / owner_trader / seat_id / policy_scope` | 模块间最核心“信号与订单”契约 | 高：有 `TradingPlanArtifact.validate_minimal()` 和运行样本 |
-| `position_sizing` | `trading_plan_generation / diagnostics / UI` | 输入：`policy_original_target_position / policy_adjusted_target_position / current_position / market_regime_position_cap_4_state / posterior_scale / posterior_shrink / bayes_edge / volatility_annualized`；输出：`final_target_position / target_position / delta_target_position / market_regime_position_bucket_4_state / market_regime_position_cap_4_state_used_for_behavior / reasons` | 把原始目标仓位裁剪为正式仓位 | 高：正式计划样本确认；注意这是资金/仓位高风险边界 |
+| `position_sizing` | `trading_plan_generation / diagnostics / UI` | 输入：`policy_original_target_position / policy_adjusted_target_position / current_position / target_position / volatility evidence / score_return_calibration / position_sizing_posterior / mode_policy / market_regime facts`；输出：`final_target_position / target_position / delta_target_position / posterior_scale / posterior_shrink / bayes_edge / volatility_annualized / market_regime_position_bucket_4_state / market_regime_position_cap_4_state_used_for_behavior / reasons` | 把原始目标仓位裁剪为正式仓位；`posterior_scale / posterior_shrink` 是 sizing 结果/诊断，不是 RL 输入 | 高：正式计划样本和代码确认；注意这是资金/仓位高风险边界 |
 | `rebalance_scheduler` | `trading_plan_generation / orders` | 输入：`current_position / final_target_position / local_urgency_before_rebalance_scheduler / desired_delta_position`；输出：`scheduled_delta_today / scheduled_target_today / blocked_reasons / notes / target_position_source` | 把目标仓位拆成当日可执行节奏 | 高：契约校验和样本确认 |
 | `team_seat_budget / team_account_exposure` | `trading_plan_generation / risk diagnostics` | `owner_trader / seat_id / deployable_cash / reserved_cash / approved_buying_power / max_gross_exposure / constraints_applied / same_symbol / industry_exposure / theme_exposure / summary` | 控制团队席位、现金、同票/行业暴露 | 中高：样本确认，字段层级较深仍需专项审计 |
 | `trading_plan_offline_eval` | `score_return_calibration / position_sizing_posterior / promotion_evidence / weekly_governance` | `window_start / window_end / trader_type / horizon / universe / candidate / candidate_governed / baselines / plan_coverage_ratio / missing_days` | 用历史窗口评估计划质量和仓位后验 | 高：正式评估样本确认 |
@@ -415,10 +935,12 @@
 字段级结论：
 
 - **正式主链字段**主要集中在：`stock_selection_by_trader`、`market_env`、`signals`、`orders`、`diagnostics.position_sizing`、`diagnostics.rebalance_scheduler`、`trading_plan_offline_eval.results`。
-- **LGBM v11.1 特征字段**当前已经拆清楚：`structure_pullback_quality / structure_distribution_risk_score` 是四个 trader 共享正式结构特征；`relative_strength_20d / volume_ratio_10d` 是 `stable` 个性因子；`amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality` 是 `trend / opportunistic / explorer` 个性量能画像特征。这些字段只授权 LGBM selector 使用和只读解释，不代表自动授权 RL、订单、仓位或交易政策主链。
+- **LGBM v11.1 特征字段**当前已经拆清楚：`structure_pullback_quality / structure_distribution_risk_score` 是正式结构特征；`relative_strength_20d / volume_ratio_10d` 与 5 个 energy profile 字段是否启用到具体 trader，要按 current registry/factor matrix 与快照 `diagnostics.feature_cols` 判断。`2026-05-21` 复核时，stable/trend 共享 70 列且同时含 heat+energy，opportunistic/explorer 个性 68 列且排除 heat、保留 energy。这些字段只授权 LGBM selector 使用和只读解释，不代表自动授权 RL、订单、仓位或交易政策主链。
 - **仓位相关字段**是最高风险字段：`target_position / final_target_position / delta_target_position / market_regime_position_cap_4_state / posterior_scale / posterior_shrink / scheduled_delta_today`。
 - **RL 学习意图字段**不能和仓位执行结果混读：`local_intended_target_position_before_position_sizing` 表示 position_sizing 前的本地学习意图；`target_position / final_target_position` 才是裁剪后的行为字段。
 - **只读解释字段**不能反向接主链：`score_style_fit_source`、`structure_intent_*`、`review_case_pack`、`context_hub` 等字段更偏解释/诊断，不能自动改变订单或仓位。
+- **当前正式 RL observation**：以 `RL_OBSERVATION_SCHEMA_VERSION_FORMAL = d1_observation_v10_3_raw_env_sector_facts` 为准；`d1_observation_v10_raw_env_facts / v10_1 / v10_2` 只能按 candidate 或历史对照理解。
+- **posterior / sizing 字段边界**：`posterior_scale / posterior_shrink / capital_scale_hint` 只能作为 PositionSizing 或下游发布证据，不得成为 RL observation、reward、training label 或 serving 默认输入。
 
 ### 6.5 字段样本定位路径
 
@@ -433,9 +955,11 @@
 | `runtime_data/score_return_calibration_last.json` | 收益-评分标定结果 | position sizing / calibration | `position_sizing_mode_policy`、weekly_governance | 高 | 影响仓位政策，但不是订单本身 |
 | `runtime_data/position_sizing_posterior_last.json` | 仓位后验与解释 | position sizing | `position_sizing_mode_policy`、exit_policy、UI | 高 | 正式仓位决策的重要输入 |
 | `runtime_data/market_env_daily_facts_last.json` | 市场环境派生事实 | market_env 服务 | trading plan、regime_similarity、RL eval | 高 | 市场状态共同输入 |
+| `runtime_data/sector_resonance_daily_last.json` | 板块共振日级事实 | sector resonance 服务 | research-only、shadow、只读诊断 | 中高 | facts-only，不是正式交易输入 |
 | `runtime_data/trader_rl_incumbent_registry.json` | RL 当前入选产物登记 | RL training / eval | serving、training、governance | 中高 | 版本与产物追踪锚点 |
 | `runtime_data/tmp/rl_training_batch_last.json` | 训练批次元数据 | RL 训练准备 | training worker、diagnostics | 中 | 临时/研究性质更强 |
 | `runtime_data/tmp/active_training_tasks.json` | 活跃训练任务快照 | scheduler | UI、运维、任务协调 | 中高 | 运行态快照，不是正式事实层 |
+| `context_hub_asset_index / trad_data_asset_index` | Mongo 可重建查询索引 | context_hub / trad_data asset index 服务 | UI、诊断查询 | 中 | 文件仍是 SSOT，Mongo 只加速查询和缺口诊断 |
 
 结论：
 
@@ -443,9 +967,9 @@
 - 真正的主结论以上一节“模块间字段级输入输出主表”为准。
 - 真要改字段语义、删除字段或迁移字段，必须沿生产者、修改者、消费者逐项追踪。
 
-## 7. 待审计清单与边界
+## 7. 非本轮范围的专项审计清单与边界
 
-- `news / policy` 子系统：存在，但还没像主交易链一样完成一张“所有输入/输出/消费者”的统一总表。
+- `news / policy` 子系统：存在，但目前仍是侧边数据；若未来要接正式交易链，需要单独完成“所有输入/输出/消费者”的专项表。
 - `runtime_data/tmp/*`：大多是临时、影子、研究或过渡产物，不能默认当正式事实层；字段是否能被正式模块读取，要逐项确认消费者。
 - `research / shadow / candidate / replay`：常见于 `runtime_data/tmp`、`candidate_shadow`、`replay sandboxes`、`review`，默认只能当只读证据或实验材料。
 - `trad_data/environment_partitions/*`：看起来更像历史分层或实验分区，是否仍在主链中，要逐项看调用方。
@@ -462,13 +986,74 @@
 - `README.md`：正式入口索引和 runtime SSOT 索引。
 - `docs/architecture/PROJECT_CONTRACTS.md`：正式项目契约，定义关键路径的边界和消费者约束。
 
-## 9. 建议的下一步
+## 9. 完整性与准确性结论
 
-- 如果要继续把这份梳理做成更稳的“总目录”，下一步建议补两张表：
-  1. **模块字段 IO 总表**：模块、输入字段、输出字段、字段来源、字段消费者、是否影响正式交易。
-  2. **高风险字段追踪表**：`target_position`、`delta_target_position`、`market_regime_position_cap_4_state`、`local_intended_target_position_before_position_sizing`、`local_urgency_before_rebalance_scheduler` 等字段的生产者、修改者、最终消费者。
-- 如果只想先查“一个字段到哪去了”，优先看：
-  - `trad_data/unified/raw/DATA_CATALOG.md`
-  - `docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`
-  - `README.md` 中的 SSOT 索引
-  - `docs/howto/add_new_data_type_checklist.md`
+- 按本轮重新定义的目标：**模块级数据 IO 依赖图**，本文完整性按当前代码和文档复核口径可视为 **100/100**。
+- 按字段语义准确性：已补齐 `sector_resonance_daily`、Mongo/Redis 查询索引边界、当前 selector registry/factor matrix、`stock_selection / LGBM` current 实际特征 scope、`RL training / serving` observation/reward/action/registry/serving 边界、正式 RL observation、PositionSizing/RebalanceScheduler 高风险字段语义、`MarketEnv / market_breadth / SectorEnv / sector_resonance` 正式/只读/研究边界，可视为 **100/100**。
+- 这个 100 分不代表逐函数 IO 审计、UI 页面字段审计、测试 fixture 审计或文件删除迁移审计已经完成；这些是另一个粒度的专项工作。
+- 后续如果要判断“哪些数据不合理、哪些模块依赖过重、哪些可以调整”，建议以 `1A. 模块间数据 IO 总图` 和 `1C. 核心模块依赖合理性评估` 为主入口，再按具体模块下钻代码。
+
+## 9A. 只读抽样核验：两条高风险链路
+
+核验时间：北京时间 **2026-05-21 16:52**。本节只读抽样，不改代码、不改配置、不改 runtime 数据。目的不是证明所有历史样本都正确，而是用最新可见样本验证本文 IO 边界是否能解释真实产物。
+
+### 9A.1 `accounting -> TradingPlan -> PositionSizing -> orders`
+
+抽样来源：
+
+- `runtime_data/accounting/account_snapshot_last.json`：`as_of_date=2026-05-20`，status=`ok`，cash=`100618.6563`，positions 为空对象。
+- `runtime_data/accounting/seat_ledger_last.json`：`as_of_date=2026-05-20`，status=`ok`。
+- `reports/trader_plans/2026-05-20/trading_plan_default.json`：3 条 signals，3 条 `trading_plan.orders`。
+
+核验结果：
+
+| 样本字段 | 实际结果 | 对本文 IO 边界的验证 |
+|---|---|---|
+| account snapshot | 现金 `100618.6563`，无持仓 | 支持“accounting 提供现金/持仓事实，TradingPlan 只读消费”的判断 |
+| plan input portfolio_context | 每个 trader seat 有 `deployable_cash / approved_buying_power / positions_summary`，均标注 `facts_only/read_only` | 支持“账户/席位事实进入 TradingPlan，但不是交易信号本身”的判断 |
+| signals | `000063.SZ / 601668.SH / 601766.SH`，`current_position=0.00`，`target_position=0.17`，`local_intended_target_position_before_position_sizing` 分别约 `0.14/0.18/0.15` | 支持“RL/学习意图、当前持仓、目标仓位三层分开”的判断 |
+| PositionSizing | `mode_effective=learning_intent_successor_v1`，status=`degraded`；per-symbol 含 `final_target_position / posterior_scale / posterior_shrink / market_regime_position_cap_4_state_used_for_behavior` | 支持“PositionSizing 是仓位裁剪层，posterior/sizing 字段不得回灌 RL”的判断 |
+| orders | 3 条 buy order，含 `symbol / action / quantity / price / value / owner_trader / seat_id / policy_scope` | 支持“orders 是 TradingPlan/OrderBuilder 输出，不是上游选股或 RL 的直接原始字段”的判断 |
+
+本链路结论：
+
+- 当前样本符合本文对 accounting、TradingPlan、PositionSizing、orders 的分层读法。
+- `position_sizing.status=degraded` 需要按诊断解释，不能简单读成链路失败；本样本仍生成了受约束的 `final_target_position` 和 orders。
+- 现金/席位预算通过 `portfolio_context` 进入计划；最终订单数量仍经过价格、一手约束、policy/sizing/scheduler 等下游规则，不应从单个上游字段直接反推。
+
+### 9A.2 `stock_selection -> TradingPlan -> offline_eval`
+
+抽样来源：
+
+- `runtime_data/stock_selection_history/2026-05-20_stock_selection_by_trader.json`：4 个 trader 均有 `selection_count=20`，feature set 为 `stock_selection_features_v11_1_energy_profile_trader_specific`。
+- `reports/trader_plans/2026-05-20/trading_plan_default.json`：plan metadata、signals、diagnostics。
+- `runtime_data/trading_plan_offline_eval_last.json`：`run_id=45540a7fa6bf`，`window_end=2026-05-14`，生成时间 `2026-05-17`。
+
+核验结果：
+
+| 样本字段 | 实际结果 | 对本文 IO 边界的验证 |
+|---|---|---|
+| latest stock_selection | same-day 文件中 `stable/trend/opportunistic/explorer` 均 `selected_symbols=20`，每个 trader 有 selector version、feature set、feature scope | 支持“stock_selection 输出按 trader 的 selected_symbols/scores/metadata”的判断 |
+| TradingPlan stock_selection metadata | `snapshot_as_of_date=2026-05-20`，但 `snapshot_path=null`；metadata 中 selector version 仍是 `2026-05-15 ... stable_selector_rerank_v4` | 说明不能仅凭同日期 latest stock_selection 文件推断 TradingPlan 实际消费版本，必须看 plan metadata |
+| TradingPlan active signals | 3 条最终 signals 的 `decision_source=trader_rl_incumbent_serving`；抽样对照下不在同日 latest stock_selection `selected_symbols` 中 | 支持“TradingPlan 是多源汇合层，最终信号可以来自 RL serving，不等于 stock_selection selected_symbols 原样透传”的判断 |
+| offline_eval | 最新汇总窗口 `2026-05-08..2026-05-14`，5 日 horizon 下 default/stable/trend/opportunistic/explorer 的 `plan_coverage_ratio=1.00`；`candidate.metrics.success=true` | 支持“offline_eval 消费历史 plans 和本地行情，不直接等同于最新日级计划或最新 selector 文件”的判断 |
+
+本链路结论：
+
+- 本文 IO 边界成立：stock_selection 是正式候选/评分输入层，TradingPlan 是多源汇合层，offline_eval 是历史计划评估层。
+- 已确认 `2026-05-20` 同日 stock_selection latest 与 TradingPlan metadata 的 selector version 不一致主要是生成顺序问题：TradingPlan 文件写于 **2026-05-20 19:15**，同日 `stock_selection_history` 文件更新于 **2026-05-21 15:53**，registry 更新于 **2026-05-21 16:45**。
+- 已确认 `plan_metadata.stock_selection.snapshot_path=null` 是可追溯 metadata 缺口，不是交易行为缺口：`plan_inputs.default.candidate_pool.stock_selection_snapshot_paths` 内已有正确路径，生成流程已能加载 snapshot；根因是 `_prepare_payload_snapshot_context()` 返回的 `snapshot_path` 未赋回 metadata 使用的局部变量。
+- 已做无业务行为修复：`trading_plan_generation_service_generate.py` 将解析出的 `snapshot_path` 回填给 `_load_stock_selection_plan_metadata()`；测试已补断言，保证后续 TradingPlan metadata 留痕不会再空。
+- 后续消费者仍不得用“同日期 latest selection 文件”倒推某个 TradingPlan 的真实输入；应优先读 `plan_metadata.stock_selection.snapshot_path / stock_selector_version_id` 和 signal `decision_source`。
+
+抽样核验后的总体判断：
+
+- 本文的模块级 IO 依赖图可以解释当前真实样本。
+- 真正需要继续推进的不是继续扩写字段清单，而是持续强化“计划实际输入版本”的可追溯、不可误读：消费者必须读 `plan_metadata.stock_selection` 和 signal `decision_source`，不能按日期猜 latest。
+
+## 10. 下一步建议
+
+- 推荐方案：本轮发现的 `snapshot_path=null` metadata 缺口已修复；下一步建议做一次新 TradingPlan 小样本生成或等待下一次日更计划，确认新产物的 `plan_metadata.stock_selection.snapshot_path` 已稳定落盘。
+- 备选方案：做 `accounting / paper / positions` 专项下钻，确认账户、持仓、现金、T+1 锁定、paper event 与 TradingPlan/OrderBuilder/offline_eval 的字段边界。
+- 数据族评估备选：按 `stock_daily -> stock_behavior -> market_env_daily_facts -> sector/moneyflow -> accounting -> offline_eval` 做使用面评估。这个方式更适合判断哪些数据值得继续维护、补齐或降级。
+- 不建议现在做文件删除或迁移；当前文档能支持依赖判断，但删除还需要逐文件消费者审计。

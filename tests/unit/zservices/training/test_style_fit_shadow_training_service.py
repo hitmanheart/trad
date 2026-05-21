@@ -15,6 +15,7 @@ import pandas as pd
 
 from zservices.training.style_fit_shadow_training_service import (
     _build_style_fit_feature_row,
+    _resolve_style_fit_training_context,
     train_style_fit_shadow_supervised,
 )
 
@@ -225,6 +226,171 @@ def test_train_style_fit_shadow_supervised_caps_explorer_daily_samples(tmp_path,
     assert "repair_overheat_excess_20d" in model_row["feature_cols"]
     assert "repair_falling_knife_excess_20d" in model_row["feature_cols"]
     assert "volatility_contraction_ratio_5d_20d" in model_row["feature_cols"]
+
+
+def test_resolve_style_fit_training_context_uses_mixed_registry_current() -> None:
+    context = _resolve_style_fit_training_context(
+        selector_manifest={
+            "trader_types": ["stable"],
+            "horizon_days_by_trader": {"stable": 20},
+        },
+        previous_registry_metadata={
+            "label_version_by_trader": {
+                "stable": "label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12",
+                "trend": "label_v7_trend_retention_v2_h10",
+                "opportunistic": "label_v7_industry_neutral_asymmetric_offense_v2_h5",
+                "explorer": "label_v7_industry_neutral_structural_repair_v1_h5",
+            },
+            "feature_scope_by_trader": {
+                "stable": "shared_scope_all_traders",
+                "trend": "shared_scope_all_traders",
+                "opportunistic": "opportunistic_v11_1_structure_plus_energy_v1",
+                "explorer": "explorer_v11_1_structure_plus_energy_v1",
+            },
+            "selector_model_matrix_by_trader": {
+                "stable": {"model_path": "stable.pkl"},
+                "trend": {"model_path": "trend.pkl"},
+                "opportunistic": {"model_path": "opportunistic.pkl"},
+                "explorer": {"model_path": "explorer.pkl"},
+            },
+            "targeted_adopt_trader_types": ["stable"],
+        },
+    )
+
+    assert context["context_source"] == "previous_registry_metadata_mixed_current"
+    assert context["is_mixed_formal_current"] is True
+    assert context["trader_types"] == ["stable", "trend", "opportunistic", "explorer"]
+    assert context["horizon_days_by_trader"] == {
+        "stable": 20,
+        "trend": 10,
+        "opportunistic": 5,
+        "explorer": 5,
+    }
+
+
+def test_train_style_fit_shadow_supervised_uses_mixed_registry_current_even_if_manifest_is_single_trader(tmp_path, monkeypatch) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    trader_types = ["stable", "trend", "opportunistic", "explorer"]
+    samples = []
+    for trader_type in trader_types:
+        for day in range(1, 15):
+            samples.append(
+                SimpleNamespace(
+                    as_of_date=f"2026-03-{day:02d}",
+                    trader_type=trader_type,
+                    symbol=f"{trader_type[:2]}{day:04d}.SZ",
+                )
+            )
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service._load_selection_samples",
+        lambda **kwargs: (
+            samples,
+            {
+                "selection_record_count": len(samples),
+                "unique_symbols": len(samples),
+                "by_trader_counts": {trader_type: 14 for trader_type in trader_types},
+            },
+        ),
+    )
+
+    captured_horizons: dict[str, int] = {}
+
+    def _fake_build(**kwargs):  # noqa: ANN003
+        trader_type = str(kwargs["trader_type"])
+        captured_horizons[trader_type] = int(kwargs["horizon_days"])
+        seq = float(int(str(kwargs["as_of_date"]).split("-")[-1]))
+        return (
+            {
+                "avg_amount_60d": 100.0 + seq,
+                "avg_volume_60d": 200.0 + seq,
+                "volatility_20d": 0.02 + seq * 0.001,
+                "return_20d": 0.01 + seq * 0.002,
+                "turnover_spike_freq_20d": 0.2,
+                "gap_up_freq_20d": 0.1,
+                "amplitude_mean_20d": 0.04,
+                "return_skew_20d": 0.0,
+                "trend_persistence_10d": 0.5,
+                "crash_tail_ratio_20d": 0.05,
+                "pullback_from_20d_high": -0.05,
+                "return_5d": 0.03,
+                "return_10d": 0.04,
+                "rebound_from_10d_low": 0.04,
+                "volume_recovery_ratio_5d": 0.1,
+                "repair_zone_score_20d": 0.7,
+                "repair_overheat_excess_20d": 0.0,
+                "repair_falling_knife_excess_20d": 0.0,
+                "volatility_contraction_ratio_5d_20d": 0.1,
+            },
+            0.03 if seq % 2 == 0 else -0.01,
+            {
+                "label_family": f"{trader_type}_demo",
+                "label_version": "demo_label",
+            },
+        )
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service._build_style_fit_features_and_label",
+        _fake_build,
+    )
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service.get_backtest_config",
+        lambda: _BacktestCfg(),
+    )
+
+    result = train_style_fit_shadow_supervised(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        selector_manifest={
+            "as_of_date": "2026-03-31",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "trader_types": ["stable"],
+            "horizon_days_by_trader": {"stable": 20},
+        },
+        selector_version_id="lgbm_ranker__2026-03-31__job_demo",
+        job_id="job_demo",
+        previous_registry_metadata={
+            "label_version_by_trader": {
+                "stable": "label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12",
+                "trend": "label_v7_trend_retention_v2_h10",
+                "opportunistic": "label_v7_industry_neutral_asymmetric_offense_v2_h5",
+                "explorer": "label_v7_industry_neutral_structural_repair_v1_h5",
+            },
+            "feature_scope_by_trader": {
+                "stable": "shared_scope_all_traders",
+                "trend": "shared_scope_all_traders",
+                "opportunistic": "opportunistic_v11_1_structure_plus_energy_v1",
+                "explorer": "explorer_v11_1_structure_plus_energy_v1",
+            },
+            "selector_model_matrix_by_trader": {
+                "stable": {"model_path": "stable.pkl"},
+                "trend": {"model_path": "trend.pkl"},
+                "opportunistic": {"model_path": "opportunistic.pkl"},
+                "explorer": {"model_path": "explorer.pkl"},
+            },
+            "targeted_adopt_trader_types": ["stable"],
+        },
+    )
+
+    assert result["success"] is True
+    assert result["maintenance"]["training_context_source"] == "previous_registry_metadata_mixed_current"
+    assert result["maintenance"]["training_trader_types"] == trader_types
+    assert captured_horizons == {
+        "stable": 20,
+        "trend": 10,
+        "opportunistic": 5,
+        "explorer": 5,
+    }
+    trained_traders = [item["trader_type"] for item in result["models"] if item.get("success")]
+    assert trained_traders == trader_types
+    artifact_path = runtime_dir / result["artifact_manifest_path"].replace("runtime_data/", "", 1)
+    artifact_payload = json.loads(artifact_path.read_text(encoding="utf-8"))
+    assert artifact_payload["training_context"]["context_source"] == "previous_registry_metadata_mixed_current"
+    assert artifact_payload["training_context"]["trader_types"] == trader_types
 
 
 def test_build_style_fit_feature_row_adds_explorer_repair_features() -> None:

@@ -1743,7 +1743,7 @@ class TradingPlanPage(ZBasePage):
                 with c3:
                     st.metric("持仓市值", _format_money_metric(raw_layer.get("position_value")))
                 raw_ratio = float(raw_layer.get("position_ratio") or 0.0)
-                st.progress(raw_ratio, text=f"原始目标仓位: {raw_ratio:.1%}")
+                st.progress(raw_ratio, text=f"学习/原始意图仓位: {raw_ratio:.1%}")
                 c4, c5, c6 = st.columns(3)
                 with c4:
                     st.metric("原始标的数", str(raw_layer.get("signal_count") or 0))
@@ -1802,8 +1802,8 @@ class TradingPlanPage(ZBasePage):
                             "symbol": str(row.get("symbol") or ""),
                             "owner_trader": str(row.get("owner_trader") or ""),
                             "source_traders": str(row.get("source_traders") or ""),
-                            "原始目标仓位": _format_ratio_metric(row.get("raw_target_position")),
-                            "正式目标仓位": _format_ratio_metric(row.get("formal_target_position")),
+                            "学习/原始意图仓位": _format_ratio_metric(row.get("raw_target_position")),
+                            "计划目标仓位": _format_ratio_metric(row.get("formal_target_position")),
                             "原始计划金额": _format_money_metric(row.get("implied_value")),
                             "正式压缩原因": str(row.get("override_reason") or ""),
                         }
@@ -1930,7 +1930,7 @@ class TradingPlanPage(ZBasePage):
 
         b1, b2, b3 = st.columns(3)
         with b1:
-            st.metric("整体目标仓位", str(budget.get("target_gross_exposure") or "N/A"))
+            st.metric("整体计划目标仓位", str(budget.get("target_gross_exposure") or "N/A"))
         with b2:
             st.metric("预算后总仓位", str(budget.get("total_exposure_after") or "N/A"))
         with b3:
@@ -2177,8 +2177,8 @@ class TradingPlanPage(ZBasePage):
                     if stock_name:
                         st.text(f"股票名称: {stock_name}")
                     st.text(f"当前仓位: {order.get('current_position', 0):.1%}")
-                    st.text(f"目标仓位: {order.get('target_position', 0):.1%}")
-                    st.text(f"仓位变化: {order.get('position_change', 0):.1%}")
+                    st.text(f"订单目标仓位: {order.get('target_position', 0):.1%}")
+                    st.text(f"订单仓位变化: {order.get('position_change', 0):.1%}")
 
                 with col2:
                     st.markdown("**风控信息**")

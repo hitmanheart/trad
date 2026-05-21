@@ -432,9 +432,9 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_p
     assert rows[0]["标的"] == "AAA.SZ"
     assert rows[0]["席位"] == "稳健席位"
     assert rows[0]["当前仓位"] == "2.00%"
-    assert rows[0]["意图目标仓位"] == "12.00%"
+    assert rows[0]["学习意图仓位"] == "12.00%"
     assert rows[0]["意图来源"] == "learning_intent_successor_v1"
-    assert rows[0]["目标缺口"] == "10.00%"
+    assert rows[0]["意图缺口"] == "10.00%"
     assert rows[0]["推进速度"] == "88.00%｜learning_intent_successor_v1"
     assert rows[0]["预算状态"] == "受阻｜席位可买资金已耗尽；可动用现金已耗尽"
     assert rows[0]["模型工件"] == "artifact-stable-001"
@@ -1115,7 +1115,7 @@ def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=orders)
     assert isinstance(out, dict)
     assert out.get("summary_line") == (
-        "减仓信号 1 条；已落减仓卖单 1 条；目标=000005.SZ→3.0%；原因=减仓信号已真正落成卖单；"
+        "减仓信号 1 条；已落减仓卖单 1 条；学习意图=000005.SZ→3.0%；原因=减仓信号已真正落成卖单；"
         "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311"
     )
     assert out.get("with_order_count") == 1
@@ -1125,11 +1125,11 @@ def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
         {
             "symbol": "000005.SZ",
             "trader": "稳健席位",
-            "plan_action": "减仓到目标仓位",
+            "plan_action": "减仓到计划目标",
             "reason": "持仓轻度走弱，先减仓保护利润",
             "execution": "已生成卖单",
             "scheduler": "按调度推进（static_urgency_v1_fallback）",
-            "目标仓位": "3.0%",
+            "学习意图仓位": "3.0%",
             "输入配方": "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311",
         }
     ]
@@ -1172,7 +1172,7 @@ def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == (
-        "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；目标=000006.SZ→3.0%；"
+        "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000006.SZ→3.0%；"
         "原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单；"
         "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码0 / 仓位5）｜齐日=20260311"
     )
@@ -1181,7 +1181,7 @@ def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
     assert rows[0]["reason"] == "团队层保留了席位减仓意图"
     assert rows[0]["execution"] == "今天未生成卖单"
     assert rows[0]["scheduler"] == "按调度推进（static_urgency_v1_fallback）"
-    assert rows[0]["目标仓位"] == "3.0%"
+    assert rows[0]["学习意图仓位"] == "3.0%"
     assert rows[0]["未落原因"] == "今天仍按日内分批推进，减仓只先推进一部分，A 股一手凑整下可能未落单"
     assert rows[0]["输入配方"] == "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码0 / 仓位5）｜齐日=20260311"
 
@@ -1528,9 +1528,9 @@ def test_build_reduce_readout_prefers_local_intended_target_position_over_legacy
 
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
-    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；目标=000007.SZ→3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
+    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000007.SZ→3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
-    assert rows[0]["目标仓位"] == "3.0%"
+    assert rows[0]["学习意图仓位"] == "3.0%"
     assert rows[0]["目标来源"] == "learning_intent_successor_v1"
 
 
@@ -1554,9 +1554,9 @@ def test_build_reduce_readout_does_not_fallback_to_legacy_learning_intent() -> N
 
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
-    assert "目标=000007.SZ" not in str(out.get("summary_line") or "")
+    assert "学习意图=000007.SZ" not in str(out.get("summary_line") or "")
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
-    assert "目标仓位" not in rows[0]
+    assert "学习意图仓位" not in rows[0]
     assert "目标来源" not in rows[0]
 
 
@@ -1573,7 +1573,7 @@ def test_build_signal_top_line_marks_held_add_not_new_buy() -> None:
             "reasoning": "held_add_minimal(trend_ok=True,low_vol=True)",
         }
     )
-    assert out == "000001.SZ：稳健席位｜已持仓后保守加仓｜目标=5.0%｜原因=已有持仓且趋势继续稳健，先保守加仓"
+    assert out == "000001.SZ：稳健席位｜已持仓后保守加仓｜学习意图仓位=5.0%｜原因=已有持仓且趋势继续稳健，先保守加仓"
 
 
 def test_build_signal_top_line_surfaces_learning_intent_successor_source() -> None:
@@ -1592,7 +1592,7 @@ def test_build_signal_top_line_surfaces_learning_intent_successor_source() -> No
         }
     )
     assert out == (
-        "000001.SZ：稳健席位｜已持仓后保守加仓｜目标=6.0%"
+        "000001.SZ：稳健席位｜已持仓后保守加仓｜学习意图仓位=6.0%"
         "｜来源=learning_intent_successor_v1｜原因=已有持仓且趋势继续稳健，先保守加仓"
     )
 
@@ -1619,7 +1619,7 @@ def test_build_signal_top_line_appends_structured_held_snapshot_brief() -> None:
         }
     )
     assert out == (
-        "000001.SZ：稳健席位｜已持仓后保守加仓｜目标=5.0%｜原因=已有持仓且趋势继续稳健，先保守加仓"
+        "000001.SZ：稳健席位｜已持仓后保守加仓｜学习意图仓位=5.0%｜原因=已有持仓且趋势继续稳健，先保守加仓"
         "｜结构化证据=当前仓位=2.0%→目标=5.0%；可批资金=2,000.00；可动用=8,000.00；趋势强度=3.0%"
     )
 
@@ -1636,7 +1636,7 @@ def test_build_signal_top_line_marks_plain_buy_as_new_position() -> None:
             "reasoning": "trend_up_low_vol(trend_strength=0.03,vol=0.01)",
         }
     )
-    assert out == "000002.SZ：趋势席位｜正常新买入｜目标=8.0%｜原因=趋势向上且波动较低，正常新买入"
+    assert out == "000002.SZ：趋势席位｜正常新买入｜计划目标仓位=8.0%｜原因=趋势向上且波动较低，正常新买入"
 
 
 def test_build_signal_observation_brief_humanizes_schema_feature_set_and_trade_date() -> None:
@@ -1702,7 +1702,7 @@ def test_build_signal_top_line_appends_observation_brief_when_training_evidence_
         }
     )
     assert out == (
-        "000003.SZ：趋势席位｜正常新买入｜目标=8.0%｜原因=趋势向上且波动较低，正常新买入"
+        "000003.SZ：趋势席位｜正常新买入｜计划目标仓位=8.0%｜原因=趋势向上且波动较低，正常新买入"
         "｜输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311"
     )
 
@@ -1840,17 +1840,17 @@ def test_build_reduce_readout_supports_explorer_owner_and_missing_execution_read
 
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
-    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；目标=000010.SZ→2.0%；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
+    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000010.SZ→2.0%；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
     assert rows == [
         {
             "symbol": "000010.SZ",
             "trader": "探索席位",
-            "plan_action": "减仓到目标仓位",
+            "plan_action": "减仓到计划目标",
             "reason": "持仓轻度走弱，先减仓保护利润",
             "execution": "今天未生成卖单",
             "scheduler": "按调度推进（static_urgency_v1_fallback）",
-            "目标仓位": "2.0%",
+            "学习意图仓位": "2.0%",
             "未落原因": "今天仍按日内分批推进，减仓只先推进一部分，A 股一手凑整下可能未落单",
         }
     ]

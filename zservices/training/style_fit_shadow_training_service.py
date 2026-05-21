@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import pickle
+import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -41,6 +42,12 @@ from zservices.training.lgbm_training_runtime import (
 DEFAULT_WINDOW_DAYS = 365
 DEFAULT_MIN_TRAIN_ROWS_PER_TRADER = 12
 READONLY_STYLE_FIT_EXCEPTIONS = (TypeError, ValueError, OverflowError, AttributeError)
+_DEFAULT_HORIZON_DAYS_BY_TRADER = {
+    "stable": 12,
+    "trend": 10,
+    "opportunistic": 5,
+    "explorer": 5,
+}
 _BASE_STYLE_FIT_FEATURE_COLS = ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d"]
 _STYLE_FIT_EXTRA_FEATURE_COLS_BY_TRADER = {
     "opportunistic": [
@@ -76,6 +83,7 @@ _STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER = {
     "opportunistic": "uniform_v1",
     "explorer": "explorer_repair_focus_v1",
 }
+_HORIZON_DAYS_PATTERN = re.compile(r"_h(\d+)(?:$|_)")
 
 
 def _runtime_relative(path: Path, *, runtime_dir: Path) -> str:
@@ -88,6 +96,121 @@ def _runtime_relative(path: Path, *, runtime_dir: Path) -> str:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _normalize_trader_types(items: Any) -> list[str]:
+    allowed = {str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in list(items or []):
+        trader_type = str(item or "").strip().lower()
+        if not trader_type or trader_type not in allowed or trader_type in seen:
+            continue
+        seen.add(trader_type)
+        out.append(trader_type)
+    return out
+
+
+def _infer_horizon_days_from_label_version(*, label_version: Any, trader_type: str) -> int:
+    text = str(label_version or "").strip()
+    match = _HORIZON_DAYS_PATTERN.search(text)
+    if match:
+        try:
+            parsed = int(match.group(1))
+            if parsed > 0:
+                return parsed
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return int(_DEFAULT_HORIZON_DAYS_BY_TRADER.get(str(trader_type or "").strip().lower(), 5))
+
+
+def _resolve_style_fit_training_context(
+    *,
+    selector_manifest: dict[str, Any],
+    previous_registry_metadata: dict[str, Any] | None,
+) -> dict[str, Any]:
+    manifest = dict(selector_manifest or {})
+    previous_meta = dict(previous_registry_metadata or {})
+    manifest_traders = _normalize_trader_types(
+        manifest.get("trader_types") or STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+    )
+    if not manifest_traders:
+        manifest_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+
+    registry_trader_candidates: list[str] = []
+    for key in (
+        "label_version_by_trader",
+        "feature_scope_by_trader",
+        "feature_scope_signature_by_trader",
+        "selector_model_matrix_by_trader",
+        "per_trader_overrides",
+    ):
+        node = previous_meta.get(key)
+        if isinstance(node, dict):
+            registry_trader_candidates.extend(list(node.keys()))
+    registry_traders = _normalize_trader_types(registry_trader_candidates)
+
+    selector_model_matrix = previous_meta.get("selector_model_matrix_by_trader")
+    per_trader_overrides = previous_meta.get("per_trader_overrides")
+    targeted_adopt_traders = _normalize_trader_types(previous_meta.get("targeted_adopt_trader_types") or [])
+    is_mixed_formal_current = (
+        set(registry_traders) == set(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+        and (
+            isinstance(selector_model_matrix, dict)
+            or isinstance(per_trader_overrides, dict)
+            or bool(targeted_adopt_traders)
+        )
+    )
+
+    selected_traders = list(registry_traders) if is_mixed_formal_current else list(manifest_traders)
+    if not selected_traders:
+        selected_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+
+    manifest_horizons = (
+        manifest.get("horizon_days_by_trader")
+        if isinstance(manifest.get("horizon_days_by_trader"), dict)
+        else {}
+    )
+    registry_label_versions = (
+        previous_meta.get("label_version_by_trader")
+        if isinstance(previous_meta.get("label_version_by_trader"), dict)
+        else {}
+    )
+    resolved_horizons: dict[str, int] = {}
+    for trader_type in selected_traders:
+        raw_horizon = manifest_horizons.get(trader_type)
+        try:
+            resolved = int(raw_horizon)
+        except (TypeError, ValueError, OverflowError):
+            resolved = _infer_horizon_days_from_label_version(
+                label_version=registry_label_versions.get(trader_type),
+                trader_type=trader_type,
+            )
+        if resolved <= 0:
+            resolved = _infer_horizon_days_from_label_version(
+                label_version=registry_label_versions.get(trader_type),
+                trader_type=trader_type,
+            )
+        resolved_horizons[trader_type] = int(resolved)
+
+    return {
+        "trader_types": list(selected_traders),
+        "horizon_days_by_trader": dict(resolved_horizons),
+        "label_version_by_trader": {
+            trader_type: str(registry_label_versions.get(trader_type) or "")
+            for trader_type in selected_traders
+        },
+        "feature_scope_by_trader": {
+            trader_type: str(dict(previous_meta.get("feature_scope_by_trader") or {}).get(trader_type) or "")
+            for trader_type in selected_traders
+        },
+        "context_source": (
+            "previous_registry_metadata_mixed_current"
+            if is_mixed_formal_current
+            else "selector_manifest"
+        ),
+        "is_mixed_formal_current": bool(is_mixed_formal_current),
+    }
 
 
 def _build_score_calibration(raw_scores: Any) -> dict[str, Any]:
@@ -481,16 +604,12 @@ def train_style_fit_shadow_supervised(
         }
 
     samples, sample_stats = _load_selection_samples(runtime_dir=runtime_dir, window_days=int(window_days))
-    selected_traders = [
-        str(item).strip().lower()
-        for item in list(selector_manifest.get("trader_types") or STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
-        if str(item).strip()
-    ]
-    horizon_days_by_trader = (
-        selector_manifest.get("horizon_days_by_trader")
-        if isinstance(selector_manifest.get("horizon_days_by_trader"), dict)
-        else {}
+    training_context = _resolve_style_fit_training_context(
+        selector_manifest=dict(selector_manifest or {}),
+        previous_registry_metadata=previous_registry_metadata,
     )
+    selected_traders = list(training_context.get("trader_types") or [])
+    horizon_days_by_trader = dict(training_context.get("horizon_days_by_trader") or {})
 
     per_trader_rows: dict[str, list[Any]] = {trader: [] for trader in selected_traders}
     for sample in samples:
@@ -517,7 +636,11 @@ def train_style_fit_shadow_supervised(
             trader_type=trader_type,
             samples=trader_samples_raw,
         )
-        horizon_days = int(horizon_days_by_trader.get(trader_type) or 5)
+        horizon_days = int(
+            horizon_days_by_trader.get(trader_type)
+            or _DEFAULT_HORIZON_DAYS_BY_TRADER.get(trader_type)
+            or 5
+        )
         feature_cols = list(_BASE_STYLE_FIT_FEATURE_COLS) + list(_STYLE_FIT_EXTRA_FEATURE_COLS_BY_TRADER.get(trader_type, []))
         rows: list[dict[str, Any]] = []
         labels: list[float] = []
@@ -722,6 +845,7 @@ def train_style_fit_shadow_supervised(
             for item in trained_models
             if isinstance(item, dict) and item.get("trader_type")
         },
+        "training_context": dict(training_context),
         "feature_cols_by_trader": {
             str(item.get("trader_type") or ""): list(item.get("feature_cols") or [])
             for item in trained_models
@@ -769,6 +893,8 @@ def train_style_fit_shadow_supervised(
             "style_fit_shadow_label_version": str(shadow_metadata["style_fit_shadow_label_version"]),
             "style_fit_shadow_artifact_path": str(artifact_rel),
             "style_fit_shadow_trained_at": str(trained_at),
+            "training_context_source": str(training_context.get("context_source") or ""),
+            "training_trader_types": list(selected_traders),
             "window_days": int(window_days),
             "selection_record_count": int(sample_stats.get("selection_record_count") or 0),
             "successful_traders": list(successful_traders),

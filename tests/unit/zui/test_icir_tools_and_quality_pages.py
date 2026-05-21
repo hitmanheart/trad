@@ -696,7 +696,7 @@ def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sam
     assert compare_rows[0]["角色"] == "团队融合(default)"
     assert compare_rows[0]["近20交易日最终收益（含成本）"] == "2.49%"
     assert compare_rows[0]["平均仓位"] == "64.00%"
-    assert compare_rows[0]["意图目标仓位"] == "12.00%"
+    assert compare_rows[0]["学习意图仓位"] == "12.00%"
     assert compare_rows[0]["意图来源"] == "learning_intent_successor_v1"
     assert compare_rows[1]["角色"] == "稳健席位(stable)"
     assert compare_rows[1]["近20交易日最终收益（含成本）"] == "3.02%"

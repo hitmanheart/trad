@@ -1428,6 +1428,13 @@ def test_stable_plan_surfaces_seat_state_action_summary_when_budget_blocks_new_b
     )
 
     payload = json.loads((out_dir / "trading_plan_stable.json").read_text(encoding="utf-8"))
+    stock_selection_meta = (
+        (payload.get("plan_metadata") or {}).get("stock_selection")
+        if isinstance(payload.get("plan_metadata"), dict)
+        else {}
+    )
+    assert str(stock_selection_meta.get("snapshot_path") or "") == str(snapshot_path)
+
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
 
