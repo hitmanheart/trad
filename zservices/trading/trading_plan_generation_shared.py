@@ -6,6 +6,11 @@
 
 from __future__ import annotations
 
+import json
+import os
+from datetime import datetime, timedelta
+from enum import Enum
+from pathlib import Path
 from typing import Any
 
 from config import unified_config_v2 as unified_config
@@ -52,4 +57,198 @@ def _build_cost_model_snapshot(cfg: Any) -> dict[str, Any]:
     }
 
 
-__all__ = ["_build_cost_model_snapshot", "_resolve_cost_model"]
+def _ensure_dir(path: str) -> None:
+    os.makedirs(path, exist_ok=True)
+
+
+def _date_minus_days(date_str: str, *, days: int) -> str:
+    try:
+        dt = datetime.strptime(str(date_str), "%Y-%m-%d")
+        return (dt - timedelta(days=int(days))).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError):
+        return str(date_str)
+
+
+def _plan_path_for(output_dir: str, trader_type: str | None) -> str:
+    name = f"trading_plan_{trader_type}.json" if trader_type else "trading_plan_default.json"
+    return os.path.join(output_dir, name)
+
+
+def _baseline_plan_path_for(output_dir: str, trader_type: str | None) -> str:
+    label = trader_type if trader_type else "default"
+    return os.path.join(output_dir, f"trading_plan_baseline_{label}.json")
+
+
+def _governed_plan_path_for(output_dir: str, trader_type: str | None) -> str:
+    label = trader_type if trader_type else "default"
+    return os.path.join(output_dir, f"trading_plan_governed_{label}.json")
+
+
+def _held_add_experiment_plan_path_for(output_dir: str, trader_type: str | None) -> str:
+    """Trader held_add experiment artifact path: minimal compare plan (facts-only)."""
+    label = trader_type if trader_type else "default"
+    return os.path.join(output_dir, f"trading_plan_held_add_experiment_{label}.json")
+
+
+def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
+    try:
+        p = Path(str(path))
+        if not p.exists():
+            return None
+        raw = p.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _dedup_keep_order(symbols: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for s in symbols:
+        ss = str(s)
+        if ss and ss not in seen:
+            seen.add(ss)
+            out.append(ss)
+    return out
+
+
+def _to_jsonable(obj: Any) -> Any:
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
+
+    if isinstance(obj, Enum):
+        return _to_jsonable(obj.value)
+
+    item = getattr(obj, "item", None)
+    if callable(item):
+        try:
+            return _to_jsonable(item())
+        except Exception:
+            pass
+
+    if isinstance(obj, dict):
+        return {str(k): _to_jsonable(v) for k, v in obj.items()}
+
+    if isinstance(obj, (list, tuple, set)):
+        return [_to_jsonable(v) for v in obj]
+
+    return str(obj)
+
+
+def _try_load_json(path: str) -> dict[str, Any] | None:
+    try:
+        if not path:
+            return None
+        if not os.path.exists(path):
+            return None
+        with open(path, encoding="utf-8") as f:
+            obj = json.load(f)
+        return obj if isinstance(obj, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
+    """Summarize signals for evidence/trade gate (facts-only)."""
+    sigs = signals or {}
+    count = 0
+    gross = 0.0
+    neg_count = 0
+    max_pos = 0.0
+    for _sym, sig in sigs.items():
+        try:
+            tp = float((sig or {}).get("target_position") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            tp = 0.0
+        if tp < 0.0:
+            neg_count += 1
+            continue
+        if tp <= 0.0:
+            continue
+        count += 1
+        gross += float(tp)
+        if tp > max_pos:
+            max_pos = float(tp)
+    return {
+        "signal_count": int(count),
+        "gross_target_exposure": float(gross),
+        "max_target_position": float(max_pos),
+        "negative_target_position_count": int(neg_count),
+    }
+
+
+def _build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
+    p = plan or {}
+    orders = p.get("orders") or []
+    try:
+        order_count = int(len(orders)) if isinstance(orders, list) else 0
+    except TypeError:
+        order_count = 0
+    status = str(p.get("status") or "")
+    return {
+        "status": status,
+        "order_count": order_count,
+    }
+
+
+def _extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
+    candidate_pool = payload.get("candidate_pool") or {}
+    if not isinstance(candidate_pool, dict):
+        return ""
+    sp = candidate_pool.get("stock_selection_snapshot_paths") or {}
+    if not isinstance(sp, dict):
+        return ""
+    return str(sp.get("runtime_history") or sp.get("runtime_latest") or "")
+
+
+def _extract_excluded_symbols_from_plan_inputs_payload(payload: dict[str, Any]) -> set[str]:
+    """Extract symbol exclusions from plan_inputs.candidate_pool (facts-only)."""
+    cp = payload.get("candidate_pool") or {}
+    if not isinstance(cp, dict):
+        return set()
+    raw = cp.get("excluded_symbols") or []
+    if not isinstance(raw, list) or not raw:
+        return set()
+    out: set[str] = set()
+    for s in raw:
+        sym = str(s or "").strip()
+        if sym:
+            out.add(sym)
+    return out
+
+
+def _attach_snapshot_universe_exclusions_to_plan_diagnostics(
+    *,
+    plan_diagnostics: dict[str, Any],
+    snapshot_universe_exclusions: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Attach snapshot-level universe_exclusions into plan diagnostics (facts-only)."""
+    if not isinstance(plan_diagnostics, dict) or not plan_diagnostics:
+        plan_diagnostics = dict(plan_diagnostics or {})
+    if isinstance(snapshot_universe_exclusions, dict) and snapshot_universe_exclusions:
+        plan_diagnostics.setdefault("universe_exclusions", dict(snapshot_universe_exclusions))
+    return plan_diagnostics
+
+
+__all__ = [
+    "_attach_snapshot_universe_exclusions_to_plan_diagnostics",
+    "_baseline_plan_path_for",
+    "_build_cost_model_snapshot",
+    "_build_plan_summary",
+    "_build_signals_summary",
+    "_date_minus_days",
+    "_dedup_keep_order",
+    "_ensure_dir",
+    "_extract_excluded_symbols_from_plan_inputs_payload",
+    "_extract_stock_selection_snapshot_path",
+    "_governed_plan_path_for",
+    "_held_add_experiment_plan_path_for",
+    "_plan_path_for",
+    "_resolve_cost_model",
+    "_to_jsonable",
+    "_try_load_json",
+    "_try_read_json_dict",
+]

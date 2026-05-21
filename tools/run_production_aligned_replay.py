@@ -80,6 +80,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--request-source", default="cli", help="请求来源标签（如 cli/ui）")
     parser.add_argument("--runtime-channel", default="official", help="运行通道；研究任务应使用独立通道")
     parser.add_argument(
+        "--trading-policy-override-path",
+        default="",
+        help="研究态 TradingPolicy override JSON；仅允许配合非 official runtime_channel 使用",
+    )
+    parser.add_argument(
         "--alignment-mode",
         default="formal-current",
         choices=["formal-current", "historical-baseline", "research-compare"],
@@ -121,6 +126,7 @@ def main() -> int:
         use_resume=not bool(args.no_resume),
         request_source=str(args.request_source),
         runtime_channel=str(args.runtime_channel),
+        trading_policy_override_path=str(args.trading_policy_override_path or ""),
         alignment_mode=str(args.alignment_mode),
         readonly_candidate_shadow_field=str(args.readonly_candidate_shadow_field),
         trace_id=str(args.trace_id),

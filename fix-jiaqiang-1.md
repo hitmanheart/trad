@@ -516,6 +516,85 @@
     - 账户快照覆盖不足导致的长窗缺口；
     - 或构造真正的 policy-only compare，避免 selector / RL current 混入 attribution。
 
+### 12A.8B 下一轮最小补证据执行卡
+
+- 本卡目标：
+  - 不再继续调 `idle_cash_deployment` 参数；
+  - 先回答一个更窄的问题：
+    - 当前收益改善里，究竟有多少能归因到 `idle_cash_deployment` 本身，而不是 selector / RL current 一起变化。
+- 本卡允许的两条路径，只能二选一，且优先级固定：
+  1. **优先路径：policy-only compare**
+     - 固定 selector current、RL current、account snapshot 输入与 replay 窗口；
+     - 只切 `idle_cash_deployment` 本轮参数前后差异；
+     - 目标是拿到真正单变量 attribution。
+  2. **备选路径：补长窗覆盖**
+     - 若当前 replay 链无法稳定构造 policy-only compare，再先补账户快照覆盖；
+     - 优先把 `60d` 的 `plan_coverage_ratio` 从当前 `17/60` 提高到可用水平；
+     - 目标是让长窗证据至少不再明显失真。
+- 本卡禁止事项：
+  - 不得顺手继续调：
+    - `exposure_entry_score_curve_by_risk`
+    - `target_cash_ratio / max_daily_turnover_buy`
+    - `reserve_release_*`
+    - `min_cash_buffer_ratio`
+    - `max_gross_exposure_by_risk`
+  - 不得同轮切换 selector current、RL current、Team Gate、position sizing 或 held_action 正式规则；
+  - 不得把 replay 研究结果直接包装成“第一张卡已正式通过”。
+- policy-only compare 的最低要求：
+  - 同一批窗口；
+  - 同一套 selector / RL incumbent；
+  - 同一 account snapshot_root；
+  - 只允许 `idle_cash_deployment` 参数差异；
+  - 输出必须明确区分：
+    - `5d / 20d / 60d total_return`
+    - `max_drawdown`
+    - `avg_cash_ratio`
+    - `avg_invested_ratio`
+    - `turnover`
+    - `plan_coverage_ratio`
+- 当前仓库已补的最小执行入口：
+  - 研究态 override 文件：
+    - `runtime_data/tmp/trading_policy_overrides/idle_cash_baseline_pre_12a_20260521.json`
+    - `runtime_data/tmp/trading_policy_overrides/idle_cash_current_20260521.json`
+  - `production_aligned_replay` 已支持：
+    - `--trading-policy-override-path`
+    - 且只允许配合非 `official` 的 `runtime_channel`
+- 当前推荐命令（沿用 `2026-05-21` 那轮 replay 的同一时间窗）：
+  1. baseline：
+     - `docker compose exec -T app sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-02-06 --end-date 2026-05-14 --trader-types default,stable,trend,opportunistic,explorer --horizons 5,20,60 --replay-mode rebuild_all_with_current_incumbents --window-sampling latest_only --runtime-channel research_policy_idle_cash_baseline_20260521 --trading-policy-override-path runtime_data/tmp/trading_policy_overrides/idle_cash_baseline_pre_12a_20260521.json"`  
+  2. current：
+     - `docker compose exec -T app sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-02-06 --end-date 2026-05-14 --trader-types default,stable,trend,opportunistic,explorer --horizons 5,20,60 --replay-mode rebuild_all_with_current_incumbents --window-sampling latest_only --runtime-channel research_policy_idle_cash_current_20260521 --trading-policy-override-path runtime_data/tmp/trading_policy_overrides/idle_cash_current_20260521.json"`  
+  3. 对照读取：
+     - `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_20260521.json`
+     - `runtime_data/production_aligned_replay_last__research_policy_idle_cash_current_20260521.json`
+- 当前推荐读法：
+  - 先比 `results.offline_eval_replay.items[0].summary` 对应的 `window_end=2026-05-14` 报告；
+  - 再看两个 replay 文件里的：
+    - `results.plan_coverage_after`
+    - `results.trading_policy_override`
+    - 下游 `offline_eval` history / last 中 `5d / 20d / 60d`
+  - 若两次 replay 的 `current_incumbents_snapshot` 或 `request.start_date/end_date` 不一致，则本轮 compare 直接作废。
+- 补长窗覆盖的最低要求：
+  - 先说明缺的是哪些日期、缺口来自哪类 account snapshot / generated plan / replay 输入；
+  - 先补最小必需覆盖，不做无边界重算；
+  - 若补完后仍不足以支持 `60d` 结论，必须明确写成“长窗仍不足以下定论”。
+- 本卡通过条件：
+  - 至少拿到以下两类证据之一：
+    1. policy-only compare 已能支持或反对 `idle_cash_deployment`；
+    2. 长窗覆盖已补到足够支撑 `60d` 判断，且结论方向清楚。
+  - 并且能回答：
+    - 是否值得保留当前参数；
+    - 是否应回退；
+    - 是否仍需继续补证据。
+- 本卡失败条件：
+  - 继续得到“方向看起来不错，但 attribution 仍不清楚”；
+  - 或长窗覆盖仍明显不足，却没有新的补证据方案；
+  - 或为了补证据开始混改第二张卡及其它 lane。
+- 本卡完成后的唯一允许动作：
+  - 先回写本文 `12A` 的结论；
+  - 再回写 `fix-celue-1 0.6.1`；
+  - 只有在 `12A` 被明确写成“完成”后，才允许打开第二张卡。
+
 ### 12A.9 回退方式
 
 - 若本轮失败，只允许回退：

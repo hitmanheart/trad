@@ -321,6 +321,115 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert eval_calls[0]["plan_root"] == effective_plan_root
 
 
+def test_production_aligned_replay_rebuild_all_with_current_incumbents_passes_research_trading_policy_override(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    generated_root = tmp_path / "generated"
+    runtime_dir = tmp_path / "runtime_data"
+    override_path = tmp_path / "policy_override.json"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    trading_days = ["2026-01-05"]
+    for day in trading_days:
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    _write_valid_account_snapshots(runtime_dir, trading_days)
+    override_payload = {
+        "schema_version": 1,
+        "policy_version": "research_idle_cash_compare_v1",
+        "idle_cash_deployment": {
+            "enabled": True,
+            "min_cash_ratio_above_target": 0.1,
+            "deployment_fraction": 0.7,
+            "max_daily_turnover_buy_cap": 0.6,
+        },
+    }
+    override_path.write_text(json.dumps(override_payload, ensure_ascii=False), encoding="utf-8")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=list(trading_days), error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        svc,
+        "_build_current_incumbents_snapshot",
+        lambda trader_types: {
+            "stock_selector": {"status": "ok", "model_paths": {"stable": "ok"}},
+            "rl_incumbents": {"status": "ok", "by_trader": {}},
+        },
+    )
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+    monkeypatch.setattr(
+        svc,
+        "_try_build_trading_plan_generation_config_from_ssot",
+        lambda: svc.TradingPlanGenerationConfig(),
+    )
+    generate_calls: list[dict[str, Any]] = []
+
+    def _fake_generate_plan(**kwargs):
+        generate_calls.append(dict(kwargs))
+        out_dir = Path(str(kwargs["output_dir"]))
+        for trader_type in list(kwargs["trader_types"]):
+            _write_plan_file(out_dir.parent, out_dir.name, str(trader_type))
+
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_plan)
+    monkeypatch.setattr(
+        svc,
+        "generate_trading_plan_offline_evaluation_report",
+        lambda **kwargs: {"status": "ok", "summary": "ok", "artifacts": {}},
+    )
+    monkeypatch.setattr(svc, "RUNTIME_DIR", runtime_dir)
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        snapshot_root=str(snapshot_root),
+        generated_plan_root_base=str(generated_root),
+        runtime_channel="research_idle_cash_compare",
+        trading_policy_override_path=str(override_path),
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "ok"
+    assert report["results"]["trading_policy_override"]["status"] == "loaded"
+    assert report["results"]["trading_policy_override"]["policy_version"] == "research_idle_cash_compare_v1"
+    assert generate_calls
+    assert generate_calls[0]["policy_config_override"] == override_payload
+    assert str(generate_calls[0]["policy_config_override_source"]).endswith("policy_override.json")
+
+
+def test_production_aligned_replay_blocks_trading_policy_override_on_official_channel(tmp_path: Path) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    override_path = tmp_path / "policy_override.json"
+    override_path.write_text(json.dumps({"schema_version": 1, "policy_version": "demo"}, ensure_ascii=False), encoding="utf-8")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        trader_types=["default"],
+        replay_mode="rebuild_missing_artifacts",
+        runtime_channel="official",
+        trading_policy_override_path=str(override_path),
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "invalid_trading_policy_override_request"
+    assert "official_runtime_channel_cannot_use_trading_policy_override_path" in str(report.get("error") or "")
+
+
 def test_production_aligned_replay_rebuild_all_freezes_arbitration_weight_smoothing_for_off_lane(
     tmp_path: Path,
     monkeypatch,

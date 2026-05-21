@@ -97,6 +97,39 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         return {}
 
 
+def _load_research_trading_policy_override(
+    *,
+    override_path: str | None,
+    runtime_channel: str,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    path_text = str(override_path or "").strip()
+    channel = _normalize_runtime_channel(runtime_channel)
+    if not path_text:
+        return None, {
+            "status": "not_requested",
+            "runtime_channel": channel,
+            "facts_only": True,
+        }
+    if channel == DEFAULT_RUNTIME_CHANNEL:
+        raise ValueError("official_runtime_channel_cannot_use_trading_policy_override_path")
+    path = Path(path_text)
+    payload = _read_json_dict(path)
+    if not isinstance(payload, dict) or not payload:
+        raise ValueError(f"invalid_trading_policy_override_path:{path_text}")
+    digest = hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    return dict(payload), {
+        "status": "loaded",
+        "runtime_channel": channel,
+        "path": str(path).replace("\\", "/"),
+        "policy_version": str(payload.get("policy_version") or ""),
+        "schema_version": payload.get("schema_version"),
+        "content_digest": digest,
+        "facts_only": True,
+    }
+
+
 def _match_protected_generated_plan_root(path: str | Path) -> dict[str, str] | None:
     try:
         candidate = Path(str(path)).resolve()
@@ -426,6 +459,8 @@ def _build_request_fingerprint(
         "plan_root": str(request_payload.get("plan_root") or ""),
         "snapshot_root": str(request_payload.get("snapshot_root") or ""),
         "generated_plan_root_base": str(request_payload.get("generated_plan_root_base") or ""),
+        "trading_policy_override_path": str(request_payload.get("trading_policy_override_path") or ""),
+        "trading_policy_override_digest": str(request_payload.get("trading_policy_override_digest") or ""),
     }
     incumbents_digest = None
     if isinstance(current_incumbents_snapshot, dict) and current_incumbents_snapshot:
@@ -675,6 +710,8 @@ def _rebuild_all_plans_with_current_incumbents(
     runtime_state: dict[str, Any],
     readonly_candidate_shadow_field: str = "off",
     research_experiment_flags: dict[str, Any] | None = None,
+    trading_policy_override: dict[str, Any] | None = None,
+    trading_policy_override_source: str | None = None,
 ) -> dict[str, Any]:
     files_written = 0
     days_with_missing_snapshot = 0
@@ -759,6 +796,12 @@ def _rebuild_all_plans_with_current_incumbents(
                     readonly_candidate_shadow_field=readonly_candidate_shadow_field
                 ),
                 prefer_governed_output=False,
+                policy_config_override=(
+                    dict(trading_policy_override) if isinstance(trading_policy_override, dict) else None
+                ),
+                policy_config_override_source=(
+                    str(trading_policy_override_source or "") if trading_policy_override is not None else None
+                ),
             )
             generated_days += 1
             for trader_type in trader_types:
@@ -846,6 +889,7 @@ class ProductionAlignedReplayRequest:
     alignment_mode: str = "formal-current"
     readonly_candidate_shadow_field: str = "off"
     research_experiment_flags: dict[str, Any] | None = None
+    trading_policy_override_path: str | None = None
     trace_id: str = ""
     parent_trace_id: str = ""
 
@@ -868,6 +912,50 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
     out_hist_dir = runtime_paths["history_dir"]
     base_plan_root = Path(str(request.plan_root))
     snapshot_root = Path(str(request.snapshot_root))
+    try:
+        trading_policy_override, trading_policy_override_diag = _load_research_trading_policy_override(
+            override_path=request.trading_policy_override_path,
+            runtime_channel=runtime_channel,
+        )
+    except ValueError as exc:
+        return {
+            "run_id": f"production_aligned_replay_{uuid.uuid4().hex[:12]}",
+            "trace_id": str(request.trace_id or "").strip() or "",
+            "parent_trace_id": str(request.parent_trace_id or "").strip(),
+            "runtime_channel": runtime_channel,
+            "alignment_mode": alignment_mode,
+            "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
+            "generated_at": _utc_now_iso(),
+            "status": "error",
+            "reason": "invalid_trading_policy_override_request",
+            "error": str(exc),
+            "facts_only": True,
+            "request": {
+                **asdict(request),
+                "trader_types": list(trader_types),
+                "horizons": list(horizons),
+                "plan_root": str(base_plan_root).replace("\\", "/"),
+                "snapshot_root": str(snapshot_root).replace("\\", "/"),
+                "alignment_mode": alignment_mode,
+                "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
+            },
+            "artifacts": {
+                "runtime_status": str(runtime_status_path).replace("\\", "/"),
+                "lock_path": str(lock_path).replace("\\", "/"),
+                "last": str(out_last_path).replace("\\", "/"),
+                "history_dir": str(out_hist_dir).replace("\\", "/"),
+            },
+            "results": {
+                "trading_policy_override": {
+                    "status": "error",
+                    "runtime_channel": runtime_channel,
+                    "path": str(request.trading_policy_override_path or ""),
+                    "reason": str(exc),
+                    "facts_only": True,
+                }
+            },
+        }
+    trading_policy_override_digest = str(trading_policy_override_diag.get("content_digest") or "")
     current_incumbents_snapshot: dict[str, Any] | None = None
     run_id = f"production_aligned_replay_{uuid.uuid4().hex[:12]}"
     trace_id = str(request.trace_id or "").strip() or run_id
@@ -899,6 +987,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         },
         "results": {},
     }
+    out["results"]["trading_policy_override"] = dict(trading_policy_override_diag)
+    if isinstance(out.get("request"), dict):
+        out["request"]["trading_policy_override_digest"] = trading_policy_override_digest
 
     if replay_mode not in SUPPORTED_REPLAY_MODES:
         raise ValueError(f"unsupported_replay_mode:{replay_mode}")
@@ -950,6 +1041,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             **asdict(request),
             "trader_types": list(trader_types),
             "horizons": list(horizons),
+            "trading_policy_override_digest": trading_policy_override_digest,
         },
         current_incumbents_snapshot=current_incumbents_snapshot,
     )
@@ -1075,6 +1167,14 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                     research_experiment_flags=(
                         dict(request.research_experiment_flags)
                         if isinstance(request.research_experiment_flags, dict)
+                        else None
+                    ),
+                    trading_policy_override=(
+                        dict(trading_policy_override) if isinstance(trading_policy_override, dict) else None
+                    ),
+                    trading_policy_override_source=(
+                        str(trading_policy_override_diag.get("path") or "")
+                        if trading_policy_override is not None
                         else None
                     ),
                 )

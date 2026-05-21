@@ -122,12 +122,8 @@ from zservices.training.rl_training_runtime_env import (
     _try_predict_action_probs_for_slot,
 )
 from zservices.training.rl_training_runtime_eval import (
-    _build_empty_eval_result_payload_from_state,
-    _build_eval_action_diagnostics_context,
-    _build_eval_action_rate_summary,
-    _build_eval_diagnostics_initial_state,
-    _build_eval_fee_diagnostics_context,
-    _build_eval_result_payload_from_state,
+    _build_eval_diagnostics_contexts,
+    _build_eval_result_payload_from_context,
     _build_eval_symbol_maps,
     _estimate_executed_trade_fees_reward as _eval_estimate_executed_trade_fees_reward,
     _extract_eval_reset_symbol_and_update_touched,
@@ -135,7 +131,6 @@ from zservices.training.rl_training_runtime_eval import (
     _record_eval_episode_completion,
     _record_eval_runtime_timing_metadata,
     _record_eval_step_info_diagnostics,
-    _resolve_eval_action_max_id,
 )
 from zservices.training.rl_training_runtime_eval_diagnostics import (
     _apply_post_eval_reward_diagnostics_metadata as _eval_diagnostics_apply_post_eval_reward_diagnostics_metadata,
@@ -226,7 +221,6 @@ from zservices.training.rl_training_runtime_observation import (
     _SEAT_ENV_FAMILY_ID,
     _SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES,
     _SEAT_SUMMARY_FEATURE_NAMES,
-    _SEAT_TARGET_POSITION_BUCKETS,
     _assert_env_matches_action_space_identity,
     _assert_env_matches_observation_contract,
     _assert_observation_vector_matches_contract,
@@ -254,10 +248,10 @@ from zservices.training.rl_training_runtime_promotion import (
 )
 from zservices.training.rl_training_runtime_registry import (
     _acquire_runtime_process_lock_with_retry as _registry_acquire_runtime_process_lock_with_retry,
-    _build_bootstrap_incumbent_registry_lock_path as _registry_build_bootstrap_incumbent_registry_lock_path,
-    _build_bootstrap_incumbent_registry_path as _registry_build_bootstrap_incumbent_registry_path,
-    _build_incumbent_registry_lock_path as _registry_build_incumbent_registry_lock_path,
-    _build_incumbent_registry_path as _registry_build_incumbent_registry_path,
+    _build_bootstrap_incumbent_registry_lock_path,
+    _build_bootstrap_incumbent_registry_path,
+    _build_incumbent_registry_lock_path,
+    _build_incumbent_registry_path,
     _emit_registry_write_gate_audit as _registry_emit_registry_write_gate_audit,
     _load_bootstrap_incumbent_registry,
     _load_incumbent_registry,
@@ -266,7 +260,7 @@ from zservices.training.rl_training_runtime_registry import (
     _write_incumbent_registry,
 )
 from zservices.training.rl_training_runtime_schedule import (
-    build_training_repeat_plan as _schedule_build_training_repeat_plan,
+    build_training_repeat_plan as _build_training_repeat_plan,  # noqa: F401 - legacy test/import surface
     summarize_training_repeat_results as _summarize_training_repeat_results,  # noqa: F401
 )
 from zservices.training.rl_training_runtime_seat_env_support import (
@@ -479,23 +473,6 @@ def _utc_now_iso() -> str:
     return datetime.utcnow().isoformat() + "Z"
 
 
-def _build_training_repeat_plan(
-    *,
-    trader_type: str,
-    mode: str,
-    base_seed: int,
-    metadata: dict[str, Any] | None,
-    repeat_group_id: str,
-) -> list[dict[str, Any]]:
-    return _schedule_build_training_repeat_plan(
-        trader_type=trader_type,
-        mode=mode,
-        base_seed=int(base_seed),
-        metadata=metadata,
-        repeat_group_id=repeat_group_id,
-    )
-
-
 def _init_cyq_feature_provider(
     *,
     enabled_requested: bool,
@@ -525,22 +502,6 @@ def _init_stock_behavior_feature_provider(
         return False, None, f"stock_behavior_provider_init_failed:{exc}"
 
 
-def _build_incumbent_registry_path(runtime_dir: Path) -> Path:
-    return _registry_build_incumbent_registry_path(runtime_dir)
-
-
-def _build_bootstrap_incumbent_registry_path(runtime_dir: Path) -> Path:
-    return _registry_build_bootstrap_incumbent_registry_path(runtime_dir)
-
-
-def _build_incumbent_registry_lock_path(runtime_dir: Path) -> Path:
-    return _registry_build_incumbent_registry_lock_path(runtime_dir)
-
-
-def _build_bootstrap_incumbent_registry_lock_path(runtime_dir: Path) -> Path:
-    return _registry_build_bootstrap_incumbent_registry_lock_path(runtime_dir)
-
-
 def _acquire_runtime_process_lock_with_retry(
     *,
     path: Path,
@@ -555,26 +516,6 @@ def _acquire_runtime_process_lock_with_retry(
         process_lock_busy_exc=ProcessLockBusy,
         sleep_fn=time.sleep,
         monotonic_fn=time.monotonic,
-    )
-
-
-def _emit_registry_write_gate_audit(
-    *,
-    trader_type: str,
-    artifact_id: str,
-    promotion_decision: dict[str, Any] | None,
-    challenger_summary: dict[str, Any] | None,
-    registry_write_gate: dict[str, Any] | None,
-) -> None:
-    _registry_emit_registry_write_gate_audit(
-        trader_type=trader_type,
-        artifact_id=artifact_id,
-        promotion_decision=promotion_decision,
-        challenger_summary=challenger_summary,
-        registry_write_gate=registry_write_gate,
-        audit_logger_obj=audit_logger,
-        generate_trace_id_fn=generate_trace_id,
-        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
     )
 
 
@@ -728,7 +669,7 @@ def _finalize_failed_training_run(
     )
     try:
         _append_history(history_path=history_path, entry=hist_entry)
-    except Exception:
+    except (OSError, TypeError, ValueError):
         pass
     finished_at_utc, duration_sec = _finalization_resolve_training_finish_timing(
         manifest=manifest,
@@ -938,7 +879,7 @@ def _build_latest_seat_shadow_observation(
         )
         env._current_step = int(latest_start)
         obs = np.asarray(env._build_state(), dtype=np.float32)
-    except Exception:
+    except (TypeError, ValueError, AttributeError, KeyError, IndexError):
         return None, {}, []
     sample_env = env._get_or_create_symbol_env(str(target_symbol))
     return obs, dict(_extract_runtime_risk_meta_from_env(sample_env)), list(active_symbols)
@@ -3437,12 +3378,12 @@ def _detach_env(model: BaseAlgorithm) -> None:
     try:
         if hasattr(model, "env"):
             model.env = None  # type: ignore[attr-defined]
-    except Exception:
+    except (TypeError, AttributeError):
         pass
     try:
         if hasattr(model, "_vec_normalize_env"):
             model._vec_normalize_env = None  # type: ignore[attr-defined]
-    except Exception:
+    except (TypeError, AttributeError):
         pass
 
 
@@ -3867,7 +3808,7 @@ def run_scheduled_trader_rl_training_job(
     started_at = _utc_now_iso()
     try:
         git_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(Path.cwd())).decode("utf-8").strip()
-    except Exception:
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         git_commit = None
     run_total_started = time.perf_counter()
 
@@ -5114,47 +5055,37 @@ def run_scheduled_trader_rl_training_job(
                 env_family=str(env_family),
                 action_space_family=str(action_space_family),
             )
-            metrics_list: list[dict[str, Any]] = []
-            # Facts-only diagnostics: action distribution and a "hold collapse" hint.
-            # This does NOT change training semantics; it only helps answer "是不是全 HOLD 导致收益全 0".
-            (
-                action_counts,
-                bucket_action_state,
-                continuous_action_state,
-                trade_diag,
-            ) = _build_eval_diagnostics_initial_state(
+            eval_diagnostics_contexts = _build_eval_diagnostics_contexts(
                 seat_target_position_buckets=list(seat_target_position_buckets_eff),
-            )
-            episodes_with_non_hold = 0
-            symbols_touched: set[str] = set()
-            symbols_traded: set[str] = set()
-            episodes_with_executed_trade = 0
-            (
-                fee_diag,
-                _fee_model_rate_only,
-                _fee_model_with_min,
-                _order_cls,
-                _trade_cls,
-                _dt,
-            ) = _build_eval_fee_diagnostics_context(
                 reward_mode_effective=str(reward_mode_eff),
                 turnover_penalty_coef=float(turnover_penalty_coef_eff),
                 invalid_action_penalty=float(invalid_action_penalty_eff),
                 env_cost_proxy_notes=_metadata_build_env_cost_proxy_notes(
                     reward_mode=_normalize_reward_mode(reward_mode_eff)
                 ),
-                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-            )
-            action_diag_context, result_action_diag_context = _build_eval_action_diagnostics_context(
                 env_family=str(env_family),
                 action_space_family=str(action_space_family),
                 seat_env_family_id=_SEAT_ENV_FAMILY_ID,
                 bucket_action_space_family_id=_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
                 continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
-                seat_target_position_buckets=list(seat_target_position_buckets_eff),
+                continuous_action_edge_epsilon=float(_CONTINUOUS_ACTION_EDGE_EPSILON),
                 build_action_space_identity_fn=_build_action_space_identity,
                 diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
             )
+            metrics_list = eval_diagnostics_contexts["metrics_list"]
+            eval_action_max_id = int(eval_diagnostics_contexts["eval_action_max_id"])
+            action_counts = eval_diagnostics_contexts["action_counts"]
+            bucket_action_state = eval_diagnostics_contexts["bucket_action_state"]
+            continuous_action_state = eval_diagnostics_contexts["continuous_action_state"]
+            trade_diag = eval_diagnostics_contexts["trade_diag"]
+            fee_diag = eval_diagnostics_contexts["fee_diag"]
+            action_diag_context = eval_diagnostics_contexts["action_diag_context"]
+            result_action_diag_context = eval_diagnostics_contexts["result_action_diag_context"]
+            step_info_diagnostics_context = eval_diagnostics_contexts["step_info_diagnostics_context"]
+            episodes_with_non_hold = int(eval_diagnostics_contexts["episodes_with_non_hold"])
+            symbols_touched = eval_diagnostics_contexts["symbols_touched"]
+            symbols_traded = eval_diagnostics_contexts["symbols_traded"]
+            episodes_with_executed_trade = int(eval_diagnostics_contexts["episodes_with_executed_trade"])
 
             for i in range(int(eval_episodes)):
                 obs, _info = env_eval.reset(seed=seed0 + i)
@@ -5169,11 +5100,7 @@ def run_scheduled_trader_rl_training_job(
                     action, _ = model.predict(obs, deterministic=True)
                     action_ids = _normalize_action_ids(
                         action,
-                        max_action_id=_resolve_eval_action_max_id(
-                            env_family=str(env_family),
-                            seat_env_family_id=_SEAT_ENV_FAMILY_ID,
-                            seat_target_position_buckets=list(_SEAT_TARGET_POSITION_BUCKETS),
-                        ),
+                        max_action_id=int(eval_action_max_id),
                     )
                     obs, _reward, terminated, truncated, info = env_eval.step(action)
                     # Collect per-step trade execution facts (if env provides them).
@@ -5188,16 +5115,24 @@ def run_scheduled_trader_rl_training_job(
                             continuous_action_state=continuous_action_state,
                             trade_diag=trade_diag,
                             fee_diag=fee_diag,
-                            action_space_family=str(action_space_family),
-                            bucket_action_space_family_id=_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
-                            continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
-                            seat_target_position_buckets=list(seat_target_position_buckets_eff),
-                            continuous_action_edge_epsilon=float(_CONTINUOUS_ACTION_EDGE_EPSILON),
-                            fee_model_rate_only=_fee_model_rate_only,
-                            fee_model_with_min=_fee_model_with_min,
-                            order_cls=_order_cls,
-                            trade_cls=_trade_cls,
-                            dt_module=_dt,
+                            action_space_family=str(step_info_diagnostics_context["action_space_family"]),
+                            bucket_action_space_family_id=str(
+                                step_info_diagnostics_context["bucket_action_space_family_id"]
+                            ),
+                            continuous_action_space_family_id=str(
+                                step_info_diagnostics_context["continuous_action_space_family_id"]
+                            ),
+                            seat_target_position_buckets=list(
+                                step_info_diagnostics_context["seat_target_position_buckets"]
+                            ),
+                            continuous_action_edge_epsilon=float(
+                                step_info_diagnostics_context["continuous_action_edge_epsilon"]
+                            ),
+                            fee_model_rate_only=step_info_diagnostics_context["fee_model_rate_only"],
+                            fee_model_with_min=step_info_diagnostics_context["fee_model_with_min"],
+                            order_cls=step_info_diagnostics_context["order_cls"],
+                            trade_cls=step_info_diagnostics_context["trade_cls"],
+                            dt_module=step_info_diagnostics_context["dt_module"],
                         )
                         ep_non_hold, ep_executed_trade = _merge_eval_step_diagnostics_outcome(
                             episode_non_hold=bool(ep_non_hold),
@@ -5218,34 +5153,17 @@ def run_scheduled_trader_rl_training_job(
                         )
                         episodes_with_non_hold += int(non_hold_inc)
                         episodes_with_executed_trade += int(executed_trade_inc)
-            if not metrics_list:
-                action_rate_summary = _build_eval_action_rate_summary(action_counts)
-                return _build_empty_eval_result_payload_from_state(
-                    **action_diag_context,
-                    eval_episodes=int(eval_episodes),
-                    action_rate_summary=dict(action_rate_summary),
-                    bucket_action_state=dict(bucket_action_state),
-                    continuous_action_state=dict(continuous_action_state),
-                    action_counts=dict(action_counts),
-                    trade_diag=dict(trade_diag),
-                    symbols_touched=set(symbols_touched),
-                    symbols_traded=set(symbols_traded),
-                    episodes_with_executed_trade=int(episodes_with_executed_trade),
-                    episodes_with_non_hold=int(episodes_with_non_hold),
-                )
-
-            action_rate_summary = _build_eval_action_rate_summary(action_counts)
-            return _build_eval_result_payload_from_state(
-                **result_action_diag_context,
+            return _build_eval_result_payload_from_context(
+                action_diag_context=action_diag_context,
+                result_action_diag_context=result_action_diag_context,
                 env_eval=env_eval,
                 eval_episodes=int(eval_episodes),
                 metrics_list=list(metrics_list),
                 initial_balance=float(initial_balance or 0.0),
                 fee_diag=dict(fee_diag),
-                action_rate_summary=dict(action_rate_summary),
+                action_counts=dict(action_counts),
                 bucket_action_state=dict(bucket_action_state),
                 continuous_action_state=dict(continuous_action_state),
-                action_counts=dict(action_counts),
                 trade_diag=dict(trade_diag),
                 symbols_touched=set(symbols_touched),
                 symbols_traded=set(symbols_traded),
@@ -5630,7 +5548,12 @@ def run_scheduled_trader_rl_training_job(
             write_incumbent_registry_fn=_write_incumbent_registry,
             write_bootstrap_incumbent_registry_fn=_write_bootstrap_incumbent_registry,
             build_incumbent_registry_entry_payload_fn=_build_incumbent_registry_entry_payload,
-            emit_registry_write_gate_audit_fn=_emit_registry_write_gate_audit,
+            emit_registry_write_gate_audit_fn=lambda **kwargs: _registry_emit_registry_write_gate_audit(
+                **kwargs,
+                audit_logger_obj=audit_logger,
+                generate_trace_id_fn=generate_trace_id,
+                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            ),
             sync_rl_serving_model_snapshots_for_trader_fn=sync_rl_serving_model_snapshots_for_trader,
             build_serving_model_snapshots_metadata_fn=_build_serving_model_snapshots_metadata,
             apply_serving_model_snapshots_metadata_fn=_apply_serving_model_snapshots_metadata,
@@ -5698,7 +5621,7 @@ def run_scheduled_trader_rl_training_job(
             seen_env_ids.add(env_id)
             try:
                 env_obj.close()
-            except Exception:
+            except (AttributeError, RuntimeError, OSError, TypeError, ValueError):
                 pass
 
 

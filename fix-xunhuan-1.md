@@ -12,7 +12,7 @@
 - 当前影响：主要是工程结构债和 lint 债；不是当前订单、仓位、选股、RL 行为 bug。
 - 推荐处理：单独做小步重构，不与业务修复、文档梳理或 metadata 修复混在一起。
 - 2026-05-21 二次审核修正：第一轮不迁移 `TradingPlanGenerationConfig`，shared 模块也不放在 `trading_plan_generation_service_modules/` 内，避免破坏当前子模块边界。
-- 2026-05-21 实施状态：已完成最小切片，只拆出 cost model shared helper，并消除 `_build_plan_metadata()` 对主 facade 的运行期反向导入；其余业务编排 runtime import 暂不处理。
+- 2026-05-21 实施状态：已完成最小切片，并继续下沉纯 helper；已消除 `_build_plan_metadata()` 对主 facade 的运行期反向导入，其余业务编排 runtime import 暂不处理。
 
 ## 0. 本轮已实施范围
 
@@ -23,6 +23,10 @@
 3. 主 facade 继续导入并暴露 `_resolve_cost_model / _build_cost_model_snapshot`，保持外部调用兼容。
 4. `generate.py::_build_plan_metadata()` 改为直接使用 shared `_build_cost_model_snapshot`，不再函数内 import 主 facade。
 5. `transaction_cost_rate` 口径保持 `commission + slippage`，不改变交易计划业务语义。
+6. 继续将 `_ensure_dir`、`_date_minus_days`、计划路径 helper、`_try_read_json_dict`、`_dedup_keep_order`、`_to_jsonable`、`_try_load_json` 下沉到 shared，主 facade 继续同名 re-export。
+7. `generate_trading_plan_for_date()` 的 runtime helper 组已移除冗余 `_build_cost_model_snapshot` 绑定；已下沉的纯 helper 改为直接绑定 shared，业务编排 helper 仍通过主 facade runtime-bind，保留既有 monkeypatch / canonical import surface 行为。
+8. 继续迁移 facts-only helper：`_build_signals_summary`、`_build_plan_summary`、`_extract_stock_selection_snapshot_path`、`_extract_excluded_symbols_from_plan_inputs_payload`，并让 `generate.py` runtime helper 组直接绑定 shared。
+9. 继续迁移 facts-only diagnostics helper：`_attach_snapshot_universe_exclusions_to_plan_diagnostics`，facade 同名 re-export，`generate.py` runtime helper 组直接绑定 shared。
 
 明确未做：
 
@@ -30,6 +34,7 @@
 2. 未拆 `generate_trading_plan_for_date()` 内的 runtime facade import。
 3. 未迁移订单、仓位、RL、selector、TradingPolicy、ExitPolicy 相关依赖。
 4. 未一次性消除全部 `PLC0415`。
+5. 未修改正式交易计划路径命名、落盘结构或 latest/history/manifest 语义。
 
 Docker/app 验证结果：
 
@@ -41,7 +46,91 @@ pytest -q tests/unit/zservices/test_trading_plan_generation_evidence.py::test_st
 # 2 passed
 ```
 
+继续下沉纯 helper 后补充验证：
+
+```bash
+ruff check zservices/trading/trading_plan_generation_service.py zservices/trading/trading_plan_generation_shared.py zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py tests/unit/zservices/test_trading_plan_generation_evidence.py tests/unit/zservices/test_scheduler_trader_plan_export_snapshot_priority.py tests/unit/zservices/test_trading_plan_order_builder.py
+# All checks passed!
+
+pytest -q tests/unit/zservices/test_trading_plan_order_builder.py
+# 8 passed
+
+python - <<'PY'
+# 验证主 facade re-export 与 shared helper 的路径、日期、去重、jsonable 行为兼容
+# shared helper compatibility passed
+PY
+
+python - <<'PY'
+# 验证 generate.py 的 runtime helper 组已对下沉纯 helper 直接绑定 shared
+# runtime helper shared binding passed
+PY
+
+python - <<'PY'
+# 验证 signals/plan summary 与 snapshot path/exclusion 抽取 helper 已由 facade 和 generate.py 绑定 shared
+# facts-only helper shared binding passed
+PY
+
+python - <<'PY'
+# 验证 snapshot universe exclusions diagnostics helper 已由 facade 和 generate.py 绑定 shared
+# snapshot universe exclusions helper shared binding passed
+PY
+```
+
+扩大验证说明：`tests/unit/zservices/test_trading_plan_generation_missing_inputs.py` 当前有 2 个用例失败，失败点为测试环境缺少 RL serving 模型文件 `runtime_data/test/model_artifacts/models/trader_rl_explorer_2026-05-12_rl_explorer_20260513_133159_18281.zip`，不是本轮 helper 下沉、路径命名或 cost model 口径变化导致。
+
 `PLC0415` 专项复核：`generate.py` 当前还剩 14 处延迟导入，符合本轮“只消除 `_build_plan_metadata()` facade 回流”的停止边界。
+
+## 0.1 剩余 runtime helper 分类（2026-05-21 复核）
+
+本轮复核目标：只判断 `generate.py::_resolve_generation_service_runtime_helpers()` 剩余 `svc.*` 是否可以继续拆，不直接迁移业务链路。
+
+### 必须暂时保留 facade runtime-bind
+
+这些项已有测试 monkeypatch、canonical patch surface 语义，或直接处在业务编排主链上。继续拆之前必须先补替代注入点或同步测试口径。
+
+| helper | 保留原因 |
+|---|---|
+| `TradingPlanGenerationConfig` | 当前正式配置类仍在主 facade，对外 import surface 广；迁移会扩大配置契约影响面。 |
+| `TeamDecisionCoordinator` | 测试直接 monkeypatch `TeamDecisionCoordinator` 或其 `build_team_signals`；直接绕开 facade 会破坏替身入口。 |
+| `_get_unified_data_manager` | 多个订单、仓位、账户 schema 测试 monkeypatch 该入口；它也是本地数据管理器 canonical 入口。 |
+| `_try_load_local_ohlcv` | 多个 trader signal / RL serving / reduce routing 测试 monkeypatch；涉及本地行情、sector/cyq feature、缓存。 |
+| `_build_trader_signals_from_stock_selection_snapshot` | 多个 team gate、evidence、staleness 测试 monkeypatch；是 selector -> trader signals 关键行为边界。 |
+| `_build_executable_orders_from_signals` | seat budget / offline compare 测试 monkeypatch；涉及订单生成和一手规则。 |
+| `_apply_position_sizing_to_signals` | position sizing compare 测试 monkeypatch；涉及 sizing 语义。 |
+| `_try_get_market_env_evidence` | staleness / market env 测试 monkeypatch；涉及市场环境证据入口。 |
+| `_extract_candidate_symbols_from_stock_selection_snapshot` | RL serving switch 测试 monkeypatch；影响候选池输入。 |
+
+### 不建议当前拆的业务 / 治理 helper
+
+这些项未必都有直接 monkeypatch，但属于交易计划生成行为、治理、风险、diagnostics 或外部服务调用；继续迁移需要单独测试覆盖，不应和循环依赖 lint 债混在一起。
+
+| helper | 当前判断 |
+|---|---|
+| `_apply_inverse_vol_governance_to_signals` | inverse-vol governance 行为，主 facade 注释已声明保留 monkeypatch surface。 |
+| `_compute_effective_generation_config_for_day` | 当日有效配置与 policy override 行为，主 facade 注释已声明保留 monkeypatch surface。 |
+| `_compute_local_ohlcv_freshness` | 依赖本地 OHLCV 加载与 freshness 诊断，先不拆。 |
+| `_compute_local_volatility_evidence` | 波动率证据，虽然已有子模块实现，但属于治理证据链。 |
+| `_build_portfolio_snapshot` | 账户/持仓快照，涉及 orders 输入。 |
+| `_build_trade_gate_fact` | trade gate facts，调用 `TradeGateService`。 |
+| `_derive_market_env_trader_suggestions_from_evidence` | 市场环境到 trader 建议映射，属于策略证据。 |
+| `_merge_cap_factor` / `_suggest_cap_factor_from_market_env_evidence` | market-env cap 口径，暂不拆。 |
+| `_risk_thresholds_from_ssot` | 风险阈值诊断读取，暂不拆。 |
+| `_try_load_paper_active_trading_policy_override` | paper active policy override，主 facade 注释已声明保留 monkeypatch surface。 |
+
+### 可作为后续小切片候选
+
+这些更接近 facts-only 数据整形或诊断拼装，当前没有发现交易计划生成测试直接 monkeypatch。若继续推进，建议每次只迁 1-3 个，并加最小兼容断言。
+
+| helper | 推荐处理 |
+|---|---|
+| `_attach_contract_validation` | 可考虑迁到 shared 或 contract helper，但要确认 contract import 失败降级语义不变。 |
+| `_attach_snapshot_universe_exclusions_to_plan_diagnostics` | 已迁移到 shared，facade 同名 re-export，`generate.py` 直接绑定 shared。 |
+| `_build_signals_summary` / `_build_plan_summary` | 已迁移到 shared，facade 同名 re-export，`generate.py` 直接绑定 shared。 |
+| `_extract_stock_selection_snapshot_path` | 已迁移到 shared，facade 同名 re-export，`generate.py` 直接绑定 shared。 |
+| `_extract_excluded_symbols_from_plan_inputs_payload` | 已迁移到 shared，facade 同名 re-export，`generate.py` 直接绑定 shared。 |
+| `_filter_stock_selection_snapshot_excluding_symbols` | in-memory snapshot 过滤，需额外验证 symbols/scores 对齐不变。 |
+
+结论：剩余 `svc.*` 不能一刀切直连子模块。下一步如继续，只建议从“可作为后续小切片候选”里挑 facts-only helper 迁移；订单、仓位、RL、selector、position sizing、market env 和 TeamDecisionCoordinator 继续保留 facade 入口。
 
 ## 1. 当前问题是否存在
 

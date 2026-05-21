@@ -21,20 +21,32 @@ from __future__ import annotations
 # - Team signals 融合：trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py
 # - Team diagnostics：trading_plan_generation_service_modules/trading_plan_generation_service_team_diagnostics.py
 # - Orders 构建：trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py
-import json
-import os
 import weakref
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
-from enum import Enum
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from zservices.trading.trading_plan_generation_shared import (
+    _attach_snapshot_universe_exclusions_to_plan_diagnostics as _attach_snapshot_universe_exclusions_to_plan_diagnostics,
+    _baseline_plan_path_for as _baseline_plan_path_for,
     _build_cost_model_snapshot as _build_cost_model_snapshot,
-    _resolve_cost_model,
+    _build_plan_summary as _build_plan_summary,
+    _build_signals_summary as _build_signals_summary,
+    _date_minus_days as _date_minus_days,
+    _dedup_keep_order as _dedup_keep_order,
+    _ensure_dir as _ensure_dir,
+    _extract_excluded_symbols_from_plan_inputs_payload as _extract_excluded_symbols_from_plan_inputs_payload,
+    _extract_stock_selection_snapshot_path as _extract_stock_selection_snapshot_path,
+    _governed_plan_path_for as _governed_plan_path_for,
+    _held_add_experiment_plan_path_for as _held_add_experiment_plan_path_for,
+    _plan_path_for as _plan_path_for,
+    _resolve_cost_model as _resolve_cost_model,
+    _to_jsonable as _to_jsonable,
+    _try_load_json as _try_load_json,
+    _try_read_json_dict as _try_read_json_dict,
 )
 
 
@@ -491,18 +503,6 @@ def _get_unified_data_manager():  # noqa: ANN001
     return udm.get_local_unified_data_manager()
 
 
-def _ensure_dir(path: str) -> None:
-    os.makedirs(path, exist_ok=True)
-
-
-def _date_minus_days(date_str: str, *, days: int) -> str:
-    try:
-        dt = datetime.strptime(str(date_str), "%Y-%m-%d")
-        return (dt - timedelta(days=int(days))).strftime("%Y-%m-%d")
-    except (TypeError, ValueError, OverflowError):
-        return str(date_str)
-
-
 def _normalize_iso_ymd(date_str: str) -> str | None:
     """Normalize date string to YYYY-MM-DD (best-effort, local-only helper)."""
     s = str(date_str or "").strip()
@@ -553,48 +553,6 @@ def _select_eval_candidates(
     return _m._select_eval_candidates(symbols=list(symbols or []), scores_by_symbol=dict(scores_by_symbol or {}), cap=int(cap))
 
 
-def _plan_path_for(output_dir: str, trader_type: str | None) -> str:
-    name = f"trading_plan_{trader_type}.json" if trader_type else "trading_plan_default.json"
-    return os.path.join(output_dir, name)
-
-
-def _baseline_plan_path_for(output_dir: str, trader_type: str | None) -> str:
-    label = trader_type if trader_type else "default"
-    return os.path.join(output_dir, f"trading_plan_baseline_{label}.json")
-
-
-def _governed_plan_path_for(output_dir: str, trader_type: str | None) -> str:
-    label = trader_type if trader_type else "default"
-    return os.path.join(output_dir, f"trading_plan_governed_{label}.json")
-
-
-def _held_add_experiment_plan_path_for(output_dir: str, trader_type: str | None) -> str:
-    """Trader held_add experiment artifact path: minimal compare plan (facts-only).
-
-    Important:
-    - This artifact MUST NOT be used as production execution input.
-    - It exists only for offline replay/compare and held_add admission evidence generation.
-    """
-    label = trader_type if trader_type else "default"
-    return os.path.join(output_dir, f"trading_plan_held_add_experiment_{label}.json")
-
-
-def _try_read_json_dict(path: str) -> dict[str, Any] | None:
-    try:
-        from pathlib import Path
-
-        p = Path(str(path))
-        if not p.exists():
-            return None
-        raw = p.read_text(encoding="utf-8").strip()
-        if not raw:
-            return None
-        obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
 def _compute_auto_exclusions_for_symbol_list(
     *,
     symbols: list[str],
@@ -615,44 +573,6 @@ def _compute_auto_exclusions_for_symbol_list(
         data_manager=data_manager,
         context=dict(context or {}),
     )
-
-
-def _dedup_keep_order(symbols: list[str]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for s in symbols:
-        ss = str(s)
-        if ss and ss not in seen:
-            seen.add(ss)
-            out.append(ss)
-    return out
-
-
-def _to_jsonable(obj: Any) -> Any:
-    # Primitive fast path
-    if obj is None or isinstance(obj, (str, int, float, bool)):
-        return obj
-
-    # Enum -> value
-    if isinstance(obj, Enum):
-        return _to_jsonable(obj.value)
-
-    # Numpy/pandas scalar-like -> python scalar
-    item = getattr(obj, "item", None)
-    if callable(item):
-        try:
-            return _to_jsonable(item())
-        except Exception:
-            pass
-
-    if isinstance(obj, dict):
-        return {str(k): _to_jsonable(v) for k, v in obj.items()}
-
-    if isinstance(obj, (list, tuple, set)):
-        return [_to_jsonable(v) for v in obj]
-
-    # Fallback: best-effort string
-    return str(obj)
 
 
 def _redistribute_target_positions(
@@ -792,68 +712,6 @@ def _attach_contract_validation(plan: dict[str, Any]) -> None:
         c["contract_validation"] = payload
 
 
-def _attach_snapshot_universe_exclusions_to_plan_diagnostics(
-    *,
-    plan_diagnostics: dict[str, Any],
-    snapshot_universe_exclusions: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """Attach snapshot-level universe_exclusions into plan diagnostics (facts-only).
-
-    Why:
-    - snapshot_universe_exclusions is read early from stock_selection snapshot payload.
-    - plan_diagnostics may be initialized later; attaching it once at a late, stable point
-      avoids silent omission when earlier diagnostics is None.
-    """
-    if not isinstance(plan_diagnostics, dict) or not plan_diagnostics:
-        plan_diagnostics = dict(plan_diagnostics or {})
-    if isinstance(snapshot_universe_exclusions, dict) and snapshot_universe_exclusions:
-        plan_diagnostics.setdefault("universe_exclusions", dict(snapshot_universe_exclusions))
-    return plan_diagnostics
-
-
-def _build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
-    """Summarize signals for evidence/trade gate (facts-only)."""
-    sigs = signals or {}
-    count = 0
-    gross = 0.0
-    neg_count = 0
-    max_pos = 0.0
-    for _sym, sig in sigs.items():
-        try:
-            tp = float((sig or {}).get("target_position") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            tp = 0.0
-        if tp < 0.0:
-            neg_count += 1
-            continue
-        if tp <= 0.0:
-            continue
-        count += 1
-        gross += float(tp)
-        if tp > max_pos:
-            max_pos = float(tp)
-    return {
-        "signal_count": int(count),
-        "gross_target_exposure": float(gross),
-        "max_target_position": float(max_pos),
-        "negative_target_position_count": int(neg_count),
-    }
-
-
-def _build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
-    p = plan or {}
-    orders = p.get("orders") or []
-    try:
-        order_count = int(len(orders)) if isinstance(orders, list) else 0
-    except TypeError:
-        order_count = 0
-    status = str(p.get("status") or "")
-    return {
-        "status": status,
-        "order_count": order_count,
-    }
-
-
 def _build_trader_evidence_snapshot(
     *,
     as_of_date: str,
@@ -941,37 +799,6 @@ def _build_signals_from_candidates(
             "confidence": float(min(1.0, max(0.0, weight))),
             "score": float(scores_by_symbol.get(sym, 0.0) or 0.0),
         }
-    return out
-
-
-def _extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
-    candidate_pool = payload.get("candidate_pool") or {}
-    if not isinstance(candidate_pool, dict):
-        return ""
-    sp = candidate_pool.get("stock_selection_snapshot_paths") or {}
-    if not isinstance(sp, dict):
-        return ""
-    return str(sp.get("runtime_history") or sp.get("runtime_latest") or "")
-
-
-def _extract_excluded_symbols_from_plan_inputs_payload(payload: dict[str, Any]) -> set[str]:
-    """Extract symbol exclusions from plan_inputs.candidate_pool (facts-only).
-
-    Contract:
-    - candidate_pool.excluded_symbols: list[str] (symbols to exclude downstream)
-    - candidate_pool.excluded_reason: str (optional, explainability only)
-    """
-    cp = payload.get("candidate_pool") or {}
-    if not isinstance(cp, dict):
-        return set()
-    raw = cp.get("excluded_symbols") or []
-    if not isinstance(raw, list) or not raw:
-        return set()
-    out: set[str] = set()
-    for s in raw:
-        sym = str(s or "").strip()
-        if sym:
-            out.add(sym)
     return out
 
 
@@ -1731,19 +1558,6 @@ def _load_team_promotion_verify_summary() -> dict[str, Any]:
     return _m._load_team_promotion_verify_summary()
 
 
-def _try_load_json(path: str) -> dict[str, Any] | None:
-    try:
-        if not path:
-            return None
-        if not os.path.exists(path):
-            return None
-        with open(path, encoding="utf-8") as f:
-            obj = json.load(f)
-        return obj if isinstance(obj, dict) else None
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
 def _extract_candidate_symbols_from_stock_selection_snapshot(
     snapshot: dict[str, Any],
     *,
@@ -1882,6 +1696,8 @@ def generate_trading_plan_for_date(
     plan_inputs: dict[str, Any] | None,
     config: TradingPlanGenerationConfig | None = None,
     prefer_governed_output: bool = False,
+    policy_config_override: dict[str, Any] | None = None,
+    policy_config_override_source: str | None = None,
 ) -> None:
     """生成/更新指定日期的交易计划文件。
 
@@ -1901,6 +1717,8 @@ def generate_trading_plan_for_date(
         plan_inputs=dict(plan_inputs) if isinstance(plan_inputs, dict) else None,
         config=config,
         prefer_governed_output=bool(prefer_governed_output),
+        policy_config_override=dict(policy_config_override) if isinstance(policy_config_override, dict) else None,
+        policy_config_override_source=str(policy_config_override_source or "") if policy_config_override is not None else None,
     )
 
 

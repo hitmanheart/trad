@@ -598,6 +598,82 @@ def _build_eval_diagnostics_initial_state(
     return action_counts, bucket_action_state, continuous_action_state, trade_diag
 
 
+def _build_eval_diagnostics_contexts(
+    *,
+    seat_target_position_buckets: list[float],
+    reward_mode_effective: str,
+    turnover_penalty_coef: float,
+    invalid_action_penalty: float,
+    env_cost_proxy_notes: str,
+    env_family: str,
+    action_space_family: str,
+    seat_env_family_id: str,
+    bucket_action_space_family_id: str,
+    continuous_action_space_family_id: str,
+    continuous_action_edge_epsilon: float,
+    build_action_space_identity_fn: Callable[..., Any],
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> dict[str, Any]:
+    action_counts, bucket_action_state, continuous_action_state, trade_diag = _build_eval_diagnostics_initial_state(
+        seat_target_position_buckets=list(seat_target_position_buckets),
+    )
+    fee_diag, fee_model_rate_only, fee_model_with_min, order_cls, trade_cls, dt_module = (
+        _build_eval_fee_diagnostics_context(
+            reward_mode_effective=str(reward_mode_effective),
+            turnover_penalty_coef=float(turnover_penalty_coef),
+            invalid_action_penalty=float(invalid_action_penalty),
+            env_cost_proxy_notes=str(env_cost_proxy_notes),
+            diagnostic_exceptions=diagnostic_exceptions,
+        )
+    )
+    action_diag_context, result_action_diag_context = _build_eval_action_diagnostics_context(
+        env_family=str(env_family),
+        action_space_family=str(action_space_family),
+        seat_env_family_id=str(seat_env_family_id),
+        bucket_action_space_family_id=str(bucket_action_space_family_id),
+        continuous_action_space_family_id=str(continuous_action_space_family_id),
+        seat_target_position_buckets=list(seat_target_position_buckets),
+        build_action_space_identity_fn=build_action_space_identity_fn,
+        diagnostic_exceptions=diagnostic_exceptions,
+    )
+    return {
+        "metrics_list": [],
+        "eval_action_max_id": _resolve_eval_action_max_id(
+            env_family=str(env_family),
+            seat_env_family_id=str(seat_env_family_id),
+            seat_target_position_buckets=list(seat_target_position_buckets),
+        ),
+        "action_counts": action_counts,
+        "bucket_action_state": bucket_action_state,
+        "continuous_action_state": continuous_action_state,
+        "trade_diag": trade_diag,
+        "fee_diag": fee_diag,
+        "fee_model_rate_only": fee_model_rate_only,
+        "fee_model_with_min": fee_model_with_min,
+        "order_cls": order_cls,
+        "trade_cls": trade_cls,
+        "dt_module": dt_module,
+        "action_diag_context": action_diag_context,
+        "result_action_diag_context": result_action_diag_context,
+        "step_info_diagnostics_context": {
+            "action_space_family": str(action_space_family),
+            "bucket_action_space_family_id": str(bucket_action_space_family_id),
+            "continuous_action_space_family_id": str(continuous_action_space_family_id),
+            "seat_target_position_buckets": list(seat_target_position_buckets),
+            "continuous_action_edge_epsilon": float(continuous_action_edge_epsilon),
+            "fee_model_rate_only": fee_model_rate_only,
+            "fee_model_with_min": fee_model_with_min,
+            "order_cls": order_cls,
+            "trade_cls": trade_cls,
+            "dt_module": dt_module,
+        },
+        "episodes_with_non_hold": 0,
+        "symbols_touched": set(),
+        "symbols_traded": set(),
+        "episodes_with_executed_trade": 0,
+    }
+
+
 def _extract_eval_reset_symbols(info: Any) -> tuple[str, list[str]]:
     symbol = ""
     symbols: list[str] = []
@@ -1392,6 +1468,60 @@ def _build_eval_result_payload_from_state(
         risk_response_diagnostics=dict(risk_response_diagnostics),
         cost_diagnostics=dict(fee_diag_out),
         action_diagnostics=dict(action_diagnostics),
+    )
+
+
+def _build_eval_result_payload_from_context(
+    *,
+    action_diag_context: dict[str, Any],
+    result_action_diag_context: dict[str, Any],
+    env_eval: Any,
+    eval_episodes: int,
+    metrics_list: list[dict[str, Any]],
+    initial_balance: float,
+    fee_diag: dict[str, Any],
+    action_counts: dict[Any, Any],
+    bucket_action_state: dict[str, Any],
+    continuous_action_state: dict[str, Any],
+    trade_diag: dict[str, Any],
+    symbols_touched: set[str],
+    symbols_traded: set[str],
+    episodes_with_executed_trade: int,
+    episodes_with_non_hold: int,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> dict[str, Any]:
+    action_rate_summary = _build_eval_action_rate_summary(action_counts)
+    if not metrics_list:
+        return _build_empty_eval_result_payload_from_state(
+            **action_diag_context,
+            eval_episodes=int(eval_episodes),
+            action_rate_summary=dict(action_rate_summary),
+            bucket_action_state=dict(bucket_action_state),
+            continuous_action_state=dict(continuous_action_state),
+            action_counts=dict(action_counts),
+            trade_diag=dict(trade_diag),
+            symbols_touched=set(symbols_touched),
+            symbols_traded=set(symbols_traded),
+            episodes_with_executed_trade=int(episodes_with_executed_trade),
+            episodes_with_non_hold=int(episodes_with_non_hold),
+        )
+    return _build_eval_result_payload_from_state(
+        **result_action_diag_context,
+        env_eval=env_eval,
+        eval_episodes=int(eval_episodes),
+        metrics_list=list(metrics_list),
+        initial_balance=float(initial_balance or 0.0),
+        fee_diag=dict(fee_diag),
+        action_rate_summary=dict(action_rate_summary),
+        bucket_action_state=dict(bucket_action_state),
+        continuous_action_state=dict(continuous_action_state),
+        action_counts=dict(action_counts),
+        trade_diag=dict(trade_diag),
+        symbols_touched=set(symbols_touched),
+        symbols_traded=set(symbols_traded),
+        episodes_with_executed_trade=int(episodes_with_executed_trade),
+        episodes_with_non_hold=int(episodes_with_non_hold),
+        diagnostic_exceptions=diagnostic_exceptions,
     )
 
 

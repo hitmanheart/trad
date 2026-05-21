@@ -14,7 +14,23 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
-from zservices.trading.trading_plan_generation_shared import _build_cost_model_snapshot
+from zservices.trading.trading_plan_generation_shared import (
+    _attach_snapshot_universe_exclusions_to_plan_diagnostics,
+    _baseline_plan_path_for,
+    _build_cost_model_snapshot,
+    _build_plan_summary,
+    _build_signals_summary,
+    _date_minus_days,
+    _dedup_keep_order,
+    _ensure_dir,
+    _extract_excluded_symbols_from_plan_inputs_payload,
+    _extract_stock_selection_snapshot_path,
+    _governed_plan_path_for,
+    _held_add_experiment_plan_path_for,
+    _plan_path_for,
+    _to_jsonable,
+    _try_load_json,
+)
 
 _REENTRY_L1_PROBE_POSITION_LIMIT = 0.05
 _HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST = (
@@ -1516,14 +1532,13 @@ def _resolve_generation_service_runtime_helpers(svc: Any) -> tuple[Any, ...]:
         svc._apply_inverse_vol_governance_to_signals,
         svc._apply_position_sizing_to_signals,
         svc._attach_contract_validation,
-        svc._attach_snapshot_universe_exclusions_to_plan_diagnostics,
-        svc._baseline_plan_path_for,
-        svc._build_cost_model_snapshot,
+        _attach_snapshot_universe_exclusions_to_plan_diagnostics,
+        _baseline_plan_path_for,
         svc._build_executable_orders_from_signals,
         svc._build_executable_orders_summary,
-        svc._build_plan_summary,
+        _build_plan_summary,
         svc._build_portfolio_snapshot,
-        svc._build_signals_summary,
+        _build_signals_summary,
         svc._build_trade_gate_fact,
         svc._build_trader_evidence_snapshot,
         svc._build_trader_signals_from_stock_selection_snapshot,
@@ -1531,25 +1546,25 @@ def _resolve_generation_service_runtime_helpers(svc: Any) -> tuple[Any, ...]:
         svc._compute_effective_generation_config_for_day,
         svc._compute_local_ohlcv_freshness,
         svc._compute_local_volatility_evidence,
-        svc._date_minus_days,
-        svc._dedup_keep_order,
+        _date_minus_days,
+        _dedup_keep_order,
         svc._derive_market_env_trader_suggestions_from_evidence,
-        svc._ensure_dir,
+        _ensure_dir,
         svc._extract_candidate_symbols_from_stock_selection_snapshot,
-        svc._extract_excluded_symbols_from_plan_inputs_payload,
-        svc._extract_stock_selection_snapshot_path,
+        _extract_excluded_symbols_from_plan_inputs_payload,
+        _extract_stock_selection_snapshot_path,
         svc._filter_stock_selection_snapshot_excluding_symbols,
         svc._get_unified_data_manager,
-        svc._governed_plan_path_for,
-        svc._held_add_experiment_plan_path_for,
+        _governed_plan_path_for,
+        _held_add_experiment_plan_path_for,
         svc._merge_cap_factor,
-        svc._plan_path_for,
+        _plan_path_for,
         svc._risk_thresholds_from_ssot,
         svc._suggest_cap_factor_from_market_env_evidence,
-        svc._to_jsonable,
+        _to_jsonable,
         svc._try_build_trading_plan_generation_config_from_ssot,
         svc._try_get_market_env_evidence,
-        svc._try_load_json,
+        _try_load_json,
         svc._try_load_local_ohlcv,
         svc._try_load_paper_active_trading_policy_override,
     )
@@ -1692,6 +1707,8 @@ def generate_trading_plan_for_date(
     plan_inputs: dict[str, Any] | None,
     config: TradingPlanGenerationConfig | None = None,
     prefer_governed_output: bool = False,
+    policy_config_override: dict[str, Any] | None = None,
+    policy_config_override_source: str | None = None,
 ) -> None:
     """生成/更新指定日期的交易计划文件。
 
@@ -1710,7 +1727,6 @@ def generate_trading_plan_for_date(
         _attach_contract_validation,
         _attach_snapshot_universe_exclusions_to_plan_diagnostics,
         _baseline_plan_path_for,
-        _build_cost_model_snapshot,
         _build_executable_orders_from_signals,
         _build_executable_orders_summary,
         _build_plan_summary,
@@ -1789,7 +1805,14 @@ def generate_trading_plan_for_date(
     )
 
     # Dynamic generation limits (long-term B): keep plans fully observable, and avoid chronic under-exposure.
-    policy_override_cfg, policy_override_src = _try_load_paper_active_trading_policy_override()
+    policy_override_cfg = (
+        dict(policy_config_override)
+        if isinstance(policy_config_override, dict) and policy_config_override
+        else None
+    )
+    policy_override_src = str(policy_config_override_source or "").strip() if policy_override_cfg is not None else ""
+    if policy_override_cfg is None:
+        policy_override_cfg, policy_override_src = _try_load_paper_active_trading_policy_override()
     cfg_effective, generation_limits_diag = _compute_effective_generation_config_for_day(
         cfg=cfg,
         as_of_date=str(as_of_date),
