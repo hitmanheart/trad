@@ -994,6 +994,35 @@ def _apply_eval_fee_impact_diagnostics(
     return out_fee_diag, net_prof
 
 
+def _safe_apply_eval_fee_impact_diagnostics(
+    *,
+    fee_diag: dict[str, Any],
+    eval_episodes: int,
+    initial_balance: float,
+    profitability_mean: float | None,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        return _apply_eval_fee_impact_diagnostics(
+            fee_diag=dict(fee_diag),
+            eval_episodes=int(eval_episodes),
+            initial_balance=float(initial_balance or 0.0),
+            profitability_mean=profitability_mean,
+        )
+    except diagnostic_exceptions as exc:
+        out_fee_diag = dict(fee_diag)
+        errors = out_fee_diag.get("errors") if isinstance(out_fee_diag.get("errors"), list) else []
+        errors.append(str(exc))
+        out_fee_diag["errors"] = errors
+        if str(out_fee_diag.get("status") or "") == "ready":
+            out_fee_diag["status"] = "degraded"
+        return out_fee_diag, {
+            "rate_only_min0": None,
+            "realistic_with_min_commission": None,
+            "notes": "approx: profitability_mean - (avg_fees_per_episode / initial_balance)",
+        }
+
+
 def _build_eval_result_payload(
     *,
     eval_episodes: int,

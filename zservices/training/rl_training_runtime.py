@@ -123,7 +123,6 @@ from zservices.training.rl_training_runtime_env import (
     _try_predict_action_probs_for_slot,
 )
 from zservices.training.rl_training_runtime_eval import (
-    _apply_eval_fee_impact_diagnostics,
     _build_empty_eval_result_payload,
     _build_eval_action_diagnostics_from_state,
     _build_eval_action_rate_summary,
@@ -139,6 +138,7 @@ from zservices.training.rl_training_runtime_eval import (
     _record_eval_continuous_action_usage,
     _record_eval_episode_completion,
     _record_eval_trade_diagnostics,
+    _safe_apply_eval_fee_impact_diagnostics,
 )
 from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_learning_fields_shadow_artifact as _eval_diagnostics_build_learning_fields_shadow_artifact,
@@ -5956,25 +5956,13 @@ def run_scheduled_trader_rl_training_job(
 
             action_rate_summary = _build_eval_action_rate_summary(action_counts)
             prof_mean = _mean_eval_metric(metrics_list, "profitability")
-            # Finalize cost diagnostics (facts-only): add ratios for easier reading.
-            try:
-                fee_diag, net_prof = _apply_eval_fee_impact_diagnostics(
-                    fee_diag=dict(fee_diag),
-                    eval_episodes=int(eval_episodes),
-                    initial_balance=float(initial_balance or 0.0),
-                    profitability_mean=prof_mean,
-                )
-            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-                errors = fee_diag.get("errors") if isinstance(fee_diag.get("errors"), list) else []
-                errors.append(str(exc))
-                fee_diag["errors"] = errors
-                if str(fee_diag.get("status") or "") == "ready":
-                    fee_diag["status"] = "degraded"
-                net_prof = {
-                    "rate_only_min0": None,
-                    "realistic_with_min_commission": None,
-                    "notes": "approx: profitability_mean - (avg_fees_per_episode / initial_balance)",
-                }
+            fee_diag, net_prof = _safe_apply_eval_fee_impact_diagnostics(
+                fee_diag=dict(fee_diag),
+                eval_episodes=int(eval_episodes),
+                initial_balance=float(initial_balance or 0.0),
+                profitability_mean=prof_mean,
+                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            )
             action_diagnostics = _build_action_diagnostics_payload(
                 total_steps=int(action_rate_summary["total_steps"]),
                 hold_rate=float(action_rate_summary["hold_rate"]),

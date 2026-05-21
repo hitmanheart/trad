@@ -357,11 +357,22 @@
        - override 当前救回票总计 `6` 只
        - `candidate_off` 仍是 `6/6` 都能保留在 `candidate_top20`
        - 但 `0/6` 能自然进入 `selected_top12`
-       - 相对 `current_off` 的 `5/10/20d` 平均增益均为 `0`
+       - 旧版一次性 compare 的“相对 `current_off` 为 `0` 增益”已确认是技术口径错误：
+         - 当时只替换了 manifest 路径字段，没有真正替换 `payload["model"]`
+         - 因而 `candidate_off` 实际仍在复用 baseline 模型
+       - `2026-05-21` 用正确 candidate payload 重跑后的真实结果：
+         - 相对 `current_off`：
+           - `5d avg_delta_mean ≈ +0.32pp`
+           - `10d avg_delta_mean ≈ +0.32pp`
+           - `20d avg_delta_mean ≈ +2.93pp`
+         - 相对 `current_on`：
+           - `5d avg_delta_mean ≈ +0.32pp`
+           - `10d avg_delta_mean ≈ +0.18pp`
+           - `20d avg_delta_mean ≈ +2.59pp`
      - 当前固定读法进一步收口为：
        - `stable` 现在不是“训练老师方向错了”；
-       - 而是“训练层方向已转正，但 selector 最终前排承接仍没接住”；
-       - 所以 reward lane 继续后置，不能越过 override 退役 compare。
+       - 而是“candidate 新模型整体真钱更强，但 selector 最终前排承接仍没按 override 同职责接住那 6 只边界票”；
+       - 所以 reward lane 继续后置，不能越过 override 退役 compare，也不能继续沿用旧的假 `0` 增益结论。
   4. 因此 `stable` 当前固定顺序变成：
      - 先做 selector/training 承接 compare
      - 再做 override 退役 compare

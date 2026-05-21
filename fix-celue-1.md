@@ -1519,7 +1519,7 @@
 | 真实持有链归因补证据 | 本文 `0.6` | 进行中 | 现有证据已足够冻结旧 `candidate A(held_days>=5...)`：真实连续持有 run 很短，且对当前已买到的票机械延长到 `5/10/15` 天平均并不更赚钱。剩余价值只在于服务 reward regression 进入条件，而不是再单开 holding 主线 | 本文 `0.6 / 0.9` |
 | `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成方案收口：正式主线仍以 `log_return_net_fee` 为核心，reward candidate 方向固定为“同一骨架 + 分 trader horizon / 回吐 / 续航权重”。当前还没有进入正式 regression 实施，后续必须等上游阶段满足进入条件 | 本文 `18.4A`，后续满足 `0.3` 第四阶段进入条件后，转 `fix-jiaqiang-2` 做 regression / offline eval |
 | `candidate A(held_days>=5...)` 旧版 holding 候选 | 本文 `0.6.3 / 0.9` | 冻结 | 已确认其核心阈值与 opportunistic 真实样本结构失配；不再作为当前主线长跑对象 | 仅保留历史证据，后续如重开，必须以新候选身份重新立题 |
-| `stable runtime override` 安全退役 | 本文 `4A` | 进行中 | 退役边界、职责拆分、可接受损失范围、不可接受退役方式都已收口；进一步只读归因已确认：override 救回票 `6/6` 仍在 `forward_only_off candidate_top20`，但 `6/6` 都没能进入最终 `selected_top12`，说明当前剩余主矛盾已收口到 selector / ranker / style-fit 承接层，不能直接删 override。`2026-05-20` 已完成第一枪 `selector_stable_drawdown_aware_compounding_quality_v2`：`top10_20d -0.0663 -> +0.1039`、`top10_60d -0.1611 -> +0.2340`、`breadth_20d -0.0048 -> +0.0165`、`breadth_60d -0.0323 -> +0.0353`、`dd_avg 0.1797 -> 0.1537`，说明训练层已有机会自然接住这批“利润保留型强票”。但 `2026-05-21` 的最小 `current_on / current_off / candidate(override off)` compare 又进一步确认：override 当前救回票总计 `6` 只，`candidate_off` 仍是 `6/6` 都能进 `candidate_top20`，但 `0/6` 能自然进入 `selected_top12`，且相对 `current_off` 的 `5/10/20d` 平均增益均为 `0` | 当前不再争论“训练层方向对不对”，而是固定收口为“selected_top12 承接仍失败，override 还不能退役”；下一步只允许继续做 `raw_rank / final_rank / style-fit` 的边界承接归因，reward regression 继续后置，不与退役 compare 混轮 |
+| `stable runtime override` 安全退役 | 本文 `4A` | 进行中 | 退役边界、职责拆分、可接受损失范围、不可接受退役方式都已收口；进一步只读归因已确认：override 救回票 `6/6` 仍在 `forward_only_off candidate_top20`，但 `6/6` 都没能进入最终 `selected_top12`，说明当前剩余主矛盾已收口到 selector / ranker / style-fit 承接层，不能直接删 override。`2026-05-20` 已完成第一枪 `selector_stable_drawdown_aware_compounding_quality_v2`：`top10_20d -0.0663 -> +0.1039`、`top10_60d -0.1611 -> +0.2340`、`breadth_20d -0.0048 -> +0.0165`、`breadth_60d -0.0323 -> +0.0353`、`dd_avg 0.1797 -> 0.1537`，说明训练层已有机会自然接住这批“利润保留型强票”。`2026-05-21` 用正确 candidate 模型对象重跑 `current_on / current_off / candidate(override off)` 后又进一步确认：override 当前救回票总计 `6` 只，`candidate_off` 仍是 `6/6` 都能进 `candidate_top20`，但 `0/6` 能自然进入 `selected_top12`；不过旧的“candidate_off 相对 current_off 为 0 增益”结论已撤回，真实结果是 `candidate_off` 相对 `current_off` 的 `5/10/20d avg_delta_mean` 分别约 `+0.32pp / +0.32pp / +2.93pp`，相对 `current_on` 也约为 `+0.32pp / +0.18pp / +2.59pp` | 当前固定收口改为“两件事同时成立”：一是训练层方向明显是对的，二是 candidate 新模型并没有以 override 同职责方式接回那 `6` 只边界票，因此 override 仍不能按“等价替代已成立”口径直接退役；下一步只允许继续做 `candidate_off vs current_on/current_off` 的 `raw_rank / final_rank / style-fit` 边界承接归因，reward regression 继续后置，不与退役 compare 混轮 |
 
 #### 0.6.1A `explorer` 风格对齐任务卡（主线追踪版）
 
@@ -2226,6 +2226,36 @@
      - 在这一步完成前：
        - 不得宣称 override 可以退役
        - 也不得提前把主线切到 `stable reward regression`
+  5.5 **`2026-05-21` 第二枪承接 compare 纠偏结果**
+     - 产物：
+       - [tools/tmp_stable_selector_candidate_override_off_compare_v2_20260521.py](/G:/gp/trad/tools/tmp_stable_selector_candidate_override_off_compare_v2_20260521.py)
+       - [runtime_data/tmp/stable_selector_candidate_override_off_compare_v2_20260521.json](/G:/gp/trad/runtime_data/tmp/stable_selector_candidate_override_off_compare_v2_20260521.json)
+     - 这一步的关键纠偏：
+       - 旧的一次性 compare 曾写出 `candidate_off` 相对 `current_off` 为 `0` 增益；
+       - 现已确认那次只是改了 manifest 路径字段，没有真正替换 `payload["model"]`，因此技术口径错误，不能继续引用。
+     - 用正确 candidate payload 重跑后的真实结果：
+       - override 当前救回票总计仍是 `6` 只；
+       - `candidate_off` 仍是 `6/6` 都能保留在 `candidate_top20`；
+       - 但 `0/6` 能自然进入 `selected_top12`；
+       - `candidate_off` 的 `selected_top12` 在 `18/18` 个窗口都与 `current_off`、`current_on` 不同；
+       - 相对 `current_off`：
+         - `5d avg_delta_mean ≈ +0.32pp`
+         - `10d avg_delta_mean ≈ +0.32pp`
+         - `20d avg_delta_mean ≈ +2.93pp`
+       - 相对 `current_on`：
+         - `5d avg_delta_mean ≈ +0.32pp`
+         - `10d avg_delta_mean ≈ +0.18pp`
+         - `20d avg_delta_mean ≈ +2.59pp`
+       - `20d` 分状态大致为：
+         - `normal ≈ +3.32pp`
+         - `short_risk ≈ +3.47pp`
+         - `extreme_risk ≈ +4.11pp`
+         - `strong ≈ -1.10pp`
+     - 当前固定读法改为：
+       - `stable` 训练层方向不只是“可能对”，而是当前 candidate 新模型整体真钱已经明显更强；
+       - 但它并不是按 override 同职责把那 `6` 只边界票接回 `selected_top12`；
+       - 因此 override 还不能按“等价替代已成立”口径直接退役；
+       - 下一步只允许继续补 `candidate_off vs current_on/current_off` 的 `raw_rank / final_rank / style-fit` 边界承接归因，不再重复争论旧的假 `0` 增益结论。
   6. **建议直接排出的低性价比方向：**
      - 不先扩新字段；
      - 不先改 `candidate_generation`;
