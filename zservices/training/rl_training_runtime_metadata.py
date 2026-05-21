@@ -1135,6 +1135,21 @@ def _apply_completed_manifest_metadata(
     return manifest_metadata, runtime_metadata
 
 
+def _apply_completed_vector_runtime_timing_metadata(
+    *,
+    runtime_timing: dict[str, Any],
+    runtime_metadata: dict[str, Any],
+    stage1_actual_steps: int,
+    stage2_actual_steps: int,
+) -> None:
+    vector_timing = runtime_timing.setdefault("vector_env", {})
+    total_learn_sec = float(vector_timing.get("learn_wall_time_sec") or 0.0)
+    total_learn_steps = int(stage1_actual_steps) + int(stage2_actual_steps)
+    vector_timing["baseline_compare_run_id"] = str(runtime_metadata.get("compare_baseline_run_id") or "")
+    vector_timing["steps_per_sec"] = float(total_learn_steps) / float(total_learn_sec) if total_learn_sec > 0.0 else None
+    runtime_metadata["runtime_timing"] = runtime_timing
+
+
 def _build_completed_manifest_stages(
     *,
     stage1_steps: int,

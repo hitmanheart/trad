@@ -131,6 +131,35 @@ def _build_post_eval_gate_and_compare_payloads(
     )
 
 
+def _log_post_eval_gate_warnings(
+    *,
+    logger: Any,
+    member_snapshot_fallback_used: bool,
+    member_snapshot_earliest_anchor_used: bool,
+    quality_passed: bool,
+    quality_gate_payload: dict[str, Any],
+) -> None:
+    if member_snapshot_fallback_used:
+        logger.warning(
+            "板块成分口径发生 fallback（member_snapshot_fallback_used=true）："
+            "本次训练的板块特征使用了“最新可用快照”近似历史成分；"
+            "为避免误导晋升/结论，本次结果应标记为近似口径（facts-only）。"
+        )
+    if member_snapshot_earliest_anchor_used:
+        logger.warning(
+            "板块成分口径发生 earliest-anchor（member_snapshot_earliest_anchor_used=true）："
+            "目标窗口早于本地最早 ths_member 快照，当前已固定锚定到最早可用快照；"
+            "该结果可用于排障/观察，但默认不作为发布级晋升证据。"
+        )
+    if not quality_passed:
+        logger.warning(
+            "模型质量门禁未通过 (profitability=%.6f, win_rate=%.6f)，"
+            "模型仍保存但标记为 staging，不会被 Expert 加载",
+            float(quality_gate_payload.get("profitability_mean") or 0.0),
+            float(quality_gate_payload.get("win_rate_mean") or 0.0),
+        )
+
+
 def _build_promotion_compare_window_payload(
     *,
     as_of_date: str,
@@ -160,6 +189,36 @@ def _resolve_learning_fields_shadow_readiness(
         if not blocked_reasons:
             blocked_reasons.append("evidence_gate_failed")
     return bool(ready_for_learned_fields), list(blocked_reasons)
+
+
+def _build_learning_fields_shadow_error_summary(
+    *,
+    out_path: Path,
+    error: BaseException,
+) -> dict[str, Any]:
+    return {
+        "status": "error",
+        "path": str(out_path.as_posix()),
+        "symbol_count": 0,
+        "ready_for_learned_fields": False,
+        "error": str(error),
+    }
+
+
+def _raise_if_learning_fields_shadow_failed(
+    *,
+    meta: dict[str, Any],
+    manifest: Any,
+    learning_fields_shadow_summary: dict[str, Any],
+) -> None:
+    if str((learning_fields_shadow_summary or {}).get("status") or "") != "error":
+        return
+    meta["learning_fields_shadow"] = dict(learning_fields_shadow_summary or {})
+    manifest.metadata = dict(meta)
+    raise RuntimeError(
+        "learning_fields_shadow_build_failed:"
+        f"{str((learning_fields_shadow_summary or {}).get('error') or 'unknown_error')}"
+    )
 
 
 def _build_learning_fields_shadow_symbol_payload(
@@ -716,4 +775,35 @@ def _build_post_eval_reward_diagnostic_payloads(
                 "reward_knob_influence_audit 生成失败；请先检查 reward_decomposition_report / episode_metrics 是否完整。"
             ],
         }
+    return dict(reward_decomposition_report or {}), dict(reward_knob_influence_audit or {})
+
+
+def _apply_post_eval_reward_diagnostics_metadata(
+    *,
+    manifest_metadata: dict[str, Any],
+    eval_metrics: dict[str, Any],
+    reward_mode_effective: str,
+    state_standardization_mode_effective: str,
+    turnover_penalty_coef: float,
+    invalid_action_penalty: float,
+    reward_params_effective: dict[str, Any],
+    algo_cfg_effective: dict[str, Any],
+    utc_now_iso_fn: Callable[[], str],
+    reward_mode_uses_rate_only_fee_reward_fn: Callable[[str], bool],
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    reward_decomposition_report, reward_knob_influence_audit = _build_post_eval_reward_diagnostic_payloads(
+        eval_metrics=eval_metrics,
+        reward_mode_effective=str(reward_mode_effective),
+        state_standardization_mode_effective=str(state_standardization_mode_effective),
+        turnover_penalty_coef=float(turnover_penalty_coef),
+        invalid_action_penalty=float(invalid_action_penalty),
+        reward_params_effective=dict(reward_params_effective or {}),
+        algo_cfg_effective=dict(algo_cfg_effective or {}),
+        utc_now_iso_fn=utc_now_iso_fn,
+        reward_mode_uses_rate_only_fee_reward_fn=reward_mode_uses_rate_only_fee_reward_fn,
+        diagnostic_exceptions=diagnostic_exceptions,
+    )
+    manifest_metadata["reward_decomposition_report"] = dict(reward_decomposition_report or {})
+    manifest_metadata["reward_knob_influence_audit"] = dict(reward_knob_influence_audit or {})
     return dict(reward_decomposition_report or {}), dict(reward_knob_influence_audit or {})

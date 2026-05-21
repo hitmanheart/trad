@@ -2063,17 +2063,11 @@ def _apply_factor_matrix_current_production(
     scope_details_by_trader: dict[str, dict[str, Any]],
     generated_at: str,
 ) -> None:
-    current_config = current.get("config") if isinstance(current.get("config"), dict) else {}
     matrix["current_production"] = {
         "updated_at": str(current.get("updated_at") or generated_at),
         "version_id": str(current.get("version_id") or adopt_result.get("version_id_after") or ""),
         "registry_path": "runtime_data/stock_selector_registry__global.json",
         "manifest_path": str(current_metadata.get("manifest_path") or manifest_path),
-        "runtime_selector_overrides": {
-            "stable_selector_rerank_v4": dict(current_config.get("stable_selector_rerank_v4") or {})
-            if isinstance(current_config.get("stable_selector_rerank_v4"), dict)
-            else {}
-        },
         "feature_scope_by_trader": dict(current_metadata.get("feature_scope_by_trader") or {}),
         "feature_scope_signature_by_trader": dict(current_metadata.get("feature_scope_signature_by_trader") or {}),
         "label_version_by_trader": dict(current_metadata.get("label_version_by_trader") or {}),

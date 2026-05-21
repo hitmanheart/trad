@@ -1332,7 +1332,9 @@
               - `breadth_60d_ex = -0.0057`
             - 当前读法：
               - 更像“取消行业中性化后，前排真钱恶化明显收敛”，
-              - 但还不足以直接当正式 promote 候选。
+              - 当时还不足以直接当正式 promote 候选；
+              - 但该结论已在 `2026-05-21` 的 breadth 残差归因后更新为：
+                - `L2` 可以进入 `trend selector-scope targeted adopt` 正式候选。
           - `L3 time_decay_half_life_42`
             - 当前视为 **无有效行为变化**：
               - `training_profile_id` 已变成 `half_life_42`
@@ -1390,8 +1392,60 @@
           - 因此当前 `trend` 的推荐收敛顺序固定为：
             1. 默认优先沿 `L2` 这条“更干净的趋势续航恢复”读法继续；
             2. `L4` 只保留为长周期强化反证或后续更强进攻版候选；
-            3. 在 `L2` breadth 仍未转正前，不直接 promote；
+            3. 先把 `L2 breadth` 的残差解释清楚，再决定是否 promote；
             4. 在此之前，不切去 reward 主线。
+       6.3 **`2026-05-21` 的 `L2 breadth` 残差归因已完成，当前固定收口为：**
+          - `18` 个窗口里有 `17` 个窗口具备可比 `20d` 标签；
+          - `selected_top12 20d avg_delta_mean` 整体仍为正，约 `+0.0070`；
+          - 分状态读法已经明显收敛：
+            - `normal`: 约 `-0.00026`
+            - `short_risk`: 约 `+0.0143`
+            - `extreme_risk`: 约 `+0.0257`
+            - `strong`: 约 `-0.0010`
+          - 这说明 `L2` 的 breadth 问题已经不是“跨所有状态都失效”的结构性失败，
+            而是**少数 `normal` 窗口的残差拖累**。
+          - 当前主要负拖累窗口固定为：
+            - `2025-08-04 normal`
+            - `2025-01-02 normal`
+            - `2026-04-02 normal`
+            - `2026-02-13 normal`
+          - 其中还要再区分两类：
+            1. **上游候选本身就偏掉的窗口**
+               - 如 `2025-08-04 / 2026-04-02`
+               - `candidate_top20 20d` 也为负
+               - 更像右侧强确认 / 强爆发画像被推得略过
+            2. **候选层已经改善，但 `selected_top12` 压缩没把 breadth 完整承接下来的窗口**
+               - 如 `2025-01-02 / 2026-02-13`
+               - `candidate_top20 20d` 已转正，但 `selected_top12 20d` 仍转负
+               - 说明残差并不全在前段，也有一部分停留在最终前排压缩层
+          - `normal` 负拖累窗口的共同画像也已固定：
+            - 新进票通常更高：
+              - `amount_ratio_10v10`
+              - `volume_ratio_10v10`
+              - `energy_confirm_uptrend`
+            - 但并不稳定更高：
+              - `return_20d`
+              - `relative_strength_20d`
+            - 因此当前最可信读法不是“L2 把趋势做弱了”，
+              而是**在少数 `normal` 轮动窗口里，仍会把 `trend` 往右侧强确认票上推过头**。
+          - 与前面的 symbol diff 一起看，当前结论已经足够明确：
+            - `L2` 的主收益来源真实存在，而且换进票整体未来收益更高、回撤更浅；
+            - breadth 残差已收敛为少量 `normal` 窗口代价，不再构成“不能进入正式候选”的硬阻塞；
+            - 因此后续默认口径应改为：
+              1. `L2` 可以作为 `trend` 的 **selector-scope targeted adopt 正式候选**
+              2. `L4` 继续只保留为长周期进攻版研究候选
+              3. `trend reward regression` 继续后置，不与这轮 selector promote 混改
+          - `2026-05-21` 已按上述口径完成正式 adopt：
+            - 正式 registry current 已切到：
+              - `lgbm_ranker__2026-05-20__selector_quality_repair__lgbm_train_20260520_220402`
+            - 当前正式 `trend`：
+              - `model_path -> trend__selector_quality_repair__lgbm_train_20260520_220402.pkl`
+              - `feature_scope_by_trader.trend -> shared_scope_all_traders`
+              - `label_version_by_trader.trend -> label_v7_trend_retention_v2_h10`
+            - 同轮已确认：
+              - 当时 `stable_selector_rerank_v4` 尚未退役；后续已于 `2026-05-21` 完成第二段代码退役
+              - `opportunistic / explorer` current 不受影响
+            - 因此这条线的当前状态已经从“正式候选”进入“正式 current 观察期”。
        7. 在这几步完成前，不得把 `trend` 问题改写成 reward / held 主矛盾。
    - 暂不做什么：
      - 不先做统一长持有奖励
@@ -1508,8 +1562,8 @@
 | `opportunistic` 上游送池补强 | 本文 `0.6` | 进行中 | “配置字段假生效”这一层已退出主线；当前已完成机制修正与 challenger/forward compare 收口，但还没有正式 current promote。剩余只围绕量能爆发 / 右侧确认 / 假爆发过滤与正式 4 档状态切片，继续回答“哪些票该进池” | 本文 `0.6 / 0.7 / 0.9` |
 | `explorer formal current = v5+50` 配置落地 | 本文 `0.6.2A / 0.6.2B` | 完成 | daily / startup-gap / 单测已对齐 `explorer max_candidates_by_trader=50` + `candidate_generation_buffer_multiplier=2.5`；这是当前正式代码事实，不再作为待 promote 候选描述 | 后续若要改 current，先回写本文再改代码 |
 | `explorer` 50/60 shadow + 上下文门控 | 本文 `0.6` | 进行中 | 当前剩余工作不是重跑“50 能不能上”，而是固定 `50` 为主影子挡位、`60` 为稳健对照，继续只做上下文门控 shadow，不与 reward / downstream 混改 | 本文 `0.6.2A / 0.6.2B / 21.3` |
-| `stable` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成最小前段 challenger 挂载、Docker 单测、`stable-lite` 18 窗口跨年只读 compare、selector 漏传导归因，以及 `stable selector boundary rerank v2/v3/v4` 连续只读验证；`v4(normal + volatility_20d>=0.02 guard)` 已于 `2026-05-20` 作为 `stable` selector runtime override promote 进正式 current，契约、代码、registry 与 factor matrix 已同步；`stable` 第三轮 reward regression 方案卡已补齐，但尚未实施 | 后续只跟踪正式运行效果，并在口径稳定后按 `fix-jiaqiang-2 4.3.4` 单开 reward regression |
-| `trend` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成第一版 challenger、历史 schema 根因核对、post-schema 12 窗口 compare、第二轮 `soft gate` 18 窗口主 probe、`candidate_top20 -> selected_top12` 传导归因，以及 trend trader-specific mismatch 纠偏 probe。`2026-05-20` 的 `L2/L3/L4` no-write compare 与 `2026-05-21` 的 `baseline vs L2/L4` symbol diff 也已完成：`L2` 当前最像“更干净地把大票真趋势续航样本放回前排”，`L3` 视为无有效行为变化，`L4` 则更像“收益更强但波动和混杂也更高”的长周期进攻票。当前主矛盾仍收口到 selector / raw ranker mismatch，`style-fit` 只保留第二层局部核查 | 当前先按 `L2` 作为默认主候选继续，只补“为什么 breadth 仍未转正”的最小归因；`L4` 仅保留为长周期强化反证，不再继续拍新的前段阈值，旧 schema 回填也暂不优先 |
+| `stable` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成最小前段 challenger 挂载、Docker 单测、`stable-lite` 18 窗口跨年只读 compare、selector 漏传导归因，以及 `stable selector boundary rerank v2/v3/v4` 连续只读验证；随后又完成“candidate model + override off”正式切换与第二段代码退役，当前正式 `stable` 已不再依赖 runtime override。`stable` 第三轮 reward regression 方案卡已补齐，但尚未实施 | 后续只跟踪新 formal current 的正式运行效果，并在口径稳定后按 `fix-jiaqiang-2 4.3.4` 单开 reward regression |
+| `trend` 上游送池 + 排序补强 | 本文 `0.6` | 完成 | 已完成第一版 challenger、历史 schema 根因核对、post-schema 12 窗口 compare、第二轮 `soft gate` 18 窗口主 probe、`candidate_top20 -> selected_top12` 传导归因、trend trader-specific mismatch 纠偏 probe、`2026-05-21` 的 `L2 breadth` 最小残差归因，以及同日的 `trend selector-scope targeted adopt` 正式落地。当前正式 `trend` 已切到 `L2(shared_scope_all_traders + label_v7_trend_retention_v2_h10)` | 后续只进入正式 current 观察期；若后面继续做 `trend RL / reward regression`，统一转 `fix-jiaqiang-2 4.3.6`，不再回头扩 selector 新实验 |
 | 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 未实施 | 当前只完成研究收口与实施边界定义，正式小步改动尚未开启 | `fix-celue-1 0.3` 第三阶段后转 `fix-jiaqiang-1` |
 | 非 downstream 能力线队列（selector / Team Gate / RL / posterior） | `fix-jiaqiang-2` | 进行中 | selector / observation / calibration 等 lane 已进入方案收口或证据累积，正式改动仍服从总顺序 | 本文 `0.3 / 0.6`，需要时转 `fix-jiaqiang-2` |
 | `explorer` 风格对齐：downstream 评估 | `fix-jiaqiang-1` | 未实施 | 当前已由数据支持的判断是：`explorer` 主矛盾仍先在上游候选质量，downstream 暂不适合直接放权；后续只允许按“解释层增强 / 分状态小步 compare / 不与 selector 与 reward 混改”推进 | `fix-celue-1 17.6 / 20.*`，进入第三阶段后转 `fix-jiaqiang-1` |
@@ -1519,7 +1573,8 @@
 | 真实持有链归因补证据 | 本文 `0.6` | 进行中 | 现有证据已足够冻结旧 `candidate A(held_days>=5...)`：真实连续持有 run 很短，且对当前已买到的票机械延长到 `5/10/15` 天平均并不更赚钱。剩余价值只在于服务 reward regression 进入条件，而不是再单开 holding 主线 | 本文 `0.6 / 0.9` |
 | `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成方案收口：正式主线仍以 `log_return_net_fee` 为核心，reward candidate 方向固定为“同一骨架 + 分 trader horizon / 回吐 / 续航权重”。当前还没有进入正式 regression 实施，后续必须等上游阶段满足进入条件 | 本文 `18.4A`，后续满足 `0.3` 第四阶段进入条件后，转 `fix-jiaqiang-2` 做 regression / offline eval |
 | `candidate A(held_days>=5...)` 旧版 holding 候选 | 本文 `0.6.3 / 0.9` | 冻结 | 已确认其核心阈值与 opportunistic 真实样本结构失配；不再作为当前主线长跑对象 | 仅保留历史证据，后续如重开，必须以新候选身份重新立题 |
-| `stable runtime override` 安全退役 | 本文 `4A` | 进行中 | 退役边界、职责拆分、可接受损失范围、不可接受退役方式都已收口；进一步只读归因已确认：override 救回票 `6/6` 仍在 `forward_only_off candidate_top20`，但 `6/6` 都没能进入最终 `selected_top12`，说明当前剩余主矛盾已收口到 selector / ranker / style-fit 承接层，不能直接删 override。`2026-05-20` 已完成第一枪 `selector_stable_drawdown_aware_compounding_quality_v2`：`top10_20d -0.0663 -> +0.1039`、`top10_60d -0.1611 -> +0.2340`、`breadth_20d -0.0048 -> +0.0165`、`breadth_60d -0.0323 -> +0.0353`、`dd_avg 0.1797 -> 0.1537`，说明训练层已有机会自然接住这批“利润保留型强票”。`2026-05-21` 用正确 candidate 模型对象重跑 `current_on / current_off / candidate(override off)` 后又进一步确认：override 当前救回票总计 `6` 只，`candidate_off` 仍是 `6/6` 都能进 `candidate_top20`，但 `0/6` 能自然进入 `selected_top12`；不过旧的“candidate_off 相对 current_off 为 0 增益”结论已撤回，真实结果是 `candidate_off` 相对 `current_off` 的 `5/10/20d avg_delta_mean` 分别约 `+0.32pp / +0.32pp / +2.93pp`，相对 `current_on` 也约为 `+0.32pp / +0.18pp / +2.59pp` | 当前固定收口改为“两件事同时成立”：一是训练层方向明显是对的，二是 candidate 新模型并没有以 override 同职责方式接回那 `6` 只边界票，因此 override 仍不能按“等价替代已成立”口径直接退役；下一步只允许继续做 `candidate_off vs current_on/current_off` 的 `raw_rank / final_rank / style-fit` 边界承接归因，reward regression 继续后置，不与退役 compare 混轮 |
+| `stable runtime override` 安全退役 | 本文 `4A` | 完成 | 退役边界、职责拆分、可接受损失范围与先退正式接线、再删实现的顺序都已按计划执行。`2026-05-21` 先完成第一段：正式 current 切到 `candidate model + override off`；随后完成第二段：删除 ranker runtime 分支、registry adopt 透传、factor matrix current_production override 快照、对应单测与一次性研究脚本，并把正式 registry current 配置壳一并清掉。保留内容只剩历史证据与研究结论，不再保留运行时正式能力。 | 后续只保留历史归因证据；若未来要重新引入同类 runtime override，必须以新任务重新立题，不得复活旧实现 |
+| `style_fit shadow` formal retrain SSOT 对齐 | `fix-jiaqiang-2` + `PROJECT_CONTRACTS` | 进行中 | 已确认当前 formal selector current 是 `registry current` 组装出的 4-trader mixed context，而不是单一 targeted manifest；`2026-05-21` 已手动按真实 mixed current 完成一轮 4-trader supervised shadow refresh，并把 registry / report 对齐到同一 shadow version。剩余缺口是把这条纪律固化成正式任务卡与长期契约，避免后续又按单 manifest 误训出单 trader shadow | 本文 `0.6.1B`，后续转 `fix-jiaqiang-2 4.1A / 7` 与 `PROJECT_CONTRACTS` |
 
 #### 0.6.1A `explorer` 风格对齐任务卡（主线追踪版）
 
@@ -1559,6 +1614,45 @@
      - reward regression 状态变化
    - 都必须同轮回写本文 `0.6.1`
    - 不允许只更新 `fix-jiaqiang-1 / 2` 子文档而不回写总表
+
+#### 0.6.1B `style_fit shadow` formal retrain 对齐任务卡（主线追踪版）
+
+这一卡只服务一个目的：
+
+- 防止后续把 `style_fit shadow` 的 formal retrain 继续误当“随便拿一个 targeted manifest 就能训”的单 trader 动作；
+- 也防止当前已经修到机器状态里的 4-trader mixed context 事实，后面又在周训或人工 refresh 时被静默打回单 trader shadow。
+
+已确认事实：
+
+1. 当前正式 selector current 不是单一 trader manifest：
+   - formal current 以 `runtime_data/stock_selector_registry__global.json::current` 为准；
+   - 它是一个按 trader 组装后的 mixed current。
+2. `2026-05-21` 的手动 refresh 已证明：
+   - 若直接按某个 targeted manifest 走 shadow retrain，结果会退化成单 trader shadow；
+   - 只有按 registry current 的真实 4-trader mixed context 重训，才能得到可与 formal current 对齐的 supervised shadow。
+
+固定分工：
+
+1. **主入口**
+   - 统一由本文 `0.6.1` 追踪状态。
+2. **正式职责边界**
+   - 这不是 selector promote，也不是 reward / downstream 工作；
+   - 它只负责保证：formal selector current 对应的 `style_fit shadow` retrain 上下文正确、可追踪、不会降级成单 trader。
+3. **当前状态**
+   - `进行中`
+   - 机器状态已手动修正完成；
+   - 但自动周训 / formal refresh 的长期契约和最小实施卡还需要继续固化。
+4. **成功标准**
+   - formal current 若是 4-trader mixed current，则 formal retrain 必须产出 `4` 个 trader 的 supervised shadow；
+   - registry `current.metadata` 与 `runtime_data/tmp/style_fit_shadow_report_last.json` 必须指向同一 shadow version；
+   - 不允许单 trader shadow 覆盖或冒充 4-trader formal current 对应的正式 shadow。
+5. **回写纪律**
+   - 后续凡是：
+     - shadow retrain 入口修正
+     - formal refresh 行为变化
+     - registry / report 追踪字段变化
+   - 都必须同轮回写本文 `0.6.1` 与 `fix-jiaqiang-2` 子表；
+   - 不允许只改实现或只改机器状态，不改任务状态。
 
 #### 0.6.2 统一最小验证包（避免重复验证）
 
@@ -2053,6 +2147,61 @@
   - 为了删 override，把“利润保留型强票”的正式识别能力一起丢掉；
   - 把本该由 `reward / 持有` 解决的问题，硬塞回 selector；
   - 把本该由 `downstream` 负责的极端风险保护，偷渡回 selector / reward。
+- 当前关于“能不能直接删 `v4/override` 代码”的固定结论：
+  - **不能现在删。**
+  - 原因不是情绪上保守，而是当前代码仍有真实消费者：
+    1. 正式 registry `current.version_id` 仍显式挂着 `stable_selector_rerank_v4`
+    2. runtime ranker 仍会读取 `_runtime_selector_config.stable_selector_rerank_v4`
+    3. 单测、registry 透传和多份只读研究脚本都还在消费这条能力
+  - 因此安全退役必须分两步：
+    1. **先退正式接线**
+       - 先让正式 current 不再依赖 `stable_selector_rerank_v4`
+       - 并完成最小观察，确认真钱主增益没有被误删
+    2. **再删实现代码**
+       - 一次性清掉 registry 透传、ranker 分支、测试与研究脚本
+       - 避免出现“正式已停用，但实现和契约半残留”的维护噪音
+  - 在这一步完成前：
+    - 允许继续保留现有实现
+    - 不允许再把这套 runtime override 扩散复制到其他 trader
+- 第一段正式切换任务卡（只切正式接线，不删实现）：
+  - 目标：
+    - 把 `stable` 正式 current 切到 `candidate model + override off`
+    - 验证 `profit-first` 口径下，是否已经可以不用 `v4` 继续跑正式
+  - 建议切换形态：
+    1. targeted adopt：
+       - `runtime_data/stock_selection_lgbm_ranker/2026-05-20_lgbm_ranker_manifest__selector_quality_repair__lgbm_train_20260521_000531.json`
+       - 只替换 `stable`
+    2. override 状态：
+       - 不删代码
+       - `current.config.stable_selector_rerank_v4.enabled = false`
+       - 第一段先保留整段配置，只把 `enabled` 显式改成 `false`
+       - 原因：这样 auto-promotion 后续仍会保留“关闭态”，不会被周训静默重新打开
+  - 同步文件：
+    - `runtime_data/stock_selector_registry__global.json`
+    - `runtime_data/stock_selector_factor_matrix.json`
+    - `README.md`
+    - 本文 `4A`
+  - 最小验收：
+    1. current 里 `stable` 模型路径已切到 `20260521_000531`
+    2. runtime config 里 `stable_selector_rerank_v4.enabled == false`
+    3. factor matrix `current_production` 与 registry 一致
+    4. 与当前 `current_on` 相比，`20d` 真钱主增益不出现材料性恶化
+    5. `stable` 大回撤保护没有出现新的明显缺口
+  - 回滚：
+    1. 直接回退 registry history 到上一版 current
+    2. 或重新把 `stable_selector_rerank_v4.enabled` 打回 `true`
+  - 当前边界：
+    - 这一步只回答“正式是否还需要开着 override”
+    - 不回答“代码能不能删”
+    - 代码删除必须等第一段切换稳定后再做第二段
+  - `2026-05-21` 执行结果：
+    1. current 已切到：
+       - `lgbm_ranker__2026-05-20__selector_quality_repair__lgbm_train_20260521_000531`
+    2. `stable` 正式模型路径已切到：
+       - `stable__selector_quality_repair__lgbm_train_20260521_000531.pkl`
+    3. `stable_selector_rerank_v4.enabled == false`
+    4. factor matrix `current_production` 已同步到同一版本
+    5. 当前状态已从“任务卡”进入“正式观察期”
 - 当前量化拆分结论（只读研究）：
   - `base -> stable-lite`：
     - `5d avg_delta_mean = +0.0033`
@@ -2190,9 +2339,9 @@
        否则不要同时跑多条 stable 标签支线。
   5.2 **当前最小承接 compare 的对照组固定**
      - `current_on`：
-       - 当前正式 `stable_selector_rerank_v4` 开启口径
+       - 历史第一段切换前的 `override on` 对照口径
      - `current_off`：
-       - 关闭 override 的当前模型口径
+       - 历史第一段切换前、关闭 override 的同模型口径
      - `candidate`：
        - 新的 stable selector/training paired-control 候选
        - 要求 **override 关闭**
@@ -2256,6 +2405,33 @@
        - 但它并不是按 override 同职责把那 `6` 只边界票接回 `selected_top12`；
        - 因此 override 还不能按“等价替代已成立”口径直接退役；
        - 下一步只允许继续补 `candidate_off vs current_on/current_off` 的 `raw_rank / final_rank / style-fit` 边界承接归因，不再重复争论旧的假 `0` 增益结论。
+     - `2026-05-21` 又补了 `rank bridge` 只读归因：
+       - [tools/tmp_stable_candidate_override_rank_bridge_probe_20260521.py](/G:/gp/trad/tools/tmp_stable_candidate_override_rank_bridge_probe_20260521.py)
+       - [runtime_data/tmp/stable_candidate_override_rank_bridge_probe_20260521.json](/G:/gp/trad/runtime_data/tmp/stable_candidate_override_rank_bridge_probe_20260521.json)
+     - 已由数据支持的进一步结论：
+       - 那 `6` 只 override 边界票在 `current_off` 下本来也不是 `13/14` 名附近的轻边界票；
+       - 它们在 `current_off` 的 `raw_rank` 平均约 `56`、`final_rank` 平均约 `67.8`；
+       - 到 `candidate_off` 后反而进一步掉到：
+         - `raw_rank` 平均约 `111.2`
+         - `final_rank` 平均约 `116.3`
+       - `6` 只里：
+         - `0/6` 进入 `candidate_off final_top12`
+         - 只有 `1/6` 进入 `candidate_off final_top20`
+       - 这批票在 `current_off` 的 `final_rank` 平均会被 style-fit 再压约 `+11.8` 名；
+       - 到 `candidate_off` 后平均只再压约 `+5.2` 名。
+     - 因此当前主因进一步收口为：
+       - **不是 style-fit 在 candidate 新模型里把这 6 只票临门一脚压掉；**
+       - **而是 candidate 新模型的 raw rank 本身就没有打算把它们放进前排。**
+     - 同时也要避免误读：
+       - `candidate_off` 整体真钱更强，不等于“那 6 只 override 票其实不重要”；
+       - 但对业务目标的优先级必须改正：
+         1. **第一目标是整体更赚钱、尾部风险不过度恶化**，不是复刻 override 当年救过的具体符号；
+         2. candidate 新模型已经换成了一套整体更赚钱的前排票型，这是当前最重要的正证据；
+         3. 那 `6` 只 override 票现在更适合作为“模型盲区解释样本”，而不是 candidate 新模型必须逐只接回的硬验收项；
+         4. 所以下一步该补的是：
+            - `profit-first` 口径下，candidate 新模型是否已经足够强到可以作为 override 退役主候选；
+            - 以及 `raw_rank` 还遗漏了哪类“利润保留型边界好票”；
+            - 而不是继续把“是否接回 override 同票”当成主目标。
   6. **建议直接排出的低性价比方向：**
      - 不先扩新字段；
      - 不先改 `candidate_generation`;

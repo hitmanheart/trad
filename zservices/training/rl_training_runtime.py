@@ -123,25 +123,26 @@ from zservices.training.rl_training_runtime_env import (
     _try_predict_action_probs_for_slot,
 )
 from zservices.training.rl_training_runtime_eval import (
-    _build_empty_eval_result_payload,
-    _build_eval_action_diagnostics_from_state,
+    _build_empty_eval_result_payload_from_state,
+    _build_eval_action_diagnostics_context,
     _build_eval_action_rate_summary,
+    _build_eval_diagnostics_initial_state,
     _build_eval_fee_diagnostics_context,
-    _build_eval_result_payload,
-    _build_eval_risk_response_diagnostics,
+    _build_eval_result_payload_from_state,
+    _build_eval_symbol_maps,
     _estimate_executed_trade_fees_rate_only as _eval_estimate_executed_trade_fees_rate_only,
     _estimate_executed_trade_fees_reward as _eval_estimate_executed_trade_fees_reward,
-    _extract_eval_info_symbols_and_trades,
-    _mean_eval_metric,
-    _record_eval_action_count_diagnostics,
-    _record_eval_bucket_action_usage,
-    _record_eval_continuous_action_usage,
+    _extract_eval_reset_symbol_and_update_touched,
+    _merge_eval_step_diagnostics_outcome,
     _record_eval_episode_completion,
-    _record_eval_trade_diagnostics,
-    _safe_apply_eval_fee_impact_diagnostics,
+    _record_eval_runtime_timing_metadata,
+    _record_eval_step_info_diagnostics,
+    _resolve_eval_action_max_id,
 )
 from zservices.training.rl_training_runtime_eval_diagnostics import (
+    _apply_post_eval_reward_diagnostics_metadata as _eval_diagnostics_apply_post_eval_reward_diagnostics_metadata,
     _build_learning_fields_shadow_artifact as _eval_diagnostics_build_learning_fields_shadow_artifact,
+    _build_learning_fields_shadow_error_summary as _eval_diagnostics_build_learning_fields_shadow_error_summary,
     _build_post_eval_gate_and_compare_payloads as _eval_diagnostics_build_post_eval_gate_and_compare_payloads,
     _build_post_eval_reward_diagnostic_payloads as _eval_diagnostics_build_post_eval_reward_diagnostic_payloads,
     _build_promotion_compare_window_payload as _eval_diagnostics_build_promotion_compare_window_payload,
@@ -149,9 +150,12 @@ from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_reward_decomposition_report_payload as _eval_diagnostics_build_reward_decomposition_report_payload,
     _build_reward_knob_influence_audit_payload as _eval_diagnostics_build_reward_knob_influence_audit_payload,
     _build_sector_evidence_gate_payload as _eval_diagnostics_build_sector_evidence_gate_payload,
+    _log_post_eval_gate_warnings as _eval_diagnostics_log_post_eval_gate_warnings,
+    _raise_if_learning_fields_shadow_failed as _eval_diagnostics_raise_if_learning_fields_shadow_failed,
     _resolve_learning_fields_shadow_readiness as _eval_diagnostics_resolve_learning_fields_shadow_readiness,
 )
 from zservices.training.rl_training_runtime_finalization import (
+    _apply_failed_manifest_state as _finalization_apply_failed_manifest_state,
     _build_completed_history_entry_from_finalize_context as _finalization_build_completed_history_entry_from_finalize_context,
     _build_failed_history_entry_from_finalize_context as _finalization_build_failed_history_entry_from_finalize_context,
     _elapsed_seconds_since as _finalization_elapsed_seconds_since,
@@ -177,6 +181,7 @@ from zservices.training.rl_training_runtime_market_env import (
 from zservices.training.rl_training_runtime_metadata import (
     _apply_algo_overrides as _metadata_apply_algo_overrides,
     _apply_completed_manifest_metadata,
+    _apply_completed_vector_runtime_timing_metadata,
     _apply_observation_profile_effective_metadata as _metadata_apply_observation_profile_effective_metadata,
     _apply_optimization_context_metadata,
     _apply_serving_model_snapshots_metadata,
@@ -246,6 +251,7 @@ from zservices.training.rl_training_runtime_observation import (
     _resolve_observation_profile,  # noqa: F401 - legacy test/import surface
 )
 from zservices.training.rl_training_runtime_progress import (
+    _build_progress_callback_factory,
     _build_training_runtime_progress_helpers,
     _run_training_stage_with_progress,
 )
@@ -803,86 +809,6 @@ def _publish_completed_incumbent_and_serving_snapshots(
     )
 
 
-def _write_training_run_manifest(*, manifest: TraderRLTrainingRunManifest, manifest_path: Path) -> None:
-    _finalization_write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
-
-
-def _elapsed_seconds_since(started_at_dt: datetime) -> int | None:
-    return _finalization_elapsed_seconds_since(started_at_dt, utcnow_fn=datetime.utcnow)
-
-
-def _build_completed_history_entry_from_finalize_context(
-    *,
-    manifest: TraderRLTrainingRunManifest,
-    runtime_metadata: dict[str, Any],
-    run_id: str,
-    trader_type: str,
-    window_days: int,
-    as_of_date: str,
-    run_dir: Path,
-    manifest_path: Path,
-    artifact_id: str,
-    eval_metrics: dict[str, Any],
-    promotion_decision: dict[str, Any],
-    selection_fact: dict[str, Any] | None,
-) -> dict[str, Any]:
-    return _finalization_build_completed_history_entry_from_finalize_context(
-        manifest=manifest,
-        runtime_metadata=runtime_metadata,
-        run_id=run_id,
-        trader_type=trader_type,
-        window_days=int(window_days),
-        as_of_date=as_of_date,
-        run_dir=run_dir,
-        manifest_path=manifest_path,
-        artifact_id=str(artifact_id),
-        eval_metrics=eval_metrics,
-        promotion_decision=dict(promotion_decision),
-        selection_fact=selection_fact,
-        build_completed_training_history_entry_fn=_build_completed_training_history_entry,
-    )
-
-
-def _build_failed_history_entry_from_finalize_context(
-    *,
-    exc: Exception,
-    manifest: TraderRLTrainingRunManifest,
-    runtime_metadata: dict[str, Any],
-    run_id: str,
-    trader_type: str,
-    window_days: int,
-    as_of_date: str,
-    run_dir: Path,
-    manifest_path: Path,
-    selection_fact: dict[str, Any] | None,
-) -> dict[str, Any]:
-    return _finalization_build_failed_history_entry_from_finalize_context(
-        exc=exc,
-        manifest=manifest,
-        runtime_metadata=runtime_metadata,
-        run_id=run_id,
-        trader_type=trader_type,
-        window_days=int(window_days),
-        as_of_date=as_of_date,
-        run_dir=run_dir,
-        manifest_path=manifest_path,
-        selection_fact=selection_fact,
-        build_failed_training_history_entry_fn=_build_failed_training_history_entry,
-    )
-
-
-def _resolve_training_finish_timing(
-    *,
-    manifest: TraderRLTrainingRunManifest,
-    started_at_dt: datetime,
-) -> tuple[str, float]:
-    return _finalization_resolve_training_finish_timing(
-        manifest=manifest,
-        started_at_dt=started_at_dt,
-        elapsed_seconds_since_fn=_elapsed_seconds_since,
-    )
-
-
 def _finalize_completed_training_run(
     *,
     manifest: TraderRLTrainingRunManifest,
@@ -910,9 +836,9 @@ def _finalize_completed_training_run(
     eval_episodes: int,
     quality_passed: bool,
 ) -> dict[str, Any]:
-    _write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
+    _finalization_write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
 
-    hist_entry = _build_completed_history_entry_from_finalize_context(
+    hist_entry = _finalization_build_completed_history_entry_from_finalize_context(
         manifest=manifest,
         runtime_metadata=runtime_metadata,
         run_id=run_id,
@@ -925,12 +851,14 @@ def _finalize_completed_training_run(
         eval_metrics=eval_metrics,
         promotion_decision=dict(promotion_decision),
         selection_fact=selection_fact,
+        build_completed_training_history_entry_fn=_build_completed_training_history_entry,
     )
     _append_history(history_path=history_path, entry=hist_entry)
 
-    finished_at_utc, duration_sec = _resolve_training_finish_timing(
+    finished_at_utc, duration_sec = _finalization_resolve_training_finish_timing(
         manifest=manifest,
         started_at_dt=started_at_dt,
+        elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
     )
 
     best_effort_write_run_receipt(
@@ -1005,22 +933,18 @@ def _finalize_failed_training_run(
     stage1_steps: int,
     stage2_steps: int,
 ) -> dict[str, Any]:
-    observation_runtime_consistency = runtime_metadata.setdefault(
-        "observation_runtime_consistency",
-        {"status": "pending", "failure_reason": None, "entries": []},
+    manifest_path = _finalization_apply_failed_manifest_state(
+        exc=exc,
+        manifest=manifest,
+        runtime_metadata=runtime_metadata,
+        runtime_timing=runtime_timing,
+        record_timing_fn=record_timing,
+        run_total_started=float(run_total_started),
+        utc_now_iso_fn=_utc_now_iso,
+        run_dir=run_dir,
     )
-    if isinstance(observation_runtime_consistency, dict):
-        observation_runtime_consistency["status"] = "failed"
-        observation_runtime_consistency["failure_reason"] = str(exc)
-    runtime_timing["failed_at_utc"] = _utc_now_iso()
-    record_timing("total_runtime", run_total_started)
-    manifest.status = "failed"
-    manifest.finished_at_utc = _utc_now_iso()
-    manifest.error = str(exc)
-    manifest.metadata = dict(runtime_metadata)
-    manifest_path = run_dir / "manifest.json"
-    _write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
-    hist_entry = _build_failed_history_entry_from_finalize_context(
+    _finalization_write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
+    hist_entry = _finalization_build_failed_history_entry_from_finalize_context(
         exc=exc,
         manifest=manifest,
         runtime_metadata=runtime_metadata,
@@ -1031,14 +955,16 @@ def _finalize_failed_training_run(
         run_dir=run_dir,
         manifest_path=manifest_path,
         selection_fact=selection_fact,
+        build_failed_training_history_entry_fn=_build_failed_training_history_entry,
     )
     try:
         _append_history(history_path=history_path, entry=hist_entry)
     except Exception:
         pass
-    finished_at_utc, duration_sec = _resolve_training_finish_timing(
+    finished_at_utc, duration_sec = _finalization_resolve_training_finish_timing(
         manifest=manifest,
         started_at_dt=started_at_dt,
+        elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
     )
 
     best_effort_write_run_receipt(
@@ -4183,32 +4109,6 @@ def _build_post_eval_gate_and_compare_payloads(
     )
 
 
-def _build_promotion_compare_window_payload(
-    *,
-    as_of_date: str,
-    window_days: int,
-    selection_mode: str,
-    curriculum_plan: dict[str, Any],
-) -> dict[str, Any]:
-    return _eval_diagnostics_build_promotion_compare_window_payload(
-        as_of_date=as_of_date,
-        window_days=int(window_days),
-        selection_mode=selection_mode,
-        curriculum_plan=curriculum_plan,
-    )
-
-
-def _resolve_learning_fields_shadow_readiness(
-    *,
-    quality_passed: bool,
-    evidence_gate: dict[str, Any],
-) -> tuple[bool, list[str]]:
-    return _eval_diagnostics_resolve_learning_fields_shadow_readiness(
-        quality_passed=bool(quality_passed),
-        evidence_gate=evidence_gate,
-    )
-
-
 def _build_reward_decomposition_report_payload(
     *,
     eval_metrics: dict[str, Any],
@@ -4265,71 +4165,6 @@ def _build_post_eval_reward_diagnostic_payloads(
         utc_now_iso_fn=_utc_now_iso,
         reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
         diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-    )
-
-
-def _build_training_env_common_kwargs(
-    *,
-    env_family: str,
-    seat_symbol_count: int,
-    action_space_family: str,
-    window_size: int,
-    initial_balance: float,
-    trader_id: str,
-    risk_params_override: dict[str, Any],
-    disable_dynamic_risk_scaling: bool,
-    enable_fundamental: bool,
-    enable_sector_features: bool,
-    enable_sector_weak_moneyflow_features: bool,
-    enable_sector_raw_facts: bool,
-    enable_cyq_features: bool,
-    enable_market_env_features: bool,
-    enable_market_env_probe_features: bool,
-    enable_market_env_raw_facts: bool,
-    enable_market_env_raw_breadth: bool,
-    enable_stock_behavior_features: bool,
-    fundamental_analyzer: Any | None,
-    fundamental_config: dict[str, Any] | None,
-    reward_mode: str,
-    turnover_penalty_coef: float,
-    invalid_action_penalty: float,
-    risk_pressure_reward_scale: float,
-    preferred_holding_count_min: int | None,
-    preferred_holding_count_max: int | None,
-    holding_count_penalty_coef: float,
-    target_position_buckets: list[float],
-    state_standardization_mode: str,
-) -> dict[str, Any]:
-    return _env_build_training_env_common_kwargs(
-        env_family=env_family,
-        seat_symbol_count=int(seat_symbol_count),
-        action_space_family=action_space_family,
-        window_size=int(window_size),
-        initial_balance=float(initial_balance),
-        trader_id=trader_id,
-        risk_params_override=risk_params_override,
-        disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-        enable_fundamental=bool(enable_fundamental),
-        enable_sector_features=bool(enable_sector_features),
-        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-        enable_sector_raw_facts=bool(enable_sector_raw_facts),
-        enable_cyq_features=bool(enable_cyq_features),
-        enable_market_env_features=bool(enable_market_env_features),
-        enable_market_env_probe_features=bool(enable_market_env_probe_features),
-        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-        enable_stock_behavior_features=bool(enable_stock_behavior_features),
-        fundamental_analyzer=fundamental_analyzer,
-        fundamental_config=fundamental_config,
-        reward_mode=reward_mode,
-        turnover_penalty_coef=float(turnover_penalty_coef),
-        invalid_action_penalty=float(invalid_action_penalty),
-        risk_pressure_reward_scale=float(risk_pressure_reward_scale),
-        preferred_holding_count_min=preferred_holding_count_min,
-        preferred_holding_count_max=preferred_holding_count_max,
-        holding_count_penalty_coef=float(holding_count_penalty_coef),
-        target_position_buckets=target_position_buckets,
-        state_standardization_mode=state_standardization_mode,
     )
 
 
@@ -5310,7 +5145,7 @@ def run_scheduled_trader_rl_training_job(
             "disabled_reason": "not_evaluated_yet",
         },
     )
-    _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
+    _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
     history_path = runtime_dir / "training_history.json"
     env1: Any | None = None
@@ -5534,7 +5369,7 @@ def run_scheduled_trader_rl_training_job(
         }
         meta["training_early_stop"] = dict(early_stop_state)
         manifest.metadata = dict(meta)
-        _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
+        _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
         _best_effort_write_progress(
             _build_training_progress_reset_payload(
                 updated_at_utc=_utc_now_iso(),
@@ -5553,7 +5388,7 @@ def run_scheduled_trader_rl_training_job(
             risk_params_override["buy_step_ratio"] = 0.15
         elif tt == "explorer":
             risk_params_override["buy_step_ratio"] = 0.18
-        training_env_common_kwargs = _build_training_env_common_kwargs(
+        training_env_common_kwargs = _env_build_training_env_common_kwargs(
             env_family=str(env_family),
             seat_symbol_count=int(seat_symbol_count),
             action_space_family=str(action_space_family),
@@ -5596,7 +5431,7 @@ def run_scheduled_trader_rl_training_job(
         )
         meta["trader_style_profile"] = dict(trader_style_profile)
         manifest.metadata = dict(meta)
-        _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
+        _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
         env1_build_started = time.perf_counter()
         env1 = _build_learning_env(
@@ -5693,7 +5528,7 @@ def run_scheduled_trader_rl_training_job(
         # Persist warm-start facts early (avoid losing evidence on later failures).
         manifest.warm_start = dict(warm_start)
         manifest.metadata = dict(meta)
-        _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
+        _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
         env2_build_started = time.perf_counter()
         env2 = _build_learning_env(
@@ -5778,36 +5613,18 @@ def run_scheduled_trader_rl_training_job(
             metrics_list: list[dict[str, Any]] = []
             # Facts-only diagnostics: action distribution and a "hold collapse" hint.
             # This does NOT change training semantics; it only helps answer "是不是全 HOLD 导致收益全 0".
-            action_counts = {0: 0, 1: 0, 2: 0, "other": 0}
+            (
+                action_counts,
+                bucket_action_state,
+                continuous_action_state,
+                trade_diag,
+            ) = _build_eval_diagnostics_initial_state(
+                seat_target_position_buckets=list(seat_target_position_buckets_eff),
+            )
             episodes_with_non_hold = 0
             symbols_touched: set[str] = set()
             symbols_traded: set[str] = set()
             episodes_with_executed_trade = 0
-            bucket_action_counts: dict[str, int] = {
-                f"bucket_{idx}": 0
-                for idx in range(int(len(seat_target_position_buckets_eff)))
-            }
-            bucket_action_state: dict[str, Any] = {
-                "counts": bucket_action_counts,
-                "total": 0,
-                "target_bucket_id_sum": 0.0,
-                "target_position_ratio_sum": 0.0,
-            }
-            continuous_action_state: dict[str, Any] = {
-                "count": 0,
-                "boundary_hit_count": 0,
-                "lower_boundary_hit_count": 0,
-                "upper_boundary_hit_count": 0,
-                "target_position_ratio_sum": 0.0,
-                "target_position_delta_abs_sum": 0.0,
-            }
-            # Trade execution diagnostics (facts-only):
-            # - action=BUY doesn't mean it actually bought (may be blocked by max_position/cash/etc.)
-            # - action=SELL may be blocked by T+1 or "no position"
-            trade_diag: dict[str, Any] = {
-                "buy": {"attempts": 0, "executed": 0, "blocked": 0, "block_reasons": {}},
-                "sell": {"attempts": 0, "executed": 0, "blocked": 0, "block_reasons": {}},
-            }
             (
                 fee_diag,
                 _fee_model_rate_only,
@@ -5822,52 +5639,23 @@ def run_scheduled_trader_rl_training_job(
                 env_cost_proxy_notes=_build_env_cost_proxy_notes(reward_mode=reward_mode_eff),
                 diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
             )
+            action_diag_context, result_action_diag_context = _build_eval_action_diagnostics_context(
+                env_family=str(env_family),
+                action_space_family=str(action_space_family),
+                seat_env_family_id=_SEAT_ENV_FAMILY_ID,
+                bucket_action_space_family_id=_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
+                continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+                seat_target_position_buckets=list(seat_target_position_buckets_eff),
+                build_action_space_identity_fn=_build_action_space_identity,
+                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            )
 
-            def _build_action_diagnostics_payload(
-                *,
-                total_steps: int,
-                hold_rate: float,
-                buy_rate: float,
-                sell_rate: float,
-                collapse_action: str,
-            ) -> dict[str, Any]:
-                return _build_eval_action_diagnostics_from_state(
-                    env_family=str(env_family),
-                    action_space_family=str(action_space_family),
-                    seat_env_family_id=_SEAT_ENV_FAMILY_ID,
-                    bucket_action_space_family_id=_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
-                    continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
-                    seat_target_position_buckets=list(seat_target_position_buckets_eff),
-                    bucket_action_state=dict(bucket_action_state),
-                    continuous_action_state=dict(continuous_action_state),
-                    action_counts=dict(action_counts),
-                    trade_diag=dict(trade_diag),
-                    symbols_touched=set(symbols_touched),
-                    symbols_traded=set(symbols_traded),
-                    episodes_with_executed_trade=int(episodes_with_executed_trade),
-                    episodes_with_non_hold=int(episodes_with_non_hold),
-                    eval_episodes=int(eval_episodes),
-                    total_steps=int(total_steps),
-                    hold_rate=float(hold_rate),
-                    buy_rate=float(buy_rate),
-                    sell_rate=float(sell_rate),
-                    collapse_action=str(collapse_action),
-                    build_action_space_identity_fn=_build_action_space_identity,
-                    diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-                )
             for i in range(int(eval_episodes)):
                 obs, _info = env_eval.reset(seed=seed0 + i)
-                sym = ""
-                if isinstance(_info, dict):
-                    sym0 = _info.get("symbol")
-                    sym = str(sym0).strip() if sym0 is not None else ""
-                    syms0 = _info.get("symbols")
-                    if isinstance(syms0, (list, tuple)):
-                        for sx in syms0:
-                            if str(sx).strip():
-                                symbols_touched.add(str(sx).strip())
-                if sym:
-                    symbols_touched.add(sym)
+                sym = _extract_eval_reset_symbol_and_update_touched(
+                    info=_info,
+                    symbols_touched=symbols_touched,
+                )
                 done = False
                 ep_non_hold = False
                 ep_executed_trade = False
@@ -5875,60 +5663,44 @@ def run_scheduled_trader_rl_training_job(
                     action, _ = model.predict(obs, deterministic=True)
                     action_ids = _normalize_action_ids(
                         action,
-                        max_action_id=(
-                            int(len(_SEAT_TARGET_POSITION_BUCKETS) - 1)
-                            if str(env_family) == _SEAT_ENV_FAMILY_ID
-                            else 2
+                        max_action_id=_resolve_eval_action_max_id(
+                            env_family=str(env_family),
+                            seat_env_family_id=_SEAT_ENV_FAMILY_ID,
+                            seat_target_position_buckets=list(_SEAT_TARGET_POSITION_BUCKETS),
                         ),
                     )
                     obs, _reward, terminated, truncated, info = env_eval.step(action)
                     # Collect per-step trade execution facts (if env provides them).
                     if isinstance(info, dict):
-                        slot_kinds = info.get("slot_action_kinds")
-                        ep_non_hold = bool(
-                            ep_non_hold
-                            or _record_eval_action_count_diagnostics(
-                                action_counts=action_counts,
-                                slot_action_kinds=slot_kinds,
-                                action_ids=list(action_ids),
-                            )
-                        )
-                        _record_eval_bucket_action_usage(
-                            bucket_state=bucket_action_state,
+                        step_non_hold, step_executed_trade, step_traded_symbols = _record_eval_step_info_diagnostics(
+                            info=info,
+                            action_ids=list(action_ids),
+                            fallback_symbol=str(sym),
+                            symbols_touched=symbols_touched,
+                            action_counts=action_counts,
+                            bucket_action_state=bucket_action_state,
+                            continuous_action_state=continuous_action_state,
+                            trade_diag=trade_diag,
+                            fee_diag=fee_diag,
                             action_space_family=str(action_space_family),
                             bucket_action_space_family_id=_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
-                            seat_target_position_buckets=list(seat_target_position_buckets_eff),
-                            slot_bucket_ids=info.get("slot_target_bucket_ids"),
-                            slot_target_position_ratios=info.get("slot_target_position_ratios"),
-                        )
-                        _record_eval_continuous_action_usage(
-                            continuous_state=continuous_action_state,
-                            action_space_family=str(action_space_family),
                             continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+                            seat_target_position_buckets=list(seat_target_position_buckets_eff),
                             continuous_action_edge_epsilon=float(_CONTINUOUS_ACTION_EDGE_EPSILON),
-                            slot_target_position_ratio_raws=info.get("slot_target_position_ratio_raws"),
-                            slot_target_position_ratios=info.get("slot_target_position_ratios"),
-                            slot_current_position_ratios=info.get("slot_current_position_ratios"),
+                            fee_model_rate_only=_fee_model_rate_only,
+                            fee_model_with_min=_fee_model_with_min,
+                            order_cls=_order_cls,
+                            trade_cls=_trade_cls,
+                            dt_module=_dt,
                         )
-                        info_symbols, trade_items = _extract_eval_info_symbols_and_trades(info)
-                        for sx in info_symbols:
-                            symbols_touched.add(str(sx))
-                        for t in trade_items:
-                            executed_trade, sym_trade = _record_eval_trade_diagnostics(
-                                trade=t,
-                                fallback_symbol=str(sym),
-                                trade_diag=trade_diag,
-                                fee_diag=fee_diag,
-                                fee_model_rate_only=_fee_model_rate_only,
-                                fee_model_with_min=_fee_model_with_min,
-                                order_cls=_order_cls,
-                                trade_cls=_trade_cls,
-                                dt_module=_dt,
-                            )
-                            if executed_trade:
-                                ep_executed_trade = True
-                                if sym_trade:
-                                    symbols_traded.add(str(sym_trade))
+                        ep_non_hold, ep_executed_trade = _merge_eval_step_diagnostics_outcome(
+                            episode_non_hold=bool(ep_non_hold),
+                            episode_executed_trade=bool(ep_executed_trade),
+                            symbols_traded=symbols_traded,
+                            step_non_hold=bool(step_non_hold),
+                            step_executed_trade=bool(step_executed_trade),
+                            step_traded_symbols=list(step_traded_symbols),
+                        )
                     done = bool(terminated) or bool(truncated)
                     if done:
                         non_hold_inc, executed_trade_inc = _record_eval_episode_completion(
@@ -5942,48 +5714,38 @@ def run_scheduled_trader_rl_training_job(
                         episodes_with_executed_trade += int(executed_trade_inc)
             if not metrics_list:
                 action_rate_summary = _build_eval_action_rate_summary(action_counts)
-                action_diagnostics = _build_action_diagnostics_payload(
-                    total_steps=int(action_rate_summary["total_steps"]),
-                    hold_rate=float(action_rate_summary["hold_rate"]),
-                    buy_rate=float(action_rate_summary["buy_rate"]),
-                    sell_rate=float(action_rate_summary["sell_rate"]),
-                    collapse_action=str(action_rate_summary["collapse_action"]),
-                )
-                return _build_empty_eval_result_payload(
+                return _build_empty_eval_result_payload_from_state(
+                    **action_diag_context,
                     eval_episodes=int(eval_episodes),
-                    action_diagnostics=dict(action_diagnostics),
+                    action_rate_summary=dict(action_rate_summary),
+                    bucket_action_state=dict(bucket_action_state),
+                    continuous_action_state=dict(continuous_action_state),
+                    action_counts=dict(action_counts),
+                    trade_diag=dict(trade_diag),
+                    symbols_touched=set(symbols_touched),
+                    symbols_traded=set(symbols_traded),
+                    episodes_with_executed_trade=int(episodes_with_executed_trade),
+                    episodes_with_non_hold=int(episodes_with_non_hold),
                 )
 
             action_rate_summary = _build_eval_action_rate_summary(action_counts)
-            prof_mean = _mean_eval_metric(metrics_list, "profitability")
-            fee_diag, net_prof = _safe_apply_eval_fee_impact_diagnostics(
-                fee_diag=dict(fee_diag),
-                eval_episodes=int(eval_episodes),
-                initial_balance=float(initial_balance or 0.0),
-                profitability_mean=prof_mean,
-                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-            )
-            action_diagnostics = _build_action_diagnostics_payload(
-                total_steps=int(action_rate_summary["total_steps"]),
-                hold_rate=float(action_rate_summary["hold_rate"]),
-                buy_rate=float(action_rate_summary["buy_rate"]),
-                sell_rate=float(action_rate_summary["sell_rate"]),
-                collapse_action=str(action_rate_summary["collapse_action"]),
-            )
-            risk_response_diagnostics = _build_eval_risk_response_diagnostics(metrics_list)
-
-            try:
-                env_eval.close()
-            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-                pass
-            return _build_eval_result_payload(
+            return _build_eval_result_payload_from_state(
+                **result_action_diag_context,
+                env_eval=env_eval,
                 eval_episodes=int(eval_episodes),
                 metrics_list=list(metrics_list),
-                profitability_mean=prof_mean,
-                profitability_after_fee_estimate=dict(net_prof),
-                risk_response_diagnostics=dict(risk_response_diagnostics),
-                cost_diagnostics=dict(fee_diag),
-                action_diagnostics=dict(action_diagnostics),
+                initial_balance=float(initial_balance or 0.0),
+                fee_diag=dict(fee_diag),
+                action_rate_summary=dict(action_rate_summary),
+                bucket_action_state=dict(bucket_action_state),
+                continuous_action_state=dict(continuous_action_state),
+                action_counts=dict(action_counts),
+                trade_diag=dict(trade_diag),
+                symbols_touched=set(symbols_touched),
+                symbols_traded=set(symbols_traded),
+                episodes_with_executed_trade=int(episodes_with_executed_trade),
+                episodes_with_non_hold=int(episodes_with_non_hold),
+                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
             )
 
         try:
@@ -5994,178 +5756,25 @@ def run_scheduled_trader_rl_training_job(
         def _persist_early_stop_state() -> None:
             meta["training_early_stop"] = dict(early_stop_state)
             manifest.metadata = dict(meta)
-            _write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
+            _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
-        class _ProgressCallback(BaseCallback):  # type: ignore[misc]
-            def __init__(self, *, stage: str, stage_total: int, overall_total: int, base_offset: int = 0) -> None:
-                super().__init__()
-                self._stage = str(stage)
-                self._stage_total = int(stage_total)
-                self._overall_total = int(overall_total)
-                self._base_offset = int(base_offset)
-                self._t0 = datetime.utcnow()
-                self._step_counter = 0
-                self._write_count = 0
-                self._write_wall_time_sec = 0.0
-                self._rollout_count = 0
-                self._rollout_wall_time_sec = 0.0
-                self._rollout_started_perf: float | None = None
-                self._early_stop_eval_count = 0
-                self._next_eval_stage_timestep = int(early_stop_eval_every_timesteps)
-                self._write_every_steps = 256
-
-            def _done_overall(self) -> int:
-                done_overall = int(getattr(self, "num_timesteps", 0) or 0)
-                if self._overall_total > 0:
-                    done_overall = min(done_overall, self._overall_total)
-                return int(done_overall)
-
-            def _done_stage(self) -> int:
-                done_stage = max(0, int(self._done_overall()) - int(self._base_offset))
-                if self._stage_total > 0:
-                    done_stage = min(done_stage, self._stage_total)
-                return int(done_stage)
-
-            def _write(self) -> None:
-                write_started = time.perf_counter()
-                try:
-                    done_overall = self._done_overall()
-                    done_stage = self._done_stage()
-                    pct_overall = (
-                        float(done_overall) / float(self._overall_total) * 100.0 if self._overall_total > 0 else None
-                    )
-                    pct_stage = float(done_stage) / float(self._stage_total) * 100.0 if self._stage_total > 0 else None
-                    elapsed = (datetime.utcnow() - self._t0).total_seconds()
-                    eta_sec = None
-                    if elapsed > 0 and done_stage > 0 and self._stage_total > 0:
-                        avg = elapsed / float(done_stage)
-                        eta_sec = int(avg * float(max(0, int(self._stage_total) - int(done_stage))))
-                    _best_effort_write_progress(
-                        {
-                            "status": "running",
-                            "stage": str(self._stage),
-                            "updated_at_utc": _utc_now_iso(),
-                            "overall": {
-                                "timesteps_total": int(self._overall_total),
-                                "timesteps_done": int(done_overall),
-                                "percent": pct_overall,
-                            },
-                            "stage_progress": {
-                                "timesteps_total": int(self._stage_total),
-                                "timesteps_done": int(done_stage),
-                                "percent": pct_stage,
-                                "eta_sec": eta_sec,
-                            },
-                        }
-                    )
-                except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-                    pass
-                finally:
-                    self._write_count += 1
-                    self._write_wall_time_sec += float(max(0.0, time.perf_counter() - write_started))
-
-            def _maybe_early_stop(self) -> bool:
-                if not bool(early_stop_enabled):
-                    return True
-                if bool(early_stop_state.get("triggered")):
-                    return False
-                done_stage = self._done_stage()
-                if done_stage < int(early_stop_min_stage_steps):
-                    return True
-                if self._stage_total <= 0:
-                    return True
-                progress_ratio = float(done_stage) / float(self._stage_total)
-                if progress_ratio < float(early_stop_start_after_ratio):
-                    return True
-                if done_stage < int(self._next_eval_stage_timestep):
-                    return True
-                self._next_eval_stage_timestep += int(early_stop_eval_every_timesteps)
-                eval_metrics_check = _eval_once(seed + 1000 + self._base_offset + done_stage + self._early_stop_eval_count)
-                metric_value = eval_metrics_check.get(early_stop_metric)
-                try:
-                    metric_value_f = float(metric_value) if metric_value is not None else None
-                except (TypeError, ValueError, OverflowError):
-                    metric_value_f = None
-                best_value_raw = early_stop_state.get("best_metric_value")
-                best_value = float(best_value_raw) if isinstance(best_value_raw, (int, float)) else None
-                improved = bool(
-                    metric_value_f is not None
-                    and (best_value is None or float(metric_value_f) >= float(best_value) + float(early_stop_min_improvement))
-                )
-                if improved:
-                    early_stop_state["best_metric_value"] = float(metric_value_f)
-                    early_stop_state["best_metric_timestep"] = int(done_stage)
-                    early_stop_state["no_improve_streak"] = 0
-                    early_stop_state["status"] = "improving"
-                else:
-                    early_stop_state["no_improve_streak"] = int(early_stop_state.get("no_improve_streak") or 0) + 1
-                    early_stop_state["status"] = "monitoring"
-                early_stop_state["last_metric_value"] = metric_value_f
-                early_stop_state["last_metric_timestep"] = int(done_stage)
-                checks = list(early_stop_state.get("checks") or [])
-                checks.append(
-                    {
-                        "stage": str(self._stage),
-                        "stage_timestep": int(done_stage),
-                        "overall_timestep": int(self._done_overall()),
-                        "progress_ratio": float(progress_ratio),
-                        "metric": str(early_stop_metric),
-                        "metric_value": metric_value_f,
-                        "best_metric_value_before_check": best_value,
-                        "min_improvement": float(early_stop_min_improvement),
-                        "improved": bool(improved),
-                        "no_improve_streak": int(early_stop_state.get("no_improve_streak") or 0),
-                    }
-                )
-                early_stop_state["checks"] = list(checks)
-                self._early_stop_eval_count += 1
-                if int(early_stop_state.get("no_improve_streak") or 0) >= int(early_stop_patience_evals):
-                    early_stop_state["triggered"] = True
-                    early_stop_state["status"] = "triggered"
-                    early_stop_state["triggered_stage"] = str(self._stage)
-                    early_stop_state["triggered_reason"] = (
-                        f"no_improve_for_{int(early_stop_patience_evals)}_evals_on_{str(early_stop_metric)}"
-                    )
-                    early_stop_state["stopped_at_timestep"] = int(self._done_overall())
-                    early_stop_state["stopped_stage_timestep"] = int(done_stage)
-                    early_stop_state["triggered_progress_ratio"] = float(progress_ratio)
-                    _persist_early_stop_state()
-                    return False
-                _persist_early_stop_state()
-                return True
-
-            def timing_summary(self) -> dict[str, Any]:
-                return {
-                    "write_count": int(self._write_count),
-                    "write_wall_time_sec": float(max(0.0, self._write_wall_time_sec)),
-                    "write_every_steps": int(self._write_every_steps),
-                    "rollout_count": int(self._rollout_count),
-                    "rollout_wall_time_sec": float(max(0.0, self._rollout_wall_time_sec)),
-                    "early_stop_eval_count": int(self._early_stop_eval_count),
-                }
-
-            def _on_training_start(self) -> None:
-                self._write()
-
-            def _on_rollout_start(self) -> None:
-                self._rollout_started_perf = time.perf_counter()
-
-            def _on_rollout_end(self) -> None:
-                if self._rollout_started_perf is None:
-                    return
-                self._rollout_count += 1
-                self._rollout_wall_time_sec += float(max(0.0, time.perf_counter() - self._rollout_started_perf))
-                self._rollout_started_perf = None
-
-            def _on_step(self) -> bool:
-                self._step_counter += 1
-                if self._step_counter >= int(self._write_every_steps):
-                    self._step_counter = 0
-                    self._write()
-                return self._maybe_early_stop()
-
-            def _on_training_end(self) -> None:
-                self._write()
+        _ProgressCallback = _build_progress_callback_factory(
+            base_callback_cls=BaseCallback,
+            early_stop_enabled=bool(early_stop_enabled),
+            early_stop_state=early_stop_state,
+            early_stop_metric=str(early_stop_metric),
+            early_stop_eval_every_timesteps=int(early_stop_eval_every_timesteps),
+            early_stop_patience_evals=int(early_stop_patience_evals),
+            early_stop_min_improvement=float(early_stop_min_improvement),
+            early_stop_start_after_ratio=float(early_stop_start_after_ratio),
+            early_stop_min_stage_steps=int(early_stop_min_stage_steps),
+            eval_once_fn=_eval_once,
+            seed=int(seed),
+            write_progress=_best_effort_write_progress,
+            persist_early_stop_state=_persist_early_stop_state,
+            utc_now_iso_fn=_utc_now_iso,
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+        )
 
         stage1_budget_steps = int(stage1_steps)
         stage2_budget_steps = int(stage2_steps)
@@ -6216,19 +5825,11 @@ def run_scheduled_trader_rl_training_job(
         _persist_early_stop_state()
 
         _best_effort_write_progress({"status": "running", "stage": "eval", "updated_at_utc": _utc_now_iso()})
-        long_eval_symbol_map = (
-            dict(holdout_map)
-            if isinstance(holdout_map, dict) and holdout_map
-            else (
-                dict(broad_train_map_effective)
-                if isinstance(broad_train_map_effective, dict) and broad_train_map_effective
-                else dict(fine_map_effective)
-            )
-        )
-        recent_eval_symbol_map = (
-            dict(holdout_map_effective)
-            if isinstance(holdout_map_effective, dict) and holdout_map_effective
-            else dict(fine_map_effective)
+        long_eval_symbol_map, recent_eval_symbol_map = _build_eval_symbol_maps(
+            holdout_map=holdout_map,
+            holdout_map_effective=holdout_map_effective,
+            broad_train_map_effective=broad_train_map_effective,
+            fine_map_effective=fine_map_effective,
         )
         eval_started = time.perf_counter()
         long_eval_started = time.perf_counter()
@@ -6251,29 +5852,34 @@ def run_scheduled_trader_rl_training_job(
         )
         eval_total_sec = float(max(0.0, time.perf_counter() - eval_started))
         _record_timing("eval_total", eval_started, episodes=int(eval_episodes), selection_mode=str(selection_mode))
-        try:
-            runtime_timing.setdefault("vector_env", {})["eval_wall_time_sec"] = float(eval_total_sec)
-            runtime_timing.setdefault("vector_env", {})["eval_long_horizon_wall_time_sec"] = float(long_eval_total_sec)
-            runtime_timing.setdefault("vector_env", {})["eval_recent_horizon_wall_time_sec"] = float(recent_eval_total_sec)
-            meta["runtime_timing"] = runtime_timing
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
+        _record_eval_runtime_timing_metadata(
+            runtime_timing=runtime_timing,
+            meta=meta,
+            eval_total_sec=float(eval_total_sec),
+            long_eval_total_sec=float(long_eval_total_sec),
+            recent_eval_total_sec=float(recent_eval_total_sec),
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+        )
         if bool(vector_env_config.get("enabled_effective")):
             _append_vector_env_note("eval_env_kept_single_env_for_contract_stability")
 
         # Phase 1 minimal landing: reward decomposition report (facts-only).
         # Note: this is diagnostics-only; MUST NOT affect training semantics.
-        reward_decomposition_report, reward_knob_influence_audit = _build_post_eval_reward_diagnostic_payloads(
-            eval_metrics=eval_metrics,
-            reward_mode_effective=str(reward_mode_eff),
-            state_standardization_mode_effective=str(state_std_eff),
-            turnover_penalty_coef=float(turnover_penalty_coef_eff),
-            invalid_action_penalty=float(invalid_action_penalty_eff),
-            reward_params_effective=dict(meta.get("reward_params_effective") or {}),
-            algo_cfg_effective=dict(meta.get("algo_cfg_effective") or {}),
+        reward_decomposition_report, reward_knob_influence_audit = (
+            _eval_diagnostics_apply_post_eval_reward_diagnostics_metadata(
+                manifest_metadata=manifest.metadata,
+                eval_metrics=eval_metrics,
+                reward_mode_effective=str(reward_mode_eff),
+                state_standardization_mode_effective=str(state_std_eff),
+                turnover_penalty_coef=float(turnover_penalty_coef_eff),
+                invalid_action_penalty=float(invalid_action_penalty_eff),
+                reward_params_effective=dict(meta.get("reward_params_effective") or {}),
+                algo_cfg_effective=dict(meta.get("algo_cfg_effective") or {}),
+                utc_now_iso_fn=_utc_now_iso,
+                reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
+                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            )
         )
-        manifest.metadata["reward_decomposition_report"] = dict(reward_decomposition_report or {})
-        manifest.metadata["reward_knob_influence_audit"] = dict(reward_knob_influence_audit or {})
 
         # ── Quality gate ──────────────────────────────────────────────
         _MIN_PROFITABILITY = 0.001  # 至少 0.1% 收益
@@ -6297,28 +5903,13 @@ def run_scheduled_trader_rl_training_job(
             curriculum_plan=curriculum_plan,
         )
 
-        # ── Evidence/data-vintage gate (facts-only; does NOT change training semantics) ──
-        # Rationale (人话): THS_MEMBER 常见只有“最新快照”。当发生 fallback 时，板块成分口径是近似的，
-        # 可能引入“未来成分泄漏到过去”的评估偏差。因此我们必须把该事实写入证据，并默认不作为晋升证据。
-        if member_snapshot_fallback_used:
-            logger.warning(
-                "板块成分口径发生 fallback（member_snapshot_fallback_used=true）："
-                "本次训练的板块特征使用了“最新可用快照”近似历史成分；"
-                "为避免误导晋升/结论，本次结果应标记为近似口径（facts-only）。"
-            )
-        if member_snapshot_earliest_anchor_used:
-            logger.warning(
-                "板块成分口径发生 earliest-anchor（member_snapshot_earliest_anchor_used=true）："
-                "目标窗口早于本地最早 ths_member 快照，当前已固定锚定到最早可用快照；"
-                "该结果可用于排障/观察，但默认不作为发布级晋升证据。"
-            )
-        if not quality_passed:
-            logger.warning(
-                "模型质量门禁未通过 (profitability=%.6f, win_rate=%.6f)，"
-                "模型仍保存但标记为 staging，不会被 Expert 加载",
-                float(quality_gate_payload.get("profitability_mean") or 0.0),
-                float(quality_gate_payload.get("win_rate_mean") or 0.0),
-            )
+        _eval_diagnostics_log_post_eval_gate_warnings(
+            logger=logger,
+            member_snapshot_fallback_used=bool(member_snapshot_fallback_used),
+            member_snapshot_earliest_anchor_used=bool(member_snapshot_earliest_anchor_used),
+            quality_passed=bool(quality_passed),
+            quality_gate_payload=dict(quality_gate_payload),
+        )
 
         model_key = f"trader_rl_{tt}_{as_of_date}_{run_id}"
         promotion_decision = _evaluate_promotion_decision(
@@ -6354,7 +5945,7 @@ def run_scheduled_trader_rl_training_job(
             training_mode=str(training_mode),
             meta=meta,
         )
-        promotion_decision["compare_window"] = _build_promotion_compare_window_payload(
+        promotion_decision["compare_window"] = _eval_diagnostics_build_promotion_compare_window_payload(
             as_of_date=as_of_date,
             window_days=int(window),
             selection_mode=str(selection_mode),
@@ -6406,7 +5997,7 @@ def run_scheduled_trader_rl_training_job(
         shadow_started = time.perf_counter()
         try:
             shadow_symbol_map = fine_map if fine_map else (holdout_map if holdout_map else broad_train_map)
-            ready_for_learned_fields, blocked_reasons = _resolve_learning_fields_shadow_readiness(
+            ready_for_learned_fields, blocked_reasons = _eval_diagnostics_resolve_learning_fields_shadow_readiness(
                 quality_passed=bool(quality_passed),
                 evidence_gate=dict(evidence_gate),
             )
@@ -6444,25 +6035,20 @@ def run_scheduled_trader_rl_training_job(
                 seat_target_position_buckets=list(seat_target_position_buckets_eff),
             )
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            learning_fields_shadow_summary = {
-                "status": "error",
-                "path": str(learning_fields_shadow_path.as_posix()),
-                "symbol_count": 0,
-                "ready_for_learned_fields": False,
-                "error": str(exc),
-            }
+            learning_fields_shadow_summary = _eval_diagnostics_build_learning_fields_shadow_error_summary(
+                out_path=learning_fields_shadow_path,
+                error=exc,
+            )
         _record_timing(
             "learning_fields_shadow",
             shadow_started,
             status=str((learning_fields_shadow_summary or {}).get("status") or "unknown"),
         )
-        if str((learning_fields_shadow_summary or {}).get("status") or "") == "error":
-            meta["learning_fields_shadow"] = dict(learning_fields_shadow_summary or {})
-            manifest.metadata = dict(meta)
-            raise RuntimeError(
-                "learning_fields_shadow_build_failed:"
-                f"{str((learning_fields_shadow_summary or {}).get('error') or 'unknown_error')}"
-            )
+        _eval_diagnostics_raise_if_learning_fields_shadow_failed(
+            meta=meta,
+            manifest=manifest,
+            learning_fields_shadow_summary=dict(learning_fields_shadow_summary or {}),
+        )
 
         manifest.status = "completed"
         manifest.finished_at_utc = _utc_now_iso()
@@ -6489,14 +6075,12 @@ def run_scheduled_trader_rl_training_job(
         )
         _record_timing("total_runtime", run_total_started)
         try:
-            vector_timing = runtime_timing.setdefault("vector_env", {})
-            total_learn_sec = float(vector_timing.get("learn_wall_time_sec") or 0.0)
-            total_learn_steps = int(stage1_actual_steps) + int(stage2_actual_steps)
-            vector_timing["baseline_compare_run_id"] = str(meta.get("compare_baseline_run_id") or "")
-            vector_timing["steps_per_sec"] = (
-                float(total_learn_steps) / float(total_learn_sec) if total_learn_sec > 0.0 else None
+            _apply_completed_vector_runtime_timing_metadata(
+                runtime_timing=runtime_timing,
+                runtime_metadata=meta,
+                stage1_actual_steps=int(stage1_actual_steps),
+                stage2_actual_steps=int(stage2_actual_steps),
             )
-            meta["runtime_timing"] = runtime_timing
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         _apply_completed_manifest_metadata(

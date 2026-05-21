@@ -36,11 +36,6 @@ _STYLE_FIT_SHADOW_METADATA_KEYS = (
     "style_fit_shadow_status",
     "style_fit_shadow_refreshed_at",
 )
-_RUNTIME_SELECTOR_OVERRIDE_CONFIG_KEYS = (
-    "stable_selector_rerank_v4",
-)
-
-
 def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
     text = str(status or "").strip()
     return bool(text) and (
@@ -85,18 +80,6 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
-
-
-def _extract_runtime_selector_override_config(config: dict[str, Any] | None) -> dict[str, Any]:
-    cfg = dict(config or {})
-    out: dict[str, Any] = {}
-    for key in _RUNTIME_SELECTOR_OVERRIDE_CONFIG_KEYS:
-        value = cfg.get(key)
-        if isinstance(value, dict):
-            out[str(key)] = dict(value)
-    return out
-
-
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -642,7 +625,6 @@ class StockSelectorConfigRegistry:
             "lgbm_ranker_enabled": True,
             "lgbm_ranker_model_paths": dict(adopted_paths),
         }
-        config.update(_extract_runtime_selector_override_config(current_config))
         selector_matrix_metadata = _build_selector_model_matrix_metadata(
             model_paths_by_trader=adopted_paths,
             feature_scope_by_trader=feature_scope_by_trader,

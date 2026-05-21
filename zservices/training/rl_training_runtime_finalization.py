@@ -89,6 +89,33 @@ def _build_failed_history_entry_from_finalize_context(
     )
 
 
+def _apply_failed_manifest_state(
+    *,
+    exc: Exception,
+    manifest: Any,
+    runtime_metadata: dict[str, Any],
+    runtime_timing: dict[str, Any],
+    record_timing_fn: Any,
+    run_total_started: float,
+    utc_now_iso_fn: Any,
+    run_dir: Path,
+) -> Path:
+    observation_runtime_consistency = runtime_metadata.setdefault(
+        "observation_runtime_consistency",
+        {"status": "pending", "failure_reason": None, "entries": []},
+    )
+    if isinstance(observation_runtime_consistency, dict):
+        observation_runtime_consistency["status"] = "failed"
+        observation_runtime_consistency["failure_reason"] = str(exc)
+    runtime_timing["failed_at_utc"] = utc_now_iso_fn()
+    record_timing_fn("total_runtime", run_total_started)
+    manifest.status = "failed"
+    manifest.finished_at_utc = utc_now_iso_fn()
+    manifest.error = str(exc)
+    manifest.metadata = dict(runtime_metadata)
+    return run_dir / "manifest.json"
+
+
 def _resolve_training_finish_timing(
     *,
     manifest: Any,

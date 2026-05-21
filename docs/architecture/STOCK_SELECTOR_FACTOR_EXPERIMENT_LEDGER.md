@@ -73,11 +73,19 @@
 - `trend_minus_legacy_noise_keep_core_v1`
   - 类型：`trend` 个性 feature scope。
   - 核心改动：排除 `gap_up_freq_20d / long_upper_shadow_freq_20d / long_lower_shadow_freq_20d / turnover_spike_freq_20d / return_skew_20d`，保留趋势骨架。
-  - 当前状态：已验证改善，已进入 `trend` 生产。
+  - 当前状态：历史阶段性正向结论；已被 `2026-05-21` 的 `trend L2 targeted adopt` 正式 current 替代，不再单独作为当前 formal scope 口径。
+- `label_v7_trend_retention_v2_h10` + `shared_scope_all_traders`（`L2 industry_neutral_off_all`）
+  - 类型：`trend` selector-scope targeted adopt。
+  - 核心改动：对 `trend` 取消行业中性标签约束，并把 `trend` 当前 formal scope 切回共享底座读法，用更干净的趋势续航样本替代过强的右侧确认偏移。
+  - 当前状态：已于 `2026-05-21` targeted adopt 到 `trend` 正式生产。
 - `label_v7_industry_neutral_stable_return_first_compounding_v1_h12`
   - 类型：`stable` 个性标签版本。
   - 当前状态：S7 paired-control 材料性正向，已 targeted adopt 到 `stable` 生产。
   - 边界：S8 只作保守备选；S9 工程未完成，不计业务结论。
+- `label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12` + `shared_scope_all_traders`
+  - 类型：`stable` selector-scope targeted adopt。
+  - 核心改动：把 `stable` formal scope 切到共享底座读法，并用无 override 的 candidate model 直接承接 `profit-first` 口径。
+  - 当前状态：已于 `2026-05-21` targeted adopt 到 `stable` 正式生产；同日第二段代码退役已完成，`stable_selector_rerank_v4` 仅保留历史证据，不再属于运行时正式能力。
 - `label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5`
   - 类型：`opportunistic` 个性标签版本。
   - 当前状态：已验证强正向，已 targeted adopt 到 `opportunistic` 生产。
@@ -109,11 +117,13 @@
 | `pair_20260425_selector_stable_s5_high_certainty_v1` | `stable` 高确定性交易质量标签 | `rejected_do_not_adopt` | 不 adopt；不作为默认候选 |
 | `pair_20260425_selector_stable_s6_positive_rate_return_floor_v1` | `stable` 正收益率 + 收益地板 + 风险约束标签 | `rejected_do_not_adopt` | 不 adopt；加速链路有效但不是 adopt 证据 |
 | `pair_20260426_selector_stable_s7_return_first_compounding_v1` | `stable` 收益优先复利标签 | `targeted_adopted` | 已 targeted adopt 到 `stable` |
+| `pair_20260520_stable_label_domain_compare / selector_stable_drawdown_aware_compounding_quality_v2` | `stable` candidate model + override off 正式切换 | `targeted_adopted_to_stable_current` | 已于 `2026-05-21` targeted adopt 到 `stable` 正式 current，且正式 override 已关闭 |
 | `pair_20260426_selector_stable_s8_mid_short_return_confirmation_v1` | `stable` 10d/20d 中短期确认标签 | `observe_not_primary_candidate` | 不 adopt；可作 S7 风险对照 |
 | `pair_20260426_selector_stable_s9_profit_capture_no_cap_v1` | `stable` 不封顶收益捕获标签 | `engineering_incomplete_not_business_negative` | 暂停；未形成业务结论 |
 | `v7_sector_resonance_candidate` | 共享 feature set 候选 | `tested_no_material_improvement_do_not_adopt` | 不 adopt；当前正式为 v11，v6 仅作历史底座 |
 | `selector_quality_repair__20260515T180157Z` | A 组 `relative_strength_20d / volume_ratio_10d` | `per_trader_scope_stable_only` | 只进入 `stable` 个性因子；其他 trader 禁用 |
 | `selector_quality_repair__20260515T203719Z` | B 组 `structure_pullback_quality / structure_distribution_risk_score` | `shared_scope` | 进入 v11 正式共享因子 |
+| `pair_20260520_trend_label_domain_compare / l2_industry_neutral_off_all` | `trend` L2 趋势续航修题 | `targeted_adopted_to_trend_current` | 已于 `2026-05-21` targeted adopt 到 `trend` 正式 current |
 | `pair_s4_large_order_flow_stable_only_v1_20260423` | `stable` S4 大单资金流候选 | `positive_but_impure_factor_adopt_blocked` | 不 adopt；manifest 会回退 stable 标签 |
 | `pair_s4_large_order_flow_stable_s7_pure_v1_20260423` | `stable` S4 pure-factor 复验 | `long_horizon_positive_short_mid_negative_do_not_adopt` | 不 adopt；不得继续包装 S4 材料/UI/门禁 |
 

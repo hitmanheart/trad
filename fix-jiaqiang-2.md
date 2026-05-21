@@ -164,6 +164,32 @@
 - 当前状态：
   - `进行中`
 
+#### 4.1A `style_fit shadow` formal retrain SSOT 对齐
+
+- 目标：
+  - 把这次已暴露的正式约束固化下来，避免后续再把 formal current 对应的 `style_fit shadow` 误训成单 trader shadow。
+- 已确认事实：
+  - 当前 formal selector current 以 `runtime_data/stock_selector_registry__global.json::current` 为准；
+  - 这个 current 是 `stable / trend / opportunistic / explorer` 四个 trader 组装后的 mixed context，不等于任意一个 targeted manifest；
+  - `2026-05-21` 已用真实 registry current 的 mixed context 手动完成一轮 4-trader supervised shadow refresh，并把 registry / report 对齐到同一 shadow version；
+  - 若直接按 targeted manifest 走 formal shadow retrain，会退化成单 trader shadow，无法代表当前 formal current。
+- 候选改动边界：
+  - 只修 formal shadow retrain 的训练上下文、版本追踪与 report 对齐；
+  - 不改 selector current；
+  - 不改 reward / downstream / RL baseline；
+  - 不把单 trader shadow candidate 结果包装成 formal current 证据。
+- 成功标准：
+  1. 当 formal current 是 4-trader mixed current 时，formal shadow retrain 必须一次性产出 4 个 trader 的 supervised shadow artifact；
+  2. `runtime_data/stock_selector_registry__global.json::current.metadata` 与 `runtime_data/tmp/style_fit_shadow_report_last.json` 必须绑定同一 shadow version；
+  3. 单 trader targeted manifest 只允许产出研究态 shadow，不允许覆盖 formal current 对应的正式 shadow；
+  4. shadow retrain 失败时继续保留上一版成功 shadow，不能把 formal current 推成空白或半成品。
+- 当前状态：
+  - `进行中`
+- 下一步最小实施：
+  1. 把“retrain context 取自 registry current mixed context”固化成实现约束；
+  2. 给 formal refresh / weekly shadow retrain 补最小测试或断言；
+  3. 同步回写 `fix-celue-1 0.6.1B` 与正式契约文档。
+
 ### 4.2 Lane B: `Team Gate / trader 权重仲裁`
 
 - 为什么它影响盈利：
@@ -290,7 +316,7 @@
   - 验证偏 `20d > 10d > 5d` 的利润保留型表达，是否能减少对稳健续航票的过早止盈。
 - 为什么放第三轮：
   - 本地数据已显示 `stable` 的强票核心不是短爆发，而是 `retention_20d / retention_60d` 更好、`mae_20d / retrace_20d` 更低；
-  - `stable selector v4` 已于 `2026-05-20` 作为正式 runtime override promote 进 selector current，当前 reward regression 不再和 selector promote 混轮；
+  - `stable` selector 已先经历“runtime override promote -> candidate model + override off -> 第二段退役完成”的完整收口，当前 reward regression 不再和 selector promote 混轮；
   - 下一步只允许在新 selector current 稳定口径上单独验证 reward，避免把“上游已修正”和“持有表达变化”混成一个结论。
 - 候选改动边界：
   - `base_reward` 继续保持 `log_return_net_fee`；
@@ -373,6 +399,24 @@
        - `stable` 现在不是“训练老师方向错了”；
        - 而是“candidate 新模型整体真钱更强，但 selector 最终前排承接仍没按 override 同职责接住那 6 只边界票”；
        - 所以 reward lane 继续后置，不能越过 override 退役 compare，也不能继续沿用旧的假 `0` 增益结论。
+     - 同日补的 `rank bridge` 只读归因又进一步确认：
+       - 那 `6` 只 override 边界票在 `current_off` 的 `raw_rank / final_rank` 平均约为 `56 / 67.8`
+       - 到 `candidate_off` 后进一步掉到约 `111.2 / 116.3`
+       - `0/6` 进入 `candidate_off final_top12`，仅 `1/6` 进入 `final_top20`
+       - style-fit 仍在压分，但不是主因；主因是 candidate 新模型的 raw rank 本身就没把它们放进前排
+     - 因此对 reward lane 的含义也更清楚：
+       - 当前不该把问题误判成“reward 没学会多拿几天”；
+       - 而应先承认是“上游新模型已经换成另一套更赚钱票型，但还没学会承接 override 同职责边界票”。
+     - 同时业务目标优先级也要纠偏：
+       - `stable` 的第一目标是整体更赚钱、且回撤不过度恶化；
+       - 不是要求 candidate 新模型逐只复刻 override 当年救回的那几只票；
+       - 那 `6` 只票更适合作为解释样本和盲区样本，而不是 reward / selector 的硬验收项。
+     - `2026-05-21` 已进一步完成正式第一段切换：
+       - `stable` current 已切到 `candidate model + override off`
+       - `stable_selector_rerank_v4.enabled = false`
+       - 因此 reward lane 当前要服从的新边界是：
+         - 先观察“没有 override 的 stable formal current”是否稳定
+         - 再决定是否还有必要推进第二段代码退役后的 reward 补强
   4. 因此 `stable` 当前固定顺序变成：
      - 先做 selector/training 承接 compare
      - 再做 override 退役 compare
@@ -410,7 +454,9 @@
     - 但 breadth 仍未转正：
       - `breadth_20d_ex = -0.0154`
       - `breadth_60d_ex = -0.0057`
-    - 因此当前只能记为“最干净候选”，还不是正式 promote 候选。
+    - 当时只能记为“最干净候选”，还不是正式 promote 候选；
+    - 但该判断已在 `2026-05-21` 的 breadth 残差归因后更新：
+      - `L2` 已具备 `trend selector-scope targeted adopt` 的正式候选资格。
   - `L3 time_decay_half_life_42`
     - 当前视为无有效行为变化；
     - 不再作为 reward lane 进入条件的正向证据。
@@ -453,6 +499,25 @@
 - 因此当前 `trend reward regression` 继续后置，固定下一步只有两件事：
   1. 默认先按更干净的 `L2` 路线继续
   2. 只补“为什么 `L2` breadth 仍未转正”的最小归因
+- `2026-05-21` 已完成 `L2 breadth` 最小残差归因，当前固定结论为：
+  - `17` 个可比 `20d` 窗口里，`selected_top12 20d avg_delta_mean` 仍为正，约 `+0.0070`
+  - `short_risk / extreme_risk` 明显为正，`strong / normal` 仅近零小幅拖累
+  - breadth 主残差已收敛为少数 `normal` 窗口：
+    - `2025-08-04`
+    - `2025-01-02`
+    - `2026-04-02`
+    - `2026-02-13`
+  - 其中又分成两类：
+    1. `candidate_top20` 本身也转负，说明前段在少数 `normal` 轮动里仍会右侧强确认过头；
+    2. `candidate_top20` 已转正但 `selected_top12` 转负，说明还有一部分残差留在最终前排压缩层
+  - 因此当前读法必须更新为：
+    - `L2` 已不再是“breadth 没转正所以不能 promote”的状态；
+    - 更准确的说法是：**`L2` 已经具备 `trend selector-scope targeted adopt` 的正式候选资格，只是残差代价和适用边界也已经被量化出来了。**
+- 同日已完成正式落地：
+  - `trend` current 已切到 `lgbm_ranker__2026-05-20__selector_quality_repair__lgbm_train_20260520_220402`
+  - `trend` 当前 formal scope 已变为 `shared_scope_all_traders`
+  - `trend` 当前 formal label 已变为 `label_v7_trend_retention_v2_h10`
+  - 当日第一段 targeted adopt 后，第二段代码退役已完成；`stable_selector_rerank_v4` 不再属于当前正式 selector 能力
 - 在这一步完成前：
   - 不得把 `trend` 主矛盾改写成 reward 主矛盾
   - 不得再新增新的前段阈值分叉
@@ -477,9 +542,9 @@
   2. 先确认 `L2` 这条更干净路线的 breadth 残差该怎么解释
   3. 在 selector-scope 主矛盾未明显收口前，不得用 reward 去替代 selector / candidate_generation 的职责
 - 当前推荐顺序：
-  1. 先完成 `trend` selector / raw ranker mismatch 归因与最小修题
-  2. 默认以 `L2` 为主候选继续，`L4` 只保留为长周期强化反证
-  3. 只有在上面两步都收口后，才开 `trend` 第四轮 reward regression
+  1. `trend` selector / raw ranker mismatch 归因与最小修题已收口，且 `L2` 已进正式 current
+  2. 当前先观察 `L2` 正式效果，`L4` 继续只保留为长周期强化反证
+  3. 只有在正式观察期确认没有新伤害后，才开 `trend` 第四轮 reward regression
 - 重点观察指标：
   - `profitability_after_fee_estimate.net5`
   - 趋势票终点收益保留是否改善
@@ -589,6 +654,7 @@
 | `RL observation / raw env facts` 输入质量修复 | 进行中 | 当前正式 schema 已明确，应先做质量与收益归因 | README / observation tests |
 | `Score->Return calibration` 样本增厚与 readiness 复核 | 进行中 | 当前仍 `insufficient_calibration_data`，先累证据 | `score_return_calibration_last.json` |
 | `PositionSizing posterior` 保持 diagnostics-only，不静默接管正式仓位 | 进行中 | 当前 governed 仍只认 `official_like` | `position_sizing_posterior_last.json` |
+| `style_fit shadow` formal retrain SSOT 对齐 | 进行中 | 当前机器状态已手动按 4-trader mixed current 修正完成，但周训 / formal refresh 仍需固化“必须按 registry current mixed context 重训”的长期约束，避免再次退化成单 trader shadow | `fix-celue-1 0.6.1B` / `PROJECT_CONTRACTS.md` / registry current + `style_fit_shadow_report_last.json` |
 
 ## 8. 配套测试与落点
 

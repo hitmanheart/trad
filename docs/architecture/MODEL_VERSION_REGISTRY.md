@@ -44,15 +44,14 @@
 - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
 - 当前正式矩阵：`runtime_data/stock_selector_factor_matrix.json`
 - 当前正式 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准。
-- 当前正式 runtime override：以 `runtime_data/stock_selector_registry__global.json::current.config` 中的显式 override 为准；当前已启用 `stable_selector_rerank_v4`，只作用于 `stable` 的 selector 最终排序层，不替代 manifest 模型版本。
+- 当前正式 runtime override：以 `runtime_data/stock_selector_registry__global.json::current.config` 中的显式 override 为准；截至 `2026-05-21`，stock selector formal current 不再依赖任何 runtime override，正式版本解释只看 current manifest / model paths / feature scope / label version。
 - 生效说明：代码契约与下一轮正式训练默认已切到 v11.1 trader-specific；若 registry `current` 仍指向旧 manifest，则线上 serving 仍按旧 manifest 解释，必须等下一次正式训练/adopt 或 auto-promotion 写入新 manifest 后才算运行时 current 完全切换。
 - 当前 runtime override 边界：
-  - `stable_selector_rerank_v4`：只在 `stable`、只在显式开启配置时生效；
-  - 只复用正式四档市场事实 `market_index_risk_facts.multi_index_read.bucket_4_state`；
-  - 只调整 selector 最终排序分，不改模型文件、训练 profile、label family、feature scope 或其他 trader。
+  - 当前 stock selector formal current 无已启用 runtime override；
+  - 若未来新增同类 override，只允许作为一次性正式 current 变更显式挂载，并必须同步 registry、factor matrix、README 与本版本契约。
 - 当前 trader 边界：
-  - `stable`：feature scope `stable_v11_1_structure_plus_market_heat_no_energy_v1`，输入为 `v6 + structure_pullback_quality / structure_distribution_risk_score + relative_strength_20d / volume_ratio_10d`，默认排除 5 个 energy profile 字段。
-  - `trend`：feature scope `trend_v11_1_structure_plus_energy_v1`，输入为 `v6 + structure_pullback_quality / structure_distribution_risk_score + amount_ratio_10v10 / volume_ratio_10v10 / energy_confirm_uptrend / energy_stall_risk / quiet_pullback_quality`，默认排除 `relative_strength_20d / volume_ratio_10d`。
+  - `stable`：当前 formal scope 为 `shared_scope_all_traders`，formal label 为 `label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`。
+  - `trend`：当前 formal scope 为 `shared_scope_all_traders`，formal label 为 `label_v7_trend_retention_v2_h10`。
   - `opportunistic`：feature scope `opportunistic_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`。
   - `explorer`：feature scope `explorer_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`。
 - 当前读法：
@@ -82,6 +81,9 @@
   - `style_fit_shadow_artifact_path`
   - `style_fit_shadow_status`
   - `style_fit_shadow_refreshed_at`
+- formal retrain 约束：
+  - 若当前 formal selector current 是 registry `current` 组装出的 4-trader mixed current，则 formal `style_fit shadow` retrain 也必须按这个 mixed current 一次性产出 4 个 trader 的 shadow artifact。
+  - 不允许默认退化成“只吃某个 targeted manifest”的单 trader shadow，并把该结果冒充 formal current 对应的正式 shadow。
 
 ### 2.3 `held_action_shadow_supervised`
 

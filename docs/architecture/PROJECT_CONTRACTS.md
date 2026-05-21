@@ -606,6 +606,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 若当天只是 partial trader 快照，必须显式跳过刷新，禁止用半成品覆盖正式 `last`
     - 周训阶段若监督式 shadow 尚未刷新，必须写明 `supervised_shadow_pending_refresh_wait_daily_stock_selection`，不得把“旧选股快照 + 新 selector registry”硬拼成新的影子读板
     - full-scope 正式周训成功后，允许复用正式 `stock_selection_history` 与统一监督特征工具重训监督式 `style_fit shadow`；成功时必须把 `style_fit_source_mode` 切到 `supervised` 并更新 `style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`
+    - 若当前 formal selector current 来自 `runtime_data/stock_selector_registry__global.json::current` 的 4-trader mixed context，则这次 formal `style_fit shadow` retrain 也必须以该 mixed context 为训练上下文：按 current 的 per-trader `model_path / feature_scope / label_version / metadata` 一次性产出 `stable / trend / opportunistic / explorer` 四个 trader 的监督式 shadow。禁止默认降级成“只吃某个 targeted manifest”的单 trader retrain，并把结果覆盖 formal current 对应的正式 shadow。
     - 若某次监督式 `style_fit shadow` 重训失败，必须保留上一版成功 shadow 元数据并显式写 `style_fit_shadow_status=stale_previous_version_kept`；禁止清空 registry / manifest 里的 shadow 追踪字段
     - 自 `2026-04-18` 起，正式 registry / manifest 若缺少上述 `style_fit shadow` 追踪字段，必须在下一次 registry bootstrap / adopt 时自动补齐，禁止让 UI、读板或 AI 只能靠运行时猜测当前 shadow 来源
     - 自 `2026-04-19` 起，监督式 `style_fit` 已进入正式排序小权重混分：只允许消费 `supervised_shadow_model` 来源，默认 `style_fit_formal_blend_weight=0.10`，正式 `scores` 表示混分后的最终排序分；原始 LGBM 分、LGBM 分位、`style_fit` 分、最终分和缺失原因必须留在 diagnostics。禁止再保留 `style_fit` 专用 compare 总分服务。
