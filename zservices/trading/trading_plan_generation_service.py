@@ -29,7 +29,9 @@ from typing import Any
 
 import pandas as pd
 
+from zservices.trading.trading_plan_generation_runtime import TradingPlanGenerationRuntime
 from zservices.trading.trading_plan_generation_shared import (
+    _attach_contract_validation as _attach_contract_validation,
     _attach_snapshot_universe_exclusions_to_plan_diagnostics as _attach_snapshot_universe_exclusions_to_plan_diagnostics,
     _baseline_plan_path_for as _baseline_plan_path_for,
     _build_cost_model_snapshot as _build_cost_model_snapshot,
@@ -40,6 +42,7 @@ from zservices.trading.trading_plan_generation_shared import (
     _ensure_dir as _ensure_dir,
     _extract_excluded_symbols_from_plan_inputs_payload as _extract_excluded_symbols_from_plan_inputs_payload,
     _extract_stock_selection_snapshot_path as _extract_stock_selection_snapshot_path,
+    _filter_stock_selection_snapshot_excluding_symbols as _filter_stock_selection_snapshot_excluding_symbols,
     _governed_plan_path_for as _governed_plan_path_for,
     _held_add_experiment_plan_path_for as _held_add_experiment_plan_path_for,
     _plan_path_for as _plan_path_for,
@@ -681,37 +684,6 @@ def _predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
     return predict_trader_rl_target_rows(**kwargs)
 
 
-def _attach_contract_validation(plan: dict[str, Any]) -> None:
-    """Attach minimal contract validation issues into plan.diagnostics (facts-only).
-
-    This helper MUST NOT introduce business rules or change trading behavior.
-    """
-    diag = plan.get("diagnostics")
-    gov = plan.get("governance")
-    diag_container = diag if isinstance(diag, dict) else None
-    gov_container = gov if isinstance(gov, dict) else None
-    containers: list[dict[str, Any]] = [
-        c for c in [diag_container, gov_container] if isinstance(c, dict)
-    ]
-
-    try:
-        from zservices.trading.contracts import TradingPlanArtifact
-    except Exception as exc:
-        payload = {"ok": False, "issues": [f"contract_import_error:{exc}"]}
-        for c in containers:
-            c["contract_validation"] = payload
-        return
-
-    try:
-        issues = TradingPlanArtifact.from_dict(plan).validate_minimal()
-    except Exception as exc:
-        issues = [f"contract_validation_error:{exc}"]
-
-    payload = {"ok": not issues, "issues": list(issues)}
-    for c in containers:
-        c["contract_validation"] = payload
-
-
 def _build_trader_evidence_snapshot(
     *,
     as_of_date: str,
@@ -848,51 +820,6 @@ def build_order_builder_seat_state_snapshot(
         diagnostics=diagnostics,
         load_json=load_json,
     )
-
-
-def _filter_stock_selection_snapshot_excluding_symbols(
-    snapshot: dict[str, Any],
-    *,
-    excluded_symbols: set[str],
-) -> dict[str, Any]:
-    """Return an in-memory filtered snapshot, preserving v2 list alignment (symbols <-> scores)."""
-    if not excluded_symbols:
-        return snapshot
-    by_trader = snapshot.get("stock_selection_by_trader") or {}
-    if not isinstance(by_trader, dict) or not by_trader:
-        return snapshot
-
-    new_snapshot = dict(snapshot)
-    new_by_trader: dict[str, Any] = {}
-    for tr, payload in by_trader.items():
-        if not isinstance(payload, dict):
-            continue
-        p2 = dict(payload)
-        syms = p2.get("selected_symbols")
-        scores = p2.get("scores")
-        if isinstance(syms, list) and isinstance(scores, list) and len(syms) == len(scores):
-            new_syms: list[str] = []
-            new_scores: list[float] = []
-            for sym, sc in zip(syms, scores, strict=False):
-                s = str(sym or "").strip()
-                if not s or s in excluded_symbols:
-                    continue
-                new_syms.append(s)
-                try:
-                    new_scores.append(float(sc))
-                except (TypeError, ValueError, OverflowError):
-                    new_scores.append(0.0)
-            p2["selected_symbols"] = new_syms
-            p2["scores"] = new_scores
-        elif isinstance(syms, list):
-            p2["selected_symbols"] = [str(s).strip() for s in syms if str(s).strip() and str(s).strip() not in excluded_symbols]
-        new_by_trader[str(tr)] = p2
-
-    new_snapshot["stock_selection_by_trader"] = new_by_trader
-    top_sel = new_snapshot.get("selected_symbols")
-    if isinstance(top_sel, list):
-        new_snapshot["selected_symbols"] = [str(s).strip() for s in top_sel if str(s).strip() and str(s).strip() not in excluded_symbols]
-    return new_snapshot
 
 
 def _load_trader_weights_from_offline_eval(
@@ -1199,7 +1126,7 @@ def _try_extract_df_max_date_yyyymmdd(df: Any) -> str | None:
                 s = df[col]
                 if hasattr(s, "max"):
                     return _as_yyyymmdd(s.max())
-    except Exception:
+    except (TypeError, ValueError, AttributeError, KeyError, IndexError):
         return None
     return None
 
@@ -1754,7 +1681,39 @@ class TeamDecisionCoordinator:
         )
 
 
+def build_default_trading_plan_generation_runtime() -> TradingPlanGenerationRuntime:
+    """按当前 facade 绑定构造默认 runtime，保留现有 monkeypatch 兼容性。"""
+    return TradingPlanGenerationRuntime(
+        config_cls=TradingPlanGenerationConfig,
+        coordinator_cls=TeamDecisionCoordinator,
+        apply_inverse_vol_governance=_apply_inverse_vol_governance_to_signals,
+        apply_position_sizing=_apply_position_sizing_to_signals,
+        build_executable_orders=_build_executable_orders_from_signals,
+        build_executable_orders_summary=_build_executable_orders_summary,
+        build_portfolio_snapshot=_build_portfolio_snapshot,
+        build_trade_gate_fact=_build_trade_gate_fact,
+        build_trader_evidence_snapshot=_build_trader_evidence_snapshot,
+        build_trader_signals_from_stock_selection_snapshot=_build_trader_signals_from_stock_selection_snapshot,
+        compute_auto_exclusions_for_snapshot=_compute_auto_exclusions_for_snapshot,
+        compute_effective_generation_config_for_day=_compute_effective_generation_config_for_day,
+        compute_local_ohlcv_freshness=_compute_local_ohlcv_freshness,
+        compute_local_volatility_evidence=_compute_local_volatility_evidence,
+        derive_market_env_trader_suggestions_from_evidence=_derive_market_env_trader_suggestions_from_evidence,
+        extract_candidate_symbols_from_stock_selection_snapshot=_extract_candidate_symbols_from_stock_selection_snapshot,
+        get_unified_data_manager=_get_unified_data_manager,
+        merge_cap_factor=_merge_cap_factor,
+        risk_thresholds_from_ssot=_risk_thresholds_from_ssot,
+        suggest_cap_factor_from_market_env_evidence=_suggest_cap_factor_from_market_env_evidence,
+        try_build_trading_plan_generation_config_from_ssot=_try_build_trading_plan_generation_config_from_ssot,
+        try_get_market_env_evidence=_try_get_market_env_evidence,
+        try_load_local_ohlcv=_try_load_local_ohlcv,
+        try_load_paper_active_trading_policy_override=_try_load_paper_active_trading_policy_override,
+    )
+
+
 __all__ = [
     "TradingPlanGenerationConfig",
+    "TradingPlanGenerationRuntime",
+    "build_default_trading_plan_generation_runtime",
     "generate_trading_plan_for_date",
 ]

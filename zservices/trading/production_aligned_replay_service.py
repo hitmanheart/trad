@@ -458,6 +458,7 @@ def _build_request_fingerprint(
         "window_sampling": str(request_payload.get("window_sampling") or ""),
         "plan_root": str(request_payload.get("plan_root") or ""),
         "snapshot_root": str(request_payload.get("snapshot_root") or ""),
+        "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
         "generated_plan_root_base": str(request_payload.get("generated_plan_root_base") or ""),
         "trading_policy_override_path": str(request_payload.get("trading_policy_override_path") or ""),
         "trading_policy_override_digest": str(request_payload.get("trading_policy_override_digest") or ""),

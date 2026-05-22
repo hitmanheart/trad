@@ -57,6 +57,15 @@ def _write_json_atomic(path: Path, payload: Any) -> None:
     tmp.replace(path)
 
 
+def _load_account_epoch(base_dir: Path) -> dict[str, Any] | None:
+    try:
+        path = base_dir / "account_epoch.json"
+        raw = _json_load(path)
+        return raw if isinstance(raw, dict) else None
+    except (OSError, TypeError, ValueError, AttributeError):
+        return None
+
+
 def _to_float(v: Any, default: float = 0.0) -> float:
     try:
         if v is None:
@@ -256,8 +265,43 @@ class AccountSnapshotService:
 
             self.timezone = str(get_system_config().timezone)
 
+    def _resolve_epoch_reset_day(self) -> date | None:
+        raw = _load_account_epoch(self.paths.base_dir)
+        if not isinstance(raw, dict):
+            return None
+        reset_at = str(raw.get("reset_at") or "").strip()
+        if not reset_at:
+            return None
+        reset_day = _try_parse_date(reset_at[:10])
+        return reset_day
+
     def try_build_account_config(self, *, as_of_date: str) -> dict[str, Any] | None:
         """Build and persist snapshot; return account_config if status ok."""
+        target_day = _try_parse_date(str(as_of_date))
+        reset_day = self._resolve_epoch_reset_day()
+        if target_day is not None and reset_day is not None and target_day < reset_day:
+            snap = {
+                "as_of_date": str(as_of_date),
+                "timezone": str(self.timezone),
+                "status": "no_data",
+                "reasons": [
+                    f"before_account_epoch_reset_at:{reset_day.isoformat()}",
+                    "skip_pre_reset_snapshot_generation",
+                ],
+                "cash": 0.0,
+                "positions": {},
+                "current_portfolio_value": 0.0,
+                "peak_portfolio_value": 0.0,
+                "day_start_portfolio_value": 0.0,
+                "intraday_peak_portfolio_value": 0.0,
+                "evidence": {
+                    "account_epoch_reset_at": reset_day.isoformat(),
+                    "source": "ssot(runtime_data/accounting/account_epoch.json)",
+                },
+            }
+            _write_json_atomic(self.paths.snapshot_last_path, snap)
+            return None
+
         # PaperTrading SSOT path (preferred when available): it is the canonical replayable
         # account state in this repo's current phase. Ledger remains supported as a
         # secondary source (manual fills + deposits/withdraws).
@@ -490,13 +534,14 @@ class AccountSnapshotService:
         # Build portfolio state from events (up to as_of_date).
         try:
             from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingPortfolio, PaperTradingTrade
-        except Exception as exc:
+        except ImportError as exc:
             out["status"] = "error"
             out["reasons"].append(f"import_error:{exc}")
             return out
 
         pt = PaperTradingPortfolio(initial_capital=0.0)
         missing_fees: list[str] = []
+        processed_event_count = 0
 
         for ev in events:
             try:
@@ -511,10 +556,13 @@ class AccountSnapshotService:
             typ = str(ev.get("type") or "")
             payload = ev.get("payload") or {}
             if typ == "deposit":
+                processed_event_count += 1
                 pt.cash += float(payload.get("amount") or 0.0)
             elif typ == "withdraw":
+                processed_event_count += 1
                 pt.cash -= float(payload.get("amount") or 0.0)
             elif typ == "fill":
+                processed_event_count += 1
                 sym = str(payload.get("symbol") or "")
                 side = str(payload.get("side") or "").lower()
                 qty = float(payload.get("quantity") or 0.0)
@@ -546,6 +594,11 @@ class AccountSnapshotService:
             out["status"] = "no_data"
             out["reasons"].append("missing_fees_total")
             out["evidence"]["missing_fees_event_ids"] = missing_fees[:50]
+            return out
+
+        if processed_event_count <= 0:
+            out["status"] = "no_data"
+            out["reasons"].append("no_effective_events_before_as_of_date")
             return out
 
         # Aggregate positions.

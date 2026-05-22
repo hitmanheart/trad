@@ -58,7 +58,7 @@ def _iso_from_epoch_seconds(ts: float | int | None) -> str | None:
         return None
     try:
         return _iso_utc(datetime.fromtimestamp(float(ts), tz=timezone.utc))
-    except Exception:
+    except (TypeError, ValueError, OSError, OverflowError):
         return None
 
 
@@ -79,7 +79,7 @@ def get_runtime_info() -> dict[str, Any]:
         proc = psutil.Process()
         info["process_create_time_utc"] = _iso_from_epoch_seconds(proc.create_time())
         info["process_num_threads"] = proc.num_threads()
-    except Exception:
+    except (ImportError, PermissionError, OSError):
         # psutil 或权限不可用：不提供任何“看起来像真的”替代数据
         pass
 
@@ -92,7 +92,7 @@ def get_active_connections_count() -> int | None:
         import psutil
 
         return len(psutil.net_connections(kind="inet"))
-    except Exception:
+    except (ImportError, PermissionError, OSError):
         return None
 
 
@@ -122,7 +122,7 @@ def get_system_resource_snapshot(*, disk_path: str = "/app") -> SystemResourceSn
         try:
             la1, la5, la15 = os.getloadavg()
             loadavg_1, loadavg_5, loadavg_15 = float(la1), float(la5), float(la15)
-        except Exception:
+        except (OSError, AttributeError, TypeError, ValueError):
             pass
 
         try:
@@ -130,9 +130,9 @@ def get_system_resource_snapshot(*, disk_path: str = "/app") -> SystemResourceSn
             disk_total_bytes = int(du.total)
             disk_used_bytes = int(du.used)
             disk_free_bytes = int(du.free)
-        except Exception:
+        except (OSError, AttributeError, TypeError, ValueError):
             pass
-    except Exception:
+    except (ImportError, PermissionError, OSError):
         # 不生成模拟数据：所有字段保持 None
         pass
 
@@ -161,7 +161,7 @@ def get_git_info(*, repo_root: Path | None = None) -> dict[str, str | None]:
 
     try:
         head = head_path.read_text(encoding="utf-8").strip()
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return {"ref": None, "commit": None}
 
     if head.startswith("ref:"):
@@ -171,7 +171,7 @@ def get_git_info(*, repo_root: Path | None = None) -> dict[str, str | None]:
         try:
             if ref_path.exists():
                 commit = ref_path.read_text(encoding="utf-8").strip() or None
-        except Exception:
+        except (OSError, UnicodeDecodeError):
             commit = None
         return {"ref": ref, "commit": commit}
 
@@ -192,7 +192,7 @@ def get_background_services_status() -> list[ServiceStatusRow]:
         try:
             with socket.create_connection((service, port), timeout=timeout_seconds):
                 return True, None
-        except Exception as e:
+        except (OSError, TimeoutError, ValueError) as e:
             return False, f"{type(e).__name__}: {e}"
 
     def _probe_http_health(
@@ -212,7 +212,7 @@ def get_background_services_status() -> list[ServiceStatusRow]:
                 return False, f"HTTP {code}"
         except URLError as e:
             return False, f"URLError: {e}"
-        except Exception as e:
+        except (OSError, TimeoutError, ValueError) as e:
             return False, f"{type(e).__name__}: {e}"
 
     def _read_scheduler_heartbeat(*, stale_seconds: int = 120) -> ServiceStatusRow:
@@ -242,7 +242,7 @@ def get_background_services_status() -> list[ServiceStatusRow]:
                     if age > float(stale_seconds):
                         status = "error"
                         err = f"stale heartbeat: {int(age)}s > {stale_seconds}s"
-                except Exception:
+                except (TypeError, ValueError, AttributeError):
                     status = "error"
                     err = f"invalid heartbeat timestamp: {last}"
             else:
@@ -258,7 +258,7 @@ def get_background_services_status() -> list[ServiceStatusRow]:
                 "last_start_time": started or None,
                 "error_message": err,
             }
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             return {
                 "service_id": "scheduler",
                 "display_name": "调度器（scheduler 容器）",
@@ -353,7 +353,7 @@ def get_data_update_schedule_config() -> dict[str, str]:
 
         if isinstance(DEFAULT_SCHEDULE_CONFIG, dict):
             return {str(k): str(v) for k, v in DEFAULT_SCHEDULE_CONFIG.items()}
-    except Exception:
+    except ImportError:
         pass
     return {}
 
@@ -366,7 +366,7 @@ def get_data_update_history_entries(*, limit: int = 20) -> list[dict[str, Any]]:
         history_dir = Path(str(resolve_history_dir())).expanduser()
         if not history_dir.is_absolute():
             history_dir = (Path("/app") / history_dir).resolve()
-    except Exception:
+    except ImportError:
         history_dir = Path("/app/data_cache/data_update_history")
 
     if not history_dir.exists() or not history_dir.is_dir():
@@ -396,7 +396,7 @@ def get_data_update_history_entries(*, limit: int = 20) -> list[dict[str, Any]]:
                 entries.append(row)
                 continue
             entries.append({"_file": p.name, "error": "unsupported json type"})
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             entries.append({"_file": p.name, "error": f"json parse failed: {e!s}"})
 
     return entries
@@ -421,14 +421,14 @@ def _read_json_file(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         payload = json.loads(raw) if raw.strip() else None
         return payload if isinstance(payload, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
 def _round_float(value: Any, digits: int = 4) -> float:
     try:
         return round(float(value), digits)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return 0.0
 
 
@@ -494,11 +494,11 @@ def _build_factor_governance_human_summary(
         entropy = market_context.get("probability_entropy") or market_context.get("market_env_probability_entropy")
         try:
             top1_prob_float = float(probability_top1_prob) if probability_top1_prob not in {None, ""} else None
-        except Exception:
+        except (TypeError, ValueError):
             top1_prob_float = None
         try:
             top2_margin_float = float(top2_margin) if top2_margin not in {None, ""} else None
-        except Exception:
+        except (TypeError, ValueError):
             top2_margin_float = None
         if (
             not str(probability_top1 or "").strip()
@@ -646,7 +646,7 @@ def _extract_snapshot_history_bounds(root: Path) -> dict[str, Any]:
         stem = str(path.name).split("_stock_selection_by_trader.json", 1)[0].strip()
         try:
             date.fromisoformat(stem)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         dates.append(stem)
     if not dates:
@@ -668,7 +668,7 @@ def _extract_plan_root_bounds(root: Path) -> dict[str, Any]:
             continue
         try:
             date.fromisoformat(str(path.name))
-        except Exception:
+        except (TypeError, ValueError):
             continue
         dates.append(str(path.name))
     if not dates:
@@ -691,7 +691,7 @@ def _build_default_replay_date_range(snapshot_bounds: dict[str, Any]) -> dict[st
         start_day = end_day - timedelta(days=30)
         if first_date:
             start_day = max(start_day, date.fromisoformat(first_date))
-    except Exception:
+    except (TypeError, ValueError):
         return {"start_date": last_date, "end_date": last_date}
     return {
         "start_date": start_day.isoformat(),
@@ -791,7 +791,7 @@ def _fmt_pct_text_or_unknown(value: Any) -> str:
         if value is None or value == "":
             return "未知"
         return f"{float(value) * 100.0:.2f}%"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return str(value or "未知")
 
 
@@ -831,11 +831,11 @@ def _pick_representative_signal_row(plan_payload: dict[str, Any] | None) -> dict
         blocked_first = 0 if seat_budget_ok is False else 1
         try:
             gap = abs(float(row.get("delta_target_position") or 0.0))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             gap = 0.0
         try:
             entry = float(row.get("policy_entry_score") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             entry = 0.0
         return (blocked_first, -gap, -entry)
 
@@ -877,7 +877,7 @@ def _build_cumulative_return_curve_rows(
     for item in daily_returns:
         try:
             ret = float(item)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             ret = 0.0
         nav *= 1.0 + ret
         values.append(nav - 1.0)

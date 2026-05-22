@@ -126,7 +126,7 @@ def _to_jsonable(obj: Any) -> Any:
     if callable(item):
         try:
             return _to_jsonable(item())
-        except Exception:
+        except (TypeError, ValueError, OverflowError, AttributeError):
             pass
 
     if isinstance(obj, dict):
@@ -220,6 +220,34 @@ def _extract_excluded_symbols_from_plan_inputs_payload(payload: dict[str, Any]) 
     return out
 
 
+def _attach_contract_validation(plan: dict[str, Any]) -> None:
+    """Attach minimal contract validation issues into plan.diagnostics (facts-only)."""
+    diag = plan.get("diagnostics")
+    gov = plan.get("governance")
+    diag_container = diag if isinstance(diag, dict) else None
+    gov_container = gov if isinstance(gov, dict) else None
+    containers: list[dict[str, Any]] = [
+        c for c in [diag_container, gov_container] if isinstance(c, dict)
+    ]
+
+    try:
+        from zservices.trading.contracts import TradingPlanArtifact
+    except Exception as exc:
+        payload = {"ok": False, "issues": [f"contract_import_error:{exc}"]}
+        for c in containers:
+            c["contract_validation"] = payload
+        return
+
+    try:
+        issues = TradingPlanArtifact.from_dict(plan).validate_minimal()
+    except Exception as exc:
+        issues = [f"contract_validation_error:{exc}"]
+
+    payload = {"ok": not issues, "issues": list(issues)}
+    for c in containers:
+        c["contract_validation"] = payload
+
+
 def _attach_snapshot_universe_exclusions_to_plan_diagnostics(
     *,
     plan_diagnostics: dict[str, Any],
@@ -233,7 +261,61 @@ def _attach_snapshot_universe_exclusions_to_plan_diagnostics(
     return plan_diagnostics
 
 
+def _filter_stock_selection_snapshot_excluding_symbols(
+    snapshot: dict[str, Any],
+    *,
+    excluded_symbols: set[str],
+) -> dict[str, Any]:
+    """Return an in-memory filtered snapshot, preserving v2 list alignment."""
+    if not excluded_symbols:
+        return snapshot
+    by_trader = snapshot.get("stock_selection_by_trader") or {}
+    if not isinstance(by_trader, dict) or not by_trader:
+        return snapshot
+
+    new_snapshot = dict(snapshot)
+    new_by_trader: dict[str, Any] = {}
+    for tr, payload in by_trader.items():
+        if not isinstance(payload, dict):
+            continue
+        p2 = dict(payload)
+        syms = p2.get("selected_symbols")
+        scores = p2.get("scores")
+        if isinstance(syms, list) and isinstance(scores, list) and len(syms) == len(scores):
+            new_syms: list[str] = []
+            new_scores: list[float] = []
+            for sym, sc in zip(syms, scores, strict=False):
+                s = str(sym or "").strip()
+                if not s or s in excluded_symbols:
+                    continue
+                new_syms.append(s)
+                try:
+                    new_scores.append(float(sc))
+                except (TypeError, ValueError, OverflowError):
+                    new_scores.append(0.0)
+            p2["selected_symbols"] = new_syms
+            p2["scores"] = new_scores
+        elif isinstance(syms, list):
+            p2["selected_symbols"] = [
+                str(s).strip()
+                for s in syms
+                if str(s).strip() and str(s).strip() not in excluded_symbols
+            ]
+        new_by_trader[str(tr)] = p2
+
+    new_snapshot["stock_selection_by_trader"] = new_by_trader
+    top_sel = new_snapshot.get("selected_symbols")
+    if isinstance(top_sel, list):
+        new_snapshot["selected_symbols"] = [
+            str(s).strip()
+            for s in top_sel
+            if str(s).strip() and str(s).strip() not in excluded_symbols
+        ]
+    return new_snapshot
+
+
 __all__ = [
+    "_attach_contract_validation",
     "_attach_snapshot_universe_exclusions_to_plan_diagnostics",
     "_baseline_plan_path_for",
     "_build_cost_model_snapshot",
@@ -244,6 +326,7 @@ __all__ = [
     "_ensure_dir",
     "_extract_excluded_symbols_from_plan_inputs_payload",
     "_extract_stock_selection_snapshot_path",
+    "_filter_stock_selection_snapshot_excluding_symbols",
     "_governed_plan_path_for",
     "_held_add_experiment_plan_path_for",
     "_plan_path_for",

@@ -15,6 +15,38 @@ def _write_json(p: Path, obj: dict) -> None:
     p.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def test_filter_stock_selection_snapshot_excluding_symbols_preserves_score_alignment() -> None:
+    """Contract: filtering selected_symbols must keep scores aligned by original index."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    snapshot = {
+        "selected_symbols": ["000001.SZ", "000002.SZ", "000003.SZ"],
+        "stock_selection_by_trader": {
+            "stable": {
+                "selected_symbols": ["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ"],
+                "scores": [0.11, 0.22, 0.33, 0.44],
+            },
+            "trend": {
+                "selected_symbols": ["000002.SZ", "000005.SZ"],
+                "scores": [0.52, 0.55],
+            },
+        },
+    }
+
+    filtered = m._filter_stock_selection_snapshot_excluding_symbols(
+        snapshot,
+        excluded_symbols={"000002.SZ", "000004.SZ"},
+    )
+
+    stable = filtered["stock_selection_by_trader"]["stable"]
+    trend = filtered["stock_selection_by_trader"]["trend"]
+    assert stable["selected_symbols"] == ["000001.SZ", "000003.SZ"]
+    assert stable["scores"] == [0.11, 0.33]
+    assert trend["selected_symbols"] == ["000005.SZ"]
+    assert trend["scores"] == [0.55]
+    assert filtered["selected_symbols"] == ["000001.SZ", "000003.SZ"]
+
+
 def test_excluded_symbols_are_filtered_out_before_team_plan_generation(tmp_path, monkeypatch) -> None:
     """Contract: candidate_pool.excluded_symbols must not appear in generated orders."""
     from zservices.trading import trading_plan_generation_service as m

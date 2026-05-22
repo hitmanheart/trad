@@ -65,6 +65,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--plan-root", default="reports/trader_plans")
     parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
     parser.add_argument(
+        "--account-snapshot-root",
+        default="",
+        help="可选：显式指定账户快照根（accounting 目录或其下 account_snapshot_history），研究扩窗时用于隔离账户输入",
+    )
+    parser.add_argument(
         "--generated-plan-root-base",
         default="runtime_data/production_aligned_replay_generated_plans",
         help="仅 rebuild_all_with_current_incumbents 使用：独立回放计划输出根目录",
@@ -114,6 +119,7 @@ def main() -> int:
         window_sampling=str(args.window_sampling),
         plan_root=str(args.plan_root),
         snapshot_root=str(args.snapshot_root),
+        account_snapshot_root=str(args.account_snapshot_root or ""),
         generated_plan_root_base=str(args.generated_plan_root_base),
         write_reports=not bool(args.dry_run),
         write_last=bool(args.write_last),

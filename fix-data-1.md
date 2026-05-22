@@ -21,7 +21,7 @@
   - 本地事实：抽样检查 `trad_data/unified/raw/*`、`runtime_data/*_last.json`、`runtime_data/background_services/scheduler.json`。
   - 静态扫描：生产 `.py` 文件中命中数据路径的文件约 `241` 个、路径记录约 `927` 条，临时扫描结果写入 `runtime_data/tmp/fix_data_1_py_source_path_scan.json`。
   - 复核补强：`scheduler_workflow_factory`、`scheduler_training_mixin_market_env_training`、`stock_behavior_runtime`、`sector_resonance_daily_service`、`trading_plan_generation_service_*`、`trading_plan_contracts`、`context_hub_mongo_index_service`、`trad_data_asset_index_service`、`model_version_contracts`。
-- 当前校验时间：北京时间 **2026-05-21 16:39**。
+- 当前校验时间：北京时间 **2026-05-22 08:21**。
 
 ## 0. 本文边界与纠偏
 
@@ -69,7 +69,7 @@
 | structure_intent_fullscope | `stock_daily`、候选窗口、结构评分逻辑 | 正式只输出给 LGBM 的 `structure_pullback_quality / structure_distribution_risk_score`；其他 `structure_intent_*` 为 research-only | LGBM、style_fit、ICIR、研究读板 | 仅两个字段影响正式 selector | 合理。必须禁止其他结构标签回流 TradingPolicy、PositionSizing、RL、订单 |
 | style_fit / held_action / shadow 研究层 | stock_selection、structure_intent、交易计划历史、持仓样本 | research-only 解释、候选证据、shadow 分数 | UI、review、人工研究、后续候选方案 | 当前不直接影响正式交易 | 合理但需持续标注 `formal_use_allowed=false` |
 | TradingPlan 生成 | stock_selection、MarketEnv、账户/持仓、TradingPolicy、RL serving、本地 OHLCV、可交易性、PositionSizing 证据 | `signals / orders / diagnostics / plan_inputs`；核心字段含 `target_position / current_position / delta_target_position / owner_trader / seat_id` | UI、offline_eval、accounting、signals export、review | 直接影响正式计划 | 合理。它是多源汇合点，字段语义必须最严格 |
-| TradingPolicy | stock_selection 分数、市场事实、账户/现金、paper/runtime policy 配置、只读 shadow 建议 | `policy_entry_score / policy_original_target_position / policy_adjusted_target_position / policy_applied` 等 | PositionSizing、TradingPlan diagnostics | 影响买入预算和目标仓位前置口径 | 合理。只读 market fact shadow 不得直接改正式仓位 |
+| TradingPolicy | stock_selection 分数、市场事实、账户/现金、paper/runtime policy 配置、只读 shadow 建议、持仓续航/止盈节奏证据 | `policy_entry_score / policy_original_target_position / policy_adjusted_target_position / policy_applied` 等 | PositionSizing、TradingPlan diagnostics | 影响买入预算和目标仓位前置口径 | 基本合理。`market_fact_shadow_advice` 是 facts-only；持仓续航正式读法已收口为 `continuation_policy_v1`，旧 `continuation_shadow_v1` 仅兼容保留 |
 | PositionSizing | TradingPlan 初始信号、`policy_original_target_position / target_position`、volatility、本地行情、score calibration、position posterior、mode policy、MarketEnv cap、market_breadth overlay | `final_target_position`；在 enforce 时回写 `target_position`；诊断输出 `posterior_scale / posterior_shrink / bayes_edge / volatility_annualized / reasons` | RebalanceScheduler、orders、UI、offline_eval | 直接影响仓位 | 合理但高风险。`posterior_scale / posterior_shrink` 是 sizing 诊断和缩放结果，不是 RL 输入，禁止回灌 RL |
 | RebalanceScheduler | `current_position`、上游有效 `final_target_position/target_position`、`local_urgency_before_rebalance_scheduler`、执行节奏配置 | `desired_delta_position / scheduled_delta_today / scheduled_target_today / target_position_source` | order builder、diagnostics、UI | 直接影响当日执行节奏 | 合理。只能拆分上游目标，不得自行发明交易意图 |
 | OrderBuilder / signals export | sized/scheduled signals、价格、现金、A股一手/T+1/停牌/涨跌停约束 | `orders[*].symbol/action/quantity/price/value/owner_trader/seat_id/policy_scope`、daily_signals | UI、人工执行、offline_eval 回放 | 直接影响可执行计划 | 合理。orders 是执行预览/展示，不应成为回放唯一 SSOT；回放优先读计划 signals |
@@ -137,13 +137,41 @@
 | `plan_inputs` | 账户、席位、持仓、stock_selection 快照、配置和运行上下文 | `trading_plan_generation` 的输入收集层 | 契约校验、复盘、问题定位 | 保留但降权理解。它是复现和审计输入，不是业务信号，也不应被 UI 当成正式交易建议 |
 | `signals` | `symbol / target_position / confidence / selection_score / team_score / owner_trader / seat_id / decision_source / policy_entry_score / current_position / delta_target_position`，以及 RL `local_*` 学习意图字段 | TradingPolicy、RL serving、PositionSizing、席位/账户约束合流后形成 | offline_eval、policy_tuning、UI、daily_signals、review | 必须保留。它是计划回放和评估的主证据，不是简单 UI 列表 |
 | `trading_plan.orders` | `symbol / action / action_type / quantity / price / value / owner_trader / seat_id / policy_scope` | OrderBuilder | UI、人工执行、accounting/paper 事件、复盘 | 必须保留。它是当日执行预览/执行计划，但不应被误认为唯一回测 SSOT |
-| `diagnostics.trading_policy` | `pre_policy_signals / policy_original_target_position / policy_adjusted_target_position / policy_applied / market_fact_shadow_advice` | TradingPolicy | offline_eval/tuning、UI、治理读板 | 必须保留。它解释 policy 前后仓位变化；其中 market fact shadow 是只读建议，不得改变正式行为 |
+| `diagnostics.trading_policy` | `pre_policy_signals / policy_original_target_position / policy_adjusted_target_position / policy_applied / market_fact_shadow_advice / continuation_policy_v1 / continuation_shadow_v1` | TradingPolicy | offline_eval/tuning、UI、治理读板 | 必须保留。它解释 policy 前后仓位变化；`market_fact_shadow_advice` 是只读建议，`continuation_policy_v1` 参与 strong-only 止盈减速，旧 `continuation_shadow_v1` 仅兼容保留 |
 | `diagnostics.position_sizing` | `base_target_position / final_target_position / posterior_scale / posterior_shrink / bayes_edge / volatility_annualized / reasons` | PositionSizing | OrderBuilder、UI、offline_eval、weekly_governance | 必须保留，且属于高风险仓位边界。`posterior_scale/posterior_shrink` 是 sizing 结果和诊断，不是 RL 输入 |
 | `diagnostics.rebalance_scheduler` | `current_position / final_target_position / target_position_source / local_urgency_before_rebalance_scheduler / desired_delta_position / scheduled_delta_today / scheduled_target_today / blocked_reasons / notes` | RebalanceScheduler | OrderBuilder、UI、契约校验、复盘 | 必须保留，且属于高风险执行节奏边界。它只能拆分上游目标，不能发明交易意图 |
 | `diagnostics.market_env` | 市场状态、置信度、概率分布、raw market facts、risk/cap 相关证据 | MarketEnv / market_breadth 合流 | TradingPlan、PositionSizing overlay、UI、offline_eval/tuning | 保留。raw facts 可作为证据，低置信语义标签不能变成硬交易门禁 |
 | UI/readout 派生字段 | `raw_target_position / formal_target_position` 等展示口径 | `zui` view model / renderer | 人工查看 | 只做展示，不应回写 TradingPlan，也不应成为训练、评估或正式交易输入 |
 
-### 1D.2 最容易混读的三层仓位语义
+### 1D.2 TradingPlan 当前代码级接线图（2026-05-22 复核）
+
+本节只看当前代码实际接线，不再扩写全项目数据清单。结论：`TradingPlan` 是当前项目最重的“多源汇合点”，它应该继续承担汇合和落盘职责，但不应该再新增事实源；所有输入都必须能说清“谁生产、谁消费、是否影响正式交易”。
+
+| 接线位置 | 当前代码来源 | 输入/输出含义 | 下游消费者 | 边界判断 |
+|---|---|---|---|---|
+| 调度入口 | `scheduler_trader_plan_export._collect_plan_files()` 调用 `generate_trading_plan_for_date()` | 传入 `as_of_date / trader_types / account_config / output_dir / plan_inputs / prefer_governed_output` | `reports/trader_plans/<date>/trading_plan_*.json` | 合理。scheduler 是正式入口；不得新增第二条正式计划生成入口 |
+| `plan_inputs.default.candidate_pool.stock_selection_snapshot_paths` | scheduler、compare/replay 服务或手工任务 metadata | 定位本次计划实际使用的 stock selection snapshot；不是交易信号本身 | snapshot context、metadata、diagnostics、复盘 | 必须保留。消费者不得只按“同日期 latest 文件”猜测真实输入 |
+| `plan_inputs.default.portfolio_context.seat_state_snapshot` | `trading_plan_generation_service_generate_plan_inputs.py` 从 account/seat/budget 诊断派生 | 席位现金、持仓、可买力、锁仓/可卖事实 | Team signals、OrderBuilder、契约校验、UI | 合理。facts-only/read-only；不能被解释成买卖建议 |
+| `account_config` | scheduler 优先从本地 paper/accounting SSOT 派生 | 账户现金、持仓、成本、风险输入 | portfolio snapshot、seat state snapshot、risk hard limits、orders | 高风险输入。缺失时正式 scheduler 应 fail-fast，避免默认 100000 误导仓位 |
+| `stock_selection snapshot` | `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` | `stock_selection_by_trader / selected_symbols / scores / selector metadata / universe_exclusions` | default team plan、per-trader plan、metadata、diagnostics | 正式候选输入。候选分不能绕过 TradingPlan/Policy/Sizing 直接变订单 |
+| `MarketEnv evidence` | `_try_get_market_env_evidence()` 与 market env daily facts | 市场环境、置信度、风险状态、cap 建议 | trader suggestions、generation limits、TradingPolicy、PositionSizing diagnostics | 合理。raw facts 与语义标签要分开理解；低置信标签不能硬当交易油门 |
+| `policy override / effective config` | 显式参数或 paper active policy override | 当日 max orders、exposure cap、apply mode 等有效配置 | TradingPlan、PositionSizing、orders、diagnostics | 合理但敏感。它改变运行口径，必须在 diagnostics/metadata 留痕 |
+| 本地 OHLCV / data manager | unified raw 本地行情，通过 runtime 依赖读取 | freshness、volatility、stop-loss closes、preflight exclusions | local preflight、TradingPolicy、PositionSizing、诊断 | 合理。禁止触网补数；缺口要显式记录或 fail-fast |
+| RL/trader signals | trader RL serving、team coordinator、per-trader signal builder | `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / decision_source / rl_*` | TradingPolicy、PositionSizing、RebalanceScheduler、contract validation、UI | 高风险主链输入。学习意图字段不能和最终仓位字段混读 |
+| TradingPolicy | 计划生成过程中对 default/team signals 应用 | `policy_entry_score / policy_original_target_position / policy_adjusted_target_position / policy_applied` | PositionSizing、diagnostics、offline_eval | 合理。它是前置交易政策，不是最终订单层 |
+| PositionSizing | signals + volatility + posterior + market regime + score calibration | `final_target_position / target_position / posterior_scale / posterior_shrink / bayes_edge / reasons` | RebalanceScheduler、orders、UI、offline_eval | 最高风险仓位边界。posterior/sizing 字段不得回灌 RL |
+| RebalanceScheduler / OrderBuilder | sized signals、当前持仓、价格、A 股一手与风险限制 | `scheduled_delta_today / scheduled_target_today / orders[*]` | scheduler summary、人工执行、paper/accounting、offline_eval | 合理。orders 是执行预览/计划输出，不是上游信号唯一 SSOT |
+| `full_plan` 落盘 | `generate_trading_plan_for_date()` | `plan_metadata / trading_plan / signals / trader_evidence / trade_gate / diagnostics / governance / plan_inputs` | UI、offline_eval、review、paper/accounting、promotion、context_hub | 正式计划契约。字段新增/改语义必须同步契约和消费者 |
+| governed / held experiment artifact | 同一生成链路的可选附加计划 | governed 计划或 held_add 实验计划 | offline_eval、promotion/research、review | 不得误接正式账户。只有 canonical default 计划能驱动官方 paper/account 链 |
+
+当前代码级判断：
+
+- `TradingPlan` 当前不是单一策略模块，而是“选股、市场、账户、RL、政策、仓位、订单”的汇合层。
+- `plan_inputs` 是复现/审计输入，不是业务信号；`signals` 是决策信号；`orders` 是执行层输出；`diagnostics` 是解释层。
+- `runtime` 依赖清单只是在整理“生成函数调用哪些能力”，不是新增数据源，也不是新增交易链路。
+- 当前最应该守住的边界：不要让 UI、ContextHub、review、Mongo/Redis、research-only 结果反向驱动 `signals / target_position / orders`。
+
+### 1D.3 最容易混读的三层仓位语义
 
 TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标仓位”被当成同一个东西读：
 
@@ -164,7 +192,7 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 - `diagnostics.rebalance_scheduler.scheduled_target_today`：今天分批后准备执行到的位置。
 - `orders[*]`：按价格、现金、手数、T+1、停牌/涨跌停等约束换算后的执行预览。
 
-### 1D.3 当前消费者依赖关系
+### 1D.4 当前消费者依赖关系
 
 | 消费者 | 主要读取 | 合理性 | 风险点 | 建议 |
 |---|---|---|---|---|
@@ -174,7 +202,7 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 | `daily_signals / review / context_hub` | `signals`、诊断摘要、market/selector/account 证据 | 合理。它们是读板和索引消费者 | 索引/读板被误当 SSOT 或反向影响交易 | 保持只读，不允许反向驱动 TradingPlan |
 | 契约校验 | `TradingPlanArtifact.validate_minimal()` 校验 metadata、orders、signals、seat/action、RL learning、rebalance_scheduler 等最小字段 | 合理。当前字段多但有契约锚点 | 贸然删字段会破坏校验和隐性消费者 | 删除前必须逐消费者审计，不能按“看起来重复”删除 |
 
-### 1D.4 瘦身结论
+### 1D.5 瘦身结论
 
 当前不建议做字段删除型瘦身，原因是：
 
@@ -197,6 +225,29 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 - 不建议让 `diagnostics.market_env` 的低置信语义标签直接硬控仓位。
 - 不建议移除 `signals.target_position`、`owner_trader`、`seat_id`、`decision_source`、`policy_entry_score`、`current_position`、`delta_target_position` 等核心字段。
 - 不建议把 `posterior_scale/posterior_shrink`、`scheduled_delta_today`、`scheduled_target_today` 回灌为 RL observation/reward/label。
+
+### 1D.6 反向驱动风险审计（2026-05-22）
+
+本节只回答一个问题：`UI / review / ContextHub / readout / research-only / shadow` 字段有没有反向驱动正式 `signals / target_position / orders`。结论：**UI、review、ContextHub、team verify 读板未发现反向写回正式交易计划；但部分带 shadow/read-only 名称的代码路径本身已经处在 TradingPlan 正式主链内，必须按“受控行为边界”管理，不能简单按展示字段理解。**
+
+| 风险源 | 当前代码证据 | 是否反向驱动正式 `signals/target_position/orders` | 结论 / 处理建议 |
+|---|---|---|---|
+| UI `raw_target_position / formal_target_position` | `zui/pages/trading_plan_page_modules/trading_plan_page_view_models.py::_build_trader_raw_plan_compare_view()` 从 `signals` 派生只读对照行 | 否 | UI 只读展示，没有发现写回 TradingPlan；继续禁止把 UI 展示字段作为训练、评估或交易输入 |
+| ContextHub / review / cloud review | `context_hub_manifest_service.py` 明确 `read_only=True` 且红线写明只是资料目录；`cloud_review_reasoning_service.py` 校验 `read_only_must_be_true` | 否 | 当前是资料索引和归因读板，不是正式事实源；不得反向改 selector、仓位、订单、latest 或 manifest |
+| team signals verify / business readout | `trading_plan_generation_service_team_signals_verify.py` 文件职责和输出均标 `facts_only=True` | 否 | 只读验收摘要，不改变 team/default 融合语义；可以服务人工判断，不可直接驱动正式行为 |
+| TradingPolicy `market_fact_shadow_advice` | `trading_policy_service.py::_build_market_fact_shadow_advice()` 标 `facts_only=True / used_for_behavior=False / no_behavior_change=True` | 否 | 该 advice 本身不改仓位；文档和 UI 应继续按诊断证据读取 |
+| TradingPolicy `continuation_policy_v1` / legacy `continuation_shadow_v1` | `_build_continuation_policy_v1()` 顶层标 `used_for_behavior=true / formal_use_allowed=true / formal_use_scope=strong_confirmed_continuation_take_profit_slowdown_only`；旧 `continuation_shadow_v1` 作为兼容别名保留 | 是，影响 policy 后 `target_position` | 已修正命名债务：正式读法是 `continuation_policy_v1`，只允许 strong-only 止盈减速；不得扩成加仓、覆盖显式卖出、止损、risk hard limits、RL 或 selector |
+| PositionSizing / ExitPolicy apply mode | `position_sizing.apply_mode_requested=enforce` 时回写 `target_position`；`exit_policy.apply_mode_effective=enforce` 时 `signals = signals2` | 是，但属于正式仓位/退出主链 | 合理，不属于反向驱动。风险是 UI/文档要说清 shadow/enforce：`shadow` 只诊断，`enforce` 才允许改信号 |
+| RL `rl_serving_readonly_candidate_shadow_field` 默认值 | `TradingPlanGenerationConfig.rl_serving_readonly_candidate_shadow_field = "off"`，配置只允许 `off / selection_scores_raw / effective_scores / effective_scores_rank_based / ranked_symbols` | 默认否 | 默认不生效；显式开启后必须按具体值判断，不能被字段名里的 `readonly` 误导 |
+| RL `effective_scores_rank_based` | 代码在显式开启时调用 `_apply_effective_scores_rank_based_formal_wiring()`，契约限定只改 `confidence / raw_strength / effective_selection_score`，不得改 `target_position / action_hint / orders` | 有受控影响，但不应影响目标仓位和订单 | 属于强弱解释字段接线，不是订单/仓位放权；继续保留 fixture diff 和保护字段测试 |
+| RL `ranked_symbols` | 代码和测试显示显式开启后 `ranked_symbols` 会由 `effective_scores -> selection_scores_raw -> symbol` 重新排序，并以 `formal_owner_handoff_applied` 留痕；测试保护 `target_position / action_hint / signal_action / seat_action_mode / policy_entry_score / signal_strength` 不变 | 有受控输入顺序影响 | 已按当前代码事实对齐 `PROJECT_CONTRACTS.md`：默认关闭；显式 `ranked_symbols` 只允许候选顺序 owner handoff，不删除字段、不改订单/仓位和受保护 signal 字段 |
+| governed / held experiment artifact | 生成链路存在可选附加计划，但文档已限定只有 canonical default 计划能驱动官方 paper/account 链 | 否，前提是不误接正式账户 | 继续禁止 replay/compare/per-trader/governed 实验计划写官方账本 |
+
+本轮结论：
+
+1. 未发现 UI、ContextHub、review、cloud review、team verify 这些外部读板模块把只读字段反向写回正式 `signals / target_position / orders`。
+2. 真正需要关注的不是“读板反向写回”，而是正式主链内部的命名边界：持仓续航已收口为 `continuation_policy_v1`，旧 `continuation_shadow_v1` 仅兼容保留；`rl_serving_readonly_candidate_shadow_field=ranked_symbols` 名字像只读，但代码和测试显示会做候选顺序 owner handoff。
+3. 因此 `fix-data-1` 的 TradingPlan 100 分范围内，应把这些字段列为“高关注受控行为边界”，而不是简单归为 research-only 展示字段。
 
 ## 1E. PositionSizing + RebalanceScheduler 专项：仓位字段与执行节奏边界
 
@@ -525,7 +576,7 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 | `PositionSizing` | Market regime raw facts/cap、显式 sizing overlay 可读取 market_breadth history | 有界合理，是仓位模块职责 | 把 market_breadth latest 当订单或 Trader 动作源 | 继续只让 sizing 解释仓位缩放；overlay 必须保留 `position_sizing_overlay_not_trader_action_source` 边界 |
 | `stock_selection / LGBM` | MarketEnv 概率核心字段；sector_resonance 仅 candidate feature set | 合理 | research-only sector_resonance 绕过 registry/factor matrix 进入 current | 正式 LGBM 只按 registry/factor matrix 证明；sector_resonance candidate 必须 paired-control 后才能谈 adopt |
 | `RL training / serving` | 正式 v10.3 读 MarketEnv probability/raw index facts；v10.1 raw breadth 是 candidate/history | 合理 | market_breadth 或 sector_resonance 被误写 incumbent observation | 当前 incumbent 只认 `d1_observation_v10_3_raw_env_sector_facts` 和 registry signature；sector_resonance 不得接 observation/reward/action/label/serving |
-| `TradingPolicy` | `market_fact_shadow_advice*`、`continuation_shadow_v1` 等只读诊断可能读取市场硬事实或 breadth | 有界合理 | shadow 建议变成正式行为 | 保持 `used_for_behavior=false / no_behavior_change=true`，不得改变正式订单、仓位、RL、selector 或 PositionSizing 四档 |
+| `TradingPolicy` | `market_fact_shadow_advice*`、`continuation_policy_v1` / legacy `continuation_shadow_v1` 可能读取市场硬事实或 breadth | 有界合理 | 只读建议越权变成正式行为 | `market_fact_shadow_advice*` 保持只读；`continuation_policy_v1` 只允许 strong-only 止盈减速，不得改变正式订单生成、加仓、RL、selector 或 PositionSizing 四档 |
 | `weekly / brief / review / UI` | market_breadth crosscheck、stable_env_shadow_summary、sector_resonance readout | 合理，只读解释 | UI 把颜色/状态读成门禁 | 只能展示与索引，不得写 registry、不改计划、不发真钱开关 |
 
 ### 1H.5 完整性与准确性结论
@@ -640,6 +691,7 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 | `style_fit_shadow` | `runtime_data/tmp/style_fit_shadow_report_last.json` | 选股解释页、研究读板 | 中 |
 | `held_action_score` | `runtime_data/tmp/held_action_score_report_last.json`、`held_action_formal_candidate_evidence_last.json` | held 研究、H2/H3 证据链 | 中 |
 | `market_fact_shadow_advice*` | `TradingPolicy diagnostics` 中的 shadow 建议 | 只读诊断、研究对比 | 中 |
+| `continuation_policy_v1` / legacy `continuation_shadow_v1` | `TradingPolicy diagnostics` 中的持仓续航 / 止盈节奏证据 | strong-only 止盈减速；UI/研究兼容读板 | 高 |
 | `candidate_shadow / replay sandboxes` | `runtime_data/candidate_shadow/*`、`runtime_data/held_action_replay_sandboxes/*` 等 | 回放研究、历史补样本 | 低到中 |
 | `production_aligned_replay_*` | 独立回放目录与历史 | 复盘、对照、迁移验证 | 中 |
 

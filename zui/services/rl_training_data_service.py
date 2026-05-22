@@ -26,7 +26,7 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -36,7 +36,7 @@ def _read_json_list(path: Path) -> list[dict[str, Any]]:
             return []
         raw = json.loads(path.read_text(encoding="utf-8"))
         return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return []
 
 

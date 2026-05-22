@@ -178,7 +178,11 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
     }
     budgets = pol.get("budgets") if isinstance(pol.get("budgets"), dict) else {}
     thresholds = pol.get("thresholds") if isinstance(pol.get("thresholds"), dict) else {}
-    continuation = pol.get("continuation_shadow_v1") if isinstance(pol.get("continuation_shadow_v1"), dict) else {}
+    continuation = pol.get("continuation_policy_v1")
+    if not isinstance(continuation, dict):
+        continuation = pol.get("continuation_shadow_v1")
+    if not isinstance(continuation, dict):
+        continuation = {}
     continuation_summary = (
         continuation.get("summary") if isinstance(continuation.get("summary"), dict) else {}
     )

@@ -34,13 +34,13 @@
   ],
   "idle_cash_deployment": {
     "enabled": true,
-    "min_cash_ratio_above_target": 0.1,
-    "deployment_fraction": 0.7,
-    "max_daily_turnover_buy_cap": 0.6,
+    "min_cash_ratio_above_target": 0.15,
+    "deployment_fraction": 0.5,
+    "max_daily_turnover_buy_cap": 0.5,
     "min_cash_buffer_ratio": 0.1,
     "max_daily_turnover_buy_cap_by_risk": {
-      "low": 0.6,
-      "medium": 0.6,
+      "low": 0.5,
+      "medium": 0.5,
       "high": 0.2
     },
     "max_gross_exposure_by_risk": {

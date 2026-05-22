@@ -490,110 +490,98 @@
   - Docker 单测：
     - `tests/unit/zservices/test_trading_policy_cash_deployment.py`
     - `tests/zservices/trading/test_trading_policy_service.py`
+  - `production_aligned_replay` 研究入口补齐：
+    - 支持 `--trading-policy-override-path`
+    - 支持 `--account-snapshot-root`
+  - 两个 replay / account root 相关根因修复：
+    - `AccountSnapshotService` 不再把“`as_of_date` 之前没有任何有效事件”的日期写成 `status=ok` 的空壳账户快照；
+    - `production_aligned_replay` request fingerprint 已纳入 `account_snapshot_root`，避免不同账本输入串用同一 `effective_plan_root`。
   - 一次正式语义研究复核：
     - `tools/run_production_aligned_replay.py`
     - `--replay-mode rebuild_all_with_current_incumbents`
     - `--window-sampling latest_only`
     - `--runtime-channel research_policy_idle_cash_20260521`
-- 当前已由数据支持的方向性结果：
-  - 在这次 replay 生成出的最新窗口上，`default` 团队计划读数是向好的：
-    - `5d total_return`：`-3.98% -> -2.76%`
-    - `20d total_return`：`-4.39% -> +6.64%`
-    - `20d max_drawdown`：`-5.66% -> -3.40%`
-    - `20d avg_cash_ratio`：`71.78% -> 23.56%`
-    - `20d turnover`：`172144 -> 102005`
-- 但当前不能把这次结果当成第一张实施卡已经正式通过，原因有两个：
-  1. `60d` 窗口只复建出 `17/60` 个交易日，`plan_coverage_ratio=0.2833`，证据不够厚；
-  2. `rebuild_all_with_current_incumbents` 会同时带入当前 formal current 的 selector / RL incumbent，所以这次收益改善不能直接归因为 `idle_cash_deployment` 单变量。
-- 因此当前状态只能记为：
-  - **方向有利，但证据不足以下正式定论**
+- 当前已由数据支持的最新结果：
+  - 第一轮使用正式 `runtime_data/accounting` 作为输入时，只覆盖 `17/60` 天，不能作为最终判断；
+  - 随后已补齐隔离 research account 历史，并在修复 fingerprint 串台问题后，重新完成 `60/60` 覆盖的长窗 compare：
+    - baseline：
+      - `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_accountroot_fpfix_20260521.json`
+      - `runtime_data/trading_plan_offline_eval_history/2026-05-14_0950b9782f31_trading_plan_offline_eval.json`
+    - current：
+      - `runtime_data/production_aligned_replay_last__research_policy_idle_cash_current_accountroot_fpfix_20260521.json`
+      - `runtime_data/trading_plan_offline_eval_history/2026-05-14_4ce5264925fa_trading_plan_offline_eval.json`
+  - 这轮 `60/60` compare 的稳定结论是：
+    - 只有 `default / team plan` 发生变化，`stable / trend / opportunistic / explorer` 各 horizon 没变化；
+    - 当前参数确实更激进：
+      - `5d avg_cash_ratio`：`33.50% -> 29.59%`
+      - `20d avg_cash_ratio`：`9.58% -> 8.00%`
+      - `60d avg_cash_ratio`：`11.33% -> 8.36%`
+      - `avg_invested_ratio` 同步上升；
+    - 但收益并未更好：
+      - `5d total_return`：`-1.82% -> -1.75%`
+      - `20d total_return`：`2.78% -> 2.34%`
+      - `20d max_drawdown`：`-4.08% -> -4.92%`
+      - `20d sharpe`：`1.28 -> 1.01`
+      - `60d total_return`：`17.68% -> 12.87%`
+      - `60d max_drawdown`：`-19.59% -> -15.60%`
+      - `60d sharpe`：`1.79 -> 1.38`
+- 因此当前最新可信读法已经从“方向有利但证据不足”更新为：
+  - **证据已补齐到 `60/60`，但当前参数未通过第一张实施卡**
+  - **它证明了“更少闲置现金”，没有证明“更高收益”**
+  - **`20d / 60d` 主读法下，current 不优于 baseline**
   - **不得据此直接打开第二张实施卡**
   - **也不应把这轮结果写成“`idle_cash_deployment` 已正式验证完成”**
 - 当前最合理读法：
-  - 本轮实现先保留；
-  - 继续维持 `12A` 为 `进行中`；
-  - 后续若继续补证据，必须优先解决：
-    - 账户快照覆盖不足导致的长窗缺口；
-    - 或构造真正的 policy-only compare，避免 selector / RL current 混入 attribution。
+  - `12A` 继续维持 `进行中`，但结论方向已明确偏向“不通过 / 不建议 promote 当前参数”；
+  - 第三阶段仍停留在第一张正式实施卡；
+  - 下一步不再是补同类证据，而是先在本卡内完成：
+    - 结论回写；
+    - 正式参数已回退到 `baseline_pre_12a`；
+    - 正式账户 pre-reset 空壳 snapshot / seat ledger 污染已清理；
+    - 如需继续，只能收缩成新的更窄 candidate 再重跑。
 
-### 12A.8B 下一轮最小补证据执行卡
+### 12A.8B `2026-05-22` 收口结论
 
-- 本卡目标：
-  - 不再继续调 `idle_cash_deployment` 参数；
-  - 先回答一个更窄的问题：
-    - 当前收益改善里，究竟有多少能归因到 `idle_cash_deployment` 本身，而不是 selector / RL current 一起变化。
-- 本卡允许的两条路径，只能二选一，且优先级固定：
-  1. **优先路径：policy-only compare**
-     - 固定 selector current、RL current、account snapshot 输入与 replay 窗口；
-     - 只切 `idle_cash_deployment` 本轮参数前后差异；
-     - 目标是拿到真正单变量 attribution。
-  2. **备选路径：补长窗覆盖**
-     - 若当前 replay 链无法稳定构造 policy-only compare，再先补账户快照覆盖；
-     - 优先把 `60d` 的 `plan_coverage_ratio` 从当前 `17/60` 提高到可用水平；
-     - 目标是让长窗证据至少不再明显失真。
-- 本卡禁止事项：
-  - 不得顺手继续调：
-    - `exposure_entry_score_curve_by_risk`
-    - `target_cash_ratio / max_daily_turnover_buy`
-    - `reserve_release_*`
-    - `min_cash_buffer_ratio`
-    - `max_gross_exposure_by_risk`
-  - 不得同轮切换 selector current、RL current、Team Gate、position sizing 或 held_action 正式规则；
-  - 不得把 replay 研究结果直接包装成“第一张卡已正式通过”。
-- policy-only compare 的最低要求：
-  - 同一批窗口；
-  - 同一套 selector / RL incumbent；
-  - 同一 account snapshot_root；
-  - 只允许 `idle_cash_deployment` 参数差异；
-  - 输出必须明确区分：
-    - `5d / 20d / 60d total_return`
-    - `max_drawdown`
-    - `avg_cash_ratio`
-    - `avg_invested_ratio`
-    - `turnover`
-    - `plan_coverage_ratio`
-- 当前仓库已补的最小执行入口：
-  - 研究态 override 文件：
-    - `runtime_data/tmp/trading_policy_overrides/idle_cash_baseline_pre_12a_20260521.json`
-    - `runtime_data/tmp/trading_policy_overrides/idle_cash_current_20260521.json`
-  - `production_aligned_replay` 已支持：
-    - `--trading-policy-override-path`
-    - 且只允许配合非 `official` 的 `runtime_channel`
-- 当前推荐命令（沿用 `2026-05-21` 那轮 replay 的同一时间窗）：
-  1. baseline：
-     - `docker compose exec -T app sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-02-06 --end-date 2026-05-14 --trader-types default,stable,trend,opportunistic,explorer --horizons 5,20,60 --replay-mode rebuild_all_with_current_incumbents --window-sampling latest_only --runtime-channel research_policy_idle_cash_baseline_20260521 --trading-policy-override-path runtime_data/tmp/trading_policy_overrides/idle_cash_baseline_pre_12a_20260521.json"`  
-  2. current：
-     - `docker compose exec -T app sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-02-06 --end-date 2026-05-14 --trader-types default,stable,trend,opportunistic,explorer --horizons 5,20,60 --replay-mode rebuild_all_with_current_incumbents --window-sampling latest_only --runtime-channel research_policy_idle_cash_current_20260521 --trading-policy-override-path runtime_data/tmp/trading_policy_overrides/idle_cash_current_20260521.json"`  
-  3. 对照读取：
-     - `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_20260521.json`
-     - `runtime_data/production_aligned_replay_last__research_policy_idle_cash_current_20260521.json`
-- 当前推荐读法：
-  - 先比 `results.offline_eval_replay.items[0].summary` 对应的 `window_end=2026-05-14` 报告；
-  - 再看两个 replay 文件里的：
-    - `results.plan_coverage_after`
-    - `results.trading_policy_override`
-    - 下游 `offline_eval` history / last 中 `5d / 20d / 60d`
-  - 若两次 replay 的 `current_incumbents_snapshot` 或 `request.start_date/end_date` 不一致，则本轮 compare 直接作废。
-- 补长窗覆盖的最低要求：
-  - 先说明缺的是哪些日期、缺口来自哪类 account snapshot / generated plan / replay 输入；
-  - 先补最小必需覆盖，不做无边界重算；
-  - 若补完后仍不足以支持 `60d` 结论，必须明确写成“长窗仍不足以下定论”。
-- 本卡通过条件：
-  - 至少拿到以下两类证据之一：
-    1. policy-only compare 已能支持或反对 `idle_cash_deployment`；
-    2. 长窗覆盖已补到足够支撑 `60d` 判断，且结论方向清楚。
-  - 并且能回答：
-    - 是否值得保留当前参数；
-    - 是否应回退；
-    - 是否仍需继续补证据。
-- 本卡失败条件：
-  - 继续得到“方向看起来不错，但 attribution 仍不清楚”；
-  - 或长窗覆盖仍明显不足，却没有新的补证据方案；
-  - 或为了补证据开始混改第二张卡及其它 lane。
-- 本卡完成后的唯一允许动作：
-  - 先回写本文 `12A` 的结论；
-  - 再回写 `fix-celue-1 0.6.1`；
-  - 只有在 `12A` 被明确写成“完成”后，才允许打开第二张卡。
+- 本卡新增完成事项：
+  - 正式 `TradingPolicy` 已回退到 `baseline_pre_12a`；
+  - 正式账户 pre-reset 空壳 `account_snapshot_history / seat_ledger_history` 污染已完成清理；
+  - 同一张卡内允许的更窄候选 `candidate-b` 已完成隔离 research account 的 `60/60` 长窗 compare。
+- `candidate-b` 固定参数：
+  - `min_cash_ratio_above_target: 0.15 -> 0.14`
+  - `deployment_fraction: 0.50 -> 0.52`
+  - `max_daily_turnover_buy_cap` 与 `max_daily_turnover_buy_cap_by_risk` 保持 baseline，不再上抬。
+- `candidate-b` 本轮正式证据入口：
+  - replay last:
+    - `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_bcmp_20260522.json`
+    - `runtime_data/production_aligned_replay_last__research_policy_idle_cash_candidate_b_20260522.json`
+  - offline eval history:
+    - `runtime_data/trading_plan_offline_eval_history/2026-05-14_be14492a9684_trading_plan_offline_eval.json`
+    - `runtime_data/trading_plan_offline_eval_history/2026-05-14_97a4dd91bbc6_trading_plan_offline_eval.json`
+- 当前已由数据支持的最终结论：
+  - `candidate-b` 与 baseline 的 `offline_eval` 结果逐 trader / 逐 horizon 全量一致；
+  - 核对 `runtime_data/production_aligned_replay_generated_plans/fc4c9a09283d8eec` 与 `runtime_data/production_aligned_replay_generated_plans/3cd45296f75fe39b` 后，真实行为层也一致：
+    - `orders`
+    - `selected_symbols`
+    - `action_summary`
+    - `diagnostics.executable_orders.summary`
+    - `target_positions`
+    - 均未发生变化；
+  - 两套产物之间的差异只剩：
+    - policy version / override path；
+    - `generated_at`；
+    - 部分 artifacts / history 路径等元信息；
+  - 人话：`candidate-b` 这次不是“更好”也不是“更差”，而是“参数放松了，但最终计划没有真正动起来”。
+- 因此 `12A idle_cash_deployment` 的最终判断收口为：
+  - `current` 版本过激，已被 `60/60` 证据否定；
+  - `candidate-b` 版本过窄，未带来任何实际行为变化；
+  - 第一张实施卡已完成，但结论是：
+    - **不 promote `current`**
+    - **不继续在 `12A` 内反复调小数点**
+    - **`idle_cash_deployment` 暂不再作为第三阶段近期主抓手**
+- 从项目推进角度的唯一推荐读法：
+  - `12A` 已经回答了“是否过保守、是否值得继续放松”这个问题；
+  - 这张卡现在的价值已经释放完；
+  - 若第三阶段继续推进，应转入第二张实施卡，而不是继续重跑 `12A`。
 
 ### 12A.9 回退方式
 
@@ -680,7 +668,7 @@
 | `v3.1` 买入加速 / 自动加仓 | 冻结 | 已被历史研究否定，不继续推进正式接线 | `position_management_mainline_status_2026_05_16` |
 | TradingPolicy 市场事实 shadow 正式接线 | 冻结 | v1/v2/v3 当前都不具备正式接线条件 | README / `PROJECT_CONTRACTS` / 相关测试 |
 | 市场 4 档直接拆 4 套正式参数 | 冻结 | 当前无必要性证据，且 compare 窗口差异为 0 | `position_sizing_mode_offline_compare_last.json` |
-| `idle_cash_deployment` 是否过保守 | 进行中 | 已完成本地分层归因、参数落地、Docker 单测与一轮正式语义 replay 复核；当前 `5d/20d` 方向向好，但 `60d` 只复建出 `17/60` 天，且 replay 混入 current selector / RL，暂不足以下正式定论，继续停留在第一张实施卡 | 本文 `12A` + `runtime_data/trading_policy_tuning_last.json` / `trading_policy_tuning_batch_last.json` + `runtime_data/production_aligned_replay_last__research_policy_idle_cash_20260521.json` |
+| `idle_cash_deployment` 是否过保守 | 完成 | 已完成本地分层归因、参数落地、Docker 单测、隔离 `account_snapshot_root` 支持、account snapshot / replay fingerprint 两处根因修复、正式参数回退、正式账本 pre-reset 污染治理，以及基于隔离 research account 的两轮 `60/60` compare。最终收口结论是：`current` 参数虽然降低闲置现金、提高仓位，但 `20d/60d` 收益与 sharpe 不优于 baseline；进一步收窄的 `candidate-b` 又没有带来任何实际行为变化。因此第一张实施卡已完成，但不 promote 当前参数，也不再继续在 `12A` 内反复微调 | 本文 `12A.8A / 12A.8B` + `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_accountroot_fpfix_20260521.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_current_accountroot_fpfix_20260521.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_bcmp_20260522.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_candidate_b_20260522.json` + `runtime_data/trading_plan_offline_eval_history/2026-05-14_0950b9782f31_trading_plan_offline_eval.json` / `2026-05-14_4ce5264925fa_trading_plan_offline_eval.json` / `2026-05-14_be14492a9684_trading_plan_offline_eval.json` / `2026-05-14_97a4dd91bbc6_trading_plan_offline_eval.json` |
 | `exposure_entry_score_curve_by_risk` 是否收得过早 | 未实施 | 这是当前最值得继续审计的正式抓手之一 | 现有正式代码已接线，有现成测试 |
 | `target_cash_ratio / max_daily_turnover_buy` 是否压掉合理部署 | 未实施 | 应优先走现有 tuning / offline compare / diagnostics 复核 | `trading_policy_tuning_last` / batch |
 | `max_position_size` research compare 结果归因与是否值得重开 | 未实施 | 当前 `0.20` 窗口结果较优，但仍属 research-only | `max_position_size_offline_compare_last.json` |

@@ -1036,7 +1036,7 @@ def test_policy_market_fact_shadow_degrades_when_required_fields_missing() -> No
     assert shadow_v3.get('used_for_behavior') is False
 
 
-def test_policy_records_continuation_shadow_v1_without_changing_behavior(tmp_path, monkeypatch) -> None:
+def test_policy_records_continuation_policy_v1_with_legacy_shadow_alias(tmp_path, monkeypatch) -> None:
     import zservices.trading.trading_policy_service as m
 
     structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
@@ -1146,11 +1146,17 @@ def test_policy_records_continuation_shadow_v1_without_changing_behavior(tmp_pat
     assert float(adjusted['AAA']['target_position']) == 0.4
     assert float(adjusted['BBB']['target_position']) == 0.3
     assert float(adjusted['CCC']['target_position']) == 0.2
+    policy = diag.get('continuation_policy_v1') or {}
     shadow = diag.get('continuation_shadow_v1') or {}
+    assert policy == shadow
     assert shadow.get('business_strategy_version') == 'v3.2'
     assert '买入加速重定向到仓位管理' in str(shadow.get('business_strategy_definition') or '')
-    assert shadow.get('used_for_behavior') is False
-    assert shadow.get('no_behavior_change') is True
+    assert shadow.get('canonical_diagnostic_key') == 'continuation_policy_v1'
+    assert shadow.get('legacy_diagnostic_key') == 'continuation_shadow_v1'
+    assert shadow.get('used_for_behavior') is True
+    assert shadow.get('no_behavior_change') is False
+    assert shadow.get('formal_use_allowed') is True
+    assert shadow.get('formal_use_scope') == 'strong_confirmed_continuation_take_profit_slowdown_only'
     assert shadow.get('parameterization_mode') == 'stable_not_market_4state_specific'
     thresholds = shadow.get('thresholds') or {}
     assert (thresholds.get('strong_confirmed_continuation') or {}).get('breadth_gte') == 0.72
@@ -1164,6 +1170,14 @@ def test_policy_records_continuation_shadow_v1_without_changing_behavior(tmp_pat
     assert aaa.get('continuation_shadow_status') == 'ready'
     assert aaa.get('continuation_shadow_tier') == 'strong_confirmed_continuation'
     assert aaa.get('continuation_shadow_tier_label') == 'strong_confirmed'
+    assert aaa.get('hold_extension_policy_signal') is True
+    assert aaa.get('take_profit_slowdown_policy_signal') is True
+    assert aaa.get('reduce_slowdown_policy_signal') is True
+    assert aaa.get('continuation_policy_status') == 'ready'
+    assert aaa.get('continuation_policy_tier') == 'strong_confirmed_continuation'
+    assert aaa.get('continuation_policy_tier_label') == 'strong_confirmed'
+    assert aaa.get('formal_behavior_eligible') is True
+    assert aaa.get('formal_behavior_scope') == 'take_profit_slowdown_only'
     assert bbb.get('continuation_shadow_status') == 'blocked'
     assert bbb.get('continuation_shadow_tier') == 'not_ready'
     assert ccc.get('continuation_shadow_status') == 'ready'
@@ -1177,7 +1191,7 @@ def test_policy_records_continuation_shadow_v1_without_changing_behavior(tmp_pat
     assert summary.get('candidate_watch_symbols') == []
 
 
-def test_policy_records_continuation_shadow_v1_candidate_watch_without_behavior_change(tmp_path, monkeypatch) -> None:
+def test_policy_records_continuation_policy_v1_candidate_watch_as_diagnostic_only(tmp_path, monkeypatch) -> None:
     import zservices.trading.trading_policy_service as m
 
     structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
@@ -1265,7 +1279,7 @@ def test_policy_records_continuation_shadow_v1_candidate_watch_without_behavior_
     )
 
     assert float(adjusted['AAA']['target_position']) == 0.4
-    shadow = diag.get('continuation_shadow_v1') or {}
+    shadow = diag.get('continuation_policy_v1') or {}
     assert shadow.get('business_strategy_version') == 'v3.2'
     per_symbol = shadow.get('per_symbol') or {}
     aaa = per_symbol.get('AAA') or {}
@@ -1276,6 +1290,11 @@ def test_policy_records_continuation_shadow_v1_candidate_watch_without_behavior_
     assert aaa.get('continuation_shadow_tier') == 'normal_watch_continuation'
     assert aaa.get('continuation_shadow_tier_label') == 'normal_watch'
     assert (aaa.get('continuation_shadow_tier_thresholds') or {}).get('breadth_gte') == 0.70
+    assert aaa.get('take_profit_slowdown_policy_signal') is True
+    assert aaa.get('continuation_policy_status') == 'watch'
+    assert aaa.get('continuation_policy_tier') == 'normal_watch_continuation'
+    assert aaa.get('formal_behavior_eligible') is False
+    assert aaa.get('formal_behavior_scope') == 'diagnostic_only'
     summary = shadow.get('summary') or {}
     assert summary.get('strong_confirmed_count') == 0
     assert summary.get('candidate_watch_count') == 1

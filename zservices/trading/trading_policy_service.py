@@ -786,7 +786,7 @@ def _load_market_breadth_read() -> dict[str, Any]:
     }
 
 
-def _build_continuation_shadow_v1(
+def _build_continuation_policy_v1(
     *,
     as_of_date: str,
     signals: dict[str, dict[str, Any]],
@@ -803,17 +803,35 @@ def _build_continuation_shadow_v1(
     breadth_value = _safe_float_or_none(breadth_read.get("breadth"))
     held_symbols = {str(sym) for sym, qty in (shares_by_symbol or {}).items() if _safe_float(qty, 0.0) > 0.0}
     out: dict[str, Any] = {
-        "schema_version": "trading_policy_continuation_shadow_v1",
+        "schema_version": "trading_policy_continuation_policy_v1",
+        "legacy_schema_version": "trading_policy_continuation_shadow_v1",
+        "canonical_diagnostic_key": "continuation_policy_v1",
+        "legacy_diagnostic_key": "continuation_shadow_v1",
         "business_strategy_version": "v3.2",
         "business_strategy_definition": (
             "v3.1 高置信字段从买入加速重定向到仓位管理 / 持仓续航 / 止盈节奏的收敛版"
         ),
         "status": "ready",
         "as_of_date": str(as_of_date or ""),
-        "used_for_behavior": False,
-        "no_behavior_change": True,
-        "research_only": True,
-        "formal_use_allowed": False,
+        "used_for_behavior": True,
+        "no_behavior_change": False,
+        "research_only": False,
+        "formal_use_allowed": True,
+        "formal_use_scope": "strong_confirmed_continuation_take_profit_slowdown_only",
+        "protected_behavior_scope": {
+            "allowed": ["take_profit_slowdown_for_strong_confirmed_held_symbols"],
+            "forbidden": [
+                "new_buy",
+                "increase_position",
+                "override_explicit_sell",
+                "override_stop_loss",
+                "override_risk_hard_limits",
+                "selector_registry",
+                "rl_observation",
+                "rl_reward",
+                "rl_training_label",
+            ],
+        },
         "design_mode": "stable_dual_threshold_watch_version",
         "parameterization_mode": "stable_not_market_4state_specific",
         "thresholds": {
@@ -920,6 +938,23 @@ def _build_continuation_shadow_v1(
                 candidate_watch_symbols.append(str(sym))
         out["per_symbol"][sym] = {
             "symbol": str(sym),
+            "hold_extension_policy_signal": bool(hold_extension),
+            "take_profit_slowdown_policy_signal": bool(take_profit_slowdown),
+            "reduce_slowdown_policy_signal": bool(reduce_slowdown),
+            "continuation_policy_status": str(status),
+            "policy_reason_codes": reasons,
+            "continuation_policy_tier": str(tier),
+            "continuation_policy_tier_label": str(tier_label),
+            "continuation_policy_tier_thresholds": dict(tier_thresholds or {}),
+            "formal_behavior_eligible": bool(
+                tier == "strong_confirmed_continuation" and take_profit_slowdown
+            ),
+            "formal_behavior_scope": (
+                "take_profit_slowdown_only"
+                if tier == "strong_confirmed_continuation" and take_profit_slowdown
+                else "diagnostic_only"
+            ),
+            # Legacy names retained for existing UI/research consumers.
             "hold_extension_shadow": bool(hold_extension),
             "take_profit_slowdown_shadow": bool(take_profit_slowdown),
             "reduce_slowdown_shadow": bool(reduce_slowdown),
@@ -947,6 +982,11 @@ def _build_continuation_shadow_v1(
         "candidate_watch_symbols": sorted(candidate_watch_symbols),
     }
     return out
+
+
+def _build_continuation_shadow_v1(**kwargs: Any) -> dict[str, Any]:
+    """Backward-compatible wrapper for the legacy diagnostic key."""
+    return _build_continuation_policy_v1(**kwargs)
 
 
 def derive_policy_params(
@@ -1118,15 +1158,17 @@ def apply_trading_policy(
         policy_config_override=policy_config_override,
     )
     out_diag.update(params_diag)
-    out_diag["continuation_shadow_v1"] = _build_continuation_shadow_v1(
+    continuation_policy_v1 = _build_continuation_policy_v1(
         as_of_date=str(as_of_date),
         signals=signals,
         shares_by_symbol=shares_by_symbol,
         market_regime_evidence=market_regime_evidence,
     )
+    out_diag["continuation_policy_v1"] = dict(continuation_policy_v1)
+    out_diag["continuation_shadow_v1"] = dict(continuation_policy_v1)
     continuation_per_symbol = (
-        dict((out_diag.get("continuation_shadow_v1") or {}).get("per_symbol") or {})
-        if isinstance((out_diag.get("continuation_shadow_v1") or {}).get("per_symbol"), dict)
+        dict((out_diag.get("continuation_policy_v1") or {}).get("per_symbol") or {})
+        if isinstance((out_diag.get("continuation_policy_v1") or {}).get("per_symbol"), dict)
         else {}
     )
 
@@ -1245,10 +1287,29 @@ def apply_trading_policy(
             if isinstance(continuation_per_symbol.get(sym), dict)
             else {}
         )
-        continuation_tier = _safe_str(continuation_row.get("continuation_shadow_tier"), "not_ready")
-        take_profit_slowdown_shadow = bool(continuation_row.get("take_profit_slowdown_shadow"))
+        continuation_tier = _safe_str(
+            continuation_row.get("continuation_policy_tier")
+            or continuation_row.get("continuation_shadow_tier"),
+            "not_ready",
+        )
+        take_profit_slowdown_signal = bool(
+            continuation_row.get(
+                "take_profit_slowdown_policy_signal",
+                continuation_row.get("take_profit_slowdown_shadow"),
+            )
+        )
+        formal_behavior_eligible = bool(
+            continuation_row.get(
+                "formal_behavior_eligible",
+                continuation_tier == "strong_confirmed_continuation" and take_profit_slowdown_signal,
+            )
+        )
         best_sf_effective = float(best_sf)
-        if continuation_tier == "strong_confirmed_continuation" and take_profit_slowdown_shadow:
+        if (
+            continuation_tier == "strong_confirmed_continuation"
+            and take_profit_slowdown_signal
+            and formal_behavior_eligible
+        ):
             best_sf_effective = float(max(0.0, min(best_sf, best_sf * 0.5)))
         desired_target = float(desired.get(sym, cur_weight))
         reduced = float(cur_weight) * float(max(0.0, 1.0 - best_sf_effective))

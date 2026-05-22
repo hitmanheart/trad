@@ -1385,6 +1385,12 @@ def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields
         "seat_action_mode",
         "policy_entry_score",
         "signal_strength",
+        "orders",
+        "positions",
+        "reward",
+        "observation",
+        "action_space",
+        "training_label",
     ]
     for field in protected_fields:
         assert candidate_signals["AAA.SZ"].get(field) == baseline_signals["AAA.SZ"].get(field)

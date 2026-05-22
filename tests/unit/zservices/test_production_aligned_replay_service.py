@@ -912,6 +912,39 @@ def test_production_aligned_replay_account_snapshot_root_accepts_accounting_dir(
     assert account_config["positions"]["000001.SZ"]["shares"] == 800.0
 
 
+def test_production_aligned_replay_request_fingerprint_includes_account_snapshot_root() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    request_base = {
+        "start_date": "2026-01-05",
+        "end_date": "2026-01-05",
+        "trader_types": ["default", "stable"],
+        "horizons": [5, 20, 60],
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "window_sampling": "latest_only",
+        "plan_root": "reports/trader_plans",
+        "snapshot_root": "runtime_data/stock_selection_history",
+        "generated_plan_root_base": "runtime_data/production_aligned_replay_generated_plans",
+    }
+
+    fp_formal = svc._build_request_fingerprint(  # noqa: SLF001
+        request_payload={
+            **request_base,
+            "account_snapshot_root": "",
+        },
+        current_incumbents_snapshot=None,
+    )
+    fp_research = svc._build_request_fingerprint(  # noqa: SLF001
+        request_payload={
+            **request_base,
+            "account_snapshot_root": "runtime_data/research_accounts/demo",
+        },
+        current_incumbents_snapshot=None,
+    )
+
+    assert fp_formal != fp_research
+
+
 def test_production_aligned_replay_resume_reuses_previous_window_result(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

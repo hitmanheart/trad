@@ -243,6 +243,65 @@ def test_cash_only_snapshot_does_not_require_data_manager(tmp_path: Path, monkey
     assert float(snap_last["cash"]) == pytest.approx(100000.0)
 
 
+def test_snapshot_is_no_data_when_all_events_are_after_as_of_date(tmp_path: Path) -> None:
+    base_dir = tmp_path / "accounting"
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    snapshot_paths = AccountSnapshotPaths(base_dir=base_dir)
+
+    ledger.append_event(
+        {
+            "event_id": "e_deposit_future",
+            "event_time": "2025-01-10T09:00:00",
+            "type": "deposit",
+            "payload": {"amount": 100000.0},
+        }
+    )
+
+    svc = AccountSnapshotService(
+        ledger=ledger,
+        snapshot_paths=snapshot_paths,
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2025-01-03")
+    assert account_config is None
+
+    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    assert snap_last["status"] == "no_data"
+    assert "no_effective_events_before_as_of_date" in (snap_last.get("reasons") or [])
+
+
+def test_snapshot_skips_generation_before_account_epoch_reset(tmp_path: Path) -> None:
+    base_dir = tmp_path / "accounting"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "trading_reset_demo",
+                "reset_at": "2025-01-10",
+                "initial_capital": 100000.0,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot_paths = AccountSnapshotPaths(base_dir=base_dir)
+    svc = AccountSnapshotService(
+        ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir)),
+        snapshot_paths=snapshot_paths,
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2025-01-03")
+    assert account_config is None
+
+    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    assert snap_last["status"] == "no_data"
+    assert "skip_pre_reset_snapshot_generation" in (snap_last.get("reasons") or [])
+    assert snap_last["evidence"]["account_epoch_reset_at"] == "2025-01-10"
+
+
 def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base_dir = tmp_path / "accounting"
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
