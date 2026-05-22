@@ -2120,7 +2120,7 @@ def generate_trading_plan_for_date(
         _try_get_market_env_evidence,
         _try_load_json,
         _try_load_local_ohlcv,
-        _try_load_paper_active_trading_policy_override,
+        _,
     ) = _resolve_generation_service_runtime_helpers(svc)
 
     if not as_of_date:
@@ -2172,8 +2172,6 @@ def generate_trading_plan_for_date(
         else None
     )
     policy_override_src = str(policy_config_override_source or "").strip() if policy_override_cfg is not None else ""
-    if policy_override_cfg is None:
-        policy_override_cfg, policy_override_src = _try_load_paper_active_trading_policy_override()
     cfg_effective, generation_limits_diag = _compute_effective_generation_config_for_day(
         cfg=cfg,
         as_of_date=str(as_of_date),

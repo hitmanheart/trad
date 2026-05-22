@@ -87,7 +87,7 @@
   - 本仓库的目标不是“预测”，而是把“能否交易/为何交易/证据是什么”固化为可回放事实（SSOT），并通过离线对照/回测驱动可验证的迭代。
   - 当前生产语义：只生成以 `as_of_date` 为基准的 T+1 执行计划（落盘为 SSOT），不自动下单；任何会改变“生产交易语义”的升级必须走发布级（代码+git，可回滚）。
     - 运行时覆盖（runtime override）：允许少量“治理/灰度/paper-only”的 runtime SSOT 覆盖（如 paper_active、stock_selector registry），但必须满足：可审计、可回滚、默认不直接切换生产语义。
-    - 例外（paper lane）：周末证据任务可以产生“建议的 paper 覆盖”，但写入 `runtime_data/paper_active/` 前必须人工 ack（强流程；只影响 paper，不改写 git 跟踪配置）。
+    - 例外（paper lane）：周末证据任务可以产生“建议的 paper 覆盖”，但写入 `runtime_data/paper_active/` 前必须人工 ack（强流程；只影响 paper，不改写 git 跟踪配置）。正式 `default/team` 计划不会自动读取这些 paper 覆盖；若要正式采纳，必须显式回写 git 跟踪的正式配置。
   - `share/contracts` 当前正式治理口径（2026-04-10）：
     - `share/contracts` 只承载真正被正式主链消费的共享契约；文件数量和目录清单以当前仓库事实为准，不在 README 固化易过期数字。
     - 运行缓存如 `__pycache__/` 不属于正式源码，也不应作为契约入口。
@@ -209,8 +209,8 @@
   - default/team plan 会在 signals 的基础上应用 TradingPolicy（现金比例/最大换手/入场阈值/止盈分批卖/止损分级减仓等），并把证据与参数快照写入 diagnostics.trading_policy（facts-only，可回放、可审计）。
   - 2026-05-11 起，TradingPolicy 在空闲现金显著高于目标留现且存在合格买入信号时，会按 `idle_cash_deployment` 有界提高当日买入上限；人话：空仓时不要长期只买一点点，但仍受单票上限、风险权限、一手可执行性、现金缓冲和目标现金比例约束。
   - 2026-05-11 起，`idle_cash_deployment` 同时承担防满仓安全线：`min_cash_buffer_ratio` 给所有风险档保留最低现金，`max_gross_exposure_by_risk` 给 low/medium/high 设置总仓位上限，`max_daily_turnover_buy_cap_by_risk.high` 限制高风险日的扩仓速度；人话：牛市可以加仓，但不能因为连续买入把账户自然推到接近满仓；熊市或高风险状态下即使有信号，也只能慢慢买。
-  - 2026-05-11 起，`reserve_release_extra_gross_exposure_by_risk` 允许在低风险且买入信号质量很高时释放一小段现金缓冲；默认只对 `low` 风险档开放 `5%` 额外总仓位，且要求至少 `3` 个买入候选、最高 `policy_entry_score >= 0.90`。人话：最后 10% 现金不是永远不动，但只有机会质量足够高时才动，而且不是直接满仓。
-  - 2026-05-11 起，`exposure_entry_score_curve_by_risk` 对买入做“仓位越高、门槛越高”的阶梯控制；人话：不是 90% 以前都随便买，而是低仓位可正常部署，中高仓位必须由更高分信号推动，高风险市场更早收紧。
+  - 2026-05-11 起曾试过 `reserve_release_extra_gross_exposure_by_risk`：它会在低风险且买入信号质量很高时释放一小段现金缓冲；但自 2026-05-22 起已退出正式默认配置，不再作为当前正式行为。人话：最后 10% 现金的额外释放这条实验线已经退回研究态，不再默认打开。
+  - 2026-05-11 起曾试过 `exposure_entry_score_curve_by_risk`：它会对买入做“仓位越高、门槛越高”的阶梯控制；但自 2026-05-22 起已退出正式默认配置，不再作为当前正式行为。人话：高仓位更严的买入门槛这条实验线也已退回研究态，不再默认打开。
   - 2026-05-14 起，`diagnostics.trading_policy.market_fact_shadow_advice` 允许只读记录 TradingPolicy 高置信市场事实 shadow 建议：只消费 `market_index_risk_facts` 里的原始多指数收益、回撤、波动、成交额分位聚合，不消费低置信 MarketEnv 语义标签；它只回答“如果未来让 TradingPolicy 看这些硬事实，可能建议提高现金、降低买入预算、提高高仓位买入门槛或限制总仓位”，不得改变当前 `target_position`、订单、仓位、RL 输入或 selector。人话：先让账户纪律多一张大盘硬事实体检表，但只旁观打分，不上手调仓。
   - 2026-05-14 起，`diagnostics.trading_policy.market_fact_shadow_advice_v2` 作为更保守的只读研究版：复用同一批高置信市场事实，先把 `caution` 降级为诊断，只有多指数短中长期走弱、回撤、波动/缩量同时共振且不处于修复期时，才给出轻量降低新增买入预算的 shadow 建议；它固定 `used_for_behavior=false / no_behavior_change=true`，不得改变当前正式计划。20 窗口 pilot 中 v2 未触发行为，收益拖累消除但也未证明回撤改善，因此不得正式接线。
   - 2026-05-14 起，`diagnostics.trading_policy.market_fact_attack_quality_shadow_v3` 是 V3 只读研究口径：从“弱势减风险”改为“进攻质量许可”，主信号只看 `strong/normal + ret20>0 + 成交额分位>=0.80 + volatility_20d<=0.018`，用于评估是否值得让既有高质量买入信号多释放一点现金部署；`short_risk` 只限制额外加速，不砍基础买入；`extreme_risk` 不直接减仓也不直接抄底，只在成交额回升时进入 `extreme_repair_probe_v3` 观察。它同样固定 `used_for_behavior=false / no_behavior_change=true`，不得改变正式订单、仓位、RL、selector 或 PositionSizing 四档。50 周隔离 pilot 显示初版行为模拟 `win=22 / loss=26 / flat=2`、平均收益 `-0.1379pp`、平均回撤 `-0.0302pp`，不具备正式接线条件；V3.1 “短促许可 + 冷却 / 去追高”网格仍未通过，最佳候选平均收益约 `-0.1057pp`，因此禁止把市场事实直接接成买入加速，后续若继续只能研究“持仓续航 / 止盈节奏 shadow”。
@@ -928,11 +928,12 @@
       - A4 对照摘要（facts-only）：`results.team_arbitration_weight_policy_compare`
 
 - paper lane（paper-only；写入前必须人工 ack；可能不存在）
-  - `runtime_data/paper_active/trading_policy_config.json`（paper-active：由自动进化/人工确认写入；计划生成会优先读取）
+  - `runtime_data/paper_active/trading_policy_config.json`（paper-active：由自动进化/人工确认写入；只供 paper / 研究回放在显式传 override 时使用，正式 `default/team` 不自动读取）
   - `runtime_data/paper_active/paper_auto_evolution_last.json`（paper 自动进化回执：apply/skip/原因/闸门）
-  - 生效验证（避免“写了 paper_active 但计划生成没用上”）
+  - 生效验证（避免“paper / 研究回放显式传了 override 但计划生成没用上”）
     - `python tools/checks/check_position_sizing_auto_once.py --as-of-date <YYYY-MM-DD> --selection-snapshot-path runtime_data/stock_selection_history/<YYYY-MM-DD>_stock_selection_by_trader.json`
-    - 验收点（看计划文件的 diagnostics）：`trading_policy_active_source.path == runtime_data/paper_active/trading_policy_config.json`
+    - 验收点（看计划文件的 diagnostics）：在显式传 override 的 paper / replay 计划里，`trading_policy_active_source.path == runtime_data/paper_active/trading_policy_config.json`
+  - 正式采纳规则：若周末证据确认候选参数应进入正式主链，必须回写 `config/system/trading_policy_config.json`；不得依赖 `paper_active` 对正式计划做隐式切换
   - 历史 AutoGen paper 覆盖类文件已退出当前主链，若本地仍遗留，应按 `docs/architecture/PROJECT_CONTRACTS.md` 的删除标准清理，不再作为系统能力说明
   - `runtime_data/paper_active/risk_management_overrides.json`（paper-active：风控阈值覆盖（paper-only），供 RiskManager/计划生成链路读取）
   - `runtime_data/paper_active/paper_risk_management_promotion_last.json`（paper 风控晋升回执：apply/skip/原因/闸门）

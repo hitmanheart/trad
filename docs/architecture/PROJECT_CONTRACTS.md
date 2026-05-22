@@ -873,7 +873,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
           - `diagnostics.exit_policy`：卖出/减仓证据（Phase 1 先 diagnostics-only），必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, calibration_* , per_symbol}`。
         - `diagnostics.trading_policy`（schema_version=1，最小稳定口径建议）
           - `status`: success/skipped/error（必须受控；skipped 必须给出 reason）
-          - `policy_version`: 例如 `tp_policy_v1`
+          - `policy_version`: 例如 `tp_policy_v1_formal_20260522`
           - `turnover_definition`: `daily_turnover = trade_value / nav`（买入/卖出分别计入 budgets）
           - `inputs`: market_env 摘要 + 账户快照摘要（cash/total_value/positions_count）+ signals 摘要
           - `budgets`: `target_cash_ratio`, `max_daily_turnover_buy`, `max_daily_turnover_sell`（可选 `max_daily_turnover_total`）
@@ -2459,7 +2459,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 训练/优化/回测是“证据链路 + 产物链路”，默认不直接影响生产交易行为。
   - 任何会影响生产交易行为的变更，只允许通过 `preview -> governed_artifacts -> enforce`
     三阶段推进，并要求离线对照证据充分 + 人工 ack；禁止 UI/运行时开关自动晋升/回滚。
-    - 例外（paper lane）：允许基于周末证据任务自动落地到 `runtime_data/paper_active/`（可审计/可回滚，且不改写 git 跟踪配置）。
+    - 例外（paper lane）：允许基于周末证据任务自动落地到 `runtime_data/paper_active/`（可审计/可回滚，且不改写 git 跟踪配置）。这些产物只属于 paper / 研究态；正式 `default/team` 不得自动消费该路径。
 
 - 数据真实性与随机性政策（强约束）
   - 禁止：在训练/评估/回测中生成“合成行情/合成基本面/随机收益率”作为事实输入（`tests/` 里的合成
@@ -2652,6 +2652,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - paper 自动进化（周频，paper-only）
     - paper-active TradingPolicy：`runtime_data/paper_active/trading_policy_config.json`
     - 回执/闸门/原因：`runtime_data/paper_active/paper_auto_evolution_last.json`（+ history）
+    - 正式隔离约束（2026-05-22 起）：正式 `default/team` 计划默认只读取 `config/system/trading_policy_config.json`。若 paper 证据要晋升为正式参数，必须显式回写正式配置；不得依赖 `runtime_data/paper_active/trading_policy_config.json` 对正式计划做隐式切换。
   - 晋升证据：`runtime_data/promotion_evidence_last.json`（+ history），并记录人工 ack（例如 `runtime_data/promotion_ack_history.jsonl`）。
     - `profitability_gate` 当前正式语义（2026-04-23 起强约束）
       - 当前正式语义

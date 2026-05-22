@@ -76,7 +76,7 @@ def _compute_effective_generation_config_for_day(
         return cfg, out
 
     # Derive target_cash_ratio from TradingPolicy.
-    # - If paper_active override exists: use it.
+    # - If caller passes an explicit policy override: use it.
     # - Else: use git-tracked SSOT policy config (or deterministic in-code fallback).
     # Rationale: keep the system "always on" and avoid silent under-exposure when override is missing.
     target_cash_ratio: float | None
