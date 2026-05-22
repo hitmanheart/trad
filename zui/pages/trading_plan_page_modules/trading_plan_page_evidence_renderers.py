@@ -44,6 +44,8 @@ _TRADER_LABELS: dict[str, str] = {
     "opportunistic": "机会席位",
     "explorer": "探索席位",
 }
+_TRADER_DISPLAY_ORDER = ("stable", "trend", "opportunistic", "explorer")
+_NON_TRADER_DIAGNOSTIC_KEYS = {"data_manager"}
 
 _STATUS_LABELS: dict[str, str] = {
     "active": "正常",
@@ -78,6 +80,65 @@ _MARKET_REGIME_POSITION_BUCKET_LABELS: dict[str, str] = {
     "extreme_risk": "极端风险：指数中期明显走弱，单票上限收紧到 15%",
     "unknown": "未知：指数数据不足或缺失，保持默认上限并留痕",
 }
+
+_STEP_C_SHADOW_ATTRIBUTION_HINT_LABELS: dict[str, str] = {
+    "selection_scores_raw_only_affects_diagnostics": "原始分数只影响说明字段，没有带坏正式骨架",
+    "selection_scores_raw_shadow_difference_requires_rootcause": "原始分数被拿掉后出现非预期差异，需要继续查根因",
+    "effective_scores_affects_post_processing_only": "有效分数只影响强弱说明，没有带坏正式骨架",
+    "effective_scores_shadow_difference_requires_rootcause": "有效分数被拿掉后出现非预期差异，需要继续查根因",
+    "ranked_symbols_replaced_by_deterministic_shadow_order": "候选顺序已换成确定性替代顺序，主链仍稳定",
+    "ranked_symbols_shadow_difference_requires_projection_review": "候选顺序替代后投影异常，需要继续复核",
+}
+
+_STEP_C_FALLBACK_PATH_GUARDRAILS: dict[str, dict[str, Any]] = {
+    "selection_scores_raw": {
+        "path_human_read": "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留",
+        "must_not_read_as": [
+            "rl_mainline_released",
+            "formal_behavior_change_allowed",
+            "all_rl_burden_reduction_completed",
+        ],
+    },
+    "effective_scores": {
+        "path_human_read": "effective_scores 只允许人工评审强弱解释供货方，不允许删除正式 RL serving 输入",
+        "must_not_read_as": [
+            "formal_deletion_allowed",
+            "orders_or_positions_change_allowed",
+            "rl_mainline_released",
+        ],
+    },
+    "ranked_symbols": {
+        "path_human_read": "ranked_symbols 仍是只读 shadow 阻断，不允许删除、不允许迁移、不允许改正式行为",
+        "must_not_read_as": [
+            "candidate_order_can_be_removed",
+            "bounded_transfer_review_allowed",
+            "formal_behavior_change_allowed",
+        ],
+    },
+}
+
+
+def _dict_child(payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
+    raw = payload.get(key) if isinstance(payload, dict) else None
+    return raw if isinstance(raw, dict) else {}
+
+
+def _nonempty_str_list(values: Any) -> list[str]:
+    return [str(item).strip() for item in (values or []) if str(item).strip()]
+
+
+def _ordered_trader_keys(per_trader: dict[str, Any]) -> list[str]:
+    return [
+        key for key in _TRADER_DISPLAY_ORDER if key in per_trader
+    ] + [
+        key
+        for key in per_trader.keys()
+        if key not in set(_TRADER_DISPLAY_ORDER) | _NON_TRADER_DIAGNOSTIC_KEYS
+    ]
+
+
+def _yes_no(value: Any) -> str:
+    return "是" if bool(value) else "否"
 
 
 def _label_trader(trader: Any) -> str:
@@ -485,21 +546,17 @@ def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[li
 
 def _build_portfolio_context_guard_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
     payload = full_plan if isinstance(full_plan, dict) else {}
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    per_trader = diagnostics.get("per_trader") if isinstance(diagnostics.get("per_trader"), dict) else {}
+    diagnostics = _dict_child(payload, "diagnostics")
+    per_trader = _dict_child(diagnostics, "per_trader")
     if not per_trader:
         return None
-
-    ordered_traders = [
-        key for key in ["stable", "trend", "opportunistic", "explorer"] if key in per_trader
-    ] + [key for key in per_trader.keys() if key not in {"stable", "trend", "opportunistic", "explorer", "data_manager"}]
 
     rows: list[dict[str, Any]] = []
     dropped_terminal_total = 0
 
-    for trader_name in ordered_traders:
-        diag = per_trader.get(trader_name) if isinstance(per_trader.get(trader_name), dict) else {}
-        rl_summary = diag.get("rl_serving_summary") if isinstance(diag.get("rl_serving_summary"), dict) else {}
+    for trader_name in _ordered_trader_keys(per_trader):
+        diag = _dict_child(per_trader, trader_name)
+        rl_summary = _dict_child(diag, "rl_serving_summary")
         decision_source = str(
             rl_summary.get("decision_source")
             or diag.get("decision_source")
@@ -507,15 +564,13 @@ def _build_portfolio_context_guard_readout(full_plan: dict[str, Any] | None) -> 
         ).strip()
         if decision_source != "trader_rl_incumbent_serving":
             continue
-        guard = rl_summary.get("portfolio_context_guard") if isinstance(rl_summary.get("portfolio_context_guard"), dict) else {}
+        guard = _dict_child(rl_summary, "portfolio_context_guard")
         if not guard:
             continue
 
-        input_keys = [str(x).strip() for x in (guard.get("input_keys") or []) if str(x).strip()]
-        kept_keys = [str(x).strip() for x in (guard.get("kept_keys") or []) if str(x).strip()]
-        dropped_terminal_keys = [
-            str(x).strip() for x in (guard.get("dropped_terminal_like_keys") or []) if str(x).strip()
-        ]
+        input_keys = _nonempty_str_list(guard.get("input_keys"))
+        kept_keys = _nonempty_str_list(guard.get("kept_keys"))
+        dropped_terminal_keys = _nonempty_str_list(guard.get("dropped_terminal_like_keys"))
         dropped_terminal_total += len(dropped_terminal_keys)
         rows.append(
             {
@@ -554,45 +609,11 @@ def _build_portfolio_context_guard_readout(full_plan: dict[str, Any] | None) -> 
 
 def _humanize_step_c_shadow_attribution_hint(value: Any) -> str:
     key = str(value or "").strip()
-    mapping = {
-        "selection_scores_raw_only_affects_diagnostics": "原始分数只影响说明字段，没有带坏正式骨架",
-        "selection_scores_raw_shadow_difference_requires_rootcause": "原始分数被拿掉后出现非预期差异，需要继续查根因",
-        "effective_scores_affects_post_processing_only": "有效分数只影响强弱说明，没有带坏正式骨架",
-        "effective_scores_shadow_difference_requires_rootcause": "有效分数被拿掉后出现非预期差异，需要继续查根因",
-        "ranked_symbols_replaced_by_deterministic_shadow_order": "候选顺序已换成确定性替代顺序，主链仍稳定",
-        "ranked_symbols_shadow_difference_requires_projection_review": "候选顺序替代后投影异常，需要继续复核",
-    }
-    return mapping.get(key, key or "未记录")
+    return _STEP_C_SHADOW_ATTRIBUTION_HINT_LABELS.get(key, key or "未记录")
 
 
 def _fallback_step_c_path_guardrail(field_name: str) -> dict[str, Any]:
-    mapping: dict[str, dict[str, Any]] = {
-        "selection_scores_raw": {
-            "path_human_read": "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留",
-            "must_not_read_as": [
-                "rl_mainline_released",
-                "formal_behavior_change_allowed",
-                "all_rl_burden_reduction_completed",
-            ],
-        },
-        "effective_scores": {
-            "path_human_read": "effective_scores 只允许人工评审强弱解释供货方，不允许删除正式 RL serving 输入",
-            "must_not_read_as": [
-                "formal_deletion_allowed",
-                "orders_or_positions_change_allowed",
-                "rl_mainline_released",
-            ],
-        },
-        "ranked_symbols": {
-            "path_human_read": "ranked_symbols 仍是只读 shadow 阻断，不允许删除、不允许迁移、不允许改正式行为",
-            "must_not_read_as": [
-                "candidate_order_can_be_removed",
-                "bounded_transfer_review_allowed",
-                "formal_behavior_change_allowed",
-            ],
-        },
-    }
-    return dict(mapping.get(field_name, {}))
+    return dict(_STEP_C_FALLBACK_PATH_GUARDRAILS.get(field_name, {}))
 
 
 def _build_step_c_path_guardrail(
@@ -600,72 +621,42 @@ def _build_step_c_path_guardrail(
     payload: dict[str, Any],
     field_name: str,
 ) -> dict[str, Any]:
-    next_candidate = (
-        payload.get("rl_step_c_next_apply_candidate")
-        if isinstance(payload.get("rl_step_c_next_apply_candidate"), dict)
-        else {}
-    )
+    next_candidate = _dict_child(payload, "rl_step_c_next_apply_candidate")
     if str(next_candidate.get("field") or "").strip() == field_name:
         return {
             "path_human_read": str(next_candidate.get("path_human_read") or "").strip(),
-            "must_not_read_as": [
-                str(item or "").strip()
-                for item in (next_candidate.get("must_not_read_as") or [])
-                if str(item or "").strip()
-            ],
+            "must_not_read_as": _nonempty_str_list(next_candidate.get("must_not_read_as")),
         }
 
-    overview = (
-        payload.get("responsibility_layers_completion_overview")
-        if isinstance(payload.get("responsibility_layers_completion_overview"), dict)
-        else {}
-    )
-    step_c_matrix = (
-        overview.get("step_c_field_matrix") if isinstance(overview.get("step_c_field_matrix"), dict) else {}
-    )
-    final_status_summary = (
-        step_c_matrix.get("final_status_summary")
-        if isinstance(step_c_matrix.get("final_status_summary"), dict)
-        else {}
-    )
-    field_summary = (
-        final_status_summary.get(field_name)
-        if isinstance(final_status_summary.get(field_name), dict)
-        else {}
-    )
+    overview = _dict_child(payload, "responsibility_layers_completion_overview")
+    step_c_matrix = _dict_child(overview, "step_c_field_matrix")
+    final_status_summary = _dict_child(step_c_matrix, "final_status_summary")
+    field_summary = _dict_child(final_status_summary, field_name)
     if field_summary:
         return {
             "path_human_read": str(field_summary.get("human_read") or "").strip(),
-            "must_not_read_as": [
-                str(item or "").strip()
-                for item in (field_summary.get("must_not_read_as") or [])
-                if str(item or "").strip()
-            ],
+            "must_not_read_as": _nonempty_str_list(field_summary.get("must_not_read_as")),
         }
     return _fallback_step_c_path_guardrail(field_name)
 
 
 def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
     payload = full_plan if isinstance(full_plan, dict) else {}
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    per_trader = diagnostics.get("per_trader") if isinstance(diagnostics.get("per_trader"), dict) else {}
+    diagnostics = _dict_child(payload, "diagnostics")
+    per_trader = _dict_child(diagnostics, "per_trader")
     if not per_trader:
         return None
-
-    ordered_traders = [
-        key for key in ["stable", "trend", "opportunistic", "explorer"] if key in per_trader
-    ] + [key for key in per_trader.keys() if key not in {"stable", "trend", "opportunistic", "explorer", "data_manager"}]
 
     rows: list[dict[str, Any]] = []
     field_names: set[str] = set()
     passed_count = 0
 
-    for trader_name in ordered_traders:
-        diag = per_trader.get(trader_name) if isinstance(per_trader.get(trader_name), dict) else {}
-        rl_summary = diag.get("rl_serving_summary") if isinstance(diag.get("rl_serving_summary"), dict) else {}
-        shadow = rl_summary.get("step_c_shadow_summary") if isinstance(rl_summary.get("step_c_shadow_summary"), dict) else {}
+    for trader_name in _ordered_trader_keys(per_trader):
+        diag = _dict_child(per_trader, trader_name)
+        rl_summary = _dict_child(diag, "rl_serving_summary")
+        shadow = _dict_child(rl_summary, "step_c_shadow_summary")
         if not shadow:
-            shadow = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
+            shadow = _dict_child(diag, "rl_step_c_shadow_summary")
         if not shadow:
             continue
         field_name = str(shadow.get("field_under_test") or "").strip()
@@ -687,23 +678,20 @@ def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, 
             if source:
                 diff_summary_parts.append(f"替代顺序={source}")
         path_guardrail = _build_step_c_path_guardrail(payload=payload, field_name=field_name)
-        must_not_read_as = [
-            str(item or "").strip()
-            for item in (path_guardrail.get("must_not_read_as") or [])
-            if str(item or "").strip()
-        ]
+        must_not_read_as = _nonempty_str_list(path_guardrail.get("must_not_read_as"))
+        skeleton_stable = (
+            bool(shadow.get("row_contract_stable"))
+            and bool(shadow.get("action_counts_stable"))
+            and bool(shadow.get("seat_action_mode_counts_stable"))
+        )
 
         rows.append(
             {
                 "席位": _label_trader(trader_name),
                 "测试字段": field_name or "未知",
                 "结果": "通过" if local_shadow_passed else "关注",
-                "骨架稳定": (
-                    "是"
-                    if bool(shadow.get("row_contract_stable")) and bool(shadow.get("action_counts_stable")) and bool(shadow.get("seat_action_mode_counts_stable"))
-                    else "否"
-                ),
-                "投影稳定": "是" if bool(shadow.get("projection_stable")) else "否",
+                "骨架稳定": _yes_no(skeleton_stable),
+                "投影稳定": _yes_no(shadow.get("projection_stable")),
                 "差异摘要": "｜".join(diff_summary_parts),
                 "归因提示": _humanize_step_c_shadow_attribution_hint(shadow.get("attribution_hint")),
                 "路径读法": str(path_guardrail.get("path_human_read") or "按当前 Step C 只读证据继续复核"),

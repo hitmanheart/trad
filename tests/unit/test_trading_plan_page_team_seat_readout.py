@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -34,10 +35,97 @@ from zui.pages.trading_plan_page import (
     _sell_readout_scope_caption,
 )
 
+RL_INCUMBENT_DECISION_SOURCE = "trader_rl_incumbent_serving"
+SEAT_STATE_SNAPSHOT_POLICY = "seat_state_snapshot_only_v1"
+STEP_C_SELECTION_SCORES_RAW_PATH = "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留"
+STEP_C_RANKED_SYMBOLS_PATH = "ranked_symbols 只读 shadow 阻断，候选顺序字段不可删除、不可迁移、不可改正式行为"
+STEP_C_SELECTION_SCORES_RAW_FORBIDDEN_READS = [
+    "rl_mainline_released",
+    "formal_behavior_change_allowed",
+    "all_rl_burden_reduction_completed",
+]
+STEP_C_RANKED_SYMBOLS_FORBIDDEN_READS = [
+    "candidate_order_can_be_removed",
+    "bounded_transfer_review_allowed",
+    "formal_behavior_change_allowed",
+]
+
 
 def _write_json(path, payload) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _rl_serving_trader_diag(summary: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "decision_source": RL_INCUMBENT_DECISION_SOURCE,
+        "rl_serving_summary": {
+            "decision_source": RL_INCUMBENT_DECISION_SOURCE,
+            **summary,
+        },
+    }
+
+
+def _position_sizing_reason_plan(
+    *,
+    per_trader: dict[str, Any],
+    root_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        **(root_fields or {}),
+        "diagnostics": {
+            "position_sizing": {
+                "mode_effective": "kelly_cap_only",
+            },
+            "per_trader": per_trader,
+        },
+    }
+
+
+def _portfolio_context_guard(
+    *,
+    input_keys: list[str],
+    dropped_terminal_like_keys: list[str],
+) -> dict[str, Any]:
+    return {
+        "status": "ready",
+        "policy": SEAT_STATE_SNAPSHOT_POLICY,
+        "input_keys": list(input_keys),
+        "kept_keys": ["seat_state_snapshot"],
+        "dropped_keys": list(dropped_terminal_like_keys),
+        "dropped_terminal_like_keys": list(dropped_terminal_like_keys),
+    }
+
+
+def _step_c_shadow_summary(
+    *,
+    field_under_test: str,
+    local_shadow_passed: bool,
+    row_contract_stable: bool,
+    projection_stable: bool,
+    action_counts_stable: bool,
+    seat_action_mode_counts_stable: bool,
+    difference_symbol_count: int,
+    unexpected_difference_symbol_count: int,
+    attribution_hint: str,
+    shadow_ranked_symbols_source: str | None = None,
+) -> dict[str, Any]:
+    out = {
+        "status": "ready" if local_shadow_passed else "attention",
+        "field_under_test": field_under_test,
+        "row_contract_stable": row_contract_stable,
+        "projection_stable": projection_stable,
+        "action_counts_stable": action_counts_stable,
+        "seat_action_mode_counts_stable": seat_action_mode_counts_stable,
+        "local_shadow_passed": local_shadow_passed,
+        "difference_symbol_count": difference_symbol_count,
+        "allowed_difference_symbol_count": 0,
+        "unexpected_difference_symbol_count": unexpected_difference_symbol_count,
+        "attribution_hint": attribution_hint,
+    }
+    if shadow_ranked_symbols_source:
+        out["shadow_ranked_symbols_source"] = shadow_ranked_symbols_source
+    return out
 
 
 def test_humanize_explicit_sell_execution_reason_prefers_human_readout_for_partial_sell() -> None:
@@ -444,43 +532,26 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_p
 def test_build_position_sizing_reason_sheet_surfaces_portfolio_context_guard_readout(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     out = _build_position_sizing_reason_sheet(
-        {
-            "diagnostics": {
-                "position_sizing": {
-                    "mode_effective": "kelly_cap_only",
-                },
-                "per_trader": {
-                    "stable": {
-                        "decision_source": "trader_rl_incumbent_serving",
-                        "rl_serving_summary": {
-                            "decision_source": "trader_rl_incumbent_serving",
-                            "portfolio_context_guard": {
-                                "status": "ready",
-                                "policy": "seat_state_snapshot_only_v1",
-                                "input_keys": ["seat_state_snapshot", "team_gate", "promotion_evidence"],
-                                "kept_keys": ["seat_state_snapshot"],
-                                "dropped_keys": ["team_gate", "promotion_evidence"],
-                                "dropped_terminal_like_keys": ["team_gate", "promotion_evidence"],
-                            },
-                        },
-                    },
-                    "trend": {
-                        "decision_source": "trader_rl_incumbent_serving",
-                        "rl_serving_summary": {
-                            "decision_source": "trader_rl_incumbent_serving",
-                            "portfolio_context_guard": {
-                                "status": "ready",
-                                "policy": "seat_state_snapshot_only_v1",
-                                "input_keys": ["seat_state_snapshot", "capital_scale_hint"],
-                                "kept_keys": ["seat_state_snapshot"],
-                                "dropped_keys": ["capital_scale_hint"],
-                                "dropped_terminal_like_keys": ["capital_scale_hint"],
-                            },
-                        },
-                    },
-                },
-            },
-        }
+        _position_sizing_reason_plan(
+            per_trader={
+                "stable": _rl_serving_trader_diag(
+                    {
+                        "portfolio_context_guard": _portfolio_context_guard(
+                            input_keys=["seat_state_snapshot", "team_gate", "promotion_evidence"],
+                            dropped_terminal_like_keys=["team_gate", "promotion_evidence"],
+                        ),
+                    }
+                ),
+                "trend": _rl_serving_trader_diag(
+                    {
+                        "portfolio_context_guard": _portfolio_context_guard(
+                            input_keys=["seat_state_snapshot", "capital_scale_hint"],
+                            dropped_terminal_like_keys=["capital_scale_hint"],
+                        ),
+                    }
+                ),
+            }
+        )
     )
 
     guard = out.get("portfolio_context_guard") if isinstance(out.get("portfolio_context_guard"), dict) else {}
@@ -500,77 +571,58 @@ def test_build_position_sizing_reason_sheet_surfaces_portfolio_context_guard_rea
 def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     out = _build_position_sizing_reason_sheet(
-        {
-            "rl_step_c_next_apply_candidate": {
-                "field": "selection_scores_raw",
-                "path_human_read": "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留",
-                "must_not_read_as": [
-                    "rl_mainline_released",
-                    "formal_behavior_change_allowed",
-                    "all_rl_burden_reduction_completed",
-                ],
-            },
-            "responsibility_layers_completion_overview": {
-                "step_c_field_matrix": {
-                    "final_status_summary": {
-                        "ranked_symbols": {
-                            "human_read": "ranked_symbols 只读 shadow 阻断，候选顺序字段不可删除、不可迁移、不可改正式行为",
-                            "must_not_read_as": [
-                                "candidate_order_can_be_removed",
-                                "bounded_transfer_review_allowed",
-                                "formal_behavior_change_allowed",
-                            ],
-                        },
-                    },
+        _position_sizing_reason_plan(
+            root_fields={
+                "rl_step_c_next_apply_candidate": {
+                    "field": "selection_scores_raw",
+                    "path_human_read": STEP_C_SELECTION_SCORES_RAW_PATH,
+                    "must_not_read_as": STEP_C_SELECTION_SCORES_RAW_FORBIDDEN_READS,
                 },
-            },
-            "diagnostics": {
-                "position_sizing": {
-                    "mode_effective": "kelly_cap_only",
-                },
-                "per_trader": {
-                    "stable": {
-                        "decision_source": "trader_rl_incumbent_serving",
-                        "rl_serving_summary": {
-                            "decision_source": "trader_rl_incumbent_serving",
-                            "step_c_shadow_summary": {
-                                "status": "ready",
-                                "field_under_test": "selection_scores_raw",
-                                "row_contract_stable": True,
-                                "projection_stable": True,
-                                "action_counts_stable": True,
-                                "seat_action_mode_counts_stable": True,
-                                "local_shadow_passed": True,
-                                "difference_symbol_count": 0,
-                                "allowed_difference_symbol_count": 0,
-                                "unexpected_difference_symbol_count": 0,
-                                "attribution_hint": "selection_scores_raw_only_affects_diagnostics",
-                            },
-                        },
-                    },
-                    "trend": {
-                        "decision_source": "trader_rl_incumbent_serving",
-                        "rl_serving_summary": {
-                            "decision_source": "trader_rl_incumbent_serving",
-                            "step_c_shadow_summary": {
-                                "status": "attention",
-                                "field_under_test": "ranked_symbols",
-                                "row_contract_stable": False,
-                                "projection_stable": False,
-                                "action_counts_stable": True,
-                                "seat_action_mode_counts_stable": False,
-                                "local_shadow_passed": False,
-                                "difference_symbol_count": 2,
-                                "allowed_difference_symbol_count": 0,
-                                "unexpected_difference_symbol_count": 2,
-                                "shadow_ranked_symbols_source": "effective_scores_then_selection_scores_raw_then_symbol",
-                                "attribution_hint": "ranked_symbols_shadow_difference_requires_projection_review",
+                "responsibility_layers_completion_overview": {
+                    "step_c_field_matrix": {
+                        "final_status_summary": {
+                            "ranked_symbols": {
+                                "human_read": STEP_C_RANKED_SYMBOLS_PATH,
+                                "must_not_read_as": STEP_C_RANKED_SYMBOLS_FORBIDDEN_READS,
                             },
                         },
                     },
                 },
             },
-        }
+            per_trader={
+                "stable": _rl_serving_trader_diag(
+                    {
+                        "step_c_shadow_summary": _step_c_shadow_summary(
+                            field_under_test="selection_scores_raw",
+                            local_shadow_passed=True,
+                            row_contract_stable=True,
+                            projection_stable=True,
+                            action_counts_stable=True,
+                            seat_action_mode_counts_stable=True,
+                            difference_symbol_count=0,
+                            unexpected_difference_symbol_count=0,
+                            attribution_hint="selection_scores_raw_only_affects_diagnostics",
+                        ),
+                    }
+                ),
+                "trend": _rl_serving_trader_diag(
+                    {
+                        "step_c_shadow_summary": _step_c_shadow_summary(
+                            field_under_test="ranked_symbols",
+                            local_shadow_passed=False,
+                            row_contract_stable=False,
+                            projection_stable=False,
+                            action_counts_stable=True,
+                            seat_action_mode_counts_stable=False,
+                            difference_symbol_count=2,
+                            unexpected_difference_symbol_count=2,
+                            shadow_ranked_symbols_source="effective_scores_then_selection_scores_raw_then_symbol",
+                            attribution_hint="ranked_symbols_shadow_difference_requires_projection_review",
+                        ),
+                    }
+                ),
+            },
+        )
     )
 
     shadow = out.get("step_c_shadow_readout") if isinstance(out.get("step_c_shadow_readout"), dict) else {}
@@ -586,7 +638,7 @@ def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_p
     assert rows[0]["骨架稳定"] == "是"
     assert rows[0]["投影稳定"] == "是"
     assert rows[0]["归因提示"] == "原始分数只影响说明字段，没有带坏正式骨架"
-    assert rows[0]["路径读法"] == "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留"
+    assert rows[0]["路径读法"] == STEP_C_SELECTION_SCORES_RAW_PATH
     assert "rl_mainline_released" in str(rows[0]["禁止误读"] or "")
     assert rows[1]["席位"] == "趋势席位"
     assert rows[1]["测试字段"] == "ranked_symbols"
@@ -596,7 +648,7 @@ def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_p
     assert "异常差异=2" in str(rows[1]["差异摘要"] or "")
     assert "替代顺序=effective_scores_then_selection_scores_raw_then_symbol" in str(rows[1]["差异摘要"] or "")
     assert rows[1]["归因提示"] == "候选顺序替代后投影异常，需要继续复核"
-    assert rows[1]["路径读法"] == "ranked_symbols 只读 shadow 阻断，候选顺序字段不可删除、不可迁移、不可改正式行为"
+    assert rows[1]["路径读法"] == STEP_C_RANKED_SYMBOLS_PATH
     assert "candidate_order_can_be_removed" in str(rows[1]["禁止误读"] or "")
 
 
