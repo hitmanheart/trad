@@ -28,6 +28,17 @@ TRADING_POLICY_READONLY_EXCEPTIONS = (
     AttributeError,
 )
 POLICY_ENTRY_SCORE_CEILING = 1.0
+CONTINUATION_POLICY_DIAGNOSTIC_KEY = "continuation_policy_v1"
+CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY = "continuation_shadow_v1"
+CONTINUATION_POLICY_SCHEMA_VERSION = "trading_policy_continuation_policy_v1"
+CONTINUATION_POLICY_LEGACY_SCHEMA_VERSION = "trading_policy_continuation_shadow_v1"
+CONTINUATION_POLICY_FORMAL_USE_SCOPE = "strong_confirmed_continuation_take_profit_slowdown_only"
+CONTINUATION_POLICY_STRONG_TIER = "strong_confirmed_continuation"
+CONTINUATION_POLICY_WATCH_TIER = "normal_watch_continuation"
+CONTINUATION_POLICY_STRONG_TIER_LABEL = "strong_confirmed"
+CONTINUATION_POLICY_WATCH_TIER_LABEL = "normal_watch"
+CONTINUATION_POLICY_TAKE_PROFIT_SCOPE = "take_profit_slowdown_only"
+CONTINUATION_POLICY_DIAGNOSTIC_ONLY_SCOPE = "diagnostic_only"
 
 
 def _safe_float(value: Any, default: float) -> float:
@@ -78,6 +89,14 @@ def _pick_score(meta: dict[str, Any] | None) -> float:
             v = _safe_float(m.get(k), 0.0)
             return float(max(0.0, v))
     return 0.0
+
+
+def _is_continuation_take_profit_slowdown_eligible(
+    *,
+    tier: str,
+    take_profit_slowdown_signal: bool,
+) -> bool:
+    return str(tier) == CONTINUATION_POLICY_STRONG_TIER and bool(take_profit_slowdown_signal)
 
 
 def _default_policy_config() -> dict[str, Any]:
@@ -804,10 +823,10 @@ def _build_continuation_policy_v1(
     breadth_value = _safe_float_or_none(breadth_read.get("breadth"))
     held_symbols = {str(sym) for sym, qty in (shares_by_symbol or {}).items() if _safe_float(qty, 0.0) > 0.0}
     out: dict[str, Any] = {
-        "schema_version": "trading_policy_continuation_policy_v1",
-        "legacy_schema_version": "trading_policy_continuation_shadow_v1",
-        "canonical_diagnostic_key": "continuation_policy_v1",
-        "legacy_diagnostic_key": "continuation_shadow_v1",
+        "schema_version": CONTINUATION_POLICY_SCHEMA_VERSION,
+        "legacy_schema_version": CONTINUATION_POLICY_LEGACY_SCHEMA_VERSION,
+        "canonical_diagnostic_key": CONTINUATION_POLICY_DIAGNOSTIC_KEY,
+        "legacy_diagnostic_key": CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY,
         "business_strategy_version": "v3.2",
         "business_strategy_definition": (
             "v3.1 高置信字段从买入加速重定向到仓位管理 / 持仓续航 / 止盈节奏的收敛版"
@@ -818,7 +837,7 @@ def _build_continuation_policy_v1(
         "no_behavior_change": False,
         "research_only": False,
         "formal_use_allowed": True,
-        "formal_use_scope": "strong_confirmed_continuation_take_profit_slowdown_only",
+        "formal_use_scope": CONTINUATION_POLICY_FORMAL_USE_SCOPE,
         "protected_behavior_scope": {
             "allowed": ["take_profit_slowdown_for_strong_confirmed_held_symbols"],
             "forbidden": [
@@ -908,8 +927,8 @@ def _build_continuation_policy_v1(
                 hold_extension = True
                 take_profit_slowdown = True
                 reduce_slowdown = True
-                tier = "strong_confirmed_continuation"
-                tier_label = "strong_confirmed"
+                tier = CONTINUATION_POLICY_STRONG_TIER
+                tier_label = CONTINUATION_POLICY_STRONG_TIER_LABEL
                 tier_thresholds = {
                     "pullback_quality_gte": 0.45,
                     "distribution_risk_score_lte": 0.30,
@@ -925,8 +944,8 @@ def _build_continuation_policy_v1(
                 status = "watch"
                 take_profit_slowdown = True
                 reduce_slowdown = True
-                tier = "normal_watch_continuation"
-                tier_label = "normal_watch"
+                tier = CONTINUATION_POLICY_WATCH_TIER
+                tier_label = CONTINUATION_POLICY_WATCH_TIER_LABEL
                 tier_thresholds = {
                     "pullback_quality_gte": 0.45,
                     "distribution_risk_score_lte": 0.30,
@@ -937,6 +956,10 @@ def _build_continuation_policy_v1(
                 take_profit_slowdown_count += 1
                 reduce_slowdown_count += 1
                 candidate_watch_symbols.append(str(sym))
+        formal_behavior_eligible = _is_continuation_take_profit_slowdown_eligible(
+            tier=tier,
+            take_profit_slowdown_signal=take_profit_slowdown,
+        )
         out["per_symbol"][sym] = {
             "symbol": str(sym),
             "hold_extension_policy_signal": bool(hold_extension),
@@ -947,13 +970,11 @@ def _build_continuation_policy_v1(
             "continuation_policy_tier": str(tier),
             "continuation_policy_tier_label": str(tier_label),
             "continuation_policy_tier_thresholds": dict(tier_thresholds or {}),
-            "formal_behavior_eligible": bool(
-                tier == "strong_confirmed_continuation" and take_profit_slowdown
-            ),
+            "formal_behavior_eligible": bool(formal_behavior_eligible),
             "formal_behavior_scope": (
-                "take_profit_slowdown_only"
-                if tier == "strong_confirmed_continuation" and take_profit_slowdown
-                else "diagnostic_only"
+                CONTINUATION_POLICY_TAKE_PROFIT_SCOPE
+                if formal_behavior_eligible
+                else CONTINUATION_POLICY_DIAGNOSTIC_ONLY_SCOPE
             ),
             # Legacy names retained for existing UI/research consumers.
             "hold_extension_shadow": bool(hold_extension),
@@ -1165,11 +1186,11 @@ def apply_trading_policy(
         shares_by_symbol=shares_by_symbol,
         market_regime_evidence=market_regime_evidence,
     )
-    out_diag["continuation_policy_v1"] = dict(continuation_policy_v1)
-    out_diag["continuation_shadow_v1"] = dict(continuation_policy_v1)
+    out_diag[CONTINUATION_POLICY_DIAGNOSTIC_KEY] = dict(continuation_policy_v1)
+    out_diag[CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY] = dict(continuation_policy_v1)
     continuation_per_symbol = (
-        dict((out_diag.get("continuation_policy_v1") or {}).get("per_symbol") or {})
-        if isinstance((out_diag.get("continuation_policy_v1") or {}).get("per_symbol"), dict)
+        dict((out_diag.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY) or {}).get("per_symbol") or {})
+        if isinstance((out_diag.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY) or {}).get("per_symbol"), dict)
         else {}
     )
 
@@ -1308,12 +1329,15 @@ def apply_trading_policy(
         formal_behavior_eligible = bool(
             continuation_row.get(
                 "formal_behavior_eligible",
-                continuation_tier == "strong_confirmed_continuation" and take_profit_slowdown_signal,
+                _is_continuation_take_profit_slowdown_eligible(
+                    tier=continuation_tier,
+                    take_profit_slowdown_signal=take_profit_slowdown_signal,
+                ),
             )
         )
         best_sf_effective = float(best_sf)
         if (
-            continuation_tier == "strong_confirmed_continuation"
+            continuation_tier == CONTINUATION_POLICY_STRONG_TIER
             and take_profit_slowdown_signal
             and formal_behavior_eligible
         ):

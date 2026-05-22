@@ -11,6 +11,21 @@ import json
 
 import pandas as pd
 
+RANKED_SYMBOLS_PROTECTED_SIGNAL_FIELDS = (
+    "target_position",
+    "action_hint",
+    "signal_action",
+    "seat_action_mode",
+    "policy_entry_score",
+    "signal_strength",
+    "orders",
+    "positions",
+    "reward",
+    "observation",
+    "action_space",
+    "training_label",
+)
+
 
 def _build_df() -> pd.DataFrame:
     idx = pd.date_range("2026-01-01", periods=90, freq="B")
@@ -1378,21 +1393,7 @@ def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields
 
     assert captured_ranked_orders[0] == ["ZZZ.SZ", "AAA.SZ"]
     assert captured_ranked_orders[1] == ["AAA.SZ", "ZZZ.SZ"]
-    protected_fields = [
-        "target_position",
-        "action_hint",
-        "signal_action",
-        "seat_action_mode",
-        "policy_entry_score",
-        "signal_strength",
-        "orders",
-        "positions",
-        "reward",
-        "observation",
-        "action_space",
-        "training_label",
-    ]
-    for field in protected_fields:
+    for field in RANKED_SYMBOLS_PROTECTED_SIGNAL_FIELDS:
         assert candidate_signals["AAA.SZ"].get(field) == baseline_signals["AAA.SZ"].get(field)
     baseline_summary = baseline_diag["rl_serving_summary"]
     candidate_summary = candidate_diag["rl_serving_summary"]

@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from typing import Any
 
+CONTINUATION_POLICY_DIAGNOSTIC_KEY = "continuation_policy_v1"
+CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY = "continuation_shadow_v1"
+
 
 def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
     """将 diagnostics.market_env（SSOT证据）转换为交易计划页的展示口径。
@@ -122,6 +125,13 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     }
 
 
+def _get_trading_policy_continuation_diagnostic(pol: dict[str, Any]) -> dict[str, Any]:
+    continuation = pol.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY)
+    if not isinstance(continuation, dict):
+        continuation = pol.get(CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY)
+    return continuation if isinstance(continuation, dict) else {}
+
+
 def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
     """将 diagnostics.trading_policy（facts-only）转换为交易计划页的展示口径。"""
     d = diagnostics or {}
@@ -178,11 +188,7 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
     }
     budgets = pol.get("budgets") if isinstance(pol.get("budgets"), dict) else {}
     thresholds = pol.get("thresholds") if isinstance(pol.get("thresholds"), dict) else {}
-    continuation = pol.get("continuation_policy_v1")
-    if not isinstance(continuation, dict):
-        continuation = pol.get("continuation_shadow_v1")
-    if not isinstance(continuation, dict):
-        continuation = {}
+    continuation = _get_trading_policy_continuation_diagnostic(pol)
     continuation_summary = (
         continuation.get("summary") if isinstance(continuation.get("summary"), dict) else {}
     )
