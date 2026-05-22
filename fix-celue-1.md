@@ -1574,7 +1574,7 @@
 | `explorer` 上下文门控 shadow（`50` 已定论） | 本文 `0.6` | 进行中 | 当前剩余工作不是重跑“50 能不能上”。`50` 已是当前正式运行口径；`60` 已退出后续主线，不再继续做对照或讨论。剩余仅限必要的上下文门控 shadow，不与 reward / downstream 混改 | 本文 `0.6.2A / 0.6.2B / 21.3` |
 | `stable` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成最小前段 challenger 挂载、Docker 单测、`stable-lite` 18 窗口跨年只读 compare、selector 漏传导归因，以及 `stable selector boundary rerank v2/v3/v4` 连续只读验证；随后又完成“candidate model + override off”正式切换与第二段代码退役，当前正式 `stable` 已不再依赖 runtime override。`stable` 第三轮 reward regression 方案卡已补齐，但尚未实施 | 后续只跟踪新 formal current 的正式运行效果，并在口径稳定后按 `fix-jiaqiang-2 4.3.4` 单开 reward regression |
 | `trend` 上游送池 + 排序补强 | 本文 `0.6` | 完成 | 已完成第一版 challenger、历史 schema 根因核对、post-schema 12 窗口 compare、第二轮 `soft gate` 18 窗口主 probe、`candidate_top20 -> selected_top12` 传导归因、trend trader-specific mismatch 纠偏 probe、`2026-05-21` 的 `L2 breadth` 最小残差归因，以及同日的 `trend selector-scope targeted adopt` 正式落地。当前正式 `trend` 已切到 `L2(shared_scope_all_traders + label_v7_trend_retention_v2_h10)` | 后续只进入正式 current 观察期；若后面继续做 `trend RL / reward regression`，统一转 `fix-jiaqiang-2 4.3.6`，不再回头扩 selector 新实验 |
-| 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 进行中 | 第三阶段的第一张正式实施卡 `idle_cash_deployment` 已完成收口。当前已完成：参数落地、Docker 单测、研究 replay 支持隔离 `account_snapshot_root`、正式账户空壳 snapshot bug 修复、replay fingerprint 串台 bug 修复、正式 `TradingPolicy` 回退到 `baseline_pre_12a`、正式账本 pre-reset 空壳 snapshot/seat ledger 污染清理，以及在隔离 research account 上完成两轮 `60/60` compare。最终可信结论是：`current` 参数虽然降低闲置现金、提高仓位，但 `20d/60d` 收益与 sharpe 不优于 baseline；继续收窄的 `candidate-b` 又没有带来任何实际行为变化。因此第一张卡不 promote 当前参数，也不再继续在 `12A` 内反复微调。第三阶段如继续推进，应转入下一张实施卡，而不是继续重跑 `12A` | `fix-jiaqiang-1 12A / 12A.8A / 12A.8B` |
+| 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 进行中 | 第三阶段当前已完成前两张预算层抓手的首轮验证：第一张卡 `idle_cash_deployment` 已确认 `current` 版本不通过、`candidate-b` 无实际变化；第二张卡已在 `2026-05-22` 完成二次复核与卡2A 最小实现。当前已确认：`PositionSizing scoped guard relax` 不是第三阶段卡2的收益主修题，真正该先拆的是 `TradingPolicy` 的新买入拒绝链；其中卡2A（`entry_threshold_effective` 上界钳制到 `1.0`）已经完成隔离 A/B 验证，并在修正 `offline_eval` 零目标回放语义后确认：它对 `default__20` 有正贡献，20 交易日收益约从 `1.40%` 提升到 `2.69%`，最大回撤约从 `-2.18%` 收敛到 `-1.39%`，其余 trader 不受影响 | `fix-jiaqiang-1 12A / 12B` + 本文 `0.6.2C` |
 | 非 downstream 能力线队列（selector / Team Gate / RL / posterior） | `fix-jiaqiang-2` | 进行中 | selector / observation / calibration 等 lane 已进入方案收口或证据累积，正式改动仍服从总顺序 | 本文 `0.3 / 0.6`，需要时转 `fix-jiaqiang-2` |
 | `explorer` 风格对齐：downstream 评估 | `fix-jiaqiang-1` | 未实施 | 当前已由数据支持的判断是：`explorer` 主矛盾仍先在上游候选质量，downstream 暂不适合直接放权；后续只允许按“解释层增强 / 分状态小步 compare / 不与 selector 与 reward 混改”推进 | `fix-celue-1 17.6 / 20.*`，进入第三阶段后转 `fix-jiaqiang-1` |
 | `explorer` 第二轮 reward regression 最小实施卡 | `fix-jiaqiang-2` | 未实施 | 已形成明确任务卡，但当前先让 `v5+50` 正式口径单独稳定；该卡只允许在 reward candidate 车道内验证“修复确认后的中期续航表达”，不改正式 baseline、不改 downstream 正式约束、不改 selector current | 本文 `0.6.1A / 18.4A / 17.6`，满足 `0.3` 第四阶段进入条件后转 `fix-jiaqiang-2 4.3.2 / 7` |
@@ -1900,6 +1900,374 @@
 3. 最后才回头整理第二类
    - 把 historical-baseline 明确降级成“只供归因，不供当前 promote”
 - 当前改动触碰了正式主链安全边界，必须补最小 compare / rollback 验证
+
+#### 0.6.2C 第三阶段卡2：先修 `position_sizing` guard 主抑制，再看下游残余压缩（修订版设计）
+
+这一卡只服务一个目的：
+
+- 在不切正式默认模式、不新开第二套主链的前提下，
+- 先追回默认正式链路里一批“被过早压成 0 或推进过慢”的买入利润；
+- 优先用最小复杂度追到当前 raw-vs-formal 收益差中的高价值部分。
+
+补充复核（2026-05-22，本轮二次核实后收口）：
+
+1. **这张卡的第一版 current 结论需要纠正**
+   - 之前的读法是：
+     - `PositionSizing scoped guard` 放松已经命中主误杀点；
+     - 只是后续 replay 没穿透出收益差
+   - 本轮对纯净 A/B replay 逐票复核后确认：
+     - 这个读法不够准确
+     - 当前 A/B 无收益差的直接原因不是“放开后被更下游吃掉”
+     - 而是同一层里先 `guard passed`，后又被 `bounded_by_trading_policy_adjusted_target` 当场压回 `0`
+
+2. **current-incumbent 20 交易日 A/B 窗口里，主拒绝链首先是 `TradingPolicy`**
+   - 统计窗口：
+     - `2026-04-20 ~ 2026-05-20`
+     - 同 incumbents、同账户快照、同 20 交易日 replay，只切 scoped guard 开/关
+   - 新开仓买入且最终 `target_position = 0` 的样本：
+     - 共 `10` 个
+   - 分桶结果：
+     - `8` 个属于 `entry_threshold_reject`
+     - `2` 个属于 `curve_or_exposure_budget_zeroed`
+   - 这 `10 / 10` 全部同时满足：
+     - `policy_applied = true`
+     - `override_reason = trading_policy_target_zeroed`
+     - `single_target_delta_exceeds_guard` 也命中
+   - 当前读法：
+     - current 口径里并不存在“纯 guard 单独误杀、放开后就能直接变成订单”的主样本群
+     - 当前真正先要拆的是 `TradingPolicy` 的新买入拒绝链
+
+3. **这次 scoped guard 修订的 A/B 结果，实际上被同层 policy 约束自我抵消**
+   - 纯净 A/B 实际发生变化的只有 `5` 个 symbol：
+     - `2026-05-14`: `300604.SZ`, `601138.SH`
+     - `2026-05-18`: `000021.SZ`, `000066.SZ`, `301308.SZ`
+   - 它们在 ON 版本里的共同特征是：
+     - `learning_intent_governed_apply_guard.status = passed`
+     - `scoped_new_buy_entry_relaxation_applied = true`
+     - 但 `final_target_position` 仍然是 `0`
+     - 原因统一落在：
+       - `bounded_by_trading_policy_adjusted_target`
+   - 这意味着：
+     - 这次 replay 还没有真正把行为变化放行到最终有效目标仓位
+     - 更没有穿透到订单或收益层
+
+4. **正式历史样本也支持“先拆 policy，再谈 guard”**
+   - 正式 `reports/trader_plans` 的近端样本（`2026-04-30 ~ 2026-05-20`）里：
+     - 同口径样本共 `11` 个
+   - 分桶结果：
+     - `8` 个是 `entry_threshold_reject`
+     - `3` 个是 `curve_or_exposure_budget_zeroed`
+   - 当前读法：
+     - guard 不是完全没有问题
+     - 但当前真实业务问题已经不能再被简化成“只修 guard 就能追回利润”
+
+5. **本卡当前状态收口**
+   - `PositionSizing scoped guard relax`：
+     - 可保留为语义修正 / diagnostics 清理候选
+     - 当前不成立为第三阶段卡2的收益主修题
+   - 原 `Phase A = 先修 guard`：
+     - 不再作为当前默认主线
+   - 新的当前主线应改为：
+     - **先拆 `TradingPolicy` 新买入拒绝链 rootcause**
+     - 再做只针对该拒绝链的隔离 compare
+     - 只有当 policy 子层证据成立后，才决定是否需要继续触碰 guard / scheduler
+
+当前固定读法：
+
+1. **这不是 `order_builder` 主修题**
+   - 当前真实计划日只读归因已表明：
+     - 主损耗先发生在 `policy_original_target_position -> final_target_position`
+     - 次损耗发生在 `final_target_position -> scheduled_target_today`
+     - `scheduled_target_today -> order` 当前没有形成新增主损耗
+   - 因此本卡不应先改 `order_builder` 末端执行逻辑。
+
+2. **这不是正式默认模式切换卡**
+   - 不改：
+     - `PositionSizing = market_regime_position_overlay_v1`
+     - `RebalanceScheduler = learning_intent_successor_v1`
+     - `ExitPolicy = enforce(5d, require_ack=true)`
+   - 只允许修正上述既有正式链路内部的行为过度保守问题。
+
+3. **这不是全面追平 raw 的大改卡**
+   - 当前目标不是一次性追平全部差值；
+   - 而是先以最小复杂度追回其中 `0.85 ~ 0.95` 目标区间内最可能的高价值部分；
+   - 若复杂度明显升高或泛化性变差，应在第一段正贡献后停止，不升级成更大重构。
+
+当前执行顺序（以本轮复核后的最新口径为准）：
+
+1. **先拆 `TradingPolicy` 新买入拒绝链**
+   - 先区分：
+     - `entry_threshold_reject`
+     - `curve_or_exposure_budget_zeroed`
+     - 以及是否还存在其他 current 子层
+   - 目标不是先放宽所有 policy
+   - 而是先回答：
+     - 哪一层真的解释了当前默认正式链路的主要新买入缺口
+
+2. **再做只针对 `TradingPolicy` 拒绝链的隔离 compare**
+   - 必须保持：
+     - 同 incumbents
+     - 同账户快照
+     - 同 replay 窗口
+   - 只允许切明确子层，不得把多层改动混在一起
+
+3. **最后才决定 guard / scheduler 是否还要继续修**
+   - 如果 policy 子层已经解释大多数 current 样本：
+     - guard 降级为语义修正 / 兼容清理
+   - 如果 policy 子层拆完后仍残留稳定的 `guard-only` 样本：
+     - 再单独回到 guard 卡
+
+当前最推荐的下一张实施卡（低风险高收益优先）：
+
+1. **卡2A：`entry_threshold_effective` 上界钳制到 score ceiling**
+   - 本地数据支持：
+     - `policy_entry_score` 当前历史最大值就是 `1.0`
+     - 但 `2026-05-18` 正式与 current replay 都出现了：
+       - `entry_threshold_effective = 1.02`
+       - 结果是当日所有新买入票数学上都不可能通过阈值
+   - 当前读法：
+     - 这比“全局统一降低 entry_delta”更像明确 BUG / 公式越界
+     - 也是比大范围 policy 放宽更低风险的第一修题点
+   - 推荐最小实现：
+     - 只在 `TradingPolicy` 内把 `entry_threshold_effective` 钳制到 `1.0`
+     - 同时在 diagnostics 写明：
+       - `entry_threshold_raw_before_ceiling`
+       - `entry_threshold_ceiling_applied`
+       - `entry_threshold_ceiling = 1.0`
+   - 预期收益：
+     - 至少能救回 `score = 1.0` 但被 `threshold > 1.0` 错杀的样本
+     - 当前近端 formal/current 样本里，最直接命中的是 `2026-05-18` 的 `000021.SZ / 000066.SZ`
+   - 当前明确不做：
+     - 不同步全局降低 `entry_delta_score`
+     - 不同步改 `curve / budget / cash_deployment`
+     - 不同步触碰 `PositionSizing / Scheduler`
+
+   - `2026-05-22` 实施与复核结果：
+     - 代码已落地：
+       - `TradingPolicy` 内新增 `POLICY_ENTRY_SCORE_CEILING = 1.0`
+       - `entry_threshold_effective = min(entry_threshold_raw, 1.0)`
+       - diagnostics 新增：
+         - `entry_threshold_raw_before_ceiling`
+         - `entry_threshold_ceiling`
+         - `entry_threshold_ceiling_applied`
+     - 纯净 research A/B replay 复核确认：
+       - 真正发生业务变化的是 `default` 全局计划，不是 seat 级 `trading_plan_opportunistic / trend`
+       - `2026-05-18`：
+         - `000021.SZ`
+         - `000066.SZ`
+       - `OFF`（不钳制）时：
+         - 两票都在 `trading_plan_default.json` 被压成 `target_position = 0`
+         - `override_reason = trading_policy_target_zeroed`
+       - `ON`（钳制到 `1.0`）时：
+         - 两票都恢复到 `target_position = 0.3`
+         - `default` 计划新增两笔买单
+     - 同日还确认了一个关键评估口径问题：
+       - 旧 `offline_eval` replay 会把 `target_position <= 0` 的信号直接丢掉
+       - 结果是“压成 0 的退出语义”没有被回放，组合会错误地长期抱住旧仓位
+       - 这就是第一轮看起来“计划变了但收益不变”的直接原因之一
+     - 已同步修复评估口径：
+       - `generate_trading_plan_offline_evaluation_report` 现已像 `paper_trading` replay 一样保留 zero-target exit 语义
+       - 已补针对性回归测试，防止以后再次把 `target=0` 静默丢掉
+     - 在修正后的 20 交易日 `formal-current` offline eval 下：
+       - `default__20 total_return`：
+         - `OFF = 1.4015%`
+         - `ON = 2.6907%`
+         - 提升约 `+1.2892%`
+       - `default__20 max_drawdown`：
+         - `OFF = -2.1816%`
+         - `ON = -1.3873%`
+       - `default__20 trade_count`：
+         - `OFF = 79`
+         - `ON = 82`
+       - 其余 `stable / trend / opportunistic / explorer` 的 20d 指标未见变化
+     - 当前收口：
+       - 卡2A 不再是“仅逻辑修正”
+       - 已可定义为第三阶段卡2的低风险正贡献修题
+       - 下一步应转去：
+         - `curve_or_exposure_budget_zeroed`
+         - 以及 `TradingPolicy` 其余新买入拒绝子层的隔离 compare
+
+2. **卡2B：若卡2A 证据不足，再单独评估“高阈值尖峰日的条件化放宽”**
+   - 只在卡2A 完成后再判断
+   - 当前不推荐直接做全局 `entry_delta_shift = -0.03 / -0.06`
+   - 原因：
+     - 现有 `trading_policy_tuning_last.json` 显示该 60 日窗口里，`entry_delta_shift` 三档结果完全一致
+     - 说明“全局统一降阈值”不是稳定有效的通用旋钮
+
+第一轮修订版旧结论（当前仅保留归档；若与上面的 `2026-05-22` 补充复核冲突，以补充复核为准）：
+
+1. **近期正式样本里，主抑制层首先是 `position_sizing.learning_intent_governed_apply_guard`**
+   - 只读统计范围：
+     - `2026-05-12 / 14 / 15 / 18 / 19 / 20`
+   - 统计口径：
+     - 正式 `trading_plan_default.json`
+     - 仅看“有买入意图（`increase / active_buy`）、`local_intended_target_position_before_position_sizing > 0`、但最终 `target_position = 0`”的样本
+   - 统计结果：
+     - 共 `9` 个样本被压成 `0`
+     - `9 / 9` 全部命中：
+       - `position_sizing_guard:single_target_delta_exceeds_guard`
+   - 当前读法：
+     - 当前真实主损耗先发生在：
+       - `policy_original_target_position -> final_target_position`
+     - 而且是 `position_sizing` guard 直接把一批买入票压成了 `0`
+
+2. **`team_seat_budget` Phase A 修的是实题，但不是当前正式主链的主抑制层**
+   - 已完成的只读核对表明：
+     - `owned_signal_count = 0 && shared_signal_count > 0` 的真实命中很少
+     - 近期重点样本日里基本没有命中
+   - 进一步核对 `plan_inputs.default.portfolio_context.seat_state_snapshot` 后可见：
+     - 一部分 named seat 即使 budget history 看起来受限，
+       正式计划仍会通过 fallback 补回正的 `approved_buying_power / deployable_cash`
+   - 当前读法：
+     - Phase A 可以保留为“已做且合理的低频边缘修题”
+     - 但不应继续把它当成当前卡2的主推进方向
+
+3. **`rebalance_scheduler` 当前更像第二层压缩，不是最近正式样本里把票直接压成 `0` 的首要根因**
+   - 当前真实计划日只读归因已表明：
+     - 主损耗先发生在 `policy_original_target_position -> final_target_position`
+     - 次损耗才发生在 `final_target_position -> scheduled_target_today`
+   - 当前读法：
+     - `scheduler` 仍值得后续复核
+     - 但不应在 guard 主问题未拆干净前，抢跑成为当前卡2主修题
+
+第一轮 guard 主修版最小实现方案（当前不再作为默认执行顺序，只保留归档）：
+
+##### Phase A：先修 `position_sizing` 的 `single_target_delta_exceeds_guard`
+
+- 目标：
+  - 先解决近期正式样本里最稳定、最集中的“买入票被直接压成 `0`”主抑制层
+  - 只修 `learning_intent_governed_apply_guard` 的过硬约束，不改正式模式名
+- 允许触碰：
+  - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py`
+  - 与 guard 行为直接相关的最小测试
+  - 必要 diagnostics / 文档同步
+- 禁止触碰：
+  - 正式默认模式名
+  - `team_gate / exit_policy / order_builder` 主职责
+  - `RL reward / observation / action_space`
+  - 新开第二套 `position_sizing` 主链
+- 推荐最小读法：
+  - 只对明确高频误杀场景做隔离修订
+  - 优先围绕：
+    - `policy_original_target_position = 0.30`
+    - successor 候选落在 `0.11 ~ 0.23`
+    - 现行 `max_single_target_delta = 0.05` 直接触发 block
+  - 推荐先做：
+    - 只读 compare / shadow 候选
+    - 优先覆盖 `trend / opportunistic`
+    - `strong / normal` 优先
+  - 当前不推荐：
+    - 一步取消整个 hard guard
+    - 一步把所有 trader / 所有状态统一放宽
+    - 先把 Team Gate、crowding 或 scheduler 责任混进 guard 修题
+
+##### Phase B：再隔离下游残余压缩来源
+
+- 目标：
+  - 在 guard 主抑制层放松后，再看剩余损耗是不是主要来自：
+    - `rebalance_scheduler`
+    - Team Gate
+    - crowding
+    - final allocation / shared symbol 约束
+- 允许触碰：
+  - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_rebalance_scheduler.py`
+  - 下游只读 diagnostics / compare 工具
+  - 与其直接相关的最小测试
+- 禁止触碰：
+  - 正式默认模式名
+  - `order_builder` 订单整数手 / 现金 / 费用语义
+  - 把 seat budget、guard、Team Gate 职责偷偷塞回 scheduler
+- 推荐最小读法：
+  - 只在 Phase A 证明 guard 放松后仍有明显残余压缩时再进入
+  - 继续坚持“有条件提速”，不做全局统一提速
+  - 当前不推荐：
+    - 直接把全局 `max_trade_fraction_per_day` 一刀切调大
+    - 为 scheduler 新开正式模式
+    - 在还没拆清主抑制层前，把 scheduler 当成收益主修题
+
+影响面分析（本卡固定必查）：
+
+1. **直接生产者**
+   - `trading_plan_generation_service_position_sizing`
+   - `team_seat_budget_snapshot_service`
+   - `trading_plan_generation_service_rebalance_scheduler`
+
+2. **直接消费者**
+   - canonical default/team 计划生成主链
+   - `trading_plan_default.json`
+   - `diagnostics.position_sizing`
+   - `diagnostics.team_seat_budget`
+   - `diagnostics.rebalance_scheduler`
+
+3. **间接消费者**
+   - `trading_plan_brief`
+   - `profit_path_diagnostics`
+   - downstream compare / replay / rootcause 工具
+   - 周评审与研究读板
+
+4. **明确不应受影响的模块**
+   - `PositionSizing` 正式模式选择
+   - `ExitPolicy` 正式 apply 语义
+   - `RL reward / observation / action_space / training_label`
+   - 正式 latest/history/manifest 的模式契约
+
+5. **数据源与约束来源**
+   - `reports/trader_plans/*/trading_plan_default.json`
+   - `runtime_data/team_seat_budget_history/*.json`
+   - 本地账户 / seat ledger / account exposure 事实
+   - 本地计划 diagnostics 与 offline-eval 结果
+
+最小验证顺序固定为：
+
+1. **先做只读 no-write compare**
+   - 先回答：
+     - `0.30 -> 0.00` 的票是否明显减少
+     - `policy_original_target_position -> final_target_position` 压缩是否先明显下降
+     - 是否主要改善集中在 `trend / opportunistic @ strong / normal`
+
+2. **再做隔离链路 replay / compare**
+   - 重点看：
+     - `20d total_return`
+     - 最大回撤
+     - 换手
+     - 拥挤度 / 主题集中度
+     - `final_target_position -> scheduled_target_today` 是否仍存在显著残余压缩
+   - 当前不要求所有指标同时变好；
+     但必须明确 guard 放松后的收益改善是否足以覆盖新增风险。
+
+3. **最后才考虑正式接线**
+   - 若只读 compare 不能证明主损耗减少，禁止直接进正式；
+   - 若收益提升接近噪音，默认停止继续扩改。
+
+推荐验收指标：
+
+- `policy_original_target_position -> final_target_position` 压缩量下降
+- `0.30 -> 0.00` 的买入票数量下降
+- `final_target_position -> scheduled_target_today` 压缩量若仍明显存在，再单独立下游卡
+- `20d total_return` 有实质改善
+- 最大回撤不出现不可接受的新恶化
+- `theme_crowding` 仍能保留安全底线，不出现明显失控扩仓
+
+回滚方式固定为：
+
+1. 代码回滚：
+   - 单独回退本卡涉及的 `trading_plan_generation_service_position_sizing.py`
+   - 或单独回退 `team_seat_budget_snapshot_service.py`
+   - 或单独回退 `trading_plan_generation_service_rebalance_scheduler.py`
+2. 行为回滚：
+   - 先撤销下游残余压缩隔离，再撤销 guard 修订
+   - 不需要切换正式默认模式名
+3. 文档回滚：
+   - 同轮回写本文 `0.6.1` 总表状态与本卡结论
+
+当前固定停止条件：
+
+- 如果 guard 修订的只读 compare 不能明显减少 `0.30 -> 0.00` 样本，
+  则不自动进入更复杂的下游 Phase B
+- 如果下游 Phase B 的收益改善小于噪音、但换手或回撤明显变差，
+  则停止，不再为追平 raw 继续扩大修改面
+- 如果实现开始触碰 `ExitPolicy / RL reward` 主职责，
+  说明任务已越界，必须停止并重新立题
 
 ### 0.7 前 1~5 项的实现前检查表与数据验收指标
 

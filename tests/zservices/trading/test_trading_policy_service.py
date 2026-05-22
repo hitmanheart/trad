@@ -134,6 +134,72 @@ def test_policy_entry_threshold_prefers_policy_entry_score_contract() -> None:
     assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) == 0.0
 
 
+def test_policy_entry_threshold_clamps_to_score_ceiling() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 50000.0,
+        'total_value': 100000.0,
+        'positions': {'HOLD': 0.5},
+        'market_data': {
+            'HOLD': {'close': 10.0, 'last_price': 10.0},
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'BBB': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+
+    signals = {
+        'HOLD': {'target_position': 0.5, 'policy_entry_score': 1.0},
+        'AAA': {'target_position': 0.1, 'policy_entry_score': 1.0},
+        'BBB': {'target_position': 0.1, 'policy_entry_score': 0.99},
+    }
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.05,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': True,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'low': 1.0},
+            'max_gross_exposure_by_risk': {'low': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'HOLD': 1000.0},
+        cost_price_by_symbol={'HOLD': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
+    assert float(thr.get('entry_threshold_raw_before_ceiling') or 0.0) == 1.05
+    assert float(thr.get('entry_threshold_ceiling') or 0.0) == 1.0
+    assert thr.get('entry_threshold_ceiling_applied') is True
+    assert float(thr.get('entry_threshold_effective') or 0.0) == 1.0
+
+    assert float(adjusted.get('AAA', {}).get('target_position') or 0.0) > 0.0
+    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) == 0.0
+    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_zeroed'
+
+
 def test_policy_take_profit_ladder_reduces_target() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 

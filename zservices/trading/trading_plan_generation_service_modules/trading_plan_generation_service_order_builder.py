@@ -708,12 +708,19 @@ def _build_executable_orders_from_signals(
             "enabled": True,
             "seats": dict(seat_budget_diag),
             "facts_only": True,
+            "constraint_role": "execution_constraint_input",
+            "consumer": "order_builder",
+            "boundary_read": (
+                "team_seat_budget remains facts_only until seat_state_snapshot is consumed here"
+            ),
         }
     else:
         diag["seat_budget_guard"] = {
             "enabled": False,
             "reason": "missing_seat_state_snapshot",
             "facts_only": True,
+            "constraint_role": "missing_execution_constraint_input",
+            "consumer": "order_builder",
         }
 
     for sig in sorted_signals:

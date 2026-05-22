@@ -1358,6 +1358,141 @@ def test_position_sizing_learning_intent_successor_guard_blocks_large_target_del
     assert "learning_intent_behavior_source" not in out["AAA"]
 
 
+def test_position_sizing_learning_intent_successor_relaxes_scoped_new_buy_entry_zero_target() -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.0,
+            "current_position": 0.0,
+            "policy_original_target_position": 0.30,
+            "local_intended_target_position_before_position_sizing": 0.0,
+            "team_score": 1.0,
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.23,
+                    "local_urgency_before_rebalance_scheduler": 0.90,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        },
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.40),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+    )
+
+    row = diag["per_symbol"]["AAA"]
+    guard = row["learning_intent_governed_apply_guard"]
+    assert guard["status"] == "passed"
+    assert guard["apply_allowed"] is True
+    assert guard["scoped_new_buy_entry_relaxation_applied"] is True
+    assert row["scoped_new_buy_entry_guard_relaxation_applied"] is True
+    assert abs(float(out["AAA"]["target_position"]) - 0.23) < 1e-9
+    assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
+    assert out["AAA"]["learning_intent_behavior_source"] == "learning_intent_successor_v1"
+
+
+def test_position_sizing_learning_intent_successor_keeps_block_for_weak_scoped_new_buy_entry() -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.0,
+            "current_position": 0.0,
+            "policy_original_target_position": 0.30,
+            "local_intended_target_position_before_position_sizing": 0.0,
+            "team_score": 1.0,
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.11,
+                    "local_urgency_before_rebalance_scheduler": 0.90,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        },
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.40),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+    )
+
+    row = diag["per_symbol"]["AAA"]
+    guard = row["learning_intent_governed_apply_guard"]
+    assert guard["status"] == "blocked"
+    assert guard["apply_allowed"] is False
+    assert guard.get("scoped_new_buy_entry_relaxation_applied") is not True
+    assert row["scoped_new_buy_entry_guard_relaxation_applied"] is False
+    assert "single_target_delta_exceeds_guard" in guard["blocked_reasons"]
+    assert abs(float(out["AAA"]["target_position"]) - 0.0) < 1e-9
+
+
+def test_position_sizing_learning_intent_successor_does_not_relax_reduce_path() -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.0,
+            "current_position": 0.0,
+            "policy_original_target_position": 0.30,
+            "local_intended_target_position_before_position_sizing": 0.0,
+            "team_score": 1.0,
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.23,
+                    "local_urgency_before_rebalance_scheduler": 0.90,
+                    "local_action_intent_before_h3_team_gate_orders": "reduce",
+                },
+            },
+        },
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.40),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+    )
+
+    row = diag["per_symbol"]["AAA"]
+    guard = row["learning_intent_governed_apply_guard"]
+    assert guard["status"] == "blocked"
+    assert guard["apply_allowed"] is False
+    assert row["scoped_new_buy_entry_guard_relaxation_applied"] is False
+    assert "single_target_delta_exceeds_guard" in guard["blocked_reasons"]
+    assert abs(float(out["AAA"]["target_position"]) - 0.0) < 1e-9
+
+
 def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_urgency() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
         apply_rebalance_scheduler,

@@ -202,6 +202,21 @@ def _extract_crowded_symbols(account_exposure: dict[str, Any] | None) -> tuple[s
     return crowded_symbols, industry_symbols, theme_symbols
 
 
+def _has_team_shared_signal_without_owned_symbols(
+    *,
+    seat_id: str,
+    owned_symbols: list[str] | None,
+    shared_symbols: list[str] | None,
+) -> bool:
+    owned = [str(x) for x in (owned_symbols or []) if str(x)]
+    shared = [str(x) for x in (shared_symbols or []) if str(x)]
+    if not str(seat_id).strip():
+        return False
+    if owned:
+        return False
+    return bool(shared)
+
+
 def build_team_seat_budget_snapshot(
     *,
     as_of_date: str,
@@ -306,10 +321,17 @@ def build_team_seat_budget_snapshot(
         current_position_symbols = [str(x) for x in positions.keys() if str(x)]
         owned_symbols = owner_symbols_by_seat.get(str(seat_id), [])
         shared_symbols = shared_symbols_by_seat.get(str(seat_id), [])
+        shared_only_team_opportunity = _has_team_shared_signal_without_owned_symbols(
+            seat_id=str(seat_id),
+            owned_symbols=owned_symbols,
+            shared_symbols=shared_symbols,
+        )
 
         constraints: list[str] = []
         status = "active" if owned_symbols else "limited"
-        max_new_risk = float(per_seat_gross_cap if owned_symbols else 0.0)
+        max_new_risk = float(
+            per_seat_gross_cap if (owned_symbols or shared_only_team_opportunity) else 0.0
+        )
 
         if global_risk_blocked:
             status = "frozen"
@@ -321,6 +343,8 @@ def build_team_seat_budget_snapshot(
             constraints.append("shared_symbol_crowding")
         if not owned_symbols:
             constraints.append("no_owned_signals_today")
+        if shared_only_team_opportunity:
+            constraints.append("shared_only_team_opportunity")
         if positions and not owned_symbols:
             constraints.append("holdings_without_new_signal")
 

@@ -123,6 +123,7 @@
   - 人话：最新那几周本来就没法马上知道 60 天后的结果。
 - **`position_sizing_mode_policy_last.json` 仍未 ready**
   - 先检查 `runtime_data/position_sizing_mode_offline_compare_batch_last.json` 是否存在、是否足够新。
+  - 如果原因是 `compare_batch_mode_mismatch`，人话是：这次 compare 的 A/B 模式口径对不上，当前自动选模证据无效；不能据此把正式默认从 `market_regime_position_overlay_v1` 切回 `auto` 或 `bayes_kelly`。
   - 人话：Bayes 证据成熟，不等于自动模式选择证据也一定成熟；两条证据要分别看。
 
 ## 9. 闭环后的验收顺序（推荐）

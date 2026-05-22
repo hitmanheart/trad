@@ -51,6 +51,7 @@ DEFAULT_EDGE_HORIZON_DAYS = 60
 EDGE_HORIZON_PREFERENCE = (20, 5, 60)
 DEFAULT_TARGET_EDGE = 0.02  # 人话：把“保守超额收益>=2%/60日”当作不缩放的参考线（可后续用数据再校准）
 LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA = 0.05
+LEARNING_INTENT_SCOPED_NEW_BUY_MIN_POLICY_RATIO = 0.50
 
 
 def _median(vals: list[float]) -> float | None:
@@ -456,6 +457,31 @@ def _learning_intent_governed_apply_guard(
         "hard_guard_version": "learning_intent_successor_rules_v2_policy_reference",
         "advanced_technology_policy": "future_diagnostics_only_not_current_hard_gate",
     }
+
+
+def _should_allow_scoped_new_buy_entry_guard_relaxation(
+    *,
+    signal: dict[str, Any],
+    candidate_action: str,
+    base_target_position: float,
+    policy_original_target_position: float | None,
+    candidate_target_position_after_cap: float | None,
+    min_policy_ratio: float = LEARNING_INTENT_SCOPED_NEW_BUY_MIN_POLICY_RATIO,
+) -> bool:
+    if str(candidate_action or "").strip() not in {"increase", "active_buy"}:
+        return False
+    current_position = _try_float(signal.get("current_position"))
+    if current_position is None or abs(float(current_position)) > 1e-12:
+        return False
+    if abs(float(base_target_position)) > 1e-12:
+        return False
+    policy_original = _try_float(policy_original_target_position)
+    candidate = _try_float(candidate_target_position_after_cap)
+    if policy_original is None or candidate is None:
+        return False
+    if policy_original <= 0.0 or candidate <= 0.0:
+        return False
+    return float(candidate) + 1e-12 >= float(policy_original) * float(min_policy_ratio)
 
 
 def _load_json_dict(path: Path) -> dict[str, Any] | None:
@@ -1012,6 +1038,30 @@ def _apply_position_sizing_to_signals(
                 candidate_target_position_after_cap=candidate_target_after_cap,
                 guard_reference_source=str(guard_reference_source),
             )
+            scoped_new_buy_entry_relaxation_applied = False
+            if (
+                not bool(guard.get("apply_allowed"))
+                and "single_target_delta_exceeds_guard" in list(guard.get("blocked_reasons") or [])
+                and _should_allow_scoped_new_buy_entry_guard_relaxation(
+                    signal=sig,
+                    candidate_action=str(candidate_action),
+                    base_target_position=float(base_tp),
+                    policy_original_target_position=policy_original_target,
+                    candidate_target_position_after_cap=candidate_target_after_cap,
+                )
+            ):
+                scoped_new_buy_entry_relaxation_applied = True
+                guard = {
+                    **dict(guard),
+                    "status": "passed",
+                    "apply_allowed": True,
+                    "blocked_reasons": [],
+                    "baseline_preserved_on_block": False,
+                    "scoped_new_buy_entry_relaxation_applied": True,
+                    "scoped_new_buy_entry_relaxation_reason": (
+                        "candidate_target_at_least_half_of_policy_original_target_position"
+                    ),
+                }
             reasons: list[str] = []
             if candidate_target is None:
                 missing.append(str(s))
@@ -1073,6 +1123,7 @@ def _apply_position_sizing_to_signals(
                     if mode_req in {MARKET_REGIME_POSITION_OVERLAY_V1, MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1}
                     else None
                 ),
+                "scoped_new_buy_entry_guard_relaxation_applied": bool(scoped_new_buy_entry_relaxation_applied),
                 "bayes_edge": None,
                 "final_target_position": float(final_tp),
                 "volatility_annualized": None,

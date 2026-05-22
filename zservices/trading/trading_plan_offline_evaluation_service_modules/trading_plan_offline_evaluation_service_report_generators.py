@@ -1013,6 +1013,9 @@ def generate_trading_plan_offline_evaluation_report(
             signals_by_date: dict[str, list[dict[str, Any]]] = {}
             signals_by_date_governed: dict[str, list[dict[str, Any]]] = {}
             signals_by_date_held_add_experiment: dict[str, list[dict[str, Any]]] = {}
+            tracked_symbols_candidate: set[str] = set()
+            tracked_symbols_governed: set[str] = set()
+            tracked_symbols_held_add_experiment: set[str] = set()
             held_add_compare_preview_latest: list[dict[str, Any]] = []
             uni_syms: list[str] = []
             for d in days2:
@@ -1026,8 +1029,12 @@ def generate_trading_plan_offline_evaluation_report(
                     continue
                 sig_list = svc._extract_signals_list(payload)
                 s_engine = svc._signals_to_engine_format(sig_list)
-                signals_by_date[d] = s_engine
-                uni_syms.extend([str(x.get("symbol") or "") for x in s_engine])
+                full_signals, tracked_symbols_candidate = svc._expand_replay_signals_with_zero_targets(
+                    engine_signals=s_engine,
+                    tracked_symbols=tracked_symbols_candidate,
+                )
+                signals_by_date[d] = full_signals
+                uni_syms.extend([str(x.get("symbol") or "") for x in full_signals])
 
                 gov_payload = svc._try_read_json_dict(
                     svc._governed_plan_path_for(
@@ -1042,8 +1049,12 @@ def generate_trading_plan_offline_evaluation_report(
                     per["governed_days_present"] = int(per.get("governed_days_present") or 0) + 1
                     gov_sig_list = svc._extract_signals_list(gov_payload)
                     gov_engine = svc._signals_to_engine_format(gov_sig_list)
-                    signals_by_date_governed[d] = gov_engine
-                    uni_syms.extend([str(x.get("symbol") or "") for x in gov_engine])
+                    full_gov_signals, tracked_symbols_governed = svc._expand_replay_signals_with_zero_targets(
+                        engine_signals=gov_engine,
+                        tracked_symbols=tracked_symbols_governed,
+                    )
+                    signals_by_date_governed[d] = full_gov_signals
+                    uni_syms.extend([str(x.get("symbol") or "") for x in full_gov_signals])
 
                 exp_payload = svc._try_read_json_dict(
                     svc._held_add_experiment_plan_path_for(
@@ -1060,13 +1071,19 @@ def generate_trading_plan_offline_evaluation_report(
                     ) + 1
                     exp_sig_list = svc._extract_signals_list(exp_payload)
                     exp_engine = svc._signals_to_engine_format(exp_sig_list)
-                    signals_by_date_held_add_experiment[d] = exp_engine
+                    full_exp_signals, tracked_symbols_held_add_experiment = (
+                        svc._expand_replay_signals_with_zero_targets(
+                            engine_signals=exp_engine,
+                            tracked_symbols=tracked_symbols_held_add_experiment,
+                        )
+                    )
+                    signals_by_date_held_add_experiment[d] = full_exp_signals
                     exp_diag = exp_payload.get("diagnostics") if isinstance(exp_payload.get("diagnostics"), dict) else {}
                     held_add_diag = exp_diag.get("held_add_experiment") if isinstance(exp_diag.get("held_add_experiment"), dict) else {}
                     compare_preview = held_add_diag.get("target_position_compare_preview") if isinstance(held_add_diag.get("target_position_compare_preview"), list) else []
                     if compare_preview:
                         held_add_compare_preview_latest = [dict(row) for row in compare_preview if isinstance(row, dict)]
-                    uni_syms.extend([str(x.get("symbol") or "") for x in exp_engine])
+                    uni_syms.extend([str(x.get("symbol") or "") for x in full_exp_signals])
 
             expected_days = int(len(days2))
             missing_cnt = int(len(per.get("missing_days") or []))

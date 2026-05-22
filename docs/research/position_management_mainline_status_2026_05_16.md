@@ -14,7 +14,9 @@
 
 1. 正式仓位主线继续保持：
    - `PositionSizing 30/20/15`
-   - `TradingPolicy` 现金、换手、总仓位、入场分数阶梯、止盈止损纪律
+   - `TradingPolicy` 现金、换手、总仓位、基础入场阈值、止盈止损纪律
+   - `RebalanceScheduler = learning_intent_successor_v1`
+   - `ExitPolicy = enforce(5d, require_ack=true)`
 2. `v3.2` 当前正式已生效部分，只限：
    - `strong-only`
    - `take-profit slowdown`
@@ -26,6 +28,13 @@
 
 - 现在正式真钱路径里，真正新增生效的是“强确认续航时，少一点过早卖出”。
 - 不是“市场好了就更激进地买”，也不是“normal 档也已经自动续航”。
+- `PositionSizing / RebalanceScheduler / ExitPolicy` 当前正式默认栈已经明确，不再建议为了追求“全面优化”随意切模式。
+
+补充固定读法（2026-05-22）：
+
+- 当前正式默认 `PositionSizing` 仍以 `config/config.json` 中的 `market_regime_position_overlay_v1` 为准。
+- `runtime_data/position_sizing_mode_policy_last.json` 若显示 `degraded / compare_batch_mode_mismatch`，读法是“自动模式证据失效”，不是“可以切回 auto/Bayes”。
+- `runtime_data/exit_policy_offline_compare_batch_last.json` 也只是只读 compare 证据，不是正式切换 `PositionSizing` 或 `RebalanceScheduler` 默认模式的授权。
 
 ## 3. 正式已生效项
 
@@ -65,13 +74,19 @@
 - 目标现金比例
 - 当日买入 / 卖出换手预算
 - 总仓位上限
-- 高仓位入场分数阶梯
+- 基础入场阈值
 - 止盈分批卖
 - 止损分级减仓
+
+当前不再属于正式默认职责：
+
+- `reserve_release_extra_gross_exposure_by_risk`
+- `exposure_entry_score_curve_by_risk`
 
 业务含义：
 
 - 账户级纪律仍由 TradingPolicy 主导；
+- 正式默认口径保留粗粒度预算和卖出纪律，不再继续放正式“高仓位再加速”细曲线；
 - 任何候选增强若要上正式，必须证明它在这套正式纪律下是正贡献。
 
 ### 3.3 v3.2 strong-only take-profit slowdown

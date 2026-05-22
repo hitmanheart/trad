@@ -311,4 +311,11 @@ def test_trading_plan_market_regime_position_overlay_is_default_position_sizing_
         == "learning_intent_successor_v1"
     )
     assert get_config_value("trading_plan_generation.rebalance_scheduler.apply_mode_requested") == "enforce"
+    assert get_config_value("trading_plan_generation.exit_policy.apply_mode_requested") == "enforce"
+    assert get_config_value("trading_plan_generation.exit_policy.horizon_days") == 5
+    assert get_config_value("trading_plan_generation.exit_policy.require_ack") is True
+    assert (
+        get_config_value("trading_plan_generation.exit_policy.calibration_path")
+        == "runtime_data/score_return_calibration_last.json"
+    )
     assert get_config_value("trading_plan_generation.h3_formal_apply_mode") == "all_held_signals"

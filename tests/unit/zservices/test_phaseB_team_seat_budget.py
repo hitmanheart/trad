@@ -988,3 +988,41 @@ def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, mo
     assert "no_owned_signals_today" not in list(trend_row.get("constraints_applied") or [])
     assert float(trend_row.get("approved_buying_power") or 0.0) > 0.0
     assert explorer_row.get("status") == "active"
+
+
+def test_team_seat_budget_shared_only_team_opportunity_keeps_new_risk_budget(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    cfg = SimpleNamespace(
+        target_gross_exposure=1.0,
+        exposure_cap=0.9,
+        max_position_size=0.1,
+        max_orders_per_trader=3,
+    )
+    out = build_team_seat_budget_snapshot(
+        as_of_date="2026-05-14",
+        trader_types=["stable", "trend"],
+        signals_list=[
+            {
+                "symbol": "000001.SZ",
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "supporting_traders": ["trend"],
+            }
+        ],
+        account_config={
+            "source": "ssot(runtime_data/accounting)",
+            "total_value": 100000.0,
+            "available_cash": 100000.0,
+        },
+        cfg=cfg,
+        account_exposure={},
+    )
+
+    seats = out.get("seats") if isinstance(out.get("seats"), dict) else {}
+    trend_row = seats.get("trend") if isinstance(seats.get("trend"), dict) else {}
+
+    assert trend_row.get("status") == "limited"
+    assert "no_owned_signals_today" in list(trend_row.get("constraints_applied") or [])
+    assert "shared_only_team_opportunity" in list(trend_row.get("constraints_applied") or [])
+    assert float(trend_row.get("max_new_risk_this_cycle") or 0.0) > 0.0

@@ -279,6 +279,8 @@ def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
     assert total_buy_value <= 5000.0 + 1e-9
     guard = diag.get("seat_budget_guard") if isinstance(diag.get("seat_budget_guard"), dict) else {}
     assert guard.get("enabled") is True
+    assert str(guard.get("constraint_role") or "") == "execution_constraint_input"
+    assert str(guard.get("consumer") or "") == "order_builder"
     assert int(diag.get("seat_budget_buy_qty_adjusted_count") or 0) >= 1
 
 

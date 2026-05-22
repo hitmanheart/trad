@@ -601,6 +601,66 @@
   - `exposure_entry_score_curve_by_risk`
 - 在此之前，任何 AI 都不得跳过第一张卡去直接改第二张或第三张卡。
 
+### 12B. `exposure_entry_score_curve_by_risk` 第一轮保守候选复核（`2026-05-22`）
+
+- 本轮先做了只读归因，再做了单变量保守候选 compare。
+- 只读归因结论：
+  - 当前正式 `TradingPolicy` 中，这条曲线的真实拦截并不是全局现象；
+  - 在 `temp/research_formal_plans_2024_2026` 的 `564` 个有效 formal default plan 中，只看到 `57` 个交易日存在实质拦截；
+  - 实质拦截全部发生在 `default`，`stable / trend / opportunistic / explorer` 没有观测到实质拦截；
+  - 当前最值得先试的窄边界是：
+    - `medium risk`
+    - `0.6 -> 0.8`
+    - `min_score = 0.90`
+  - 人话：这张卡不是“系统到处都被卡住”，而是 default 在中段建仓时有一小段门槛可能偏硬。
+- 第一轮保守候选：
+  - override 文件：
+    - `runtime_data/tmp/trading_policy_overrides/exposure_curve_candidate_a_20260522.json`
+  - 只改一处：
+    - `idle_cash_deployment.exposure_entry_score_curve_by_risk.medium[2].min_score`
+    - `0.90 -> 0.88`
+  - 其它全部保持 `baseline_pre_12a` 不变。
+- 长窗 compare 口径：
+  - 容器：
+    - `scheduler_iofast`
+  - 时间窗：
+    - `2026-02-06 -> 2026-05-14`
+  - 账户输入：
+    - `runtime_data/max_position_size_compare_research_accounts/cash_100000_research_2024_to_2026_mainline`
+  - baseline：
+    - `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_baseline_a_20260522.json`
+    - `runtime_data/trading_plan_offline_eval_history/2026-05-14_ded3f5270d36_trading_plan_offline_eval.json`
+  - candidate：
+    - `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_candidate_a_20260522.json`
+    - `runtime_data/trading_plan_offline_eval_history/2026-05-14_d614a4c292bc_trading_plan_offline_eval.json`
+- 当前已由数据支持的结论：
+  - 这轮 candidate 确实改到了 policy 中间层：
+    - `2026-03-05` 这类样本里，`exposure_entry_score_curve` 的 `blocked_buy_delta` 从 `0.2` 变成 `0.0`；
+    - `applied_buy_delta` 从 `0.6` 变成 `0.8`。
+  - 但它没有穿透到最终正式 compare 结果：
+    - `offline_eval` 逐 trader / 逐 horizon 全量一致；
+    - `orders`
+    - `selected_symbols`
+    - `action_summary`
+    - `diagnostics.executable_orders.summary`
+    - `target_positions`
+    - 在 `60/60` compare 中都没有变化。
+  - 人话：
+    - 这轮不是“更好”也不是“更差”；
+    - 而是“曲线在中间层放松了，但最终交易行为和收益没有动”。
+- 当前收口判断：
+  - 第二张实施卡已经完成第一轮最保守候选验证；
+  - 结论是：
+    - **candidate-a 不成立**
+    - **它不足以支撑正式 promote**
+    - **也不值得立刻继续围绕同一阈值做小数点微调**
+- 当前最合理读法：
+  - `exposure_entry_score_curve_by_risk` 作为方向并未被推翻；
+  - 但它在当前正式链路里的真实影响面比预期更窄；
+  - 若后续继续深挖，应重新回到只读归因，优先判断：
+    - 是否要转 `low 0.8 -> 0.9` 的候选；
+    - 还是进入第三抓手 `target_cash_ratio / max_daily_turnover_buy`。
+
 ## 13. 基于当前本地数据与 runtime 产物的方案审计
 
 ### 13.1 本轮审计依据
@@ -669,7 +729,7 @@
 | TradingPolicy 市场事实 shadow 正式接线 | 冻结 | v1/v2/v3 当前都不具备正式接线条件 | README / `PROJECT_CONTRACTS` / 相关测试 |
 | 市场 4 档直接拆 4 套正式参数 | 冻结 | 当前无必要性证据，且 compare 窗口差异为 0 | `position_sizing_mode_offline_compare_last.json` |
 | `idle_cash_deployment` 是否过保守 | 完成 | 已完成本地分层归因、参数落地、Docker 单测、隔离 `account_snapshot_root` 支持、account snapshot / replay fingerprint 两处根因修复、正式参数回退、正式账本 pre-reset 污染治理，以及基于隔离 research account 的两轮 `60/60` compare。最终收口结论是：`current` 参数虽然降低闲置现金、提高仓位，但 `20d/60d` 收益与 sharpe 不优于 baseline；进一步收窄的 `candidate-b` 又没有带来任何实际行为变化。因此第一张实施卡已完成，但不 promote 当前参数，也不再继续在 `12A` 内反复微调 | 本文 `12A.8A / 12A.8B` + `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_accountroot_fpfix_20260521.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_current_accountroot_fpfix_20260521.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_bcmp_20260522.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_candidate_b_20260522.json` + `runtime_data/trading_plan_offline_eval_history/2026-05-14_0950b9782f31_trading_plan_offline_eval.json` / `2026-05-14_4ce5264925fa_trading_plan_offline_eval.json` / `2026-05-14_be14492a9684_trading_plan_offline_eval.json` / `2026-05-14_97a4dd91bbc6_trading_plan_offline_eval.json` |
-| `exposure_entry_score_curve_by_risk` 是否收得过早 | 未实施 | 这是当前最值得继续审计的正式抓手之一 | 现有正式代码已接线，有现成测试 |
+| `exposure_entry_score_curve_by_risk` 是否收得过早 | 进行中 | 已完成只读归因与第一轮保守候选 `candidate-a` 的 `60/60` 长窗 compare。当前可信结论是：`medium 0.6->0.8` 的 `0.90 -> 0.88` 确实改到了 policy 中间层，但没有穿透到最终订单、目标仓位或 `offline_eval` 结果，因此第一轮候选不成立。后续若继续，必须重新做只读归因后再决定是否切到 `low 0.8->0.9` 或转第三抓手 | 本文 `12B` + `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_baseline_a_20260522.json` / `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_candidate_a_20260522.json` + `runtime_data/trading_plan_offline_eval_history/2026-05-14_ded3f5270d36_trading_plan_offline_eval.json` / `2026-05-14_d614a4c292bc_trading_plan_offline_eval.json` |
 | `target_cash_ratio / max_daily_turnover_buy` 是否压掉合理部署 | 未实施 | 应优先走现有 tuning / offline compare / diagnostics 复核 | `trading_policy_tuning_last` / batch |
 | `max_position_size` research compare 结果归因与是否值得重开 | 未实施 | 当前 `0.20` 窗口结果较优，但仍属 research-only | `max_position_size_offline_compare_last.json` |
 | 用 `offline_eval history` 固定月度等价收益读法 | 进行中 | 方案已定义口径，但还未沉淀成固定复核工作流 | 本文档第 6 节 |

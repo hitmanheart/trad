@@ -1667,6 +1667,364 @@ def _attach_apply_mode_diagnostics(
     return out
 
 
+def _is_canonical_default_team_plan(trader_type: str | None) -> bool:
+    label = str(trader_type or "").strip()
+    return trader_type is None or label == "default"
+
+
+def _extract_cost_price_by_symbol_from_account_config(
+    account_config: dict[str, Any] | None,
+) -> dict[str, float]:
+    out: dict[str, float] = {}
+    if not isinstance(account_config, dict):
+        return out
+    positions = account_config.get("positions")
+    if not isinstance(positions, dict):
+        return out
+    for symbol, row in positions.items():
+        if not symbol or not isinstance(row, dict) or "cost_price" not in row:
+            continue
+        try:
+            cost_price = float(row.get("cost_price") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            cost_price = 0.0
+        if cost_price > 0.0:
+            out[str(symbol)] = float(cost_price)
+    return out
+
+
+def _try_build_policy_closes_by_symbol(
+    *,
+    as_of_date: str,
+    shares_by_symbol: dict[str, float] | None,
+    try_load_local_ohlcv,
+    get_unified_data_manager,
+) -> dict[str, list[float]]:
+    closes_by_symbol: dict[str, list[float]] = {}
+    try:
+        data_manager = get_unified_data_manager()
+    except Exception:
+        data_manager = None
+    if data_manager is None:
+        return closes_by_symbol
+    try:
+        start_date = _date_minus_days(str(as_of_date), days=120)
+        for symbol in list((shares_by_symbol or {}).keys()):
+            if not symbol:
+                continue
+            df = try_load_local_ohlcv(
+                data_manager=data_manager,
+                symbol=str(symbol),
+                start_date=str(start_date),
+                end_date=str(as_of_date),
+            )
+            if df is None or getattr(df, "empty", True) or "close" not in df.columns:
+                continue
+            try:
+                series = [float(x) for x in df["close"].dropna().astype(float).tolist()]
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if series:
+                closes_by_symbol[str(symbol)] = series
+    except Exception:
+        return {}
+    return closes_by_symbol
+
+
+def _resolve_per_name_cap_from_risk_hard_limits(
+    risk_hard_limits: dict[str, Any] | None,
+) -> float | None:
+    if not isinstance(risk_hard_limits, dict):
+        return None
+    if not bool(_effective_limits()._risk_trade_permissions(risk_hard_limits).get("allow_new_buy")):
+        return None
+    try:
+        per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return per_name_cap if per_name_cap >= 0.0 else None
+
+
+def _resolve_market_regime_evidence_for_trading_policy(as_of_date: str) -> dict[str, Any] | None:
+    try:
+        return _position_sizing().resolve_market_regime_position_cap_for_trading_policy(str(as_of_date))
+    except Exception:
+        return None
+
+
+def _apply_trading_policy_to_canonical_default_team_signals(
+    *,
+    as_of_date: str,
+    cfg_effective: Any,
+    signals: dict[str, dict[str, Any]],
+    market_env_evidence: dict[str, Any] | None,
+    portfolio: dict[str, Any],
+    shares_by_symbol: dict[str, float] | None,
+    account_config: dict[str, Any] | None,
+    risk_hard_limits: dict[str, Any] | None,
+    plan_diagnostics: dict[str, Any] | None,
+    policy_override: dict[str, Any] | None,
+    policy_override_source: str | None,
+    try_load_local_ohlcv,
+    get_unified_data_manager,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    try:
+        from zservices.trading.trading_policy_service import apply_trading_policy
+
+        adjusted_signals, policy_diag = apply_trading_policy(
+            as_of_date=str(as_of_date),
+            cfg=cfg_effective,
+            signals=dict(signals or {}),
+            market_env_evidence=dict(market_env_evidence or {}),
+            market_regime_evidence=dict(_resolve_market_regime_evidence_for_trading_policy(str(as_of_date)) or {}),
+            portfolio=dict(portfolio or {}),
+            shares_by_symbol=dict(shares_by_symbol or {}),
+            cost_price_by_symbol=_extract_cost_price_by_symbol_from_account_config(account_config),
+            closes_by_symbol=_try_build_policy_closes_by_symbol(
+                as_of_date=str(as_of_date),
+                shares_by_symbol=dict(shares_by_symbol or {}),
+                try_load_local_ohlcv=try_load_local_ohlcv,
+                get_unified_data_manager=get_unified_data_manager,
+            ),
+            plan_context="team",
+            per_name_cap=_resolve_per_name_cap_from_risk_hard_limits(risk_hard_limits),
+            policy_config_override=policy_override,
+        )
+        return adjusted_signals, _attach_apply_mode_diagnostics(
+            plan_diagnostics=plan_diagnostics,
+            bucket="trading_policy",
+            diag=policy_diag,
+            degradation_prefix="trading_policy",
+            active_source_path=str(policy_override_source) if policy_override_source else None,
+        )
+    except Exception as exc:
+        out = _ensure_plan_diagnostics_dict(plan_diagnostics)
+        out["trading_policy"] = {
+            "status": "error",
+            "reason": f"policy_error:{exc}",
+        }
+        return dict(signals or {}), out
+
+
+def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
+    *,
+    as_of_date: str,
+    cfg: Any,
+    cfg_effective: Any,
+    signals: dict[str, dict[str, Any]],
+    plan_diagnostics: dict[str, Any] | None,
+    get_unified_data_manager,
+    compute_local_volatility_evidence,
+    apply_position_sizing_to_signals,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    out_signals = dict(signals or {})
+    out_diag = plan_diagnostics
+
+    try:
+        ps_mode_req = str(
+            _get_runtime_trading_plan_generation_config(
+                "position_sizing.mode_requested", "kelly_cap_only", cfg_effective
+            )
+            or ""
+        ).strip()
+        ps_apply_req = str(
+            _get_runtime_trading_plan_generation_config(
+                "position_sizing.apply_mode_requested", "enforce", cfg_effective
+            )
+            or ""
+        ).strip()
+    except Exception:
+        ps_mode_req = "off"
+        ps_apply_req = "shadow"
+
+    if str(ps_mode_req or "").strip().lower() != "off":
+        vol_evidence_for_ps: dict[str, Any] | None = None
+        try:
+            dm_ps = get_unified_data_manager()
+        except Exception:
+            dm_ps = None
+        if dm_ps is not None:
+            try:
+                vol_evidence_for_ps = compute_local_volatility_evidence(
+                    data_manager=dm_ps,
+                    symbols=list((out_signals or {}).keys()),
+                    as_of_date=str(as_of_date),
+                    lookback_days=int(cfg.candidate_ohlcv_lookback_days),
+                )
+                if isinstance(out_diag, dict) and "position_sizing_preview" not in out_diag:
+                    out_diag["position_sizing_preview"] = dict(vol_evidence_for_ps or {})
+            except Exception:
+                vol_evidence_for_ps = None
+
+        try:
+            out_signals, ps_diag = apply_position_sizing_to_signals(
+                as_of_date=str(as_of_date),
+                cfg=cfg_effective,
+                signals=dict(out_signals or {}),
+                vol_evidence=vol_evidence_for_ps,
+                mode_requested=str(ps_mode_req),
+                apply_mode_requested=str(ps_apply_req),
+            )
+        except Exception as exc:
+            ps_diag = {
+                "status": "error",
+                "reason": f"position_sizing_error:{exc}",
+                "mode_requested": str(ps_mode_req),
+                "apply_mode_requested": str(ps_apply_req),
+                "facts_only": True,
+            }
+
+        out_diag = _attach_apply_mode_diagnostics(
+            plan_diagnostics=out_diag,
+            bucket="position_sizing",
+            diag=ps_diag,
+            degradation_prefix="position_sizing",
+        )
+
+    try:
+        try:
+            ep_apply_req = str(
+                _get_runtime_trading_plan_generation_config(
+                    "exit_policy.apply_mode_requested", "enforce", cfg_effective
+                )
+                or ""
+            ).strip()
+            ep_horizon = int(
+                _get_runtime_trading_plan_generation_config("exit_policy.horizon_days", 5, cfg_effective) or 5
+            )
+            ep_require_ack = bool(
+                _get_runtime_trading_plan_generation_config("exit_policy.require_ack", True, cfg_effective)
+            )
+            ep_calib_path = _get_runtime_trading_plan_generation_config(
+                "exit_policy.calibration_path", None, cfg_effective
+            )
+            ep_calib_path = str(ep_calib_path).strip() if ep_calib_path is not None else ""
+        except Exception:
+            ep_apply_req = "shadow"
+            ep_horizon = 5
+            ep_require_ack = True
+            ep_calib_path = ""
+
+        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_exit_policy import (
+            apply_exit_policy_to_signals,
+        )
+
+        signals2, ep_diag = apply_exit_policy_to_signals(
+            as_of_date=str(as_of_date),
+            signals=dict(out_signals or {}),
+            apply_mode_requested=str(ep_apply_req),
+            horizon_days=int(ep_horizon),
+            calibration_path=(str(ep_calib_path) if str(ep_calib_path).strip() else None),
+            require_ack=bool(ep_require_ack),
+            ack_item_id=None,
+        )
+        out_diag = _attach_apply_mode_diagnostics(
+            plan_diagnostics=out_diag,
+            bucket="exit_policy",
+            diag=ep_diag,
+            degradation_prefix="exit_policy",
+        )
+        if str((ep_diag or {}).get("apply_mode_effective") or "") == "enforce":
+            out_signals = dict(signals2 or {})
+    except Exception as exc:
+        out_diag = _ensure_plan_diagnostics_dict(out_diag)
+        out_diag["exit_policy"] = {
+            "facts_only": True,
+            "apply_mode_requested": "enforce",
+            "apply_mode_effective": "shadow",
+            "status": "error",
+            "reason": f"exit_policy_error:{exc}",
+        }
+
+    return out_signals, out_diag
+
+
+def _build_canonical_order_builder_plan_inputs(
+    *,
+    trader_type: str | None,
+    plan_inputs_payload: dict[str, Any] | None,
+    as_of_date: str,
+    trader_types: list[str] | None,
+    signals: dict[str, dict[str, Any]],
+    account_config: dict[str, Any] | None,
+    cfg_effective: Any,
+    risk_hard_limits: dict[str, Any] | None,
+    load_json,
+) -> dict[str, Any] | None:
+    if not _is_canonical_default_team_plan(trader_type):
+        return plan_inputs_payload
+    return _plan_inputs()._build_default_order_builder_plan_inputs_with_live_team_budget(
+        plan_inputs_payload=plan_inputs_payload,
+        as_of_date=str(as_of_date),
+        trader_types=list(trader_types) if isinstance(trader_types, list) else None,
+        signals=dict(signals or {}),
+        account_config=account_config if isinstance(account_config, dict) else None,
+        cfg=cfg_effective,
+        risk_hard_limits=dict(risk_hard_limits or {}),
+        load_json=load_json,
+    )
+
+
+def _surface_rebalance_scheduler_diagnostics(
+    *,
+    plan_diagnostics: dict[str, Any] | None,
+    exec_diag: dict[str, Any] | None,
+) -> dict[str, Any]:
+    out = _ensure_plan_diagnostics_dict(plan_diagnostics)
+    try:
+        rs = (exec_diag or {}).get("rebalance_scheduler") if isinstance(exec_diag, dict) else None
+        if isinstance(rs, dict):
+            out["rebalance_scheduler"] = dict(rs)
+            req = str(rs.get("apply_mode_requested") or "")
+            eff = str(rs.get("apply_mode_effective") or "")
+            if req == "enforce" and eff != "enforce":
+                out.setdefault("degradation_events", [])
+                if isinstance(out.get("degradation_events"), list):
+                    out["degradation_events"].append(
+                        f"rebalance_scheduler:{rs.get('reason') or 'degraded'}"
+                    )
+    except Exception:
+        pass
+    return out
+
+
+def _attach_mainline_execution_diagnostics(
+    *,
+    plan_diagnostics: dict[str, Any] | None,
+    seat_state_snapshot: dict[str, Any] | None,
+    enable_rebalance: bool,
+) -> dict[str, Any]:
+    out = _ensure_plan_diagnostics_dict(plan_diagnostics)
+    seats = seat_state_snapshot.get("seats") if isinstance(seat_state_snapshot, dict) else {}
+    seat_count = len(seats) if isinstance(seats, dict) else 0
+    behavior_layers = [
+        "team_gate",
+        "trading_policy",
+        "position_sizing",
+        "exit_policy",
+        "order_builder_seat_budget_constraint",
+    ]
+    if enable_rebalance:
+        behavior_layers.append("rebalance_scheduler")
+    out["mainline_behavior_pipeline"] = {
+        "status": "active",
+        "formal_plan_context": "default_team_canonical",
+        "order_affecting_layers": behavior_layers,
+        "seat_state_snapshot_consumed": bool(isinstance(seat_state_snapshot, dict)),
+        "rebalance_scheduler_enabled": bool(enable_rebalance),
+    }
+    out["execution_constraint_layer"] = {
+        "status": "active" if seat_count > 0 else "missing",
+        "consumer": "order_builder",
+        "constraint_input": "seat_state_snapshot" if seat_count > 0 else "missing",
+        "seat_count": int(seat_count),
+        "team_seat_budget_semantics": (
+            "facts_only_snapshot_until_order_builder_consumes_seat_state_snapshot_then_execution_constraint_input"
+        ),
+    }
+    return out
+
+
 def _build_trading_plan_result(
     *,
     cfg_effective: Any,
@@ -2005,249 +2363,56 @@ def generate_trading_plan_for_date(
                     trading_plan = result["trading_plan"]
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
-                    order_builder_plan_inputs = _plan_inputs()._build_default_order_builder_plan_inputs_with_live_team_budget(
+                    signals, plan_diagnostics = _apply_trading_policy_to_canonical_default_team_signals(
+                        as_of_date=str(as_of_date),
+                        cfg_effective=cfg_effective,
+                        signals=dict(signals or {}),
+                        market_env_evidence=dict(market_env_evidence or {}),
+                        portfolio=dict(portfolio),
+                        shares_by_symbol=dict(shares_by_symbol),
+                        account_config=account_config if isinstance(account_config, dict) else None,
+                        risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
+                        plan_diagnostics=plan_diagnostics,
+                        policy_override=policy_override_cfg,
+                        policy_override_source=policy_override_src,
+                        try_load_local_ohlcv=_try_load_local_ohlcv,
+                        get_unified_data_manager=_get_unified_data_manager,
+                    )
+                    signals, plan_diagnostics = _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
+                        as_of_date=str(as_of_date),
+                        cfg=cfg,
+                        cfg_effective=cfg_effective,
+                        signals=dict(signals or {}),
+                        plan_diagnostics=plan_diagnostics,
+                        get_unified_data_manager=_get_unified_data_manager,
+                        compute_local_volatility_evidence=_compute_local_volatility_evidence,
+                        apply_position_sizing_to_signals=_apply_position_sizing_to_signals,
+                    )
+
+                    order_builder_plan_inputs = _build_canonical_order_builder_plan_inputs(
+                        trader_type=tr_type,
                         plan_inputs_payload=canonical_plan_inputs,
                         as_of_date=str(as_of_date),
                         trader_types=list(trader_types) if isinstance(trader_types, list) else None,
                         signals=dict(signals or {}),
                         account_config=account_config if isinstance(account_config, dict) else None,
-                        cfg=cfg_effective,
-                        risk_hard_limits=dict(risk_hard_limits or {}),
+                        cfg_effective=cfg_effective,
+                        risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                         load_json=_try_load_json,
                     )
-                    # TradingPolicy (赚钱语义基线): apply to default/team plan only.
-                    # - Deterministic, local-only, and fully observable in diagnostics.
-                    # - Avoid mechanical liquidation: holdings can be carried forward unless budgets require selling.
-                    try:
-                        from zservices.trading.trading_policy_service import apply_trading_policy
-
-                        policy_override = policy_override_cfg
-                        policy_override_source = policy_override_src
-
-                        cost_price_by_symbol: dict[str, float] = {}
-                        if isinstance(account_config, dict):
-                            pos = account_config.get("positions")
-                            if isinstance(pos, dict):
-                                for _sym, row in pos.items():
-                                    if not _sym or not isinstance(row, dict):
-                                        continue
-                                    if "cost_price" in row:
-                                        try:
-                                            cp = float(row.get("cost_price") or 0.0)
-                                        except (TypeError, ValueError, OverflowError):
-                                            cp = 0.0
-                                        if cp > 0.0:
-                                            cost_price_by_symbol[str(_sym)] = float(cp)
-
-                        # Stop-loss trend evidence input: best-effort recent close series for current holdings.
-                        closes_by_symbol: dict[str, list[float]] = {}
-                        try:
-                            dm2 = _get_unified_data_manager()
-                        except Exception:
-                            dm2 = None
-                        if dm2 is not None:
-                            try:
-                                # Keep this bounded: only load history for current holdings.
-                                lookback_days = 120
-                                start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
-                                for _sym in list((shares_by_symbol or {}).keys()):
-                                    if not _sym:
-                                        continue
-                                    df = _try_load_local_ohlcv(
-                                        data_manager=dm2,
-                                        symbol=str(_sym),
-                                        start_date=str(start_date),
-                                        end_date=str(as_of_date),
-                                    )
-                                    if df is None or getattr(df, "empty", True) or "close" not in df.columns:
-                                        continue
-                                    try:
-                                        series = [float(x) for x in df["close"].dropna().astype(float).tolist()]
-                                    except (TypeError, ValueError, OverflowError):
-                                        continue
-                                    if series:
-                                        closes_by_symbol[str(_sym)] = series
-                            except Exception:
-                                closes_by_symbol = {}
-
-                        per_name_cap: float | None = None
-                        if isinstance(risk_hard_limits, dict) and bool(
-                            _effective_limits()._risk_trade_permissions(risk_hard_limits).get("allow_new_buy")
-                        ):
-                            try:
-                                per_name_cap = float(
-                                    risk_hard_limits.get("effective_position_limit")
-                                )
-                            except (TypeError, ValueError, OverflowError):
-                                per_name_cap = None
-                            if per_name_cap is not None and per_name_cap < 0.0:
-                                per_name_cap = None
-
-                        market_regime_evidence_for_policy: dict[str, Any] | None = None
-                        try:
-                            market_regime_evidence_for_policy = _position_sizing().resolve_market_regime_position_cap_for_trading_policy(
-                                str(as_of_date)
-                            )
-                        except Exception:
-                            market_regime_evidence_for_policy = None
-
-                        signals, policy_diag = apply_trading_policy(
-                            as_of_date=str(as_of_date),
-                            cfg=cfg_effective,
-                            signals=dict(signals or {}),
-                            market_env_evidence=dict(market_env_evidence or {}),
-                            market_regime_evidence=dict(market_regime_evidence_for_policy or {}),
-                            portfolio=dict(portfolio),
-                            shares_by_symbol=dict(shares_by_symbol),
-                            cost_price_by_symbol=dict(cost_price_by_symbol),
-                            closes_by_symbol=dict(closes_by_symbol),
-                            plan_context="team",
-                            per_name_cap=per_name_cap,
-                            policy_config_override=policy_override,
-                        )
-                        plan_diagnostics = _attach_apply_mode_diagnostics(
-                            plan_diagnostics=plan_diagnostics,
-                            bucket="trading_policy",
-                            diag=policy_diag,
-                            degradation_prefix="trading_policy",
-                            active_source_path=str(policy_override_source) if policy_override_source else None,
-                        )
-                    except Exception as exc:
-                        plan_diagnostics = _ensure_plan_diagnostics_dict(plan_diagnostics)
-                        plan_diagnostics["trading_policy"] = {
-                            "status": "error",
-                            "reason": f"policy_error:{exc}",
-                        }
-
-                    # Phase 0/1: 默认(team)计划的“仓位上限 + 卖出/减仓证据”
-                    # 目标（贴近赚钱）：把“仓位是否被 cap / 是否建议减仓”变成可回放证据，并且能通过开关回滚。
-                    #
-                    # 注意：这些模块只作用于 default/team 计划（tr_type is None），不影响 per-trader 计划（避免重复换手）。
-
-                    # Phase 0: PositionSizer（仓位上限层）
-                    try:
-                        ps_mode_req = str(
-                            _get_runtime_trading_plan_generation_config(
-                                "position_sizing.mode_requested", "kelly_cap_only", cfg_effective
-                            )
-                            or ""
-                        ).strip()
-                        ps_apply_req = str(
-                            _get_runtime_trading_plan_generation_config(
-                                "position_sizing.apply_mode_requested", "enforce", cfg_effective
-                            )
-                            or ""
-                        ).strip()
-                    except Exception:
-                        ps_mode_req = "off"
-                        ps_apply_req = "shadow"
-
-                    if str(ps_mode_req or "").strip().lower() != "off":
-                        vol_evidence_for_ps: dict[str, Any] | None = None
-                        try:
-                            dm_ps = _get_unified_data_manager()
-                        except Exception:
-                            dm_ps = None
-                        if dm_ps is not None:
-                            try:
-                                vol_evidence_for_ps = _compute_local_volatility_evidence(
-                                    data_manager=dm_ps,
-                                    symbols=list((signals or {}).keys()),
-                                    as_of_date=str(as_of_date),
-                                    lookback_days=int(cfg.candidate_ohlcv_lookback_days),
-                                )
-                                if isinstance(plan_diagnostics, dict) and "position_sizing_preview" not in plan_diagnostics:
-                                    plan_diagnostics["position_sizing_preview"] = dict(vol_evidence_for_ps or {})
-                            except Exception:
-                                vol_evidence_for_ps = None
-
-                        try:
-                            signals, ps_diag = _apply_position_sizing_to_signals(
-                                as_of_date=str(as_of_date),
-                                cfg=cfg_effective,
-                                signals=dict(signals or {}),
-                                vol_evidence=vol_evidence_for_ps,
-                                mode_requested=str(ps_mode_req),
-                                apply_mode_requested=str(ps_apply_req),
-                            )
-                        except Exception as exc:
-                            ps_diag = {
-                                "status": "error",
-                                "reason": f"position_sizing_error:{exc}",
-                                "mode_requested": str(ps_mode_req),
-                                "apply_mode_requested": str(ps_apply_req),
-                                "facts_only": True,
-                            }
-
-                        plan_diagnostics = _attach_apply_mode_diagnostics(
-                            plan_diagnostics=plan_diagnostics,
-                            bucket="position_sizing",
-                            diag=ps_diag,
-                            degradation_prefix="position_sizing",
-                        )
-
-                    # Phase 1: ExitPolicy（卖出/减仓证据；cap-down only）
-                    try:
-                        try:
-                            ep_apply_req = str(
-                                _get_runtime_trading_plan_generation_config(
-                                    "exit_policy.apply_mode_requested", "enforce", cfg_effective
-                                )
-                                or ""
-                            ).strip()
-                            ep_horizon = int(
-                                _get_runtime_trading_plan_generation_config(
-                                    "exit_policy.horizon_days", 5, cfg_effective
-                                )
-                                or 5
-                            )
-                            ep_require_ack = bool(
-                                _get_runtime_trading_plan_generation_config(
-                                    "exit_policy.require_ack", True, cfg_effective
-                                )
-                            )
-                            ep_calib_path = _get_runtime_trading_plan_generation_config(
-                                "exit_policy.calibration_path", None, cfg_effective
-                            )
-                            ep_calib_path = str(ep_calib_path).strip() if ep_calib_path is not None else ""
-                        except Exception:
-                            ep_apply_req = "shadow"
-                            ep_horizon = 5
-                            ep_require_ack = True
-                            ep_calib_path = ""
-
-                        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_exit_policy import (
-                            apply_exit_policy_to_signals,
-                        )
-
-                        signals2, ep_diag = apply_exit_policy_to_signals(
-                            as_of_date=str(as_of_date),
-                            signals=dict(signals or {}),
-                            apply_mode_requested=str(ep_apply_req),
-                            horizon_days=int(ep_horizon),
-                            calibration_path=(str(ep_calib_path) if str(ep_calib_path).strip() else None),
-                            require_ack=bool(ep_require_ack),
-                            ack_item_id=None,
-                        )
-                        plan_diagnostics = _attach_apply_mode_diagnostics(
-                            plan_diagnostics=plan_diagnostics,
-                            bucket="exit_policy",
-                            diag=ep_diag,
-                            degradation_prefix="exit_policy",
-                        )
-                        if str((ep_diag or {}).get("apply_mode_effective") or "") == "enforce":
-                            signals = dict(signals2 or {})
-                    except Exception as exc:
-                        if plan_diagnostics is None:
-                            plan_diagnostics = {}
-                        if isinstance(plan_diagnostics, dict):
-                            plan_diagnostics["exit_policy"] = {
-                                "facts_only": True,
-                                "apply_mode_requested": "enforce",
-                                "apply_mode_effective": "shadow",
-                                "status": "error",
-                                "reason": f"exit_policy_error:{exc}",
-                            }
+                    seat_state_snapshot = _plan_inputs()._build_order_builder_seat_state_snapshot(
+                        plan_inputs_payload=order_builder_plan_inputs,
+                        as_of_date=str(as_of_date),
+                        trader_type=str(tr_type) if tr_type else "default",
+                        account_config=account_config if isinstance(account_config, dict) else None,
+                        diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+                        load_json=_try_load_json,
+                    )
+                    plan_diagnostics = _attach_mainline_execution_diagnostics(
+                        plan_diagnostics=plan_diagnostics,
+                        seat_state_snapshot=seat_state_snapshot,
+                        enable_rebalance=True,
+                    )
 
                     orders, exec_diag = _build_executable_orders_from_signals(
                         as_of_date=str(as_of_date),
@@ -2255,33 +2420,14 @@ def generate_trading_plan_for_date(
                         portfolio=portfolio,
                         shares_by_symbol=dict(shares_by_symbol),
                         signals=dict(signals or {}),
-                        seat_state_snapshot=_plan_inputs()._build_order_builder_seat_state_snapshot(
-                            plan_inputs_payload=order_builder_plan_inputs,
-                            as_of_date=str(as_of_date),
-                            trader_type=str(tr_type) if tr_type else "default",
-                            account_config=account_config if isinstance(account_config, dict) else None,
-                            diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
-                            load_json=_try_load_json,
-                        ),
+                        seat_state_snapshot=seat_state_snapshot,
                         risk_hard_limits=risk_hard_limits,
                         enable_rebalance=True,
                     )
-                    # Surface a stable summary bucket at the plan diagnostics level for UI/governance.
-                    if isinstance(plan_diagnostics, dict):
-                        try:
-                            rs = (exec_diag or {}).get("rebalance_scheduler") if isinstance(exec_diag, dict) else None
-                            if isinstance(rs, dict):
-                                plan_diagnostics["rebalance_scheduler"] = dict(rs)
-                                req = str(rs.get("apply_mode_requested") or "")
-                                eff = str(rs.get("apply_mode_effective") or "")
-                                if req == "enforce" and eff != "enforce":
-                                    plan_diagnostics.setdefault("degradation_events", [])
-                                    if isinstance(plan_diagnostics.get("degradation_events"), list):
-                                        plan_diagnostics["degradation_events"].append(
-                                            f"rebalance_scheduler:{rs.get('reason') or 'degraded'}"
-                                        )
-                        except Exception:
-                            pass
+                    plan_diagnostics = _surface_rebalance_scheduler_diagnostics(
+                        plan_diagnostics=plan_diagnostics,
+                        exec_diag=exec_diag if isinstance(exec_diag, dict) else None,
+                    )
                     if not orders:
                         risk_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
                         if risk_status == "risk_blocked":
@@ -2389,209 +2535,58 @@ def generate_trading_plan_for_date(
                     trading_plan = result["trading_plan"]
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
-                    # TradingPolicy apply for the canonical default plan even when we are in the
-                    # per-trader snapshot branch (e.g., default derived from snapshot paths).
-                    # This ensures paper auto-evolution (runtime_data/paper_active) has an effect.
-                    if str(tr_type) == "default":
-                        try:
-                            from zservices.trading.trading_policy_service import (
-                                apply_trading_policy,
-                            )
+                    if _is_canonical_default_team_plan(tr_type):
+                        signals, plan_diagnostics = _apply_trading_policy_to_canonical_default_team_signals(
+                            as_of_date=str(as_of_date),
+                            cfg_effective=cfg_effective,
+                            signals=dict(signals or {}),
+                            market_env_evidence=dict(market_env_evidence or {}),
+                            portfolio=dict(portfolio),
+                            shares_by_symbol=dict(shares_by_symbol),
+                            account_config=account_config if isinstance(account_config, dict) else None,
+                            risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
+                            plan_diagnostics=plan_diagnostics,
+                            policy_override=policy_override_cfg,
+                            policy_override_source=policy_override_src,
+                            try_load_local_ohlcv=_try_load_local_ohlcv,
+                            get_unified_data_manager=_get_unified_data_manager,
+                        )
+                        signals, plan_diagnostics = _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
+                            as_of_date=str(as_of_date),
+                            cfg=cfg,
+                            cfg_effective=cfg_effective,
+                            signals=dict(signals or {}),
+                            plan_diagnostics=plan_diagnostics,
+                            get_unified_data_manager=_get_unified_data_manager,
+                            compute_local_volatility_evidence=_compute_local_volatility_evidence,
+                            apply_position_sizing_to_signals=_apply_position_sizing_to_signals,
+                        )
 
-                            policy_override = policy_override_cfg
-                            policy_override_source = policy_override_src
-
-                            cost_price_by_symbol: dict[str, float] = {}
-                            if isinstance(account_config, dict):
-                                pos = account_config.get("positions")
-                                if isinstance(pos, dict):
-                                    for _sym, row in pos.items():
-                                        if not _sym or not isinstance(row, dict):
-                                            continue
-                                        if "cost_price" in row:
-                                            try:
-                                                cp = float(row.get("cost_price") or 0.0)
-                                            except (TypeError, ValueError, OverflowError):
-                                                cp = 0.0
-                                            if cp > 0.0:
-                                                cost_price_by_symbol[str(_sym)] = float(cp)
-
-                            per_name_cap: float | None = None
-                            if isinstance(risk_hard_limits, dict) and bool(
-                                _effective_limits()._risk_trade_permissions(risk_hard_limits).get("allow_new_buy")
-                            ):
-                                try:
-                                    per_name_cap = float(
-                                        risk_hard_limits.get("effective_position_limit")
-                                    )
-                                except (TypeError, ValueError, OverflowError):
-                                    per_name_cap = None
-                                if per_name_cap is not None and per_name_cap < 0.0:
-                                    per_name_cap = None
-
-                            market_regime_evidence_for_policy: dict[str, Any] | None = None
-                            try:
-                                market_regime_evidence_for_policy = _position_sizing().resolve_market_regime_position_cap_for_trading_policy(
-                                    str(as_of_date)
-                                )
-                            except Exception:
-                                market_regime_evidence_for_policy = None
-
-                            signals, policy_diag = apply_trading_policy(
-                                as_of_date=str(as_of_date),
-                                cfg=cfg_effective,
-                                signals=dict(signals or {}),
-                                market_env_evidence=dict(market_env_evidence or {}),
-                                market_regime_evidence=dict(market_regime_evidence_for_policy or {}),
-                                portfolio=dict(portfolio),
-                                shares_by_symbol=dict(shares_by_symbol),
-                                cost_price_by_symbol=dict(cost_price_by_symbol),
-                                per_name_cap=per_name_cap,
-                                policy_config_override=policy_override,
-                            )
-                            plan_diagnostics = _attach_apply_mode_diagnostics(
-                                plan_diagnostics=plan_diagnostics,
-                                bucket="trading_policy",
-                                diag=policy_diag,
-                                degradation_prefix="trading_policy",
-                                active_source_path=str(policy_override_source) if policy_override_source else None,
-                            )
-                        except Exception as exc:
-                            plan_diagnostics = _ensure_plan_diagnostics_dict(plan_diagnostics)
-                            plan_diagnostics["trading_policy"] = {
-                                "status": "error",
-                                "reason": f"policy_error:{exc}",
-                            }
-
-                    # Phase 0/1: default/team 计划的“仓位上限 + 卖出/减仓证据”
-                    # 说明（防脑裂）：
-                    # - 这里虽然处于 per-trader snapshot 分支，但 tr_type==default 仍是 canonical team/default 计划产物；
-                    # - 因此 PositionSizer/ExitPolicy/RebalanceScheduler 需要与 tp_v2_team_pipeline 保持一致，否则“默认计划”会出现能力缺失。
-                    if str(tr_type) == "default":
-                        # Phase 0: PositionSizer（仓位上限层）
-                        try:
-                            ps_mode_req = str(
-                                _get_runtime_trading_plan_generation_config(
-                                    "position_sizing.mode_requested", "kelly_cap_only", cfg_effective
-                                )
-                                or ""
-                            ).strip()
-                            ps_apply_req = str(
-                                _get_runtime_trading_plan_generation_config(
-                                    "position_sizing.apply_mode_requested", "enforce", cfg_effective
-                                )
-                                or ""
-                            ).strip()
-                        except Exception:
-                            ps_mode_req = "off"
-                            ps_apply_req = "shadow"
-
-                        if str(ps_mode_req or "").strip().lower() != "off":
-                            vol_evidence_for_ps: dict[str, Any] | None = None
-                            try:
-                                dm_ps = _get_unified_data_manager()
-                            except Exception:
-                                dm_ps = None
-                            if dm_ps is not None:
-                                try:
-                                    vol_evidence_for_ps = _compute_local_volatility_evidence(
-                                        data_manager=dm_ps,
-                                        symbols=list((signals or {}).keys()),
-                                        as_of_date=str(as_of_date),
-                                        lookback_days=int(cfg.candidate_ohlcv_lookback_days),
-                                    )
-                                    if isinstance(plan_diagnostics, dict) and "position_sizing_preview" not in plan_diagnostics:
-                                        plan_diagnostics["position_sizing_preview"] = dict(vol_evidence_for_ps or {})
-                                except Exception:
-                                    vol_evidence_for_ps = None
-
-                            try:
-                                signals, ps_diag = _apply_position_sizing_to_signals(
-                                    as_of_date=str(as_of_date),
-                                    cfg=cfg_effective,
-                                    signals=dict(signals or {}),
-                                    vol_evidence=vol_evidence_for_ps,
-                                    mode_requested=str(ps_mode_req),
-                                    apply_mode_requested=str(ps_apply_req),
-                                )
-                            except Exception as exc:
-                                ps_diag = {
-                                    "status": "error",
-                                    "reason": f"position_sizing_error:{exc}",
-                                    "mode_requested": str(ps_mode_req),
-                                    "apply_mode_requested": str(ps_apply_req),
-                                    "facts_only": True,
-                                }
-
-                            plan_diagnostics = _attach_apply_mode_diagnostics(
-                                plan_diagnostics=plan_diagnostics,
-                                bucket="position_sizing",
-                                diag=ps_diag,
-                                degradation_prefix="position_sizing",
-                            )
-
-                        # Phase 1: ExitPolicy（卖出/减仓证据；cap-down only）
-                        try:
-                            try:
-                                ep_apply_req = str(
-                                    _get_runtime_trading_plan_generation_config(
-                                        "exit_policy.apply_mode_requested", "enforce", cfg_effective
-                                    )
-                                    or ""
-                                ).strip()
-                                ep_horizon = int(
-                                    _get_runtime_trading_plan_generation_config(
-                                        "exit_policy.horizon_days", 5, cfg_effective
-                                    )
-                                    or 5
-                                )
-                                ep_require_ack = bool(
-                                    _get_runtime_trading_plan_generation_config(
-                                        "exit_policy.require_ack", True, cfg_effective
-                                    )
-                                )
-                                ep_calib_path = _get_runtime_trading_plan_generation_config(
-                                    "exit_policy.calibration_path", None, cfg_effective
-                                )
-                                ep_calib_path = str(ep_calib_path).strip() if ep_calib_path is not None else ""
-                            except Exception:
-                                ep_apply_req = "shadow"
-                                ep_horizon = 5
-                                ep_require_ack = True
-                                ep_calib_path = ""
-
-                            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_exit_policy import (
-                                apply_exit_policy_to_signals,
-                            )
-
-                            signals2, ep_diag = apply_exit_policy_to_signals(
-                                as_of_date=str(as_of_date),
-                                signals=dict(signals or {}),
-                                apply_mode_requested=str(ep_apply_req),
-                                horizon_days=int(ep_horizon),
-                                calibration_path=(str(ep_calib_path) if str(ep_calib_path).strip() else None),
-                                require_ack=bool(ep_require_ack),
-                                ack_item_id=None,
-                            )
-                            plan_diagnostics = _attach_apply_mode_diagnostics(
-                                plan_diagnostics=plan_diagnostics,
-                                bucket="exit_policy",
-                                diag=ep_diag,
-                                degradation_prefix="exit_policy",
-                            )
-                            if str((ep_diag or {}).get("apply_mode_effective") or "") == "enforce":
-                                signals = dict(signals2 or {})
-                        except Exception as exc:
-                            if plan_diagnostics is None:
-                                plan_diagnostics = {}
-                            if isinstance(plan_diagnostics, dict):
-                                plan_diagnostics["exit_policy"] = {
-                                    "facts_only": True,
-                                    "apply_mode_requested": "enforce",
-                                    "apply_mode_effective": "shadow",
-                                    "status": "error",
-                                    "reason": f"exit_policy_error:{exc}",
-                                }
+                    order_builder_plan_inputs = _build_canonical_order_builder_plan_inputs(
+                        trader_type=tr_type,
+                        plan_inputs_payload=canonical_plan_inputs,
+                        as_of_date=str(as_of_date),
+                        trader_types=list(trader_types) if isinstance(trader_types, list) else None,
+                        signals=dict(signals or {}),
+                        account_config=account_config if isinstance(account_config, dict) else None,
+                        cfg_effective=cfg_effective,
+                        risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
+                        load_json=_try_load_json,
+                    )
+                    seat_state_snapshot = _plan_inputs()._build_order_builder_seat_state_snapshot(
+                        plan_inputs_payload=order_builder_plan_inputs,
+                        as_of_date=str(as_of_date),
+                        trader_type=str(tr_type) if tr_type else "default",
+                        account_config=account_config if isinstance(account_config, dict) else None,
+                        diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+                        load_json=_try_load_json,
+                    )
+                    if _is_canonical_default_team_plan(tr_type):
+                        plan_diagnostics = _attach_mainline_execution_diagnostics(
+                            plan_diagnostics=plan_diagnostics,
+                            seat_state_snapshot=seat_state_snapshot,
+                            enable_rebalance=(str(tr_type) == "default"),
+                        )
 
                     orders, exec_diag = _build_executable_orders_from_signals(
                         as_of_date=str(as_of_date),
@@ -2599,34 +2594,15 @@ def generate_trading_plan_for_date(
                         portfolio=portfolio,
                         shares_by_symbol=dict(shares_by_symbol),
                         signals=dict(signals or {}),
-                        seat_state_snapshot=_plan_inputs()._build_order_builder_seat_state_snapshot(
-                            plan_inputs_payload=canonical_plan_inputs,
-                            as_of_date=str(as_of_date),
-                            trader_type=str(tr_type) if tr_type else "default",
-                            account_config=account_config if isinstance(account_config, dict) else None,
-                            diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
-                            load_json=_try_load_json,
-                        ),
+                        seat_state_snapshot=seat_state_snapshot,
                         risk_hard_limits=risk_hard_limits,
                         enable_rebalance=(str(tr_type) == "default"),
                     )
-                    # Phase 0: RebalanceScheduler diagnostics lives inside executable_orders (impl detail).
-                    # Surface a stable summary bucket at the plan diagnostics level for UI/governance.
-                    if isinstance(plan_diagnostics, dict):
-                        try:
-                            rs = (exec_diag or {}).get("rebalance_scheduler") if isinstance(exec_diag, dict) else None
-                            if isinstance(rs, dict):
-                                plan_diagnostics["rebalance_scheduler"] = dict(rs)
-                                req = str(rs.get("apply_mode_requested") or "")
-                                eff = str(rs.get("apply_mode_effective") or "")
-                                if req == "enforce" and eff != "enforce":
-                                    plan_diagnostics.setdefault("degradation_events", [])
-                                    if isinstance(plan_diagnostics.get("degradation_events"), list):
-                                        plan_diagnostics["degradation_events"].append(
-                                            f"rebalance_scheduler:{rs.get('reason') or 'degraded'}"
-                                        )
-                        except Exception:
-                            pass
+                    if _is_canonical_default_team_plan(tr_type):
+                        plan_diagnostics = _surface_rebalance_scheduler_diagnostics(
+                            plan_diagnostics=plan_diagnostics,
+                            exec_diag=exec_diag if isinstance(exec_diag, dict) else None,
+                        )
                     if not orders:
                         risk_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
                         if risk_status == "risk_blocked":

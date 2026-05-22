@@ -27,6 +27,7 @@ TRADING_POLICY_READONLY_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+POLICY_ENTRY_SCORE_CEILING = 1.0
 
 
 def _safe_float(value: Any, default: float) -> float:
@@ -1203,7 +1204,8 @@ def apply_trading_policy(
         q20 = held_scores_sorted[max(0, int(0.2 * (len(held_scores_sorted) - 1)))]
     else:
         q20 = 0.0
-    entry_threshold = float(max(0.0, float(q20) + float(params.entry_delta_score)))
+    entry_threshold_raw = float(max(0.0, float(q20) + float(params.entry_delta_score)))
+    entry_threshold = float(min(float(POLICY_ENTRY_SCORE_CEILING), float(entry_threshold_raw)))
 
     # Pre-policy snapshot for tuning/debugging (small, replayable).
     pre_policy_signals: list[dict[str, Any]] = []
@@ -1246,6 +1248,11 @@ def apply_trading_policy(
 
         desired[s] = float(raw_tp)
 
+    out_diag["thresholds"]["entry_threshold_raw_before_ceiling"] = float(entry_threshold_raw)
+    out_diag["thresholds"]["entry_threshold_ceiling"] = float(POLICY_ENTRY_SCORE_CEILING)
+    out_diag["thresholds"]["entry_threshold_ceiling_applied"] = bool(
+        float(entry_threshold_raw) > float(POLICY_ENTRY_SCORE_CEILING) + 1e-12
+    )
     out_diag["thresholds"]["entry_threshold_effective"] = float(entry_threshold)
     out_diag["effects"] = {
         "entry_rejected": int(entry_rejected),
