@@ -14,6 +14,8 @@ import argparse
 from pathlib import Path
 from typing import Any
 
+from pymongo.errors import PyMongoError
+
 from zservices.preflight.context_hub_manifest_service import (
     DEFAULT_INPUT_ROOT,
     DEFAULT_OUTPUT_ROOT,
@@ -112,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
                 limit=args.limit,
             )
             source = "mongo" if rows else "file"
-        except Exception as exc:
+        except (PyMongoError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
             mongo_error = str(exc)
             source = "file"
         finally:

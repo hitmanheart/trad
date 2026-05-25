@@ -97,7 +97,7 @@ def _scan_thin_facade_hint(src: str, *, rel_path: str) -> bool:
                     targets = [node.target]
                 if any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
                     continue
-            except Exception:
+            except AttributeError:
                 pass
         non_import_stmt += 1
 
@@ -111,7 +111,7 @@ def _load_source_text(repo_root: Path, rel_path: str) -> str | None:
         return None
     try:
         return p.read_text(encoding="utf-8")
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return None
 
 

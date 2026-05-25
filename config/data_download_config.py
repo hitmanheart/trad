@@ -16,6 +16,14 @@ DEFAULT_INDEX_SYMBOLS = [
     "000852.SH",
 ]
 
+# 指数30分钟线：固定4个关键指数，纳入既有每日自动更新，不新增下载主链。
+INDEX_MINUTE_30M_SYMBOLS = [
+    "000300.SH",
+    "000905.SH",
+    "000852.SH",
+    "399006.SZ",
+]
+
 # ==================== 数据类型分类 ====================
 
 # 每日更新数据类型
@@ -26,6 +34,7 @@ DAILY_UPDATE_DATA_TYPES = [
     DataType.FUND_DATA,  # 基金流向（moneyflow 已验证可用 2026-02-09）
     DataType.ENHANCED_MONEY_FLOW,  # 资金流向（moneyflow 已验证可用 2026-02-09）
     DataType.INDEX_DAILY,  # 指数日线
+    DataType.INDEX_MINUTE_30M,  # 指数30分钟线（固定4指数，facts-only/shadow，不改变交易行为）
     DataType.THS_DAILY,  # 同花顺板块日行情（ths_daily）
     DataType.MONEYFLOW_IND_THS,  # 同花顺行业板块资金流（日快照）
     DataType.MONEYFLOW_CNT_THS,  # 同花顺概念板块资金流（日快照）
@@ -107,6 +116,17 @@ BATCH_API_CONFIG = {
         "params": {"ts_code": "{ts_code}", "trade_date": "{date}"},
         "batch": False,
         "desc": "指数日线（按指数代码下载；如需按日快照需对多个 ts_code 聚合）",
+    },
+    DataType.INDEX_MINUTE_30M: {
+        "api": "idx_mins",
+        "params": {
+            "ts_code": "{ts_code}",
+            "freq": "30min",
+            "start_date": "{start_date}",
+            "end_date": "{end_date}",
+        },
+        "batch": False,
+        "desc": "指数30分钟历史分钟线（固定4指数，第一阶段专项触发，facts-only/shadow）",
     },
     DataType.FUND_DATA: {
         "api": "moneyflow",
@@ -208,6 +228,7 @@ STORAGE_MODE_CONFIG = {
     DataType.STOCK_FUNDAMENTAL: "symbol_based",
     DataType.STOCK_TECHNICAL: "symbol_based",
     DataType.INDEX_DAILY: "symbol_based",
+    DataType.INDEX_MINUTE_30M: "symbol_based",
     DataType.FUND_DATA: "date_based",
     DataType.DRAGON_TIGER_LIST: "date_based",
     DataType.INSTITUTIONAL_FLOW: "date_based",

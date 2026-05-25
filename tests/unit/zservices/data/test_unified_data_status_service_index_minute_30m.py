@@ -1,0 +1,102 @@
+"""
+文件路径：tests/unit/zservices/data/test_unified_data_status_service_index_minute_30m.py
+文件名：test_unified_data_status_service_index_minute_30m.py
+文件职责：验证 INDEX_MINUTE_30M 只读 metadata 状态可见性。
+"""
+
+from config.data_download_config import (
+    DAILY_UPDATE_DATA_TYPES,
+    D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
+    D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
+)
+from share.types import DataType
+from zservices.data.core.metadata_manager import MetadataManager
+from zservices.data.data_download_web_service import DataDownloadWebService
+from zservices.data.unified_data_status_service import UnifiedDataStatusService
+
+
+def test_index_minute_30m_metadata_status_summary_reports_missing_metadata(tmp_path) -> None:
+    service = UnifiedDataStatusService()
+    service.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+
+    rows = service.get_metadata_status_summary([DataType.INDEX_MINUTE_30M])
+
+    assert rows == [
+        {
+            "data_type": "index_minute_30m",
+            "storage_mode": "symbol_based",
+            "available": False,
+            "missing_reason": "metadata_missing",
+            "file_count": 0,
+            "latest_date": None,
+        }
+    ]
+
+
+def test_index_minute_30m_metadata_status_summary_reports_minute_fields(tmp_path) -> None:
+    metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    metadata_manager.update_metadata(
+        DataType.INDEX_MINUTE_30M,
+        "000300.SH",
+        file_path="index/minute_30m/000300.SH_minute_30m.csv",
+        start_date="20260520",
+        end_date="20260522",
+        record_count=18,
+        downloaded=True,
+        latest_trade_time="2026-05-22 15:00:00",
+        bars_per_day_min=9,
+        bars_per_day_median=9.0,
+        time_grid_version="cn_a_share_index_30m_v1",
+    )
+    metadata_manager.update_metadata(
+        DataType.INDEX_MINUTE_30M,
+        "399006.SZ",
+        file_path="index/minute_30m/399006.SZ_minute_30m.csv",
+        start_date="20260520",
+        end_date="20260521",
+        record_count=18,
+        downloaded=True,
+        latest_trade_time="2026-05-21 15:00:00",
+        bars_per_day_min=8,
+        bars_per_day_median=9.0,
+        time_grid_version="cn_a_share_index_30m_v1",
+    )
+    metadata_manager.save(DataType.INDEX_MINUTE_30M)
+
+    service = UnifiedDataStatusService()
+    service.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+
+    rows = service.get_metadata_status_summary(["index_minute_30m"])
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["data_type"] == "index_minute_30m"
+    assert row["storage_mode"] == "symbol_based"
+    assert row["available"] is True
+    assert row["missing_reason"] is None
+    assert row["file_count"] == 2
+    assert row["latest_date"] == "2026-05-22"
+    assert row["latest_trade_time"] == "2026-05-22 15:00:00"
+    assert row["bars_per_day_min"] == 8
+    assert row["bars_per_day_median"] == 9.0
+    assert row["time_grid_version"] == "cn_a_share_index_30m_v1"
+    assert row["time_grid_versions"] == ["cn_a_share_index_30m_v1"]
+
+
+def test_data_download_web_service_exposes_index_minute_30m_metadata_status_summary(
+    tmp_path,
+) -> None:
+    service = DataDownloadWebService.__new__(DataDownloadWebService)
+    service.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+
+    rows = service.get_metadata_status_summary([DataType.INDEX_MINUTE_30M])
+
+    assert rows[0]["data_type"] == "index_minute_30m"
+    assert rows[0]["available"] is False
+    assert rows[0]["missing_reason"] == "metadata_missing"
+
+
+def test_index_minute_30m_joins_daily_update_but_stays_out_of_initial_download_sets() -> None:
+    assert DataType.INDEX_MINUTE_30M in DAILY_UPDATE_DATA_TYPES
+    assert DataType.INDEX_MINUTE_30M not in D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES
+    assert DataType.INDEX_MINUTE_30M not in D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES

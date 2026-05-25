@@ -31,7 +31,7 @@ def _utc_now_iso() -> str:
 def _load_json_dict(path: Path) -> dict[str, Any] | None:
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -46,7 +46,7 @@ def _try_float(value: Any) -> float | None:
         if value is None:
             return None
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     return out if math.isfinite(out) else None
 
@@ -168,7 +168,7 @@ def _load_symbol_daily_history(stock_daily_dir: Path, symbols: set[str]) -> dict
                             "amount": float(amount) if amount is not None else 0.0,
                         }
                     )
-        except Exception:
+        except (OSError, UnicodeDecodeError, csv.Error):
             continue
     for rows in history.values():
         rows.sort(key=lambda x: str(x.get("trade_date") or ""))

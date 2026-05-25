@@ -42,7 +42,7 @@ def _days_between(lhs_yyyymmdd: str, rhs_yyyymmdd: str) -> int | None:
     try:
         lhs = datetime.strptime(str(lhs_yyyymmdd), "%Y%m%d")
         rhs = datetime.strptime(str(rhs_yyyymmdd), "%Y%m%d")
-    except Exception:
+    except ValueError:
         return None
     return int((lhs - rhs).days)
 
@@ -105,7 +105,7 @@ def load_latest_stock_basic_snapshot(
 
     try:
         df = pd.read_csv(best, usecols=["ts_code", "industry"])
-    except Exception:
+    except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError):
         return pd.DataFrame(), diag
 
     if df is None or df.empty or "ts_code" not in df.columns:

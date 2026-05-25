@@ -25,7 +25,7 @@ def _safe_read_json(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 
 
@@ -126,7 +126,7 @@ def main() -> int:
         md = dict(task.metadata)
         keys = sorted(list(md.keys()))
         print("task.metadata.keys=" + ",".join(keys))
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         pass
 
     return 0 if ok else 1

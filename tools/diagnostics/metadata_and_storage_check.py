@@ -62,11 +62,11 @@ def _print_one(mm: MetadataManager, data_type: DataType, *, sample_key: str | No
     latest = None
     try:
         file_count = mm.get_file_count(data_type)
-    except Exception:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         pass
     try:
         latest = mm.get_latest_data_date(data_type)
-    except Exception:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         pass
 
     print(f"  - file_count={file_count}")
@@ -91,7 +91,7 @@ def _print_one(mm: MetadataManager, data_type: DataType, *, sample_key: str | No
         entry = None
         try:
             entry = mm.get_metadata(data_type, str(sample_key))
-        except Exception:
+        except (KeyError, TypeError, ValueError):
             entry = None
         print(f"  - sample_key={sample_key}")
         if isinstance(entry, dict):

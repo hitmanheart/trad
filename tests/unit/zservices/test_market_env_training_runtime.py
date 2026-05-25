@@ -80,7 +80,7 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     assert facts_csv.exists()
     facts_df = pd.read_csv(facts_csv)
     assert "market_environment" not in facts_df.columns
-    assert "market_risk_level" in facts_df.columns
+    assert "market_risk_level" not in facts_df.columns
     assert "market_trend_direction" in facts_df.columns
     assert "market_volatility_state" in facts_df.columns
     assert "market_env_prediction_source" in facts_df.columns

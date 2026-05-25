@@ -66,7 +66,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -123,7 +123,7 @@ def _load_incumbent_run_ids(*, registry_path: Path) -> set[str]:
 def _load_training_history_run_ids(*, history_path: Path) -> set[str]:
     try:
         obj = json.loads(history_path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         obj = []
     run_ids: set[str] = set()
     for raw in _walk_strings(obj):
@@ -206,7 +206,7 @@ def _load_docs_pinned_tmp_paths(*, project_root: Path, runtime_dir: Path) -> set
     for path in candidates:
         try:
             text = path.read_text(encoding="utf-8")
-        except Exception:
+        except (OSError, UnicodeDecodeError):
             continue
         out.update(_extract_tmp_paths_from_text(text=text, runtime_dir=runtime_dir))
     return out
@@ -229,7 +229,7 @@ def _expand_tmp_paths_from_protected_files(*, paths: set[Path], runtime_dir: Pat
         else:
             try:
                 refs = _extract_tmp_paths_from_text(text=path.read_text(encoding="utf-8"), runtime_dir=runtime_dir)
-            except Exception:
+            except (OSError, UnicodeDecodeError):
                 refs = set()
         new_refs = refs - out
         out.update(new_refs)
@@ -267,7 +267,7 @@ def _classify_runtime_only_files(
         if tokens and not protected_by_name:
             try:
                 text = path.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
+            except (OSError, UnicodeDecodeError):
                 text = ""
             content_tokens = {
                 match.group(1)
@@ -309,7 +309,7 @@ def _file_contains_any_token(path: Path, tokens: set[str]) -> bool:
         return False
     try:
         text = path.read_text(encoding="utf-8", errors="ignore")
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return False
     return any(token in text for token in tokens)
 
@@ -349,7 +349,7 @@ def _select_keep_batches(
     for b in batches:
         try:
             mtime = datetime.fromisoformat(b.mtime_utc)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if mtime >= cutoff:
             keep.add(b.path)
@@ -374,7 +374,7 @@ def _safe_rmtree(path: Path) -> None:
         try:
             pp = Path(p)
             pp.chmod(0o666)
-        except Exception:
+        except OSError:
             pass
         func(p)
 
@@ -688,7 +688,7 @@ def main() -> int:
             if p.exists() and p.is_dir():
                 _safe_rmtree(p)
                 deleted_run_dirs.append(s)
-        except Exception:
+        except OSError:
             continue
 
     deleted_tmp_files: list[str] = []
@@ -699,7 +699,7 @@ def main() -> int:
                 if p.exists() and p.is_file():
                     p.unlink()
                     deleted_tmp_files.append(s)
-            except Exception:
+            except OSError:
                 continue
 
     deleted_homo_files: list[str] = []
@@ -710,7 +710,7 @@ def main() -> int:
                 if p.exists() and p.is_file():
                     p.unlink()
                     deleted_homo_files.append(s)
-            except Exception:
+            except OSError:
                 continue
 
     deleted_handoff_files: list[str] = []
@@ -721,7 +721,7 @@ def main() -> int:
                 if p.exists() and p.is_file():
                     p.unlink()
                     deleted_handoff_files.append(s)
-            except Exception:
+            except OSError:
                 continue
 
     # Update receipt with applied deletions (overwrite)

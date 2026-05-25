@@ -167,7 +167,6 @@ def test_build_stock_selection_features_v5_emits_market_behavior_and_risk_featur
                 '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'
             ),
             "market_env_confidence": 0.8,
-            "market_risk_level": "low",
             "market_trend_direction": "upward",
             "market_trend_strength": 0.6,
             "market_volatility_state": "low",

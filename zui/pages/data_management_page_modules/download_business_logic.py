@@ -77,7 +77,7 @@ def get_index_symbols_for_download() -> list[str]:
 
         _module_logger.warning("指数服务返回空，使用默认列表")
         return ["000001.SH", "399001.SZ", "399006.SZ", "000300.SH", "000905.SH", "000852.SH"]
-    except Exception as e:
+    except (ImportError, AttributeError, RuntimeError, ValueError) as e:
         _module_logger.warning(f"获取指数列表失败，使用默认列表: {e}")
         return ["000001.SH", "399001.SZ", "399006.SZ", "000300.SH", "000905.SH", "000852.SH"]
 

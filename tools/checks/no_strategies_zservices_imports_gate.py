@@ -30,7 +30,7 @@ def main() -> int:
             continue
         try:
             lines = p.read_text(encoding="utf-8").splitlines()
-        except Exception:
+        except (OSError, UnicodeDecodeError):
             # best-effort: unreadable file should not silently pass
             hits.append(f"{p}:0: unreadable")
             continue

@@ -55,7 +55,7 @@ def get_git_tracked_files():
         print(f"â ï¸ è·åGitè·è¸ªæä»¶å¤±è´¥: {result.stderr}")
         return set()
 
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         print(f"â ï¸ æ§è¡Gitå½ä»¤å¤±è´¥: {e}")
         return set()
 

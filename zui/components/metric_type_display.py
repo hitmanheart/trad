@@ -330,7 +330,7 @@ class MetricTypeDisplay:
             fig.update_layout(showlegend=False)
             st.plotly_chart(fig, use_container_width=True)
 
-        except Exception as e:
+        except (KeyError, TypeError, ValueError) as e:
             st.error(f"æ¸²æåç±»å¾åå¾è¡¨å¤±è´¥: {e}")
 
     @classmethod
@@ -381,7 +381,7 @@ class MetricTypeDisplay:
 
             st.plotly_chart(fig, use_container_width=True)
 
-        except Exception as e:
+        except (KeyError, TypeError, ValueError) as e:
             st.error(f"æ¸²æé·è¾¾å¾å¤±è´¥: {e}")
 
     @staticmethod

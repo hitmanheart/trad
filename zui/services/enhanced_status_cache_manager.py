@@ -54,7 +54,7 @@ class CacheEntry:
         """计算值的大小（字节）"""
         try:
             return len(pickle.dumps(value))
-        except Exception:
+        except (pickle.PickleError, TypeError, AttributeError, RecursionError):
             return len(str(value))
 
     def is_expired(self) -> bool:
@@ -210,7 +210,17 @@ class EnhancedStatusCacheManager:
         # 异步持久化到磁盘
         if self.enable_disk_cache and persist_to_disk:
             if self.enable_async_update:
-                asyncio.create_task(self._async_persist_to_disk(key, value))
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    self._persist_to_disk(key, value)
+                else:
+                    if self._background_task is None:
+                        self._start_background_worker()
+                    if self._background_task is None:
+                        self._persist_to_disk(key, value)
+                    else:
+                        loop.create_task(self._async_persist_to_disk(key, value))
             else:
                 self._persist_to_disk(key, value)
 
@@ -379,7 +389,7 @@ class EnhancedStatusCacheManager:
                     data = pickle.load(f)
                     self._stats["disk_reads"] += 1
                     return data
-        except Exception as e:
+        except (OSError, EOFError, pickle.PickleError, AttributeError, ValueError) as e:
             self.logger.warning(f"从磁盘读取缓存失败 {key}: {e}")
 
         return None
@@ -391,7 +401,7 @@ class EnhancedStatusCacheManager:
             with open(disk_path, "wb") as f:
                 pickle.dump(value, f)
                 self._stats["disk_writes"] += 1
-        except Exception as e:
+        except (OSError, pickle.PickleError, TypeError, AttributeError, RecursionError) as e:
             self.logger.warning(f"持久化到磁盘失败 {key}: {e}")
 
     async def _async_persist_to_disk(self, key: str, value: Any) -> None:
@@ -412,7 +422,12 @@ class EnhancedStatusCacheManager:
                 except Exception as e:
                     self.logger.error(f"后台工作线程错误: {e}")
 
-        self._background_task = asyncio.create_task(worker())
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self.logger.warning("未检测到运行中的 event loop，跳过异步缓存后台 worker 启动")
+            return
+        self._background_task = loop.create_task(worker())
 
     def shutdown(self) -> None:
         """关闭缓存管理器"""

@@ -195,6 +195,10 @@
     - 不得因为是 regression 就无声漂移到其他 observation 版本。
   - 人话：
     - 这是“研究奖励函数”的专用通道，不是“顺手换输入版本”的通道。
+  - pack 语义：
+    - `optimization_pack_id` 不能只当留痕标签；
+    - 若某张 `reward_candidate` 卡声明了专属 pack，则该 pack 对应的 reward / algo 候选参数必须真实注入训练 metadata，并在 manifest 中留下有效参数快照；
+    - 未注册的 pack 只能视为自定义研究标签，不得冒充“已实现的候选卡”。
 
 ### 6.3 诊断/验通路入口（保留，但降级理解）
 

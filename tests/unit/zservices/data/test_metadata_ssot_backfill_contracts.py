@@ -37,9 +37,11 @@ def test_new_d_stage_data_types_have_registered_raw_paths() -> None:
     assert get_raw_subdir(DataType.MONEYFLOW_IND_THS) == "sector/moneyflow_ind_ths/daily"
     assert get_raw_subdir(DataType.MONEYFLOW_CNT_THS) == "sector/moneyflow_cnt_ths/daily"
     assert get_raw_subdir(DataType.CYQ_PERF) == "stock/cyq_perf/symbol"
+    assert get_raw_subdir(DataType.INDEX_MINUTE_30M) == "index/minute_30m"
     assert get_file_suffix(DataType.MONEYFLOW_IND_THS) == "moneyflow_ind_ths"
     assert get_file_suffix(DataType.MONEYFLOW_CNT_THS) == "moneyflow_cnt_ths"
     assert get_file_suffix(DataType.CYQ_PERF) == "cyq_perf"
+    assert get_file_suffix(DataType.INDEX_MINUTE_30M) == "minute_30m"
 
 
 def test_d_stage_safe_initial_download_types_keep_cyq_perf_outside_default_full_market() -> None:

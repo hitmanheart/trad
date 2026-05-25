@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from config.data_download_config import STORAGE_MODE_CONFIG
+from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS, STORAGE_MODE_CONFIG
 from share.types import DataType
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,9 @@ def resolve_symbols_for_data_type(
         from config.data_download_config import DEFAULT_INDEX_SYMBOLS
 
         return list(DEFAULT_INDEX_SYMBOLS)
+
+    if current_type == DataType.INDEX_MINUTE_30M:
+        return list(INDEX_MINUTE_30M_SYMBOLS)
 
     if current_type == DataType.CYQ_PERF:
         load_base = getattr(service, "_load_base_stock_pool_symbols", None)

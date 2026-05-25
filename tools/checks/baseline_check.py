@@ -23,7 +23,7 @@ def run_command(cmd: str, description: str) -> tuple[bool, str]:
         return result.returncode == 0, result.stdout + result.stderr
     except subprocess.TimeoutExpired:
         return False, "Command execution timeout"
-    except Exception as e:
+    except (subprocess.SubprocessError, OSError) as e:
         return False, f"Execution failed: {e}"
 
 

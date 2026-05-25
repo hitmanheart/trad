@@ -69,7 +69,7 @@ def _safe_rmtree(path: Path) -> None:
     def _onerror(func, p, exc_info):  # type: ignore[no-untyped-def]
         try:
             Path(p).chmod(0o666)
-        except Exception:
+        except OSError:
             pass
         func(p)
 
@@ -104,7 +104,10 @@ def _collect_candidates(
         except OSError:
             continue
         for idx, child in enumerate(children):
-            child_stat = child.stat()
+            try:
+                child_stat = child.stat()
+            except OSError:
+                continue
             latest_mtime_ns = int(recency_by_child.get(child) or int(child_stat.st_mtime_ns))
             rows.append(
                 {
@@ -195,7 +198,7 @@ def main() -> int:
             if path.exists() and path.is_dir():
                 _safe_rmtree(path)
                 deleted.append(str(path.as_posix()))
-        except Exception:
+        except OSError:
             continue
 
     receipt["applied_delete"] = deleted

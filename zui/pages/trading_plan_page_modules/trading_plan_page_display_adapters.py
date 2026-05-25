@@ -80,7 +80,7 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     confidence = None
     try:
         confidence = float(me.get("confidence")) if me.get("confidence") is not None else None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         confidence = None
 
     prob = me.get("probability_distribution")
@@ -93,7 +93,7 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
                 continue
             try:
                 fv = float(v)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 continue
             if fv < 0.0:
                 continue
@@ -166,7 +166,7 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
                     "source": "derived_from_market_env+config(system/trading_policy_config.json)",
                     "facts_only": True,
                 }
-            except Exception:
+            except (ImportError, AttributeError, TypeError, ValueError, RuntimeError):
                 return {"status": "missing", "source": "diagnostics.trading_policy"}
         return {"status": "missing", "source": "diagnostics.trading_policy"}
     if status and status != "success":

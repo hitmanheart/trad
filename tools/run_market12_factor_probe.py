@@ -130,11 +130,11 @@ def _safe_corr(lhs: pd.Series, rhs: pd.Series) -> float:
         rhs_std = float(pd.to_numeric(work.iloc[:, 1], errors="coerce").std())
         if not np.isfinite(lhs_std) or not np.isfinite(rhs_std) or lhs_std <= 0.0 or rhs_std <= 0.0:
             return 0.0
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     try:
         out = float(work.iloc[:, 0].corr(work.iloc[:, 1]))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     if not np.isfinite(out):
         return 0.0
@@ -195,7 +195,7 @@ def _build_feature_row(
                 labels=False,
                 duplicates="drop",
             )
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             buckets = None
         top_mean = 0.0
         bottom_mean = 0.0

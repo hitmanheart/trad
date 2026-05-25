@@ -12,10 +12,17 @@ from typing import Any
 
 SCHEMA_VERSION = "market_index_risk_facts_v1"
 INDEX_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "index" / "daily"
+INDEX_MINUTE_30M_DIR = Path("trad_data") / "unified" / "raw" / "index" / "minute_30m"
 DEFAULT_INDEX_SYMBOLS: dict[str, str] = {
     "399006.SZ": "创业板指",
     "000300.SH": "沪深300",
     "000001.SH": "上证指数",
+}
+DEFAULT_INDEX_MINUTE_30M_SYMBOLS: dict[str, str] = {
+    "000300.SH": "沪深300",
+    "000905.SH": "中证500",
+    "000852.SH": "中证1000",
+    "399006.SZ": "创业板指",
 }
 
 RETURNS_DAYS = (3, 10, 20, 30, 60)
@@ -90,6 +97,63 @@ def _load_index_daily_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple
     if rows:
         diag["trade_date_min"] = str(rows[0].get("date") or "")
         diag["trade_date_max"] = str(rows[-1].get("date") or "")
+    return rows, diag
+
+
+def _load_index_minute_30m_rows(
+    index_symbol: str,
+    *,
+    index_minute_30m_dir: Path,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    source_path = index_minute_30m_dir / f"{index_symbol}_minute_30m.csv"
+    diag: dict[str, Any] = {
+        "source_path": str(source_path).replace("\\", "/"),
+        "raw_rows": 0,
+        "invalid_rows": 0,
+        "invalid_price_rows": 0,
+        "duplicate_trade_time_rows": 0,
+    }
+    if not source_path.exists():
+        diag["status"] = "missing"
+        return [], diag
+
+    by_trade_time: dict[str, dict[str, Any]] = {}
+    with source_path.open("r", encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            diag["raw_rows"] += 1
+            trade_time = str(row.get("trade_time") or "").strip()
+            if not trade_time:
+                diag["invalid_rows"] += 1
+                continue
+            close = _safe_float(row.get("close"))
+            high = _safe_float(row.get("high"))
+            low = _safe_float(row.get("low"))
+            open_price = _safe_float(row.get("open"))
+            amount = _safe_float(row.get("amount"))
+            if close is None or high is None or low is None or open_price is None:
+                diag["invalid_price_rows"] += 1
+                continue
+            if close <= 0.0 or high <= 0.0 or low <= 0.0 or open_price <= 0.0:
+                diag["invalid_price_rows"] += 1
+                continue
+            if trade_time in by_trade_time:
+                diag["duplicate_trade_time_rows"] += 1
+            by_trade_time[trade_time] = {
+                "trade_time": trade_time,
+                "date": _date_key(trade_time),
+                "open": float(open_price),
+                "high": float(high),
+                "low": float(low),
+                "close": float(close),
+                "amount": amount if amount is None or amount >= 0.0 else None,
+            }
+    rows = sorted(by_trade_time.values(), key=lambda item: str(item.get("trade_time") or ""))
+    diag["status"] = "ready" if rows else "empty"
+    diag["valid_rows"] = len(rows)
+    if rows:
+        diag["trade_time_min"] = str(rows[0].get("trade_time") or "")
+        diag["trade_time_max"] = str(rows[-1].get("trade_time") or "")
     return rows, diag
 
 
@@ -178,6 +242,127 @@ def _avg_optional(values: list[float | None]) -> float | None:
     if len(valid) != len(values) or not valid:
         return None
     return float(sum(valid) / float(len(valid)))
+
+
+def _minute_30m_latest_session_before_asof(
+    rows: list[dict[str, Any]],
+    *,
+    as_of_date: str,
+) -> list[dict[str, Any]]:
+    before = [row for row in rows if str(row.get("date") or "") < str(as_of_date)]
+    if not before:
+        return []
+    latest_date = str(before[-1].get("date") or "")
+    return [row for row in before if str(row.get("date") or "") == latest_date]
+
+
+def _return_from_rows(first_close: float | None, last_close: float | None) -> float | None:
+    if first_close is None or last_close is None or first_close <= 0.0:
+        return None
+    return float(last_close / first_close - 1.0)
+
+
+def _minute_30m_session_facts(
+    rows: list[dict[str, Any]],
+    *,
+    as_of_date: str,
+) -> dict[str, Any]:
+    session = _minute_30m_latest_session_before_asof(rows, as_of_date=str(as_of_date))
+    if len(session) < 2:
+        return {
+            "status": "skipped",
+            "reason": "insufficient_index_minute_30m_session_bars",
+            "bar_count": len(session),
+            "facts_only": True,
+            "no_behavior_change": True,
+        }
+
+    first_close = _safe_float(session[0].get("close"))
+    last_close = _safe_float(session[-1].get("close"))
+    highs = [_safe_float(row.get("high")) for row in session]
+    lows = [_safe_float(row.get("low")) for row in session]
+    valid_highs = [float(value) for value in highs if value is not None and value > 0.0]
+    valid_lows = [float(value) for value in lows if value is not None and value > 0.0]
+    session_high = max(valid_highs) if valid_highs else None
+    session_low = min(valid_lows) if valid_lows else None
+
+    late_rows = session[-2:] if len(session) >= 2 else session
+    afternoon_rows = session[len(session) // 2 :]
+    late_session_return = _return_from_rows(
+        _safe_float(late_rows[0].get("close")) if late_rows else None,
+        _safe_float(late_rows[-1].get("close")) if late_rows else None,
+    )
+    afternoon_return = _return_from_rows(
+        _safe_float(afternoon_rows[0].get("close")) if afternoon_rows else None,
+        _safe_float(afternoon_rows[-1].get("close")) if afternoon_rows else None,
+    )
+    intraday_max_drawdown = None
+    if session_high is not None and session_low is not None and session_high > 0.0:
+        intraday_max_drawdown = float(session_low / session_high - 1.0)
+
+    close_location = None
+    if (
+        last_close is not None
+        and session_high is not None
+        and session_low is not None
+        and session_high > session_low
+    ):
+        close_location = float((last_close - session_low) / (session_high - session_low))
+
+    return {
+        "status": "ready",
+        "session_date": str(session[-1].get("date") or ""),
+        "latest_trade_time": str(session[-1].get("trade_time") or ""),
+        "bar_count": len(session),
+        "session_return_30m": _return_from_rows(first_close, last_close),
+        "late_session_return_30m": late_session_return,
+        "afternoon_return_30m": afternoon_return,
+        "intraday_max_drawdown_30m": intraday_max_drawdown,
+        "close_location_30m": close_location,
+        "facts_only": True,
+        "no_behavior_change": True,
+    }
+
+
+def _build_index_minute_30m_read(
+    *,
+    as_of_date: str,
+    index_minute_30m_dir: Path,
+    index_minute_symbols: dict[str, str],
+) -> dict[str, Any]:
+    index_facts: dict[str, dict[str, Any]] = {}
+    for symbol, label in index_minute_symbols.items():
+        rows, diag = _load_index_minute_30m_rows(
+            symbol,
+            index_minute_30m_dir=index_minute_30m_dir,
+        )
+        facts = _minute_30m_session_facts(rows, as_of_date=str(as_of_date))
+        status = str(facts.get("status") or "")
+        index_facts[symbol] = {
+            "symbol": str(symbol),
+            "label": str(label),
+            "status": "ready" if status == "ready" else "degraded",
+            "source_path": diag.get("source_path"),
+            "data_quality": diag,
+            "session_facts": facts,
+        }
+
+    ready_count = sum(1 for row in index_facts.values() if str(row.get("status") or "") == "ready")
+    status = "ready" if ready_count == len(index_minute_symbols) else "degraded"
+    return {
+        "status": status,
+        "as_of_date": str(as_of_date),
+        "source_root": str(index_minute_30m_dir).replace("\\", "/"),
+        "index_symbols": dict(index_minute_symbols),
+        "ready_count": int(ready_count),
+        "required_count": int(len(index_minute_symbols)),
+        "index_facts": index_facts,
+        "facts_only": True,
+        "no_behavior_change": True,
+        "formal_consumers": [],
+        "formal_latest_written": False,
+        "formal_history_written": False,
+    }
 
 
 def _formal_compat_bucket(returns: dict[str, float | None]) -> tuple[str, float, str]:
@@ -328,10 +513,14 @@ def build_market_index_risk_facts(
     *,
     as_of_date: str,
     index_daily_dir: Path | str = INDEX_DAILY_DIR,
+    index_minute_30m_dir: Path | str = INDEX_MINUTE_30M_DIR,
     index_symbols: dict[str, str] | None = None,
+    index_minute_symbols: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     symbols = dict(index_symbols or DEFAULT_INDEX_SYMBOLS)
     root = Path(index_daily_dir)
+    minute_root = Path(index_minute_30m_dir)
+    minute_symbols = dict(index_minute_symbols or DEFAULT_INDEX_MINUTE_30M_SYMBOLS)
     index_rows: dict[str, dict[str, Any]] = {}
     for symbol, label in symbols.items():
         rows, diag = _load_index_daily_rows(symbol, index_daily_dir=root)
@@ -394,6 +583,11 @@ def build_market_index_risk_facts(
         multi_index_read=_multi_index_read(index_rows),
         compat=risk_floor_read,
     )
+    index_minute_30m_read = _build_index_minute_30m_read(
+        as_of_date=str(as_of_date),
+        index_minute_30m_dir=minute_root,
+        index_minute_symbols=minute_symbols,
+    )
     status = "ready" if str(multi_index_read.get("status") or "") == "ready" else "degraded"
     return {
         "schema_version": SCHEMA_VERSION,
@@ -404,6 +598,7 @@ def build_market_index_risk_facts(
         "index_facts": index_rows,
         "risk_floor_read": risk_floor_read,
         "multi_index_read": multi_index_read,
+        "index_minute_30m_read": index_minute_30m_read,
         "shadow_fact_fields": [
             "drawdowns.drawdown_20d",
             "drawdowns.drawdown_60d",
@@ -411,6 +606,10 @@ def build_market_index_risk_facts(
             "volatility.volatility_60d",
             "amount.amount_percentile_20d",
             "amount.amount_percentile_60d",
+            "index_minute_30m_read.session_facts.late_session_return_30m",
+            "index_minute_30m_read.session_facts.afternoon_return_30m",
+            "index_minute_30m_read.session_facts.intraday_max_drawdown_30m",
+            "index_minute_30m_read.session_facts.close_location_30m",
         ],
         "claim_boundary": (
             "facts-only 市场价格事实；第一阶段不写 latest/history/manifest，不接调度，"

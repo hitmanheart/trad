@@ -368,7 +368,6 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
                     '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'
                 ),
                 "market_env_confidence": 0.8,
-                "market_risk_level": "low",
                 "market_trend_direction": "upward",
                 "market_trend_strength": 0.6,
                 "market_volatility_state": "low",
@@ -764,4 +763,3 @@ def test_lgbm_ranker_falls_back_to_lgbm_percentile_without_supervised_style_fit(
     assert by_symbol["AAA"]["score_final"] == 1.0
     assert by_symbol["CCC"]["score_final"] == 0.0
     assert by_symbol["CCC"]["score_style_fit_source"] == "missing_supervised_shadow_model"
-

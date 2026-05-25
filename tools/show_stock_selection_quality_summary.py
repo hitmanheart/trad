@@ -29,7 +29,7 @@ def _load_snapshot(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         payload = json.loads(raw) if raw.strip() else None
         return payload if isinstance(payload, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -62,7 +62,13 @@ def _collect_shared_dataset_cache_summary(repair_payload: dict[str, Any] | None)
     rows: list[dict[str, Any]] = []
     total_bytes = 0
     if cache_root.exists() and cache_root.is_dir():
-        for item in sorted(cache_root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        def _mtime(path: Path) -> float:
+            try:
+                return float(path.stat().st_mtime)
+            except OSError:
+                return 0.0
+
+        for item in sorted(cache_root.iterdir(), key=_mtime, reverse=True):
             if not item.is_dir():
                 continue
             item_bytes = 0
@@ -103,7 +109,7 @@ def _collect_shared_dataset_cache_summary(repair_payload: dict[str, Any] | None)
 def _format_bytes(size_bytes: Any) -> str:
     try:
         value = float(size_bytes or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         value = 0.0
     units = ["B", "KB", "MB", "GB", "TB"]
     unit_index = 0

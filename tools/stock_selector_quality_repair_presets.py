@@ -702,12 +702,12 @@ def _normalize_label_spec_overrides_by_trader(payload: dict[str, Any] | None) ->
         if "label_epsilon" in node:
             try:
                 normalized["label_epsilon"] = float(node.get("label_epsilon"))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
         if "tail_risk_threshold" in node:
             try:
                 normalized["tail_risk_threshold"] = float(node.get("tail_risk_threshold"))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 pass
         if normalized:
             out[trader_key] = normalized

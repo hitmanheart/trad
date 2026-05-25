@@ -1574,17 +1574,18 @@
 | `explorer` 上下文门控 shadow（`50` 已定论） | 本文 `0.6` | 进行中 | 当前剩余工作不是重跑“50 能不能上”。`50` 已是当前正式运行口径；`60` 已退出后续主线，不再继续做对照或讨论。剩余仅限必要的上下文门控 shadow，不与 reward / downstream 混改 | 本文 `0.6.2A / 0.6.2B / 21.3` |
 | `stable` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成最小前段 challenger 挂载、Docker 单测、`stable-lite` 18 窗口跨年只读 compare、selector 漏传导归因，以及 `stable selector boundary rerank v2/v3/v4` 连续只读验证；随后又完成“candidate model + override off”正式切换与第二段代码退役，当前正式 `stable` 已不再依赖 runtime override。`stable` 第三轮 reward regression 方案卡已补齐，但尚未实施 | 后续只跟踪新 formal current 的正式运行效果，并在口径稳定后按 `fix-jiaqiang-2 4.3.4` 单开 reward regression |
 | `trend` 上游送池 + 排序补强 | 本文 `0.6` | 完成 | 已完成第一版 challenger、历史 schema 根因核对、post-schema 12 窗口 compare、第二轮 `soft gate` 18 窗口主 probe、`candidate_top20 -> selected_top12` 传导归因、trend trader-specific mismatch 纠偏 probe、`2026-05-21` 的 `L2 breadth` 最小残差归因，以及同日的 `trend selector-scope targeted adopt` 正式落地。当前正式 `trend` 已切到 `L2(shared_scope_all_traders + label_v7_trend_retention_v2_h10)` | 后续只进入正式 current 观察期；若后面继续做 `trend RL / reward regression`，统一转 `fix-jiaqiang-2 4.3.6`，不再回头扩 selector 新实验 |
-| 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 进行中 | 第三阶段当前已完成前两张预算层抓手的首轮验证：第一张卡 `idle_cash_deployment` 已确认 `current` 版本不通过、`candidate-b` 无实际变化；第二张卡已在 `2026-05-22` 完成二次复核与卡2A 最小实现。当前已确认：`PositionSizing scoped guard relax` 不是第三阶段卡2的收益主修题，真正该先拆的是 `TradingPolicy` 的新买入拒绝链；其中卡2A（`entry_threshold_effective` 上界钳制到 `1.0`）已经完成隔离 A/B 验证，并在修正 `offline_eval` 零目标回放语义后确认：它对 `default__20` 有正贡献，20 交易日收益约从 `1.40%` 提升到 `2.69%`，最大回撤约从 `-2.18%` 收敛到 `-1.39%`，其余 trader 不受影响 | `fix-jiaqiang-1 12A / 12B` + 本文 `0.6.2C` |
+| 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 进行中 | 第三阶段主修题已在 `2026-05-23` 完成收口：第一张卡 `idle_cash_deployment` 已确认 `current` 版本不通过、`candidate-b` 无实际变化；第二张卡已完成卡2A 正式落地、正式/paper 边界修复，以及 `TradingPolicy` 新买入门槛基准修正（当前持仓缺少可比分数时不再按 `0` 拉低门槛）。当前已确认：`PositionSizing scoped guard relax` 不是第三阶段卡2的收益主修题，`entry_delta_score` 全局下调不是当前正式卡，`target_cash_ratio / deployment_fraction` 当前已验证档位也不适合进入正式实现卡。因此第三阶段剩余部分不再继续在原卡内扩张。后续 residual 虽已在 `fix-jiaqiang-1 12D` 建立承接卡，但经高性价比复核后，当前更适合冻结正式实现：主样本几乎都落在“目标仓位不到一手”或“高价股一手过贵”，而不是低复杂度可修复的 same-seat 执行问题 | `fix-jiaqiang-1 12A / 12B / 12C / 12D / 12D.6` + 本文 `0.6.2C` |
 | 非 downstream 能力线队列（selector / Team Gate / RL / posterior） | `fix-jiaqiang-2` | 进行中 | selector / observation / calibration 等 lane 已进入方案收口或证据累积，正式改动仍服从总顺序 | 本文 `0.3 / 0.6`，需要时转 `fix-jiaqiang-2` |
 | `explorer` 风格对齐：downstream 评估 | `fix-jiaqiang-1` | 未实施 | 当前已由数据支持的判断是：`explorer` 主矛盾仍先在上游候选质量，downstream 暂不适合直接放权；后续只允许按“解释层增强 / 分状态小步 compare / 不与 selector 与 reward 混改”推进 | `fix-celue-1 17.6 / 20.*`，进入第三阶段后转 `fix-jiaqiang-1` |
 | `explorer` 第二轮 reward regression 最小实施卡 | `fix-jiaqiang-2` | 未实施 | 已形成明确任务卡，但当前先让 `v5+50` 正式口径单独稳定；该卡只允许在 reward candidate 车道内验证“修复确认后的中期续航表达”，不改正式 baseline、不改 downstream 正式约束、不改 selector current | 本文 `0.6.1A / 18.4A / 17.6`，满足 `0.3` 第四阶段进入条件后转 `fix-jiaqiang-2 4.3.2 / 7` |
 | compare / replay / policy / rootcause 用途边界收口 | 本文 `0.6.2B` | 完成 | 已明确 `historical_attribution_only`、`position_sizing_mode_auto_policy_only` 等只读边界，避免再把历史归因链误当 current promote 证据 | 后续新增链路沿用同边界 |
-| 解释层元数据留痕修正 | 本文 `0.6` | 进行中 | 行为层已修完；剩余问题收敛为解释层 `feature_scope_signature_by_trader / effective_feature_cols / manifest` 对齐。当前已明确的具体漂移样本是：`trend` registry 仍写 `fx_relative_strength_20d_volume_ratio_10d`，但正式文档与 payload `feature_cols` 都表明当前 trend 默认排除这两列 | 本文 `0.6` |
-| 真实持有链归因补证据 | 本文 `0.6` | 进行中 | 现有证据已足够冻结旧 `candidate A(held_days>=5...)`：真实连续持有 run 很短，且对当前已买到的票机械延长到 `5/10/15` 天平均并不更赚钱。剩余价值只在于服务 reward regression 进入条件，而不是再单开 holding 主线 | 本文 `0.6 / 0.9` |
-| `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成方案收口：正式主线仍以 `log_return_net_fee` 为核心，reward candidate 方向固定为“同一骨架 + 分 trader horizon / 回吐 / 续航权重”。当前还没有进入正式 regression 实施，后续必须等上游阶段满足进入条件 | 本文 `18.4A`，后续满足 `0.3` 第四阶段进入条件后，转 `fix-jiaqiang-2` 做 regression / offline eval |
+| 解释层元数据留痕修正 | 本文 `0.6` | 完成 | 已完成正式解释层读口收口：保留 `feature_scope_signature_by_trader` 旧语义，同时补齐 `feature_scope_details_by_trader / effective_feature_cols_by_trader`，并打通 registry -> trading_plan -> style_fit shadow 的一致透传；对应 Docker 单测已补齐 | 后续仅保留运行观测；若 future manifest / explain payload 再变，再以新任务重新立题 |
+| 真实持有链归因补证据 | 本文 `0.6` | 完成 | 现有本地只读证据已足够完成其阶段职责：支持冻结旧 `candidate A(held_days>=5...)`，并确认真实连续持有 run 很短，且对当前已买到的票机械延长到 `5/10/15` 天平均并不更赚钱。该项后续只保留为 reward regression 进入条件证据，不再单开 holding 主线 | 后续如要重开 held 方向，必须先以更贴近真实样本的新候选重新立题 |
+| `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成 `opportunistic` 两轮隔离 reward regression：第一张卡确认“单日可赢、跨年不稳、且把风格推向更活跃交易”；第二张 `v2a` 已把方向修正到“平均更赚钱且交易更少”，`v2a.1` 在扩到 `2024/2025/2026` 共 `6` 日期 `18` 样本后也继续保持平均正向，但当前缺口已不再是继续做 `v2a.2/v2a.3` 式同向微调，而是完成“默认生产切换动作”的最小工程验证。当前统一收口为：`v2a.1` 已是正式代码内可选 research pack，但默认生产尚未启用；下一步先按 `fix-jiaqiang-2 4.3.1E.13` 开“默认生产最小预演卡”，只验证默认 schedule 切换、正式 manifest/compare/promotion_evidence 留痕、以及 challenger -> incumbent/current 链条是否干净可用。同时，`stable` 第三轮 reward regression 已具备本地数据前置设计基础，后续按 `fix-jiaqiang-2 4.3.4` 的最小实施卡推进，不与 selector / downstream 混轮 | 本文 `18.4A` + `fix-jiaqiang-2 4.3.1E.13 / 4.3.4`，先完成 `opportunistic v2a.1` 默认生产最小预演卡，再推进 `stable reward regression` 最小实施卡 |
+| `extreme_risk` 观察 -> 修复确认后 tiny probe 语义卡 | 本文 `0.6 / 21.7` | 进行中 | 当前正式代码语义已经收口为 `observe_only_until_repair_evidence`：`extreme_risk` 默认先观察，不把它读成“正式放松买入区”。现有只读证据支持：`extreme_risk` 不是完全不能做，但也不支持默认放权；若后续继续研究，只允许定义“修复确认后 very small probe”的窄候选，不得直接升级成正式加速买入或全局放松规则 | 后续只做只读 compare / 条件卡设计；未补出更高置信正式证据前，不进入实现卡 |
 | `candidate A(held_days>=5...)` 旧版 holding 候选 | 本文 `0.6.3 / 0.9` | 冻结 | 已确认其核心阈值与 opportunistic 真实样本结构失配；不再作为当前主线长跑对象 | 仅保留历史证据，后续如重开，必须以新候选身份重新立题 |
 | `stable runtime override` 安全退役 | 本文 `4A` | 完成 | 退役边界、职责拆分、可接受损失范围与先退正式接线、再删实现的顺序都已按计划执行。`2026-05-21` 先完成第一段：正式 current 切到 `candidate model + override off`；随后完成第二段：删除 ranker runtime 分支、registry adopt 透传、factor matrix current_production override 快照、对应单测与一次性研究脚本，并把正式 registry current 配置壳一并清掉。保留内容只剩历史证据与研究结论，不再保留运行时正式能力。 | 后续只保留历史归因证据；若未来要重新引入同类 runtime override，必须以新任务重新立题，不得复活旧实现 |
-| `style_fit shadow` formal retrain SSOT 对齐 | `fix-jiaqiang-2` + `PROJECT_CONTRACTS` | 进行中 | 已完成实现与 latest 对齐：当前 formal selector current 会按真实 4-trader mixed context 训练 `style_fit shadow`，`2026-05-21` 已完成一轮 mixed-current supervised refresh，并同步更新 registry current 与 `runtime_data/tmp/style_fit_shadow_report_last.json`。剩余缺口只在长期契约化：把这条 mixed-context retrain 纪律固化到任务卡与 `PROJECT_CONTRACTS`，避免后续又退回单 manifest 误训 | 本文 `0.6.1B`，后续转 `fix-jiaqiang-2 4.1A / 7` 与 `PROJECT_CONTRACTS` |
+| `style_fit shadow` formal retrain SSOT 对齐 | `fix-jiaqiang-2` + `PROJECT_CONTRACTS` | 完成 | 已完成三层收口：1）正式契约已明确 formal selector current 若为 4-trader mixed current，则 formal `style_fit shadow` retrain 必须按 mixed context 一次性产出 4 个 trader shadow；2）训练服务与周训入口已按该 mixed context 取 `previous_registry_metadata` / `selector_model_matrix_by_trader`；3）Docker 单测已补齐调度护栏，锁住“不能退回 targeted manifest 单 trader 误训”。当前不再把这项当待实现卡，只保留后续运行观测职责 | 仅保留运行观测；若未来语义再变，必须以新任务重新立题 |
 
 #### 0.6.1A `explorer` 风格对齐任务卡（主线追踪版）
 
@@ -1649,9 +1650,9 @@
    - 这不是 selector promote，也不是 reward / downstream 工作；
    - 它只负责保证：formal selector current 对应的 `style_fit shadow` retrain 上下文正确、可追踪、不会降级成单 trader。
 3. **当前状态**
-   - `进行中`
-   - 机器状态已手动修正完成；
-   - 但自动周训 / formal refresh 的长期契约和最小实施卡还需要继续固化。
+   - `已完成`
+   - 机器状态、正式契约、训练服务与周训调度护栏测试都已收口；
+   - 后续只保留运行观测，不再作为当前主线待实现项。
 4. **成功标准**
    - formal current 若是 4-trader mixed current，则 formal retrain 必须产出 `4` 个 trader 的 supervised shadow；
    - registry `current.metadata` 与 `runtime_data/tmp/style_fit_shadow_report_last.json` 必须指向同一 shadow version；
@@ -2147,6 +2148,55 @@
   - `RL reward / observation / action_space`
   - 新开第二套 `position_sizing` 主链
 - 推荐最小读法：
+
+##### 0.6.2C 收口（2026-05-23）
+
+这一轮之后，第三阶段当前可以按下面的边界正式收口：
+
+1. **已完成并进入正式代码 / 正式口径的部分**
+   - 卡2A：`entry_threshold_effective` 上界钳制到 `1.0`
+   - `offline_eval` 零目标退出语义补齐
+   - 正式 `default/team` 与 `paper_active` 的边界修复
+   - `TradingPolicy` 新买入门槛基准修正：
+     - 当前持仓若缺少可比分数，不再按 `0` 参与 q20 基准，避免把正式门槛错误拉低
+
+2. **已明确不再作为第三阶段当前主线继续推进的部分**
+   - `PositionSizing scoped guard relax`
+     - 当前不成立为第三阶段卡2收益主修题
+   - 卡2B：高阈值尖峰日条件化放宽
+     - 当前证据不足，不进入下一张正式实现卡
+   - `entry_delta_score` 全局下调
+     - 不是当前稳定有效的正式旋钮
+   - `target_cash_ratio / deployment_fraction`
+     - 方向存在，但当前已验证档位不适合进入正式实现卡
+
+3. **当前剩余问题的正确读法**
+   - 当前 residual 已不应继续混在第三阶段原卡里追：
+     - `601669.SH / 601766.SH` 这类增量更像账户级 `max_daily_turnover_buy`
+     - `301308.SZ` 这类高价股残差更像 `seat budget + lot-size`
+     - 近期更多 partial-buy case 直接卡在 `target_position -> 100股整手`
+   - 人话：
+     - 这些已经不再是同一张“TradingPolicy 新买入拒绝链修题卡”里的问题；
+     - 若继续追，必须转成新的执行层 / 预算层职责卡。
+
+4. **阶段三剩余部分是否还值得继续在原卡里推进**
+   - 当前判断：**不值得继续在第三阶段原卡里推进**
+   - 原因：
+     - 已经拿到明确正贡献的正式规则修复；
+     - 剩余问题已分化到不同职责层；
+     - 再继续把它们压回同一张卡，只会提高复杂度、降低收口质量。
+
+5. **后续若要继续，只允许两种方式**
+   - 方式 A：阶段三正式结束，只保留历史证据，不再扩卡
+   - 方式 B：把 residual 单独转卡，例如：
+     - `seat budget / lot-size / order allocation`
+     - `账户预算残差 vs seat 执行残差`
+   - 当前状态：
+     - `fix-jiaqiang-1 12D` 已作为方式 B 的首张承接卡建立
+
+当前收口结论固定为一句话：
+
+- **第三阶段主修题已完成；剩余部分不再值得在原卡里继续推进，应停止扩张并按职责转卡。**
   - 只对明确高频误杀场景做隔离修订
   - 优先围绕：
     - `policy_original_target_position = 0.30`
@@ -7827,3 +7877,46 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
 3. RL / holding 的真实卖点归因，仍放在后手
    - 不是不做
    - 而是目前还不该抢主优先级
+
+#### 21.7A `extreme_risk` 观察语义收口卡
+
+这一卡只回答一个问题：
+
+- `extreme_risk` 当前到底应该被读成“默认放松买入”，还是“默认观察，确认后再决定是否 tiny probe”。
+
+当前收口结论固定为：
+
+1. **正式默认语义：先观察，不放松**
+   - 当前正式 `TradingPolicy` 已明确：
+     - `extreme_risk_default_mode = observe_only_until_repair_evidence`
+     - `formal_buy_acceleration_allowed = false`
+     - `requires_repair_evidence_for_probe = true`
+   - 人话：
+     - `extreme_risk` 不是正式放权区；
+     - 默认先观察，不应被读成“极弱市应该主动放松买入”。
+
+2. **只读数据支持“不是完全不能做”，但不支持“默认可做”**
+   - 历史与近端只读 probe 一致说明：
+     - `extreme_risk` / 弱修复区里确实会长出高质量反抽 / 修复票；
+     - 但现有证据不足以支持“弱市默认放松出手”。
+   - 更准确的读法是：
+     - 这里只值得继续研究“什么时候从 observe 切到 tiny probe”；
+     - 不值得研究“如何把 `extreme_risk` 直接变成正式加速买入区”。
+
+3. **若后续继续推进，只允许研究“确认后 tiny probe”的窄条件卡**
+   - 允许的后续方向：
+     - 修复证据更明确时，是否允许 very small probe；
+     - 条件必须是：
+       - 先观察；
+       - 有修复证据；
+       - 只做小仓试探；
+       - 不改正式全局预算与默认门槛。
+   - 当前明确禁止：
+     - 把这条线包装成“极端弱市场正式放松买入”；
+     - 直接做正式加速买入；
+     - 用单轮只读 positive 样本把 `extreme_risk` 升级成正式放权规则。
+
+4. **当前阶段定位**
+   - 这条线保留研究价值；
+   - 但当前不进入正式实现卡；
+   - 也不抢在当前主线前面。

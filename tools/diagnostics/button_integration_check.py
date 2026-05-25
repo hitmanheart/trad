@@ -111,7 +111,7 @@ def test_button_workflow():
             print(f"\nâ ç¼ºå£åæå¤±è´¥: {error}")
             return False
 
-    except Exception as e:
+    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"æµè¯å¤±è´¥: {e}", exc_info=True)
         print(f"\nâ æµè¯å¤±è´¥: {e}")
         return False
@@ -147,7 +147,7 @@ def test_ui_integration():
         print("\nâ UIéæç¹éªè¯éè¿")
         return True
 
-    except Exception as e:
+    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"UIéææµè¯å¤±è´¥: {e}", exc_info=True)
         print(f"\nâ UIéææµè¯å¤±è´¥: {e}")
         return False
@@ -183,7 +183,7 @@ def main():
             print("\nâ ï¸  é¨åæµè¯æªéè¿ï¼è¯·æ£æ¥æ¥å¿")
             return False
 
-    except Exception as e:
+    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"æµè¯å¤±è´¥: {e}", exc_info=True)
         print(f"\nâ æµè¯å¤±è´¥: {e}")
         return False

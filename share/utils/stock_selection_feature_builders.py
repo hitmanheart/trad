@@ -102,7 +102,7 @@ def build_stock_selection_features_v2(
     base_ts = pd.Timestamp(as_of_date).normalize()
     try:
         pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except Exception:
+    except (TypeError, ValueError, KeyError, AttributeError):
         return None
     if pos0 < 0 or pos0 >= len(df.index):
         return None
@@ -181,13 +181,13 @@ def build_stock_selection_features_v2(
 def _safe_get(d: dict[str, Any], k: str, default: float = 0.0) -> float:
     try:
         return float(d.get(k, default) or default)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return float(default)
 
 def _safe_float(v: Any) -> float:
     try:
         x = float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return float("nan")
     return float(x) if np.isfinite(x) else float("nan")
 
@@ -266,7 +266,7 @@ def build_stock_selection_features_v3(
             b1 = _safe_float(margin_buy_hist[-1])  # today (latest)
             if np.isfinite(b0) and np.isfinite(b1) and b0 > 0.0:
                 chg = float(b1 / b0 - 1.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             chg = float("nan")
     feats["margin_buy_chg_5d"] = float(chg) if np.isfinite(chg) else float("nan")
 
@@ -329,7 +329,7 @@ def _extract_hist_until_as_of(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> pd.
     base_ts = pd.Timestamp(as_of_date).normalize()
     try:
         pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except Exception:
+    except (TypeError, ValueError, KeyError, AttributeError):
         return None
     if pos0 < 0 or pos0 >= len(df.index):
         return None
@@ -364,7 +364,7 @@ def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> di
                 import json
 
                 probability_distribution = json.loads(probability_distribution)
-            except Exception:
+            except (TypeError, ValueError, json.JSONDecodeError):
                 probability_distribution = None
     values = build_market_env_probability_observation_features(
         probability_distribution=probability_distribution if isinstance(probability_distribution, dict) else None,

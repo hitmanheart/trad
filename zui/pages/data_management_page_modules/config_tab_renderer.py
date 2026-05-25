@@ -48,7 +48,7 @@ def render_config_tab(page_instance) -> None:  # noqa: ARG001
                 {"key": "redis_db", "value": redis_settings.resolve_redis_db()},
             ]
         )
-    except Exception as e:
+    except (ImportError, AttributeError, OSError, ValueError) as e:
         rows.append({"key": "error", "value": f"SSOT 配置读取失败: {e!s}"})
 
     df = pd.DataFrame(rows)
@@ -85,5 +85,5 @@ def _redact_uri(uri: str) -> str:
         userinfo, hostpart = rest.split("@", 1)
         user, _pwd = userinfo.split(":", 1)
         return f"{scheme}://{user}:***@{hostpart}"
-    except Exception:
+    except (ValueError, TypeError):
         return uri

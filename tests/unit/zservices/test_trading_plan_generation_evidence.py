@@ -980,6 +980,24 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
                             "opportunistic": "shared_scope_all_traders",
                             "explorer": "repair_scope_v1_sig",
                         },
+                        "feature_scope_details_by_trader": {
+                            "stable": {
+                                "scope_id": "stable_scope_v1",
+                                "feature_scope_signature": "stable_scope_v1_sig",
+                                "feature_cols": ["feat_stable", "feat_shared"],
+                            },
+                            "trend": {
+                                "scope_id": "trend_scope_v1",
+                                "feature_scope_signature": "trend_scope_v1_sig",
+                                "feature_cols": ["feat_trend", "feat_shared"],
+                            },
+                        },
+                        "effective_feature_cols_by_trader": {
+                            "stable": ["feat_stable", "feat_shared"],
+                            "trend": ["feat_trend", "feat_shared"],
+                            "opportunistic": ["feat_opp", "feat_shared"],
+                            "explorer": ["feat_explorer", "feat_shared"],
+                        },
                     },
                 }
             },
@@ -1085,6 +1103,11 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert stock_meta.get("design_version") == "stock_selection_design_demo"
     assert (stock_meta.get("feature_scope_by_trader") or {}).get("trend") == "trend_scope_v1"
     assert (stock_meta.get("feature_scope_signature_by_trader") or {}).get("explorer") == "repair_scope_v1_sig"
+    assert (stock_meta.get("effective_feature_cols_by_trader") or {}).get("trend") == ["feat_trend", "feat_shared"]
+    assert ((stock_meta.get("feature_scope_details_by_trader") or {}).get("stable") or {}).get("feature_cols") == [
+        "feat_stable",
+        "feat_shared",
+    ]
     rl_meta = pm.get("rl_runtime") if isinstance(pm.get("rl_runtime"), dict) else {}
     assert rl_meta.get("observation_schema_version") == "d1_observation_v10_3_raw_env_sector_facts"
     assert isinstance(rl_meta.get("incumbents_by_trader"), dict)
@@ -1156,6 +1179,72 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     gcm = (g.get("plan_metadata") or {}).get("cost_model") or {}
     assert abs(float(gcm.get("commission")) - 0.00011) < 1e-12
     assert abs(float(gcm.get("slippage")) - 0.00022) < 1e-12
+
+
+def test_load_stock_selection_plan_metadata_exposes_effective_feature_cols(tmp_path, monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_generate as mod
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "stock_selector_registry__global.json").write_text(
+        json.dumps(
+            {
+                "current": {
+                    "version_id": "selector_v_meta",
+                    "updated_at": "2026-01-08T00:00:00",
+                    "metadata": {
+                        "manifest_path": "runtime_data/demo_selector_manifest.json",
+                        "design_version": "stock_selection_design_demo",
+                        "feature_set_version": "stock_selection_features_demo",
+                        "label_family_version": "label_demo",
+                        "training_profile_id": "profile_demo",
+                        "feature_scope_by_trader": {
+                            "stable": "stable_scope_v1",
+                            "trend": "trend_scope_v1",
+                            "opportunistic": "shared_scope_all_traders",
+                            "explorer": "repair_scope_v1",
+                        },
+                        "feature_scope_signature_by_trader": {
+                            "stable": "stable_scope_v1_sig",
+                            "trend": "trend_scope_v1_sig",
+                            "opportunistic": "shared_scope_all_traders",
+                            "explorer": "repair_scope_v1_sig",
+                        },
+                        "feature_scope_details_by_trader": {
+                            "stable": {
+                                "scope_id": "stable_scope_v1",
+                                "feature_scope_signature": "stable_scope_v1_sig",
+                                "feature_cols": ["feat_stable", "feat_shared"],
+                            }
+                        },
+                        "effective_feature_cols_by_trader": {
+                            "stable": ["feat_stable", "feat_shared"],
+                            "trend": ["feat_trend", "feat_shared"],
+                            "opportunistic": ["feat_opp", "feat_shared"],
+                            "explorer": ["feat_explorer", "feat_shared"],
+                        },
+                    },
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    meta = mod._load_stock_selection_plan_metadata(
+        snapshot={"stock_selector_version_id": "selector_v_meta"},
+        snapshot_path=str(tmp_path / "snapshot.json"),
+    )
+
+    assert meta["stock_selector_version_id"] == "selector_v_meta"
+    assert (meta.get("feature_scope_signature_by_trader") or {}).get("explorer") == "repair_scope_v1_sig"
+    assert (meta.get("effective_feature_cols_by_trader") or {}).get("trend") == ["feat_trend", "feat_shared"]
+    assert ((meta.get("feature_scope_details_by_trader") or {}).get("stable") or {}).get("feature_cols") == [
+        "feat_stable",
+        "feat_shared",
+    ]
 
 
 def test_trading_plan_market_env_metadata_prefers_pointer_model_version_over_stale_evidence(

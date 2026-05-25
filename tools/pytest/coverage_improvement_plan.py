@@ -94,7 +94,7 @@ class CoverageAnalyzer:
             logger.info(f"✅ 解析完成，共 {len(coverage_data)} 个文件")
             return coverage_data
 
-        except Exception as e:
+        except (OSError, ET.ParseError, AttributeError, TypeError, ValueError) as e:
             logger.error(f"❌ 解析覆盖率报告失败: {e}")
             return {}
 
@@ -409,7 +409,7 @@ def main():
             return 0
         return 1
 
-    except Exception as e:
+    except (OSError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"❌ 分析过程出错: {e}")
         return 1
 

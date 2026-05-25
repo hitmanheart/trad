@@ -13,7 +13,7 @@ from typing import Any
 def _as_int(v: Any) -> int:
     try:
         return int(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -22,7 +22,7 @@ def main() -> int:
         from zservices.preflight.import_surface_audit_service import (
             generate_import_surface_audit_report,
         )
-    except Exception as exc:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
         print(f"[no_scripts_imports_gate] IMPORT_ERROR: {exc}")
         return 2
 

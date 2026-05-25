@@ -128,7 +128,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             )
 
             st.plotly_chart(fig, use_container_width=True)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染适应度趋势图表失败: {e}")
             st.error(f"渲染适应度趋势图表失败: {e}")
 
@@ -168,7 +168,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 margin=self.chart_config["margin"],
             )
             st.plotly_chart(fig, use_container_width=True)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染进化热力图失败: {e}")
             st.error(f"渲染进化热力图失败: {e}")
 
@@ -193,7 +193,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 st.metric("Avg Fitness", f"{avg_fitness:.4f}")
             with cols[3]:
                 st.metric("Last Update", datetime.now().strftime("%H:%M:%S"))
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染趋势统计失败: {e}")
 
     def _render_kpi_leaderboard(self, kpis: list[Any]) -> None:
@@ -209,7 +209,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 else:
                     rows.append({"value": str(item)})
             st.dataframe(pd.DataFrame(rows))
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染 KPI 排行榜失败: {e}")
             st.error(f"渲染 KPI 排行榜失败: {e}")
 
@@ -218,7 +218,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         try:
             st.subheader("📊 代际对比明细")
             st.dataframe(data if data is not None else pd.DataFrame())
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染代际对比表格失败: {e}")
             st.error(f"渲染代际对比表格失败: {e}")
 
@@ -251,7 +251,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 st.metric("Variance", f"{variance:.6f}")
             with cols[2]:
                 st.metric("Improvement", f"{improvement:.4f}")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染收敛指标失败: {e}")
 
     def render_fitness_trend_analysis(
@@ -270,7 +270,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 time_range=time_range,
                 show_smoothed=show_smoothed,
             )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"渲染适应度趋势分析失败: {e}")
             st.error(f"渲染适应度趋势分析失败: {e}")
 
@@ -314,7 +314,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             # 详细性能表格
             self._render_performance_table(kpi_data)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"渲染部落性能对比失败: {e}")
             st.error(f"渲染部落性能对比失败: {e}")
         return fig
@@ -365,7 +365,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
 
             return df
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取适应度趋势数据失败: {e}")
             return pd.DataFrame()
 
@@ -381,7 +381,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 return np.asarray(data, dtype=float)
             kernel = np.ones(window) / float(window)
             return np.convolve(np.asarray(data, dtype=float), kernel, mode="same")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"平滑数据失败: {e}")
             return np.asarray(data, dtype=float) if data is not None else np.array([])
 
@@ -393,7 +393,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             if trend_data is None or trend_data.empty:
                 return
             self._render_trend_statistics(trend_data)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"展示适应度统计失败: {e}")
 
     def _render_fitness_comparison_bar(self, kpi_data: dict[str, Any]) -> None:
@@ -412,7 +412,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             )
             fig.update_layout(title="平均适应度对比", yaxis_title="Avg Fitness")
             st.plotly_chart(fig, use_container_width=True)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染适应度对比柱状图失败: {e}")
 
     def _render_performance_radar(self, kpi_data: dict[str, Any]) -> None:
@@ -435,7 +435,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 )
             fig.update_layout(title="性能雷达图", polar=dict(radialaxis=dict(visible=True)))
             st.plotly_chart(fig, use_container_width=True)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染性能雷达图失败: {e}")
 
     def _render_performance_table(self, kpi_data: dict[str, Any]) -> None:
@@ -445,7 +445,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 return
             df = pd.DataFrame(list(kpi_data.values()))
             st.dataframe(df)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染性能表格失败: {e}")
 
     def _add_convergence_curve(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
@@ -461,7 +461,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 row=row,
                 col=col,
             )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"添加收敛曲线失败: {e}")
 
     def _add_variance_curve(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
@@ -477,7 +477,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 row=row,
                 col=col,
             )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"添加方差曲线失败: {e}")
 
     def _add_improvement_rate(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
@@ -493,7 +493,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 row=row,
                 col=col,
             )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"添加改进率曲线失败: {e}")
 
     def _add_convergence_indicator(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
@@ -513,7 +513,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 row=row,
                 col=col,
             )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"添加收敛指示器失败: {e}")
 
     def _show_convergence_diagnosis(self, data: pd.DataFrame) -> None:
@@ -533,7 +533,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 st.info("收敛状态：正在收敛")
             else:
                 st.warning("收敛状态：尚未收敛")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"收敛诊断失败: {e}")
 
     def _get_diversity_data(self, generations: int | Any, diversity_metrics: list[str]) -> pd.DataFrame:
@@ -553,7 +553,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
 
             try:
                 max_gens = int(generations) if isinstance(generations, (int, float, str)) else 50
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 max_gens = 50
             records: list[dict[str, Any]] = []
 
@@ -581,7 +581,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             df = pd.DataFrame(records)
             keep = ["generation"] + [m for m in diversity_metrics if m in df.columns]
             return df[keep] if not df.empty else df
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"获取多样性数据失败: {e}")
             return pd.DataFrame()
 
@@ -603,7 +603,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             )
             fig.update_layout(title="多样性热力图", xaxis_title="代数", yaxis_title="指标")
             st.plotly_chart(fig, use_container_width=True)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染多样性热力图失败: {e}")
 
     def _show_diversity_statistics(self, diversity_data: pd.DataFrame, metrics: list[str]) -> None:
@@ -620,7 +620,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                     continue
                 with cols[idx]:
                     st.metric(metric, f"{float(series.iloc[-1]):.4f}")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"展示多样性统计失败: {e}")
 
     def _get_generation_comparison_data(
@@ -647,7 +647,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                             row[m] = record.get(m, 0.0)
                         records.append(row)
             return pd.DataFrame(records)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"获取代际对比数据失败: {e}")
             return pd.DataFrame()
 
@@ -661,7 +661,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 return
             summary = comparison_data.groupby(["generation"])[metrics].mean().reset_index()
             st.dataframe(summary)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染指标对比失败: {e}")
 
     def _render_distribution_comparison(
@@ -685,7 +685,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 )
             fig.update_layout(barmode="overlay", title="Fitness 分布对比")
             st.plotly_chart(fig, use_container_width=True)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染分布对比失败: {e}")
 
     def _render_evolution_trajectory(
@@ -716,7 +716,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 title="进化轨迹（平均适应度）", xaxis_title="代数", yaxis_title="Fitness"
             )
             st.plotly_chart(fig, use_container_width=True)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"渲染进化轨迹失败: {e}")
 
     def _apply_time_range_filter(
@@ -734,7 +734,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             if time_range == EvolutionTimeRange.LAST_100_GENERATIONS:
                 return df[df["generation"] >= max_gen - 99]
             return df
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"应用时间范围过滤失败: {e}")
             return df
 
@@ -746,7 +746,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             end = float(window_fitness[-1])
             base = abs(start) if abs(start) > 1e-8 else 1.0
             return (end - start) / base
-        except Exception as e:
+        except (TypeError, ValueError, OverflowError) as e:
             self.logger.exception(f"计算改进率失败: {e}")
             return 0.0
 
@@ -760,6 +760,6 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             denom = abs(mean) if abs(mean) > 1e-8 else 1.0
             score = 1.0 - (std / denom)
             return float(max(0.0, min(1.0, score)))
-        except Exception as e:
+        except (TypeError, ValueError, OverflowError) as e:
             self.logger.exception(f"计算收敛分数失败: {e}")
             return 0.0

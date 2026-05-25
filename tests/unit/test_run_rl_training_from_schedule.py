@@ -239,6 +239,66 @@ def test_build_trader_plan_context_marks_new_standard_precheck() -> None:
     assert planned["meta"]["new_standard_precheck"] is True
 
 
+def test_build_trader_plan_context_keeps_reward_candidate_pack_metadata() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 730,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "opportunistic_reward_regression_v1",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="opportunistic",
+        cfg=cfg,
+        args=args,
+        mode="regression",
+        batch_id="batch_reward_card_1",
+        as_of_date="2026-05-23",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["optimization_lane"] == "reward_candidate"
+    assert meta["optimization_pack_id"] == "opportunistic_reward_regression_v1"
+    assert planned["meta"]["optimization_pack_id"] == "opportunistic_reward_regression_v1"
+    assert repeat_plan[0]["extra_metadata"]["optimization_pack_id"] == "opportunistic_reward_regression_v1"
+
+
+def test_build_trader_plan_context_keeps_reward_candidate_pack_metadata_v2a() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 730,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "opportunistic_reward_regression_v2a",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="opportunistic",
+        cfg=cfg,
+        args=args,
+        mode="regression",
+        batch_id="batch_reward_card_2a",
+        as_of_date="2026-05-23",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["optimization_lane"] == "reward_candidate"
+    assert meta["optimization_pack_id"] == "opportunistic_reward_regression_v2a"
+    assert planned["meta"]["optimization_pack_id"] == "opportunistic_reward_regression_v2a"
+    assert repeat_plan[0]["extra_metadata"]["optimization_pack_id"] == "opportunistic_reward_regression_v2a"
+
+
 def test_trigger_training_post_eval_cloud_review_for_batch_uses_batch_signature(monkeypatch) -> None:
     captured: dict[str, object] = {}
 

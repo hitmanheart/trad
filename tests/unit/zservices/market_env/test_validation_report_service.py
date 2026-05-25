@@ -35,6 +35,32 @@ def _build_index_daily(symbol: str, root: Path, *, turn_offset: float = 0.0) -> 
     frame.to_csv(out_dir / f"{symbol}_daily.csv", index=False, encoding="utf-8")
 
 
+def _build_index_minute_30m(symbol: str, root: Path) -> None:
+    rows: list[dict[str, object]] = []
+    for day in pd.bdate_range("2025-09-01", periods=8):
+        values = [100.0, 101.0, 102.0, 101.0, 100.0, 99.0, 98.0, 97.0]
+        for slot, close in zip(
+            ["09:30", "10:00", "10:30", "11:00", "13:00", "13:30", "14:00", "14:30"],
+            values,
+            strict=True,
+        ):
+            rows.append(
+                {
+                    "ts_code": symbol,
+                    "trade_time": f"{day.strftime('%Y-%m-%d')} {slot}:00",
+                    "close": close,
+                    "open": close,
+                    "high": close + 1.0,
+                    "low": close - 1.0,
+                    "vol": 1.0,
+                    "amount": 1000.0,
+                }
+            )
+    out_dir = root / "trad_data" / "unified" / "raw" / "index" / "minute_30m"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_csv(out_dir / f"{symbol}_minute_30m.csv", index=False, encoding="utf-8")
+
+
 def _build_facts_csv(symbol: str, root: Path, *, variant: str = "base") -> str:
     dates = pd.bdate_range("2025-01-02", periods=180)
     envs: list[str] = []
@@ -158,6 +184,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     monkeypatch.chdir(tmp_path)
     _build_index_daily("000300.SH", tmp_path, turn_offset=0.0)
     _build_index_daily("000905.SH", tmp_path, turn_offset=3.0)
+    for minute_symbol in ("000300.SH", "000905.SH", "000852.SH", "399006.SZ"):
+        _build_index_minute_30m(minute_symbol, tmp_path)
     facts_300 = _build_facts_csv("000300.SH", tmp_path, variant="base")
     facts_905 = _build_facts_csv("000905.SH", tmp_path, variant="divergent")
     _write_pointer(tmp_path, {"000300.SH": facts_300, "000905.SH": facts_905})
@@ -182,10 +210,38 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert summary.get("label_quality_short_run_le_2d_rate_mean") is not None
     assert summary.get("label_quality_smoothing_semantic_delta_mean") is not None
     assert summary.get("label_quality_smoothing_flip_rate_delta_mean") is not None
+    assert summary.get("index_minute_30m_validation_status") == "ready"
+    assert summary.get("index_minute_30m_ready_count") == 4
+    assert summary.get("index_minute_30m_required_count") == 4
     feature_contract = (out.get("inputs") or {}).get("feature_contract") or {}
     assert feature_contract.get("feature_profile") == "index_core_v2"
     assert feature_contract.get("model_feature_count") == 12
     assert feature_contract.get("feature_source_version") == "market_env_daily_facts_model_features_v1"
+    minute_validation = out.get("index_minute_30m_validation_read") or {}
+    assert minute_validation.get("review_version") == "index_minute_30m_validation_read_v1"
+    assert minute_validation.get("apply_path") == "readonly_or_zero_behavior"
+    assert minute_validation.get("facts_only") is True
+    assert minute_validation.get("no_behavior_change") is True
+    assert minute_validation.get("formal_consumers") == []
+    assert minute_validation.get("ready_for_formal_promotion") is False
+    assert (minute_validation.get("sample_gate") or {}).get("minimum_trade_days") == 60
+    assert (minute_validation.get("sample_gate") or {}).get("ready_for_incremental_power_conclusion") is False
+    assert "market_env_model_feature" in (minute_validation.get("must_not_read_as") or [])
+    current_signals = minute_validation.get("current_incremental_signals") or {}
+    assert "late_session_return_30m_by_index" in current_signals
+    assert "cyb_vs_hs300_late_return_spread" in current_signals
+    assert isinstance(minute_validation.get("minimum_metric_definitions"), list)
+    metric_ids = {
+        str(item.get("metric_id") or "")
+        for item in minute_validation.get("minimum_metric_definitions") or []
+        if isinstance(item, dict)
+    }
+    assert {
+        "late_session_return_30m_precision_recall",
+        "cyb_vs_hs300_late_return_spread_hit_rate",
+        "intraday_max_drawdown_30m_next_day_drawdown_delta",
+        "close_location_30m_low_close_risk_layering",
+    } <= metric_ids
     assert out.get("artifacts")
     assert (tmp_path / "runtime_data" / "market_env_validation_last.json").exists()
     history_dir = tmp_path / "runtime_data" / "market_env_validation_history"

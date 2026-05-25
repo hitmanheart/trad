@@ -143,7 +143,7 @@ class UnifiedStatusQueryService:
 
             return result
 
-        except Exception as e:
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"查询执行失败: {e}", extra={"query_id": request.query_id})
             self._metrics["failed_queries"] += 1
             return QueryResult(
@@ -403,7 +403,7 @@ class UnifiedStatusQueryService:
                 success=True,
                 data=data,
             )
-        except Exception as e:
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
             return QueryResult(
                 query_id=request.query_id,
                 success=False,

@@ -9,7 +9,7 @@ import sys
 def _resolve_subprocess_timeout() -> int:
     try:
         return max(60, int(os.environ.get("PYTEST_RUN_TIMEOUT_SECONDS", "300")))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return 300
 
 
@@ -41,7 +41,7 @@ def run_pytest_with_output_capture():
     except subprocess.TimeoutExpired:
         print("测试运行超时")
         return False
-    except Exception as e:
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
         print(f"运行测试时发生错误: {e}")
         return False
 
@@ -83,7 +83,7 @@ def run_pytest_on_docker():
     except subprocess.TimeoutExpired:
         print("测试运行超时")
         return False
-    except Exception as e:
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
         print(f"运行测试时发生错误: {e}")
         return False
 

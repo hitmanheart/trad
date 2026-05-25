@@ -27,7 +27,7 @@ def _split_int_csv(raw: str) -> list[int]:
     for item in _split_csv(raw):
         try:
             out.append(int(item))
-        except Exception:
+        except ValueError:
             continue
     return out
 

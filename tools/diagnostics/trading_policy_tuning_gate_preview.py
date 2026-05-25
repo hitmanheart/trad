@@ -50,7 +50,7 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 
 
@@ -59,7 +59,7 @@ def _try_float(x: Any) -> float | None:
         if x is None:
             return None
         return float(x)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -218,7 +218,7 @@ def generate_trading_policy_tuning_gate_preview_report(
     try:
         t_inputs = tuning.get("inputs") if isinstance(tuning.get("inputs"), dict) else {}
         grid_used = t_inputs.get("tuning_grid_options") if isinstance(t_inputs.get("tuning_grid_options"), dict) else None
-    except Exception:
+    except AttributeError:
         grid_used = None
 
     # Top-3 candidates by score for context

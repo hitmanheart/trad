@@ -63,7 +63,7 @@ def _list_plan_days(*, plan_root: Path, trader_types: list[str]) -> list[date]:
             continue
         try:
             d = date.fromisoformat(str(p.name))
-        except Exception:
+        except ValueError:
             continue
         # Ignore empty directories: require all requested plan files to exist.
         # This prevents backfill tools from creating "plan day dirs" that later break replay.
@@ -126,7 +126,7 @@ def _iter_iso_weeks_with_trading_days(sd: date, ed: date) -> list[tuple[int, int
         for d in [str(x).strip() for x in (cal_days or []) if str(x).strip()]:
             try:
                 dt = date.fromisoformat(d)
-            except Exception:
+            except ValueError:
                 continue
             iso = dt.isocalendar()
             k = (int(iso.year), int(iso.week))
@@ -135,7 +135,7 @@ def _iter_iso_weeks_with_trading_days(sd: date, ed: date) -> list[tuple[int, int
             seen.add(k)
             out.append(k)
         return out
-    except Exception:
+    except (ImportError, RuntimeError, ValueError):
         # Best-effort fallback: if calendar cannot be loaded offline, keep original strictness.
         return _iter_iso_weeks_between(sd, ed)
 
@@ -199,7 +199,7 @@ def main() -> int:
     for x in _split_csv(str(args.horizons)):
         try:
             horizons.append(int(x))
-        except Exception:
+        except ValueError:
             continue
     horizons = [h for h in horizons if int(h) > 0]
     if not horizons:
@@ -222,7 +222,7 @@ def main() -> int:
                 context={"tool": "replay_weekly_offline_eval_history", "start_day": sd.isoformat(), "end_day": ed.isoformat()},
             )
         trading_day_set = set([str(x).strip() for x in (trading_days or []) if str(x).strip()])
-    except Exception:
+    except (ImportError, RuntimeError, ValueError):
         trading_day_set = None
 
     days = [d for d in days_all if sd <= d <= ed and (trading_day_set is None or d.isoformat() in trading_day_set)]

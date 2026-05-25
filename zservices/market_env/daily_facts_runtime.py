@@ -181,7 +181,6 @@ def _build_market_env_default_semantic_row() -> dict[str, Any]:
         "market_env_confidence": 0.0,
         "market_env_prediction_source": "insufficient_lookback_no_prediction",
         "market_env_probability_distribution_json": "{}",
-        "market_risk_level": "medium",
         "market_trend_direction": "sideways",
         "market_trend_strength": 0.0,
         "market_volatility_state": "medium",
@@ -249,7 +248,6 @@ def _predict_market_env_daily_fact_row(
         processing_time_ms=float(prediction_result.get("processing_time_ms") or 0.0),
         model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
     )
-    risk_level = market_env_service._assess_risk_level(state)  # noqa: SLF001
     values = build_market_env_probability_observation_features(
         probability_distribution={
             str(getattr(env, "value", env)): float(prob)
@@ -269,7 +267,6 @@ def _predict_market_env_daily_fact_row(
         "market_env_probability_distribution_json": _serialize_market_env_probability_distribution(
             probability_distribution
         ),
-        "market_risk_level": str(risk_level),
         "market_trend_direction": getattr(state.trend_direction, "value", str(state.trend_direction)),
         "market_trend_strength": float(state.trend_strength),
         "market_volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),

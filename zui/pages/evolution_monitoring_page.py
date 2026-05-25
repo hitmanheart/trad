@@ -48,7 +48,7 @@ class EvolutionMonitoringPage(ZBasePage):
                 self.visualization_enhanced = EvolutionVisualizationEnhanced(self.evolution_monitor)
                 self.enhanced_features_available = True
                 logger.info("进化监控增强功能已启用")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.warning(f"进化监控增强功能初始化失败: {e}")
 
     # UnifiedBaseManager抽象方法实现
@@ -87,7 +87,7 @@ class EvolutionMonitoringPage(ZBasePage):
             )
             if not ok:
                 return
-        except Exception:
+        except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             # 就绪检查本身失败时，不做演示兜底；保持原有防御逻辑
             pass
 
@@ -210,7 +210,7 @@ class EvolutionMonitoringPage(ZBasePage):
                 summary = self.evolution_monitor.get_evolution_summary()
             except TypeError:
                 summary = self.evolution_monitor.get_evolution_summary(time_range=EvolutionTimeRange.LAST_10_GENERATIONS)
-            except Exception as e:
+            except (RuntimeError, ValueError, KeyError, AttributeError) as e:
                 logger.warning(f"获取策略监控摘要失败: {e}")
 
             if not isinstance(summary, dict):
@@ -267,7 +267,7 @@ class EvolutionMonitoringPage(ZBasePage):
                     caption_parts.append(f"最后更新：{last_update}")
                 st.caption(" | ".join(caption_parts))
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"概览面板渲染失败: {e}")
             st.error(f"概览面板渲染失败: {e}")
 
@@ -285,7 +285,7 @@ class EvolutionMonitoringPage(ZBasePage):
                 st.info("当前还没有足够历史，暂时无法生成部落 KPI。")
                 return
             st.dataframe(kpi_report, use_container_width=True, hide_index=True)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"部落 KPI 渲染失败: {e}")
             st.error(f"部落 KPI 渲染失败: {e}")
 
@@ -355,7 +355,7 @@ class EvolutionMonitoringPage(ZBasePage):
                 f"状态：{status} | 组合交易日：{paper_feedback.get('portfolio_days') or 'N/A'} | "
                 f"生成时间：{paper_feedback.get('generated_at') or 'N/A'}"
             )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"纸面反馈快照渲染失败: {e}")
             st.error(f"纸面反馈快照渲染失败: {e}")
 
@@ -398,7 +398,7 @@ class EvolutionMonitoringPage(ZBasePage):
             else:
                 st.info("请选择至少一个交易员类型")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"适应度趋势渲染失败: {e}")
             st.error(f"适应度趋势渲染失败: {e}")
 
@@ -425,7 +425,7 @@ class EvolutionMonitoringPage(ZBasePage):
                 generation_range=(int(start_gen), int(end_gen)),
             )
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"部落对比渲染失败: {e}")
             st.error(f"部落对比渲染失败: {e}")
 
@@ -449,7 +449,7 @@ class EvolutionMonitoringPage(ZBasePage):
 
             self.visualization_enhanced.render_convergence_analysis(trader_type=trader_type)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"收敛分析渲染失败: {e}")
             st.error(f"收敛分析渲染失败: {e}")
 
@@ -467,7 +467,7 @@ class EvolutionMonitoringPage(ZBasePage):
 
             self.visualization_enhanced.render_diversity_tracking(generations=int(generations))
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"多样性追踪渲染失败: {e}")
             st.error(f"多样性追踪渲染失败: {e}")
     def _render_evolution_overview_chart(self) -> None:
@@ -493,7 +493,7 @@ class EvolutionMonitoringPage(ZBasePage):
         try:
             st.success("🔄 新一轮进化已启动")
             logger.info("启动策略进化")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError) as e:
             st.error(f"启动进化失败: {e!s}")
             logger.error(f"启动进化失败: {e}")
 
@@ -502,7 +502,7 @@ class EvolutionMonitoringPage(ZBasePage):
         try:
             st.success("⏸️ 进化已暂停")
             logger.info("暂停策略进化")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError) as e:
             st.error(f"暂停进化失败: {e!s}")
             logger.error(f"暂停进化失败: {e}")
 
@@ -511,7 +511,7 @@ class EvolutionMonitoringPage(ZBasePage):
         try:
             st.success("📊 策略导出完成")
             logger.info("导出策略数据")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError) as e:
             st.error(f"导出策略失败: {e!s}")
             logger.error(f"导出策略失败: {e}")
 
@@ -520,7 +520,7 @@ class EvolutionMonitoringPage(ZBasePage):
         try:
             st.success("▶️ 参数优化已启动")
             logger.info("启动参数优化")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError) as e:
             st.error(f"启动优化失败: {e!s}")
             logger.error(f"启动优化失败: {e}")
 
@@ -529,7 +529,7 @@ class EvolutionMonitoringPage(ZBasePage):
         try:
             st.success("⏸️ 参数优化已暂停")
             logger.info("暂停参数优化")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError) as e:
             st.error(f"暂停优化失败: {e!s}")
             logger.error(f"暂停优化失败: {e}")
 
@@ -538,7 +538,7 @@ class EvolutionMonitoringPage(ZBasePage):
         try:
             st.success("🔄 种群已重置")
             logger.info("重置进化种群")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError) as e:
             st.error(f"重置种群失败: {e!s}")
             logger.error(f"重置种群失败: {e}")
 

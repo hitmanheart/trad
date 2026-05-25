@@ -96,7 +96,7 @@ def load_fina_indicator_quarterly_frame(*, data_root: Path | None = None) -> pd.
     for fp in files:
         try:
             df = pd.read_csv(fp)
-        except Exception:
+        except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError):
             continue
         if isinstance(df, pd.DataFrame) and not df.empty:
             parts.append(df)

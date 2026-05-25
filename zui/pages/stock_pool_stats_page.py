@@ -107,7 +107,7 @@ class StockPoolStatsPage(BasePage):
             if hasattr(spm, "is_initialized") and not spm.is_initialized:
                 spm.initialize()
             return spm
-        except Exception:
+        except (ImportError, RuntimeError, AttributeError, TypeError, ValueError):
             return None
 
     def _try_get_cached_stock_pool_df(self) -> pd.DataFrame:
@@ -127,7 +127,7 @@ class StockPoolStatsPage(BasePage):
             if isinstance(cached, pd.DataFrame):
                 return cached
             return pd.DataFrame()
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError):
             return pd.DataFrame()
 
     def _try_load_stock_pool_last_meta(self) -> dict[str, Any] | None:
@@ -139,7 +139,7 @@ class StockPoolStatsPage(BasePage):
             with p.open("r", encoding="utf-8") as f:
                 data = json.load(f)
             return data if isinstance(data, dict) else None
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
             return None
 
     def _build_or_update_stock_pool_df(self) -> pd.DataFrame:
@@ -151,18 +151,18 @@ class StockPoolStatsPage(BasePage):
         try:
             if hasattr(spm, "update_stock_pool"):
                 return spm.update_stock_pool()
-        except Exception:
+        except (RuntimeError, AttributeError, TypeError, ValueError):
             pass
 
         try:
             if hasattr(spm, "build_stock_pool"):
                 return spm.build_stock_pool()
-        except Exception:
+        except (RuntimeError, AttributeError, TypeError, ValueError):
             return pd.DataFrame()
 
         try:
             return spm.get_stock_pool()
-        except Exception:
+        except (RuntimeError, AttributeError, TypeError, ValueError):
             return pd.DataFrame()
 
     def _get_stock_pool_context(self) -> dict[str, Any]:
@@ -176,7 +176,7 @@ class StockPoolStatsPage(BasePage):
             source_priority = getattr(dsc, "source_priority", None)
             if isinstance(source_priority, dict):
                 ctx["stock_basic_sources"] = list(source_priority.get("stock_basic") or [])
-        except Exception:
+        except (ImportError, RuntimeError, AttributeError, TypeError, ValueError):
             pass
 
         spm = self._get_spm()
@@ -206,7 +206,7 @@ class StockPoolStatsPage(BasePage):
             with path.open("r", encoding="utf-8") as f:
                 data = json.load(f)
             return data if isinstance(data, dict) else None
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
             return None
 
     def _load_candidate_generation_snapshot(self) -> dict[str, Any] | None:
@@ -233,7 +233,7 @@ class StockPoolStatsPage(BasePage):
                 if data:
                     data["_snapshot_path"] = str(p)
                     return data
-        except Exception:
+        except OSError:
             return None
         return None
 
@@ -252,7 +252,7 @@ class StockPoolStatsPage(BasePage):
     def _format_percent(self, value: Any) -> str:
         try:
             return f"{float(value) * 100:.1f}%"
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return str(value)
 
     def _format_skip_reason(self, reason: Any) -> str:

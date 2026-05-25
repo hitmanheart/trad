@@ -22,7 +22,7 @@ def _safe_load_json(path: Path) -> dict[str, Any] | None:
         with path.open("r", encoding="utf-8") as f:
             obj = json.load(f)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 
 
@@ -38,17 +38,17 @@ def _get_nested(d: dict[str, Any], keys: list[str]) -> Any:
 def _as_str(v: Any) -> str:
     try:
         return str(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return ""
 
 def _float_bucket(v: Any, *, ndigits: int = 4) -> str:
     try:
         x = float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return ""
     try:
         return f"{round(x, ndigits):.{ndigits}f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return ""
 
 

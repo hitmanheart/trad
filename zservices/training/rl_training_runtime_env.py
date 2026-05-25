@@ -155,6 +155,7 @@ def _build_training_env_common_kwargs(
     holding_count_penalty_coef: float,
     target_position_buckets: list[float],
     state_standardization_mode: str,
+    reward_shaping_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "env_family": str(env_family),
@@ -186,6 +187,7 @@ def _build_training_env_common_kwargs(
         "holding_count_penalty_coef": float(holding_count_penalty_coef),
         "target_position_buckets": list(target_position_buckets),
         "state_standardization_mode": str(state_standardization_mode),
+        "reward_shaping_config": dict(reward_shaping_config or {}),
     }
 
 
@@ -362,6 +364,7 @@ def _build_training_env_kwargs(
     holding_count_penalty_coef: float = 0.0,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
+    reward_shaping_config: dict[str, Any] | None = None,
     normalize_env_family_id_fn: Callable[[Any], str] | None = None,
     normalize_reward_mode_fn: Callable[[Any], str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
@@ -395,6 +398,7 @@ def _build_training_env_kwargs(
         risk_pressure_reward_scale=float(risk_pressure_reward_scale or 0.0),
         target_position_buckets=target_position_buckets,
         state_standardization_mode=str(state_standardization_mode or "window"),
+        reward_shaping_config=dict(reward_shaping_config or {}),
     )
     if family == _SEAT_ENV_FAMILY_ID:
         kwargs["seat_symbol_count"] = int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT)

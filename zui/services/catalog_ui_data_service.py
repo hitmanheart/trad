@@ -52,7 +52,7 @@ class CatalogUIDataService:
             if self.enable_cache:
                 self._set_cache(cache_key, model)
             return model
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError) as e:
             logger.error(f"构建 Catalog UI 数据模型失败: {e}")
             return {}
 

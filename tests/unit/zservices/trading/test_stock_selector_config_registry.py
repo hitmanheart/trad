@@ -7,12 +7,22 @@
 from __future__ import annotations
 
 import json
+import pickle
 from pathlib import Path
+
+
+def _write_selector_model_bundle(tmp_path: Path, container_model_path: str, feature_cols: list[str]) -> None:
+    host_path = tmp_path / str(container_model_path).removeprefix("/app/")
+    host_path.parent.mkdir(parents=True, exist_ok=True)
+    with host_path.open("wb") as f:
+        pickle.dump({"feature_cols": list(feature_cols)}, f)
 
 
 def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
+    _write_selector_model_bundle(tmp_path, "/app/models/stock_selection_lgbm_ranker/stable__job_001.pkl", ["feat_stable", "feat_shared"])
+    _write_selector_model_bundle(tmp_path, "/app/models/stock_selection_lgbm_ranker/trend__job_001.pkl", ["feat_trend", "feat_shared"])
     reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
     current = reg.adopt_lgbm_ranker_manifest(
@@ -92,6 +102,11 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
         "selector_quality_repair_204716",
         "selector_quality_repair_225238",
     ]
+    stable_cols = (((latest.get("metadata") or {}).get("effective_feature_cols_by_trader") or {}).get("stable") or [])
+    assert stable_cols == ["feat_stable", "feat_shared"]
+    explorer_detail = (((latest.get("metadata") or {}).get("feature_scope_details_by_trader") or {}).get("explorer") or {})
+    assert explorer_detail.get("scope_id") == "repair_scope_v1"
+    assert explorer_detail.get("feature_scope_signature") == "repair_scope_v1_sig"
     history = reg.get_history("global")
     assert len(history) >= 1
 
@@ -99,6 +114,10 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
 def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_fields(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
+    _write_selector_model_bundle(tmp_path, "/app/models/stock_selection_lgbm_ranker/stable__job_default_scope.pkl", ["feat_stable_default"])
+    _write_selector_model_bundle(tmp_path, "/app/models/stock_selection_lgbm_ranker/trend__job_default_scope.pkl", ["feat_trend_default"])
+    _write_selector_model_bundle(tmp_path, "/app/models/stock_selection_lgbm_ranker/opportunistic__job_default_scope.pkl", ["feat_opp_default"])
+    _write_selector_model_bundle(tmp_path, "/app/models/stock_selection_lgbm_ranker/explorer__job_default_scope.pkl", ["feat_explorer_default"])
     reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
     current = reg.adopt_lgbm_ranker_manifest(
@@ -150,11 +169,18 @@ def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_f
     assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/tmp/style_fit_shadow_report_last.json"
     assert meta.get("style_fit_shadow_status") == "supervised_shadow_pending_refresh"
     assert str(meta.get("style_fit_shadow_refreshed_at") or "").strip()
+    assert (meta.get("effective_feature_cols_by_trader") or {}).get("stable") == ["feat_stable_default"]
+    assert ((meta.get("feature_scope_details_by_trader") or {}).get("stable") or {}).get("scope_id") == "shared_scope_all_traders"
 
 
 def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
+    _write_selector_model_bundle(tmp_path, "/models/stable_old.pkl", ["feat_stable_old"])
+    _write_selector_model_bundle(tmp_path, "/models/trend_old.pkl", ["feat_trend_old"])
+    _write_selector_model_bundle(tmp_path, "/models/opportunistic_old.pkl", ["feat_opp_old"])
+    _write_selector_model_bundle(tmp_path, "/models/explorer_old.pkl", ["feat_explorer_old"])
+    _write_selector_model_bundle(tmp_path, "/models/opportunistic_new.pkl", ["feat_opp_new"])
     reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
     reg.adopt_lgbm_ranker_manifest(
@@ -237,11 +263,23 @@ def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Pa
     assert matrix["trend"]["feature_scope_id"] == "trend_minus_legacy_noise_keep_core_v1"
     assert matrix["opportunistic"]["model_path"] == "/models/opportunistic_new.pkl"
     assert "targeted_adopt" in matrix["opportunistic"]["override_kinds"]
+    effective = metadata.get("effective_feature_cols_by_trader") or {}
+    assert effective["stable"] == ["feat_stable_old"]
+    assert effective["trend"] == ["feat_trend_old"]
+    assert effective["opportunistic"] == ["feat_opp_new"]
+    details = metadata.get("feature_scope_details_by_trader") or {}
+    assert (details["trend"] or {}).get("scope_id") == "trend_minus_legacy_noise_keep_core_v1"
+    assert (details["trend"] or {}).get("feature_scope_signature") == "trend_noise_sig"
 
 
 def test_targeted_adopt_keeps_previous_valid_style_fit_shadow_metadata_when_new_manifest_only_has_placeholder(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
+    _write_selector_model_bundle(tmp_path, "/models/stable_old.pkl", ["feat_stable_old"])
+    _write_selector_model_bundle(tmp_path, "/models/trend_old.pkl", ["feat_trend_old"])
+    _write_selector_model_bundle(tmp_path, "/models/opportunistic_old.pkl", ["feat_opp_old"])
+    _write_selector_model_bundle(tmp_path, "/models/explorer_old.pkl", ["feat_explorer_old"])
+    _write_selector_model_bundle(tmp_path, "/models/opportunistic_new.pkl", ["feat_opp_new"])
     reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
     reg.adopt_lgbm_ranker_manifest(
@@ -456,4 +494,3 @@ def test_ensure_bootstrap_defaults_recovers_previous_valid_style_fit_shadow_meta
     assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_prev"
     assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/prev_shadow.json"
     assert meta.get("style_fit_shadow_status") == "stale_previous_version_kept"
-

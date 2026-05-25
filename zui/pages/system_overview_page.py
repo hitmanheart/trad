@@ -43,7 +43,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -55,7 +55,7 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
             readout_cache_get_json,
             readout_cache_set_json,
         )
-    except Exception:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
         CONTEXT_HUB_INDEX_READOUT_KEY = ""
         readout_cache_get_json = None
         readout_cache_set_json = None
@@ -113,7 +113,7 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
         if readout_cache_set_json is not None:
             readout_cache_set_json(CONTEXT_HUB_INDEX_READOUT_KEY, payload)
         return payload
-    except Exception as exc:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         return {
             "source": "unavailable",
             "status": "error",
@@ -142,7 +142,7 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
             readout_cache_get_json,
             readout_cache_set_json,
         )
-    except Exception:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
         TRAD_DATA_ASSET_INDEX_READOUT_KEY = ""
         readout_cache_get_json = None
         readout_cache_set_json = None
@@ -197,7 +197,7 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
         if readout_cache_set_json is not None:
             readout_cache_set_json(TRAD_DATA_ASSET_INDEX_READOUT_KEY, payload)
         return payload
-    except Exception as exc:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         return {
             "source": "unavailable",
             "status": "error",
@@ -263,7 +263,7 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
             if str(item.get("timestamp") or "") >= str(prev.get("timestamp") or ""):
                 latest[tt] = enriched
         return latest
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return {}
 
 
@@ -329,7 +329,7 @@ def _load_latest_market_env_training_history_entry() -> dict[str, Any] | None:
             return None
         items = [x for x in raw if isinstance(x, dict)]
         return items[-1] if items else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -343,7 +343,7 @@ def _load_latest_sector_env_training_history_entry() -> dict[str, Any] | None:
             return None
         items = [x for x in raw if isinstance(x, dict)]
         return items[-1] if items else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -765,7 +765,7 @@ def _format_eta_compact(seconds: Any) -> str:
         if seconds is None:
             return "-"
         total = max(int(float(seconds)), 0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
     hours, rem = divmod(total, 3600)
     minutes, _secs = divmod(rem, 60)
@@ -779,7 +779,7 @@ def _format_progress_pct(value: Any) -> str:
         if value is None:
             return "-"
         return f"{float(value):.1f}%"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -791,7 +791,7 @@ def _estimate_started_at_from_finish(*, finished_at_utc: Any, wall_seconds: Any)
         dt = datetime.fromisoformat(raw_finished.replace("Z", "+00:00"))
         seconds = float(wall_seconds or 0.0)
         return (dt - pd.Timedelta(seconds=max(seconds, 0.0))).isoformat().replace("+00:00", "Z")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -852,7 +852,7 @@ def _coerce_float(value: Any) -> float | None:
         if value is None:
             return None
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -1477,7 +1477,7 @@ def _extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None)
             _humanize_override_reason_counts,
             _humanize_reduce_execution_reason,
         )
-    except Exception:
+    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return None
 
     out = _build_team_seat_risk_readout(diagnostics)
@@ -1560,7 +1560,7 @@ def _load_stock_selector_base_config() -> dict[str, Any]:
             return {}
         blk = raw.get("stock_selector")
         return dict(blk) if isinstance(blk, dict) else {}
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return {}
 
 
@@ -1571,7 +1571,7 @@ def _load_stock_selector_registry(*, env_tag: str = "global") -> dict[str, Any]:
     try:
         obj = _try_read_json_dict(path)
         return obj if isinstance(obj, dict) else {}
-    except Exception:
+    except (OSError, RuntimeError, TypeError, ValueError):
         return {}
 
 
@@ -1596,7 +1596,7 @@ else:
     try:
         from zservices.governance.service_factory import get_service_factory
         from zservices.governance.service_orchestrator import ServiceOrchestrator
-    except Exception:  # noqa: BLE001
+    except (ImportError, RuntimeError, AttributeError):
         get_service_factory = None  # type: ignore[assignment]
 
         class ServiceOrchestrator:  # type: ignore[no-redef]
@@ -1913,7 +1913,7 @@ class SystemOverviewPage(ZBasePage):
                         symbol = str(row.get('symbol') or '').strip()
                         try:
                             target_position = float(row.get('target_position') or 0.0)
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             continue
                         if symbol:
                             preview_bits.append(f"{symbol}→{target_position * 100:.1f}%")
@@ -1980,7 +1980,7 @@ class SystemOverviewPage(ZBasePage):
                         cand_ret = float(picked_cand.get("total_return"))
                         eq_ret = float(picked_eq.get("total_return"))
                         delta_ret = float(cand_ret - eq_ret)
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         cand_ret = None
                         eq_ret = None
                         delta_ret = None
@@ -1988,7 +1988,7 @@ class SystemOverviewPage(ZBasePage):
                         if bool(picked_gov.get("success")) and eq_ret is not None:
                             gov_ret = float(picked_gov.get("total_return"))
                             delta_gov_ret = float(gov_ret - float(eq_ret))
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         gov_ret = None
                         delta_gov_ret = None
 
@@ -2001,15 +2001,15 @@ class SystemOverviewPage(ZBasePage):
                         if picked_h is not None:
                             try:
                                 cand_sharpe = float(picked_cand.get("sharpe_ratio"))
-                            except Exception:
+                            except (TypeError, ValueError, OverflowError):
                                 cand_sharpe = None
                             try:
                                 cand_max_dd = float(picked_cand.get("max_drawdown"))
-                            except Exception:
+                            except (TypeError, ValueError, OverflowError):
                                 cand_max_dd = None
                             try:
                                 cand_trade_count = int(picked_cand.get("trade_count"))
-                            except Exception:
+                            except (TypeError, ValueError, OverflowError):
                                 cand_trade_count = None
                             try:
                                 cand_blk = picked_item.get("candidate") if isinstance(picked_item, dict) else {}
@@ -2026,7 +2026,7 @@ class SystemOverviewPage(ZBasePage):
                                     cand_cash_partial = int(orders.get("cash_constrained_partial_fill") or 0)
                                 if "turnover" in cost:
                                     cand_turnover = float(cost.get("turnover") or 0.0)
-                            except Exception:
+                            except (TypeError, ValueError, OverflowError):
                                 cand_orders_rejected = None
                                 cand_cash_partial = None
                                 cand_turnover = None
@@ -2086,7 +2086,7 @@ class SystemOverviewPage(ZBasePage):
                         if m_cand.get("success") and m_eq.get("success"):
                             try:
                                 row[f"delta_ret_{h3}"] = float(row[f"cand_ret_{h3}"] - row[f"eq_ret_{h3}"])
-                            except Exception:
+                            except (TypeError, ValueError, OverflowError):
                                 row[f"delta_ret_{h3}"] = None
                     rows3.append(row)
                 if rows3:
@@ -2190,7 +2190,7 @@ class SystemOverviewPage(ZBasePage):
             dropped_count = 0
             try:
                 dropped_count = int(paper_last.get("universe_dropped_count") or 0)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 dropped_count = 0
 
             st.write(
@@ -2245,11 +2245,11 @@ class SystemOverviewPage(ZBasePage):
 
                 try:
                     avg_cash_ratio = float(cu.get("avg_cash_ratio")) if cu.get("avg_cash_ratio") is not None else None
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     avg_cash_ratio = None
                 try:
                     avg_sum_target = float(sw.get("avg_sum_target_position")) if sw.get("avg_sum_target_position") is not None else None
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     avg_sum_target = None
 
                 with st.expander("资金利用率/信号覆盖解释（facts-only）"):
@@ -2266,7 +2266,7 @@ class SystemOverviewPage(ZBasePage):
                     # Plan vs execution gap: only meaningful when plan intends to be invested.
                     try:
                         avg_invested = float(cu.get("avg_invested_ratio")) if cu.get("avg_invested_ratio") is not None else None
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         avg_invested = None
                     if isinstance(avg_sum_target, float) and isinstance(avg_invested, float):
                         gap = float(avg_sum_target - avg_invested)
@@ -2284,7 +2284,7 @@ class SystemOverviewPage(ZBasePage):
                             ratio = float(pc.get("plan_coverage_ratio") or 0.0)
                             hz = pc.get("horizon_requested")
                             mode = str(pc.get("window_mode") or "").strip()
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             present, expected, ratio, hz, mode = 0, 0, 0.0, None, ""
                         sample = pc.get("missing_days_sample") if isinstance(pc.get("missing_days_sample"), list) else []
                         sample_s = "、".join([str(x) for x in sample[:5] if str(x)])
@@ -2300,7 +2300,7 @@ class SystemOverviewPage(ZBasePage):
                         )
                         try:
                             cf_cnt = int(pc.get("carried_forward_days_count") or 0)
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             cf_cnt = 0
                         if cf_cnt > 0:
                             st.caption(f"缺计划日处理: carry_forward_last_plan; 沿用天数={cf_cnt}")
@@ -2336,7 +2336,7 @@ class SystemOverviewPage(ZBasePage):
                     try:
                         audit_path = Path("runtime_data") / "audits" / "trading_plan_exposure_audit_last.json"
                         aud = _try_read_json_dict(audit_path) or {}
-                    except Exception:
+                    except (OSError, RuntimeError, TypeError, ValueError):
                         aud = {}
                     if isinstance(aud, dict) and aud:
                         counts = aud.get("counts") if isinstance(aud.get("counts"), dict) else {}
@@ -2345,7 +2345,7 @@ class SystemOverviewPage(ZBasePage):
                             n_emb = int(counts.get("days_policy_embedded_success") or 0)
                             n_der = int(counts.get("days_policy_derived") or 0)
                             n_un = int(counts.get("days_policy_unavailable") or 0)
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             n_scan, n_emb, n_der, n_un = 0, 0, 0, 0
                         if n_scan > 0:
                             st.caption(
@@ -2369,7 +2369,7 @@ class SystemOverviewPage(ZBasePage):
                         pol = ctx.get("trading_policy") if isinstance(ctx.get("trading_policy"), dict) else {}
                         try:
                             tcr = float(pol.get("target_cash_ratio")) if pol.get("target_cash_ratio") is not None else None
-                        except Exception:
+                        except (TypeError, ValueError, OverflowError):
                             tcr = None
                         env = str(me.get("environment") or "").strip()
                         market_regime = pol.get("market_regime_position") if isinstance(pol.get("market_regime_position"), dict) else {}
@@ -2734,7 +2734,7 @@ class SystemOverviewPage(ZBasePage):
                         msg = str(row.get("error_message") or "").strip()
                         preview.append({"服务": name, "错误": msg or "（无错误信息）"})
                     st.table(preview)
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 pass
 
             preferred = [
@@ -2997,7 +2997,7 @@ class SystemOverviewPage(ZBasePage):
                     ]
                 )
             )
-        except Exception as e:
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.warning(f"SSOT 配置读取失败：{e!s}")
 
         st.divider()
@@ -3128,7 +3128,7 @@ def _redact_uri(uri: str) -> str:
         userinfo, hostpart = rest.split("@", 1)
         user, _pwd = userinfo.split(":", 1)
         return f"{scheme}://{user}:***@{hostpart}"
-    except Exception:
+    except (ValueError, TypeError):
         return uri
 
 

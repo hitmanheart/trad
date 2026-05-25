@@ -51,6 +51,137 @@ _TRAINING_RELEASE_CONTEXT_FIELDS = (
 READONLY_METADATA_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError)
 _LEGACY_ENV_FAMILY_ID = "single_symbol_episode_v1"
 _RL_REWARD_MODE_NET_FEE = "log_return_net_fee"
+_REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, dict[str, Any]] = {
+    "opportunistic_reward_regression_v1": {
+        "target_trader": "opportunistic",
+        "algo_overrides": {
+            "ent_coef": 0.013,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "opportunistic_reward_regression",
+            "multi_horizon_return_weights": {
+                "h5": 0.40,
+                "h10": 0.45,
+                "h20": 0.15,
+            },
+            "retrace_penalty_coef": 0.35,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.06,
+                "min_take_profit_progress_ratio": 0.45,
+                "max_retrace_from_peak_ratio": 0.35,
+                "bonus": 0.012,
+            },
+            "early_peak_decay_guard": {
+                "min_peak_pnl_ratio": 0.05,
+                "min_drawdown_from_peak_ratio": 0.03,
+                "penalty": 0.018,
+            },
+        },
+    },
+    "opportunistic_reward_regression_v2a": {
+        "target_trader": "opportunistic",
+        "algo_overrides": {
+            "ent_coef": 0.011,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "opportunistic_reward_regression",
+            "multi_horizon_return_weights": {
+                "h5": 0.30,
+                "h10": 0.50,
+                "h20": 0.20,
+            },
+            "retrace_penalty_coef": 0.42,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.08,
+                "min_take_profit_progress_ratio": 0.55,
+                "max_retrace_from_peak_ratio": 0.25,
+                "bonus": 0.008,
+            },
+            "early_peak_decay_guard": {
+                "min_peak_pnl_ratio": 0.06,
+                "min_drawdown_from_peak_ratio": 0.025,
+                "penalty": 0.024,
+            },
+        },
+    },
+    "opportunistic_reward_regression_v2a1": {
+        "target_trader": "opportunistic",
+        "algo_overrides": {
+            "ent_coef": 0.011,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "opportunistic_reward_regression",
+            "multi_horizon_return_weights": {
+                "h5": 0.30,
+                "h10": 0.50,
+                "h20": 0.20,
+            },
+            "retrace_penalty_coef": 0.39,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.07,
+                "min_take_profit_progress_ratio": 0.50,
+                "max_retrace_from_peak_ratio": 0.30,
+                "bonus": 0.010,
+            },
+            "early_peak_decay_guard": {
+                "min_peak_pnl_ratio": 0.06,
+                "min_drawdown_from_peak_ratio": 0.025,
+                "penalty": 0.024,
+            },
+        },
+    },
+    "stable_reward_regression_v1": {
+        "target_trader": "stable",
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "stable_reward_regression",
+            "multi_horizon_return_weights": {
+                "h5": 0.15,
+                "h10": 0.35,
+                "h20": 0.50,
+            },
+            "retrace_penalty_coef": 0.28,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.05,
+                "min_take_profit_progress_ratio": 0.45,
+                "max_retrace_from_peak_ratio": 0.24,
+                "bonus": 0.008,
+            },
+            "early_peak_decay_guard": {
+                "min_peak_pnl_ratio": 0.05,
+                "min_drawdown_from_peak_ratio": 0.03,
+                "penalty": 0.018,
+            },
+        },
+    },
+    "stable_reward_regression_v2": {
+        "target_trader": "stable",
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "stable_reward_regression",
+            "multi_horizon_return_weights": {
+                "h5": 0.10,
+                "h10": 0.30,
+                "h20": 0.60,
+            },
+            "retrace_penalty_coef": 0.22,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.06,
+                "min_take_profit_progress_ratio": 0.58,
+                "max_retrace_from_peak_ratio": 0.20,
+                "bonus": 0.006,
+            },
+            "early_peak_decay_guard": {
+                "min_peak_pnl_ratio": 0.08,
+                "min_drawdown_from_peak_ratio": 0.05,
+                "penalty": 0.028,
+            },
+        },
+    },
+}
 
 
 def _safe_str(v: Any) -> str:
@@ -75,6 +206,65 @@ def _normalize_optimization_lane(raw: Any) -> str:
     if lane in _OPTIMIZATION_LANE_LABELS:
         return lane
     return "baseline"
+
+
+def _apply_reward_candidate_pack_overrides(
+    *,
+    meta: dict[str, Any],
+    trader_type: str,
+) -> dict[str, Any]:
+    lane = _normalize_optimization_lane(meta.get("optimization_lane"))
+    pack_id = _safe_str(meta.get("optimization_pack_id"))
+    if lane != "reward_candidate" or not pack_id:
+        return {
+            "status": "inactive",
+            "pack_id": pack_id,
+            "lane": lane,
+        }
+    preset = dict(_REWARD_CANDIDATE_PACK_OVERRIDES.get(pack_id) or {})
+    if not preset:
+        return {
+            "status": "unregistered_pack",
+            "pack_id": pack_id,
+            "lane": lane,
+        }
+    target_trader = _safe_str(preset.get("target_trader")).lower()
+    tt = _safe_str(trader_type).lower()
+    if target_trader and tt and target_trader != tt:
+        return {
+            "status": "target_trader_mismatch",
+            "pack_id": pack_id,
+            "lane": lane,
+            "target_trader": target_trader,
+            "trader_type": tt,
+        }
+    algo_overrides = dict(meta.get("algo_overrides") or {}) if isinstance(meta.get("algo_overrides"), dict) else {}
+    reward_shaping_config = (
+        dict(meta.get("reward_shaping_config") or {})
+        if isinstance(meta.get("reward_shaping_config"), dict)
+        else {}
+    )
+    preset_algo_overrides = dict(preset.get("algo_overrides") or {})
+    preset_reward_shaping = dict(preset.get("reward_shaping_config") or {})
+    for key, value in preset_algo_overrides.items():
+        algo_overrides[str(key)] = value
+    for key, value in preset_reward_shaping.items():
+        reward_shaping_config[str(key)] = value
+    if preset_algo_overrides:
+        meta["algo_overrides"] = dict(algo_overrides)
+    if preset_reward_shaping:
+        reward_shaping_config["pack_id"] = pack_id
+        reward_shaping_config["lane"] = lane
+        reward_shaping_config["target_trader"] = tt
+        meta["reward_shaping_config"] = dict(reward_shaping_config)
+    return {
+        "status": "applied",
+        "pack_id": pack_id,
+        "lane": lane,
+        "target_trader": tt,
+        "applied_algo_override_keys": sorted(str(x) for x in preset_algo_overrides.keys()),
+        "applied_reward_shaping_keys": sorted(str(x) for x in preset_reward_shaping.keys()),
+    }
 
 
 def _build_fundamental_runtime_metadata(
@@ -481,6 +671,11 @@ def _initialize_reward_and_state_effective_metadata(
             "broker_min5_v1" if reward_mode_uses_rate_only_fee_reward_fn(reward_mode_eff) else "disabled"
         ),
         "seat_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
+        "reward_shaping_config": (
+            dict(meta.get("reward_shaping_config") or {})
+            if isinstance(meta.get("reward_shaping_config"), dict)
+            else {}
+        ),
     }
     meta["state_standardization_mode_effective"] = str(state_std_eff)
     return {

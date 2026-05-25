@@ -51,7 +51,7 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = _load_json(path)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -61,7 +61,7 @@ def _load_json_list(path: Path) -> list[Any]:
             return []
         obj = _load_json(path)
         return obj if isinstance(obj, list) else []
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return []
 
 
@@ -70,7 +70,7 @@ def _prune_history(history_dir: Path, keep: int) -> None:
     for stale in rows[int(max(0, keep)) :]:
         try:
             stale.unlink()
-        except Exception:
+        except OSError:
             pass
 
 
@@ -79,7 +79,7 @@ def _coerce_float(value: Any) -> float | None:
         if value is None:
             return None
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

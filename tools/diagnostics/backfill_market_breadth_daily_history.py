@@ -43,7 +43,7 @@ def _read_open_days(*, calendar_path: Path, start_day: str, end_day: str) -> lis
             continue
         try:
             is_open = int(parts[1])
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if is_open != 1:
             continue

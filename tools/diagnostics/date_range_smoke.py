@@ -110,7 +110,7 @@ def main():
 
         return True
 
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         print()
         print("=" * 80)
         print(f"❌ 测试失败: {e}")

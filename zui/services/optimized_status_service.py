@@ -158,7 +158,17 @@ class OptimizedStatusService:
         # 通知订阅者
         if notify_subscribers:
             if self.enable_async_updates:
-                asyncio.create_task(self._async_notify_subscribers(status_info))
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    self._notify_subscribers(status_info)
+                else:
+                    if self._background_task is None:
+                        self._start_background_worker()
+                    if self._background_task is None:
+                        self._notify_subscribers(status_info)
+                    else:
+                        loop.create_task(self._async_notify_subscribers(status_info))
             else:
                 self._notify_subscribers(status_info)
 
@@ -509,7 +519,12 @@ class OptimizedStatusService:
                 except Exception as e:
                     self.logger.error(f"后台工作线程错误: {e}")
 
-        self._background_task = asyncio.create_task(worker())
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self.logger.warning("未检测到运行中的 event loop，跳过异步状态后台 worker 启动")
+            return
+        self._background_task = loop.create_task(worker())
 
     def shutdown(self) -> None:
         """关闭服务"""

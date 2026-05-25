@@ -290,9 +290,11 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
         "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
         _fake_train,
     )
-    monkeypatch.setattr(
-        "zservices.training.style_fit_shadow_training_service.train_style_fit_shadow_supervised",
-        lambda **kwargs: {
+    shadow_train_captured: dict[str, object] = {}
+
+    def _fake_shadow_train(**kwargs):  # noqa: ANN003
+        shadow_train_captured.update(kwargs)
+        return {
             "success": True,
             "status": "supervised_shadow_trained",
             "resolved_shadow_metadata": {
@@ -304,7 +306,11 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
                 "style_fit_shadow_status": "supervised_shadow_trained",
             },
             "maintenance": {"status": "supervised_shadow_trained"},
-        },
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service.train_style_fit_shadow_supervised",
+        _fake_shadow_train,
     )
 
     captured_auto_promote: dict[str, object] = {}
@@ -330,10 +336,134 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
     assert meta["style_fit_source_mode"] == "supervised"
     assert meta["style_fit_shadow_status"] == "supervised_shadow_trained"
     assert ((meta.get("style_fit_shadow_maintenance") or {}).get("status")) == "supervised_shadow_trained"
+    assert shadow_train_captured["selector_version_id"] == "lgbm_ranker__2026-03-25__job123"
+    prev_meta = shadow_train_captured["previous_registry_metadata"]
+    assert isinstance(prev_meta, dict)
+    assert prev_meta["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
     assert captured_auto_promote["manifest"]["style_fit_source_mode"] == "supervised"
     saved_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert saved_manifest["style_fit_source_mode"] == "supervised"
     assert saved_manifest["style_fit_shadow_status"] == "supervised_shadow_trained"
+
+
+def test_execute_lgbm_weekly_training_passes_mixed_current_registry_context_to_shadow_retrain(tmp_path, monkeypatch) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    for ymd in ("20260324", "20260325"):
+        (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
+
+    manifest_path = tmp_path / "runtime_data" / "stock_selection_lgbm_ranker" / "demo_mixed.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps({"style_fit_source_mode": "supervised"}, ensure_ascii=False), encoding="utf-8")
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
+        lambda: _PathManagerStub(tmp_path),
+    )
+    monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_lgbm_job_id", lambda: "job123")
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(
+            {
+                "metadata": {
+                    "label_version_by_trader": {
+                        "stable": "label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12",
+                        "trend": "label_v7_trend_retention_v2_h10",
+                        "opportunistic": "label_v7_industry_neutral_asymmetric_offense_v2_h5",
+                        "explorer": "label_v7_industry_neutral_structural_repair_v1_h5",
+                    },
+                    "feature_scope_by_trader": {
+                        "stable": "shared_scope_all_traders",
+                        "trend": "shared_scope_all_traders",
+                        "opportunistic": "opportunistic_v11_1_structure_plus_energy_v1",
+                        "explorer": "explorer_v11_1_structure_plus_energy_v1",
+                    },
+                    "selector_model_matrix_by_trader": {
+                        "stable": {"model_path": "stable.pkl"},
+                        "trend": {"model_path": "trend.pkl"},
+                        "opportunistic": {"model_path": "opportunistic.pkl"},
+                        "explorer": {"model_path": "explorer.pkl"},
+                    },
+                    "targeted_adopt_trader_types": ["stable"],
+                }
+            }
+        ),
+    )
+
+    def _fake_train(**kwargs):  # noqa: ANN003
+        return {
+            "success": True,
+            "version_id": "lgbm_ranker__2026-03-25__job123",
+            "manifest_path": str(manifest_path),
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-25__job123",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+            "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
+            "style_fit_shadow_trained_at": "2026-03-25T10:30:00+08:00",
+            "style_fit_shadow_status": "supervised_shadow_pending_refresh",
+            "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "models": [
+                {"trader_type": "stable", "success": True},
+                {"trader_type": "trend", "success": True},
+                {"trader_type": "opportunistic", "success": True},
+                {"trader_type": "explorer", "success": True},
+            ],
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        _fake_train,
+    )
+
+    shadow_train_captured: dict[str, object] = {}
+
+    def _fake_shadow_train(**kwargs):  # noqa: ANN003
+        shadow_train_captured.update(kwargs)
+        return {
+            "success": True,
+            "status": "supervised_shadow_trained",
+            "resolved_shadow_metadata": {
+                "style_fit_source_mode": "supervised",
+                "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-25__job123",
+                "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+                "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/2026-03-25_style_fit_shadow_manifest__job123.json",
+                "style_fit_shadow_trained_at": "2026-03-25T11:00:00+08:00",
+                "style_fit_shadow_status": "supervised_shadow_trained",
+            },
+            "maintenance": {
+                "status": "supervised_shadow_trained",
+                "training_context_source": "previous_registry_metadata_mixed_current",
+            },
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service.train_style_fit_shadow_supervised",
+        _fake_shadow_train,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_auto_promotion_service.auto_promote_stock_selector_manifest",
+        lambda **kwargs: {"status": "success", "decision": {"auto_adopted": True}},
+    )
+
+    task = DataUpdateTask(
+        task_id="task-4b",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        metadata={},
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-4b") is True
+    prev_meta = shadow_train_captured["previous_registry_metadata"]
+    assert isinstance(prev_meta, dict)
+    assert sorted((prev_meta.get("selector_model_matrix_by_trader") or {}).keys()) == [
+        "explorer",
+        "opportunistic",
+        "stable",
+        "trend",
+    ]
+    assert (task.metadata["lgbm_weekly_training"].get("style_fit_shadow_maintenance") or {}).get(
+        "training_context_source"
+    ) == "previous_registry_metadata_mixed_current"
 
 
 def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrain_fails(tmp_path, monkeypatch) -> None:

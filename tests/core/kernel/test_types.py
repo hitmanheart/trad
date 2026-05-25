@@ -38,6 +38,7 @@ class TestDataType:
         assert DataType.STOCK.value == "stock"
         assert DataType.FUND_DATA.value == "fund_data"
         assert DataType.INDEX_DAILY.value == "index_daily"
+        assert DataType.INDEX_MINUTE_30M.value == "index_minute_30m"
         assert DataType.NEWS.value == "news"
 
     def test_data_type_str_representation(self):

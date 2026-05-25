@@ -73,7 +73,7 @@ class DataOperationsComponent(BaseUIComponent):
         try:
             # 使用统一架构的依赖验证
             return super().validate_dependencies()
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"依赖验证失败: {e}")
             return False
 
@@ -97,7 +97,7 @@ class DataOperationsComponent(BaseUIComponent):
             self.logger.info(f"使用上下文渲染数据操作组件: {page_name}")
             self._render_data_operations()
             return {"status": "success", "component": "data_operations"}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"上下文渲染失败: {e}")
             st.error(f"数据操作组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
@@ -107,7 +107,7 @@ class DataOperationsComponent(BaseUIComponent):
         try:
             self._render_data_operations()
             return {"status": "success", "component": "data_operations"}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"传统渲染失败: {e}")
             st.error(f"数据操作组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
@@ -398,7 +398,7 @@ class DataOperationsComponent(BaseUIComponent):
         """查询单只股票的基础信息（用于 E2E/统一契约）"""
         try:
             data_adapter = self.get_service("data_adapter")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"未找到数据适配器: {e}")
             return
 
@@ -414,9 +414,9 @@ class DataOperationsComponent(BaseUIComponent):
                 if refresh_mgr and hasattr(refresh_mgr, "refresh_data"):
                     try:
                         refresh_mgr.refresh_data(symbol)
-                    except Exception:
+                    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                         pass
             else:
                 st.info(f"未找到 {symbol} 的数据")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"查询失败: {e}")

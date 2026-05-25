@@ -1437,6 +1437,24 @@ def _load_stock_selection_plan_metadata(
         or str(feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
         for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
     }
+    feature_scope_details_by_trader = {
+        str(trader_type): (
+            dict((matched_meta.get("feature_scope_details_by_trader") or {}).get(trader_type) or {})
+            if isinstance(matched_meta.get("feature_scope_details_by_trader"), dict)
+            else {}
+        )
+        for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+    }
+    effective_feature_cols_by_trader = {
+        str(trader_type): [
+            str(col)
+            for col in list((matched_meta.get("effective_feature_cols_by_trader") or {}).get(trader_type) or [])
+            if str(col)
+        ]
+        if isinstance(matched_meta.get("effective_feature_cols_by_trader"), dict)
+        else []
+        for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+    }
     status = "ready" if matched_entry else ("snapshot_only" if snapshot_obj else "missing")
     return {
         "status": status,
@@ -1452,6 +1470,8 @@ def _load_stock_selection_plan_metadata(
         "training_profile_id": str(matched_meta.get("training_profile_id") or "").strip() or "unknown",
         "feature_scope_by_trader": dict(feature_scope_by_trader),
         "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),
+        "feature_scope_details_by_trader": dict(feature_scope_details_by_trader),
+        "effective_feature_cols_by_trader": dict(effective_feature_cols_by_trader),
         "registry_current_version_id": current_version_id or None,
         "registry_updated_at": str(current_entry.get("updated_at") or "").strip() or None,
         "registry_path": _norm_path(registry_path),

@@ -101,7 +101,7 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
             result["errors"] = 1
             result["details"].append(f"无法创建模块规范: {test_file_path}")
 
-    except Exception as e:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         result["errors"] = 1
         result["details"].append(f"测试执行异常: {e!s}")
         import traceback

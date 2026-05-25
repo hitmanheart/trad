@@ -36,7 +36,7 @@ def _normalize_yyyymmdd(value: str | None) -> str:
 def _safe_float(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     return out if np.isfinite(out) else None
 
@@ -97,7 +97,7 @@ def _read_csv(path: Path | None) -> pd.DataFrame:
         return pd.DataFrame()
     try:
         return pd.read_csv(path)
-    except Exception:
+    except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError):
         return pd.DataFrame()
 
 
@@ -131,7 +131,7 @@ def _member_claim_boundary(*, requested_date: str, effective_date: str, status: 
         return "research_only_member_snapshot_missing", True, None
     try:
         stale_days = int((pd.to_datetime(requested_date) - pd.to_datetime(effective_date)).days)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         stale_days = None
     if status == "earliest_anchor_proxy":
         return "research_only_member_snapshot_proxy", True, stale_days

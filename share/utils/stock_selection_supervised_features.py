@@ -46,7 +46,7 @@ def normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
     try:
         work.index = pd.to_datetime(work.index, errors="coerce").normalize()
         work = work[~work.index.isna()]
-    except Exception:
+    except (TypeError, ValueError, KeyError, AttributeError):
         return pd.DataFrame()
 
     for col in ("close", "volume"):
@@ -81,7 +81,7 @@ def build_supervised_features(
     base_ts = pd.Timestamp(as_of_date).normalize()
     try:
         pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except Exception:
+    except (TypeError, ValueError, KeyError, AttributeError):
         return None
     if pos0 < 0 or pos0 >= len(df.index):
         return None
@@ -136,7 +136,7 @@ def build_forward_return_label(
     base_ts = pd.Timestamp(as_of_date).normalize()
     try:
         pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except Exception:
+    except (TypeError, ValueError, KeyError, AttributeError):
         return None
     if pos0 < 0 or pos0 >= len(df.index):
         return None
@@ -180,7 +180,7 @@ def build_open_to_open_return_label(
     base_ts = pd.Timestamp(as_of_date).normalize()
     try:
         pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except Exception:
+    except (TypeError, ValueError, KeyError, AttributeError):
         return None
     if pos0 < 0 or pos0 >= len(df.index):
         return None
@@ -227,11 +227,11 @@ def calc_max_intraday_drawdown(*, highs: list[float], lows: list[float]) -> floa
     for i in range(n):
         try:
             h = float(highs[i])
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             h = float("nan")
         try:
             low = float(lows[i])
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             low = float("nan")
 
         if np.isfinite(h) and h > 0.0:
@@ -286,7 +286,7 @@ def build_risk_adjusted_open_to_open_return_label(
     base_ts = pd.Timestamp(as_of_date).normalize()
     try:
         pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except Exception:
+    except (TypeError, ValueError, KeyError, AttributeError):
         return float(y)
     if pos0 < 0 or pos0 >= len(df.index):
         return float(y)
@@ -499,7 +499,7 @@ def calc_terminal_loss_penalty(*, ret_open_h: float) -> float:
     """终点亏损惩罚：负收益越大，惩罚越重。"""
     try:
         ret_v = float(ret_open_h)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         ret_v = 0.0
     if not np.isfinite(ret_v):
         ret_v = 0.0
@@ -510,7 +510,7 @@ def calc_deep_loss_penalty(*, ret_open_h: float, threshold: float = 0.03) -> flo
     """终点深亏惩罚：超过阈值后追加更重惩罚。"""
     try:
         ret_v = float(ret_open_h)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         ret_v = 0.0
     if not np.isfinite(ret_v):
         ret_v = 0.0
@@ -521,11 +521,11 @@ def calc_positive_retention_ratio(*, ret_open_h: float, mfe_open_h: float | None
     """正收益保留率：窗口内最好涨幅最后真正留下了多少。"""
     try:
         ret_v = float(ret_open_h)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         ret_v = 0.0
     try:
         mfe_v = float(mfe_open_h) if mfe_open_h is not None else 0.0
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         mfe_v = 0.0
     if not np.isfinite(ret_v):
         ret_v = 0.0
@@ -541,7 +541,7 @@ def calc_max_adverse_excursion_rate(*, entry_open: float, lows: list[float]) -> 
     """最大不利波动（MAE）占 entry_open 的比例，返回正数风险幅度。"""
     try:
         entry = float(entry_open)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     if not np.isfinite(entry) or entry <= 0.0:
         return None
@@ -558,7 +558,7 @@ def calc_max_favorable_excursion_rate(*, entry_open: float, highs: list[float]) 
     """最大有利波动（MFE）占 entry_open 的比例，返回正数弹性幅度。"""
     try:
         entry = float(entry_open)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     if not np.isfinite(entry) or entry <= 0.0:
         return None
@@ -575,11 +575,11 @@ def calc_retrace_from_mfe(*, ret_open_h: float, mfe_open_h: float | None) -> flo
     """计算从窗口内最佳浮盈回落到最终 exit 收益的回吐幅度。"""
     try:
         ret_v = float(ret_open_h)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         ret_v = 0.0
     try:
         mfe_v = float(mfe_open_h) if mfe_open_h is not None else 0.0
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         mfe_v = 0.0
     if not np.isfinite(ret_v):
         ret_v = 0.0
@@ -604,7 +604,7 @@ def build_ranker_label_from_window(
     try:
         entry = float(open_entry)
         exit_ = float(open_exit)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     if not (np.isfinite(entry) and np.isfinite(exit_)) or entry <= 0.0:
         return None
@@ -871,7 +871,7 @@ def build_ranker_label_from_multi_horizon_outcomes(
             return text
         try:
             return f"{int(text)}d"
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return text
 
     norm_returns = {
@@ -1053,13 +1053,13 @@ def neutralize_labels_by_industry(*, labels: dict[str, float], industry_map: dic
 def parse_date_ymd(s: str) -> datetime | None:
     try:
         return datetime.strptime(str(s), "%Y-%m-%d")
-    except Exception:
+    except ValueError:
         return None
 
 
 def safe_float(v: Any) -> float | None:
     try:
         out = float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     return out if np.isfinite(out) else None

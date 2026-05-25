@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame  # noqa: F401
+from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4,
@@ -155,6 +156,129 @@ def _build_market_breadth_confirmation(
             "market_env_active_pointer_change",
             "rl_observation_input",
             "trading_plan_cap_factor",
+            "order_or_position_gate",
+        ],
+    }
+
+
+def _build_index_minute_30m_validation_read(*, as_of_date: str) -> dict[str, Any]:
+    """只读展示指数 30 分钟 facts，并定义后续增量解释力最小评估口径。"""
+    if not str(as_of_date or "").strip():
+        return {
+            "status": "skipped",
+            "reason": "as_of_date_missing",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "no_behavior_change": True,
+        }
+
+    try:
+        facts = build_market_index_risk_facts(as_of_date=str(as_of_date))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+        return {
+            "status": "degraded",
+            "reason": f"index_minute_30m_facts_unavailable:{exc}",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "no_behavior_change": True,
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+        }
+
+    minute_read = facts.get("index_minute_30m_read") if isinstance(facts, dict) else {}
+    if not isinstance(minute_read, dict):
+        minute_read = {}
+    index_facts = minute_read.get("index_facts") if isinstance(minute_read.get("index_facts"), dict) else {}
+    session_rows: dict[str, dict[str, Any]] = {}
+    for symbol, payload in index_facts.items():
+        if not isinstance(payload, dict):
+            continue
+        session_facts = payload.get("session_facts") if isinstance(payload.get("session_facts"), dict) else {}
+        session_rows[str(symbol)] = {
+            "status": str(payload.get("status") or ""),
+            "label": str(payload.get("label") or ""),
+            "session_facts": session_facts,
+        }
+
+    def _session_float(symbol: str, field: str) -> float | None:
+        return _safe_float(((session_rows.get(symbol) or {}).get("session_facts") or {}).get(field))
+
+    cyb_late = _session_float("399006.SZ", "late_session_return_30m")
+    hs300_late = _session_float("000300.SH", "late_session_return_30m")
+    cyb_vs_hs300_late_spread = (
+        float(cyb_late - hs300_late) if cyb_late is not None and hs300_late is not None else None
+    )
+    ready_count = int(minute_read.get("ready_count") or 0)
+    required_count = int(minute_read.get("required_count") or 0)
+
+    return {
+        "review_version": "index_minute_30m_validation_read_v1",
+        "status": str(minute_read.get("status") or "degraded"),
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "no_behavior_change": True,
+        "as_of_date": str(as_of_date),
+        "source_status": str(minute_read.get("status") or ""),
+        "ready_count": ready_count,
+        "required_count": required_count,
+        "coverage_ready": required_count > 0 and ready_count == required_count,
+        "sample_gate": {
+            "minimum_trade_days": 60,
+            "requires_all_4_indices": True,
+            "current_read_is_latest_session_only": True,
+            "ready_for_incremental_power_conclusion": False,
+            "blocking_reason": "historical_metric_window_not_evaluated_in_this_read",
+        },
+        "latest_session_by_index": session_rows,
+        "current_incremental_signals": {
+            "late_session_return_30m_by_index": {
+                symbol: _session_float(symbol, "late_session_return_30m")
+                for symbol in sorted(session_rows)
+            },
+            "cyb_vs_hs300_late_return_spread": cyb_vs_hs300_late_spread,
+            "intraday_max_drawdown_30m_by_index": {
+                symbol: _session_float(symbol, "intraday_max_drawdown_30m")
+                for symbol in sorted(session_rows)
+            },
+            "close_location_30m_by_index": {
+                symbol: _session_float(symbol, "close_location_30m")
+                for symbol in sorted(session_rows)
+            },
+        },
+        "minimum_metric_definitions": [
+            {
+                "metric_id": "late_session_return_30m_precision_recall",
+                "candidate_signal": "late_session_return_30m < threshold",
+                "target": "next_day_weak_or_high_drawdown_state",
+                "baseline": "daily_market_env_or_risk_facts_only",
+            },
+            {
+                "metric_id": "cyb_vs_hs300_late_return_spread_hit_rate",
+                "candidate_signal": "399006.SZ late_session_return_30m - 000300.SH late_session_return_30m < threshold",
+                "target": "growth_or_small_cap_risk_preference_weakened",
+                "baseline": "daily_multi_index_read",
+            },
+            {
+                "metric_id": "intraday_max_drawdown_30m_next_day_drawdown_delta",
+                "candidate_signal": "intraday_max_drawdown_30m bucket",
+                "target": "next_day_max_drawdown",
+                "baseline": "daily_drawdown_and_volatility_facts",
+            },
+            {
+                "metric_id": "close_location_30m_low_close_risk_layering",
+                "candidate_signal": "close_location_30m low bucket",
+                "target": "next_day_risk_layer",
+                "baseline": "daily_close_return_only",
+            },
+        ],
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "market_env_model_feature",
+            "market_env_active_profile_change",
+            "rl_observation_input",
+            "trading_plan_cap_factor",
+            "team_gate_or_position_sizing_signal",
             "order_or_position_gate",
         ],
     }
@@ -2602,6 +2726,14 @@ def generate_market_env_validation_report(
         "multi_index_divergence_rate_mean": _safe_float(multi_index_divergence.get("daily_divergence_rate_mean")),
         "error_count": int(len(errors)),
     }
+    report["index_minute_30m_validation_read"] = _build_index_minute_30m_validation_read(
+        as_of_date=str(report["summary"].get("as_of_date_max") or "")
+    )
+    minute_validation = report["index_minute_30m_validation_read"]
+    if isinstance(minute_validation, dict):
+        report["summary"]["index_minute_30m_validation_status"] = minute_validation.get("status")
+        report["summary"]["index_minute_30m_ready_count"] = minute_validation.get("ready_count")
+        report["summary"]["index_minute_30m_required_count"] = minute_validation.get("required_count")
     market_breadth, market_breadth_path = _load_market_breadth_daily_snapshot(
         as_of_date=str(report["summary"].get("as_of_date_max") or "")
     )

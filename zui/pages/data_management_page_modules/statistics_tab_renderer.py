@@ -50,7 +50,7 @@ def _safe_scan_dir(dir_path: str, *, prefix: str | None = None) -> dict[str, Any
             # Safety: avoid scanning extremely large dirs on every UI render.
             if len(files) >= 5000:
                 break
-    except Exception as e:
+    except OSError as e:
         return {
             "path": dir_path,
             "exists": True,
@@ -75,7 +75,7 @@ def _safe_scan_dir(dir_path: str, *, prefix: str | None = None) -> dict[str, Any
     try:
         ts = latest_by_name.stat().st_mtime
         latest_ts = datetime.fromtimestamp(ts).isoformat(sep=" ", timespec="seconds")
-    except Exception:
+    except (OSError, ValueError):
         latest_ts = None
 
     note = "ok"

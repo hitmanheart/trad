@@ -190,7 +190,7 @@ def test_policy_entry_threshold_clamps_to_score_ceiling() -> None:
     )
 
     thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
-    assert float(thr.get('entry_threshold_raw_before_ceiling') or 0.0) == 1.05
+    assert float(thr.get('entry_threshold_raw_before_ceiling') or 0.0) == 1.07
     assert float(thr.get('entry_threshold_ceiling') or 0.0) == 1.0
     assert thr.get('entry_threshold_ceiling_applied') is True
     assert float(thr.get('entry_threshold_effective') or 0.0) == 1.0
@@ -198,6 +198,66 @@ def test_policy_entry_threshold_clamps_to_score_ceiling() -> None:
     assert float(adjusted.get('AAA', {}).get('target_position') or 0.0) > 0.0
     assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) == 0.0
     assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_zeroed'
+
+
+def test_policy_entry_threshold_skips_held_symbols_without_comparable_score() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 30000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.4, 'LEGACY': 0.2},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'LEGACY': {'close': 10.0, 'last_price': 10.0},
+            'NEW': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+
+    signals = {
+        'AAA': {'target_position': 0.4, 'policy_entry_score': 0.80},
+        'NEW': {'target_position': 0.2, 'policy_entry_score': 0.75},
+    }
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'medium': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': True,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'medium': 1.0},
+            'max_gross_exposure_by_risk': {'medium': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'medium'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0, 'LEGACY': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0, 'LEGACY': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
+    assert float(thr.get('entry_threshold_effective') or 0.0) == 0.8
+    assert float(adjusted.get('NEW', {}).get('target_position') or 0.0) == 0.0
+    assert str((adjusted.get('NEW') or {}).get('override_reason') or '') == 'trading_policy_target_zeroed'
 
 
 def test_policy_take_profit_ladder_reduces_target() -> None:
@@ -1055,9 +1115,68 @@ def test_policy_market_fact_attack_quality_v3_keeps_extreme_as_probe_or_observe(
     shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
     assert shadow_v3.get('advice_level') == 'extreme_repair_probe_v3'
     assert shadow_v3['condition_readout']['extreme_repair_probe'] is True
+    assert shadow_v3['condition_readout']['extreme_risk_default_mode'] == 'observe_only_until_repair_evidence'
     assert shadow_v3['shadow_suggestions']['actions']['probe_extreme_repair_shadow'] is True
     assert shadow_v3['shadow_suggestions']['actions']['allow_extra_buy_acceleration_shadow'] is False
     assert shadow_v3['shadow_suggestions']['actions']['reduce_existing_position_shadow'] is False
+    semantics = shadow_v3['shadow_suggestions']['extreme_risk_semantics']
+    assert semantics['default_mode'] == 'observe_only'
+    assert semantics['formal_buy_acceleration_allowed'] is False
+    assert semantics['requires_repair_evidence_for_probe'] is True
+
+
+def test_policy_extreme_observe_keeps_default_watch_semantics() -> None:
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'risk_level_defaults': {
+            'high': {
+                'target_cash_ratio': 0.35,
+                'max_daily_turnover_buy': 0.10,
+                'max_daily_turnover_sell': 0.15,
+                'entry_delta_score': 0.10,
+            },
+        },
+        'take_profit_ladder': [],
+    }
+
+    _params, diag, _cfg = derive_policy_params(
+        market_env_evidence={'status': 'success'},
+        market_regime_evidence={
+            'position_cap_4_state_read': {'bucket_4_state': 'extreme_risk'},
+            'multi_index_readonly_state': {
+                'status': 'ready',
+                'avg_returns': {
+                    'ret_3d': -0.02,
+                    'ret_10d': -0.07,
+                    'ret_20d': -0.12,
+                    'ret_60d': -0.18,
+                },
+                'avg_drawdowns': {
+                    'drawdown_20d': -0.10,
+                    'drawdown_60d': -0.18,
+                },
+                'avg_volatility': {
+                    'volatility_20d': 0.013,
+                    'volatility_60d': 0.018,
+                },
+                'avg_amount_percentiles': {
+                    'amount_percentile_20d': 0.40,
+                    'amount_percentile_60d': 0.35,
+                },
+            },
+        },
+        policy_config_override=policy_override,
+    )
+
+    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    assert shadow_v3.get('advice_level') == 'extreme_observe_v3'
+    assert shadow_v3['condition_readout']['extreme_observe'] is True
+    assert shadow_v3['condition_readout']['extreme_risk_default_mode'] == 'observe_only_until_repair_evidence'
+    assert shadow_v3['shadow_suggestions']['actions']['probe_extreme_repair_shadow'] is False
+    assert shadow_v3['shadow_suggestions']['actions']['allow_extra_buy_acceleration_shadow'] is False
+    semantics = shadow_v3['shadow_suggestions']['extreme_risk_semantics']
+    assert semantics['default_mode'] == 'observe_only'
 
 
 def test_policy_market_fact_shadow_degrades_when_required_fields_missing() -> None:

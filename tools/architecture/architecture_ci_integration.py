@@ -106,7 +106,7 @@ class ArchitectureCIIntegration:
                 print(f"❌ import-linter check failed ({violation_count} violations)")
 
             return check_result
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             print(f"⚠️ import-linter check exception: {e}")
             return {"exit_code": -1, "success": False, "error": str(e), "violation_count": 0}
 
@@ -172,7 +172,7 @@ class ArchitectureCIIntegration:
                 try:
                     with open(latest_report, encoding="utf-8") as f:
                         complexity_data = json.load(f)
-                except Exception:
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
                     complexity_data = None
                 break
 
@@ -199,7 +199,7 @@ class ArchitectureCIIntegration:
                 print("⚠️ Complexity analysis data not available")
 
             return check_result
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             print(f"⚠️ Complexity analysis exception: {e}")
             return {"exit_code": -1, "success": False, "error": str(e)}
 

@@ -41,7 +41,7 @@ class ArchitectureDashboard:
                 if timestamp >= cutoff_date:
                     report["parsed_timestamp"] = timestamp
                     reports.append(report)
-            except Exception as e:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
                 st.warning(f"无法加载报告 {report_file}: {e}")
 
         return sorted(reports, key=lambda x: x["parsed_timestamp"])

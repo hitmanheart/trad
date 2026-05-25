@@ -32,6 +32,9 @@ def test_team_plan_does_not_auto_use_paper_active_trading_policy_override(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    formal_cfg = json.loads(Path("config/system/trading_policy_config.json").read_text(encoding="utf-8"))
+    expected_policy_version = str(formal_cfg.get("policy_version") or "")
+
     override_cfg = {
         "schema_version": 1,
         "policy_version": "tp_policy_override_test",
@@ -134,7 +137,8 @@ def test_team_plan_does_not_auto_use_paper_active_trading_policy_override(
     full_plan = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
     diag = full_plan.get("diagnostics") or {}
     tp = diag.get("trading_policy") or {}
-    assert str(tp.get("policy_version") or "") != "tp_policy_override_test"
+    assert str(tp.get("policy_version") or "") == expected_policy_version
+    assert str(((tp.get("config") or {}).get("source")) or "").endswith("config/system/trading_policy_config.json")
 
     src = diag.get("trading_policy_active_source") or {}
     assert str(src.get("path") or "").endswith("runtime_data/paper_active/trading_policy_config.json") is False

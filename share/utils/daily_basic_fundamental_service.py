@@ -43,7 +43,7 @@ class LocalDailyBasicFundamentalService:
 
         try:
             df = pd.read_csv(path)
-        except Exception:
+        except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError):
             df = pd.DataFrame()
             self._snapshot_cache[key] = df
             return df
@@ -93,7 +93,7 @@ class LocalDailyBasicFundamentalService:
     def _normalize_trade_date(trade_date: Any) -> str:
         try:
             ts = pd.Timestamp(trade_date)
-        except Exception:
+        except (TypeError, ValueError):
             return ""
         if pd.isna(ts):
             return ""
@@ -116,7 +116,7 @@ class LocalDailyBasicFundamentalService:
                 v = float(dv_ttm)
                 if v >= 0.0:
                     dividend_yield = v / 100.0
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             dividend_yield = None
 
         score = 0.0
@@ -125,19 +125,19 @@ class LocalDailyBasicFundamentalService:
                 v = float(pe)
                 if v > 0.0:
                     score += max(0.0, 30.0 - v) * 2.0
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
         try:
             if pd.notna(pb):
                 v = float(pb)
                 if v > 0.0:
                     score += max(0.0, 5.0 - v) * 10.0
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
         try:
             if dividend_yield is not None:
                 score += min(float(dividend_yield), 0.05) / 0.05 * 10.0
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
         score = float(max(0.0, min(100.0, score)))
 

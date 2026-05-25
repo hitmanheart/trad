@@ -90,7 +90,7 @@ class ArchitectureReporter:
                 "output": raw_output,
                 "stderr": result.stderr or "",
             }
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, subprocess.SubprocessError) as exc:
             return {"available": False, "error": str(exc)}
 
     def _strip_ansi(self, text: str) -> str:
@@ -225,7 +225,7 @@ class ArchitectureReporter:
                     "summary": self._summarize_complexity(complexity_data),
                 }
             return {"available": False, "error": "radon not available"}
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError, TypeError, ValueError) as exc:
             return {"available": False, "error": str(exc)}
 
     def _summarize_complexity(self, complexity_data: dict) -> dict[str, Any]:
@@ -259,7 +259,7 @@ class ArchitectureReporter:
                             "size": file_path.stat().st_size,
                         },
                     )
-                except Exception:
+                except (OSError, RuntimeError, ValueError):
                     continue
 
             return {
@@ -268,7 +268,7 @@ class ArchitectureReporter:
                 "files": file_stats,
                 "huge_files": [f for f in file_stats if f["lines"] > 800],
             }
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, RuntimeError) as exc:
             return {"available": False, "error": str(exc)}
 
     def _generate_summary(self, report: dict[str, Any]) -> dict[str, Any]:

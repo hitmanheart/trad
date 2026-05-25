@@ -31,11 +31,11 @@ def _build_portfolio_view_from_raw_plan(raw_plan: dict[str, Any]) -> dict[str, A
 
     try:
         total_value_f = float(total_value) if total_value is not None else None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         total_value_f = None
     try:
         available_cash_f = float(available_cash) if available_cash is not None else None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         available_cash_f = None
 
     position_value_f = None
@@ -121,7 +121,7 @@ def _to_float(value: Any) -> float | None:
         if value is None:
             return None
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

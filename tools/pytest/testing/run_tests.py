@@ -82,7 +82,7 @@ def run_all_tests():
         print("所有测试通过!")
         return True
 
-    except Exception as e:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError) as e:
         end_time = time.time()
         elapsed_time = end_time - start_time
         print(f"运行测试时发生异常: {e}")
@@ -98,7 +98,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\n测试被用户中断")
         exit(1)
-    except Exception as e:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError) as e:
         print(f"运行测试时发生未知异常: {e}")
         traceback.print_exc()
         exit(1)

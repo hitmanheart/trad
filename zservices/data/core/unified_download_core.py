@@ -45,6 +45,7 @@ DOWNLOAD_RESULT_REPORT_EXCEPTIONS = (
     AttributeError,
 )
 DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_RESULT_REPORT_EXCEPTIONS + (ImportError,)
+INDEX_MINUTE_30M_TIME_GRID_VERSION = "cn_a_share_index_30m_v1"
 
 
 class UnifiedDataDownloadCore(UnifiedManager):
@@ -1491,8 +1492,12 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         try:
             # 1. 准备下载参数
-            start_date = date_range[0].strftime("%Y%m%d") if date_range else None
-            end_date = date_range[1].strftime("%Y%m%d") if date_range else None
+            if data_type == DataType.INDEX_MINUTE_30M and date_range:
+                start_date = date_range[0].strftime("%Y-%m-%d 09:00:00")
+                end_date = date_range[1].strftime("%Y-%m-%d 16:00:00")
+            else:
+                start_date = date_range[0].strftime("%Y%m%d") if date_range else None
+                end_date = date_range[1].strftime("%Y%m%d") if date_range else None
             trade_date = kwargs.get("trade_date")
             storage_mode = self.metadata_manager._get_storage_mode(data_type)
 
@@ -1532,6 +1537,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
             # 4. 保存数据到文件
             file_path = self._save_data(data_type, symbol, df, trade_date)
+            metadata_df = self._load_saved_data_for_metadata(data_type=data_type, file_path=file_path, fallback_df=df)
 
             # 5. 更新元数据
             meta_key = self._coerce_metadata_key(
@@ -1548,7 +1554,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 storage_mode=storage_mode,
             )
             self._update_metadata_with_data(
-                data_type, meta_key, df, file_path, meta_start, meta_end
+                data_type, meta_key, metadata_df, file_path, meta_start, meta_end
             )
 
             # ===== 临时调试日志 START =====
@@ -1626,6 +1632,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 # Facts-only guardrail: do not fail the download on normalization best-effort.
                 pass
 
+        if data_type == DataType.INDEX_MINUTE_30M:
+            df = self._normalize_index_minute_30m_df(df)
+
         if storage_mode == "symbol_based":
             # Symbol-based: {subdir}/{symbol}_{suffix}.csv
             # SSOT note: stock 日线已收敛到 stock/stock_daily/symbol/{SYMBOL}_stock_daily.csv
@@ -1695,7 +1704,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return existing_df
 
         date_col = None
-        for candidate in ("trade_date", "date"):
+        for candidate in ("trade_time", "trade_date", "date"):
             if candidate in existing_df.columns or candidate in new_df.columns:
                 date_col = candidate
                 break
@@ -1712,10 +1721,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
         if date_col is None or date_col not in combined.columns:
             return combined.reset_index(drop=True)
 
-        date_key = combined[date_col].astype(str)
-        combined = combined.assign(_date_key=date_key).drop_duplicates(
-            subset=["_date_key"], keep="last"
-        )
+        date_key = combined[date_col].astype(str).str.strip()
+        combined = combined.assign(_date_key=date_key)
+        if "ts_code" in combined.columns and date_col == "trade_time":
+            combined["_symbol_key"] = combined["ts_code"].astype(str).str.strip()
+            combined = combined.drop_duplicates(subset=["_symbol_key", "_date_key"], keep="last")
+            combined = combined.drop(columns=["_symbol_key"])
+        else:
+            combined = combined.drop_duplicates(subset=["_date_key"], keep="last")
         combined = combined.drop(columns=["_date_key"])
 
         try:
@@ -1727,6 +1740,47 @@ class UnifiedDataDownloadCore(UnifiedManager):
             combined = combined.sort_values(by=[date_col], kind="mergesort")
 
         return combined.reset_index(drop=True)
+
+    @staticmethod
+    def _normalize_index_minute_30m_df(df):
+        """规范化 INDEX_MINUTE_30M：trade_time 可解析、升序、按 ts_code+trade_time 去重。"""
+        import pandas as pd
+
+        if df is None or getattr(df, "empty", True):
+            return df
+        if "trade_time" not in df.columns:
+            raise ValueError("index_minute_30m missing required column: trade_time")
+
+        out = df.copy()
+        trade_time = pd.to_datetime(out["trade_time"].astype(str).str.strip(), errors="coerce")
+        out = out.assign(trade_time=trade_time.dt.strftime("%Y-%m-%d %H:%M:%S"))
+        out = out.dropna(subset=["trade_time"])
+        if out.empty:
+            raise ValueError("index_minute_30m trade_time is not parseable")
+
+        if "ts_code" in out.columns:
+            out = out.drop_duplicates(subset=["ts_code", "trade_time"], keep="last")
+            sort_cols = ["ts_code", "trade_time"]
+        else:
+            out = out.drop_duplicates(subset=["trade_time"], keep="last")
+            sort_cols = ["trade_time"]
+        out = out.sort_values(by=sort_cols, kind="mergesort").reset_index(drop=True)
+
+        leading = [c for c in ("ts_code", "trade_time") if c in out.columns]
+        return out[leading + [c for c in out.columns if c not in leading]]
+
+    def _load_saved_data_for_metadata(self, *, data_type: DataType, file_path: str, fallback_df):
+        if data_type != DataType.INDEX_MINUTE_30M:
+            return fallback_df
+        try:
+            import pandas as pd
+
+            full_path = self.data_root / file_path
+            if full_path.exists():
+                return pd.read_csv(full_path)
+        except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+            pass
+        return fallback_df
 
     @staticmethod
     def _get_date_based_file_name(data_type: DataType, trade_date: str) -> str:
@@ -1827,8 +1881,25 @@ class UnifiedDataDownloadCore(UnifiedManager):
         full_path = self.data_root / file_path
         file_size_kb = full_path.stat().st_size / 1024 if full_path.exists() else 0
 
+        extra_metadata: dict[str, object] = {}
+
         # 从 DataFrame 获取实际日期范围（转换为 YYYYMMDD 格式字符串）
-        if "trade_date" in df.columns:
+        if data_type == DataType.INDEX_MINUTE_30M and "trade_time" in df.columns:
+            ts = pd.to_datetime(df["trade_time"], errors="coerce").dropna()
+            if ts.empty:
+                actual_start = start_date
+                actual_end = end_date
+            else:
+                actual_start = ts.min().strftime("%Y%m%d")
+                actual_end = ts.max().strftime("%Y%m%d")
+                bars_per_day = ts.dt.strftime("%Y%m%d").value_counts()
+                extra_metadata = {
+                    "latest_trade_time": ts.max().strftime("%Y-%m-%d %H:%M:%S"),
+                    "bars_per_day_min": int(bars_per_day.min()),
+                    "bars_per_day_median": float(bars_per_day.median()),
+                    "time_grid_version": INDEX_MINUTE_30M_TIME_GRID_VERSION,
+                }
+        elif "trade_date" in df.columns:
             min_date = pd.to_datetime(df["trade_date"].min())
             max_date = pd.to_datetime(df["trade_date"].max())
             actual_start = min_date.strftime("%Y%m%d")
@@ -1850,7 +1921,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
             end_date=actual_end,
             record_count=len(df),
             file_size_kb=round(file_size_kb, 2),
-            downloaded=True
+            downloaded=True,
+            **extra_metadata,
         )
         self.metadata_manager.save(data_type)
 

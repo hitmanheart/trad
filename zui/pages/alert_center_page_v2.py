@@ -80,7 +80,7 @@ class AlertCenterPageV2(BasePage):
 
         try:
             snap = load_alert_facts(window_hours=window_hours)
-        except Exception as e:  # noqa: BLE001
+        except (OSError, UnicodeError, TypeError, ValueError) as e:
             st.error(f"\u274c \u544a\u8b66\u5feb\u7167\u751f\u6210\u5931\u8d25\uff1a{e!s}")
             logger.exception("alert_center_snapshot_failed")
             return

@@ -29,7 +29,7 @@ def _pick_weekly_window_ends_from_trading_days(trading_days: list[str]) -> list[
     for d in [str(x).strip() for x in (trading_days or []) if str(x).strip()]:
         try:
             dt = date.fromisoformat(d)
-        except Exception:
+        except ValueError:
             continue
         iso = dt.isocalendar()
         by_week.setdefault((int(iso.year), int(iso.week)), []).append(d)

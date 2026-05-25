@@ -30,7 +30,7 @@ def _read_json(path: Path) -> dict[str, Any]:
         return {}
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return {}
     return obj if isinstance(obj, dict) else {}
 
@@ -49,7 +49,7 @@ def _float(x: Any) -> float | None:
         if x is None:
             return None
         return float(x)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -124,7 +124,7 @@ def _extract_series_metrics(offline_eval: dict[str, Any], key: str) -> SeriesMet
     tc: int | None
     try:
         tc = int(trade_count) if trade_count is not None else None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         tc = None
 
     return SeriesMetrics(

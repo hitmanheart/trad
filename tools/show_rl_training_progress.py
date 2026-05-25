@@ -30,7 +30,7 @@ _TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"}
 def _fmt_eta(sec: Any) -> str:
     try:
         s = int(sec)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "未知"
     if s < 0:
         return "未知"
@@ -46,7 +46,7 @@ def _fmt_eta(sec: Any) -> str:
 def _safe_int(v: Any, default: int) -> int:
     try:
         return int(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return int(default)
 
 
@@ -66,7 +66,7 @@ def _auto_pick_path(run_id_contains: str) -> Path | None:
 def _list_active_rl_training_tasks() -> list[dict[str, Any]]:
     try:
         rows = list_active_training_tasks()
-    except Exception:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return []
     out: list[dict[str, Any]] = []
     for row in rows:
@@ -179,7 +179,7 @@ def main() -> int:
                     print(_render_with_runtime_context(obj=obj, path=path))
                 else:
                     print("进度文件不是 dict JSON")
-            except Exception as exc:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 print(f"读取进度文件失败：{exc}")
         else:
             print(f"未找到 RL 训练进度文件：{path}")

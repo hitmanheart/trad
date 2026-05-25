@@ -145,14 +145,14 @@ class EvaluationResult:
                 and hasattr(self.performance_metrics, "overall_fitness")
             ):
                 self.overall_fitness = float(self.performance_metrics.overall_fitness)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             pass
 
         # 追踪时间戳：兼容 str/缺省
         if isinstance(self.timestamp, str):
             try:
                 self.timestamp = datetime.fromisoformat(self.timestamp)
-            except Exception:
+            except (TypeError, ValueError):
                 self.timestamp = None
         if self.timestamp is None:
             self.timestamp = datetime.utcnow()
@@ -289,7 +289,7 @@ class EvaluationResponse:
         # 允许调用方继续设置毫秒字段
         try:
             self.processing_time = float(value) / 1000.0
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             self.processing_time = 0.0
 
 

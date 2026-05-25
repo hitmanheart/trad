@@ -96,14 +96,14 @@ def _utc_now_iso() -> str:
 def _read_json(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
 def _safe_rel(path: Path, root: Path) -> str:
     try:
         return path.resolve().relative_to(root.resolve()).as_posix()
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         return path.as_posix().replace("\\", "/")
 
 
@@ -117,7 +117,7 @@ def _normalize_reference(raw: str, *, project_root: Path) -> str:
     if path.is_absolute():
         try:
             return path.resolve().relative_to(project_root.resolve()).as_posix()
-        except Exception:
+        except (OSError, RuntimeError, ValueError):
             return text.lstrip("/")
     return text.lstrip("./")
 

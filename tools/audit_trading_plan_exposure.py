@@ -26,7 +26,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -39,7 +39,7 @@ def _sum_target_position(signals: Any) -> float:
             continue
         try:
             v = float(row.get("target_position") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             v = 0.0
         if v > 0.0:
             s += v
@@ -102,7 +102,7 @@ def _derive_trading_policy_from_market_env(
         }
         diag = {"status": "success", "derive_diag": dict(pol_diag)}
         return derived, diag
-    except Exception as exc:
+    except (ImportError, AttributeError, TypeError, ValueError, RuntimeError) as exc:
         diag = {"status": "failed", "reason": str(exc)}
         return None, diag
 

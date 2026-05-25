@@ -221,7 +221,7 @@ class DataStatusDisplay:
         try:
             # 获取状态信息
             status_info = self.status_service.get_quick_status(symbols, data_type)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"快速状态检查失败: {e!s}")
             return None
 

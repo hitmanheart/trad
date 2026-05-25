@@ -26,14 +26,14 @@ def read_json_dict(path: str | Path | None) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
 def safe_float(value: Any, default: float | None = None) -> float | None:
     try:
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         if default is None:
             return None
         return float(default)
@@ -42,7 +42,7 @@ def safe_float(value: Any, default: float | None = None) -> float | None:
 def safe_int(value: Any, default: int | None = None) -> int | None:
     try:
         return int(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         if default is None:
             return None
         return int(default)
@@ -51,7 +51,7 @@ def safe_int(value: Any, default: int | None = None) -> int | None:
 def safe_str(value: Any, default: str = "") -> str:
     try:
         return str(value or "").strip()
-    except Exception:
+    except (TypeError, ValueError):
         return str(default)
 
 

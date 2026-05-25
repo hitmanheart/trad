@@ -49,7 +49,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -544,7 +544,7 @@ def _load_team_seat_feedback_review() -> dict[str, Any] | None:
         return None
     try:
         from zui.pages.system_overview_page import _extract_team_seat_readout_from_offline_eval
-    except Exception:
+    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return None
     out = _extract_team_seat_readout_from_offline_eval(payload)
     return dict(out) if isinstance(out, dict) and out else None
@@ -555,7 +555,7 @@ def _fmt_float(x: Any) -> str:
         if x is None:
             return "N/A"
         return f"{float(x):.4f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 
@@ -996,7 +996,7 @@ class PromotionReviewPage(ZBasePage):
                     symbol = str(row.get('symbol') or '').strip()
                     try:
                         target_position = float(row.get('target_position') or 0.0)
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         continue
                     if symbol:
                         preview_bits.append(f"{symbol}→{target_position * 100:.1f}%")

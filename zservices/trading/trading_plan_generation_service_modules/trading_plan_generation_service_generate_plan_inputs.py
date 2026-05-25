@@ -349,7 +349,6 @@ def with_plan_input_seat_state_snapshot(
             "status": str(market_env.get("status") or "missing"),
             "environment": str(market_env.get("environment") or ""),
             "confidence": market_env.get("confidence"),
-            "risk_level": str(market_env.get("risk_level") or ""),
             "trend_direction": str(market_env.get("trend_direction") or ""),
             "trend_strength": market_env.get("trend_strength"),
             "volatility_state": str(market_env.get("volatility_state") or ""),

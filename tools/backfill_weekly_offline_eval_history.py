@@ -57,7 +57,7 @@ def _list_plan_days(plan_root: Path) -> list[date]:
             continue
         try:
             d = date.fromisoformat(str(p.name))
-        except Exception:
+        except ValueError:
             continue
         days.append(d)
     return sorted(days)

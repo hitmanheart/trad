@@ -335,6 +335,7 @@ class MetadataManager:
         symbol_based = [
             DataType.STOCK,
             DataType.INDEX_DAILY,
+            DataType.INDEX_MINUTE_30M,
             DataType.ENHANCED_MONEY_FLOW,
             DataType.STOCK_TECHNICAL,
             DataType.STOCK_FUNDAMENTAL,

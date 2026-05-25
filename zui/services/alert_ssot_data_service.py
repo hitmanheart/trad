@@ -28,7 +28,7 @@ def _level_rank(level: str) -> int:
 def _parse_iso(ts: str) -> datetime | None:
     try:
         return datetime.fromisoformat(ts)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -39,7 +39,7 @@ def _alert_root(*, root_dir: Path | None) -> Path:
 def _parse_day_dir_name(name: str) -> datetime | None:
     try:
         return datetime.strptime(name, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -102,11 +102,11 @@ def load_alert_facts(
                         mtime = datetime.fromtimestamp(fp.stat().st_mtime, tz=timezone.utc)
                         if mtime < cutoff:
                             continue
-                    except Exception:
+                    except OSError:
                         pass
                 obj["_ssot_path"] = str(fp.as_posix())
                 facts.append(obj)
-            except Exception:
+            except (OSError, UnicodeError, TypeError, ValueError):
                 logger.debug("alert_ssot_read_failed", exc_info=True)
             if len(facts) >= int(limit):
                 break

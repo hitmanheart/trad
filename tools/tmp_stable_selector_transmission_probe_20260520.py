@@ -47,7 +47,7 @@ PRIMARY_HORIZON = 20
 def _safe_float(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     if not np.isfinite(out):
         return None
@@ -97,7 +97,7 @@ def _future_return_for_symbol(
     try:
         open_entry = float(entry_frame.loc[str(symbol), "open"])
         open_exit = float(exit_frame.loc[str(symbol), "open"])
-    except Exception:
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
     if open_entry <= 0.0:
         return None

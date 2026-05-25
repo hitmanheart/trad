@@ -115,7 +115,7 @@ class TestRunner:
                     spec.loader.exec_module(module)
                 else:
                     raise ImportError(f"无法导入模块 {module_path}")
-            except Exception as e:
+            except (ImportError, AttributeError, OSError, SyntaxError) as e:
                 suite_result["errors"] = 1
                 suite_result["details"].append(f"模块导入错误: {e!s}")
                 return suite_result
@@ -147,7 +147,7 @@ class TestRunner:
             for skipped in result.skipped:
                 suite_result["details"].append(f"SKIP: {skipped[0]} - {skipped[1]}")
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             suite_result["errors"] = 1
             suite_result["details"].append(f"测试运行错误: {e!s}")
 
@@ -295,7 +295,7 @@ class TestRunner:
 
             return 0.0
 
-        except Exception as e:
+        except (OSError, TypeError, ValueError, AttributeError) as e:
             print(f"覆盖率分析失败: {e!s}")
             return 0.0
 
@@ -382,7 +382,7 @@ def main():
         print("\n❌ 测试未完全通过或覆盖率不足")
         return 1
 
-    except Exception as e:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         print(f"\n❌ 测试运行失败: {e!s}")
         import traceback
 

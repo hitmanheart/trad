@@ -102,6 +102,7 @@ from zservices.training.rl_training_runtime_data import (
     _load_universe_symbols_from_stock_pool,  # noqa: F401
     _pick_symbols_with_data,
     _prune_rl_training_prepared_cache_dir,  # noqa: F401
+    _resolve_symbol_daily_dir,  # noqa: F401
     _resolve_selection_artifact_path,
     _resolve_training_selection_pools,
     _restrict_symbols_to_formal_universe,
@@ -165,6 +166,7 @@ from zservices.training.rl_training_runtime_market_env import (
     _resolve_fine_market_env_feature_frame as _market_env_resolve_fine_market_env_feature_frame,
 )
 from zservices.training.rl_training_runtime_metadata import (
+    _apply_reward_candidate_pack_overrides as _metadata_apply_reward_candidate_pack_overrides,
     _apply_algo_overrides as _metadata_apply_algo_overrides,
     _apply_completed_manifest_metadata,
     _apply_completed_vector_runtime_timing_metadata,
@@ -1113,6 +1115,7 @@ class _SeatPortfolioEnv(gym.Env):
         holding_count_penalty_coef: float = 0.0,
         target_position_buckets: list[float] | tuple[float, ...] | None = None,
         state_standardization_mode: str = "window",
+        reward_shaping_config: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
         if not symbol_to_df:
@@ -1151,6 +1154,7 @@ class _SeatPortfolioEnv(gym.Env):
         self._holding_count_penalty_coef = float(max(0.0, float(holding_count_penalty_coef or 0.0)))
         self._state_standardization_mode = str(state_standardization_mode or "window").strip() or "window"
         self._target_buckets = _normalize_seat_target_position_buckets(target_position_buckets)
+        self._reward_shaping_config = dict(reward_shaping_config or {})
         self._enable_fundamental = bool(enable_fundamental)
         self._enable_sector_features = bool(enable_sector_features)
         self._enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features)
@@ -1287,6 +1291,135 @@ class _SeatPortfolioEnv(gym.Env):
                 updated_lots.append((lot_ts, float(lot_shares)))
         self._purchase_dates[sym] = list(updated_lots)
         return float(consumed)
+
+    def _lookup_future_price(
+        self,
+        *,
+        symbol: str,
+        current_step: int,
+        horizon_days: int,
+    ) -> float | None:
+        if int(horizon_days) <= 0:
+            return None
+        sym = str(symbol)
+        if sym not in self._symbol_to_df:
+            return None
+        env = self._get_or_create_symbol_env(sym)
+        future_step = int(current_step) + int(horizon_days)
+        data = getattr(env, "data", None)
+        if data is None or len(getattr(data, "index", [])) <= 0:
+            return None
+        offset = int(self._window_size)
+        idx = int(max(0, min(int(future_step) + int(offset), int(len(data.index)) - 1)))
+        try:
+            close_values = getattr(env, "_seat_cached_close_values", None)
+            if isinstance(close_values, np.ndarray) and int(idx) < int(len(close_values)):
+                return float(close_values[int(idx)] or 0.0)
+            return float(data.iloc[idx]["close"])
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
+            return None
+
+    def _build_reward_candidate_shaping(
+        self,
+        *,
+        current_step: int,
+        symbol_views: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        cfg = dict(self._reward_shaping_config or {})
+        if not bool(cfg.get("enabled")):
+            return {"enabled": False, "reward_adjustment": 0.0, "components": {}}
+        weights = dict(cfg.get("multi_horizon_return_weights") or {})
+        h5_w = float(weights.get("h5") or 0.0)
+        h10_w = float(weights.get("h10") or 0.0)
+        h20_w = float(weights.get("h20") or 0.0)
+        retrace_penalty_coef = float(max(0.0, float(cfg.get("retrace_penalty_coef") or 0.0)))
+        extension_gate = dict(cfg.get("extension_gate") or {})
+        early_peak_decay_guard = dict(cfg.get("early_peak_decay_guard") or {})
+        weighted_return_sum = 0.0
+        retrace_penalty_sum = 0.0
+        extension_bonus_sum = 0.0
+        early_peak_decay_penalty_sum = 0.0
+        active_count = 0
+        per_symbol: list[dict[str, Any]] = []
+        for view in list(symbol_views or []):
+            shares = float(view.get("shares") or 0.0)
+            current_price = float(view.get("current_price") or 0.0)
+            pnl_ratio = float(view.get("pnl_ratio") or 0.0)
+            symbol = str(view.get("symbol") or "")
+            if shares <= 0.0 or current_price <= 0.0 or not symbol:
+                continue
+            future_5 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=5)
+            future_10 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=10)
+            future_20 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=20)
+            ret5 = ((float(future_5) - current_price) / current_price) if future_5 and future_5 > 0.0 else 0.0
+            ret10 = ((float(future_10) - current_price) / current_price) if future_10 and future_10 > 0.0 else 0.0
+            ret20 = ((float(future_20) - current_price) / current_price) if future_20 and future_20 > 0.0 else 0.0
+            weighted_return = float(h5_w * ret5 + h10_w * ret10 + h20_w * ret20)
+            future_candidates = [float(x) for x in (future_5, future_10, future_20) if isinstance(x, (int, float)) and float(x) > 0.0]
+            peak_price = max([current_price] + future_candidates) if future_candidates else current_price
+            peak_pnl_ratio = float((peak_price - current_price) / current_price) if current_price > 0.0 else 0.0
+            retrace_from_peak_ratio = 0.0
+            if peak_price > 0.0 and future_candidates:
+                tail_price = future_candidates[-1]
+                retrace_from_peak_ratio = float(max(0.0, (peak_price - float(tail_price)) / peak_price))
+            retrace_penalty = float(max(0.0, pnl_ratio) * retrace_from_peak_ratio * retrace_penalty_coef)
+            extension_bonus = 0.0
+            if (
+                pnl_ratio >= float(extension_gate.get("min_unrealized_pnl_ratio") or 0.0)
+                and float(view.get("take_profit_progress_ratio") or 0.0) >= float(extension_gate.get("min_take_profit_progress_ratio") or 0.0)
+                and retrace_from_peak_ratio <= float(extension_gate.get("max_retrace_from_peak_ratio") or 0.0)
+            ):
+                extension_bonus = float(extension_gate.get("bonus") or 0.0)
+            early_peak_decay_penalty = 0.0
+            if (
+                peak_pnl_ratio >= float(early_peak_decay_guard.get("min_peak_pnl_ratio") or 0.0)
+                and retrace_from_peak_ratio >= float(early_peak_decay_guard.get("min_drawdown_from_peak_ratio") or 0.0)
+                and float(view.get("take_profit_progress_ratio") or 0.0) < 1.0
+            ):
+                early_peak_decay_penalty = float(early_peak_decay_guard.get("penalty") or 0.0)
+            weighted_return_sum += float(weighted_return)
+            retrace_penalty_sum += float(retrace_penalty)
+            extension_bonus_sum += float(extension_bonus)
+            early_peak_decay_penalty_sum += float(early_peak_decay_penalty)
+            active_count += 1
+            per_symbol.append(
+                {
+                    "symbol": symbol,
+                    "ret5": float(ret5),
+                    "ret10": float(ret10),
+                    "ret20": float(ret20),
+                    "weighted_return": float(weighted_return),
+                    "peak_pnl_ratio": float(peak_pnl_ratio),
+                    "retrace_from_peak_ratio": float(retrace_from_peak_ratio),
+                    "retrace_penalty": float(retrace_penalty),
+                    "extension_bonus": float(extension_bonus),
+                    "early_peak_decay_penalty": float(early_peak_decay_penalty),
+                }
+            )
+        divisor = float(max(1, active_count))
+        multi_horizon_return = float(weighted_return_sum / divisor)
+        retrace_penalty_mean = float(retrace_penalty_sum / divisor)
+        extension_bonus_mean = float(extension_bonus_sum / divisor)
+        early_peak_decay_penalty_mean = float(early_peak_decay_penalty_sum / divisor)
+        reward_adjustment = float(
+            multi_horizon_return
+            - retrace_penalty_mean
+            + extension_bonus_mean
+            - early_peak_decay_penalty_mean
+        )
+        return {
+            "enabled": True,
+            "pack_id": str(cfg.get("pack_id") or ""),
+            "active_symbol_count": int(active_count),
+            "reward_adjustment": float(reward_adjustment),
+            "components": {
+                "multi_horizon_return": float(multi_horizon_return),
+                "retrace_penalty": float(retrace_penalty_mean),
+                "extension_bonus": float(extension_bonus_mean),
+                "early_peak_decay_penalty": float(early_peak_decay_penalty_mean),
+            },
+            "per_symbol": per_symbol,
+        }
 
     def _refresh_symbol_env_runtime_state(self, env: Any) -> Any:
         env.risk_manager = self._risk_manager
@@ -2964,9 +3097,14 @@ class _SeatPortfolioEnv(gym.Env):
         self._last_risk_pressure_reward_adjustment_raw = float(risk_pressure_reward_adjustment_raw)
         self._last_risk_pressure_reward_adjustment = float(risk_pressure_reward_adjustment)
         reward += float(risk_pressure_reward_adjustment)
-        holding_style_summary = self._build_holding_style_summary_from_symbol_views(
-            self._collect_state_symbol_views(current_step=int(self._current_step), for_trade=False)
+        current_symbol_views = self._collect_state_symbol_views(current_step=int(self._current_step), for_trade=False)
+        holding_style_summary = self._build_holding_style_summary_from_symbol_views(current_symbol_views)
+        reward_candidate_shaping = self._build_reward_candidate_shaping(
+            current_step=int(self._current_step),
+            symbol_views=current_symbol_views,
         )
+        reward_candidate_adjustment = float(reward_candidate_shaping.get("reward_adjustment") or 0.0)
+        reward += float(reward_candidate_adjustment)
         self._last_holding_style_summary = dict(holding_style_summary)
         holding_count_penalty = float(holding_style_summary.get("holding_count_penalty") or 0.0)
         if holding_count_penalty > 0.0:
@@ -3040,6 +3178,8 @@ class _SeatPortfolioEnv(gym.Env):
             "risk_pressure_reward_scale": float(self._risk_pressure_reward_scale),
             "risk_pressure_reward_adjustment_raw": float(risk_pressure_reward_adjustment_raw),
             "risk_pressure_reward_adjustment": float(risk_pressure_reward_adjustment),
+            "reward_candidate_shaping": dict(reward_candidate_shaping),
+            "reward_candidate_reward_adjustment": float(reward_candidate_adjustment),
             "holding_style_summary": dict(holding_style_summary),
             "holding_count_penalty": float(holding_count_penalty),
         }
@@ -3180,6 +3320,7 @@ def _build_training_env_kwargs(
     holding_count_penalty_coef: float = 0.0,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
+    reward_shaping_config: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     return _env_build_training_env_kwargs(
         env_family=env_family,
@@ -3214,6 +3355,7 @@ def _build_training_env_kwargs(
         holding_count_penalty_coef=holding_count_penalty_coef,
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
+        reward_shaping_config=reward_shaping_config,
         normalize_env_family_id_fn=_normalize_env_family_id,
         normalize_reward_mode_fn=_normalize_reward_mode,
     )
@@ -3275,6 +3417,7 @@ def _build_training_env(
     holding_count_penalty_coef: float = 0.0,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
+    reward_shaping_config: dict[str, Any] | None = None,
     instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], gym.Env] | None = None,
     build_training_env_kwargs_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
     build_training_env_factory_config_fn: Callable[..., dict[str, Any]] | None = None,
@@ -3315,6 +3458,7 @@ def _build_training_env(
         holding_count_penalty_coef=holding_count_penalty_coef,
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
+        reward_shaping_config=reward_shaping_config,
     )
 
 
@@ -3627,6 +3771,12 @@ def run_scheduled_trader_rl_training_job(
     extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     meta = dict(extra_metadata or {})
+    reward_candidate_pack_application = _metadata_apply_reward_candidate_pack_overrides(
+        meta=meta,
+        trader_type=trader_type,
+    )
+    if isinstance(reward_candidate_pack_application, dict) and reward_candidate_pack_application:
+        meta["reward_candidate_pack_application"] = dict(reward_candidate_pack_application)
     observation_profile_diag = _metadata_initialize_training_runtime_contract_metadata(meta)
     runtime_dir, raw_root, data_root = _metadata_resolve_trader_rl_training_runtime_paths(meta)
     basic_params = _metadata_resolve_trader_rl_training_basic_params(
@@ -3785,6 +3935,7 @@ def run_scheduled_trader_rl_training_job(
     holding_count_penalty_coef_eff = float(reward_state["holding_count_penalty_coef_eff"])
     risk_pressure_reward_scale_eff = float(reward_state["risk_pressure_reward_scale_eff"])
     state_std_eff = str(reward_state["state_std_eff"])
+    reward_shaping_config_eff = dict(meta.get("reward_shaping_config") or {}) if isinstance(meta.get("reward_shaping_config"), dict) else {}
     vector_env_config = _resolve_vector_env_runtime_config(
         meta=meta,
         env_family=str(env_family),
@@ -4863,6 +5014,7 @@ def run_scheduled_trader_rl_training_job(
             holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
             target_position_buckets=list(seat_target_position_buckets_eff),
             state_standardization_mode=str(state_std_eff),
+            reward_shaping_config=dict(reward_shaping_config_eff),
         )
         trader_style_profile = _metadata_build_trader_style_profile(
             trader_type=tt,

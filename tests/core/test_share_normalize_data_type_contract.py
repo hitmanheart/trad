@@ -22,6 +22,7 @@ from share.types import DataType, normalize_data_type
         ("fund_data", DataType.FUND_DATA),
         ("index", DataType.INDEX_DAILY),
         ("index_daily", DataType.INDEX_DAILY),
+        ("index_minute_30m", DataType.INDEX_MINUTE_30M),
         ("ths_index", DataType.THS_INDEX),
         ("ths_member", DataType.THS_MEMBER),
         ("ths_daily", DataType.THS_DAILY),

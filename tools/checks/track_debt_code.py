@@ -145,7 +145,7 @@ def _git_ls_files(repo_root: Path) -> list[Path]:
             stderr=subprocess.STDOUT,
             text=True,
         )
-    except Exception as exc:  # pragma: no cover
+    except (subprocess.SubprocessError, OSError) as exc:  # pragma: no cover
         raise RuntimeError(f"git ls-files failed: {exc}") from exc
 
     paths: list[Path] = []
@@ -165,7 +165,7 @@ def _git_ls_files_all(repo_root: Path) -> list[Path]:
             stderr=subprocess.STDOUT,
             text=True,
         )
-    except Exception as exc:  # pragma: no cover
+    except (subprocess.SubprocessError, OSError) as exc:  # pragma: no cover
         raise RuntimeError(f"git ls-files failed: {exc}") from exc
 
     paths: list[Path] = []
@@ -180,7 +180,7 @@ def _git_ls_files_all(repo_root: Path) -> list[Path]:
 def _iter_findings_for_file(repo_root: Path, path: Path) -> Iterable[LegacyFinding]:
     try:
         text = path.read_text(encoding="utf-8")
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return
 
     rel = str(path.relative_to(repo_root))
@@ -261,10 +261,10 @@ def _iter_keyword_scan_findings_for_file(
         try:
             if path.stat().st_size > max_file_bytes:
                 return
-        except Exception:
+        except OSError:
             return
         text = path.read_text(encoding="utf-8")
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return
 
     escaped = [re.escape(str(k)) for k in keywords if str(k).strip()]

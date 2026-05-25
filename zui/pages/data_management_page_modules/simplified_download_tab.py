@@ -144,7 +144,7 @@ def _read_initial_download_receipt() -> dict[str, Any] | None:
         )
 
         return try_read_task_request_receipt(request_id=rid)
-    except Exception:
+    except (ImportError, OSError, ValueError):
         logger.debug("read initial download receipt failed", exc_info=True)
         return None
 
@@ -244,7 +244,7 @@ def _render_global_versioned_ssot_status() -> None:
                     latest_exists = p.exists()
                     if latest_exists:
                         latest_kb = round(p.stat().st_size / 1024.0, 2)
-                except Exception:
+                except (OSError, ValueError):
                     latest_exists = False
                     latest_kb = None
 
@@ -262,7 +262,7 @@ def _render_global_versioned_ssot_status() -> None:
         st.markdown("#### 🌍 Global 版本数据（SSOT 视角）")
         st.table(rows)
         st.caption("说明：这块是读取本地 SSOT（meta.json + raw 文件）得出的事实，不依赖任务状态。")
-    except Exception as e:
+    except (OSError, UnicodeDecodeError, ValueError) as e:
         st.caption(f"⚠️ Global SSOT 状态展示失败（不影响下载功能本身）：{e}")
 
 def _render_initial_download_progress_and_completion(web_service) -> None:
@@ -298,7 +298,7 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
                             "resolved": receipt.get("resolved"),
                         }
                     )
-            except Exception as e:
+            except (ImportError, OSError, ValueError) as e:
                 st.caption(f"⚠️ 回执读取失败（不影响下载本身）：{e}")
 
         # 2) download_status.db 聚合事实（稳定、可跨进程/重启）
@@ -308,7 +308,7 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
             summary=summary,
             show_window_anchor=True,
         )
-    except Exception as e:
+    except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as e:
         st.caption(f"⚠️ 初始下载状态展示失败（不影响下载功能本身）：{e}")
 
 
@@ -602,7 +602,7 @@ def render_simplified_download_tab() -> None:
                     "`cyq_perf` 现支持在 UI 中显式勾选，但业务语义是“基础股票池 + 你选择的时间范围”"
                     "的初始化下载，默认不自动全选，也不是全市场一键全量。"
                 )
-            except Exception:
+            except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
                 selected_type_values = None
 
             _render_initial_download_submit_controls(

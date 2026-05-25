@@ -41,8 +41,8 @@ def test_cognitive_services_write_only_to_runtime_data_test(tmp_path: Path, monk
     feature_names = list(get_market_env_model_feature_names())
     frame = pd.DataFrame(
         [
-            {"trade_date": "2026-03-01", "market_env_model_version_id": "demo_v1", "market_env_probability_distribution_json": _MARKET_ENV_PROBABILITY_JSON, "market_risk_level": "medium", "market_trend_direction": "sideways", "market_trend_strength": 0.1, "market_volatility_state": "medium", **{name: 0.1 for name in feature_names}},
-            {"trade_date": "2026-03-03", "market_env_model_version_id": "demo_v1", "market_env_probability_distribution_json": _MARKET_ENV_PROBABILITY_JSON, "market_risk_level": "low", "market_trend_direction": "up", "market_trend_strength": 0.5, "market_volatility_state": "low", **{name: 0.2 for name in feature_names}},
+            {"trade_date": "2026-03-01", "market_env_model_version_id": "demo_v1", "market_env_probability_distribution_json": _MARKET_ENV_PROBABILITY_JSON, "market_trend_direction": "sideways", "market_trend_strength": 0.1, "market_volatility_state": "medium", **{name: 0.1 for name in feature_names}},
+            {"trade_date": "2026-03-03", "market_env_model_version_id": "demo_v1", "market_env_probability_distribution_json": _MARKET_ENV_PROBABILITY_JSON, "market_trend_direction": "up", "market_trend_strength": 0.5, "market_volatility_state": "low", **{name: 0.2 for name in feature_names}},
         ]
     )
     csv_path = tmp_path / "runtime_data" / "market_env_daily_facts" / "demo.csv"

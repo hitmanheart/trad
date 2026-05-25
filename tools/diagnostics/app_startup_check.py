@@ -19,7 +19,7 @@ def time_import(module_name):
         duration = (time.time() - start) * 1000
         logger.info(f"导入 {module_name} 耗时: {duration:.2f}ms")
         return duration
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         logger.error(f"导入 {module_name} 失败: {e}")
         return None
 
@@ -54,7 +54,7 @@ def test_startup_performance():
         _ = get_service_manager()
         duration = (time.time() - start) * 1000
         logger.info(f"服务管理器初始化耗时: {duration:.2f}ms")
-    except Exception as e:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         logger.error(f"服务管理器初始化失败: {e}")
 
     # 测试页面工厂初始化
@@ -62,7 +62,7 @@ def test_startup_performance():
     try:
         duration = (time.time() - start) * 1000
         logger.info(f"页面工厂初始化耗时: {duration:.2f}ms")
-    except Exception as e:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         logger.error(f"页面工厂初始化失败: {e}")
 
 

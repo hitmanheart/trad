@@ -106,7 +106,7 @@ def _repo_root() -> Path:
 def _is_excluded(path: Path, *, repo_root: Path) -> bool:
     try:
         rel = path.resolve().relative_to(repo_root.resolve())
-    except Exception:
+    except (OSError, ValueError):
         return True
 
     if any(p in EXCLUDE_DIRS for p in rel.parts):
@@ -270,7 +270,7 @@ def generate_compat_surface_inventory_report(
             continue
         try:
             src = f.read_text(encoding="utf-8", errors="ignore")
-        except Exception:
+        except OSError:
             continue
         hits = _scan_keywords_in_header(src=src)
         if not hits:
@@ -292,7 +292,7 @@ def generate_compat_surface_inventory_report(
         rel = str(f.resolve().relative_to(root)).replace("\\", "/")
         try:
             src = f.read_text(encoding="utf-8", errors="ignore")
-        except Exception:
+        except OSError:
             continue
 
         in_tests = rel.startswith("tests/")

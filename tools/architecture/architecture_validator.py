@@ -88,7 +88,7 @@ class DependencyAnalyzer:
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
                     self._process_import(node, module_name, file_path)
 
-        except Exception as e:
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError) as e:
             print(f"Error analyzing {file_path}: {e}")
 
     def _get_module_name(self, file_path: Path) -> str:

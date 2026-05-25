@@ -37,7 +37,7 @@ class DependencyAnalyzer:
                         imports.append(node.module)
 
             return imports
-        except Exception as e:
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError) as e:
             print(f"Error analyzing {file_path}: {e}")
             return []
 

@@ -64,7 +64,7 @@ def safe_count_lines(path: str) -> int:
         with open(path, "rb") as fh:
             # 逐行读取以节省大文件内存占用
             return sum(1 for _ in fh)
-    except Exception as e:
+    except OSError as e:
         print(f"Error counting lines in {path}: {e}", file=sys.stderr)
         return -1
 

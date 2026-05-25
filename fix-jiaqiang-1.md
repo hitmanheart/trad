@@ -661,6 +661,702 @@
     - 是否要转 `low 0.8 -> 0.9` 的候选；
     - 还是进入第三抓手 `target_cash_ratio / max_daily_turnover_buy`。
 
+#### 12B.1 当前 formal 口径 residual zeroed 样本分桶（`2026-05-22`，基于 paper_active 正式解耦后的 5 日隔离 smoke）
+
+- 本轮只读依据：
+  - 当前代码已完成 formal `default/team` 与 `paper_active` 的正式边界修复；
+  - formal config 已切到部分晋升版；
+  - 随后对 `2026-05-12 / 14 / 18 / 20` 的真实 snapshot + account snapshot 做了 5 日隔离 smoke；
+  - 当前 residual `trading_policy_target_zeroed` 样本共 `7` 个。
+- 当前分桶结论：
+  - **更像合理保守 / 不值得立刻继续修**
+    - `2026-05-12`
+      - `300450.SZ`
+      - `600176.SH`
+      - 当日 `entry_threshold_effective = 0.8249`
+      - 两票 `policy_entry_score = 0.7857 / 0.7993`
+      - 同日更高分的 `603019.SH (0.8818)` 已正常通过
+      - 人话：这更像“低分尾部被正常截掉”，不是当前最值得继续放松的主压制点。
+    - `2026-05-14`
+      - `300604.SZ`
+      - `601138.SH`
+      - `688008.SH`
+      - 当日 `entry_threshold_effective = 0.8682`
+      - 三票 `policy_entry_score = 0.8500 / 0.8109 / 0.8070`
+      - 同日两个 `1.0` 分样本已保留
+      - 人话：这天更像“高门槛下只保最强票”，保守但自洽，不像明显 BUG。
+    - `2026-05-20`
+      - `688347.SH`
+      - 当日 `entry_threshold_effective = 0.0`、`entry_rejected = 0`
+      - 同日更高分的
+        - `601766.SH (1.0)`
+        - `002407.SZ (0.85)`
+        - `000938.SZ (0.7828)`
+        已获得部分或主要目标仓位
+      - 人话：这更像预算/换手在多票竞争下优先保更强信号，不像需要马上拆的新 BUG。
+  - **值得继续做 residual compare / 但仍先保持 no-write**
+    - `2026-05-18`
+      - `301308.SZ`
+      - 当日 `entry_threshold_raw_before_ceiling = 1.0`
+      - `entry_threshold_effective = 1.0`
+      - 该票 `policy_entry_score = 0.9744`
+      - 同日两个 `1.0` 分样本（`000021.SZ / 000066.SZ`）已通过并保留正目标仓位
+      - 人话：卡2A 修完后，这一票是当前最像“仍被 near-ceiling 阈值压住”的 residual 样本；如果第三阶段继续推进，它比继续调 `medium 0.90 -> 0.88` 更值得先做只读条件化 compare。
+
+#### 12B.2 `2026-05-18 / 301308.SZ` 正确账户口径 replay 复核（`2026-05-22`）
+
+- 本轮复核原因：
+  - 前面的 5 日 formal smoke 主要用于确认 `formal` / `paper_active` 接线已回到 SSOT；
+  - 但其中部分产物未带入有效 `seat_ledger`，会把所有 seat 压成 `no_owned_signals_today`，不适合直接作为单日 residual 根因证据；
+  - 因此本轮改用带真实 `runtime_data/accounting` 的单日 `production_aligned_replay`，只读重建 `2026-05-18 / default`。
+- 本轮只读依据：
+  - 隔离 replay 产物：
+    - `runtime_data/tmp/research_near_ceiling_301308_20260522/cff92e9a535fa441/2026-05-18/trading_plan_default.json`
+  - 账户快照：
+    - `runtime_data/accounting/account_snapshot_history/2026-05-18_account_snapshot.json`
+    - `runtime_data/accounting/seat_ledger_history/2026-05-18_seat_ledger.json`
+- 复核结论：
+  - 同日正式 buy 信号里：
+    - `000021.SZ`
+      - `policy_entry_score = 1.0`
+      - `policy_original_target_position = 0.3`
+      - 最终 `target_position = 0.2399785844`
+      - `override_reason = trading_policy_target_reduced`
+    - `000066.SZ`
+      - `policy_entry_score = 1.0`
+      - `policy_original_target_position = 0.3`
+      - 最终 `target_position = 0.2399785844`
+      - `override_reason = trading_policy_target_reduced`
+    - `301308.SZ`
+      - `policy_entry_score = 0.9756362885`
+      - `policy_original_target_position = 0.3`
+      - 最终 `target_position = 0.0`
+      - `override_reason = trading_policy_target_zeroed`
+  - 同日 `TradingPolicy.effects.entry_rejected = 1`，也就是当前正确口径下唯一 entry reject 就是 `301308.SZ`。
+  - 同日阈值证据：
+    - `entry_threshold_raw_before_ceiling = 1.0`
+    - `entry_threshold_effective = 1.0`
+    - 说明它确实是“略低于 1.0 的 near-ceiling 新买入样本”，不是中低分尾部。
+  - 更关键的是：它不是被后段仓位预算层压掉，而是先在 `TradingPolicy` 被清零：
+    - `policy_adjusted_target_position = 0.0`
+    - `local_intended_target_position_before_position_sizing = 0.0`
+    - 也就是在进入 PositionSizing 之前就已经没有目标仓位了。
+  - 若只看下游学习意图 / PositionSizing 候选，它其实并不差：
+    - `learning_intent_successor_target_position = 0.15468785523`
+    - `learning_intent_governed_apply_guard.status = passed`
+    - `scoped_new_buy_entry_relaxation_applied = true`
+    - 人话：如果前面的 `TradingPolicy` 没先把它清零，后段并不会把它机械拦掉。
+  - 进一步按当日 buy cap 做静态 no-write 估算：
+    - 当前两只已通过 buy 的原始 `policy_original_target_position` 合计为 `0.6`
+    - 当日 `buy_cap_effective = 0.4799571687`
+    - 若把 `301308.SZ` 的候选目标 `0.15468785523` 一起纳入同一 buy cap 比例缩放，则：
+      - 估算缩放因子约为 `0.63597`
+      - `301308.SZ` 估算最终目标仓位约为 `0.09838`
+    - 人话：即便考虑同一天买入总额上限，它也不是“放出来后还是 0”；更像会保留一个较小但为正的目标仓位。
+  - 同日总预算也不像主瓶颈：
+    - `target_cash_ratio_effective = 0.1`
+    - `gross_exposure_before = 0.3400856625`
+    - `gross_exposure_after = 0.4799571687`
+    - `max_daily_turnover_buy_effective = 0.4799571687`
+    - 人话：这天更像“entry 门槛卡住了一只 near-ceiling 票”，不像“现金/换手已经挤满，后面装不下”。
+- 当前读法收紧为：
+  - `2026-05-18 / 301308.SZ` 现在不是“单票特例”，而是当前 formal 口径下最干净的 near-ceiling residual 样本；
+  - 如果继续推进第三阶段卡2，下一步应优先做：
+    - **只针对 `threshold=1.0` 且 `score` 非常接近 `1.0` 的极窄 no-write 条件化 compare**
+  - 暂不建议直接回头继续调：
+    - `12A idle_cash_deployment`
+    - `12B candidate-a (0.90 -> 0.88)`
+
+#### 12B.3 若打开卡2B，推荐公共规则边界（草案，仍先 no-write）
+
+- 目标不是“给 `301308.SZ` 单独开后门”，而是验证一条**极窄、可解释、公共**的新买入 near-ceiling 规则：
+  - 只影响 `TradingPolicy` 的新买入 entry reject；
+  - 不改 held 票；
+  - 不改后段 `PositionSizing / turnover / cash target`；
+  - 不新增第二套策略分支。
+- 结合当前代码实现点（`zservices/trading/trading_policy_service.py`）与样本证据，推荐先验证的最小条件是：
+  - `not is_held`
+  - `raw_tp > 0`
+  - `entry_threshold_effective >= 1.0 - 1e-12`
+  - `cand_score >= 0.97`
+  - 命中后不再走 `entry_rejected += 1; continue` 这条清零分支，而是保留原 `policy_original_target_position`
+- 为什么先推荐 `0.97`，而不是别的数：
+  - `0.98`
+    - 当前样本一个也打不到，过窄；
+  - `0.975`
+    - 能打到本轮 replay 的 `301308.SZ (0.975636...)`；
+    - 但打不到历史正式产物里的同票 `0.974439...`，对轻微 score 漂移不稳；
+  - `0.97`
+    - 能覆盖这两个版本的同类样本；
+    - 以当前本地样本看，blast radius 仍很小：
+      - 近 30 个正式计划目录里的 `trading_policy_target_zeroed` 样本中，没有别的 `0.97~1.0` 票；
+      - 本轮 7 日正确账户口径 replay 里，也只有 `2026-05-18 / 301308.SZ` 命中这个区间。
+- 因此卡2B若继续推进，推荐顺序固定为：
+  - 先做 `0.97` 边界的 no-write 条件化 compare；
+  - 观察它是否只恢复 `301308.SZ` 这类 near-ceiling residual；
+  - 确认不会把 `2026-05-12` 的低分样本、`2026-05-20` 的预算竞争样本一起误放出来；
+  - 证据通过后，才考虑最小实现。
+
+#### 12B.4 near-ceiling monkeypatch compare 复核：`301308.SZ` 仍不会形成真实订单（`2026-05-22`）
+
+- 本轮只读方式：
+  - 不改仓库文件；
+  - 仅在 Docker/app 内对 `TradingPolicy.apply_trading_policy(...)` 做内存态 monkeypatch：
+    - 当 `entry_threshold_effective == 1.0`
+    - 且 `trading_policy_target_zeroed`
+    - 且 `policy_entry_score >= 0.97`
+    - 就临时恢复到 `policy_original_target_position`
+  - 然后只重跑 `2026-05-18 / default` 一天的隔离计划：
+    - `runtime_data/tmp/research_near_ceiling_monkeypatch_20260522/2026-05-18/trading_plan_default.json`
+- 复核结果：
+  - `301308.SZ` 在 signal 层确实被恢复了：
+    - `target_position = 0.3`
+    - `override_reason = near_ceiling_compare_relaxed`
+    - `near_ceiling_compare_relaxed_symbols = [301308.SZ]`
+  - 但最终 `orders` 里仍然没有 `301308.SZ` 买单；
+  - 真实订单列表仍只有：
+    - 两笔卖出：`601766.SH`、`603019.SH`
+    - 两笔买入：`000021.SZ`、`000066.SZ`
+- 根因不是又被 `TradingPolicy` 或 `PositionSizing` 清零，而是**订单构建层 + seat 预算 + A 股整手约束**：
+  - `opportunistic` seat 当日总 `approved_buying_power / deployable_cash` 约 `17983.82`
+  - 先买完 `000021.SZ` 后，该 seat 剩余预算约 `6874.82`
+  - `301308.SZ` 当日收盘价约 `592.22`
+  - A 股最小 1 手 = `100` 股，单手成本约 `59222 * (1 + cost_rate)`，约 `59240+`
+  - 人话：这只票当天一手就要将近 6 万，而这个 seat 全部预算才 1.8 万，买完第一只后只剩 6800 多，所以不管 signal 多漂亮，都下不出真实订单。
+- 当前业务含义：
+  - `301308.SZ` 这个样本现在证明的不是“卡2B 一上就能多赚到这只票”；
+  - 它证明的是：
+    - `TradingPolicy` 层确实存在 near-ceiling 清零现象；
+    - 但在这个具体样本上，**真实交易结果还受 seat 预算 / order lot-size 约束主导**；
+    - 因此仅做卡2B，当前样本看不到真实订单增量。
+- 当前结论收紧：
+  - **不建议因为 `301308.SZ` 这个样本直接推进正式卡2B 实现**
+  - 若继续做卡2B，最多也只应作为：
+    - 解释层 / signal 语义修正候选
+    - 而不是当前第三阶段最优先的“真钱收益修复卡”
+
+#### 12C 第三抓手前置分析：`target_cash_ratio / max_daily_turnover_buy` 里谁更像主绑定（`2026-05-22`）
+
+- 本轮依据：
+  - 正确 `account + seat_ledger` 口径的 7 日 replay：
+    - `runtime_data/tmp/research_stage3_accountctx_20260522/cb84a0d45ac1a9b9/*/trading_plan_default.json`
+  - 当前 formal config：
+    - `config/system/trading_policy_config.json`
+  - 当前代码公式：
+    - `zservices/trading/trading_policy_service.py`
+    - 当前 `idle_cash_deployment` 的 buy cap 生效式是：
+      - `max_buy = min(max_buy_cap, buy_turn, base_max_buy + deployable_gap * deployment_fraction)`
+- 7 日 replay 只读统计：
+  - `6/7` 个交易日出现 `buy_raw > buy_cap_effective` 的 buy 压缩；
+  - 合计有 `20` 个 `trading_policy_target_reduced` 样本；
+  - 其中 `policy_entry_score >= 0.85` 的有 `11` 个；
+  - `policy_entry_score >= 0.95` 的也有 `6` 个；
+  - 压缩日平均 `scale_buy ≈ 0.5966`
+  - 人话：这不是个别票现象，而是一个连续多日、且经常压到高分票的公共预算层现象。
+- 当前 formal 参数：
+  - `low.target_cash_ratio = 0.0`
+  - `low.max_daily_turnover_buy = 0.2`
+  - `idle_cash_deployment.deployment_fraction = 0.5`
+  - `idle_cash_deployment.max_daily_turnover_buy_cap_by_risk.low = 0.5`
+  - `idle_cash_deployment.min_cash_buffer_ratio = 0.1`
+- 当前代码 + 数据共同指向的结论：
+  - 现阶段主绑定并不是 `target_cash_ratio`
+    - 因为 `low.target_cash_ratio` 已经是 `0.0`
+    - 真正的 cash floor 更多来自 `min_cash_buffer_ratio = 0.1`
+  - 也不优先是 `entry_threshold`
+    - near-ceiling 样本已证明对真钱订单不构成主矛盾
+  - **当前更像是 `deployment_fraction = 0.5` 在先绑定**
+    - 例如：
+      - `2026-05-18`
+        - `base = 0.2`
+        - `deployable_gap ≈ 0.5599`
+        - 当前 `0.2 + gap * 0.5 ≈ 0.47996`
+        - 正好等于当天 `effective_max_daily_turnover_buy`
+      - `2026-05-20`
+        - `0.2 + gap * 0.5 ≈ 0.41699`
+        - 也正好等于当天 `effective_max_daily_turnover_buy`
+    - 人话：很多天不是先撞上 `0.5` 的总上限，而是先被“只释放一半可动用现金缺口”这条规则拦住了。
+- 静态 no-write 推演（只改 `deployment_fraction`，先不动其它参数）：
+  - 若 `0.5 -> 0.6`
+    - `2026-05-13 / 14 / 15 / 18` 会直接顶到现有 `0.5` cap
+    - `2026-05-19 / 20` 会明显放宽，但未必顶满 `0.5`
+  - 若 `0.5 -> 0.65`
+    - `2026-05-19` 也会顶到 `0.5`
+    - `2026-05-20` 继续改善，但还未到 `0.5`
+  - 若 `0.5 -> 0.7`
+    - `2026-05-20` 才会顶到 `0.5`
+- 因此当前最合理的下一张卡顺序是：
+  - **先做 `deployment_fraction 0.5 -> 0.6` 的 no-write compare**
+    - 理由：低风险、仍受现有 `0.5` 总 cap 保护、能覆盖多数压缩日
+  - 若证据仍显示“高分票普遍被压得太狠”，再考虑第二刀：
+    - `max_daily_turnover_buy_cap_by_risk.low 0.5 -> 0.55`
+  - 暂不推荐先动：
+    - `target_cash_ratio`
+    - 因为当前 `low` 档本来就不是它在主绑定
+
+#### 12C.1 `deployment_fraction` 候选 replay：`0.6` vs `0.65`（`2026-05-22`）
+
+- 本轮只读 replay：
+  - `deployment_fraction = 0.6`
+    - `runtime_data/tmp/research_stage3_deployfrac06_20260522/ec2ad745409af9ee/*/trading_plan_default.json`
+  - `deployment_fraction = 0.65`
+    - `runtime_data/tmp/research_stage3_deployfrac065_20260522/3b273236506888d0/*/trading_plan_default.json`
+  - 对照基线：
+    - `runtime_data/tmp/research_stage3_accountctx_20260522/cb84a0d45ac1a9b9/*/trading_plan_default.json`
+- 真实订单层结果（不是只看 diagnostics）：
+  - `0.6`
+    - 出现真实 buy 订单增量的交易日：`3` 天（`2026-05-18 / 19 / 20`）
+    - 合计新增买入金额约：`4353`
+    - 具体变化：
+      - `2026-05-18`
+        - `000066.SZ` `+100` 股（约 `+2021`）
+      - `2026-05-19`
+        - `601669.SH` `+200` 股（约 `+1162`）
+        - `601766.SH` `+100` 股（约 `+591`）
+      - `2026-05-20`
+        - `601766.SH` `+100` 股（约 `+579`）
+  - `0.65`
+    - 出现真实 buy 订单增量的交易日：同样 `3` 天，但增量更大
+    - 合计新增买入金额约：`8744`
+    - 相比基线新增变化：
+      - `2026-05-18`
+        - `000066.SZ` `+100` 股（约 `+2021`）
+      - `2026-05-19`
+        - `601669.SH` `+200` 股（约 `+1162`）
+        - `601766.SH` `+200` 股（约 `+1182`）
+      - `2026-05-20`
+        - `000938.SZ` `+100` 股（约 `+3221`）
+        - `601766.SH` `+200` 股（约 `+1158`）
+    - 相比 `0.6` 的额外放松，主要多出来的是：
+      - `2026-05-19`
+        - `601766.SH` 再多 `+100` 股
+      - `2026-05-20`
+        - `000938.SZ` 再多 `+100` 股
+        - `601766.SH` 再多 `+100` 股
+- 当前读法：
+  - `0.6` 已经证明第三抓手不是“只会让 diagnostics 变好看”，而是能产生真钱层订单增量；
+  - `0.65` 进一步放大了增量，但也明显更激进，开始把 `2026-05-20` 的额外买入力度继续往上推。
+- 第一轮推荐（仅保留归档；若与 `12C.2` 冲突，以 `12C.2` 为准）：
+  - **推荐方案（最省心）**
+    - 若第三阶段继续开新卡，先看：
+      - `deployment_fraction 0.5 -> 0.6`
+    - 当时理由：
+      - 已有真实订单增量；
+      - 仍受现有 `0.5` 总 buy cap 保护；
+      - 风险明显低于 `0.65`
+  - **备选方案（更强但更复杂）**
+    - 若后续 `0.6` 的 order / offline_eval 证据仍嫌不够，再看：
+      - `deployment_fraction 0.5 -> 0.65`
+    - 代价：
+      - 会进一步抬高 `2026-05-19 / 20` 的买入力度；
+      - 需要更严格看回撤与拥挤风险。
+- 当前收口：
+  - `curve_or_exposure_budget_zeroed` 这条 residual 线，在当前 formal 口径下并没有形成新的“大面积主压制”；
+  - 若以正确 `account + seat_ledger` 口径的 7 日 replay 为准，当前 `trading_policy_target_zeroed` 样本只剩 `4` 个：
+    - `2026-05-12`
+      - `300450.SZ`
+      - `600176.SH`
+      - 低于当日 `0.8249` 门槛，更像正常保守；
+    - `2026-05-18`
+      - `301308.SZ`
+      - 当前唯一值得继续拆的 near-ceiling residual；
+    - `2026-05-20`
+      - `688347.SH`
+      - 当日 `entry_rejected = 0`，更像后段预算/优先级竞争，不属于本张 near-ceiling 卡的主样本；
+  - 因而当前更值得继续看的 residual，本质上只剩：
+    - `2026-05-18 / 301308.SZ`
+    - 这种 `threshold 接近 ceiling、score 也接近 1.0` 的 near-ceiling 样本；
+  - 因此若第三阶段继续推进：
+    - **不推荐先回去重做 `12A`**
+    - **不推荐立刻继续微调 `12B candidate-a` 那条 `0.90 -> 0.88`**
+    - **near-ceiling residual 的 no-write compare 已做完；当前证据不支持把卡2B作为下一张正式实现卡**
+    - **更合理的下一步是转第三抓手 `target_cash_ratio / max_daily_turnover_buy`，或者若业务确实要覆盖高价股，再单开“seat 预算 / lot-size / order allocation”职责卡，而不是把问题混进 TradingPolicy 卡2B**
+
+#### 12C.2 `deployment_fraction` 第二轮正式账户复核：`0.55 / 0.6 / baseline`（`2026-05-23`）
+
+- 为避免只凭 `7` 日近端样本就把第三张卡推进正式实现，本轮补做了带真实 `runtime_data/accounting` 的 `20` 交易日正式账户 replay：
+  - 基线：
+    - `runtime_data/production_aligned_replay_last__research_stage3_deployfrac_base20_20260522.json`
+    - `runtime_data/trading_plan_offline_eval_history/2026-05-20_fa15aeeb9278_trading_plan_offline_eval.json`
+  - `deployment_fraction = 0.6`：
+    - `runtime_data/production_aligned_replay_last__research_stage3_deployfrac06_20d_20260522.json`
+    - `runtime_data/trading_plan_offline_eval_history/2026-05-20_da395f720c91_trading_plan_offline_eval.json`
+  - `deployment_fraction = 0.55`：
+    - `runtime_data/production_aligned_replay_last__research_stage3_deployfrac055_20d_20260522.json`
+    - `runtime_data/trading_plan_offline_eval_history/2026-05-20_659b453a1abe_trading_plan_offline_eval.json`
+- 真实订单层结果：
+  - `0.6`
+    - 相对基线新增买入交易日：`3` 天（`2026-05-18 / 19 / 20`）
+    - 合计新增买入金额约：`4353`
+  - `0.55`
+    - 相对基线新增买入交易日：同样 `3` 天
+    - 合计新增买入金额约：`3772`
+    - 和 `0.6` 的唯一区别是：
+      - `2026-05-19 / 601669.SH`
+      - `0.55` 只多加了 `+100` 股，而不是 `+200` 股
+      - 因此比 `0.6` 少了约 `581`
+- `offline_eval` 关键结果：
+  - `20d total_return`
+    - baseline：`0.028383018`
+    - `0.55`：`0.028017322`
+    - `0.6`：`0.027627766`
+  - `20d sharpe_ratio`
+    - baseline：`3.397561`
+    - `0.55`：`3.339797`
+    - `0.6`：`3.279750`
+  - `20d max_drawdown`
+    - 三者都约为：`-0.012654`
+  - `5d total_return`
+    - baseline：`-0.002686339`
+    - `0.55`：`-0.004090668`
+    - `0.6`：`-0.004426375`
+  - `5d sharpe_ratio`
+    - baseline：`-1.487314`
+    - `0.55`：`-2.029045`
+    - `0.6`：`-2.160270`
+- 当前读法：
+  - `0.55` 不是没效果，而是“保留了大部分真钱加仓增量，同时比 `0.6` 稍微收敛”；
+  - 但无论 `0.55` 还是 `0.6`，在这轮覆盖关键增量日的 `20d` 正式账户口径里，都没有超过 baseline；
+  - 因此第三抓手当前的稳定结论应改成：
+    - **方向存在，但当前已验证档位还不足以进入正式实现卡**
+- 当前收口：
+  - **不把 `deployment_fraction 0.5 -> 0.6` 直接推进成第三阶段下一张正式卡**
+  - **`0.55` 也不作为折中版 promote**
+  - 后续若继续沿这条线深挖，只允许两种场景：
+    - 先补更长窗口或更分层的只读证据，确认“多买”能否稳定转成收益；
+    - 或者回到职责拆解，改查 `target_cash_ratio / max_daily_turnover_buy / seat budget / lot-size` 哪一层才是真正限制点
+
+#### 12C.3 第三抓手职责拆解：账户预算、seat 预算与整手约束谁在先绑定（`2026-05-23`）
+
+- 本轮额外做了 `20` 交易日 baseline 正式账户口径的 symbol 级只读拆解，目的不是再试新参数，而是回答：
+  - 当前剩余压制，到底主要发生在：
+    - `target_cash_ratio`
+    - `max_daily_turnover_buy / deployment_fraction`
+    - `seat budget`
+    - `lot-size`
+    的哪一层。
+- 代码职责顺序已核对：
+  - `TradingPolicy` 先算账户级：
+    - `target_cash_ratio_effective`
+    - `max_daily_turnover_buy_effective`
+    - `exposure_entry_score_curve`
+  - 然后 `team_seat_budget` 给每个 seat 单独算：
+    - `deployable_cash`
+    - `approved_buying_power`
+  - 最后 `order_builder` 再按：
+    - seat 剩余现金
+    - A 股整手 `lot_size=100`
+    做最终下单裁剪
+- 近端样本拆解后的稳定结论：
+  1. **`target_cash_ratio` 不是当前主绑定**
+     - 这轮关键增量日 `2026-05-18 / 19 / 20` 的 `target_cash_ratio_effective` 都固定在约 `0.10`
+     - baseline、`0.55`、`0.6` 都一样
+     - 因此这几天的订单变化不是它造成的
+  2. **`max_daily_turnover_buy / deployment_fraction` 只负责“账户级多给一点总买入空间”**
+     - 例如 `2026-05-19 / stable / 601669.SH`
+       - baseline：
+         - `deployable_cash ≈ 22681`
+         - 一手成本约 `581`
+         - 最终下单 `900` 股
+       - `0.55`：
+         - 最终下单 `1000` 股
+       - `0.6`：
+         - 最终下单 `1100` 股
+     - 这说明：
+       - `seat` 本身并不缺钱；
+       - 真正变化来自账户级 `effective_max_daily_turnover_buy` 被放宽后，`TradingPolicy` 给了更大的最终目标仓位
+  3. **高价股 `301308.SZ` 的主问题不是“再多放一点账户级买入预算”**
+     - `2026-05-18 / opportunistic / 301308.SZ`
+       - `policy_original_target_position = 0.3`
+       - `policy_entry_score ≈ 0.9756`
+       - 当前先被 `TradingPolicy` 归零（`override_reason=trading_policy_target_zeroed`）
+       - 但即便假设恢复 signal：
+         - seat `deployable_cash ≈ 17984`
+         - 一手成本约 `59222`
+       - 也仍然远超当前 opportunistic seat 可用现金
+     - 因此它暴露的真实问题是：
+       - **高价股整手成本 > seat 预算**
+       - 不是继续微调 `deployment_fraction` 就能解决
+  4. **`688347.SH` 更像 seat 内部预算竞争 / order allocation，而不是整手绝对买不起**
+     - `2026-05-20 / opportunistic / 688347.SH`
+       - `policy_original_target_position = 0.3`
+       - `policy_entry_score ≈ 0.7308`
+       - 当前也被 `TradingPolicy` 归零
+       - 但它的一手成本约 `17780`
+       - 同日 opportunistic seat 可用现金约 `17945`
+     - 也就是说：
+       - 单看这只票，一手其实勉强买得起；
+       - 但同 seat 当天已经先买了 `002407.SZ`，成交额约 `16276`
+       - 剩余现金已不足再买 `688347.SH`
+     - 因此它更像：
+       - **同一 seat 内部优先级 / order allocation 竞争**
+       - 不是单纯的“整手绝对超预算”
+- 把近端 baseline 的 `policy_original_target_position > 0`、最终被压到 `0` 的样本按职责分桶后，当前只看到 `5` 个核心样本：
+  - `normal_low_score`：
+    - `2026-05-12 / 300450.SZ`
+    - `2026-05-12 / 600176.SH`
+    - 这两只更像正常低分拦截
+  - `near_ceiling + lot-size/seat budget absolute mismatch`：
+    - `2026-05-18 / 301308.SZ`
+  - `seat budget / execution competition`：
+    - `2026-05-20 / 688347.SH`
+  - 另有一只 `2026-04-28 / 600986.SH`
+    - 更像历史 seat `deployable_cash=0` 的持仓背景样本，不作为当前第三抓手主修题
+- 当前收口：
+  - **阶段三下一张卡不应再是 `deployment_fraction` 微调**
+  - **若目标是继续追回 `601669.SH / 601766.SH` 这类低价、seat 不缺钱的票，当前没有足够证据说明再调账户级预算就会继续带来净收益**
+  - **若目标是覆盖 `301308.SZ` 这类高价股，应该单开 `seat budget / lot-size / order allocation` 职责卡**
+  - **若目标是解释 `688347.SH` 这类“理论上一手买得起、但同 seat 内部没轮到”的残差，优先查 `seat` 内部优先级与 order allocation，而不是继续调 `TradingPolicy` 基础预算**
+
+#### 12C.4 同 seat 多买入候选的执行顺序复核：这是排序 bug，还是合理保守（`2026-05-23`）
+
+- 本轮继续做了两类只读核对，目的是回答：
+  - `688347.SH` 这类 residual，是否真的是 `order_builder` 把同一 `seat` 的买单顺序排错了；
+  - 如果只是把同 seat 内部排序改一下，是否就能自然补回这些漏单。
+- 代码链路核对结果：
+  - `order_builder` 自己只做：
+    - **先卖后买**
+    - buy 之间不再按 `seat` / `policy_entry_score` / `team_score` 二次重排
+  - 真正的 buy 顺序来自上游 `team_signals` 的插入顺序：
+    - 先写 `forced_sell_symbols`
+    - 再写 `reduce_symbols`
+    - 最后按全队 `ranked.sort(key=(max_score, consensus_count, sum_score), reverse=True)` 的顺序，把 `chosen` 依次写入 `signals`
+  - 因此当前事实是：
+    - **同一 seat 的多个买入候选，不是 seat 内独立排队；**
+    - **而是先参加全队排名，再以该全队顺序进入最终订单构建。**
+- 用 `2026-05-20 / opportunistic` 的真实样本复核：
+  - `signals` 实际顺序是：
+    1. `002407.SZ`
+    2. `688347.SH`
+  - 当天 `opportunistic` seat：
+    - `approved_buying_power = deployable_cash ≈ 17945.16`
+  - 两只票的关键分数：
+    - `002407.SZ`
+      - `policy_entry_score = 0.85`
+      - `team_score ≈ 0.1954`
+      - `selection_score = 1.0`
+    - `688347.SH`
+      - `policy_entry_score ≈ 0.7308`
+      - `team_score ≈ 0.1382`
+      - `selection_score ≈ 0.6634`
+  - 这说明：
+    - 即便单独按 `policy_entry_score`
+    - 或单独按 `team_score`
+    - 或单独按当前 `selection_score`
+    - **seat 内顺序也仍然会是 `002407.SZ` 在前、`688347.SH` 在后。**
+  - 当天实际成交：
+    - `002407.SZ` 先成交，买入金额约 `16276`
+    - 成交后 seat 剩余可用现金只剩约 `1669`
+    - 已不足以覆盖 `688347.SH` 一手成本约 `17780`
+  - 因此这个样本更准确的解释是：
+    - **强票先吃掉了有限 seat 预算；**
+    - **次强票随后被整手约束挡掉；**
+    - **不是“顺序写反了”导致弱票被强票挤掉。**
+- 额外对 baseline `20d` 正式账户口径做了多 seat 多买入候选的只读抽样：
+  - 发现共有 `22` 个“同一 seat 有 2 只及以上正向候选”的交易日样本；
+  - 其中 `9` 个样本最终只成交了部分候选或全部未成交；
+  - 这些样本里既有：
+    - 明显受预算 / 整手限制的情况；
+    - 也有顺序与单一分数字段并不完全一致的情况；
+  - 但当前证据仍不足以支持一个更强结论：
+    - **“只要把同 seat buy 重排，就能稳定提升正式收益”。**
+- 当前收口：
+  - **没有证据支持把“same-seat buy reorder”直接作为下一张正式实施卡**
+  - **`688347.SH` 这个核心样本更像“合理保守下的 seat 预算竞争”，不是显式排序 bug**
+  - **如果后续要动同 seat 排序，它应被定义为新的业务策略选择，而不是 BUG 修复**
+  - **第三阶段下一张更合理的职责卡，仍应优先落在 `seat budget + lot-size`，必要时再附带评估是否需要显式的 same-seat allocation policy**
+
+#### 12C.5 近期 partial-buy 样本再分层：多数不是 allocation，主压制更像 `lot-size`（`2026-05-23`）
+
+- 为避免把“同 seat 多票只成交一部分”都误判成 allocation 问题，本轮又补了两层只读校验：
+  1. **如果把漏单那只放到最前面，它是否至少买得起一手**
+     - 用 `seat_budget` 与当日本地日线 `close * 100 * (1 + cost_rate)` 比较；
+  2. **即便 seat 预算足够，它当前目标仓位折算出来，是否本来也不到 100 股**
+     - 订单构建前的核心量纲是：
+       - `target_qty = int(decision_value * target_position / price)`
+       - 然后再向下取整到 A 股整手 `100` 股
+     - 人话：
+       - 有些票不是 seat 没钱；
+       - 而是当前目标仓位太小，换算后本来也不到一手，最终被整手约束直接打成 `0`。
+- 对 baseline `20d` 的 `12` 个 partial-buy 样本补做本地价格分层后：
+  - 全量分桶：
+    - `has_feasible_missed_if_first`：`7`
+    - `none_feasible_even_if_first`：`5`
+  - 但若只看**当前阶段更相关的近期样本（`2026-05-12` 之后）**，则共有 `7` 个 partial case：
+    - `has_feasible_missed_if_first`：`3`
+    - `none_feasible_even_if_first`：`4`
+    - 其中还有 `1` 个是 `seat_budget = 0` 的特殊日（`2026-05-19 / opportunistic`）
+- 更关键的是：如果进一步只看“漏单那只当前本来就有正目标仓位”的近期样本，当前只剩非常少的候选：
+  - **`2026-05-15 / opportunistic / 002008.SZ`**
+    - `seat_budget ≈ 22829`
+    - 一手成本约 `14335`
+    - 表面看：如果让它先排，seat 钱是够的；
+    - 但按当日 `decision_value ≈ 100000` 和 `target_position ≈ 0.0672` 反推：
+      - `target_qty ≈ 46`
+      - 向下按 `100` 股整手取整后仍是 `0`
+    - 也就是说：
+      - **它不是“没轮到”**
+      - **而是当前目标仓位本来就不足一手**
+  - **`2026-05-14 / opportunistic / 300604.SZ`**
+    - `target_position ≈ 0.1593`
+    - `target_qty ≈ 76`
+    - 本来就不到一手；
+    - 同时一手成本约 `20894`，也高于当日 seat 预算 `≈ 18263`
+    - 属于：**预算不够 + 整手不足的双重约束**
+  - **`2026-05-13 / trend / 001309.SZ`、`002916.SZ`**
+    - 都是高价股；
+    - `target_qty` 只有约 `24`
+    - 一手成本也高于 seat 预算；
+    - 明显不是 allocation 优先问题
+  - **`2026-05-18 / opportunistic / 301308.SZ`**
+    - 仍是最典型的“高价股一手绝对买不起”样本
+- 与前一节合并后的更强结论：
+  - **近期样本里，真正能明确归因为“同 seat allocation 改一下就能补单”的证据非常弱**
+  - `688347.SH` 之所以仍保留为 `seat budget / execution competition` 样本，只是因为：
+    - 从 `seat_budget` 看，它的一手边界上是可行的；
+    - 但在当前正式默认计划里，它已经先被上游压成 `target_position = 0`；
+    - 因而它仍不足以单独支撑“直接上 same-seat reorder 卡”
+  - **当前更稳定、更公共的主压制，仍然是 `lot-size`**
+    - 包括两类：
+      - 高价股一手成本本来就超过 seat 预算；
+      - 目标仓位折算后本来也不到一手，最终被 `100` 股整手门槛直接归零
+- 当前收口进一步收紧为：
+  - **第三阶段下一张候选卡，优先级应是 `seat budget + lot-size`，其中 `lot-size` 更像近端主矛盾**
+  - **不建议把 `same-seat allocation / reorder` 单独作为下一张正式卡**
+  - **如果后续要做 compare，最小可行设计应先围绕“整手可成交性”展开，而不是先改 seat 内排序**
+
+#### 12D 第三阶段 residual 转卡：`seat budget + lot-size + order allocation` 职责卡（`2026-05-23`）
+
+- 到 `12C.5` 为止，第三阶段原卡里“账户级预算是否压掉合理部署”这个问题已经有了足够清楚的答案：
+  - `target_cash_ratio` 不是近端主绑定；
+  - `deployment_fraction` 虽然能让账户级多买，但当前正式窗口里收益与 sharpe 都没有优于 baseline；
+  - 剩余没有成交或只成交一部分的样本，主要已经不是 `TradingPolicy` 账户级预算层的问题。
+- 因此当前应该明确转卡，而不是继续把 residual 混在第三阶段原卡里反复微调：
+  - **阶段三原卡到这里视为收口完成；**
+  - **下一张卡单独承担 `seat budget + lot-size + order allocation` 职责；**
+  - **不再回头把高价股、partial-buy、same-seat 竞争重新包装成 `TradingPolicy` 门槛或账户级预算问题。**
+
+这张卡想解决的人话问题是：
+
+- 有些票不是“不该买”，而是“理论上想买，但最后因为 A 股整手、seat 预算或同 seat 预算竞争，没法真实下单”；
+- 这类问题如果继续拿 `TradingPolicy` 去调，容易误诊，既改不准，也会把正式主链变乱。
+
+##### 12D.1 当前已由本地数据支持的稳定结论
+
+1. **高价股一手绝对买不起，首先是 `lot-size × seat budget` 问题**
+   - 典型样本是前文的高价股 residual。
+   - 特征是：
+     - 票本身分数不一定低；
+     - 但一手成交成本已经高于当日对应 seat 的可用现金；
+     - 这时就算恢复上游 signal，最终也下不出单。
+2. **很多 partial-buy 不是 allocation 排序问题，而是目标仓位折算后本来也不到一手**
+   - 即：
+     - 上游给了正的 `target_position`；
+     - 但换算成股数后不足 `100` 股；
+     - 最终被 A 股整手直接向下取整成 `0`。
+   - 这类样本如果误判成“顺序排错了”，后续会把问题带偏。
+3. **same-seat 竞争确实存在，但当前证据不足以支持先做 reorder 正式卡**
+   - 目前更像：
+     - 强票先吃掉有限 seat 预算；
+     - 次强票随后被整手约束挡掉；
+   - 这更接近“合理保守下的预算竞争”，还不是排序 bug 结论。
+
+##### 12D.2 这张卡的职责边界
+
+- 这张卡只负责回答三个问题：
+  1. **账户总钱够不够，但分到 seat 后不够？**
+  2. **seat 钱够不够一手？**
+  3. **seat 钱理论上够一手，但同 seat 前序成交后不够？**
+- 这张卡暂时不负责：
+  - 重写 `TradingPolicy` 门槛；
+  - 重开 `deployment_fraction` 正式 promote；
+  - 直接推进 same-seat reorder 正式改动；
+  - 改 A 股整手规则本身。
+
+##### 12D.3 推荐的最小先行设计
+
+- 下一步不直接改正式代码，先按统一分桶做只读 compare：
+  1. `lot_size_absolute_mismatch`
+     - 一手成本本来就大于 seat 可用现金。
+  2. `target_qty_below_one_lot`
+     - `target_position` 为正，但折算股数本来也不到 `100`。
+  3. `seat_competition_after_fill`
+     - 如果该票排在同 seat 第一个，理论上可买一手；
+     - 但前序更强票先成交后，剩余 seat 现金不足。
+  4. `account_budget_upstream_zeroed`
+     - 真正仍值得回头检查账户级预算层的少量残差。
+- 只有当第 3 类样本占比和收益影响都足够高时，才值得单开：
+  - `same-seat allocation policy`
+  - 或更细的 `order allocation` compare。
+
+##### 12D.4 推荐验收口径
+
+- 这张卡的第一验收，不是直接看长窗收益，而是先看执行层是否真的修到了主矛盾：
+  1. `partial-buy` 样本里，能解释清楚的比例是否提升；
+  2. `target_position > 0` 但最终 `buy_qty = 0` 的样本，是否能按上面 4 类稳定归因；
+  3. 若进入正式 compare，订单形成率是否改善；
+  4. 改动后是否没有把明显保护层误删。
+- 只有在执行层证据过关后，才继续看：
+  - `3d / 5d / 20d` 收益变化；
+  - 回撤和极弱市保护是否恶化。
+
+##### 12D.5 当前推荐结论
+
+- **第三阶段原卡到此结束，不再继续扩张。**
+- **下一张正式候选卡，优先级应落在 `seat budget + lot-size`，必要时再附带评估 `order allocation`。**
+- **`same-seat reorder` 当前不按 BUG 修复处理，只能作为后续可能的新策略 compare。**
+- **若后续正式实现，推荐顺序应是：**
+  1. 先补“整手可成交性”只读归因；
+  2. 再决定是否需要最小执行层 compare；
+  3. 最后才决定是否值得动正式代码。
+
+##### 12D.6 高性价比复核收口：当前更适合冻结正式实现（`2026-05-23`）
+
+- 本轮继续按 `12D.3` 做了最小只读分桶，直接读取当前 replay 计划与本地日线，不改正式代码。
+- 样本口径：
+  - `runtime_data/production_aligned_replay_generated_plans/32660b837e01f0fc`
+  - 统计对象只看：
+    - **非持仓新买入候选**
+    - **`target_position > 0`**
+    - **最终没有形成买单**
+- 当前窗口共抓到 `15` 个样本，分桶结果是：
+  - `target_qty_below_one_lot`：`8`
+  - `double_bind_below_lot_and_over_budget`：`7`
+  - `seat_competition_after_fill`：`0`
+- 人话：
+  - 这批 residual 里，**没有抓到明确的“同 seat 先后顺序一改就能补单”的主样本**；
+  - 主问题几乎都落在：
+    - 目标仓位换算后本来也不到 `100` 股；
+    - 或者票价太高，一手本来就超过当前 seat 可用现金；
+    - 很多还是两者同时成立。
+
+- 又额外做了一个高价值只读判断：
+  - 如果账户级资金从约 `10` 万放大到约 `30` 万，当前这 `15` 个样本里：
+    - 只有 `3` 个会自然变成可下单；
+    - 仍有 `10` 个继续卡在“目标仓位不到一手”；
+    - 还有 `2` 个仍然是“不到一手 + 一手仍偏贵”的双重约束。
+- 人话：
+  - **账户放大能缓解一小部分，但解决不了大多数 residual；**
+  - **多数问题不是简单钱少，而是当前正式目标仓位本来就设计得不够一手。**
+
+- 因此当前高性价比结论应收紧为：
+  1. **`same-seat reorder` 可以冻结**
+     - 没有足够证据支持它是当前主矛盾；
+     - 也不值得当下一张正式卡。
+  2. **整个 `12D` 当前也不值得直接进入正式实现**
+     - 若要真修，就会碰到：
+       - `target_position` 语义
+       - A 股整手约束
+       - seat 预算与执行层职责边界
+     - 复杂度高，而且会直接碰正式交易语义。
+  3. **当前更合理的状态是：保留研究结论，冻结正式代码推进**
+     - 除非后续拿到更强证据，说明：
+       - 某一小类 residual 占比显著更高；
+       - 且对收益有明确、稳定、可归因的真钱影响。
+
+- 当前一句话收口：
+  - **`12D` 已完成高性价比复核；现阶段不建议推进正式实现，先冻结。**
+
 ## 13. 基于当前本地数据与 runtime 产物的方案审计
 
 ### 13.1 本轮审计依据
@@ -730,7 +1426,8 @@
 | 市场 4 档直接拆 4 套正式参数 | 冻结 | 当前无必要性证据，且 compare 窗口差异为 0 | `position_sizing_mode_offline_compare_last.json` |
 | `idle_cash_deployment` 是否过保守 | 完成 | 已完成本地分层归因、参数落地、Docker 单测、隔离 `account_snapshot_root` 支持、account snapshot / replay fingerprint 两处根因修复、正式参数回退、正式账本 pre-reset 污染治理，以及基于隔离 research account 的两轮 `60/60` compare。最终收口结论是：`current` 参数虽然降低闲置现金、提高仓位，但 `20d/60d` 收益与 sharpe 不优于 baseline；进一步收窄的 `candidate-b` 又没有带来任何实际行为变化。因此第一张实施卡已完成，但不 promote 当前参数，也不再继续在 `12A` 内反复微调 | 本文 `12A.8A / 12A.8B` + `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_accountroot_fpfix_20260521.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_current_accountroot_fpfix_20260521.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_bcmp_20260522.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_candidate_b_20260522.json` + `runtime_data/trading_plan_offline_eval_history/2026-05-14_0950b9782f31_trading_plan_offline_eval.json` / `2026-05-14_4ce5264925fa_trading_plan_offline_eval.json` / `2026-05-14_be14492a9684_trading_plan_offline_eval.json` / `2026-05-14_97a4dd91bbc6_trading_plan_offline_eval.json` |
 | `exposure_entry_score_curve_by_risk` 是否收得过早 | 进行中 | 已完成只读归因与第一轮保守候选 `candidate-a` 的 `60/60` 长窗 compare。当前可信结论是：`medium 0.6->0.8` 的 `0.90 -> 0.88` 确实改到了 policy 中间层，但没有穿透到最终订单、目标仓位或 `offline_eval` 结果，因此第一轮候选不成立。后续若继续，必须重新做只读归因后再决定是否切到 `low 0.8->0.9` 或转第三抓手 | 本文 `12B` + `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_baseline_a_20260522.json` / `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_candidate_a_20260522.json` + `runtime_data/trading_plan_offline_eval_history/2026-05-14_ded3f5270d36_trading_plan_offline_eval.json` / `2026-05-14_d614a4c292bc_trading_plan_offline_eval.json` |
-| `target_cash_ratio / max_daily_turnover_buy` 是否压掉合理部署 | 未实施 | 应优先走现有 tuning / offline compare / diagnostics 复核 | `trading_policy_tuning_last` / batch |
+| `target_cash_ratio / max_daily_turnover_buy` 是否压掉合理部署 | 完成 | 已完成 `target_cash_ratio` vs `deployment_fraction` 的职责归因、`deployment_fraction 0.55 / 0.6 / 0.65` 的分轮只读 replay，以及近端 `20d` baseline 的 symbol 级职责拆解。当前稳定结论是：`target_cash_ratio` 不是近端主绑定；`deployment_fraction` 虽能多买，但当前正式窗口收益与 sharpe 仍不如 baseline，因此不再作为第三阶段正式 promote 方向。该题到此收口，后续 residual 统一转交 `seat budget + lot-size + order allocation` 职责卡，不再继续在账户级预算层内扩卡 | 本文 `12C / 12C.1 / 12C.2 / 12C.3 / 12C.4 / 12C.5` + 新增 `12D` + `runtime_data/production_aligned_replay_last__research_stage3_deployfrac_base20_20260522.json` / `runtime_data/production_aligned_replay_last__research_stage3_deployfrac06_20d_20260522.json` / `runtime_data/production_aligned_replay_last__research_stage3_deployfrac055_20d_20260522.json` |
+| `seat budget + lot-size + order allocation` residual 职责卡 | 冻结 | 已完成只读职责拆解与高性价比复核。当前 `21` 个交易日窗口里，共抓到 `15` 个“有正目标仓位但最终未买成”的样本，其中 `8` 个是“目标仓位本来也不到一手”，`7` 个是“不到一手且一手本身又偏贵”，`same-seat` 竞争主样本为 `0`。进一步把账户资金假设放大到约 `30` 万后，也只有 `3/15` 个样本会自然转为可下单，说明这条线大部分不是低成本可追回收益，而是高复杂度的正式语义问题。因此当前更适合冻结正式实现，不把它作为下一张正式卡推进 | 本文 `12D / 12D.6` |
 | `max_position_size` research compare 结果归因与是否值得重开 | 未实施 | 当前 `0.20` 窗口结果较优，但仍属 research-only | `max_position_size_offline_compare_last.json` |
 | 用 `offline_eval history` 固定月度等价收益读法 | 进行中 | 方案已定义口径，但还未沉淀成固定复核工作流 | 本文档第 6 节 |
 | `raw vs formal` 按强/正常/弱环境继续分层审计 downstream 压缩点 | 进行中 | 已有跨年研究基础，但后续仍可继续补强 | `raw_vs_formal_research_account_2024_2026` |

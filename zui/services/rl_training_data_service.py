@@ -50,7 +50,7 @@ def _format_pct(value: Any) -> str:
         if value is None:
             return "-"
         return f"{float(value) * 100:.2f}%"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -59,7 +59,7 @@ def _format_float(value: Any, digits: int = 4) -> str:
         if value is None:
             return "-"
         return f"{float(value):.{digits}f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -68,7 +68,7 @@ def _format_eta_compact(seconds: Any) -> str:
         if seconds is None:
             return "-"
         total = max(int(float(seconds)), 0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
     hours, rem = divmod(total, 3600)
     minutes, _ = divmod(rem, 60)
@@ -80,7 +80,7 @@ def _format_eta_compact(seconds: Any) -> str:
 def _path_exists(path: Path) -> bool:
     try:
         return path.exists()
-    except Exception:
+    except OSError:
         return False
 
 

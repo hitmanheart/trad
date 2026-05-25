@@ -98,7 +98,7 @@ class EvolutionVisualization:
 
             st.plotly_chart(fig, use_container_width=True)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"渲染进化时间线失败: {e}")
             st.error(f"显示进化时间线时出错: {e!s}")
 
@@ -146,7 +146,7 @@ class EvolutionVisualization:
             # 显示参数统计
             self._render_parameter_statistics(param_history)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"渲染参数进化失败: {e}")
             st.error(f"显示参数进化时出错: {e!s}")
 
@@ -204,7 +204,7 @@ class EvolutionVisualization:
                 fig = px.line(df, x="generation", y="fitness", title="适应度进化曲线")
                 st.plotly_chart(fig, use_container_width=True)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"渲染适应度景观失败: {e}")
             st.error(f"显示适应度景观时出错: {e!s}")
 
@@ -272,7 +272,7 @@ class EvolutionVisualization:
 
                     st.plotly_chart(fig, use_container_width=True)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"渲染种群多样性失败: {e}")
             st.error(f"显示种群多样性时出错: {e!s}")
 
@@ -355,7 +355,7 @@ class EvolutionVisualization:
 
                 st.plotly_chart(fig, use_container_width=True)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"渲染收敛性分析失败: {e}")
             st.error(f"显示收敛性分析时出错: {e!s}")
 
@@ -415,7 +415,7 @@ class EvolutionVisualization:
             # 详细对比表格
             self._render_strategy_table(strategies)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"渲染策略对比失败: {e}")
             st.error(f"显示策略对比时出错: {e!s}")
 
@@ -443,7 +443,7 @@ class EvolutionVisualization:
                 df = pd.DataFrame(stats_data)
                 st.dataframe(df, use_container_width=True)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"渲染参数统计失败: {e}")
 
     def _render_strategy_table(self, strategies: list[dict[str, Any]]) -> None:
@@ -469,7 +469,7 @@ class EvolutionVisualization:
                 df = pd.DataFrame(table_data)
                 st.dataframe(df, use_container_width=True)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"渲染策略表格失败: {e}")
 
 

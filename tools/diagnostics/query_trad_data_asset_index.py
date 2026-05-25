@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from pymongo.errors import PyMongoError
+
 from zservices.data.trad_data_asset_index_service import (
     DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION,
     get_trad_data_asset_index_collection,
@@ -71,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
                 limit=args.limit,
             )
             source = "mongo" if rows else "file"
-        except Exception as exc:
+        except (PyMongoError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
             mongo_error = str(exc)
             source = "file"
         finally:

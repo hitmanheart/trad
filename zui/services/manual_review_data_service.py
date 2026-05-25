@@ -109,7 +109,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -119,7 +119,7 @@ def _safe_mtime_iso(path: Path) -> str | None:
             return None
         ts = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
         return ts.replace(microsecond=0).isoformat()
-    except Exception:
+    except (OSError, ValueError, OverflowError):
         return None
 
 
@@ -157,7 +157,7 @@ def get_ack_info(*, item_id: str) -> dict[str, Any] | None:
             return None
         ent = ack.get(str(item_id))
         return dict(ent) if isinstance(ent, dict) else None
-    except Exception:
+    except (OSError, TypeError, ValueError):
         return None
 
 
@@ -530,7 +530,7 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
                     detail_hint=str(d1d2_last).replace("\\", "/"),
                 )
             )
-        except Exception:
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             # Best-effort: show the file even if the summarizer import fails.
             items.append(
                 ManualReviewItem(

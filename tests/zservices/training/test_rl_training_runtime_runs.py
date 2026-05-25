@@ -1899,6 +1899,104 @@ def test_rl_training_runtime_records_explicit_optimization_context(tmp_path: Pat
     assert str(((compare or {}).get("optimization_context") or {}).get("compare_baseline_run_id") or "") == "rl_stable_baseline_manual"
 
 
+def test_rl_training_runtime_applies_opportunistic_reward_candidate_pack(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="opportunistic",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+            "schedule_mode": "regression",
+            "mode": "regression",
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "opportunistic_reward_regression_v1",
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    reward_params = dict((meta or {}).get("reward_params_effective") or {})
+    pack_application = dict((meta or {}).get("reward_candidate_pack_application") or {})
+    shaping = dict(reward_params.get("reward_shaping_config") or {})
+    assert str((meta or {}).get("optimization_lane") or "") == "reward_candidate"
+    assert str((meta or {}).get("optimization_pack_id") or "") == "opportunistic_reward_regression_v1"
+    assert str(pack_application.get("status") or "") == "applied"
+    assert "ent_coef" in list(pack_application.get("applied_algo_override_keys") or [])
+    assert bool(shaping.get("enabled")) is True
+    assert str(shaping.get("pack_id") or "") == "opportunistic_reward_regression_v1"
+    weights = dict(shaping.get("multi_horizon_return_weights") or {})
+    assert abs(float(weights.get("h10") or 0.0) - 0.45) < 1e-9
+
+
+def test_rl_training_runtime_baseline_run_keeps_reward_candidate_shaping_disabled(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="opportunistic",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+            "schedule_mode": "formal",
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    reward_params = dict((meta or {}).get("reward_params_effective") or {})
+    shaping = dict(reward_params.get("reward_shaping_config") or {})
+    assert not shaping
+    assert str(((meta or {}).get("reward_candidate_pack_application") or {}).get("status") or "") in {"", "inactive"}
+
+
 def test_resolve_shadow_reset_policy_triggers_on_streak_and_drift(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)

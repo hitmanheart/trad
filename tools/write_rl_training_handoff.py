@@ -51,7 +51,7 @@ def _fmt_float(v: Any, nd: int = 6) -> str:
         if v is None:
             return "-"
         return f"{float(v):.{nd}f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -60,7 +60,7 @@ def _fmt_int(v: Any) -> str:
         if v is None:
             return "-"
         return str(int(v))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -148,7 +148,7 @@ def _load_manifest_for_handoff(manifest_path: str) -> dict[str, Any]:
         return {}
     try:
         return _read_json(p)
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}
 
 
@@ -346,7 +346,7 @@ def _infer_batch_duration_from_receipts(batch_id: str) -> tuple[str, str, str]:
         h, m = divmod(m, 60)
         dur = f"{h}h{m}m{s}s" if h > 0 else f"{m}m{s}s"
         return dur, a, b
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, AttributeError):
         return "-", "-", "-"
 
 
@@ -457,7 +457,7 @@ def _load_homogeneity_avg(batch_obj: dict[str, Any]) -> tuple[str, str]:
         return "-", hp_s
     try:
         obj = _read_json(p)
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return "-", str(p.as_posix())
 
     v = _safe_get(obj, "summary", "action_rates_cosine", "avg")
@@ -485,7 +485,7 @@ def _load_optional_report(path_s: str) -> tuple[dict[str, Any], str]:
         return {}, ""
     try:
         return _read_json(p), str(p.as_posix())
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}, str(p.as_posix())
 
 
@@ -543,7 +543,7 @@ def main() -> int:
             for p in batch_dir.glob("*.json"):
                 try:
                     obj = _read_json(p)
-                except Exception:
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
                     continue
                 if str(obj.get("mode") or "") != mode:
                     continue
@@ -601,7 +601,7 @@ def main() -> int:
                 lines.append(
                     f"- 候选前排重合（top20/top50/top100）：`{_fmt_float(top20, 6)}/{_fmt_float(top50, 6)}/{_fmt_float(top100, 6)}`"
                 )
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             pass
     lines.append("")
     lines.append("## 一键复核入口（推荐）")

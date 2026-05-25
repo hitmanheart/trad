@@ -76,7 +76,7 @@ class DataTypeImportUpdater:
 
             return False
 
-        except Exception as e:
+        except (OSError, UnicodeError, re.error) as e:
             self.errors.append({"file": str(file_path), "error": str(e)})
             print(f"❌ 更新失败: {file_path} - {e}")
             return False
@@ -106,7 +106,7 @@ class DataTypeImportUpdater:
                     if self.update_file_imports(py_file):
                         updated_count += 1
 
-            except Exception as e:
+            except (OSError, UnicodeError, re.error) as e:
                 self.errors.append({"file": str(py_file), "error": f"读取文件失败: {e}"})
 
         result = {
@@ -155,7 +155,7 @@ class DataTypeImportUpdater:
                 if self.new_import in content:
                     new_imports += 1
 
-            except Exception as e:
+            except (OSError, UnicodeError, re.error) as e:
                 verification_errors.append({"file": str(py_file), "error": str(e)})
 
         result = {

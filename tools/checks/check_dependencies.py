@@ -37,7 +37,7 @@ def check_dependencies(dep_list: list[str], check_type: str) -> dict[str, bool]:
         except ImportError as e:
             print(f"❌ {dep} - Missing or import failed: {e}")
             results[dep] = False
-        except Exception as e:
+        except (AttributeError, OSError, RuntimeError) as e:
             print(f"⚠️  {dep} - Exception during check: {e}")
             results[dep] = False
     return results
@@ -77,7 +77,7 @@ def check_zui_dependencies() -> dict[str, bool]:
             print(f"❌ {module}: {e}")
             results[module] = False
             failed_imports.append((module, str(e)))
-        except Exception as e:
+        except (AttributeError, OSError, RuntimeError) as e:
             print(f"⚠️  {module}: Unexpected error: {e}")
             results[module] = False
             failed_imports.append((module, f"Unexpected error: {str(e)}"))
@@ -167,7 +167,7 @@ def check_problematic_imports() -> dict[str, bool]:
         except ImportError as e:
             print(f"❌ {module}: {e}")
             results[module] = False
-        except Exception as e:
+        except (AttributeError, OSError, RuntimeError) as e:
             print(f"⚠️  {module}: {e}")
             results[module] = False
 
@@ -210,7 +210,7 @@ def check_dotenv_functionality() -> bool:
         os.remove(temp_env_file)
         return status
 
-    except Exception as e:
+    except (ImportError, OSError, AttributeError) as e:
         print(f"❌ dotenv functionality exception: {e}")
         return False
 

@@ -171,7 +171,7 @@ def _future_stats_from_snapshots(
         try:
             open_entry = float(entry_frame.loc[str(symbol), "open"])
             open_exit = float(exit_frame.loc[str(symbol), "open"])
-        except Exception:
+        except (KeyError, TypeError, ValueError, OverflowError):
             drop_count += 1
             continue
         if open_entry <= 0.0:

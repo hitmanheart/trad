@@ -118,7 +118,7 @@ class BackgroundServicePage(BasePage):
         st.subheader("🛠️ 运维操作（只读）")
         try:
             _ = get_service_manager()
-        except Exception as e:
+        except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as e:
             st.error(f"服务管理器不可用: {e!s}")
             st.caption("提示：请先确认 scheduler / docker 服务已启动，或检查 DI/注册流程。")
             return
@@ -162,7 +162,7 @@ class BackgroundServicePage(BasePage):
 def _tail_text(path: Path, *, max_lines: int) -> str:
     try:
         content = path.read_text(encoding="utf-8", errors="replace")
-    except Exception as e:
+    except OSError as e:
         return f"读取失败：{e!s}"
 
     lines = content.splitlines()

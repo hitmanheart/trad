@@ -81,14 +81,22 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
 
 def _pick_score(meta: dict[str, Any] | None) -> float:
     """Pick a deterministic, comparable score from signal metadata."""
+    picked = _pick_score_or_none(meta)
+    return float(picked) if picked is not None else 0.0
+
+
+def _pick_score_or_none(meta: dict[str, Any] | None) -> float | None:
+    """Pick a comparable score when the signal explicitly provides one."""
     m = meta or {}
     # Contract: `policy_entry_score` is the canonical score for TradingPolicy entry threshold
     # (expected to be comparable across signals, typically in [0, 1]).
     for k in ("policy_entry_score", "team_score", "score", "selection_score", "signal_strength", "confidence"):
         if k in m:
-            v = _safe_float(m.get(k), 0.0)
+            v = _safe_float_or_none(m.get(k))
+            if v is None:
+                return None
             return float(max(0.0, v))
-    return 0.0
+    return None
 
 
 def _is_continuation_take_profit_slowdown_eligible(
@@ -235,9 +243,6 @@ def _infer_risk_level(
     regime_risk_level, regime_source, regime_diag = _infer_risk_level_from_market_regime(market_regime_evidence)
     if regime_risk_level in {"low", "medium", "high"}:
         return str(regime_risk_level), str(regime_source or "market_regime_4state"), dict(regime_diag)
-    explicit_risk_level = _safe_str(e.get("risk_level")).lower()
-    if explicit_risk_level in {"low", "medium", "high"} and _safe_str(gate.get("reason")) == "gate_fields_missing_allow_compat":
-        return str(explicit_risk_level), "market_env_explicit_risk_level", {}
     if gate.get("allowed") is False:
         return "medium", "market_env_behavior_gate_fallback", {}
     return "medium", "market_regime_missing_conservative_default", {}
@@ -678,10 +683,20 @@ def _build_market_fact_attack_quality_shadow_v3(
         reasons.extend(["short_risk_weak_trend", "low_amount_percentile"])
     elif extreme_repair_probe:
         advice_level = "extreme_repair_probe_v3"
-        reasons.extend(["extreme_risk_with_amount_repair_evidence"])
+        reasons.extend(
+            [
+                "extreme_risk_default_observe",
+                "repair_probe_only_after_amount_repair",
+            ]
+        )
     elif extreme_observe:
         advice_level = "extreme_observe_v3"
-        reasons.extend(["extreme_risk_without_enough_repair_evidence"])
+        reasons.extend(
+            [
+                "extreme_risk_default_observe",
+                "not_enough_repair_evidence",
+            ]
+        )
     elif pullback_in_uptrend:
         advice_level = "pullback_in_uptrend_v3_diagnostic"
         reasons.extend(["uptrend_pullback_not_a_reduce_risk_signal"])
@@ -715,6 +730,7 @@ def _build_market_fact_attack_quality_shadow_v3(
             "weak_no_accelerate": bool(weak_no_accelerate),
             "extreme_repair_probe": bool(extreme_repair_probe),
             "extreme_observe": bool(extreme_observe),
+            "extreme_risk_default_mode": "observe_only_until_repair_evidence",
         },
         "current_policy_params": {
             "risk_level": str(params.risk_level),
@@ -738,6 +754,11 @@ def _build_market_fact_attack_quality_shadow_v3(
                 "reduce_buy_budget_shadow": False,
                 "cap_total_position_shadow": False,
                 "raise_high_position_score_threshold_shadow": False,
+            },
+            "extreme_risk_semantics": {
+                "default_mode": "observe_only",
+                "formal_buy_acceleration_allowed": False,
+                "requires_repair_evidence_for_probe": True,
             },
         },
         "evaluation_required": {
@@ -1219,7 +1240,12 @@ def apply_trading_policy(
                 price_by_symbol[s] = float(p)
 
     scores: dict[str, float] = {str(sym): _pick_score(meta) for sym, meta in (signals or {}).items()}
-    held_scores = [scores.get(sym, 0.0) for sym in cur_w.keys()]
+    held_scores: list[float] = []
+    for sym in cur_w.keys():
+        picked = _pick_score_or_none((signals or {}).get(str(sym)))
+        if picked is None:
+            continue
+        held_scores.append(float(picked))
     held_scores_sorted = sorted([float(x) for x in held_scores if x is not None])
     if held_scores_sorted:
         q20 = held_scores_sorted[max(0, int(0.2 * (len(held_scores_sorted) - 1)))]

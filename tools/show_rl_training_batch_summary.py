@@ -45,7 +45,7 @@ def _fmt_float(v: Any, nd: int = 4) -> str:
         if v is None:
             return "-"
         return f"{float(v):.{nd}f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -54,7 +54,7 @@ def _fmt_int(v: Any) -> str:
         if v is None:
             return "-"
         return str(int(v))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -63,7 +63,7 @@ def _coerce_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -85,7 +85,7 @@ def _load_monthly_return_summary_for_trader(*, trader: str, history_dir: Path = 
     for path in sorted(history_dir.glob("*.json")):
         try:
             obj = _read_json(path)
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             continue
         results = obj.get("results") if isinstance(obj.get("results"), dict) else {}
         node = results.get(result_key) if isinstance(results.get(result_key), dict) else {}
@@ -138,7 +138,7 @@ def _load_quality_gate_from_progress(run_id: str) -> Any:
         return None
     try:
         obj = _read_json(p)
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return None
     return obj.get("quality_gate_passed")
 
@@ -155,7 +155,7 @@ def _load_optional_json(path_s: str) -> tuple[dict[str, Any], str]:
         return {}, ""
     try:
         return _read_json(p), str(p.as_posix())
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}, str(p.as_posix())
 
 
@@ -193,7 +193,7 @@ def _load_result_manifest_metadata(result_node: dict[str, Any]) -> dict[str, Any
         return {}
     try:
         obj = _read_json(p)
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}
     meta = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
     return dict(meta)
@@ -396,7 +396,7 @@ def _fmt_repeat_stat(summary: dict[str, Any], *, key: str) -> str:
         if planned is None or value is None:
             return "-"
         return f"{int(value)}/{int(planned)}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -488,7 +488,7 @@ def _load_homogeneity_summary(batch_obj: dict[str, Any]) -> tuple[str, str]:
 
     try:
         obj = _read_json(p)
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return "-", str(p.as_posix())
 
     # Preferred (new): summary.action_rates_cosine.avg or avg_cosine_similarity alias.
@@ -531,7 +531,7 @@ def _infer_batch_duration_from_receipts(batch_id: str) -> str:
         if h > 0:
             return f"{h}h{m}m{s}s"
         return f"{m}m{s}s"
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, AttributeError):
         return "-"
 
 
@@ -560,7 +560,7 @@ def main() -> int:
             for p in batch_dir.glob("*.json"):
                 try:
                     obj = _read_json(p)
-                except Exception:
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
                     continue
                 if str(obj.get("mode") or "") != mode:
                     continue

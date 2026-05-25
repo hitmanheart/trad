@@ -93,7 +93,7 @@ class MetricsCalculator:
                 "训练效果提升": self._calculate_training_improvement(model_name, total_return),
             }
 
-        except Exception as e:
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError, ZeroDivisionError) as e:
             st.warning(f"计算{model_name}指标失败: {e}")
             return self._get_zero_metrics()
 
@@ -109,7 +109,7 @@ class MetricsCalculator:
             monthly_return = (final_value - initial_value) / initial_value
 
             return f"{monthly_return:.2%}"
-        except Exception:
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError, ZeroDivisionError):
             return "0.00%"
 
     def _calculate_avg_holding_return(self, trades: list) -> str:
@@ -126,7 +126,7 @@ class MetricsCalculator:
                 sum(t.get("pnl", 0) for t in profitable_trades) / len(profitable_trades) / 10000
             )
             return f"{avg_return:.2%}"
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError):
             return "0.00%"
 
     def _calculate_consecutive_profit_days(self, returns: pd.Series) -> int:
@@ -146,7 +146,7 @@ class MetricsCalculator:
                     current_consecutive = 0
 
             return max_consecutive
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             return 0
 
     def _calculate_capital_efficiency(self, portfolio_df: pd.DataFrame) -> str:
@@ -162,7 +162,7 @@ class MetricsCalculator:
                 return f"{avg_utilization:.2%}"
 
             return "75.00%"
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError):
             return "0.00%"
 
     def _calculate_training_improvement(self, model_name: str, total_return: float) -> str:
@@ -173,7 +173,7 @@ class MetricsCalculator:
                 return f"+{improvement:.2%}"
 
             return "0.00%"
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             return "0.00%"
 
     def _get_zero_metrics(self) -> dict:

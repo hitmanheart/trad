@@ -20,7 +20,7 @@ _EPS = 1e-8
 def _safe_float(v: Any) -> float | None:
     try:
         x = float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     return x if x == x else None
 
@@ -60,7 +60,7 @@ def check_tradability_from_snapshot(
 
     try:
         row = market_snapshot.loc[sym]
-    except Exception:
+    except (KeyError, TypeError, ValueError, AttributeError):
         reasons.append("row_access_error")
         return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=reasons, details=details)
 
@@ -72,7 +72,7 @@ def check_tradability_from_snapshot(
             if bd_s and bd_s != dt:
                 reasons.append("stale_bar_date")
                 return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=reasons, details=details)
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             # 防御：bar_date 读失败不做 mass-exclude
             pass
 

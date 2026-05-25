@@ -214,7 +214,6 @@ def _install_v6_aux_dependencies(monkeypatch, *, symbols: list[str]) -> tuple[ty
             {
                 "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * len(idx),
                 "market_env_confidence": [0.7] * len(idx),
-                "market_risk_level": ["medium"] * len(idx),
                 "market_trend_direction": ["up"] * len(idx),
                 "market_trend_strength": [0.6] * len(idx),
                 "market_volatility_state": ["low"] * len(idx),
@@ -425,7 +424,6 @@ def test_iter_ssot_cross_section_ranker_groups_v5_reuses_range_loads(monkeypatch
             {
                 "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * len(idx),
                 "market_env_confidence": [0.7] * len(idx),
-                "market_risk_level": ["medium"] * len(idx),
                 "market_trend_direction": ["up"] * len(idx),
                 "market_trend_strength": [0.6] * len(idx),
                 "market_volatility_state": ["low"] * len(idx),
@@ -677,7 +675,6 @@ def test_iter_ssot_cross_section_ranker_groups_v5_reports_progress_and_reuses_fi
                 {
                     "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * 75,
                     "market_env_confidence": [0.7] * 75,
-                    "market_risk_level": ["medium"] * 75,
                     "market_trend_direction": ["up"] * 75,
                     "market_trend_strength": [0.6] * 75,
                     "market_volatility_state": ["low"] * 75,
@@ -914,7 +911,6 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
                 {
                     "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * len(idx),
                     "market_env_confidence": [0.7] * len(idx),
-                    "market_risk_level": ["medium"] * len(idx),
                     "market_trend_direction": ["up"] * len(idx),
                     "market_trend_strength": [0.6] * len(idx),
                     "market_volatility_state": ["low"] * len(idx),

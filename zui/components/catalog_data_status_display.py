@@ -19,7 +19,7 @@ def _format_bytes(num_bytes: int | float | None) -> str:
         return "N/A"
     try:
         num = float(num_bytes)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "N/A"
     for unit in ["B", "KB", "MB", "GB", "TB"]:
         if num < 1024.0:
@@ -53,7 +53,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
             page_name = getattr(context, "page_name", None) or "unknown"
             self.logger.info(f"渲染数据目录状态组件: {page_name}")
             return self._render_catalog_status()
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"上下文渲染失败: {e}")
             st.error(f"数据目录状态渲染失败: {e}")
             return {"status": "error", "error": str(e)}
@@ -62,7 +62,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
         """传统渲染方法（向后兼容）。"""
         try:
             return self._render_catalog_status()
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"传统渲染失败: {e}")
             st.error(f"数据目录状态渲染失败: {e}")
             return {"status": "error", "error": str(e)}
@@ -76,7 +76,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
         catalog_ui_service: Any | None = None
         try:
             catalog_ui_service = self.get_service("catalog_ui_service")
-        except Exception:
+        except KeyError:
             catalog_ui_service = None
 
         if catalog_ui_service is None:
@@ -98,7 +98,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
             else:
                 result = {}
             model = result if isinstance(result, dict) else {}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取 Catalog 状态失败: {e}")
             st.error(f"获取 Catalog 状态失败: {e}")
             return {"status": "error", "error": str(e)}

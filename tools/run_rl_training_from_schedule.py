@@ -257,6 +257,40 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
         ],
         "summary_line": "目标=机会腿更像少出手看准再打｜先控后排乱试，再看20d/60d真钱是否改善",
     },
+    "opportunistic_reward_regression_v1": {
+        "target_trader": "opportunistic",
+        "goal": "让机会腿在已买到前排强票后，更会拉开短中期收益、控制回吐，并只在高置信续航时少一点过早兑现。",
+        "primary_knobs": [
+            "multi_horizon_return",
+            "retrace_penalty",
+            "extension_gate",
+            "early_peak_decay_guard",
+            "ent_coef",
+        ],
+        "acceptance_focus": [
+            "profitability_after_fee_estimate.net5 改善",
+            "profitability_mean 改善且交易不更乱",
+            "20d/60d 费后真钱证据不明显恶化",
+        ],
+        "summary_line": "目标=机会腿更会拿住爆发并少吃回吐｜当前是 reward 候选研究，不是正式默认值",
+    },
+    "opportunistic_reward_regression_v2a": {
+        "target_trader": "opportunistic",
+        "goal": "让机会腿减少中等机会参与和后排乱试，只在更像前排强票时少一点过早兑现。",
+        "primary_knobs": [
+            "multi_horizon_return",
+            "retrace_penalty",
+            "extension_gate",
+            "early_peak_decay_guard",
+            "ent_coef",
+        ],
+        "acceptance_focus": [
+            "profitability_after_fee_estimate.net5 稳定改善",
+            "buy_rate / executed_total 不再明显抬升",
+            "20d/60d 费后真钱证据不明显恶化",
+        ],
+        "summary_line": "目标=机会腿更挑机会少乱试｜先压无效参与，再看net5稳定性和20d/60d护栏",
+    },
     "explorer_repair_risk_control_v1": {
         "target_trader": "explorer",
         "goal": "让修复探索腿更早放弃假修复，保住结构修复确认节奏。",

@@ -21,7 +21,6 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch) -> None:
                     '"trend_up":0.70,"trend_down":0.05,"neutral":0.10}'
                 ),
                 "market_env_confidence": 0.88,
-                "market_risk_level": "low",
                 "market_trend_direction": "up",
                 "market_trend_strength": 0.76,
                 "market_volatility_state": "medium",
@@ -38,6 +37,6 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch) -> None:
     assert out["probability_market_top1"] == "trend_up"
     assert out["probability_distribution"]["trend_up"] == 0.70
     assert "legacy_environment" not in out
-    assert out["risk_level"] == "low"
+    assert "risk_level" not in out
     assert out["model_version"] == "market_env_v_active_01"
     assert out["processing_time_ms"] == 0.0

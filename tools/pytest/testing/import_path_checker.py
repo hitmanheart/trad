@@ -89,7 +89,7 @@ class ImportPathChecker:
                                 }
                             )
 
-        except Exception as e:
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as e:
             issues.append(
                 {
                     "file": str(file_path.relative_to(self.project_root)),

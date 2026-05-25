@@ -90,7 +90,7 @@ class DataStatisticsComponent(BaseUIComponent):
         try:
             # 使用统一架构的依赖验证
             return super().validate_dependencies()
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"依赖验证失败: {e}")
             return False
 
@@ -108,7 +108,7 @@ class DataStatisticsComponent(BaseUIComponent):
             self.logger.info(f"使用上下文渲染数据统计组件: {page_name}")
             self._render_data_statistics()
             return {"status": "success", "component": "data_statistics"}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"上下文渲染失败: {e}")
             st.error(f"数据统计组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
@@ -118,7 +118,7 @@ class DataStatisticsComponent(BaseUIComponent):
         try:
             self._render_data_statistics()
             return {"status": "success", "component": "data_statistics"}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"传统渲染失败: {e}")
             st.error(f"数据统计组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
@@ -135,7 +135,7 @@ class DataStatisticsComponent(BaseUIComponent):
                 data_model = catalog_service.get_ui_data_model(include_detailed_coverage=True)
             elif hasattr(catalog_service, "get_catalog_data"):
                 data_model = catalog_service.get_catalog_data()
-        except Exception:
+        except (KeyError, RuntimeError, TypeError, ValueError, AttributeError):
             data_model = None
 
         if data_model is None:
@@ -196,7 +196,7 @@ class DataStatisticsComponent(BaseUIComponent):
                 details_df = pd.DataFrame(coverage_info["details"])
                 st.dataframe(details_df, use_container_width=True)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染数据覆盖统计失败: {e}")
 
     def _render_data_type_distribution(self, data_model: dict[str, Any]):
@@ -236,7 +236,7 @@ class DataStatisticsComponent(BaseUIComponent):
                     st.subheader("类型分布图")
                     st.bar_chart(df.set_index("数据类型")["数量"])
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError, ZeroDivisionError) as e:
             st.error(f"渲染数据类型分布失败: {e}")
 
     def _render_fund_type_statistics(self, data_model: dict[str, Any]):
@@ -272,7 +272,7 @@ class DataStatisticsComponent(BaseUIComponent):
                 # 显示图表
                 st.bar_chart(df.set_index("基金类型")["数量"])
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染基金类型统计失败: {e}")
 
     def _render_time_range_analysis(self, data_model: dict[str, Any]):
@@ -320,5 +320,5 @@ class DataStatisticsComponent(BaseUIComponent):
 
                 st.dataframe(completeness_df, use_container_width=True)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染时间范围分析失败: {e}")

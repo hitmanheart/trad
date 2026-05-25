@@ -45,7 +45,7 @@ KEY_FEATURES = [
 def _safe_float(value: Any) -> float | None:
     try:
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

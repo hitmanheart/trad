@@ -104,7 +104,7 @@ def test_parallel_loading():
 
         return True, elapsed_time
 
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"✗ 并行加载失败: {e}", exc_info=True)
         return False, 0
 
@@ -163,7 +163,7 @@ def test_sequential_loading():
                     data["symbol"] = symbol
                     all_data.append(data)
                     success_count += 1
-            except Exception as e:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.warning(f"{symbol} 加载失败: {e}")
 
         elapsed_time = time.time() - start_time
@@ -177,7 +177,7 @@ def test_sequential_loading():
 
         return True, elapsed_time
 
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"✗ 顺序加载失败: {e}", exc_info=True)
         return False, 0
 

@@ -54,7 +54,7 @@ def _load_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 
 
@@ -63,7 +63,7 @@ def _parse_day_prefix(name: str) -> date | None:
         # expected: YYYY-MM-DD_<runid>_trading_plan_offline_eval.json
         d = str(name).split("_", 1)[0]
         return date.fromisoformat(d)
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -84,7 +84,7 @@ def _safe_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -93,7 +93,7 @@ def _mean(values: list[float]) -> float | None:
         return None
     try:
         return float(statistics.mean(values))
-    except Exception:
+    except (TypeError, ValueError, statistics.StatisticsError):
         return None
 
 
@@ -102,7 +102,7 @@ def _median(values: list[float]) -> float | None:
         return None
     try:
         return float(statistics.median(values))
-    except Exception:
+    except (TypeError, ValueError, statistics.StatisticsError):
         return None
 
 
@@ -287,7 +287,7 @@ def generate_walk_forward_governance_report(
             "thresholds": dict(thresholds),
             "max_low_quality_traders": int(max_low_quality_traders),
         }
-    except Exception as exc:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
         cfg_diag = {"status": "error", "reason": str(exc), "thresholds_fallback": dict(thresholds)}
 
     run_id = uuid.uuid4().hex[:12]

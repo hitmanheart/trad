@@ -257,7 +257,7 @@ def _try_iter_ranker_groups_from_shared_dataset_cache(
     for cache_path in sorted(cache_dir.glob("*.pkl"), key=lambda item: item.stat().st_mtime, reverse=True):
         try:
             payload = pickle.loads(cache_path.read_bytes())
-        except Exception:
+        except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError):
             continue
         if not isinstance(payload, dict):
             continue

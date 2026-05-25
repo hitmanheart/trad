@@ -27,7 +27,7 @@ def _fmt_pct(x) -> str:  # noqa: ANN001
         if x is None:
             return "-"
         return f"{float(x)*100:.2f}%"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 

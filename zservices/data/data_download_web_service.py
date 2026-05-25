@@ -31,6 +31,7 @@ from zinfra.utils.offline_mode import is_offline_mode
 from zinfra.utils.fallback_evidence import write_fallback_evidence
 from zservices.governance.alerting.alert_ssot import write_alert_fact
 from zservices.data.core.metadata_manager import MetadataManager
+from zservices.data.unified_data_status_service import UnifiedDataStatusService
 
 logger = logging.getLogger(__name__)
 
@@ -224,6 +225,15 @@ class DataDownloadWebService:
         """
         today = datetime.now().strftime('%Y-%m-%d')
         return self.status_manager.get_today_status(today)
+
+    def get_metadata_status_summary(
+        self,
+        data_types: list[DataType | str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """为页面层提供 unified metadata 只读状态摘要；不触发下载。"""
+        status_service = UnifiedDataStatusService()
+        status_service.metadata_manager = self.metadata_manager
+        return status_service.get_metadata_status_summary(data_types=data_types)
 
     def get_active_data_download_runtime_status(self) -> dict[str, Any]:
         """读取当前正式 scheduler 的活跃下载状态（供 UI 置灰/提示使用）。"""

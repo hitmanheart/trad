@@ -90,7 +90,7 @@ def _scan_text_for_path_drift(path: Path) -> list[Violation]:
 
     try:
         text = path.read_text(encoding="utf-8", errors="ignore")
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return []
 
     violations: list[Violation] = []
@@ -163,7 +163,7 @@ def _scan_python_for_env_bypass(path: Path) -> list[Violation]:
 
     try:
         source = path.read_text(encoding="utf-8")
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return []
 
     try:

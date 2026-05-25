@@ -51,7 +51,7 @@ def _try_load_csv(path: Path, usecols: list[str]) -> pd.DataFrame:
         return pd.DataFrame()
     try:
         return pd.read_csv(path, usecols=usecols)
-    except Exception:
+    except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError):
         return pd.DataFrame()
 
 
@@ -74,7 +74,7 @@ def _resolve_last_n_trading_days_yyyymmdd(*, as_of_yyyymmdd: str, n: int) -> lis
 def _safe_float(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     if not np.isfinite(out):
         return None
@@ -164,7 +164,7 @@ def _prepare_static_inputs(*, as_of_date: str, payload: dict[str, Any]) -> dict[
             df_m["symbol"] = df_m["symbol"].astype(str)
             try:
                 mb_map = df_m.set_index("symbol", drop=True)["margin_buy"].astype(float).to_dict()
-            except Exception:
+            except (KeyError, TypeError, ValueError, OverflowError):
                 mb_map = {}
             margin_buy_by_day[str(ymd)] = {str(k): float(v) for k, v in (mb_map or {}).items() if str(k).strip()}
         out["margin_buy_by_day"] = margin_buy_by_day
@@ -177,7 +177,7 @@ def _prepare_static_inputs(*, as_of_date: str, payload: dict[str, Any]) -> dict[
             provider=sector_provider,
             as_of_yyyymmdd=as_of_yyyymmdd,
         )
-    except Exception:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         out["sector_provider"] = None
 
     try:
@@ -187,12 +187,12 @@ def _prepare_static_inputs(*, as_of_date: str, payload: dict[str, Any]) -> dict[
             lookback_days=int(payload.get("market_env_lookback_days") or 120),
         )
         out["market_env_row"] = dict(market_env_row or {})
-    except Exception:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         out["market_env_row"] = {}
 
     try:
         out["stock_behavior_provider"] = out["stock_behavior_adapter"].create_provider()
-    except Exception:
+    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         out["stock_behavior_provider"] = None
 
     try:
@@ -205,7 +205,7 @@ def _prepare_static_inputs(*, as_of_date: str, payload: dict[str, Any]) -> dict[
             out["fina_pit_map"] = pit_df.set_index("symbol", drop=True).to_dict(orient="index")
         else:
             out["fina_pit_map"] = {}
-    except Exception:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         out["fina_pit_map"] = {}
 
     return out
@@ -239,12 +239,12 @@ def _build_symbol_detail_map(
             raw_frame = None
             try:
                 raw_frame = local_loader.load_stock_daily(symbol=key, start_date=start, end_date=end)
-            except Exception:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 raw_frame = None
             if raw_frame is None or getattr(raw_frame, "empty", True):
                 try:
                     raw_frame = data_manager.get_stock_data(symbol=key, start_date=start, end_date=end)
-                except Exception:
+                except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                     raw_frame = None
             raw_by_symbol[key] = raw_frame
         return raw_by_symbol.get(key)
@@ -279,7 +279,7 @@ def _build_symbol_detail_map(
                     symbol=str(sym),
                     as_of_date=as_of_date,
                 )
-            except Exception:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 sf = None
         stock_behavior_row = {}
         if static_inputs.get("stock_behavior_provider") is not None:
@@ -289,7 +289,7 @@ def _build_symbol_detail_map(
                     symbol=str(sym),
                     as_of_date=as_of_date,
                 )
-            except Exception:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 stock_behavior_row = {}
 
         feats = build_stock_selection_features_v11_1_energy_profile_trader_specific(

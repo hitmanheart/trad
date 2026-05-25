@@ -125,7 +125,7 @@ def _load_style_fit_shadow_candidates() -> dict[str, list[dict[str, Any]]]:
 def _safe_float_text(value: Any, *, digits: int = 2) -> str:
     try:
         return f"{float(value):.{digits}f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 

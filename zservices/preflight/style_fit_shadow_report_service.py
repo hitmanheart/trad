@@ -436,11 +436,13 @@ def _candidate_source_refs(
     registry_path: str,
     quality_path: str,
     feature_scope_ref: str,
+    feature_scope_signature: str,
 ) -> dict[str, str]:
     return {
         "stock_selection_snapshot": snapshot_display_path,
         "stock_selection_snapshot_pointer": f"{snapshot_display_path}::stock_selection_by_trader.{trader_type}.diagnostics.top_candidate_diagnostics",
         "feature_scope_by_trader_ref": str(feature_scope_ref),
+        "feature_scope_signature_by_trader_ref": str(feature_scope_signature),
         "stock_selector_registry": registry_path,
         "stock_selection_quality_ref": quality_path,
         "role_contract_helper": "zservices/trading/trader_universe_policy.py",
@@ -455,6 +457,8 @@ def _extract_trader_row(
     registry_path: str,
     quality_path: str,
     feature_scope_ref: str,
+    feature_scope_signature: str,
+    effective_feature_cols: list[str],
     as_of_date: str,
     shadow_models: dict[str, Any],
     structure_intent_by_symbol: dict[str, dict[str, Any]],
@@ -479,6 +483,7 @@ def _extract_trader_row(
         registry_path=registry_path,
         quality_path=quality_path,
         feature_scope_ref=feature_scope_ref,
+        feature_scope_signature=feature_scope_signature,
     )
 
     for idx, row in enumerate(top_rows, start=1):
@@ -581,6 +586,8 @@ def _extract_trader_row(
         "role_contract_version": str(role_contract_version),
         "role_identity": str(role_identity),
         "feature_scope_by_trader_ref": str(feature_scope_ref),
+        "feature_scope_signature_by_trader_ref": str(feature_scope_signature),
+        "effective_feature_cols": [str(col) for col in list(effective_feature_cols or []) if str(col)],
         "selected_symbol_count": int(len(selected_symbols)),
         "top_candidate_count": int(len(candidate_rows)),
         "style_fit_score_0_1": mean_score,
@@ -626,12 +633,25 @@ def generate_style_fit_shadow_report(
         if isinstance(registry_meta.get("feature_scope_by_trader"), dict)
         else {}
     )
+    feature_scope_signature_by_trader = (
+        registry_meta.get("feature_scope_signature_by_trader")
+        if isinstance(registry_meta.get("feature_scope_signature_by_trader"), dict)
+        else {}
+    )
+    effective_feature_cols_by_trader = (
+        registry_meta.get("effective_feature_cols_by_trader")
+        if isinstance(registry_meta.get("effective_feature_cols_by_trader"), dict)
+        else {}
+    )
 
     per_trader: dict[str, Any] = {}
     history_by_trader: dict[str, dict[str, Any]] = {}
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         trader_payload = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
         feature_scope_ref = str(feature_scope_by_trader.get(trader_type) or "shared_scope_all_traders")
+        feature_scope_signature = str(
+            feature_scope_signature_by_trader.get(trader_type) or feature_scope_ref
+        )
         per_trader[trader_type] = _extract_trader_row(
             trader_type=trader_type,
             trader_payload=trader_payload,
@@ -639,6 +659,10 @@ def generate_style_fit_shadow_report(
             registry_path="runtime_data/stock_selector_registry__global.json",
             quality_path="runtime_data/stock_selection_quality_last.json",
             feature_scope_ref=feature_scope_ref,
+            feature_scope_signature=feature_scope_signature,
+            effective_feature_cols=[
+                str(col) for col in list(effective_feature_cols_by_trader.get(trader_type) or []) if str(col)
+            ],
             as_of_date=as_of_date,
             shadow_models=shadow_models,
             structure_intent_by_symbol=structure_intent_by_symbol,

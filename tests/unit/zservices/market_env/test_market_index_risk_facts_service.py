@@ -28,6 +28,25 @@ def _write_index_csv(
     (root / f"{symbol}_daily.csv").write_text("\n".join(lines), encoding="utf-8")
 
 
+def _write_index_minute_30m_csv(
+    root: Path,
+    symbol: str,
+    *,
+    trade_date: str = "2026-04-14",
+    closes: list[float] | None = None,
+) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    values = closes or [100.0, 101.0, 102.0, 101.5, 101.0, 100.5, 100.0, 99.5]
+    lines = ["ts_code,trade_time,close,open,high,low,vol,amount"]
+    for idx, close in enumerate(values):
+        slots = ["09:30", "10:00", "10:30", "11:00", "13:00", "13:30", "14:00", "14:30"]
+        trade_time = f"{trade_date} {slots[idx]}:00"
+        high = close + 1.0
+        low = close - 1.0
+        lines.append(f"{symbol},{trade_time},{close},{close},{high},{low},1,1000")
+    (root / f"{symbol}_minute_30m.csv").write_text("\n".join(lines), encoding="utf-8")
+
+
 def test_build_market_index_risk_facts_surfaces_strong_readonly_state(tmp_path: Path) -> None:
     root = tmp_path / "index" / "daily"
     closes = [2000.0 + idx * 10.0 for idx in range(90)]
@@ -137,3 +156,62 @@ def test_build_market_index_risk_facts_adds_drawdown_volatility_and_amount_shado
     assert out["multi_index_read"]["avg_amount_percentiles"]["amount_percentile_20d"] == 1.0
     assert "amount.amount_percentile_60d" in out["shadow_fact_fields"]
     assert out["multi_index_read"]["bucket_4_state"] in {"strong", "normal"}
+
+
+def test_build_market_index_risk_facts_adds_index_minute_30m_readonly_facts(tmp_path: Path) -> None:
+    daily_root = tmp_path / "index" / "daily"
+    minute_root = tmp_path / "index" / "minute_30m"
+    closes = [2000.0 + idx * 10.0 for idx in range(90)]
+    for symbol in ("399006.SZ", "000300.SH", "000001.SH"):
+        _write_index_csv(daily_root, symbol, closes)
+    for symbol in ("000300.SH", "000905.SH", "000852.SH", "399006.SZ"):
+        _write_index_minute_30m_csv(
+            minute_root,
+            symbol,
+            closes=[100.0, 101.0, 102.0, 101.0, 100.0, 99.0, 98.0, 97.0],
+        )
+
+    out = build_market_index_risk_facts(
+        as_of_date="2026-04-15",
+        index_daily_dir=daily_root,
+        index_minute_30m_dir=minute_root,
+    )
+
+    minute_read = out["index_minute_30m_read"]
+    assert minute_read["status"] == "ready"
+    assert minute_read["facts_only"] is True
+    assert minute_read["no_behavior_change"] is True
+    assert minute_read["formal_consumers"] == []
+    assert minute_read["formal_latest_written"] is False
+    assert minute_read["ready_count"] == 4
+    cyb = minute_read["index_facts"]["399006.SZ"]["session_facts"]
+    assert cyb["status"] == "ready"
+    assert cyb["late_session_return_30m"] < 0.0
+    assert cyb["afternoon_return_30m"] < 0.0
+    assert cyb["intraday_max_drawdown_30m"] < 0.0
+    assert cyb["close_location_30m"] is not None
+    assert "index_minute_30m_read.session_facts.close_location_30m" in out["shadow_fact_fields"]
+    assert out["risk_floor_read"]["bucket"] == "normal"
+    assert out["multi_index_read"]["bucket_4_state"] == "strong"
+
+
+def test_build_market_index_risk_facts_degrades_index_minute_30m_without_files(tmp_path: Path) -> None:
+    daily_root = tmp_path / "index" / "daily"
+    minute_root = tmp_path / "index" / "minute_30m"
+    closes = [2000.0 + idx * 10.0 for idx in range(90)]
+    for symbol in ("399006.SZ", "000300.SH", "000001.SH"):
+        _write_index_csv(daily_root, symbol, closes)
+
+    out = build_market_index_risk_facts(
+        as_of_date="2026-04-15",
+        index_daily_dir=daily_root,
+        index_minute_30m_dir=minute_root,
+    )
+
+    assert out["status"] == "ready"
+    minute_read = out["index_minute_30m_read"]
+    assert minute_read["status"] == "degraded"
+    assert minute_read["ready_count"] == 0
+    assert minute_read["formal_consumers"] == []
+    assert minute_read["index_facts"]["399006.SZ"]["data_quality"]["status"] == "missing"
+    assert minute_read["index_facts"]["399006.SZ"]["session_facts"]["status"] == "skipped"

@@ -76,7 +76,7 @@ def _safe_list_dir_csv(dir_path: Path) -> list[Path]:
     try:
         if dir_path.exists() and dir_path.is_dir():
             return sorted([p for p in dir_path.glob("*.csv") if p.is_file()])
-    except Exception:
+    except OSError:
         return []
     return []
 
@@ -127,7 +127,7 @@ def run_recent_consistency_check(
 
         try:
             md = json.loads(meta_path.read_text(encoding="utf-8"))
-        except Exception as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             info["status"] = "meta_parse_failed"
             info["findings"] = {"meta_parse_error": str(exc)}
             per_type[dt_key] = info
@@ -141,7 +141,7 @@ def run_recent_consistency_check(
         # Index keys from SSOT (O(1)).
         try:
             keys = mm.get_all_keys(dt)
-        except Exception as exc:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
             info["status"] = "keys_query_failed"
             info["findings"] = {"keys_query_error": str(exc)}
             per_type[dt_key] = info
@@ -190,7 +190,7 @@ def run_recent_consistency_check(
                     any_entry = next(iter(idx.values()))
                     if isinstance(any_entry, dict) and any_entry.get("file_path"):
                         base_dir = (raw_root / str(any_entry["file_path"])).parent
-            except Exception:
+            except (OSError, StopIteration, TypeError, ValueError, KeyError):
                 base_dir = None
 
             raw_dates: list[str] = []

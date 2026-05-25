@@ -45,7 +45,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         payload = json.loads(raw) if raw.strip() else None
         return payload if isinstance(payload, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -125,7 +125,7 @@ def _format_status_value(key: str, value: Any) -> str:
     if isinstance(value, (list, dict)):
         try:
             return json.dumps(value, ensure_ascii=False)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return str(value)
     text = str(value).strip()
     if not text:
@@ -234,7 +234,7 @@ def _parse_time_like(value: Any) -> datetime | None:
             return datetime.strptime(text, "%Y%m%d")
         normalized = text.replace("Z", "+00:00")
         return datetime.fromisoformat(normalized)
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 
@@ -249,7 +249,7 @@ def _format_time_like(value: Any) -> str:
 def _path_mtime_value(path: Path) -> float | None:
     try:
         return float(path.stat().st_mtime) if path.exists() else None
-    except Exception:
+    except (OSError, ValueError):
         return None
 
 
@@ -259,7 +259,7 @@ def _path_mtime_display(path: Path) -> str:
         return "-"
     try:
         return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
-    except Exception:
+    except (OSError, OverflowError, ValueError):
         return "-"
 
 
@@ -279,7 +279,7 @@ def _semantic_sort_value(path: Path | None, payload: dict[str, Any] | None, *key
     if semantic_dt is not None:
         try:
             return float(semantic_dt.timestamp())
-        except Exception:
+        except (OSError, OverflowError, ValueError):
             pass
     if isinstance(path, Path):
         return _path_mtime_value(path)

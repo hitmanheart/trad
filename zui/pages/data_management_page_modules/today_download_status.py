@@ -85,7 +85,7 @@ def _get_today_download_status() -> dict:
         # 如果有任务但都是其他状态（比如failed/cancelled）
         return {"status": "not_started"}
 
-    except Exception as e:
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
         _module_logger.error(f"获取今日下载状态失败: {e}", exc_info=True)
         return {"status": "error", "error": str(e)}
 

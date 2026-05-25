@@ -62,12 +62,12 @@ def get_catalog_ui_model(
             if isinstance(model, dict):
                 readout_cache_set_json(redis_key, model, ttl_seconds=120)
             return model
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError):
             return {}
 
     try:
         return _load_catalog_ui_model(include_detailed, cache_key_suffix)
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError):
         # 不做演示/模拟数据兜底：由页面层负责展示空态/错误提示
         return {}
 

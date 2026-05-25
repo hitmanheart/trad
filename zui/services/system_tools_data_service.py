@@ -295,7 +295,7 @@ def get_background_services_status() -> list[ServiceStatusRow]:
                         "restart_policy": str(info.get("restart_policy") or ""),
                     }
                 )
-    except Exception:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         pass
 
     # B) 新事实源：scheduler 心跳 SSOT
@@ -628,7 +628,7 @@ def get_tools_readme_snapshot() -> dict[str, Any]:
             "content": content,
             "last_modified_utc": _iso_from_epoch_seconds(stat.st_mtime),
         }
-    except Exception as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return {
             "status": "error",
             "path": str(path.as_posix()),

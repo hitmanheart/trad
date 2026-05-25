@@ -33,7 +33,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -44,7 +44,7 @@ def _get_raw_config() -> dict[str, Any]:
 
         raw = get_raw_config_data()
         return raw if isinstance(raw, dict) else {}
-    except Exception as exc:  # noqa: BLE001
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         logger.warning(f"读取 raw config 失败: {exc}")
         return {}
 
@@ -54,7 +54,7 @@ def _get_config_value(key_path: str, default: Any = None) -> Any:
         from config.unified_config_v2 import get_config_value
 
         return get_config_value(key_path, default)
-    except Exception:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return default
 
 
@@ -186,7 +186,7 @@ def _load_stock_name_map_for_ui() -> dict[str, str]:
     for path in candidates:
         try:
             df = pd.read_csv(path, usecols=lambda col: str(col) in {"ts_code", "symbol", "name"})
-        except Exception:
+        except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError):
             continue
         if df is None or df.empty or "name" not in df.columns:
             continue
@@ -207,7 +207,7 @@ def _load_stock_name_map_for_ui() -> dict[str, str]:
 def _format_money(value: Any) -> str:
     try:
         number = float(value or 0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         number = 0.0
     return f"{number:,.2f}"
 
@@ -215,7 +215,7 @@ def _format_money(value: Any) -> str:
 def _format_pct(value: Any) -> str:
     try:
         number = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
     return f"{number * 100:.1f}%"
 

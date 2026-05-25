@@ -50,7 +50,7 @@ def _read_env_file_value(key: str, *, env_path: Path = Path(".env")) -> str:
             if not raw or raw.startswith("#") or not raw.startswith(prefix):
                 continue
             return raw[len(prefix) :].strip().strip('"').strip("'")
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return ""
     return ""
 
@@ -87,7 +87,7 @@ def _load_data_update_task_history(task_id: str) -> dict[str, Any] | None:
         history_dir = Path(str(resolve_history_dir())).expanduser()
         if not history_dir.is_absolute():
             history_dir = (Path("/app") / history_dir).resolve()
-    except Exception:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
         history_dir = Path("/app/data_cache/data_update_history")
     return _try_read_json_dict(history_dir / f"{tid}.json")
 
@@ -120,7 +120,7 @@ def _load_stock_name_map_for_ui() -> dict[str, str]:
     for path in candidates:
         try:
             df = pd.read_csv(path, usecols=lambda col: str(col) in {"ts_code", "symbol", "name"})
-        except Exception:
+        except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError):
             continue
         if df is None or df.empty or "name" not in df.columns:
             continue
@@ -291,7 +291,7 @@ def _format_ratio_metric(value: Any) -> str:
         if value is None:
             return "N/A"
         return f"{float(value):.1%}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 
@@ -300,7 +300,7 @@ def _format_money_metric(value: Any) -> str:
         if value is None:
             return "N/A"
         return f"¥{float(value):,.2f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 
@@ -877,7 +877,7 @@ class TradingPlanPage(ZBasePage):
                 name = Path(sp).name if sp else ""
                 if len(name) >= 10:
                     default_plan_date = date.fromisoformat(name[:10])
-            except Exception:
+            except (TypeError, ValueError):
                 default_plan_date = datetime.now().date()
 
             plan_date = st.date_input(
@@ -968,7 +968,7 @@ class TradingPlanPage(ZBasePage):
             name = Path(sp).name if sp else ""
             if len(name) >= 10:
                 inferred_as_of_date = name[:10]
-        except Exception:
+        except (TypeError, ValueError):
             inferred_as_of_date = datetime.now().date().isoformat()
 
         snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
@@ -1220,11 +1220,11 @@ class TradingPlanPage(ZBasePage):
         # Return a display-only portfolio dict; production plan sizing uses scheduler/account_config.
         try:
             total_value = float(snap.get("current_portfolio_value") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             total_value = 0.0
         try:
             available_cash = float(snap.get("cash") or 0.0)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             available_cash = 0.0
         position_value = max(total_value - available_cash, 0.0)
         current_position_ratio = (position_value / total_value) if total_value > 0 else 0.0
@@ -1330,7 +1330,7 @@ class TradingPlanPage(ZBasePage):
 
             raw = json.loads(Path(path).read_text(encoding="utf-8"))
             return raw if isinstance(raw, dict) else None
-        except Exception as e:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as e:
             logger.error(f"读取落盘计划失败: {e}", exc_info=True)
             return None
 
@@ -1471,7 +1471,7 @@ class TradingPlanPage(ZBasePage):
 
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-        except Exception:
+        except (ImportError, RuntimeError, AttributeError):
             return {}
 
         try:
@@ -1479,7 +1479,7 @@ class TradingPlanPage(ZBasePage):
             end = datetime.now().strftime("%Y-%m-%d")
             start = (datetime.now() - timedelta(days=60)).strftime("%Y-%m-%d")
             index_data = udm.load_index_data(symbol=symbol, start_date=start, end_date=end)
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             index_data = None
 
         if index_data is None or getattr(index_data, "empty", False):
@@ -1496,7 +1496,7 @@ class TradingPlanPage(ZBasePage):
                 try:
                     mx = pd.to_datetime(df["date"]).max()
                     ts = mx.to_pydatetime() if hasattr(mx, "to_pydatetime") else ts
-                except Exception:
+                except (TypeError, ValueError, AttributeError):
                     ts = datetime.now()
 
             # 支持两类实现（兼容 judge_market_state / identify_market_environment）：
@@ -1640,19 +1640,19 @@ class TradingPlanPage(ZBasePage):
             with c2:
                 try:
                     tcr = float(tp.get("target_cash_ratio")) if tp.get("target_cash_ratio") is not None else None
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     tcr = None
                 st.metric("目标现金比例", f"{tcr:.0%}" if isinstance(tcr, float) else "N/A")
             with c3:
                 try:
                     mb = float(tp.get("max_daily_turnover_buy")) if tp.get("max_daily_turnover_buy") is not None else None
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     mb = None
                 st.metric("买入最大日换手", f"{mb:.0%}" if isinstance(mb, float) else "N/A")
             with c4:
                 try:
                     ms = float(tp.get("max_daily_turnover_sell")) if tp.get("max_daily_turnover_sell") is not None else None
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     ms = None
                 st.metric("卖出最大日换手", f"{ms:.0%}" if isinstance(ms, float) else "N/A")
             st.write("熊市、高风险、缺好标的时，轻仓甚至空仓是合理策略；这里展示的是系统当日统一约束。")
@@ -2162,7 +2162,7 @@ class TradingPlanPage(ZBasePage):
                 if isinstance(ex, dict) and ex.get("status") == "success":
                     try:
                         qty = int(ex.get("quantity") or 0)
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         qty = 0
                     if qty > 0:
                         st.caption(f"{qty}股")

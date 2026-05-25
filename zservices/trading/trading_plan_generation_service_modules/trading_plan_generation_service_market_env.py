@@ -147,7 +147,6 @@ def _try_get_market_env_evidence(
                 "trend_strength": float(cached_row.get("market_trend_strength") or 0.0),
                 "model_version": str(cached_row.get("market_env_model_version_id") or cache_diag.get("model_version_id") or ""),
                 "processing_time_ms": 0.0,
-                "risk_level": str(cached_row.get("market_risk_level") or ""),
                 "source": "market_env_daily_facts",
                 "cache_diag": dict(cache_diag),
             }
@@ -232,12 +231,6 @@ def _try_get_market_env_evidence(
 
         svc = MarketEnvJudgeService(config=ServiceConfig())
         state = svc.judge_market_state(index_data=df)
-        risk_level = None
-        try:
-            risk_level = svc._assess_risk_level(state)  # noqa: SLF001
-        except (AttributeError, TypeError, ValueError):
-            risk_level = None
-
         prob = {}
         try:
             for env, p in (state.probability_distribution or {}).items():
@@ -265,7 +258,6 @@ def _try_get_market_env_evidence(
             "trend_strength": float(state.trend_strength),
             "model_version": getattr(state, "model_version", None),
             "processing_time_ms": getattr(state, "processing_time_ms", None),
-            "risk_level": risk_level,
             "source": "recomputed_runtime",
             "cache_diag": dict(cache_diag),
         })
@@ -289,13 +281,6 @@ def _suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None
         return 1.0
     gate = evaluate_market_env_behavior_gate(e)
     if gate.get("allowed") is False:
-        return 1.0
-    risk = str(e.get("risk_level") or "").lower()
-    if risk == "high":
-        return 0.6
-    if risk == "medium":
-        return 0.85
-    if risk == "low":
         return 1.0
     return 1.0
 
@@ -410,6 +395,5 @@ def _derive_market_env_trader_suggestions_from_evidence(
         "probability_market_top1": str(e.get("probability_market_top1") or ""),
         "probability_market_top1_probability": e.get("probability_market_top1_probability"),
         "confidence": e.get("confidence"),
-        "risk_level": str(e.get("risk_level") or ""),
     }
     return out

@@ -43,7 +43,7 @@ def _walk_size_and_files(path: Path) -> tuple[int, int]:
 def _format_bytes(size_bytes: Any) -> str:
     try:
         value = float(size_bytes or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         value = 0.0
     units = ["B", "KB", "MB", "GB", "TB"]
     unit_index = 0

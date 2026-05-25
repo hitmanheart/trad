@@ -159,7 +159,7 @@ class SystemIntrospectionPage(ZBasePage):
                     ]
                 )
             )
-        except Exception as e:
+        except (ImportError, ValueError) as e:
             st.warning(f"SSOT 配置读取失败：{e!s}")
 
         st.divider()
@@ -177,13 +177,13 @@ class SystemIntrospectionPage(ZBasePage):
         )
         try:
             from strategies.ai_role_registry import ai_role_registry
-        except Exception as e:
+        except ImportError as e:
             st.warning(f"导入 registry 失败：{e!s}")
             return
 
         try:
             all_roles = ai_role_registry.get_all_roles()
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError) as e:
             st.warning(f"读取 registry 失败：{e!s}")
             return
 
@@ -193,15 +193,11 @@ class SystemIntrospectionPage(ZBasePage):
 
         rows: list[dict[str, object]] = []
         for name, meta in all_roles.items():
-            impl = ""
-            try:
-                impl = str(getattr(meta, "implementation_file", "") or "")
-            except Exception:
-                impl = ""
+            impl = str(getattr(meta, "implementation_file", "") or "")
             exists = False
             try:
                 exists = bool(impl and Path(impl).exists())
-            except Exception:
+            except OSError:
                 exists = False
 
             rows.append(
@@ -249,7 +245,7 @@ class SystemIntrospectionPage(ZBasePage):
 
         try:
             summary = ai_role_registry.get_registry_summary()
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             summary = None
         if isinstance(summary, dict) and summary:
             st.markdown("#### Registry 摘要（非 SSOT）")
@@ -266,7 +262,7 @@ def _redact_uri(uri: str) -> str:
         userinfo, hostpart = rest.split("@", 1)
         user, _pwd = userinfo.split(":", 1)
         return f"{scheme}://{user}:***@{hostpart}"
-    except Exception:
+    except ValueError:
         return uri
 
 

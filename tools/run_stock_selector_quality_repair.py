@@ -95,7 +95,7 @@ def _safe_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -114,7 +114,7 @@ def _load_json_text_or_path(text: str) -> dict[str, Any] | None:
     try:
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -567,7 +567,7 @@ def _prune_unreferenced_frozen_snapshots(
     quality_history_root = runtime_dir / "stock_selection_quality_history"
     try:
         quality_history_root_resolved = quality_history_root.resolve(strict=False)
-    except Exception:
+    except OSError:
         return []
     pruned_snapshot_paths: list[str] = []
     for raw_path in sorted(pruned_snapshot_candidates):
@@ -578,7 +578,7 @@ def _prune_unreferenced_frozen_snapshots(
             candidate = runtime_dir.parent / raw_path
         try:
             resolved = candidate.resolve(strict=False)
-        except Exception:
+        except OSError:
             continue
         if quality_history_root_resolved not in resolved.parents:
             continue
@@ -600,7 +600,7 @@ def _prune_shared_dataset_cache_dirs_for_runs(
     shared_dataset_cache_root = _paired_control_shared_dataset_cache_root()
     try:
         shared_dataset_cache_root_resolved = shared_dataset_cache_root.resolve(strict=False)
-    except Exception:
+    except OSError:
         return []
     pruned_shared_dataset_cache_dirs: list[str] = []
     for run_id in sorted({str(item).strip() for item in pruned_run_ids if str(item).strip()}):
@@ -609,7 +609,7 @@ def _prune_shared_dataset_cache_dirs_for_runs(
         candidate = shared_dataset_cache_root / _safe_path_segment(run_id)
         try:
             resolved = candidate.resolve(strict=False)
-        except Exception:
+        except OSError:
             continue
         if (
             shared_dataset_cache_root_resolved != resolved
@@ -774,7 +774,7 @@ def _update_recent_success_index(
         generated_at = str(payload.get("generated_at") or "").strip()
         try:
             mtime = float(path.stat().st_mtime)
-        except Exception:
+        except OSError:
             mtime = 0.0
         history_rows.append((generated_at, mtime, payload))
 
@@ -2525,7 +2525,7 @@ def _safe_float_or_none(value: Any) -> float | None:
         if value is None or value == "":
             return None
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -3234,7 +3234,7 @@ def _build_pool_gate_status(
         digits = "".join(ch for ch in str(horizon) if ch.isdigit())
         try:
             node = by_horizon.get(int(digits)) if digits else None
-        except Exception:
+        except (TypeError, ValueError, KeyError, AttributeError):
             node = None
         weeks = node.get("weeks") if isinstance(node, dict) else []
         valid = [

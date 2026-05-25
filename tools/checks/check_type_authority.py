@@ -121,7 +121,7 @@ def check_type_authority(root_dir: Path = Path()) -> bool:
         except SyntaxError as e:
             # 跳过语法错误的文件（可能正在编辑）
             print(f"⚠️  跳过文件（语法错误）: {py_file}: {e}", file=sys.stderr)
-        except Exception as e:
+        except (OSError, UnicodeDecodeError) as e:
             # 跳过其他错误的文件
             print(f"⚠️  跳过文件（读取错误）: {py_file}: {e}", file=sys.stderr)
 

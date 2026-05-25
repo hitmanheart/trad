@@ -40,7 +40,7 @@ def main() -> None:
     horizons = []
     try:
         horizons = [int(x) for x in str(args.horizons_days).split(",") if str(x).strip()]
-    except Exception:
+    except (TypeError, ValueError):
         horizons = [5, 20, 60]
 
     trader_types = []

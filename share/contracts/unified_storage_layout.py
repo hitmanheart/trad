@@ -15,6 +15,7 @@ from share.types import DataType
 RAW_SUBDIR_BY_TYPE: dict[DataType, str] = {
     DataType.STOCK: "stock/stock_daily/symbol",
     DataType.INDEX_DAILY: "index/daily",
+    DataType.INDEX_MINUTE_30M: "index/minute_30m",
     DataType.FUND_DATA: "fund/flow",
     DataType.ENHANCED_MONEY_FLOW: "fund/moneyflow",
     DataType.STOCK_TECHNICAL: "stock/technical",
@@ -43,6 +44,7 @@ RAW_SUBDIR_BY_TYPE: dict[DataType, str] = {
 FILE_SUFFIX_BY_TYPE: dict[DataType, str] = {
     DataType.STOCK: "stock_daily",
     DataType.INDEX_DAILY: "daily",
+    DataType.INDEX_MINUTE_30M: "minute_30m",
     DataType.FUND_DATA: "flow",
     DataType.ENHANCED_MONEY_FLOW: "moneyflow",
     DataType.STOCK_TECHNICAL: "technical",

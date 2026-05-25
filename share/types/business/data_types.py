@@ -34,6 +34,7 @@ class DataType(Enum):
 
     # 指数相关数据
     INDEX_DAILY = "index_daily"  # 指数日线数据
+    INDEX_MINUTE_30M = "index_minute_30m"  # 指数30分钟线数据（facts-only/shadow）
 
     # 板块相关数据（同花顺 THS，SSOT：ths_index / ths_member / ths_daily）
     THS_INDEX = "ths_index"  # 同花顺板块列表
@@ -106,7 +107,7 @@ class DataType(Enum):
     @classmethod
     def is_index_related(cls, data_type: "DataType") -> bool:
         """判断是否为指数相关数据类型"""
-        return data_type in [cls.INDEX_DAILY]
+        return data_type in [cls.INDEX_DAILY, cls.INDEX_MINUTE_30M]
 
     @classmethod
     def is_sector_related(cls, data_type: "DataType") -> bool:
@@ -610,6 +611,7 @@ def normalize_data_type(value: object, *, default: DataType | None = None) -> Da
             "fund_data": DataType.FUND_DATA,
             "index": DataType.INDEX_DAILY,
             "index_daily": DataType.INDEX_DAILY,
+            "index_minute_30m": DataType.INDEX_MINUTE_30M,
             "news": DataType.NEWS,
             "policy": DataType.POLICY,
             "financial": DataType.STOCK_FUNDAMENTAL,  # 旧枚举里 FINANCIAL -> stock_fundamental

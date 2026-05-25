@@ -380,7 +380,7 @@ def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) ->
         try:
             deployable_cash_value = feedback.get("deployable_cash")
             deployable_cash_text = f"{float(deployable_cash_value):,.2f}" if deployable_cash_value is not None else "未知"
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             deployable_cash_text = str(feedback.get("deployable_cash") or "未知")
         rows.append(
             {
@@ -401,7 +401,7 @@ def _fmt_money_readout(value: Any) -> str:
         if value is None or value == "":
             return "未知"
         return f"{float(value):,.2f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return str(value or "未知")
 
 
@@ -414,7 +414,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
@@ -438,7 +438,7 @@ def _fmt_pct_text(value: Any) -> str:
         if value is None or value == "":
             return "未知"
         return f"{float(value) * 100.0:.2f}%"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return str(value or "未知")
 
 
@@ -1062,7 +1062,7 @@ def _humanize_explicit_sell_row_missing_reason(*, reason_code: str | None, sched
             if value is None:
                 return None
             return float(value)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return None
 
     current_position = _as_float(sched.get("current_position"))
@@ -1142,7 +1142,7 @@ def _humanize_reduce_row_missing_reason(*, reason_code: str | None, sched_row: d
             if value is None:
                 return None
             return float(value)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return None
 
     current_position = _as_float(sched.get("current_position"))
@@ -1294,7 +1294,7 @@ def _build_signal_top_line(row: dict[str, Any] | None) -> str:
             if learning_intent_present
             else payload.get("target_position") or 0.0
         )
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         target_position = 0.0
 
     if reasoning.startswith("held_add_minimal(") or (has_position and seat_action_mode in {"active_buy", "limited_buy"} and signal_action not in {"reduce", "sell"}):
@@ -1485,7 +1485,7 @@ def _build_reduce_readout(
                 if row.get("local_intended_target_position_before_position_sizing") is not None
                 else None
             )
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             target_position = None
         if target_position is not None:
             row_readout["学习意图仓位"] = f"{target_position * 100:.1f}%"
@@ -1683,11 +1683,11 @@ def _build_phase25_leading_metrics_summary(offline: dict[str, Any] | None) -> st
         snapshot = item.get("evidence_snapshot") if isinstance(item.get("evidence_snapshot"), dict) else {}
         try:
             delta = float(snapshot.get("delta_vs_equal_weight"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             delta = float("-inf")
         try:
             sharpe = float(snapshot.get("sharpe_ratio"))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             sharpe = float("-inf")
         rank_key = (float(delta), float(sharpe), str(trader_name))
         if best_key is None or rank_key > best_key:
@@ -1702,17 +1702,17 @@ def _build_phase25_leading_metrics_summary(offline: dict[str, Any] | None) -> st
     try:
         if best_snapshot.get("sharpe_ratio") is not None:
             metric_bits.append(f"sharpe={float(best_snapshot.get('sharpe_ratio')):.2f}")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         pass
     try:
         if best_snapshot.get("win_rate") is not None:
             metric_bits.append(f"win_rate={float(best_snapshot.get('win_rate')) * 100.0:.1f}%")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         pass
     try:
         if best_snapshot.get("profit_factor") is not None:
             metric_bits.append(f"profit_factor={float(best_snapshot.get('profit_factor')):.2f}")
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         pass
     if not metric_bits:
         return ""
@@ -2014,7 +2014,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         def _fmt_pct(v: Any) -> str:
             try:
                 x = float(v)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 return "未知"
             return f"{x*100.0:.1f}%"
 
@@ -2088,7 +2088,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 sym = str(row.get("symbol") or "").strip()
                 try:
                     tp = float(row.get("target_position") or 0.0)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     tp = 0.0
                 if tp > 0.0:
                     pos += 1
@@ -2262,7 +2262,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             if constraints:
                 try:
                     st.write(f"- max_trade_fraction_per_day: `{constraints.get('max_trade_fraction_per_day')}`")
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
             per = rs.get("per_symbol") if isinstance(rs.get("per_symbol"), dict) else {}
             if per:
@@ -2334,7 +2334,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 try:
                     items = sorted([(int(k), int(v or 0)) for k, v in sbh.items()], key=lambda x: x[0])
                     st.write("- cal.samples_by_horizon: " + ", ".join([f"{k}d={v}" for k, v in items]))
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     pass
 
             summ = ep.get("summary") if isinstance(ep.get("summary"), dict) else {}
@@ -2386,11 +2386,11 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 def _key(r: dict[str, Any]) -> tuple[float, int]:
                     try:
                         m = float(r.get("mean")) if r.get("mean") is not None else 9.0
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         m = 9.0
                     try:
                         n = int(r.get("n") or 0)
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         n = 0
                     act = str(r.get("action") or "")
                     # Prefer to surface exit/reduce first (most impactful), then by low mean.
@@ -2736,12 +2736,12 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                             try:
                                 if br is not None:
                                     extra_bits.append(f"buy_ratio={float(br):.2%}")
-                            except Exception:
+                            except (TypeError, ValueError, OverflowError):
                                 pass
                             try:
                                 if tr is not None:
                                     extra_bits.append(f"turnover_ratio={float(tr):.2%}")
-                            except Exception:
+                            except (TypeError, ValueError, OverflowError):
                                 pass
 
                     brief = ", ".join([x for x in [status, reason] if x] + extra_bits) or "（无摘要字段）"

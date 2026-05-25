@@ -20,7 +20,7 @@ from zui.services.system_tools_data_service import build_production_aligned_repl
 def _parse_iso_date(value: str) -> date | None:
     try:
         return date.fromisoformat(str(value))
-    except Exception:
+    except (TypeError, ValueError):
         return None
 
 

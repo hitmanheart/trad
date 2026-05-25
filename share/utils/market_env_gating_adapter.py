@@ -32,7 +32,7 @@ def coerce_state_probabilities_4(market_env: dict[str, Any] | None) -> list[floa
         for x in raw:
             try:
                 out.append(float(x))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 ok = False
                 break
         if ok:
@@ -58,7 +58,7 @@ def coerce_state_probabilities_4(market_env: dict[str, Any] | None) -> list[floa
         key = str(getattr(k, "value", k))
         try:
             prob = float(v)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
 
         if key in trending_keys:

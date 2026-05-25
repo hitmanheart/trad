@@ -69,7 +69,7 @@ def test_workflow_creation():
         logger.info("\n✅ 测试1通过：工作流创建成功\n")
         return True
 
-    except Exception as e:
+    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"❌ 测试1失败: {e}", exc_info=True)
         return False
 
@@ -102,7 +102,7 @@ def test_workflow_task_types():
         logger.info("\n✅ 测试2通过：所有业务任务类型已定义\n")
         return True
 
-    except Exception as e:
+    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"❌ 测试2失败: {e}", exc_info=True)
         return False
 
@@ -159,7 +159,7 @@ def test_dag_structure():
         logger.info("\n✅ 测试3通过：DAG结构正确\n")
         return True
 
-    except Exception as e:
+    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"❌ 测试3失败: {e}", exc_info=True)
         return False
 
@@ -181,7 +181,7 @@ def main():
         try:
             result = test_func()
             results.append((test_name, result))
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"测试 '{test_name}' 出现异常: {e}")
             results.append((test_name, False))
 

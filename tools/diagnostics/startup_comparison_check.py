@@ -16,7 +16,7 @@ def measure_import_time(module_name: str) -> tuple[float, bool]:
         importlib.import_module(module_name)
         import_time = time.time() - start_time
         return import_time, True
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         import_time = time.time() - start_time
         print(f"Failed to import {module_name}: {e}")
         return import_time, False
@@ -85,7 +85,7 @@ def test_lazy_import_strategy():
     try:
         direct_import_time = time.time() - start_time
         print(f"Direct import DataType: {direct_import_time:.4f}s")
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         print(f"Direct import failed: {e}")
         direct_import_time = 0
 
@@ -104,7 +104,7 @@ def test_lazy_import_strategy():
         _ = lazy_get_data_type()
         lazy_execution_time = time.time() - start_time
         print(f"Lazy function execution: {lazy_execution_time:.4f}s")
-    except Exception as e:
+    except (ImportError, ModuleNotFoundError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         print(f"Lazy execution failed: {e}")
         lazy_execution_time = 0
 

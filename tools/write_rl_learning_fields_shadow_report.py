@@ -47,7 +47,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 
 
@@ -257,7 +257,7 @@ def _symbol_rows(shadow_obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 LOCAL_TARGET_FIELD: float(row.get(LOCAL_TARGET_FIELD) or 0.0),
                 LOCAL_URGENCY_FIELD: float(row.get(LOCAL_URGENCY_FIELD) or 0.0),
             }
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     return out
 
@@ -319,7 +319,7 @@ def _try_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -408,11 +408,11 @@ def _build_bucket_action_usage_note(bucket_usage: dict[str, Any] | None) -> str:
         return ""
     try:
         edge_bucket_rate = float(raw.get("edge_bucket_rate") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         edge_bucket_rate = 0.0
     try:
         avg_target_position_ratio = float(raw.get("avg_target_position_ratio") or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         avg_target_position_ratio = 0.0
     counts = raw.get("bucket_action_counts") if isinstance(raw.get("bucket_action_counts"), dict) else {}
     dominant_bucket = None

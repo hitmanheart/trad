@@ -139,7 +139,7 @@ class ComplexityAnalyzer:
             return self._manual_complexity_analysis(python_files)
         except subprocess.TimeoutExpired:
             return self._manual_complexity_analysis(python_files)
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
             return {"available": False, "error": str(exc)}
 
     def _manual_complexity_analysis(self, python_files: list[Path]) -> dict[str, Any]:
@@ -179,7 +179,7 @@ class ComplexityAnalyzer:
                 if file_complexity:
                     complexity_data[str(file_path.relative_to(self.project_root))] = file_complexity
 
-            except Exception:
+            except (OSError, SyntaxError, ValueError):
                 continue
 
         return {
@@ -254,7 +254,7 @@ class ComplexityAnalyzer:
                 if file_cognitive:
                     cognitive_data[str(file_path.relative_to(self.project_root))] = file_cognitive
 
-            except Exception:
+            except (OSError, SyntaxError, ValueError):
                 continue
 
         return {"available": True, "data": cognitive_data, "high_cognitive": high_cognitive}
@@ -301,7 +301,7 @@ class ComplexityAnalyzer:
                         },
                     )
 
-            except Exception:
+            except (OSError, UnicodeError, ValueError):
                 continue
 
         duplicates = {h: locs for h, locs in line_hashes.items() if len(locs) > 1}
@@ -346,7 +346,7 @@ class ComplexityAnalyzer:
                                 },
                             )
 
-            except Exception:
+            except (OSError, SyntaxError, ValueError):
                 continue
 
         return {

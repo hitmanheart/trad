@@ -48,7 +48,7 @@ def _coerce_float(value: Any) -> float | None:
         if value is None:
             return None
         return float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -91,7 +91,7 @@ def _load_manifest_metadata_from_result(result_node: dict[str, Any]) -> dict[str
         return {}
     try:
         manifest = _read_json(path)
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}
     metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
     return dict(metadata)
@@ -143,7 +143,7 @@ def build_baseline_delta(
     if offline_eval_last_path.exists():
         try:
             offline_obj = _read_json(offline_eval_last_path)
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             offline_obj = {}
         result_key = f"{str(trader)}__20"
         node = offline_obj.get("results", {}).get(result_key) if isinstance(offline_obj.get("results"), dict) else {}
@@ -270,7 +270,7 @@ def build_multi_window_consistency(
     for path in sorted(history_dir.glob("*.json")):
         try:
             obj = _read_json(path)
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             continue
         results = obj.get("results") if isinstance(obj.get("results"), dict) else {}
         node = results.get(result_key) if isinstance(results.get(result_key), dict) else {}
@@ -359,7 +359,7 @@ def build_cross_seed_consistency(
     for manifest_path in sorted(training_runs_root.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             manifest = _read_json(manifest_path)
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             continue
         if str(manifest.get("status") or "").strip().lower() not in _VALID_COMPLETED_STATUSES:
             continue
@@ -382,7 +382,7 @@ def build_cross_seed_consistency(
             seed_value = meta.get("seed")
         try:
             seed = int(seed_value)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
         evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}

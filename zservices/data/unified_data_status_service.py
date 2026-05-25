@@ -237,6 +237,125 @@ class UnifiedDataStatusService:
             )
         return 0, None
 
+    @staticmethod
+    def _format_status_datetime(value: Any) -> str | None:
+        if value is None:
+            return None
+        if hasattr(value, "strftime"):
+            return value.strftime("%Y-%m-%d")
+        text = str(value).strip()
+        return text or None
+
+    def get_metadata_status_summary(
+        self,
+        data_types: list[DataType | str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """读取 unified metadata 状态摘要；只用于状态页/诊断，不触发下载。"""
+        requested = data_types or [DataType.INDEX_MINUTE_30M]
+        rows: list[dict[str, Any]] = []
+        trace_id = generate_trace_id()
+
+        for raw_data_type in requested:
+            try:
+                dt = (
+                    raw_data_type
+                    if isinstance(raw_data_type, DataType)
+                    else DataType.from_string(str(raw_data_type))
+                )
+            except (TypeError, ValueError):
+                rows.append(
+                    {
+                        "data_type": str(raw_data_type),
+                        "available": False,
+                        "missing_reason": "unknown_data_type",
+                    }
+                )
+                continue
+
+            storage_mode = self.metadata_manager._get_storage_mode(dt)
+            meta_path = self.metadata_manager.metadata_root / f"{dt.value.lower()}.meta.json"
+            if not meta_path.exists():
+                rows.append(
+                    {
+                        "data_type": dt.value,
+                        "storage_mode": storage_mode,
+                        "available": False,
+                        "missing_reason": "metadata_missing",
+                        "file_count": 0,
+                        "latest_date": None,
+                    }
+                )
+                continue
+
+            file_count, latest_date = self._get_file_count_and_latest_date(
+                data_type_str=dt.value,
+                trace_id=trace_id,
+            )
+            summary: dict[str, Any] = {
+                "data_type": dt.value,
+                "storage_mode": storage_mode,
+                "available": file_count > 0,
+                "missing_reason": None if file_count > 0 else "metadata_empty",
+                "file_count": file_count,
+                "latest_date": self._format_status_datetime(latest_date),
+            }
+
+            if dt == DataType.INDEX_MINUTE_30M:
+                summary.update(self._summarize_index_minute_30m_metadata(dt))
+
+            rows.append(summary)
+
+        return rows
+
+    def _summarize_index_minute_30m_metadata(self, data_type: DataType) -> dict[str, Any]:
+        """汇总 INDEX_MINUTE_30M 的分钟级 metadata 字段，保持 facts-only。"""
+        try:
+            keys = self.metadata_manager.get_all_keys(data_type)
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
+            keys = []
+
+        latest_trade_time: str | None = None
+        bars_per_day_min_values: list[int] = []
+        bars_per_day_median_values: list[float] = []
+        time_grid_versions: set[str] = set()
+
+        for key in keys:
+            try:
+                meta = self.metadata_manager.get_metadata(data_type, str(key))
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
+                continue
+            if not isinstance(meta, dict):
+                continue
+
+            trade_time = str(meta.get("latest_trade_time") or "").strip()
+            if trade_time and (latest_trade_time is None or trade_time > latest_trade_time):
+                latest_trade_time = trade_time
+
+            try:
+                bars_per_day_min_values.append(int(meta["bars_per_day_min"]))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                pass
+            try:
+                bars_per_day_median_values.append(float(meta["bars_per_day_median"]))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                pass
+
+            time_grid_version = str(meta.get("time_grid_version") or "").strip()
+            if time_grid_version:
+                time_grid_versions.add(time_grid_version)
+
+        return {
+            "latest_trade_time": latest_trade_time,
+            "bars_per_day_min": min(bars_per_day_min_values) if bars_per_day_min_values else None,
+            "bars_per_day_median": (
+                min(bars_per_day_median_values) if bars_per_day_median_values else None
+            ),
+            "time_grid_version": (
+                sorted(time_grid_versions)[0] if len(time_grid_versions) == 1 else None
+            ),
+            "time_grid_versions": sorted(time_grid_versions),
+        }
+
     def analyze_data_status_and_gaps(
         self,
         symbols: list[str],

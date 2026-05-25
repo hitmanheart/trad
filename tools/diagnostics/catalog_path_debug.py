@@ -61,7 +61,7 @@ def build_report(*, data_type: str, scan_catalog: bool) -> dict[str, Any]:
         rel = get_raw_subdir(dt)
         configured = raw_root / rel
         report["configured"] = {"raw_rel_dir": rel, "raw_dir": str(configured), "exists": _safe_exists(configured)}
-    except Exception as e:  # noqa: BLE001 - diagnostics tool
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         report["configured"] = {"error": f"{type(e).__name__}: {e}"}
 
     # A couple of common canonical roots.

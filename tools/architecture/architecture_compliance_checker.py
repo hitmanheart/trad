@@ -48,7 +48,7 @@ class ArchitectureGuidanceChecker:
                 if re.search(r"Redis", tech_stack_text, re.IGNORECASE):
                     tech_stack["cache"].append("Redis")
                     tech_stack["required_services"].append("redis")
-        except Exception as e:
+        except (OSError, UnicodeDecodeError, AttributeError, re.error) as e:
             print(f"Error reading or parsing README.md: {e}")
         return tech_stack
 
@@ -71,7 +71,7 @@ class ArchitectureGuidanceChecker:
                             "as an alternative, providing more diverse query and management "
                             "functions.",
                         )
-            except Exception as e:
+            except (OSError, UnicodeDecodeError) as e:
                 suggestions.append(f"Warning: Unable to read trad_data/data_cache.py: {e}")
         return suggestions
 
@@ -92,7 +92,7 @@ class ArchitectureGuidanceChecker:
                         violations.append(
                             "Error: docker-compose.yml missing Redis service definition"
                         )
-            except Exception as e:
+            except (OSError, UnicodeDecodeError, AttributeError, yaml.YAMLError) as e:
                 violations.append(f"Warning: Unable to parse docker-compose.yml: {e}")
         else:
             violations.append("Error: docker-compose.yml file not found")
@@ -106,7 +106,7 @@ class ArchitectureGuidanceChecker:
                         violations.append("Error: config.json missing MongoDB configuration")
                     if "redis" in tech_stack["cache"] and "redis" not in config_data:
                         violations.append("Error: config.json missing Redis configuration")
-            except Exception as e:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as e:
                 violations.append(f"Warning: Unable to parse config.json: {e}")
         else:
             violations.append("Error: config/config.json file not found")
@@ -204,7 +204,7 @@ def main():
     except FileNotFoundError as e:
         print(f"\nError: {e}")
         return 1
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         print(f"\nUnknown error occurred: {e}")
         return 1
 

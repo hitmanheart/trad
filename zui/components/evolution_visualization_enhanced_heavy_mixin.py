@@ -164,7 +164,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             # 显示统计信息
             self._show_fitness_statistics(trend_data, trader_types)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"渲染适应度趋势图失败: {e}")
             if st is not None:
                 st.error(f"渲染适应度趋势图失败: {e}")
@@ -228,7 +228,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             # 收敛诊断
             self._show_convergence_diagnosis(convergence_data)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"渲染收敛分析失败: {e}")
             if st is not None:
                 st.error(f"渲染收敛分析失败: {e}")
@@ -293,7 +293,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             # 多样性统计
             self._show_diversity_statistics(diversity_data, diversity_metrics)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"渲染多样性追踪失败: {e}")
             if st is not None:
                 st.error(f"渲染多样性追踪失败: {e}")
@@ -344,7 +344,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             with tabs[2]:
                 self._render_evolution_trajectory(comparison_data, generation_list)
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"渲染代际对比分析失败: {e}")
             if st is not None:
                 st.error(f"渲染代际对比分析失败: {e}")
@@ -420,7 +420,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
             return kpi_data
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取部落KPI数据失败: {e}")
             return {}
 
@@ -481,6 +481,6 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                                 )
 
             return pd.DataFrame(convergence_records)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取收敛分析数据失败: {e}")
             return pd.DataFrame()

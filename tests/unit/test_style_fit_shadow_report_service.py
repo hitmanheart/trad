@@ -67,6 +67,18 @@ def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_histo
                         "opportunistic": "shared_scope_all_traders",
                         "explorer": "shared_scope_all_traders",
                     },
+                    "feature_scope_signature_by_trader": {
+                        "stable": "shared_scope_all_traders",
+                        "trend": "trend_scope_v2_sig",
+                        "opportunistic": "fx_relative_strength_20d_volume_ratio_10d",
+                        "explorer": "shared_scope_all_traders",
+                    },
+                    "effective_feature_cols_by_trader": {
+                        "stable": ["feat_stable", "feat_shared"],
+                        "trend": ["feat_trend", "feat_shared"],
+                        "opportunistic": ["feat_energy", "feat_shared"],
+                        "explorer": ["feat_repair", "feat_shared"],
+                    },
                     "style_fit_source_mode": "supervised",
                     "style_fit_shadow_version_id": "supervised_shadow::selector_v20260416",
                     "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
@@ -286,9 +298,12 @@ def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_histo
     stable = out["per_trader"]["stable"]
     assert stable["status"] == "ok"
     assert stable["feature_scope_by_trader_ref"] == "shared_scope_all_traders"
+    assert stable["feature_scope_signature_by_trader_ref"] == "shared_scope_all_traders"
+    assert stable["effective_feature_cols"] == ["feat_stable", "feat_shared"]
     assert stable["style_fit_bucket"] == "fit"
     assert stable["formal_use_allowed"] is False
     assert stable["top_candidates"][0]["style_fit_bucket"] == "fit"
+    assert stable["top_candidates"][0]["source_refs"]["feature_scope_signature_by_trader_ref"] == "shared_scope_all_traders"
     assert "structure_intent_label" not in stable["top_candidates"][0]
     assert stable["top_candidates"][1]["structure_intent_label"] == "pullback_continuation"
     assert stable["top_candidates"][1]["structure_intent_pullback_quality"] == 0.66
@@ -305,6 +320,8 @@ def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_histo
     assert stable["structure_candidate_readout_counts"]["insufficient_structure_evidence"] == 1
     trend = out["per_trader"]["trend"]
     assert trend["feature_scope_by_trader_ref"] == "trend_scope_v2"
+    assert trend["feature_scope_signature_by_trader_ref"] == "trend_scope_v2_sig"
+    assert trend["effective_feature_cols"] == ["feat_trend", "feat_shared"]
     assert trend["style_fit_bucket"] == "fit"
     assert out["per_trader"]["opportunistic"]["style_fit_bucket"] == "mismatch"
     assert out["per_trader"]["opportunistic"]["top_candidates"][0]["structure_intent_distribution_risk_score"] == 0.69

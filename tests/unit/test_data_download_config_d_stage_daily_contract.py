@@ -1,7 +1,33 @@
-from config.data_download_config import DAILY_UPDATE_DATA_TYPES
+from config.data_download_config import (
+    BATCH_API_CONFIG,
+    DAILY_UPDATE_DATA_TYPES,
+    INDEX_MINUTE_30M_SYMBOLS,
+    STORAGE_MODE_CONFIG,
+)
 from share.types import DataType
 
 
 def test_d_stage_sector_moneyflow_types_are_in_daily_update_types() -> None:
     assert DataType.MONEYFLOW_IND_THS in DAILY_UPDATE_DATA_TYPES
     assert DataType.MONEYFLOW_CNT_THS in DAILY_UPDATE_DATA_TYPES
+
+
+def test_index_minute_30m_is_registered_for_daily_update_with_fixed_universe() -> None:
+    assert INDEX_MINUTE_30M_SYMBOLS == [
+        "000300.SH",
+        "000905.SH",
+        "000852.SH",
+        "399006.SZ",
+    ]
+    assert DataType.INDEX_MINUTE_30M in DAILY_UPDATE_DATA_TYPES
+    assert STORAGE_MODE_CONFIG[DataType.INDEX_MINUTE_30M] == "symbol_based"
+
+    cfg = BATCH_API_CONFIG[DataType.INDEX_MINUTE_30M]
+    assert cfg["api"] == "idx_mins"
+    assert cfg["batch"] is False
+    assert cfg["params"] == {
+        "ts_code": "{ts_code}",
+        "freq": "30min",
+        "start_date": "{start_date}",
+        "end_date": "{end_date}",
+    }

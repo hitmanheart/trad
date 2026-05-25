@@ -42,14 +42,14 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
     confidence = None
     try:
         confidence = float(market_env.get("confidence")) if market_env.get("confidence") is not None else None
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         confidence = None
 
     idx = str(market_env.get("index_symbol") or "").strip() or "N/A"
     rows = market_env.get("input_rows")
     try:
         rows_s = str(int(rows)) if rows is not None else "N/A"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         rows_s = "N/A"
 
     c1, c2, c3, c4 = st.columns(4)
@@ -73,7 +73,7 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
                     continue
                 items.append((key, float(v)))
             items = sorted(items, key=lambda x: -x[1])[:5]
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             items = []
 
         if items:

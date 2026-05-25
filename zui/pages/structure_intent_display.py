@@ -27,14 +27,14 @@ def _text(value: Any, *, default: str = "N/A") -> str:
 def _float_text(value: Any, *, digits: int = 2) -> str:
     try:
         return f"{float(value):.{digits}f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 
 def _pct_text(value: Any) -> str:
     try:
         return f"{float(value) * 100:.1f}%"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 

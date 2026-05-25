@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,12 @@ _STYLE_FIT_SHADOW_METADATA_KEYS = (
     "style_fit_shadow_status",
     "style_fit_shadow_refreshed_at",
 )
+_SELECTOR_EXPLANATION_METADATA_KEYS = (
+    "feature_scope_details_by_trader",
+    "effective_feature_cols_by_trader",
+)
+
+
 def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
     text = str(status or "").strip()
     return bool(text) and (
@@ -85,15 +92,38 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _host_path_from_container_path(raw: str | Path | None) -> Path | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.startswith("/app/"):
+        text = text[len("/app/") :]
+    return Path(text)
+
+
 def _resolve_path_from_base(*, base_dir: str | Path, raw: str | Path | None) -> Path | None:
     text = str(raw or "").strip()
     if not text:
         return None
     path = Path(text)
-    if path.is_absolute():
+    if path.is_absolute() and path.exists():
         return path
     base = Path(base_dir)
     candidates: list[Path] = []
+    host_path = _host_path_from_container_path(text)
+    if host_path is not None and str(host_path) != text:
+        if base.name == "runtime_data":
+            candidates.append(base.parent / host_path)
+        else:
+            candidates.append(base / host_path)
+        candidates.append(host_path)
+    relative_from_absolute = Path(*path.parts[1:]) if path.is_absolute() and len(path.parts) > 1 else None
+    if relative_from_absolute is not None:
+        if base.name == "runtime_data":
+            candidates.append(base.parent / relative_from_absolute)
+        else:
+            candidates.append(base / relative_from_absolute)
+        candidates.append(relative_from_absolute)
     if base.name == "runtime_data":
         candidates.append(base.parent / path)
     candidates.append(base / path)
@@ -161,6 +191,119 @@ def _selector_model_matrix_metadata_complete(metadata: dict[str, Any]) -> bool:
         and isinstance(metadata.get("per_trader_overrides"), dict)
         and isinstance(metadata.get("selector_model_matrix_by_trader"), dict)
     )
+
+
+def _selector_explanation_metadata_complete(metadata: dict[str, Any]) -> bool:
+    return all(isinstance(metadata.get(key), dict) for key in _SELECTOR_EXPLANATION_METADATA_KEYS)
+
+
+def _load_model_feature_cols(
+    *,
+    base_dir: str | Path,
+    model_path: str | Path | None,
+) -> list[str]:
+    resolved = _resolve_path_from_base(base_dir=base_dir, raw=model_path)
+    if resolved is None or not resolved.exists() or not resolved.is_file():
+        return []
+    try:
+        with resolved.open("rb") as f:
+            payload = pickle.load(f)
+    except (
+        OSError,
+        pickle.PickleError,
+        EOFError,
+        AttributeError,
+        TypeError,
+        ValueError,
+        ImportError,
+        ModuleNotFoundError,
+    ):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    return [str(col) for col in list(payload.get("feature_cols") or []) if str(col)]
+
+
+def _build_selector_explanation_metadata(
+    *,
+    base_dir: str | Path,
+    manifest: dict[str, Any],
+    model_paths_by_trader: dict[str, Any],
+    feature_scope_by_trader: dict[str, Any],
+    feature_scope_signature_by_trader: dict[str, Any],
+    current_metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    current_meta = dict(current_metadata or {})
+    raw_manifest_details = (
+        manifest.get("feature_scope_details_by_trader")
+        if isinstance(manifest.get("feature_scope_details_by_trader"), dict)
+        else {}
+    )
+    current_details = (
+        current_meta.get("feature_scope_details_by_trader")
+        if isinstance(current_meta.get("feature_scope_details_by_trader"), dict)
+        else {}
+    )
+    current_effective = (
+        current_meta.get("effective_feature_cols_by_trader")
+        if isinstance(current_meta.get("effective_feature_cols_by_trader"), dict)
+        else {}
+    )
+    feature_scope_details_by_trader: dict[str, dict[str, Any]] = {}
+    effective_feature_cols_by_trader: dict[str, list[str]] = {}
+    for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        trader_key = str(trader_type)
+        manifest_detail = (
+            dict(raw_manifest_details.get(trader_key) or {})
+            if isinstance(raw_manifest_details.get(trader_key), dict)
+            else {}
+        )
+        current_detail = (
+            dict(current_details.get(trader_key) or {})
+            if isinstance(current_details.get(trader_key), dict)
+            else {}
+        )
+        detail = dict(current_detail)
+        detail.update(manifest_detail)
+        feature_cols = _load_model_feature_cols(
+            base_dir=base_dir,
+            model_path=model_paths_by_trader.get(trader_key),
+        )
+        if not feature_cols:
+            feature_cols = [str(col) for col in list(detail.get("feature_cols") or []) if str(col)]
+        if not feature_cols:
+            feature_cols = [
+                str(col)
+                for col in list(current_effective.get(trader_key) or [])
+                if str(col)
+            ]
+        detail["scope_id"] = str(
+            feature_scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+        )
+        detail["feature_scope_signature"] = str(
+            feature_scope_signature_by_trader.get(trader_key)
+            or feature_scope_by_trader.get(trader_key)
+            or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+        )
+        detail["excluded_feature_groups"] = [
+            str(item) for item in list(detail.get("excluded_feature_groups") or []) if str(item)
+        ]
+        detail["excluded_features"] = [
+            str(item) for item in list(detail.get("excluded_features") or []) if str(item)
+        ]
+        detail["resolved_excluded_feature_names"] = [
+            str(item) for item in list(detail.get("resolved_excluded_feature_names") or []) if str(item)
+        ]
+        detail["feature_cols"] = list(feature_cols)
+        detail["fit_reason"] = str(detail.get("fit_reason") or "").strip()
+        detail["expected_money_improvement"] = str(detail.get("expected_money_improvement") or "").strip()
+        detail["risk_guardrail"] = str(detail.get("risk_guardrail") or "").strip()
+        feature_scope_details_by_trader[trader_key] = detail
+        effective_feature_cols_by_trader[trader_key] = list(feature_cols)
+    return {
+        "feature_scope_details_by_trader": feature_scope_details_by_trader,
+        "effective_feature_cols_by_trader": effective_feature_cols_by_trader,
+    }
 
 
 def _build_selector_model_matrix_metadata(
@@ -434,6 +577,37 @@ class StockSelectorConfigRegistry:
                 }
                 data["current"] = current
                 changed = True
+            metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+            if model_paths and not _selector_explanation_metadata_complete(metadata):
+                manifest_payload = _read_json_dict(
+                    _resolve_path_from_base(
+                        base_dir=self.base_dir,
+                        raw=str(metadata.get("manifest_path") or ""),
+                    )
+                    or Path()
+                )
+                explanation_metadata = _build_selector_explanation_metadata(
+                    base_dir=self.base_dir,
+                    manifest=manifest_payload,
+                    model_paths_by_trader=dict(model_paths),
+                    feature_scope_by_trader=(
+                        metadata.get("feature_scope_by_trader")
+                        if isinstance(metadata.get("feature_scope_by_trader"), dict)
+                        else {}
+                    ),
+                    feature_scope_signature_by_trader=(
+                        metadata.get("feature_scope_signature_by_trader")
+                        if isinstance(metadata.get("feature_scope_signature_by_trader"), dict)
+                        else {}
+                    ),
+                    current_metadata=metadata,
+                )
+                current["metadata"] = {
+                    **dict(metadata),
+                    **explanation_metadata,
+                }
+                data["current"] = current
+                changed = True
         if changed:
             self._save(env_tag, data)
 
@@ -635,6 +809,14 @@ class StockSelectorConfigRegistry:
             label_family_version=str(manifest.get("label_family_version") or ""),
             target_traders=target_traders,
         )
+        selector_explanation_metadata = _build_selector_explanation_metadata(
+            base_dir=self.base_dir,
+            manifest=manifest,
+            model_paths_by_trader=adopted_paths,
+            feature_scope_by_trader=feature_scope_by_trader,
+            feature_scope_signature_by_trader=feature_scope_signature_by_trader,
+            current_metadata=current_metadata,
+        )
         metadata = {
             "selector_engine": "lgbm_ranker",
             "manifest_path": str(manifest_path or ""),
@@ -653,6 +835,8 @@ class StockSelectorConfigRegistry:
             "shared_selector_base": dict(selector_matrix_metadata.get("shared_selector_base") or {}),
             "per_trader_overrides": dict(selector_matrix_metadata.get("per_trader_overrides") or {}),
             "selector_model_matrix_by_trader": dict(selector_matrix_metadata.get("selector_model_matrix_by_trader") or {}),
+            "feature_scope_details_by_trader": dict(selector_explanation_metadata.get("feature_scope_details_by_trader") or {}),
+            "effective_feature_cols_by_trader": dict(selector_explanation_metadata.get("effective_feature_cols_by_trader") or {}),
             "targeted_adopt_trader_types": sorted(target_traders),
             "scope_evidence_run_ids": list(scope_evidence_run_ids),
             "scope_decision_note": str(scope_decision_note),

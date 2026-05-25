@@ -85,7 +85,7 @@ MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
 def _safe_probability_float(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     if not np.isfinite(out):
         return None
@@ -146,15 +146,15 @@ def build_market_env_probability_observation_features(
     )
     try:
         drawdown = float(drawdown_from_60d_high or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         drawdown = 0.0
     try:
         rally = float(rally_from_60d_low or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         rally = 0.0
     try:
         confidence = float(market_env_confidence or 0.0)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         confidence = 0.0
     values.extend(
         [

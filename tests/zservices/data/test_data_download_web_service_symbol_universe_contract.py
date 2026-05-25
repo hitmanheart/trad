@@ -9,6 +9,7 @@ import pandas as pd
 
 import trad_data.stock_pool_factory as stock_pool_factory_mod
 from share.types import DataType
+from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
 
@@ -64,6 +65,20 @@ def test_resolve_symbols_for_cyq_perf_uses_base_stock_pool(monkeypatch) -> None:
         snapshot_first_types=snapshot_first,
     )
     assert out == ["000001.SZ", "000002.SZ"]
+
+
+def test_resolve_symbols_for_index_minute_30m_uses_fixed_index_universe(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS", raising=False)
+
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    snapshot_first = {DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPITAL}
+
+    out = svc._resolve_symbols_for_data_type(
+        DataType.INDEX_MINUTE_30M,
+        snapshot_first_types=snapshot_first,
+    )
+    assert out == INDEX_MINUTE_30M_SYMBOLS
 
 
 class _DummyCalendar:
@@ -188,6 +203,39 @@ def test_download_single_day_converts_index_daily_snapshot_to_symbol_store(monke
         ("index_daily_symbol", "000300.SH,000905.SH"),
         ("index_daily", "20260430"),
         ("index_daily_snapshot_to_symbol", "20260430"),
+    ]
+
+
+def test_download_single_day_routes_index_minute_30m_through_fixed_universe(monkeypatch) -> None:
+    raw_cov_mod = types.SimpleNamespace(
+        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
+        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+        },
+    )
+    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+
+    core = _DummyCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _DummyStatusManager()
+    svc.facade = _DummyFacade(core)
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-05-22",
+        data_types=[DataType.INDEX_MINUTE_30M],
+        force=True,
+        post_process_symbol=False,
+    )
+
+    assert out["status"] == "completed"
+    assert core.calls == [
+        (
+            "index_minute_30m_symbol",
+            ",".join(INDEX_MINUTE_30M_SYMBOLS),
+        )
     ]
 
 

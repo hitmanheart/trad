@@ -37,7 +37,7 @@ SCHEMA_VERSION = "stable_selector_boundary_rerank_v2"
 def _safe_float(value: Any) -> float | None:
     try:
         out = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     if not np.isfinite(out):
         return None

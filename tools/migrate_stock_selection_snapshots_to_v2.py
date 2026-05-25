@@ -52,7 +52,7 @@ def _safe_read_json(path: Path) -> dict[str, Any] | None:
             return None
         obj = json.loads(raw)
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 
 
@@ -97,7 +97,7 @@ def _convert_trader_payload_scores_to_v2(payload: dict[str, Any]) -> tuple[dict[
                     continue
                 try:
                     score_by_symbol[sym] = float(row.get("score"))
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     continue
             if not score_by_symbol:
                 raise ValueError("legacy_scores_no_numeric_rows")

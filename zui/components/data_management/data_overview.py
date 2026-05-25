@@ -75,7 +75,7 @@ class DataOverviewComponent(BaseUIComponent):
         try:
             # 使用统一架构的依赖验证
             return super().validate_dependencies()
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"依赖验证失败: {e}")
             return False
 
@@ -93,7 +93,7 @@ class DataOverviewComponent(BaseUIComponent):
             self.logger.info(f"使用上下文渲染数据概览组件: {page_name}")
             self._render_catalog_data_overview()
             return {"status": "success", "component": "data_overview"}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"上下文渲染失败: {e}")
             st.error(f"数据概览组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
@@ -103,7 +103,7 @@ class DataOverviewComponent(BaseUIComponent):
         try:
             self._render_catalog_data_overview()
             return {"status": "success", "component": "data_overview"}
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"传统渲染失败: {e}")
             st.error(f"数据概览组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
@@ -124,7 +124,7 @@ class DataOverviewComponent(BaseUIComponent):
                 expanded=False,
                 block_on_fail=False,
             )
-        except Exception:
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
             pass
 
         with col1:
@@ -141,7 +141,7 @@ class DataOverviewComponent(BaseUIComponent):
                     _ = get_catalog_ui_model(include_detailed=True, force_refresh=True)
                     st.success("目录快照已刷新")
                     st.rerun()
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     st.error(f"刷新目录快照失败: {e}")
 
         with col3:
@@ -154,5 +154,5 @@ class DataOverviewComponent(BaseUIComponent):
                 catalog_display.render()
             else:
                 st.info("catalog_display 未注入：无法展示目录快照（不提供演示/模拟数据兜底）。")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"数据概览渲染失败: {e}")

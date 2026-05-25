@@ -51,7 +51,7 @@ def last_commit_message():
     # staged commit message (not yet committed); fallback to last commit
     try:
         _run(["git", "var", "GIT_INDEX_FILE"])  # probe stage; not portable in all cases
-    except Exception:
+    except (subprocess.SubprocessError, OSError):
         pass
     # use prepared message if exists
     path = pathlib.Path(".git/COMMIT_EDITMSG")

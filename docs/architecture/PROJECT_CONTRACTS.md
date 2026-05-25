@@ -230,6 +230,92 @@
   - 禁止静默切到 15% 或 20%，也禁止用低置信 MarketEnv 标签替代指数事实。
   - `zservices/market_env/market_index_risk_facts_service.py` 可作为市场层 facts-only 事实生产者，输出与当前 `399006.SZ` 30/20/15 行为等价的风险 floor，以及 `399006.SZ / 000300.SH / 000001.SH` 多指数正式四档读法；`PositionSizing` 正式消费 split-only 后的四档 cap，并把四档写入诊断、UI 和报告。四档必须先应用 `compat_3state_first_then_split_normal_to_strong_or_normal`：风险 floor 原样继承，`normal` 风险 floor 只允许被多指数确认成 `strong` 或保持 `normal`；多指数 raw 风险读法只能留在 `raw_multi_index_read` 诊断，不得自动放大/收缩仓位。cap 行为仍必须保持 `strong=normal=0.30 / short_risk=0.20 / extreme_risk=0.15`。旧三档公开字段不得在新计划产物中继续写入，历史读取只允许 UI fallback；隔离 candidate 可临时让同一套 split-only 四档 cap 生效以生成字段迁移和对照证据，但产物必须落在隔离计划根，不得覆盖正式 `reports/trader_plans` 或正式账本。`strong` 的正式仓位上限必须等同 `normal=0.30`，不得因 strong 自动加仓。第一阶段不得写正式 latest/history/manifest，不得接调度，不得反向改变订单、仓位、RL observation/reward/action、训练 label 或 selector registry。若未来要让多指数 raw 风险重判接管正式 cap，必须另起迁移任务并证明多窗口收益、回撤、换手和手续费/滑点证据胜出。
 
+0.0F1 `INDEX_MINUTE_30M` 指数 30 分钟 facts-only 数据契约（2026-05-23，强约束）
+
+- 当前正式语义
+  - `INDEX_MINUTE_30M` 是指数 30 分钟历史分钟线数据类型，第一阶段只允许作为 `facts-only / shadow / validation` 数据。
+  - 该数据用于补充日线无法表达的日内结构事实，例如尾盘转弱、午后接力失败、日内最大回撤、收盘位置、成长/小盘风险偏好日内分化。
+  - 该数据不得直接改变正式交易计划、资金、订单、仓位、Team Gate、RL observation/reward/action/training label、MarketEnv active model serving 或任何模型 latest/history/manifest。
+
+- 数据类型与 SSOT 路径
+  - DataType：`DataType.INDEX_MINUTE_30M = "index_minute_30m"`。
+  - 频率固定：`30min`；第一阶段不得扩成 1/5/15/60 分钟可配置族。
+  - SSOT 路径：`trad_data/unified/raw/index/minute_30m/{symbol}_minute_30m.csv`。
+  - 存储模式：`symbol_based`。
+  - 首批固定指数 universe：
+    - `000300.SH`：沪深300。
+    - `000905.SH`：中证500。
+    - `000852.SH`：中证1000。
+    - `399006.SZ`：创业板指。
+  - 不得新增未验证消费者需要的指数集合；如未来新增指数，必须先说明消费者、验收指标和停止条件。
+
+  - 生产者与下载链路
+    - 唯一生产链路：现有统一数据下载基础设施。
+    - 日常更新：`INDEX_MINUTE_30M` 纳入既有 `DAILY_UPDATE_DATA_TYPES`，由现有收盘后数据更新编排触发；自动更新只表示数据补齐，不代表业务有效性通过，也不代表允许进入正式模型或交易消费者。
+    - 更新范围固定为 `INDEX_MINUTE_30M_SYMBOLS` 的 4 个指数，不随候选池、交易计划或 UI 选择动态变化。
+    - 允许修改/注册点：
+      - `share/types/business/data_types.py`
+      - `share/contracts/unified_storage_layout.py`
+      - `config/data_download_config.py`
+    - `zservices/data/extensions/tushare_download_handler.py`
+    - `zservices/data/core/unified_download_core.py`
+    - `zservices/data/core/metadata_manager.py`
+    - `zservices/data/data_download_web_service.py`
+    - `zservices/data/unified_data_status_service.py`
+  - 禁止新建第二套下载器、第二套 Tushare client、MarketEnv 专属下载器、独立 scheduler、UI 专属下载路径或绕过统一下载服务的 runtime 开关。
+  - Tushare 接口当前按 `idx_mins` 口径理解；实现前必须在 Docker/app 内用真实 token 做最小接口探测，确认权限、字段、时间戳格式和单次返回限制。若官方口径变化，必须先更新契约/实施方案，再写代码。
+
+- 落盘字段与 metadata
+  - 最小稳定 CSV 字段：
+    - `ts_code`
+    - `trade_time`
+    - `open`
+    - `high`
+    - `low`
+    - `close`
+    - `vol`
+    - `amount`
+  - 稳定写入规则：
+    - 合并键：`(ts_code, trade_time)`。
+    - 重复记录：保留最后一次拉取结果。
+    - 排序：按 `trade_time` 升序。
+    - 禁止按日线的 `date/trade_date` 去重逻辑处理分钟数据。
+  - metadata 必须至少能表达：
+    - `start_date / end_date`：日级覆盖范围，用于兼容现有 symbol_based metadata。
+    - `latest_trade_time`：分钟级最新覆盖时间。
+    - `bars_per_day_min`：最近检查窗口内单日最少 bar 数。
+    - `bars_per_day_median`：最近检查窗口内单日 bar 数中位数。
+    - `time_grid_version`：分钟时间网格版本，当前固定为 `cn_a_share_index_30m_v1`。
+  - 每个完整交易日应以约 8 根 30 分钟 bar 作为基础完整性原子；低于阈值时不得视为完整。第一阶段不要求自动修复逐 bar 缺口，但必须显式诊断。
+
+- 第一阶段消费者白名单
+  - 允许读取：
+    - `zservices/market_env/market_index_risk_facts_service.py`
+    - `zservices/market_env/validation_report_service.py`
+    - `zservices/market_env/validation_report_multi_index_axis.py`
+    - `zservices/market_env/daily_facts_runtime.py` 的 shadow/facts-only 附加路径
+  - 禁止读取并改变行为：
+    - `stock selection`
+    - `TradingPolicy`
+    - `PositionSizing`
+    - `Team Gate`
+    - 订单构建
+    - scheduler 主循环
+    - RL observation/reward/action/training label
+    - MarketEnv active 模型训练与 serving
+  - 第一阶段新增字段建议统一使用 `index_30m_facts_` 或 `index_minute_30m_shadow_` 前缀；不得使用 `buy_signal / position_cap / team_gate_decision` 等会被正式消费者误读为执行信号的字段名。
+
+- 缺失、异常与回退
+  - 文件不存在、列缺失、`trade_time` 全部不可解析、权限不可用导致空结果，均必须映射为 `skipped/missing`。
+  - 只读报告必须暴露 `index_minute_30m_available=false` 和 `index_minute_30m_missing_reason` 或等价诊断。
+  - 缺失不得填 0，不得冒充正常样本，不得导致正式交易计划生成失败。
+  - 自动更新或消费者验证失败时，必须回退到既有日线 MarketEnv / market_index_risk_facts 口径；不得清空既有 latest/history/manifest。
+
+  - 验收与停止原则
+    - 数据基础设施验收必须证明 4 个指数能下载、落盘、去重、排序、写出分钟级 metadata 诊断，并能复用既有每日更新集合定期补齐。
+    - 业务验收必须与纯日线 baseline 对照，证明 30 分钟 facts 对市场风险、回撤、计划风险等级或 MarketEnv 边界有增量解释；业务验收只决定是否允许进入更强消费者，不得阻止数据自身的定期更新。
+  - 若未来要让该数据进入正式模型、正式仓位、正式交易计划或 Team Gate，必须另起高风险任务，补齐模型版本、feature profile、latest/history/manifest、消费者边界、失败回退、离线对照和人工确认。
+
 0.0G `fix-learn-1` 结构意图 research-only 产物口径（2026-05-13，强约束）
 
 - 当前正式语义

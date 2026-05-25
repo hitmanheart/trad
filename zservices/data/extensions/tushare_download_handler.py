@@ -23,6 +23,7 @@ _API_RATE_LIMITS_PER_MINUTE: dict[str, int] = {
     "daily_basic": 200,
     "moneyflow": 200,
     "stk_factor": 90,
+    "idx_mins": 90,
     "index_daily": 300,
     "top_list": 200,
     "block_trade": 200,
@@ -153,6 +154,8 @@ class TushareDownloadHandler:
                 return self._download_stock_daily(symbol, start_date, end_date)
             elif data_type == DataType.INDEX_DAILY:
                 return self._download_index_daily(symbol, start_date, end_date)
+            elif data_type == DataType.INDEX_MINUTE_30M:
+                return self._download_index_minute_30m(symbol, start_date, end_date)
             elif data_type == DataType.FUND_DATA:
                 return self._download_fund_flow(trade_date)
             elif data_type == DataType.STOCK_TECHNICAL:
@@ -531,6 +534,35 @@ class TushareDownloadHandler:
         if loader is None or not symbol or not start_date or not end_date:
             return None
         return loader.load_index_daily(symbol=symbol, start_date=start_date, end_date=end_date)
+
+    def _download_index_minute_30m(
+        self, symbol: str | None, start_date: str | None, end_date: str | None
+    ) -> pd.DataFrame | None:
+        """下载指数30分钟线数据（idx_mins，专项触发）。"""
+        loader = self.tushare_loader
+        if loader is None or not symbol or not start_date or not end_date:
+            return None
+        pro = getattr(loader, "pro", None)
+        if pro is None:
+            return None
+
+        wait = getattr(loader, "_wait_rate_limit", None)
+        try:
+            df = self._call_with_retries(
+                api_name="idx_mins",
+                call=lambda: pro.idx_mins(
+                    ts_code=symbol,
+                    freq="30min",
+                    start_date=start_date,
+                    end_date=end_date,
+                ),
+                wait=wait,
+                log_label=f"idx_mins 30min {symbol}",
+            )
+            return df if isinstance(df, pd.DataFrame) and not df.empty else None
+        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
+            logger.warning(f"Download index minute 30m failed for {symbol}: {e}")
+            return None
 
     def _download_fund_flow(self, trade_date: str | None) -> pd.DataFrame | None:
         """下载资金流数据"""

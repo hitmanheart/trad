@@ -139,7 +139,7 @@ def scan_repo(
         bucket = _bucket_for_path(rel)
         try:
             text = p.read_text(encoding="utf-8", errors="replace").splitlines()
-        except Exception:
+        except (OSError, UnicodeDecodeError):
             continue
 
         per_file = 0

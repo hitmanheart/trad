@@ -75,7 +75,7 @@ def _read_first_data_line(path: Path) -> str | None:
                     return None
                 if line.strip():
                     return line.strip("\n")
-    except Exception:
+    except OSError:
         return None
 
 
@@ -98,7 +98,7 @@ def _read_last_data_line(path: Path, *, block_size: int = 65536) -> str | None:
             lines = lines[1:]
         # last non-empty line should be a data row (CSV).
         return lines[-1]
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return None
 
 
@@ -108,7 +108,7 @@ def _count_records(path: Path) -> int:
             # Count lines excluding header.
             _ = f.readline()
             return max(0, sum(1 for _ in f))
-    except Exception:
+    except OSError:
         return 0
 
 
@@ -145,7 +145,7 @@ def _extract_date_from_csv_line(header: str, line: str) -> str | None:
 def _derive_entry_facts_for_symbol_file(*, raw_root: Path, file_path: Path) -> EntryFacts | None:
     try:
         rel = str(file_path.relative_to(raw_root)).replace("\\", "/")
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         rel = str(file_path).replace("\\", "/")
 
     key = _extract_key_symbol_from_filename(file_path)
@@ -154,7 +154,7 @@ def _derive_entry_facts_for_symbol_file(*, raw_root: Path, file_path: Path) -> E
 
     try:
         header = file_path.read_text(encoding="utf-8", errors="ignore").splitlines()[0]
-    except Exception:
+    except (OSError, IndexError):
         header = ""
 
     first = _read_first_data_line(file_path)
@@ -177,7 +177,7 @@ def _derive_entry_facts_for_symbol_file(*, raw_root: Path, file_path: Path) -> E
 def _derive_entry_facts_for_date_file(*, raw_root: Path, file_path: Path) -> EntryFacts | None:
     try:
         rel = str(file_path.relative_to(raw_root)).replace("\\", "/")
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         rel = str(file_path).replace("\\", "/")
 
     key = _extract_key_yyyymmdd_from_filename(file_path)
@@ -247,7 +247,7 @@ def _sample_verify(entries: list[EntryFacts], *, raw_root: Path, sample_n: int, 
         p = raw_root / e.file_rel_path
         try:
             header = p.read_text(encoding="utf-8", errors="ignore").splitlines()[0]
-        except Exception:
+        except (OSError, IndexError):
             header = ""
 
         first = _read_first_data_line(p)
@@ -351,7 +351,7 @@ def main() -> int:
                     downloaded=True,
                 )
                 ok += 1
-            except Exception as exc:
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 failed += 1
                 errors.append(f"{fp}: {exc}")
 

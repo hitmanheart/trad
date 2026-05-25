@@ -42,7 +42,7 @@ def _fmt_float(v: Any, nd: int = 6) -> str:
         if v is None:
             return "-"
         return f"{float(v):.{nd}f}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -51,7 +51,7 @@ def _fmt_pct(v: Any, nd: int = 1) -> str:
         if v is None:
             return "-"
         return f"{float(v) * 100.0:.{nd}f}%"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "-"
 
 
@@ -123,7 +123,7 @@ def _extract_batch_facts(pair_dir: Path, label: str, trader: str, batch_id: str)
         try:
             manifest = _read_json(manifest_path)
             meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             meta = {}
     evalm = _safe_get(result, "metrics", "eval")
     evalm = evalm if isinstance(evalm, dict) else {}

@@ -87,7 +87,7 @@ class BacktestTrainingPage(UnifiedBaseManager):
             # Results display area
             self._render_results_display()
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"渲染回测训练页面失败: {e}")
             st.error(f"渲染失败: {e!s}")
 
@@ -128,7 +128,7 @@ class BacktestTrainingPage(UnifiedBaseManager):
         try:
             st.success("✅ 策略配置保存成功")
             self.logger.info(f"保存策略配置: {config}")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"保存配置失败: {e!s}")
             self.logger.error(f"保存策略配置失败: {e}")
 
@@ -147,7 +147,7 @@ class BacktestTrainingPage(UnifiedBaseManager):
 
             st.success(success_message)
             self.logger.info(log_message)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"{action_name}失败: {e!s}")
             self.logger.error(f"{action_name}失败: {e}")
 

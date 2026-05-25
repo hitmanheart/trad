@@ -138,7 +138,7 @@ class CatalogTestRunner:
                 self.test_results[group_name]["errors"].append(f"{test_file}: 测试超时")
                 success = False
 
-            except Exception as e:
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
                 print(f"💥 {test_file} - 异常: {e}")
                 self.test_results[group_name]["failed"] += 1
                 self.test_results[group_name]["errors"].append(f"{test_file}: {e!s}")
@@ -184,7 +184,7 @@ class CatalogTestRunner:
             print("⏰ Docker测试超时")
             return False
 
-        except Exception as e:
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
             print(f"💥 Docker测试异常: {e}")
             return False
 
