@@ -1554,7 +1554,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     "out_hist_path": ((out.get("artifacts") or {}).get("out_hist_path") if isinstance(out.get("artifacts"), dict) else None),
                 }
             )
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             dur = float(_utc_now_ts() - t0)
             items.append({"window_end": we, "status": "error", "error": repr(e), "duration_sec": dur})
             print("position_sizing_mode_compare_error", f"window_end={we}", f"duration_sec={dur:.2f}", f"error={repr(e)}")

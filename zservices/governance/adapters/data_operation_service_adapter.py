@@ -16,6 +16,15 @@ from typing import Any, TypedDict, cast
 from zinfra.base.audit import generate_trace_id
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
 
+DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class _OperationMetrics(TypedDict):
     total_operations: int
@@ -281,7 +290,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
             return result
 
-        except Exception as e:
+        except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
             # 更新失败指标
             operation_time = (datetime.now() - start_time).total_seconds()
             self._update_metrics("full_load", success=False, operation_time=operation_time)
@@ -338,7 +347,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
             return result
 
-        except Exception as e:
+        except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
             # 更新失败指标
             operation_time = (datetime.now() - start_time).total_seconds()
             self._update_metrics("incremental_update", success=False, operation_time=operation_time)
@@ -404,7 +413,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
             return result
 
-        except Exception as e:
+        except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
             # 更新失败指标
             operation_time = (datetime.now() - start_time).total_seconds()
             self._update_metrics("unified_download", success=False, operation_time=operation_time)
@@ -558,7 +567,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
             self.logger.info(f"服务 {self.service_name} 已关闭")
 
-        except Exception as e:
+        except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
             self.logger.error(f"关闭服务时出错 {e}")
             self.audit_exception(exception=e, operation="service_shutdown")
 

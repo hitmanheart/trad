@@ -149,7 +149,7 @@ class AsyncDownloadExtension:
                 batch_size=batch_size
             )
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             duration = (datetime.now() - start_time).total_seconds()
             self.logger.error(f"Async download failed: {e}")
 
@@ -208,7 +208,7 @@ class AsyncDownloadExtension:
                     "failed": failed_symbols,
                 }
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.error(f"Batch download failed: {e}")
                 return {
                     "completed": [],
@@ -296,7 +296,7 @@ class AsyncDownloadExtension:
 
                 return result
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.error(f"Download request failed: {e}")
                 return DownloadResult(
                     status=DownloadStatus.FAILED,
@@ -345,7 +345,7 @@ class AsyncDownloadExtension:
                         )
                     return result
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 last_error = e
                 self.logger.warning(
                     f"Download attempt {attempt + 1}/{max_retries} failed: {e}"

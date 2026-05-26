@@ -50,7 +50,7 @@ class MultiTypeDataDownloader:
             self.tushare_pro = ts.pro_api()
             logger.info("Tushare初始化成功")
 
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"Tushare初始化失败: {e}")
             raise
 
@@ -87,7 +87,7 @@ class MultiTypeDataDownloader:
 
                 time.sleep(0.6)  # API限流
 
-            except Exception as e:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 print(f"  ❌ {symbol}: {e}")
 
         self.results["stock"] = {"success": success_count, "total": len(symbols)}
@@ -122,7 +122,7 @@ class MultiTypeDataDownloader:
 
                 time.sleep(0.6)
 
-            except Exception as e:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 print(f"  ❌ {symbol}: {e}")
 
         self.results["index_daily"] = {"success": success_count, "total": len(symbols)}
@@ -160,7 +160,7 @@ class MultiTypeDataDownloader:
 
                 time.sleep(0.6)
 
-            except Exception as e:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 print(f"  ❌ {symbol}: {e}")
 
         self.results["stock_technical"] = {"success": success_count, "total": len(symbols)}
@@ -198,7 +198,7 @@ class MultiTypeDataDownloader:
 
                 time.sleep(0.6)
 
-            except Exception as e:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 print(f"  ❌ {symbol}: {e}")
 
         self.results["stock_fundamental"] = {"success": success_count, "total": len(symbols)}
@@ -250,7 +250,7 @@ class MultiTypeDataDownloader:
                 print(f"  ⚠️  {trade_date}: 无数据")
                 self.results["fund_data"] = {"success": 0, "total": 1}
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             print(f"  ❌ {trade_date}: {e}")
             self.results["fund_data"] = {"success": 0, "total": 1}
 
@@ -279,7 +279,7 @@ class MultiTypeDataDownloader:
                 print(f"  ⚠️  {trade_date}: 无数据（可能当日无龙虎榜）")
                 self.results["dragon_tiger_list"] = {"success": 0, "total": 1}
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             print(f"  ❌ {trade_date}: {e}")
             self.results["dragon_tiger_list"] = {"success": 0, "total": 1}
 
@@ -335,7 +335,7 @@ class MultiTypeDataDownloader:
                 print(f"  ⚠️  {trade_date}: 无数据")
                 self.results["enhanced_money_flow"] = {"success": 0, "total": 1}
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             print(f"  ❌ {trade_date}: {e}")
             self.results["enhanced_money_flow"] = {"success": 0, "total": 1}
 
@@ -364,7 +364,7 @@ class MultiTypeDataDownloader:
                 print(f"  ⚠️  {trade_date}: 无数据（可能当日无大宗交易）")
                 self.results["institutional_flow"] = {"success": 0, "total": 1}
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             print(f"  ❌ {trade_date}: {e}")
             self.results["institutional_flow"] = {"success": 0, "total": 1}
 
@@ -396,7 +396,7 @@ class MultiTypeDataDownloader:
                 print("  ⚠️  无数据")
                 self.results["stock_basic"] = {"success": 0, "total": 1}
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             print(f"  ❌ 下载失败: {e}")
             self.results["stock_basic"] = {"success": 0, "total": 1}
 
@@ -521,7 +521,7 @@ def main():
 
         return total_success >= 7  # 至少7种数据类型成功
 
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"测试失败: {e}", exc_info=True)
         print(f"\n❌ 测试失败: {e}")
         return False

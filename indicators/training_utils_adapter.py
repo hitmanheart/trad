@@ -13,6 +13,16 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+TRAINING_UTILS_RECOVERABLE_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 # Optional dependency: scikit-learn may be unavailable in some runtimes (e.g. newer Python versions).
 # Provide small compatible fallbacks so core utilities/tests can still run.
 try:  # pragma: no cover
@@ -21,7 +31,7 @@ try:  # pragma: no cover
         MinMaxScaler as MinMaxScaler,  # type: ignore[no-redef]
         StandardScaler as StandardScaler,  # type: ignore[no-redef]
     )
-except Exception:  # noqa: BLE001
+except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS:  # noqa: BLE001
 
     class StandardScaler:  # noqa: D101
         def __init__(self) -> None:
@@ -117,7 +127,7 @@ def _runtime_dir_best_effort() -> Path | None:
         from config.path_manager import get_path_manager
 
         return get_path_manager().get_runtime_dir()
-    except Exception:
+    except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS:
         return None
 
 
@@ -225,7 +235,7 @@ class FeatureEngineering:
 
             return result_data
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"创建滞后特征失败: {e}")
             return data.copy()
 
@@ -329,7 +339,7 @@ class FeatureEngineering:
                             )
                             continue
             return result_data
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             if strict:
                 raise
             logger.error(f"创建滚动特征失败: {e}")
@@ -389,7 +399,7 @@ class FeatureEngineering:
 
             return result_data
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"创建交互特征失败: {e}")
             return data.copy()
 
@@ -419,7 +429,7 @@ class FeatureEngineering:
             if hasattr(data, "index") and hasattr(data, "__len__"):
                 return pd.Series([0.0] * len(data), index=data.index)
             return pd.Series([0.0])
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"创建滚动相关特征失败: {e}")
             if hasattr(data, "index") and hasattr(data, "__len__"):
                 return pd.Series([0.0] * len(data), index=data.index)
@@ -465,7 +475,7 @@ class FeatureEngineering:
 
             return result_data
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"创建趋势特征失败: {e}")
             return data.copy()
 
@@ -545,7 +555,7 @@ class FeatureEngineering:
 
             return result_data
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"异常检测失败: {e}")
             if isinstance(data, pd.Series):
                 return pd.Series([0] * len(data), index=data.index)
@@ -594,7 +604,7 @@ class DataPreprocessing:
 
             return result_data
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"处理缺失值失败: {e}")
             return data.copy()
 
@@ -633,7 +643,7 @@ class DataPreprocessing:
 
             return result_data, scaler
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"数据标准化失败: {e}")
             return data.copy(), None
 
@@ -669,7 +679,7 @@ class DataPreprocessing:
 
             return X_train, X_test, y_train, y_test
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"数据分割失败: {e}")
             # 返回空的DataFrame和Series
             empty_df = pd.DataFrame()
@@ -714,7 +724,7 @@ class DataPreprocessing:
 
             return result_data, stats
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"特征标准化失败: {e}")
             return data.copy(), {}
 
@@ -748,7 +758,7 @@ class DataPreprocessing:
 
             return train, val, test
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"时间序列分割失败: {e}")
             empty_df = pd.DataFrame()
             return empty_df, empty_df, empty_df
@@ -765,7 +775,7 @@ class RiskMetrics:
             if excess_returns.std() == 0:
                 return 0.0
             return excess_returns.mean() / excess_returns.std()
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算夏普比率失败: {e}")
             return 0.0
 
@@ -780,7 +790,7 @@ class RiskMetrics:
                 return 0.0
 
             return excess_returns.mean() / downside_returns.std()
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算索提诺比率失败: {e}")
             return 0.0
 
@@ -827,7 +837,7 @@ class RiskMetrics:
                 "recovery_time": int(recovery_time),
             }
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算最大回撤失败: {e}")
             return {"max_drawdown": 0.0, "drawdown_duration": 0, "recovery_time": 0}
 
@@ -836,7 +846,7 @@ class RiskMetrics:
         """计算风险价值(VaR)"""
         try:
             return returns.quantile(confidence_level)
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算VaR失败: {e}")
             return 0.0
 
@@ -847,7 +857,7 @@ class RiskMetrics:
             returns = prices.pct_change()
             vol = returns.rolling(window=window).std()
             return vol.fillna(0.0)
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算历史波动率失败: {e}")
             return pd.Series(dtype=float, index=prices.index)
 
@@ -860,7 +870,7 @@ class RiskMetrics:
             downside = returns.where(returns < mar, 0.0)
             risk = downside.rolling(window=window, min_periods=1).std(ddof=0)
             return risk.fillna(0.0)
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算下行风险失败: {e}")
             return pd.Series(dtype=float, index=returns.index)
 
@@ -877,7 +887,7 @@ class RiskMetrics:
             std = excess.rolling(window=window, min_periods=1).std(ddof=0)
             sharpe = mean / (std + 1e-12)
             return sharpe.fillna(0.0)
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算滚动夏普比率失败: {e}")
             return pd.Series(dtype=float, index=returns.index)
 
@@ -889,7 +899,7 @@ class RiskMetrics:
             drawdown = (prices - rolling_max) / (rolling_max.replace(0, np.nan))
             max_drawdown = -drawdown.rolling(window=window, min_periods=1).min()
             return max_drawdown.fillna(0.0)
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算滚动最大回撤失败: {e}")
             return pd.Series(dtype=float, index=prices.index)
 
@@ -907,7 +917,7 @@ class RiskMetrics:
             std = active.rolling(window=window, min_periods=1).std(ddof=0)
             ir = mean / (std + 1e-12)
             return ir.reindex(returns.index).fillna(0.0)
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算信息比率失败: {e}")
             return pd.Series(dtype=float, index=returns.index)
 
@@ -919,7 +929,7 @@ class RiskMetrics:
             if annualize:
                 vol *= np.sqrt(252)  # 假设252个交易日
             return vol
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算波动率失败: {e}")
             return 0.0
 
@@ -945,7 +955,7 @@ class ModelUtils:
 
             return True
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"参数验证失败: {e}")
             return False
 
@@ -964,7 +974,7 @@ class ModelUtils:
 
             return result
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"格式化预测结果失败: {e}")
             return {
                 "predictions": None,
@@ -1085,7 +1095,7 @@ class ModelUtils:
 
             return dict(zip(feature_names, normalized_importances, strict=False))
 
-        except Exception as e:
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算特征重要性失败: {e}")
             # 返回均匀重要性
             uniform_importance = 1.0 / len(feature_names) if feature_names else 0.0

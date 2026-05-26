@@ -14,6 +14,14 @@ from .config_validator import ConfigValidator
 from .unified_config_v2 import get_config_value, get_unified_config
 
 logger = logging.getLogger(__name__)
+CONFIG_UTILS_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def _mongo_host_port_from_uri(uri: str) -> tuple[str, int]:
@@ -90,7 +98,7 @@ def load_env() -> dict[str, Any]:
 
         return env_config
 
-    except Exception as e:
+    except CONFIG_UTILS_RECOVERABLE_EXCEPTIONS as e:
         # Fail-fast: env/config must not silently degrade in runtime code.
         logger.error("Failed to load env config from unified_config_v2: %s", e, exc_info=True)
         raise
@@ -157,7 +165,7 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
         except json.JSONDecodeError as e:
             logger.error(f"解析配置文件 '{config_file}' 失败: {e}")
             raise
-        except Exception as e:
+        except OSError as e:
             logger.error(f"读取配置文件 '{config_file}' 时发生未知错误: {e}")
             raise
 
@@ -192,6 +200,6 @@ def save_config(config_data: dict[str, Any], config_file: str = "config/config.j
             json.dump(config_data, f, ensure_ascii=False, indent=4)
         logger.info(f"配置文件已成功保存至: {config_file}")
         return True
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         logger.error(f"保存配置文件至 '{config_file}' 失败: {e}")
         return False

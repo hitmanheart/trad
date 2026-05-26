@@ -13,6 +13,11 @@ from typing import Any
 
 from zservices.data.core.download_types import DownloadStatus
 
+try:
+    from pymongo.errors import PyMongoError as _MongoStorageError
+except ImportError:  # pragma: no cover - pymongo is optional for file-backed checkpoints
+    _MongoStorageError = RuntimeError
+
 
 @dataclass
 class Checkpoint:
@@ -189,7 +194,7 @@ class MongoCheckpointStorage(CheckpointStorage):
             self.logger.info(f"Checkpoint saved to MongoDB: {checkpoint.task_id}")
             return True
 
-        except Exception as e:
+        except (_MongoStorageError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"Failed to save checkpoint to MongoDB: {e}")
             return False
 
@@ -208,7 +213,7 @@ class MongoCheckpointStorage(CheckpointStorage):
             self.logger.info(f"Checkpoint loaded from MongoDB: {task_id}")
             return checkpoint
 
-        except Exception as e:
+        except (_MongoStorageError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"Failed to load checkpoint from MongoDB: {e}")
             return None
 
@@ -223,7 +228,7 @@ class MongoCheckpointStorage(CheckpointStorage):
 
             return False
 
-        except Exception as e:
+        except (_MongoStorageError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"Failed to delete checkpoint from MongoDB: {e}")
             return False
 

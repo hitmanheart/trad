@@ -16,6 +16,14 @@ from zinfra.config.secret_provider import get_secret_provider
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
+TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class TushareExplorer:
@@ -108,7 +116,7 @@ class TushareExplorer:
                 ts.set_token(self.token)
                 self.pro = ts.pro_api()
                 logger.info("Successfully connected to Tushare API.")
-            except Exception as e:
+            except TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS as e:
                 logger.error(f"Failed to connect to Tushare API: {e}")
                 raise
 
@@ -133,7 +141,7 @@ class TushareExplorer:
             ]
             self.all_apis = sorted(api_list)
             logger.info(f"Successfully discovered {len(self.all_apis)} APIs.")
-        except Exception as e:
+        except TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to discover APIs: {e}")
 
     def get_official_fields(self, api_name):
@@ -145,7 +153,7 @@ class TushareExplorer:
                 "field"
             ].tolist()
             return fields
-        except Exception as e:
+        except TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS as e:
             logger.warning(f"Failed to get official fields for API '{api_name}': {e}")
             return []
 
@@ -177,7 +185,7 @@ class TushareExplorer:
             logger.info(f"API '{api_name}' returned {len(fields)} fields: {fields}")
             return {"fields": fields, "error": None}
 
-        except Exception as e:
+        except TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS as e:
             error_message = str(e)
             logger.error(f"Error exploring API '{api_name}': {error_message}")
 

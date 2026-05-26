@@ -133,17 +133,13 @@ class TestRewardSystemIntegration:
         system = create_test_reward_system()
 
         # Test with invalid data
-        try:
-            rewards = system.calculate_reward(
-                state=None, action=None, next_state=None, context={"invalid_data": "test"}
-            )
-            # Should handle gracefully
-            assert hasattr(rewards, "reward_value"), (
-                "Expected RewardSignal object with reward_value attribute"
-            )
-        except Exception as e:
-            # Should not raise unhandled exceptions
-            pytest.fail(f"Unexpected exception: {e}")
+        rewards = system.calculate_reward(
+            state=None, action=None, next_state=None, context={"invalid_data": "test"}
+        )
+        # Should handle gracefully
+        assert hasattr(rewards, "reward_value"), (
+            "Expected RewardSignal object with reward_value attribute"
+        )
 
     def test_reward_system_performance(self):
         """Test reward system performance with large datasets."""
@@ -378,20 +374,16 @@ class TestConsolidatedRewardSystem:
         ]
 
         for case in edge_cases:
-            try:
-                rewards = system.calculate_reward(
-                    state=None, action=None, next_state=None, context=case
-                )
-                # Should handle gracefully
-                assert hasattr(rewards, "reward_value"), (
-                    "Expected RewardSignal object with reward_value attribute"
-                )
-                # Should not return invalid values
-                if not np.isnan(rewards.reward_value) and not np.isinf(rewards.reward_value):
-                    assert True  # Valid result
-            except Exception as e:
-                # Should not raise unhandled exceptions for edge cases
-                pytest.fail(f"Unhandled exception for case {case}: {e}")
+            rewards = system.calculate_reward(
+                state=None, action=None, next_state=None, context=case
+            )
+            # Should handle gracefully
+            assert hasattr(rewards, "reward_value"), (
+                "Expected RewardSignal object with reward_value attribute"
+            )
+            # Should not return invalid values
+            if not np.isnan(rewards.reward_value) and not np.isinf(rewards.reward_value):
+                assert True  # Valid result
 
     def test_performance_benchmarking(self):
         """Test performance benchmarking."""

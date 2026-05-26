@@ -305,5 +305,5 @@ class FingerprintManager:
         """Destructor, save cache."""
         try:
             self.save_cache()
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             pass

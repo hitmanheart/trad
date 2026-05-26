@@ -286,7 +286,7 @@ class VisualizationService(ServiceGovernanceBase):
                 if callable(render_fn):
                     return render_fn(data, **kwargs)
             return None
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             return None
 
     def render_system_dashboard(self, system_metrics: Any = None, metrics: Any = None) -> Any:
@@ -576,7 +576,7 @@ class VisualizationService(ServiceGovernanceBase):
             logger.info(f"图表导出成功: {export_format}")
             return True
 
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"图表导出失败: {e}")
             return False
 

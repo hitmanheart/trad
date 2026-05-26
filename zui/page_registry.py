@@ -17,11 +17,7 @@ def clear_page_instance_cache() -> None:
     This is useful in development when hot-reloading does not recreate
     page objects and stale component methods remain in memory.
     """
-    try:
-        get_page_instance.cache_clear()
-    except Exception:
-        # Fallback: ignore cache clear errors
-        pass
+    get_page_instance.cache_clear()
 
 
 def render_page(page_cls: type[BasePage]) -> None:

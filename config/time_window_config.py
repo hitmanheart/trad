@@ -22,6 +22,14 @@ from typing import Any
 from zinfra.base.audit import audit_logger, generate_trace_id
 
 logger = logging.getLogger(__name__)
+TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class TimeWindowType(Enum):
@@ -276,7 +284,7 @@ class TimeWindowConfigManager:
                 self._config = TimeWindowConfig()
                 self._load_enhanced_defaults()
                 self._save_default_config()
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             logger.error(f"加载时间窗口配置失败: {e}，使用默认配置")
             self._config = TimeWindowConfig()
             self._load_enhanced_defaults()
@@ -349,7 +357,7 @@ class TimeWindowConfigManager:
                 json.dump(config_data, f, ensure_ascii=False, indent=2)
 
             logger.info(f"默认时间窗口配置已保存到 {self.config_file}")
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             logger.error(f"保存默认配置失败: {e}")
 
     def get_config(self) -> TimeWindowConfig:
@@ -474,7 +482,7 @@ class TimeWindowConfigManager:
                 f"[{start_date} - {end_date_str}] [trace_id: {trace_id}]",
             )
 
-        except Exception as e:
+        except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning(f"记录时间窗口计算审计日志失败: {e}")
 
         return start_date, end_date_str
@@ -562,7 +570,7 @@ class TimeWindowConfigManager:
                 f"[trace_id: {trace_id}]",
             )
 
-        except Exception as e:
+        except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning(f"记录数据状态判定审计日志失败: {e}")
 
     def audit_config_usage(
@@ -607,7 +615,7 @@ class TimeWindowConfigManager:
 
             self.logger.debug(f"配置使用审计记录完成: {usage_context} [trace_id: {trace_id}]")
 
-        except Exception as e:
+        except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning(f"记录配置使用审计日志失败: {e}")
 
     def reload_config(self):
@@ -627,7 +635,7 @@ class TimeWindowConfigManager:
                 json.dump(config_data, f, ensure_ascii=False, indent=2)
 
             self.logger.info(f"配置已保存到: {self.config_file}")
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"保存配置失败: {e}")
             raise
 
@@ -683,7 +691,7 @@ class TimeWindowConfigManager:
 
             self.logger.info(f"配置变更审计记录完成: {action} {config_name} [trace_id: {trace_id}]")
 
-        except Exception as e:
+        except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning(f"记录审计日志失败: {e}")
 
     def _summarize_config(self, config: TimeWindowConfig) -> dict[str, Any]:
@@ -789,15 +797,10 @@ def get_lookback_years(config_name: str) -> int:
         回看年数，默认为3年
 
     """
-    try:
-        config = _time_window_config_manager.get_config_by_name(config_name)
-        if config and hasattr(config, "lookback_years"):
-            return config.lookback_years
+    config = _time_window_config_manager.get_config_by_name(config_name)
+    if config and hasattr(config, "lookback_years"):
+        return config.lookback_years
 
-        # 如果没有找到配置或配置中没有lookback_years，使用默认值
-        default_years = _time_window_config_manager.get_global_setting("default_lookback_years", 3)
-        return default_years
-    except Exception as e:
-        # 异常情况下返回默认值
-        logging.getLogger(__name__).warning(f"获取回看年数失败，使用默认值: {e}")
-        return 3
+    # 如果没有找到配置或配置中没有lookback_years，使用默认值
+    default_years = _time_window_config_manager.get_global_setting("default_lookback_years", 3)
+    return default_years

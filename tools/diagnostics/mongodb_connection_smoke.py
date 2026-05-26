@@ -60,7 +60,7 @@ def test_mongodb_connection():
         task_manager.close()
         return True
 
-    except Exception as e:
+    except (ImportError, RuntimeError, KeyError, TypeError, ValueError, AttributeError) as e:
         print(f"\n❌ 测试失败: {e}")
         import traceback
 

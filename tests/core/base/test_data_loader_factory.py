@@ -123,7 +123,7 @@ class TestDataLoaderFactory(unittest.TestCase):
             factory._loaders.clear()
             factory._loader_classes.clear()
             factory._default_configs.clear()
-        except Exception:
+        except (RuntimeError, AttributeError):
             # Ignore exceptions during cleanup
             pass
 

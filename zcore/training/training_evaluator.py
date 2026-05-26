@@ -21,6 +21,15 @@ TRAINING_EVALUATOR_METRIC_EXCEPTIONS = (
     AttributeError,
     OverflowError,
 )
+TRAINING_EVALUATOR_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    OverflowError,
+)
 
 
 def _generate_trace_id() -> str:
@@ -233,7 +242,7 @@ class TrainingEvaluator(UnifiedBaseManager):
             self._logger.info(f"模型评估完成: {model_id}, 综合得分: {overall_score:.4f}")
             return evaluation_result
 
-        except Exception as e:
+        except TRAINING_EVALUATOR_RECOVERABLE_EXCEPTIONS as e:
             self._logger.error(f"模型评估失败 {model_id}: {e}")
             raise
 
@@ -585,7 +594,7 @@ class TrainingEvaluator(UnifiedBaseManager):
         try:
             # 检查配置有效性
             self._validate_config_impl()
-        except Exception as e:
+        except TRAINING_EVALUATOR_RECOVERABLE_EXCEPTIONS as e:
             health_status["config_valid"] = False
             health_status["config_error"] = str(e)
             health_status["evaluator_status"] = "unhealthy"

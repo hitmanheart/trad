@@ -16,7 +16,7 @@ try:  # pragma: no cover
         ModelUtils as ModelUtils,
         RiskMetrics as RiskMetrics,
     )
-except Exception:  # noqa: BLE001
+except (ImportError, ModuleNotFoundError, RuntimeError, OSError, TypeError, ValueError, AttributeError):  # noqa: BLE001
     # Expose placeholders to keep import surface stable; raise when actually used.
     def _unavailable(*_a, **_k):  # noqa: ANN001
         raise RuntimeError("indicators.training_utils_adapter 不可用（依赖缺失或导入失败）。")

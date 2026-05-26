@@ -23,6 +23,14 @@ from .sma import SMA
 
 logger = logging.getLogger(__name__)
 _CALCULATION_FALLBACKS: Counter[str] = Counter()
+INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def _runtime_dir_best_effort() -> Path | None:
@@ -30,7 +38,7 @@ def _runtime_dir_best_effort() -> Path | None:
         from config.path_manager import get_path_manager
 
         return get_path_manager().get_runtime_dir()
-    except Exception:
+    except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS:
         return None
 
 
@@ -105,7 +113,7 @@ class TechnicalIndicators:
             return prices
         try:
             return pd.Series(prices)
-        except Exception:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS:
             return pd.Series([prices])
 
     @staticmethod
@@ -119,7 +127,7 @@ class TechnicalIndicators:
             result = rsi_indicator.calculate(data)
             key = f"rsi_{period}"
             return result.get(key, result.get("rsi", pd.Series(dtype=float, index=prices.index)))
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             if strict:
                 raise
             _record_calculation_fallback("calculate_rsi", e)
@@ -152,7 +160,7 @@ class TechnicalIndicators:
             histogram = macd_line - signal_line
 
             return macd_line, signal_line, histogram
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             if strict:
                 raise
             _record_calculation_fallback("calculate_macd", e)
@@ -192,7 +200,7 @@ class TechnicalIndicators:
                 result.get(middle_key, empty_series),
                 result.get(lower_key, empty_series),
             )
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             if strict:
                 raise
             _record_calculation_fallback("calculate_bollinger_bands", e)
@@ -215,7 +223,7 @@ class TechnicalIndicators:
                 result[f"ma_{window}"] = ma_series
 
             return result
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算移动平均线失败: {e}")
             return {f"ma_{w}": pd.Series(dtype=float, index=prices.index) for w in windows}
 
@@ -242,7 +250,7 @@ class TechnicalIndicators:
                 result[f"volatility_{window}"] = volatility
 
             return result
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算波动率失败: {e}")
             return {f"volatility_{w}": pd.Series(dtype=float, index=prices.index) for w in windows}
 
@@ -263,7 +271,7 @@ class TechnicalIndicators:
             returns = prices.pct_change().fillna(0.0)
             realized_vol = returns.rolling(window=window, min_periods=1).std(ddof=0)
             return realized_vol.fillna(0.0)
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算实现波动率失败: {e}")
             return pd.Series(dtype=float, index=getattr(prices, "index", None))
 
@@ -281,7 +289,7 @@ class TechnicalIndicators:
             return result.get(
                 key, result.get("sma", pd.Series(dtype=float, index=data.index))
             ).bfill()
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算SMA失败: {e}")
             return pd.Series(dtype=float, index=data.index)
 
@@ -294,7 +302,7 @@ class TechnicalIndicators:
             tr2 = (high - prev_close).abs()
             tr3 = (low - prev_close).abs()
             return pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算True Range失败: {e}")
             return pd.Series(dtype=float, index=close.index)
 
@@ -309,7 +317,7 @@ class TechnicalIndicators:
         try:
             tr = TechnicalIndicators.calculate_true_range(high, low, close)
             return tr.rolling(window=period, min_periods=1).mean()
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算ATR失败: {e}")
             return pd.Series(dtype=float, index=close.index)
 
@@ -327,7 +335,7 @@ class TechnicalIndicators:
             denom = (highest_high - lowest_low).replace(0, np.nan)
             williams_r = -100.0 * (highest_high - close) / denom
             return williams_r.fillna(0.0)
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算Williams %R失败: {e}")
             return pd.Series(dtype=float, index=close.index)
 
@@ -346,7 +354,7 @@ class TechnicalIndicators:
             cv = rolling_std / (rolling_mean.abs() + 1e-12)
             stability = 1.0 / (1.0 + cv)
             return stability.clip(0.0, 1.0).fillna(0.0)
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算成交量稳定性失败: {e}")
             return pd.Series(dtype=float, index=getattr(volume, "index", None))
 
@@ -365,7 +373,7 @@ class TechnicalIndicators:
             # 趋势强度 = 正向变化 / (正向变化 + 负向变化)
             trend_strength = avg_positive / (avg_positive + avg_negative)
             return trend_strength.fillna(0.5)  # 中性值
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算趋势强度失败: {e}")
             return pd.Series(0.5, index=data.index)
 
@@ -500,13 +508,13 @@ class TechnicalIndicators:
                 stability = (max(pos, neg) / total) if total > 0 else 0.5
 
                 return float(np.clip(mean_consistency * stability, 0.0, 1.0))
-            except Exception:
+            except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS:
                 return 0.5
 
         except (ValueError, TypeError):
             # 参数校验类错误：应显式抛出，避免静默降级掩盖上游调用问题
             raise
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算趋势一致性失败: {e}")
             return 0.5
 
@@ -557,7 +565,7 @@ class TechnicalIndicators:
 
             return consistency
 
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算方向一致性失败: {e}")
             return pd.Series(0.5, index=data.index)
 
@@ -620,7 +628,7 @@ class TechnicalIndicators:
 
             return consistency
 
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算回归一致性失败: {e}")
             return pd.Series(0.5, index=data.index)
 
@@ -630,7 +638,7 @@ class TechnicalIndicators:
         try:
             momentum = data.diff(period)
             return momentum
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算动量失败: {e}")
             return pd.Series(dtype=float, index=data.index)
 
@@ -662,7 +670,7 @@ class TechnicalIndicators:
                 )
 
             return roc_dict
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算ROC失败: {e}")
             if periods is None:
                 return pd.Series(dtype=float, index=data.index)
@@ -708,7 +716,7 @@ class TechnicalIndicators:
                 "support_strength": support_strength,
                 "resistance_strength": resistance_strength,
             }
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"计算支撑阻力强度失败: {e}")
             fallback_index = args[0].index if args else None
             return {
@@ -758,7 +766,7 @@ def log_execution_time(func):
             execution_time = time.time() - start_time
             logger.info(f"{func.__name__} 执行时间: {execution_time:.4f}秒")
             return result
-        except Exception as e:
+        except INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS as e:
             execution_time = time.time() - start_time
             logger.error(f"{func.__name__} 执行失败 (耗时: {execution_time:.4f}秒): {e}")
             raise

@@ -26,6 +26,14 @@ from zservices.governance.adapters.unified_data_downloader_adapter import (
 from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
 
 TService = TypeVar("TService", bound=ServiceGovernanceBase)
+SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class ServiceHealthSummary(TypedDict):
@@ -171,7 +179,7 @@ class ServiceRegistry:
                 try:
                     self.logger.info(f"正在关闭服务: {name}")
                     service.shutdown()
-                except Exception as e:
+                except SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS as e:
                     self.logger.error(f"关闭服务 {name} 失败: {e}")
 
             # 清空注册表
@@ -253,7 +261,7 @@ class ServiceGovernanceFactory:
             self.logger.info(f"服务 {service_name} 创建成功")
             return service
 
-        except Exception as e:
+        except SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS as e:
             # 审计创建失败
             audit_logger.audit_exception(
                 exception=e,
@@ -490,7 +498,7 @@ class ServiceGovernanceFactory:
 
             self.logger.info("服务治理工厂已关闭")
 
-        except Exception as e:
+        except SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS as e:
             audit_logger.audit_exception(
                 exception=e,
                 stage="service_factory",

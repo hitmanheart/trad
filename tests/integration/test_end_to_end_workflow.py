@@ -220,7 +220,7 @@ class TestEndToEndWorkflow:
 
         # 2. Test storage exception handling
         with patch.object(
-            data_manager, "_store_to_backend", side_effect=Exception("Storage error")
+            data_manager, "_store_to_backend", side_effect=RuntimeError("Storage error")
         ):
             test_data = pd.DataFrame(
                 {
@@ -235,7 +235,7 @@ class TestEndToEndWorkflow:
             # Storage failure should have appropriate handling
             try:
                 data_manager.store_data("TEST.SZ", test_data, "daily")
-            except Exception as e:
+            except RuntimeError as e:
                 # Ensure exception is properly handled
                 assert "Storage error" in str(e)
 
@@ -289,19 +289,15 @@ class TestEndToEndWorkflow:
         )
 
         results = []
-        errors = []
 
         def store_data_worker(symbol_suffix):
             """Concurrent data storage worker function"""
-            try:
-                symbol = f"TEST{symbol_suffix}.SZ"
-                data_manager.store_data(symbol, test_data, "daily")
+            symbol = f"TEST{symbol_suffix}.SZ"
+            data_manager.store_data(symbol, test_data, "daily")
 
-                # Immediately read for verification
-                retrieved = data_manager.get_data(symbol, "daily")
-                results.append((symbol, len(retrieved) if retrieved is not None else 0))
-            except Exception as e:
-                errors.append(str(e))
+            # Immediately read for verification
+            retrieved = data_manager.get_data(symbol, "daily")
+            results.append((symbol, len(retrieved) if retrieved is not None else 0))
 
         # Create multiple concurrent threads
         threads = []
@@ -318,7 +314,6 @@ class TestEndToEndWorkflow:
             thread.join(timeout=10)
 
         # Verify concurrent operation results
-        assert len(errors) == 0, f"Concurrent operation errors: {errors}"
         assert len(results) == 5, (
             f"Incorrect number of concurrent operation results: {len(results)}"
         )

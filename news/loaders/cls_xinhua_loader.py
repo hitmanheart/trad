@@ -12,6 +12,16 @@ from news.loaders.base_news_loader import BaseNewsLoader
 
 logger = logging.getLogger(__name__)
 
+CLS_XINHUA_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    requests.RequestException,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class CLSXinhuaNewsLoader(BaseNewsLoader):
     """财联社和新华社新闻加载器"""
@@ -46,13 +56,13 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
         try:
             cls_news = self.fetch_cls_news(stock_codes, keywords, limit // 2)
             news_list.extend(cls_news)
-        except Exception as e:
+        except CLS_XINHUA_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"获取财联社新闻失败: {e}")
 
         try:
             xinhua_news = self.fetch_xinhua_news(stock_codes, keywords, limit // 2)
             news_list.extend(xinhua_news)
-        except Exception as e:
+        except CLS_XINHUA_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"获取新华社新闻失败: {e}")
 
         # 按日期排序
@@ -92,7 +102,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
                     if news_item and self._filter_by_keywords(news_item, keywords):
                         news_list.append(news_item)
 
-        except Exception as e:
+        except CLS_XINHUA_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"获取财联社新闻时发生错误: {e}")
 
         return news_list
@@ -113,7 +123,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
                 if news_item and self._filter_by_keywords(news_item, keywords):
                     news_list.append(news_item)
 
-        except Exception as e:
+        except CLS_XINHUA_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"获取新华社新闻时发生错误: {e}")
 
         return news_list
@@ -130,7 +140,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
                 "author": article.get("author", ""),
                 "tags": article.get("tags", []),
             }
-        except Exception as e:
+        except CLS_XINHUA_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"解析财联社文章时发生错误: {e}")
             return None
 
@@ -146,7 +156,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
                 "author": "",
                 "tags": [tag.term for tag in getattr(entry, "tags", [])],
             }
-        except Exception as e:
+        except CLS_XINHUA_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"解析新华社RSS条目时发生错误: {e}")
             return None
 
@@ -167,7 +177,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
                         return datetime.datetime.strptime(date_str, fmt)
                     except ValueError:
                         continue
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, OverflowError) as e:
             logger.error(f"解析财联社日期时发生错误: {e}")
 
         return datetime.datetime.now()
@@ -180,7 +190,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
 
             timestamp = email.utils.parsedate_to_datetime(date_str)
             return timestamp
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, OverflowError) as e:
             logger.error(f"解析RSS日期时发生错误: {e}")
             return datetime.datetime.now()
 
@@ -192,7 +202,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
         try:
             soup = BeautifulSoup(html_content, "html.parser")
             return soup.get_text().strip()
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.error(f"清理HTML内容时发生错误: {e}")
             return html_content
 
@@ -224,6 +234,6 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
                 return False
 
             return True
-        except Exception as e:
+        except CLS_XINHUA_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"配置验证失败: {e}")
             return False

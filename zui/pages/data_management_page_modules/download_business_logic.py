@@ -9,6 +9,15 @@ import logging
 import streamlit as st
 
 _module_logger = logging.getLogger(__name__)
+DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def get_stock_symbols_for_download() -> list[str]:
@@ -47,7 +56,7 @@ def get_stock_symbols_for_download() -> list[str]:
         _module_logger.warning("⚠️ 股票池为空，返回空列表")
         return []
 
-    except Exception as e:
+    except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
         _module_logger.error(f"❌ 获取股票池失败: {e}", exc_info=True)
         # ✅ 在Streamlit界面显示详细错误
         import traceback
@@ -167,7 +176,7 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
             st.error(f"❌ **初始数据下载失败**\n\n{error_msg}")
             _module_logger.error(f"初始数据下载失败: {error_msg}")
 
-    except Exception as e:
+    except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
         _module_logger.error(f"初始数据下载失败: {e}", exc_info=True)
         st.error(f"❌ **初始数据下载失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
@@ -398,7 +407,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
                 )
                 st.caption(f"Gate决策: {result.gate_message} | 总标的数: {result.total_symbols}")
 
-    except Exception as e:
+    except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
         _module_logger.error(f"智能下载失败: {e}", exc_info=True)
         st.error(f"❌ 智能下载失败: {str(e)}")
         with st.expander("查看详细错误信息"):
@@ -457,7 +466,7 @@ def _create_background_download_task(summary: dict) -> None:
         # 自动刷新以显示任务状态
         st.rerun()
 
-    except Exception as e:
+    except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
         _module_logger.error(f"创建后台下载任务失败: {e}", exc_info=True)
         st.error(f"❌ **创建下载任务失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
@@ -544,7 +553,7 @@ def _start_sync_download() -> None:
                 st.error(f"❌ **数据下载失败**\n\n{error_msg}")
                 _module_logger.error(f"数据下载失败: {error_msg}")
 
-        except Exception as e:
+        except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
             progress_container.empty()
             _module_logger.error(f"调用下载任务失败: {e}", exc_info=True)
             st.error(f"❌ **调用下载任务失败**\n\n{str(e)}")
@@ -553,7 +562,7 @@ def _start_sync_download() -> None:
 
                 st.code(traceback.format_exc())
 
-    except Exception as e:
+    except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
         _module_logger.error(f"同步下载失败: {e}", exc_info=True)
         st.error(f"❌ **同步下载失败**\n\n{str(e)}")
 
@@ -684,7 +693,7 @@ def execute_today_data_update() -> None:
             st.error(f"❌ **今日数据下载失败**\n\n{error_msg}")
             _module_logger.error(f"今日数据下载失败: {error_msg}")
 
-    except Exception as e:
+    except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
         _module_logger.error(f"今日数据更新失败: {e}", exc_info=True)
         st.error(f"❌ **今日数据更新失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):

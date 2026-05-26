@@ -58,7 +58,7 @@ def test_no_import_schema_evaluation_config() -> None:
 
             try:
                 txt = p.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
+            except OSError:
                 continue
 
             if any(pat.search(txt) for pat in patterns):

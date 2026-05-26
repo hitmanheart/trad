@@ -79,13 +79,13 @@ class TestDataLoaderImpl:
         )
 
         # 模拟降级逻辑：第一次调用失败，第二次成功
-        data_loader.get_stock_data.side_effect = [Exception("主数据源失败"), fallback_data]
+        data_loader.get_stock_data.side_effect = [RuntimeError("主数据源失败"), fallback_data]
 
         # 在实际实现中，降级逻辑应该在内部处理
         # 这里我们模拟最终成功获取数据的情况
         try:
             data_loader.get_stock_data("000001.SZ", "2023-01-01", "2023-01-05")
-        except Exception:
+        except RuntimeError:
             # 模拟降级到备用数据源
             result = data_loader.get_stock_data("000001.SZ", "2023-01-01", "2023-01-05")
             assert result is not None

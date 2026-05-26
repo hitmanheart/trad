@@ -6,6 +6,16 @@ import json
 from dataclasses import asdict
 from typing import Any
 
+RECOVERABLE_CANDIDATE_GENERATION_EXCEPTIONS = (
+    ImportError,
+    ModuleNotFoundError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _safe_float(value: Any) -> float | None:
     try:
@@ -37,7 +47,7 @@ def generate_candidates_by_trader(
 
     try:
         import pandas as pd
-    except Exception as exc:  # pragma: no cover
+    except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         raise RuntimeError("pandas is required for candidate generation") from exc
 
     df: pd.DataFrame = stock_pool
@@ -83,7 +93,7 @@ def generate_candidates_by_trader(
 
     try:
         from zservices.trading.trader_universe_policy import rank_universe_for_trader
-    except Exception:  # pragma: no cover
+    except (ImportError, ModuleNotFoundError):  # pragma: no cover
         rank_universe_for_trader = None  # type: ignore[assignment]
 
     candidate_symbols_by_trader: dict[str, list[str]] = {}
@@ -98,7 +108,7 @@ def generate_candidates_by_trader(
             )
 
             tt_cfg = resolve_candidate_generation_config_for_trader(cfg, trader_type=tt)
-        except Exception:
+        except RECOVERABLE_CANDIDATE_GENERATION_EXCEPTIONS:
             tt_cfg = cfg
         limit: int | None = None
         raw_limits = getattr(request, "max_candidates_by_trader", {}) or {}
@@ -135,7 +145,7 @@ def generate_candidates_by_trader(
                         "degrade_reason": str(getattr(decision, "degrade_reason", "")),
                     }
                 }
-            except Exception as exc:
+            except RECOVERABLE_CANDIDATE_GENERATION_EXCEPTIONS as exc:
                 per_trader_diagnostics[tt] = {
                     "effective_config": {"keys": sorted([str(k) for k in (tt_cfg or {}).keys()])},
                     "policy": {"degraded": True, "degrade_reason": f"policy_error: {exc!s}"}

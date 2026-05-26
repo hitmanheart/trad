@@ -13,6 +13,26 @@ from typing import Any
 import pandas as pd
 
 LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
+TRADER_RUNTIME_NUMERIC_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    OverflowError,
+)
+TRADER_RUNTIME_JSON_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+)
+TRADER_RUNTIME_READONLY_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    OverflowError,
+)
 
 
 def _seat_safe_float(value: Any, default: float = 0.0) -> float:
@@ -20,7 +40,7 @@ def _seat_safe_float(value: Any, default: float = 0.0) -> float:
         if value in {None, ""}:
             return float(default)
         return float(value)
-    except Exception:
+    except TRADER_RUNTIME_NUMERIC_EXCEPTIONS:
         return float(default)
 
 
@@ -29,7 +49,7 @@ def _seat_parse_probability_distribution(value: Any) -> dict[str, float]:
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except Exception:
+        except TRADER_RUNTIME_JSON_EXCEPTIONS:
             raw = None
     if not isinstance(raw, dict):
         return {}
@@ -37,7 +57,7 @@ def _seat_parse_probability_distribution(value: Any) -> dict[str, float]:
     for key, item in raw.items():
         try:
             val = float(item)
-        except Exception:
+        except TRADER_RUNTIME_NUMERIC_EXCEPTIONS:
             continue
         out[str(key)] = float(max(0.0, min(1.0, val)))
     return out
@@ -90,7 +110,7 @@ def compute_named_seat_current_position_ratio(*, current_symbol_position: dict[s
             if value in {None, ""}:
                 return float(default)
             return float(value)
-        except Exception:
+        except TRADER_RUNTIME_NUMERIC_EXCEPTIONS:
             return float(default)
 
     pos = current_symbol_position if isinstance(current_symbol_position, dict) else {}
@@ -224,7 +244,7 @@ def _safe_last_scalar(series: pd.Series | None, default: float = 0.0) -> float:
         if cleaned.empty:
             return float(default)
         return float(cleaned.iloc[-1])
-    except Exception:
+    except TRADER_RUNTIME_READONLY_EXCEPTIONS:
         return float(default)
 
 
@@ -233,7 +253,7 @@ def _safe_ratio(numerator: float, denominator: float, default: float = 0.0) -> f
         if abs(float(denominator)) <= 1e-12:
             return float(default)
         return float(numerator) / float(denominator)
-    except Exception:
+    except TRADER_RUNTIME_NUMERIC_EXCEPTIONS:
         return float(default)
 
 
@@ -374,7 +394,7 @@ def try_load_json_dict(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except TRADER_RUNTIME_JSON_EXCEPTIONS:
         return None
 
 
@@ -383,11 +403,11 @@ def safe_iso_sort_key(manifest: dict[str, Any]) -> str:
     finished = ""
     try:
         as_of = str(manifest.get("as_of_date") or "").strip()
-    except Exception:
+    except TRADER_RUNTIME_READONLY_EXCEPTIONS:
         as_of = ""
     try:
         finished = str(manifest.get("finished_at_utc") or "").strip()
-    except Exception:
+    except TRADER_RUNTIME_READONLY_EXCEPTIONS:
         finished = ""
     if as_of or finished:
         return f"{as_of}|{finished}"
@@ -401,7 +421,7 @@ def extract_symbol_from_ohlcv(ohlcv: pd.DataFrame | None) -> str | None:
             if not symbols.empty:
                 symbol = str(symbols.iloc[-1]).strip()
                 return symbol or None
-    except Exception:
+    except TRADER_RUNTIME_READONLY_EXCEPTIONS:
         return None
     return None
 
@@ -518,13 +538,13 @@ def build_learning_fields_output(
         intended = row.get("local_intended_target_position_before_position_sizing")
         if intended is not None:
             out["local_intended_target_position_before_position_sizing"] = float(max(0.0, float(intended)))
-    except Exception:
+    except TRADER_RUNTIME_NUMERIC_EXCEPTIONS:
         pass
     try:
         urgency = row.get("local_urgency_before_rebalance_scheduler")
         if urgency is not None:
             out["local_urgency_before_rebalance_scheduler"] = float(min(1.0, max(0.0, float(urgency))))
-    except Exception:
+    except TRADER_RUNTIME_NUMERIC_EXCEPTIONS:
         pass
 
     run_id = str(candidate.get("run_id") or "").strip()

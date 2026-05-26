@@ -40,6 +40,15 @@ from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 
+RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
     return {
@@ -361,7 +370,7 @@ def _run_sl_selection(
     )
     try:
         res = run_stock_selection(selector, req, market_data)
-    except Exception as exc:  # noqa: BLE001
+    except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
         return {"success": False, "error": f"run_stock_selection_failed:{exc}", "selected_symbols": []}
 
     full_syms = list(res.selected_symbols or [])
@@ -482,7 +491,7 @@ def _replay_stock_selection_history_for_days(
                     trace_id=f"{trace_id}:{day}:{trader_type}:sl",
                     runner_ctx=runner_ctx,
                 )
-            except Exception as exc:  # noqa: BLE001
+            except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
                 trader_res = {"success": False, "error": f"runner_exception:{exc}", "selected_symbols": []}
 
             if not isinstance(trader_res, dict) or not bool(trader_res.get("success", False)):
@@ -855,7 +864,7 @@ def _generate_per_trader_plans(
                 else:
                     counts["errors"] = int(counts["errors"]) + 1
                     errors.append({"as_of_date": d, "trader_type": str(tr), "error": "plan_not_written"})
-            except Exception as exc:  # noqa: BLE001
+            except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
                 counts["errors"] = int(counts["errors"]) + 1
                 errors.append({"as_of_date": d, "trader_type": str(tr), "error": f"exception:{exc!s}"})
         if int(counts["days"]) == 1 or int(counts["days"]) % 10 == 0 or str(d) == str(trading_days[-1]):
@@ -3023,7 +3032,7 @@ def _generate_default_plans_for_days(
             else:
                 counts["errors"] = int(counts["errors"]) + 1
                 errors.append({"as_of_date": d, "error": "default_plan_not_written"})
-        except Exception as exc:  # noqa: BLE001
+        except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:  # noqa: BLE001
             counts["errors"] = int(counts["errors"]) + 1
             errors.append({"as_of_date": d, "error": f"exception:{exc!s}"})
 

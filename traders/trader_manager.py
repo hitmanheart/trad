@@ -12,6 +12,14 @@ from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
+TRADER_MANAGER_RECOVERABLE_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 class TraderManager:
     """交易员管理器
@@ -64,7 +72,7 @@ class TraderManager:
             if not self.traders:
                 self._create_default_traders()
 
-        except Exception as e:
+        except TRADER_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"初始化交易员失败: {e}")
             # 创建默认交易员作为后备
             self._create_default_traders()
@@ -93,7 +101,7 @@ class TraderManager:
 
             self.logger.info("已创建默认交易员配置")
 
-        except Exception as e:
+        except TRADER_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"创建默认交易员失败: {e}")
 
     def get_trader(

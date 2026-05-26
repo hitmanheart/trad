@@ -11,6 +11,15 @@ from typing import Any
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
+COMPONENT_REGISTRY_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class ComponentRegistry(UnifiedBaseManager):
     """组件注册表
@@ -105,7 +114,7 @@ class ComponentRegistry(UnifiedBaseManager):
             self.logger.info(f"组件实例已创建: {name}")
             return instance
 
-        except Exception as e:
+        except COMPONENT_REGISTRY_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"创建组件实例失败 {name}: {e}")
             return None
 

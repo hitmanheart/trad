@@ -84,7 +84,7 @@ class NewsDataSource(DataSource):
                 logger.error(f"新闻数据下载失败: {response.status_code}")
                 return []
 
-        except Exception as e:
+        except (httpx.HTTPError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"下载新闻数据时出错: {e}")
             return []
 
@@ -159,7 +159,7 @@ class FinancialDataSource(DataSource):
                 logger.error(f"金融数据下载失败: {response.status_code}")
                 return []
 
-        except Exception as e:
+        except (httpx.HTTPError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"下载金融数据时出错: {e}")
             return []
 
@@ -234,7 +234,7 @@ class UnifiedDataDownloader:
             logger.info(f"成功下载并处理 {len(processed_data)} 条 {source_type} 数据")
             return processed_data
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"下载 {source_type} 数据时出错: {e}")
             return []
 
@@ -292,7 +292,7 @@ class UnifiedDataDownloader:
         for source_type, task in tasks:
             try:
                 results[source_type] = await task
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(f"下载 {source_type} 数据时出错: {e}")
                 results[source_type] = []
 

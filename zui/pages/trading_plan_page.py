@@ -1559,7 +1559,7 @@ class TradingPlanPage(ZBasePage):
                 "facts_only": True,
                 "inputs": {"symbol": symbol, "window_days": 60, "judge_window": 20},
             }
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             return {}
 
     def _get_market_environment_multi(self) -> list[tuple[str, dict[str, Any]]]:

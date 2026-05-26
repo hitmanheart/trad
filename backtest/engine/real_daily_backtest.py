@@ -33,6 +33,27 @@ from zservices.preflight.data_readiness_service import (
     ensure_universe_ready,
 )
 
+REAL_DAILY_BACKTEST_PREPARE_MARKET_DATA_EXCEPTIONS = (
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+REAL_DAILY_BACKTEST_FACTS_ONLY_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+REAL_DAILY_BACKTEST_CSV_READ_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    ValueError,
+    TypeError,
+    pd.errors.ParserError,
+)
+
 
 @dataclass(frozen=True)
 class BacktestRunPolicy:
@@ -94,7 +115,7 @@ class RealDailyBacktestEngine:
             try:
                 if raw_min_trade_value is not None:
                     min_trade_value = float(raw_min_trade_value)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 min_trade_value = None
 
             price_field = None
@@ -129,7 +150,7 @@ class RealDailyBacktestEngine:
                     hh = int(parts[0])
                     mm = int(parts[1])
                     ss = int(parts[2]) if len(parts) >= 3 and str(parts[2]).strip() else 0
-                except Exception:
+                except (TypeError, ValueError):
                     return None
                 if hh < 0 or hh > 23 or mm < 0 or mm > 59 or ss < 0 or ss > 59:
                     return None
@@ -162,7 +183,7 @@ class RealDailyBacktestEngine:
                                 rows.append(dict(it))
                         if rows:
                             cash_events_by_date[k] = rows
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             cash_events_by_date = {}
 
         universe = self._resolve_universe(config)
@@ -261,9 +282,9 @@ class RealDailyBacktestEngine:
                             df1 = strategy_instance.prepare_market_data()
                             if isinstance(df1, pd.DataFrame) and not df1.empty:
                                 data_by_symbol[sym0] = df1
-                        except Exception:
+                        except REAL_DAILY_BACKTEST_PREPARE_MARKET_DATA_EXCEPTIONS:
                             pass
-        except Exception:
+        except REAL_DAILY_BACKTEST_PREPARE_MARKET_DATA_EXCEPTIONS:
             pass
 
         trading_dates = self._resolve_trading_dates(
@@ -300,7 +321,7 @@ class RealDailyBacktestEngine:
                     try:
                         typ = str(ev.get("type") or "").strip().lower()
                         amt = float(ev.get("amount") or 0.0)
-                    except Exception:
+                    except (TypeError, ValueError, AttributeError, OverflowError):
                         continue
                     if amt <= 0.0:
                         continue
@@ -366,7 +387,7 @@ class RealDailyBacktestEngine:
                             od = o.to_dict()
                             od.setdefault("engine_trading_date", dt.date().isoformat())
                             order_history.append(od)
-                except Exception:
+                except REAL_DAILY_BACKTEST_FACTS_ONLY_EXCEPTIONS:
                     # facts-only best effort: do not affect trading semantics
                     pass
 
@@ -417,7 +438,7 @@ class RealDailyBacktestEngine:
                             try:
                                 qty = float(getattr(lot, "quantity", 0.0) or 0.0)
                                 cp = float(getattr(lot, "cost_price", 0.0) or 0.0)
-                            except Exception:
+                            except (TypeError, ValueError, AttributeError, OverflowError):
                                 continue
                             if qty <= 0.0 or cp <= 0.0:
                                 continue
@@ -425,7 +446,7 @@ class RealDailyBacktestEngine:
                             cost_sum += qty * cp
                         if qty_sum > 0.0:
                             cost_price_by_symbol[str(sym)] = float(cost_sum / qty_sum)
-            except Exception:
+            except REAL_DAILY_BACKTEST_FACTS_ONLY_EXCEPTIONS:
                 cost_price_by_symbol = {}
 
             portfolio_snapshot: dict[str, Any] = {
@@ -485,7 +506,7 @@ class RealDailyBacktestEngine:
             if strategy_instance is not None and callable(getattr(strategy_instance, "get_precompute_perf_facts", None)):
                 pf = strategy_instance.get_precompute_perf_facts()
                 precompute_facts = pf if isinstance(pf, dict) else None
-        except Exception:
+        except REAL_DAILY_BACKTEST_FACTS_ONLY_EXCEPTIONS:
             precompute_facts = None
 
         return {
@@ -559,10 +580,10 @@ class RealDailyBacktestEngine:
                 return None
             try:
                 df = pd.read_csv(fp, dtype={"trade_date": "string", "symbol": "string"})
-            except Exception:
+            except REAL_DAILY_BACKTEST_CSV_READ_EXCEPTIONS:
                 df = pd.read_csv(fp)
             return df if isinstance(df, pd.DataFrame) and not df.empty else None
-        except Exception:
+        except REAL_DAILY_BACKTEST_CSV_READ_EXCEPTIONS:
             return None
 
     def _normalise_market_data(self, df: pd.DataFrame, *, symbol: str) -> pd.DataFrame:
@@ -574,7 +595,7 @@ class RealDailyBacktestEngine:
         if "symbol" in data.columns:
             try:
                 data = data[data["symbol"].astype(str) == str(symbol)]
-            except Exception:
+            except (TypeError, ValueError, AttributeError):
                 # If filtering fails, keep original data and let downstream validation raise.
                 pass
 
@@ -609,7 +630,7 @@ class RealDailyBacktestEngine:
         try:
             data.index = pd.to_datetime(data.index, errors="coerce").normalize()
             data = data[~data.index.isna()]
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             pass
 
         return data
@@ -631,7 +652,7 @@ class RealDailyBacktestEngine:
                 end_ts = pd.to_datetime(end_date, errors="coerce")
                 if pd.notna(end_ts):
                     out = out[out.index <= end_ts]
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             # Defensive: keep original if windowing fails
             return df
 
@@ -684,7 +705,7 @@ class RealDailyBacktestEngine:
                 val = obj.get("target_position", obj.get("position", 0.0))
                 try:
                     return {symbol: self._clamp_long_only(float(val))}
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     return {symbol: 0.0}
 
             out: dict[str, float] = {}
@@ -693,12 +714,12 @@ class RealDailyBacktestEngine:
                 if isinstance(v, dict) and "target_position" in v:
                     try:
                         out[str(k)] = float(v.get("target_position", 0.0) or 0.0)
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         out[str(k)] = 0.0
                 else:
                     try:
                         out[str(k)] = float(v or 0.0)
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         out[str(k)] = 0.0
             return self._normalise_long_only_weights(out)
 
@@ -713,7 +734,7 @@ class RealDailyBacktestEngine:
                     sym = item.get("symbol") or item.get("asset_id") or symbol
                     try:
                         out[str(sym)] = float(item.get("target_position", 0.0) or 0.0)
-                    except Exception:
+                    except (TypeError, ValueError, OverflowError):
                         out[str(sym)] = 0.0
             return self._normalise_long_only_weights(out)
 
@@ -735,7 +756,7 @@ class RealDailyBacktestEngine:
     def _clamp_long_only(self, value: float) -> float:
         try:
             v = float(value)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return 0.0
         if v <= 0.0:
             return 0.0
@@ -863,7 +884,7 @@ class RealDailyBacktestEngine:
             return None
         try:
             df = pd.read_csv(p)
-        except Exception:
+        except (OSError, pd.errors.ParserError, UnicodeDecodeError):
             return None
         if df is None or df.empty:
             return None

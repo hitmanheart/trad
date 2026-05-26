@@ -1394,8 +1394,61 @@
      - `gamma`
      - `turnover_penalty_coef`
      - `holding_count_penalty_coef`
-     - `buy_step_ratio`
-   - 第一轮最适合跟 reward 一起轻调的，主要是：
+    - `buy_step_ratio`
+    - 第一轮最适合跟 reward 一起轻调的，主要是：
+
+#### 4.3.8 `RL` 模型门 / business advisory 统一治理（当前临时插入项）
+
+- 当前定位：
+  - 这是沿 `fix-celue-1` 主线临时插入的必要治理卡；
+  - 不改 `fix-celue-1` 的总入口地位；
+  - 也不新开第二套 `RL` 正式治理主线。
+- 为什么现在必须插入：
+  - 当前 `stable / opportunistic` 的 reward 已进入正式默认训练入口，并已完成一次统一 `400K + 120K` scratch challenger；
+  - 这轮结果已明确暴露：`RL` 新模型“是否更强”和“当前业务落地最近窗口是否顺风”是两件事；
+  - 若继续把两者混成一个 `promotion_decision`，会长期阻塞更强 `RL` 模型接班。
+- 当前已确认结论：
+  1. 正式 `current` 的替换，后续应只由**纯 `RL` 模型门**决定；
+  2. `business advisory` 继续保留，但降级为：
+     - 只读参考
+     - 风险提示
+     - 不阻断 `current` 替换
+  3. `trader` 风格、`reward / 训练参数`、`model gate` 必须统一收口；
+  4. 当前 `120` 交易日窗口是“最近市场阶段窗口”，不是 trader 真实持仓周期，不适合继续作为全部 trader 共用的正式接班主门。
+- 当前不该做的事：
+  - 不直接在 `RL_TRAINING_GOVERNANCE.md` 里边分析边改正式口径；
+  - 不新开第二套正式 `promotion` 脚本；
+  - 不先用主观印象拍 `4` 个 trader 的新门禁。
+- 推荐推进方式：
+  1. 先做 `2024 / 2025 / 2026` 多窗口只读拆解；
+  2. 先分清：
+     - 纯 `RL` 模型能力是否进步；
+     - 业务 advisory 当前主要在提示什么；
+  3. 再形成 `4 trader` 的统一 `model_gate_contract` 草案；
+  4. 最后才回写正式治理文档与代码。
+- 当前已完成落地（`V1`）：
+  1. `docs/research/rl_model_gate_contract_plan_2026_05.md` 已完成研究设计收口；
+  2. `docs/architecture/RL_TRAINING_GOVERNANCE.md` 与 `docs/architecture/PROJECT_CONTRACTS.md` 已同步正式契约：
+     - `promotion_decision.promoted = model_gate_passed`
+     - `business_advisory` 只做只读解释，不阻断接班
+  3. `zservices/training/rl_training_runtime_promotion.py` 已正式落地 `V1` 拆分：
+     - `4 trader` 独立 `model_gate_profile`
+     - `model_gate_*`
+     - `business_advisory_*`
+     - 保留 `release_gate_* / legacy_compare_*` 兼容字段
+  4. `recent_profitability_after_fee` 已按“急性塌方 hard floor”收口为：
+     - 只挡 recent 明显转负且相对 incumbent 急剧恶化的情况；
+     - 不再把统一 recent 窗口重新抬回主裁决中心
+  5. Docker 最小验证已通过：
+     - `tests/zservices/training/test_rl_training_runtime.py`
+- 当前剩余未做（`V2`）：
+  1. `10d / 20d / 60d` trader 主窗口指标管线对账；
+  2. `offline_eval -> challenger_summary -> promotion_decision / manifest / evidence` 的窗口字段贯通；
+  3. 基于主窗口的 trader 真正阈值再校准。
+- 当前唯一设计入口：
+  - `docs/research/rl_model_gate_contract_plan_2026_05.md`
+- 当前状态：
+  - `进行中`
      - `ent_coef`
    - 原因：
      - 它最直接影响“探索过多 vs 过早收敛”；
@@ -1519,11 +1572,12 @@
 |---|---|---|---|
 | `LGBM / selector` 正式主线收益归因与修复 | 进行中 | 当前有正式 quality reference，可继续沿正式 registry 主线推进 | README / `promotion_evidence_last` |
 | `Team Gate / trader 权重` 长窗 compare 后再决定是否放权 | 未实施 | 影响盈利，但不应与 downstream 主线同轮混改 | README / Team Gate tests |
-| `RL reward / algo_overrides` 正式主脑修复 | 进行中 | 当前不再继续做 `opportunistic v2a.2/v2a.3` 式同向微调；主动作已切到“默认生产最小预演卡”。`opportunistic v2a.1` 已完成最小研究 pack 注册（代码 pack id=`opportunistic_reward_regression_v2a1`）与 Docker 单测入口，当前缺口不再是参数层，而是默认 schedule -> 正式 challenger -> compare / promotion_evidence / incumbent 候选链条的工程验证 | README / RL tests / `fix-celue-1` `18.4A~18.4C` / 本文 `4.3.1E.13` |
-| `opportunistic` 多周期 reward regression（第一轮） | 完成（研究结论已出） | 已完成第一张隔离 regression：单日严格对照曾显著正向，但跨 `2024/2025/2026` 多 seed 固定输入后不支持直接正式 promote；第二张 `v2a / v2a.1` 已把方向修正到“平均更赚钱、且更接近机会型 trader 目标风格”。当前统一收口为：研究层已证明方向有效，下一步不再继续磨参数，而是按本文 `4.3.1E.13` 开“默认生产最小预演卡”，验证它能否从 research pack 干净转成默认生产入口 | `runtime_data/tmp/opportunistic_reward_regression_v2a1_matrix_20260524.json` / `runtime_data/tmp/opportunistic_reward_regression_v2a1_expand3_matrix_20260524.json` / 本文 `4.3.1B~4.3.1E.13` |
+| `RL reward / algo_overrides` 正式主脑修复 | 进行中 | 当前不再继续做 `opportunistic v2a.2/v2a.3` 式同向微调；`opportunistic v2a.1` 与 `stable_reward_regression_v2` 已从 research pack 升格为对应 trader 的正式默认训练入口。当前缺口不再是默认 schedule 接线，而是把剩余 `explorer / trend` 的 reward 设计收口后，统一安排高预算训练产出下一批正式模型 | README / RL tests / `config/training_schedule.json` / `fix-celue-1` `18.4A~18.4C` |
+| `opportunistic` 多周期 reward regression（第一轮） | 完成（已并入正式默认训练入口） | 已完成第一张隔离 regression：单日严格对照曾显著正向，但跨 `2024/2025/2026` 多 seed 固定输入后不支持直接正式 promote；第二张 `v2a / v2a.1` 已把方向修正到“平均更赚钱、且更接近机会型 trader 目标风格”。当前已正式收口为：`opportunistic_reward_regression_v2a1` 已并入 `config/training_schedule.json` 的正式默认训练入口，后续只等统一高预算训练产出新模型 | `runtime_data/tmp/opportunistic_reward_regression_v2a1_matrix_20260524.json` / `runtime_data/tmp/opportunistic_reward_regression_v2a1_expand3_matrix_20260524.json` / `config/training_schedule.json` |
 | `explorer` 多周期 reward regression（第二轮） | 未实施 | 当前先让 `fix-celue-1` 已 formal 的 `v5+50` 上游口径单独稳定；待第一轮结论更清楚后，再验证修复后续航表达。该项已同步登记到 `fix-celue-1 0.6.1 / 0.6.1A`，后续状态变化必须双向回写 | 本地 oracle 研究 / `fix-celue-1` `18.4A` / `fix-celue-1 0.6.1A` |
-| `stable` 多周期 reward regression（第三轮） | 未实施 | 已有本地数据依据，且 `stable selector v4` 已进一步支持“利润保留型稳健续航票”读法；当前不与 selector promote 同轮混改，待 `stable v4` 正式口径稳定后，作为下一条独立能力线进入 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` / `fix-celue-1 0.6` |
+| `stable` 多周期 reward regression（第三轮） | 进行中 | 已完成第一张最小 research-only 实施卡：`stable_reward_regression_v2` 已注册代码 pack、补齐单测与隔离 schedule，并完成 smoke/formal 最小训练。当前已拿到明确中间结论：长周期 `730d` 的 fee 后收益、回撤、胜率、风险调整收益均优于 incumbent；同时已补齐 `stable` 最小 trader-aware release gate。按当前决策，`stable_reward_regression_v2` 已并入 `config/training_schedule.json` 的正式默认训练入口；后续主要工作转为等待其与其余 trader 一起统一高预算训练产出新模型，而不是继续停留在“默认生产候选”状态 | `runtime_data/tmp/stable_reward_regression_v2_draft_20260525.md` / `runtime_data/training_runs/rl_stable_20260525_090940_40/manifest.json` / `zservices/training/rl_training_runtime_promotion.py` / `config/training_schedule.json` |
 | `trend` 多周期 reward regression（第四轮） | 未实施 | 已有本地数据依据，但当前更高优先级主矛盾已收口到 selector / raw ranker mismatch；`soft gate` 仍保留为已验证的前段研究口径，但不再继续拍新阈值，reward lane 继续后置 | 本地 oracle 研究 / `fix-celue-1` `18.4A` `18.4C` / `runtime_data/tmp/trend_selector_propagation_probe_20260520.json` |
+| `RL` 模型门 / business advisory 统一治理 | 完成（`V1 / V2-card-1 / V2-card-2`） | 当前已完成三段收口：1）`V1` 已正式拆开 `model_gate / business_advisory`，并把 `promoted = model_gate_passed` 落入正式代码；2）`V2-card-1` 已补齐多窗口 eval 事实层，`challenger_compare_summary` 稳定带出 `trader_window_eval_summaries`（`5d/10d/20d/60d`）；3）`V2-card-2` 已让 `model_gate` 真正按 trader 主窗口读取这些字段，并完成最小阈值校准：总分线收口到 `56.0`，`score_delta_min` 按 trader 分层，secondary window 不再作为通用硬门，`recent_profitability_after_fee` 急性塌方 hard floor 保留 | 后续只保留运行观测与跨年样本复核；若未来继续改 gate，必须另开新卡 |
 | `RL observation / raw env facts` 输入质量修复 | 进行中 | 当前正式 schema 已明确，应先做质量与收益归因 | README / observation tests |
 | `Score->Return calibration` 样本增厚与 readiness 复核 | 进行中 | 当前仍 `insufficient_calibration_data`，先累证据 | `score_return_calibration_last.json` |
 | `PositionSizing posterior` 保持 diagnostics-only，不静默接管正式仓位 | 进行中 | 当前 governed 仍只认 `official_like` | `position_sizing_posterior_last.json` |

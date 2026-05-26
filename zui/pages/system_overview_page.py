@@ -93,7 +93,7 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
             if readout_cache_set_json is not None:
                 readout_cache_set_json(CONTEXT_HUB_INDEX_READOUT_KEY, payload)
             return payload
-    except Exception:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         pass
 
     try:
@@ -174,7 +174,7 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
             if readout_cache_set_json is not None:
                 readout_cache_set_json(TRAD_DATA_ASSET_INDEX_READOUT_KEY, payload)
             return payload
-    except Exception:
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         pass
 
     try:
@@ -1619,7 +1619,7 @@ class SystemOverviewPage(ZBasePage):
                 self.service_orchestrator = ServiceOrchestrator(
                     service_factory=get_service_factory(),
                 )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"初始化 ServiceOrchestrator 失败: {e}")
             self.service_orchestrator = None
 
@@ -1663,7 +1663,7 @@ class SystemOverviewPage(ZBasePage):
         if self.service_orchestrator is not None:
             try:
                 all_status = self.service_orchestrator.get_orchestration_status()
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(f"获取编排状态失败: {e}")
                 all_status = None
 

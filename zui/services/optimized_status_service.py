@@ -490,7 +490,7 @@ class OptimizedStatusService:
                 try:
                     callback(status_info)
                     self._stats["notifications_sent"] += 1
-                except Exception as e:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     self.logger.error(f"通知订阅者失败: {e}")
 
         # 通知特定类型的订阅者
@@ -499,7 +499,7 @@ class OptimizedStatusService:
                 try:
                     callback(status_info)
                     self._stats["notifications_sent"] += 1
-                except Exception as e:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     self.logger.error(f"通知类型订阅者失败: {e}")
 
     async def _async_notify_subscribers(self, status_info: StatusInfo) -> None:
@@ -516,7 +516,7 @@ class OptimizedStatusService:
                     if operation == "notify":
                         self._notify_subscribers(data)
                     self._update_queue.task_done()
-                except Exception as e:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     self.logger.error(f"后台工作线程错误: {e}")
 
         try:

@@ -164,10 +164,7 @@ class TestUnifiedServiceRegistry:
             for i in range(10):
                 service_id = f"concurrent_{thread_index}_{i}"
                 reg = self._make_registration(service_id, ServiceType.BACKGROUND_SERVICE)
-                try:
-                    results.append(self.registry.register_service(reg))
-                except Exception:
-                    results.append(False)
+                results.append(self.registry.register_service(reg))
 
         threads = [threading.Thread(target=register_services, args=(i,)) for i in range(5)]
         for t in threads:

@@ -70,3 +70,44 @@ def test_reward_candidate_allows_regression_inner_child_run() -> None:
         dry_run=False,
         inner_child_run=True,
     )
+
+
+def test_formalized_reward_candidate_pack_allows_formal_run() -> None:
+    module = _load_runner_module()
+    sched = {
+        "stable": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "stable_reward_regression_v2",
+        },
+        "opportunistic": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "opportunistic_reward_regression_v2a1",
+        },
+    }
+    module._validate_selected_schedule_entries_for_mode(
+        sched=sched,
+        traders=["stable", "opportunistic"],
+        mode="formal",
+        dry_run=False,
+    )
+
+
+def test_non_formalized_reward_candidate_pack_still_requires_regression() -> None:
+    module = _load_runner_module()
+    sched = {
+        "explorer": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "explorer_reward_regression_v1_1",
+        }
+    }
+    try:
+        module._validate_selected_schedule_entries_for_mode(
+            sched=sched,
+            traders=["explorer"],
+            mode="formal",
+            dry_run=False,
+        )
+    except ValueError as exc:
+        assert "reward_candidate_requires_regression_mode" in str(exc)
+    else:
+        raise AssertionError("non-formalized reward_candidate pack should remain blocked")

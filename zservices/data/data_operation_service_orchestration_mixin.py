@@ -24,6 +24,15 @@ from zinfra.interfaces.i_data_operation_service import (
     TaskStatus,
 )
 
+DATA_OPERATION_ORCHESTRATION_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 # 延迟导入ServiceOrchestrator避免循环依赖
 # from zservices.governance.service_orchestrator import ServiceOrchestrator
 # DataSourceManager已废弃，使用统一数据管理器
@@ -194,7 +203,7 @@ class DataOperationServiceOrchestrationMixin:
             logger.info(f"统一数据下载完成: {result['message']}, trace_id: {trace_id}")
             return result
 
-        except Exception as e:
+        except DATA_OPERATION_ORCHESTRATION_EXCEPTIONS as e:
             logger.error(f"统一数据下载失败: {e}, trace_id: {trace_id}")
 
             # 记录异常的审计日志

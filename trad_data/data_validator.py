@@ -91,7 +91,7 @@ class DataValidator:
                     logger.warning(
                         f"[DataValidator] Missing values found and handled for '{self.data_type}'.",
                     )
-            except Exception as e:
+            except (TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(
                     f"[DataValidator] Error during missing value handling "
                     f"for '{self.data_type}': {e}",
@@ -107,7 +107,7 @@ class DataValidator:
                     logger.warning(
                         f"[DataValidator] Outliers found and handled for '{self.data_type}'.",
                     )
-            except Exception as e:
+            except (TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(
                     f"[DataValidator] Error during outlier detection for '{self.data_type}': {e}",
                     exc_info=True,

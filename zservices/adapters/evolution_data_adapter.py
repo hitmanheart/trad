@@ -132,7 +132,7 @@ class EvolutionDataAdapter:
                 last_update=summary.get("last_update", datetime.now()),
                 metadata=dict(summary.get("metadata") or {}) if isinstance(summary.get("metadata"), dict) else {},
             )
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"Failed to get summary stats: {e}")
             return EvolutionSummaryStats(
                 total_generations=0,

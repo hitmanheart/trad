@@ -164,7 +164,7 @@ class GapAnalysisInitConfigMixin:
 
             self.logger.info("✅ GapAnalysisService初始化完成")
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"❌ GapAnalysisService初始化失败: {e}")
             import traceback
             self.logger.error(f"初始化异常堆栈:\n{traceback.format_exc()}")

@@ -116,7 +116,7 @@ class VisualizationServiceFactory(SingletonFactory):
             cfg_manager = None
             try:
                 cfg_manager = get_config_manager()
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, AttributeError):
                 cfg_manager = None
 
             cfg: dict[str, Any] | None = None

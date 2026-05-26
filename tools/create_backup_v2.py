@@ -47,7 +47,7 @@ class ProjectBackupV2:
                 capture_output=True,
                 check=True,
             )
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             return {}
 
         status: dict[str, str] = {}
@@ -77,7 +77,7 @@ class ProjectBackupV2:
                 capture_output=True,
                 check=True,
             )
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, subprocess.SubprocessError) as exc:
             raise RuntimeError("code 模式需要在 Git 仓库中运行且可执行 git ls-files") from exc
 
         status = self._get_porcelain_status()
@@ -131,7 +131,7 @@ class ProjectBackupV2:
             return {}
         try:
             obj = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
             return {}
         return obj if isinstance(obj, dict) else {}
 
@@ -146,21 +146,21 @@ class ProjectBackupV2:
             if path.is_absolute():
                 try:
                     path = path.resolve()
-                except Exception:
+                except (OSError, RuntimeError):
                     path = path.absolute()
                 try:
                     path.relative_to(self.project_root)
-                except Exception:
+                except ValueError:
                     return None
                 return path
             path = self.project_root / path
         try:
             path = path.resolve()
-        except Exception:
+        except (OSError, RuntimeError):
             path = path.absolute()
         try:
             path.relative_to(self.project_root)
-        except Exception:
+        except ValueError:
             return None
         return path
 
@@ -170,7 +170,7 @@ class ProjectBackupV2:
             return ""
         try:
             rel = resolved.relative_to(self.project_root)
-        except Exception:
+        except ValueError:
             return ""
         return rel.as_posix()
 
@@ -186,11 +186,11 @@ class ProjectBackupV2:
             return
         try:
             candidate = candidate.resolve()
-        except Exception:
+        except (OSError, RuntimeError):
             candidate = candidate.absolute()
         try:
             rel = candidate.relative_to(self.project_root)
-        except Exception:
+        except ValueError:
             return
         if candidate not in seen:
             out_files.append(candidate)
@@ -432,7 +432,7 @@ class ProjectBackupV2:
                 for file_path in files_to_backup:
                     archive.write(file_path, file_path.relative_to(self.project_root))
                 archive.writestr("BACKUP_MANIFEST.json", json.dumps(manifest, indent=2))
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
             print(f"❌ 备份失败: {exc}")
             return ""
 

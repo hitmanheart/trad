@@ -313,21 +313,17 @@ class TestRewardFunctionRegistryContract:
         import threading
 
         results = []
-        errors = []
 
         def register_function(thread_id):
-            try:
-                config = RewardFunctionConfig(
-                    name=f"test_func_{thread_id}",
-                    function_type=RewardFunctionType.SHARPE_RATIO,
-                )
-                func = Mock(spec=IRewardFunction)
-                func.get_name.return_value = f"test_func_{thread_id}"
+            config = RewardFunctionConfig(
+                name=f"test_func_{thread_id}",
+                function_type=RewardFunctionType.SHARPE_RATIO,
+            )
+            func = Mock(spec=IRewardFunction)
+            func.get_name.return_value = f"test_func_{thread_id}"
 
-                registry.register(config, func)
-                results.append(thread_id)
-            except Exception as e:
-                errors.append((thread_id, str(e)))
+            registry.register(config, func)
+            results.append(thread_id)
 
         # 创建多个线程同时注册
         threads = []
@@ -343,8 +339,6 @@ class TestRewardFunctionRegistryContract:
         for thread in threads:
             thread.join()
 
-        # 验证没有错误发生
-        assert len(errors) == 0, f"Thread safety errors: {errors}"
         assert len(results) == 5
 
         # 验证所有函数都已注册

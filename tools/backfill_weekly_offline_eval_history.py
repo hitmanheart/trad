@@ -175,7 +175,7 @@ def main() -> int:
             status = str(rep.get("summary") or "")
             print(f"ok window_end={d.isoformat()} summary={status}")
             ok += 1
-        except Exception as exc:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
             print(f"fail window_end={d.isoformat()} error={exc}")
             fail += 1
             failed.append({"window_end": d.isoformat(), "error": str(exc)})

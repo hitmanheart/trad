@@ -73,25 +73,20 @@ def test_tushare_download_handler():
     print("测试2: TushareDownloadHandler")
     print("=" * 80)
 
-    try:
-        # 初始化
-        handler = TushareDownloadHandler()
+    # 初始化
+    handler = TushareDownloadHandler()
 
-        # 测试下载股票日线数据（只下载1天）
-        df = handler.download(
-            data_type=DataType.STOCK, symbol="000001.SZ", start_date="20251015", end_date="20251015"
-        )
+    # 测试下载股票日线数据（只下载1天）
+    df = handler.download(
+        data_type=DataType.STOCK, symbol="000001.SZ", start_date="20251015", end_date="20251015"
+    )
 
-        if df is not None and not df.empty:
-            print(f"✅ 下载成功: {len(df)} 条记录")
-            print(f"   字段: {df.columns.tolist()}")
-            return True
-        else:
-            print("⚠️ 下载返回空数据（可能是非交易日）")
-            return False
-
-    except Exception as e:
-        print(f"❌ 下载失败: {e}")
+    if df is not None and not df.empty:
+        print(f"✅ 下载成功: {len(df)} 条记录")
+        print(f"   字段: {df.columns.tolist()}")
+        return True
+    else:
+        print("⚠️ 下载返回空数据（可能是非交易日）")
         return False
 
 
@@ -137,80 +132,72 @@ def test_end_to_end():
     print("测试4: 端到端下载流程")
     print("=" * 80)
 
-    try:
-        # 1. 初始化组件
-        metadata_manager = MetadataManager(
-            metadata_root=str(get_path_manager().get_data_dir("metadata_test")),
-        )
-        handler = TushareDownloadHandler()
+    # 1. 初始化组件
+    metadata_manager = MetadataManager(
+        metadata_root=str(get_path_manager().get_data_dir("metadata_test")),
+    )
+    handler = TushareDownloadHandler()
 
-        # 2. 下载数据
-        symbol = "000001.SZ"
-        start_date = "20251015"
-        end_date = "20251015"
+    # 2. 下载数据
+    symbol = "000001.SZ"
+    start_date = "20251015"
+    end_date = "20251015"
 
-        print(f"\n步骤1: 下载数据 {symbol} ({start_date} ~ {end_date})")
-        df = handler.download(
-            data_type=DataType.STOCK, symbol=symbol, start_date=start_date, end_date=end_date
-        )
+    print(f"\n步骤1: 下载数据 {symbol} ({start_date} ~ {end_date})")
+    df = handler.download(
+        data_type=DataType.STOCK, symbol=symbol, start_date=start_date, end_date=end_date
+    )
 
-        if df is None or df.empty:
-            print("⚠️ 下载返回空数据，跳过后续步骤")
-            return False
-
-        print(f"✅ 下载成功: {len(df)} 条记录")
-
-        # 3. 更新元数据
-        print("\n步骤2: 更新元数据")
-        # 转换日期为YYYYMMDD格式字符串
-        import pandas as pd
-
-        if "date" in df.columns:
-            min_date = pd.to_datetime(df["date"].min())
-            max_date = pd.to_datetime(df["date"].max())
-            actual_start = min_date.strftime("%Y%m%d")
-            actual_end = max_date.strftime("%Y%m%d")
-        else:
-            actual_start = start_date
-            actual_end = end_date
-
-        metadata_manager.update_metadata(
-            data_type=DataType.STOCK,
-            key=symbol,
-            file_path=f"stock/stock_daily/symbol/{symbol}_stock_daily.csv",
-            start_date=actual_start,
-            end_date=actual_end,
-            record_count=len(df),
-            file_size_kb=0.1,  # 简化
-        )
-        metadata_manager.save(DataType.STOCK)
-        print("✅ 元数据已更新并保存")
-
-        # 4. 验证元数据
-        print("\n步骤3: 验证元数据")
-        meta = metadata_manager.get_metadata(DataType.STOCK, symbol)
-        print("✅ 元数据验证成功:")
-        print(f"   - start_date: {meta.get('start_date')}")
-        print(f"   - end_date: {meta.get('end_date')}")
-        print(f"   - record_count: {meta.get('record_count')}")
-
-        # 5. 缺口检测（应该没有缺口）
-        print("\n步骤4: 缺口检测")
-        gap_detector = GapDetector(metadata_manager)
-        result = gap_detector.detect_gaps(
-            data_type=DataType.STOCK, symbols=[symbol], start_date=start_date, end_date=end_date
-        )
-        print(f"✅ 缺口检测完成: {result.total_gaps} 个缺口")
-
-        print("\n✅ 端到端测试成功！")
-        return True
-
-    except Exception as e:
-        print(f"❌ 端到端测试失败: {e}")
-        import traceback
-
-        traceback.print_exc()
+    if df is None or df.empty:
+        print("⚠️ 下载返回空数据，跳过后续步骤")
         return False
+
+    print(f"✅ 下载成功: {len(df)} 条记录")
+
+    # 3. 更新元数据
+    print("\n步骤2: 更新元数据")
+    # 转换日期为YYYYMMDD格式字符串
+    import pandas as pd
+
+    if "date" in df.columns:
+        min_date = pd.to_datetime(df["date"].min())
+        max_date = pd.to_datetime(df["date"].max())
+        actual_start = min_date.strftime("%Y%m%d")
+        actual_end = max_date.strftime("%Y%m%d")
+    else:
+        actual_start = start_date
+        actual_end = end_date
+
+    metadata_manager.update_metadata(
+        data_type=DataType.STOCK,
+        key=symbol,
+        file_path=f"stock/stock_daily/symbol/{symbol}_stock_daily.csv",
+        start_date=actual_start,
+        end_date=actual_end,
+        record_count=len(df),
+        file_size_kb=0.1,  # 简化
+    )
+    metadata_manager.save(DataType.STOCK)
+    print("✅ 元数据已更新并保存")
+
+    # 4. 验证元数据
+    print("\n步骤3: 验证元数据")
+    meta = metadata_manager.get_metadata(DataType.STOCK, symbol)
+    print("✅ 元数据验证成功:")
+    print(f"   - start_date: {meta.get('start_date')}")
+    print(f"   - end_date: {meta.get('end_date')}")
+    print(f"   - record_count: {meta.get('record_count')}")
+
+    # 5. 缺口检测（应该没有缺口）
+    print("\n步骤4: 缺口检测")
+    gap_detector = GapDetector(metadata_manager)
+    result = gap_detector.detect_gaps(
+        data_type=DataType.STOCK, symbols=[symbol], start_date=start_date, end_date=end_date
+    )
+    print(f"✅ 缺口检测完成: {result.total_gaps} 个缺口")
+
+    print("\n✅ 端到端测试成功！")
+    return True
 
 
 def main():
@@ -258,13 +245,7 @@ def main():
 if __name__ == "__main__":
     try:
         exit_code = main()
-        sys.exit(exit_code)
     except KeyboardInterrupt:
         print("\n用户中断测试")
         sys.exit(1)
-    except Exception as e:
-        print(f"\n测试执行失败: {e}")
-        import traceback
-
-        traceback.print_exc()
-        sys.exit(1)
+    sys.exit(exit_code)

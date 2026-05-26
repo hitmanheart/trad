@@ -9,6 +9,15 @@ from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
+AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class AkShareNewsLoader(BaseNewsLoader):
     """AkShare新闻数据加载器，实现了NewsPolicyBaseLoader接口。"""
@@ -41,7 +50,7 @@ class AkShareNewsLoader(BaseNewsLoader):
                     if news_df is None or news_df.empty:
                         logger.warning("东方财富新闻为空")
                         return []
-                except Exception as e:
+                except AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
                     logger.error(f"获取市场新闻失败: {e}")
                     return []
             else:
@@ -51,7 +60,7 @@ class AkShareNewsLoader(BaseNewsLoader):
                     if news_df is None or news_df.empty:
                         logger.warning(f"股票代码 {symbol} 的东方财富新闻为空")
                         return []
-                except Exception as e:
+                except AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
                     logger.error(f"获取个股新闻失败: {e}")
                     return []
 
@@ -97,7 +106,7 @@ class AkShareNewsLoader(BaseNewsLoader):
 
             return news_list
 
-        except Exception as e:
+        except AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"从AkShare获取新闻数据时出错: {e}", exc_info=True)
             return []
 
@@ -129,6 +138,6 @@ class AkShareNewsLoader(BaseNewsLoader):
                 }
                 news_list.append(news_item)
             return news_list
-        except Exception as e:
+        except AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"为股票{symbol} 获取财经新闻时出错: {e}", exc_info=True)
             return []

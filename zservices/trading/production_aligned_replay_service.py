@@ -69,6 +69,14 @@ DERIVED_REPORT_BEST_EFFORT_EXCEPTIONS = (
     ValueError,
     AttributeError,
 )
+RECOVERABLE_PRODUCTION_ALIGNED_REPLAY_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 SUPPORTED_ALIGNMENT_MODES = {
     "formal-current",
     "historical-baseline",
@@ -811,7 +819,7 @@ def _rebuild_all_plans_with_current_incumbents(
                     files_written += 1
                 else:
                     missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
-        except Exception:
+        except RECOVERABLE_PRODUCTION_ALIGNED_REPLAY_EXCEPTIONS:
             errors += 1
             for trader_type in trader_types:
                 missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
@@ -1309,7 +1317,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                             "resumed": False,
                         }
                     )
-                except Exception as exc:
+                except RECOVERABLE_PRODUCTION_ALIGNED_REPLAY_EXCEPTIONS as exc:
                     replay_items.append(
                         {
                             "window_end": str(window_end),
@@ -1378,7 +1386,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                 }
             _write_report_artifacts(report=out, request=request)
         return out
-    except Exception as exc:
+    except RECOVERABLE_PRODUCTION_ALIGNED_REPLAY_EXCEPTIONS as exc:
         out["status"] = "error"
         out["reason"] = f"exception:{type(exc).__name__}"
         out["error"] = str(exc)

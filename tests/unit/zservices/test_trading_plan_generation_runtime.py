@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from dataclasses import fields, replace
+from dataclasses import fields, is_dataclass, replace
 
 
 def test_runtime_fields_cover_current_facade_runtime_dependencies() -> None:
@@ -75,7 +75,56 @@ def test_default_runtime_factory_reads_current_facade_bindings(monkeypatch) -> N
     assert runtime.get_unified_data_manager is m._get_unified_data_manager
 
 
-def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime(monkeypatch) -> None:
+def test_default_runtime_factory_binds_all_facade_runtime_dependencies() -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    runtime = m.build_default_trading_plan_generation_runtime()
+    expected_facade_bindings = {
+        "config_cls": "TradingPlanGenerationConfig",
+        "coordinator_cls": "TeamDecisionCoordinator",
+        "apply_inverse_vol_governance": "_apply_inverse_vol_governance_to_signals",
+        "apply_position_sizing": "_apply_position_sizing_to_signals",
+        "build_executable_orders": "_build_executable_orders_from_signals",
+        "build_executable_orders_summary": "_build_executable_orders_summary",
+        "build_portfolio_snapshot": "_build_portfolio_snapshot",
+        "build_trade_gate_fact": "_build_trade_gate_fact",
+        "build_trader_evidence_snapshot": "_build_trader_evidence_snapshot",
+        "build_trader_signals_from_stock_selection_snapshot": (
+            "_build_trader_signals_from_stock_selection_snapshot"
+        ),
+        "compute_auto_exclusions_for_snapshot": "_compute_auto_exclusions_for_snapshot",
+        "compute_effective_generation_config_for_day": (
+            "_compute_effective_generation_config_for_day"
+        ),
+        "compute_local_ohlcv_freshness": "_compute_local_ohlcv_freshness",
+        "compute_local_volatility_evidence": "_compute_local_volatility_evidence",
+        "derive_market_env_trader_suggestions_from_evidence": (
+            "_derive_market_env_trader_suggestions_from_evidence"
+        ),
+        "extract_candidate_symbols_from_stock_selection_snapshot": (
+            "_extract_candidate_symbols_from_stock_selection_snapshot"
+        ),
+        "get_unified_data_manager": "_get_unified_data_manager",
+        "merge_cap_factor": "_merge_cap_factor",
+        "risk_thresholds_from_ssot": "_risk_thresholds_from_ssot",
+        "suggest_cap_factor_from_market_env_evidence": (
+            "_suggest_cap_factor_from_market_env_evidence"
+        ),
+        "try_build_trading_plan_generation_config_from_ssot": (
+            "_try_build_trading_plan_generation_config_from_ssot"
+        ),
+        "try_get_market_env_evidence": "_try_get_market_env_evidence",
+        "try_load_local_ohlcv": "_try_load_local_ohlcv",
+        "try_load_paper_active_trading_policy_override": (
+            "_try_load_paper_active_trading_policy_override"
+        ),
+    }
+
+    for runtime_field, facade_attr in expected_facade_bindings.items():
+        assert getattr(runtime, runtime_field) is getattr(m, facade_attr)
+
+
+def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime() -> None:
     from zservices.trading import trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
@@ -132,11 +181,39 @@ def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime(
     def fake_risk_thresholds(*_args, **_kwargs):
         return {}
 
+    def fake_build_trade_gate(*_args, **_kwargs):
+        return {}
+
+    def fake_build_trader_evidence(*_args, **_kwargs):
+        return {}
+
+    def fake_build_orders_summary(*_args, **_kwargs):
+        return {}
+
+    def fake_apply_inverse_vol(*_args, **_kwargs):
+        return {}, {}
+
+    def fake_apply_position_sizing(*_args, **_kwargs):
+        return {}, {}
+
+    def fake_build_orders(*_args, **_kwargs):
+        return [], {}
+
+    def fake_build_trader_signals(*_args, **_kwargs):
+        return {}, {}
+
     runtime = replace(
         m.build_default_trading_plan_generation_runtime(),
         config_cls=FakeConfig,
         coordinator_cls=FakeCoordinator,
+        apply_inverse_vol_governance=fake_apply_inverse_vol,
+        apply_position_sizing=fake_apply_position_sizing,
+        build_executable_orders=fake_build_orders,
+        build_executable_orders_summary=fake_build_orders_summary,
         build_portfolio_snapshot=fake_build_portfolio,
+        build_trade_gate_fact=fake_build_trade_gate,
+        build_trader_evidence_snapshot=fake_build_trader_evidence,
+        build_trader_signals_from_stock_selection_snapshot=fake_build_trader_signals,
         try_build_trading_plan_generation_config_from_ssot=fake_try_build_config,
         try_get_market_env_evidence=fake_try_get_market_env,
         suggest_cap_factor_from_market_env_evidence=fake_suggest_cap,
@@ -152,24 +229,31 @@ def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime(
         try_load_local_ohlcv=fake_load_ohlcv,
         try_load_paper_active_trading_policy_override=fake_load_policy_override,
     )
-    monkeypatch.setattr(m, "build_default_trading_plan_generation_runtime", lambda: runtime)
 
-    resolved = gen._resolve_generation_service_runtime_helpers(m)
+    resolved = gen._resolve_generation_runtime_helpers(runtime)
 
-    assert FakeConfig in resolved
-    assert FakeCoordinator in resolved
-    assert fake_build_portfolio in resolved
-    assert fake_try_build_config in resolved
-    assert fake_try_get_market_env in resolved
-    assert fake_suggest_cap in resolved
-    assert fake_derive_suggestions in resolved
-    assert fake_compute_auto_exclusions in resolved
-    assert fake_compute_effective_config in resolved
-    assert fake_compute_freshness in resolved
-    assert fake_compute_volatility in resolved
-    assert fake_extract_candidates in resolved
-    assert fake_get_data_manager in resolved
-    assert fake_merge_cap in resolved
-    assert fake_risk_thresholds in resolved
-    assert fake_load_ohlcv in resolved
-    assert fake_load_policy_override in resolved
+    assert is_dataclass(resolved)
+    assert resolved.config_cls is FakeConfig
+    assert resolved.coordinator_cls is FakeCoordinator
+    assert resolved.apply_inverse_vol_governance_to_signals is fake_apply_inverse_vol
+    assert resolved.apply_position_sizing_to_signals is fake_apply_position_sizing
+    assert resolved.build_executable_orders_from_signals is fake_build_orders
+    assert resolved.build_portfolio_snapshot is fake_build_portfolio
+    assert resolved.try_build_trading_plan_generation_config_from_ssot is fake_try_build_config
+    assert resolved.try_get_market_env_evidence is fake_try_get_market_env
+    assert resolved.suggest_cap_factor_from_market_env_evidence is fake_suggest_cap
+    assert resolved.derive_market_env_trader_suggestions_from_evidence is fake_derive_suggestions
+    assert resolved.compute_auto_exclusions_for_snapshot is fake_compute_auto_exclusions
+    assert resolved.compute_effective_generation_config_for_day is fake_compute_effective_config
+    assert resolved.compute_local_ohlcv_freshness is fake_compute_freshness
+    assert resolved.compute_local_volatility_evidence is fake_compute_volatility
+    assert resolved.extract_candidate_symbols_from_stock_selection_snapshot is fake_extract_candidates
+    assert resolved.get_unified_data_manager is fake_get_data_manager
+    assert resolved.merge_cap_factor is fake_merge_cap
+    assert resolved.risk_thresholds_from_ssot is fake_risk_thresholds
+    assert resolved.build_executable_orders_summary is fake_build_orders_summary
+    assert resolved.build_trade_gate_fact is fake_build_trade_gate
+    assert resolved.build_trader_evidence_snapshot is fake_build_trader_evidence
+    assert resolved.build_trader_signals_from_stock_selection_snapshot is fake_build_trader_signals
+    assert resolved.try_load_local_ohlcv is fake_load_ohlcv
+    assert resolved.try_load_paper_active_trading_policy_override is fake_load_policy_override

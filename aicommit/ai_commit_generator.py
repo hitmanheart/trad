@@ -12,6 +12,16 @@ from typing import Any
 
 from zservices.utils.ai_assistant import GPTAssistant
 
+AI_COMMIT_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    subprocess.SubprocessError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 @dataclass
 class FileChange:
@@ -72,7 +82,7 @@ class AICommitGenerator:
                 self.ai_assistant = GPTAssistant(str(config_file))
             else:
                 self.logger.warning(f"AI配置文件不存在: {config_file}")
-        except Exception as e:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"初始化AI助手失败: {e}")
 
     def _load_prompt_config(self):
@@ -85,7 +95,7 @@ class AICommitGenerator:
             else:
                 self.logger.warning(f"提示配置文件不存在: {config_file}")
                 self.prompt_config = {}
-        except Exception as e:
+        except (OSError, json.JSONDecodeError) as e:
             self.logger.error(f"加载提示配置失败: {e}")
             self.prompt_config = {}
 
@@ -123,7 +133,7 @@ class AICommitGenerator:
 
             return changes
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             self.logger.error(f"分析暂存区变更失败: {e}")
             return []
 
@@ -148,7 +158,7 @@ class AICommitGenerator:
 
             return 0, 0, False
 
-        except Exception:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError, ValueError):
             return 0, 0, False
 
     def _determine_commit_type(self, changes: list[FileChange]) -> str:
@@ -227,7 +237,7 @@ class AICommitGenerator:
             if response and response.strip() in valid_types:
                 return response.strip()
 
-        except Exception as e:
+        except AI_COMMIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning(f"AI类型检测失败: {e}")
 
         return None
@@ -299,7 +309,7 @@ class AICommitGenerator:
                 if len(scope) <= 20 and scope.replace("_", "").replace("-", "").isalnum():
                     return scope
 
-        except Exception as e:
+        except AI_COMMIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning(f"AI scope检测失败: {e}")
 
         return None
@@ -354,7 +364,7 @@ class AICommitGenerator:
                 return description
             return self._generate_description_fallback(changes)
 
-        except Exception as e:
+        except AI_COMMIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning(f"AI生成描述失败，使用备用方案: {e}")
             return self._generate_description_fallback(changes)
 
@@ -429,7 +439,7 @@ class AICommitGenerator:
 
             return message
 
-        except Exception as e:
+        except AI_COMMIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"生成提交信息失败: {e}")
             return None
 

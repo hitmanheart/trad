@@ -10,6 +10,15 @@ from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
+TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _resolve_tushare_token() -> str:
     return get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
@@ -44,7 +53,7 @@ class TushareNewsLoader(BaseNewsLoader):
                 ts.set_token(self.token)
             self.pro = ts.pro_api()
             logger.info("Tushare Pro API客户端初始化成功")
-        except Exception as e:
+        except TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Tushare Pro API客户端初始化失败 {e}")
             self.pro = None
 
@@ -113,7 +122,7 @@ class TushareNewsLoader(BaseNewsLoader):
 
             return news_list
 
-        except Exception as e:
+        except TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"从Tushare Pro获取新闻数据失败? {e}", exc_info=True)
             return []
 
@@ -165,6 +174,6 @@ class TushareNewsLoader(BaseNewsLoader):
                 end_date="2024-01-01 23:59:59",
             )
             return test_df is not None
-        except Exception as e:
+        except TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Tushare Pro客户端测试失败: {e}")
             return False

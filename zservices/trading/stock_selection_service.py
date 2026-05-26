@@ -9,6 +9,15 @@ import pandas as pd
 from share.contracts.stock_selection_contracts import StockSelectionRequest, StockSelectionResult
 from share.utils.tradability_checks import check_tradability_from_snapshot
 
+RECOVERABLE_STOCK_SELECTION_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def build_stock_selection_request(
     *,
@@ -46,7 +55,7 @@ def run_stock_selection(
     if hasattr(selector, "set_as_of_date"):
         try:
             selector.set_as_of_date(str(request.as_of_date))
-        except Exception:
+        except RECOVERABLE_STOCK_SELECTION_EXCEPTIONS:
             pass
 
     market_snapshot = coerce_market_snapshot_df(market_data)
@@ -73,7 +82,7 @@ def run_stock_selection(
     if hasattr(selector, "get_last_selection_payload"):
         try:
             last_payload = selector.get_last_selection_payload()
-        except Exception:
+        except RECOVERABLE_STOCK_SELECTION_EXCEPTIONS:
             last_payload = None
     if last_payload is None and isinstance(hist, list) and hist and isinstance(hist[-1], dict):
         last_payload = hist[-1]

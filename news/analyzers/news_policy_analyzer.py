@@ -16,6 +16,16 @@ from .news_policy_baseloader import BaseNewsLoader
 
 logger = get_logger(__name__)
 
+NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    yaml.YAMLError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 # 初始化情感分析器
 vader_analyzer = SentimentIntensityAnalyzer()
 
@@ -64,7 +74,7 @@ class NewsPolicyAnalyzer:
         except FileNotFoundError:
             logger.error(f"Config file not found at {full_path}")
             return {}
-        except Exception as e:
+        except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Error loading config file: {e}")
             return {}
 
@@ -86,7 +96,7 @@ class NewsPolicyAnalyzer:
             # feature_names = vectorizer.get_feature_names_out().tolist()
             logger.info("TF-IDF vectorizer for news initialized successfully.")
             return vectorizer, []  # 返回一个空的 feature_names
-        except Exception as e:
+        except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to initialize news TF-IDF vectorizer: {e}")
             return TfidfVectorizer(), []
 
@@ -101,7 +111,7 @@ class NewsPolicyAnalyzer:
             # feature_names = policy_vectorizer.get_feature_names_out().tolist()
             logger.info("TF-IDF vectorizer for policy initialized successfully.")
             return policy_vectorizer, []  # 返回一个空的 feature_names
-        except Exception as e:
+        except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to initialize policy TF-IDF vectorizer: {e}")
             return TfidfVectorizer(), []
 
@@ -130,7 +140,7 @@ class NewsPolicyAnalyzer:
                             if word in keywords:
                                 keyword_strengths["events"].setdefault(topic, 0.0)
                                 keyword_strengths["events"][topic] += float(tfidf_scores[i])
-        except Exception as e:
+        except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to calculate keyword strength: {e}")
         return keyword_strengths
 
@@ -143,7 +153,7 @@ class NewsPolicyAnalyzer:
             if news_df is not None and not news_df.empty:
                 logger.info(f"Loaded {len(news_df)} cached news items.")
                 return news_df
-        except Exception as e:
+        except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to load cached news: {e}")
         return pd.DataFrame()
 
@@ -155,7 +165,7 @@ class NewsPolicyAnalyzer:
                 cache_key = "news_impact:all_news"
                 self.data_cache.set(cache_key, self.news_cache)
                 logger.info(f"Saved {len(self.news_cache)} news items to cache.")
-        except Exception as e:
+        except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to save news to cache: {e}")
 
     def _load_cached_policies(self) -> pd.DataFrame:
@@ -167,7 +177,7 @@ class NewsPolicyAnalyzer:
             if policy_df is not None and not policy_df.empty:
                 logger.info(f"Loaded {len(policy_df)} cached policy items.")
                 return policy_df
-        except Exception as e:
+        except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to load cached policies: {e}")
         return pd.DataFrame()
 
@@ -179,7 +189,7 @@ class NewsPolicyAnalyzer:
                 cache_key = "policy_impact:all_policies"
                 self.data_cache.set(cache_key, self.policy_cache)
                 logger.info(f"Saved {len(self.policy_cache)} policy items to cache.")
-        except Exception as e:
+        except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to save policies to cache: {e}")
 
     def analyze_sentiment(self, text: str) -> float:
@@ -339,7 +349,7 @@ class NewsPolicyAnalyzer:
                 f"via {self.news_loader.__class__.__name__}.",
             )
             return formatted_list
-        except Exception as e:
+        except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to fetch news via {self.news_loader.__class__.__name__}: {e}")
             return []
 

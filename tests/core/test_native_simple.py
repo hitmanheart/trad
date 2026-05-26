@@ -52,7 +52,7 @@ def main():
                 print(f"File: {test_file} - Encoding: {encoding_result.get('encoding', 'unknown')}")
             else:
                 print(f"File: {test_file} - Not found")
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         print(f"Encoding detection test failed: {e}")
 
     # 3. Test syntax validation
@@ -63,7 +63,7 @@ def main():
             print("Syntax validation: PASS")
         else:
             print(f"Syntax validation: FAIL - {syntax_result.get('message', 'Unknown error')}")
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         print(f"Syntax validation test failed: {e}")
 
     # 4. Test commit message generation
@@ -71,7 +71,7 @@ def main():
     try:
         commit_msg = executor.generate_commit_message("Fix encoding issues in test files")
         print(f"Generated commit message: {commit_msg}")
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         print(f"Commit message generation test failed: {e}")
 
     print("\nTest completed successfully")
@@ -96,7 +96,7 @@ def test_encoding_safety():
             decoded = encoded.decode('utf-8')
             assert decoded == test_str
             print(f"Encoding test PASS: '{test_str}'")
-        except Exception as e:
+        except (UnicodeError, AssertionError) as e:
             print(f"Encoding test FAIL: '{test_str}' - {e}")
 
 
@@ -113,22 +113,18 @@ def test_file_operations():
                 print(f"File read test PASS: Read {len(content)} characters")
         else:
             print("File read test FAIL: Current file not found")
-    except Exception as e:
+    except (OSError, UnicodeDecodeError) as e:
         print(f"File read test FAIL: {e}")
 
 
 if __name__ == "__main__":
-    try:
-        result = main()
-        test_encoding_safety()
-        test_file_operations()
+    result = main()
+    test_encoding_safety()
+    test_file_operations()
 
-        if result:
-            print("\nAll tests completed successfully")
-            sys.exit(0)
-        else:
-            print("\nSome tests failed")
-            sys.exit(1)
-    except Exception as e:
-        print(f"Test execution failed: {e}")
+    if result:
+        print("\nAll tests completed successfully")
+        sys.exit(0)
+    else:
+        print("\nSome tests failed")
         sys.exit(1)

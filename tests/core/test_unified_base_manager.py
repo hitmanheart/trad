@@ -10,6 +10,13 @@ import time
 import unittest
 from unittest.mock import Mock
 
+TEST_UNIFIED_BASE_MANAGER_HEALTHCHECK_EXCEPTIONS = (
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 class TestUnifiedBaseManager(unittest.TestCase):
     """Test unified base manager"""
@@ -392,7 +399,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                         try:
                             result = check_func()
                             status["services"][name] = "healthy" if result else "unhealthy"
-                        except Exception:
+                        except TEST_UNIFIED_BASE_MANAGER_HEALTHCHECK_EXCEPTIONS:
                             status["services"][name] = "error"
 
                     # Update overall status
@@ -436,7 +443,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
                         try:
                             result = check_func()
                             status["services"][name] = "healthy" if result else "unhealthy"
-                        except Exception:
+                        except TEST_UNIFIED_BASE_MANAGER_HEALTHCHECK_EXCEPTIONS:
                             status["services"][name] = "error"
                     return status
 

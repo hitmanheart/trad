@@ -14,6 +14,21 @@ from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEval
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+MARKET_PROBABILITY_NORMALIZATION_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    OverflowError,
+)
+READONLY_STRATEGY_EVALUATION_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    FloatingPointError,
+    OverflowError,
+)
 
 
 def _normalize_market_probability_distribution(value: Any) -> dict[str, float]:
@@ -24,7 +39,7 @@ def _normalize_market_probability_distribution(value: Any) -> dict[str, float]:
         raw_key = getattr(key, "value", key)
         try:
             val = float(item)
-        except Exception:
+        except MARKET_PROBABILITY_NORMALIZATION_EXCEPTIONS:
             continue
         out[str(raw_key)] = float(max(0.0, min(1.0, val)))
     return out
@@ -332,7 +347,7 @@ class StrategySelector:
                 "timestamp": pd.Timestamp.now(),
             }
 
-        except Exception as e:
+        except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
             logger.error(f"评估策略时发生错误: {e}")
             return {"status": "error", "error": str(e)}
 
@@ -379,7 +394,7 @@ class StrategySelector:
                         )
                         if isinstance(ai_metrics, dict):
                             performance_metrics.update(ai_metrics)
-                    except Exception as e:
+                    except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
                         performance_metrics["ai_metrics_error"] = str(e)
                 else:
                     performance_metrics["ai_metrics_status"] = "no_framework_method"
@@ -392,7 +407,7 @@ class StrategySelector:
                 "config_used": adjusted_config,
             }
 
-        except Exception as e:
+        except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
             logger.error(f"评估策略 {strategy_name} 时发生错误: {e}")
             return {"strategy_name": strategy_name, "error": str(e), "performance_metrics": {}}
 
@@ -453,7 +468,7 @@ class StrategySelector:
                 "losing_trades": len(losing_trades),
             }
 
-        except Exception as e:
+        except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
             logger.error(f"计算性能指标时发生错误: {e}")
             return {}
 
@@ -504,7 +519,7 @@ class StrategySelector:
 
             return rankings
 
-        except Exception as e:
+        except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
             logger.error(f"计算策略排名时发生错误: {e}")
             return []
 
@@ -535,7 +550,7 @@ class StrategySelector:
                     -100:
                 ]
 
-        except Exception as e:
+        except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
             logger.error(f"更新性能历史时发生错误: {e}")
 
     def select_best_strategy(
@@ -567,7 +582,7 @@ class StrategySelector:
                 "all_rankings": rankings,
             }
 
-        except Exception as e:
+        except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
             logger.error(f"选择最佳策略时发生错误: {e}")
             return {"status": "error", "error": str(e)}
 

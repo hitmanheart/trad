@@ -37,7 +37,7 @@ def _env_int(name: str, default: int) -> int:
         if raw is None or str(raw).strip() == "":
             return int(default)
         return int(str(raw).strip())
-    except Exception:
+    except (TypeError, ValueError):
         return int(default)
 
 
@@ -85,7 +85,7 @@ class LocalLoader(BaseDataLoader):
             st = csv_file.stat()
             mtime = float(st.st_mtime)
             size = int(st.st_size)
-        except Exception:
+        except (OSError, TypeError, ValueError):
             return None
 
         key = str(csv_file)
@@ -98,12 +98,12 @@ class LocalLoader(BaseDataLoader):
                 # stale entry; drop it
                 try:
                     del self._stock_daily_lru[key]
-                except Exception:
+                except KeyError:
                     pass
                 return None
             try:
                 self._stock_daily_lru.move_to_end(key)
-            except Exception:
+            except KeyError:
                 pass
             return ent_df
 
@@ -114,7 +114,7 @@ class LocalLoader(BaseDataLoader):
             st = csv_file.stat()
             mtime = float(st.st_mtime)
             size = int(st.st_size)
-        except Exception:
+        except (OSError, TypeError, ValueError):
             return
 
         key = str(csv_file)
@@ -122,12 +122,12 @@ class LocalLoader(BaseDataLoader):
             self._stock_daily_lru[key] = (mtime, size, df_full)
             try:
                 self._stock_daily_lru.move_to_end(key)
-            except Exception:
+            except KeyError:
                 pass
             while len(self._stock_daily_lru) > int(self._stock_daily_lru_max):
                 try:
                     self._stock_daily_lru.popitem(last=False)
-                except Exception:
+                except KeyError:
                     break
 
     def _record_fallback(self, counter_name: str) -> int:
@@ -164,7 +164,7 @@ class LocalLoader(BaseDataLoader):
             if pd.isna(ts):
                 return None
             return ts.strftime("%Y%m%d")
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             return None
 
     def _refresh_index_symbol_daily_from_snapshots(
@@ -196,10 +196,10 @@ class LocalLoader(BaseDataLoader):
         for p in snaps:
             try:
                 df = pd.read_csv(p, usecols=usecols)
-            except Exception:
+            except (OSError, UnicodeError, ValueError, pd.errors.EmptyDataError, pd.errors.ParserError):
                 try:
                     df = pd.read_csv(p)
-                except Exception:
+                except (OSError, UnicodeError, ValueError, pd.errors.EmptyDataError, pd.errors.ParserError):
                     continue
             if df.empty or "symbol" not in df.columns or "trade_date" not in df.columns:
                 continue
@@ -273,7 +273,7 @@ class LocalLoader(BaseDataLoader):
                 last_day,
             )
             return True
-        except Exception as exc:
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
             self._record_fallback("index_refresh_write_error")
             logger.warning("Failed to refresh index_daily for %s: %s", sym, exc)
             return False
@@ -310,11 +310,11 @@ class LocalLoader(BaseDataLoader):
             for p in snaps:
                 try:
                     df = pd.read_csv(p, usecols=usecols)
-                except Exception:
+                except (OSError, UnicodeError, ValueError, pd.errors.EmptyDataError, pd.errors.ParserError):
                     # Some historical files might have a slightly different schema; fall back to full read.
                     try:
                         df = pd.read_csv(p)
-                    except Exception:
+                    except (OSError, UnicodeError, ValueError, pd.errors.EmptyDataError, pd.errors.ParserError):
                         continue
 
                 if df.empty:
@@ -393,7 +393,7 @@ class LocalLoader(BaseDataLoader):
                     str(out["date"].max())[:10] if not out.empty else None,
                 )
                 return True
-            except Exception as exc:
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 self._record_fallback("index_rebuild_write_error")
                 logger.warning("Failed to write rebuilt index_daily for %s: %s", sym, exc)
                 return False
@@ -521,7 +521,7 @@ class LocalLoader(BaseDataLoader):
             # (tests can otherwise become order-dependent when dtype inference changes).
             try:
                 df = pd.read_csv(csv_file, dtype={"trade_date": "string", "symbol": "string"})
-            except Exception:
+            except (OSError, UnicodeError, ValueError, pd.errors.EmptyDataError, pd.errors.ParserError):
                 df = pd.read_csv(csv_file)
 
             if "trade_date" in df.columns:
@@ -539,7 +539,16 @@ class LocalLoader(BaseDataLoader):
             logger.debug("Loaded %s records for %s from %s", len(df), symbol, csv_file.name)
             return df
 
-        except Exception as exc:
+        except (
+            OSError,
+            UnicodeError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+            pd.errors.EmptyDataError,
+            pd.errors.ParserError,
+        ) as exc:
             logger.error("Failed to load stock %s data from local files: %s", symbol, exc)
             return None
 
@@ -598,7 +607,7 @@ class LocalLoader(BaseDataLoader):
                 if self._rebuild_index_symbol_daily_from_snapshots(symbol=sym):
                     try:
                         df = pd.read_csv(csv_file)
-                    except Exception:
+                    except (OSError, UnicodeError, ValueError, pd.errors.EmptyDataError, pd.errors.ParserError):
                         return pd.DataFrame()
                 else:
                     return pd.DataFrame()
@@ -630,7 +639,15 @@ class LocalLoader(BaseDataLoader):
                                     df["date"] = pd.to_datetime(df["date"], errors="coerce")
                                     df = df.dropna(subset=["date"])
                                     df = df.sort_values("date").reset_index(drop=True)
-                            except Exception:
+                            except (
+                                OSError,
+                                UnicodeError,
+                                TypeError,
+                                ValueError,
+                                KeyError,
+                                pd.errors.EmptyDataError,
+                                pd.errors.ParserError,
+                            ):
                                 pass
                 # If snapshot SSOT has newer days than per-symbol, refresh incrementally.
                 if sym not in self._index_rebuild_attempted:
@@ -645,7 +662,15 @@ class LocalLoader(BaseDataLoader):
                                     df["date"] = pd.to_datetime(df["date"], errors="coerce")
                                     df = df.dropna(subset=["date"])
                                     df = df.sort_values("date").reset_index(drop=True)
-                            except Exception:
+                            except (
+                                OSError,
+                                UnicodeError,
+                                TypeError,
+                                ValueError,
+                                KeyError,
+                                pd.errors.EmptyDataError,
+                                pd.errors.ParserError,
+                            ):
                                 pass
 
                 if start_date:
@@ -658,7 +683,16 @@ class LocalLoader(BaseDataLoader):
             logger.debug("Loaded %s records for index %s from %s", len(df), sym, csv_file.name)
             return df
 
-        except Exception as exc:
+        except (
+            OSError,
+            UnicodeError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+            pd.errors.EmptyDataError,
+            pd.errors.ParserError,
+        ) as exc:
             logger.error("Failed to load index %s data from local files: %s", symbol, exc)
             return None
 
@@ -683,13 +717,13 @@ class LocalLoader(BaseDataLoader):
                         file.unlink()
                         deleted_count += 1
                         logger.info("Deleted old stock basic file: %s", file.name)
-                except Exception as exc:
+                except OSError as exc:
                     logger.warning("Failed to delete old file %s: %s", file.name, exc)
 
             if deleted_count:
                 logger.info("Cleaned up %s old stock basic files (older than 10 days)", deleted_count)
 
-        except Exception as exc:
+        except (OSError, TypeError, ValueError, AttributeError) as exc:
             logger.warning("Failed to cleanup old stock basic files: %s", exc)
 
     def load_stock_basic(self) -> pd.DataFrame:
@@ -799,7 +833,7 @@ class LocalLoader(BaseDataLoader):
                         }
                     )
 
-                except Exception as exc:
+                except (TypeError, ValueError, AttributeError) as exc:
                     logger.warning("Failed to parse filename %s: %s", csv_file.name, exc)
 
             if not stock_info:
@@ -808,7 +842,16 @@ class LocalLoader(BaseDataLoader):
 
             return pd.DataFrame(stock_info)
 
-        except Exception as exc:
+        except (
+            OSError,
+            UnicodeError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+            pd.errors.EmptyDataError,
+            pd.errors.ParserError,
+        ) as exc:
             logger.error("Failed to load stock basic info from local files: %s", exc)
             return pd.DataFrame()
 
@@ -906,7 +949,7 @@ class LocalLoader(BaseDataLoader):
                         self.stock_daily_dir,
                         [p.name for p in ([legacy_exact] if legacy_exact.exists() else []) + legacy_wild][:10],
                     )
-            except Exception:
+            except (OSError, TypeError, ValueError, AttributeError):
                 pass
 
             cached = self._stock_daily_lru_get(csv_file)
@@ -944,7 +987,16 @@ class LocalLoader(BaseDataLoader):
         except RuntimeError:
             # Contract: SSOT-only enforcement must be hard-error so legacy files cannot silently pass through.
             raise
-        except Exception as exc:
+        except (
+            OSError,
+            UnicodeError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+            pd.errors.EmptyDataError,
+            pd.errors.ParserError,
+        ) as exc:
             logger.error("Failed to load daily data for %s: %s", symbol, exc)
             return pd.DataFrame()
 
@@ -966,7 +1018,7 @@ class LocalLoader(BaseDataLoader):
 
             return sorted(set(symbols))
 
-        except Exception as exc:
+        except (OSError, TypeError, ValueError, AttributeError) as exc:
             logger.error("Failed to get available symbols: %s", exc)
             return []
 
@@ -1000,6 +1052,6 @@ class LocalLoader(BaseDataLoader):
                 "last_updated": datetime.now().isoformat(),
             }
 
-        except Exception as exc:
+        except (TypeError, ValueError, AttributeError) as exc:
             logger.error("Failed to get data info: %s", exc)
             return {}

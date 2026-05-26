@@ -46,32 +46,26 @@ class MarketDataProviderImpl(IMarketDataProvider):
         Returns:
             市场数据响应
         """
-        try:
-            self.logger.info(
-                f"获取市场数据: {request.symbols}, {request.start_date}-{request.end_date}"
-            )
+        self.logger.info(f"获取市场数据: {request.symbols}, {request.start_date}-{request.end_date}")
 
-            # 调用底层服务获取数据
-            data = self._market_data_provider.get_all_data(
-                symbols=request.symbols, start_date=request.start_date, end_date=request.end_date
-            )
+        # 调用底层服务获取数据
+        data = self._market_data_provider.get_all_data(
+            symbols=request.symbols, start_date=request.start_date, end_date=request.end_date
+        )
 
-            # 构造响应对象
-            return MarketDataResponse(
-                request_id=f"req_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
-                data=data,
-                symbols=request.symbols,
-                start_date=request.start_date,
-                end_date=request.end_date,
-                frequency=request.frequency,
-                market_type=request.market_type,
-                total_records=len(data) if data is not None else 0,
-                created_at=datetime.now(),
-                metadata=request.metadata or {},
-            )
-        except Exception as e:
-            self.logger.error(f"获取市场数据失败: {e}")
-            raise
+        # 构造响应对象
+        return MarketDataResponse(
+            request_id=f"req_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+            data=data,
+            symbols=request.symbols,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            frequency=request.frequency,
+            market_type=request.market_type,
+            total_records=len(data) if data is not None else 0,
+            created_at=datetime.now(),
+            metadata=request.metadata or {},
+        )
 
     def get_stock_data(
         self,
@@ -93,13 +87,9 @@ class MarketDataProviderImpl(IMarketDataProvider):
         Returns:
             股票数据DataFrame
         """
-        try:
-            self.logger.info(f"获取股票数据: {symbols}, {start_date}-{end_date}")
-            # 代理到get_all_data方法
-            return self._market_data_provider.get_all_data(symbols, start_date, end_date)
-        except Exception as e:
-            self.logger.error(f"获取股票数据失败: {e}")
-            raise
+        self.logger.info(f"获取股票数据: {symbols}, {start_date}-{end_date}")
+        # 代理到get_all_data方法
+        return self._market_data_provider.get_all_data(symbols, start_date, end_date)
 
     def get_index_data(
         self,
@@ -119,13 +109,9 @@ class MarketDataProviderImpl(IMarketDataProvider):
         Returns:
             指数数据DataFrame
         """
-        try:
-            self.logger.info(f"获取指数数据: {symbols}, {start_date}-{end_date}")
-            # 代理到get_all_data方法
-            return self._market_data_provider.get_all_data(symbols, start_date, end_date)
-        except Exception as e:
-            self.logger.error(f"获取指数数据失败: {e}")
-            raise
+        self.logger.info(f"获取指数数据: {symbols}, {start_date}-{end_date}")
+        # 代理到get_all_data方法
+        return self._market_data_provider.get_all_data(symbols, start_date, end_date)
 
     def get_all_data(
         self,
@@ -147,14 +133,10 @@ class MarketDataProviderImpl(IMarketDataProvider):
         Returns:
             市场数据DataFrame
         """
-        try:
-            self.logger.info(
-                f"获取所有数据: {symbols}, {start_date}-{end_date}, 类型: {market_type.value}"
-            )
-            return self._market_data_provider.get_all_data(symbols, start_date, end_date)
-        except Exception as e:
-            self.logger.error(f"获取所有数据失败: {e}")
-            raise
+        self.logger.info(
+            f"获取所有数据: {symbols}, {start_date}-{end_date}, 类型: {market_type.value}"
+        )
+        return self._market_data_provider.get_all_data(symbols, start_date, end_date)
 
     def get_market_calendar(self, start_date: str, end_date: str) -> list[str]:
         """获取交易日历

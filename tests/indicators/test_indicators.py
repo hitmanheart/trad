@@ -119,14 +119,8 @@ def test_risk_metrics():
 
 
 if __name__ == "__main__":
-    try:
-        test_technical_indicators()
-        test_feature_engineering()
-        test_data_preprocessing()
-        test_risk_metrics()
-        print("\n🎉 All tests passed! Indicators module migration successful")
-    except Exception as e:
-        print(f"\n❌ Test failed: {e}")
-        import traceback
-
-        traceback.print_exc()
+    test_technical_indicators()
+    test_feature_engineering()
+    test_data_preprocessing()
+    test_risk_metrics()
+    print("\n🎉 All tests passed! Indicators module migration successful")

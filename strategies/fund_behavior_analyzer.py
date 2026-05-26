@@ -16,6 +16,32 @@ from zinfra.persistence.unified_data_manager import get_unified_data_manager
 
 # 配置日志
 logger = logging.getLogger(__name__)
+READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    FloatingPointError,
+    OverflowError,
+)
+FUND_BEHAVIOR_MONGODB_BEST_EFFORT_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+FUND_BEHAVIOR_OPTIONAL_CONFIG_EXCEPTIONS = (
+    ImportError,
+    ModuleNotFoundError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
 
 
 class FundBehaviorAnalyzer:
@@ -153,7 +179,7 @@ class FundBehaviorAnalyzer:
                     "trend": "增长" if margin_change > 0 else "下降",
                 }
             return {}
-        except Exception as e:
+        except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
             logger.warning(f"融资融券数据分析失败: {e}")
             return {"error": "数据分析失败"}
 
@@ -167,7 +193,7 @@ class FundBehaviorAnalyzer:
                     "average_discount": avg_discount,
                 }
             return {"total_trades": len(block_trade_data)}
-        except Exception as e:
+        except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
             logger.warning(f"大宗交易数据分析失败: {e}")
             return {"error": "数据分析失败"}
 
@@ -178,7 +204,7 @@ class FundBehaviorAnalyzer:
                 net_inflow = hsgt_data["net_amount"].sum()
                 return {"net_inflow": net_inflow}
             return {}
-        except Exception as e:
+        except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
             logger.warning(f"沪深港通数据分析失败: {e}")
             return {"error": "数据分析失败"}
 
@@ -204,7 +230,7 @@ class FundBehaviorAnalyzer:
                     end_date=trigger_date,
                 )
                 logger.debug(f"使用配置化时间窗口: {start_date} - {trigger_date}")
-            except Exception as e:
+            except FUND_BEHAVIOR_OPTIONAL_CONFIG_EXCEPTIONS as e:
                 # 向后兼容：配置加载失败时使用默认值
                 logger.warning(f"时间窗口配置加载失败，使用默认值: {e}")
                 trigger_dt = datetime.strptime(trigger_date, "%Y-%m-%d")
@@ -300,7 +326,7 @@ class FundBehaviorAnalyzer:
 
             return analysis_result
 
-        except Exception as e:
+        except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
             logger.error(f"获取资金数据并分析失败: {e}")
             return {
                 "symbol": symbol,
@@ -454,7 +480,7 @@ class FundBehaviorAnalyzer:
 
             return best_pattern
 
-        except Exception as e:
+        except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
             logger.error(f"检测资金流行为模式失败: {e}", exc_info=True)
             return {
                 "pattern": "unknown",
@@ -727,7 +753,7 @@ class FundBehaviorAnalyzer:
             if not evidence:
                 evidence["lhb_status"] = "数据格式不支持"
 
-        except Exception as e:
+        except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
             logger.warning(f"分析龙虎榜数据失败: {e}")
             evidence["lhb_error"] = str(e)
 
@@ -899,7 +925,7 @@ class FundBehaviorAnalyzer:
 
             return standardized_output
 
-        except Exception as e:
+        except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
             logger.error(f"分析并存储失败: {e}", exc_info=True)
             # 返回错误格式的标准输出
             return {
@@ -986,7 +1012,7 @@ class FundBehaviorAnalyzer:
                 collection.create_index([("behavior_pattern.pattern", ASCENDING)])
                 collection.create_index([("created_at", DESCENDING)])
                 logger.debug("MongoDB索引已创建或已存在")
-            except Exception as e:
+            except FUND_BEHAVIOR_MONGODB_BEST_EFFORT_EXCEPTIONS as e:
                 logger.warning(f"创建MongoDB索引失败（可能已存在）: {e}")
 
             # 插入数据（如果已存在相同symbol+date，则更新）
@@ -1016,7 +1042,7 @@ class FundBehaviorAnalyzer:
         except PyMongoError as e:
             logger.error(f"MongoDB存储失败: {e}")
             return False
-        except Exception as e:
+        except FUND_BEHAVIOR_MONGODB_BEST_EFFORT_EXCEPTIONS as e:
             logger.error(f"存储到MongoDB时发生未知错误: {e}", exc_info=True)
             return False
 
@@ -1052,6 +1078,6 @@ class FundBehaviorAnalyzer:
                 logger.info(f"[{symbol}] MongoDB中未找到分析结果")
                 return None
 
-        except Exception as e:
+        except FUND_BEHAVIOR_MONGODB_BEST_EFFORT_EXCEPTIONS as e:
             logger.error(f"从MongoDB获取分析结果失败: {e}")
             return None

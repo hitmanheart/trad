@@ -94,7 +94,7 @@ class StandardDataFormat:
                 cols_to_keep = [c for c in field_spec if c in standardized_df.columns]
                 if cols_to_keep:
                     standardized_df = standardized_df.loc[:, cols_to_keep]
-        except Exception as e:
+        except (TypeError, ValueError, KeyError) as e:
             logging.warning(f"Standardize data failed: {e}")
 
         for date_col in ("date", "report_date"):
@@ -105,7 +105,7 @@ class StandardDataFormat:
                             standardized_df[date_col],
                             errors="coerce",
                         )
-                except Exception as e:
+                except (TypeError, ValueError, AttributeError) as e:
                     logging.warning(f"Failed to convert {date_col} to datetime: {e}")
 
         return standardized_df
@@ -138,7 +138,7 @@ class StandardDataFormat:
             if kind == "financial" and {"symbol", "report_date"}.issubset(df.columns):
                 if df.duplicated(subset=["symbol", "report_date"]).any():
                     return False
-        except Exception:
+        except (TypeError, ValueError, KeyError, AttributeError):
             return False
 
         date_col = (
@@ -196,7 +196,7 @@ class DataQualityStandards:
         if "date" in df.columns and not pd.api.types.is_datetime64_any_dtype(df["date"]):
             try:
                 _ = pd.to_datetime(df["date"], errors="coerce")
-            except Exception:
+            except (TypeError, ValueError, AttributeError):
                 return False
 
         return True

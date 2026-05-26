@@ -22,7 +22,7 @@ from share.exceptions.core_exceptions import ConfigurationError
 try:
     # Optional dependency: absence should not break import-time usage (e.g. pre-commit hooks).
     from dotenv import load_dotenv
-except Exception:  # pragma: no cover - import-time optional dependency
+except ImportError:  # pragma: no cover - import-time optional dependency
     def load_dotenv(*_args: object, **_kwargs: object) -> bool:
         return False
 
@@ -349,7 +349,9 @@ class UnifiedConfigManagerV2:
                     strategies_data = yaml.safe_load(f)
                 if strategies_data:
                     config_data.setdefault("strategies", {})["definitions"] = strategies_data
-            except Exception as e:
+            except ImportError as e:
+                logger.warning("读取策略配置文件失败: %s", e)
+            except (OSError, yaml.YAMLError) as e:
                 logger.warning("读取策略配置文件失败: %s", e)
 
         # 合并HPO配置
@@ -369,7 +371,9 @@ class UnifiedConfigManagerV2:
                     viz_data = yaml.safe_load(f)
                 if viz_data:
                     config_data["visualization"] = viz_data
-            except Exception as e:
+            except ImportError as e:
+                logger.warning("读取可视化配置文件失败: %s", e)
+            except (OSError, yaml.YAMLError) as e:
                 logger.warning("读取可视化配置文件失败: %s", e)
 
         # 合并进化增强配置
@@ -382,7 +386,9 @@ class UnifiedConfigManagerV2:
                     evolution_data = yaml.safe_load(f)
                 if evolution_data:
                     config_data["evolution_enhancement"] = evolution_data["evolution_enhancement"]
-            except Exception as e:
+            except ImportError as e:
+                logger.warning("读取进化增强配置文件失败: %s", e)
+            except (OSError, KeyError, yaml.YAMLError) as e:
                 logger.warning("读取进化增强配置文件失败: %s", e)
 
         # 合并策略目录下的配置

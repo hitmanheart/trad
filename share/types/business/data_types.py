@@ -621,7 +621,7 @@ def normalize_data_type(value: object, *, default: DataType | None = None) -> Da
         # 支持用枚举名（例如 "STOCK_FUNDAMENTAL"）
         try:
             return DataType[s.strip().upper()]
-        except Exception as e:
+        except KeyError as e:
             raise ValueError(f"Unknown data type: {value!r}") from e
 
     # 兼容旧 DataTypeEnum：通过 class-name 与 .name/.value 识别（不引入 zcore/zinfra 依赖）

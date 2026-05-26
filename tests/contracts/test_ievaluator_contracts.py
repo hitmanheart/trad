@@ -59,20 +59,15 @@ class TestConcurrentEvaluation:
         mock_evaluator.evaluate.return_value = {"success": True, "metrics": {"score": 0.8}}
         mock_evaluator.get_evaluator_type.return_value = "mock_evaluator"
 
-        # 用于收集结果和错误
+        # 用于收集结果
         results = []
-        errors = []
         lock = threading.Lock()
 
         def evaluate_worker():
             """评估工作线程"""
-            try:
-                result = mock_evaluator.evaluate({"test": "data"})
-                with lock:
-                    results.append(result)
-            except Exception as e:
-                with lock:
-                    errors.append(str(e))
+            result = mock_evaluator.evaluate({"test": "data"})
+            with lock:
+                results.append(result)
 
         # 创建并启动多个线程
         threads = []
@@ -86,7 +81,6 @@ class TestConcurrentEvaluation:
             thread.join()
 
         # 验证结果
-        assert len(errors) == 0, f"并发评估出现错误: {errors}"
         assert len(results) == 3, "并发评估结果数量不正确"
 
         # 验证所有结果都是有效的字典
@@ -147,10 +141,7 @@ class TestUnifiedTrainingEvaluator:
         assert hasattr(evaluator, "validate_config")
 
         # 验证配置验证不会抛出异常
-        try:
-            evaluator.validate_config({})
-        except Exception as e:
-            pytest.fail(f"配置验证应该不会抛出异常: {e}")
+        evaluator.validate_config({})
 
     def test_unified_evaluator_reward_config_integration(self, sample_reward_config):
         """测试统一评估器奖励配置集成"""
@@ -176,22 +167,17 @@ class TestUnifiedTrainingEvaluator:
         """测试统一评估器线程安全性"""
         evaluator = UnifiedTrainingEvaluator(reward_config=sample_reward_config)
 
-        # 用于收集结果和错误
+        # 用于收集结果
         results = []
-        errors = []
         lock = threading.Lock()
 
         def evaluate_worker():
             """评估工作线程"""
-            try:
-                # 验证方法存在
-                assert hasattr(evaluator, "evaluate")
-                assert hasattr(evaluator, "get_supported_modes")
-                with lock:
-                    results.append("called")
-            except Exception as e:
-                with lock:
-                    errors.append(str(e))
+            # 验证方法存在
+            assert hasattr(evaluator, "evaluate")
+            assert hasattr(evaluator, "get_supported_modes")
+            with lock:
+                results.append("called")
 
         # 创建并启动多个线程
         threads = []
@@ -206,7 +192,7 @@ class TestUnifiedTrainingEvaluator:
 
         # 验证没有并发错误（我们不验证具体结果，因为可能未实现）
         # 只要没有异常就算通过
-        assert len(errors) == 0, f"并发评估出现错误: {errors}"
+        assert len(results) == 3, f"并发评估结果数量不正确: {results}"
 
 
 if __name__ == "__main__":

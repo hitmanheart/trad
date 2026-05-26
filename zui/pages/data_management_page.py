@@ -18,6 +18,15 @@ from zui.base import BasePage
 from zui.mixins import DownloadMixin
 
 _module_logger = logging.getLogger(__name__)
+DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class _ImmediateFuture:
@@ -101,7 +110,7 @@ class DataManagementPage(BasePage, DownloadMixin):
     def download_unified_data(self) -> None:
         try:
             self.data_adapter = get_data_adapter()
-        except Exception as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
             st.error(f"初始化失败: {e!s}")
             return
@@ -111,14 +120,14 @@ class DataManagementPage(BasePage, DownloadMixin):
             return
         try:
             submit_task("download_unified_data", self.data_adapter.download_unified_data)
-        except Exception as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _module_logger.error(f"统一数据下载失败: {e!s}", exc_info=True)
             st.error(f"下载失败: {e!s}")
 
     def download_stock_data(self) -> None:
         try:
             self.data_adapter = get_data_adapter()
-        except Exception as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
             st.error(f"初始化失败: {e!s}")
             return
@@ -128,14 +137,14 @@ class DataManagementPage(BasePage, DownloadMixin):
             return
         try:
             submit_task("download_stock_data", self.data_adapter.download_stock_data)
-        except Exception as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _module_logger.error(f"股票数据下载失败: {e!s}", exc_info=True)
             st.error(f"下载失败: {e!s}")
 
     def get_stock_codes(self) -> None:
         try:
             self.data_adapter = get_data_adapter()
-        except Exception as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
             st.error(f"初始化失败: {e!s}")
             return
@@ -144,7 +153,7 @@ class DataManagementPage(BasePage, DownloadMixin):
     def get_stock_data(self) -> None:
         try:
             self.data_adapter = get_data_adapter()
-        except Exception as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
             st.error(f"初始化失败: {e!s}")
             return
@@ -172,7 +181,7 @@ class DataManagementPage(BasePage, DownloadMixin):
                 self.data_adapter.download_stock_data()
             else:
                 raise AttributeError("data_adapter does not support download_stock_data")
-        except Exception as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _module_logger.error(f"下载股票数据失败: {e!s}", exc_info=True)
             st.error(f"下载失败: {e!s}")
 
@@ -181,7 +190,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             if self.data_adapter is not None and hasattr(self.data_adapter, "get_stock_codes"):
                 return self.data_adapter.get_stock_codes()
             raise AttributeError("data_adapter does not support get_stock_codes")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             _module_logger.error(f"获取股票代码失败: {e!s}", exc_info=True)
             st.error(f"获取股票代码失败: {e!s}")
             return []
@@ -191,7 +200,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             if self.data_adapter is not None and hasattr(self.data_adapter, "get_stock_data"):
                 return self.data_adapter.get_stock_data()
             raise AttributeError("data_adapter does not support get_stock_data")
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             _module_logger.error(f"获取股票数据失败: {e!s}", exc_info=True)
             st.error(f"获取股票数据失败: {e!s}")
             return {}
@@ -363,7 +372,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
             _loading_placeholder.empty()
 
-        except Exception as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _loading_placeholder.empty()
             import logging
 

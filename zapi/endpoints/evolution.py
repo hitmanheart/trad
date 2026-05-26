@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
+from pymongo.errors import PyMongoError
 
 from zapi.adapters.mongo_persistence import MongoPersistenceAdapter as _MongoPersistenceAdapter
 from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
@@ -15,6 +16,14 @@ class EvolutionDatabaseAdapter(_MongoPersistenceAdapter):
 
 
 _DB_ADAPTER_SINGLETON: EvolutionDatabaseAdapter | None = None
+
+RECOVERABLE_DB_INIT_EXCEPTIONS = (
+    PyMongoError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
 
 
 def _create_db_adapter() -> EvolutionDatabaseAdapter:
@@ -30,7 +39,7 @@ def get_db_adapter() -> EvolutionDatabaseAdapter:
         if _DB_ADAPTER_SINGLETON is None:
             _DB_ADAPTER_SINGLETON = _create_db_adapter()
         return _DB_ADAPTER_SINGLETON
-    except Exception as exc:  # pragma: no cover - 保护性转换为 HTTP 异常
+    except RECOVERABLE_DB_INIT_EXCEPTIONS as exc:  # pragma: no cover - 保护性转换为 HTTP 异常
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
@@ -40,7 +49,7 @@ def get_db() -> EvolutionDatabaseAdapter:
         return get_db_adapter()
     except HTTPException:
         raise
-    except Exception as exc:
+    except RECOVERABLE_DB_INIT_EXCEPTIONS as exc:
         raise HTTPException(status_code=500, detail="Database connection failed") from exc
 
 

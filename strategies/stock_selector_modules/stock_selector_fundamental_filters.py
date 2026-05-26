@@ -12,6 +12,14 @@ from typing import Any
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+FUNDAMENTAL_FILTER_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 def _fundamental_filter(
     self,
@@ -75,6 +83,6 @@ def _fundamental_filter(
             )
             return None
 
-    except Exception as e:
+    except FUNDAMENTAL_FILTER_EXCEPTIONS as e:
         logger.error(f"[{symbol}] 财务筛选异常: {e} [trace_id={trace_id}]")
         return None

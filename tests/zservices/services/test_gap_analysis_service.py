@@ -331,27 +331,19 @@ class TestGapAnalysisService:
     def test_validate_input_parameters(self):
         """Test input parameter validation"""
         # Test valid parameters
-        try:
-            self.service._validate_input_parameters(
-                symbols=["AAPL", "GOOGL"], data_type=GapDataType.STOCK, use_full_market=False
-            )
-        except Exception:
-            # If method doesn't exist or throws exception, skip test
-            pass
+        self.service._validate_input_parameters(
+            symbols=["AAPL", "GOOGL"], data_type=GapDataType.STOCK, use_full_market=False
+        )
 
     def test_resolve_target_symbols_stock(self):
         """Test target symbol resolution for stock type"""
         with patch.object(self.service, "universe_resolver") as mock_resolver:
             mock_resolver.get_symbols_by_type.return_value = ["000001.SZ", "000002.SZ"]
 
-            try:
-                result = self.service._resolve_target_symbols(
-                    symbols=None, data_type=GapDataType.STOCK, use_full_market=True
-                )
-                assert isinstance(result, list)
-            except Exception:
-                # If method doesn't exist or throws exception, skip test
-                pass
+            result = self.service._resolve_target_symbols(
+                symbols=None, data_type=GapDataType.STOCK, use_full_market=True
+            )
+            assert isinstance(result, list)
 
     def test_resolve_target_symbols_fund(self):
         """Test target symbol resolution for fund type"""
@@ -360,28 +352,20 @@ class TestGapAnalysisService:
                 stock_details={"000001.SZ": {}, "000002.SZ": {}}
             )
 
-            try:
-                result = self.service._resolve_target_symbols(
-                    symbols=None, data_type=GapDataType.FUND_DATA, use_full_market=True
-                )
-                assert isinstance(result, list)
-            except Exception:
-                # If method doesn't exist or throws exception, skip test
-                pass
+            result = self.service._resolve_target_symbols(
+                symbols=None, data_type=GapDataType.FUND_DATA, use_full_market=True
+            )
+            assert isinstance(result, list)
 
     def test_resolve_target_symbols_index(self):
         """Test target symbol resolution for index type"""
         with patch.object(self.service, "universe_resolver") as mock_resolver:
             mock_resolver.get_symbols_by_type.return_value = ["000001.SH", "399001.SZ"]
 
-            try:
-                result = self.service._resolve_target_symbols(
-                    symbols=None, data_type=GapDataType.INDEX_DAILY, use_full_market=True
-                )
-                assert isinstance(result, list)
-            except Exception:
-                # If method doesn't exist or throws exception, skip test
-                pass
+            result = self.service._resolve_target_symbols(
+                symbols=None, data_type=GapDataType.INDEX_DAILY, use_full_market=True
+            )
+            assert isinstance(result, list)
 
     def test_analyze_gaps_for_symbols(self):
         """Test gap analysis for symbols"""
@@ -390,26 +374,18 @@ class TestGapAnalysisService:
                 total_stocks=100, active_stocks=95, stock_details={"000001.SZ": {"gaps": []}}
             )
 
-            try:
-                result = self.service._analyze_gaps_for_symbols(
-                    symbols=["000001.SZ"],
-                    data_type=GapDataType.STOCK,
-                    trace_id="test_trace",
-                    use_full_market=True,
-                )
-                assert isinstance(result, list)
-            except Exception:
-                # If method doesn't exist or throws exception, skip test
-                pass
+            result = self.service._analyze_gaps_for_symbols(
+                symbols=["000001.SZ"],
+                data_type=GapDataType.STOCK,
+                trace_id="test_trace",
+                use_full_market=True,
+            )
+            assert isinstance(result, list)
 
     def test_convert_to_baseline_data_type(self):
         """Test data type conversion"""
-        try:
-            result = self.service._convert_to_baseline_data_type(GapDataType.STOCK, "test_trace")
-            assert isinstance(result, str)
-        except Exception:
-            # If method doesn't exist or throws exception, skip test
-            pass
+        result = self.service._convert_to_baseline_data_type(GapDataType.STOCK, "test_trace")
+        assert isinstance(result, str)
 
     def test_apply_gate_strategy(self):
         """Test gate strategy application"""
@@ -423,15 +399,11 @@ class TestGapAnalysisService:
             )
         ]
 
-        try:
-            decision, message = self.service._apply_gate_strategy(
-                gaps=gaps, estimated_time_minutes=5.0, estimated_volume_mb=100
-            )
-            assert isinstance(decision, GateDecision)
-            assert isinstance(message, str)
-        except Exception:
-            # If method doesn't exist or throws exception, skip test
-            pass
+        decision, message = self.service._apply_gate_strategy(
+            gaps=gaps, estimated_time_minutes=5.0, estimated_volume_mb=100
+        )
+        assert isinstance(decision, GateDecision)
+        assert isinstance(message, str)
 
     def test_estimate_processing_time(self):
         """Test processing time estimation"""
@@ -445,12 +417,8 @@ class TestGapAnalysisService:
             )
         ]
 
-        try:
-            result = self.service._estimate_processing_time(gaps, GapDataType.STOCK)
-            assert isinstance(result, int | float)
-        except Exception:
-            # If method doesn't exist or throws exception, skip test
-            pass
+        result = self.service._estimate_processing_time(gaps, GapDataType.STOCK)
+        assert isinstance(result, int | float)
 
     def test_estimate_data_volume(self):
         """Test data volume estimation"""
@@ -464,20 +432,12 @@ class TestGapAnalysisService:
             )
         ]
 
-        try:
-            result = self.service._estimate_data_volume(gaps, GapDataType.STOCK)
-            assert isinstance(result, int)
-        except Exception:
-            # If method doesn't exist or throws exception, skip test
-            pass
+        result = self.service._estimate_data_volume(gaps, GapDataType.STOCK)
+        assert isinstance(result, int)
 
     def test_ensure_dependency_health(self):
         """Test dependency health check"""
-        try:
-            self.service._ensure_dependency_health("test_trace", force_refresh=False)
-        except Exception:
-            # If method doesn't exist or throws exception, skip test
-            pass
+        self.service._ensure_dependency_health("test_trace", force_refresh=False)
 
     def test_analyze_all_data_types(self):
         """Test batch data type analysis"""
@@ -497,16 +457,12 @@ class TestGapAnalysisService:
                 cache_hit=False,
             )
 
-            try:
-                result = self.service.analyze_all_data_types(
-                    data_types=[GapDataType.STOCK, GapDataType.FUND_DATA],
-                    symbols=["000001.SZ"],
-                    trace_id="test_trace",
-                )
-                assert isinstance(result, dict)
-            except Exception:
-                # If method doesn't exist or throws exception, skip test
-                pass
+            result = self.service.analyze_all_data_types(
+                data_types=[GapDataType.STOCK, GapDataType.FUND_DATA],
+                symbols=["000001.SZ"],
+                trace_id="test_trace",
+            )
+            assert isinstance(result, dict)
 
     def test_analyze_gaps_empty_stock_list(self):
         """Test empty stock list"""
@@ -541,17 +497,13 @@ class TestGapAnalysisService:
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.side_effect = ValidationError("Start date cannot be later than end date")
 
-            try:
-                with pytest.raises(ValidationError):
-                    self.service.analyze_gaps(
-                        symbols=["000001.SZ"],
-                        start_date="2024-01-31",
-                        end_date="2024-01-01",  # End date earlier than start date
-                        trace_id="test_trace",
-                    )
-            except Exception:
-                # If method doesn't exist or throws exception, skip test
-                pass
+            with pytest.raises(ValidationError):
+                self.service.analyze_gaps(
+                    symbols=["000001.SZ"],
+                    start_date="2024-01-31",
+                    end_date="2024-01-01",  # End date earlier than start date
+                    trace_id="test_trace",
+                )
 
 
 class TestGapAnalysisServiceExtended:
@@ -576,16 +528,9 @@ class TestGapAnalysisServiceExtended:
         json.dump(config_data, self.temp_config)
         self.temp_config.close()
 
-        try:
-            # 创建服务实例 - 使用正确的构造方法
-            self.service = GapAnalysisService(config_path=self.temp_config.name)
-            # 服务已经在构造时自动初始化，不需要手动调用_initialize
-        except Exception:
-            # 如果初始化失败，创建一个基本的Mock对象用于测试
-            self.service = Mock(spec=GapAnalysisService)
-            self.service.data_root = Path("/tmp/test_data")
-            self.service.meta_factory = Mock()
-            self.service.universe_resolver = Mock()
+        # 创建服务实例 - 使用正确的构造方法
+        self.service = GapAnalysisService(config_path=self.temp_config.name)
+        # 服务已经在构造时自动初始化，不需要手动调用_initialize
 
         # 准备测试数据
         self.portfolio_data = {
@@ -848,17 +793,13 @@ class TestGapAnalysisServiceExtended:
         with patch.object(self.service, "analyze_gaps") as mock_analyze:
             mock_analyze.side_effect = ValidationError("开始日期不能晚于结束日期")
 
-            try:
-                with pytest.raises(ValidationError):
-                    self.service.analyze_gaps(
-                        symbols=["000001.SZ"],
-                        start_date="2024-01-31",
-                        end_date="2024-01-01",  # 结束日期早于开始日期
-                        trace_id="test_trace",
-                    )
-            except Exception:
-                # 如果方法不存在或抛出异常，跳过测试
-                pass
+            with pytest.raises(ValidationError):
+                self.service.analyze_gaps(
+                    symbols=["000001.SZ"],
+                    start_date="2024-01-31",
+                    end_date="2024-01-01",  # 结束日期早于开始日期
+                    trace_id="test_trace",
+                )
 
 
 def test_ensure_dependency_health_baseline_failure(monkeypatch):

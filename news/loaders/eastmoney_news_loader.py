@@ -15,6 +15,15 @@ from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
+NEWS_LOADER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class EastMoneyNewsLoader(BaseNewsLoader):
     """东方财富新闻加载器
@@ -80,7 +89,7 @@ class EastMoneyNewsLoader(BaseNewsLoader):
                                     pub_time = f"{pub_time} 00:00:00"
                                 elif len(pub_time) == 16:  # YYYY-MM-DD HH:MM
                                     pub_time = f"{pub_time}:00"
-                        except Exception:
+                        except (TypeError, ValueError, AttributeError):
                             pub_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
                     news_item = {
@@ -97,13 +106,13 @@ class EastMoneyNewsLoader(BaseNewsLoader):
 
                     news_list.append(news_item)
 
-                except Exception as e:
+                except NEWS_LOADER_RECOVERABLE_EXCEPTIONS as e:
                     logger.error(f"处理新闻数据时出错: {e}")
                     continue
 
             logger.info(f"成功获取 {symbol} 的 {len(news_list)} 条新闻")
 
-        except Exception as e:
+        except NEWS_LOADER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"获取东方财富新闻失败: {e}")
 
         return self.validate_news_data(news_list)

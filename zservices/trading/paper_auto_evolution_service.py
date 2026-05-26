@@ -589,7 +589,7 @@ def maybe_apply_paper_auto_evolution(
         pv = str(override_cfg.get("policy_version") or "tp_policy_v1")
         override_cfg["policy_version"] = f"{pv}_paper_auto_{window_end or 'unknown'}"
 
-    except Exception as exc:
+    except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
         out["status"] = "error"
         out["decision"] = {"apply": False, "reason": f"build_override_error:{exc}"}
         if write:

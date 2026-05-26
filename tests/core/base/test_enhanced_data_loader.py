@@ -67,7 +67,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
         try:
             loader = ConcreteEnhancedDataLoader(config=self.config)
             loader.clear_cache()
-        except Exception:
+        except (DataLoaderError, RuntimeError, AttributeError):
             # Ignore exceptions during cleanup
             pass
 

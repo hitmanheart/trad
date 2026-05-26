@@ -45,6 +45,14 @@ DOWNLOAD_RESULT_REPORT_EXCEPTIONS = (
     AttributeError,
 )
 DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_RESULT_REPORT_EXCEPTIONS + (ImportError,)
+SYMBOL_BASED_FILE_MERGE_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    ImportError,
+)
+DOWNLOAD_SINGLE_SYMBOL_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS
 INDEX_MINUTE_30M_TIME_GRID_VERSION = "cn_a_share_index_30m_v1"
 
 
@@ -170,7 +178,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 trace_id=trace_id
             )
 
-        except Exception as e:
+        except DOWNLOAD_RESULT_REPORT_EXCEPTIONS + (GapAnalysisError,) as e:
             self.logger.error(f"Gap analysis failed: {e}")
             raise GapAnalysisError(f"缺口分析失败: {e}") from e
 
@@ -216,7 +224,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                             f"({(i + 1) / len(symbols) * 100:.1f}%)"
                         )
 
-                except Exception as e:
+                except DOWNLOAD_SINGLE_SYMBOL_EXCEPTIONS as e:
                     self.logger.error(f"Failed to download {symbol}: {e}")
                     failed.append(symbol)
 
@@ -235,7 +243,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 duration_seconds=duration
             )
 
-        except Exception as e:
+        except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
             duration = (datetime.now() - start_time).total_seconds()
             self.logger.error(f"Download failed: {e}")
 
@@ -639,7 +647,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     "record_count": int(len(df)),
                 },
             )
-        except Exception as e:
+        except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
             return DownloadResult(
                 status=DownloadStatus.FAILED,
                 data_type=data_type.value,
@@ -1564,7 +1572,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             )
             # ===== 临时调试日志 END =====
 
-        except Exception as e:
+        except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
             # ===== 临时调试日志 START =====
             self.logger.error(
                 f"❌ [DOWNLOAD-SINGLE] 下载失败: {data_type.value}/{symbol}: {e}"
@@ -1675,7 +1683,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 existing = pd.read_csv(full_path)
                 merged = self._merge_symbol_based_data(existing_df=existing, new_df=df)
                 merged.to_csv(full_path, index=False, encoding="utf-8")
-            except Exception as e:
+            except SYMBOL_BASED_FILE_MERGE_EXCEPTIONS as e:
                 self.logger.warning(
                     f"symbol 文件合并失败，回退为覆盖写入: {rel_path}, error={e}"
                 )
@@ -1988,7 +1996,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 },
             )
 
-        except Exception as e:
+        except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
             self.logger.error(f"Validation failed: {e}")
             return ValidationReport(
                 data_type=data_type.value,

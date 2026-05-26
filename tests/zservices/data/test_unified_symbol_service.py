@@ -104,7 +104,7 @@ class TestUnifiedSymbolService:
         )
 
         # Mock exception scenario
-        mock_factory.get_instance.side_effect = Exception("Database connection failed")
+        mock_factory.get_instance.side_effect = RuntimeError("Database connection failed")
 
         # Try to get stock symbols, might fail due to data source issues
         try:
@@ -112,7 +112,7 @@ class TestUnifiedSymbolService:
             # If successful, verify return result
             if result:
                 assert isinstance(result, SymbolResult)
-        except Exception as e:
+        except RuntimeError as e:
             # If failed, verify exception message contains expected content
             assert (
                 "Failed to get stock symbols" in str(e)
@@ -181,7 +181,7 @@ class TestUnifiedSymbolService:
             # If successful, verify return result
             if result:
                 assert isinstance(result, SymbolResult)
-        except Exception:
+        except (TypeError, ValueError, AttributeError, RuntimeError):
             # If failed, test method exists
             assert hasattr(self.service, 'get_index_symbols')
 
@@ -275,7 +275,7 @@ class TestUnifiedSymbolService:
                 config_manager=None
             )
             result = self.service.get_stock_symbols(empty_config)
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, RuntimeError) as e:
             # If initialization fails, ensure it's expected exception
             assert "config" in str(e).lower() or "manager" in str(e).lower()
 

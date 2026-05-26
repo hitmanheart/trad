@@ -9,6 +9,15 @@ from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+READONLY_VALUATION_DEVIATION_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    FloatingPointError,
+    OverflowError,
+)
 
 
 @dataclass
@@ -178,7 +187,7 @@ class ValuationDeviationDetector:
             logger.info(f"股票 {symbol} 估值分位数计算完成")
             return result
 
-        except Exception as e:
+        except READONLY_VALUATION_DEVIATION_EXCEPTIONS as e:
             logger.error(f"计算估值分位数失败: {e}")
             return {"error": str(e)}
 
@@ -248,7 +257,7 @@ class ValuationDeviationDetector:
             logger.info(f"股票 {symbol} 估值偏差检测完成，偏差评分: {deviation_score:.2f}")
             return result
 
-        except Exception as e:
+        except READONLY_VALUATION_DEVIATION_EXCEPTIONS as e:
             logger.error(f"估值偏差检测失败: {e}")
             return {"error": str(e)}
 
@@ -353,7 +362,7 @@ class ValuationDeviationDetector:
                 "behavior_score": behavior_score,
             }
 
-        except Exception as e:
+        except READONLY_VALUATION_DEVIATION_EXCEPTIONS as e:
             logger.warning(f"资金行为分析失败: {e}")
             return {"net_inflow_ratio": 0, "inflow_trend": "neutral", "behavior_score": 0}
 
@@ -461,7 +470,7 @@ class ValuationDeviationDetector:
                 # 若缺失则 detect_valuation_deviation 内部应返回 no_data / error。
                 result = self.detect_valuation_deviation(symbol, **kwargs)
                 results[symbol] = result
-            except Exception as e:
+            except READONLY_VALUATION_DEVIATION_EXCEPTIONS as e:
                 logger.error(f"股票 {symbol} 偏差检测失败: {e}")
                 results[symbol] = {"error": str(e)}
 

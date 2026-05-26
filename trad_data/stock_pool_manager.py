@@ -12,6 +12,15 @@ from apscheduler.triggers.interval import IntervalTrigger
 from trad_data.loader.data_loader import DataLoader
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
+STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class StockPoolManager(UnifiedBaseManager):
     """股票池管理器，负责筛选非垃圾股并维护股票池
@@ -157,7 +166,7 @@ class StockPoolManager(UnifiedBaseManager):
         """析构函数，确保调度器正确关闭"""
         try:
             self.stop_auto_retry()
-        except Exception as e:
+        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning(f"析构时发生异常: {e}")  # 记录析构时的异常
 
     def set_data_loader(self, data_loader: "DataLoader"):
@@ -196,7 +205,7 @@ class StockPoolManager(UnifiedBaseManager):
                 self._cache_current_data(stock_basic_local)
                 self._record_success(is_fallback=True)
                 return stock_basic_local
-        except Exception:
+        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
             # 本地读取失败不阻断：继续走既有 data_loader 逻辑
             pass
 
@@ -239,7 +248,7 @@ class StockPoolManager(UnifiedBaseManager):
             self._cache_current_data(stock_basic)
             self._record_success()
             return stock_basic
-        except Exception as e:
+        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             error_msg = f"获取股票基本信息失败: {e}"
             self.logger.error(f"{error_msg}，尝试使用本地文件备用方案")
             self.logger.info(
@@ -281,7 +290,7 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.info("🔍 [StockPoolManager] LocalLoader 失败，调用 _get_fallback_data()")
             return self._get_fallback_data()
 
-        except Exception as e:
+        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             error_msg = f"LocalLoader备用方案失败: {e}"
             self.logger.error(error_msg)
             self.logger.error(f"🔍 [StockPoolManager] LocalLoader 异常: {e}")
@@ -373,10 +382,10 @@ class StockPoolManager(UnifiedBaseManager):
             tmp = meta_path.with_suffix(meta_path.suffix + ".tmp")
             tmp.write_text(payload, encoding="utf-8", newline="\n")
             tmp.replace(meta_path)
-        except Exception as exc:  # noqa: BLE001
+        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as exc:
             try:
                 self.logger.warning("写入股票池元数据失败（将忽略）: %s", exc)
-            except Exception:
+            except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
                 pass
 
     def _get_unified_stock_daily_dir(self) -> Path:
@@ -418,7 +427,7 @@ class StockPoolManager(UnifiedBaseManager):
         for path in candidate_paths:
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
-            except Exception:
+            except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
                 continue
             results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
             windows = results.get("windows") if isinstance(results.get("windows"), list) else []
@@ -566,12 +575,12 @@ class StockPoolManager(UnifiedBaseManager):
         for p in files:
             try:
                 df = pd.read_csv(p, usecols=["symbol", "close", "amount"])
-            except Exception:
+            except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
                 try:
                     df = pd.read_csv(p)
                     keep = [c for c in ["symbol", "close", "amount"] if c in df.columns]
                     df = df.loc[:, keep]
-                except Exception:
+                except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
                     continue
             if df is None or df.empty:
                 continue
@@ -656,7 +665,7 @@ class StockPoolManager(UnifiedBaseManager):
                 sc["float_mv_billion"] = sc["float_mv_wan"] / 10000.0
                 sc = sc.loc[:, ["symbol", "float_mv_wan", "float_mv_billion"]]
                 feats = feats.merge(sc, on="symbol", how="left")
-            except Exception:
+            except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
                 pass
 
         # 合并正式 stock_behavior 日级派生层，供 candidate_generation / selector 前段直接消费。
@@ -685,7 +694,7 @@ class StockPoolManager(UnifiedBaseManager):
                         behavior_diag.get("ready_ratio"),
                         len(behavior),
                     )
-        except Exception as exc:
+        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as exc:
             self.logger.warning("stock_behavior特征合并失败，将继续使用基础股票池字段: %s", exc)
 
         # 合并 structure_intent fullscope 中已经 formal 化的两个结构字段。
@@ -709,7 +718,7 @@ class StockPoolManager(UnifiedBaseManager):
                     trade_date_iso,
                     structure_diag.get("status"),
                 )
-        except Exception as exc:
+        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as exc:
             self.logger.warning("structure_intent特征合并失败，将继续使用已有股票池字段: %s", exc)
 
         # 缓存全市场特征，供 UI/工作流复用
@@ -849,7 +858,7 @@ class StockPoolManager(UnifiedBaseManager):
                         "feature_columns": [c for c in cols if c in filtered_stocks.columns],
                         "coverage_ratio": coverage,
                     }
-            except Exception as exc:  # noqa: BLE001
+            except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as exc:
                 error = str(exc)
         _add_step(
             step="local_market_features",
@@ -1105,13 +1114,13 @@ class StockPoolManager(UnifiedBaseManager):
                                 pool = pool.drop(
                                     columns=[c for c in ("close_latest_x", "close_latest_y") if c in pool.columns],
                                 )
-                        except Exception:
+                        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS:
                             pass
 
                     self.stock_pool = pool
                     self.logger.info(f"从缓存加载核心股票池，包含{len(pool)}只股票")
                     return self.update_stock_pool()
-            except Exception as e:
+            except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"从缓存加载股票池失败: {e}")
 
         return self.build_stock_pool()
@@ -1152,7 +1161,7 @@ class StockPoolManager(UnifiedBaseManager):
                 df = self.data_loader.get_daily_data(symbol, start_date, end_date)
                 if not df.empty:
                     stock_data[symbol] = df
-            except Exception as e:
+            except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"加载股票{symbol}数据失败: {e}")
 
         self.logger.info(f"成功加载{len(stock_data)}/{len(stocks)}只股票的数据")
@@ -1309,7 +1318,7 @@ class StockPoolManager(UnifiedBaseManager):
             else:
                 self.logger.warning("自动重试失败，未获取到有效数据")
 
-        except Exception as e:
+        except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"自动重试任务执行失败: {e}")
             # 异常情况下不需要再次增加计数，因为已经在开始时增加了
 

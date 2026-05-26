@@ -46,7 +46,7 @@ class ComponentMetadata:
             # 向后兼容：允许传入字符串，统一转换
             try:
                 self.status = ComponentStatus(self.status)
-            except Exception as exc:  # pragma: no cover - 防御性分支
+            except (TypeError, ValueError) as exc:  # pragma: no cover - 防御性分支
                 raise ValueError("组件状态必须是 ComponentStatus 枚举值") from exc
 
 

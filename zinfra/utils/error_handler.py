@@ -13,6 +13,15 @@ from typing import Any
 from share.exceptions import DataError, ServiceError
 from zinfra.exceptions import CacheError, ConfigurationError, ValidationError
 
+ERROR_HANDLER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class ErrorHandler:
     """错误处理器
@@ -96,7 +105,7 @@ class ErrorHandler:
             def wrapper(*args, **kwargs):
                 try:
                     return func(*args, **kwargs)
-                except Exception as e:
+                except ERROR_HANDLER_RECOVERABLE_EXCEPTIONS as e:
                     # 处理错误
                     self.handle_error(e, context, operation or func.__name__)
                     raise  # 重新抛出异常
@@ -130,7 +139,7 @@ class ErrorHandler:
                 for attempt in range(attempts):
                     try:
                         return func(*args, **kwargs)
-                    except Exception as e:
+                    except ERROR_HANDLER_RECOVERABLE_EXCEPTIONS as e:
                         # 如果是最后一次尝试，处理错误并抛出
                         if attempt == attempts - 1:
                             self.handle_error(e, context, operation or func.__name__)
@@ -290,7 +299,7 @@ class ErrorHandler:
                         self.logger.warning(f"错误恢复失败: {error_type.__name__}")
                         return False
 
-                except Exception as recovery_error:
+                except ERROR_HANDLER_RECOVERABLE_EXCEPTIONS as recovery_error:
                     self.logger.error(f"恢复策略执行失败: {recovery_error}")
                     return False
 

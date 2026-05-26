@@ -21,6 +21,15 @@ logger = logging.getLogger(__name__)
 _INITIAL_DOWNLOAD_PENDING_KEY = "initial_download_submit_pending"
 _INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY = "initial_download_disable_until_ts"
 _INITIAL_DOWNLOAD_SUBMIT_LOCK_SECONDS = 30.0
+SIMPLIFIED_DOWNLOAD_UI_RECOVERABLE_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -406,7 +415,7 @@ def _render_initial_download_submit_controls(
             st.success(f"✅ 已提交初始下载请求（request_id={rid}）")
             st.caption("说明：下载在独立 scheduler 容器后台执行；按钮会按正式活跃任务状态自动置灰/恢复。")
             st.rerun(scope="fragment")
-        except Exception as e:
+        except SIMPLIFIED_DOWNLOAD_UI_RECOVERABLE_EXCEPTIONS as e:
             st.session_state[_INITIAL_DOWNLOAD_PENDING_KEY] = False
             st.session_state[_INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY] = 0.0
             st.error(f"❌ 提交初始下载请求失败：{e}")
@@ -674,7 +683,7 @@ def render_simplified_download_tab() -> None:
 
             st.caption("💡 显示最近7个交易日的下载历史")
 
-    except Exception as e:
+    except SIMPLIFIED_DOWNLOAD_UI_RECOVERABLE_EXCEPTIONS as e:
         logger.error(f"渲染简化下载标签页失败: {e}", exc_info=True)
         st.error(f"❌ 页面渲染失败: {str(e)}")
 

@@ -125,6 +125,7 @@ from zservices.training.rl_training_runtime_env import (
 from zservices.training.rl_training_runtime_eval import (
     _build_eval_diagnostics_contexts,
     _build_eval_result_payload_from_context,
+    _build_eval_summary_payload,
     _build_eval_symbol_maps,
     _estimate_executed_trade_fees_reward as _eval_estimate_executed_trade_fees_reward,
     _extract_eval_reset_symbol_and_update_touched,
@@ -1332,13 +1333,17 @@ class _SeatPortfolioEnv(gym.Env):
         h5_w = float(weights.get("h5") or 0.0)
         h10_w = float(weights.get("h10") or 0.0)
         h20_w = float(weights.get("h20") or 0.0)
+        h60_w = float(weights.get("h60") or 0.0)
         retrace_penalty_coef = float(max(0.0, float(cfg.get("retrace_penalty_coef") or 0.0)))
         extension_gate = dict(cfg.get("extension_gate") or {})
         early_peak_decay_guard = dict(cfg.get("early_peak_decay_guard") or {})
+        false_repair_penalty = dict(cfg.get("false_repair_penalty") or {})
+        false_breakout_penalty = dict(cfg.get("false_breakout_penalty") or {})
         weighted_return_sum = 0.0
         retrace_penalty_sum = 0.0
         extension_bonus_sum = 0.0
         early_peak_decay_penalty_sum = 0.0
+        false_reversal_penalty_sum = 0.0
         active_count = 0
         per_symbol: list[dict[str, Any]] = []
         for view in list(symbol_views or []):
@@ -1351,11 +1356,17 @@ class _SeatPortfolioEnv(gym.Env):
             future_5 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=5)
             future_10 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=10)
             future_20 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=20)
+            future_60 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=60)
             ret5 = ((float(future_5) - current_price) / current_price) if future_5 and future_5 > 0.0 else 0.0
             ret10 = ((float(future_10) - current_price) / current_price) if future_10 and future_10 > 0.0 else 0.0
             ret20 = ((float(future_20) - current_price) / current_price) if future_20 and future_20 > 0.0 else 0.0
-            weighted_return = float(h5_w * ret5 + h10_w * ret10 + h20_w * ret20)
-            future_candidates = [float(x) for x in (future_5, future_10, future_20) if isinstance(x, (int, float)) and float(x) > 0.0]
+            ret60 = ((float(future_60) - current_price) / current_price) if future_60 and future_60 > 0.0 else 0.0
+            weighted_return = float(h5_w * ret5 + h10_w * ret10 + h20_w * ret20 + h60_w * ret60)
+            future_candidates = [
+                float(x)
+                for x in (future_5, future_10, future_20, future_60)
+                if isinstance(x, (int, float)) and float(x) > 0.0
+            ]
             peak_price = max([current_price] + future_candidates) if future_candidates else current_price
             peak_pnl_ratio = float((peak_price - current_price) / current_price) if current_price > 0.0 else 0.0
             retrace_from_peak_ratio = 0.0
@@ -1377,10 +1388,30 @@ class _SeatPortfolioEnv(gym.Env):
                 and float(view.get("take_profit_progress_ratio") or 0.0) < 1.0
             ):
                 early_peak_decay_penalty = float(early_peak_decay_guard.get("penalty") or 0.0)
+            false_reversal_penalty = 0.0
+            reversal_cfg = false_repair_penalty if false_repair_penalty else false_breakout_penalty
+            if reversal_cfg:
+                min_peak_pnl_ratio = float(reversal_cfg.get("min_peak_pnl_ratio") or 0.0)
+                min_drawdown_from_peak_ratio = float(
+                    reversal_cfg.get("min_drawdown_from_peak_ratio")
+                    or reversal_cfg.get("min_retrace_from_peak_ratio")
+                    or 0.0
+                )
+                if min_drawdown_from_peak_ratio <= 0.0:
+                    decay_confirm_window = str(reversal_cfg.get("decay_confirm_window") or "").strip().lower()
+                    if decay_confirm_window == "short":
+                        min_drawdown_from_peak_ratio = 0.03
+                if (
+                    peak_pnl_ratio >= min_peak_pnl_ratio
+                    and retrace_from_peak_ratio >= min_drawdown_from_peak_ratio
+                    and float(view.get("take_profit_progress_ratio") or 0.0) < 1.0
+                ):
+                    false_reversal_penalty = float(reversal_cfg.get("penalty") or 0.0)
             weighted_return_sum += float(weighted_return)
             retrace_penalty_sum += float(retrace_penalty)
             extension_bonus_sum += float(extension_bonus)
             early_peak_decay_penalty_sum += float(early_peak_decay_penalty)
+            false_reversal_penalty_sum += float(false_reversal_penalty)
             active_count += 1
             per_symbol.append(
                 {
@@ -1388,12 +1419,14 @@ class _SeatPortfolioEnv(gym.Env):
                     "ret5": float(ret5),
                     "ret10": float(ret10),
                     "ret20": float(ret20),
+                    "ret60": float(ret60),
                     "weighted_return": float(weighted_return),
                     "peak_pnl_ratio": float(peak_pnl_ratio),
                     "retrace_from_peak_ratio": float(retrace_from_peak_ratio),
                     "retrace_penalty": float(retrace_penalty),
                     "extension_bonus": float(extension_bonus),
                     "early_peak_decay_penalty": float(early_peak_decay_penalty),
+                    "false_reversal_penalty": float(false_reversal_penalty),
                 }
             )
         divisor = float(max(1, active_count))
@@ -1401,11 +1434,13 @@ class _SeatPortfolioEnv(gym.Env):
         retrace_penalty_mean = float(retrace_penalty_sum / divisor)
         extension_bonus_mean = float(extension_bonus_sum / divisor)
         early_peak_decay_penalty_mean = float(early_peak_decay_penalty_sum / divisor)
+        false_reversal_penalty_mean = float(false_reversal_penalty_sum / divisor)
         reward_adjustment = float(
             multi_horizon_return
             - retrace_penalty_mean
             + extension_bonus_mean
             - early_peak_decay_penalty_mean
+            - false_reversal_penalty_mean
         )
         return {
             "enabled": True,
@@ -1417,6 +1452,7 @@ class _SeatPortfolioEnv(gym.Env):
                 "retrace_penalty": float(retrace_penalty_mean),
                 "extension_bonus": float(extension_bonus_mean),
                 "early_peak_decay_penalty": float(early_peak_decay_penalty_mean),
+                "false_reversal_penalty": float(false_reversal_penalty_mean),
             },
             "per_symbol": per_symbol,
         }
@@ -3723,21 +3759,29 @@ def _build_post_eval_gate_and_compare_payloads(
     *,
     eval_metrics: dict[str, Any],
     recent_eval_metrics: dict[str, Any] | None,
+    trader_window_eval_metrics: dict[str, dict[str, Any]] | None,
+    trader_type: str | None,
     meta: dict[str, Any],
     compare_cfg: dict[str, Any],
     min_profitability: float,
     min_win_rate: float,
+    build_eval_summary_payload_fn: Callable[..., dict[str, Any]] | None = None,
     curriculum_plan: dict[str, Any] | None = None,
 ) -> tuple[bool, list[str], dict[str, Any], dict[str, Any], bool, bool, dict[str, Any], float]:
     return _eval_diagnostics_build_post_eval_gate_and_compare_payloads(
         eval_metrics=eval_metrics,
         recent_eval_metrics=recent_eval_metrics,
+        trader_window_eval_metrics=trader_window_eval_metrics,
+        trader_type=str(trader_type or ""),
         meta=meta,
         compare_cfg=compare_cfg,
         min_profitability=float(min_profitability),
         min_win_rate=float(min_win_rate),
         build_eval_compare_summary_fn=_build_eval_compare_summary,
         compute_compare_score_fn=_compute_compare_score,
+        build_eval_summary_payload_fn=(
+            build_eval_summary_payload_fn if callable(build_eval_summary_payload_fn) else _build_eval_summary_payload
+        ),
         curriculum_plan=curriculum_plan,
     )
 
@@ -4538,6 +4582,7 @@ def run_scheduled_trader_rl_training_job(
         broad_count=int(len(broad_symbols)),
         fine_count=int(len(fine_symbols)),
     )
+    meta["trader_type"] = str(tt)
 
     selection_artifact_path = run_dir / "selection_symbols.json"
     selection_artifact_payload = {
@@ -5407,6 +5452,7 @@ def run_scheduled_trader_rl_training_job(
             broad_train_map_effective=broad_train_map_effective,
             fine_map_effective=fine_map_effective,
         )
+        trader_window_eval_metrics: dict[str, dict[str, Any]] = {}
         eval_started = time.perf_counter()
         long_eval_started = time.perf_counter()
         eval_metrics = _eval_once(seed + 99, eval_symbol_map=long_eval_symbol_map)
@@ -5426,6 +5472,21 @@ def run_scheduled_trader_rl_training_job(
             episodes=int(eval_episodes),
             selection_mode=str(selection_mode),
         )
+        trader_window_keep_days = (5, 10, 20, 60)
+        for idx, keep_days in enumerate(trader_window_keep_days, start=1):
+            eval_map_window, _window_stats = _clip_symbol_map_to_recent_window(
+                holdout_map if holdout_map else fine_map_effective,
+                keep_days=int(keep_days),
+                min_rows_required=int(min_rows_required),
+            )
+            if not eval_map_window:
+                eval_map_window = dict(holdout_map_effective if holdout_map_effective else fine_map_effective)
+            window_metrics = _eval_once(seed + 199 + idx, eval_symbol_map=eval_map_window)
+            trader_window_eval_metrics[f"window_{int(keep_days)}d"] = {
+                "label": f"{int(keep_days)}d",
+                "window_days": int(keep_days),
+                "metrics": dict(window_metrics),
+            }
         eval_total_sec = float(max(0.0, time.perf_counter() - eval_started))
         _record_timing("eval_total", eval_started, episodes=int(eval_episodes), selection_mode=str(selection_mode))
         _record_eval_runtime_timing_metadata(
@@ -5472,10 +5533,13 @@ def run_scheduled_trader_rl_training_job(
         ) = _build_post_eval_gate_and_compare_payloads(
             eval_metrics=eval_metrics,
             recent_eval_metrics=recent_eval_metrics,
+            trader_window_eval_metrics=trader_window_eval_metrics,
+            trader_type=str(tt),
             meta=meta,
             compare_cfg=compare_cfg,
             min_profitability=_MIN_PROFITABILITY,
             min_win_rate=_MIN_WIN_RATE,
+            build_eval_summary_payload_fn=_build_eval_summary_payload,
             curriculum_plan=curriculum_plan,
         )
 

@@ -11,6 +11,15 @@ from typing import Any
 
 from ..exceptions import TimeoutError as RetryError
 
+DECORATOR_WRAPPER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class DecoratorUtils:
     """装饰器工具类
@@ -192,7 +201,7 @@ class DecoratorUtils:
                         log_method(f"函数 {func.__name__} 返回结果: {result}")
 
                     return result
-                except Exception as e:
+                except DECORATOR_WRAPPER_RECOVERABLE_EXCEPTIONS as e:
                     self._logger.error(f"函数 {func.__name__} 执行失败: {e}")
                     raise
 

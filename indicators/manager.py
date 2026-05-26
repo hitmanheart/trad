@@ -10,6 +10,16 @@ from .base import BaseIndicator
 
 logger = logging.getLogger(__name__)
 
+INDICATOR_MANAGER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class IndicatorManager:
     """Manages the loading and calculation of technical indicators."""
@@ -47,7 +57,7 @@ class IndicatorManager:
                     continue
                 if isinstance(result, pd.DataFrame):
                     df = pd.concat([df, result], axis=1)
-            except Exception as e:
+            except INDICATOR_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 logger.warning("计算指标失败: %s: %s", name, e)
         return df
 
@@ -78,9 +88,9 @@ class IndicatorManager:
                             # Store the class itself, not an instance
                             indicator_name = getattr(obj, "name", name.lower())
                             indicators[indicator_name] = obj
-                except Exception as e:
+                except INDICATOR_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                     logger.warning("加载指标模块失败: %s: %s", module_name, e)
-        except Exception as e:
+        except INDICATOR_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             logger.warning("加载指标包失败: %s: %s", self.indicators_package_name, e)
         return indicators
 
@@ -121,7 +131,7 @@ class IndicatorManager:
                     indicator_data = indicator_instance.calculate(df)
                     # The calculate method should return a DataFrame with new columns
                     df = pd.concat([df, indicator_data], axis=1)
-                except Exception as e:
+                except INDICATOR_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                     logger.warning("计算指标失败: %s: %s", name, e)
             else:
                 logger.warning("指标未找到: %s", name)
@@ -221,7 +231,7 @@ class IndicatorManager:
                         result[indicator_name] = indicator_data.iloc[:, 0]
                     else:
                         result[indicator_name] = pd.Series(dtype=float, index=data.index)
-                except Exception as e:
+                except INDICATOR_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                     logger.warning("计算指标失败: %s: %s", indicator_name, e)
                     # 返回空Series以保持接口一致性
                     result[indicator_name] = pd.Series(dtype=float)

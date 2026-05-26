@@ -9,6 +9,14 @@ from .i_trade import ITrade
 from .realistic_fee_model import RealisticFeeModel
 from .realistic_slippage_model import VolumeBasedSlippageModel
 
+PAPER_TRADING_PRICE_LIMIT_CHECK_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    TypeError,
+    ValueError,
+    OverflowError,
+)
+
 
 class PaperTradingOrder(IOrder):
     """模拟订单实体, 支持限价/市价（测试中使用限价）, 买/卖方向与基本字段."""
@@ -337,7 +345,7 @@ class PaperTradingVenue:
                     limit = None
                 if low is not None and low < lower - 1e-6:
                     limit = None
-            except Exception:
+            except PAPER_TRADING_PRICE_LIMIT_CHECK_EXCEPTIONS:
                 # If we cannot validate, keep the snapshot limits.
                 pass
 

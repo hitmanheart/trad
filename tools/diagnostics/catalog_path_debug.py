@@ -87,7 +87,7 @@ def build_report(*, data_type: str, scan_catalog: bool) -> dict[str, Any]:
             catalog = container.get(IDataCatalogService)
             entries = catalog.scan_data_directory(data_type)
             report["catalog_scan"].update({"ok": True, "count": int(len(entries))})
-        except Exception as e:  # noqa: BLE001 - diagnostics tool
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             report["catalog_scan"].update({"ok": False, "error": f"{type(e).__name__}: {e}"})
 
     return report

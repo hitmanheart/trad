@@ -339,7 +339,16 @@ class GapAnalysisApiMixin:
 
             return result
 
-        except Exception as e:
+        except (
+            RuntimeError,
+            OSError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+            BusinessLogicError,
+            GapAnalysisException,
+        ) as e:
             self.logger.error(f"缺口分析失败: {e}", extra={"trace_id": trace_id})
             raise GapAnalysisException(f"缺口分析失败: {e}") from e
 
@@ -510,7 +519,16 @@ class GapAnalysisApiMixin:
                 }
             }
 
-        except Exception as e:
+        except (
+            RuntimeError,
+            OSError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+            BusinessLogicError,
+            GapAnalysisException,
+        ) as e:
             self.logger.error(f"抽样缺口分析失败: {e}", extra={"trace_id": trace_id})
             raise GapAnalysisException(f"抽样缺口分析失败: {e}") from e
 
@@ -547,7 +565,16 @@ class GapAnalysisApiMixin:
                 end_date=baseline_end,
                 trace_id=trace_id,
             )
-        except Exception as exc:
+        except (
+            RuntimeError,
+            OSError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+            BusinessLogicError,
+            GapAnalysisException,
+        ) as exc:
             self.logger.error(
                 f"Baseline data calculation failed: {exc}",
                 extra={"trace_id": trace_id},

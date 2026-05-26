@@ -4332,7 +4332,7 @@ def _resolve_training_manifest_snapshot_step(
                 trader_types=list(trader_types),
                 job_id=job_id,
             )
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
             return {"success": False, "error": str(exc)}
     return _reuse_existing_training_snapshot_only(
         runtime_dir=runtime_dir,

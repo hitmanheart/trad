@@ -14,6 +14,15 @@ from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
 
+STOCK_POOL_FACTORY_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class StockPoolManagerFactory:
     """股票池管理器工厂类
@@ -133,7 +142,7 @@ class StockPoolManagerFactory:
 
             self.logger.info("StockPoolManager实例创建完成，DataLoader已注入")
 
-        except Exception as e:
+        except STOCK_POOL_FACTORY_RECOVERABLE_EXCEPTIONS as e:
             self.logger.exception("创建StockPoolManager实例失败: %s", e)
             raise
 
@@ -169,7 +178,7 @@ class StockPoolManagerFactory:
                 .get_loader()
             )
 
-        except Exception as e:
+        except STOCK_POOL_FACTORY_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning(f"从配置获取数据源失败，使用默认tushare: {e}")
             # 降级到默认的tushare数据源
             return get_unified_data_manager_factory().get_instance(source="tushare").get_loader()
@@ -185,7 +194,7 @@ class StockPoolManagerFactory:
             try:
                 self._data_loader = self._create_data_loader()
                 self.logger.info("DataLoader实例创建完成")
-            except Exception as e:
+            except STOCK_POOL_FACTORY_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"创建DataLoader实例失败: {e}")
                 return None
 

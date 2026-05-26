@@ -223,7 +223,9 @@ class TestBusinessWorkflowMigrationE2E:
     def test_error_recovery_workflow_e2e(self):
         """Test error recovery workflow end-to-end"""
         # 1. Setup service to simulate failure
-        self.services["data_manager"].get_data.side_effect = Exception("Database connection failed")
+        self.services["data_manager"].get_data.side_effect = ConnectionError(
+            "Database connection failed"
+        )
 
         # 2. Execute workflow with error recovery
         result = self._execute_error_recovery_workflow(["000001"])
@@ -440,7 +442,7 @@ class TestBusinessWorkflowMigrationE2E:
             # Attempt primary operation
             data = self.services["data_manager"].get_data(symbols)
             return data
-        except Exception as e:
+        except ConnectionError as e:
             # Execute recovery procedure
             return {"error": str(e), "recovery_action": "fallback_to_cache", "status": "recovered"}
 
@@ -477,11 +479,8 @@ class TestBusinessWorkflowMigrationE2E:
 
         # Simulate concurrent requests
         for _i in range(request_count):  # 修复B007: 循环控制变量i未使用
-            try:
-                data = self.services["data_manager"].get_data(["000001"])
-                results.append(data)
-            except Exception as e:
-                results.append({"error": str(e)})
+            data = self.services["data_manager"].get_data(["000001"])
+            results.append(data)
 
         return results
 

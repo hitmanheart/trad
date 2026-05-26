@@ -588,7 +588,7 @@ def train_style_fit_shadow_supervised(
         from sklearn.linear_model import Ridge
         from sklearn.pipeline import Pipeline
         from sklearn.preprocessing import StandardScaler
-    except Exception as exc:  # pragma: no cover
+    except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         previous_shadow = _resolve_previous_shadow_metadata(previous_registry_metadata)
         return {
             "success": False,

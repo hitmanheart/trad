@@ -14,6 +14,14 @@ from typing import Any
 
 from ..exceptions import ValidationError
 
+ATOMIC_FILE_WRITER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
+
 
 class AtomicFileWriter:
     """原子文件写入器
@@ -87,7 +95,7 @@ class AtomicFileWriter:
             # 写入成功, 执行原子重命名
             self._atomic_commit()
 
-        except Exception:
+        except ATOMIC_FILE_WRITER_RECOVERABLE_EXCEPTIONS:
             # 写入失败, 清理临时文件
             self._cleanup_temp()
             raise

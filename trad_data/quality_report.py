@@ -94,7 +94,7 @@ class DataQualityReport:
             print(f"[DataQualityReport] Report saved to {filepath}")
         except OSError as e:
             print(f"[DataQualityReport] Error saving report to {filepath}: {e}")
-        except Exception as e:
+        except (TypeError, ValueError) as e:
             logging.exception(
                 f"[DataQualityReport] An unexpected error occurred while saving report: {e}",
             )

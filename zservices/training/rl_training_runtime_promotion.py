@@ -14,6 +14,10 @@ from typing import Any
 _PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
 _PERIODIC_SCRATCH_CHALLENGER_GATE_VERSION = "periodic_scratch_challenger_v1"
 _UNIFIED_CHAMPION_REPLACE_GATE_VERSION = "unified_champion_replace_gate_v1"
+_UNIFIED_CHAMPION_REPLACE_GATE_VERSION_STABLE = "unified_champion_replace_gate_v1_stable"
+_MODEL_GATE_VERSION_V1 = "rl_model_gate_v1"
+_MODEL_GATE_VERSION_V2 = "rl_model_gate_v2"
+_BUSINESS_ADVISORY_VERSION_V1 = "rl_business_advisory_v1"
 READONLY_PROMOTION_EXCEPTIONS = (TypeError, ValueError, OverflowError, AttributeError, KeyError)
 
 
@@ -244,11 +248,687 @@ def _normalize_training_release_lane(raw: Any) -> str:
     return ""
 
 
+def _normalize_trader_type(raw: Any) -> str:
+    trader_type = str(raw or "").strip().lower()
+    if trader_type in {"stable", "trend", "opportunistic", "explorer"}:
+        return trader_type
+    return "trend"
+
+
+def _resolve_window_score_range(
+    window_score_ranges: dict[str, Any],
+    window_name: str,
+    *,
+    fallback_range: dict[str, Any],
+) -> dict[str, float]:
+    raw = window_score_ranges.get(window_name) if isinstance(window_score_ranges.get(window_name), dict) else {}
+    return {
+        "min": _safe_float(raw.get("min"), _safe_float(fallback_range.get("min"), -0.20)),
+        "max": _safe_float(raw.get("max"), _safe_float(fallback_range.get("max"), 0.20)),
+    }
+
+
+def _evaluate_max_drawdown_gate(
+    *,
+    challenger_summary: dict[str, Any],
+    incumbent_summary: dict[str, Any],
+    compare_cfg: dict[str, Any],
+    gate_profile: dict[str, Any],
+    primary_window_profitability_delta: float,
+    profitability_delta: float,
+    risk_adjusted_return_delta: float,
+) -> dict[str, Any]:
+    compensation = (
+        gate_profile.get("max_drawdown_compensation")
+        if isinstance(gate_profile.get("max_drawdown_compensation"), dict)
+        else {}
+    )
+    legacy_tol = _safe_float(compare_cfg.get("max_drawdown_degrade_tolerance"), 0.0)
+    allow_compensation = bool(compensation.get("allow_compensation", True))
+    soft_tol = _safe_float(compensation.get("soft_tol"), legacy_tol)
+    hard_cap = _safe_float(
+        compensation.get("hard_cap"),
+        soft_tol if not allow_compensation else max(soft_tol, legacy_tol),
+    )
+    challenger_max_drawdown = _safe_float(challenger_summary.get("max_drawdown_mean"), 0.0)
+    incumbent_max_drawdown = _safe_float(incumbent_summary.get("max_drawdown_mean"), 0.0)
+    degradation = max(0.0, float(incumbent_max_drawdown - challenger_max_drawdown))
+    in_compensation_band = bool(degradation > soft_tol and degradation <= hard_cap)
+    requirements = {
+        "required_profit_delta": _safe_float(compensation.get("required_profit_delta"), 0.0),
+        "required_primary_delta": _safe_float(compensation.get("required_primary_delta"), 0.0),
+        "required_rar_delta": _safe_float(compensation.get("required_rar_delta"), 0.0),
+    }
+    compensation_requirements_passed = bool(
+        profitability_delta >= requirements["required_profit_delta"]
+        and primary_window_profitability_delta >= requirements["required_primary_delta"]
+        and risk_adjusted_return_delta >= requirements["required_rar_delta"]
+    )
+    passed = True
+    reason = ""
+    if degradation > hard_cap:
+        passed = False
+        reason = "max_drawdown_degraded_too_much"
+    elif degradation > soft_tol:
+        if not allow_compensation:
+            passed = False
+            reason = "max_drawdown_degraded_too_much"
+        elif not compensation_requirements_passed:
+            passed = False
+            reason = "max_drawdown_compensation_requirements_not_met"
+    return {
+        "passed": bool(passed),
+        "reason": str(reason),
+        "challenger_max_drawdown_mean": float(challenger_max_drawdown),
+        "incumbent_max_drawdown_mean": float(incumbent_max_drawdown),
+        "degradation": float(degradation),
+        "soft_tol": float(soft_tol),
+        "hard_cap": float(hard_cap),
+        "allow_compensation": bool(allow_compensation),
+        "in_compensation_band": bool(in_compensation_band),
+        "compensation_requirements_passed": bool(compensation_requirements_passed),
+        "requirements": dict(requirements),
+        "observed": {
+            "profitability_delta": float(profitability_delta),
+            "primary_window_profitability_delta": float(primary_window_profitability_delta),
+            "risk_adjusted_return_delta": float(risk_adjusted_return_delta),
+        },
+    }
+
+
+def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_gate_version: str | None) -> dict[str, Any]:
+    trader_type = _normalize_trader_type((challenger_summary or {}).get("trader_type"))
+    requested_version_raw = str(release_gate_version or "").strip()
+    requested_version = _MODEL_GATE_VERSION_V1 if requested_version_raw == _MODEL_GATE_VERSION_V1 else _MODEL_GATE_VERSION_V2
+    use_v1 = requested_version == _MODEL_GATE_VERSION_V1
+    base_thresholds = {
+        "challenger_total_score_min": 56.0,
+        "score_delta_min": 1.5,
+        "profitability_after_fee_delta_min": 0.0,
+        "win_rate_delta_floor": -0.03,
+    }
+    profile_map = {
+        "stable": {
+            "profile_id": "stable_model_gate_v1" if use_v1 else "stable_model_gate_v2",
+            "score_weights": {
+                "primary_window_profitability_after_fee": 34.0,
+                "secondary_window_profitability_after_fee": 16.0,
+                "tertiary_window_profitability_after_fee": 8.0,
+                "long_horizon_profitability_after_fee": 15.0 if use_v1 else 0.0,
+                "recent_horizon_profitability_after_fee": 0.0,
+                "max_drawdown": 10.0,
+                "win_rate": 5.0,
+                "sharpe_or_risk_adjusted_return": 12.0,
+                "turnover_cost": 5.0,
+            },
+            "score_ranges": {
+                "long_horizon_profitability_after_fee": {"min": -0.20, "max": 0.60},
+                "recent_horizon_profitability_after_fee": {"min": -0.12, "max": 0.12},
+                "max_drawdown": {"min": -0.50, "max": 0.0},
+                "win_rate": {"min": 0.35, "max": 0.70},
+                "sharpe_or_risk_adjusted_return": {"min": -0.20, "max": 1.80},
+                "turnover_cost": {"best": 0.0, "worst": 0.02},
+            },
+            "window_score_ranges": (
+                {
+                    "primary": {"min": -0.20, "max": 0.60},
+                    "secondary": {"min": -0.20, "max": 0.60},
+                    "tertiary": {"min": -0.20, "max": 0.60},
+                }
+                if use_v1
+                else {
+                    "primary": {"min": -0.15, "max": 0.55},
+                    "secondary": {"min": -0.15, "max": 0.50},
+                    "tertiary": {"min": -0.20, "max": 0.65},
+                }
+            ),
+            "window_metric_keys": {"primary": "window_20d", "secondary": "window_10d", "tertiary": "window_60d"},
+            "max_drawdown_compensation": (
+                {"allow_compensation": False}
+                if use_v1
+                else {
+                    "allow_compensation": True,
+                    "soft_tol": 0.03,
+                    "hard_cap": 0.06,
+                    "required_profit_delta": 0.12,
+                    "required_primary_delta": 0.03,
+                    "required_rar_delta": 0.0,
+                }
+            ),
+            "thresholds": {
+                **base_thresholds,
+                "score_delta_min": 1.0,
+            },
+        },
+        "trend": {
+            "profile_id": "trend_model_gate_v1" if use_v1 else "trend_model_gate_v2",
+            "score_weights": {
+                "primary_window_profitability_after_fee": 26.0,
+                "secondary_window_profitability_after_fee": 24.0,
+                "tertiary_window_profitability_after_fee": 10.0,
+                "long_horizon_profitability_after_fee": 10.0 if use_v1 else 0.0,
+                "recent_horizon_profitability_after_fee": 0.0,
+                "max_drawdown": 10.0,
+                "win_rate": 5.0,
+                "sharpe_or_risk_adjusted_return": 17.0,
+                "turnover_cost": 5.0,
+            },
+            "score_ranges": {
+                "long_horizon_profitability_after_fee": {"min": -0.20, "max": 0.30},
+                "recent_horizon_profitability_after_fee": {"min": -0.12, "max": 0.14},
+                "max_drawdown": {"min": -0.50, "max": 0.0},
+                "win_rate": {"min": 0.35, "max": 0.68},
+                "sharpe_or_risk_adjusted_return": {"min": -0.20, "max": 1.40},
+                "turnover_cost": {"best": 0.0, "worst": 0.025},
+            },
+            "window_score_ranges": (
+                {
+                    "primary": {"min": -0.20, "max": 0.30},
+                    "secondary": {"min": -0.20, "max": 0.30},
+                    "tertiary": {"min": -0.20, "max": 0.30},
+                }
+                if use_v1
+                else {
+                    "primary": {"min": -0.20, "max": 0.75},
+                    "secondary": {"min": -0.20, "max": 0.65},
+                    "tertiary": {"min": -0.20, "max": 0.85},
+                }
+            ),
+            "window_metric_keys": {"primary": "window_20d", "secondary": "window_10d", "tertiary": "window_60d"},
+            "max_drawdown_compensation": (
+                {"allow_compensation": False}
+                if use_v1
+                else {
+                    "allow_compensation": True,
+                    "soft_tol": 0.03,
+                    "hard_cap": 0.07,
+                    "required_profit_delta": 0.18,
+                    "required_primary_delta": 0.06,
+                    "required_rar_delta": 0.0,
+                }
+            ),
+            "thresholds": {
+                **base_thresholds,
+            },
+        },
+        "opportunistic": {
+            "profile_id": (
+                "opportunistic_model_gate_v1"
+                if use_v1
+                else "opportunistic_model_gate_v2"
+            ),
+            "score_weights": {
+                "primary_window_profitability_after_fee": 34.0,
+                "secondary_window_profitability_after_fee": 16.0,
+                "tertiary_window_profitability_after_fee": 8.0,
+                "long_horizon_profitability_after_fee": 10.0 if use_v1 else 0.0,
+                "recent_horizon_profitability_after_fee": 0.0,
+                "max_drawdown": 10.0,
+                "win_rate": 8.0,
+                "sharpe_or_risk_adjusted_return": 11.0,
+                "turnover_cost": 5.0,
+            },
+            "score_ranges": {
+                "long_horizon_profitability_after_fee": {"min": -0.20, "max": 0.28},
+                "recent_horizon_profitability_after_fee": {"min": -0.12, "max": 0.16},
+                "max_drawdown": {"min": -0.55, "max": 0.0},
+                "win_rate": {"min": 0.35, "max": 0.70},
+                "sharpe_or_risk_adjusted_return": {"min": -0.20, "max": 1.30},
+                "turnover_cost": {"best": 0.0, "worst": 0.03},
+            },
+            "window_score_ranges": (
+                {
+                    "primary": {"min": -0.20, "max": 0.28},
+                    "secondary": {"min": -0.20, "max": 0.28},
+                    "tertiary": {"min": -0.20, "max": 0.28},
+                }
+                if use_v1
+                else {
+                    "primary": {"min": -0.25, "max": 0.85},
+                    "secondary": {"min": -0.25, "max": 0.75},
+                    "tertiary": {"min": -0.20, "max": 0.90},
+                }
+            ),
+            "window_metric_keys": {"primary": "window_10d", "secondary": "window_5d", "tertiary": "window_20d"},
+            "max_drawdown_compensation": {"allow_compensation": False},
+            "thresholds": {
+                **base_thresholds,
+                "challenger_total_score_min": 56.0,
+                "score_delta_min": 0.5,
+                "primary_window_profitability_after_fee_delta_min": 0.0,
+            },
+        },
+        "explorer": {
+            "profile_id": "explorer_model_gate_v1" if use_v1 else "explorer_model_gate_v2",
+            "score_weights": {
+                "primary_window_profitability_after_fee": 32.0,
+                "secondary_window_profitability_after_fee": 16.0,
+                "tertiary_window_profitability_after_fee": 10.0,
+                "long_horizon_profitability_after_fee": 12.0 if use_v1 else 0.0,
+                "recent_horizon_profitability_after_fee": 0.0,
+                "max_drawdown": 10.0,
+                "win_rate": 5.0,
+                "sharpe_or_risk_adjusted_return": 16.0,
+                "turnover_cost": 5.0,
+            },
+            "score_ranges": {
+                "long_horizon_profitability_after_fee": {"min": -0.20, "max": 0.30},
+                "recent_horizon_profitability_after_fee": {"min": -0.12, "max": 0.14},
+                "max_drawdown": {"min": -0.55, "max": 0.0},
+                "win_rate": {"min": 0.35, "max": 0.68},
+                "sharpe_or_risk_adjusted_return": {"min": -0.20, "max": 1.35},
+                "turnover_cost": {"best": 0.0, "worst": 0.025},
+            },
+            "window_score_ranges": (
+                {
+                    "primary": {"min": -0.20, "max": 0.30},
+                    "secondary": {"min": -0.20, "max": 0.30},
+                    "tertiary": {"min": -0.20, "max": 0.30},
+                }
+                if use_v1
+                else {
+                    "primary": {"min": -0.20, "max": 0.70},
+                    "secondary": {"min": -0.20, "max": 0.55},
+                    "tertiary": {"min": -0.20, "max": 0.80},
+                }
+            ),
+            "window_metric_keys": {"primary": "window_20d", "secondary": "window_10d", "tertiary": "window_60d"},
+            "max_drawdown_compensation": (
+                {"allow_compensation": False}
+                if use_v1
+                else {
+                    "allow_compensation": True,
+                    "soft_tol": 0.04,
+                    "hard_cap": 0.08,
+                    "required_profit_delta": 0.18,
+                    "required_primary_delta": 0.08,
+                    "required_rar_delta": 0.0,
+                }
+            ),
+            "thresholds": {
+                **base_thresholds,
+                "score_delta_min": 1.0,
+            },
+        },
+    }
+    resolved = profile_map.get(trader_type, profile_map["trend"])
+    return {
+        "version": str(requested_version),
+        "profile_id": str(
+            resolved.get("profile_id")
+            or (
+                f"{trader_type}_model_gate_v1"
+                if use_v1
+                else f"{trader_type}_model_gate_v2"
+            )
+        ),
+        "trader_type": str(trader_type),
+        "score_weights": dict(resolved.get("score_weights") or {}),
+        "score_ranges": dict(resolved.get("score_ranges") or {}),
+        "window_score_ranges": dict(resolved.get("window_score_ranges") or {}),
+        "window_metric_keys": dict(resolved.get("window_metric_keys") or {}),
+        "max_drawdown_compensation": dict(resolved.get("max_drawdown_compensation") or {}),
+        "thresholds": dict(resolved.get("thresholds") or {}),
+    }
+
+
+def _resolve_release_gate_profile(*, challenger_summary: dict[str, Any], release_gate_version: str | None) -> dict[str, Any]:
+    trader_type = str((challenger_summary or {}).get("trader_type") or "").strip().lower()
+    requested_version = str(release_gate_version or "").strip()
+    if trader_type == "stable":
+        return {
+            "mode": _UNIFIED_CHAMPION_REPLACE_GATE_VERSION_STABLE,
+            "score_weights": {
+                "long_horizon_profitability_after_fee": 60.0,
+                "recent_horizon_profitability_after_fee": 10.0,
+                "max_drawdown": 10.0,
+                "win_rate": 5.0,
+                "sharpe_or_risk_adjusted_return": 10.0,
+                "turnover_cost": 5.0,
+            },
+            "score_ranges": {
+                "long_horizon_profitability_after_fee": {"min": -0.20, "max": 0.60},
+                "recent_horizon_profitability_after_fee": {"min": -0.12, "max": 0.12},
+                "max_drawdown": {"min": -0.50, "max": 0.0},
+                "win_rate": {"min": 0.35, "max": 0.70},
+                "sharpe_or_risk_adjusted_return": {"min": -0.20, "max": 1.80},
+                "turnover_cost": {"best": 0.0, "worst": 0.02},
+            },
+            "thresholds": {
+                "challenger_total_score_min": 60.0,
+                "score_delta_min": 2.0,
+                "profitability_after_fee_delta_min": 0.0,
+                "win_rate_delta_floor": -0.03,
+            },
+            "requested_version": requested_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION,
+        }
+    return {
+        "mode": requested_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION,
+        "score_weights": {
+            "long_horizon_profitability_after_fee": 50.0,
+            "recent_horizon_profitability_after_fee": 25.0,
+            "max_drawdown": 10.0,
+            "win_rate": 5.0,
+            "sharpe_or_risk_adjusted_return": 5.0,
+            "turnover_cost": 5.0,
+        },
+        "score_ranges": {
+            "long_horizon_profitability_after_fee": {"min": -0.20, "max": 0.20},
+            "recent_horizon_profitability_after_fee": {"min": -0.12, "max": 0.12},
+            "max_drawdown": {"min": -0.50, "max": 0.0},
+            "win_rate": {"min": 0.35, "max": 0.70},
+            "sharpe_or_risk_adjusted_return": {"min": -0.20, "max": 1.20},
+            "turnover_cost": {"best": 0.0, "worst": 0.02},
+        },
+        "thresholds": {
+            "challenger_total_score_min": 60.0,
+            "score_delta_min": 2.0,
+            "profitability_after_fee_delta_min": 0.0,
+            "win_rate_delta_floor": -0.03,
+        },
+        "requested_version": requested_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION,
+    }
+
+
+def _resolve_window_eval_summary(
+    summary: dict[str, Any],
+    window_key: str,
+) -> tuple[float, str, dict[str, Any]]:
+    summaries = (
+        summary.get("trader_window_eval_summaries")
+        if isinstance(summary.get("trader_window_eval_summaries"), dict)
+        else {}
+    )
+    node = summaries.get(window_key) if isinstance(summaries.get(window_key), dict) else {}
+    profitability_after_fee = node.get("profitability_after_fee")
+    if isinstance(profitability_after_fee, (int, float)):
+        return float(profitability_after_fee), str(window_key), dict(node)
+    fallback, fallback_source = _resolve_compare_profitability_metric(summary)
+    return float(fallback), f"{window_key}_fallback:{fallback_source}", dict(node)
+
+
+def _build_model_gate_metric_breakdown(
+    *,
+    challenger_summary: dict[str, Any],
+    incumbent_summary: dict[str, Any],
+    release_gate_version: str | None,
+) -> tuple[dict[str, Any], float, float, dict[str, Any]]:
+    gate_profile = _resolve_model_gate_profile(
+        challenger_summary=dict(challenger_summary or {}),
+        release_gate_version=release_gate_version,
+    )
+    score_weights = gate_profile.get("score_weights") if isinstance(gate_profile.get("score_weights"), dict) else {}
+    score_ranges = gate_profile.get("score_ranges") if isinstance(gate_profile.get("score_ranges"), dict) else {}
+    long_weight = _safe_float(score_weights.get("long_horizon_profitability_after_fee"), 50.0)
+    recent_weight = _safe_float(score_weights.get("recent_horizon_profitability_after_fee"), 25.0)
+    drawdown_weight = _safe_float(score_weights.get("max_drawdown"), 10.0)
+    win_rate_weight = _safe_float(score_weights.get("win_rate"), 5.0)
+    rar_weight = _safe_float(score_weights.get("sharpe_or_risk_adjusted_return"), 5.0)
+    cost_weight = _safe_float(score_weights.get("turnover_cost"), 5.0)
+    long_range = score_ranges.get("long_horizon_profitability_after_fee") if isinstance(score_ranges.get("long_horizon_profitability_after_fee"), dict) else {}
+    recent_range = score_ranges.get("recent_horizon_profitability_after_fee") if isinstance(score_ranges.get("recent_horizon_profitability_after_fee"), dict) else {}
+    drawdown_range = score_ranges.get("max_drawdown") if isinstance(score_ranges.get("max_drawdown"), dict) else {}
+    win_rate_range = score_ranges.get("win_rate") if isinstance(score_ranges.get("win_rate"), dict) else {}
+    rar_range = score_ranges.get("sharpe_or_risk_adjusted_return") if isinstance(score_ranges.get("sharpe_or_risk_adjusted_return"), dict) else {}
+    cost_range = score_ranges.get("turnover_cost") if isinstance(score_ranges.get("turnover_cost"), dict) else {}
+    window_score_ranges = (
+        gate_profile.get("window_score_ranges") if isinstance(gate_profile.get("window_score_ranges"), dict) else {}
+    )
+    window_metric_keys = (
+        gate_profile.get("window_metric_keys") if isinstance(gate_profile.get("window_metric_keys"), dict) else {}
+    )
+    challenger_profitability, challenger_profitability_source = _resolve_compare_profitability_metric(challenger_summary)
+    incumbent_profitability, incumbent_profitability_source = _resolve_compare_profitability_metric(incumbent_summary)
+    challenger_recent_profitability, challenger_recent_profitability_source = _resolve_recent_profitability_metric(
+        challenger_summary
+    )
+    incumbent_recent_profitability, incumbent_recent_profitability_source = _resolve_recent_profitability_metric(
+        incumbent_summary
+    )
+    primary_window_key = str(window_metric_keys.get("primary") or "")
+    secondary_window_key = str(window_metric_keys.get("secondary") or "")
+    tertiary_window_key = str(window_metric_keys.get("tertiary") or "")
+    challenger_primary_window_profitability, challenger_primary_window_source, challenger_primary_window_payload = _resolve_window_eval_summary(
+        challenger_summary, primary_window_key
+    )
+    incumbent_primary_window_profitability, incumbent_primary_window_source, incumbent_primary_window_payload = _resolve_window_eval_summary(
+        incumbent_summary, primary_window_key
+    )
+    challenger_secondary_window_profitability, challenger_secondary_window_source, challenger_secondary_window_payload = _resolve_window_eval_summary(
+        challenger_summary, secondary_window_key
+    )
+    incumbent_secondary_window_profitability, incumbent_secondary_window_source, incumbent_secondary_window_payload = _resolve_window_eval_summary(
+        incumbent_summary, secondary_window_key
+    )
+    challenger_tertiary_window_profitability, challenger_tertiary_window_source, challenger_tertiary_window_payload = _resolve_window_eval_summary(
+        challenger_summary, tertiary_window_key
+    )
+    incumbent_tertiary_window_profitability, incumbent_tertiary_window_source, incumbent_tertiary_window_payload = _resolve_window_eval_summary(
+        incumbent_summary, tertiary_window_key
+    )
+    primary_window_range = _resolve_window_score_range(
+        window_score_ranges,
+        "primary",
+        fallback_range=long_range,
+    )
+    secondary_window_range = _resolve_window_score_range(
+        window_score_ranges,
+        "secondary",
+        fallback_range=long_range,
+    )
+    tertiary_window_range = _resolve_window_score_range(
+        window_score_ranges,
+        "tertiary",
+        fallback_range=long_range,
+    )
+    primary_window_weight = _safe_float(score_weights.get("primary_window_profitability_after_fee"), 0.0)
+    secondary_window_weight = _safe_float(score_weights.get("secondary_window_profitability_after_fee"), 0.0)
+    tertiary_window_weight = _safe_float(score_weights.get("tertiary_window_profitability_after_fee"), 0.0)
+    breakdown = {
+        "primary_window_profitability_after_fee_score": {
+            "window_key": str(primary_window_key),
+            "score_range": dict(primary_window_range),
+            "max_score": float(primary_window_weight),
+            "challenger_value": float(challenger_primary_window_profitability),
+            "challenger_source": str(challenger_primary_window_source),
+            "challenger_window_payload": dict(challenger_primary_window_payload),
+            "challenger_score": _linear_score(
+                challenger_primary_window_profitability,
+                min_value=_safe_float(primary_window_range.get("min"), -0.20),
+                max_value=_safe_float(primary_window_range.get("max"), 0.20),
+                max_score=primary_window_weight,
+            ),
+            "incumbent_value": float(incumbent_primary_window_profitability),
+            "incumbent_source": str(incumbent_primary_window_source),
+            "incumbent_window_payload": dict(incumbent_primary_window_payload),
+            "incumbent_score": _linear_score(
+                incumbent_primary_window_profitability,
+                min_value=_safe_float(primary_window_range.get("min"), -0.20),
+                max_value=_safe_float(primary_window_range.get("max"), 0.20),
+                max_score=primary_window_weight,
+            ),
+        },
+        "secondary_window_profitability_after_fee_score": {
+            "window_key": str(secondary_window_key),
+            "score_range": dict(secondary_window_range),
+            "max_score": float(secondary_window_weight),
+            "challenger_value": float(challenger_secondary_window_profitability),
+            "challenger_source": str(challenger_secondary_window_source),
+            "challenger_window_payload": dict(challenger_secondary_window_payload),
+            "challenger_score": _linear_score(
+                challenger_secondary_window_profitability,
+                min_value=_safe_float(secondary_window_range.get("min"), -0.20),
+                max_value=_safe_float(secondary_window_range.get("max"), 0.20),
+                max_score=secondary_window_weight,
+            ),
+            "incumbent_value": float(incumbent_secondary_window_profitability),
+            "incumbent_source": str(incumbent_secondary_window_source),
+            "incumbent_window_payload": dict(incumbent_secondary_window_payload),
+            "incumbent_score": _linear_score(
+                incumbent_secondary_window_profitability,
+                min_value=_safe_float(secondary_window_range.get("min"), -0.20),
+                max_value=_safe_float(secondary_window_range.get("max"), 0.20),
+                max_score=secondary_window_weight,
+            ),
+        },
+        "tertiary_window_profitability_after_fee_score": {
+            "window_key": str(tertiary_window_key),
+            "score_range": dict(tertiary_window_range),
+            "max_score": float(tertiary_window_weight),
+            "challenger_value": float(challenger_tertiary_window_profitability),
+            "challenger_source": str(challenger_tertiary_window_source),
+            "challenger_window_payload": dict(challenger_tertiary_window_payload),
+            "challenger_score": _linear_score(
+                challenger_tertiary_window_profitability,
+                min_value=_safe_float(tertiary_window_range.get("min"), -0.20),
+                max_value=_safe_float(tertiary_window_range.get("max"), 0.20),
+                max_score=tertiary_window_weight,
+            ),
+            "incumbent_value": float(incumbent_tertiary_window_profitability),
+            "incumbent_source": str(incumbent_tertiary_window_source),
+            "incumbent_window_payload": dict(incumbent_tertiary_window_payload),
+            "incumbent_score": _linear_score(
+                incumbent_tertiary_window_profitability,
+                min_value=_safe_float(tertiary_window_range.get("min"), -0.20),
+                max_value=_safe_float(tertiary_window_range.get("max"), 0.20),
+                max_score=tertiary_window_weight,
+            ),
+        },
+        "long_horizon_profitability_after_fee_score": {
+            "max_score": float(long_weight),
+            "challenger_value": float(challenger_profitability),
+            "challenger_source": str(challenger_profitability_source),
+            "challenger_score": _linear_score(
+                challenger_profitability,
+                min_value=_safe_float(long_range.get("min"), -0.20),
+                max_value=_safe_float(long_range.get("max"), 0.20),
+                max_score=long_weight,
+            ),
+            "incumbent_value": float(incumbent_profitability),
+            "incumbent_source": str(incumbent_profitability_source),
+            "incumbent_score": _linear_score(
+                incumbent_profitability,
+                min_value=_safe_float(long_range.get("min"), -0.20),
+                max_value=_safe_float(long_range.get("max"), 0.20),
+                max_score=long_weight,
+            ),
+        },
+        "recent_horizon_profitability_after_fee_score": {
+            "max_score": float(recent_weight),
+            "challenger_value": float(challenger_recent_profitability),
+            "challenger_source": str(challenger_recent_profitability_source),
+            "challenger_score": _linear_score(
+                challenger_recent_profitability,
+                min_value=_safe_float(recent_range.get("min"), -0.12),
+                max_value=_safe_float(recent_range.get("max"), 0.12),
+                max_score=recent_weight,
+            ),
+            "incumbent_value": float(incumbent_recent_profitability),
+            "incumbent_source": str(incumbent_recent_profitability_source),
+            "incumbent_score": _linear_score(
+                incumbent_recent_profitability,
+                min_value=_safe_float(recent_range.get("min"), -0.12),
+                max_value=_safe_float(recent_range.get("max"), 0.12),
+                max_score=recent_weight,
+            ),
+        },
+        "max_drawdown_score": {
+            "max_score": float(drawdown_weight),
+            "challenger_value": _safe_float(challenger_summary.get("max_drawdown_mean"), -1.0),
+            "challenger_score": _linear_score(
+                challenger_summary.get("max_drawdown_mean"),
+                min_value=_safe_float(drawdown_range.get("min"), -0.50),
+                max_value=_safe_float(drawdown_range.get("max"), 0.0),
+                max_score=drawdown_weight,
+            ),
+            "incumbent_value": _safe_float(incumbent_summary.get("max_drawdown_mean"), -1.0),
+            "incumbent_score": _linear_score(
+                incumbent_summary.get("max_drawdown_mean"),
+                min_value=_safe_float(drawdown_range.get("min"), -0.50),
+                max_value=_safe_float(drawdown_range.get("max"), 0.0),
+                max_score=drawdown_weight,
+            ),
+        },
+        "win_rate_score": {
+            "max_score": float(win_rate_weight),
+            "challenger_value": _safe_float(challenger_summary.get("win_rate_mean"), 0.0),
+            "challenger_score": _linear_score(
+                challenger_summary.get("win_rate_mean"),
+                min_value=_safe_float(win_rate_range.get("min"), 0.35),
+                max_value=_safe_float(win_rate_range.get("max"), 0.70),
+                max_score=win_rate_weight,
+            ),
+            "incumbent_value": _safe_float(incumbent_summary.get("win_rate_mean"), 0.0),
+            "incumbent_score": _linear_score(
+                incumbent_summary.get("win_rate_mean"),
+                min_value=_safe_float(win_rate_range.get("min"), 0.35),
+                max_value=_safe_float(win_rate_range.get("max"), 0.70),
+                max_score=win_rate_weight,
+            ),
+        },
+        "sharpe_or_risk_adjusted_return_score": {
+            "max_score": float(rar_weight),
+            "challenger_value": _safe_float(challenger_summary.get("risk_adjusted_return_mean"), 0.0),
+            "challenger_score": _linear_score(
+                challenger_summary.get("risk_adjusted_return_mean"),
+                min_value=_safe_float(rar_range.get("min"), -0.20),
+                max_value=_safe_float(rar_range.get("max"), 1.20),
+                max_score=rar_weight,
+            ),
+            "incumbent_value": _safe_float(incumbent_summary.get("risk_adjusted_return_mean"), 0.0),
+            "incumbent_score": _linear_score(
+                incumbent_summary.get("risk_adjusted_return_mean"),
+                min_value=_safe_float(rar_range.get("min"), -0.20),
+                max_value=_safe_float(rar_range.get("max"), 1.20),
+                max_score=rar_weight,
+            ),
+        },
+        "turnover_cost_score": {
+            "max_score": float(cost_weight),
+            "challenger_value": _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0),
+            "challenger_score": _inverse_linear_score(
+                challenger_summary.get("turnover_cost_ratio"),
+                best_value=_safe_float(cost_range.get("best"), 0.0),
+                worst_value=_safe_float(cost_range.get("worst"), 0.02),
+                max_score=cost_weight,
+            ),
+            "incumbent_value": _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0),
+            "incumbent_score": _inverse_linear_score(
+                incumbent_summary.get("turnover_cost_ratio"),
+                best_value=_safe_float(cost_range.get("best"), 0.0),
+                worst_value=_safe_float(cost_range.get("worst"), 0.02),
+                max_score=cost_weight,
+            ),
+        },
+    }
+    challenger_total = float(sum(float(item.get("challenger_score") or 0.0) for item in breakdown.values()))
+    incumbent_total = float(sum(float(item.get("incumbent_score") or 0.0) for item in breakdown.values()))
+    return breakdown, challenger_total, incumbent_total, gate_profile
+
+
 def _build_periodic_scratch_challenger_metric_breakdown(
     *,
     challenger_summary: dict[str, Any],
     incumbent_summary: dict[str, Any],
-) -> tuple[dict[str, Any], float, float]:
+) -> tuple[dict[str, Any], float, float, dict[str, Any]]:
+    gate_profile = _resolve_release_gate_profile(
+        challenger_summary=dict(challenger_summary or {}),
+        release_gate_version=None,
+    )
+    score_weights = gate_profile.get("score_weights") if isinstance(gate_profile.get("score_weights"), dict) else {}
+    score_ranges = gate_profile.get("score_ranges") if isinstance(gate_profile.get("score_ranges"), dict) else {}
+    long_weight = _safe_float(score_weights.get("long_horizon_profitability_after_fee"), 50.0)
+    recent_weight = _safe_float(score_weights.get("recent_horizon_profitability_after_fee"), 25.0)
+    drawdown_weight = _safe_float(score_weights.get("max_drawdown"), 10.0)
+    win_rate_weight = _safe_float(score_weights.get("win_rate"), 5.0)
+    rar_weight = _safe_float(score_weights.get("sharpe_or_risk_adjusted_return"), 5.0)
+    cost_weight = _safe_float(score_weights.get("turnover_cost"), 5.0)
+    long_range = score_ranges.get("long_horizon_profitability_after_fee") if isinstance(score_ranges.get("long_horizon_profitability_after_fee"), dict) else {}
+    recent_range = score_ranges.get("recent_horizon_profitability_after_fee") if isinstance(score_ranges.get("recent_horizon_profitability_after_fee"), dict) else {}
+    drawdown_range = score_ranges.get("max_drawdown") if isinstance(score_ranges.get("max_drawdown"), dict) else {}
+    win_rate_range = score_ranges.get("win_rate") if isinstance(score_ranges.get("win_rate"), dict) else {}
+    rar_range = score_ranges.get("sharpe_or_risk_adjusted_return") if isinstance(score_ranges.get("sharpe_or_risk_adjusted_return"), dict) else {}
+    cost_range = score_ranges.get("turnover_cost") if isinstance(score_ranges.get("turnover_cost"), dict) else {}
     challenger_profitability, challenger_profitability_source = _resolve_compare_profitability_metric(challenger_summary)
     incumbent_profitability, incumbent_profitability_source = _resolve_compare_profitability_metric(incumbent_summary)
     challenger_recent_profitability, challenger_recent_profitability_source = _resolve_recent_profitability_metric(
@@ -259,115 +939,228 @@ def _build_periodic_scratch_challenger_metric_breakdown(
     )
     breakdown = {
         "long_horizon_profitability_after_fee_score": {
-            "max_score": 50.0,
+            "max_score": float(long_weight),
             "challenger_value": float(challenger_profitability),
             "challenger_source": str(challenger_profitability_source),
             "challenger_score": _linear_score(
                 challenger_profitability,
-                min_value=-0.20,
-                max_value=0.20,
-                max_score=50.0,
+                min_value=_safe_float(long_range.get("min"), -0.20),
+                max_value=_safe_float(long_range.get("max"), 0.20),
+                max_score=long_weight,
             ),
             "incumbent_value": float(incumbent_profitability),
             "incumbent_source": str(incumbent_profitability_source),
             "incumbent_score": _linear_score(
                 incumbent_profitability,
-                min_value=-0.20,
-                max_value=0.20,
-                max_score=50.0,
+                min_value=_safe_float(long_range.get("min"), -0.20),
+                max_value=_safe_float(long_range.get("max"), 0.20),
+                max_score=long_weight,
             ),
         },
         "recent_horizon_profitability_after_fee_score": {
-            "max_score": 25.0,
+            "max_score": float(recent_weight),
             "challenger_value": float(challenger_recent_profitability),
             "challenger_source": str(challenger_recent_profitability_source),
             "challenger_score": _linear_score(
                 challenger_recent_profitability,
-                min_value=-0.12,
-                max_value=0.12,
-                max_score=25.0,
+                min_value=_safe_float(recent_range.get("min"), -0.12),
+                max_value=_safe_float(recent_range.get("max"), 0.12),
+                max_score=recent_weight,
             ),
             "incumbent_value": float(incumbent_recent_profitability),
             "incumbent_source": str(incumbent_recent_profitability_source),
             "incumbent_score": _linear_score(
                 incumbent_recent_profitability,
-                min_value=-0.12,
-                max_value=0.12,
-                max_score=25.0,
+                min_value=_safe_float(recent_range.get("min"), -0.12),
+                max_value=_safe_float(recent_range.get("max"), 0.12),
+                max_score=recent_weight,
             ),
         },
         "max_drawdown_score": {
-            "max_score": 10.0,
+            "max_score": float(drawdown_weight),
             "challenger_value": _safe_float(challenger_summary.get("max_drawdown_mean"), -1.0),
             "challenger_score": _linear_score(
                 challenger_summary.get("max_drawdown_mean"),
-                min_value=-0.50,
-                max_value=0.0,
-                max_score=10.0,
+                min_value=_safe_float(drawdown_range.get("min"), -0.50),
+                max_value=_safe_float(drawdown_range.get("max"), 0.0),
+                max_score=drawdown_weight,
             ),
             "incumbent_value": _safe_float(incumbent_summary.get("max_drawdown_mean"), -1.0),
             "incumbent_score": _linear_score(
                 incumbent_summary.get("max_drawdown_mean"),
-                min_value=-0.50,
-                max_value=0.0,
-                max_score=10.0,
+                min_value=_safe_float(drawdown_range.get("min"), -0.50),
+                max_value=_safe_float(drawdown_range.get("max"), 0.0),
+                max_score=drawdown_weight,
             ),
         },
         "win_rate_score": {
-            "max_score": 5.0,
+            "max_score": float(win_rate_weight),
             "challenger_value": _safe_float(challenger_summary.get("win_rate_mean"), 0.0),
             "challenger_score": _linear_score(
                 challenger_summary.get("win_rate_mean"),
-                min_value=0.35,
-                max_value=0.70,
-                max_score=5.0,
+                min_value=_safe_float(win_rate_range.get("min"), 0.35),
+                max_value=_safe_float(win_rate_range.get("max"), 0.70),
+                max_score=win_rate_weight,
             ),
             "incumbent_value": _safe_float(incumbent_summary.get("win_rate_mean"), 0.0),
             "incumbent_score": _linear_score(
                 incumbent_summary.get("win_rate_mean"),
-                min_value=0.35,
-                max_value=0.70,
-                max_score=5.0,
+                min_value=_safe_float(win_rate_range.get("min"), 0.35),
+                max_value=_safe_float(win_rate_range.get("max"), 0.70),
+                max_score=win_rate_weight,
             ),
         },
         "sharpe_or_risk_adjusted_return_score": {
-            "max_score": 5.0,
+            "max_score": float(rar_weight),
             "challenger_value": _safe_float(challenger_summary.get("risk_adjusted_return_mean"), 0.0),
             "challenger_score": _linear_score(
                 challenger_summary.get("risk_adjusted_return_mean"),
-                min_value=-0.20,
-                max_value=1.20,
-                max_score=5.0,
+                min_value=_safe_float(rar_range.get("min"), -0.20),
+                max_value=_safe_float(rar_range.get("max"), 1.20),
+                max_score=rar_weight,
             ),
             "incumbent_value": _safe_float(incumbent_summary.get("risk_adjusted_return_mean"), 0.0),
             "incumbent_score": _linear_score(
                 incumbent_summary.get("risk_adjusted_return_mean"),
-                min_value=-0.20,
-                max_value=1.20,
-                max_score=5.0,
+                min_value=_safe_float(rar_range.get("min"), -0.20),
+                max_value=_safe_float(rar_range.get("max"), 1.20),
+                max_score=rar_weight,
             ),
         },
         "turnover_cost_score": {
-            "max_score": 5.0,
+            "max_score": float(cost_weight),
             "challenger_value": _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0),
             "challenger_score": _inverse_linear_score(
                 challenger_summary.get("turnover_cost_ratio"),
-                best_value=0.0,
-                worst_value=0.02,
-                max_score=5.0,
+                best_value=_safe_float(cost_range.get("best"), 0.0),
+                worst_value=_safe_float(cost_range.get("worst"), 0.02),
+                max_score=cost_weight,
             ),
             "incumbent_value": _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0),
             "incumbent_score": _inverse_linear_score(
                 incumbent_summary.get("turnover_cost_ratio"),
-                best_value=0.0,
-                worst_value=0.02,
-                max_score=5.0,
+                best_value=_safe_float(cost_range.get("best"), 0.0),
+                worst_value=_safe_float(cost_range.get("worst"), 0.02),
+                max_score=cost_weight,
             ),
         },
     }
     challenger_total = float(sum(float(item.get("challenger_score") or 0.0) for item in breakdown.values()))
     incumbent_total = float(sum(float(item.get("incumbent_score") or 0.0) for item in breakdown.values()))
-    return breakdown, challenger_total, incumbent_total
+    return breakdown, challenger_total, incumbent_total, gate_profile
+
+
+def _resolve_business_advisory_profile(*, challenger_summary: dict[str, Any]) -> dict[str, Any]:
+    trader_type = _normalize_trader_type((challenger_summary or {}).get("trader_type"))
+    profile_map = {
+        "stable": {
+            "profile_id": "stable_business_advisory_v1",
+            "recent_window_headwind_floor": -0.03,
+            "recent_window_severe_floor": -0.08,
+            "turnover_cost_warning_abs": 0.010,
+            "turnover_cost_warning_delta": 0.0020,
+            "style_min_rar": 0.15,
+            "style_min_win_rate": 0.48,
+        },
+        "trend": {
+            "profile_id": "trend_business_advisory_v1",
+            "recent_window_headwind_floor": -0.02,
+            "recent_window_severe_floor": -0.07,
+            "turnover_cost_warning_abs": 0.012,
+            "turnover_cost_warning_delta": 0.0025,
+            "style_min_rar": 0.10,
+            "style_min_win_rate": 0.47,
+        },
+        "opportunistic": {
+            "profile_id": "opportunistic_business_advisory_v1",
+            "recent_window_headwind_floor": -0.01,
+            "recent_window_severe_floor": -0.06,
+            "turnover_cost_warning_abs": 0.015,
+            "turnover_cost_warning_delta": 0.0030,
+            "style_min_rar": 0.08,
+            "style_min_win_rate": 0.45,
+        },
+        "explorer": {
+            "profile_id": "explorer_business_advisory_v1",
+            "recent_window_headwind_floor": -0.02,
+            "recent_window_severe_floor": -0.07,
+            "turnover_cost_warning_abs": 0.012,
+            "turnover_cost_warning_delta": 0.0025,
+            "style_min_rar": 0.10,
+            "style_min_win_rate": 0.46,
+        },
+    }
+    resolved = profile_map.get(trader_type, profile_map["trend"])
+    return {
+        "version": _BUSINESS_ADVISORY_VERSION_V1,
+        "profile_id": str(resolved.get("profile_id") or f"{trader_type}_business_advisory_v1"),
+        "trader_type": str(trader_type),
+        "thresholds": dict(resolved),
+    }
+
+
+def _build_business_advisory_payload(
+    *,
+    challenger_summary: dict[str, Any],
+    incumbent_summary: dict[str, Any],
+) -> dict[str, Any]:
+    advisory_profile = _resolve_business_advisory_profile(challenger_summary=challenger_summary)
+    thresholds = advisory_profile.get("thresholds") if isinstance(advisory_profile.get("thresholds"), dict) else {}
+    challenger_recent_profitability, challenger_recent_source = _resolve_recent_profitability_metric(challenger_summary)
+    incumbent_recent_profitability, incumbent_recent_source = _resolve_recent_profitability_metric(incumbent_summary)
+    recent_delta = float(challenger_recent_profitability - incumbent_recent_profitability)
+    challenger_turnover_cost = _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0)
+    incumbent_turnover_cost = _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0)
+    turnover_cost_delta = float(challenger_turnover_cost - incumbent_turnover_cost)
+    challenger_rar = _safe_float(challenger_summary.get("risk_adjusted_return_mean"), 0.0)
+    challenger_win_rate = _safe_float(challenger_summary.get("win_rate_mean"), 0.0)
+    advisory_reasons: list[str] = []
+    severe_reasons: list[str] = []
+    if recent_delta <= _safe_float(thresholds.get("recent_window_headwind_floor"), -0.03):
+        advisory_reasons.append("recent_window_headwind")
+    if challenger_recent_profitability <= _safe_float(thresholds.get("recent_window_severe_floor"), -0.08):
+        advisory_reasons.append("recent_window_headwind")
+        severe_reasons.append("recent_window_headwind")
+    if challenger_turnover_cost >= _safe_float(thresholds.get("turnover_cost_warning_abs"), 0.01) or turnover_cost_delta >= _safe_float(
+        thresholds.get("turnover_cost_warning_delta"), 0.002
+    ):
+        advisory_reasons.append("execution_friction_warning")
+    if challenger_rar < _safe_float(thresholds.get("style_min_rar"), 0.10) or challenger_win_rate < _safe_float(
+        thresholds.get("style_min_win_rate"), 0.47
+    ):
+        advisory_reasons.append("style_market_mismatch_hint")
+    deduped_reasons = list(dict.fromkeys(str(item) for item in advisory_reasons if str(item)))
+    advisory_level = "none"
+    if severe_reasons:
+        advisory_level = "severe"
+    elif deduped_reasons:
+        advisory_level = "warning"
+    return {
+        "business_advisory_version": str(advisory_profile.get("version") or _BUSINESS_ADVISORY_VERSION_V1),
+        "business_advisory_profile_id": str(advisory_profile.get("profile_id") or ""),
+        "business_advisory_level": str(advisory_level),
+        "business_advisory_reasons": list(deduped_reasons),
+        "business_advisory_metrics": {
+            "recent_window_metrics": {
+                "challenger_recent_profitability_after_fee": float(challenger_recent_profitability),
+                "challenger_recent_profitability_source": str(challenger_recent_source),
+                "incumbent_recent_profitability_after_fee": float(incumbent_recent_profitability),
+                "incumbent_recent_profitability_source": str(incumbent_recent_source),
+                "recent_profitability_after_fee_delta": float(recent_delta),
+            },
+            "execution_friction_metrics": {
+                "challenger_turnover_cost_ratio": float(challenger_turnover_cost),
+                "incumbent_turnover_cost_ratio": float(incumbent_turnover_cost),
+                "turnover_cost_ratio_delta": float(turnover_cost_delta),
+            },
+            "market_stage_metrics": {
+                "trader_type": str(advisory_profile.get("trader_type") or ""),
+                "risk_adjusted_return_mean": float(challenger_rar),
+                "win_rate_mean": float(challenger_win_rate),
+            },
+            "thresholds": dict(thresholds),
+        },
+    }
 
 
 def _apply_training_release_gate(
@@ -384,13 +1177,48 @@ def _apply_training_release_gate(
     incumbent_summary = (
         incumbent_candidate.get("summary") if isinstance((incumbent_candidate or {}).get("summary"), dict) else {}
     )
-    breakdown, challenger_total, incumbent_total = _build_periodic_scratch_challenger_metric_breakdown(
+    legacy_breakdown, legacy_challenger_total, legacy_incumbent_total, legacy_gate_profile = _build_periodic_scratch_challenger_metric_breakdown(
         challenger_summary=dict(challenger_summary or {}),
         incumbent_summary=dict(incumbent_summary or {}),
+    )
+    model_breakdown, model_challenger_total, model_incumbent_total, model_gate_profile = _build_model_gate_metric_breakdown(
+        challenger_summary=dict(challenger_summary or {}),
+        incumbent_summary=dict(incumbent_summary or {}),
+        release_gate_version=release_gate_version,
+    )
+    thresholds = model_gate_profile.get("thresholds") if isinstance(model_gate_profile.get("thresholds"), dict) else {}
+    model_window_metric_keys = (
+        model_gate_profile.get("window_metric_keys") if isinstance(model_gate_profile.get("window_metric_keys"), dict) else {}
+    )
+    legacy_thresholds = (
+        legacy_gate_profile.get("thresholds") if isinstance(legacy_gate_profile.get("thresholds"), dict) else {}
     )
     profitability_after_fee, _ = _resolve_compare_profitability_metric(challenger_summary)
     incumbent_profitability_after_fee, _ = _resolve_compare_profitability_metric(incumbent_summary)
     profitability_delta = float(profitability_after_fee - incumbent_profitability_after_fee)
+    primary_window_key = str(model_window_metric_keys.get("primary") or "")
+    secondary_window_key = str(model_window_metric_keys.get("secondary") or "")
+    challenger_primary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, primary_window_key)
+    incumbent_primary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, primary_window_key)
+    primary_window_profitability_delta = float(challenger_primary_window_profitability - incumbent_primary_window_profitability)
+    challenger_secondary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, secondary_window_key)
+    incumbent_secondary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, secondary_window_key)
+    secondary_window_profitability_delta = float(
+        challenger_secondary_window_profitability - incumbent_secondary_window_profitability
+    )
+    tertiary_window_key = str(model_window_metric_keys.get("tertiary") or "")
+    challenger_tertiary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, tertiary_window_key)
+    incumbent_tertiary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, tertiary_window_key)
+    tertiary_window_profitability_delta = float(
+        challenger_tertiary_window_profitability - incumbent_tertiary_window_profitability
+    )
+    recent_profitability_after_fee, _ = _resolve_recent_profitability_metric(challenger_summary)
+    incumbent_recent_profitability_after_fee, _ = _resolve_recent_profitability_metric(incumbent_summary)
+    recent_profitability_delta = float(recent_profitability_after_fee - incumbent_recent_profitability_after_fee)
+    risk_adjusted_return_delta = float(
+        _safe_float(challenger_summary.get("risk_adjusted_return_mean"), 0.0)
+        - _safe_float(incumbent_summary.get("risk_adjusted_return_mean"), 0.0)
+    )
     win_rate_delta = float(
         _safe_float(challenger_summary.get("win_rate_mean"), 0.0)
         - _safe_float(incumbent_summary.get("win_rate_mean"), 0.0)
@@ -404,6 +1232,7 @@ def _apply_training_release_gate(
         - _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0)
     )
     hard_failures: list[str] = []
+    drawdown_gate: dict[str, Any] = {}
     compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
     if compare_status != "ready":
         hard_failures.append("challenger_compare_summary_not_ready")
@@ -412,19 +1241,35 @@ def _apply_training_release_gate(
     if not bool(challenger_summary.get("evidence_gate_passed")):
         hard_failures.append("challenger_evidence_gate_failed")
     if isinstance(incumbent_candidate, dict):
-        max_dd_tol = float(compare_cfg.get("max_drawdown_degrade_tolerance") or 0.0)
-        if _safe_float(challenger_summary.get("max_drawdown_mean"), 0.0) < (
-            _safe_float(incumbent_summary.get("max_drawdown_mean"), 0.0) - max_dd_tol
-        ):
-            hard_failures.append("max_drawdown_degraded_too_much")
+        drawdown_gate = _evaluate_max_drawdown_gate(
+            challenger_summary=dict(challenger_summary or {}),
+            incumbent_summary=dict(incumbent_summary or {}),
+            compare_cfg=dict(compare_cfg or {}),
+            gate_profile=dict(model_gate_profile or {}),
+            primary_window_profitability_delta=primary_window_profitability_delta,
+            profitability_delta=profitability_delta,
+            risk_adjusted_return_delta=risk_adjusted_return_delta,
+        )
+        if not bool(drawdown_gate.get("passed")):
+            hard_failures.append(str(drawdown_gate.get("reason") or "max_drawdown_degraded_too_much"))
         cost_tol = float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0)
         if _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0) > (
             _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0) + cost_tol
         ):
             hard_failures.append("turnover_cost_degraded_too_much")
-        if profitability_delta < 0.0:
+        if profitability_delta < _safe_float(thresholds.get("profitability_after_fee_delta_min"), 0.0):
             hard_failures.append("profitability_after_fee_delta_negative")
-        if win_rate_delta <= -0.03:
+        primary_window_delta_min = thresholds.get("primary_window_profitability_after_fee_delta_min")
+        if primary_window_delta_min is not None and primary_window_profitability_delta < _safe_float(
+            primary_window_delta_min, -999.0
+        ):
+            hard_failures.append("primary_window_profitability_after_fee_delta_negative")
+        secondary_window_delta_min = thresholds.get("secondary_window_profitability_after_fee_delta_min")
+        if secondary_window_delta_min is not None and secondary_window_profitability_delta < _safe_float(
+            secondary_window_delta_min, -999.0
+        ):
+            hard_failures.append("secondary_window_profitability_after_fee_delta_below_floor")
+        if win_rate_delta <= _safe_float(thresholds.get("win_rate_delta_floor"), -0.03):
             hard_failures.append("win_rate_delta_below_floor")
     else:
         if profitability_after_fee < 0.0:
@@ -432,10 +1277,44 @@ def _apply_training_release_gate(
     if str(decision.get("reason") or "") == "observation_schema_lifecycle_not_formal":
         hard_failures.append("observation_schema_lifecycle_not_formal")
     hard_passed = len(hard_failures) == 0
-    score_delta = None if not isinstance(incumbent_candidate, dict) else float(challenger_total - incumbent_total)
-    score_passed = bool(challenger_total >= 60.0 and (score_delta is None or score_delta >= 2.0))
-    release_gate_mode = str(release_gate_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION)
-    release_gate_passed = bool(hard_passed and score_passed)
+    model_gate_score_delta = (
+        None if not isinstance(incumbent_candidate, dict) else float(model_challenger_total - model_incumbent_total)
+    )
+    model_gate_score_passed = bool(
+        model_challenger_total >= _safe_float(thresholds.get("challenger_total_score_min"), 60.0)
+        and (
+            model_gate_score_delta is None
+            or model_gate_score_delta >= _safe_float(thresholds.get("score_delta_min"), 2.0)
+        )
+    )
+    model_gate_passed = bool(hard_passed and model_gate_score_passed)
+    model_gate_reason = (
+        "model_gate_passed"
+        if model_gate_passed
+        else str(
+            hard_failures[0]
+            if hard_failures
+            else (
+                "model_gate_score_below_threshold"
+                if not model_gate_score_passed
+                else str(decision.get("reason") or "keep_incumbent")
+            )
+        )
+    )
+    legacy_score_delta = (
+        None if not isinstance(incumbent_candidate, dict) else float(legacy_challenger_total - legacy_incumbent_total)
+    )
+    legacy_score_passed = bool(
+        legacy_challenger_total >= _safe_float(legacy_thresholds.get("challenger_total_score_min"), 60.0)
+        and (
+            legacy_score_delta is None
+            or legacy_score_delta >= _safe_float(legacy_thresholds.get("score_delta_min"), 2.0)
+        )
+    )
+    release_gate_mode = str(
+        legacy_gate_profile.get("mode") or release_gate_version or _UNIFIED_CHAMPION_REPLACE_GATE_VERSION
+    )
+    release_gate_passed = bool(hard_passed and legacy_score_passed)
     release_gate_decision_reason = (
         "unified_release_gate_passed"
         if release_gate_passed
@@ -444,10 +1323,14 @@ def _apply_training_release_gate(
             if hard_failures
             else (
                 "release_gate_score_below_threshold"
-                if not score_passed
+                if not legacy_score_passed
                 else str(decision.get("reason") or "keep_incumbent")
             )
         )
+    )
+    business_advisory_payload = _build_business_advisory_payload(
+        challenger_summary=dict(challenger_summary or {}),
+        incumbent_summary=dict(incumbent_summary or {}),
     )
     legacy_decision = {
         "decision": str(decision.get("decision") or ""),
@@ -460,33 +1343,77 @@ def _apply_training_release_gate(
         "legacy_compare_decision": dict(legacy_decision),
         "legacy_compare_promoted": bool(legacy_decision.get("promoted")),
         "legacy_compare_reason": str(legacy_decision.get("reason") or ""),
-        "release_gate_mode": str(release_gate_mode),
-        "release_gate_hard_passed": bool(hard_passed),
-        "release_gate_passed": bool(release_gate_passed),
-        "release_gate_total_score": float(challenger_total),
-        "release_gate_incumbent_total_score": (
-            float(incumbent_total) if isinstance(incumbent_candidate, dict) else None
+        "model_gate_version": str(model_gate_profile.get("version") or _MODEL_GATE_VERSION_V1),
+        "model_gate_profile_id": str(model_gate_profile.get("profile_id") or ""),
+        "model_gate_passed": bool(model_gate_passed),
+        "model_gate_reason": str(model_gate_reason),
+        "model_gate_score": float(model_challenger_total),
+        "model_gate_incumbent_score": (
+            float(model_incumbent_total) if isinstance(incumbent_candidate, dict) else None
         ),
-        "release_gate_score_delta": (float(score_delta) if score_delta is not None else None),
-        "release_gate_decision_reason": str(release_gate_decision_reason),
-        "release_gate_metric_breakdown": {
-            **dict(breakdown),
+        "model_gate_score_delta": (
+            float(model_gate_score_delta) if model_gate_score_delta is not None else None
+        ),
+        "model_gate_metric_breakdown": {
+            **dict(model_breakdown),
             "hard_failures": list(hard_failures),
-            "thresholds": {
-                "challenger_total_score_min": 60.0,
-                "score_delta_min": 2.0,
-                "profitability_after_fee_delta_min": 0.0,
-                "win_rate_delta_floor": -0.03,
-            },
+            "thresholds": dict(thresholds),
             "deltas": {
                 "profitability_after_fee": float(profitability_delta),
+                "primary_window_profitability_after_fee": float(primary_window_profitability_delta),
+                "secondary_window_profitability_after_fee": float(secondary_window_profitability_delta),
+                "tertiary_window_profitability_after_fee": float(tertiary_window_profitability_delta),
+                "recent_profitability_after_fee": float(recent_profitability_delta),
+                "risk_adjusted_return_mean": float(risk_adjusted_return_delta),
                 "max_drawdown_mean": float(max_drawdown_delta),
                 "win_rate_mean": float(win_rate_delta),
                 "turnover_cost_ratio": float(turnover_cost_delta),
             },
+            "gate_profile": {
+                "version": str(model_gate_profile.get("version") or _MODEL_GATE_VERSION_V1),
+                "profile_id": str(model_gate_profile.get("profile_id") or ""),
+                "trader_type": str(model_gate_profile.get("trader_type") or ""),
+                "window_metric_keys": dict(model_gate_profile.get("window_metric_keys") or {}),
+                "score_weights": dict(model_gate_profile.get("score_weights") or {}),
+                "window_score_ranges": dict(model_gate_profile.get("window_score_ranges") or {}),
+                "max_drawdown_compensation": dict(model_gate_profile.get("max_drawdown_compensation") or {}),
+            },
+            "max_drawdown_gate": dict(drawdown_gate),
+        },
+        "business_advisory_version": str(
+            business_advisory_payload.get("business_advisory_version") or _BUSINESS_ADVISORY_VERSION_V1
+        ),
+        "business_advisory_profile_id": str(business_advisory_payload.get("business_advisory_profile_id") or ""),
+        "business_advisory_level": str(business_advisory_payload.get("business_advisory_level") or "none"),
+        "business_advisory_reasons": list(business_advisory_payload.get("business_advisory_reasons") or []),
+        "business_advisory_metrics": dict(business_advisory_payload.get("business_advisory_metrics") or {}),
+        "release_gate_mode": str(release_gate_mode),
+        "release_gate_hard_passed": bool(hard_passed),
+        "release_gate_passed": bool(release_gate_passed),
+        "release_gate_total_score": float(legacy_challenger_total),
+        "release_gate_incumbent_total_score": (
+            float(legacy_incumbent_total) if isinstance(incumbent_candidate, dict) else None
+        ),
+        "release_gate_score_delta": (float(legacy_score_delta) if legacy_score_delta is not None else None),
+        "release_gate_decision_reason": str(release_gate_decision_reason),
+        "release_gate_metric_breakdown": {
+            **dict(legacy_breakdown),
+            "hard_failures": list(hard_failures),
+            "thresholds": dict(legacy_thresholds),
+            "deltas": {
+                "profitability_after_fee": float(profitability_delta),
+                "recent_profitability_after_fee": float(recent_profitability_delta),
+                "max_drawdown_mean": float(max_drawdown_delta),
+                "win_rate_mean": float(win_rate_delta),
+                "turnover_cost_ratio": float(turnover_cost_delta),
+            },
+            "gate_profile": {
+                "mode": str(legacy_gate_profile.get("mode") or ""),
+                "score_weights": dict(legacy_gate_profile.get("score_weights") or {}),
+            },
         },
     }
-    if release_gate_passed:
+    if model_gate_passed:
         if not isinstance(incumbent_candidate, dict):
             updated["decision"] = "promote_initial_incumbent"
             updated["reason"] = "unified_release_gate_passed"
@@ -499,8 +1426,11 @@ def _apply_training_release_gate(
     else:
         updated["decision"] = "keep_incumbent"
         updated["promoted"] = False
-        updated["reason"] = str(release_gate_decision_reason)
-        updated["decision_reasons"] = [str(release_gate_decision_reason)]
+        fallback_reason = str(model_gate_reason)
+        if fallback_reason == "model_gate_score_below_threshold" and not release_gate_passed:
+            fallback_reason = str(release_gate_decision_reason)
+        updated["reason"] = str(fallback_reason)
+        updated["decision_reasons"] = [str(fallback_reason)]
     if lane == _PERIODIC_SCRATCH_CHALLENGER_LANE:
         updated["training_release_lane"] = _PERIODIC_SCRATCH_CHALLENGER_LANE
     return updated
@@ -628,11 +1558,35 @@ def _evaluate_promotion_decision(
     incumbent_score = float(incumbent_candidate.get("compare_score") or incumbent_score_fallback)
     decision_reasons: list[str] = []
 
-    max_dd_tol = float(compare_cfg.get("max_drawdown_degrade_tolerance") or 0.0)
-    if _safe_float(challenger_summary.get("max_drawdown_mean"), 0.0) < (
-        _safe_float(incumbent_summary.get("max_drawdown_mean"), 0.0) - max_dd_tol
-    ):
-        decision_reasons.append("max_drawdown_degraded_too_much")
+    model_gate_profile = _resolve_model_gate_profile(
+        challenger_summary=dict(challenger_summary or {}),
+        release_gate_version=release_gate_version,
+    )
+    model_window_metric_keys = (
+        model_gate_profile.get("window_metric_keys") if isinstance(model_gate_profile.get("window_metric_keys"), dict) else {}
+    )
+    primary_window_key = str(model_window_metric_keys.get("primary") or "")
+    challenger_primary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, primary_window_key)
+    incumbent_primary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, primary_window_key)
+    drawdown_gate = _evaluate_max_drawdown_gate(
+        challenger_summary=dict(challenger_summary or {}),
+        incumbent_summary=dict(incumbent_summary or {}),
+        compare_cfg=dict(compare_cfg or {}),
+        gate_profile=dict(model_gate_profile or {}),
+        primary_window_profitability_delta=float(
+            challenger_primary_window_profitability - incumbent_primary_window_profitability
+        ),
+        profitability_delta=float(
+            _resolve_compare_profitability_metric(challenger_summary)[0]
+            - _resolve_compare_profitability_metric(incumbent_summary)[0]
+        ),
+        risk_adjusted_return_delta=float(
+            _safe_float(challenger_summary.get("risk_adjusted_return_mean"), 0.0)
+            - _safe_float(incumbent_summary.get("risk_adjusted_return_mean"), 0.0)
+        ),
+    )
+    if not bool(drawdown_gate.get("passed")):
+        decision_reasons.append(str(drawdown_gate.get("reason") or "max_drawdown_degraded_too_much"))
 
     cost_tol = float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0)
     if _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0) > (
@@ -734,8 +1688,12 @@ __all__ = [
     "_compute_compare_score_with_details",
     "_apply_training_release_gate",
     "_apply_observation_schema_lifecycle_promotion_guard",
+    "_build_business_advisory_payload",
+    "_build_model_gate_metric_breakdown",
     "_evaluate_promotion_decision",
     "_evaluate_registry_write_gate",
     "_resolve_compare_config",
+    "_resolve_business_advisory_profile",
     "_resolve_compare_profitability_metric",
+    "_resolve_model_gate_profile",
 ]

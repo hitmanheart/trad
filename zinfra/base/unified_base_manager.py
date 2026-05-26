@@ -16,6 +16,14 @@ from .lifecycle_hooks_mixin import LifecycleHooksMixin
 T = TypeVar("T")
 
 _CONFIG_MANAGER_COMPAT_COUNTERS: dict[str, int] = {}
+UNIFIED_BASE_MANAGER_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 def _record_config_manager_compat(counter_name: str) -> None:
@@ -146,7 +154,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
             self._initialized = True
             self._logger.info(f"管理器 {self._name} 初始化完成")
 
-        except Exception as e:
+        except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             raise ManagerError(f"初始化管理器失败: {e}") from e
 
     def start(self) -> None:
@@ -178,7 +186,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
             self._stopped = False
             self._logger.info(f"管理器 {self._name} 启动完成")
 
-        except Exception as e:
+        except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             raise ManagerError(f"启动管理器失败: {e}") from e
 
     def stop(self) -> None:
@@ -211,7 +219,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
             self._stopped = True
             self._logger.info(f"管理器 {self._name} 停止完成")
 
-        except Exception as e:
+        except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             raise ManagerError(f"停止管理器失败: {e}") from e
 
     def restart(self) -> None:
@@ -232,7 +240,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
 
             self._logger.info(f"管理器 {self._name} 重启完成")
 
-        except Exception as e:
+        except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             raise ManagerError(f"重启管理器失败: {e}") from e
 
     def update_config(self, config: dict[str, Any]) -> None:
@@ -546,7 +554,7 @@ class UnifiedManager(BaseManager):
 
             self._initialized = True
             self._logger.info(f"管理器 {self._name} 初始化完成")
-        except Exception as e:
+        except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             self._logger.error(f"初始化管理器 {self._name} 失败: {e!s}")
             raise
 
@@ -670,7 +678,7 @@ class UnifiedManager(BaseManager):
             try:
                 self._logger.info(f"初始化子管理器 {name}")
                 manager.initialize()
-            except Exception as e:
+            except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
                 raise ManagerError(f"初始化子管理器 {name} 失败: {e}") from e
 
     def _start_impl(self) -> None:
@@ -717,7 +725,7 @@ class UnifiedManager(BaseManager):
                 try:
                     self._logger.info(f"停止子管理器 {name}")
                     manager.stop()
-                except Exception as e:
+                except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
                     self._logger.error(f"停止子管理器 {name} 失败: {e}")
 
     def __str__(self) -> str:

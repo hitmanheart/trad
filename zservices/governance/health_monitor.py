@@ -26,6 +26,14 @@ HEALTHY_STATUS = ServiceHealthStatus.HEALTHY
 DEGRADED_STATUS = ServiceHealthStatus.DEGRADED
 UNHEALTHY_STATUS = ServiceHealthStatus.UNHEALTHY
 UNKNOWN_STATUS = ServiceHealthStatus.UNKNOWN
+HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 # 注意：HealthCheckStrategy 和 RecoveryAction 已迁移到 share.types.performance_types
@@ -212,7 +220,7 @@ class ServiceHealthMonitor:
                 if self._stop_event.wait(timeout=self.config.check_interval):
                     break
 
-            except Exception as e:
+            except HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"监控循环异常: {e}")
 
                 # 审计监控异常
@@ -475,7 +483,7 @@ class ServiceHealthMonitor:
             else:
                 self.logger.warning(f"服务 {service_name} 恢复失败")
 
-        except Exception as e:
+        except HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"恢复服务 {service_name} 时出错: {e}")
 
             # 审计恢复异常
@@ -512,7 +520,7 @@ class ServiceHealthMonitor:
 
             return False
 
-        except Exception as e:
+        except HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"重启服务 {service_name} 失败: {e}")
             return False
 
@@ -533,7 +541,7 @@ class ServiceHealthMonitor:
 
             return False
 
-        except Exception as e:
+        except HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"重置服务 {service_name} 失败: {e}")
             return False
 
@@ -553,7 +561,7 @@ class ServiceHealthMonitor:
 
             return False
 
-        except Exception as e:
+        except HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"执行自定义恢复动作失败 {e}")
             return False
 

@@ -27,7 +27,7 @@ class AkshareLoader:
             logger.info("Akshare loader initialized successfully")
             self.is_initialized = True
             return True
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Failed to initialize Akshare loader: {e}")
             return False
 
@@ -65,7 +65,7 @@ class AkshareLoader:
 
             logger.info(f"Fetched {len(stock_list)} stocks from Akshare")
             return stock_list
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Failed to fetch stock list: {e}")
             return pd.DataFrame()
 
@@ -96,7 +96,7 @@ class AkshareLoader:
 
             logger.info(f"Fetched {len(data)} records for stock {symbol}")
             return data
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Failed to fetch stock data for {symbol}: {e}")
             return pd.DataFrame()
 
@@ -135,7 +135,7 @@ class AkshareLoader:
 
             logger.info(f"Akshare north flow data fetch completed. Retrieved {len(result)} records")
             return result
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Failed to fetch north flow data: {e}")
             return pd.DataFrame()
 
@@ -161,7 +161,7 @@ class AkshareLoader:
                 f"Akshare fund data fetch completed. Retrieved data for {len(fund_list)} funds",
             )
             return result
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Failed to fetch fund data: {e}")
             return {}
 
@@ -185,7 +185,7 @@ class AkshareLoader:
 
             logger.info("Akshare economic data fetch completed")
             return result
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Failed to fetch economic data: {e}")
             return {}
 

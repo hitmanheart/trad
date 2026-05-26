@@ -33,6 +33,14 @@ SERVICE_LIFECYCLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+SERVICE_GOVERNANCE_OPERATION_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class ServiceGovernanceBase(ABC):
@@ -212,7 +220,7 @@ class ServiceGovernanceBase(ABC):
 
                     return result
 
-                except Exception as e:
+                except SERVICE_GOVERNANCE_OPERATION_EXCEPTIONS as e:
                     # 记录操作失败
                     duration_ms = (time.time() - start_time) * 1000
                     self.audit_exception(
@@ -342,7 +350,7 @@ class ServiceGovernanceBase(ABC):
                 },
             )
 
-        except Exception as e:
+        except SERVICE_LIFECYCLE_EXCEPTIONS as e:
             self.audit_exception(operation="service_shutdown", exception=e)
             raise
 

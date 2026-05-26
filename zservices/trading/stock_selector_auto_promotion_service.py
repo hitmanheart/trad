@@ -128,7 +128,7 @@ def _cleanup_model_artifacts(*, model_dir: Path, keep_basenames: set[str]) -> di
         try:
             path.unlink()
             deleted.append(path.as_posix())
-        except Exception as exc:
+        except (OSError, PermissionError, FileNotFoundError, TypeError, AttributeError) as exc:
             failed.append({"path": path.as_posix(), "error": str(exc)})
     return {
         "status": "success" if not failed else "partial",

@@ -12,7 +12,7 @@ Test coverage:
 5. Error propagation integration tests
 """
 
-import threading
+import concurrent.futures
 import time
 from unittest.mock import Mock, call
 
@@ -215,36 +215,27 @@ class TestCoreServicesMigrationIntegration:
         test_data = pd.DataFrame({"symbol": ["000001"], "price": [10.0]})
         self.mock_data_manager.get_data.return_value = test_data
 
-        def concurrent_data_access(symbol, results_list):
-            try:
-                # Simulate concurrent data access
-                cache_key = f"concurrent:{symbol}"
+        def concurrent_data_access(symbol):
+            # Simulate concurrent data access
+            cache_key = f"concurrent:{symbol}"
 
-                # Check cache
-                cached = self.mock_cache_manager.get(cache_key)
-                if cached is None:
-                    # Get data
-                    data = self.mock_data_manager.get_data("stock", symbol)
-                    # Set cache
-                    self.mock_cache_manager.set(cache_key, data)
-                    results_list.append(data)
-                else:
-                    results_list.append(cached)
-            except Exception as e:
-                results_list.append(e)
+            # Check cache
+            cached = self.mock_cache_manager.get(cache_key)
+            if cached is None:
+                # Get data
+                data = self.mock_data_manager.get_data("stock", symbol)
+                # Set cache
+                self.mock_cache_manager.set(cache_key, data)
+                return data
+            return cached
 
         # Create concurrent test
-        threads = []
-        results = []
-
-        for i in range(5):
-            thread = threading.Thread(target=concurrent_data_access, args=(f"00000{i}", results))
-            threads.append(thread)
-            thread.start()
-
-        # Wait for all threads to complete
-        for thread in threads:
-            thread.join()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
+            futures = [
+                executor.submit(concurrent_data_access, f"00000{i}")
+                for i in range(5)
+            ]
+            results = [future.result() for future in futures]
 
         # Verify results
         assert len(results) == 5

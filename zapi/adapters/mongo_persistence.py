@@ -3,10 +3,21 @@
 from datetime import datetime
 from typing import Any
 
+from bson.errors import InvalidId
 from bson.objectid import ObjectId
 from pymongo import MongoClient
+from pymongo.errors import PyMongoError
 
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_uri
+
+RECOVERABLE_PERSISTENCE_EXCEPTIONS = (
+    PyMongoError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 
 class MongoPersistenceAdapter:
@@ -58,7 +69,7 @@ class MongoPersistenceAdapter:
                 }
                 api_runs.append(api_run)
             return api_runs
-        except Exception:
+        except RECOVERABLE_PERSISTENCE_EXCEPTIONS:
             return []
 
     def get_generations_by_run_id(self, run_id: str) -> list[dict[str, Any]]:
@@ -76,7 +87,7 @@ class MongoPersistenceAdapter:
                 }
                 api_generations.append(api_run)
             return api_generations
-        except Exception:
+        except RECOVERABLE_PERSISTENCE_EXCEPTIONS:
             return []
 
     def get_best_strategy_by_generation_id(self, generation_id: str) -> dict[str, Any] | None:
@@ -93,13 +104,13 @@ class MongoPersistenceAdapter:
                 "fitness": strategy.get("fitness", 0.0),
                 "metrics": strategy.get("metrics", {}),
             }
-        except Exception:
+        except (InvalidId, *RECOVERABLE_PERSISTENCE_EXCEPTIONS):
             return None
 
     def close(self) -> None:
         try:
             self.client.close()
-        except Exception:
+        except (PyMongoError, AttributeError, TypeError):
             pass
 
 

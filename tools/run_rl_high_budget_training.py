@@ -71,6 +71,28 @@ _MIN_CANDIDATE_SAMPLING_FIELDS = (
     "fine_selection_priority_ratio",
 )
 
+RECOVERABLE_HIGH_BUDGET_NUMERIC_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    OverflowError,
+)
+
+RECOVERABLE_HIGH_BUDGET_JSON_EXCEPTIONS = (
+    OSError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
+
+RECOVERABLE_HIGH_BUDGET_RUNTIME_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
+
 
 def _read_json(path: Path) -> dict[str, Any]:
     obj = json.loads(path.read_text(encoding="utf-8"))
@@ -99,7 +121,7 @@ def _coerce_float(value: Any) -> float | None:
         if value is None:
             return None
         return float(value)
-    except Exception:
+    except RECOVERABLE_HIGH_BUDGET_NUMERIC_EXCEPTIONS:
         return None
 
 
@@ -155,7 +177,7 @@ def _load_monthly_return_summary_for_trader(
     for path in sorted(history_dir.glob("*.json")):
         try:
             obj = _read_json(path)
-        except Exception:
+        except RECOVERABLE_HIGH_BUDGET_JSON_EXCEPTIONS:
             continue
         results = obj.get("results") if isinstance(obj.get("results"), dict) else {}
         node = results.get(result_key) if isinstance(results.get(result_key), dict) else {}
@@ -389,7 +411,7 @@ def _find_matching_active_formal_batch_task(*, schedule_path: str) -> dict[str, 
     matched: list[dict[str, Any]] = []
     try:
         rows = list_active_training_tasks()
-    except Exception:
+    except RECOVERABLE_HIGH_BUDGET_RUNTIME_EXCEPTIONS:
         return {}
     for row in rows:
         if not isinstance(row, dict):
@@ -423,7 +445,7 @@ def _estimate_high_budget_eta_from_child_task(
     child = dict(child_task or {})
     try:
         child_eta = float(child.get("eta_seconds"))
-    except Exception:
+    except RECOVERABLE_HIGH_BUDGET_NUMERIC_EXCEPTIONS:
         return None
     child_completed_units = max(0, min(int(child.get("completed_units") or 0), max(int(traders_per_pass), 1)))
     current_pass_remaining = max(int(traders_per_pass) - int(child_completed_units), 0)
@@ -608,7 +630,7 @@ def _build_index_daily_preflight(*, coverage: dict[str, Any], as_of_date: str) -
             latest_dt = datetime.strptime(latest, "%Y%m%d").date()
             target_dt = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
             gap_days = int((target_dt - latest_dt).days)
-        except Exception:
+        except RECOVERABLE_HIGH_BUDGET_NUMERIC_EXCEPTIONS:
             gap_days = None
     ready = bool(latest)
     if gap_days is not None:
@@ -632,7 +654,7 @@ def _collect_market_env_cache_targets(*, schedule: dict[str, Any], traders: list
             index_symbols.append(index_symbol)
         try:
             lookback_days = max(int(lookback_days), int(node.get("market_env_lookback_days") or 120))
-        except Exception:
+        except RECOVERABLE_HIGH_BUDGET_NUMERIC_EXCEPTIONS:
             lookback_days = max(int(lookback_days), 120)
     return {
         "index_symbols": list(index_symbols or ["000001.SH"]),
@@ -645,7 +667,7 @@ def _load_registry_snapshot() -> dict[str, Any]:
         return {}
     try:
         return _read_json(_REGISTRY_PATH)
-    except Exception:
+    except RECOVERABLE_HIGH_BUDGET_JSON_EXCEPTIONS:
         return {}
 
 
@@ -654,7 +676,7 @@ def _load_bootstrap_registry_snapshot() -> dict[str, Any]:
         return {}
     try:
         return _read_json(_BOOTSTRAP_REGISTRY_PATH)
-    except Exception:
+    except RECOVERABLE_HIGH_BUDGET_JSON_EXCEPTIONS:
         return {}
 
 
@@ -666,7 +688,7 @@ def _parse_batch_stdout(stdout: str) -> dict[str, Any]:
         obj = json.loads(raw)
         if isinstance(obj, dict):
             return obj
-    except Exception:
+    except RECOVERABLE_HIGH_BUDGET_JSON_EXCEPTIONS:
         pass
 
     decoder = json.JSONDecoder()
@@ -713,7 +735,7 @@ def _load_manifest_metadata(manifest_path: str) -> dict[str, Any]:
         return {}
     try:
         obj = _read_json(path)
-    except Exception:
+    except RECOVERABLE_HIGH_BUDGET_JSON_EXCEPTIONS:
         return {}
     meta = obj.get("metadata")
     return dict(meta) if isinstance(meta, dict) else {}
@@ -2887,7 +2909,7 @@ def main() -> int:
     finally:
         try:
             remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
-        except Exception:
+        except RECOVERABLE_HIGH_BUDGET_RUNTIME_EXCEPTIONS:
             pass
 
 

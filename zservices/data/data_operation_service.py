@@ -246,7 +246,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             logger.info(f"全量数据加载任务已启动 {len(symbols)}只股票，{start_date} 至 {end_date}")
             return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"全量数据加载失败: {e}")
             return False
 
@@ -303,7 +303,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             logger.info(f"增量数据更新任务已启动 {len(symbols)}只股票，{start_date} 至 {end_date}")
             return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"增量数据更新失败: {e}")
             return False
 
@@ -357,7 +357,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             try:
                 self.service_orchestrator.stop()
                 logger.info("服务编排器已停止")
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(f"停止服务编排器失败 {e}")
             finally:
                 self.service_orchestrator = None
@@ -509,7 +509,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
                     )
             task_manager.stop()
             return True
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"停止任务失败: {e}")
             return False
 
@@ -585,7 +585,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         try:
             if hasattr(self, "stop_task_manager_interface"):
                 self.stop_task_manager_interface()
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             # 忽略析构时的异常，避免影响程序退出
             pass
 

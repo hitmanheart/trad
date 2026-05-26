@@ -738,6 +738,63 @@ def _build_eval_symbol_maps(
     return long_eval_symbol_map, recent_eval_symbol_map
 
 
+def _build_eval_summary_payload(
+    *,
+    eval_metrics: dict[str, Any],
+    window_days: int,
+    label: str,
+) -> dict[str, Any]:
+    metrics = dict(eval_metrics or {}) if isinstance(eval_metrics, dict) else {}
+    profitability_after_fee = metrics.get("profitability_after_fee")
+    profitability_after_fee_source = str(metrics.get("profitability_after_fee_source") or "")
+    if not isinstance(profitability_after_fee, (int, float)):
+        profitability_after_fee_estimate = (
+            metrics.get("profitability_after_fee_estimate")
+            if isinstance(metrics.get("profitability_after_fee_estimate"), dict)
+            else {}
+        )
+        profitability_after_fee_est = (
+            profitability_after_fee_estimate.get("realistic_with_min_commission")
+            if isinstance(profitability_after_fee_estimate, dict)
+            else None
+        )
+        if isinstance(profitability_after_fee_est, (int, float)):
+            profitability_after_fee = float(profitability_after_fee_est)
+            profitability_after_fee_source = (
+                "eval_metrics.profitability_after_fee_estimate.realistic_with_min_commission"
+            )
+    turnover_cost_ratio = metrics.get("turnover_cost_ratio")
+    if not isinstance(turnover_cost_ratio, (int, float)):
+        cost_diagnostics = metrics.get("cost_diagnostics") if isinstance(metrics.get("cost_diagnostics"), dict) else {}
+        estimated_fees_ratio = (
+            cost_diagnostics.get("estimated_fees_ratio_of_notional")
+            if isinstance(cost_diagnostics.get("estimated_fees_ratio_of_notional"), dict)
+            else {}
+        )
+        turnover_cost_ratio_est = (
+            estimated_fees_ratio.get("realistic_with_min_commission")
+            if isinstance(estimated_fees_ratio, dict)
+            else None
+        )
+        if isinstance(turnover_cost_ratio_est, (int, float)):
+            turnover_cost_ratio = float(turnover_cost_ratio_est)
+    return {
+        "label": str(label),
+        "window_days": int(window_days),
+        "status": str(metrics.get("status") or "ready"),
+        "profitability_mean": metrics.get("profitability_mean"),
+        "profitability_after_fee": profitability_after_fee,
+        "profitability_after_fee_source": str(profitability_after_fee_source),
+        "risk_adjusted_return_mean": metrics.get("risk_adjusted_return_mean"),
+        "max_drawdown_mean": metrics.get("max_drawdown_mean"),
+        "win_rate_mean": metrics.get("win_rate_mean"),
+        "trade_win_rate_mean": metrics.get("trade_win_rate_mean"),
+        "turnover_cost_ratio": turnover_cost_ratio,
+        "errors": list(metrics.get("errors") or []),
+        "notes": list(metrics.get("notes") or []),
+    }
+
+
 def _record_eval_runtime_timing_metadata(
     *,
     runtime_timing: dict[str, Any],
@@ -786,6 +843,20 @@ def _build_empty_eval_result_payload(
         "risk_response_diagnostics": _build_empty_eval_risk_response_diagnostics(),
         "action_diagnostics": dict(action_diagnostics),
     }
+
+
+__all__ = [
+    "_build_eval_diagnostics_contexts",
+    "_build_eval_result_payload_from_context",
+    "_build_eval_summary_payload",
+    "_build_eval_symbol_maps",
+    "_estimate_executed_trade_fees_reward",
+    "_extract_eval_reset_symbol_and_update_touched",
+    "_merge_eval_step_diagnostics_outcome",
+    "_record_eval_episode_completion",
+    "_record_eval_runtime_timing_metadata",
+    "_record_eval_step_info_diagnostics",
+]
 
 
 def _build_empty_eval_result_payload_from_state(

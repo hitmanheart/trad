@@ -16,6 +16,15 @@ from uuid import uuid4
 from share.types.training_types import TrainingStatus
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
+TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _generate_trace_id() -> str:
     # Local trace id generator to avoid hard dependency on share.di (being retired).
@@ -168,7 +177,7 @@ class TrainingCoordinator(UnifiedBaseManager):
 
         try:
             return task.get_progress()
-        except Exception as e:
+        except TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS as e:
             self._logger.error(f"获取任务进度失败 {task_id}: {e}")
             return None
 
@@ -192,7 +201,7 @@ class TrainingCoordinator(UnifiedBaseManager):
             self._task_status[task_id] = TrainingStatus.PAUSED
             self._logger.info(f"任务已暂停: {task_id}")
             return True
-        except Exception as e:
+        except TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS as e:
             self._logger.error(f"暂停任务失败 {task_id}: {e}")
             return False
 
@@ -216,7 +225,7 @@ class TrainingCoordinator(UnifiedBaseManager):
             self._task_status[task_id] = TrainingStatus.RUNNING
             self._logger.info(f"任务已恢复: {task_id}")
             return True
-        except Exception as e:
+        except TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS as e:
             self._logger.error(f"恢复任务失败 {task_id}: {e}")
             return False
 
@@ -240,7 +249,7 @@ class TrainingCoordinator(UnifiedBaseManager):
             self._task_status[task_id] = TrainingStatus.CANCELLED
             self._logger.info(f"任务已取消: {task_id}")
             return True
-        except Exception as e:
+        except TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS as e:
             self._logger.error(f"取消任务失败 {task_id}: {e}")
             return False
 

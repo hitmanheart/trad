@@ -323,7 +323,7 @@ class DataBaselineService:
                     trace_id=trace_id,
                 )
             return baseline
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"数据基准计算失败: {e}")
             audit_logger.log(
                 stage="data_baseline_calculation",
@@ -382,7 +382,7 @@ class DataBaselineService:
                 stocks_dict[symbol] = lifecycle
             self.logger.info(f"获取 {len(stocks_dict)} 只股票的生命周期信息")
             return stocks_dict
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"获取股票生命周期信息失败: {e}")
             return {}
 

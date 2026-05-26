@@ -33,6 +33,13 @@ from .utils.fallback_evidence import write_fallback_evidence
 
 _SILENT_FALLBACK_COUNTERS: dict[str, int] = {}
 _SILENT_FALLBACK_COUNTERS_LOCK = threading.Lock()
+EXCEPTION_HANDLER_RUNTIME_EXCEPTIONS = (
+    AttributeError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 def _record_silent_fallback(counter_name: str) -> None:
@@ -373,7 +380,7 @@ class ExceptionHandler:
         def wrapper(*args, **kwargs):
             try:
                 return func(*args, **kwargs)
-            except Exception as e:
+            except EXCEPTION_HANDLER_RUNTIME_EXCEPTIONS as e:
                 # 构建上下文信息
                 context = {
                     "function": func.__name__,
@@ -606,7 +613,7 @@ def exception_context(
 
         context["timestamp"] = time.time()
         yield context
-    except Exception as e:
+    except EXCEPTION_HANDLER_RUNTIME_EXCEPTIONS as e:
         context["error"] = str(e)
         # 使用全局异常处理器处理异常
         error_response = handle_exception(e, context)
@@ -668,7 +675,7 @@ def exception_handler(
                 for attempt in range(max_retries):
                     try:
                         return func(*args, **kwargs)
-                    except Exception as e:
+                    except EXCEPTION_HANDLER_RUNTIME_EXCEPTIONS as e:
                         if attempt == max_retries - 1:
                             # 最后一次重试失败
                             raise
@@ -681,7 +688,7 @@ def exception_handler(
                 # 其他策略
                 try:
                     return func(*args, **kwargs)
-                except Exception as e:
+                except EXCEPTION_HANDLER_RUNTIME_EXCEPTIONS as e:
                     if strategy == ExceptionHandlingStrategy.FAIL_FAST:
                         raise
                     if strategy == ExceptionHandlingStrategy.LOG_AND_CONTINUE:

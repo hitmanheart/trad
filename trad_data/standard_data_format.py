@@ -61,7 +61,7 @@ class StandardDataFormat:
                         standardized_df["date"],
                         errors="coerce",
                     )
-            except Exception as e:
+            except (TypeError, ValueError, AttributeError) as e:
                 logging.warning(f"Failed to convert date column to datetime: {e}")
 
         if "report_date" in standardized_df.columns:
@@ -71,7 +71,7 @@ class StandardDataFormat:
                         standardized_df["report_date"],
                         errors="coerce",
                     )
-            except Exception as e:
+            except (TypeError, ValueError, AttributeError) as e:
                 logging.warning(f"Failed to convert report_date column to datetime: {e}")
 
         return standardized_df

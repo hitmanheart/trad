@@ -35,6 +35,14 @@ from .performance_analyzer import PerformanceAnalyzer, PerformanceIssue
 # 类型变量
 T = TypeVar("T")
 R = TypeVar("R")
+OPTIMIZATION_ENGINE_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 @dataclass
@@ -161,7 +169,7 @@ class UnifiedOptimizationEngine(IOptimizer):
 
                 self.logger.info("统一优化引擎初始化成功")
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"引擎初始化失败: {e}", exc_info=True)
                 raise
 
@@ -183,7 +191,7 @@ class UnifiedOptimizationEngine(IOptimizer):
 
                 self.logger.info("统一优化引擎已关闭")
 
-            except Exception as e:
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error(f"引擎关闭失败: {e}", exc_info=True)
 
     def optimize(
@@ -227,7 +235,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             )
             return result
 
-        except Exception as e:
+        except OPTIMIZATION_ENGINE_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"优化失败: {optimization_type.value}, 错误: {e}")
 
             # 返回失败结果
@@ -902,7 +910,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                 "execution_time": execution_time,
                 "result": result,
             }
-        except Exception as e:
+        except OPTIMIZATION_ENGINE_RECOVERABLE_EXCEPTIONS as e:
             execution_time = time.time() - start_time
             return {
                 "success": False,

@@ -13,6 +13,27 @@ from typing import Any
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    OverflowError,
+)
+LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    OverflowError,
+)
+LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    FloatingPointError,
+    OverflowError,
+)
 
 def _select_explorer_stocks(
     self,
@@ -46,11 +67,11 @@ def _select_explorer_stocks(
 
     try:
         min_score = float(self.config.get("explorer_min_score", 60.0) or 60.0)
-    except Exception:  # noqa: BLE001
+    except LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS:  # noqa: BLE001
         min_score = 60.0
     try:
         candidate_limit = int(self.config.get("explorer_candidate_limit", 200) or 200)
-    except Exception:  # noqa: BLE001
+    except LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS:  # noqa: BLE001
         candidate_limit = 200
     candidate_limit = max(20, candidate_limit)
 
@@ -64,7 +85,13 @@ def _select_explorer_stocks(
                 min_rating="C",
                 trace_id=trace_id,
             )
-        except Exception:  # noqa: BLE001
+        except (
+            RuntimeError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+        ):  # noqa: BLE001
             drop_reasons["fundamental_exception"] = drop_reasons.get(
                 "fundamental_exception", 0
             ) + 1
@@ -78,7 +105,7 @@ def _select_explorer_stocks(
 
         try:
             score = float(analysis.get("comprehensive_score", 0.0) or 0.0)
-        except Exception:  # noqa: BLE001
+        except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:  # noqa: BLE001
             drop_reasons["fundamental_non_finite"] = drop_reasons.get(
                 "fundamental_non_finite", 0
             ) + 1
@@ -102,7 +129,7 @@ def _select_explorer_stocks(
             try:
                 row = market_data.loc[str(sym)]
                 v = float(row.get("volume", 0.0) or 0.0) if hasattr(row, "get") else 0.0
-            except Exception:  # noqa: BLE001
+            except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:  # noqa: BLE001
                 v = 0.0
             if math.isfinite(v):
                 ranked.append((str(sym), v))
@@ -110,7 +137,7 @@ def _select_explorer_stocks(
 
         try:
             top_n = int(self.config.get("explorer_top_n", 20) or 20)
-        except Exception:  # noqa: BLE001
+        except LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS:  # noqa: BLE001
             top_n = 20
         top_n = max(20, top_n)
 
@@ -130,7 +157,7 @@ def _select_explorer_stocks(
 
     try:
         top_n = int(self.config.get("explorer_top_n", 20) or 20)
-    except Exception:  # noqa: BLE001
+    except LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS:  # noqa: BLE001
         top_n = 20
     top_n = max(20, top_n)
 
@@ -158,7 +185,7 @@ def _select_explorer_stocks(
                 bonus -= 4.0
             elif rsi < 32.0 and macd_sig <= 0 and ma_trend != "up":
                 bonus -= 3.0
-        except Exception:  # noqa: BLE001
+        except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:  # noqa: BLE001
             drop_reasons["technical_unavailable"] = drop_reasons.get(
                 "technical_unavailable", 0
             ) + 1
@@ -257,7 +284,7 @@ def _select_stable_stocks(
                             if pd.isna(v):
                                 return None
                             return float(v)
-                        except Exception:
+                        except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
                             return None
 
                     avg_amount_60d = _get_float("avg_amount_60d")
@@ -372,7 +399,7 @@ def _select_stable_stocks(
                     }
                 )
 
-            except Exception as e:
+            except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
                 logger.debug(f"处理股票 {symbol} 时发生错误 [trace_id={trace_id}]: {e}")
                 continue
 
@@ -488,7 +515,7 @@ def _select_trend_stocks(
                         )
                         continue
 
-                except Exception as tech_error:
+                except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as tech_error:
                     logger.debug(
                         f"[{symbol}] 技术指标计算失败: {tech_error} [trace_id={trace_id}]"
                     )
@@ -527,7 +554,7 @@ def _select_trend_stocks(
                         )
                         if pd.notna(rr):
                             bonus_score += max(0.0, float(rr)) * 50.0
-                except Exception:
+                except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
                     pass
 
                 # 综合评分 + 趋势奖励
@@ -548,7 +575,7 @@ def _select_trend_stocks(
                     }
                 )
 
-            except Exception as e:
+            except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
                 logger.error(f"计算股票 {symbol} 时出错 [trace_id={trace_id}]: {e}")
                 continue
 
@@ -652,7 +679,7 @@ def _select_opportunistic_stocks(
                     }
                 )
 
-            except Exception as e:
+            except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
                 logger.error(f"分析股票 {symbol} 基本面时出错 [trace_id={trace_id}]: {e}")
                 continue
 

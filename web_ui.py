@@ -15,6 +15,17 @@ from zui.page_factory import page_factory
 configure_logging()
 logger = get_logger(__name__)
 
+RECOVERABLE_WEB_INIT_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    ImportError,
+    ModuleNotFoundError,
+)
+
 _WEB_SERVICE_INIT_LOCK = threading.RLock()
 _WEB_SERVICE_INIT_THREAD: threading.Thread | None = None
 _WEB_SERVICE_INIT_STATE: dict[str, Any] = {
@@ -83,7 +94,7 @@ def initialize_services():
             app_config = initialize_app()
             register_zservices_adapters(app_config.get_container())
             _update_web_service_init_state(di_initialized=True)
-        except Exception as e:
+        except RECOVERABLE_WEB_INIT_EXCEPTIONS as e:
             logger.error(f"DI 初始化/跨层注册失败: {e}", exc_info=True)
             _update_web_service_init_state(
                 di_initialized=False,
@@ -120,7 +131,7 @@ def initialize_services():
                     init_completed=True,
                 )
 
-            except Exception as e:
+            except RECOVERABLE_WEB_INIT_EXCEPTIONS as e:
                 logger.error(f"异步启动后台服务失败: {e}")
                 _update_web_service_init_state(
                     init_started=False,
@@ -138,7 +149,7 @@ def initialize_services():
         logger.info("后台服务正在异步启动...")
         return True
 
-    except Exception as e:
+    except RECOVERABLE_WEB_INIT_EXCEPTIONS as e:
         logger.error(f"启动后台服务失败: {e}")
         _update_web_service_init_state(
             init_started=False,

@@ -79,7 +79,7 @@ class IndexManager(UnifiedBaseManager):
                     f"Loaded {len(self._alias_to_canonical)} symbol aliases "
                     f"from {self.alias_file_path}",
                 )
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             count = _record_fallback("load_symbol_aliases_error")
             if count == 1:
                 self.logger.warning(
@@ -160,7 +160,7 @@ class IndexManager(UnifiedBaseManager):
     @staticmethod
     def _parse_date_range_from_filename(filename: str) -> tuple[str, str] | None:
         """Tries to parse a date range (YYYY-MM-DD_YYYY-MM-DD) from a filename."""
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(TypeError, ValueError, IndexError):
             parts = Path(filename).stem.split("_")
             # Look for date-like parts
             date_parts = [p for p in parts if len(p) == 10 and p[4] == "-" and p[7] == "-"]
@@ -355,7 +355,7 @@ class IndexManager(UnifiedBaseManager):
 
                     self._merge_file_into_entry(aggregations[key], file_info)
                     processed_count += 1
-                except Exception as e:
+                except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
                     self.logger.error(f"Error processing file {file}: {e}", exc_info=True)
 
             # Write back to the main index cache

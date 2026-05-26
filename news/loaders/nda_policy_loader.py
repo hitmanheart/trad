@@ -11,6 +11,15 @@ from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
+NDA_POLICY_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class NDAPolicyLoader:
     """国家发改委(NDA)政策解读爬虫"""
@@ -53,12 +62,12 @@ class NDAPolicyLoader:
                     if start_date
                     else datetime.now().strftime("%Y%m%d"),
                 )
-            except Exception as e:
+            except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
                 logger.warning(f"央视新闻获取失败: {e}, 使用东方财富")
                 try:
                     # 备选东方财富
                     news_df = ak.stock_info_global_em()
-                except Exception as e2:
+                except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e2:
                     logger.error(f"东方财富获取也失败: {e2}")
                     return []
 
@@ -93,7 +102,7 @@ class NDAPolicyLoader:
             logger.info(f"Successfully fetched {len(policy_list)} policy interpretations")
             return policy_list
 
-        except Exception as e:
+        except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to fetch policy interpretations: {e}")
             return []
 
@@ -129,7 +138,7 @@ class NDAPolicyLoader:
         except json.JSONDecodeError as e:
             logger.error(f"Failed to parse JSON response from NDA: {e}")
             return None
-        except Exception as e:
+        except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
             logger.error(
                 f"Unexpected error when fetching policy interpretation by ID from NDA: {e}",
             )
@@ -173,6 +182,6 @@ class NDAPolicyLoader:
         except json.JSONDecodeError as e:
             logger.error(f"Failed to parse JSON response from NDA: {e}")
             return []
-        except Exception as e:
+        except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Unexpected error when searching policy interpretations from NDA: {e}")
             return []

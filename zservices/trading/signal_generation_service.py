@@ -10,6 +10,15 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+RECOVERABLE_SIGNAL_GENERATION_EXCEPTIONS = (
+    ImportError,
+    ModuleNotFoundError,
+    OSError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+)
+
 
 @dataclass(frozen=True)
 class SignalGenerationConfig:
@@ -55,7 +64,7 @@ def generate_signals_dataframe(
     cfg = config or SignalGenerationConfig()
     try:
         import pandas as pd
-    except Exception as exc:  # pragma: no cover
+    except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         raise RuntimeError("pandas is required for signal generation") from exc
 
     # 目标：总暴露约为 target_gross_exposure；单标的受 max_position_size 约束。
@@ -89,7 +98,7 @@ def export_signals_dataframe_from_trading_plan(
 
     try:
         import pandas as pd
-    except Exception as exc:  # pragma: no cover
+    except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         raise RuntimeError("pandas is required for signal export") from exc
 
     rows: list[dict[str, Any]] = []
@@ -170,7 +179,7 @@ def export_signals_dataframe_from_trading_plan_file(
     try:
         with open(plan_path, encoding="utf-8") as f:
             full_plan = json.load(f)
-    except Exception as exc:
+    except RECOVERABLE_SIGNAL_GENERATION_EXCEPTIONS as exc:
         raise ValueError(f"load trading plan failed: {plan_path}: {exc}") from exc
     if not isinstance(full_plan, dict):
         raise ValueError(f"invalid trading plan json: {plan_path}")

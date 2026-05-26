@@ -12,6 +12,15 @@ from typing import Any
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+NEWS_AUDIT_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class NewsAuditTrail:
     """新闻审计追踪记录器"""
@@ -85,7 +94,7 @@ class NewsAuditTrail:
 
             collection.insert_one(event)
             logger.debug(f"事件已成功写入数据库: trace_id={event['trace_id']}")
-        except Exception as e:
+        except NEWS_AUDIT_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"数据库写入失败: {e}", exc_info=True)
 
     def get_logs(self) -> list[dict[str, Any]]:

@@ -11,6 +11,14 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+INDEX_MERGE_EXAMPLE_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 try:
     from trad_data.index_manager import global_index_manager
@@ -57,7 +65,7 @@ def demonstrate_index_features():
         else:
             logger.warning(f"索引文件与实际文件不一致: {consistency_result['issues']}")
 
-    except Exception as e:
+    except INDEX_MERGE_EXAMPLE_RECOVERABLE_EXCEPTIONS as e:
         logger.error(f"演示索引管理器功能时出错: {e}", exc_info=True)
 
 
@@ -94,7 +102,7 @@ def demonstrate_file_analysis_and_merge():
         else:
             logger.info("所有股票都只有一个数据文件，无需合并")
 
-    except Exception as e:
+    except INDEX_MERGE_EXAMPLE_RECOVERABLE_EXCEPTIONS as e:
         logger.error(f"演示文件分析和合并功能时出错: {e}", exc_info=True)
 
 
@@ -137,7 +145,7 @@ def demonstrate_data_manager_integration():
         else:
             logger.warning("没有可用于保存演示的数据")
 
-    except Exception as e:
+    except INDEX_MERGE_EXAMPLE_RECOVERABLE_EXCEPTIONS as e:
         logger.error(f"演示数据管理器与索引功能集成时出错: {e}", exc_info=True)
 
 

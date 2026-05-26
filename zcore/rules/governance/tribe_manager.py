@@ -15,6 +15,14 @@ from share.types.market_environment_types import MarketEnvironment
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 logger = logging.getLogger(__name__)
+TRIBE_MANAGER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class TribeManager(UnifiedBaseManager):
@@ -191,7 +199,7 @@ class TribeManager(UnifiedBaseManager):
             )
             return tribe_id
 
-        except Exception as e:
+        except TRIBE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"创建环境特定部落失败: {e}")
             raise
 
@@ -519,7 +527,7 @@ class TribeManager(UnifiedBaseManager):
             self.logger.info(f"成功创建环境部落: {tribe_id}")
             return tribe_id
 
-        except Exception as e:
+        except TRIBE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"创建环境部落失败: {e}")
             raise
 

@@ -707,3 +707,26 @@
 - 工作结论：
   - 这条线已经完成“数据基础设施闭环”。
   - 后续只要发现只读消费或状态展示还有缺口，就按现有统一下载链路和既有文档契约继续补，不另起新链路。
+
+## 18. 30 分钟指数数据的能力定位
+
+- 统一定位：
+  - 本方案中的 `facts-only / validation / shadow` 统一按“只读证据层”理解。
+  - 只读证据层只允许读取、计算、展示、验证，不允许改变正式交易计划、资金、订单、仓位、Team Gate、RL 或模型 latest/history/manifest。
+- `market_index_risk_facts_service`：
+  - 实现能力：尾盘收益、午后收益、日内最大回撤、收盘位置、多指数日内分化。
+  - 业务价值：提供日线看不到的日内风险事实，用于解释“日线没坏但尾盘转弱”“大盘稳定但成长/小盘走弱”等场景。
+  - 当前边界：只输出 facts，不参与 `risk_floor_read`、`multi_index_read`、PositionSizing cap、订单、仓位或正式交易行为。
+- `validation_report_service`：
+  - 实现能力：展示 30 分钟 facts 与日线 baseline 的差异，并定义最小评估指标。
+  - 业务价值：判断 30 分钟 facts 是否有增量解释力，避免凭直觉把新数据接入正式模型或交易链路。
+  - 当前边界：验证报告只读展示，不改变 active model feature profile。
+- `validation_report_multi_index_axis`：
+  - 定位：适合后续验证沪深300、中证500、中证1000、创业板之间的日内分化。
+  - 当前边界：只能作为验证 / 解释入口，不作为正式交易消费者。
+- `daily_facts_runtime`：
+  - 定位：只允许未来 shadow / facts-only 候选研究。
+  - 当前边界：不得进入 MarketEnv active model、RL observation/reward/action/training label 或模型 latest/history/manifest。
+- 收益判断：
+  - 当前确定收益是数据可用、风险事实更完整、验证口径更清楚。
+  - 正式交易收益仍未证明，必须通过滚动窗口评估与日线 baseline 对照后，才允许讨论更强消费者接入。

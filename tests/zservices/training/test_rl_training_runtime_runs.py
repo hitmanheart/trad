@@ -26,6 +26,13 @@ from zservices.training.rl_training_runtime_metadata import (
 )
 from zservices.training.rl_training_runtime_schedule import summarize_training_repeat_results
 
+RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS = (
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 @pytest.fixture(autouse=True)
 def _fast_training_runtime(monkeypatch) -> None:
@@ -405,7 +412,7 @@ def test_rl_training_runtime_records_conservative_early_stop_metadata(tmp_path: 
                     if hasattr(callback, "_on_rollout_end"):
                         callback._on_rollout_end()
                     callback._on_training_end()
-                except Exception:
+                except RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS:
                     pass
             self.num_timesteps = int(getattr(callback, "num_timesteps", self.num_timesteps) or self.num_timesteps)
             return self

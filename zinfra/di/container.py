@@ -12,6 +12,11 @@ from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
+CONTAINER_FACTORY_EXECUTION_EXCEPTIONS = (
+    AttributeError,
+    RuntimeError,
+    TypeError,
+)
 
 
 class LifecycleScope(Enum):
@@ -446,9 +451,9 @@ class Container:
                         # Protocol without @runtime_checkable (or other typing constructs)
                         pass
                 return result
-            except Exception as e:
-                if isinstance(e, ValueError):
-                    raise
+            except ValueError:
+                raise
+            except CONTAINER_FACTORY_EXECUTION_EXCEPTIONS as e:
                 raise ValueError(f"工厂方法执行失败: {e!s}") from e
 
         if not inspect.isclass(registration.implementation):

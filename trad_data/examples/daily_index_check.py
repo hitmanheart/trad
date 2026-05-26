@@ -10,6 +10,14 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # 配置日志
 logging.basicConfig(level=logging.INFO)
+DAILY_INDEX_CHECK_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def daily_check():
@@ -30,7 +38,7 @@ def daily_check():
         else:
             logging.warning("索引完整性检查发现问题，请查看详细日志")
 
-    except Exception as e:
+    except DAILY_INDEX_CHECK_RECOVERABLE_EXCEPTIONS as e:
         logging.exception(f"每日检查执行失败: {e!s}")
         raise
 

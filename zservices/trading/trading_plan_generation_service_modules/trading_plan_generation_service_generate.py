@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from pathlib import Path
@@ -50,6 +51,50 @@ _RISK_MANAGER_SHARED_INSTANCE: Any | None = None
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+
+@dataclass(frozen=True)
+class _GenerationRuntimeHelpers:
+    config_cls: Any
+    coordinator_cls: Any
+    apply_inverse_vol_governance_to_signals: Any
+    apply_position_sizing_to_signals: Any
+    attach_contract_validation: Any
+    attach_snapshot_universe_exclusions_to_plan_diagnostics: Any
+    baseline_plan_path_for: Any
+    build_executable_orders_from_signals: Any
+    build_executable_orders_summary: Any
+    build_plan_summary: Any
+    build_portfolio_snapshot: Any
+    build_signals_summary: Any
+    build_trade_gate_fact: Any
+    build_trader_evidence_snapshot: Any
+    build_trader_signals_from_stock_selection_snapshot: Any
+    compute_auto_exclusions_for_snapshot: Any
+    compute_effective_generation_config_for_day: Any
+    compute_local_ohlcv_freshness: Any
+    compute_local_volatility_evidence: Any
+    date_minus_days: Any
+    dedup_keep_order: Any
+    derive_market_env_trader_suggestions_from_evidence: Any
+    ensure_dir: Any
+    extract_candidate_symbols_from_stock_selection_snapshot: Any
+    extract_excluded_symbols_from_plan_inputs_payload: Any
+    extract_stock_selection_snapshot_path: Any
+    filter_stock_selection_snapshot_excluding_symbols: Any
+    get_unified_data_manager: Any
+    governed_plan_path_for: Any
+    held_add_experiment_plan_path_for: Any
+    merge_cap_factor: Any
+    plan_path_for: Any
+    risk_thresholds_from_ssot: Any
+    suggest_cap_factor_from_market_env_evidence: Any
+    to_jsonable: Any
+    try_build_trading_plan_generation_config_from_ssot: Any
+    try_get_market_env_evidence: Any
+    try_load_json: Any
+    try_load_local_ohlcv: Any
+    try_load_paper_active_trading_policy_override: Any
 
 
 def _plan_inputs() -> Any:
@@ -1547,49 +1592,62 @@ def _build_plan_metadata(
     return out
 
 
-def _resolve_generation_service_runtime_helpers(svc: Any) -> tuple[Any, ...]:
-    runtime = svc.build_default_trading_plan_generation_runtime()
-    return (
-        runtime.config_cls,
-        runtime.coordinator_cls,
-        svc._apply_inverse_vol_governance_to_signals,
-        svc._apply_position_sizing_to_signals,
-        _attach_contract_validation,
-        _attach_snapshot_universe_exclusions_to_plan_diagnostics,
-        _baseline_plan_path_for,
-        svc._build_executable_orders_from_signals,
-        svc._build_executable_orders_summary,
-        _build_plan_summary,
-        runtime.build_portfolio_snapshot,
-        _build_signals_summary,
-        svc._build_trade_gate_fact,
-        svc._build_trader_evidence_snapshot,
-        svc._build_trader_signals_from_stock_selection_snapshot,
-        runtime.compute_auto_exclusions_for_snapshot,
-        runtime.compute_effective_generation_config_for_day,
-        runtime.compute_local_ohlcv_freshness,
-        runtime.compute_local_volatility_evidence,
-        _date_minus_days,
-        _dedup_keep_order,
-        runtime.derive_market_env_trader_suggestions_from_evidence,
-        _ensure_dir,
-        runtime.extract_candidate_symbols_from_stock_selection_snapshot,
-        _extract_excluded_symbols_from_plan_inputs_payload,
-        _extract_stock_selection_snapshot_path,
-        _filter_stock_selection_snapshot_excluding_symbols,
-        runtime.get_unified_data_manager,
-        _governed_plan_path_for,
-        _held_add_experiment_plan_path_for,
-        runtime.merge_cap_factor,
-        _plan_path_for,
-        runtime.risk_thresholds_from_ssot,
-        runtime.suggest_cap_factor_from_market_env_evidence,
-        _to_jsonable,
-        runtime.try_build_trading_plan_generation_config_from_ssot,
-        runtime.try_get_market_env_evidence,
-        _try_load_json,
-        runtime.try_load_local_ohlcv,
-        runtime.try_load_paper_active_trading_policy_override,
+def _resolve_generation_runtime_helpers(runtime: Any) -> _GenerationRuntimeHelpers:
+    return _GenerationRuntimeHelpers(
+        config_cls=runtime.config_cls,
+        coordinator_cls=runtime.coordinator_cls,
+        apply_inverse_vol_governance_to_signals=runtime.apply_inverse_vol_governance,
+        apply_position_sizing_to_signals=runtime.apply_position_sizing,
+        attach_contract_validation=_attach_contract_validation,
+        attach_snapshot_universe_exclusions_to_plan_diagnostics=(
+            _attach_snapshot_universe_exclusions_to_plan_diagnostics
+        ),
+        baseline_plan_path_for=_baseline_plan_path_for,
+        build_executable_orders_from_signals=runtime.build_executable_orders,
+        build_executable_orders_summary=runtime.build_executable_orders_summary,
+        build_plan_summary=_build_plan_summary,
+        build_portfolio_snapshot=runtime.build_portfolio_snapshot,
+        build_signals_summary=_build_signals_summary,
+        build_trade_gate_fact=runtime.build_trade_gate_fact,
+        build_trader_evidence_snapshot=runtime.build_trader_evidence_snapshot,
+        build_trader_signals_from_stock_selection_snapshot=(
+            runtime.build_trader_signals_from_stock_selection_snapshot
+        ),
+        compute_auto_exclusions_for_snapshot=runtime.compute_auto_exclusions_for_snapshot,
+        compute_effective_generation_config_for_day=runtime.compute_effective_generation_config_for_day,
+        compute_local_ohlcv_freshness=runtime.compute_local_ohlcv_freshness,
+        compute_local_volatility_evidence=runtime.compute_local_volatility_evidence,
+        date_minus_days=_date_minus_days,
+        dedup_keep_order=_dedup_keep_order,
+        derive_market_env_trader_suggestions_from_evidence=(
+            runtime.derive_market_env_trader_suggestions_from_evidence
+        ),
+        ensure_dir=_ensure_dir,
+        extract_candidate_symbols_from_stock_selection_snapshot=(
+            runtime.extract_candidate_symbols_from_stock_selection_snapshot
+        ),
+        extract_excluded_symbols_from_plan_inputs_payload=(
+            _extract_excluded_symbols_from_plan_inputs_payload
+        ),
+        extract_stock_selection_snapshot_path=_extract_stock_selection_snapshot_path,
+        filter_stock_selection_snapshot_excluding_symbols=_filter_stock_selection_snapshot_excluding_symbols,
+        get_unified_data_manager=runtime.get_unified_data_manager,
+        governed_plan_path_for=_governed_plan_path_for,
+        held_add_experiment_plan_path_for=_held_add_experiment_plan_path_for,
+        merge_cap_factor=runtime.merge_cap_factor,
+        plan_path_for=_plan_path_for,
+        risk_thresholds_from_ssot=runtime.risk_thresholds_from_ssot,
+        suggest_cap_factor_from_market_env_evidence=runtime.suggest_cap_factor_from_market_env_evidence,
+        to_jsonable=_to_jsonable,
+        try_build_trading_plan_generation_config_from_ssot=(
+            runtime.try_build_trading_plan_generation_config_from_ssot
+        ),
+        try_get_market_env_evidence=runtime.try_get_market_env_evidence,
+        try_load_json=_try_load_json,
+        try_load_local_ohlcv=runtime.try_load_local_ohlcv,
+        try_load_paper_active_trading_policy_override=(
+            runtime.try_load_paper_active_trading_policy_override
+        ),
     )
 
 
@@ -2100,48 +2158,56 @@ def generate_trading_plan_for_date(
       - trading_plan: 可执行订单输出（SignalConverter long-only + 一手规则），至少包含 {orders, total_value, status}
     """
     import zservices.trading.trading_plan_generation_service as svc
-    (
-        TradingPlanGenerationConfig,
-        TeamDecisionCoordinator,
-        _apply_inverse_vol_governance_to_signals,
-        _apply_position_sizing_to_signals,
-        _attach_contract_validation,
-        _attach_snapshot_universe_exclusions_to_plan_diagnostics,
-        _baseline_plan_path_for,
-        _build_executable_orders_from_signals,
-        _build_executable_orders_summary,
-        _build_plan_summary,
-        _build_portfolio_snapshot,
-        _build_signals_summary,
-        _build_trade_gate_fact,
-        _build_trader_evidence_snapshot,
-        _build_trader_signals_from_stock_selection_snapshot,
-        _compute_auto_exclusions_for_snapshot,
-        _compute_effective_generation_config_for_day,
-        _compute_local_ohlcv_freshness,
-        _compute_local_volatility_evidence,
-        _date_minus_days,
-        _dedup_keep_order,
-        _derive_market_env_trader_suggestions_from_evidence,
-        _ensure_dir,
-        _extract_candidate_symbols_from_stock_selection_snapshot,
-        _extract_excluded_symbols_from_plan_inputs_payload,
-        _extract_stock_selection_snapshot_path,
-        _filter_stock_selection_snapshot_excluding_symbols,
-        _get_unified_data_manager,
-        _governed_plan_path_for,
-        _held_add_experiment_plan_path_for,
-        _merge_cap_factor,
-        _plan_path_for,
-        _risk_thresholds_from_ssot,
-        _suggest_cap_factor_from_market_env_evidence,
-        _to_jsonable,
-        _try_build_trading_plan_generation_config_from_ssot,
-        _try_get_market_env_evidence,
-        _try_load_json,
-        _try_load_local_ohlcv,
-        _,
-    ) = _resolve_generation_service_runtime_helpers(svc)
+    runtime = svc.build_default_trading_plan_generation_runtime()
+    helpers = _resolve_generation_runtime_helpers(runtime)
+    TradingPlanGenerationConfig = helpers.config_cls
+    TeamDecisionCoordinator = helpers.coordinator_cls
+    _apply_inverse_vol_governance_to_signals = helpers.apply_inverse_vol_governance_to_signals
+    _apply_position_sizing_to_signals = helpers.apply_position_sizing_to_signals
+    _attach_contract_validation = helpers.attach_contract_validation
+    _attach_snapshot_universe_exclusions_to_plan_diagnostics = (
+        helpers.attach_snapshot_universe_exclusions_to_plan_diagnostics
+    )
+    _baseline_plan_path_for = helpers.baseline_plan_path_for
+    _build_executable_orders_from_signals = helpers.build_executable_orders_from_signals
+    _build_executable_orders_summary = helpers.build_executable_orders_summary
+    _build_plan_summary = helpers.build_plan_summary
+    _build_portfolio_snapshot = helpers.build_portfolio_snapshot
+    _build_signals_summary = helpers.build_signals_summary
+    _build_trade_gate_fact = helpers.build_trade_gate_fact
+    _build_trader_evidence_snapshot = helpers.build_trader_evidence_snapshot
+    _build_trader_signals_from_stock_selection_snapshot = (
+        helpers.build_trader_signals_from_stock_selection_snapshot
+    )
+    _compute_auto_exclusions_for_snapshot = helpers.compute_auto_exclusions_for_snapshot
+    _compute_effective_generation_config_for_day = helpers.compute_effective_generation_config_for_day
+    _compute_local_ohlcv_freshness = helpers.compute_local_ohlcv_freshness
+    _compute_local_volatility_evidence = helpers.compute_local_volatility_evidence
+    _date_minus_days = helpers.date_minus_days
+    _dedup_keep_order = helpers.dedup_keep_order
+    _derive_market_env_trader_suggestions_from_evidence = (
+        helpers.derive_market_env_trader_suggestions_from_evidence
+    )
+    _ensure_dir = helpers.ensure_dir
+    _extract_candidate_symbols_from_stock_selection_snapshot = (
+        helpers.extract_candidate_symbols_from_stock_selection_snapshot
+    )
+    _extract_excluded_symbols_from_plan_inputs_payload = helpers.extract_excluded_symbols_from_plan_inputs_payload
+    _extract_stock_selection_snapshot_path = helpers.extract_stock_selection_snapshot_path
+    _filter_stock_selection_snapshot_excluding_symbols = helpers.filter_stock_selection_snapshot_excluding_symbols
+    _get_unified_data_manager = helpers.get_unified_data_manager
+    _governed_plan_path_for = helpers.governed_plan_path_for
+    _held_add_experiment_plan_path_for = helpers.held_add_experiment_plan_path_for
+    _merge_cap_factor = helpers.merge_cap_factor
+    _plan_path_for = helpers.plan_path_for
+    _risk_thresholds_from_ssot = helpers.risk_thresholds_from_ssot
+    _suggest_cap_factor_from_market_env_evidence = helpers.suggest_cap_factor_from_market_env_evidence
+    _to_jsonable = helpers.to_jsonable
+    _try_build_trading_plan_generation_config_from_ssot = helpers.try_build_trading_plan_generation_config_from_ssot
+    _try_get_market_env_evidence = helpers.try_get_market_env_evidence
+    _try_load_json = helpers.try_load_json
+    _try_load_local_ohlcv = helpers.try_load_local_ohlcv
+    _try_load_paper_active_trading_policy_override = helpers.try_load_paper_active_trading_policy_override
 
     if not as_of_date:
         raise ValueError("as_of_date is required")

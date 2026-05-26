@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return _run_live_checks(token=token)
-    except Exception as e:
+    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
         print(f"ERROR: live check failed: {e}")
         return 1
 

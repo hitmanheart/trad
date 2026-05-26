@@ -131,7 +131,7 @@ class StockBasicInfoService(IStockBasicInfoService):
                             self._metrics.cache_hits += 1
                             self._update_response_time(start_time)
                             return manager_cached
-                except Exception:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                     # 统一缓存层读取异常：允许回退到“本地内存缓存”，但禁止触发外部拉取
                     # （避免单测/离线环境引入网络与副作用）。
                     block_external_fetch = True

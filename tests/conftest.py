@@ -31,7 +31,7 @@ _PYTEST_COVERAGE_FRAGMENT_KEEP = 80
 # Note: coverage data/xml paths are configured under reports/coverage (see .coveragerc / CI).
 try:
     (PROJECT_ROOT / "reports" / "coverage").mkdir(parents=True, exist_ok=True)
-except Exception:
+except OSError:
     pass
 
 
@@ -45,7 +45,7 @@ def _is_valid_coverage_sqlite(path: Path, *, require_schema: bool) -> bool:
                 "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('file', 'coverage_schema')"
             ).fetchone()
             return row is not None
-    except Exception:
+    except (OSError, sqlite3.Error):
         return False
 
 
@@ -62,10 +62,10 @@ def _quarantine_invalid_main_coverage_file(coverage_dir: Path) -> str | None:
             quarantined.unlink(missing_ok=True)
         main_file.replace(quarantined)
         return str(quarantined)
-    except Exception:
+    except OSError:
         try:
             main_file.unlink(missing_ok=True)
-        except Exception:
+        except OSError:
             return None
         return "deleted_invalid_main_coverage"
 
@@ -76,7 +76,7 @@ def _extract_coverage_fragment_pid(path: Path) -> int | None:
         return None
     try:
         return int(match.group(1))
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -130,10 +130,10 @@ def _cleanup_invalid_coverage_fragments() -> None:
                 continue
             if not _is_valid_coverage_sqlite(path, require_schema=False):
                 path.unlink(missing_ok=True)
-        except Exception:
+        except OSError:
             try:
                 path.unlink(missing_ok=True)
-            except Exception:
+            except OSError:
                 pass
 
     _prune_old_pytest_coverage_fragments(coverage_dir, keep=_PYTEST_COVERAGE_FRAGMENT_KEEP)
@@ -149,13 +149,13 @@ def _prune_old_pytest_coverage_fragments(coverage_dir: Path, *, keep: int = _PYT
             if not path.is_file() or _should_preserve_live_coverage_fragment(path):
                 continue
             candidates.append(path)
-        except Exception:
+        except OSError:
             continue
     candidates.sort(key=lambda item: item.stat().st_mtime if item.exists() else 0.0, reverse=True)
     for path in candidates[keep:]:
         try:
             path.unlink(missing_ok=True)
-        except Exception:
+        except OSError:
             pass
 
 # Default test data root (disposable, non-SSOT).

@@ -15,6 +15,15 @@ import pandas as pd
 from indicators.manager import IndicatorManager
 from share.interfaces import IDataManager, IIndicatorCalculator
 
+TECHNICAL_INDICATOR_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class TechnicalIndicatorCalculator(IIndicatorCalculator):
     """技术指标计算器实现
@@ -95,7 +104,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
 
             return result_data
 
-        except Exception as e:
+        except TECHNICAL_INDICATOR_RECOVERABLE_EXCEPTIONS as e:
             raise ValueError(f"计算指标 {config['name']} 时出错: {e!s}") from e
 
     def calculate_multiple_indicators(
@@ -208,7 +217,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             result_data = self.indicator_manager.calculate(data.copy(), indicator_configs)
             return result_data
 
-        except Exception as e:
+        except TECHNICAL_INDICATOR_RECOVERABLE_EXCEPTIONS as e:
             raise ValueError(f"计算指标 {indicator_name} 时出错: {e!s}") from e
 
     def calculate_indicators(
@@ -239,7 +248,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             result_data = self.indicator_manager.calculate(data.copy(), indicator_configs)
             return result_data
 
-        except Exception as e:
+        except TECHNICAL_INDICATOR_RECOVERABLE_EXCEPTIONS as e:
             raise ValueError(f"批量计算指标时出错: {e!s}") from e
 
     @staticmethod

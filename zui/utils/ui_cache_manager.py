@@ -14,6 +14,14 @@ from zinfra.web_performance import get_web_performance_manager
 logger = get_logger(__name__)
 
 T = TypeVar('T')
+UI_CACHE_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class UICacheManager:
@@ -95,7 +103,7 @@ class UICacheManager:
                 self._unified_cache_manager.set(full_cache_key, new_data, ttl=ttl)
                 return new_data
 
-            except Exception as e:  # noqa: BLE001
+            except UI_CACHE_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f'数据加载失败 {full_cache_key}: {e}')
                 return None
 

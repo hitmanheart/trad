@@ -11,6 +11,12 @@ from typing import Any, TypeVar
 from zinfra.base.audit import AuditLogger
 
 T = TypeVar("T")
+AUDIT_CONTAINER_INSTANCE_EXCEPTIONS = (
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 class AuditServiceContainer:
@@ -257,7 +263,7 @@ class AuditServiceContainer:
             instance = implementation()
             self.logger.debug(f"创建实例: {implementation.__name__}")
             return instance
-        except Exception as e:
+        except AUDIT_CONTAINER_INSTANCE_EXCEPTIONS as e:
             self.logger.error(f"创建实例失败: {implementation.__name__}, 错误: {e}")
             raise
 
@@ -295,7 +301,7 @@ class AuditServiceContainer:
             instance = implementation(**args)
             self.logger.debug(f"使用依赖注入创建实例: {implementation.__name__}")
             return instance
-        except Exception as e:
+        except AUDIT_CONTAINER_INSTANCE_EXCEPTIONS as e:
             self.logger.error(f"使用依赖注入创建实例失败: {implementation.__name__}, 错误: {e}")
             raise
 

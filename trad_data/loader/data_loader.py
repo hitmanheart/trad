@@ -77,7 +77,7 @@ class DataLoader(BaseDataLoader):
 
         try:
             return self._config.get(key, default)
-        except Exception:
+        except (AttributeError, TypeError):
             return default
 
     def _init_data_sources(self) -> None:
@@ -160,7 +160,7 @@ class DataLoader(BaseDataLoader):
                 health_info["data_source"] = "not_configured"
                 health_info["subclass_health"] = "warning"
 
-        except Exception as e:
+        except (AttributeError, TypeError) as e:
             health_info["health_check_error"] = str(e)
             health_info["subclass_health"] = "error"
 
@@ -189,7 +189,7 @@ class DataLoader(BaseDataLoader):
                 "akshare": data_source_config.akshare,
                 "baostock": data_source_config.baostock,
             }
-        except Exception as e:
+        except (ImportError, AttributeError, TypeError, ValueError) as e:
             self.logger.error(f"获取数据源配置失败: {e}")
             return {}
 
@@ -234,7 +234,7 @@ class DataLoader(BaseDataLoader):
         if self._source_manager and hasattr(self._source_manager, "set_data_loader"):
             try:
                 self._source_manager.set_data_loader(self)
-            except Exception as e:
+            except (AttributeError, TypeError, RuntimeError, ValueError) as e:
                 self.logger.warning(f"Failed to set data loader in source manager: {e}")
 
     def _get_loader(self, source: str | None) -> Any:
@@ -262,7 +262,7 @@ class DataLoader(BaseDataLoader):
 
                 return LocalLoader()
             raise ValueError(f"不支持的数据源: {source}")
-        except Exception as e:
+        except (ImportError, AttributeError, TypeError, ValueError) as e:
             self.logger.error(f"创建数据源加载器失败 {source}: {e}")
             raise
 
@@ -299,7 +299,7 @@ class DataLoader(BaseDataLoader):
                     **kwargs,
                 )
             return self._load_daily_data(symbol, start_date, end_date, source, **kwargs)
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"从数据源加载数据失败 {symbol}: {e}")
             return None
 
@@ -404,7 +404,7 @@ class DataLoader(BaseDataLoader):
             try:
                 self._get_data_manager().save_stock_data(symbol, data)
                 logging.getLogger(__name__).info(f"股票数据已保存: {symbol}")
-            except Exception as e:
+            except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
                 logging.getLogger(__name__).warning(f"保存股票数据失败 {symbol}: {e}")
 
         return data
@@ -471,7 +471,7 @@ class DataLoader(BaseDataLoader):
             # 离线模式下强制走本地，避免触发 tushare stock_basic API。
             try:
                 return self._get_loader("local").get_stock_basic(**kwargs)
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 return pd.DataFrame()
 
         loader = self._get_loader(source or self._default_source)
@@ -615,7 +615,7 @@ class DataLoader(BaseDataLoader):
                 try:
                     s = df[date_col].astype(str).str.replace("-", "", regex=False)
                     df = df[s <= as_of_ymd]
-                except Exception:
+                except (TypeError, ValueError, KeyError, AttributeError):
                     pass
             if df.empty:
                 return {}
@@ -643,7 +643,7 @@ class DataLoader(BaseDataLoader):
                         v = float(last.get(in_key))
                         if math.isfinite(v):
                             out[out_key] = v
-                    except Exception:
+                    except (TypeError, ValueError):
                         continue
 
             # share_capital/daily 的字段映射（仅在基础键未命中时补齐）
@@ -666,7 +666,7 @@ class DataLoader(BaseDataLoader):
                     v = float(last.get(sc_key))
                     if math.isfinite(v):
                         out[out_key] = v
-                except Exception:
+                except (TypeError, ValueError):
                     continue
 
             if date_col is not None:
@@ -676,7 +676,16 @@ class DataLoader(BaseDataLoader):
             out["path"] = str(fp)
             out["loaded_at"] = datetime.now().isoformat(timespec="seconds")
             return out
-        except Exception as e:
+        except (
+            OSError,
+            UnicodeError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+            pd.errors.EmptyDataError,
+            pd.errors.ParserError,
+        ) as e:
             logging.getLogger(__name__).error(f"获取{symbol}基本面数据失败(本地): {e}")
             return {}
 
@@ -1016,7 +1025,17 @@ class DataLoader(BaseDataLoader):
                     **kwargs,
                 )
                 return symbol, True, None
-            except Exception as e:
+            except (
+                OSError,
+                RuntimeError,
+                UnicodeError,
+                TypeError,
+                ValueError,
+                KeyError,
+                AttributeError,
+                pd.errors.EmptyDataError,
+                pd.errors.ParserError,
+            ) as e:
                 error_msg = str(e)
                 logging.getLogger(__name__).warning(f"加载股票 {symbol} 数据失败: {error_msg}")
                 return symbol, False, error_msg
@@ -1043,7 +1062,7 @@ class DataLoader(BaseDataLoader):
                             completed_count = results["success_count"] + results["failed_count"]
                             try:
                                 progress_callback(completed_count, results["total_symbols"], symbol)
-                            except Exception as e:
+                            except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                                 logging.getLogger(__name__).warning(f"进度回调函数执行失败: {e}")
 
         logging.getLogger(__name__).info(
@@ -1099,7 +1118,17 @@ class DataLoader(BaseDataLoader):
                     **kwargs,
                 )
                 results["success_count"] += 1
-            except Exception as e:
+            except (
+                OSError,
+                RuntimeError,
+                UnicodeError,
+                TypeError,
+                ValueError,
+                KeyError,
+                AttributeError,
+                pd.errors.EmptyDataError,
+                pd.errors.ParserError,
+            ) as e:
                 error_msg = str(e)
                 logging.getLogger(__name__).warning(f"加载股票 {symbol} 数据失败: {error_msg}")
                 results["failed_count"] += 1
@@ -1109,7 +1138,7 @@ class DataLoader(BaseDataLoader):
             if progress_callback:
                 try:
                     progress_callback(idx, results["total_symbols"], symbol)
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     logging.getLogger(__name__).warning(f"进度回调函数执行失败: {e}")
 
         logging.getLogger(__name__).info(

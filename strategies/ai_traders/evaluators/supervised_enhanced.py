@@ -31,6 +31,43 @@ from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 logger = logging.getLogger(__name__)
 
+SUPERVISED_ENHANCED_EVALUATION_EXCEPTIONS = (
+    AttributeError,
+    IndexError,
+    KeyError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    ZeroDivisionError,
+    FloatingPointError,
+)
+SUPERVISED_ENHANCED_PREDICT_EXCEPTIONS = (
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+SUPERVISED_ENHANCED_METRIC_EXCEPTIONS = (
+    FloatingPointError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+SUPERVISED_ENHANCED_TRADING_EXCEPTIONS = (
+    FloatingPointError,
+    IndexError,
+    KeyError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    ZeroDivisionError,
+)
+SUPERVISED_ENHANCED_TO_DICT_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+)
+
 
 def evaluate_supervised_enhanced(
     model_or_engine: Any,
@@ -116,7 +153,7 @@ def evaluate_supervised_enhanced(
         logger.info("监督学习增强评估完成")
         return result
 
-    except Exception as e:
+    except SUPERVISED_ENHANCED_EVALUATION_EXCEPTIONS as e:
         logger.error(f"监督学习增强评估失败: {e}")
         return _create_fallback_result(config, model_or_engine, str(e))
 
@@ -175,7 +212,7 @@ def _safe_predict(model: Any, X_test: Any, expected_len: int | None = None) -> N
         predictions = np.asarray(predictions)
         return predictions
 
-    except Exception as e:
+    except SUPERVISED_ENHANCED_PREDICT_EXCEPTIONS as e:
         logger.error(f"预测执行失败: {e}")
         raise
 
@@ -247,7 +284,7 @@ def _calculate_enhanced_accuracy(
 
         return metrics
 
-    except Exception as e:
+    except SUPERVISED_ENHANCED_METRIC_EXCEPTIONS as e:
         logger.warning(f"指标计算失败: {e}")
         return _create_empty_metrics()
 
@@ -352,7 +389,7 @@ def _simulate_enhanced_trading(
                 }
             )
 
-    except Exception as e:
+    except SUPERVISED_ENHANCED_TRADING_EXCEPTIONS as e:
         logger.warning(f"交易模拟失败: {e}")
 
     portfolio_df = pd.DataFrame(portfolio_values) if portfolio_values else pd.DataFrame()
@@ -493,7 +530,7 @@ def _calculate_simple_metrics(
             "mae": mae,
             "rmse": np.sqrt(mse),
         }
-    except Exception as e:
+    except SUPERVISED_ENHANCED_METRIC_EXCEPTIONS as e:
         logger.warning(f"简化指标计算失败: {e}")
         return _create_empty_metrics()
 
@@ -519,7 +556,7 @@ def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
         records = df.to_dict("records")
         # 确保所有键都是字符串类型
         return [{str(k): v for k, v in record.items()} for record in records]
-    except Exception as e:
+    except SUPERVISED_ENHANCED_TO_DICT_EXCEPTIONS as e:
         logger.warning(f"DataFrame转换失败: {e}")
         return []
 

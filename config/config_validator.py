@@ -52,20 +52,15 @@ class ConfigValidator:
         validator = BacktestConfigValidator()
         all_errors = []
 
-        try:
-            # 执行各项验证
-            all_errors.extend(validator.validate_basic_fields(backtest))
-            all_errors.extend(validator.validate_field_types(backtest))
-            all_errors.extend(validator.validate_numeric_ranges(backtest))
-            all_errors.extend(validator.validate_enum_values(backtest))
-            all_errors.extend(validator.validate_dates(backtest))
-            all_errors.extend(validator.validate_risk_management(backtest))
-            all_errors.extend(validator.validate_strategy_params(backtest))
-            all_errors.extend(validator.validate_reporting_config(backtest))
-
-        except Exception as e:
-            self.logger.error(f"回测配置验证异常: {e}")
-            return False
+        # 执行各项验证；异常仍由外层统一异常处理器按原策略返回 False。
+        all_errors.extend(validator.validate_basic_fields(backtest))
+        all_errors.extend(validator.validate_field_types(backtest))
+        all_errors.extend(validator.validate_numeric_ranges(backtest))
+        all_errors.extend(validator.validate_enum_values(backtest))
+        all_errors.extend(validator.validate_dates(backtest))
+        all_errors.extend(validator.validate_risk_management(backtest))
+        all_errors.extend(validator.validate_strategy_params(backtest))
+        all_errors.extend(validator.validate_reporting_config(backtest))
 
         # 记录所有错误并返回结果
         if all_errors:

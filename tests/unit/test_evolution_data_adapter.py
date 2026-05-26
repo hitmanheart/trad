@@ -380,13 +380,10 @@ class TestEvolutionDataAdapter:
         results = []
 
         def fetch_data():
-            try:
-                records = adapter.get_generation_records(
-                    time_range=EvolutionTimeRange.LAST_10_GENERATIONS
-                )
-                results.append(len(records))
-            except Exception as e:
-                results.append(f"Error: {e}")
+            records = adapter.get_generation_records(
+                time_range=EvolutionTimeRange.LAST_10_GENERATIONS
+            )
+            results.append(len(records))
 
         # Create multiple threads to access simultaneously
         threads = []

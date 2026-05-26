@@ -93,18 +93,13 @@ class CommitAnalyzer:
 
     def analyze_staged_changes(self) -> CommitAnalysis:
         """分析暂存区变更"""
-        try:
-            # 获取文件变更信息
-            file_analyses = self._analyze_files()
+        # 获取文件变更信息
+        file_analyses = self._analyze_files()
 
-            # 生成整体分析
-            analysis = self._generate_commit_analysis(file_analyses)
+        # 生成整体分析
+        analysis = self._generate_commit_analysis(file_analyses)
 
-            return analysis
-
-        except Exception as e:
-            self.logger.error(f"分析暂存区变更失败: {e}")
-            return CommitAnalysis()
+        return analysis
 
     def _analyze_files(self) -> list[FileAnalysis]:
         """分析文件变更"""
@@ -138,41 +133,36 @@ class CommitAnalyzer:
 
             return analyses
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             self.logger.error(f"分析文件变更失败: {e}")
             return analyses
 
     def _analyze_single_file(self, path: str, status: str) -> FileAnalysis | None:
         """分析单个文件"""
-        try:
-            file_path = Path(path)
+        file_path = Path(path)
 
-            # 确定文件类型
-            file_type = self._get_file_type(file_path)
+        # 确定文件类型
+        file_type = self._get_file_type(file_path)
 
-            # 确定模块
-            module = self._get_module(file_path)
+        # 确定模块
+        module = self._get_module(file_path)
 
-            # 获取变更统计
-            additions, deletions, is_binary = self._get_change_stats(path)
+        # 获取变更统计
+        additions, deletions, is_binary = self._get_change_stats(path)
 
-            # 估算复杂度变化
-            complexity_change = self._estimate_complexity_change(path, additions, deletions)
+        # 估算复杂度变化
+        complexity_change = self._estimate_complexity_change(path, additions, deletions)
 
-            return FileAnalysis(
-                path=path,
-                status=status,
-                file_type=file_type,
-                module=module,
-                additions=additions,
-                deletions=deletions,
-                is_binary=is_binary,
-                complexity_change=complexity_change,
-            )
-
-        except Exception as e:
-            self.logger.error(f"分析文件失败 {path}: {e}")
-            return None
+        return FileAnalysis(
+            path=path,
+            status=status,
+            file_type=file_type,
+            module=module,
+            additions=additions,
+            deletions=deletions,
+            is_binary=is_binary,
+            complexity_change=complexity_change,
+        )
 
     def _get_file_type(self, file_path: Path) -> str:
         """获取文件类型"""
@@ -213,7 +203,7 @@ class CommitAnalyzer:
 
             return 0, 0, False
 
-        except Exception:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError, ValueError):
             return 0, 0, False
 
     def _estimate_complexity_change(self, path: str, additions: int, deletions: int) -> int:

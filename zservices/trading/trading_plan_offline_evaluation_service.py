@@ -1817,13 +1817,13 @@ def _append_paper_trade_fills_to_account_ledger(
 ) -> dict[str, Any]:
     try:
         from zservices.accounting.account_ledger import AccountLedger
-    except Exception as exc:  # pragma: no cover
+    except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         return {"status": "error", "reason": f"account_ledger_import_error:{exc}"}
 
     ledger = AccountLedger(paths=ledger_paths)
     try:
         existing_ids = {str(ev.get("event_id") or "") for ev in ledger.load_events() if isinstance(ev, dict)}
-    except Exception:
+    except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
         existing_ids = set()
 
     epoch_id = str((epoch or {}).get("epoch_id") or "legacy")

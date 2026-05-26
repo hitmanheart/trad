@@ -196,15 +196,11 @@ class TestEnhancedRewardMechanismContract:
         mechanism.add_reward_function(dummy_func, weight=1.0)
 
         results = []
-        errors = []
 
         def calculate_reward_thread():
-            try:
-                metrics = {"returns": [0.01, 0.02]}
-                result = mechanism.calculate_total_reward(metrics)
-                results.append(result)
-            except Exception as e:
-                errors.append(str(e))
+            metrics = {"returns": [0.01, 0.02]}
+            result = mechanism.calculate_total_reward(metrics)
+            results.append(result)
 
         # 创建多个线程同时计算
         threads = []
@@ -220,8 +216,6 @@ class TestEnhancedRewardMechanismContract:
         for thread in threads:
             thread.join()
 
-        # 验证没有错误发生
-        assert len(errors) == 0, f"Thread safety errors: {errors}"
         assert len(results) == 5
 
     def test_backward_compatibility_contracts(self, mechanism):

@@ -27,6 +27,15 @@ from share.interfaces.i_cache_manager import ICacheManager
 
 from ..contracts.i_optimizer import IOptimizer
 
+PERFORMANCE_MONITOR_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class MetricType(Enum):
     """指标类型"""
@@ -399,7 +408,7 @@ class PerformanceMonitor:
                 self._cleanup_old_data()
                 time.sleep(self.config.collection_interval)
 
-            except Exception as e:
+            except PERFORMANCE_MONITOR_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"监控循环错误: {e}")
                 time.sleep(1.0)
 

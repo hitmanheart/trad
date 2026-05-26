@@ -43,6 +43,15 @@ from .configuration_manager import (
 from .performance_coordinator import ComponentPriority, ComponentType, PerformanceCoordinator
 from .performance_monitor import PerformanceAlert, PerformanceMonitor
 
+UNIFIED_PERFORMANCE_ENGINE_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class EngineState(Enum):
     """引擎状态"""
@@ -223,7 +232,7 @@ class UnifiedPerformanceEngine:
                 self.logger.info("统一性能管理引擎初始化完成")
                 return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"引擎初始化失败: {e}")
             return False
 
@@ -283,7 +292,7 @@ class UnifiedPerformanceEngine:
             self.logger.info("统一性能管理引擎启动成功")
             return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"引擎启动失败: {e}")
             self._set_state(EngineState.ERROR)
             return False
@@ -328,7 +337,7 @@ class UnifiedPerformanceEngine:
             self.logger.info("统一性能管理引擎已停止")
             return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"引擎停止失败: {e}")
             self._set_state(EngineState.ERROR)
             return False
@@ -564,7 +573,7 @@ class UnifiedPerformanceEngine:
             # 更新配置
             self.config_manager.update_config(config)
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"应用模式配置失败: {e}")
 
     def _start_background_tasks(self):
@@ -603,7 +612,7 @@ class UnifiedPerformanceEngine:
 
                 time.sleep(1.0)
 
-            except Exception as e:
+            except UNIFIED_PERFORMANCE_ENGINE_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"后台任务执行失败: {e}")
                 time.sleep(5.0)
 

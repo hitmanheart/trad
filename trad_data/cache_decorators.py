@@ -12,6 +12,14 @@ from functools import wraps
 from typing import Any
 
 logger = logging.getLogger(__name__)
+CACHE_OPERATION_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class CacheMetrics:
@@ -87,7 +95,7 @@ def cache_operation_monitor(operation_type: str = "unknown"):
 
                 return result
 
-            except Exception as e:
+            except CACHE_OPERATION_RECOVERABLE_EXCEPTIONS as e:
                 duration = time.time() - start_time
                 cache_metrics.record_error(duration)
 
@@ -125,7 +133,7 @@ def cache_exception_handler(fallback_value: Any = None, log_errors: bool = True)
         def wrapper(*args, **kwargs) -> Any:
             try:
                 return func(*args, **kwargs)
-            except Exception as e:
+            except CACHE_OPERATION_RECOVERABLE_EXCEPTIONS as e:
                 if log_errors:
                     logger.warning(
                         f"Cache operation {func.__name__} failed, using fallback: {e!s}",
@@ -158,7 +166,7 @@ def cache_operation_context(operation_name: str, key: str | None = None):
         )
         yield
 
-    except Exception as e:
+    except CACHE_OPERATION_RECOVERABLE_EXCEPTIONS as e:
         duration = time.time() - start_time
         logger.error(
             f"Cache {operation_name} failed after {duration:.3f}s: {e!s}",

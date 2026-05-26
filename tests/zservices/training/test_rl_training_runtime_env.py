@@ -326,6 +326,88 @@ def test_seat_portfolio_env_reports_reward_candidate_shaping_details() -> None:
     assert float(reward2) != 0.0
 
 
+def test_seat_portfolio_env_reward_candidate_shaping_supports_h60_and_false_reversal_penalty() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=120, freq="D")
+    close = np.asarray([10.0] * 25 + [13.0] * 20 + [11.5] * 75, dtype=float)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="explorer_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        reward_mode="log_return",
+        reward_shaping_config={
+            "enabled": True,
+            "pack_id": "explorer_reward_regression_v1",
+            "multi_horizon_return_weights": {"h5": 0.0, "h10": 0.0, "h20": 0.0, "h60": 1.0},
+            "retrace_penalty_coef": 0.0,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.0,
+                "min_take_profit_progress_ratio": 2.0,
+                "max_retrace_from_peak_ratio": 0.0,
+                "bonus": 0.0,
+            },
+            "false_repair_penalty": {
+                "min_peak_pnl_ratio": 0.05,
+                "decay_confirm_window": "short",
+                "penalty": 0.02,
+            },
+        },
+    )
+
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    _obs1, _reward1, _terminated1, _truncated1, _info1 = env.step(np.asarray([1], dtype=int))
+    _obs2, reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([1], dtype=int))
+
+    shaping = dict(info2.get("reward_candidate_shaping") or {})
+    components = dict(shaping.get("components") or {})
+    per_symbol = list(shaping.get("per_symbol") or [])
+    assert bool(shaping.get("enabled")) is True
+    assert str(shaping.get("pack_id") or "") == "explorer_reward_regression_v1"
+    assert float(components.get("multi_horizon_return") or 0.0) > 0.0
+    assert float(components.get("false_reversal_penalty") or 0.0) > 0.0
+    assert len(per_symbol) == 1
+    assert float(per_symbol[0].get("ret60") or 0.0) > 0.0
+    assert float(per_symbol[0].get("false_reversal_penalty") or 0.0) > 0.0
+    assert float(info2.get("reward_candidate_reward_adjustment") or 0.0) > 0.0
+    assert float(reward2) != 0.0
+
+
 def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypatch) -> None:
     import numpy as np
 

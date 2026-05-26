@@ -25,6 +25,15 @@ from ..contracts.i_refresh_manager import IRefreshManager
 from ..contracts.i_web_performance_manager import IWebPerformanceManager
 from .web_performance_config import WebPerformanceConfig
 
+WEB_PERFORMANCE_MANAGER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 @dataclass
 class PerformanceReport:
@@ -102,7 +111,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 self._initialized = True
                 self.logger.info("Web性能管理器初始化完成")
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"性能管理器初始化失败: {e}")
             raise
 
@@ -144,7 +153,7 @@ class WebPerformanceManager(IWebPerformanceManager):
 
             self.logger.info("性能组件初始化完成")
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"性能组件初始化失败: {e}")
             raise
 
@@ -192,7 +201,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 collection_interval = getattr(self.config.monitoring, "collect_interval", 30)
                 await asyncio.sleep(collection_interval)
 
-            except Exception as e:
+            except WEB_PERFORMANCE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"性能数据收集失败: {e}")
                 await asyncio.sleep(5)  # 错误时短暂等待
 
@@ -212,7 +221,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 )
                 await asyncio.sleep(auto_optimization_interval)
 
-            except Exception as e:
+            except WEB_PERFORMANCE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"自动优化失败: {e}")
                 await asyncio.sleep(60)  # 错误时等待1分钟
 
@@ -236,7 +245,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 cleanup_interval = getattr(self.config.cache, "cleanup_interval", 3600)
                 await asyncio.sleep(cleanup_interval)
 
-            except Exception as e:
+            except WEB_PERFORMANCE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"缓存清理失败: {e}")
                 await asyncio.sleep(300)  # 错误时等待5分钟
 
@@ -342,7 +351,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 self._background_tasks.clear()
 
             self.logger.info("性能监控已停止")
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"停止性能监控失败: {e}")
 
     def get_performance_report(self) -> dict[str, Any]:

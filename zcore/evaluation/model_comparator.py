@@ -13,6 +13,14 @@ from share.contracts.unified_evaluator_schema import PerformanceMetrics
 from zcore.evaluation import compute_trading_fitness
 
 logger = logging.getLogger(__name__)
+RECOVERABLE_MODEL_COMPARATOR_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class ModelComparator:
@@ -65,7 +73,7 @@ class ModelComparator:
 
                 self.logger.info(f"模型 {model_name} 评估完成，成功: {result.success}")
 
-            except Exception as e:
+            except RECOVERABLE_MODEL_COMPARATOR_EXCEPTIONS as e:
                 try:
                     model_name_str = model_name
                 except NameError:

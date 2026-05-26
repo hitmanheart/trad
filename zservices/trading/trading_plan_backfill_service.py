@@ -277,7 +277,7 @@ def backfill_missing_trader_plans(
                 written_path = plan_path_for(plan_root=plan_root_path, as_of=day, trader_type=trader_type)
                 if written_path.exists():
                     files_written += 1
-        except Exception:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             errors += 1
 
     return BackfillResult(

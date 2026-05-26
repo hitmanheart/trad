@@ -43,6 +43,15 @@ def get_config() -> dict[str, Any]:
 
 logger = logging.getLogger(__name__)
 
+BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class ServiceType(Enum):
     """Service type enumeration"""
@@ -277,7 +286,7 @@ class BackgroundServiceManager:
             try:
                 for service_id, service_info in list(self._services.items()):
                     self._check_service_health(service_id, service_info)
-            except Exception as e:
+            except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
                 logger.error(f"Error in service monitor: {e}")
 
     def _check_service_health(self, service_id: str, service_info: ServiceInfo):
@@ -317,7 +326,7 @@ class BackgroundServiceManager:
                 logger.error(f"Failed to restart service {service_id}")
                 service_info.status = ServiceLifecycleState.ERROR
 
-        except Exception as e:
+        except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Error restarting service {service_id}: {e}")
             service_info.status = ServiceLifecycleState.ERROR
             service_info.error_message = str(e)
@@ -396,7 +405,7 @@ class BackgroundServiceManager:
             logger.info(f"Service {service_id} started successfully")
             return True
 
-        except Exception as e:
+        except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Error starting service {service_id}: {e}")
             if service_id in self._services:
                 self._services[service_id].status = ServiceLifecycleState.ERROR
@@ -421,7 +430,7 @@ class BackgroundServiceManager:
 
             logger.info(f"Service {service_id} thread stopped")
 
-        except Exception as e:
+        except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Error in service {service_id} thread: {e}")
             service_info.status = ServiceLifecycleState.ERROR
             service_info.error_message = str(e)
@@ -464,7 +473,7 @@ class BackgroundServiceManager:
             logger.info(f"Service {service_id} stopped successfully")
             return True
 
-        except Exception as e:
+        except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Error stopping service {service_id}: {e}")
             return False
 
@@ -476,7 +485,7 @@ class BackgroundServiceManager:
                 return self.start_service(service_id)
             return False
 
-        except Exception as e:
+        except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Error restarting service {service_id}: {e}")
             return False
 
@@ -528,7 +537,7 @@ class BackgroundServiceManager:
                     results[service_id] = self.start_service(service_id)
             return results
 
-        except Exception as e:
+        except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Error starting auto services: {e}")
             return {}
 
@@ -541,7 +550,7 @@ class BackgroundServiceManager:
                 results[service_id] = self.stop_service(service_id)
             return results
 
-        except Exception as e:
+        except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Error stopping all services: {e}")
             return {}
 
@@ -563,7 +572,7 @@ class BackgroundServiceManager:
 
             logger.info("Background service manager shutdown complete")
 
-        except Exception as e:
+        except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Error during shutdown: {e}")
 
 

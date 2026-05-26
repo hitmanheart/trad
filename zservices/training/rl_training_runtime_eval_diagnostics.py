@@ -72,12 +72,15 @@ def _build_post_eval_gate_and_compare_payloads(
     *,
     eval_metrics: dict[str, Any],
     recent_eval_metrics: dict[str, Any] | None,
+    trader_window_eval_metrics: dict[str, dict[str, Any]] | None,
+    trader_type: str | None,
     meta: dict[str, Any],
     compare_cfg: dict[str, Any],
     min_profitability: float,
     min_win_rate: float,
     build_eval_compare_summary_fn: Callable[..., dict[str, Any]],
     compute_compare_score_fn: Callable[[dict[str, Any], dict[str, Any]], float],
+    build_eval_summary_payload_fn: Callable[..., dict[str, Any]],
     curriculum_plan: dict[str, Any] | None = None,
 ) -> tuple[bool, list[str], dict[str, Any], dict[str, Any], bool, bool, dict[str, Any], float]:
     quality_passed, quality_reasons, quality_gate_payload = _build_quality_gate_payload(
@@ -93,6 +96,7 @@ def _build_post_eval_gate_and_compare_payloads(
         quality_passed=bool(quality_passed),
         evidence_gate=dict(evidence_gate),
     )
+    challenger_compare_summary["trader_type"] = str(trader_type or meta.get("trader_type") or "")
     recent_compare_summary = build_eval_compare_summary_fn(
         eval_metrics=(recent_eval_metrics if isinstance(recent_eval_metrics, dict) else eval_metrics),
         quality_passed=bool(quality_passed),
@@ -110,6 +114,21 @@ def _build_post_eval_gate_and_compare_payloads(
         recent_compare_summary.get("profitability_after_fee_source") or ""
     )
     challenger_compare_summary["recent_compare_status"] = str(recent_compare_summary.get("status") or "")
+    trader_window_eval_metrics = (
+        dict(trader_window_eval_metrics)
+        if isinstance(trader_window_eval_metrics, dict)
+        else {}
+    )
+    trader_window_eval_summaries: dict[str, Any] = {}
+    for key, payload in trader_window_eval_metrics.items():
+        if not isinstance(payload, dict):
+            continue
+        trader_window_eval_summaries[str(key)] = build_eval_summary_payload_fn(
+            eval_metrics=dict(payload.get("metrics") or {}) if isinstance(payload.get("metrics"), dict) else {},
+            window_days=int(payload.get("window_days") or 0),
+            label=str(payload.get("label") or str(key)),
+        )
+    challenger_compare_summary["trader_window_eval_summaries"] = dict(trader_window_eval_summaries)
     if str(recent_compare_summary.get("status") or "") != "ready":
         challenger_compare_summary["status"] = "degraded"
         errors = list(challenger_compare_summary.get("errors") or [])

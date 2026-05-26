@@ -26,6 +26,15 @@ from share.types.market_environment_types import (
 logger = logging.getLogger(__name__)
 
 Scaler: TypeAlias = StandardScaler | RobustScaler
+MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    FloatingPointError,
+)
 
 
 @dataclass
@@ -297,7 +306,7 @@ class KMeansTransformerModel(IMarketEnvModel):
 
             return metrics
 
-        except Exception as e:
+        except MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"模型训练失败: {e}")
             raise
 
@@ -596,7 +605,7 @@ class KMeansTransformerModel(IMarketEnvModel):
 
             return kmeans_labels, transformer_probs
 
-        except Exception as e:
+        except MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"预测失败: {e}")
             raise
 
@@ -654,7 +663,7 @@ class KMeansTransformerModel(IMarketEnvModel):
 
             logger.info(f"模型已保存到: {filepath}")
 
-        except Exception as e:
+        except MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"模型保存失败: {e}")
             raise
 
@@ -701,7 +710,7 @@ class KMeansTransformerModel(IMarketEnvModel):
 
             logger.info(f"模型已从 {filepath} 加载")
 
-        except Exception as e:
+        except MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"模型加载失败: {e}")
             raise
 

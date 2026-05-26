@@ -10,6 +10,14 @@ from zcore.utils import get_git_commit_hash
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 # scikit-learn 1.0+ no longer exports sharpe_ratio directly.
@@ -61,7 +69,7 @@ def evaluate_policy(model, env, n_eval_episodes=10):
             if hasattr(model, "predict"):
                 try:
                     action, _ = model.predict(obs, deterministic=True)
-                except Exception:
+                except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS:
                     if hasattr(model, "make_decision"):
                         action = model.make_decision(obs)
             step_out = env.step(action)
@@ -233,7 +241,7 @@ class ParameterOptimizer:
                     try:
                         fitness = future.result()
                         individual_to_fitness[str(individual)] = fitness
-                    except Exception as e:
+                    except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS as e:
                         logger.error(
                             f"Error evaluating individual {individual}: {e}",
                             exc_info=True,
@@ -246,7 +254,7 @@ class ParameterOptimizer:
             for individual in population:
                 try:
                     results.append(evaluate_func(individual))
-                except Exception as e:
+                except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS as e:
                     logger.error(f"Error evaluating individual {individual}: {e}", exc_info=True)
                     results.append(-float("inf"))
 
@@ -260,7 +268,7 @@ class ParameterOptimizer:
             model = strategy  # Assuming strategy can be used as a model
             mean_reward, _ = evaluate_policy(model, env, n_eval_episodes=5)
             return mean_reward
-        except Exception as e:
+        except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS as e:
             logger.error(f"Error evaluating individual with params {params}: {e}", exc_info=True)
             return -np.inf
 
@@ -378,5 +386,5 @@ class ParameterOptimizer:
             with open(file_path, "w") as f:
                 json.dump(data_to_save, f, indent=4)
             logger.info(f"Best parameters saved to {file_path}")
-        except Exception as e:
+        except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS as e:
             logger.error(f"Error saving best parameters to {file_path}: {e}", exc_info=True)

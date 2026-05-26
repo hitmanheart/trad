@@ -79,6 +79,12 @@
   - 当前业务意义：
     - 当前正式 RL 主脑默认来源；
     - 负责持续刷新 incumbent（当前正式冠军）链。
+  - 当前默认优化口径：
+    - `trend / explorer`：`optimization_lane=baseline`
+    - `stable`：`optimization_lane=reward_candidate`，`optimization_pack_id=stable_reward_regression_v2`
+    - `opportunistic`：`optimization_lane=reward_candidate`，`optimization_pack_id=opportunistic_reward_regression_v2a1`
+  - 人话：
+    - 正式周训仍只有一条主线，但 `stable / opportunistic` 的新 reward 已经并入这条主线，不再算独立研究口径。
   - 当前窗口口径：
     - `window_days=730`
     - `recent_adaptation_window_days=300`
@@ -137,7 +143,7 @@
 ### 6.1.1 统一冠军替换门（当前正式口径）
 
 - 目标：
-  - 所有正式 RL 候选，无论来自续训还是 scratch challenger，都按同一套冠军替换门决定是否替换 incumbent。
+  - 所有正式 RL 候选，无论来自续训还是 scratch challenger，都按同一套冠军替换中心决定是否替换 incumbent。
 - 为什么要做：
   - 如果按训练出身设置两套晋级尺度，最直接的后果就是制度偏向而不是业务最强优先。
 - 做完如何判断有没有用：
@@ -148,8 +154,13 @@
 - 统一原则：
   - `training_release_lane` 只负责说明候选来源；
   - 不再决定候选应该被更严还是更松地晋级。
+  - 正式接班裁决与当前业务阶段提示必须拆开：
+    - `model_gate`
+      - 唯一决定是否替换 `current`
+    - `business_advisory`
+      - 只做只读解释，不阻断接班
 
-- 第 1 层：硬门槛
+- 第 1 层：`model_gate` 硬门槛（`V1` 正式口径）
   - `quality_gate_passed=true`
   - `compare_summary.status=ready`
   - `evidence_gate_passed=true`
@@ -157,26 +168,69 @@
   - `max_drawdown` 不得恶化超过容忍线
   - `turnover_cost` 不得恶化超过容忍线
   - `win_rate_mean_delta > -0.03`
+  - 保留一条“急性塌方” hard floor：
+    - `recent_profitability_after_fee_delta >= negative_floor`
+  - 当前说明：
+    - `negative_floor` 用于挡“塌方级别退化”
+    - 不是把 recent 恢复成主裁决中心
 
-- 第 2 层：百分制综合得分
-  - 长期净收益（fee 后）：`50`
-  - 近期净收益（fee 后）：`25`
-  - 最大回撤：`10`
-  - 胜率：`5`
-  - 夏普 / 风险调整收益：`5`
-  - 交易成本 / 换手：`5`
-  - 近期净收益窗口：
-    - 统一复用 `curriculum_window_plan.current_market_window_days`
-    - 当前正式默认口径：`120` 个交易日
-    - 不再单独新增 `30` 天正式门禁窗口字段
+- 第 2 层：`model_gate` 百分制综合得分
+  - `V1` 当前正式口径：
+    - 仍只允许使用现有稳定管线字段：
+      - 长周期 fee 后收益
+      - `current_market_window_days=120` 的 recent fee 后收益
+      - 最大回撤
+      - 胜率
+      - 风险调整收益
+      - 交易成本 / 换手
+  - `V1` 的 4 trader profile 原则：
+    - `stable`
+      - 更重长周期利润保留与风险调整收益
+    - `trend`
+      - trader 独立 profile，不再与其它 trader 共用默认门
+    - `opportunistic`
+      - trader 独立 profile，不再与其它 trader 共用默认门
+    - `explorer`
+      - trader 独立 profile，不再与其它 trader 共用默认门
+  - 当前说明：
+    - `V1` 已经实现 trader 分层
+    - 但还没有在代码里正式落 `10d / 20d / 60d` 主窗口门
+  - `V2` 目标：
+    - 等指标管线补齐后，再把 trader 主窗口正式落地
 
 - 推荐发布线：
   - `candidate_total_score >= 60`
   - 且 `candidate_total_score - incumbent_total_score >= 2`
 
 - 正式裁决语义：
-  - `promotion_decision.promoted` 只由统一冠军替换门决定；
+  - `promotion_decision.promoted = model_gate_passed`
+  - `business_advisory` 不参与 `promoted` 判定
   - 历史 `compare_score / score_improvement / compare_score_formula` 继续保留，但降级为解释与兼容字段，不再作为唯一正式晋级主门。
+  - 历史 `release_gate_*` 继续保留，但降级为 legacy 兼容字段，不再作为正式接班唯一依据。
+
+### 6.1.2 `4 trader` 契约总表（当前正式治理口径）
+
+| trader | 风格定义 | reward / 训练主目标 | `model_gate` 当前主口径 | `business_advisory` 重点 |
+|---|---|---|---|---|
+| `stable` | 稳健质量持有腿 | 利润保留、少乱动、票质变坏时更及时去风险 | `V1` 先按 trader 独立 profile 考长周期收益、recent、回撤、胜率、RAR、成本；`V2` 再落 `20d` 主窗口 | 当前市场阶段是否对稳健腿逆风、执行摩擦是否放大 |
+| `trend` | 趋势延续腿 | 真趋势拿住、假突破少追、趋势失效时更快去风险 | `V1` 先按 trader 独立 profile；`V2` 再落 `10d / 20d` 双核心窗口 | 当前市场是否弱趋势/高反转噪音、模型是否易被近期阶段误伤 |
+| `opportunistic` | 受控进攻型机会腿 | 少而精、真续航才放行、冲高回吐别硬扛 | `V1` 先按 trader 独立 profile；`V2` 再落 `10d` 主窗口与低权重 `5d / 20d` | 当前是否缺少高赔率机会、执行摩擦是否显著打折前排机会 |
+| `explorer` | 结构修复确认腿 | 等修复确认、修复成立后给时间、修复失败尽快放弃 | `V1` 先按 trader 独立 profile；`V2` 再落 `20d` 主窗口与 `10d / 60d` 修复参考 | 当前市场是否普遍不给修复腿时间、执行摩擦是否打折修复后节奏 |
+
+当前统一纪律：
+
+- 自 `2026-05-25` 起，正式 `model_gate` 默认口径切到 `rl_model_gate_v2`：
+  - 主门只消费按 trader 风格映射后的 `5d / 10d / 20d / 60d` 窗口收益、回撤、胜率、RAR、成本
+  - `120d recent market window` 只保留在 `business_advisory`
+  - `730d long horizon` 只保留为训练窗口 / manifest / UI reference，不再参与正式 `model_gate` 计分或硬阻断
+  - 自 `2026-05-26` 起，`V3-card-1` 已进入该默认主门实现：
+    - `primary / secondary / tertiary` 窗口收益改读独立 `window_score_ranges`
+    - 回撤主门从单一 `max_drawdown_degrade_tolerance` 升级为 `soft_tol + hard_cap + compensation`
+    - `120d recent market window` 继续只留在 `business_advisory`，不再作为 `model_gate` 硬失败
+    - 只读重判入口固定为 `tools/replay_model_gate_v3.py`
+
+- 这张表是 reward / 训练 / model gate / business_advisory 的共同契约；
+- 后续若任一方改变，必须先更新本文，再改代码。
 
 ### 6.2 研究护栏训练（必须保留，但不是日常正式训练）
 
@@ -242,7 +296,7 @@
 
 - 不新增第四条正式 RL 训练主链。
 - 不把 `shadow_reset_candidate` 恢复成默认周训分支。
-- 不把 `reward_candidate` 当成默认正式训练模式。
+- 不把未晋升的 `reward_candidate` 当成默认正式训练模式；当前仅 `stable_reward_regression_v2` 与 `opportunistic_reward_regression_v2a1` 作为已吸收进正式 baseline 的例外保留。
 - 不把 `smoke` 当成正式业务训练。
 
 ## 7）时间排班与资源冲突（当前正式口径）

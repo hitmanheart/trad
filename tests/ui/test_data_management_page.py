@@ -335,10 +335,7 @@ def test_data_management_page_error_handling():
             page = DataManagementPage()
 
             # Test that exceptions are handled gracefully
-            try:
-                page.download_unified_data()
-            except Exception as e:
-                raise AssertionError("Exception should be handled gracefully") from e
+            page.download_unified_data()
 
 
 def test_data_management_page_session_state():

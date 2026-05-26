@@ -42,7 +42,7 @@ try:
     else:
         print("⚠️  返回空数据")
         print("   可能原因: 1) 非交易日 2) 数据未更新 3) API权限不足")
-except Exception as e:
+except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
     print(f"❌ 错误: {e}")
     print(f"   错误类型: {type(e).__name__}")
 
@@ -57,7 +57,7 @@ try:
     else:
         print("⚠️  返回空数据")
         print("   可能原因: 当日无龙虎榜数据（正常现象）")
-except Exception as e:
+except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
     print(f"❌ 错误: {e}")
     print(f"   错误类型: {type(e).__name__}")
 
@@ -72,7 +72,7 @@ try:
     else:
         print("⚠️  返回空数据")
         print("   可能原因: 1) 非交易日 2) 数据未更新")
-except Exception as e:
+except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
     print(f"❌ 错误: {e}")
     print(f"   错误类型: {type(e).__name__}")
 
@@ -87,7 +87,7 @@ try:
     else:
         print("⚠️  返回空数据")
         print("   可能原因: 当日无大宗交易（正常现象）")
-except Exception as e:
+except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
     print(f"❌ 错误: {e}")
     print(f"   错误类型: {type(e).__name__}")
 
@@ -102,7 +102,7 @@ try:
         print(f"是否交易日: {'✅ 是' if is_open == 1 else '❌ 否'}")
     else:
         print("⚠️  无法获取交易日历")
-except Exception as e:
+except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
     print(f"❌ 错误: {e}")
 
 # 6. 尝试使用历史交易日
@@ -125,7 +125,7 @@ try:
     else:
         print("⚠️  无法获取交易日")
 
-except Exception as e:
+except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
     print(f"❌ 错误: {e}")
 
 print("\n" + "=" * 80)

@@ -408,7 +408,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
                 if self._stop_event.wait(timeout=1.0):
                     break
 
-            except Exception as e:
+            except SERVICE_ORCHESTRATOR_STATUS_EXCEPTIONS as e:
                 self.logger.error(f"编排循环异常: {e}")
 
                 # 审计编排异常
@@ -508,7 +508,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             self.logger.info(f"服务 {service_name} 启动成功")
             return True
 
-        except Exception as e:
+        except SERVICE_ORCHESTRATOR_STATUS_EXCEPTIONS as e:
             self.logger.error(f"启动服务 {service_name} 失败: {e}")
             self._service_states[service_name] = ServiceState.FAILED
             return False
@@ -542,7 +542,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             self.logger.info(f"服务 {service_name} 停止成功")
             return True
 
-        except Exception as e:
+        except SERVICE_ORCHESTRATOR_STATUS_EXCEPTIONS as e:
             self.logger.error(f"停止服务 {service_name} 失败: {e}")
             return False
 

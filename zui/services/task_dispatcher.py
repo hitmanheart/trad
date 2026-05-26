@@ -27,6 +27,14 @@ def _noop_cache_decorator(*_args, **_kwargs):
 
 
 cache_resource = _cache_resource or _noop_cache_decorator
+TASK_DISPATCHER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 if not hasattr(st, "session_state"):
     st.session_state = {}
@@ -64,7 +72,7 @@ def get_task_status(task_key: str) -> dict[str, Any] | None:
         try:
             task_info["result"] = future.result()
             task_info["state"] = "completed"
-        except Exception as exc:  # noqa: BLE001
+        except TASK_DISPATCHER_RECOVERABLE_EXCEPTIONS as exc:
             task_info["error"] = str(exc)
             task_info["state"] = "error"
 

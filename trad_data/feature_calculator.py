@@ -4,7 +4,7 @@ import pandas as pd
 
 try:
     import talib as ta  # 可用则优先使用
-except Exception:  # 运行环境缺失时降级到 pandas 实现
+except ImportError:  # 运行环境缺失时降级到 pandas 实现
     ta = None
 
 from zinfra.logging.log_config import get_logger
@@ -54,7 +54,7 @@ class FeatureCalculator:
             if hasattr(self, method_name):
                 try:
                     out = getattr(self, method_name)(out, **params)
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     # 不中断执行，记录并继续其它指标
                     self.logger.warning(f"计算指标失败 {name}: {e}")
             else:
@@ -74,7 +74,7 @@ class FeatureCalculator:
             if hasattr(self, method_name):
                 try:
                     df = getattr(self, method_name)(df)
-                except Exception as e:
+                except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     self.logger.warning(f"计算特征失败 {feature}: {e}")
             else:
                 self.logger.warning(f"未找到特征的计算方法: {feature}")

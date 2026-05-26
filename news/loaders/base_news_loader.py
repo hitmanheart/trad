@@ -119,7 +119,7 @@ class BaseNewsLoader(ABC):
 
                 validated_news.append(standardized_news)
 
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.error(f"验证新闻数据时出错: {e}")
                 continue
 

@@ -206,7 +206,7 @@ def _test_effective_scores(symbols: list[str], scores: dict[str, float]) -> tupl
     for sym in symbols:
         try:
             raw = float(scores.get(str(sym), 0.0) or 0.0)
-        except Exception:
+        except (TypeError, ValueError):
             raw = 0.0
         rows.append((str(sym), raw))
     if not rows:
@@ -240,7 +240,7 @@ def _test_load_seat_positions(account_config: dict | None, trader_type: str) -> 
         return {}
     try:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, json.JSONDecodeError):
         return {}
     seats = payload.get("seats") if isinstance(payload.get("seats"), dict) else {}
     seat = seats.get(str(trader_type)) if isinstance(seats.get(str(trader_type)), dict) else {}

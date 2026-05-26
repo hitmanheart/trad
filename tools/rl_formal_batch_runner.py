@@ -16,6 +16,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+RECOVERABLE_BATCH_RUNNER_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    RuntimeError,
+)
+
 
 @dataclass
 class ResidualTrainingProcessesError(RuntimeError):
@@ -73,7 +82,7 @@ def list_residual_training_processes(
         cmdline_path = item / "cmdline"
         try:
             raw = cmdline_path.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
-        except Exception:
+        except RECOVERABLE_BATCH_RUNNER_EXCEPTIONS:
             continue
         if raw.startswith("python tools/run_rl_training_from_schedule.py"):
             residuals.append({"pid": int(item.name), "cmdline": raw})
@@ -100,7 +109,7 @@ def _emit_progress_event(
         return
     try:
         progress_callback(dict(payload))
-    except Exception:
+    except RECOVERABLE_BATCH_RUNNER_EXCEPTIONS:
         return
 
 
@@ -123,7 +132,7 @@ def _communicate_parallel_process(
             "stderr": str(stderr or ""),
             "wall_seconds": round(time.monotonic() - float(started_at), 3),
         }
-    except Exception as exc:
+    except RECOVERABLE_BATCH_RUNNER_EXCEPTIONS as exc:
         payload = {
             "trader": str(trader),
             "command": list(command),

@@ -92,15 +92,12 @@ class TestErrorContext(unittest.TestCase):
     def test_error_context_creation(self):
         """Test error context creation"""
         if IMPORTS_AVAILABLE:
-            try:
-                context = ErrorContext(
-                    operation="test_operation",
-                    user_id="test_user",
-                    timestamp=time.time()
-                )
-                self.assertIsNotNone(context)
-            except Exception as e:
-                pytest.skip(f"ErrorContext not available: {e}")
+            context = ErrorContext(
+                operation="test_operation",
+                user_id="test_user",
+                timestamp=time.time()
+            )
+            self.assertIsNotNone(context)
 
     def test_error_context_mock(self):
         """Test error context with mock"""
@@ -127,11 +124,8 @@ class TestErrorClassifier(unittest.TestCase):
     def test_error_classifier_creation(self):
         """Test error classifier creation"""
         if IMPORTS_AVAILABLE:
-            try:
-                classifier = ErrorClassifier()
-                self.assertIsNotNone(classifier)
-            except Exception as e:
-                pytest.skip(f"ErrorClassifier not available: {e}")
+            classifier = ErrorClassifier()
+            self.assertIsNotNone(classifier)
 
     def test_error_classifier_mock(self):
         """Test error classifier with mock"""
@@ -160,11 +154,8 @@ class TestErrorHandler(unittest.TestCase):
     def test_error_handler_creation(self):
         """Test error handler creation"""
         if IMPORTS_AVAILABLE:
-            try:
-                handler = ErrorHandler()
-                self.assertIsNotNone(handler)
-            except Exception as e:
-                pytest.skip(f"ErrorHandler not available: {e}")
+            handler = ErrorHandler()
+            self.assertIsNotNone(handler)
 
     def test_error_handler_mock(self):
         """Test error handler with mock"""
@@ -217,11 +208,8 @@ class TestErrorRecoveryStrategy(unittest.TestCase):
     def test_recovery_strategy_creation(self):
         """Test recovery strategy creation"""
         if IMPORTS_AVAILABLE:
-            try:
-                strategy = ErrorRecoveryStrategy()
-                self.assertIsNotNone(strategy)
-            except Exception as e:
-                pytest.skip(f"ErrorRecoveryStrategy not available: {e}")
+            strategy = ErrorRecoveryStrategy()
+            self.assertIsNotNone(strategy)
 
     def test_recovery_strategy_mock(self):
         """Test recovery strategy with mock"""

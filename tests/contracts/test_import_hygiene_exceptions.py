@@ -65,7 +65,7 @@ def _iter_python_files() -> list[Path]:
 def _find_forbidden_top_level_imports(path: Path) -> list[str]:
     try:
         source = path.read_text(encoding="utf-8", errors="ignore")
-    except Exception:
+    except (OSError, UnicodeDecodeError):
         return []
 
     if not any(name in source for name in FORBIDDEN_TOP_LEVEL_MODULES):

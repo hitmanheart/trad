@@ -28,6 +28,28 @@ from share.interfaces import IModelEvaluator
 from .evaluators import evaluate_rl_enhanced, evaluate_supervised_enhanced
 
 logger = logging.getLogger(__name__)
+FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    FloatingPointError,
+    OverflowError,
+)
+EVALUATOR_ENUM_PARSE_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+)
+OPTIONAL_BACKTEST_IMPORT_EXCEPTIONS = (
+    ImportError,
+    ModuleNotFoundError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
 
 HAS_RL_SUPPORT = True
 
@@ -87,7 +109,7 @@ class UnifiedTrainingEvaluator:
                 from backtest.engine.backtest_engine import BacktestEngine  # noqa: F401
 
                 backtest_ok = True
-            except Exception as exc:  # pragma: no cover
+            except OPTIONAL_BACKTEST_IMPORT_EXCEPTIONS as exc:  # pragma: no cover
                 diag["backtest_import_error"] = str(exc)
 
         components = {
@@ -109,7 +131,7 @@ class UnifiedTrainingEvaluator:
         filtered: dict[str, Any] = {k: v for k, v in payload.items() if k in allowed}
         try:
             return PerformanceMetrics(**filtered)
-        except Exception:
+        except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
             return PerformanceMetrics()
 
     def _calculate_real_metrics(self, payload: dict[str, Any]) -> PerformanceMetrics:
@@ -143,7 +165,7 @@ class UnifiedTrainingEvaluator:
         if isinstance(daily_returns, list) and daily_returns:
             try:
                 s = pd.Series(pd.to_numeric(pd.Series(daily_returns), errors="coerce"), dtype=float).dropna()
-            except Exception:
+            except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
                 s = pd.Series([], dtype=float)
             if not s.empty:
                 d = self.calculate_performance_metrics(s)
@@ -164,7 +186,7 @@ class UnifiedTrainingEvaluator:
                     if isinstance(trades, list):
                         d["total_trades"] = int(len(trades))
                     return self._performance_metrics_from_dict(d)
-            except Exception:
+            except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
                 pass
 
         return PerformanceMetrics()
@@ -435,7 +457,7 @@ class UnifiedTrainingEvaluator:
         try:
             normalized = self._dict_to_config(config) if isinstance(config, dict) else config
             is_valid = normalized.evaluation_mode in self.get_supported_modes()
-        except Exception as exc:  # noqa: BLE001
+        except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS as exc:  # noqa: BLE001
             errors.append(str(exc))
             is_valid = False
         return {"is_valid": bool(is_valid), "validation_errors": errors}
@@ -467,7 +489,7 @@ class UnifiedTrainingEvaluator:
             result.metrics = result.performance_metrics
             self.evaluation_cache.setdefault("rl", []).append(result)
             return result
-        except Exception as exc:  # noqa: BLE001
+        except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS as exc:  # noqa: BLE001
             return EvaluationResult(
                 evaluator_type=EvaluatorType.SSOT,
                 evaluation_mode=EvaluationMode.TRAINING,
@@ -506,7 +528,7 @@ class UnifiedTrainingEvaluator:
             result.metadata.setdefault("evaluation_type", "supervised_enhanced")
             self.evaluation_cache.setdefault("supervised", []).append(result)
             return result
-        except Exception as exc:  # noqa: BLE001
+        except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS as exc:  # noqa: BLE001
             return EvaluationResult(
                 evaluator_type=EvaluatorType.SSOT,
                 evaluation_mode=EvaluationMode.TRAINING,
@@ -669,12 +691,12 @@ class UnifiedTrainingEvaluator:
                 uni2 = None
                 try:
                     uni2 = (cfg.strategy_config or {}).get("universe")
-                except Exception:
+                except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
                     uni2 = None
                 if not isinstance(uni2, list):
                     try:
                         uni2 = (cfg.evaluator_specific_config or {}).get("universe")
-                    except Exception:
+                    except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
                         uni2 = None
                 ef_universe = uni2 if isinstance(uni2, list) else []
                 if not ef_universe and getattr(cfg, "symbol", None):
@@ -694,7 +716,7 @@ class UnifiedTrainingEvaluator:
                         if k in ("start_date", "end_date", "universe", "daily_returns", "order_history"):
                             continue
                         ef_extra[str(k)] = v
-            except Exception:
+            except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
                 ef_extra = {}
             payload = {
                 "success": True,
@@ -817,7 +839,7 @@ class UnifiedTrainingEvaluator:
         if isinstance(evaluator_type, str):
             try:
                 evaluator_type = EvaluatorType(evaluator_type)
-            except Exception:
+            except EVALUATOR_ENUM_PARSE_EXCEPTIONS:
                 result = EvaluationResult(
                     evaluator_type=EvaluatorType.SSOT,
                     evaluation_mode=getattr(config, "evaluation_mode", EvaluationMode.TRAINING),
@@ -967,7 +989,7 @@ class UnifiedTrainingEvaluator:
             episodes = getattr(config, "episodes", None)
         try:
             episodes_i = int(episodes) if episodes is not None else 10
-        except Exception:
+        except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
             episodes_i = 10
 
         if model is None or env is None:
@@ -1066,7 +1088,7 @@ class _EnhancedRLEvaluatorStub:
                 winning_trades=winning_trades,
                 losing_trades=losing_trades,
             )
-        except Exception:
+        except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
             return PerformanceMetrics()
 
 

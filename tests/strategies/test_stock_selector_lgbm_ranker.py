@@ -212,7 +212,7 @@ def test_lgbm_ranker_v3_train_predict_smoke(tmp_path, monkeypatch) -> None:
     """A-T2（最小闭环）：训练一个小 LGBMRanker(v3 schema) -> 用 v3 推理侧评分不报错。"""
     try:
         from lightgbm.sklearn import LGBMRanker
-    except Exception:
+    except ImportError:
         # lightgbm 在某些最小环境下可能不可用；该测试作为 smoke，不应阻断其余单测。
         return
 

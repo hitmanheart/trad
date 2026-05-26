@@ -293,11 +293,11 @@ class TestEvolutionVisualizationComponent:
 
         # 模拟渲染过程中的异常
         with patch.object(
-            component, "render_fitness_trend_chart", side_effect=Exception("渲染失败")
+            component, "render_fitness_trend_chart", side_effect=RuntimeError("渲染失败")
         ):
             try:
                 component.render_fitness_trend_chart(test_data)
-            except Exception:
+            except RuntimeError:
                 # 由于streamlit可能不可用，我们只测试逻辑而不验证UI输出
                 pass
 

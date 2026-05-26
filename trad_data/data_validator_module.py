@@ -136,7 +136,7 @@ class DataValidator:
             try:
                 if not df[col].is_monotonic_increasing:
                     result["time_series_issues"].append(str(col))
-            except Exception as e:
+            except (TypeError, ValueError, KeyError, AttributeError) as e:
                 # 非可比较序列，跳过
                 self.logger.debug(f"Could not check monotonicity for column {col}: {e}")
                 continue

@@ -5,6 +5,15 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+CATALOG_REFRESH_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class RefreshMode(Enum):
     """刷新模式枚举"""
@@ -87,7 +96,7 @@ class CatalogRefreshService:
                 self._perform_refresh()
                 # 等待下一次刷新
                 self._stop_event.wait(300)  # 5分钟
-            except Exception as e:
+            except CATALOG_REFRESH_RECOVERABLE_EXCEPTIONS as e:
                 # 记录错误但继续运行
                 print(f"刷新错误: {e}")
 

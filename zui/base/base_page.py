@@ -245,7 +245,7 @@ class BasePage(UnifiedBaseManager, ABC):
         try:
             self.render()
             return True
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"页面 {self.page_name} 渲染失败: {e}")
             st.error(f"页面渲染失败: {e!s}")
 

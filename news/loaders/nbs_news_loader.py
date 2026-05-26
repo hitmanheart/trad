@@ -14,6 +14,15 @@ from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
+NBS_NEWS_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class NBSNewsLoader(BaseNewsLoader):
     """国家统计局新闻加载器
@@ -62,7 +71,7 @@ class NBSNewsLoader(BaseNewsLoader):
 
             logger.info(f"成功获取国家统计局 {len(news_list)} 条新闻")
 
-        except Exception as e:
+        except NBS_NEWS_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"获取国家统计局新闻失败: {e}")
 
         return news_list

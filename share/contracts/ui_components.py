@@ -77,7 +77,7 @@ class SubPageComponent(ABC):
                 return True
             self.status = ComponentStatus.ERROR
             return False
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             self.status = ComponentStatus.ERROR
             return False
 

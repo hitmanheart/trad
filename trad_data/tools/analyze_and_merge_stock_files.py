@@ -38,6 +38,14 @@ logging.basicConfig(
     stream=sys.stdout,
 )
 logger = logging.getLogger(__name__)
+STOCK_FILE_ANALYZER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class StockFileAnalyzer:
@@ -130,7 +138,7 @@ class StockFileAnalyzer:
                 self.data_manager.load_stock_data(symbol, self.data_type, force_merge=True)
                 success_count += 1
                 logger.info(f"成功合并股票 {symbol} 的数据文件")
-            except Exception as e:
+            except STOCK_FILE_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
                 logger.error(f"合并股票 {symbol} 的数据文件失败: {e}", exc_info=True)
                 failed_count += 1
                 failed_symbols.append(symbol)

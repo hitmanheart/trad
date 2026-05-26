@@ -23,7 +23,7 @@ def _reset_logging_state() -> None:
         finally:
             try:
                 handler.close()
-            except Exception:
+            except OSError:
                 pass
 
     for logger_name in ["governance_audit", "test_logging_governance.audit"]:
@@ -34,7 +34,7 @@ def _reset_logging_state() -> None:
             finally:
                 try:
                     handler.close()
-                except Exception:
+                except OSError:
                     pass
         logger.propagate = True
 

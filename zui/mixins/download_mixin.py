@@ -39,6 +39,15 @@ unified_data_status_service: "UnifiedDataStatusService | None" = (
     _get_unified_data_status_service() if _get_unified_data_status_service is not None else None
 )
 
+DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 @dataclass
 class DownloadValidationResult:
@@ -109,7 +118,7 @@ class DownloadMixin:
                 can_proceed=True,
             )
 
-        except Exception as e:
+        except DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS as e:
             self._download_logger.error(f"适配器校验异常: {e}")
             return DownloadValidationResult(
                 success=False,
@@ -137,7 +146,7 @@ class DownloadMixin:
 
             return False
 
-        except Exception as e:
+        except DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS as e:
             self._download_logger.error(f"检查下载状态异常: {e}")
             return False
 
@@ -157,7 +166,7 @@ class DownloadMixin:
             else:
                 self._download_logger.warning("统一数据状态服务不可用")
                 results.append(False)
-        except Exception as e:
+        except DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS as e:
             self._download_logger.error(f"刷新数据状态缓存失败: {e}")
             results.append(False)
 
@@ -169,7 +178,7 @@ class DownloadMixin:
             else:
                 self._download_logger.warning("统一状态查询服务不可用")
                 results.append(False)
-        except Exception as e:
+        except DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS as e:
             self._download_logger.error(f"刷新状态查询缓存失败: {e}")
             results.append(False)
 

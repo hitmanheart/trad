@@ -315,7 +315,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             # 仅验证依赖可实例化，无需真实数据
             factory.get_stock_pool_manager(self.config_manager)
             return {"status": "healthy", "service_name": "UnifiedSymbolService"}
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
             logger.error(f"健康检查失败: {exc}")
             return {"status": "unhealthy", "service_name": "UnifiedSymbolService", "error": str(exc)}
 

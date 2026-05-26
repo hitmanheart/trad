@@ -23,6 +23,15 @@ from zinfra.external.implementations.config.yaml_config_manager import YamlConfi
 
 logger = logging.getLogger(__name__)
 
+ENTITY_RELATION_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 @dataclass
 class Entity:
@@ -94,7 +103,7 @@ class EntityRelationExtractor:
                 f"关系类型: {len(self.relation_patterns)}"
             )
 
-        except Exception as e:
+        except ENTITY_RELATION_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"配置加载失败: {e}")
             # 使用空配置作为降级方案
             self.predefined_entities = {}
@@ -139,7 +148,7 @@ class EntityRelationExtractor:
             self._load_configuration()
             self.logger.info("配置文件重载成功")
             return True
-        except Exception as e:
+        except ENTITY_RELATION_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"配置文件重载失败: {e}")
             return False
 
@@ -301,7 +310,7 @@ class EntityRelationExtractor:
 
             return result
 
-        except Exception as e:
+        except ENTITY_RELATION_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"文本处理失败: {e}")
             return {
                 "entities": [],

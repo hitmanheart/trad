@@ -17,7 +17,7 @@ from share.types.business.data_types import DataType
 # (e.g. without `pip install -r requirements.txt`), tushare may be missing.
 try:
     import tushare  # type: ignore[import-not-found]  # noqa: F401
-except Exception:  # pragma: no cover
+except ImportError:  # pragma: no cover
     tushare = None
 
 

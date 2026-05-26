@@ -8,6 +8,20 @@ from zinfra.logging.log_config import get_logger
 
 # 全局日志
 logger = get_logger(__name__)
+REBALANCE_POLICY_POSITION_PARSE_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    OverflowError,
+)
+REBALANCE_POLICY_DEFENSIVE_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    ZeroDivisionError,
+)
 
 
 class RebalancePolicy:
@@ -106,7 +120,7 @@ class RebalancePolicy:
                     try:
                         asset_type = "stock"  # 简化处理，后续可扩展
                         agg_portfolio[asset_type] += float(pos.get("market_value", 0.0))
-                    except Exception as e:
+                    except REBALANCE_POLICY_POSITION_PARSE_EXCEPTIONS as e:
                         logger.warning(
                             f"Error processing position for {_sym} in check_rebalance_needed: {e}",
                         )
@@ -114,7 +128,7 @@ class RebalancePolicy:
                 # 已聚合为简化视图，直接调用
                 return self.should_rebalance(current_date, agg_portfolio)
             return self.should_rebalance(current_date, portfolio)
-        except Exception:
+        except REBALANCE_POLICY_DEFENSIVE_EXCEPTIONS:
             # 任何异常都视为不强制再平衡，保持稳定
             return False
 
@@ -154,7 +168,7 @@ class RebalancePolicy:
                         total_value += market_value
                         # 假设都是股票
                         stock_value += market_value
-                    except Exception as e:
+                    except REBALANCE_POLICY_POSITION_PARSE_EXCEPTIONS as e:
                         logger.warning(
                             f"Error processing position for {_sym} in adjust_for_rebalance: {e}",
                         )
@@ -187,7 +201,7 @@ class RebalancePolicy:
                 return adjusted_signals
             return signals
 
-        except Exception as e:
+        except REBALANCE_POLICY_DEFENSIVE_EXCEPTIONS as e:
             # 审计：记录异常
             audit_logger.log("rebalance_policy.adjust.error", {"error": str(e)})
             # 遇到错误，不调整

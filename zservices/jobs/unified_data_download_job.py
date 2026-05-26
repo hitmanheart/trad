@@ -14,6 +14,17 @@ from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
 
 logger = logging.getLogger(__name__)
 
+RECOVERABLE_JOB_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    ImportError,
+    ModuleNotFoundError,
+)
+
 
 def _compute_recent_3y_date_range(now: datetime) -> tuple[str, str]:
     from datetime import timedelta
@@ -45,7 +56,7 @@ def _update_mongodb_task_status(
         if error is not None:
             payload["error"] = error
         task_manager.update_task_status(**payload)
-    except Exception as exc:  # pragma: no cover - 观测兜底
+    except RECOVERABLE_JOB_EXCEPTIONS as exc:  # pragma: no cover - 观测兜底
         logger.warning("更新MongoDB任务状态失败: %s", exc)
 
 
@@ -337,7 +348,7 @@ def execute_daily_data_update(
                     f"失败{len(download_result.failed_symbols)}"
                 )
 
-            except Exception as e:
+            except RECOVERABLE_JOB_EXCEPTIONS as e:
                 logger.error(f"[{trace_id}] {data_type_str}下载失败: {e}", exc_info=True)
                 download_details[data_type_str] = {
                     "success": False,
@@ -352,7 +363,7 @@ def execute_daily_data_update(
                 download_details=download_details,
                 trace_id=trace_id,
             )
-        except Exception as exc:
+        except RECOVERABLE_JOB_EXCEPTIONS as exc:
             logger.error(f"[{trace_id}] 元数据刷新过程失败: {exc}", exc_info=True)
 
         # 计算总耗时
@@ -403,7 +414,7 @@ def execute_daily_data_update(
             "timestamp": datetime.now().isoformat(),
         }
 
-    except Exception as e:
+    except RECOVERABLE_JOB_EXCEPTIONS as e:
         duration = (datetime.now() - start_time).total_seconds() / 60.0
         logger.error(f"[{trace_id}] 数据更新任务失败: {e}", exc_info=True)
 

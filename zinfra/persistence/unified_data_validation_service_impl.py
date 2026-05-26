@@ -250,7 +250,7 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
 
             return report
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"数据验证失败: {e}")
 
             # 记录失败的性能监控事件

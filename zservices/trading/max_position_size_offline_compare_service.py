@@ -1345,7 +1345,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                     "out_hist_path": ((out.get("artifacts") or {}).get("out_hist_path") if isinstance(out.get("artifacts"), dict) else None),
                 }
             )
-        except Exception as exc:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
             dur = float(_utc_now_ts() - t0)
             items.append({"window_end": we, "status": "error", "error": repr(exc), "duration_sec": dur})
             print("max_position_size_compare_error", f"window_end={we}", f"duration_sec={dur:.2f}", f"error={repr(exc)}")

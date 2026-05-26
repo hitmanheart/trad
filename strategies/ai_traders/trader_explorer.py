@@ -24,6 +24,19 @@ import pandas as pd
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
 
 logger = logging.getLogger(__name__)
+TRADER_EXPLORER_NUMERIC_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    OverflowError,
+)
+TRADER_EXPLORER_READONLY_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    OverflowError,
+)
 
 
 def _safe_float(v: Any, default: float = 0.0) -> float:
@@ -32,7 +45,7 @@ def _safe_float(v: Any, default: float = 0.0) -> float:
         if x != x:  # NaN
             return float(default)
         return x
-    except Exception:
+    except TRADER_EXPLORER_NUMERIC_EXCEPTIONS:
         return float(default)
 
 
@@ -44,11 +57,11 @@ def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame | None:
     out = df.copy()
     try:
         out = out.sort_index()
-    except Exception:
+    except TRADER_EXPLORER_READONLY_EXCEPTIONS:
         pass
     try:
         out["close"] = pd.to_numeric(out["close"], errors="coerce")
-    except Exception:
+    except TRADER_EXPLORER_READONLY_EXCEPTIONS:
         return None
     out = out.dropna(subset=["close"])
     if out.empty:
@@ -134,7 +147,7 @@ class ExplorerTrader(TraderRuntimeBase):
             tail = rets.iloc[-min(len(rets), 20) :]
             try:
                 vol = float(tail.std(ddof=0) or 0.0)
-            except Exception:
+            except TRADER_EXPLORER_NUMERIC_EXCEPTIONS:
                 vol = 0.0
 
         volume_ratio = None
@@ -147,7 +160,7 @@ class ExplorerTrader(TraderRuntimeBase):
                     v_avg = _safe_float(base.mean(), 0.0)
                     if v_avg > 0.0:
                         volume_ratio = v_last / v_avg
-            except Exception:
+            except TRADER_EXPLORER_READONLY_EXCEPTIONS:
                 volume_ratio = None
 
         bonus = 1.0

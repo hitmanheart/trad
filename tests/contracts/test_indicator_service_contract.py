@@ -4,8 +4,6 @@
 
 from unittest.mock import Mock, patch
 
-import pytest
-
 from zinfra.di.service_bootstrap import ServiceBootstrap
 
 
@@ -192,7 +190,4 @@ class TestAppConfigContract:
         assert callable(config._register_indicator_calculators)
 
         # 验证方法可以调用（需要传入config参数）
-        try:
-            config._register_indicator_calculators({})
-        except Exception as e:
-            pytest.fail(f"_register_indicator_calculators方法调用失败: {e}")
+        config._register_indicator_calculators({})

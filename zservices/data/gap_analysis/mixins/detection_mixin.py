@@ -447,7 +447,7 @@ class GapAnalysisDetectionMixin:
 
             return trading_dates
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError, GapAnalysisException) as e:
             # ✅ 不再降级，直接抛出异常，确保数据准确性
             error_msg = (
                 f"交易日历服务不可用: {e}。"

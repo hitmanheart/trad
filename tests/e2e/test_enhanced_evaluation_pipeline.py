@@ -387,7 +387,7 @@ class TestEnhancedEvaluationPipeline:
                 # Should return failure result instead of throwing exception
                 assert isinstance(result, EvaluationResult)
                 assert result.success is False
-            except Exception as e:
+            except (ValueError, TypeError, AttributeError) as e:
                 # If exception is thrown, it should be of expected type
                 assert isinstance(e, (ValueError, TypeError, AttributeError))
 
@@ -408,7 +408,7 @@ class TestEnhancedEvaluationPipeline:
                         model=mock_rl_model, env=mock_trading_env, episodes=2
                     )
                     results.append(result)
-            except Exception as e:
+            except (ValueError, TypeError, AttributeError, RuntimeError) as e:
                 errors.append(e)
 
         # Start multiple concurrent evaluations

@@ -118,7 +118,7 @@ def main() -> int:
                     "paper_auto_evolution.auto_ack.skip"
                     f" item_id={item_id!r} acked={acked} decision_reason={reason!r}"
                 )
-        except Exception as exc:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
             print(f"paper_auto_evolution.auto_ack.error={exc!r}")
 
     # Print the task metadata summary (may include nested diagnostics and paths).

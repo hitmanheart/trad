@@ -22,6 +22,18 @@ from share.types.business_types import StrategyStatus, StrategyType
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+STRATEGY_REGISTRY_READ_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+)
+STRATEGY_REGISTRY_WRITE_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+)
 
 
 # 注意：StrategyStatus 和 StrategyType 已迁移到 share.types.business_types
@@ -81,7 +93,7 @@ class StrategyRegistry:
         try:
             with open(self.registry_path, encoding="utf-8") as f:
                 return json.load(f)
-        except Exception as e:
+        except STRATEGY_REGISTRY_READ_EXCEPTIONS as e:
             logger.error(f"加载注册表失败: {e}")
             return {"strategies": {}, "metadata": {"version": "1.0", "total_strategies": 0}}
 
@@ -90,7 +102,7 @@ class StrategyRegistry:
         try:
             with open(self.registry_path, "w", encoding="utf-8") as f:
                 json.dump(registry_data, f, indent=2, ensure_ascii=False)
-        except Exception as e:
+        except STRATEGY_REGISTRY_WRITE_EXCEPTIONS as e:
             logger.error(f"保存注册表失败: {e}")
             raise
 

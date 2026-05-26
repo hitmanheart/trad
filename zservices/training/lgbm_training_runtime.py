@@ -83,6 +83,66 @@ from zinfra.persistence.unified_data_manager import get_local_unified_data_manag
 
 logger = logging.getLogger(__name__)
 
+LGBM_RUNTIME_PROGRESS_EMIT_EXCEPTIONS = (TypeError, ValueError)
+LGBM_RUNTIME_JSON_READ_EXCEPTIONS = (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError)
+LGBM_RUNTIME_PICKLE_READ_EXCEPTIONS = (OSError, pickle.UnpicklingError, TypeError, ValueError)
+LGBM_RUNTIME_PATH_RESOLVE_EXCEPTIONS = (OSError, RuntimeError, ValueError)
+LGBM_RUNTIME_LOCAL_SCAN_EXCEPTIONS = (
+    AttributeError,
+    OSError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RUNTIME_COST_CONFIG_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    ModuleNotFoundError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RUNTIME_OPTIONAL_IMPORT_EXCEPTIONS = (ImportError, ModuleNotFoundError)
+LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS = (
+    AttributeError,
+    FloatingPointError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RUNTIME_MARKET_ENV_HELPER_EXCEPTIONS = (
+    AttributeError,
+    IndexError,
+    KeyError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RUNTIME_TIMESTAMP_PARSE_EXCEPTIONS = (TypeError, ValueError)
+LGBM_RUNTIME_DATASET_SERVICE_IMPORT_EXCEPTIONS = (ImportError, ModuleNotFoundError)
+LGBM_RUNTIME_ARGUMENT_VALIDATION_EXCEPTIONS = (
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RUNTIME_DATA_MANAGER_READ_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RUNTIME_QUALITY_GATE_EXCEPTIONS = (
+    AttributeError,
+    FloatingPointError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 _PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
 _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {
     "shared_time_decay_half_life_42_delta",
@@ -270,7 +330,7 @@ def _base_v2_lgbm_ranker_feature_cols() -> tuple[str, ...]:
 def _emit_lgbm_ranker_progress(payload: dict[str, Any]) -> None:
     try:
         print("lgbm_ranker_progress", json.dumps(payload, ensure_ascii=False, sort_keys=True), flush=True)
-    except Exception:
+    except LGBM_RUNTIME_PROGRESS_EMIT_EXCEPTIONS:
         return
 
 
@@ -314,7 +374,7 @@ def _safe_read_json_dict(path: Path | None) -> dict[str, Any] | None:
         return None
     try:
         payload = json.loads(candidate.read_text(encoding="utf-8"))
-    except Exception:
+    except LGBM_RUNTIME_JSON_READ_EXCEPTIONS:
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -573,7 +633,7 @@ def _try_load_paired_control_shared_dataset_cache(
             continue
         try:
             payload = pickle.loads(cache_path.read_bytes())
-        except Exception:
+        except LGBM_RUNTIME_PICKLE_READ_EXCEPTIONS:
             payload = None
         if not isinstance(payload, dict):
             continue
@@ -604,7 +664,7 @@ def _try_load_paired_control_shared_dataset_cache(
                 continue
             try:
                 payload = pickle.loads(candidate_path.read_bytes())
-            except Exception:
+            except LGBM_RUNTIME_PICKLE_READ_EXCEPTIONS:
                 continue
             if not isinstance(payload, dict):
                 continue
@@ -944,7 +1004,7 @@ def _persist_paired_control_shared_dataset_cache(
     if cache_path.exists():
         try:
             existing = pickle.loads(cache_path.read_bytes())
-        except Exception:
+        except LGBM_RUNTIME_PICKLE_READ_EXCEPTIONS:
             existing = None
         if isinstance(existing, dict) and dict(existing.get("cache_group_key_payload") or {}) == dict(key_payload):
             merged_parts_by_trader.update(dict(existing.get("parts_by_trader") or {}))
@@ -1011,17 +1071,17 @@ def _recover_paired_control_shared_dataset_cache_capacity(
     current_run_dir = _shared_dataset_cache_run_dir(runtime_dir, paired_control_run_id)
     try:
         root_resolved = cache_root.resolve(strict=False)
-    except Exception:
+    except LGBM_RUNTIME_PATH_RESOLVE_EXCEPTIONS:
         root_resolved = cache_root
     try:
         current_run_resolved = current_run_dir.resolve(strict=False)
-    except Exception:
+    except LGBM_RUNTIME_PATH_RESOLVE_EXCEPTIONS:
         current_run_resolved = current_run_dir
 
     released_current_cache_path = False
     try:
         current_cache_resolved = current_cache_path.resolve(strict=False)
-    except Exception:
+    except LGBM_RUNTIME_PATH_RESOLVE_EXCEPTIONS:
         current_cache_resolved = current_cache_path
     if current_cache_resolved.exists():
         try:
@@ -1038,7 +1098,7 @@ def _recover_paired_control_shared_dataset_cache_capacity(
             continue
         try:
             resolved = candidate.resolve(strict=False)
-        except Exception:
+        except LGBM_RUNTIME_PATH_RESOLVE_EXCEPTIONS:
             continue
         if resolved.parent != root_resolved:
             continue
@@ -1259,7 +1319,7 @@ def _extract_group_market_state(*, X_group: np.ndarray, feature_index: dict[str,
             "market_env_probability_vector": probs,
             "market_env_confidence": confidence,
         }
-    except Exception:
+    except LGBM_RUNTIME_MARKET_ENV_HELPER_EXCEPTIONS:
         return None
 
 
@@ -1895,7 +1955,7 @@ def _load_market_state_slice_lookup(
         for raw_date in dates:
             try:
                 anchor_date = pd.Timestamp(str(raw_date)).normalize()
-            except Exception:
+            except LGBM_RUNTIME_TIMESTAMP_PARSE_EXCEPTIONS:
                 continue
             eligible = env_dates[env_dates <= anchor_date]
             if len(eligible) <= 0:
@@ -1909,7 +1969,7 @@ def _load_market_state_slice_lookup(
                 if str(k).strip()
             }
         return lookup
-    except Exception:
+    except LGBM_RUNTIME_MARKET_ENV_HELPER_EXCEPTIONS:
         return {}
 
 
@@ -1988,7 +2048,7 @@ def _try_get_local_stock_daily_max_date_yyyymmdd(*, runtime_dir: Path) -> str | 
                 mx = raw.get("max_date_global")
                 if isinstance(mx, str) and len(mx) >= 8 and mx[:8].isdigit():
                     return mx[:8]
-        except Exception:
+        except LGBM_RUNTIME_JSON_READ_EXCEPTIONS:
             pass
 
     # Fallback: scan raw daily snapshot dir (facts-only; local filesystem only).
@@ -2002,7 +2062,7 @@ def _try_get_local_stock_daily_max_date_yyyymmdd(*, runtime_dir: Path) -> str | 
         if not snaps:
             return None
         return snaps[-1].name[:8]
-    except Exception:
+    except LGBM_RUNTIME_LOCAL_SCAN_EXCEPTIONS:
         return None
 
 
@@ -2252,7 +2312,7 @@ def _resolve_lgbm_cost_assumptions() -> tuple[float, float, str]:
 
         bt = get_backtest_config()
         return float(bt.commission), float(bt.slippage), "ssot(config.backtest)"
-    except Exception:
+    except LGBM_RUNTIME_COST_CONFIG_EXCEPTIONS:
         return 0.0, 0.0, "fallback(0)"
 
 
@@ -2305,7 +2365,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
         from lightgbm.sklearn import LGBMRanker
-    except Exception as exc:  # pragma: no cover
+    except LGBM_RUNTIME_OPTIONAL_IMPORT_EXCEPTIONS as exc:  # pragma: no cover
         return {"success": False, "error": f"lightgbm_unavailable:{exc}", "models": []}
 
     try:
@@ -2334,7 +2394,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         from zservices.training.stock_selection_quality_weekly_rollup_service import (
             generate_stock_selection_quality_weekly_rollup,
         )
-    except Exception as exc:
+    except LGBM_RUNTIME_DATASET_SERVICE_IMPORT_EXCEPTIONS as exc:
         return {"success": False, "error": f"dataset_service_unavailable:{exc}", "models": []}
 
     commission, slippage, cost_source = _resolve_lgbm_cost_assumptions()
@@ -2348,7 +2408,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             requested_feature_set_version=feature_set_version_override,
             requested_feature_cols=feature_cols_override,
         )
-    except Exception as exc:
+    except LGBM_RUNTIME_ARGUMENT_VALIDATION_EXCEPTIONS as exc:
         return {"success": False, "error": f"invalid_feature_contract:{exc}", "models": []}
     feature_set_version = str(feature_contract["feature_set_version"])
     label_family_version = str(formal_context["label_family_version"])
@@ -2374,7 +2434,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             val_window_months=int(val_window_months),
             test_window_months=int(test_window_months),
         )
-    except Exception as exc:
+    except LGBM_RUNTIME_ARGUMENT_VALIDATION_EXCEPTIONS as exc:
         return {"success": False, "error": f"invalid_train_window:{exc}", "models": []}
     feature_supply_registry = get_stock_selection_feature_supply_registry(
         feature_set_version=feature_set_version,
@@ -2403,7 +2463,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             excluded_features=excluded_features,
             feature_scope_spec_by_trader=effective_feature_scope_spec_by_trader,
         )
-    except Exception as exc:
+    except LGBM_RUNTIME_ARGUMENT_VALIDATION_EXCEPTIONS as exc:
         return {"success": False, "error": f"invalid_feature_scope:{exc}", "models": []}
     resolved_training_profile_id, training_profile_source = _resolve_lgbm_training_profile_id(
         explicit_profile_id=training_profile_id,
@@ -2880,7 +2940,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 feature_supply_registry=feature_supply_registry,
             )
             data_quality = {"train": dict(dq_train), "val": dict(dq_val)}
-        except Exception as exc:
+        except LGBM_RUNTIME_QUALITY_GATE_EXCEPTIONS as exc:
             data_quality = {"error": f"data_quality_gate_eval_failed:{exc}"}
 
         # Fail-fast on train split (the model is trained on train; train coverage is the hard requirement).
@@ -2953,7 +3013,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                                 feature_supply_registry=feature_supply_registry,
                             )
                         )
-                    except Exception as exc:
+                    except LGBM_RUNTIME_QUALITY_GATE_EXCEPTIONS as exc:
                         data_quality["effective_eval_error"] = f"data_quality_gate_eval_failed_after_soft_drop:{exc}"
                 else:
                     return (
@@ -3055,7 +3115,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             if ndcg10 is not None:
                 ranking_metrics["val_ndcg@10"] = float(ndcg10)
                 ranking_metrics["source"] = "lightgbm.evals_result_"
-        except Exception:
+        except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
             ranking_metrics = {}
         if "val_ndcg@10" not in ranking_metrics:
             try:
@@ -3083,7 +3143,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     idx += sz2
                 ranking_metrics["val_ndcg@10"] = float(sum(ndcgs) / max(1, len(ndcgs)))
                 ranking_metrics["source"] = "self_calc(pred+group)"
-            except Exception:
+            except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
                 pass
         future_return_diagnostics: dict[str, Any] = {}
         try:
@@ -3097,7 +3157,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 group_as_of_dates=list((group_as_of_dates or {}).get("val") or []),
                 runtime_dir=runtime_dir,
             )
-        except Exception:
+        except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
             future_return_diagnostics = {}
 
         quality_payload: dict[str, Any] = {
@@ -3119,7 +3179,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 np.asarray(x, dtype=float)
                 for x in _split_scores_by_group_sizes(scores=val_scores, group_sizes=list(g_val))
             ]
-        except Exception:
+        except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
             quality_payload["score_parts"]["val"] = []
         try:
             if group_sizes["test"] and effective_parts_X["test"]:
@@ -3129,7 +3189,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     np.asarray(x, dtype=float)
                     for x in _split_scores_by_group_sizes(scores=test_scores, group_sizes=list(group_sizes["test"]))
                 ]
-        except Exception:
+        except LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS:
             quality_payload["score_parts"]["test"] = []
 
         model_path = out_dir / f"{tt}__{job_id}.pkl"
@@ -3316,7 +3376,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 )
                 for trader_key in trader_types
             }
-        except Exception as exc:
+        except LGBM_RUNTIME_QUALITY_GATE_EXCEPTIONS as exc:
             quality_generation_error = str(exc)
             quality_summary_by_trader = {
                 str(trader_key): {"status": "error", "trader_type": str(trader_key), "error": str(exc)}
@@ -3584,7 +3644,7 @@ def _load_selection_samples(*, runtime_dir: Path, window_days: int) -> tuple[lis
 
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except LGBM_RUNTIME_JSON_READ_EXCEPTIONS:
             continue
 
         if not isinstance(payload, dict):
@@ -3713,7 +3773,7 @@ def _train_supervised_baseline_models(
         from sklearn.linear_model import Ridge
         from sklearn.pipeline import Pipeline
         from sklearn.preprocessing import StandardScaler
-    except Exception as exc:  # pragma: no cover
+    except LGBM_RUNTIME_OPTIONAL_IMPORT_EXCEPTIONS as exc:  # pragma: no cover
         return {"success": False, "error": f"sklearn_unavailable:{exc}", "models": []}
 
     # 成本口径（长期 SSOT）：优先读取统一配置 config.backtest，避免训练/回测口径漂移。
@@ -3723,7 +3783,7 @@ def _train_supervised_baseline_models(
         bt = get_backtest_config()
         commission = float(bt.commission)
         slippage = float(bt.slippage)
-    except Exception:
+    except LGBM_RUNTIME_COST_CONFIG_EXCEPTIONS:
         # 保持训练可运行：异常时回退为 0 成本（并在训练产物里暴露口径问题）。
         commission = 0.0
         slippage = 0.0
@@ -3909,7 +3969,7 @@ def _train_lgbm_ranker_models_from_selection_history(
     """从 stock_selection_history 快照训练 LGBMRanker（截面排序，按交易日分组）。"""
     try:
         from lightgbm.sklearn import LGBMRanker
-    except Exception as exc:  # pragma: no cover
+    except LGBM_RUNTIME_OPTIONAL_IMPORT_EXCEPTIONS as exc:  # pragma: no cover
         return {"success": False, "error": f"lightgbm_unavailable:{exc}", "models": []}
 
     # 成本口径（SSOT）：优先读取统一配置 config.backtest，避免训练/回测口径漂移。
@@ -3919,7 +3979,7 @@ def _train_lgbm_ranker_models_from_selection_history(
         bt = get_backtest_config()
         commission = float(bt.commission)
         slippage = float(bt.slippage)
-    except Exception:
+    except LGBM_RUNTIME_COST_CONFIG_EXCEPTIONS:
         commission = 0.0
         slippage = 0.0
 
@@ -3943,13 +4003,13 @@ def _train_lgbm_ranker_models_from_selection_history(
         as_of = path.name.split("_", 1)[0]
         try:
             as_of_dt = datetime.strptime(as_of, "%Y-%m-%d").date()
-        except Exception:
+        except LGBM_RUNTIME_TIMESTAMP_PARSE_EXCEPTIONS:
             continue
         if as_of_dt < cutoff:
             continue
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except LGBM_RUNTIME_JSON_READ_EXCEPTIONS:
             continue
         if not isinstance(payload, dict):
             continue
@@ -3982,7 +4042,7 @@ def _train_lgbm_ranker_models_from_selection_history(
         for sym in syms:
             try:
                 raw = mgr.get_stock_data(symbol=str(sym), start_date=start, end_date=end)
-            except Exception:
+            except LGBM_RUNTIME_DATA_MANAGER_READ_EXCEPTIONS:
                 raw = None
             if raw is None or getattr(raw, "empty", True):
                 drop_reasons["missing_data"] = drop_reasons.get("missing_data", 0) + 1

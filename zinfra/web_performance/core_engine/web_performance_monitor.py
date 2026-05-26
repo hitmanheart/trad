@@ -32,6 +32,15 @@ from ..contracts.i_performance_monitor import (
     PerformanceMetric,
 )
 
+WEB_PERFORMANCE_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 @dataclass
 class MetricCollector:
@@ -118,7 +127,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 self.logger.info("性能监控已启动")
                 return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"启动性能监控失败: {e}")
             return False
 
@@ -138,7 +147,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 self.logger.info("性能监控已停止")
                 return True
 
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(f"停止性能监控失败: {e}")
             return False
 
@@ -177,7 +186,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
                 await asyncio.sleep(self._collection_interval)
 
-            except Exception as e:
+            except WEB_PERFORMANCE_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"自定义收集器执行失败: {e}")
                 await asyncio.sleep(5)
 
@@ -206,7 +215,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 await self._check_alert_rules()
                 await asyncio.sleep(self._alert_check_interval)
 
-            except Exception as e:
+            except WEB_PERFORMANCE_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"告警检查失败: {e}")
                 await asyncio.sleep(10)
 
@@ -280,7 +289,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 await self._cleanup_old_metrics()
                 await asyncio.sleep(3600)  # 每小时清理一次
 
-            except Exception as e:
+            except WEB_PERFORMANCE_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"数据清理失败: {e}")
                 await asyncio.sleep(300)
 

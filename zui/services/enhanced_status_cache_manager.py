@@ -419,7 +419,7 @@ class EnhancedStatusCacheManager:
                     if operation == "persist":
                         self._persist_to_disk(key, value)
                     self._update_queue.task_done()
-                except Exception as e:
+                except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     self.logger.error(f"后台工作线程错误: {e}")
 
         try:

@@ -9,6 +9,15 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+RECOVERABLE_TECHNICAL_INDICATOR_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def register_zoned_evolution_runner(container: Any) -> None:
     """Register the zoned evolution runner into the zinfra DI container.
@@ -53,7 +62,7 @@ def register_technical_indicators(container: Any) -> None:
         def get_technical_indicators(self, data: Any, indicator_configs: Any) -> Any:  # noqa: ANN401
             try:
                 return self._calculator.calculate_indicators(data, indicator_configs)
-            except Exception:
+            except RECOVERABLE_TECHNICAL_INDICATOR_EXCEPTIONS:
                 return data
 
         def get_available_indicators(self) -> list[str]:

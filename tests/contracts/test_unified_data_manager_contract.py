@@ -97,7 +97,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
             manager = UnifiedDataManager(config={"invalid": "config"})
             # 如果没有抛出异常，验证manager仍然可用
             assert manager is not None
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             # 如果抛出异常，这也是可接受的行为
             pass
 
@@ -127,7 +127,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
         try:
             manager = UnifiedDataManager(config_manager=None)
             assert manager is not None
-        except Exception:
+        except (TypeError, ValueError, AttributeError):
             # 如果不支持，这也是可接受的
             pass
 

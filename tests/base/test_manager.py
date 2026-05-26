@@ -27,20 +27,15 @@ class TestManager(TestSetupMixin):
         if self.setup_complete:
             return
 
-        try:
-            # 调用父类的环境设置
-            super().setup_test_environment()
+        # 调用父类的环境设置
+        super().setup_test_environment()
 
-            # 初始化测试结果记录
-            self.test_results.clear()
-            self.failed_tests.clear()
+        # 初始化测试结果记录
+        self.test_results.clear()
+        self.failed_tests.clear()
 
-            self.setup_complete = True
-            self.logger.info("测试环境设置完成")
-
-        except Exception as e:
-            self.logger.error(f"测试环境设置失败: {e}")
-            raise
+        self.setup_complete = True
+        self.logger.info("测试环境设置完成")
 
     def cleanup_test_environment(self) -> None:
         """清理测试环境"""
@@ -55,7 +50,7 @@ class TestManager(TestSetupMixin):
             self.setup_complete = False
             self.logger.info("测试环境清理完成")
 
-        except Exception as e:
+        except RuntimeError as e:
             self.logger.error(f"测试环境清理失败: {e}")
 
     def record_test_result(
@@ -142,7 +137,7 @@ class TestManager(TestSetupMixin):
             # 这里可以根据需要动态创建测试实例
             # 目前返回基础测试实例
             return BaseTestCase()
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError) as e:
             self.logger.error(f"创建测试实例失败: {test_class_name}, 错误: {e}")
             return None
 

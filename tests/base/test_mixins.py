@@ -172,7 +172,7 @@ class TestSetupMixin(SingletonResetMixin, TestDataMixin):
         for temp_dir in self.temp_dirs:
             try:
                 shutil.rmtree(temp_dir, ignore_errors=True)
-            except Exception:
+            except OSError:
                 pass
         self.temp_dirs.clear()
 

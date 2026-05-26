@@ -907,7 +907,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 print(json.dumps(out, ensure_ascii=False, indent=2))
             if is_batch:
                 print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=run", f"duration_sec={dur:.2f}")
-        except Exception as e:
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             dur = float(datetime.now(tz=timezone.utc).timestamp() - t0)
             items.append({"window_end": we, "status": "error", "error": repr(e), "duration_sec": dur})
             if is_batch:

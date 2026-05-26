@@ -9,6 +9,15 @@ from typing import Any
 
 from zinfra.config.secret_provider import get_secret_provider
 
+GPT_CLIENT_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class LightweightGPTClient:
     """Lightweight GPT client for commit message generation"""
@@ -79,13 +88,13 @@ class LightweightGPTClient:
                     commit_message = response.choices[0].message.content.strip()
                     return self._clean_commit_message(commit_message)
 
-                except Exception as e:
+                except GPT_CLIENT_RECOVERABLE_EXCEPTIONS as e:
                     self.logger.warning(f"Attempt {attempt + 1} failed: {e}")
                     if attempt == self.max_retries - 1:
                         raise
                     time.sleep(2**attempt)  # Exponential backoff
 
-        except Exception as e:
+        except GPT_CLIENT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"Failed to generate AI commit message: {e}")
             return self._fallback_commit_message(diff_content)
 

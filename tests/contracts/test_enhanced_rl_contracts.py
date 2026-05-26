@@ -126,7 +126,7 @@ class TestRLModelManagerContracts:
             result = manager.create_enhanced_model(config, env=None)
             # 如果成功，验证返回类型
             assert result is not None or result is None  # 允许返回None（无环境时）
-        except Exception as e:
+        except (ValueError, ImportError, AttributeError) as e:
             # 预期的异常（如缺少环境），验证异常类型合理
             assert isinstance(e, (ValueError, ImportError, AttributeError))
 
@@ -146,7 +146,7 @@ class TestRLModelManagerContracts:
         try:
             result = manager.create_model_comparison(configs, env=None)
             assert isinstance(result, dict) or result is None
-        except Exception as e:
+        except (ValueError, ImportError, AttributeError) as e:
             assert isinstance(e, (ValueError, ImportError, AttributeError))
 
 
@@ -198,7 +198,7 @@ class TestUnifiedTrainingEvaluatorContracts:
             assert "performance_metrics" in result
             assert "metadata" in result
 
-        except Exception as e:
+        except (ValueError, ImportError, AttributeError, RuntimeError) as e:
             # 允许的异常类型
             assert isinstance(e, (ValueError, ImportError, AttributeError, RuntimeError))
 

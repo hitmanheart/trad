@@ -54,7 +54,7 @@ def test_no_new_direct_backtest_entrypoints_outside_allowlist() -> None:
 
             try:
                 txt = p.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
+            except (OSError, UnicodeDecodeError):
                 continue
 
             if any(pat.search(txt) for pat in direct_import_patterns):

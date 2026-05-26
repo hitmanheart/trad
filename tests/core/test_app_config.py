@@ -73,7 +73,7 @@ class TestAppConfig(unittest.TestCase):
             self.app_config._register_core_services(config)
             # Verify services are registered in container
             self.assertTrue(len(self.container._services) > 0)
-        except Exception as e:
+        except (ImportError, AttributeError) as e:
             # Some dependencies may not exist, this is normal
             self.assertIsInstance(e, (ImportError, AttributeError))
 
@@ -92,7 +92,7 @@ class TestAppConfig(unittest.TestCase):
             self.app_config._register_cache_services(config)
             # Verify cache services are registered
             self.assertTrue(True)  # Pass if no exception
-        except Exception as e:
+        except (ImportError, AttributeError) as e:
             # Skip when dependencies don't exist
             self.assertIsInstance(e, (ImportError, AttributeError))
 
@@ -109,7 +109,7 @@ class TestAppConfig(unittest.TestCase):
         try:
             self.app_config._register_data_services(config)
             self.assertTrue(True)  # Pass if no exception
-        except Exception as e:
+        except (ImportError, AttributeError) as e:
             self.assertIsInstance(e, (ImportError, AttributeError))
 
     @patch("bootstrap_app_services.register_indicator_calculator")
@@ -121,7 +121,7 @@ class TestAppConfig(unittest.TestCase):
             self.app_config._register_indicator_calculators(config)
             mock_register.assert_called_once()
             self.assertTrue(True)
-        except Exception as e:
+        except (ImportError, AttributeError) as e:
             self.assertIsInstance(e, (ImportError, AttributeError))
 
     def test_validate_dependencies_success(self):
@@ -133,7 +133,7 @@ class TestAppConfig(unittest.TestCase):
             self.app_config._validate_dependencies()
             # No exception means validation passed
             self.assertTrue(True)
-        except Exception:
+        except AttributeError:
             # Skip test if method doesn't exist
             pass
 
@@ -249,7 +249,7 @@ class TestAppConfigIntegration(unittest.TestCase):
         except AttributeError:
             # If no initialize method, test basic functionality
             self.assertIsInstance(self.app_config.get_container(), Container)
-        except Exception as e:
+        except (ImportError, ModuleNotFoundError) as e:
             # Other exceptions might be dependency issues
             self.assertIsInstance(e, (ImportError, ModuleNotFoundError))
 
@@ -263,7 +263,7 @@ class TestAppConfigIntegration(unittest.TestCase):
         except AttributeError:
             # Method doesn't exist
             pass
-        except Exception as e:
+        except (TypeError, ValueError, RuntimeError) as e:
             # Should have appropriate error handling
             self.assertIsInstance(e, (TypeError, ValueError, RuntimeError))
 

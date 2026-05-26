@@ -174,7 +174,7 @@ class TestBaseTrader:
 
         class ErrorTrader(BaseTrader):
             def _core_decision_logic(self, data, market_data=None, portfolio=None):
-                raise Exception("Test error")
+                raise RuntimeError("Test error")
 
         trader = ErrorTrader({"name": "error_trader"})
         trader.initialize()
@@ -184,7 +184,7 @@ class TestBaseTrader:
             decision = trader.make_decision(self.market_data, self.portfolio)
             # If no exception thrown, verify error decision returned
             assert decision is not None
-        except Exception:
+        except RuntimeError:
             # If exception thrown, this is also acceptable behavior
             pass
 
@@ -352,7 +352,7 @@ class TestBaseTrader:
                 return {"action": "hold", "confidence": 0.0, "timestamp": datetime.now()}
 
             def _initialize_impl(self):
-                raise Exception("Initialization failed")
+                raise RuntimeError("Initialization failed")
 
         trader = FailingTrader(self.config)
 
@@ -361,7 +361,7 @@ class TestBaseTrader:
             trader.initialize()
             # If no exception, verify error state
             assert trader.status == TraderStatus.ERROR
-        except Exception:
+        except RuntimeError:
             # Exception is also acceptable
             pass
 
@@ -373,7 +373,7 @@ class TestBaseTrader:
                 return {"action": "hold", "confidence": 0.0, "timestamp": datetime.now()}
 
             def _shutdown_impl(self):
-                raise Exception("Shutdown failed")
+                raise RuntimeError("Shutdown failed")
 
         trader = FailingShutdownTrader(self.config)
         trader.initialize()
@@ -381,7 +381,7 @@ class TestBaseTrader:
         # Should handle shutdown failure gracefully
         try:
             trader.shutdown()
-        except Exception:
+        except RuntimeError:
             # Exception is acceptable
             pass
 
@@ -393,7 +393,7 @@ class TestBaseTrader:
                 return {"action": "hold", "confidence": 0.0, "timestamp": datetime.now()}
 
             def _recover_impl(self):
-                raise Exception("Recovery failed")
+                raise RuntimeError("Recovery failed")
 
         trader = FailingRecoveryTrader(self.config)
 
@@ -401,7 +401,7 @@ class TestBaseTrader:
         try:
             result = trader.recover()
             assert result is False  # Recovery should fail
-        except Exception:
+        except RuntimeError:
             # Exception is also acceptable
             pass
 

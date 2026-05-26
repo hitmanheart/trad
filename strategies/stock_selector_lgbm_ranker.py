@@ -121,6 +121,97 @@ from share.utils.stock_selection_supervised_features import parse_date_ymd
 DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.10
 MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.25
 STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION = "lgbm_ranker_style_fit_formal_blend_v1"
+LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS = (TypeError, ValueError, OverflowError)
+LGBM_RANKER_SHADOW_READONLY_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    ModuleNotFoundError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RANKER_STRUCTURE_INTENT_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    ModuleNotFoundError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RANKER_PATH_RESOLUTION_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    ModuleNotFoundError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RANKER_PAYLOAD_LOAD_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    pickle.UnpicklingError,
+)
+LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    ModuleNotFoundError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RANKER_READONLY_CSV_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    ValueError,
+    pd.errors.EmptyDataError,
+    pd.errors.ParserError,
+)
+LGBM_RANKER_FRAME_TO_DICT_EXCEPTIONS = (AttributeError, KeyError, TypeError, ValueError)
+LGBM_RANKER_FINA_PIT_READONLY_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    ModuleNotFoundError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    ModuleNotFoundError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RANKER_LOCAL_LOADER_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    ModuleNotFoundError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RANKER_RAW_DATA_LOAD_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+LGBM_RANKER_MODEL_PREDICT_EXCEPTIONS = (AttributeError, RuntimeError, TypeError, ValueError)
 
 
 class _ZServicesStyleFitShadowAdapter:
@@ -180,11 +271,11 @@ class _ZServicesStyleFitShadowAdapter:
         for col in feature_cols:
             try:
                 values.append(float(features.get(col)))
-            except Exception:
+            except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
                 values.append(float("nan"))
         try:
             raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
-        except Exception:
+        except (IndexError, TypeError, ValueError):
             return None
         score_payload = normalize_score(
             raw_score,
@@ -290,7 +381,7 @@ def _get_stock_behavior_adapter() -> Any:
 def _load_current_supervised_style_fit_shadow(*, runtime_dir: Path | None = None) -> dict[str, Any]:
     try:
         return _get_style_fit_shadow_adapter().load_current(runtime_dir=runtime_dir)
-    except Exception as exc:
+    except LGBM_RANKER_SHADOW_READONLY_EXCEPTIONS as exc:
         return {"status": f"style_fit_supervised_shadow_load_failed:{exc}", "models": {}, "errors": {}}
 
 
@@ -308,7 +399,7 @@ def _predict_current_supervised_style_fit(
             symbol=symbol,
             as_of_date=as_of_date,
         )
-    except Exception:
+    except LGBM_RANKER_SHADOW_READONLY_EXCEPTIONS:
         return None
 
 
@@ -328,7 +419,7 @@ def _predict_current_supervised_style_fit_from_ohlcv(
             as_of_date=as_of_date,
             ohlcv_df=ohlcv_df,
         )
-    except Exception:
+    except LGBM_RANKER_SHADOW_READONLY_EXCEPTIONS:
         return None
 
 
@@ -387,7 +478,7 @@ def _nanmean_or_nan(values: list[float]) -> float:
 def _clip01(value: float | int | None) -> float | None:
     try:
         v = float(value)
-    except Exception:
+    except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
         return None
     if not np.isfinite(v):
         return None
@@ -397,7 +488,7 @@ def _clip01(value: float | int | None) -> float | None:
 def _safe_float_or_none(value: Any) -> float | None:
     try:
         v = float(value)
-    except Exception:
+    except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
         return None
     if not np.isfinite(v):
         return None
@@ -408,7 +499,7 @@ def _resolve_style_fit_formal_blend_weight(payload: dict[str, Any]) -> float:
     raw = payload.get("style_fit_formal_blend_weight", DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT)
     try:
         value = float(raw)
-    except Exception:
+    except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
         value = DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT
     if not np.isfinite(value):
         value = DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT
@@ -423,7 +514,7 @@ def _build_structure_intent_row_from_ohlcv(*, ohlcv_df: pd.DataFrame, as_of_date
             return {}
         scored = svc._score_symbol(features)
         return dict(scored) if isinstance(scored, dict) else {}
-    except Exception:
+    except LGBM_RANKER_STRUCTURE_INTENT_EXCEPTIONS:
         return {}
 
 
@@ -452,7 +543,7 @@ def resolve_lgbm_ranker_model_path(*, config: dict[str, Any], trader_type: str) 
             from config.path_manager import get_path_manager
 
             base = Path(get_path_manager().get_model_dir()) / "stock_selection_lgbm_ranker"
-        except Exception:
+        except LGBM_RANKER_PATH_RESOLUTION_EXCEPTIONS:
             return None
 
     if not base.exists() or not base.is_dir():
@@ -474,7 +565,7 @@ def load_lgbm_ranker_payload(*, config: dict[str, Any], trader_type: str) -> dic
         return None
     try:
         payload = pickle.loads(path.read_bytes())
-    except Exception:
+    except LGBM_RANKER_PAYLOAD_LOAD_EXCEPTIONS:
         return None
     if not isinstance(payload, dict):
         return None
@@ -604,7 +695,7 @@ def score_candidates_with_lgbm_ranker(
                     provider=sector_provider,
                     as_of_yyyymmdd=as_of_yyyymmdd,
                 )
-        except Exception:
+        except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
             sector_provider = None
 
     def _try_load_csv(path: Path, usecols: list[str]) -> pd.DataFrame:
@@ -612,7 +703,7 @@ def score_candidates_with_lgbm_ranker(
             return pd.DataFrame()
         try:
             return pd.read_csv(path, usecols=usecols)
-        except Exception:
+        except LGBM_RANKER_READONLY_CSV_EXCEPTIONS:
             return pd.DataFrame()
 
     def _resolve_last_n_trading_days_yyyymmdd(*, n: int) -> list[str]:
@@ -655,7 +746,7 @@ def score_candidates_with_lgbm_ranker(
                     for r in df_b.itertuples(index=False)
                     if str(getattr(r, "ts_code", "") or "").strip()
                 }
-            except Exception:
+            except LGBM_RANKER_FRAME_TO_DICT_EXCEPTIONS:
                 industry_map = {}
 
         # Industry encoding must come from the training payload (SSOT for encoding).
@@ -685,7 +776,7 @@ def score_candidates_with_lgbm_ranker(
                 df_m["symbol"] = df_m["symbol"].astype(str)
                 try:
                     mb_map = df_m.set_index("symbol", drop=True)["margin_buy"].astype(float).to_dict()  # type: ignore[assignment]
-                except Exception:
+                except LGBM_RANKER_FRAME_TO_DICT_EXCEPTIONS:
                     mb_map = {}
                 margin_buy_by_day[str(ymd)] = {str(k): float(v) for k, v in (mb_map or {}).items() if str(k).strip()}
 
@@ -699,7 +790,7 @@ def score_candidates_with_lgbm_ranker(
                 pit_df = pit_df.copy()
                 pit_df["symbol"] = pit_df["symbol"].astype(str)
                 fina_pit_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")  # type: ignore[assignment]
-        except Exception:
+        except LGBM_RANKER_FINA_PIT_READONLY_EXCEPTIONS:
             fina_pit_map = {}
 
     if uses_market_env_and_behavior:
@@ -710,13 +801,13 @@ def score_candidates_with_lgbm_ranker(
                 lookback_days=int(payload.get("market_env_lookback_days") or 120),
             )
             diag["market_env_daily_facts"] = dict(market_env_diag or {})
-        except Exception as exc:
+        except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS as exc:
             diag["market_env_daily_facts"] = {"status": "load_failed", "reason": str(exc)}
             market_env_row = {}
         stock_behavior_adapter = _get_stock_behavior_adapter()
         try:
             stock_behavior_provider = stock_behavior_adapter.create_provider()
-        except Exception as exc:
+        except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS as exc:
             diag["stock_behavior"] = {"status": "provider_init_failed", "reason": str(exc)}
             stock_behavior_provider = None
 
@@ -734,7 +825,7 @@ def score_candidates_with_lgbm_ranker(
             from trad_data.sources.local.local_loader import LocalLoader
 
             local_loader = LocalLoader()
-        except Exception:
+        except LGBM_RANKER_LOCAL_LOADER_EXCEPTIONS:
             local_loader = None
 
     def _load_raw_symbol(sym: str) -> pd.DataFrame | None:
@@ -748,7 +839,7 @@ def score_candidates_with_lgbm_ranker(
                         start_date=start,
                         end_date=end,
                     )
-                except Exception:
+                except LGBM_RANKER_RAW_DATA_LOAD_EXCEPTIONS:
                     raw_frame = None
             if raw_frame is None or getattr(raw_frame, "empty", True):
                 try:
@@ -757,7 +848,7 @@ def score_candidates_with_lgbm_ranker(
                         start_date=start,
                         end_date=end,
                     )
-                except Exception:
+                except LGBM_RANKER_RAW_DATA_LOAD_EXCEPTIONS:
                     raw_frame = None
             raw_by_symbol[key] = raw_frame
         return raw_by_symbol.get(key)
@@ -799,7 +890,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
                     sf = None
             if sf is not None:
                 if int(sf.sector_count) > 0:
@@ -816,7 +907,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
                     stock_behavior_row = {}
             structure_intent_row = _structure_row_for_symbol(str(sym), raw)
             common_kwargs = {
@@ -870,7 +961,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
                     sf = None
             stock_behavior_row = {}
             if stock_behavior_provider is not None:
@@ -880,7 +971,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
                     stock_behavior_row = {}
             sector_row = {
                 "sector_pct_change": sf.sector_pct_change if sf is not None else None,
@@ -937,7 +1028,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
                     sf = None
             if sf is not None:
                 if int(sf.sector_count) > 0:
@@ -954,7 +1045,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
                     stock_behavior_row = {}
 
             feats = build_stock_selection_features_v6(
@@ -999,7 +1090,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
                     sf = None
             if sf is not None:
                 if int(sf.sector_count) > 0:
@@ -1016,7 +1107,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS:
                     stock_behavior_row = {}
 
             feats = build_stock_selection_features_v5(
@@ -1063,7 +1154,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
                     sf = None
             if sf is not None:
                 if int(sf.sector_count) > 0:
@@ -1105,7 +1196,7 @@ def score_candidates_with_lgbm_ranker(
                         symbol=str(sym),
                         as_of_date=as_of_date,
                     )
-                except Exception:
+                except LGBM_RANKER_SECTOR_PROVIDER_EXCEPTIONS:
                     sf = None
             if sf is not None:
                 if int(sf.sector_count) > 0:
@@ -1150,14 +1241,14 @@ def score_candidates_with_lgbm_ranker(
 
     try:
         scores = model.predict(X)
-    except Exception as exc:
+    except LGBM_RANKER_MODEL_PREDICT_EXCEPTIONS as exc:
         return [], {"status": "error", "reason": f"predict_failed:{exc}", **diag}
 
     raw_score_by_symbol: dict[str, float] = {}
     for sym, sc in zip(syms, scores, strict=True):
         try:
             raw_score_by_symbol[str(sym)] = float(sc)
-        except Exception:
+        except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
             continue
 
     finite_raw_scores = [float(v) for v in raw_score_by_symbol.values() if np.isfinite(v)]

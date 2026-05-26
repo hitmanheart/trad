@@ -30,7 +30,7 @@ class TestCacheUnificationContract:
                 cache_mgr = self.cache_manager.get_cache_manager(cache_name)
                 if cache_mgr is not None:
                     cache_mgr.clear()
-        except Exception:
+        except RuntimeError:
             pass
 
     def test_unified_data_manager_cache_contract(self) -> None:

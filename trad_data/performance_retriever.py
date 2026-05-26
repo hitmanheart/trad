@@ -1,5 +1,6 @@
 import pandas as pd
 from pymongo import MongoClient
+from pymongo.errors import PyMongoError
 
 from zinfra.logging.log_config import get_logger
 
@@ -42,7 +43,7 @@ class PerformanceRetriever:
             self.db = self.client[self.db_config["database"]]
             self.collection = self.db[self.db_config["collection"]]
             logger.info(f"成功连接到性能数据库: {self.db_config['host']}:{self.db_config['port']}")
-        except Exception as e:
+        except (PyMongoError, KeyError, TypeError, ValueError) as e:
             logger.error(f"连接性能数据库失败: {e}", exc_info=True)
             self.client = None
 
@@ -91,7 +92,7 @@ class PerformanceRetriever:
                 df = df.drop(columns=["strategy_id"])
 
             return df
-        except Exception as e:
+        except (PyMongoError, TypeError, ValueError, KeyError) as e:
             logger.error(f"从数据库检索策略 '{strategy_id}' 的性能数据时出错: {e}", exc_info=True)
             return pd.DataFrame()
 

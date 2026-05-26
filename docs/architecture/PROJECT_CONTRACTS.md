@@ -2442,7 +2442,38 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - `D2-action` 开工后，训练 `manifest` 当前还必须稳定留痕：`metadata.action_space_family / metadata.action_space_version / metadata.action_space_projection_mode`。当前正式支持的 `action_space_family` 取值只有：`bucketed_target_position`（固定几档目标仓位桶）与 `continuous_target_position`（每槽位直接输出 `0.00~1.00` 连续目标仓位比例）。最小语义分别是“当前内部动作属于哪一类表达”“当前动作方案是哪一版”“环境如何把内部动作投影回统一 `target_position_ratio` 主链”。人话：以后如果训练结果变了，必须先知道到底是桶位动作还是更接近连续动作，不然会把“工具换了”误看成“模型突然更会赚钱了”。
         - 自 `2026-03-16` 起，`config/training_schedule.json` 中 `stable / trend / opportunistic / explorer` 的默认训练入口统一使用 `continuous_target_position`；`bucketed_target_position` 仅保留为历史对照、实验回退与兼容旧 run 的辅助入口。人话：默认训练主路已经切到连续动作，但桶位实现短期仍保留做对照和兜底，不等于彻底删除旧代码。
         - 因此，正式默认训练、正式回测结论和正式信号生产语义都按 `seat_portfolio_v1 + continuous_target_position` 理解；正式生产信号看 trader 的 `generate_signals(...)`，不得按单票动作枚举解释当前赚钱主链。人话：现在赚钱主链按多资产席位和目标仓位调度，不按“只会买卖持有”的三按钮语境解释。
-        - 自 `2026-03-18` 起，正式训练主链的默认优化状态也写死为：`baseline`。若某个 `algo_tune / reward_candidate` 没有经过正式 `offline_eval + promotion_evidence` 留下晋升证据，不得替换 `config/training_schedule.json` 的默认训练配置。人话：研究入口可以存在，但没有正式赚钱证据前，不能悄悄变成默认方案。
+          - 自 `2026-05-25` 起，正式训练主链的默认优化状态改为“按 trader 记录的正式 baseline”。当前 `trend / explorer` 仍使用 `baseline`；`stable` 默认提升为 `reward_candidate + stable_reward_regression_v2`；`opportunistic` 默认提升为 `reward_candidate + opportunistic_reward_regression_v2a1`。其共同语义是：这些配置不再视为临时研究 pack，而是已经并入正式默认训练入口；后续统一高预算训练时，应直接以该默认入口产出新模型。人话：不是额外开第二条研究主线，而是这两个 trader 的新 reward 已经升格成正式默认训练配方。
+          - 自 `2026-05-25` 起，正式 RL 候选的冠军替换契约收口为：
+            - `promotion_decision.promoted = model_gate_passed`
+            - `business_advisory` 只做只读解释，不阻断接班
+            - 历史 `release_gate_*` 继续保留为 legacy 兼容字段，不再作为正式接班唯一依据
+            - 默认 `model_gate_version = rl_model_gate_v2`
+          - `V1` 当前正式口径：
+            - 已按 `4 trader` 独立 `model_gate_profile` 做分层
+          - `V2` 当前正式口径：
+            - `model_gate` 主门只消费按 trader 风格映射后的 `5d / 10d / 20d / 60d` 窗口收益、回撤、胜率、RAR、成本
+            - `120d recent market window` 只保留在 `business_advisory`，不再硬阻断 `current` 替换
+            - `730d long horizon` 继续保留为训练窗口 / manifest / UI reference，不再进入正式 `model_gate`
+            - 但仍只允许使用现有稳定管线字段：
+              - 长周期 fee 后收益
+              - `current_market_window_days=120` 的 recent fee 后收益
+              - 最大回撤
+              - 胜率
+              - 风险调整收益
+              - 交易成本 / 换手
+            - 自 `2026-05-26` 起，`V3-card-1` 已并入该默认实现：
+              - `primary / secondary / tertiary` 窗口收益改读 trader-aware `window_score_ranges`
+              - 回撤主门改为 `soft_tol + hard_cap + compensation`
+              - `120d recent market window` 继续只保留在 `business_advisory`，不再以统一负向 floor 硬阻断 `model_gate`
+              - 只读重判入口固定为 `tools/replay_model_gate_v3.py`
+            - `V1` 还必须保留一条“急性塌方” hard floor，用于挡 recent 维度的塌方级退化，但不得把 recent 恢复成主裁决中心
+          - `V2` 目标口径：
+            - 待 `offline_eval / challenger_summary / promotion evidence` 的指标管线补齐后，再把 trader 主窗口正式落到 gate 中：
+              - `stable`：`20d`
+              - `trend`：`10d / 20d`
+              - `opportunistic`：`10d`
+              - `explorer`：`20d`
+            - 在 `V2` 未正式开工前，任何 `10d / 20d / 60d` 门禁窗口都只能读作契约目标，不得冒充当前代码事实。
         - `stable/explorer` 的 D2 tuning 入口只允许作为人工研究入口，不自动触发、不属于正式 scheduler 默认任务；历史 probe / 一次性夜跑脚本不得恢复为允许入口。
         - `D2-action` 开工后，`metrics.eval.action_diagnostics` 还必须允许只读补 `action_space_summary`：建议至少回答“动作输出主要落在哪些目标仓位区间、是否频繁贴边、平均调整幅度大概多少”。其中：
           - `bucketed_target_position`：继续结合 `bucket_action_usage` 回答“用了几档桶、边缘桶占比多少、平均目标仓位多少”；

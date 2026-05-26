@@ -118,7 +118,7 @@ class DataCache:
     def save_quality_report(self, report: Any) -> None:
         try:
             data = report.to_dict()
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             data = {"report": str(report)}
 
         key = f"quality_report:{data.get('data_type', 'unknown')}:{data.get('created_at', '')}"
@@ -138,7 +138,7 @@ class DataCache:
             self._record_miss()
             return default
 
-        except Exception as e:
+        except TypeError as e:
             logger.error(f"Cache get operation failed for key {key}: {e}")
             self._record_error()
             return default
@@ -155,7 +155,7 @@ class DataCache:
         try:
             self._kv_dict[key] = value
 
-        except Exception as e:
+        except TypeError as e:
             logger.error(f"Cache set operation failed for key {key}: {e}")
             self._record_error()
         finally:
@@ -182,7 +182,7 @@ class DataCache:
             self._kv_dict.pop(key, None)
             return existed
 
-        except Exception as e:
+        except TypeError as e:
             logger.error(f"Cache delete operation failed for key {key}: {e}")
             self._record_error()
             return False
@@ -205,7 +205,7 @@ class DataCache:
         try:
             self._kv_dict.clear()
 
-        except Exception as e:
+        except (AttributeError, RuntimeError) as e:
             logger.error(f"Cache clear error: {e}")
             self._record_error()
             success = False
@@ -271,7 +271,7 @@ class DataCache:
         try:
             memory_percent = psutil.virtual_memory().percent
             cpu_percent = psutil.cpu_percent()
-        except Exception:
+        except (RuntimeError, OSError, AttributeError):
             memory_percent = 0
             cpu_percent = 0
 
@@ -314,7 +314,7 @@ class DataCache:
             try:
                 memory_percent = psutil.virtual_memory().percent
                 cpu_percent = psutil.cpu_percent()
-            except Exception:
+            except (RuntimeError, OSError, AttributeError):
                 memory_percent = 0
                 cpu_percent = 0
 
@@ -369,7 +369,7 @@ class DataCache:
                 else:
                     self._record_miss()
 
-        except Exception as e:
+        except TypeError as e:
             logger.error(f"Batch get error: {e}")
             self._record_error()
         finally:
@@ -397,7 +397,7 @@ class DataCache:
         try:
             self._kv_dict.update(mapping)
 
-        except Exception as e:
+        except (TypeError, ValueError) as e:
             logger.error(f"Batch set error: {e}")
             self._record_error()
             success = False
@@ -426,7 +426,7 @@ class DataCache:
             for key in keys:
                 self._kv_dict.pop(key, None)
 
-        except Exception as e:
+        except TypeError as e:
             logger.error(f"Batch delete error: {e}")
             self._record_error()
             success = False

@@ -474,7 +474,7 @@ class TestEnhancedRewardMechanism:
 
     def test_mechanism_thread_safety(self, mechanism, sample_data):
         """Test mechanism thread safety"""
-        import threading
+        import concurrent.futures
 
         # Register some reward functions
         for i in range(5):
@@ -487,33 +487,16 @@ class TestEnhancedRewardMechanism:
             func = SharpeRatioReward(config)
             mechanism.register_reward_function(func)
 
-        results = []
-        errors = []
-
         def calculate_reward(thread_id):
-            try:
-                total_reward = mechanism.calculate_total_reward(sample_data)
-                breakdown = mechanism.get_reward_breakdown(sample_data)
-                results.append((thread_id, total_reward, breakdown))
-            except Exception as e:
-                errors.append((thread_id, str(e)))
-
-        # Create multiple threads simultaneously calculating reward
-        threads = []
-        for i in range(10):
-            thread = threading.Thread(target=calculate_reward, args=(i,))
-            threads.append(thread)
-
-        # Start all threads
-        for thread in threads:
-            thread.start()
-
-        # Wait for all threads to finish
-        for thread in threads:
-            thread.join()
+            total_reward = mechanism.calculate_total_reward(sample_data)
+            breakdown = mechanism.get_reward_breakdown(sample_data)
+            return thread_id, total_reward, breakdown
 
         # Verify result
-        assert len(errors) == 0, f"Errors occurred: {errors}"
+        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+            futures = [executor.submit(calculate_reward, i) for i in range(10)]
+            results = [future.result() for future in futures]
+
         assert len(results) == 10
 
         # Verify all results are the same (same input should produce the same output)

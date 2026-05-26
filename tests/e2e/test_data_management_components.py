@@ -23,7 +23,7 @@ def _set_seed(seed: int) -> None:
         import numpy as np
 
         np.random.seed(seed)  # noqa: NPY002
-    except Exception:
+    except ImportError:
         # numpy is optional, absence doesn't block
         pass
 
@@ -82,14 +82,7 @@ class TestDataManagementComponentsE2E:
             patch("streamlit.selectbox"),
         ):
             # Verify rendering doesn't throw exceptions
-            try:
-                component.render(context)
-                render_success = True
-            except Exception as e:
-                render_success = False
-                pytest.fail(f"Component rendering failed: {e}")
-
-            assert render_success is True
+            component.render(context)
 
         # Verify service calls (simulate user operations)
         services["data_adapter"].query_stock_data.return_value = {
@@ -128,13 +121,7 @@ class TestDataManagementComponentsE2E:
 
         # Simulate rendering
         with patch("streamlit.subheader"), patch("streamlit.columns"), patch("streamlit.metric"):
-            try:
-                component.render(context)
-                render_success = True
-            except Exception:
-                render_success = False
-
-            assert render_success is True
+            component.render(context)
 
     @pytest.mark.e2e
     def test_data_statistics_component_full_workflow(self):
@@ -153,13 +140,7 @@ class TestDataManagementComponentsE2E:
 
         # Simulate rendering
         with patch("streamlit.subheader"), patch("streamlit.tabs"), patch("streamlit.plotly_chart"):
-            try:
-                component.render(context)
-                render_success = True
-            except Exception:
-                render_success = False
-
-            assert render_success is True
+            component.render(context)
 
     @pytest.mark.e2e
     def test_components_integration_workflow(self):
@@ -188,14 +169,7 @@ class TestDataManagementComponentsE2E:
             patch("streamlit.plotly_chart"),
         ):
             for component in components:
-                try:
-                    component.render(context)
-                    render_success = True
-                except Exception as e:
-                    render_success = False
-                    pytest.fail(f"Component {component.__class__.__name__} rendering failed: {e}")
-
-                assert render_success is True
+                component.render(context)
 
         # Verify component state consistency
         from share.contracts.ui_components import ComponentStatus

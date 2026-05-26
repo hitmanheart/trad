@@ -32,6 +32,15 @@ from zservices.trading.calendar_service import get_calendar_service
 
 logger = logging.getLogger(__name__)
 
+RECOVERABLE_TRADE_GATE_COMPARE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 RUNTIME_DIR = Path("runtime_data")
 A_POST_SIGNAL_HISTORY_DIR = RUNTIME_DIR / "daily_signals" / "trade_gate_post_signal_history"
 B_PRE_EXEC_HISTORY_DIR = RUNTIME_DIR / "trade_gate_pre_execution_history"
@@ -802,7 +811,7 @@ def generate_trade_gate_offline_compare_report(
         block_res = _eval(block_by_date, name="ReplaySignalsBlock")
         governed_res = _eval(governed_by_date, name="ReplaySignalsGoverned")
         block_governed_res = _eval(block_governed_by_date, name="ReplaySignalsBlockGoverned")
-    except Exception as exc:
+    except RECOVERABLE_TRADE_GATE_COMPARE_EXCEPTIONS as exc:
         out["review_status"] = "error"
         out["summary"] = f"error: unified_backtest_failed: {exc}"
         out["error"] = {"stage": "run_backtest", "message": str(exc)}

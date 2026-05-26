@@ -256,7 +256,7 @@ class ServiceGovernanceBase(ABC):
                         trace_id=trace_id,
                     )
                     return result
-                except Exception as e:
+                except SERVICE_LIFECYCLE_EXCEPTIONS as e:
                     # 记录操作失败
                     duration_ms = (time.time() - start_time) * 1000
                     self.audit_exception(
@@ -382,7 +382,7 @@ class ServiceGovernanceBase(ABC):
                     "final_health_status": self._health_status,
                 },
             )
-        except Exception as e:
+        except SERVICE_LIFECYCLE_EXCEPTIONS as e:
             self.audit_exception(operation="service_shutdown", exception=e)
             raise
 

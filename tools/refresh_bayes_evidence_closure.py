@@ -332,7 +332,7 @@ def main() -> int:
             calibration_rep=calibration_rep,
             posterior_rep=posterior_rep,
         )
-    except Exception as exc:
+    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         summary["status"] = "error"
         summary["error"] = str(exc)
         print(json.dumps(summary, ensure_ascii=False, indent=2))

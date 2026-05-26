@@ -14,6 +14,15 @@ from unittest.mock import Mock, patch
 from .contracts import ServiceContract
 from .validation_decorators import ContractValidationResult
 
+KERNEL_CONTRACT_TEST_EXECUTION_EXCEPTIONS = (
+    AssertionError,
+    AttributeError,
+    KeyError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 class TestExecutionMode(Enum):
     """测试执行模式"""
@@ -249,7 +258,7 @@ class ServiceContractTester:
             try:
                 result = await self._run_single_test(test_case, target_function, execution_mode)
                 self.test_results.append(result)
-            except Exception as e:
+            except KERNEL_CONTRACT_TEST_EXECUTION_EXCEPTIONS as e:
                 error_result = ContractTestResult(
                     test_case_name=test_case.name,
                     test_type=test_case.test_type,
@@ -315,7 +324,7 @@ class ServiceContractTester:
                 },
             )
 
-        except Exception as e:
+        except KERNEL_CONTRACT_TEST_EXECUTION_EXCEPTIONS as e:
             execution_time_ms = (time.time() - start_time) * 1000
 
             # 如果预期有错误，检查是否匹配

@@ -60,11 +60,21 @@ _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC = "stock_selection_features_v11_1_energy_p
 READONLY_DATASET_EXCEPTIONS = (
     RuntimeError,
     OSError,
+    UnicodeDecodeError,
     TypeError,
     ValueError,
     KeyError,
     AttributeError,
     pd.errors.ParserError,
+    pd.errors.EmptyDataError,
+)
+FACTS_ONLY_LABEL_NEUTRALIZATION_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    OverflowError,
 )
 _SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_persistence_3d",
@@ -195,7 +205,7 @@ def _read_daily_snapshot_csv_with_retry(path: Path) -> tuple[pd.DataFrame | None
                 usecols=["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount"],
             )
             return frame, None
-        except Exception as exc:  # pragma: no cover
+        except READONLY_DATASET_EXCEPTIONS as exc:  # pragma: no cover
             last_error = exc
             if attempt >= int(_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS):
                 break
@@ -3221,7 +3231,7 @@ def iter_ssot_cross_section_ranker_groups(
                     neutral = neutralize_labels_by_industry(labels=labels_by_sym, industry_map=industry_by_symbol)
                     if neutral:
                         group_y_float = [float(neutral.get(str(s), float(y))) for s, y in zip(group_symbols, group_y_float, strict=True)]
-                except Exception:
+                except FACTS_ONLY_LABEL_NEUTRALIZATION_EXCEPTIONS:
                     # keep original labels if anything goes wrong (facts-only degradation)
                     pass
 

@@ -181,7 +181,7 @@ class TushareDownloadHandler:
             else:
                 raise ValueError(f"Unknown data type: {data_type}")
 
-        except Exception as e:
+        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
             # ===== 临时调试日志 START =====
             logger.error(
                 f"❌ [DOWNLOAD] 下载失败: {data_type.value}/{symbol or trade_date}: {e}",
@@ -855,7 +855,7 @@ class TushareDownloadHandler:
                 )
                 if isinstance(df_one, pd.DataFrame) and not df_one.empty:
                     parts.append(df_one)
-            except Exception as e:
+            except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
                 raise RuntimeError(f"ths_member failed for ts_code={code}: {e}") from e
 
         if not parts:

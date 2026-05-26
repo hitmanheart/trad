@@ -10,6 +10,15 @@ from dataclasses import dataclass
 from typing import Any, Optional, Protocol
 
 logger = logging.getLogger(__name__)
+TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    ModuleNotFoundError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 @dataclass
@@ -83,7 +92,7 @@ class TestStateManager:
                 resetter.reset_instance()
                 reset_list.append(name)
                 self.logger.debug(f"Reset singleton: {name}")
-            except Exception as e:
+            except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.warning(f"Failed to reset singleton {name}: {e}")
 
         # Reset known global singletons
@@ -106,7 +115,7 @@ class TestStateManager:
 
                 cleared_list.append(name)
                 self.logger.debug(f"Clear cache: {name}")
-            except Exception as e:
+            except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.warning(f"Failed to clear cache {name}: {e}")
 
         return cleared_list
@@ -119,7 +128,7 @@ class TestStateManager:
 
             reset_app()
             reset_list.append("AppConfig")
-        except Exception as e:
+        except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.debug(f"Failed to reset AppConfig: {e}")
 
         try:
@@ -128,7 +137,7 @@ class TestStateManager:
 
             reset_container()
             reset_list.append("Container")
-        except Exception as e:
+        except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.debug(f"Failed to reset Container: {e}")
 
         try:
@@ -139,7 +148,7 @@ class TestStateManager:
 
             get_unified_data_manager_factory().clear_instances()
             reset_list.append("UnifiedDataManagerFactory")
-        except Exception as e:
+        except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.debug(f"Failed to reset UnifiedDataManagerFactory: {e}")
 
         try:
@@ -148,7 +157,7 @@ class TestStateManager:
 
             reset_path_manager()
             reset_list.append("PathConfig")
-        except Exception as e:
+        except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.debug(f"Failed to reset PathConfig: {e}")
 
         # ServiceLocator 已退役；容器重置由 reset_container 负责。
@@ -159,7 +168,7 @@ class TestStateManager:
 
             ModelPersistenceFactory.clear_cache()
             reset_list.append("ModelPersistenceFactory")
-        except Exception as e:
+        except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.debug(f"Failed to reset ModelPersistenceFactory: {e}")
 
         try:
@@ -169,7 +178,7 @@ class TestStateManager:
             cache_manager = get_unified_cache_engine()
             cache_manager.clear()
             reset_list.append("UnifiedCacheEngine")
-        except Exception as e:
+        except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.debug(f"Failed to reset UnifiedCacheEngine: {e}")
 
     @contextmanager

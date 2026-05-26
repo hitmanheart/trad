@@ -37,7 +37,7 @@ class BaostockLoader(BaseDataLoader):
                 else:
                     logger.info("Baostock login successful")
                     self.bs_connected = True
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Failed to initialize Baostock: {e}")
             self.bs_connected = False
 
@@ -54,7 +54,7 @@ class BaostockLoader(BaseDataLoader):
                 logger.info("Baostock reconnection successful")
                 self.bs_connected = True
                 return True
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(f"Failed to reconnect Baostock: {e}")
                 self.bs_connected = False
                 return False
@@ -172,7 +172,7 @@ class BaostockLoader(BaseDataLoader):
 
             return df
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Failed to load daily stock data for {symbol} from Baostock: {e}")
             return None
 
@@ -324,7 +324,7 @@ class BaostockLoader(BaseDataLoader):
             logger.info(f"Successfully fetched {len(df)} stocks basic info from Baostock")
             return df
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Failed to fetch stock basic data from Baostock: {e}")
             return None
 
@@ -378,9 +378,9 @@ class BaostockLoader(BaseDataLoader):
             except (ImportError, AttributeError):
                 # Python关闭时忽略错误
                 pass
-            except Exception as e:
+            except (RuntimeError, TypeError, ValueError) as e:
                 try:
                     logger.error(f"Error closing Baostock connection: {e}")
-                except Exception:
+                except (RuntimeError, TypeError, ValueError, AttributeError):
                     # 如果logger也不可用，则静默忽略
                     pass

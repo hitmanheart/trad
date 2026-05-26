@@ -13,6 +13,13 @@ import pandas as pd
 
 from zservices.training.rl_training_runtime import _split_broad_symbols_for_training, run_scheduled_trader_rl_training_job
 
+RL_TRAINING_HOLDOUT_CALLBACK_EXCEPTIONS = (
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 class _FastFakeAlgo:
     def __init__(self, _policy, env, **_kwargs) -> None:
@@ -30,7 +37,7 @@ class _FastFakeAlgo:
                 callback.num_timesteps = int(self.num_timesteps) + int(total_timesteps)
                 callback._on_step()
                 callback._on_training_end()
-            except Exception:
+            except RL_TRAINING_HOLDOUT_CALLBACK_EXCEPTIONS:
                 pass
         self.num_timesteps = int(self.num_timesteps) + int(total_timesteps)
         return self

@@ -13,6 +13,13 @@ from enum import Enum
 from typing import Any
 
 logger = logging.getLogger(__name__)
+AI_ROLE_REGISTRY_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class AIRoleType(Enum):
@@ -113,7 +120,7 @@ class AIRoleRegistry:
             logger.info(f"AI角色 {metadata.name} 注册成功")
             return True
 
-        except Exception as e:
+        except AI_ROLE_REGISTRY_EXCEPTIONS as e:
             logger.error(f"注册AI角色 {metadata.name} 失败: {e}")
             return False
 
@@ -134,7 +141,7 @@ class AIRoleRegistry:
             else:
                 logger.warning(f"AI角色 {name} 不存在")
                 return False
-        except Exception as e:
+        except AI_ROLE_REGISTRY_EXCEPTIONS as e:
             logger.error(f"注销AI角色 {name} 失败: {e}")
             return False
 
@@ -298,7 +305,7 @@ class AIRoleRegistry:
 
             return True
 
-        except Exception as e:
+        except AI_ROLE_REGISTRY_EXCEPTIONS as e:
             logger.error(f"验证元数据失败: {e}")
             return False
 
@@ -414,7 +421,7 @@ class AIRoleRegistry:
 
             logger.info(f"已加载 {len(builtin_roles)} 个内置AI角色")
 
-        except Exception as e:
+        except AI_ROLE_REGISTRY_EXCEPTIONS as e:
             logger.error(f"加载内置AI角色失败: {e}")
 
 

@@ -65,7 +65,7 @@ def main() -> int:
             write=(not bool(args.no_write)),
         )
         return 0
-    except Exception as exc:
+    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         logger.error("offline compare failed: %s", exc, exc_info=True)
         return 2
 

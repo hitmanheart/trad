@@ -14,6 +14,15 @@ import streamlit as st
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zui.services.task_dispatcher import submit_background_task
 
+DOWNLOAD_ENTRY_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _get_streamlit_callable(name: str) -> Callable[..., Any] | None:
     """Resolve a Streamlit callable from the live module so tests can patch it."""
@@ -221,7 +230,7 @@ class DownloadEntry:
                     },
                 )
 
-            except Exception as e:
+            except DOWNLOAD_ENTRY_RECOVERABLE_EXCEPTIONS as e:
                 # 下载失败
                 progress_state.update(
                     {
@@ -322,7 +331,7 @@ class DownloadEntry:
                     },
                 )
 
-            except Exception as e:
+            except DOWNLOAD_ENTRY_RECOVERABLE_EXCEPTIONS as e:
                 # 下载失败
                 progress_state.update(
                     {
@@ -421,7 +430,7 @@ class DownloadEntry:
                 state["retry_count"] = attempt
                 result = download_func()
                 return bool(result is not None or result is True)
-            except Exception as e:  # noqa: BLE001
+            except DOWNLOAD_ENTRY_RECOVERABLE_EXCEPTIONS as e:
                 state.setdefault("errors", []).append(str(e))
                 if attempt < int(max_retries) - 1:
                     time.sleep(int(retry_interval))

@@ -41,7 +41,7 @@ def load_equity_market_snapshot(*, as_of_date: str, universe: list[str], data_ma
                 end_date=str(as_of_date),
                 with_indicators=False,
             )
-        except Exception as exc:  # noqa: BLE001
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
             errors.append(f"{symbol}: {exc}")
             continue
 

@@ -17,6 +17,15 @@ from unittest.mock import Mock, patch
 
 from .contracts import ServiceContract
 
+DOMAIN_KERNEL_CONTRACT_TEST_EXECUTION_EXCEPTIONS = (
+    AssertionError,
+    AttributeError,
+    KeyError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 @dc_dataclass
 class ContractValidationResult:
@@ -197,7 +206,7 @@ class ServiceContractTester:
             try:
                 result = await self._run_single_test(test_case, target_function, execution_mode)
                 self.test_results.append(result)
-            except Exception as e:
+            except DOMAIN_KERNEL_CONTRACT_TEST_EXECUTION_EXCEPTIONS as e:
                 error_result = ContractTestResult(
                     test_case_name=test_case.name,
                     test_type=test_case.test_type,
@@ -271,7 +280,7 @@ class ServiceContractTester:
                     "timeout_ms": test_case.timeout_ms,
                 },
             )
-        except Exception as e:
+        except DOMAIN_KERNEL_CONTRACT_TEST_EXECUTION_EXCEPTIONS as e:
             execution_time_ms = (time.time() - start_time) * 1000
             # 如果预期有错误，检查是否匹配
             if test_case.expected_errors:

@@ -40,7 +40,7 @@ def test_no_legacy_trad_data_metadata_imports_in_runtime() -> None:
     for p in _scan_paths():
         try:
             txt = p.read_text(encoding="utf-8")
-        except Exception:
+        except OSError:
             continue
         if any(pat.search(txt) for pat in _PATTERNS):
             offenders.append(str(p))

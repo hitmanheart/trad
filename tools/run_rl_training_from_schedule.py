@@ -65,6 +65,32 @@ from zservices.training.training_activity_runtime import (
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
+_FORMALIZED_REWARD_CANDIDATE_PACK_IDS = {
+    "stable_reward_regression_v2",
+    "opportunistic_reward_regression_v2a1",
+}
+
+RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    OverflowError,
+)
+
+RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS = (
+    OSError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
+
+RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
 _RL_TRAINING_BATCH_DIR = Path("runtime_data/tmp/rl_training_batch")
 _RL_TRAINING_BATCH_LAST_PATH = Path("runtime_data/tmp/rl_training_batch_last.json")
 _RL_TRAINING_HOMOGENEITY_DIR = Path("runtime_data/tmp/rl_training_homogeneity")
@@ -343,15 +369,15 @@ def _acquire_trader_locks(*, traders: list[str]) -> tuple[list[Any], dict[str, s
             for lock in reversed(acquired):
                 try:
                     lock.release()
-                except Exception:
+                except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
                     pass
             return [], lock_paths, busy_trader
         return acquired, lock_paths, None
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         for lock in reversed(acquired):
             try:
                 lock.release()
-            except Exception:
+            except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
                 pass
         raise
 
@@ -459,7 +485,7 @@ def _build_execution_friction_summary(*, result_node: dict[str, Any]) -> dict[st
         for key, raw_val in sorted(reasons.items(), key=lambda item: int(item[1] or 0), reverse=True):
             try:
                 val = int(raw_val or 0)
-            except Exception:
+            except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
                 val = 0
             if val <= 0:
                 continue
@@ -773,6 +799,25 @@ def _selected_schedule_lanes(*, sched: dict[str, Any], traders: list[str]) -> di
     return out
 
 
+def _selected_reward_candidate_traders_requiring_regression(
+    *,
+    sched: dict[str, Any],
+    traders: list[str],
+) -> list[str]:
+    out: list[str] = []
+    for tt in _normalized_trader_list(traders):
+        cfg = sched.get(tt, {})
+        cfg = cfg if isinstance(cfg, dict) else {}
+        lane = _normalize_optimization_lane(cfg.get("optimization_lane"))
+        if str(lane) != "reward_candidate":
+            continue
+        pack_id = str(cfg.get("optimization_pack_id") or "").strip()
+        if pack_id in _FORMALIZED_REWARD_CANDIDATE_PACK_IDS:
+            continue
+        out.append(str(tt))
+    return sorted(out)
+
+
 def _selected_shadow_reset_enabled_traders(*, sched: dict[str, Any], traders: list[str]) -> list[str]:
     out: list[str] = []
     for tt in _normalized_trader_list(traders):
@@ -809,11 +854,11 @@ def _validate_selected_schedule_entries_for_mode(
     dry_run: bool,
     inner_child_run: bool = False,
 ) -> None:
-    lane_by_trader = _selected_schedule_lanes(sched=sched, traders=traders)
     shadow_reset_enabled_traders = _selected_shadow_reset_enabled_traders(sched=sched, traders=traders)
     schema_overrides = _selected_observation_schema_overrides(sched=sched, traders=traders)
-    reward_candidate_traders = sorted(
-        str(tt) for tt, lane in lane_by_trader.items() if str(lane) == "reward_candidate"
+    reward_candidate_traders = _selected_reward_candidate_traders_requiring_regression(
+        sched=sched,
+        traders=traders,
     )
     mismatched_schema_traders = sorted(
         (str(tt), str(schema))
@@ -866,7 +911,7 @@ def _resolve_regression_baseline_path(*, requested_path: str, reg_dir: Path, tra
         try:
             if _baseline_trader_types_match(_read_json(legacy), traders):
                 return legacy
-        except Exception:
+        except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
             pass
     return reg_dir / _regression_baseline_file_name(traders)
 
@@ -936,7 +981,7 @@ def _latest_snapshot_trade_date_ymd_from_receipts(*, receipts_dir: Path) -> str 
                 return f"{ymd:08d}"
             if isinstance(ymd, str) and ymd.isdigit() and len(ymd) == 8:
                 return ymd
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
         return None
     return None
 
@@ -953,7 +998,7 @@ def _safe_float(v: Any) -> float | None:
         if v is None:
             return None
         return float(v)
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
         return None
 
 
@@ -1098,7 +1143,7 @@ def _build_stock_selection_quality_quickcheck(
         }
     try:
         payload = _read_json(weekly_rollup_path)
-    except Exception as exc:
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS as exc:
         return {
             "status": "error",
             "source_path": str(weekly_rollup_path.as_posix()),
@@ -1221,7 +1266,7 @@ def _cosine_sim_3(a: dict[str, Any], b: dict[str, Any]) -> float | None:
         if da <= 0.0 or db <= 0.0:
             return None
         return float(sum(x * y for x, y in zip(va, vb, strict=True))) / float(da * db)
-    except Exception:
+    except (RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS, ZeroDivisionError):
         return None
 
 
@@ -1261,7 +1306,7 @@ def _load_selection_artifact_fine_symbols(manifest_path: str) -> list[str]:
         return []
     try:
         manifest = _read_json(mp)
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
         return []
     meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
     meta = meta if isinstance(meta, dict) else {}
@@ -1273,7 +1318,7 @@ def _load_selection_artifact_fine_symbols(manifest_path: str) -> list[str]:
         return []
     try:
         art = _read_json(art_path)
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
         return []
     fine_symbols = art.get("fine_symbols") if isinstance(art.get("fine_symbols"), list) else []
     return [str(s).strip() for s in fine_symbols if str(s).strip()]
@@ -1664,13 +1709,16 @@ def _build_style_divergence_report(
             report["summary"]["training_schedule_profile_audit"] = dict(training_schedule_profile_audit)
             report["training_schedule_profile_audit"] = dict(training_schedule_profile_audit)
         report["research_divergence_gate"] = dict(research_gate)
-    except Exception:
+    except (
+        RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS,
+        RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS,
+    ):
         pass
     try:
         from datetime import datetime as _dt
 
         report["computed_at_utc"] = _dt.utcnow().isoformat() + "Z"
-    except Exception:
+    except (ImportError, ModuleNotFoundError, AttributeError, TypeError, ValueError):
         pass
     return report
 
@@ -1693,7 +1741,7 @@ def _apply_style_divergence_manifest_metadata(
         return False
     try:
         mobj = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
         return False
     if not isinstance(mobj, dict):
         return False
@@ -1776,7 +1824,7 @@ def _extract_regression_metrics_from_result(res: dict[str, Any]) -> dict[str, An
     try:
         eg = res.get("evidence_gate") if isinstance(res.get("evidence_gate"), dict) else {}
         out["evidence_gate_passed"] = eg.get("passed") if isinstance(eg.get("passed"), bool) else None
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         pass
 
     m = res.get("metrics") if isinstance(res.get("metrics"), dict) else {}
@@ -1789,7 +1837,7 @@ def _extract_regression_metrics_from_result(res: dict[str, Any]) -> dict[str, An
             "net0": _safe_float(pae.get("rate_only_min0")),
             "net5": _safe_float(pae.get("realistic_with_min_commission")),
         }
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         pass
 
     ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
@@ -1806,7 +1854,7 @@ def _extract_regression_metrics_from_result(res: dict[str, Any]) -> dict[str, An
         out["executed_buy"] = eb
         out["executed_sell"] = es
         out["executed_total"] = int(eb + es)
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         pass
 
     return out
@@ -1817,7 +1865,7 @@ def _fmt_pct(v: float | None, *, digits: int = 2) -> str:
         return "-"
     try:
         return f"{(float(v) * 100.0):+.{digits}f}%"
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
         return "-"
 
 
@@ -1826,7 +1874,7 @@ def _fmt_ratio(v: float | None, *, digits: int = 2) -> str:
         return "-"
     try:
         return f"{(float(v) * 100.0):.{digits}f}%"
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
         return "-"
 
 
@@ -1835,7 +1883,7 @@ def _diff_num(a: float | None, b: float | None) -> float | None:
         return None
     try:
         return float(a) - float(b)
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
         return None
 
 
@@ -1867,7 +1915,7 @@ def _parse_batch_stdout(stdout: str) -> dict[str, Any]:
         obj = json.loads(raw)
         if isinstance(obj, dict):
             return obj
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
         pass
 
     decoder = json.JSONDecoder()
@@ -1963,7 +2011,7 @@ def _merge_parallel_child_batch_results(
                 if isinstance(batch_nodes.get(str(tt)), dict)
                 else results_by_trader.get(str(tt), {})
             )
-        except Exception as exc:
+        except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS as exc:
             child_record["extract_error"] = str(exc)
         child_batches.append(child_record)
         write_results()
@@ -2027,23 +2075,23 @@ def _build_trader_plan_context(
     if str(mode) == "smoke":
         try:
             s1 = int(args.smoke_stage1_timesteps)
-        except Exception:
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
             s1 = 512
         try:
             s2 = int(args.smoke_stage2_timesteps)
-        except Exception:
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
             s2 = 256
         meta["stage1_timesteps"] = int(max(64, min(20000, s1)))
         meta["stage2_timesteps"] = int(max(64, min(20000, s2)))
         try:
             ee = int(args.smoke_eval_episodes)
-        except Exception:
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
             ee = 1
         meta["eval_episodes"] = int(max(1, min(50, ee)))
         if args.smoke_invalid_action_penalty is not None:
             try:
                 coef = float(args.smoke_invalid_action_penalty)
-            except Exception:
+            except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
                 coef = None
             if coef is not None:
                 coef = float(max(0.0, min(0.05, coef)))
@@ -2402,7 +2450,7 @@ def _finalize_successful_training_batch(
                 batch_results=results,
                 trigger_source="run_rl_training_from_schedule",
             )
-        except Exception as cloud_exc:  # pragma: no cover
+        except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS as cloud_exc:  # pragma: no cover
             results["cloud_review_training_post_eval"] = {
                 "generated": False,
                 "error": str(cloud_exc),
@@ -2734,7 +2782,7 @@ def _build_index_daily_preflight(*, coverage: dict[str, Any], as_of_date: str) -
             latest_dt = datetime.strptime(latest, "%Y%m%d").date()
             target_dt = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
             gap_days = int((target_dt - latest_dt).days)
-        except Exception:
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
             gap_days = None
     ready = bool(latest)
     if gap_days is not None:
@@ -2758,7 +2806,7 @@ def _collect_market_env_cache_targets(*, schedule: dict[str, Any], traders: list
             index_symbols.append(index_symbol)
         try:
             lookback_days = max(int(lookback_days), int(node.get("market_env_lookback_days") or 120))
-        except Exception:
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
             lookback_days = max(int(lookback_days), 120)
     return {
         "index_symbols": list(index_symbols or ["000001.SH"]),
@@ -2841,7 +2889,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         if not path.exists():
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
         return None
     return payload if isinstance(payload, dict) else None
 
@@ -2960,7 +3008,7 @@ def _refresh_training_plan_inputs_for_window_end(
                 plan_inputs=refresh_inputs,
                 prefer_governed_output=False,
             )
-        except Exception as exc:
+        except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS as exc:
             failed_traders.append(str(trader))
             skipped_traders[str(trader)] = f"refresh_failed:{exc}"
             continue
@@ -3511,7 +3559,7 @@ def _build_training_preflight_or_blocked(
                 "training_preflight": dict(training_preflight),
             }
         return training_preflight, None
-    except Exception as exc:
+    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS as exc:
         return {
             "facts_only": True,
             "status": "attention",
@@ -3682,7 +3730,7 @@ def _load_regression_baseline_summary(
         if not baseline_trader_set:
             baseline_notes.append("baseline_missing_trader_types")
         baseline_ok = bool(not baseline_notes)
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
         baseline_sum = None
         baseline_ok = False
         baseline_notes.append("baseline_read_failed")
@@ -3960,7 +4008,7 @@ def _build_finish_receipt_results_by_trader(
                 "evidence_gate_passed": eg.get("passed"),
                 "repeat_summary": node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {},
             }
-    except Exception:
+    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         return {}
     return receipt_results
 
@@ -4263,7 +4311,7 @@ def _release_locks(locks: list[Any]) -> None:
     for lock in reversed(locks):
         try:
             lock.release()
-        except Exception:
+        except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
             pass
 
 
@@ -4467,7 +4515,7 @@ def main() -> int:
                         results=results,
                         write_results=_write_results,
                     )
-                except Exception:
+                except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
                     # best-effort only; never break training batch.
                     pass
 

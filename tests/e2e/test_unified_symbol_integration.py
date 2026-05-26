@@ -244,7 +244,7 @@ class TestUnifiedSymbolIntegration:
             # If no exception, verify result structure
             assert isinstance(result, SymbolResult)
             assert result.symbols is not None
-        except Exception as e:
+        except (TypeError, ValueError, AttributeError, RuntimeError) as e:
             # Exception should be handled gracefully
             assert "source" in str(e).lower() or "invalid" in str(e).lower()
 

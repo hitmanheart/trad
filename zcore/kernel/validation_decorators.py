@@ -20,6 +20,13 @@ from typing import Any
 from .contracts import DataContract, ServiceContract
 
 logger = logging.getLogger(__name__)
+CONTRACT_VALIDATION_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 @dataclass(frozen=True)
@@ -193,7 +200,7 @@ def _validate_with_timeout(
             validation_type=validation_type,
         )
 
-    except Exception as e:
+    except CONTRACT_VALIDATION_EXCEPTIONS as e:
         end_time = time.time()
         duration = end_time - start_time
 

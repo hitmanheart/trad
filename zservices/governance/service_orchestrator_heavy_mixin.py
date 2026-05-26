@@ -30,6 +30,14 @@ from zservices.governance.service_orchestrator_types import (
     OrchestrationTask,
 )
 
+SERVICE_ORCHESTRATOR_HEAVY_MIXIN_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 class ServiceOrchestratorHeavyMixin:
     # Type-only contract for composed class (implemented by ServiceOrchestrator).
@@ -224,7 +232,7 @@ class ServiceOrchestratorHeavyMixin:
                 },
             )
 
-        except Exception as e:
+        except SERVICE_ORCHESTRATOR_HEAVY_MIXIN_EXCEPTIONS as e:
             # 处理任务执行异常
             with self._lock:
                 task.status = "failed"

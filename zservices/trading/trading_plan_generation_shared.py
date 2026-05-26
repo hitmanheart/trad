@@ -232,7 +232,7 @@ def _attach_contract_validation(plan: dict[str, Any]) -> None:
 
     try:
         from zservices.trading.contracts import TradingPlanArtifact
-    except Exception as exc:
+    except (ImportError, ModuleNotFoundError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
         payload = {"ok": False, "issues": [f"contract_import_error:{exc}"]}
         for c in containers:
             c["contract_validation"] = payload
@@ -240,7 +240,7 @@ def _attach_contract_validation(plan: dict[str, Any]) -> None:
 
     try:
         issues = TradingPlanArtifact.from_dict(plan).validate_minimal()
-    except Exception as exc:
+    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         issues = [f"contract_validation_error:{exc}"]
 
     payload = {"ok": not issues, "issues": list(issues)}

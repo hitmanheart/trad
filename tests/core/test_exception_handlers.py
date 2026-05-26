@@ -71,16 +71,13 @@ class TestExceptionContext(unittest.TestCase):
     def test_context_creation(self):
         """Test exception context creation"""
         if IMPORTS_AVAILABLE:
-            try:
-                context = ExceptionContext(
-                    operation="test_operation",
-                    user_id="test_user",
-                    timestamp=time.time(),
-                    trace_id="test_trace_123"
-                )
-                self.assertIsNotNone(context)
-            except Exception as e:
-                pytest.skip(f"ExceptionContext not available: {e}")
+            context = ExceptionContext(
+                operation="test_operation",
+                user_id="test_user",
+                timestamp=time.time(),
+                trace_id="test_trace_123"
+            )
+            self.assertIsNotNone(context)
 
     def test_context_mock(self):
         """Test exception context with mock"""
@@ -130,11 +127,8 @@ class TestExceptionClassifier(unittest.TestCase):
     def test_classifier_creation(self):
         """Test exception classifier creation"""
         if IMPORTS_AVAILABLE:
-            try:
-                classifier = ExceptionClassifier()
-                self.assertIsNotNone(classifier)
-            except Exception as e:
-                pytest.skip(f"ExceptionClassifier not available: {e}")
+            classifier = ExceptionClassifier()
+            self.assertIsNotNone(classifier)
 
     def test_classifier_mock(self):
         """Test exception classifier with mock"""
@@ -180,11 +174,8 @@ class TestExceptionHandler(unittest.TestCase):
     def test_handler_creation(self):
         """Test exception handler creation"""
         if IMPORTS_AVAILABLE:
-            try:
-                handler = ExceptionHandler()
-                self.assertIsNotNone(handler)
-            except Exception as e:
-                pytest.skip(f"ExceptionHandler not available: {e}")
+            handler = ExceptionHandler()
+            self.assertIsNotNone(handler)
 
     def test_handler_mock(self):
         """Test exception handler with mock"""
@@ -259,11 +250,8 @@ class TestExceptionRecoveryManager(unittest.TestCase):
     def test_recovery_manager_creation(self):
         """Test recovery manager creation"""
         if IMPORTS_AVAILABLE:
-            try:
-                manager = ExceptionRecoveryManager()
-                self.assertIsNotNone(manager)
-            except Exception as e:
-                pytest.skip(f"ExceptionRecoveryManager not available: {e}")
+            manager = ExceptionRecoveryManager()
+            self.assertIsNotNone(manager)
 
     def test_recovery_manager_mock(self):
         """Test recovery manager with mock"""

@@ -18,7 +18,7 @@ def _set_seed(seed: int) -> None:
         import numpy as np
 
         np.random.seed(seed)  # noqa: NPY002
-    except Exception:
+    except ImportError:
         # numpy is optional, absence does not block
         pass
 

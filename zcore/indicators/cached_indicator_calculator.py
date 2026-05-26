@@ -20,6 +20,15 @@ from share.interfaces import ICacheManager, IDataManager, IIndicatorCalculator
 
 from .technical_indicator_calculator import TechnicalIndicatorCalculator
 
+CACHED_INDICATOR_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class CachedIndicatorCalculator(IIndicatorCalculator):
     """带缓存的技术指标计算器
@@ -250,7 +259,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
             return result
 
-        except Exception:
+        except CACHED_INDICATOR_RECOVERABLE_EXCEPTIONS:
             self._cache_stats["errors"] += 1
             raise
 

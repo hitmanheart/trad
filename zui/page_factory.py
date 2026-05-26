@@ -13,6 +13,16 @@ from zinfra.utils.error_handler import error_handler
 
 logger = logging.getLogger(__name__)
 
+PAGE_FACTORY_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
     """Page Factory - Register and manage sub-components
@@ -133,7 +143,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
                 func = getattr(mod, func_name)
                 logger.info(f"Successfully loaded page: {page_key}")
                 return func
-            except Exception as e:
+            except (ImportError, AttributeError) as e:
                 logger.error(f"Failed to load page {page_key}: {e}")
 
                 # Return error page
@@ -161,7 +171,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             render_func = getattr(mod, func_name)
             self.register_page(key, render_func)
             logger.info(f"Registered page: {key} <- {module_path}.{func_name}")
-        except Exception as e:
+        except (ImportError, AttributeError) as e:
             logger.warning(
                 f"Page {key} not available ({module_path}.{func_name}): {e}, using placeholder",
             )
@@ -213,7 +223,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
                 return True
             logger.error(f"Component {component.metadata.name} activation failed")
             return False
-        except Exception as e:
+        except PAGE_FACTORY_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"Failed to register sub-component: {e}")
             return False
 
@@ -251,7 +261,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             if component.status.value == "active":
                 try:
                     component.render(context)
-                except Exception as e:
+                except PAGE_FACTORY_RECOVERABLE_EXCEPTIONS as e:
                     logger.error(f"Failed to render sub-component {component.metadata.name}: {e}")
                     st.error(f"Component {component.metadata.display_name} render failed")
 
@@ -425,7 +435,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             render_func()
             placeholder.empty()
 
-        except Exception as e:
+        except PAGE_FACTORY_RECOVERABLE_EXCEPTIONS as e:
             if placeholder is not None:
                 placeholder.empty()
             logger.error(f"Error rendering page: {e}", exc_info=True)

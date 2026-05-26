@@ -80,7 +80,7 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
 
             self.logger.info(f"创建UnifiedDataManager实例，配置: {merged_config}")
             return UnifiedDataManager(**kwargs)
-        except Exception as e:
+        except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"创建UnifiedDataManager实例失败: {e}")
             raise
         finally:

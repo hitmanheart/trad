@@ -43,7 +43,7 @@ class BacktestConfigLoader:
             else:
                 # Handle the case when config_path is None
                 return None
-        except Exception as e:
+        except (OSError, json.JSONDecodeError) as e:
             self.logger.error(f"Failed to load configuration file: {e}")
             return None
 
@@ -129,7 +129,7 @@ class BacktestConfigLoader:
                 json.dump(config, f, ensure_ascii=False, indent=4)
             self.logger.info(f"Configuration saved to: {output_path}")
             return True
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             self.logger.error(f"Failed to save configuration: {e}")
             return False
 

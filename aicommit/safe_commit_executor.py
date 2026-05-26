@@ -62,7 +62,7 @@ class SafeCommitExecutor:
                     f"check_encoding_clean.py script not found: {self.check_encoding_script}",
                 )
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             result["errors"].append(f"Prerequisite check failed: {e}")
             result["success"] = False
 
@@ -89,7 +89,7 @@ class SafeCommitExecutor:
                     encoding="utf-8",
                 )
                 config[key] = result.stdout.strip() if result.returncode == 0 else "Not set"
-            except Exception as e:
+            except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
                 config[key] = f"Check failed: {e}"
 
         return config
@@ -109,7 +109,7 @@ class SafeCommitExecutor:
                 return [f.strip() for f in result.stdout.split("\n") if f.strip()]
             return []
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             self.logger.error(f"Failed to get staged files: {e}")
             return []
 
@@ -143,7 +143,7 @@ class SafeCommitExecutor:
                         f"File encoding check failed: {file_path} - {result.stderr.strip()}"
                     )
 
-            except Exception as e:
+            except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
                 issues.append(f"Error checking file encoding: {file_path} - {e}")
 
         return issues
@@ -174,7 +174,7 @@ class SafeCommitExecutor:
             self.logger.info("Git configuration setup completed")
             return True
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             self.logger.error(f"Failed to set Git configuration: {e}")
             return False
 
@@ -235,7 +235,7 @@ class SafeCommitExecutor:
             else:
                 result["errors"].append(f"Git提交失败: {commit_result.stderr.strip()}")
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             result["errors"].append(f"执行提交时出错: {e}")
 
         return result
@@ -278,7 +278,7 @@ class SafeCommitExecutor:
             else:
                 result["errors"].append(f"PowerShell脚本执行失败: {ps_result.stderr.strip()}")
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             result["errors"].append(f"执行PowerShell脚本时出错: {e}")
 
         return result
@@ -333,7 +333,7 @@ class SafeCommitExecutor:
             else:
                 result["errors"].extend(commit_result["errors"])
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             result["errors"].append(f"Python原生提交执行失败: {e}")
             self.logger.error(f"Python原生提交执行失败: {e}")
 
@@ -374,7 +374,7 @@ class SafeCommitExecutor:
                     result["errors"].append(error_msg)
                     self.logger.warning(error_msg)
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             result["success"] = False
             result["errors"].append(f"设置Git配置时出错: {e}")
 
@@ -417,7 +417,7 @@ class SafeCommitExecutor:
             except UnicodeDecodeError:
                 result["encoding_issues"].append(file_path)
                 result["errors"].append(f"文件编码不是UTF-8: {file_path}")
-            except Exception as e:
+            except OSError as e:
                 result["warnings"].append(f"检查文件编码时出错: {file_path}, 错误: {e}")
 
         return result
@@ -469,7 +469,7 @@ class SafeCommitExecutor:
 
             except UnicodeDecodeError:
                 result["warnings"].append(f"暂存区文件编码问题: {file_path}")
-            except Exception as e:
+            except (OSError, subprocess.SubprocessError) as e:
                 result["warnings"].append(f"验证暂存区文件失败: {file_path}, 错误: {e}")
 
         return result
@@ -507,7 +507,7 @@ class SafeCommitExecutor:
                     )
                     if hash_result.returncode == 0:
                         result["commit_hash"] = hash_result.stdout.strip()[:8]
-                except Exception:
+                except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
                     pass  # 获取哈希失败不影响提交成功
 
                 self.logger.info(f"Git提交成功: {safe_message}")
@@ -516,7 +516,7 @@ class SafeCommitExecutor:
                 result["errors"].append(f"Git提交失败: {error_output}")
                 self.logger.error(f"Git提交失败: {error_output}")
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeError) as e:
             result["errors"].append(f"执行Git提交时出错: {e}")
             self.logger.error(f"执行Git提交时出错: {e}")
 
@@ -558,7 +558,7 @@ class SafeCommitExecutor:
             if result["encoding_issues"] or result["content_issues"]:
                 result["success"] = False
 
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             result["success"] = False
             result["content_issues"].append(f"验证暂存区内容失败: {e}")
 

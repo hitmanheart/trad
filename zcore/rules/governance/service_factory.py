@@ -18,6 +18,14 @@ from zinfra.base.factory_base import BaseFactory
 # from zinfra.registry.service_registry import ServiceRegistry
 
 T = TypeVar("T")
+RULE_SERVICE_FACTORY_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class _LocalServiceRegistry:
@@ -143,7 +151,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
             self._logger.info(f"服务 {service_name} 创建成功")
             return service
 
-        except Exception as e:
+        except RULE_SERVICE_FACTORY_RECOVERABLE_EXCEPTIONS as e:
             # 记录创建失败
             try:
                 audit_logger.log(

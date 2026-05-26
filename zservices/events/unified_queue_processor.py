@@ -25,6 +25,15 @@ from .event_queue import EventQueue
 from .event_types import EventType
 from .events import DataSaveEvent
 
+QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 @dataclass
 class FileFingerprint:
@@ -266,7 +275,7 @@ class UnifiedQueueProcessor:
             # Clear WAL entry
             self._clear_wal_entry(wal_entry["batch_id"])
 
-        except Exception as e:
+        except QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS as e:
             # Record error
             with self._lock:
                 self._stats["errors"] += 1
@@ -389,7 +398,7 @@ class UnifiedQueueProcessor:
 
                 time.sleep(0.1)  # avoid high CPU usage
 
-            except Exception as e:
+            except QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS as e:
                 print(f"Worker thread error: {e}")
                 time.sleep(1.0)
 

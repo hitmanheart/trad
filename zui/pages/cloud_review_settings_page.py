@@ -37,6 +37,15 @@ from zservices.review.cloud_review_provider_config_service import (
 )
 from zui.base import ZBasePage
 
+CLOUD_REVIEW_UI_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _read_json(path: Path) -> dict[str, Any] | None:
     try:
@@ -648,7 +657,7 @@ class CloudReviewSettingsPage(ZBasePage):
                     st.session_state[state_key] = profile_ids_new[-1] if profile_ids_new else selected_profile_id
                     st.success("已新增空白 profile。")
                     st.rerun()
-                except Exception as exc:
+                except CLOUD_REVIEW_UI_RECOVERABLE_EXCEPTIONS as exc:
                     st.error(f"新增失败：{exc}")
         with mg5:
             if st.button("复制当前 profile", use_container_width=True):
@@ -662,7 +671,7 @@ class CloudReviewSettingsPage(ZBasePage):
                     st.session_state[state_key] = profile_ids_new[-1] if profile_ids_new else selected_profile_id
                     st.success("已复制当前 profile。")
                     st.rerun()
-                except Exception as exc:
+                except CLOUD_REVIEW_UI_RECOVERABLE_EXCEPTIONS as exc:
                     st.error(f"复制失败：{exc}")
         mg6, mg7 = st.columns(2)
         with mg6:
@@ -678,7 +687,7 @@ class CloudReviewSettingsPage(ZBasePage):
                     st.session_state[state_key] = str(deleted.get("active_profile") or (next_profile_ids[0] if next_profile_ids else ""))
                     st.success(f"已删除 profile：{selected_profile_id}")
                     st.rerun()
-                except Exception as exc:
+                except CLOUD_REVIEW_UI_RECOVERABLE_EXCEPTIONS as exc:
                     st.error(f"删除失败：{exc}")
         with mg7:
             if not len(profile_ids) > 1:

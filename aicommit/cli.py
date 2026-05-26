@@ -12,12 +12,23 @@ from __future__ import annotations
 
 import argparse
 import logging
+import subprocess
 import sys
 from pathlib import Path
 
 from aicommit.ai_commit_generator import AICommitGenerator
 from aicommit.commit_analyzer import CommitAnalyzer
 from aicommit.safe_commit_executor import SafeCommitExecutor
+
+CLI_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    subprocess.SubprocessError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 class AICommitTool:
@@ -60,7 +71,7 @@ class AICommitTool:
                         print(f"  - {change}")
 
             return True
-        except Exception as e:  # pragma: no cover - CLI 兜底
+        except CLI_RECOVERABLE_EXCEPTIONS as e:  # pragma: no cover - CLI 兜底
             print(f"[aicommit] analyze failed: {e}")
             return False
 
@@ -74,7 +85,7 @@ class AICommitTool:
                 return message
             print("[aicommit] no message generated")
             return None
-        except Exception as e:  # pragma: no cover - CLI 兜底
+        except CLI_RECOVERABLE_EXCEPTIONS as e:  # pragma: no cover - CLI 兜底
             print(f"[aicommit] generate failed: {e}")
             return None
 
@@ -102,7 +113,7 @@ class AICommitTool:
 
             print(f"[aicommit] OK (files_checked={validation['files_checked']})")
             return True
-        except Exception as e:  # pragma: no cover - CLI 兜底
+        except CLI_RECOVERABLE_EXCEPTIONS as e:  # pragma: no cover - CLI 兜底
             print(f"[aicommit] safety check failed: {e}")
             return False
 
@@ -139,7 +150,7 @@ class AICommitTool:
                 for warning in result["warnings"]:
                     print(f"- {warning}")
             return False
-        except Exception as e:  # pragma: no cover - CLI 兜底
+        except CLI_RECOVERABLE_EXCEPTIONS as e:  # pragma: no cover - CLI 兜底
             print(f"[aicommit] commit failed: {e}")
             return False
 
@@ -181,7 +192,7 @@ class AICommitTool:
             if success:
                 print("[aicommit] auto-commit done")
             return success
-        except Exception as e:  # pragma: no cover - CLI 兜底
+        except CLI_RECOVERABLE_EXCEPTIONS as e:  # pragma: no cover - CLI 兜底
             print(f"[aicommit] auto-commit failed: {e}")
             return False
 

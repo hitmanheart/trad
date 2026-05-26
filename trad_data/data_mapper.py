@@ -101,13 +101,13 @@ class DataSourceMapper:
                             df = df.rename(columns={col: "date"})
                             logger.info(f"Successfully renamed '{col}' to 'date'")
                             break
-                        except Exception:
+                        except (TypeError, ValueError, AttributeError):
                             continue
                 if "date" in df.columns:
-                    with contextlib.suppress(Exception):
+                    with contextlib.suppress(TypeError, ValueError, AttributeError):
                         df["date"] = pd.to_datetime(df["date"])
                 return df
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error mapping akshare fields: {e}")
             return df
 
@@ -120,7 +120,7 @@ class DataSourceMapper:
             df = df.rename(columns=self.tushare_mapping)
             logger.info(f"Mapped tushare fields. Columns after mapping: {list(df.columns)}")
             return df
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error mapping tushare fields: {e}")
             return df
 
@@ -133,7 +133,7 @@ class DataSourceMapper:
             df = df.rename(columns=self.baostock_mapping)
             logger.info(f"Mapped baostock fields. Columns after mapping: {list(df.columns)}")
             return df
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error mapping baostock fields: {e}")
             return df
 
@@ -166,10 +166,10 @@ class DataSourceMapper:
                 "成交额": "amount",
             }
             df = df.rename(columns=akshare_index_mapping)
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(TypeError, ValueError, KeyError, AttributeError):
                 df["date"] = pd.to_datetime(df["date"])
             return df
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error mapping akshare index fields: {e}")
             return df
 
@@ -187,10 +187,10 @@ class DataSourceMapper:
                 "amount": "amount",
             }
             df = df.rename(columns=tushare_index_mapping)
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(TypeError, ValueError, KeyError, AttributeError):
                 df["date"] = pd.to_datetime(df["date"])
             return df
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error mapping tushare index fields: {e}")
             return df
 
@@ -208,10 +208,10 @@ class DataSourceMapper:
                 "amount": "amount",
             }
             df = df.rename(columns=baostock_index_mapping)
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(TypeError, ValueError, KeyError, AttributeError):
                 df["date"] = pd.to_datetime(df["date"])
             return df
-        except Exception as e:
+        except (TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error mapping baostock index fields: {e}")
             return df
 
@@ -226,9 +226,9 @@ class DataSourceMapper:
             logger.info("Mapped tushare financial fields.")
             # 规范日期
             if "end_date" in df.columns:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(TypeError, ValueError, KeyError, AttributeError):
                     df["end_date"] = pd.to_datetime(df["end_date"])
             return df
-        except Exception as e:
+        except (ImportError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"Error mapping tushare financial fields: {e}")
             return df

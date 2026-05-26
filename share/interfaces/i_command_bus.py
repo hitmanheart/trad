@@ -12,6 +12,14 @@ from typing import Any, TypeVar
 T = TypeVar("T")
 TCommand = TypeVar("TCommand", bound="Command")
 TResult = TypeVar("TResult")
+COMMAND_BUS_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 @dataclass
@@ -122,7 +130,7 @@ class SyncInMemoryCommandBus(ICommandBus):
             result = handler.handle(command)
             self._logger.debug(f"命令处理完成: {command_type}")
             return result
-        except Exception as e:
+        except COMMAND_BUS_RECOVERABLE_EXCEPTIONS as e:
             self._logger.error(f"命令处理失败: {command_type}, 错误: {e!s}")
             raise CommandHandlerError(f"处理命令 {command_type} 失败: {e!s}") from e
 

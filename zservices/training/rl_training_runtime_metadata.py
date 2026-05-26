@@ -181,6 +181,90 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, dict[str, Any]] = {
             },
         },
     },
+    "explorer_reward_regression_v1": {
+        "target_trader": "explorer",
+        "algo_overrides": {
+            "ent_coef": 0.032,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "explorer_reward_regression",
+            "multi_horizon_return_weights": {
+                "h5": 0.10,
+                "h10": 0.20,
+                "h20": 0.35,
+                "h60": 0.35,
+            },
+            "retrace_penalty_coef": 0.24,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.05,
+                "min_take_profit_progress_ratio": 0.42,
+                "max_retrace_from_peak_ratio": 0.28,
+                "bonus": 0.010,
+            },
+            "false_repair_penalty": {
+                "min_peak_pnl_ratio": 0.04,
+                "decay_confirm_window": "short",
+                "penalty": 0.020,
+            },
+        },
+    },
+    "explorer_reward_regression_v1_1": {
+        "target_trader": "explorer",
+        "algo_overrides": {
+            "ent_coef": 0.032,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "explorer_reward_regression",
+            "multi_horizon_return_weights": {
+                "h5": 0.10,
+                "h10": 0.20,
+                "h20": 0.45,
+                "h60": 0.25,
+            },
+            "retrace_penalty_coef": 0.18,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.05,
+                "min_take_profit_progress_ratio": 0.35,
+                "max_retrace_from_peak_ratio": 0.30,
+                "bonus": 0.008,
+            },
+            "false_repair_penalty": {
+                "min_peak_pnl_ratio": 0.07,
+                "min_drawdown_from_peak_ratio": 0.08,
+                "penalty": 0.010,
+            },
+        },
+    },
+    "trend_reward_regression_v1": {
+        "target_trader": "trend",
+        "algo_overrides": {
+            "ent_coef": 0.0105,
+        },
+        "reward_shaping_config": {
+            "enabled": True,
+            "pack_family": "trend_reward_regression",
+            "multi_horizon_return_weights": {
+                "h5": 0.10,
+                "h10": 0.25,
+                "h20": 0.40,
+                "h60": 0.25,
+            },
+            "retrace_penalty_coef": 0.30,
+            "extension_gate": {
+                "min_unrealized_pnl_ratio": 0.05,
+                "min_take_profit_progress_ratio": 0.50,
+                "max_retrace_from_peak_ratio": 0.22,
+                "bonus": 0.008,
+            },
+            "false_breakout_penalty": {
+                "min_peak_pnl_ratio": 0.05,
+                "min_drawdown_from_peak_ratio": 0.04,
+                "penalty": 0.026,
+            },
+        },
+    },
 }
 
 

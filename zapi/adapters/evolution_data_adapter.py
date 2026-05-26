@@ -15,6 +15,14 @@ from typing import Any
 # )
 from zservices.monitoring.logging.log_config import get_logger
 
+RECOVERABLE_EVOLUTION_READ_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    TypeError,
+    ValueError,
+    RuntimeError,
+)
+
 
 class EvolutionDataAdapter:
     """进化数据适配器"""
@@ -107,7 +115,7 @@ class EvolutionDataAdapter:
             self._update_cache(cache_key, records)
             self.logger.debug(f"获取到{len(records)}条世代记录")
             return records
-        except Exception as e:
+        except RECOVERABLE_EVOLUTION_READ_EXCEPTIONS as e:
             self.logger.error(f"获取世代记录失败: {e}")
             return []
 
@@ -149,7 +157,7 @@ class EvolutionDataAdapter:
             self._update_cache(cache_key, kpis)
             self.logger.debug(f"获取到{len(kpis)}个部落KPI")
             return kpis
-        except Exception as e:
+        except RECOVERABLE_EVOLUTION_READ_EXCEPTIONS as e:
             self.logger.error(f"获取部落KPI失败: {e}")
             return []
 
@@ -241,7 +249,7 @@ class EvolutionDataAdapter:
             self._update_cache(cache_key, stats)
             self.logger.debug("获取汇总统计完成")
             return stats
-        except Exception as e:
+        except RECOVERABLE_EVOLUTION_READ_EXCEPTIONS as e:
             self.logger.error(f"获取汇总统计失败: {e}")
             return {
                 "total_generations": 0,

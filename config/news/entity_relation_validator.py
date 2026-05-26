@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from zinfra.external.implementations.config.yaml_config_manager import YamlConfigManager
 
 logger = logging.getLogger(__name__)
@@ -103,7 +105,7 @@ class EntityRelationValidator:
                 raise
             self.logger.error(f"Schema加载失败: {self.schema_path} 不存在")
             self.schema = {}
-        except Exception as e:
+        except (OSError, yaml.YAMLError) as e:
             self.logger.error(f"Schema加载失败: {e}")
             self.schema = {}
 
@@ -116,33 +118,30 @@ class EntityRelationValidator:
         Returns:
             ValidationResult: 验证结果
         """
-        try:
-            # 如果是字符串，当作文件路径处理
-            if isinstance(config_data, str):
-                return self.validate_file(config_data)
+        # 如果是字符串，当作文件路径处理
+        if isinstance(config_data, str):
+            return self.validate_file(config_data)
 
-            # 创建验证结果对象
-            result = ValidationResult()
+        # 创建验证结果对象
+        result = ValidationResult()
+        if not isinstance(config_data, dict):
+            result.errors.append(ValidationError("配置数据必须是字典类型", "general"))
+            return result
 
-            # 执行各项验证
-            self._validate_structure(config_data, result)
-            self._validate_entities(config_data.get("entities", {}), result)
-            self._validate_relations(config_data.get("relations", {}), result)
-            self._validate_metadata(config_data.get("metadata", {}), result)
+        # 执行各项验证
+        self._validate_structure(config_data, result)
+        self._validate_entities(config_data.get("entities", {}), result)
+        self._validate_relations(config_data.get("relations", {}), result)
+        self._validate_metadata(config_data.get("metadata", {}), result)
 
-            # 检查配置完整性
-            self._validate_completeness(config_data, result)
+        # 检查配置完整性
+        self._validate_completeness(config_data, result)
 
-            self.logger.info(
-                f"配置验证完成 - 有效: {result.is_valid}, "
-                f"错误: {len(result.errors)}, "
-                f"警告: {len(result.warnings)}"
-            )
-
-        except Exception as e:
-            result = ValidationResult()
-            result.errors.append(ValidationError(f"验证过程异常: {e}", "general"))
-            self.logger.error(f"配置验证异常: {e}")
+        self.logger.info(
+            f"配置验证完成 - 有效: {result.is_valid}, "
+            f"错误: {len(result.errors)}, "
+            f"警告: {len(result.warnings)}"
+        )
 
         return result
 
@@ -164,7 +163,7 @@ class EntityRelationValidator:
             config_data = self.config_manager.load_config(config_path)
         except FileNotFoundError:
             raise
-        except Exception as e:
+        except (OSError, yaml.YAMLError) as e:
             self.logger.error(f"文件加载失败: {e}")
             raise ValueError(f"YAML parsing error: {e}") from e
 

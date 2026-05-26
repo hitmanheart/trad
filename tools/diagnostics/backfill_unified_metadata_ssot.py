@@ -358,7 +358,7 @@ def main() -> int:
         # Persist per-type metadata (atomic in manager.save).
         try:
             mm.save(dt)
-        except Exception as exc:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
             errors.append(f"save_failed: {exc}")
 
         per_type[dt.value] = {

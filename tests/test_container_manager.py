@@ -24,6 +24,14 @@ pymongo = None
 redis = None
 HAS_PYMONGO = False
 HAS_REDIS = False
+TEST_CONTAINER_MANAGER_RUNTIME_EXCEPTIONS = (
+    AttributeError,
+    ConnectionError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 try:
     import pymongo
@@ -148,7 +156,7 @@ class BaseTestContainerManager:
                         client.ping()
                     self.logger.info(f"{service} service ready")
                     break
-                except Exception as e:
+                except TEST_CONTAINER_MANAGER_RUNTIME_EXCEPTIONS as e:
                     if i == max_retries - 1:
                         raise RuntimeError(f"Timeout waiting for {service} service: {e}") from e
                     time.sleep(1)
@@ -208,30 +216,26 @@ class BaseTestContainerManager:
             try:
                 container.stop()
                 self.logger.info(f"Stopped {name} container")
-            except Exception as e:
+            except TEST_CONTAINER_MANAGER_RUNTIME_EXCEPTIONS as e:
                 self.logger.warning(f"Failed to stop {name} container: {e}")
 
         self._containers.clear()
 
     def reset_database(self, connection_string: str) -> None:
         """Reset database"""
-        try:
-            if HAS_PYMONGO and pymongo:
-                client = self.get_mongo_client()
-                # Drop all test databases
-                for db_name in client.list_database_names():
-                    if db_name.startswith("test_"):
-                        client.drop_database(db_name)
+        if HAS_PYMONGO and pymongo:
+            client = self.get_mongo_client()
+            # Drop all test databases
+            for db_name in client.list_database_names():
+                if db_name.startswith("test_"):
+                    client.drop_database(db_name)
 
-            if HAS_REDIS and redis:
-                # Clear Redis
-                redis_client = self.get_redis_client()
-                redis_client.flushall()
+        if HAS_REDIS and redis:
+            # Clear Redis
+            redis_client = self.get_redis_client()
+            redis_client.flushall()
 
-            self.logger.info("Database reset completed")
-        except Exception as e:
-            self.logger.error(f"Database reset failed: {e}")
-            raise
+        self.logger.info("Database reset completed")
 
 
 @dataclass

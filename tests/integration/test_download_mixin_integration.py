@@ -99,12 +99,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
             with patch("zui.components.download_entry.DownloadEntry.initialize_progress_state"):
                 with patch("streamlit.session_state", {}):
                     # Should pass validation and continue execution
-                    try:
-                        self.page._start_news_download(100, "All available sources")
-                        # If no exception, validation passed
-                    except Exception as e:
-                        # As long as it's not adapter validation failure, it's normal
-                        self.assertNotIn("Data download adapter not initialized", str(e))
+                    self.page._start_news_download(100, "All available sources")
 
 
 if __name__ == "__main__":

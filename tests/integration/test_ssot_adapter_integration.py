@@ -162,7 +162,7 @@ class TestSSOTAdapterIntegration:
             assert result_empty.overall_fitness >= 0, (
                 "Empty data should return non-negative fitness"
             )
-        except Exception as e:
+        except (ValueError, KeyError) as e:
             # If exception is thrown, verify it's expected error type
             assert isinstance(e, (ValueError, KeyError)), (
                 f"Should throw expected exception type, actual: {type(e)}"
@@ -175,7 +175,7 @@ class TestSSOTAdapterIntegration:
             assert result_partial.overall_fitness >= 0, (
                 "Partial data should return non-negative fitness"
             )
-        except Exception as e:
+        except (ValueError, KeyError) as e:
             assert isinstance(e, (ValueError, KeyError)), (
                 f"Should throw expected exception type, actual: {type(e)}"
             )

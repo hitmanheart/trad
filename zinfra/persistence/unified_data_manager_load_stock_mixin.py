@@ -224,7 +224,7 @@ class UnifiedDataManagerLoadStockMixin:
 
             return data
 
-        except Exception as e:
+        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(f"加载股票数据失败 {symbol}: {e}")
             return None
 

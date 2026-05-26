@@ -14,6 +14,15 @@ from share.interfaces import IUnifiedServiceFactory
 from share.types import ServiceHealthStatus
 from share.utils import generate_trace_id
 
+SERVICE_HEALTH_CHECK_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class ServiceGovernanceBase:
     """服务治理基类
@@ -200,7 +209,7 @@ class ServiceRegistry:
             for service_name, service in self._services.items():
                 try:
                     health_results[service_name] = service.health_check()
-                except Exception as e:
+                except SERVICE_HEALTH_CHECK_RECOVERABLE_EXCEPTIONS as e:
                     health_results[service_name] = {
                         "service_name": service_name,
                         "health_status": ServiceHealthStatus.UNHEALTHY,

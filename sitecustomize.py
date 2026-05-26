@@ -102,7 +102,7 @@ def _configure_pytest_coverage_file(repo_root: Path) -> None:
         coverage_file = _build_pytest_coverage_file(repo_root)
         coverage_file.parent.mkdir(parents=True, exist_ok=True)
         os.environ["COVERAGE_FILE"] = str(coverage_file)
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         return
 
 

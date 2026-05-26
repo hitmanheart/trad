@@ -24,6 +24,15 @@ from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderConte
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.web_performance import get_web_performance_manager
 
+UI_BASE_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class _StatusProxy:
     """状态代理：按值比较，兼容 share.types 与 share.contracts 的 ComponentStatus。"""
@@ -37,7 +46,7 @@ class _StatusProxy:
         if hasattr(other, "value"):
             try:
                 return str(other.value) == self.value
-            except Exception:
+            except (RuntimeError, TypeError, ValueError, AttributeError):
                 return False
         return str(other) == self.value
 
@@ -257,7 +266,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
                     "组件依赖未全部满足，激活失败",
                     extra={"component": self.component_name},
                 )
-            except Exception:
+            except UI_BASE_RECOVERABLE_EXCEPTIONS:
                 pass
             return False
         self._set_status(ComponentStatus.ACTIVE)
@@ -295,18 +304,18 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         """同步设置内部状态，确保 types 与 contracts 两侧保持一致。"""
         try:
             value_str = status_value.value
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             value_str = str(status_value)
 
         # 优先以 types 枚举存储
         try:
             self._status = ComponentStatus(value_str)
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             self._status = ComponentStatus.INACTIVE
 
         try:
             self._status_contract = ContractComponentStatus(value_str)
-        except Exception:
+        except (RuntimeError, TypeError, ValueError, AttributeError):
             self._status_contract = ContractComponentStatus.INACTIVE
 
         self._status_value = value_str
@@ -351,7 +360,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             self.render()
             self.mark_refreshed()
             return True
-        except Exception as e:
+        except UI_BASE_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error(f"组件 {self.component_name} 渲染失败: {e}")
             st.error(f"组件渲染失败: {e!s}")
             return False

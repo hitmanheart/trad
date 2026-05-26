@@ -12,6 +12,15 @@ from zinfra.logging.log_config import configure_logging, get_logger
 
 configure_logging()
 logger = get_logger(__name__)
+APP_ENTRYPOINT_EXCEPTIONS = (
+    ImportError,
+    ModuleNotFoundError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+)
 
 
 def start_web_interface():
@@ -49,7 +58,7 @@ def start_web_interface():
     except subprocess.CalledProcessError as e:
         logger.error(f"Web interface startup failed: {e}")
         return 1
-    except Exception as e:
+    except APP_ENTRYPOINT_EXCEPTIONS as e:
         logger.error(f"Unknown error occurred while starting Web interface: {e}")
         return 1
 
@@ -75,7 +84,7 @@ def start_cli_mode(args):
             # Call CLI core function
             success = run_cli(args, session)
             return 0 if success else 1
-        except Exception as e:
+        except APP_ENTRYPOINT_EXCEPTIONS as e:
             logger.error(f"CLI mode execution failed: {e}")
             if session:
                 session.add_log(f"Error: {e}")
@@ -86,9 +95,9 @@ def start_cli_mode(args):
                 try:
                     session.complete(success=success)
                     logger.info(f"CLI session {session.session_id} completed")
-                except Exception as e:
+                except APP_ENTRYPOINT_EXCEPTIONS as e:
                     logger.error(f"Error completing session: {e}")
-    except Exception as e:
+    except APP_ENTRYPOINT_EXCEPTIONS as e:
         logger.error(f"CLI mode startup failed: {e}")
         return 1
 
@@ -123,7 +132,7 @@ def start_strategy_generation(args):
         service.run()
         logger.info("Strategy generation workflow completed")
         return 0
-    except Exception as e:
+    except APP_ENTRYPOINT_EXCEPTIONS as e:
         logger.error(f"Strategy generation workflow failed: {e}")
         return 1
 

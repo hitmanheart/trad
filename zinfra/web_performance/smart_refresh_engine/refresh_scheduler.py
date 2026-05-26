@@ -18,6 +18,15 @@ from typing import Any
 
 from share.types import TaskStatus
 
+REFRESH_SCHEDULER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class TaskType(Enum):
     IMMEDIATE = "immediate"
@@ -174,7 +183,7 @@ class RefreshScheduler:
                 for task in ready:
                     self._execute_task(task)
                 time.sleep(self.check_interval)
-            except Exception as e:
+            except REFRESH_SCHEDULER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error(f"Scheduler loop error: {e}")
                 time.sleep(0.5)
 

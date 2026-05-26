@@ -12,6 +12,15 @@ from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
+BAIDU_ECONOMIC_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class BaiduEconomicLoader:
     """百度经济热点加载器
@@ -87,7 +96,7 @@ class BaiduEconomicLoader:
             logger.info(f"成功从{self.source_name}获取{len(news_list)}条经济热点")
             return news_list
 
-        except Exception as e:
+        except BAIDU_ECONOMIC_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"从{self.source_name}获取经济热点失败: {e}, 使用备选方案")
             return self._fetch_backup_economic_data(limit)
 

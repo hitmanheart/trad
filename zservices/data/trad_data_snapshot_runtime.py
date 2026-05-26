@@ -379,7 +379,7 @@ def ensure_snapshot_ready(
             refresh_reason=refresh_reason,
         )
         return dict(refreshed)
-    except Exception as exc:
+    except (RuntimeError, OSError, TypeError, ValueError, subprocess.CalledProcessError) as exc:
         out = {
             **dict(status),
             "status": "failed_after_refresh",

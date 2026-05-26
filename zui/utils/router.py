@@ -9,6 +9,15 @@ import streamlit as st
 
 logger = logging.getLogger(__name__)
 
+ROUTER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class PageRouter:
     """页面路由器
@@ -58,7 +67,7 @@ class PageRouter:
             logger.info(f"导航到页面: {route_name}")
             page_instance.render(**kwargs)
 
-        except Exception as e:
+        except ROUTER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"导航到页面 {route_name} 失败: {e}")
             st.error(f"页面加载失败: {e}")
 

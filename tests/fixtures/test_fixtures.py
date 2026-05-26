@@ -311,7 +311,7 @@ class TestDataValidator:
                     if row["volume"] < 0:
                         return False
                 return True
-        except Exception:
+        except (TypeError, ValueError, KeyError, AttributeError):
             pass
 
         if isinstance(data, list):

@@ -9,6 +9,16 @@ from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
+SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 class SignalFuser:
     """信号融合器，负责将不同来源的信号融合成最终决策信号"""
@@ -69,7 +79,7 @@ class SignalFuser:
             if s == "no_data":
                 return fallback_regime
             return str(s)
-        except Exception as e:
+        except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"获取市场状态失败: {e}")
             return fallback_regime
 
@@ -87,7 +97,7 @@ class SignalFuser:
             config.setdefault("default_cap_pct", 0.06)
 
             return config
-        except Exception as e:
+        except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"加载信号配置失败: {e}")
             return {
                 "news": {"weight": 1.0, "max_contrib_pct_default": 0.06},
@@ -114,7 +124,7 @@ class SignalFuser:
                 if isinstance(cached_result, pd.Series):
                     return cached_result.to_dict()
                 return cached_result
-        except Exception as e:
+        except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"加载缓存的融合信号失败: {e}")
 
         return None
@@ -133,7 +143,7 @@ class SignalFuser:
             full_cache_key = f"fused_signal:{cache_key}"
             self.data_cache.set(full_cache_key, result)
             logger.info(f"已将 {target_date} 的融合信号保存到缓存")
-        except Exception as e:
+        except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
             logger.error(f"将融合信号保存到缓存失败: {e}")
 
     def fuse_signals_auto(
